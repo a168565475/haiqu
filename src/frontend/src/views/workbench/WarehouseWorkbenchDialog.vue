@@ -8,7 +8,7 @@ import type { WarehouseActivity, WarehouseDetail, WarehouseDrill, WarehouseRow }
 import { workbenchErrorMessage } from '@/utils/workbench'
 import { deadline, kindLabel, periodLabels, quantity, queueLabels, rowIdentity } from './WarehouseWorkbenchDisplay'
 
-const props = defineProps<{ initial: WarehouseDrill; today: string }>()
+const props = defineProps<{ initial: WarehouseDrill; today?: string; embedded?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const trail = ref<{ view: WarehouseDrill; page: number }[]>([{ view: props.initial, page: 1 }])
 const current = computed(() => trail.value[trail.value.length - 1]!)
@@ -63,9 +63,10 @@ watch([view, () => current.value.page, retry], async ([target, page], _, cleanup
 </script>
 
 <template>
-  <AppWindowDialog :model-value="true" :title="title" :width="1130" :min-width="300" :minimizable="false"
+  <AppWindowDialog :model-value="true" :title="title" :width="1130" :min-width="300" :minimizable="false" :embedded="embedded" :with-header="!embedded"
     @update:model-value="value => { if (!value) emit('close') }">
     <div class="warehouse-dialog">
+      <h1 v-if="embedded" class="webview-title">{{ title }}</h1>
       <button v-if="trail.length > 1" type="button" class="action back" @click="trail.pop()">‹ 返回上一级</button>
       <p v-if="error" role="alert">{{ error }} <button type="button" class="action" @click="retry++">重试</button></p>
       <p v-else-if="loading" role="status">正在加载单据…</p>
@@ -77,7 +78,7 @@ watch([view, () => current.value.page, retry], async ([target, page], _, cleanup
           <span>{{ labels.date }}<b>{{ detail.row.date ?? '未设置' }}</b></span>
           <span>当前状态<b>{{ detail.row.status }}</b></span>
         </div>
-        <p v-if="external" class="note">{{ [kindLabel(detail.row), deadline(view.queue, detail.row.date, today), view.queue === 'returns' ? '按应回仓的加工品核对' : '按应发物料核对'].filter(Boolean).join(' · ') }}</p>
+        <p v-if="external" class="note">{{ [kindLabel(detail.row), today && deadline(view.queue, detail.row.date, today), view.queue === 'returns' ? '按应回仓的加工品核对' : '按应发物料核对'].filter(Boolean).join(' · ') }}</p>
         <p v-else-if="kindLabel(detail.row)" class="note">{{ kindLabel(detail.row) }}</p>
         <div v-if="detail.lines.length" class="table-scroll"><table><thead><tr><th>{{ view.queue === 'returns' ? '应收加工品' : '物品明细' }}</th>
           <th class="amount">{{ labels.required }}</th><th class="amount">{{ labels.done }}</th><th class="amount">{{ labels.remaining }}</th>
@@ -98,6 +99,13 @@ watch([view, () => current.value.page, retry], async ([target, page], _, cleanup
       </template>
       <template v-else-if="view.type === 'items' && labels">
         <p v-if="!rows.length" class="note">当前没有待处理的{{ taskList ? '生产任务' : '单据' }}。</p>
+        <div v-else-if="embedded" class="webview-records">
+          <button v-for="row in rows" :key="row.kind + row.id" type="button" class="webview-record" @click="openRow(row)">
+            <b>{{ rowIdentity(row) }}</b>
+            <span>{{ [row.product, row.party].filter(Boolean).join(' · ') }}</span>
+            <small>{{ [row.number !== rowIdentity(row) && row.number, row.date, taskList ? row.document_count + ' 张领料单' : row.status].filter(Boolean).join(' · ') }}</small>
+          </button>
+        </div>
         <div v-else class="table-scroll"><table><thead><tr><th>生产任务单号</th><th>{{ taskList ? '产品' : labels.number }}</th>
           <th>{{ labels.party }}</th><th>{{ taskList ? '最早提交' : labels.date }}</th><th>{{ taskList ? '待审核领料单' : '单据状态' }}</th><th aria-label="查看明细" /></tr></thead>
           <tbody><tr v-for="row in rows" :key="row.kind + row.id" class="open-row" @click="openRow(row)">

@@ -230,20 +230,20 @@ def create_oauth_state(request, config):
 @sensitive_variables()
 def create_qr_challenge(request, config, next_path):
     state = create_oauth_state(request, config)
-    challenge = _remember_oauth_return_path(request, state, next_path)
+    challenge = _remember_oauth_return_path(request, state, next_path, entry="qr")
     return {"login_type": "CorpApp", "appid": config.corp_id, "agentid": config.agent_id,
             "redirect_uri": config.erp_origin + "/api/auth/wecom/callback/", "state": state,
             "expires_at": challenge.expires_at}
 
 
 @sensitive_variables()
-def _remember_oauth_return_path(request, state, next_path):
+def _remember_oauth_return_path(request, state, next_path, *, entry):
     challenge = OAuthState.objects.get(state_digest=_digest(state))
     now = timezone.now().timestamp()
     # 回跳信息保存在发起方Session，并与挑战摘要关联；不向官方发送业务地址。
     redirects = {key: value for key, value in request.session.get("wecom_qr_redirects", {}).items()
                  if value["expires_at"] > now}
-    redirects[challenge.state_digest] = {"path": next_path, "expires_at": challenge.expires_at.timestamp()}
+    redirects[challenge.state_digest] = {"path": next_path, "entry": entry, "expires_at": challenge.expires_at.timestamp()}
     request.session["wecom_qr_redirects"] = redirects
     return challenge
 
@@ -301,7 +301,7 @@ def consume_oauth_state(request, state):
 @sensitive_variables()
 def oauth_url(request, config, next_path="/"):
     state = create_oauth_state(request, config)
-    _remember_oauth_return_path(request, state, next_path)
+    _remember_oauth_return_path(request, state, next_path, entry="workbench")
     parameters = {"appid": config.corp_id, "redirect_uri": config.erp_origin + "/api/auth/wecom/callback/",
                   "response_type": "code", "scope": "snsapi_base", "state": state, "agentid": config.agent_id}
     return "https://open.weixin.qq.com/connect/oauth2/authorize?" + urlencode(parameters) + "#wechat_redirect"
@@ -361,10 +361,18 @@ def oauth_login(request, state, code):
         if login_session is None or login_session.get_decoded().get(SESSION_KEY) != expected_user_id:
             raise OAuthFailure("ACCOUNT_MISMATCH")
         # 验证成功前不修改Session，避免失败响应写回已删除的旧会话或覆盖新Cookie。
+        entry = redirects.get(challenge.state_digest, {}).get("entry")
         if challenge.state_digest in redirects:
             del redirects[challenge.state_digest]
             request.session["wecom_qr_redirects"] = redirects
         django_login(request, user, backend="apps.core.auth.ErpModelBackend")
+        # 桌面扫码证实的是另一台设备上的登录；员工打卡只认工作台 OAuth 会话。
+        if entry == "workbench":
+            request.session["wecom_punch_identity"] = {
+                "corp_id": config.corp_id, "user_id": binding.user_id, "employee_id": str(employee.pk),
+            }
+        else:
+            request.session.pop("wecom_punch_identity", None)
         request.session.save()
         from apps.core.login_records import record_successful_login
         record_successful_login(request, user, "WECOM")

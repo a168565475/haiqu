@@ -74,6 +74,38 @@ class AttendanceClientTests(SimpleTestCase):
         self.assertEqual(urlsplit(request.full_url).path, "/cgi-bin/agent/get")
         self.assertEqual(parse_qs(urlsplit(request.full_url).query)["agentid"], ["1000010"])
 
+    def test_punch_rule_uses_member_and_local_midnight_and_preserves_geofence(self):
+        location = {"lat": 30123456, "lng": 120001234, "loc_title": "厂区", "loc_detail": "地址", "distance": 175}
+        group = {"groupname": "班组", "loc_infos": [location]}
+        self.responses(self.token(), {"errcode": 0, "info": [{"userid": "MEMBER", "group": group}]})
+        name, places, blocked = self.client.get_member_punch_rule(self.START, "Member")
+        req = self.open.call_args.args[0]
+        self.assertEqual(urlsplit(req.full_url).path, "/cgi-bin/checkin/getcheckinoption")
+        self.assertEqual(json.loads(req.data), {"datetime": self.START, "useridlist": ["Member"]})
+        self.assertEqual((name, blocked), ("班组", ""))
+        self.assertEqual(places, [{"latitude": 30.123456, "longitude": 120.001234,
+                                  "name": "厂区", "detail": "地址", "radius_m": 175}])
+        for override in ({"need_photo": True}, {"loc_infos": []}):
+            self.responses({"errcode": 0, "info": [{"userid": "Member", "group": {**group, **override}}]})
+            self.assertTrue(self.client.get_member_punch_rule(self.START, "Member")[2])
+        self.responses({"errcode": 0, "info": [{"userid": "SomeoneElse", "group": group}]})
+        self.assert_safe_error(lambda: self.client.get_member_punch_rule(self.START, "Member"))
+
+    def test_add_punch_requires_explicit_receipt_and_never_retries_write(self):
+        record = {"userid": "Member", "checkin_time": self.START}
+        self.responses(self.token(), {"errcode": 0, "errmsg": "ok"})
+        self.client.add_punch_record(record)
+        req = self.open.call_args.args[0]
+        self.assertEqual(urlsplit(req.full_url).path, "/cgi-bin/checkin/add_checkin_record")
+        self.assertEqual(json.loads(req.data), {"records": [record]})
+        for result, code in (({"errcode": 48002, "errmsg": "private-body"}, "PUNCH_REJECTED"),
+                             (URLError("private-body"), "PUNCH_UNCERTAIN"),
+                             ({"message": "private-body"}, "PUNCH_UNCERTAIN")):
+            self.responses(result)
+            count = self.open.call_count
+            self.assert_safe_error(lambda: self.client.add_punch_record(record), code=code)
+            self.assertEqual(self.open.call_count, count + 1)
+
     def test_empty_departments_are_empty_and_missing_departments_are_an_error(self):
         empty = self.scope(allow_partys={"partyid": []}, allow_userinfos={"user": []})
         self.responses(self.token(), empty)

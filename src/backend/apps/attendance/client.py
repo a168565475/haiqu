@@ -85,10 +85,10 @@ def _optional_quota_name(row, field):
 
 
 class AttendanceClient(WeComClient):
-    """企业微信只读考勤接口；凭据、缓存及 GET 安全策略沿用 WeComClient。"""
+    """企业微信考勤接口；读请求和写请求采用独立的重试策略。"""
 
     @sensitive_variables()
-    def _post_read(self, endpoint, token, payload):
+    def _post_json(self, endpoint, token, payload):
         request = Request(
             self.API_BASE_URL + endpoint + "?" + urlencode({"access_token": token}),
             data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
@@ -118,13 +118,57 @@ class AttendanceClient(WeComClient):
     @sensitive_variables()
     def _authenticated_read(self, endpoint, payload):
         token = self._access_token()
-        result = self._post_read(endpoint, token, payload)
+        result = self._post_json(endpoint, token, payload)
         # 这些 POST 仅查询数据；仅明确 token 失效允许重发，网络失败留待下一有界步骤。
         if result["errcode"] in (40014, 42001):
             token = self._access_token(rejected_token=token)
-            result = self._post_read(endpoint, token, payload)
+            result = self._post_json(endpoint, token, payload)
         _check_attendance_result(result)
         return result
+
+    @sensitive_variables()
+    def get_member_punch_rule(self, midnight, user_id):
+        # https://developer.work.weixin.qq.com/document/path/90263
+        result = self._authenticated_read("checkin/getcheckinoption", {"datetime": midnight, "useridlist": [user_id]})
+        members = _object_array(result, "info")
+        if not members:
+            return "", [], "企业微信没有返回你今天的打卡规则，请联系管理员。"
+        if len(members) != 1 or not _valid_text(members[0].get("userid"), 64) or members[0]["userid"].lower() != user_id.lower():
+            raise _error()
+        group = members[0].get("group")
+        if group is None:
+            return "", [], "企业微信没有返回你今天的打卡规则，请联系管理员。"
+        if not isinstance(group, dict) or not _text(group.get("groupname", "")):
+            raise _error()
+        locations = []
+        for loc in _object_array(group, "loc_infos") if "loc_infos" in group else []:
+            lat, lng, radius = loc.get("lat"), loc.get("lng"), loc.get("distance")
+            if (type(lat) is not int or not -90000000 <= lat <= 90000000
+                    or type(lng) is not int or not -180000000 <= lng <= 180000000
+                    or not _uint32(radius, 1) or not _valid_text(loc.get("loc_title"), 1024)
+                    or not _text(loc.get("loc_detail", ""), 4096)):
+                raise _error()
+            locations.append({"name": loc["loc_title"], "detail": loc.get("loc_detail", ""),
+                              "latitude": lat / 1000000, "longitude": lng / 1000000, "radius_m": radius})
+        photo = group.get("need_photo", False)
+        if type(photo) is not bool:
+            raise _error()
+        blocked = "此打卡规则要求拍照，请使用企业微信原生打卡。" if photo else ""
+        if not locations:
+            blocked = "你今天的规则没有可用的定位打卡地点，请使用企业微信原生打卡或联系管理员。"
+        return group.get("groupname", ""), locations, blocked
+
+    @sensitive_variables()
+    def add_punch_record(self, record):
+        # https://developer.work.weixin.qq.com/document/path/99647
+        token = self._access_token()
+        try:
+            result = self._post_json("checkin/add_checkin_record", token, {"records": [record]})
+        except WeComError:
+            # 请求可能已经抵达企业微信，不能因连接中断或无效回执自动重发。
+            raise WeComError("PUNCH_UNCERTAIN", "未收到企业微信的打卡回执，请先到企业微信核对本次记录。") from None
+        if result["errcode"] != 0:
+            raise WeComError("PUNCH_REJECTED", f"企业微信拒绝本次打卡（错误码 {result['errcode']}），请联系管理员核对打卡授权与规则。")
 
     @sensitive_variables()
     def get_scope(self):

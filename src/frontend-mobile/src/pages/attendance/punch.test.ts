@@ -26,6 +26,28 @@ beforeEach(() => {
 afterEach(() => { for (const page of pages.splice(0)) page.unmount() })
 
 describe('手机打卡', () => {
+  it('独立页面省去返回入口，阻止整页拖动和缩放，长提示仍能在卡片内滑动', async () => {
+    const page = await open()
+    expect(page.find('nav, a[href="/m/"]').exists()).toBe(false)
+    const card = page.get('.punch-card').element
+    function gesture(type: string, y = 0, fingers = 1) {
+      const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+        touches: Array.from({ length: fingers }, () => ({ clientY: y })),
+      })
+      card.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    gesture('touchstart', 100)
+    expect(gesture('touchmove', 70)).toBe(true)
+    expect(gesture('gesturestart')).toBe(true)
+    expect(gesture('dblclick')).toBe(true)
+    expect(gesture('contextmenu')).toBe(true)
+    Object.defineProperties(card, { clientHeight: { value: 300 }, scrollHeight: { value: 600 } })
+    gesture('touchstart', 100)
+    expect(gesture('touchmove', 70)).toBe(false)
+    expect(gesture('touchmove', 90)).toBe(true)
+    expect(gesture('touchmove', 60, 2)).toBe(true)
+  })
   it('点击时才定位，只提交一次，收到企微回执后显示提交成功并读取最新记录', async () => {
     let locate!: (result: typeof location) => void
     mock.position.mockImplementation(() => new Promise(resolve => { locate = resolve }))

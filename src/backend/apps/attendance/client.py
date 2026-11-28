@@ -123,6 +123,9 @@ class AttendanceClient(WeComClient):
         if result["errcode"] in (40014, 42001):
             token = self._access_token(rejected_token=token)
             result = self._post_json(endpoint, token, payload)
+        if endpoint == "checkin/getcheckinoption" and result["errcode"] == 48002:
+            raise WeComError("PUNCH_RULE_PERMISSION_DENIED",
+                             "企微应用无权读取打卡规则，请管理员将 ERP 应用加入「打卡 → 可调用接口的应用」。")
         _check_attendance_result(result)
         return result
 
@@ -131,13 +134,14 @@ class AttendanceClient(WeComClient):
         # https://developer.work.weixin.qq.com/document/path/90263
         result = self._authenticated_read("checkin/getcheckinoption", {"datetime": midnight, "useridlist": [user_id]})
         members = _object_array(result, "info")
+        rule_help = "如果今天需要上班，请联系考勤管理员核对工作日或排班，以及你是否在打卡人员名单内。"
         if not members:
-            return "", [], "企业微信没有返回你今天的打卡规则，请联系管理员。"
+            return "", [], "今天没有可用的打卡规则。" + rule_help
         if len(members) != 1 or not _valid_text(members[0].get("userid"), 64) or members[0]["userid"].lower() != user_id.lower():
             raise _error()
         group = members[0].get("group")
-        if group is None:
-            return "", [], "企业微信没有返回你今天的打卡规则，请联系管理员。"
+        if group is None or group == {}:
+            return "", [], "企业微信返回了你的成员账号，但未提供今天所属的打卡规则。" + rule_help
         if not isinstance(group, dict) or not _text(group.get("groupname", "")):
             raise _error()
         locations = []

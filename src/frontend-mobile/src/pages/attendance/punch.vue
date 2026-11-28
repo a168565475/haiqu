@@ -7,6 +7,8 @@ import { isWeComBrowser, startWeComLogin } from '@/utils/wecom'
 import { getCurrentPunchLocation } from '@/utils/wecomLocation'
 
 const inWeCom = isWeComBrowser()
+const card = ref<HTMLElement>()
+let lastTouchY = 0
 const status = ref<PunchStatus>()
 const receipt = ref<PunchReceipt>()
 const phase = ref<'loading' | 'ready' | 'locating' | 'submitting'>('loading')
@@ -38,6 +40,21 @@ const buttonLabel = computed(() => {
   if (refreshRequired.value) return '重新核对'
   return '上下班打卡'
 })
+
+function containDrag(event: TouchEvent) {
+  const point = event.touches[0]
+  const panel = card.value
+  if (!point || !panel) return
+  const delta = point.clientY - lastTouchY
+  lastTouchY = point.clientY
+  // 旧版企微 WebView 不支持 overscroll-behavior，边缘继续拖动会拉动整个页面。
+  if (event.touches.length > 1 || !panel.contains(event.target as Node)
+    || panel.scrollHeight <= panel.clientHeight
+    || (delta > 0 && panel.scrollTop <= 0)
+    || (delta < 0 && panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 1)) {
+    event.preventDefault()
+  }
+}
 
 function reportError(error: unknown) {
   message.value = errorMessage(error)
@@ -99,9 +116,9 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
 </script>
 
 <template>
-  <main class="punch-page">
-    <nav><a href="/m/" aria-label="返回 ERP 首页">返回</a></nav>
-    <section class="punch-card" aria-label="上下班打卡">
+  <main class="punch-page" @touchstart.passive="lastTouchY = $event.touches[0]?.clientY ?? 0"
+    @touchmove="containDrag" @gesturestart.prevent @gesturechange.prevent @dblclick.prevent @contextmenu.prevent>
+    <section ref="card" class="punch-card" aria-label="上下班打卡">
       <header class="location-header">
         <div class="map-wash" aria-hidden="true"></div>
         <div class="map-pin" aria-hidden="true"><span>{{ status?.employee_name?.slice(-1) || '⌖' }}</span></div>
@@ -126,10 +143,9 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
 </template>
 
 <style scoped>
-.punch-page { display: flex; flex-direction: column; width: 100%; max-width: 640px; min-height: 100vh; min-height: 100dvh; margin: 0 auto; padding: env(safe-area-inset-top) clamp(10px, 2.8vw, 16px) max(24px, env(safe-area-inset-bottom)); color: #17191b; background: #edeff4; }
-.punch-page nav { display: flex; align-items: center; min-height: 52px; }
-.punch-page nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; color: #17191b; text-decoration: none; }
-.punch-card { isolation: isolate; position: relative; flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 410px; border-radius: 12px; text-align: center; background: #fff; box-shadow: 0 4px 14px #38435106; }
+.punch-page { position: fixed; inset: 0; display: flex; flex-direction: column; width: 100%; max-width: 640px; height: 100%; height: 100dvh; margin: 0 auto; padding: max(10px, env(safe-area-inset-top)) clamp(10px, 2.8vw, 16px) max(16px, env(safe-area-inset-bottom)); overflow: hidden; overscroll-behavior: none; touch-action: pan-y; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; color: #17191b; background: #edeff4; }
+.punch-card { isolation: isolate; position: relative; flex: 1; display: flex; flex-direction: column; overflow: hidden auto; overscroll-behavior: none; touch-action: pan-y; min-height: 0; border-radius: 12px; text-align: center; background: #fff; box-shadow: 0 4px 14px #38435106; }
+.punch-card > * { flex-shrink: 0; }
 .location-header { position: relative; isolation: isolate; padding: 36px 14px 14px; }
 .map-wash { position: absolute; z-index: -1; inset: 0 0 auto; height: 104px; pointer-events: none; background: linear-gradient(0deg, #fff 0%, #ffffffa1 30%, transparent 95%), linear-gradient(130deg, transparent 21%, #e3e7dd 21.3%, #fff 21.6% 23%, #e3e7dd 23.4%, transparent 23.7%), linear-gradient(73deg, transparent 55%, #e1e8e7 55.5%, #fff 56% 58%, #e1e8e7 58.3%, transparent 58.8%), repeating-linear-gradient(151deg, transparent 0 24px, #ffffffd1 25px 28px, transparent 30px 54px), repeating-linear-gradient(80deg, #f0f2e9 0 42px, #fff 43px 47px, #ebf0f2 48px 82px); }
 .map-pin { position: relative; display: grid; place-items: center; width: 44px; height: 44px; margin: 0 auto 19px; background: #fff; border: 1px solid #e0e4df; border-radius: 50%; filter: drop-shadow(0 3px 4px #344a3b16); }

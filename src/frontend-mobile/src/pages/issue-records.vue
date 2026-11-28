@@ -93,7 +93,7 @@ onBeforeUnmount(() => { active = false; generation += 1 })
           <div class="record-heading"><h2>{{ detail.production_task?.task_number || '生产任务单号未记录' }}</h2><VanTag plain :type="statusType(detail.status)">{{ statusLabels[detail.status] || detail.status_display }}</VanTag></div>
           <h3>{{ detail.product?.product_name || '产品未记录' }}</h3>
           <p class="muted">{{ detail.product?.product_number }} · {{ detail.product?.specification_display || detail.product?.specification || '规格未记录' }}</p>
-          <dl class="record-fields"><dt>领料单号</dt><dd>{{ detail.issue_number }}</dd><dt>车间</dt><dd>{{ detail.workshop?.name || '未记录' }}</dd><dt>领料人</dt><dd>{{ detail.recipient?.name || '未记录' }}</dd><dt>领料时间</dt><dd>{{ dateText(detail.issue_at) }}</dd><dt>申请人</dt><dd>{{ detail.created_by.name }}</dd><dt>提交时间</dt><dd>{{ dateText(detail.submitted_at) }}</dd><dt>发料时间</dt><dd>{{ dateText(detail.issued_at) }}</dd></dl>
+          <dl class="record-fields"><dt>领料单号</dt><dd>{{ detail.issue_number }}</dd><dt>车间</dt><dd>{{ detail.workshop?.name || '未记录' }}</dd><template v-if="detail.reference_set_count != null"><dt>本次参考数量</dt><dd>{{ detail.reference_set_count }} {{ detail.product?.unit }}</dd></template><dt>领料人</dt><dd>{{ detail.recipient?.name || '未记录' }}</dd><dt>领料时间</dt><dd>{{ dateText(detail.issue_at) }}</dd><dt>申请人</dt><dd>{{ detail.created_by.name }}</dd><dt>提交时间</dt><dd>{{ dateText(detail.submitted_at) }}</dd><dt>发料时间</dt><dd>{{ dateText(detail.issued_at) }}</dd></dl>
           <p v-if="detail.remark" class="record-remark">备注：{{ detail.remark }}</p>
         </section>
         <div v-if="detail.status === 'RETURNED'" class="error-panel" role="alert"><b>仓库退回原因</b><p>{{ returnReason || '未记录退回说明，请联系仓库。' }}</p></div>
@@ -150,7 +150,7 @@ onBeforeUnmount(() => { active = false; generation += 1 })
 .record-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--mobile-border); font-size: 13px; }
 .record-footer .muted { font-variant-numeric: tabular-nums; }
 .record-button .view-detail { color: var(--mobile-primary); font-size: 14px; font-weight: 500; }
-.record-fields { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: 12px 14px; margin: 18px 0 0; padding-top: 16px; border-top: 1px solid var(--mobile-border); font-size: 16px; line-height: 1.5; }
+.record-fields { display: grid; grid-template-columns: minmax(5em, max-content) minmax(0, 1fr); gap: 12px 14px; margin: 18px 0 0; padding-top: 16px; border-top: 1px solid var(--mobile-border); font-size: 16px; line-height: 1.5; }
 .record-fields dt { color: var(--mobile-muted); }
 .record-fields dd { min-width: 0; margin: 0; color: var(--mobile-text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .record-overview .record-remark { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--mobile-border); font-size: 14px; }

@@ -4,7 +4,7 @@ import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import BomAttributesTooltip from '@/components/common/BomAttributesTooltip.vue'
 import type { MaterialRequirement, MaterialIssueBatch } from '@/types/materialIssue'
 import { decimalUnits } from '@/utils/outsourcingQuantities'
-import { isRawIssuePipe, issueLineQuantityText, issuePipeLengthText, issuePipePlan, issueQuantityError, issueQuantityText, issueQuantityUnit } from '@/utils/materialIssueQuantities'
+import { isRawIssuePipe, issueLineQuantityText, issuePipeLengthText, issuePipePlan, issueQuantityError, issueQuantityText, issueQuantityUnit, issueSelectedQuantityError, issueSetQuantity } from '@/utils/materialIssueQuantities'
 import { materialAttributeFields } from '@/utils/materialAttributes'
 
 const props = withDefaults(defineProps<{
@@ -14,10 +14,13 @@ const props = withDefaults(defineProps<{
   showSemiPartition?: boolean
   showPipeDeductionColumns?: boolean
   pipeInRoots?: boolean
+  useReferenceSets?: boolean
+  referenceSets?: number | null
 }>(), {
   showSemiPartition: true,
   showPipeDeductionColumns: true,
   pipeInRoots: false,
+  referenceSets: null,
 })
 const picker = ref<'RAW' | 'SEMI'>('RAW')
 const visible = ref(false)
@@ -102,19 +105,29 @@ function completeSelection() {
       if (id in props.selected) remove(row)
       continue
     }
-    if (props.selected[id] === undefined || props.selected[id] === '') props.selected[id] = '0'
+    if (props.useReferenceSets) {
+      if (!(id in props.selected)) props.selected[id] = issueSetQuantity(row, props.referenceSets) ?? ''
+    } else if (!props.selected[id]) props.selected[id] = '0'
   }
   visible.value = false
 }
 function remove(row: MaterialRequirement) { delete props.selected[row.requirement_id]; delete props.allocations[row.requirement_id] }
 function plan(row: MaterialRequirement) { return issuePipePlan(props.selected[row.requirement_id] || '', row) }
-function quantityRuleError(row: MaterialRequirement) {
-  const value = String(props.selected[row.requirement_id] ?? '').trim()
-  if (!value) return ''
-  const amount = decimalUnits(value)
-  if (amount === 0n) return ''
-  return issueQuantityError(value, row, props.pipeInRoots)
-}
+const quantityErrors = computed(() => {
+  const errors: Record<string, string> = {}
+  const rows = [...raw.value, ...semi.value]
+  for (const row of rows) {
+    const value = props.selected[row.requirement_id]?.trim()
+    if (!value || decimalUnits(value) === 0n) continue
+    errors[row.requirement_id] = props.useReferenceSets
+      ? issueSelectedQuantityError(value, row, rows, props.selected, false, true)
+      : issueQuantityError(value, row, props.pipeInRoots)
+  }
+  return errors
+})
+const quantityRuleError = (row: MaterialRequirement) => quantityErrors.value[row.requirement_id] || ''
+const quantityPlaceholder = (row: MaterialRequirement) =>
+  props.useReferenceSets && props.referenceSets && row.quantity_per_set == null ? '缺单套用量，手填' : ''
 function zoneNames(row: MaterialRequirement) {
   return [...new Set(row.warehouse_zones || [])]
 }
@@ -128,7 +141,13 @@ function remainder(row: MaterialRequirement) {
 <template>
   <div class="issue-partitions" @keydown.down="focusNextQuantity">
     <section class="mi-surface partition" data-testid="raw-partition">
-      <header><div><h2>原材料领料</h2><span v-if="pipeInRoots && pipeRows.length">管材按整根领取</span><span v-else-if="showPipeDeduction">管材按支申请，按整根扣库</span></div><ElButton @click="open('RAW')">＋ 添加原材料</ElButton></header>
+      <header>
+        <div><h2>原材料领料</h2><span v-if="pipeInRoots && pipeRows.length">管材按整根领取</span><span v-else-if="showPipeDeduction">管材按支申请，按整根扣库</span></div>
+        <div class="raw-actions">
+          <ElButton @click="open('RAW')">＋ 添加原材料</ElButton>
+          <slot name="order-quantity" />
+        </div>
+      </header>
       <ElTable class="erp-table-editor scroll-actions-table" :data="raw" border empty-text="请选择本产品、本车间的原材料" row-key="requirement_id">
          <ElTableColumn label="品名" min-width="150" show-overflow-tooltip><template #default="{ row }"><BomAttributesTooltip :fields="attributeFields(row)" :hide-keys="tooltipKeys">{{ row.material_name }}</BomAttributesTooltip></template></ElTableColumn>
          <ElTableColumn label="部位" min-width="130" show-overflow-tooltip><template #default="{ row }"><BomAttributesTooltip :fields="attributeFields(row)" :hide-keys="tooltipKeys">{{ partNames(row) }}</BomAttributesTooltip></template></ElTableColumn>
@@ -146,7 +165,7 @@ function remainder(row: MaterialRequirement) {
         <ElTableColumn label="本订单待审核" width="120" align="center"><template #default="{ row }">{{ rawQuantity(row, row.pending_issue_quantity || '0') }}</template></ElTableColumn>
         <ElTableColumn label="本次可领" width="110" align="center"><template #default="{ row }">{{ rawQuantity(row, row.max_issue_quantity) }}</template></ElTableColumn>
         <ElTableColumn label="库区" min-width="105" show-overflow-tooltip><template #default="{ row }">{{ zoneNames(row).join('、') || '—' }}</template></ElTableColumn>
-        <ElTableColumn label="申请数量" width="160" align="center" :fixed="showPipeDeduction ? false : 'right'"><template #default="{ row }"><ElTooltip :visible="Boolean(quantityRuleError(row))" placement="bottom" effect="light" popper-class="material-issue-rule-tooltip" :show-after="0" :hide-after="0" :teleported="true"><template #content><span role="alert">{{ quantityRuleError(row) }}</span></template><ElInput v-model="selected[row.requirement_id]" class="quantity-input" :class="{ 'is-rule-error': Boolean(quantityRuleError(row)) }" :aria-invalid="Boolean(quantityRuleError(row))" :aria-label="`${name(row)}申请数量`" :inputmode="rootPipe(row) ? 'numeric' : undefined"><template v-if="rootPipe(row)" #suffix>根</template></ElInput></ElTooltip></template></ElTableColumn>
+        <ElTableColumn label="申请数量" width="160" align="center" :fixed="showPipeDeduction ? false : 'right'"><template #default="{ row }"><ElTooltip :visible="useReferenceSets ? undefined : Boolean(quantityRuleError(row))" :disabled="!quantityRuleError(row)" placement="bottom" effect="light" popper-class="material-issue-rule-tooltip" :show-after="0" :hide-after="0" :teleported="true"><template #content><span role="alert">{{ quantityRuleError(row) }}</span></template><ElInput v-model="selected[row.requirement_id]" class="quantity-input" :placeholder="quantityPlaceholder(row)" :class="{ 'is-rule-error': Boolean(quantityRuleError(row)) }" :aria-invalid="Boolean(quantityRuleError(row))" :aria-label="`${name(row)}申请数量`" :inputmode="rootPipe(row) ? 'numeric' : undefined"><template v-if="rootPipe(row)" #suffix>根</template></ElInput></ElTooltip></template></ElTableColumn>
         <ElTableColumn v-if="showPipeDeduction" label="每根切割" width="110"><template #default="{ row }">{{ isRawIssuePipe(row) ? `${row.conversion_snapshot?.pieces_per_bar} 支` : '—' }}</template></ElTableColumn>
         <ElTableColumn v-if="showPipeDeduction" label="预计扣根数" width="115"><template #default="{ row }">{{ isRawIssuePipe(row) ? `${plan(row).bars} 根` : '—' }}</template></ElTableColumn>
         <ElTableColumn label="操作" width="72" fixed="right"><template #default="{ row }"><ElButton link type="danger" @click="remove(row)">移除</ElButton></template></ElTableColumn>
@@ -171,7 +190,7 @@ function remainder(row: MaterialRequirement) {
         <ElTableColumn v-if="!hasPublicSemi" label="合格库存" width="130"><template #default="{ row }">{{ issueQuantityText(row.available_stock) }} {{ row.unit }}</template></ElTableColumn>
         <ElTableColumn v-if="hasPublicSemi" label="本次可领" width="110"><template #default="{ row }">{{ issueQuantityText(row.source_kind === 'CUTTING_DIRECT' ? row.direct_available_quantity : row.max_issue_quantity) }} {{ row.unit }}</template></ElTableColumn>
         <ElTableColumn :label="hasPublicSemi ? '预计库存结余' : '预计结余'" width="130"><template #default="{ row }">{{ remainder(row) }} {{ row.source_kind === 'CUTTING_DIRECT' ? '' : row.unit }}</template></ElTableColumn>
-        <ElTableColumn label="申请数量" width="160" align="center" :fixed="showPipeDeduction ? false : 'right'"><template #default="{ row }"><ElTooltip :visible="Boolean(quantityRuleError(row))" placement="bottom" effect="light" popper-class="material-issue-rule-tooltip" :show-after="0" :hide-after="0" :teleported="true"><template #content><span role="alert">{{ quantityRuleError(row) }}</span></template><ElInput v-model="selected[row.requirement_id]" class="quantity-input" :class="{ 'is-rule-error': Boolean(quantityRuleError(row)) }" :aria-invalid="Boolean(quantityRuleError(row))" :aria-label="`${row.material_name}半成品申请数量`" inputmode="numeric"><template #suffix>{{ row.unit }}</template></ElInput></ElTooltip></template></ElTableColumn>
+        <ElTableColumn label="申请数量" width="160" align="center" :fixed="showPipeDeduction ? false : 'right'"><template #default="{ row }"><ElTooltip :visible="useReferenceSets ? undefined : Boolean(quantityRuleError(row))" :disabled="!quantityRuleError(row)" placement="bottom" effect="light" popper-class="material-issue-rule-tooltip" :show-after="0" :hide-after="0" :teleported="true"><template #content><span role="alert">{{ quantityRuleError(row) }}</span></template><ElInput v-model="selected[row.requirement_id]" class="quantity-input" :placeholder="quantityPlaceholder(row)" :class="{ 'is-rule-error': Boolean(quantityRuleError(row)) }" :aria-invalid="Boolean(quantityRuleError(row))" :aria-label="`${row.material_name}半成品申请数量`" inputmode="numeric"><template #suffix>{{ row.unit }}</template></ElInput></ElTooltip></template></ElTableColumn>
         <ElTableColumn label="操作" width="72" fixed="right"><template #default="{ row }"><ElButton link type="danger" @click="remove(row)">移除</ElButton></template></ElTableColumn>
       </ElTable>
     </section>
@@ -216,7 +235,7 @@ function remainder(row: MaterialRequirement) {
         </template>
       </ElTable>
       </div>
-      <template #footer><span class="picker-tip">只需选择物料并填写领取数量，系统按合格可用库存自动分配。</span><ElButton type="primary" @click="completeSelection">{{ picker === 'SEMI' ? '加入本次领料' : '完成选择' }}</ElButton></template>
+      <template #footer><span v-if="!useReferenceSets" class="picker-tip">只需选择物料并填写领取数量，系统按合格可用库存自动分配。</span><ElButton type="primary" @click="completeSelection">{{ picker === 'SEMI' ? '加入本次领料' : '完成选择' }}</ElButton></template>
     </AppWindowDialog>
   </div>
 </template>
@@ -226,6 +245,7 @@ function remainder(row: MaterialRequirement) {
 .partition { overflow: hidden; background: var(--erp-color-subtle); border: 1px solid var(--erp-color-border); border-radius: 6px; }
 .partition header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; gap: 16px; }
 .partition header > div { display: flex; align-items: baseline; gap: 18px; }
+.partition header > .raw-actions { align-items: center; flex-wrap: wrap; gap: 12px; }
 h2 { margin: 0; font-size: 18px; color: var(--erp-color-text-primary); }
 .partition header span, .partition-note, .picker-tip { font-size: 12px; color: var(--erp-color-text-secondary); }
 .partition-note { padding: 12px 18px; background: var(--erp-color-subtle); border-top: 1px solid var(--erp-color-border-subtle); line-height: 20px; }

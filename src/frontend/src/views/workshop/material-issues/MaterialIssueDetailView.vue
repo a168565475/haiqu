@@ -222,6 +222,7 @@ onMounted(load)
               <label><span>产品</span><b>{{ issue.product?.product_number }} · {{ issue.product?.product_name }}</b></label>
               <label><span>领料车间</span><b>{{ issue.workshop?.name || '—' }}</b></label>
               <label><span>订单数量</span><b>{{ numberText(issue.product?.quantity) }} {{ issue.product?.unit || '' }}</b></label>
+              <label v-if="issue.reference_set_count != null"><span>本次参考数量</span><b>{{ issue.reference_set_count }} {{ issue.product?.unit }}</b></label>
             </div>
             <div class="field-column">
               <label><span>领料人</span><b>{{ issue.recipient?.name || '—' }}</b></label>

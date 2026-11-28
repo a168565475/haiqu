@@ -16,7 +16,7 @@ from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.files.models import BusinessFile, USABLE_FILE_SCAN_STATUSES
 from apps.boms.material_attributes import bom_attribute_fields, merge_bom_attribute_fields, override_bom_attribute
-from apps.boms.models import BomLine
+from apps.boms.models import Bom, BomLine
 from apps.inventory.models import MaterialStockBalance, MaterialStockQuality, SemiFinishedStockBalance
 from apps.organizations.models import Employee
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct, ProductionTaskStatus
@@ -26,7 +26,7 @@ from apps.workshop_config.selectors import active_employees
 
 from ..material_flow import pipe_requirement_rows, ordinary_pending_stock_quantities, ordinary_available_stock
 from ..models import MaterialIssueStatus, OrderMaterialRequirement
-from ..requirements import build_requirement_specs, product_material_usage
+from ..requirements import build_requirement_specs, issue_set_usage, product_material_usage
 from ..scopes import (
     WORKSHOP_MATERIAL_SECTION_CODES,
     filter_blockers_for_scope,
@@ -121,6 +121,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         response["ETag"] = etag_for_instance(issue)
         return response
 
+    @extend_schema(request=MaterialIssueWriteSerializer)
     def create(self, request):
         serializer = MaterialIssueWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -133,6 +134,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         response["ETag"] = etag_for_instance(issue)
         return response
 
+    @extend_schema(request=MaterialIssueWriteSerializer)
     def partial_update(self, request, pk=None):
         current = get_object_or_404(accessible_material_issues(request), pk=pk)
         serializer = MaterialIssueWriteSerializer(instance=current, data=request.data, partial=True)
@@ -335,7 +337,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         task = get_object_or_404(accessible_production_tasks(request), pk=task_id)
         if not task.products.filter(pk=product_line_id).exists():
             raise ValidationError({"product_line_id": "所选产品不属于该生产订单。"})
-        get_object_or_404(filter_task_products(task.products.all(), request, code), pk=product_line_id)
+        product = get_object_or_404(filter_task_products(task.products.all(), request, code), pk=product_line_id)
         workshop = get_object_or_404(Workshop.objects.filter(status=RecordStatus.ACTIVE), pk=workshop_id)
         from apps.inventory.public_stock_mode import public_issues_enabled
         public_stock = public_issues_enabled()
@@ -370,6 +372,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         from ..scopes import cutting_source_line_ids, raw_line_allowed_for_plan, semi_plan_category, visible_new_issue_requirements
         cutting_sources = cutting_source_line_ids(product_line_id)
         source_plan_category = semi_plan_category(workshop.name, plan_category)
+        use_set_count = source_plan_category in {"SEWING", "ASSEMBLY"}
         external_supply_ids = {str(pk) for pk in BomLine.objects.filter(
             section__bom__product_line_id=product_line_id, section__bom__archived_at__isnull=True,
             raw_values__purchase_required=False,
@@ -416,9 +419,9 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
             if str(spec["id"]) not in saved_raw_requirements:
                 order_contributions = [item for item in order_contributions if item["bom_line"].purchase_required]
             contributions = [item for item in order_contributions if item["product_line"].pk == product_line_id]
-            if not any(raw_line_allowed_for_plan(
-                    item['bom_line'].pk, spec['section_code'], source_plan_category, cutting_sources)
-                    for item in contributions):
+            plan_lines = [item["bom_line"] for item in contributions if raw_line_allowed_for_plan(
+                item["bom_line"].pk, spec["section_code"], source_plan_category, cutting_sources)]
+            if not plan_lines:
                 continue
             current = existing.get(spec["id"])
             internal = current.internal_issued_quantity if current else 0
@@ -452,6 +455,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
                     "color": material.color.color_name if material.color_id else material.color_snapshot,
                     "unit": spec["unit"].unit_name,
                     "required_quantity": str(required),
+                    **(issue_set_usage(plan_lines, spec["unit"]) if use_set_count else {}),
                     "internal_issued_quantity": str(internal),
                     "outsourcing_issued_quantity": str(outsourcing),
                     "pending_issue_quantity": str(pending),
@@ -469,10 +473,15 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         if "PROFILE" in allowed_section_codes:
             pipe_rows, pipe_blockers = pipe_requirement_rows(task.pk, product_line_id,
                 exclude_issue_id=exclude_issue_id, public_stock=public_stock)
-            rows.extend(row for row in pipe_rows if is_visible_bom_source(row))
+            for row in pipe_rows:
+                if is_visible_bom_source(row):
+                    if use_set_count:
+                        row["quantity_per_set"] = str(row["conversion_snapshot"]["pieces_per_product"])
+                    rows.append(row)
             blockers.extend(pipe_blockers)
         from ..catalog_requirements import catalog_requirement_rows
-        catalog_rows, catalog_blockers = catalog_requirement_rows(task.pk, product_line_id, exclude_issue_id=exclude_issue_id)
+        catalog_rows, catalog_blockers = catalog_requirement_rows(task.pk, product_line_id,
+            exclude_issue_id=exclude_issue_id, use_set_count=use_set_count)
         blockers.extend(item for item in catalog_blockers if item["section_code"] in allowed_section_codes)
         catalog_rows = [row for row in catalog_rows if row["section_code"] in allowed_section_codes and is_visible_bom_source(row)
             and raw_line_allowed_for_plan(_uuid(row['conversion_snapshot']['bom_line_id'], 'bom_line_id'),
@@ -508,6 +517,13 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
                 quantity__gt=0,
             ).order_by("completed_craft__name", "bom_line__line_number", "zone__zone_name", "id")
         semi_balances = list(semi_balances)
+        current_components = {}
+        if semi_balances and use_set_count:
+            latest = Bom.objects.filter(product_line_id=product_line_id, archived_at__isnull=True).order_by("-version_number", "-id").first()
+            if latest and latest.status == "VERIFIED" and latest.order_quantity == product.quantity:
+                identities = {balance.bom_line.component_identity for balance in semi_balances}
+                for line in BomLine.objects.filter(section__bom=latest, component_identity__in=identities).select_related("section", "parent_part"):
+                    current_components[line.component_identity] = line if line.component_identity not in current_components else None
         _, pending_semi = pending_issue_quantities(
             semi_balance_ids=[item.pk for item in semi_balances], exclude_issue_id=exclude_issue_id)
         # 半成品领料按“部位 + 已完成工艺 + 颜色 + 单位 + 库区”聚合，前端不暴露回货批次；
@@ -565,6 +581,9 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
                     for row in item["balances"]
                 ],
             })
+            if use_set_count:
+                current = current_components.get(component.component_identity)
+                rows[-1].update(issue_set_usage([current] if current else [], balance.unit, semi=True))
         if not issue_id:
             rows = visible_new_issue_requirements(rows, source_plan_category)
         return Response({"data": {"source_revision_hash": revision_hash, "items": rows, "blockers": blockers}})

@@ -32,15 +32,7 @@ onUnmounted(() => {
 <template>
   <van-config-provider theme="light">
     <router-view v-slot="{ Component, route }">
-      <a v-if="route.path === '/'" href="/m/attendance/punch" class="home-punch-entry">
-        <span>上下班打卡</span><span aria-hidden="true">›</span>
-      </a>
       <component :is="Component" :key="`${auth.generation}:${route.path}`" />
     </router-view>
   </van-config-provider>
 </template>
-
-<style scoped>
-.home-punch-entry { display: flex; align-items: center; justify-content: space-between; min-height: 46px; max-width: 640px; margin: 0 auto; padding: 0 20px; background: var(--mobile-surface); border-bottom: 1px solid var(--mobile-border); color: var(--mobile-text); font-weight: 600; text-decoration: none; }
-.home-punch-entry span:last-child { color: var(--mobile-muted); font-size: 22px; }
-</style>

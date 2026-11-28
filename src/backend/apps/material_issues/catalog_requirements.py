@@ -134,9 +134,10 @@ def catalog_issue_line_values(requirement):
         conversion_snapshot={**requirement.conversion_snapshot, "source_revision_hash": requirement.source_revision_hash})
 
 
-def catalog_requirement_rows(task_id, product_id, *, exclude_issue_id=None):
+def catalog_requirement_rows(task_id, product_id, *, exclude_issue_id=None, use_set_count=False):
     from .models import MaterialIssue, MaterialIssueLine
     from .public_issue_services import _pool, public_issue_quantity_context, public_line_quantities
+    from .requirements import issue_set_usage
 
     specs, blockers = catalog_requirement_specs(task_id, product_id)
     existing = {row.pk: row for row in OrderMaterialRequirement.objects.filter(pk__in=[spec["id"] for spec in specs])}
@@ -154,13 +155,14 @@ def catalog_requirement_rows(task_id, product_id, *, exclude_issue_id=None):
         line = MaterialIssueLine(issue=issue, requested_quantity=1, section_code_snapshot=spec["section_code"], **catalog_issue_line_values(current))
         lines.append(line)
     context = public_issue_quantity_context(issue, lines=lines, exclude_issue_id=exclude_issue_id)
-    for line in lines:
+    for spec, line in zip(specs, lines, strict=True):
         rows.append({"requirement_id": str(line.requirement_id), "stock_item_id": str(line.material_catalog_id),
             "material_catalog_id": str(line.material_catalog_id), "material_selection_snapshot": line.material_selection_snapshot,
             "line_type": "RAW", "section_code": line.section_code_snapshot, "material_number": "",
             "material_name": line.material_name_snapshot, "specification": line.specification_snapshot,
             "color": line.color_snapshot, "unit": line.unit_snapshot, "part_names": [line.material_name_snapshot],
             "bom_attributes": line.conversion_snapshot["bom_attributes"],
+            **(issue_set_usage([spec["line"]], spec["unit"]) if use_set_count else {}),
             "conversion_snapshot": line.conversion_snapshot, "batch_candidates": [], "validation_errors": [],
             "warehouse_zones": list(dict.fromkeys(f"{balance.zone.warehouse.warehouse_name} / {balance.zone.zone_name}"
                 for balance in context["balances"].get(_pool(line), []))),

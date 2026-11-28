@@ -9,6 +9,7 @@ from apps.sales_orders.presentation import specification_display
 
 from ..material_flow import line_stock, line_flow_data, legacy_pending_stock, legacy_line_stock_quantities
 from ..models import MaterialIssue, MaterialIssueAction, MaterialIssueStatus
+from ..scopes import issue_plan_category
 
 
 QUANTITY_SNAPSHOT_FIELDS = (
@@ -75,6 +76,10 @@ class MaterialIssueWriteSerializer(serializers.Serializer):
     workshop_id = serializers.UUIDField(required=False, allow_null=True)
     recipient_workshop_employee_id = serializers.UUIDField(required=False, allow_null=True)
     issue_at = serializers.DateTimeField(required=False, allow_null=True)
+    reference_set_count = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=2147483647,
+        help_text="车缝、装配领料的参考套数。库存按明细申请数量审核和出库。",
+    )
     remark = serializers.CharField(required=False, allow_blank=True, max_length=2000)
     lines = MaterialIssueLineWriteSerializer(many=True, required=False)
 
@@ -85,6 +90,10 @@ class MaterialIssueWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError({"schedule_product_id": "生产领料必须从作业计划发起。"})
         if self.instance is None and "plan_category" not in attrs:
             raise serializers.ValidationError({"plan_category": "生产领料必须携带作业计划类型。"})
+        if attrs.get("reference_set_count") is not None:
+            category = issue_plan_category(self.instance) if self.instance is not None else attrs["plan_category"]
+            if category not in {"SEWING", "ASSEMBLY"}:
+                raise serializers.ValidationError({"reference_set_count": "仅车缝和装配领料可填写参考套数。"})
         return attrs
 
 
@@ -245,7 +254,16 @@ class MaterialIssueReadSerializer(serializers.Serializer):
                     }
                 )
         events = []
+        header = {}
         if include_detail:
+            history = sorted(issue.audit_events.all(), key=lambda item: (item.created_at, item.pk))
+            created = next((event for event in history if event.action == MaterialIssueAction.CREATED), None)
+            header["plan_category"] = (created.snapshot.get("plan_source") or {}).get("plan_category") if created else None
+            # 参考套数随单据版本保存。旧客户端的局部编辑可能仅更新明细，显式清空则保留 null。
+            header["reference_set_count"] = next(
+                (event.snapshot["reference_set_count"] for event in reversed(history) if "reference_set_count" in event.snapshot),
+                None,
+            )
             events = [
                 {
                     "id": str(event.pk),
@@ -256,7 +274,7 @@ class MaterialIssueReadSerializer(serializers.Serializer):
                     "reason": event.reason,
                     "created_at": event.created_at,
                 }
-                for event in sorted(issue.audit_events.all(), key=lambda item: (item.created_at, item.pk))
+                for event in history
             ]
         task = issue.production_task
         product = issue.product_line
@@ -290,6 +308,7 @@ class MaterialIssueReadSerializer(serializers.Serializer):
                 else None
             ),
             "issue_at": issue.issue_at,
+            **header,
             "remark": issue.remark,
             "source_revision_hash": issue.source_revision_hash,
             "line_count": len(lines) if include_detail else issue.lines.count(),

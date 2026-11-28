@@ -4,6 +4,26 @@ import type { MaterialRequirement } from '@/types/materialIssue'
 
 type IssueQuantityRow = Pick<MaterialRequirement, 'line_type' | 'unit' | 'conversion_snapshot'>
 
+function scaledQuantityText(amount: bigint) {
+  return issueQuantityText(`${amount / 10000n}.${String(amount % 10000n).padStart(4, '0')}`)
+}
+
+export function issueSetQuantity(row: Pick<MaterialRequirement, 'quantity_per_set' | 'packaging_sets_per_unit'>, sets: number | null): string | null {
+  if (sets === null || !row.quantity_per_set || !/^\d+(?:\.\d+)?$/.test(row.quantity_per_set)) return null
+  const count = BigInt(sets)
+  const [whole, fraction = ''] = row.quantity_per_set.split('.')
+  const scale = 10n ** BigInt(fraction.length)
+  // 单耗可超过四位小数，先按原精度乘套数，再按申请数量精度取舍。
+  let quantity = (BigInt(whole + fraction) * count * 10000n + scale / 2n) / scale
+  // 同一物料的多条包装 BOM 各自取整，才能满足每条包装要求。
+  for (const capacity of row.packaging_sets_per_unit || []) {
+    const perPack = decimalUnits(capacity)
+    if (!perPack) return null
+    quantity += ((count * 10000n + perPack - 1n) / perPack) * 10000n
+  }
+  return scaledQuantityText(quantity)
+}
+
 export function isRawIssuePipe(row: IssueQuantityRow) {
   return row.line_type === 'RAW' && row.conversion_snapshot?.kind === 'PIPE'
 }
@@ -69,11 +89,10 @@ export function issueOrderOverages(rows: MaterialRequirement[], selected: Record
     if (total) total.requested += requested
     else totals.set(key, { row, requested, remaining })
   }
-  const format = (amount: bigint) => issueQuantityText(`${amount / 10000n}.${String(amount % 10000n).padStart(4, '0')}`)
   return [...totals.values()].filter(item => item.requested > item.remaining).map(({ row, requested, remaining }) => {
     const part = row.conversion_snapshot?.public_bom_snapshot?.line?.part_name || row.conversion_snapshot?.part_name || row.part_names?.join('、')
     const name = [...new Set([row.material_name, part, row.specification, row.line_type === 'RAW' ? row.color : ''].filter(Boolean))].join(' · ')
-    const quantity = (amount: bigint) => issueLineQuantityText(format(amount), row, pipeInRoots, true)
+    const quantity = (amount: bigint) => issueLineQuantityText(scaledQuantityText(amount), row, pipeInRoots, true)
     return `${name}\n剩余需求 ${quantity(remaining)}，本次领 ${quantity(requested)}，超出 ${quantity(requested - remaining)}`
   })
 }
@@ -91,7 +110,11 @@ export function issuePipePlan(value: string, row: MaterialRequirement) {
   return { error: '', bars, meters: pipeMeters(bars, row.conversion_snapshot?.raw_bar_length_m) }
 }
 
-export function issueQuantityError(value: string, row: MaterialRequirement, pipeInRoots = false) {
+function shortageText(needed: bigint, available: bigint, unit: string) {
+  return `需 ${scaledQuantityText(needed)} ${unit}，当前可领 ${scaledQuantityText(available)} ${unit}，还差 ${scaledQuantityText(needed - available)} ${unit}。`
+}
+
+export function issueQuantityError(value: string, row: MaterialRequirement, pipeInRoots = false, detailShortages = false) {
   const amount = decimalUnits(issueRequestedQuantity(value, row, pipeInRoots))
   if (amount === null || amount <= 0n) {
     return pipeInRoots && isRawIssuePipe(row) ? '请填写有效的整根数。' : '请输入大于零的数量，最多四位小数。'
@@ -106,13 +129,14 @@ export function issueQuantityError(value: string, row: MaterialRequirement, pipe
     if (pipeError) return pipeError
   }
   const maximum = decimalUnits(row.source_kind === 'CUTTING_DIRECT' ? row.direct_available_quantity : row.max_issue_quantity)
+  if (detailShortages && maximum !== null && amount > maximum) return shortageText(amount, maximum, row.unit)
   if (maximum === null || amount > maximum) return '申请数量超过当前可领上限。'
   return ''
 }
 
 export function issueSelectedQuantityError(value: string, row: MaterialRequirement,
-  requirements: MaterialRequirement[], selected: Record<string, string>, pipeInRoots = false) {
-  const error = issueQuantityError(value, row, pipeInRoots)
+  requirements: MaterialRequirement[], selected: Record<string, string>, pipeInRoots = false, detailShortages = false) {
+  const error = issueQuantityError(value, row, pipeInRoots, detailShortages)
   if (error) return error
   if (row.source_kind === 'CUTTING_DIRECT') return ''
   if (!row.stock_item_id) return ''
@@ -133,5 +157,6 @@ export function issueSelectedQuantityError(value: string, row: MaterialRequireme
       const itemCuts = isPipe && !pipeInRoots ? BigInt(item.conversion_snapshot?.pieces_per_bar || 0) : 1n
       return total + (amount !== null && amount > 0n && itemCuts > 0n ? amount / itemCuts : 0n)
     }, 0n)
-  return requested > maximum / cuts ? '相同物料的合计申请数量超过扣除占用后的可用库存。' : ''
+  if (requested <= maximum / cuts) return ''
+  return detailShortages ? `相同物料合计${shortageText(requested, maximum / cuts, isPipe ? '根' : row.unit)}` : '相同物料的合计申请数量超过扣除占用后的可用库存。'
 }

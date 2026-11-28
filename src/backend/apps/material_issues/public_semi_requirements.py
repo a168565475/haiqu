@@ -415,6 +415,9 @@ def public_semi_requirement_rows(task_id, product_id, exclude_issue_id=None, pla
                 "component_identity": str(line.component_identity), "source_revision_hash": spec["source_revision_hash"],
                 "completed_craft": spec["completed_craft"].name, "integer_required": True,
                 "whole_bar_required": False, "raw_deducted_bar_count": "0", "raw_deducted_meters": "0.00"}})
+        if plan_category in {"SEWING", "ASSEMBLY"}:
+            # _net_quantity 只含订单数乘 BOM 净单耗，不含采购余量或包装取整。
+            rows[-1]["quantity_per_set"] = format(spec["required_quantity"] / spec["bom"].order_quantity, "f")
         if plan_category == 'SEWING' and line.component_kind == 'CUT_PIECE':
             from apps.inventory.part_flow_quantities import first_output_available
             rows[-1]['direct_available_quantity'] = str(first_output_available(product_id, line,

@@ -17,7 +17,6 @@ const refreshRequired = ref(false)
 const verificationRequired = ref(false)
 const now = ref(new Date())
 const clock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-const previousTitle = document.title
 const verificationKey = 'mobile:attendance:wecom-verification'
 let timer: number | undefined
 let active = true
@@ -27,7 +26,7 @@ const site = computed(() => receipt.value
   ? locations.value.find(place => place.name === receipt.value!.location)
   : locations.value.length === 1 ? locations.value[0] : undefined)
 const title = computed(() => receipt.value?.location || site.value?.name
-  || (locations.value.length > 1 ? '可打卡地点' : '上下班打卡'))
+  || (locations.value.length > 1 ? '可打卡地点' : ''))
 const detail = computed(() => site.value?.detail || (locations.value.length > 1 ? locations.value.map(place => place.name).join('、') : ''))
 const latest = computed(() => status.value?.records.filter(record => !record.exception.includes('未打卡')).at(-1))
 const disabled = computed(() => !inWeCom || phase.value !== 'ready' || !!receipt.value || !!status.value?.blocked_reason)
@@ -107,12 +106,11 @@ async function punch() {
 }
 
 onMounted(() => {
-  document.title = '上下班打卡'
   timer = window.setInterval(() => { now.value = new Date() }, 1000)
   if (inWeCom) void refresh()
   else { phase.value = 'ready'; message.value = '请在手机企业微信中打开此页面' }
 })
-onUnmounted(() => { active = false; window.clearInterval(timer); document.title = previousTitle })
+onUnmounted(() => { active = false; window.clearInterval(timer) })
 </script>
 
 <template>
@@ -122,7 +120,7 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
       <header class="location-header">
         <div class="map-wash" aria-hidden="true"></div>
         <div class="map-pin" aria-hidden="true"><span>{{ status?.employee_name?.slice(-1) || '⌖' }}</span></div>
-        <h1>{{ title }}</h1>
+        <h1 v-if="title">{{ title }}</h1>
         <p v-if="detail" class="site-detail">{{ detail }}</p>
         <p v-if="site && !receipt" class="site-label">打卡地点</p>
       </header>

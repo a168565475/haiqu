@@ -182,8 +182,11 @@ def _record_event(
     request_hash="",
     plan_source=None,
     snapshot_extra=None,
+    header_changes=None,
 ):
     snapshot = _event_snapshot(issue)
+    if header_changes and "reference_set_count" in header_changes:
+        snapshot["reference_set_count"] = header_changes["reference_set_count"]
     if plan_source:
         snapshot["plan_source"] = plan_source
     if snapshot_extra:
@@ -450,7 +453,7 @@ def create_issue(*, validated_data, actor_employee, request=None):
             issue.full_clean(validate_unique=False)
             issue.save()
             _replace_lines(issue, line_inputs)
-            _record_event(issue, MaterialIssueAction.CREATED, actor_employee, plan_source=plan_source)
+            _record_event(issue, MaterialIssueAction.CREATED, actor_employee, plan_source=plan_source, header_changes=validated_data)
             return issue
     except IntegrityError as exc:
         existing = MaterialIssue.objects.filter(client_request_id=request_id).first()
@@ -497,7 +500,7 @@ def update_issue(*, issue_id, validated_data, actor_employee, request):
     issue.save()
     if line_inputs is not None:
         _replace_lines(issue, line_inputs)
-    _record_event(issue, MaterialIssueAction.UPDATED, actor_employee)
+    _record_event(issue, MaterialIssueAction.UPDATED, actor_employee, header_changes=validated_data)
     return issue
 
 

@@ -18,6 +18,8 @@ export interface MaterialIssueProduct {
   specification_display?: string; material?: string
 }
 export interface MaterialRequirement {
+  quantity_per_set?: string | null
+  packaging_sets_per_unit?: string[]
   component_kind?: '' | 'CUT_PIECE' | 'SEWN_PART'
   parent_part_id?: string | null
   parent_part_name?: string
@@ -84,6 +86,8 @@ export interface MaterialIssueEvent {
   actor: NamedOption; reason: string; created_at: string
 }
 export interface MaterialIssue {
+  plan_category?: string | null
+  reference_set_count?: number | null
   stock_mode?: MaterialIssueStockMode
   stock_quantities_unavailable?: boolean
   id: string; issue_number: string; status: MaterialIssueStatus; status_display: string; version: number

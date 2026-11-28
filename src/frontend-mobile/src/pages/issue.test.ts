@@ -2,11 +2,13 @@ import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import IssuePage from './issue.vue'
+import IssueRecords from './issue-records.vue'
 import { DatePicker, TimePicker, PickerGroup, Picker, showConfirmDialog } from 'vant'
 import * as api from '@/api/materialIssues'
 import type { MaterialRequirement } from '@/types/materialIssue'
 
 const mocks = vi.hoisted(() => ({
+  canCreate: true,
   route: { query: {} as Record<string, string>, fullPath: '/issue' }, replace: vi.fn(), push: vi.fn(),
   guards: {} as Record<string, (to: { path: string; query: Record<string, string> }) => Promise<boolean>>,
 }))
@@ -19,7 +21,8 @@ vi.mock('vant', async importOriginal => {
   const vant = await importOriginal<typeof import('vant')>()
   return { ...vant, showConfirmDialog: vi.fn(vant.showConfirmDialog), showDialog: vi.fn().mockResolvedValue('confirm') }
 })
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { employee: { id: 'person' } }, hasPermission: () => true }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { employee: { id: 'person' } },
+  hasPermission: (permission: string) => permission !== 'material_issues.add_materialissue' || mocks.canCreate }) }))
 vi.mock('@/utils/requestId', () => ({ createRequestId: () => 'request-one' }))
 vi.mock('@/components/WorkPage.vue', () => ({ default: { template: '<div><slot /><slot name="footer" /></div>' } }))
 vi.mock('@/api/materialIssues', () => ({
@@ -45,6 +48,7 @@ const draft = {
 }
 beforeEach(() => {
   vi.resetAllMocks()
+  mocks.canCreate = true
   mocks.route = reactive({ query: { ...ids }, fullPath: '/issue' })
   mocks.replace.mockImplementation(async ({ query }) => {
     if (await mocks.guards.update!({ path: '/issue', query })) { mocks.route.query = query; mocks.route.fullPath = `/issue?issue_id=${query.issue_id}` }
@@ -59,9 +63,34 @@ beforeEach(() => {
   vi.mocked(api.submitMaterialIssue).mockResolvedValue({ data: { ...draft, status: 'PENDING_REVIEW' }, etag: '"v2"' })
 })
 
+const materialDialogSelector = '[role="dialog"][aria-label="选择领料物料"]'
+function materialDialog() { return new DOMWrapper(document.body).get<HTMLElement>(materialDialogSelector) }
+function materialDialogVisible() {
+  const popup = new DOMWrapper(document.body).find(materialDialogSelector)
+  return popup.exists() && popup.isVisible()
+}
+async function changeMaterialTab(name: string) {
+  await materialDialog().findAll('[role="tab"]').find(tab => tab.text().includes(name))!.trigger('click')
+}
+async function openMaterialDialog(wrapper: ReturnType<typeof mount>) {
+  const button = wrapper.findAll('button').find(item => item.text() === '选择物料')!
+  await button.trigger('click')
+  return materialDialog()
+}
+async function finishSelection(action: '确认选择' | '取消') {
+  await materialDialog().findAll('button').find(button => button.text() === action)!.trigger('click')
+  await flushPromises()
+}
 async function preparedPage() {
   const wrapper = mount(IssuePage)
   await flushPromises()
+  const picker = mocks.route.query.issue_id ? await openMaterialDialog(wrapper) : materialDialog()
+  for (const tab of picker.findAll('[role="tab"]')) {
+    if (tab.attributes('disabled') !== undefined) continue
+    await tab.trigger('click')
+    for (const checkbox of picker.findAll('input[type="checkbox"]').filter(item => item.isVisible())) await checkbox.setValue(true)
+  }
+  await finishSelection('确认选择')
   await wrapper.get('input[inputmode="decimal"]').setValue('2')
   return wrapper
 }
@@ -69,6 +98,80 @@ function submitButton(wrapper: ReturnType<typeof mount>) {
   return wrapper.findAll('button').find(button => /提交领料申请|继续提交此申请|核对并继续提交/.test(button.text()))!
 }
 describe('领料申请两步保存恢复', () => {
+  it('裁剪进入即选面料，取消后正文为空，确认后按米手填', async () => {
+    mocks.route.query.plan_category = 'CUTTING'
+    vi.mocked(api.fetchMaterialIssueOptions).mockResolvedValue({
+      production_tasks: [{ id: ids.production_task_id, task_number: 'TEST-TASK', order_number: '' }],
+      workshops: [{ id: ids.workshop_id, name: '车缝车间' }], recipients: [{ id: 'person', name: '测试员工', workshop_id: ids.workshop_id }],
+    })
+    vi.mocked(api.fetchMaterialRequirements).mockResolvedValue({ source_revision_hash: '', blockers: [], items: [{
+      ...requirement, material_name: '蓝色面料', section_code: 'FABRIC', unit: '米', quantity_per_set: '2',
+    }] })
+    const wrapper = mount(IssuePage)
+    await flushPromises()
+    expect(materialDialogVisible()).toBe(true)
+    expect(materialDialog().findAll('[role="tab"]').map(tab => tab.text())).toEqual(['原材料', '半成品'])
+    await materialDialog().get('input[aria-label="选择蓝色面料"]').setValue(true)
+    await finishSelection('取消')
+    expect(wrapper.find('.material-card').exists()).toBe(false)
+    expect(wrapper.findAll('button').filter(button => button.text() === '选择物料')).toHaveLength(1)
+    await openMaterialDialog(wrapper)
+    const checkbox = materialDialog().get<HTMLInputElement>('input[aria-label="选择蓝色面料"]')
+    expect(checkbox.element.checked).toBe(false)
+    await checkbox.setValue(true)
+    await finishSelection('确认选择')
+    expect(wrapper.get('.submit-bar > span').text()).toBe('已选 1 项材料')
+    expect(wrapper.find('.set-count-field').exists()).toBe(false)
+    const card = wrapper.get('.material-card')
+    expect(card.get('.available').text()).toMatch(/现在能领\s*20\s*米/)
+    expect(card.get('.request-field label').text()).toBe('这次要领')
+    expect(card.get('.request-unit').text()).toBe('米')
+    const amount = wrapper.get<HTMLInputElement>('.request-field input')
+    expect(amount.element.value).toBe('')
+    await amount.setValue('0')
+    expect(wrapper.find('.material-card [role="alert"]').exists()).toBe(false)
+    await amount.setValue('1.25')
+    await submitButton(wrapper).trigger('click'); await flushPromises()
+    expect(api.createMaterialIssue).toHaveBeenCalledWith(expect.objectContaining({
+      lines: [{ requirement_id: requirement.requirement_id, requested_quantity: '1.25' }],
+    }))
+    wrapper.unmount()
+  })
+  it('无新建权限或打开已提交单据时不弹出选料窗', async () => {
+    mocks.canCreate = false
+    const newPage = mount(IssuePage)
+    await flushPromises()
+    expect(materialDialogVisible()).toBe(false)
+    newPage.unmount()
+    mocks.canCreate = true
+    mocks.route.query = { issue_id: draft.id }
+    vi.mocked(api.fetchMaterialIssue).mockResolvedValue({ data: { ...draft, status: 'PENDING_REVIEW' }, etag: '"v1"' })
+    const readOnly = mount(IssuePage)
+    await flushPromises()
+    expect(readOnly.text()).toContain('等待仓库发料')
+    expect(materialDialogVisible()).toBe(false)
+    readOnly.unmount()
+  })
+  it('仅有半成品时默认展示半成品，直接关闭不会加入未确认的材料', async () => {
+    mocks.route.query.plan_category = 'SEWING'
+    vi.mocked(api.fetchMaterialRequirements).mockResolvedValue({ source_revision_hash: '', blockers: [], items: [{
+      ...requirement, line_type: 'SEMI', material_name: '裁片', unit: '片',
+    }] })
+    const wrapper = mount(IssuePage)
+    await flushPromises()
+    expect(materialDialog().get('[role="tab"][aria-selected="true"]').text()).toBe('半成品')
+    await materialDialog().get('input[aria-label="选择裁片"]').setValue(true)
+    await changeMaterialTab('原材料')
+    expect(materialDialog().find('input[type="checkbox"]').exists()).toBe(false)
+    expect(materialDialog().get('[role="tabpanel"]').text()).toContain('没有可选的原材料')
+    await materialDialog().trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(materialDialogVisible()).toBe(false)
+    expect(wrapper.find('.material-card').exists()).toBe(false)
+    await openMaterialDialog(wrapper)
+    expect(materialDialog().get<HTMLInputElement>('input[aria-label="选择裁片"]').element.checked).toBe(false)
+    wrapper.unmount()
+  })
   it('金工原管在手机上按根显示和填写，由系统换算提交', async () => {
     const pipe: MaterialRequirement = { ...requirement, section_code: 'PROFILE', material_name: '方管', unit: '支',
       required_quantity: '60', order_remaining: '60', available_stock: '60', max_issue_quantity: '48',
@@ -76,9 +179,17 @@ describe('领料申请两步保存恢复', () => {
     vi.mocked(api.fetchMaterialRequirements).mockResolvedValue({ source_revision_hash: '', blockers: [], items: [pipe] })
     const wrapper = mount(IssuePage)
     await flushPromises()
+    expect(materialDialogVisible()).toBe(true)
+    expect(materialDialog().findAll('[role="tab"]').map(tab => tab.text())).toEqual(['原材料', '半成品'])
+    await materialDialog().get('input[aria-label="选择方管"]').setValue(true)
+    await finishSelection('确认选择')
+    expect(wrapper.get('.submit-bar > span').text()).toBe('已选 1 项材料')
     const input = wrapper.get<HTMLInputElement>('.request-field input')
-    expect(wrapper.get('.available').text()).toContain('8 根')
-    expect(wrapper.get('.request-unit').text()).toBe('根')
+    expect(wrapper.find('.set-count-field').exists()).toBe(false)
+    const card = wrapper.get('.material-card')
+    expect(card.get('.available').text()).toMatch(/现在能领\s*8\s*根/)
+    expect(card.get('.request-field label').text()).toBe('这次要领')
+    expect(card.get('.request-unit').text()).toBe('根')
     expect(input.attributes('inputmode')).toBe('numeric')
     await input.setValue('1.5')
     expect(wrapper.get('.request-field .van-field__error-message').text()).toContain('整根数')
@@ -170,16 +281,226 @@ describe('领料申请两步保存恢复', () => {
       available_stock: '0', max_issue_quantity: '0', warehouse_zones: ['半成品一区'],
     }] })
     const wrapper = await preparedPage()
-    expect(wrapper.text()).toContain('所属部位：床面')
-    expect(wrapper.get('.request-field .van-field__error-message').text()).toContain('可领上限')
+    const card = wrapper.get('.material-card')
+    expect(card.get('details').text()).toMatch(/所属部位\s*床面/)
+    expect(card.text()).toMatch(/现在能领\s*0\s*片/)
+    expect(card.text()).toContain('还差 2 片')
     await wrapper.findAll('button').find(button => button.text() === '裁剪直交')!.trigger('click')
     expect(wrapper.find('.request-field .van-field__error-message').exists()).toBe(false)
-    expect(wrapper.text()).toContain('可直交 10 片')
+    expect(card.text()).toMatch(/现在可直交\s*10\s*片/)
     expect(wrapper.text()).not.toContain('库区：半成品一区')
     await submitButton(wrapper).trigger('click'); await flushPromises()
     expect(api.createMaterialIssue).toHaveBeenCalledWith(expect.objectContaining({
       lines: [{ requirement_id: 'requirement', requested_quantity: '2', source_kind: 'CUTTING_DIRECT' }],
     }))
+    wrapper.unmount()
+  })
+  it('装配勾选后按套生成数量，增加材料、取消勾选和提交复核都保留手改值', async () => {
+    mocks.route.query.plan_category = 'ASSEMBLY'
+    vi.mocked(api.fetchMaterialIssueProducts).mockResolvedValue([{ ...product, unit: '张' }])
+    const raw = { ...requirement, quantity_per_set: '2', unit: '个', max_issue_quantity: '750', product_order_remaining: null }
+    const semi = { ...raw, requirement_id: 'part', material_name: '车缝部位', stock_item_id: 'part-stock', line_type: 'SEMI' as const,
+      quantity_per_set: '1', unit: '片', max_issue_quantity: '500' }
+    vi.mocked(api.fetchMaterialRequirements).mockResolvedValue({ source_revision_hash: '', blockers: [], items: [raw, semi] })
+    const wrapper = mount(IssuePage)
+    await flushPromises()
+    const picker = materialDialog()
+    expect(picker.isVisible()).toBe(true)
+    const [rawTab, semiTab] = picker.findAll('[role="tab"]')
+    expect(rawTab!.text()).toContain('原材料')
+    expect(semiTab!.text()).toContain('半成品')
+    expect(wrapper.findAll('.material-card')).toHaveLength(0)
+    await picker.get('input[aria-label="选择测试材料"]').setValue(true)
+    await semiTab!.trigger('click')
+    expect(picker.get<HTMLInputElement>('input[aria-label="选择车缝部位"]').element.checked).toBe(false)
+    await rawTab!.trigger('click')
+    expect(picker.get<HTMLInputElement>('input[aria-label="选择测试材料"]').element.checked).toBe(true)
+    await finishSelection('确认选择')
+    const first = wrapper.get('.material-card')
+    expect(wrapper.findAll('.material-card')).toHaveLength(1)
+    expect(wrapper.get('.issue-selection').get('button').text()).toBe('选择物料')
+    expect(wrapper.get('.issue-selection .set-count-field label').text()).toBe('按订单')
+    expect(wrapper.get('.set-count-field .van-field__button').text()).toBe('张')
+    expect(wrapper.get('.set-count-field').element.compareDocumentPosition(first.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await wrapper.get('.set-count-field input').setValue('400')
+    const input = first.get<HTMLInputElement>('.request-field input')
+    expect(input.element.value).toBe('800')
+    expect(first.find('.request-field--invalid').exists()).toBe(true)
+    expect(first.text()).toMatch(/现在能领\s*750\s*个/)
+    expect(first.text()).toContain('还差 50 个')
+    expect(first.text()).not.toContain('需 800 个，当前可领')
+    await submitButton(wrapper).trigger('click'); await flushPromises()
+    expect(api.createMaterialIssue).not.toHaveBeenCalled()
+    await input.setValue('749')
+    await openMaterialDialog(wrapper)
+    await changeMaterialTab('半成品')
+    await materialDialog().get('input[aria-label="选择车缝部位"]').setValue(true)
+    await finishSelection('确认选择')
+    expect(input.element.value).toBe('749')
+    expect(wrapper.findAll('.material-card')[1]!.get<HTMLInputElement>('.request-field input').element.value).toBe('400')
+    await wrapper.get('.set-count-field input').setValue('399')
+    expect(input.element.value).toBe('798')
+    await input.setValue('748')
+    await openMaterialDialog(wrapper)
+    await changeMaterialTab('半成品')
+    await materialDialog().get('input[aria-label="选择车缝部位"]').setValue(false)
+    await finishSelection('取消')
+    expect(wrapper.findAll('.material-card')).toHaveLength(2)
+    expect(input.element.value).toBe('748')
+    await openMaterialDialog(wrapper)
+    await changeMaterialTab('半成品')
+    expect(materialDialog().get<HTMLInputElement>('input[aria-label="选择车缝部位"]').element.checked).toBe(true)
+    await materialDialog().get('input[aria-label="选择车缝部位"]').setValue(false)
+    await finishSelection('确认选择')
+    expect(wrapper.findAll('.material-card')).toHaveLength(1)
+    await submitButton(wrapper).trigger('click'); await flushPromises()
+    expect(api.createMaterialIssue).toHaveBeenCalledWith(expect.objectContaining({ reference_set_count: 399,
+      lines: [{ requirement_id: raw.requirement_id, requested_quantity: '748' }] }))
+    wrapper.unmount()
+  })
+  it('铆钉卡直接给出现在能领、这次要领和缺口，订单及历史领用量在折叠详情中', async () => {
+    mocks.route.query.plan_category = 'ASSEMBLY'
+    vi.mocked(api.fetchMaterialRequirements).mockResolvedValue({ source_revision_hash: '', blockers: [], items: [{
+      ...requirement, material_name: '铆钉', unit: '个', quantity_per_set: '4', max_issue_quantity: '0', available_stock: '0',
+      required_quantity: '1800', internal_issued_quantity: '43', pending_issue_quantity: '12',
+    }] })
+    const wrapper = await preparedPage()
+    await wrapper.get('.set-count-field input').setValue('400')
+    const card = wrapper.get('.material-card')
+    const details = card.get<HTMLDetailsElement>('details')
+    expect(details.element.open).toBe(false)
+    expect(details.get('summary').text()).toContain('查看详情')
+    expect(details.text()).toMatch(/总共需要\s*1800\s*个/)
+    expect(details.text()).toMatch(/已经领了\s*43\s*个/)
+    expect(details.text()).toMatch(/待审核\s*12\s*个/)
+    const summary = card.element.cloneNode(true) as HTMLElement
+    summary.querySelector('details')!.remove()
+    expect(summary.textContent).toMatch(/现在能领\s*0\s*个/)
+    expect(summary.textContent).toContain('这次要领')
+    expect(card.get('[role="alert"]').text()).toBe('还差 1600 个')
+    expect(summary.textContent).not.toMatch(/总共需要|已经领了|待审核/)
+    expect(card.get<HTMLInputElement>('.request-field input').element.value).toBe('1600')
+    wrapper.unmount()
+  })
+  it('缺料可原位撤销，保留手填数量与直交来源；重选不重复，跳过的明细不提交', async () => {
+    mocks.route.query.plan_category = 'SEWING'
+    const cutPiece: MaterialRequirement = { ...requirement, requirement_id: 'cut', stock_item_id: 'cut-stock', line_type: 'SEMI',
+      component_kind: 'CUT_PIECE', material_name: '座面裁片', unit: '片', quantity_per_set: '4', max_issue_quantity: '0', direct_available_quantity: '5' }
+    const zipper = { ...requirement, material_name: '拉链', quantity_per_set: '1', product_order_remaining: null }
+    vi.mocked(api.fetchMaterialRequirements).mockResolvedValue({ source_revision_hash: '', blockers: [], items: [cutPiece, zipper] })
+    const wrapper = await preparedPage()
+    await wrapper.get('.set-count-field input').setValue('2')
+    const button = (label: string) => wrapper.findAll('button').find(option => option.text() === label)!
+    const cutCard = () => wrapper.findAll('.material-card').find(item => item.text().includes('座面裁片'))!
+    await button('裁剪直交').trigger('click')
+    await cutCard().get('.request-field input').setValue('9')
+    expect(cutCard().text()).toContain('还差 4 片')
+    await button('这项先不领').trigger('click')
+    const zipperInput = wrapper.findAll('.material-card').find(item => item.text().includes('拉链'))!.get('input')
+    expect(button('撤销').element.compareDocumentPosition(zipperInput.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(wrapper.findAll('.request-field input')).toHaveLength(1)
+    await button('撤销').trigger('click')
+    expect(cutCard().get<HTMLInputElement>('.request-field input').element.value).toBe('9')
+    expect(button('裁剪直交').attributes('aria-pressed')).toBe('true')
+    expect(cutCard().text()).toContain('还差 4 片')
+    await button('这项先不领').trigger('click')
+    await openMaterialDialog(wrapper)
+    await changeMaterialTab('半成品')
+    const item = materialDialog().get<HTMLInputElement>('input[aria-label="选择座面裁片"]')
+    expect(item.element.checked).toBe(false)
+    await item.setValue(true)
+    await finishSelection('确认选择')
+    expect(wrapper.findAll('.material-card').filter(card => card.text().includes('座面裁片'))).toHaveLength(1)
+    expect(button('撤销')).toBeUndefined()
+    await cutCard().get('.request-field input').setValue('9')
+    await button('这项先不领').trigger('click')
+    await submitButton(wrapper).trigger('click'); await flushPromises()
+    expect(api.createMaterialIssue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reference_set_count: 2,
+      lines: [{ requirement_id: zipper.requirement_id, requested_quantity: '2' }] }))
+    wrapper.unmount()
+  })
+  it.each(['SEWING', 'ASSEMBLY'])('%s 已选材料手改为零或填过又清空时提示填写正数', async category => {
+    mocks.route.query.plan_category = category
+    const wrapper = mount(IssuePage)
+    await flushPromises()
+    await materialDialog().get('input[aria-label="选择测试材料"]').setValue(true)
+    await finishSelection('确认选择')
+    const card = wrapper.get('.material-card')
+    const input = card.get<HTMLInputElement>('.request-field input')
+    expect(input.element.value).toBe('')
+    expect(card.find('[role="alert"]').exists()).toBe(false)
+    await input.setValue('0')
+    expect(card.get('[role="alert"]').text()).toBe('请填大于 0 的数量')
+    expect(input.attributes('aria-invalid')).toBe('true')
+    expect(input.attributes('aria-describedby')).toBe(card.get('[role="alert"]').attributes('id'))
+    await input.setValue('2')
+    expect(card.find('[role="alert"]').exists()).toBe(false)
+    expect(input.attributes('aria-invalid')).toBe('false')
+    expect(input.attributes('aria-describedby')).toBeUndefined()
+    await input.setValue('')
+    expect(card.get('[role="alert"]').text()).toBe('请填大于 0 的数量')
+    expect(card.findAll('button').some(button => button.text() === '这项先不领')).toBe(true)
+    wrapper.unmount()
+  })
+  it('从记录编辑车缝申请时恢复单据类型和实际申请量，调整套数保留未知单耗的手填数量', async () => {
+    mocks.route.query = { issue_id: draft.id }
+    const fabric = { ...requirement, quantity_per_set: null }
+    vi.mocked(api.fetchMaterialRequirements).mockResolvedValue({ source_revision_hash: '', blockers: [], items: [fabric] })
+    vi.mocked(api.fetchMaterialIssue).mockResolvedValue({ data: { ...draft, plan_category: 'SEWING', reference_set_count: 400,
+      issue_at: '2026-09-28T09:00:00+08:00', lines: [{ ...fabric, id: 'line', requested_quantity: '4', issued_quantity: null }] }, etag: '"v1"' })
+    vi.mocked(api.updateMaterialIssue).mockResolvedValue({ data: { ...draft, plan_category: 'SEWING' }, etag: '"v2"' })
+    const wrapper = mount(IssuePage)
+    await flushPromises()
+    const sets = wrapper.get<HTMLInputElement>('.set-count-field input')
+    expect(sets.element.value).toBe('400')
+    expect(materialDialogVisible()).toBe(false)
+    expect(wrapper.get('.material-card').text()).toContain(fabric.material_name)
+    expect(wrapper.find('.set-count-field .van-field__button').exists()).toBe(false)
+    expect(wrapper.text()).toContain('缺少 BOM 单位用量')
+    await sets.setValue('2147483648')
+    await submitButton(wrapper).trigger('click'); await flushPromises()
+    expect(api.updateMaterialIssue).not.toHaveBeenCalled()
+    await sets.setValue('401')
+    expect(wrapper.get<HTMLInputElement>('.request-field input').element.value).toBe('4')
+    await submitButton(wrapper).trigger('click'); await flushPromises()
+    expect(api.updateMaterialIssue).toHaveBeenCalledWith(draft.id, expect.objectContaining({ reference_set_count: 401,
+      lines: [{ requirement_id: fabric.requirement_id, requested_quantity: '4' }] }), '"v1"')
+    wrapper.unmount()
+  })
+  it('编辑已手调到750个的400套申请，仅改备注再提交或重试均沿用750个', async () => {
+    mocks.route.query = { issue_id: draft.id }
+    const raw = { ...requirement, quantity_per_set: '2', unit: '个', max_issue_quantity: '750', product_order_remaining: null }
+    const saved = { ...draft, plan_category: 'ASSEMBLY', reference_set_count: 400, issue_at: '2026-09-28T09:00:00+08:00',
+      lines: [{ ...raw, id: 'line', requested_quantity: '750.0000', issued_quantity: null }] }
+    vi.mocked(api.fetchMaterialRequirements).mockResolvedValue({ source_revision_hash: '', blockers: [], items: [raw] })
+    vi.mocked(api.fetchMaterialIssue).mockResolvedValue({ data: saved, etag: '"v1"' })
+    vi.mocked(api.updateMaterialIssue).mockResolvedValue({ data: { ...saved, remark: '这次领750个' }, etag: '"v2"' })
+    vi.mocked(api.submitMaterialIssue).mockRejectedValueOnce(new Error('暂未提交'))
+    const wrapper = mount(IssuePage)
+    await flushPromises()
+    const input = wrapper.get<HTMLInputElement>('.request-field input')
+    expect(input.element.value).toBe('750')
+    await input.setValue('')
+    await submitButton(wrapper).trigger('click'); await flushPromises()
+    expect(wrapper.text()).toContain('填写大于 0 的申请数量')
+    expect(api.updateMaterialIssue).not.toHaveBeenCalled()
+    await input.setValue('750')
+    await wrapper.get('textarea').setValue('这次领750个')
+    await submitButton(wrapper).trigger('click'); await flushPromises()
+    expect(api.updateMaterialIssue).toHaveBeenCalledExactlyOnceWith(draft.id, expect.objectContaining({ reference_set_count: 400,
+      remark: '这次领750个', lines: [{ requirement_id: raw.requirement_id, requested_quantity: '750' }] }), '"v1"')
+    await submitButton(wrapper).trigger('click'); await flushPromises()
+    expect(api.updateMaterialIssue).toHaveBeenCalledTimes(1)
+    expect(api.submitMaterialIssue).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+  it.each([['件', '400 件'], ['', '400']])('记录详情按订单产品单位“%s”显示参考数量', async (unit, expected) => {
+    mocks.route.query = { issue_id: draft.id }
+    vi.mocked(api.fetchMaterialIssue).mockResolvedValue({ data: { ...draft, product: { ...product, unit }, reference_set_count: 400 }, etag: '"v1"' })
+    const wrapper = mount(IssueRecords)
+    await flushPromises()
+    const label = wrapper.findAll('dt').find(field => field.text() === '本次参考数量')
+    expect(label?.element.nextElementSibling?.textContent?.trim()).toBe(expected)
     wrapper.unmount()
   })
   it('非法数量输入和整段粘贴保持原值，不把科学计数法改成另一数量', async () => {
@@ -201,6 +522,7 @@ describe('领料申请两步保存恢复', () => {
     const input = wrapper.get<HTMLInputElement>('.request-field input')
     await input.setValue('')
     expect(input.element.value).toBe('')
+    expect(wrapper.find('.material-card [role="alert"]').exists()).toBe(false)
     await input.setValue('1e3')
     expect(input.element.value).toBe('')
     await input.setValue('.')

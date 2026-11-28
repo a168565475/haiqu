@@ -16,6 +16,23 @@ export function quantityText(value: unknown): string {
 export function unitsText(value: bigint): string {
   return quantityText(`${value / 10000n}.${String(value % 10000n).padStart(4, '0')}`)
 }
+export function validSetCount(value: string): boolean {
+  return /^\d{1,10}$/.test(value) && Number(value) > 0 && Number(value) <= 2147483647
+}
+export function estimateIssueQuantity(row: MaterialRequirement, count: string): string | null {
+  if (!validSetCount(count) || !row.quantity_per_set || !/^\d+(?:\.\d+)?$/.test(row.quantity_per_set)) return null
+  const sets = BigInt(count)
+  const [whole, fraction = ''] = row.quantity_per_set.split('.')
+  const scale = 10n ** BigInt(fraction.length)
+  // 保留 BOM 原精度计算，最后才按领料数量的四位小数取舍。
+  let quantity = (BigInt(whole + fraction) * sets * 10000n + scale / 2n) / scale
+  for (const capacity of row.packaging_sets_per_unit || []) {
+    const perPack = decimalUnits(capacity)
+    if (!perPack) return null
+    quantity += ((sets * 10000n + perPack - 1n) / perPack) * 10000n
+  }
+  return unitsText(quantity)
+}
 export function omittedQuantity(value: unknown): boolean {
   return String(value ?? '').trim() === '' || decimalUnits(value) === 0n
 }
@@ -90,7 +107,10 @@ export function pipePlan(value: string, row: MaterialRequirement) {
   const meters = bars * cents
   return { error: '', bars: String(bars), meters: `${meters / 100n}.${String(meters % 100n).padStart(2, '0')}` }
 }
-export function quantityError(value: string, row: MaterialRequirement, sourceKind: MaterialIssueSourceKind = 'STOCK', pipeInRoots = false): string {
+function shortageText(amount: bigint, maximum: bigint, unit: string, direct = false) {
+  return `需 ${unitsText(amount)} ${unit}，当前可${direct ? '直交' : '领'} ${unitsText(maximum)} ${unit}，还差 ${unitsText(amount - maximum)} ${unit}`
+}
+export function quantityError(value: string, row: MaterialRequirement, sourceKind: MaterialIssueSourceKind = 'STOCK', pipeInRoots = false, showShortage = false, compact = false): string {
   const amount = decimalUnits(issueRequestedQuantity(value, row, pipeInRoots))
   if (amount === null || amount <= 0n) {
     return pipeInRoots && isRawIssuePipe(row) ? '请填写有效的整根数。' : '请输入大于 0 的数量，最多四位小数。'
@@ -108,22 +128,36 @@ export function quantityError(value: string, row: MaterialRequirement, sourceKin
   if (direct && (row.line_type !== 'SEMI' || row.component_kind !== 'CUT_PIECE')) return '该明细不可选择裁剪直交。'
   const maximum = decimalUnits(direct ? row.direct_available_quantity : row.max_issue_quantity)
   if (maximum === null) return direct ? '裁剪直交余量缺失，请刷新材料后重试。' : '可领上限缺失，请刷新材料后重试。'
-  if (amount > maximum) return direct ? '申请数量超过当前裁剪直交余量。' : '申请数量超过当前可领上限。'
+  if (amount > maximum && compact) {
+    if (pipeInRoots && isRawIssuePipe(row)) {
+      const piecesPerRoot = pipeCuts(row) * 10000n
+      return `还差 ${amount / piecesPerRoot - maximum / piecesPerRoot} 根`
+    }
+    return `还差 ${unitsText(amount - maximum)} ${row.unit}`
+  }
+  if (amount > maximum) return showShortage ? shortageText(amount, maximum, row.unit, direct)
+    : direct ? '申请数量超过当前裁剪直交余量。' : '申请数量超过当前可领上限。'
   return ''
 }
 export function selectedQuantityError(value: string, row: MaterialRequirement, rows: MaterialRequirement[], selected: Record<string, string>,
-  sources: Record<string, MaterialIssueSourceKind> = {}, pipeInRoots = false): string {
+  sources: Record<string, MaterialIssueSourceKind> = {}, pipeInRoots = false, usesSets = false, compact = false): string {
   if (omittedQuantity(value)) return ''
   const source = sources[row.requirement_id] || 'STOCK'
-  const error = quantityError(value, row, source, pipeInRoots)
+  const error = quantityError(value, row, source, pipeInRoots, usesSets, compact)
   if (error || source === 'CUTTING_DIRECT' || !row.stock_item_id) return error
   const isPipe = isRawIssuePipe(row)
   const cuts = isPipe ? pipeCuts(row) : 1n
   const maximum = decimalUnits(row.max_issue_quantity)!
-  const stockKey = (item: MaterialRequirement) => (pipeInRoots && isPipe && item.stock_mode === 'PUBLIC_V2'
-    ? item.conversion_snapshot?.public_identity?.identity_key : undefined) || item.stock_item_id
-  const key = stockKey(row)
-  const total = rows.filter(item => item.line_type === row.line_type && stockKey(item) === key
+  const identity = row.conversion_snapshot?.public_identity?.identity_key
+  const sharesStock = (item: MaterialRequirement) => {
+    if (row.stock_mode === 'PUBLIC_V2') {
+      const otherIdentity = item.conversion_snapshot?.public_identity?.identity_key
+      if (usesSets && identity && otherIdentity) return identity === otherIdentity
+      if (pipeInRoots && isPipe) return (identity || row.stock_item_id) === (otherIdentity || item.stock_item_id)
+    }
+    return row.stock_item_id === item.stock_item_id
+  }
+  const total = rows.filter(item => item.line_type === row.line_type && sharesStock(item)
     && sources[item.requirement_id] !== 'CUTTING_DIRECT'
     && item.unit === row.unit && item.stock_mode === row.stock_mode
     && (!isPipe || item.conversion_snapshot?.raw_bar_length_m === row.conversion_snapshot?.raw_bar_length_m))
@@ -132,14 +166,19 @@ export function selectedQuantityError(value: string, row: MaterialRequirement, r
       const itemCuts = isPipe && !pipeInRoots ? pipeCuts(item) : 1n
       return sum + (amount !== null && amount > 0n && itemCuts > 0n ? amount / itemCuts : 0n)
     }, 0n)
-  return total > maximum / cuts ? '相同物料的合计申请数量超过扣除占用后的可用库存。' : ''
+  if (total <= maximum / cuts) return ''
+  if (compact) {
+    const available = isPipe ? maximum / cuts / 10000n * 10000n : maximum
+    return `合计还差 ${unitsText(total - available)} ${isPipe ? '根' : row.unit}`
+  }
+  return usesSets ? `相同物料合计${shortageText(total, maximum / cuts, isPipe ? '根' : row.unit)}` : '相同物料的合计申请数量超过扣除占用后的可用库存。'
 }
 export function buildIssueLines(rows: MaterialRequirement[], selected: Record<string, string>,
-  sources: Record<string, MaterialIssueSourceKind> = {}, pipeInRoots = false): IssueWriteLine[] {
+  sources: Record<string, MaterialIssueSourceKind> = {}, pipeInRoots = false, usesSets = false): IssueWriteLine[] {
   return rows.flatMap((row) => {
     const value = selected[row.requirement_id]
     if (omittedQuantity(value)) return []
-    const error = selectedQuantityError(value!, row, rows, selected, sources, pipeInRoots)
+    const error = selectedQuantityError(value!, row, rows, selected, sources, pipeInRoots, usesSets)
     if (error) throw new Error(`${row.material_name}：${error}`)
     if (sources[row.requirement_id] === 'CUTTING_DIRECT') {
       return [{ requirement_id: row.requirement_id, requested_quantity: value!.trim(), source_kind: 'CUTTING_DIRECT' }]
@@ -206,4 +245,24 @@ export function materialAttributes(row: Pick<MaterialRequirement, 'material_sele
     ].filter(field => String(field.value).trim())
   }
   return row.bom_attributes || []
+}
+
+export function materialCardIdentity(row: Pick<MaterialRequirement, 'line_type' | 'specification' | 'material' | 'color' | 'material_selection_snapshot' | 'bom_attributes'>) {
+  const attributes = Object.fromEntries(materialAttributes(row).map(field => [field.key, field.value.trim()]))
+  const catalog = row.material_selection_snapshot?.schema_version === 1 && row.line_type === 'RAW'
+  const unique = (values: (string | undefined)[]) => [...new Set(values.filter((v): v is string => Boolean(v)))]
+  const dimension = (value: string) => /^\d+(?:\.\d+)?(?:\s*[*xX×]\s*\d+(?:\.\d+)?)+(?:\s*(?:mm|cm|m|毫米|厘米|米))?$/i.test(value)
+    ? value.replace(/\s*[*xX×]\s*/g, '×') : value
+  // 目录原材料的规格是全部属性的拼接；半成品的规格另含实物切长。
+  const primary = catalog ? unique([
+    attributes.size, attributes.specification, attributes.section_size, attributes.fabric_spec, attributes.model,
+    attributes.thread, attributes.tube_size, attributes.shape,
+    ...['width', 'thickness', 'length'].filter(key => attributes[key]).map(key => `${attributeLabels[key]} ${attributes[key]}`),
+  ]).map(dimension) : []
+  const specification = unique(primary).join(' / ') || row.specification?.trim() || attributes.specification || ''
+  const colors = row.color?.trim() || attributes.color || attributes.spray_color || attributes.hardware_color
+    || attributes.plastic_color || attributes.fabric_color_name || attributes.accessory_color || attributes.packaging_color
+  const description = unique([attributes.material || row.material?.trim(), attributes.surface_finish, attributes.finish, colors])
+    .filter(value => !specification.split(' / ').includes(value)).join(' · ')
+  return { specification, description }
 }

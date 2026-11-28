@@ -53,6 +53,7 @@ describe('手机打卡', () => {
     mock.position.mockImplementation(() => new Promise(resolve => { locate = resolve }))
     const page = await open()
     expect(page.text()).toContain('厂区东门')
+    expect(page.get('.location-header h1').text()).toBe('厂区')
     expect(mock.position).not.toHaveBeenCalled()
     const button = page.get('.punch-button')
     await button.trigger('click')
@@ -90,7 +91,11 @@ describe('手机打卡', () => {
   })
   it('非企业微信或不满足考勤规则时禁用打卡', async () => {
     mock.inWeCom.mockReturnValueOnce(false)
+    const appTitle = document.title
     const browser = await open()
+    expect(document.title).toBe(appTitle)
+    expect(browser.find('.location-header h1').exists()).toBe(false)
+    expect(browser.get('.punch-button strong').text()).toBe('上下班打卡')
     expect(browser.text()).toContain('请在手机企业微信中打开')
     expect(mock.read).not.toHaveBeenCalled()
     mock.read.mockResolvedValueOnce({ ...state, blocked_reason: '未设置打卡地点' })

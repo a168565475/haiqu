@@ -19,6 +19,7 @@ export interface MaterialRequirement {
   component_kind?: '' | 'CUT_PIECE' | 'SEWN_PART'; parent_part_id?: string | null; parent_part_name?: string
   direct_available_quantity?: string; source_kind?: MaterialIssueSourceKind
   required_quantity: string; internal_issued_quantity: string; outsourcing_issued_quantity: string
+  quantity_per_set?: string | null; packaging_sets_per_unit?: string[]
   pending_issue_quantity?: string; order_remaining: string; available_stock: string; max_issue_quantity: string
   product_order_remaining?: string | null; component_order_remaining?: string
   validation_errors: string[]; warehouse_zones?: string[]; warehouse_zone?: string; completed_craft?: string
@@ -49,6 +50,7 @@ export type MaterialIssueLine = Omit<MaterialRequirement, 'stock_item_id' | 'val
 export interface MaterialIssue {
   id: string; issue_number: string; status: MaterialIssueStatus; status_display: string; version: number
   stock_mode?: MaterialIssueStockMode
+  plan_category?: string | null; reference_set_count?: number | null
   stock_quantities_unavailable?: boolean
   production_task: { id: string; task_number: string; order_number: string } | null
   product: MaterialIssueProduct | null; workshop: NamedOption | null
@@ -66,6 +68,7 @@ export interface IssueWritePayload {
   production_task_id: string; product_line_id: string; workshop_id: string
   recipient_workshop_employee_id: string; issue_at: string; remark: string; lines: IssueWriteLine[]
   schedule_product_id?: string; plan_category?: string; client_request_id?: string
+  reference_set_count?: number | null
 }
 export interface VersionedIssue { data: MaterialIssue; etag: string }
 export interface MaterialIssuePage {

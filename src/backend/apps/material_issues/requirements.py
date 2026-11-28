@@ -8,9 +8,13 @@ from django.db import transaction
 from django.db.models import Q, Sum
 from rest_framework.exceptions import ValidationError
 
+from apps.boms.component_parts import required_component_quantity
+from apps.boms.material_flow_calculations import MaterialFlowValueError, decimal_quantity
 from apps.boms.models import Bom, BomStatus
 from apps.procurement.models import PurchaseQuantityParseStatus
-from apps.procurement.services import _is_purchasable_bom_section, _source_quantity, _first_direct_quantity, _derived_quantity
+from apps.procurement.services import (
+    _derived_quantity, _first_direct_quantity, _is_purchasable_bom_section, _parsed_decimal, _source_quantity,
+)
 from apps.products.material_identity import lock_bom_line_material_identities, resolve_bom_line_raw_material
 from apps.products.models import RawMaterialInformation
 from apps.production_tasks.models import ProductionTask
@@ -50,6 +54,49 @@ def inventory_source_quantity(line, bom):
             quantity, field, text, status = _derived_quantity(line, bom, "unit_consumption")
         return quantity, field, text, line.unit, status
     return _source_quantity(line, bom)
+
+
+def issue_set_usage(lines, unit, *, semi=False):
+    """按申请单位合计同一产品、工序的 BOM 单耗；整单预算和余量不能还原单耗。"""
+    if not lines:
+        return {"quantity_per_set": None}
+    total = Decimal(0)
+    packaging = []
+    for line in lines:
+        title = line.section.title.strip()
+        source_unit = line.unit.strip()
+        value = line.unit_consumption.strip()
+        if line.section.section_type == "PROFILE":
+            source_unit, value = "支", line.pieces_per_product
+        elif semi and line.component_kind in {"CUT_PIECE", "SEWN_PART"}:
+            try:
+                value = required_component_quantity(line, 1)
+            except ValidationError:
+                return {"quantity_per_set": None}
+        elif semi and title == "裁剪明细":
+            source_unit, value = "套", line.cutting_sets_per_product
+        elif semi and title == "五金件":
+            source_unit = (line.raw_values or {}).get("hardware_flow_unit") or source_unit
+        elif line.section.section_type == "FABRIC" and not value:
+            value = line.purchase_consumption
+        if not source_unit or source_unit not in {unit.unit_name, unit.unit_code}:
+            return {"quantity_per_set": None}
+        if title == "包材类":
+            try:
+                capacity = decimal_quantity((line.raw_values or {}).get("units_per_box"), "units_per_box")
+            except MaterialFlowValueError:
+                return {"quantity_per_set": None}
+            packaging.append(format(capacity.normalize(), "f"))
+        else:
+            # 申请量限四位小数，BOM 单耗可更精细，应在乘完套数后取舍。
+            usage, _ = _parsed_decimal(value)
+            if usage is None or usage <= 0:
+                return {"quantity_per_set": None}
+            total += usage
+    result = {"quantity_per_set": format(total.normalize(), "f")}
+    if packaging:
+        result["packaging_sets_per_unit"] = packaging
+    return result
 
 
 def _stable_requirement_id(task_id, raw_material_id, unit_id, line_type):

@@ -313,6 +313,13 @@ export const router = createRouter({
       },
     },
     {
+      path: '/wecom/workbench/warehouse/:queue(purchase|issue|inbound|dispatch|returns)?',
+      name: 'warehouse-webview',
+      component: () => import('@/views/workbench/WarehouseWebview.vue'),
+      props: true,
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/customers',
       name: 'customers',
       component: CustomerListView,

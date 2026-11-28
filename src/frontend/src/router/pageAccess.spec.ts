@@ -19,8 +19,10 @@ describe('岗位菜单与独立页面权限', () => {
   it('仓管按任职进入工作台，仅持有库存查看权的其他岗位不开放', () => {
     const auth = followedReader(['inventory.view_materialinbound'])
     expect(canOpenPage('warehouse-workbench', auth)).toBe(false)
+    expect(canOpenPage('warehouse-webview', auth)).toBe(false)
     auth.user!.effective_access!.roles.push({ id: 'warehouse', code: 'WAREHOUSE_KEEPER', name: '仓管' })
     expect(canOpenPage('warehouse-workbench', auth)).toBe(true)
+    expect(canOpenPage('warehouse-webview', auth)).toBe(true)
     expect(canOpenPage('warehouse-workbench', reader([], true))).toBe(true)
   })
   it('跟单工作台按有效岗位和生产任务查看权开放', () => {

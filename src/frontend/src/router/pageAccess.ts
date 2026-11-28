@@ -90,6 +90,6 @@ export function canOpenPage(name: unknown, auth: PageAccessReader): boolean {
   if (auth.user?.is_superuser) return true
   const permissions = pagePermissions[name]
   if (permissions) return permissions.some(permission => auth.hasPermission(permission))
-  const menu = menuByRoute.get(name)
+  const menu = menuByRoute.get(name === 'warehouse-webview' ? 'warehouse-workbench' : name)
   return !menu || canOpenMenu(menu, auth)
 }

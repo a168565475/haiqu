@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { router as erpRouter } from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import type { WarehouseActivity, WarehouseCard, WarehouseDetail, WarehouseOverview, WarehouseRow } from '@/types/warehouseWorkbench'
 import WarehouseWorkbench from './WarehouseWorkbench.vue'
@@ -127,5 +129,65 @@ describe('仓库工作台', () => {
     old({ ...overview, priority: [] }); await flushPromises()
     expect(signal.aborted).toBe(true)
     expect(page.find('.priority-row').exists()).toBe(true)
+  })
+})
+
+describe('企微仓库待办', () => {
+  async function openCard() {
+    const routes = erpRouter.options.routes.filter(route => route.name === 'warehouse-webview')
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/wecom/workbench/warehouse')
+    const page = mount(RouterView, { global: { plugins: [createPinia(), router], stubs: { teleport: true, ElPagination: true } } })
+    await flushPromises()
+    return { page, router }
+  }
+
+  it('显示三项原始数量，优先单可直接进入原单，发料任务可继续打开领料单', async () => {
+    const { page, router } = await openCard()
+    expect(page.findAll('.metrics strong').map(el => el.text())).toEqual(['0', '1', '1'])
+    expect(page.get('.priority').text()).toContain('椅座面 · 尚待回仓 340 件')
+    const issueUrl = page.get('[data-queue=issue]').attributes('href')!
+    await router.push(page.get('.priority').attributes('href')!)
+    await flushPromises()
+    expect(page.find('.warehouse-webview-card').exists()).toBe(false)
+    expect(api.detail).toHaveBeenLastCalledWith({ queue: 'returns', kind: order.kind, id: order.id }, expect.any(AbortSignal))
+    expect(page.get('.webview-title').text()).toBe('外发待收回明细')
+    api.items.mockResolvedValueOnce({ data: [task], meta: rowMeta(1) })
+    await router.push(issueUrl)
+    await flushPromises()
+    await page.get('.webview-record').trigger('click')
+    await flushPromises()
+    expect(api.items).toHaveBeenLastCalledWith('issue', task.id, 1, expect.any(AbortSignal))
+    await page.get('.webview-record').trigger('click')
+    await flushPromises()
+    expect(api.detail).toHaveBeenLastCalledWith({ queue: 'issue', kind: 'issue', id: issue.id }, expect.any(AbortSignal))
+    expect(api.overview).toHaveBeenCalledTimes(1)
+  })
+
+  it('同单有多个到货日，只提示优先日期仍有欠数的物料', async () => {
+    const purchase = { ...issue, queue: 'purchase', kind: 'purchase', number: 'CG-1', date: '2026-11-25' }
+    api.overview.mockResolvedValue({ ...overview, priority: [purchase] })
+    api.detail.mockResolvedValue({ ...returnDetail, row: purchase, lines: [
+      { name: '下周到货的管材', date: '2026-12-02', unit: '根', remaining: '30' },
+      { name: '已到齐的管材', date: purchase.date, unit: '根', remaining: '0' },
+      { name: '椅架管', date: purchase.date, unit: '根', remaining: '5' },
+    ] })
+    const { page } = await openCard()
+    expect(page.get('.priority strong').text()).toBe('椅架管 · 待收货 5 根')
+  })
+
+  it('企微以编码后的本应用地址打开清单，空待办与无权查看分别展示', async () => {
+    const ua = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('wxwork/4.1')
+    try {
+      api.overview.mockResolvedValue({ ...overview, priority: [], queues: { ...overview.queues,
+        inbound: { available: false, count: null, breakdown: {}, preview: null } } })
+      const { page } = await openCard()
+      expect(page.get('[data-queue=purchase]').attributes('href')).toBe('wxwork://openurl?url=' + encodeURIComponent(location.origin + '/wecom/workbench/warehouse/purchase'))
+      expect(page.get('[data-queue=purchase] strong').text()).toBe('0')
+      expect(page.get('[data-queue=inbound]').attributes('href')).toBeUndefined()
+      expect(page.get('[data-queue=inbound]').text()).toContain('无查看权限')
+      expect(page.get('.no-priority').text()).toContain('暂无')
+      expect(api.detail).not.toHaveBeenCalled()
+    } finally { ua.mockRestore() }
   })
 })

@@ -1,3 +1,6 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -293,6 +296,11 @@ class ProductionDataApiTests(APITestCase):
         self.assertEqual(scan_unavailable.status_code, 503, scan_unavailable.data)
 
         old_file = color.image_file
+        media_root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(override_settings(MEDIA_ROOT=media_root))
+        old_path = media_root / old_file.storage_key
+        old_path.parent.mkdir(parents=True)
+        old_path.write_bytes(image_bytes)
         replacement_file = BusinessFile.objects.create(
             uploaded_by_employee=self.employee,
             original_name="replacement.png",
@@ -302,7 +310,10 @@ class ProductionDataApiTests(APITestCase):
             content_hash="replacement-test",
             scan_status=FileScanStatus.CLEAN,
         )
-        with patch(
+        replacement_path = media_root / replacement_file.storage_key
+        replacement_path.parent.mkdir(parents=True, exist_ok=True)
+        replacement_path.write_bytes(image_bytes)
+        with self.captureOnCommitCallbacks(execute=True), patch(
             "apps.reference_data.api.views.save_scanned_image",
             return_value=replacement_file,
         ) as save_image:
@@ -321,16 +332,18 @@ class ProductionDataApiTests(APITestCase):
         self.assertEqual(replaced.status_code, 200, replaced.data)
         self.assertTrue(replaced.data["data"]["has_image"])
         save_image.assert_called_once()
-        old_file.refresh_from_db()
-        self.assertIsNotNone(old_file.archived_at)
+        self.assertFalse(BusinessFile.objects.filter(pk=old_file.pk).exists())
+        self.assertFalse(old_path.exists())
+        self.assertTrue(replacement_path.is_file())
 
-        cleared = self.client.delete(image_url, HTTP_IF_MATCH=replaced["ETag"])
+        with self.captureOnCommitCallbacks(execute=True):
+            cleared = self.client.delete(image_url, HTTP_IF_MATCH=replaced["ETag"])
         self.assertEqual(cleared.status_code, 200, cleared.data)
         self.assertFalse(cleared.data["data"]["has_image"])
         color.refresh_from_db()
         self.assertIsNone(color.image_file_id)
-        replacement_file.refresh_from_db()
-        self.assertIsNotNone(replacement_file.archived_at)
+        self.assertFalse(BusinessFile.objects.filter(pk=replacement_file.pk).exists())
+        self.assertFalse(replacement_path.exists())
         self.assertTrue(
             AuditLog.objects.filter(
                 object_type="PRODUCT_COLOR",

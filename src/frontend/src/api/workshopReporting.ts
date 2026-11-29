@@ -3,11 +3,33 @@ import type { AxiosResponse } from 'axios'
 import { apiClient } from './request'
 import type { DataResponse } from '@/types/referenceData'
 import type {
-  Paginated, PlanWageStatus, ReportingContext, ReportingOption, ScheduleProgressStatus, Versioned, WageScheme, WageSchemeInput,
+  Paginated, PendingWorkReport, PlanWageStatus, ReportingContext, ReportingOption, ScheduleProgressStatus, Versioned, WageScheme, WageSchemeInput,
   WorkReport, WorkReportDay, WorkReportFilters, WorkReportProductOption, WorkReportTaskOption,
 } from '@/types/workshopReporting'
 
 const basePath = '/api/v1/workshop-reporting/'
+const pendingReportsUrl = `${basePath}pending-work-reports/`
+
+export async function fetchPendingWorkReportCount() {
+  const { data } = await apiClient.get<DataResponse<{ count: number }>>(`${pendingReportsUrl}count/`)
+  return data.data.count
+}
+
+export async function fetchPendingWorkReports(page: number, pageSize: number, date?: string, status: PendingWorkReport['status'] = 'PENDING') {
+  const { data } = await apiClient.get<{ data: PendingWorkReport[]; meta: { total: number } }>(pendingReportsUrl, {
+    params: { page, page_size: pageSize, date, status },
+  })
+  return data
+}
+
+export async function confirmPendingWorkReport(row: PendingWorkReport, confirmPlanCompletion = false) {
+  const { data } = await apiClient.post<DataResponse<PendingWorkReport>>(
+    `${pendingReportsUrl}${encodeURIComponent(row.id)}/confirm/`, { confirm_plan_completion: confirmPlanCompletion },
+    { headers: { 'If-Match': row.etag } },
+  )
+  return data.data
+}
+
 const versioned = <T>(response: AxiosResponse<DataResponse<T>>): Versioned<T> => ({
   data: response.data.data,
   etag: typeof response.headers.etag === 'string' ? response.headers.etag : '',

@@ -7,6 +7,7 @@ from django.db import models, transaction
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
+from apps.files.cleanup import release_file_after_commit
 from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
@@ -836,12 +837,15 @@ def remove_supplier_purchase_sheet_line_image(
     if sheet.status != SupplierPurchaseSheetStatus.DRAFT:
         raise Conflict("已发布采购表只读；如需删除图片，请先创建新版本。")
     require_matching_etag(request, sheet)
-    deleted_count, _ = SupplierPurchaseSheetLineImage.objects.filter(
+    image = SupplierPurchaseSheetLineImage.objects.filter(
         sheet=sheet,
         source_purchase_order_line_id=source_line_id,
-    ).delete()
-    if not deleted_count:
+    ).first()
+    if image is None:
         raise NotFound("该采购明细没有可删除的图片。")
+    file_id = image.image_file_id
+    image.delete()
+    release_file_after_commit(file_id)
     sheet.updated_by_employee = actor_employee
     sheet.save(update_fields=["updated_by_employee", "updated_at"])
     context_type, context_id = _sheet_context(sheet)
@@ -912,9 +916,12 @@ def remove_supplier_purchase_sheet_seal_image(
     if sheet.status != SupplierPurchaseSheetStatus.DRAFT:
         raise Conflict("已发布采购表只读；如需删除盖章图片，请先创建新版本。")
     require_matching_etag(request, sheet)
-    deleted_count, _ = SupplierPurchaseSheetSealImage.objects.filter(sheet=sheet).delete()
-    if not deleted_count:
+    image = SupplierPurchaseSheetSealImage.objects.filter(sheet=sheet).first()
+    if image is None:
         raise NotFound("当前采购表没有可删除的盖章图片。")
+    file_id = image.image_file_id
+    image.delete()
+    release_file_after_commit(file_id)
     sheet.updated_by_employee = actor_employee
     sheet.save(update_fields=["updated_by_employee", "updated_at"])
     context_type, context_id = _sheet_context(sheet)

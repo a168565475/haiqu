@@ -31,7 +31,6 @@ class U1ContractTests(TestCase):
         semi = self.warehouse("U1-SEMI", "SEMI_FINISHED")
         current = self.create_catalog()
         current = self.assert_write(self.write(current, "patch", payload={"base_warehouse_id": str(base.pk), "semi_warehouse_id": str(semi.pk), "spray_enabled": True}))
-        ProductionUnit.objects.create(unit_code="U1-加工", unit_name="U1加工单位")
         current = self.assert_write(self.write(current, "post", "units/", {"scope": "SPRAY", "unit_name": "U1加工单位"}))
         old = deepcopy(current.data["data"])
         current = self.assert_write(self.write(current, "patch", payload={"spray_enabled": False}))
@@ -69,20 +68,11 @@ class U1ContractTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["data"]["warehouses"], [{"id": str(warehouse.pk), "warehouse_number": "U1-READ", "warehouse_name": "U1-READ", "warehouse_type": "MATERIAL"}])
         self.assertEqual(response.data["data"]["units"], [])
-        unit = ProductionUnit.objects.create(unit_code="U1-PICK", unit_name="档案可选单位")
-        inactive = ProductionUnit.objects.create(unit_code="U1-PICK-OFF", unit_name="停用档案单位", status="INACTIVE")
-        response = self.client.get(ROOT + "options/", {"include_units": True})
-        self.assertEqual(response.status_code, 200)
-        options = {item["unit_name"]: item["id"] for item in response.data["data"]["units"]}
-        self.assertEqual(options[unit.unit_name], str(unit.pk))
-        self.assertNotIn(inactive.unit_name, options)
         self.assertEqual(self.client.get("/api/v1/warehouses/").status_code, 403)
 
     def test_input_units_reuse_ids_without_sharing_candidates_or_duplicate_rows(self):
         a = self.create_catalog(name="U1品名A")
         b = self.create_catalog(name="U1品名B")
-        ProductionUnit.objects.create(unit_code="U1-独立", unit_name="U1独立单位")
-        ProductionUnit.objects.create(unit_code="U1-新", unit_name="U1新单位")
         a = self.assert_write(self.write(a, "post", "units/", {"scope": "BASE", "unit_name": " U1独立单位 "}))
         unit = a.data["data"]["units"][0]
         self.assertEqual(ProductionUnit.objects.filter(unit_name="U1独立单位").count(), 1)
@@ -122,9 +112,22 @@ class U1ContractTests(TestCase):
         self.assertEqual(duplicate.status_code, 400, duplicate.data)
         self.assertFalse(ProductionUnit.all_objects.filter(unit_code="OTHER-BUNDLE").exists())
         a = self.assert_write(self.write(a, "delete", f"units/{unit['id']}/"))
+        self.assertFalse(ProductionUnit.all_objects.filter(pk=actual.pk).exists())
+        self.assertTrue(ProductionUnit.for_catalog(b_id).filter(pk=b.data["data"]["units"][0]["unit_id"]).exists())
         a = self.assert_write(self.write(a, "post", "units/", unit_input))
-        self.assertEqual(a.data["data"]["units"][0]["unit_id"], unit["unit_id"])
+        self.assertEqual(a.data["data"]["units"][0]["unit_id"], str(public.pk))
         self.assertEqual(ProductionUnit.objects.get(unit_name=actual.unit_name), public)
+
+    def test_private_unit_is_retired_only_after_last_scope_detaches_or_renames_it(self):
+        catalog = self.create_catalog(spray_enabled=True)
+        for scope in ("BASE", "SPRAY"):
+            catalog = self.assert_write(self.write(catalog, "post", "units/", {"scope": scope, "unit_name": "私有测试捆"}))
+        base, spray = sorted(catalog.data["data"]["units"], key=lambda row: row["scope"])
+        self.assertEqual(base["unit_id"], spray["unit_id"])
+        catalog = self.assert_write(self.write(catalog, "delete", f"units/{base['id']}/"))
+        self.assertTrue(ProductionUnit.all_objects.filter(pk=spray["unit_id"]).exists())
+        self.assert_write(self.write(catalog, "patch", f"units/{spray['id']}/", {"unit_name": "另一种捆"}))
+        self.assertFalse(ProductionUnit.all_objects.filter(pk=spray["unit_id"]).exists())
 
     def test_unit_xor_validation_and_inactive_units_not_restored(self):
         current = self.create_catalog()
@@ -139,7 +142,6 @@ class U1ContractTests(TestCase):
         a = self.assert_write(self.add_value(a, field="shape", value="圆管"))
         shape = next(row for row in a.data["data"]["values"] if row["field_key"] == "shape")
         a = self.assert_write(self.add_value(a, field="section_size", value="Φ25×1.2", parent_id=shape["id"]))
-        ProductionUnit.objects.create(unit_code="U1-BAR", unit_name="U1根")
         a = self.assert_write(self.write(a, "post", "units/", {"scope": "BASE", "unit_name": "U1根"}))
         catalog = MaterialCatalog.objects.get(pk=a.data["data"]["id"])
         snapshot = build_material_snapshot(catalog=catalog, scope="BASE", processing_state="RAW", required_fields=("shape", "section_size"), attributes={"shape": "圆管", "section_size": "Φ25×1.2"}, unit_id=a.data["data"]["units"][0]["unit_id"])
@@ -165,7 +167,6 @@ class U1ContractTests(TestCase):
         current = self.create_catalog()
         current = self.assert_write(self.write(current, "patch", payload={"semi_warehouse_id": str(warehouse.pk)}))
         self.assertFalse(current.data["data"]["spray_enabled"])
-        ProductionUnit.objects.create(unit_code="U1-RESULT-UNIT", unit_name="U1加工结果单位")
         current = self.assert_write(self.write(current, "post", "units/", {"scope": "BASE", "unit_name": "U1加工结果单位"}))
         catalog = MaterialCatalog.objects.get(pk=current.data["data"]["id"])
         arguments = dict(catalog=catalog, scope="BASE", attributes={"color": "无颜色"}, unit_id=current.data["data"]["units"][0]["unit_id"], required_fields=("color",))

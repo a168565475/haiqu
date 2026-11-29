@@ -99,6 +99,23 @@ class WorkReportLineWriteSerializer(serializers.Serializer):
         return value
 
 
+class ReportAssignmentMember(serializers.Serializer):
+    workshop_employee_id = serializers.UUIDField()
+    production_line = serializers.IntegerField(min_value=1, max_value=3, allow_null=True)
+
+
+class ReportAssignmentChange(serializers.Serializer):
+    scheme_line_id = serializers.UUIDField()
+    previous = ReportAssignmentMember(many=True)
+    selected = ReportAssignmentMember(many=True)
+
+    def validate(self, attrs):
+        for members in (attrs["previous"], attrs["selected"]):
+            if len({member["workshop_employee_id"] for member in members}) != len(members):
+                raise serializers.ValidationError("同一道工序的派工名单不能重复选择员工。")
+        return attrs
+
+
 class WorkReportWriteSerializer(serializers.Serializer):
     client_request_id = serializers.UUIDField()
     production_date = serializers.DateField()
@@ -107,6 +124,12 @@ class WorkReportWriteSerializer(serializers.Serializer):
     scheme_revision = serializers.IntegerField(min_value=1)
     confirm_plan_completion = serializers.BooleanField(required=False, default=False)
     lines = WorkReportLineWriteSerializer(many=True, allow_empty=False)
+    assignment_changes = ReportAssignmentChange(many=True, required=False)
+
+    def validate_assignment_changes(self, changes):
+        if len({change["scheme_line_id"] for change in changes}) != len(changes):
+            raise serializers.ValidationError("同一道工序的派工名单只能调整一次。")
+        return changes
 
 
 class WorkReportUpdateSerializer(serializers.Serializer):

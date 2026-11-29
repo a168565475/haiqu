@@ -8,6 +8,7 @@ from django.db import models
 from django.db.models import F, Func, Q, Value
 
 from apps.core.models import TimeStampedModel
+from .pending_relations import clear_pending_report, protect_pending
 
 
 class WageSchemeStatus(models.TextChoices):
@@ -210,6 +211,51 @@ class WorkItem(TimeStampedModel):
         constraints = [
             models.UniqueConstraint(fields=["product_line", "workshop", "identity_key"], name="work_item_identity_unique")
         ]
+
+
+class EmployeeWorkAssignment(TimeStampedModel):
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.PROTECT, related_name="work_assignments")
+    schedule_product = models.ForeignKey(
+        "production_scheduling.ProductionScheduleProduct", on_delete=models.PROTECT, related_name="employee_assignments",
+    )
+    work_item = models.ForeignKey(WorkItem, on_delete=models.PROTECT, related_name="employee_assignments")
+    production_line = models.PositiveSmallIntegerField(null=True, blank=True)
+
+    class Meta:
+        db_table = "workshop_employee_work_assignment"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["employee", "schedule_product", "work_item"], name="work_assignment_employee_item"),
+            models.CheckConstraint(condition=Q(production_line__isnull=True) | Q(production_line__in=[1, 2, 3]),
+                                   name="work_assignment_valid_line"),
+        ]
+
+
+class PendingWorkReport(TimeStampedModel):
+    punch_id = models.UUIDField()
+    # 主管可以撤销派工；已随员工打卡提交的原始工作行仍要保留。
+    assignment_id = models.UUIDField()
+    employee = models.ForeignKey("organizations.Employee", on_delete=protect_pending, related_name="+")
+    work_date = models.DateField()
+    schedule_product = models.ForeignKey("production_scheduling.ProductionScheduleProduct", on_delete=protect_pending)
+    scheme_line = models.ForeignKey("WageSchemeLine", on_delete=protect_pending)
+    scheme_revision = models.PositiveIntegerField()
+    production_line = models.PositiveSmallIntegerField(null=True)
+    quantity = models.PositiveBigIntegerField()
+    task_number = models.CharField(max_length=120)
+    product_name = models.TextField()
+    display_name = models.TextField()
+    operation_name = models.TextField()
+    unit = models.CharField(max_length=100)
+    confirmed_by = models.ForeignKey("organizations.Employee", null=True, on_delete=protect_pending, related_name="+")
+    confirmed_at = models.DateTimeField(null=True)
+    report = models.OneToOneField("WorkReport", null=True, on_delete=clear_pending_report, related_name="punch_submission")
+
+    class Meta:
+        db_table = "workshop_pending_work_report"
+        default_permissions = ()
+        constraints = [models.UniqueConstraint(fields=["punch_id", "assignment_id"], name="punch_assignment_once")]
+        indexes = [models.Index(fields=["work_date", "confirmed_at"], name="ws_punch_pending_day")]
 
 
 class WageSchemeLine(TimeStampedModel):

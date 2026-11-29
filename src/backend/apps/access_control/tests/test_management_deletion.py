@@ -12,7 +12,6 @@ from apps.audit.models import AuditLog
 from apps.core.api.concurrency import etag_for_instance
 from apps.organizations.models import Employee, EmployeeRoleAssignment, OrganizationUnit, RoleProfile
 from apps.wecom.models import WeComBinding
-from apps.access_control.deletion_services import DELETED_REASON
 from apps.access_control.models import RoleActionGrant
 
 
@@ -58,32 +57,33 @@ class ManagementDeletionTests(TestCase):
         self.assertFalse(WeComBinding.objects.filter(pk=binding.pk).exists())
         self.assertTrue(AuditLog.objects.filter(object_id=employee_id, action="EMPLOYEE_DELETE").exists())
 
-    def test_referenced_employee_is_hidden_and_sessions_are_revoked_without_history_changes(self):
+    def test_referenced_employee_blocks_whole_batch_without_revoking_accounts_or_sessions(self):
         employee = self.employee()
         role = self.role()
         assignment = EmployeeRoleAssignment.objects.create(employee=employee, role_profile=role, effective_from=timezone.now()-timedelta(days=1))
         other_client = APIClient(); other_client.force_login(employee.user)
         session_key = other_client.session.session_key
-        items, preview = self.preview("employees", [employee])
-        self.assertEqual(preview["rows"][0]["mode"], "ARCHIVE")
-        self.assertEqual(self.delete("employees", items, preview).status_code, 200)
+        unreferenced = self.employee("UNREFERENCED")
+        items, preview = self.preview("employees", [employee, unreferenced])
+        self.assertEqual({row["mode"] for row in preview["rows"]}, {"BLOCKED", "DELETE"})
+        self.assertIn("员工角色任职记录", next(row["reason"] for row in preview["rows"] if row["mode"] == "BLOCKED"))
+        self.assertEqual(self.delete("employees", items, preview).status_code, 409)
         employee.refresh_from_db(); employee.user.refresh_from_db(); assignment.refresh_from_db()
-        self.assertEqual(employee.archive_reason, DELETED_REASON)
-        self.assertFalse(employee.user.is_active)
+        self.assertIsNone(employee.archived_at)
+        self.assertTrue(employee.user.is_active)
         self.assertIsNone(assignment.effective_to)
-        self.assertFalse(Session.objects.filter(session_key=session_key).exists())
-        self.assertNotIn(str(employee.pk), str(self.client.get('/api/v1/access/employees/').data))
+        self.assertTrue(Session.objects.filter(session_key=session_key).exists())
+        self.assertTrue(Employee.objects.filter(pk=unreferenced.pk).exists())
+        self.assertFalse(AuditLog.objects.filter(action="EMPLOYEE_DELETE").exists())
 
-    def test_current_admin_can_delete_self_and_still_records_audit(self):
+    def test_current_admin_cannot_delete_self(self):
         items, preview = self.preview("employees", [self.actor])
         response = self.delete("employees", items, preview)
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertTrue(response.data["self_deleted"])
+        self.assertEqual(response.status_code, 409, response.data)
         self.actor.refresh_from_db(); self.user.refresh_from_db()
-        self.assertIsNotNone(self.actor.archived_at)
-        self.assertFalse(self.user.is_active)
-        self.assertTrue(AuditLog.objects.filter(actor_employee=self.actor, action="EMPLOYEE_DELETE").exists())
-        self.assertIn(self.client.get('/api/v1/access/employees/').status_code, (401, 403))
+        self.assertIsNone(self.actor.archived_at)
+        self.assertTrue(self.user.is_active)
+        self.assertFalse(AuditLog.objects.filter(actor_employee=self.actor, action="EMPLOYEE_DELETE").exists())
 
     def test_stale_batch_rejects_all_without_partial_delete(self):
         first, second = self.employee(), self.employee("SECOND")
@@ -110,27 +110,29 @@ class ManagementDeletionTests(TestCase):
         self.assertFalse(RoleProfile.objects.filter(pk=role.pk).exists())
         self.assertFalse(Group.objects.filter(pk=group_id).exists())
 
-    def test_referenced_role_is_hidden_and_native_group_permission_stops(self):
+    def test_referenced_role_blocks_deletion_and_preserves_permissions(self):
         role = self.role(); employee = self.employee()
         employee.user.groups.add(role.auth_group)
         permission = Permission.objects.filter(codename="manage_accounts").first()
         role.auth_group.permissions.add(permission)
         items, preview = self.preview("roles", [role])
-        self.assertEqual(self.delete("roles", items, preview).status_code, 200)
+        self.assertEqual(self.delete("roles", items, preview).status_code, 409)
         role.refresh_from_db()
-        self.assertEqual(role.archive_reason, DELETED_REASON)
-        self.assertFalse(role.auth_group.permissions.exists())
-        self.assertNotIn(str(role.pk), str(self.client.get('/api/v1/access/roles/').data))
+        self.assertIsNone(role.archived_at)
+        self.assertTrue(role.auth_group.permissions.filter(pk=permission.pk).exists())
 
-    def test_department_with_role_is_archived_but_role_reference_survives(self):
+    def test_department_with_role_cannot_be_deleted(self):
         unit = OrganizationUnit.objects.create(unit_code="DELETE_DEPT", unit_name="误建部门")
         role = self.role(); role.department = unit; role.save()
         items, preview = self.preview("departments", [unit])
-        self.assertEqual(self.delete("departments", items, preview).status_code, 200)
+        self.assertIn("部门角色", preview["rows"][0]["reason"])
+        denied = self.delete("departments", items, preview)
+        self.assertEqual(denied.status_code, 409)
+        self.assertIn("部门角色", str(denied.data))
         unit.refresh_from_db(); role.refresh_from_db()
-        self.assertEqual(unit.status, "INACTIVE")
+        self.assertEqual(unit.status, "ACTIVE")
+        self.assertIsNone(unit.archived_at)
         self.assertEqual(role.department_id, unit.pk)
-        self.assertNotIn(str(unit.pk), str(self.client.get('/api/v1/access/departments/').data))
 
     def test_permission_csrf_and_audit_failure_do_not_delete(self):
         employee = self.employee()
@@ -172,14 +174,15 @@ class ManagementDeletionTests(TestCase):
             self.assertEqual(self.client.post("/api/v1/access/employees/delete-preview/", {"items": invalid}, format="json").status_code, 400)
         self.assertTrue(Employee.objects.filter(pk=employee.pk).exists())
 
-    def test_uuid_audit_reference_preserves_department_without_foreign_key(self):
+    def test_department_creation_snapshot_survives_deletion(self):
         from apps.core.audit import write_audit_log
         unit = OrganizationUnit.objects.create(unit_code="AUDITED_DEPT", unit_name="已有审计部门")
         write_audit_log(object_type="ACCESS_ORGANIZATION", object_id=unit.pk, action="DEPARTMENT_CREATE", actor_employee=self.actor)
         items, preview = self.preview("departments", [unit])
-        self.assertEqual(preview["rows"][0]["mode"], "ARCHIVE")
+        self.assertEqual(preview["rows"][0]["mode"], "DELETE")
         self.assertEqual(self.delete("departments", items, preview).status_code, 200)
-        self.assertTrue(OrganizationUnit.objects.filter(pk=unit.pk, archive_reason=DELETED_REASON).exists())
+        self.assertFalse(OrganizationUnit.objects.filter(pk=unit.pk).exists())
+        self.assertTrue(AuditLog.objects.filter(object_id=unit.pk, action="DEPARTMENT_CREATE").exists())
 
     def test_unused_department_is_permanently_deleted(self):
         unit = OrganizationUnit.objects.create(unit_code="UNUSED_DEPT", unit_name="误建部门")

@@ -4,10 +4,13 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient, APITestCase
 
 from apps.audit.models import AuditLog
+from apps.customers.models import CustomerAccount
+from apps.inquiries.models import Inquiry, InquiryItem
 from apps.organizations.models import Employee
 from apps.reference_data.models import ProductionUnit
 
@@ -158,6 +161,20 @@ class ProductCatalogEditorTests(APITestCase):
             with self.assertRaisesRegex(RuntimeError, "audit unavailable"):
                 self.save({"name": "不应保存", "delete_product_ids": [str(self.first.pk)]}, version=before["ETag"])
         self.assertEqual(self.read().data, before.data)
+
+    def test_saved_inquiry_selection_prevents_removing_its_color_or_name(self):
+        customer = CustomerAccount.objects.create(account_code="CAT-DELETE", account_name="产品删除测试", primary_country_code="CN")
+        inquiry = Inquiry.objects.create(customer_account=customer, inquiry_number="CAT-DELETE", received_at=timezone.now())
+        color = self.first.colors.get()
+        item = InquiryItem.objects.create(inquiry=inquiry, line_number=1, product_description="已有品名",
+            quantity=1, unit_code="SET", product_selection_snapshot={"name_id": str(self.name.pk), "color_id": str(color.pk)})
+        original = self.read()
+        response = self.save({"products": [{"id": str(self.first.pk), "colors": []}]})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("询价", str(response.data))
+        self.assertEqual(self.client.delete(f"{ROOT}names/{self.name.pk}/", HTTP_IF_MATCH=original["ETag"]).status_code, 400)
+        self.assertEqual(self.read().data, original.data)
+        self.assertTrue(InquiryItem.objects.filter(pk=item.pk).exists())
 
     def test_reference_guard_queries_real_reverse_relations_and_group_delete_is_atomic(self):
         with self.assertRaises(ValidationError):

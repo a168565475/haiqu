@@ -8,6 +8,7 @@ import {
   copyOperationScheme,
   createWorkshopConfig,
   deleteWorkshopEmployee,
+  deleteWorkshopOperation,
   fetchWorkshopConfigDetail,
   fetchWorkshopConfigList,
   fetchWorkshopEmployeeOptions,
@@ -508,6 +509,20 @@ function handleRowAction(command: unknown, row: WorkshopConfigRecord): void {
   if (action === 'delete' && props.kind === 'employees') void removeEmployee(row as WorkshopEmployee)
 }
 
+async function removeOperation(row: Operation): Promise<void> {
+  if (!canChangeRow(row) || saving.value) return
+  saving.value = true
+  try {
+    const detail = await fetchWorkshopConfigDetail<Operation>('operations', row.id)
+    await ElMessageBox.confirm(`永久删除工序“${detail.data.name}”？`, '删除工序', { type: 'warning', confirmButtonText: '确认删除' })
+    await deleteWorkshopOperation(row.id, detail.etag)
+    ElMessage.success('工序已删除。')
+    await reloadAll()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(apiErrorMessage(error, '工序删除失败。'))
+  } finally { saving.value = false }
+}
+
 async function removeEmployee(row: WorkshopEmployee): Promise<void> {
   if (!canChangeRow(row) || saving.value) return
   try {
@@ -648,7 +663,7 @@ onMounted(() => { void reloadAll() })
                   <button v-if="canChangeRow(row)" type="button" class="operation-tag__name" title="编辑工序" @click="openEdit(row)">{{ row.name }}</button>
                   <span v-else>{{ row.name }}</span>
                   <button v-if="canChangeRow(row) && row.status === 'ACTIVE'" type="button" class="operation-tag__remove"
-                    :aria-label="`删除工序 ${row.name}`" title="删除工序" @click="toggleStatus(row)">
+                    :aria-label="`删除工序 ${row.name}`" title="删除工序" :disabled="saving" @click="removeOperation(row)">
                     <ElIcon><Delete /></ElIcon>
                   </button>
                 </li>

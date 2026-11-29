@@ -1,11 +1,12 @@
 from uuid import uuid4
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
+from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.audit.models import AuditLog
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.audit import write_audit_log
 from apps.reference_data.models import ProductionUnit
@@ -42,19 +43,33 @@ def _finish_change(catalog, before, action, request):
     # 子项变更也刷新主档版本；前端始终以整份档案的 ETag 串行写入。
     catalog.save(update_fields=["name", "spray_enabled", "base_warehouse", "semi_warehouse", "updated_at"])
     after, etag = _snapshot_response(catalog)
+    audit_before, audit_after = before, after
+    if before and action in {"VALUE_REMOVED", "UNIT_REMOVED", "CATALOG_SAVED"}:
+        removed = {key: len({row["id"] for row in before[key]} - {row["id"] for row in after[key]})
+                   for key in ("values", "units")}
+        if any(removed.values()):
+            audit_before = {"category_key": catalog.category_key, "name": before["name"], "removed_counts": removed}
+            audit_after = {"name": catalog.name, "spray_enabled": catalog.spray_enabled}
     write_audit_log(
         object_type="MATERIAL_CATALOG", object_id=catalog.pk, action=action,
         actor_employee=getattr(request, "employee", None),
-        before_data=before, after_data=after, request=request,
+        before_data=audit_before, after_data=audit_after, request=request,
     )
     return after, etag
 
 
-def _archive(option, request):
-    option.archived_at = timezone.now()
-    option.archived_by_employee = getattr(request, "employee", None)
-    option.archive_reason = "从原料管理移除可选值"
-    option.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "updated_at"])
+def delete_values(options):
+    # 形状子项没有独立业务身份；先清理随形状一起移除的尺寸（含历史已归档尺寸）。
+    shapes = options.filter(field_key="shape").values("pk")
+    MaterialAttributeValue.objects.filter(parent_id__in=shapes).delete()
+    options.delete()
+
+
+def spray_defaults_unused(catalog):
+    # 已物理删除的默认色不能因为重新开启喷塑而再次出现。
+    return not catalog.attribute_values.filter(scope=MaterialScope.SPRAY).exists() and not AuditLog.objects.filter(
+        object_type="MATERIAL_CATALOG", object_id=catalog.pk, after_data__spray_enabled=True,
+    ).exists()
 
 
 def _restore(option):
@@ -90,8 +105,7 @@ def update_catalog(*, catalog_id, data, request):
     catalog.spray_enabled = enabled
     for field, warehouse_id in warehouses.items():
         setattr(catalog, field, warehouse_id)
-    # 包含软删记录，避免重复开启时擅自恢复用户已经移除的默认颜色。
-    if enabled and not catalog.attribute_values.filter(scope=MaterialScope.SPRAY).exists():
+    if enabled and not before["spray_enabled"] and spray_defaults_unused(catalog):
         MaterialAttributeValue.objects.create(catalog=catalog, scope=MaterialScope.SPRAY, field_key="color", value="无颜色")
     return _finish_change(catalog, before, "CATALOG_CHANGED", request)
 
@@ -190,7 +204,7 @@ def remove_value(*, catalog_id, value_id, request):
     if option.dimensions.filter(archived_at__isnull=True).exists():
         raise ValidationError({"parent_id": "该形状仍有截面尺寸，请先逐项移除尺寸。"})
     before = catalog_detail(catalog)
-    _archive(option, request)
+    delete_values(catalog.attribute_values.filter(pk=option.pk))
     return _finish_change(catalog, before, "VALUE_REMOVED", request)
 
 
@@ -228,6 +242,55 @@ def resolve_catalog_unit(catalog, scope, data):
     return unit
 
 
+def frozen_purchase_sources(catalog):
+    from apps.procurement.models import PurchaseGroupLine
+
+    identity = str(catalog.pk)
+    return PurchaseGroupLine.objects.filter(
+        Q(source_snapshot__material_catalog_id=identity)
+        | Q(source_snapshot__material_selection_snapshot__catalog_id=identity)
+        | Q(source_snapshot__source_contributions__contains=[{"source_snapshot": {"material_catalog_id": identity}}])
+        | Q(source_snapshot__external_source_snapshots__contains=[{"material_catalog_id": identity}])
+    )
+
+
+def delete_unused_private_units(catalog, unit_ids):
+    candidates = ProductionUnit.all_objects.filter(catalog_owner=catalog, pk__in=unit_ids,
+                                                    material_catalog_options__isnull=True)
+    remaining = {str(pk) for pk in candidates.values_list("pk", flat=True)}
+    if not remaining:
+        return
+    # 旧采购需求可能合并多个来源而没有逐项单位。只有明确独立的采购快照能排除其他单位。
+    purchases = frozen_purchase_sources(catalog).values_list("source_snapshot", flat=True)
+    for source in purchases.iterator():
+        selection = source.get("material_selection_snapshot")
+        if (not isinstance(selection, dict) or not selection.get("unit_id")
+                or source.get("source_contributions") or source.get("external_source_snapshots")):
+            return
+        remaining.discard(str(selection["unit_id"]))
+    # BOM 等明细只把单位 ID 写入材料快照。无法辨认单位的历史行保留该档案的私有单位。
+    for rows, snapshot in (
+        (catalog.bom_lines, "material_selection_snapshot"), (catalog.order_requirements, "material_selection_snapshot"),
+        (catalog.material_issue_lines, "material_selection_snapshot"), (catalog.purchase_lines, "material_selection_snapshot"),
+        (catalog.inbound_lines, "material_selection_snapshot"), (catalog.material_transfer_lines, "material_selection_snapshot"),
+        (catalog.sample_issue_lines, "material_selection_snapshot"), (catalog.outsourcing_auxiliary_materials, "material_selection_snapshot"),
+        (catalog.outsourcing_input_lines, "input_material_selection_snapshot"),
+        (catalog.outsourcing_output_lines, "output_material_selection_snapshot"),
+    ):
+        if not remaining:
+            return
+        for unit_id in rows.order_by().values_list(f"{snapshot}__unit_id", flat=True).distinct():
+            if not unit_id:
+                return
+            remaining.discard(str(unit_id))
+    for unit_id in remaining:
+        try:
+            candidates.filter(pk=unit_id).delete()
+        except ProtectedError:
+            # 库存等业务表仍持有单位外键，只移除目录选项。
+            continue
+
+
 @transaction.atomic
 def add_unit(*, catalog_id, data, request):
     catalog = _locked_catalog(catalog_id, request)
@@ -262,8 +325,10 @@ def update_unit(*, catalog_id, option_id, data, request):
     if option.unit_id == unit.pk:
         return _snapshot_response(catalog)
     before = catalog_detail(catalog)
+    previous_unit_id = option.unit_id
     option.unit = unit
     option.save(update_fields=["unit", "updated_at"])
+    delete_unused_private_units(catalog, [previous_unit_id])
     return _finish_change(catalog, before, "UNIT_CHANGED", request)
 
 
@@ -273,5 +338,6 @@ def remove_unit(*, catalog_id, option_id, request):
     option = get_object_or_404(MaterialAllowedUnit, pk=option_id, catalog=catalog, archived_at__isnull=True)
     _scope_fields(catalog, option.scope)
     before = catalog_detail(catalog)
-    _archive(option, request)
+    option.delete()
+    delete_unused_private_units(catalog, [option.unit_id])
     return _finish_change(catalog, before, "UNIT_REMOVED", request)

@@ -8,6 +8,7 @@ from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.customers.services import model_snapshot
 from apps.customers.models import CustomerContact
+from apps.files.cleanup import release_file_after_commit
 from apps.inquiries.models import Inquiry, InquiryItem
 from apps.product_catalog.selection import is_product_entry_snapshot
 from apps.quotations.models import Quotation, QuotationLine, QuotationVersion, QuotationVersionStatus
@@ -248,6 +249,7 @@ def _update_sampling_details(*, product, details, sampling_image_files):
         detail.save(update_fields=["line_number"])
     for detail_id, detail in existing.items():
         if detail_id not in kept_ids:
+            release_file_after_commit(detail.image_file_id)
             detail.delete()
 
     for line_number, raw_detail in enumerate(details, start=1):
@@ -260,6 +262,7 @@ def _update_sampling_details(*, product, details, sampling_image_files):
             for field_name, value in detail_data.items():
                 setattr(detail, field_name, value)
             if client_key in sampling_image_files:
+                release_file_after_commit(detail.image_file_id)
                 detail.image_file = sampling_image_files[client_key]
             detail.save()
         else:
@@ -597,6 +600,10 @@ def _update_full(
 
     for product_id, product in existing_products.items():
         if product_id not in kept_product_ids:
+            release_file_after_commit(product.product_image_id)
+            release_file_after_commit(product.task_sheet_file_id)
+            for detail in product.sampling_details.all():
+                release_file_after_commit(detail.image_file_id)
             product.details.all().delete()
             product.sampling_details.all().delete()
             product.delete()
@@ -625,6 +632,7 @@ def _update_full(
             product_data['material_snapshot'] = attributes['material']
         if product_id:
             product = existing_products[str(product_id)]
+            old_product_image_id = product.product_image_id
             if 'material_snapshot' not in product_data and not product.material_snapshot:
                 product_data['material_snapshot'] = split_product_specification(product.specification)['material']
             if submitted_inquiry_id != product.source_inquiry_item_id or submitted_quote_id != product.source_quotation_line_id:
@@ -635,10 +643,13 @@ def _update_full(
             for field_name, value in product_data.items():
                 setattr(product, field_name, value)
             if client_key in task_files:
+                release_file_after_commit(product.task_sheet_file_id)
                 product.task_sheet_file = task_files[client_key]
             if require_task_sheet and product.task_sheet_file_id is None:
                 raise ValidationError({f"task_sheet_{client_key}": "每个产品必须上传一张任务单图片。"})
             product.save()
+            if product.product_image_id != old_product_image_id:
+                release_file_after_commit(old_product_image_id)
         else:
             if submitted_inquiry_id or submitted_quote_id:
                 raise Conflict("补充产品不能伪造来源关系。")

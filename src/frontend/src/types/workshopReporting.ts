@@ -155,7 +155,8 @@ export interface WageSchemeLine {
   cumulative_quantity?: string
   production_date_quantity?: string
   last_workshop_employee_id?: string | null
-  last_employees?: { workshop_employee_id: string; production_line: number | null }[]
+  last_employees?: WorkReportEmployee[]
+  assigned_employees?: WorkReportEmployee[]
   status: WageSchemeLineStatus
   note: string
 }
@@ -271,3 +272,22 @@ export interface WorkReportFilters {
 
 export interface Paginated<T> { data: T[]; meta: PageMeta }
 export interface Versioned<T> { data: T; etag: string }
+export interface WorkReportEmployee { workshop_employee_id: string; production_line: number | null }
+
+export interface PendingWorkReport {
+  id: string
+  etag: string
+  work_date: string
+  employee_name: string
+  workshop_name: string
+  task_number: string
+  product_name: string
+  operation_name: string
+  display_name: string
+  quantity: number
+  unit: string
+  production_line: number | null
+  status: 'PENDING' | 'CONFIRMED'
+  can_confirm: boolean
+  report_id: string | null
+}

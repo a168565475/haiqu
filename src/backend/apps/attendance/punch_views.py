@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 
 from apps.wecom.client import CACHE_ERRORS, WeComError
 from apps.wecom.middleware import WeComExceptionReporterFilter
+from apps.workshop_reporting.api.punch_reports import PunchReportInput
 from . import punch_services
 from .serializers import EmptySerializer, StrictSerializer
 from .views import IF_MATCH
@@ -32,8 +33,20 @@ class PunchLocationSerializer(PunchCoordinatesSerializer):
     radius_m = serializers.IntegerField()
 
 
+class PunchSubmission(PunchCoordinatesSerializer):
+    shift = serializers.ChoiceField(choices=["morning", "evening"], required=False)
+    report_lines = PunchReportInput(many=True, required=False)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if attrs.get("report_lines") and attrs.get("shift") != "evening":
+            raise serializers.ValidationError({"report_lines": "只有下班打卡可以填写报工数量。"})
+        return attrs
+
+
 class PunchRecordSerializer(serializers.Serializer):
     kind = serializers.CharField()
+    erp_shift = serializers.ChoiceField(choices=["morning", "evening"], required=False)
     time = serializers.DateTimeField()
     location = serializers.CharField(allow_blank=True)
     exception = serializers.CharField(allow_blank=True)
@@ -41,6 +54,7 @@ class PunchRecordSerializer(serializers.Serializer):
 
 class PunchStateSerializer(serializers.Serializer):
     employee_name = serializers.CharField()
+    can_repeat = serializers.BooleanField()
     date = serializers.DateField()
     rule_name = serializers.CharField(allow_blank=True)
     locations = PunchLocationSerializer(many=True)
@@ -91,10 +105,10 @@ class PersonalPunchView(APIView):
         data = punch_services.punch_status(request)
         return Response({"data": data}, headers={"ETag": data["etag"]})
 
-    @extend_schema(request=PunchCoordinatesSerializer, parameters=[IF_MATCH], responses={
+    @extend_schema(request=PunchSubmission, parameters=[IF_MATCH], responses={
         200: PunchReceiptResponse, 412: OpenApiResponse(description="打卡规则或记录已变化"),
         428: OpenApiResponse(description="缺少 If-Match"), **PUNCH_ERRORS})
     def post(self, request):
-        coords = PunchCoordinatesSerializer(data=request.data)
+        coords = PunchSubmission(data=request.data)
         coords.is_valid(raise_exception=True)
         return Response({"data": punch_services.submit_punch(request, **coords.validated_data)})

@@ -4,6 +4,8 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models.deletion import ProtectedError
+from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import NotFound, PermissionDenied
 
 from apps.access_control.resource_scopes import require_workshop
@@ -24,6 +26,20 @@ class ActiveChildrenConflict(Conflict):
     def __init__(self, message, *, blockers):
         self.error_meta = {"blockers": blockers}
         super().__init__(message)
+
+
+@transaction.atomic
+def delete_operation(*, operation_id, actor_employee, request):
+    operation = get_object_or_404(Operation.objects.select_for_update(), pk=operation_id)
+    require_workshop(request, "workshop_config.change_operation", operation.craft.workshop_id)
+    require_matching_etag(request, operation)
+    before = _snapshot(operation)
+    try:
+        operation.delete()
+    except ProtectedError as exc:
+        raise Conflict("工序已被工价或报工资料引用，不能删除。") from exc
+    write_audit_log(object_type="WORKSHOP_OPERATION", object_id=operation_id, action="DELETED",
+                    actor_employee=actor_employee, before_data=before, request=request)
 
 
 def _next_operation_number():

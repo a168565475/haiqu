@@ -1,5 +1,6 @@
 from datetime import timedelta
 from io import BytesIO
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -23,6 +24,7 @@ from apps.customers.models import (
     CustomerTransactionEntity,
 )
 from apps.email_accounts.models import EmailAccount, SmtpSecurity
+from apps.files.models import BusinessFile
 from apps.email_accounts.services import EmailDeliveryUncertain, encrypt_smtp_password
 from apps.inquiries.models import Inquiry, InquiryItem, InquiryStatus
 from apps.organizations.models import Employee
@@ -304,10 +306,17 @@ class QuotationApiTests(APITestCase):
             self.assertIsNotNone(uploaded.data["data"]["product_image"])
 
             preview = self.client.get(f"/api/v1/quotation-lines/{line_id}/product-image/")
-            removed = self.client.delete(
-                f"/api/v1/quotation-lines/{line_id}/product-image/",
-                HTTP_IF_MATCH=uploaded.headers["ETag"],
-            )
+            self.assertEqual(b"".join(preview.streaming_content), b"\xff\xd8\xff\xdb\x00\x04")
+            file = BusinessFile.objects.get(pk=uploaded.data["data"]["product_image"]["id"])
+            path = Path(media_root) / file.storage_key
+            self.assertTrue(path.is_file())
+            with self.captureOnCommitCallbacks(execute=True):
+                removed = self.client.delete(
+                    f"/api/v1/quotation-lines/{line_id}/product-image/",
+                    HTTP_IF_MATCH=uploaded.headers["ETag"],
+                )
+            self.assertFalse(BusinessFile.objects.filter(pk=file.pk).exists())
+            self.assertFalse(path.exists())
             rejected_gif = self.client.post(
                 f"/api/v1/quotation-lines/{line_id}/product-image/",
                 {"file": SimpleUploadedFile("product.gif", b"GIF89a\x00\x00\x00", content_type="image/gif")},

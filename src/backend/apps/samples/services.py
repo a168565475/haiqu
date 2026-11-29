@@ -12,6 +12,7 @@ from apps.core.audit import write_audit_log
 from apps.core.numbering import next_business_number
 from apps.customers.services import model_snapshot, write_customer_timeline
 from apps.customers.models import CustomerContact
+from apps.files.cleanup import release_file_after_commit
 from apps.inquiries.models import Inquiry, InquiryStatus
 from apps.product_catalog.selection import is_product_entry_snapshot
 from apps.quotations.models import QuotationOutcomeStatus, QuotationVersion, QuotationVersionStatus
@@ -1006,12 +1007,8 @@ def delete_sample_parameter_image(*, sample_request, image_id, actor_employee, r
     if not can_sample(request, sample_request, permission, 'samples.change_samplerequest'):
         raise PermissionDenied('当前账号不能删除另一工序的参数图片。')
     before_data = model_snapshot(sample_request, SAMPLE_FIELDS)
-    business_file = image.business_file
-    now = timezone.now()
-    image.archived_at = now
-    image.archived_by_employee = actor_employee
-    image.archive_reason = "用户直接删除参数图片。"
-    image.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "updated_at"])
+    file_id = image.business_file_id
+    image.delete()
     metalwork_ready = sample_request.parameter_images.filter(
         parameter_type="METALWORK", archived_at__isnull=True
     ).exists()
@@ -1037,11 +1034,7 @@ def delete_sample_parameter_image(*, sample_request, image_id, actor_employee, r
         before_data=before_data,
         note=f"删除{image.get_parameter_type_display()}参数图片。",
     )
-    # 参数图片采用软归档；业务文件保留为审计证据，归档后不会再出现在下载查询中。
-    business_file.archived_at = now
-    business_file.archived_by_employee = actor_employee
-    business_file.archive_reason = "关联参数图片已删除。"
-    business_file.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "updated_at"])
+    release_file_after_commit(file_id)
     return sample_request
 
 

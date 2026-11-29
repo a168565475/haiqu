@@ -86,6 +86,26 @@ class PersonalPunchTests(TestCase):
         self.assertEqual(self.post(etag).status_code, 409)
         self.upstream.add_punch_record.assert_called_once()
 
+    def test_explicit_shifts_survive_cache_loss_and_only_bound_test_employee_can_repeat(self):
+        self.employee.display_name = "陈方煜"
+        self.employee.save(update_fields=["display_name"])
+        for shift in ("morning", "evening"):
+            state = self.state()
+            self.assertFalse(state["can_repeat"])
+            result = self.post(state["etag"], shift=shift, **self.coords)
+            self.assertEqual(result.status_code, 200, result.data)
+            caches["wecom"].clear()
+            replay = self.post(self.state()["etag"], shift=shift, **self.coords)
+            self.assertEqual(replay.status_code, 409, replay.data)
+        self.binding.user_id = "ChenFangYu"
+        self.binding.save(update_fields=["user_id"])
+        session = self.client.session
+        session["wecom_punch_identity"] = {**session["wecom_punch_identity"], "user_id": self.binding.user_id}
+        session.save()
+        state = self.state()
+        self.assertTrue(state["can_repeat"])
+        self.assertEqual(self.post(state["etag"], shift="evening", **self.coords).status_code, 200)
+
     def test_records_use_provider_types_and_refresh_state_after_acknowledgement(self):
         etag = self.state()["etag"]
         self.assertEqual(self.post(etag).status_code, 200)

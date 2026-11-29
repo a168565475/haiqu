@@ -132,7 +132,7 @@ class ProductCatalogApiTests(APITestCase):
         self.assertEqual(self.client.patch(url, {"category_id": str(uuid4())}, format="json", HTTP_IF_MATCH=changed["ETag"]).status_code, 400)
         self.assertEqual(self.client.delete(url, HTTP_IF_MATCH=changed["ETag"]).status_code, 204)
 
-    def test_colors_share_parent_version_and_soft_removal_restores_identity(self):
+    def test_colors_share_parent_version_and_hard_removal_frees_name(self):
         original = self.create_product()
         changed = self.write(original, "post", "colors/", {"value": "  红色  "})
         self.assertEqual(changed.status_code, 200, changed.data)
@@ -143,10 +143,13 @@ class ProductCatalogApiTests(APITestCase):
         color = next(row for row in changed.data["data"]["colors"] if row["value"] == "红色")
         removed = self.write(changed, "delete", f"colors/{color['id']}/")
         self.assertEqual(removed.status_code, 200)
-        self.assertIsNotNone(self.Color.objects.get(pk=color["id"]).archived_at)
+        self.assertFalse(self.Color.objects.filter(pk=color["id"]).exists())
+        deletion = AuditLog.objects.get(object_id=original.data["data"]["id"], action="COLOR_REMOVED")
+        self.assertEqual(deletion.before_data, {"removed_color_count": 1})
+        self.assertNotIn("colors", deletion.after_data)
         restored = self.write(removed, "post", "colors/", {"value": "红色"})
-        self.assertEqual(next(row["id"] for row in restored.data["data"]["colors"] if row["value"] == "红色"), color["id"])
-        self.assertEqual(set(AuditLog.objects.filter(object_id=original.data["data"]["id"]).values_list("action", flat=True)), {"CREATED", "COLOR_ADDED", "COLOR_REMOVED", "COLOR_RESTORED"})
+        self.assertNotEqual(next(row["id"] for row in restored.data["data"]["colors"] if row["value"] == "红色"), color["id"])
+        self.assertEqual(set(AuditLog.objects.filter(object_id=original.data["data"]["id"]).values_list("action", flat=True)), {"CREATED", "COLOR_ADDED", "COLOR_REMOVED"})
 
     def test_name_rename_invalidates_product_detail_version(self):
         current = self.create_product()

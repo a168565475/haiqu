@@ -8,7 +8,7 @@ import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import CuttingGroupCell from '@/components/workshop/CuttingGroupCell.vue'
 import WorkshopConfigManager from '@/components/workshop/WorkshopConfigManager.vue'
 import { useAuthStore } from '@/stores/auth'
-import type { ReportingContext, WageScheme } from '@/types/workshopReporting'
+import type { ReportingContext, WageScheme, WorkReportEmployee } from '@/types/workshopReporting'
 import { focusTableInputBelow } from '@/utils/tableInputFocus'
 import { formatWageMoney, reportLineAmount, sumWageAmounts } from '@/utils/wageMoney'
 
@@ -65,10 +65,10 @@ function buildInitialLines(value: WageScheme) {
   bulkAssemblyLine.value = null
   originalQuantityBySchemeLine.value = {}
   form.lines = value.lines.filter(item => item.status === 'ACTIVE').flatMap(item => {
-    const roster = item.last_employees ?? (item.last_workshop_employee_id
+    const roster = item.assigned_employees ?? item.last_employees ?? (item.last_workshop_employee_id
       ? [{ workshop_employee_id: item.last_workshop_employee_id, production_line: null }] : [])
     const available = roster.filter(member => employeeOptions.value.some(employee => employee.id === member.workshop_employee_id))
-    const selected = isAssembly.value ? available : available.slice(0, 1)
+    const selected = isAssembly.value || item.assigned_employees !== undefined ? available : available.slice(0, 1)
     return selected.length
       ? selected.map(member => emptyEntry(item.id, member.workshop_employee_id, isAssembly.value ? member.production_line : null))
       : [emptyEntry(item.id)]
@@ -224,6 +224,21 @@ async function load() {
   if (!isEdit.value && context.value) await loadPrice()
   loading.value = false
 }
+function assignmentChanges() {
+  const employeeIds = new Set(employeeOptions.value.map(item => item.id))
+  return (scheme.value?.lines || []).flatMap(item => {
+    const previous = item.assigned_employees
+    if (item.status !== 'ACTIVE' || !previous) return []
+    const selected = new Map<string, WorkReportEmployee>()
+    for (const { workshop_employee_id, production_line } of rowsByOperation.value.get(item.id) || []) {
+      if (employeeIds.has(workshop_employee_id)) selected.set(workshop_employee_id, { workshop_employee_id, production_line })
+    }
+    const available = previous.filter(member => employeeIds.has(member.workshop_employee_id))
+    const unchanged = available.length === selected.size
+      && available.every(member => selected.get(member.workshop_employee_id)?.production_line === member.production_line)
+    return unchanged ? [] : [{ scheme_line_id: item.id, previous, selected: [...selected.values()] }]
+  })
+}
 async function save() {
   if (!scheme.value || !scheduleProduct.value) return ElMessage.warning('请先取得适用工价方案。')
   const submittedLines = form.lines.filter(item => !isBlankOrZeroQuantity(item))
@@ -263,9 +278,11 @@ async function save() {
       await updateWorkReport(String(route.params.reportId), businessPayload, etag.value)
       ElMessage.success('报工修改已保存并立即生效。')
     } else {
-      const payloadKey = JSON.stringify(businessPayload)
+      const changes = assignmentChanges()
+      const createPayload = changes.length ? { ...businessPayload, assignment_changes: changes } : businessPayload
+      const payloadKey = JSON.stringify(createPayload)
       if (!pendingRequestId || pendingPayloadKey !== payloadKey) { pendingRequestId = crypto.randomUUID(); pendingPayloadKey = payloadKey }
-      await createWorkReport({ client_request_id: pendingRequestId, ...businessPayload })
+      await createWorkReport({ client_request_id: pendingRequestId, ...createPayload })
       ElMessage.success('报工已提交并立即生效。')
     }
     const returnToTask = isEdit.value && route.query.production_task_id === scheduleProduct.value.production_task_id

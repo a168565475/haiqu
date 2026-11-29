@@ -51,7 +51,7 @@ class WorkReportDeletionTests(APITestCase):
         return self.client.delete(self.base + row['id'] + '/', {'reason': reason}, format='json',
                                   **({'HTTP_IF_MATCH': row['etag']} | headers))
 
-    def test_delete_keeps_full_snapshot_and_reduces_day_totals(self):
+    def test_delete_keeps_plan_and_audit_references_and_reduces_day_totals(self):
         first, payload, scheme = self.create_report()
         second, _, _ = self.create_report('2', scheme=scheme)
         self.assertEqual(self.remove(first).status_code, 204)
@@ -59,7 +59,7 @@ class WorkReportDeletionTests(APITestCase):
         event = AuditLog.objects.get(object_id=first['id'], action='DELETE')
         self.assertEqual(event.after_data['reason'], '重复录入')
         self.assertEqual(event.before_data['report_number'], first['report_number'])
-        self.assertEqual(event.before_data['lines'][0]['quantity'], '3.0000')
+        self.assertNotIn('lines', event.before_data)
         history = WorkReportHistory.objects.get(report_id=first['id'])
         self.assertEqual(str(history.client_request_id), payload['client_request_id'])
         self.assertEqual(history.deletion_snapshot, event.before_data)

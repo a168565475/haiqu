@@ -70,7 +70,11 @@ class Command(BaseCommand):
             | Q(category_key__in=["AUXILIARY", "FABRIC"], name__in=FABRIC_TEMPLATES)
             | Q(category_key="FABRIC_SEMI", name__in=["网布", "珍珠棉片"])
         ).order_by("pk")
-        rows = {(item.category_key, item.name): item for item in (query.select_for_update() if apply else query)}
+        rows = {}
+        for item in query.select_for_update() if apply else query:
+            key = item.category_key, item.name
+            if key not in rows or item.archived_at is None:
+                rows[key] = item
         changes = []
         stock = {}
         for name, template in FABRIC_TEMPLATES.items():

@@ -1,8 +1,9 @@
-"""品名及其全部可选属性在同一事务内保存，历史引用只归档、不物理删除。"""
+"""品名与可选属性在同一事务内维护。"""
 
 from uuid import uuid4
 
 from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -12,13 +13,14 @@ from apps.inventory.models import Warehouse
 from .definitions import SPRAY_FIELDS, TEMPLATES
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .selectors import catalog_detail
-from .services import _archive, _finish_change, _locked_catalog, _restore, catalog_value_fields, resolve_catalog_unit
+from .services import (_finish_change, _locked_catalog, _restore, catalog_value_fields, delete_unused_private_units,
+                       delete_values, frozen_purchase_sources, resolve_catalog_unit)
 
 
 def _raise_write_conflict(exc):
     constraint = getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None)
     errors = {
-        "mat_catalog_category_name_uniq": {"name": "该类别下已存在相同品名（含已归档品名）。"},
+        "mat_catalog_active_category_name_uniq": {"name": "该类别下已存在相同品名。"},
         "mat_catalog_value_uniq": {"values": "属性值与已有记录重复，请重新读取后修改。"},
         "mat_catalog_color_uniq": {"values": "该普通颜色已关联当前品名，请保留已有记录。"},
         "mat_catalog_unit_uniq": {"units": "可用单位与已有记录重复，请重新读取后修改。"},
@@ -31,8 +33,8 @@ def _raise_write_conflict(exc):
 
 
 def _validate_settings(catalog, data):
-    if MaterialCatalog.objects.filter(category_key=catalog.category_key, name=data["name"]).exclude(pk=catalog.pk).exists():
-        raise ValidationError({"name": "该类别下已存在相同品名（含已归档品名）。"})
+    if MaterialCatalog.objects.filter(category_key=catalog.category_key, name=data["name"], archived_at__isnull=True).exclude(pk=catalog.pk).exists():
+        raise ValidationError({"name": "该类别下已存在相同品名。"})
     if data["spray_enabled"] and not TEMPLATES[catalog.template_key]["supports_spray"]:
         raise ValidationError({"spray_enabled": "该品名不支持半成品属性。"})
     for field in ("base_warehouse_id", "semi_warehouse_id"):
@@ -163,15 +165,13 @@ def _apply_draft(catalog, data, request):
     catalog.name = data["name"]
     values = _plan_values(catalog, data["values"], existing_values)
     units = _plan_units(catalog, data["units"], existing_units)
+    detached_unit_ids = ({row.unit_id for row in existing_units.values() if row.archived_at is None}
+                         - {unit.pk for _, unit in units})
     kept_values = {option.pk for option, _ in values}
     kept_units = {option.pk for option, _ in units}
-    # 完整草稿中省略的项表示用户移除；开关状态本身不删除或恢复任何子项。
-    for option in sorted(existing_values.values(), key=lambda item: item.parent_id is None):
-        if option.pk not in kept_values and option.archived_at is None:
-            _archive(option, request)
-    for option in existing_units.values():
-        if option.pk not in kept_units and option.archived_at is None:
-            _archive(option, request)
+    # 开关只决定入口；完整草稿中省略的在用选项才是本次删除目标。
+    delete_values(catalog.attribute_values.filter(archived_at__isnull=True).exclude(pk__in=kept_values))
+    catalog.allowed_units.filter(archived_at__isnull=True).exclude(pk__in=kept_units).delete()
     for option, fields in values:
         if option._state.adding:
             option.save(force_insert=True)
@@ -189,6 +189,7 @@ def _apply_draft(catalog, data, request):
         elif option.unit_id != unit.pk:
             option.unit = unit
             option.save(update_fields=["unit", "updated_at"])
+    delete_unused_private_units(catalog, detached_unit_ids)
     for field in ("name", "spray_enabled", "base_warehouse_id", "semi_warehouse_id"):
         setattr(catalog, field, data[field])
 
@@ -227,6 +228,28 @@ def save_catalog(*, catalog_id, data, request):
             return _finish_change(catalog, before, "CATALOG_SAVED", request)
     except IntegrityError as exc:
         _raise_write_conflict(exc)
+
+
+@transaction.atomic
+def delete_catalog(*, catalog_id, request):
+    catalog = _locked_catalog(catalog_id, request)
+    if frozen_purchase_sources(catalog).exists():
+        raise ValidationError({"name": "该品名已用于采购需求，不能删除。"})
+    before = {"category_key": catalog.category_key, "name": catalog.name,
+              "value_count": catalog.attribute_values.count(), "unit_option_count": catalog.allowed_units.count()}
+    try:
+        delete_values(catalog.attribute_values.all())
+        catalog.allowed_units.all().delete()
+        # 仅清理本档案所属的私有单位；业务外键继续阻止删除已用单位。
+        catalog.private_units(manager="all_objects").all().delete()
+        catalog.delete()
+    except ProtectedError as exc:
+        modules = {"boms": "BOM", "material_issues": "生产领料", "inventory": "仓库库存",
+                   "procurement": "采购", "outsourcing": "委外", "samples": "样品"}
+        sources = sorted({modules.get(row._meta.app_label, str(row._meta.verbose_name)) for row in exc.protected_objects})
+        raise ValidationError({"name": f"该品名或专用单位已被{'、'.join(sources)}引用，不能删除。"}) from exc
+    write_audit_log(object_type="MATERIAL_CATALOG", object_id=catalog_id, action="DELETED",
+                    actor_employee=getattr(request, "employee", None), before_data=before, request=request)
 
 
 @transaction.atomic

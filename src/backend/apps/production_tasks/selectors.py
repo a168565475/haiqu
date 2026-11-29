@@ -67,7 +67,7 @@ def external_business_blocker(instance, *, retained_bom_ids=()):
 
 
 def archived_bom_business_blocker(bom_ids):
-    """归档任务前仍检查历史 BOM 及用料的下游；本组内部版本和用料关系保留。"""
+    """检查历史 BOM 的下游引用，删除受阻时向用户指出具体业务来源。"""
     from apps.boms.models import Bom, BomLine, BomSection
 
     records = {

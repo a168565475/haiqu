@@ -244,7 +244,7 @@ class PurchaseGroupSerializer(serializers.ModelSerializer):
         session_id = self.context.get("batch_session_id")
         if not session_id:
             return None
-        current_batch, next_batch = purchase_group_batch_numbers(instance.pk, session_id)
+        current_batch, next_batch = purchase_group_batch_numbers(instance, session_id)
         orders = [order for order in instance.batches.all() if order.batch_session_id == session_id]
         saved_lines = {line.purchase_group_line_id for order in orders
                        for line in order.lines.all() if line.purchase_group_line_id}

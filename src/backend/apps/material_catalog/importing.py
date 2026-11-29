@@ -1,6 +1,7 @@
 """消费人工确认的原料规范数据，不读取或推断源表业务含义。"""
 
 from django.db import IntegrityError, transaction
+from django.db.models import F
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
@@ -16,6 +17,7 @@ from .api.serializers import (
 from .definitions import SPRAY_FIELDS, TEMPLATES
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .selectors import catalog_detail
+from .services import spray_defaults_unused
 
 
 class ImportSourceSerializer(StrictSerializer):
@@ -112,9 +114,7 @@ def _prepare_catalog(row, catalog, units):
     default_scopes = []
     if catalog is None and "color" in fields:
         default_scopes.append(MaterialScope.BASE)
-    if enabled and (catalog is None or not catalog.spray_enabled) and not any(
-        key[0] == MaterialScope.SPRAY for key in existing_values
-    ):
+    if enabled and (catalog is None or (not catalog.spray_enabled and spray_defaults_unused(catalog))):
         default_scopes.append(MaterialScope.SPRAY)
     for scope in default_scopes:
         value = {"scope": scope, "field_key": "color", "value": "无颜色"}
@@ -215,7 +215,7 @@ def import_catalog_payload(payload, *, apply=False):
                 query = MaterialCatalog.objects.filter(category_key=row["category_key"], name=row["name"])
                 if apply:
                     query = query.select_for_update()
-                catalogs.append((row, query.first()))
+                catalogs.append((row, query.order_by(F("archived_at").asc(nulls_first=True), "pk").first()))
             unit_query = ProductionUnit.objects.filter(unit_name__in=unit_names).order_by("pk")
             if apply:
                 # 阻止单位状态变更，同时允许其他事务新增对此单位的外键引用。

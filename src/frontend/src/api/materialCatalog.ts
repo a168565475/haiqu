@@ -63,7 +63,7 @@ export async function updateMaterialCatalog(id: string, payload: MaterialCatalog
 export async function saveMaterialCatalog(id: string, payload: MaterialCatalogDraft, etag: string): Promise<VersionedMaterialCatalog> {
   return versioned(await apiClient.put<DataResponse<MaterialCatalog>>(path(id), payload, headers(etag)))
 }
-export async function archiveMaterialCatalog(id: string, etag: string): Promise<void> {
+export async function deleteMaterialCatalog(id: string, etag: string): Promise<void> {
   await apiClient.delete(path(id), headers(etag))
 }
 export async function addMaterialAttributeValue(id: string, payload: MaterialAttributeInput, etag: string): Promise<VersionedMaterialCatalog> {

@@ -92,6 +92,27 @@ afterEach(async () => {
 })
 
 describe('手机报工页面', () => {
+  it('普通车间优先显示全部正式派工，空名单不回填历史，报工只附带已变更工序的完整名单', async () => {
+    const member = (id: string) => ({ workshop_employee_id: id, production_line: null })
+    const a = member('worker-a'), b = member('worker-b')
+    api.scheme.mockResolvedValueOnce({
+      ...multipleOperations,
+      lines: [
+        { ...multipleOperations.lines[0], assigned_employees: [a, b], last_employees: [b] },
+        { ...multipleOperations.lines[1], assigned_employees: [], last_employees: [a] },
+      ],
+    })
+    const view = await openPage()
+    const names = () => view.findAll<HTMLInputElement>('.report-choice input').map(input => input.element.value)
+    expect(names()).toEqual(['测试员工甲', '测试员工乙', ''])
+    await fillQuantity(view, 0, '1')
+    await fillEmployee(view, 2, '测试员工乙')
+    await clickButton(view, '提交报工')
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      lines: [expect.objectContaining({ scheme_line_id: multipleOperations.lines[0].id, workshop_employee_id: 'worker-a', quantity: '1' })],
+      assignment_changes: [{ scheme_line_id: multipleOperations.lines[1].id, previous: [], selected: [b] }],
+    }))
+  })
   it('裁片做齐后按套报工，显示套数和每套工价', async () => {
     api.scheme.mockResolvedValueOnce({
       ...reportingScheme,

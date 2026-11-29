@@ -16,6 +16,6 @@ export interface EmployeeDepartments { employee_id: string; etag: string; depart
 export type DeletionKind = 'employees' | 'roles' | 'departments'
 export interface DeletionItem { id: string; etag: string }
 export interface EmployeeBatchAdjustment { items: DeletionItem[]; department_ids: string[]; role_ids: string[] }
-export interface DeletionRow { id: string; name: string; mode: 'ARCHIVE' | 'DELETE'; reason: string; account: string | null }
+export interface DeletionRow { id: string; name: string; mode: 'BLOCKED' | 'DELETE'; reason: string; account: string | null }
 export interface DeletionPreview { rows: DeletionRow[]; token: string; etag: string }
 export interface DeletionResult { rows: DeletionRow[]; self_deleted: boolean }

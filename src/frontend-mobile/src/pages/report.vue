@@ -18,7 +18,7 @@ import {
   validateReportEntries, validProductionDate,
 } from '@/utils/reporting'
 import type { ReportAttempt, ReportValidation } from '@/utils/reporting'
-import type { ReportEntry, ReportingContext, ReportingScheme, WorkReport } from '@/types/reporting'
+import type { AssignedReportEmployee, ReportEntry, ReportingContext, ReportingScheme, WorkReport } from '@/types/reporting'
 
 const route = useRoute()
 const router = useRouter()
@@ -70,8 +70,9 @@ const minPickerDate = computed(() => new Date(Math.min(Number(shanghaiToday().sl
 const maxPickerDate = computed(() => new Date(Math.max(Number(shanghaiToday().slice(0, 4)) + 10, pickerYear.value), 11, 31))
 // 记忆带入的员工不算本次填写，避免未填次数的其他工序被一并提交或提示必填。
 const filledEntries = computed(() => entries.value.filter(row => row.quantity !== ''
-  || (row.production_line !== null && row.production_line !== prefilledEmployees.value[row.key]?.production_line)
-  || (row.workshop_employee_id !== '' && row.workshop_employee_id !== prefilledEmployees.value[row.key]?.workshop_employee_id)))
+  || (operations.value.find(line => line.id === row.scheme_line_id)?.assigned_employees === undefined
+    && ((row.production_line !== null && row.production_line !== prefilledEmployees.value[row.key]?.production_line)
+      || (row.workshop_employee_id !== '' && row.workshop_employee_id !== prefilledEmployees.value[row.key]?.workshop_employee_id)))))
 const operationGroups = computed(() => operations.value.map(line => {
   const rows = entries.value.filter(row => row.scheme_line_id === line.id)
   const participants = new Set(rows.filter(row => Number(row.quantity) > 0 && row.workshop_employee_id)
@@ -79,7 +80,16 @@ const operationGroups = computed(() => operations.value.map(line => {
   return { line, rows, participants, total: reportEntryTotal(rows) }
 }))
 const filledOperationCount = computed(() => new Set(filledEntries.value.map(row => row.scheme_line_id)).size)
-const hasInput = computed(() => filledEntries.value.length > 0)
+function rosterKey(members: AssignedReportEmployee[]) {
+  return JSON.stringify(members.map(member => [member.workshop_employee_id, member.production_line]).sort())
+}
+const assignmentChanges = computed(() => operationGroups.value.flatMap(({ line, rows }) => {
+  const previous = line.assigned_employees
+  if (!previous) return []
+  const selected = rows.filter(row => row.workshop_employee_id).map(({ workshop_employee_id, production_line }) => ({ workshop_employee_id, production_line }))
+  return rosterKey(previous) === rosterKey(selected) ? [] : [{ scheme_line_id: line.id, previous, selected }]
+}))
+const hasInput = computed(() => filledEntries.value.length > 0 || assignmentChanges.value.length > 0)
 const pickerHasInput = computed(() => entries.value.some(row => row.key === picker.rowKey
   && (row.workshop_employee_id !== '' || row.quantity !== '' || row.production_line !== null)))
 const employeeIds = computed(() => new Set(employees.value.map(item => item.id)))
@@ -169,29 +179,37 @@ async function loadData(preserve = false) {
     scheme.value = price
     rememberedEmployees.value = {}
     employeeMemoryNotice.value = ''
-    if (auth.user?.id && operations.value.some(line => line.last_employees === undefined)) {
+    if (auth.user?.id && operations.value.some(line => line.assigned_employees === undefined && line.last_employees === undefined)) {
       try { rememberedEmployees.value = loadReportEmployees(auth.user.id, selected) }
       catch { employeeMemoryNotice.value = '无法读取上次员工，请手动选择；成功报工后会重新记住。' }
     }
     const previousEntries = entries.value
     const removedInput = filledEntries.value.some(row => !operations.value.some(line => line.id === row.scheme_line_id))
     // 工序顺序及版本会更新，填写内容只能按工序行 ID 对应，不能按位置复用。
+    let changedRoster = false
     entries.value = operations.value.flatMap(line => {
       const previous = previousEntries.filter(row => row.scheme_line_id === line.id)
-      if (previous.length) return previous
-      const roster = line.last_employees ?? [{
+      const oldRoster = previousScheme?.lines.find(item => item.id === line.id)?.assigned_employees
+      if (previous.length) {
+        if (!line.assigned_employees || (oldRoster && rosterKey(oldRoster) === rosterKey(line.assigned_employees))) return previous
+        changedRoster = true
+      }
+      const roster = line.assigned_employees ?? line.last_employees ?? [{
         workshop_employee_id: rememberedEmployees.value[line.work_item_id] || '', production_line: null,
       }]
-      const available = roster.filter(member => employeeIds.value.has(member.workshop_employee_id))
-      const selected = assembly.value ? available : available.slice(0, 1)
-      return (selected.length ? selected : [{ workshop_employee_id: '', production_line: null }]).map(member => {
+      const allowed = roster.filter(member => employeeIds.value.has(member.workshop_employee_id))
+      const members = line.assigned_employees ?? (assembly.value ? allowed : allowed.slice(0, 1))
+      return (members.length ? members : [{ workshop_employee_id: '', production_line: null }]).map(member => {
         const key = ++nextRowKey
         const prefill = { ...member, production_line: assembly.value ? member.production_line : null }
         prefilledEmployees.value[key] = prefill
         return { key, scheme_line_id: line.id, ...prefill, quantity: '' }
       })
     })
-    if (preserve && (removedInput || previousScheme?.id !== price.id || previousScheme.revision !== price.revision)) {
+    if (changedRoster) {
+      submitError.value = '派工名单已更新，请重新核对这些工序的员工和次数。'
+      attempt = null
+    } else if (preserve && (removedInput || previousScheme?.id !== price.id || previousScheme.revision !== price.revision)) {
       submitError.value = removedInput
         ? '部分已填写工序已停用或移除，对应内容已清空，请重新核对后提交。'
         : '适用工价版本已更新，请重新核对工序和次数后提交。'
@@ -267,7 +285,7 @@ async function sendAttempt() {
   }
   finally { saving.value = false }
   // 本地偏好写入失败不能把已经成功的报工变成失败或触发重复提交。
-  if (completed.value && userId && selected && operations.value.some(line => line.last_employees === undefined)) {
+  if (completed.value && userId && selected && operations.value.some(line => line.assigned_employees === undefined && line.last_employees === undefined)) {
     try {
       saveReportEmployees(userId, selected, employeesToRemember)
       rememberedEmployees.value = employeesToRemember
@@ -298,6 +316,7 @@ async function submit() {
     attempt = prepareReportAttempt({
       production_date: productionDate.value, schedule_product_id: scope.value.schedule_product_id,
       scheme_id: scheme.value.id, scheme_revision: scheme.value.revision, confirm_plan_completion: completes,
+      ...(assignmentChanges.value.length ? { assignment_changes: assignmentChanges.value } : {}),
       lines: submittedEntries.map(({ key: _key, ...row }) => ({ ...row, quantity: row.quantity.trim() })),
     }, attempt, createRequestId)
     await sendAttempt()
@@ -413,12 +432,12 @@ onBeforeUnmount(() => { requestSequence++; controller?.abort(); window.removeEve
             <van-field v-model="row.quantity" class="report-quantity" :label="line.cutting_components?.length ? '本次套数' : '本次次数'" :placeholder="line.cutting_components?.length ? '请输入做齐的套数' : '请输入次数'" type="text" inputmode="numeric" required :formatter="value => formatReportQuantity(value, row)" :disabled="locked" :error-message="rowError(row, 'quantity')" @update:model-value="clearValidation">
               <template #button><span class="report-quantity-unit">{{ line.cutting_components?.length ? '套' : '次' }}</span></template>
             </van-field>
-            <p v-if="assembly && rows.length > 1" class="report-person-amount">
+            <p v-if="rows.length > 1 && (assembly || line.assigned_employees)" class="report-person-amount">
               <span>本人工费 {{ estimatedLineAmount(line, row.quantity) }} 元</span>
               <button type="button" class="action-link" :disabled="locked" @click="removeEmployee(row.key)">移除</button>
             </p>
             </div>
-            <button v-if="assembly" type="button" class="action-link report-add-employee" :disabled="locked" @click="addEmployee(line.id)">加员工</button>
+            <button v-if="assembly || line.assigned_employees" type="button" class="action-link report-add-employee" :disabled="locked" @click="addEmployee(line.id)">加员工</button>
             <details class="report-line-details">
               <summary>工序要求与工价<van-icon name="arrow-down" aria-hidden="true" /></summary>
               <p>{{ line.production_description || '未填写制作说明' }}</p>

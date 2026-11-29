@@ -268,6 +268,30 @@ describe('报工直接编辑', () => {
     expect(mocks.create).not.toHaveBeenCalled()
   })
 
+  it('新增优先带出全部派工员工，只对改选的名单同步，包含未填数量的人', async () => {
+    route.params = {}
+    route.query = { schedule_product_id: 'product-1', workshop_id: 'workshop-1', craft_id: 'craft-1' }
+    mocks.context.mockResolvedValueOnce({ ...await mocks.context(), employees: assemblyEmployees })
+    const previous = ['worker-2', 'worker-3'].map(workshop_employee_id => ({ workshop_employee_id, production_line: null }))
+    mocks.price.mockResolvedValueOnce({ ...scheme, lines: [{ ...scheme.lines[0], assigned_employees: previous },
+      { ...scheme.lines[0], id: 'line-2', assigned_employees: [] }] })
+    const wrapper = mount(WorkReportFormView, { global: { plugins: [ElementPlus] } })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const rows = wrapper.findAll('.wr-work-report-table tbody .el-table__row')
+    expect(rows.map(row => row.getComponent(ElSelect).props('modelValue'))).toEqual(['worker-2', 'worker-3', ''])
+    rows[0]!.getComponent(ElSelect).vm.$emit('update:modelValue', 'worker-1')
+    await rows[0]!.get('input[inputmode=numeric]').setValue('1')
+    await wrapper.findAll('button').find(button => button.text() === '提交报工')!.trigger('click')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      assignment_changes: [{ scheme_line_id: 'scheme-line-1', previous, selected: [
+        { workshop_employee_id: 'worker-1', production_line: null }, { workshop_employee_id: 'worker-3', production_line: null },
+      ] }],
+      lines: [{ scheme_line_id: 'scheme-line-1', workshop_employee_id: 'worker-1', production_line: null, quantity: '1' }],
+    }))
+  })
+
   it('从计划带入产品和车间时自动匹配工价方案并生成工序行', async () => {
     route.params = {}
     route.query = { schedule_product_id: 'product-1', workshop_id: 'workshop-1', craft_id: 'craft-1' }

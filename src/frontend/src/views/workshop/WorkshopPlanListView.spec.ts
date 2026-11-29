@@ -136,6 +136,11 @@ describe('内部计划入库入口的订单状态', () => {
 })
 
 describe('内部作业计划报工记录入口', () => {
+  it('只有入库权限的员工看不到员工派工入口', async () => {
+    const view = await createPlan('IN_PRODUCTION')
+    expect(view.get('.erp-list-heading').findAll('button').some(button => button.text() === '员工派工')).toBe(false)
+  })
+
   it('金工只显示金工，车缝主管在裁剪和车缝之间切换', async () => {
     api.categories.mockResolvedValueOnce(['METAL'])
     const metal = await createPlan('IN_PRODUCTION')

@@ -25,6 +25,10 @@ export async function deleteWorkshopEmployee(id: string, etag: string): Promise<
   await apiClient.delete(`${basePath}employees/${encodeURIComponent(id)}/`, { headers: { 'If-Match': etag } })
 }
 
+export async function deleteWorkshopOperation(id: string, etag: string): Promise<void> {
+  await apiClient.delete(`${basePath}operations/${encodeURIComponent(id)}/`, { headers: { 'If-Match': etag } })
+}
+
 function resourcePath(kind: ResourceKind): string {
   return `${basePath}${kind}/`
 }

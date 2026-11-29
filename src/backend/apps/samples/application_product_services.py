@@ -15,6 +15,7 @@ from apps.customers.selectors import accessible_customers
 from apps.inquiries.models import Inquiry
 from apps.quotations.models import QuotationVersion
 from apps.product_catalog.selectors import selection_options
+from apps.files.cleanup import CommittedFileCleanupError, release_file_after_commit
 from apps.files.uploads import save_scanned_image
 from .form_services import application_requirements_pending, _legacy_datetime
 from .models import SampleInventoryLine, SampleItem, SampleRequest, SampleRequestStatus, SampleWorkflowStage
@@ -88,6 +89,8 @@ def complete_application_products(*, sample_id, data, request, uploaded_file=Non
     try:
         return _complete_application_products(sample_id=sample_id, data=data, request=request,
                                               uploaded_file=uploaded_file, saved_images=saved_images)
+    except CommittedFileCleanupError:
+        raise
     except Exception:
         # atomic退出（含提交）失败后，数据库回滚不会清理物理文件；只删本次新图。
         for image in saved_images:
@@ -129,6 +132,7 @@ def _complete_application_products(*, sample_id, data, request, uploaded_file, s
         attributes = split_product_specification(values.get('specification', ''))
         values['specification'] = attributes['specification']
         product = products[values['id']]
+        old_product_image_id = product.product_image_id
         uses_catalog = apply_catalog_selection(values, existing=product)
         selected = values.get('product')
         if selected and (values['product_name'] != selected.product_name or values.get('specification', '') != selected.specification):
@@ -163,6 +167,8 @@ def _complete_application_products(*, sample_id, data, request, uploaded_file, s
         else:
             product.category_name_snapshot = product.category.category_name
         product.save()
+        if product.product_image_id != old_product_image_id:
+            release_file_after_commit(old_product_image_id)
         for detail_values in values['details']:
             detail = details[detail_values['id']]
             if detail_values['sample_quantity'] < max(detail.cutting_reported_quantity, detail.metalwork_reported_quantity):
@@ -185,6 +191,7 @@ def _complete_application_products(*, sample_id, data, request, uploaded_file, s
     if uploaded_file:
         image = save_scanned_image(uploaded_file, actor, storage_folder='samples/application-references', field_label='参考图片')
         saved_images.append(image)
+        release_file_after_commit(sample.reference_image_id)
         sample.reference_image = image
     sample.purpose = data['purpose']
     update_fields = ['purpose', 'reference_image', 'updated_at', *basic_values]

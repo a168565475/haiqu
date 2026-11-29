@@ -16,6 +16,7 @@ vi.mock('@/api/workshopConfig', () => ({
   copyOperationScheme: api.copyScheme,
   updateWorkshopConfig: api.update,
   deleteWorkshopEmployee: api.remove,
+  deleteWorkshopOperation: api.remove,
 }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('element-plus', async (importOriginal) => ({
@@ -316,7 +317,7 @@ describe('工序配置自动编号与快捷筛选', () => {
     expect(tableCard.get('.table-region').text()).not.toContain('弯管')
   })
 
-  it('管材加工跨接口分页显示工序标签，删除确认后停用，仍可筛选已停用工序', async () => {
+  it('管材加工跨接口分页显示工序标签，确认后删除原工序', async () => {
     const tube = { ...operationCraft, name: '管材加工' }
     const tubeRows: Operation[] = Array.from({ length: 101 }, (_, index) => ({
       ...operation, id: `pipe-${index + 1}`, name: `管材工序 ${index + 1}`, craft_name: tube.name, product_name: '旧方案',
@@ -334,11 +335,12 @@ describe('工序配置自动编号与快捷筛选', () => {
     feedback.confirm.mockRejectedValueOnce('cancel')
     await remove.trigger('click')
     await flushPromises()
-    expect(api.update).not.toHaveBeenCalled()
-    api.update.mockImplementationOnce(async () => { tubeRows[0]!.status = 'INACTIVE' })
+    expect(api.remove).not.toHaveBeenCalled()
+    api.remove.mockImplementationOnce(async () => { tubeRows.shift() })
     await remove.trigger('click')
     await flushPromises()
-    expect(api.update).toHaveBeenCalledExactlyOnceWith('operations', 'pipe-1', { status: 'INACTIVE' }, '"operation-v1"')
+    expect(api.remove).toHaveBeenCalledExactlyOnceWith('pipe-1', '"operation-v1"')
+    expect(api.update).not.toHaveBeenCalled()
     expect(tags.findAll('.operation-tag')).toHaveLength(100)
     expect(tags.find('[aria-label="删除工序 管材工序 1"]').exists()).toBe(false)
 
@@ -346,8 +348,7 @@ describe('工序配置自动编号与快捷筛选', () => {
     status.vm.$emit('update:modelValue', 'INACTIVE')
     status.vm.$emit('change', 'INACTIVE')
     await flushPromises()
-    expect(tags.findAll('.operation-tag').map(tag => tag.text())).toEqual(['管材工序 1'])
-    expect(tags.find('.operation-tag__remove').exists()).toBe(false)
+    expect(wrapper.findAll('.operation-tag')).toHaveLength(0)
   })
 
   it('管材工序查看权限只显示工序名', async () => {

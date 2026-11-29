@@ -1120,6 +1120,9 @@ def create_work_report(*, data, actor, request=None):
     scheme, built, total, plan_will_complete = _validated_work_report_lines(
         schedule_product=schedule_product, requested_scheme=requested_scheme, data=data
     )
+    if data.get("assignment_changes"):
+        from .employee_assignment_services import sync_report_assignments
+        sync_report_assignments(request, schedule_product, scheme, data["assignment_changes"])
     try:
         # 唯一键竞争只回滚到内层保存点，外层事务仍可安全读取先提交的幂等结果。
         with transaction.atomic():
@@ -1160,6 +1163,16 @@ def create_work_report(*, data, actor, request=None):
         raise Conflict("报工提交标识发生冲突。") from exc
 
 
+def _report_edit_snapshot(report):
+    data = {field.attname: getattr(report, field.attname) for field in report._meta.concrete_fields}
+    data['workshop_name'] = report.workshop.name
+    data['scheme_number'] = report.scheme.scheme_number
+    data['scope_craft_id'] = report.scheme.scope_craft_id
+    data['scope_craft_name'] = report.scheme.scope_craft.name
+    data['lines'] = list(report.lines.order_by('line_number', 'id').values())
+    return json.loads(json.dumps(data, cls=DjangoJSONEncoder))
+
+
 @transaction.atomic
 def update_work_report(*, report_id, data, actor, request):
     current = WorkReport.objects.select_related('scheme').filter(pk=report_id).first()
@@ -1192,8 +1205,7 @@ def update_work_report(*, report_id, data, actor, request):
     )
     if scheme.workshop_id != report.workshop_id:
         raise ValidationError({"scheme_id": "编辑报工不能更换原车间。"})
-    from .deletion_services import _snapshot
-    before_snapshot = _snapshot(report)
+    before_snapshot = _report_edit_snapshot(report)
     from apps.inventory.assembly_reporting_limits import is_assembly_report, assert_reports_cover_receipts
     was_assembly = is_assembly_report(report)
     report.lines.all().delete()
@@ -1226,7 +1238,7 @@ def update_work_report(*, report_id, data, actor, request):
     )
     from apps.core.audit import write_audit_log
     write_audit_log(object_type="WORK_REPORT", object_id=report.pk, action="UPDATE", actor_employee=actor,
-        before_data=before_snapshot, after_data=_snapshot(report), request=request)
+        before_data=before_snapshot, after_data=_report_edit_snapshot(report), request=request)
     from apps.wecom.workshop_change_notifications import report_corrected
     report_corrected(report, actor)
     return report

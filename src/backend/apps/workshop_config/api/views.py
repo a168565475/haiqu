@@ -17,7 +17,7 @@ from apps.organizations.models import Employee
 from ..constants import FIXED_WORKSHOP_NAMES
 from ..models import Craft, CraftType, Operation, RecordStatus, Workshop
 from ..selectors import accessible_role_workshop_employees, accessible_workshop_employees, crafts_with_context, employee_workshop_ids, employees_with_context, operations_with_context, workshop_config_rows, workshops_with_statistics
-from ..services import copy_operation_scheme, create_config, update_config, update_employee_workshop
+from ..services import copy_operation_scheme, create_config, delete_operation, update_config, update_employee_workshop
 from .serializers import CraftSerializer, OperationSchemeCopyResultSerializer, OperationSchemeCopySerializer, OperationSerializer, WorkshopEmployeeOptionsResponseSerializer, WorkshopEmployeeOptionsSerializer, WorkshopEmployeeSerializer, WorkshopSerializer
 
 
@@ -306,7 +306,15 @@ class OperationViewSet(BaseConfigViewSet):
         "copy_scheme": "workshop_config.add_operation",
         "update": "workshop_config.change_operation",
         "partial_update": "workshop_config.change_operation",
+        "destroy": "workshop_config.change_operation",
     }
+
+    @extend_schema(request=None, parameters=[
+        OpenApiParameter("If-Match", str, location=OpenApiParameter.HEADER, required=True),
+    ], responses={204: None})
+    def destroy(self, request, pk=None):
+        delete_operation(operation_id=self.get_object().pk, actor_employee=self.actor_employee(), request=request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def get_queryset(self):
         permission = self.action_permission_map.get(self.action, "workshop_config.view_operation")

@@ -169,6 +169,18 @@ class WorkshopReportingApiTests(APITestCase):
         self.assertEqual(approved.status_code, 200, approved.data)
         return approved
 
+    def test_operation_referenced_by_work_item_cannot_be_deleted(self):
+        from apps.workshop_reporting.models import WorkItem
+        item = WorkItem.objects.create(product_line=self.product_line, workshop=self.workshop,
+                                       craft=self.craft, operation=self.operation, unit=self.unit,
+                                       identity_key="delete-reference", display_name="有工价的工序")
+        url = f"/api/v1/workshop-config/operations/{self.operation.pk}/"
+        detail = self.client.get(url)
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertEqual(self.client.delete(url, HTTP_IF_MATCH=detail["ETag"]).status_code, 409)
+        item.refresh_from_db()
+        self.assertEqual(item.operation.status, "ACTIVE")
+
     def test_cutting_group_price_and_withdrawal_keep_the_same_application(self):
         workshop, _ = Workshop.objects.get_or_create(name="车缝车间")
         craft = Craft.objects.create(

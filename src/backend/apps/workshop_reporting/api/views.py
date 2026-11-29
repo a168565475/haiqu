@@ -779,10 +779,15 @@ class WorkReportViewSet(viewsets.GenericViewSet):
             .values("work_item_id").annotate(quantity=Sum("quantity"))
         }
         rosters = {}
+        assignments = None
         if schedule_product_id:
+            from ..employee_assignment_services import report_assignment_rosters
+            work_items = [line.work_item_id for line in scheme.lines.all()]
+            assignments = report_assignment_rosters(request, schedule_product_id, work_items, workshop_id,
+                                                   scheme.scope_craft.plan_category)
             rosters = last_work_report_employees(
                 line_queryset.filter(report__scheme__scope_craft_id=craft_id),
-                work_item_ids=[line.work_item_id for line in scheme.lines.all()], workshop_id=workshop_id,
+                work_item_ids=work_items, workshop_id=workshop_id,
             )
         data = wage_scheme_data(scheme)
         if assigned is not None:
@@ -794,6 +799,8 @@ class WorkReportViewSet(viewsets.GenericViewSet):
             line["cumulative_quantity"] = str(cumulative.get(work_item_id, 0))
             line["production_date_quantity"] = str(day_quantities.get(work_item_id, 0))
             roster = rosters.get(work_item_id, [])
+            if assignments is not None:
+                line["assigned_employees"] = assignments.get(work_item_id, [])
             line["last_employees"] = roster
             line["last_workshop_employee_id"] = roster[0]["workshop_employee_id"] if roster else None
         return Response({"data": data})

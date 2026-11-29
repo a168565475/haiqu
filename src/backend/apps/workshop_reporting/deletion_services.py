@@ -1,7 +1,4 @@
 """Physical report deletion, retaining independent audit and request history."""
-import json
-
-from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.db.models import Sum
 from django.http import Http404
@@ -21,14 +18,15 @@ from .report_history import can_delete_report, remember_report
 from .services import _locked_schedule_product, _lock_tube_report_scope, _lock_sewing_report_scope
 
 
-def _snapshot(report):
-    data = {field.attname: getattr(report, field.attname) for field in report._meta.concrete_fields}
-    data['workshop_name'] = report.workshop.name
-    data['scheme_number'] = report.scheme.scheme_number
-    data['scope_craft_id'] = report.scheme.scope_craft_id
-    data['scope_craft_name'] = report.scheme.scope_craft.name
-    data['lines'] = list(report.lines.order_by('line_number', 'id').values())
-    return json.loads(json.dumps(data, cls=DjangoJSONEncoder))
+def _deletion_summary(report):
+    return {
+        'id': str(report.pk), 'report_number': report.report_number,
+        'product_line_id': str(report.product_line_id), 'product_name_snapshot': report.product_name_snapshot,
+        'workshop_id': str(report.workshop_id), 'workshop_name': report.workshop.name,
+        'schedule_product_id': str(report.schedule_product_id), 'scheme_id': str(report.scheme_id),
+        'scope_craft_id': str(report.scheme.scope_craft_id), 'completed_plan': report.completed_plan,
+        'updated_at': report.updated_at.isoformat(), 'total_amount': str(report.total_amount),
+    }
 
 
 def _completion_scheme(execution, report):
@@ -120,7 +118,7 @@ def delete_work_report(*, report_id, reason, actor, request):
         raise PermissionDenied('当前账号不能删除该车间的报工。')
     require_matching_etag(request, report)
     history = remember_report(report)
-    before = _snapshot(report)
+    before = _deletion_summary(report)
     report.lines.all().delete()
     from apps.inventory.assembly_reporting_limits import is_assembly_report, assert_reports_cover_receipts
     if is_assembly_report(report):

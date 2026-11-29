@@ -9,6 +9,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { ReportingContext, ReportingOption, WorkReport, WorkReportFilters, WorkReportLine, WorkReportProductOption, WorkReportTaskOption } from '@/types/workshopReporting'
 import { formatWageMoney } from '@/utils/wageMoney'
 import { workReportWorkshopChoices } from '@/utils/workReportWorkshopChoices'
+import PendingWorkReportDialog from './PendingWorkReportDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -374,13 +375,16 @@ onBeforeUnmount(() => {
     <section v-glass-spotlight class="erp-list-filter">
     <header class="wr-report-records__heading erp-list-heading">
       <h1>报工记录</h1>
-      <ElButton
-        v-if="canCreate"
-        class="erp-button-motion wr-report-records__create"
-        type="primary"
-        :icon="Plus"
-        @click="router.push({ name: 'work-report-new', query: newReportQuery })"
-      >新增报工</ElButton>
+      <div class="wr-report-heading-actions">
+        <PendingWorkReportDialog @confirmed="refresh" />
+        <ElButton
+          v-if="canCreate"
+          class="erp-button-motion wr-report-records__create"
+          type="primary"
+          :icon="Plus"
+          @click="router.push({ name: 'work-report-new', query: newReportQuery })"
+        >新增报工</ElButton>
+      </div>
     </header>
 
     <section class="wr-report-context erp-list-filters" aria-label="报工记录筛选">
@@ -555,6 +559,8 @@ onBeforeUnmount(() => {
 
 <style scoped lang="scss">
 .wr-report-number { font-size: 12px; font-weight: 500; white-space: nowrap; }
+.wr-report-heading-actions { display: flex; align-items: center; gap: 8px; }
+.wr-report-heading-actions > .el-button { margin: 0; }
 .wr-report-date { color: var(--erp-color-text-secondary); font-size: 12px; white-space: nowrap; }
 
 .wr-report-list-panel {

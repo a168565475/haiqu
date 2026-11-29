@@ -1,8 +1,10 @@
 from decimal import Decimal, localcontext
 
-from django.db.models import Exists, Max, OuterRef, Prefetch, Q
+from django.db.models import Exists, IntegerField, Max, OuterRef, Prefetch, Q
+from django.db.models.functions import Cast
 from rest_framework.exceptions import ValidationError
 
+from apps.audit.models import AuditLog
 from apps.inventory.models import MaterialInboundLine, MaterialInboundStatus
 from apps.inventory.pipe_receipt_basis import allocated_order_kg, is_root_receipt, root_receipt_line_ids
 from apps.production_tasks.models import ProductionTaskProduct
@@ -57,13 +59,25 @@ def purchase_groups_with_context(queryset=None):
     )
 
 
-def purchase_group_batch_numbers(group_id, batch_session_id=None):
-    # 已归档的采购单也占用发出的批次号。
+def deleted_purchase_batches(group):
+    return AuditLog.objects.filter(
+        object_type="PURCHASE_ORDER", action="DELETED", context_type="PRODUCTION_TASK",
+        context_id=group.production_task_id, before_data__purchase_group_id=str(group.pk),
+        before_data__has_key="batch_request_id",
+    )
+
+
+def purchase_group_batch_numbers(group, batch_session_id=None):
     aggregates = {"latest": Max("batch_number")}
+    historical_number = Cast("before_data__batch_number", IntegerField())
+    deleted_aggregates = {"latest": Max(historical_number)}
     if batch_session_id:
         aggregates["current"] = Max("batch_number", filter=Q(batch_session_id=batch_session_id))
-    numbers = PurchaseOrder.objects.filter(purchase_group_id=group_id).aggregate(**aggregates)
-    return numbers.get("current"), (numbers["latest"] or 0) + 1
+        deleted_aggregates["current"] = Max(historical_number, filter=Q(before_data__batch_session_id=str(batch_session_id)))
+    numbers = PurchaseOrder.objects.filter(purchase_group=group).aggregate(**aggregates)
+    deleted = deleted_purchase_batches(group).aggregate(**deleted_aggregates)
+    current = numbers.get("current") or deleted.get("current")
+    return current, max(numbers["latest"] or 0, deleted["latest"] or 0) + 1
 
 
 def purchase_group_deletion_summary(group):

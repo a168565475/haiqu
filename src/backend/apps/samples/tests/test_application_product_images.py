@@ -9,12 +9,13 @@ from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.middleware.csrf import _get_new_csrf_string
-from rest_framework.test import APITestCase, APIClient
+from rest_framework.test import APITestCase, APITransactionTestCase, APIClient
 
 from apps.files.models import BusinessFile
 from apps.imports.security import InfectedFile, ScannerUnavailable
 from ..models import SampleRequest
 from .test_application_products import SampleApplicationProductsTests as ProductTests
+from . import test_sample_api as legacy_tests
 
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
@@ -58,7 +59,9 @@ class SampleApplicationProductImageTests(APITestCase):
     def test_real_png_scan_and_atomic_replacement_preserve_old_shared_image(self):
         approved, _, data = self.prepared()
         old, old_path = self.old_image(approved)
-        response = self.upload(approved, data)
+        SampleRequest.objects.get(pk=approved.data['data']['id']).products.update(task_sheet_file=old)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.upload(approved, data)
         self.assertEqual(response.status_code, 200, response.data)
         new = BusinessFile.objects.get(pk=response.data['data']['reference_image'])
         self.assertNotEqual(new.pk, old.pk)
@@ -72,6 +75,43 @@ class SampleApplicationProductImageTests(APITestCase):
         self.assertEqual(result.status_code, 200)
         for close_file in result._resource_closers:
             close_file()
+
+    def test_application_product_and_reference_replacement_remove_last_file(self):
+        approved, _, data = self.prepared()
+        old, old_path = self.old_image(approved)
+        sample = SampleRequest.objects.get(pk=approved.data['data']['id'])
+        sample.products.update(product_image=old)
+        with patch('apps.files.uploads._clamav_scan', return_value='OK'), self.captureOnCommitCallbacks(execute=True):
+            response = self.upload(approved, data)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(BusinessFile.objects.filter(pk=old.pk).exists())
+        self.assertFalse(old_path.exists())
+        sample.refresh_from_db()
+        self.assertTrue((Path(settings.MEDIA_ROOT) / sample.reference_image.storage_key).is_file())
+
+    def test_resubmission_removes_last_reference_and_preserves_shared_product_file(self):
+        selected = self.product('remove')
+        payload = self.payload(product_id=str(selected.pk), product_name=selected.product_name, specification=selected.specification)
+        created = self.submit(payload)
+        returned = self.review(created, 'return', '调整图片')
+        old, old_path = self.old_image(returned)
+        sample = SampleRequest.objects.get(pk=created.data['data']['id'])
+        product_file = BusinessFile.objects.create(original_name='shared.png', storage_key='source/shared.png',
+                                                  content_type='image/png', size_bytes=len(PNG), scan_status='CLEAN')
+        shared_path = Path(settings.MEDIA_ROOT) / product_file.storage_key
+        shared_path.write_bytes(PNG)
+        sample.products.update(product_image=product_file, task_sheet_file=product_file)
+        payload.update(product_id=None, product_name='自定义样品', remove_reference_image=True)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f'/api/v1/sample-requests/{sample.pk}/application-resubmit/',
+                                        {'payload': payload}, format='json', HTTP_IF_MATCH=returned['ETag'])
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertIsNone(response.data['data']['reference_image'])
+        self.assertIsNone(sample.products.get().product_image_id)
+        self.assertFalse(BusinessFile.objects.filter(pk=old.pk).exists())
+        self.assertFalse(old_path.exists())
+        self.assertTrue(BusinessFile.objects.filter(pk=product_file.pk).exists())
+        self.assertEqual(shared_path.read_bytes(), PNG)
 
     def test_json_without_image_preserves_old_reference(self):
         approved, _, data = self.prepared()
@@ -144,3 +184,51 @@ class SampleApplicationProductImageTests(APITestCase):
         self.assertIsNone(sample.products.get().category_id)
         self.assertEqual(list(Path(settings.MEDIA_ROOT).rglob('*.png')), [old_path])
         self.assertFalse(BusinessFile.objects.filter(storage_key__startswith='samples/application-references').exists())
+
+
+class SampleCommittedFileCleanupTests(APITransactionTestCase):
+    setUp = SampleApplicationProductImageTests.setUp
+    create_customer = ProductTests.create_customer
+    payload = ProductTests.payload
+    submit = ProductTests.submit
+    product = ProductTests.product
+    review = ProductTests.review
+    sample_form_payload = legacy_tests.SampleApiTests.sample_form_payload
+    file = SampleApplicationProductImageTests.file
+
+    def test_factory_keeps_committed_new_image_when_old_file_cannot_be_removed(self):
+        approved, _, data = ProductTests.prepared(self)
+        old, path = SampleApplicationProductImageTests.old_image(self, approved)
+        path.unlink()
+        path.mkdir()
+        with self.assertLogs('apps.files.cleanup', level='ERROR'):
+            response = SampleApplicationProductImageTests.upload(self, approved, data)
+        self.assertEqual(response.status_code, 500)
+        self.assertIn(str(old.pk), str(response.data))
+        current = SampleRequest.objects.get(pk=approved.data['data']['id']).reference_image
+        self.assertNotEqual(current.pk, old.pk)
+        self.assertEqual((Path(settings.MEDIA_ROOT) / current.storage_key).read_bytes(), PNG)
+        self.assertTrue(BusinessFile.objects.filter(pk=old.pk).exists())
+
+    def test_legacy_form_keeps_committed_new_sheet_when_old_file_cannot_be_removed(self):
+        created = legacy_tests.SampleApiTests.create_sample_form(self)
+        sample = SampleRequest.objects.get(pk=created.data['data']['id'])
+        product = sample.products.get()
+        old = product.task_sheet_file
+        (Path(settings.MEDIA_ROOT) / old.storage_key).mkdir(parents=True)
+        payload = self.sample_form_payload()
+        row = payload['products'][0]
+        row['id'] = str(product.pk)
+        for field in ['details', 'sampling_details']:
+            for submitted, saved in zip(row[field], getattr(product, field).all(), strict=True):
+                submitted['id'] = str(saved.pk)
+        with self.assertLogs('apps.files.cleanup', level='ERROR'):
+            response = self.client.patch(f'/api/v1/sample-requests/{sample.pk}/form/', {
+                'payload': json.dumps(payload), 'task_sheet_product-one': self.file(),
+            }, format='multipart', HTTP_IF_MATCH=created['ETag'])
+        self.assertEqual(response.status_code, 500)
+        self.assertIn(str(old.pk), str(response.data))
+        product.refresh_from_db()
+        self.assertNotEqual(product.task_sheet_file_id, old.pk)
+        self.assertEqual((Path(settings.MEDIA_ROOT) / product.task_sheet_file.storage_key).read_bytes(), PNG)
+        self.assertTrue(BusinessFile.objects.filter(pk=old.pk).exists())

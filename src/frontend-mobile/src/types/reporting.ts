@@ -39,6 +39,8 @@ export interface ReportingContext {
   employees: ReportingOption[]
 }
 
+export interface AssignedReportEmployee { workshop_employee_id: string; production_line: number | null }
+
 export interface ReportingSchemeLine {
   id: string
   work_item_id: string
@@ -51,7 +53,8 @@ export interface ReportingSchemeLine {
   cumulative_quantity: string
   declared_price: string
   cutting_components?: CuttingGroupComponent[]
-  last_employees?: { workshop_employee_id: string; production_line: number | null }[]
+  assigned_employees?: AssignedReportEmployee[]
+  last_employees?: AssignedReportEmployee[]
   status: 'ACTIVE' | 'VOID'
 }
 
@@ -82,6 +85,7 @@ export interface ReportBusinessPayload {
   scheme_revision: number
   confirm_plan_completion: boolean
   lines: Array<Omit<ReportEntry, 'key'>>
+  assignment_changes?: { scheme_line_id: string; previous: AssignedReportEmployee[]; selected: AssignedReportEmployee[] }[]
 }
 
 export interface CreateReportPayload extends ReportBusinessPayload {

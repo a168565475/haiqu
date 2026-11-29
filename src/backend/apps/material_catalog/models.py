@@ -28,7 +28,8 @@ class MaterialCatalog(ArchivableModel):
         ordering = ["name", "id"]
         default_permissions = ("add", "change", "view")
         constraints = [
-            models.UniqueConstraint(fields=["category_key", "name"], name="mat_catalog_category_name_uniq"),
+            models.UniqueConstraint(fields=["category_key", "name"], condition=Q(archived_at__isnull=True),
+                                    name="mat_catalog_active_category_name_uniq"),
             models.CheckConstraint(condition=~Q(name=""), name="mat_catalog_name_not_empty"),
             models.CheckConstraint(
                 condition=(Q(category_key="TUBE", template_key="TUBE")

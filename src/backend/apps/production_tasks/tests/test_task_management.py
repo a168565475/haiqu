@@ -1,10 +1,11 @@
 from decimal import Decimal
 import json
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIClient, APITestCase
 
 from apps.audit.models import AuditLog
@@ -56,19 +57,18 @@ class ProductionTaskManagementTests(APITestCase):
         task.save()
         self.assertEqual(self.client.delete(url).status_code, 428)
         self.assertEqual(self.delete(task, url, HTTP_IF_MATCH='"old"').status_code, 412)
-        line_id = task.products.get().pk
         image = BusinessFile.objects.create(original_name='shared.png', storage_key='unit/shared.png',
                                             content_type='image/png', size_bytes=1, scan_status='CLEAN')
         line = task.products.get()
         line.image_file = image
         line.save()
-        response = self.delete(task, url)
+        with TemporaryDirectory() as folder, override_settings(MEDIA_ROOT=folder), self.captureOnCommitCallbacks(execute=True):
+            response = self.delete(task, url)
         self.assertEqual(response.status_code, 204, getattr(response, 'data', None))
         self.assertFalse(ProductionTask.objects.filter(pk=task.pk).exists())
         audit = AuditLog.objects.get(object_id=task.pk, action='DELETED')
-        self.assertEqual(audit.before_data['products'][0]['id'], str(line_id))
-        self.assertEqual(audit.before_data['deleted_records']['products'][0]['image_file_id'], str(image.pk))
-        self.assertTrue(BusinessFile.objects.filter(pk=image.pk).exists())
+        self.assertEqual(audit.before_data, {'task_number': task.task_number, 'status': 'CANCELLED', 'product_count': 1})
+        self.assertFalse(BusinessFile.objects.filter(pk=image.pk).exists())
         self.assertTrue(AuditLog.objects.filter(object_id=task.pk, action='CREATED').exists())
 
     def test_delete_permission_and_downstream_protection(self):
@@ -145,8 +145,8 @@ class ProductionTaskManagementTests(APITestCase):
         from django.utils import timezone
         from apps.organizations.models import EmployeeOrganizationAssignment, OrganizationUnit
         production, _ = OrganizationUnit.objects.get_or_create(unit_code='DEPT_PRODUCTION', defaults={'unit_name': '生产部'})
-        EmployeeOrganizationAssignment.objects.create(employee=self.follower, organization_unit=production,
-                                                       effective_from=timezone.now())
+        EmployeeOrganizationAssignment.objects.get_or_create(employee=self.follower, organization_unit=production,
+                                                            defaults={'effective_from': timezone.now()})
         task, url = self.task()
         for state in (ProductionTaskStatus.IN_PRODUCTION, ProductionTaskStatus.PAUSED):
             task.status = state
@@ -224,7 +224,8 @@ class ProductionTaskManagementTests(APITestCase):
             ProductionTaskProductImage.objects.create(product_line=line, line_number=index, image_file=image)
         item = self.payload()['products'][0]
         item.update(client_key=str(line.pk), retained_image_ids=[str(images[1].pk)], replace_primary_image=True)
-        with patch('apps.production_tasks.services.save_scanned_image', return_value=images[2]):
+        with (patch('apps.production_tasks.services.save_scanned_image', return_value=images[2]),
+              TemporaryDirectory() as folder, override_settings(MEDIA_ROOT=folder), self.captureOnCommitCallbacks(execute=True)):
             response = self.client.patch(url, {'payload': json.dumps({'products': [item]}),
                 f'product_image_{line.pk}': SimpleUploadedFile('C.png', b'new', content_type='image/png')},
                 format='multipart', HTTP_IF_MATCH=self.client.get(url)['ETag'])
@@ -232,7 +233,8 @@ class ProductionTaskManagementTests(APITestCase):
         read = self.client.get(url).data['data']['products'][0]
         self.assertEqual(read['image_name'], 'C.png')
         self.assertEqual([image['name'] for image in read['images']], ['C.png', 'B.png'])
-        self.assertEqual(BusinessFile.objects.filter(pk__in=[image.pk for image in images]).count(), 3)
+        self.assertSetEqual(set(BusinessFile.objects.filter(pk__in=[image.pk for image in images]).values_list('pk', flat=True)),
+                            {images[1].pk, images[2].pk})
 
 
 class ProductionTaskSalesManagementTests(APITestCase):

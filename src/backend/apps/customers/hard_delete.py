@@ -2,7 +2,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from django.db import connection, transaction
-from django.db.models.deletion import ProtectedError, RestrictedError
+from django.db.models.deletion import Collector, ProtectedError, RestrictedError
 from rest_framework.exceptions import ValidationError
 
 from apps.crm.models import (
@@ -13,7 +13,9 @@ from apps.crm.models import (
     CommunicationTaskLink,
     CustomerCommunication,
 )
-from apps.inquiries.models import Inquiry, InquiryTaskLink
+from apps.files.cleanup import release_file_after_commit
+from apps.files.models import BusinessFile
+from apps.inquiries.models import Inquiry, InquiryDraftRevision, InquiryTaskLink
 from apps.quotations.models import Quotation, QuotationVersion, QuotationVersionTaskLink
 from apps.samples.models import SampleRequest, SampleTaskLink
 from apps.workflow.models import BusinessTask
@@ -153,6 +155,25 @@ def _scope_for_sample(sample_request):
     return scope
 
 
+def _linked_files(rows):
+    fields = [field.attname for field in rows.model._meta.concrete_fields if field.related_model is BusinessFile]
+    if fields:
+        for values in rows.values_list(*fields):
+            yield from (value for value in values if value)
+    # 询盘历史可单独持有一张已从当前明细移除的产品图。
+    if rows.model is InquiryDraftRevision:
+        for snapshot in rows.values_list("snapshot", flat=True):
+            for item in snapshot.get("items", []):
+                if item.get("product_image"):
+                    yield item["product_image"]
+    elif rows.model._meta.label == "quotations.QuotationEmailDispatchAttempt":
+        yield from rows.exclude(attachment_snapshot__business_file_id=None).values_list(
+            "attachment_snapshot__business_file_id", flat=True)
+    elif rows.model._meta.label == "sales_orders.SalesOrderVersion":
+        yield from rows.exclude(snapshot__change_control__change_evidence_file_id=None).values_list(
+            "snapshot__change_control__change_evidence_file_id", flat=True)
+
+
 def _delete_with_dependents(queryset, deleted, active_paths):
     ids = tuple(queryset.values_list("id", flat=True))
     if not ids:
@@ -164,7 +185,17 @@ def _delete_with_dependents(queryset, deleted, active_paths):
         raise ValidationError(f"发现无法解除的关联循环：{model._meta.verbose_name}，未执行删除。")
 
     try:
-        _, detail = model.objects.filter(id__in=ids).delete()
+        collector = Collector(using=queryset.db, origin=queryset)
+        collector.collect(queryset)
+        files = set()
+        for collected_model, rows in collector.data.items():
+            files.update(_linked_files(collected_model._base_manager.filter(pk__in=[row.pk for row in rows])))
+        for batch in collector.fast_deletes:
+            files.update(_linked_files(batch))
+        # 仍经过模型原有的 QuerySet.delete()，保留各模块自己的删除约束。
+        _, detail = model.objects.filter(pk__in=ids).delete()
+        for file_id in files:
+            release_file_after_commit(file_id)
         deleted.update(detail)
         return
     except (ProtectedError, RestrictedError) as error:

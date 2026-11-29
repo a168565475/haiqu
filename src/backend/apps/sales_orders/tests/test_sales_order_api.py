@@ -1334,6 +1334,8 @@ class SalesOrderApiTests(APITestCase):
         )
         self.assertEqual(uploaded.status_code, 201, uploaded.data)
         self.assertEqual(uploaded.data["data"]["lines"][0]["product_image_id"], str(image.pk))
-        removed = self.client.delete(url, HTTP_IF_MATCH=uploaded["ETag"])
+        with self.captureOnCommitCallbacks(execute=True):
+            removed = self.client.delete(url, HTTP_IF_MATCH=uploaded["ETag"])
         self.assertEqual(removed.status_code, 200, removed.data)
         self.assertIsNone(removed.data["data"]["lines"][0]["product_image_id"])
+        self.assertFalse(BusinessFile.objects.filter(pk=image.pk).exists())

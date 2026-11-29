@@ -6,8 +6,9 @@ import 'vant/es/icon/style'
 import 'vant/es/popup/style'
 import { useAuthStore } from '@/stores/auth'
 import { canEnterWageSchemes } from '@/utils/wageSchemes'
+import { canViewEmployeeAssignments } from '@/utils/employeeAssignments'
 
-defineProps<{ active: 'issue' | 'wages' | 'report' | 'receipt' | 'configuration' }>()
+defineProps<{ active: 'issue' | 'wages' | 'assignments' | 'report' | 'receipt' | 'configuration' }>()
 const router = useRouter()
 const auth = useAuthStore()
 const expanded = ref(false)
@@ -17,6 +18,8 @@ const entries = computed(() => [
   { key: 'issue', title: '生产领料', icon: 'logistics', path: '/' },
   ...(canEnterWageSchemes(auth.hasPermission)
     ? [{ key: 'wages', title: '工价方案', icon: 'balance-list-o', path: '/wage-schemes' }] : []),
+  ...(canViewEmployeeAssignments(auth.hasPermission)
+    ? [{ key: 'assignments', title: '员工派工', icon: 'friends-o', path: '/employee-assignments' }] : []),
   { key: 'report', title: '生产报工', icon: 'records-o', path: '/production-report' },
   { key: 'receipt', title: '生产入库', icon: 'goods-collect-o', path: '/production-receipt' },
   ...(auth.hasPermission('workshop_config.view_workshopemployee')

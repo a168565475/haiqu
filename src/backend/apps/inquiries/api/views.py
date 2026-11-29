@@ -25,6 +25,7 @@ from apps.core.api.concurrency import require_matching_etag
 from apps.crm.models import CustomerTimelineEvent
 from apps.customers.hard_delete import permanently_delete_inquiry
 from apps.customers.api.views import CustomerApiViewSetBase
+from apps.files.cleanup import CommittedFileCleanupError
 from apps.files.models import BusinessFile, USABLE_FILE_SCAN_STATUSES
 from apps.files.uploads import save_scanned_image
 from apps.organizations.selectors import employee_filter_choices
@@ -1036,6 +1037,8 @@ class InquiryItemViewSet(
                 actor_employee=self.actor_employee(),
                 request=request,
             )
+        except CommittedFileCleanupError:
+            raise
         except Exception:
             if business_file is not None:
                 path = Path(settings.MEDIA_ROOT) / business_file.storage_key

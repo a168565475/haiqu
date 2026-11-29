@@ -1,15 +1,14 @@
 from decimal import Decimal, ROUND_HALF_UP
-import json
 import re
 
 from django.core import signing
-from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
+from apps.files.cleanup import release_file_after_commit
 from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
@@ -647,6 +646,18 @@ def _validate_sales_products(task, products, files):
             raise ValidationError({"products": f"同一销售交付批次行的本次生产数量合计最多为 {maximum_by_source[source_id]}。"})
 
 
+def _product_image_ids(lines):
+    ids = {line.image_file_id for line in lines}
+    ids.update(image.image_file_id for line in lines for image in line.images.all())
+    ids.update(detail.image_file_id for line in lines for detail in line.details.all())
+    return ids - {None}
+
+
+def _cleanup_removed_images(file_ids):
+    for file_id in file_ids:
+        release_file_after_commit(file_id)
+
+
 def _sync_children(
     task,
     products,
@@ -670,6 +681,7 @@ def _sync_children(
     }
 
     removed_lines = [line for line in existing_lines if str(line.pk) not in incoming_existing_ids]
+    removed_image_ids = _product_image_ids(removed_lines)
     for line in removed_lines:
         if line.boms.exists():
             raise Conflict(f"产品“{line.product_name_snapshot}”已生成 BOM，不能删除或更换。")
@@ -776,6 +788,9 @@ def _sync_children(
             retained_images = [link.image_file for link in retained_links] + retained_unlinked_images
             product_images = (uploaded_images + retained_images if replace_primary_image
                               else retained_images + uploaded_images)
+            if line is not None:
+                previous_image_ids = {line.image_file_id, *(link.image_file_id for link in existing_image_links)}
+                removed_image_ids.update(previous_image_ids - {image.pk for image in product_images} - {None})
             if len(product_images) > MAX_IMAGES_PER_PRODUCT_LINE:
                 raise ValidationError(
                     {f"product_image_{client_key}": f"每条颜色明细最多保留 {MAX_IMAGES_PER_PRODUCT_LINE} 张图片。"}
@@ -853,6 +868,8 @@ def _sync_children(
                 detail = detail or ProductionTaskDetail(product_line=line)
                 detail.line_number = detail_index
                 if detail_image is not None:
+                    if detail.image_file_id and detail.image_file_id != detail_image.pk:
+                        removed_image_ids.add(detail.image_file_id)
                     detail.image_file = detail_image
                 for field_name, value in detail_values.items():
                     setattr(detail, field_name, value)
@@ -860,6 +877,8 @@ def _sync_children(
                 detail.save()
             for detail in existing_details:
                 if str(detail.pk) not in incoming_detail_ids:
+                    if detail.image_file_id:
+                        removed_image_ids.add(detail.image_file_id)
                     detail.delete()
 
         for line in removed_lines:
@@ -878,11 +897,13 @@ def _sync_children(
                     line_number=batch_index,
                     **batch_data,
                 )
+        _cleanup_removed_images(removed_image_ids)
     except Exception:
         # 数据库事务会回滚记录；已落盘文件由现有文件清理任务按无引用文件回收。
         raise
 
 
+@transaction.atomic
 def replace_unbound_product_line(*, task, product_line, product_data, files, actor_employee, request):
     _prepare_catalog_products([product_data], task)
     """为尚未生成 BOM 的颜色行更换产品，并复用生产任务单的明细校验结果。"""
@@ -909,6 +930,7 @@ def replace_unbound_product_line(*, task, product_line, product_data, files, act
         actor_employee,
         saved_files,
     )
+    _cleanup_removed_images(_product_image_ids([product_line]))
     ProductionTaskProductImage.objects.filter(product_line=product_line).delete()
     ProductionTaskDetail.objects.filter(product_line=product_line).delete()
 
@@ -1212,7 +1234,7 @@ def delete_production_task(*, task, actor_employee, request):
            or batch.status not in {ProductionRunBatchStatus.PLANNED, ProductionRunBatchStatus.CANCELLED}
            for batch in runs):
         raise Conflict("生产批已有开工或实际生产记录，不能删除。")
-    products = list(task.products.select_for_update().all())
+    products = list(task.products.select_for_update().prefetch_related("images", "details"))
     archived_bom_ids = list(Bom.objects.select_for_update().filter(
         Q(production_task=task) | Q(product_line__in=products),
         archived_at__isnull=False,
@@ -1224,32 +1246,14 @@ def delete_production_task(*, task, actor_employee, request):
     blocker = archived_bom_business_blocker(archived_bom_ids) if archived_bom_ids else ""
     if blocker:
         raise Conflict(blocker)
-    before_data = _snapshot(task)
-    before_data["deleted_records"] = json.loads(json.dumps({
-        "task": ProductionTask.objects.filter(pk=task.pk).values().get(),
-        "followers": list(task.follower_links.values()),
-        "products": list(task.products.values()),
-        "images": list(ProductionTaskProductImage.objects.filter(product_line__production_task=task).values()),
-        "details": list(ProductionTaskDetail.objects.filter(product_line__production_task=task).values()),
-        "delivery_batches": list(task.delivery_batches.values()),
-        "run_batches": list(task.run_batches.values()),
-    }, cls=DjangoJSONEncoder))
-    after_data = {"deleted": True}
     if archived_bom_ids:
-        # 列表删除的 BOM 仍受外键保护；归档任务以保留原始 BOM、图片及审计链。
-        task.archived_at = timezone.now()
-        task.archived_by_employee = actor_employee
-        task.archive_reason = "已取消任务删除，保留已删除 BOM 历史"
-        task.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "updated_at"])
-        after_data.update(deletion_mode="ARCHIVE", archived_at=task.archived_at.isoformat(),
-                          retained_bom_ids=[str(pk) for pk in archived_bom_ids])
+        raise Conflict("任务仍关联历史归档 BOM，不能删除生产任务。")
+    before_data = {"task_number": task.task_number, "status": task.status, "product_count": len(products)}
     write_audit_log(object_type="PRODUCTION_TASK", object_id=task.pk, **_audit_context(task),
                     action="DELETED", actor_employee=actor_employee, before_data=before_data,
-                    after_data=after_data, request=request)
-    if archived_bom_ids:
-        return
+                    after_data={"deleted": True}, request=request)
     try:
-        # 只移除本单所有的关联记录，BusinessFile、销售、产品和审计均不删除。
+        _cleanup_removed_images(_product_image_ids(products))
         ProductionTaskDetail.objects.filter(product_line__production_task=task).delete()
         ProductionTaskProductImage.objects.filter(product_line__production_task=task).delete()
         task.run_batches.all().delete()

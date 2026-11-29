@@ -12,6 +12,7 @@ import { useIdentityOwnedStorage } from '@/composables/useIdentityOwnedStorage'
 import type { PlanCategory, ScheduleItem } from '@/types/productionScheduling'
 import type { PlanWageStatus } from '@/types/workshopReporting'
 import { formatWageMoney } from '@/utils/wageMoney'
+import EmployeeAssignmentsDialog from '@/components/workshop/EmployeeAssignmentsDialog.vue'
 import AssemblyFinishedReceiptDialog from '@/views/inventory/AssemblyFinishedReceiptDialog.vue'
 import WageSchemeDetailDialog from '@/views/workshop/wage-schemes/WageSchemeDetailDialog.vue'
 
@@ -66,6 +67,7 @@ const dateRange = ref<[string, string] | []>([])
 const errorMessage = ref('')
 const wageStatusError = ref('')
 const wageDetailVisible = ref(false)
+const assignmentsOpen = ref(false)
 const wageDetailSchemeId = ref<string | null>(null)
 const finishedReceiptPlanId = ref<string | null>(null)
 const shanghaiToday = () => new Intl.DateTimeFormat('en-CA', {
@@ -226,7 +228,7 @@ function progressLabel(row: ScheduleItem) {
     ? '待设置工价'
     : `${status.progress_percent}%`
 }
-watch(() => route.name, () => { search.value = ''; dateRange.value = []; apply() })
+watch(() => route.name, () => { assignmentsOpen.value = false; search.value = ''; dateRange.value = []; apply() })
 watch([() => route.query.receipt_plan_id, () => config.value.category, canReceiveFinished],
   ([id, category, allowed]) => {
     finishedReceiptPlanId.value = allowed && category === 'ASSEMBLY' && typeof id === 'string' ? id : null
@@ -237,7 +239,11 @@ onMounted(() => { void load() })
 <template>
   <section class="schedule-page workshop-plan-list erp-glass-list" :data-testid="`workshop-plan-${config.category.toLowerCase()}`">
     <section v-glass-spotlight class="erp-list-filter">
-    <header class="schedule-heading erp-list-heading"><div class="erp-list-title-row"><h1>作业计划</h1></div></header>
+    <header class="schedule-heading erp-list-heading">
+      <div class="erp-list-title-row"><h1>作业计划</h1></div>
+      <ElButton v-if="canViewWorkReport && planCategories?.includes(config.category)" class="erp-button-motion"
+        type="primary" @click="assignmentsOpen = true">员工派工</ElButton>
+    </header>
     <div class="schedule-filter-bar plan-filter-bar erp-list-filters"><ElInput v-model="search" class="schedule-search" :prefix-icon="Search" clearable placeholder="搜索排产单号、生产任务单号、产品" @keyup.enter="apply" @clear="apply" /><div class="plan-date-filter"><span>{{ config.date.replace('日期', '时间') }}</span><ElDatePicker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" popper-class="schedule-date-popper" @change="apply" /></div><div class="erp-list-filter-actions"><ElButton class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load">刷新</ElButton><ElButton class="erp-button-motion" @click="search=''; dateRange=[]; apply()">重置</ElButton><ElButton class="erp-button-motion" type="primary" @click="apply">应用筛选</ElButton></div></div>
     <ElAlert v-if="route.query.schedule_id" class="plan-context" type="info" :closable="false" show-icon title="已从主计划带入筛选上下文"><ElButton link type="primary" @click="router.replace({ path: route.path })">清除筛选</ElButton></ElAlert>
     <ElAlert v-if="errorMessage" type="error" :title="errorMessage" show-icon :closable="false"><ElButton class="erp-button-motion" @click="load">重试</ElButton></ElAlert>
@@ -265,6 +271,8 @@ onMounted(() => { void load() })
     </ElTable></div>
     <footer class="schedule-pagination erp-list-footer"><span>共 {{ total }} 条</span><ElPagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[20, 50, 100]" :total="total" layout="sizes, prev, pager, next" @current-change="load" @size-change="page = 1; load()" /></footer>
     </section>
+    <EmployeeAssignmentsDialog v-if="assignmentsOpen && canViewWorkReport && owned.isCurrent()"
+      v-model="assignmentsOpen" :category="config.category" :plan-categories="planCategories ?? []" />
     <WageSchemeDetailDialog v-model="wageDetailVisible" :scheme-id="wageDetailSchemeId" />
     <AssemblyFinishedReceiptDialog v-if="finishedReceiptPlanId" :key="finishedReceiptPlanId"
       :schedule-product-id="finishedReceiptPlanId" @closed="closeFinishedReceipt" />

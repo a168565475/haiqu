@@ -25,6 +25,7 @@ from apps.customers.hard_delete import permanently_delete_sample
 from apps.customers.api.views import CustomerApiViewSetBase
 from apps.customers.selectors import accessible_customers
 from apps.organizations.models import Employee
+from apps.files.cleanup import CommittedFileCleanupError
 from apps.files.models import BusinessFile, USABLE_FILE_SCAN_STATUSES
 from apps.reference_data.models import ProductCategory, ProductColor, ProductItemType, ReferenceStatus
 from apps.quotations.models import QuotationOutcomeStatus, QuotationVersion, QuotationVersionStatus
@@ -406,6 +407,8 @@ class SampleRequestViewSet(
                 actor_employee=self.actor_employee(),
                 request=request,
             )
+        except CommittedFileCleanupError:
+            raise
         except IntegrityError as exc:
             cleanup_sample_task_files(saved_files)
             self.raise_integrity_validation_error(exc)

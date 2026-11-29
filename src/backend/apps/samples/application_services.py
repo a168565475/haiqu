@@ -12,6 +12,7 @@ from apps.core.api.exceptions import Conflict
 from apps.core.numbering import next_business_number
 from apps.customers.services import model_snapshot
 from apps.customers.selectors import accessible_customers
+from apps.files.cleanup import release_file_after_commit
 from apps.files.uploads import save_scanned_image
 from apps.files.models import USABLE_FILE_SCAN_STATUSES
 from apps.quotations.models import QuotationLine
@@ -230,9 +231,11 @@ def submit_application(*, data, uploaded_file, request, sample_id=None):
             for field, value in data.items():
                 setattr(sample, field, value)
             if saved_image or inherited_image or remove_image:
+                release_file_after_commit(sample.reference_image_id)
                 sample.reference_image = saved_image or inherited_image
             sample.save()
             product = sample.products.get(line_number=1)
+            old_product_image_id = product.product_image_id
             if not source_type and not uses_catalog and selected_product is None and product.product_id is not None:
                 # 正式产品改为自定义产品后，旧档案关联及派生快照不再适用。
                 source_product_values = {
@@ -243,6 +246,8 @@ def submit_application(*, data, uploaded_file, request, sample_id=None):
             for field, value in {**product_fields, **source_product_values, **product_source}.items():
                 setattr(product, field, value)
             product.save()
+            if product.product_image_id != old_product_image_id:
+                release_file_after_commit(old_product_image_id)
             item = sample.items.get(line_number=1)
             for field, value in {**product_source, 'product_description_snapshot': product.product_name, 'specification_snapshot': product.specification, 'color_name_snapshot': attributes['color'], 'requested_quantity': quantity, 'sample_quantity': quantity}.items():
                 setattr(item, field, value)

@@ -23,7 +23,7 @@ class ColorSnapshotIdentityTests(SimpleTestCase):
     def test_bom_confirm_distinguishes_same_name_colors_and_keeps_duplicate_protection(self):
         first = SimpleNamespace(
             section=SimpleNamespace(pk="fabric-section", title="面料类", section_type="FABRIC"),
-            category="面料类", unit="米", raw_values={}, material_catalog_id="fabric", line_number=1,
+            category="面料类", unit="米", raw_values={}, purchase_required=True, material_catalog_id="fabric", line_number=1,
             material_selection_snapshot={"attributes": {"color": "红"}, "processing_state": "RAW",
                 "product_color_id": "first", "color_card": "A", "color_code": "01", "color_name": "红"},
         )

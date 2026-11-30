@@ -3,7 +3,10 @@ from rest_framework.routers import SimpleRouter
 
 from .daily_reports import DailyReportView
 from .employee_assignments import EmployeeAssignmentView
-from .punch_reports import MyPunchAssignmentsView, PendingWorkReportConfirmView, PendingWorkReportsView
+from .punch_reports import (
+    MyPunchAssignmentsView, PendingWorkReportConfirmView, PendingWorkReportGroupConfirmView,
+    PendingWorkReportGroupsView, PendingWorkReportsView,
+)
 from .views import (
     ReportingContextView,
     PlanWageStatusView,
@@ -25,6 +28,9 @@ urlpatterns = [
     path("my-punch-assignments/", MyPunchAssignmentsView.as_view(), name="my-punch-assignments"),
     path("pending-work-reports/", PendingWorkReportsView.as_view(), name="pending-work-reports"),
     path("pending-work-reports/count/", PendingWorkReportsView.as_view(count_only=True), name="pending-work-report-count"),
+    path("pending-work-reports/groups/", PendingWorkReportGroupsView.as_view(), name="pending-work-report-groups"),
+    path("pending-work-reports/groups/<uuid:task_id>/confirm/", PendingWorkReportGroupConfirmView.as_view(),
+         name="pending-work-report-group-confirm"),
     path("pending-work-reports/<uuid:pk>/confirm/", PendingWorkReportConfirmView.as_view(), name="pending-work-report-confirm"),
     path("employee-assignments/", EmployeeAssignmentView.as_view(), name="workshop-employee-assignments"),
     path("daily-reports/", DailyReportView.as_view(), name="workshop-daily-reports"),

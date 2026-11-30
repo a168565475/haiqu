@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { confirmPendingReport, fetchPendingReports, type PendingWorkReport } from '@/api/pendingWorkReports'
+import { confirmPendingReport, fetchPendingReports, type PendingReportGroup } from '@/api/pendingWorkReports'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
 import { needsCompletionConfirmation, quantityText, shanghaiToday, validProductionDate } from '@/utils/reporting'
@@ -9,9 +9,9 @@ const emit = defineEmits<{ refreshCount: [] }>()
 const auth = useAuthStore()
 let today = shanghaiToday()
 const date = ref(today)
-const status = ref<PendingWorkReport['status']>('PENDING')
+const status = ref<PendingReportGroup['status']>('PENDING')
 const statusLabel = computed(() => status.value === 'PENDING' ? '待提交' : '已提交')
-const list = ref<PendingWorkReport[]>([])
+const list = ref<PendingReportGroup[]>([])
 const page = ref(1)
 const pages = ref(0)
 const total = ref(0)
@@ -60,18 +60,18 @@ function refreshWhenIdle() {
 }
 defineExpose({ refreshWhenIdle })
 
-async function confirm(row: PendingWorkReport, completePlan = false) {
-  if (busy.value || row.status !== 'PENDING' || !row.can_confirm || !auth.hasPermission('workshop_reporting.add_workreport')) return
-  submitting.value = row.id
+async function confirm(group: PendingReportGroup, completePlan = false) {
+  if (busy.value || group.status !== 'PENDING' || !group.can_confirm || !auth.hasPermission('workshop_reporting.add_workreport')) return
+  submitting.value = group.task_id
   notice.value = ''
   error.value = ''
   try {
-    await confirmPendingReport(row, completePlan)
-    notice.value = row.employee_name + '的报工已核实。'
+    await confirmPendingReport(group, completePlan)
+    notice.value = group.task_number + ' 的报工已核实。'
     emit('refreshCount')
     await load(list.value.length === 1 && page.value > 1 ? page.value - 1 : page.value)
   } catch (cause) {
-    if (needsCompletionConfirmation(cause)) completion.value = row.id
+    if (needsCompletionConfirmation(cause)) completion.value = group.task_id
     else {
       completion.value = ''
       list.value = []
@@ -97,17 +97,20 @@ onMounted(() => load())
     <p v-else-if="error" class="error-panel" role="alert">{{ error }}</p>
     <p v-else-if="!list.length" class="section-card">当天没有{{ statusLabel }}的报工。</p>
     <template v-else>
-      <h2>{{ statusLabel }} <small>{{ total }} 条</small></h2>
-      <article v-for="row in list" :key="row.id" class="section-card pending-row">
-        <h3>{{ row.task_number }} <span>{{ row.product_name }}</span></h3>
-        <p>{{ row.employee_name }} · {{ row.workshop_name }}<span v-if="row.production_line"> · {{ row.production_line }} 线</span></p>
-        <div class="pending-operation"><strong>{{ row.operation_name }}</strong><strong>{{ quantityText(row.quantity) }} {{ row.unit }}</strong></div>
-        <template v-if="completion === row.id">
+      <h2>{{ statusLabel }} <small>{{ total }} 个任务单</small></h2>
+      <article v-for="group in list" :key="group.task_id" class="section-card pending-row">
+        <div class="pending-toolbar"><h3>{{ group.task_number }}</h3><small>{{ group.employee_count }} 人 · {{ group.row_count }} 条</small></div>
+        <div v-for="row in group.rows" :key="row.id" class="pending-line">
+          <div class="pending-operation"><strong>{{ row.employee_name }} · {{ row.operation_name }}</strong><strong>{{ quantityText(row.quantity) }} {{ row.unit }}</strong></div>
+          <p>{{ row.product_name }}<span v-if="row.display_name && row.display_name !== row.operation_name"> · {{ row.display_name }}</span> · {{ row.workshop_name }}<span v-if="row.production_line"> · {{ row.production_line }} 线</span></p>
+        </div>
+        <p v-if="group.reports.length">报工单号 · {{ group.reports.map(report => report.report_number).join('、') }}</p>
+        <template v-if="completion === group.task_id">
           <p>本次核实将完成生产计划。</p>
           <button class="action-link" type="button" :disabled="busy" @click="completion = ''">取消</button>
-          <button class="action-link" type="button" :disabled="busy" @click="confirm(row, true)">完成计划并提交</button>
+          <button class="action-link" type="button" :disabled="busy" @click="confirm(group, true)">完成计划并提交</button>
         </template>
-        <button v-else-if="status === 'PENDING' && row.status === 'PENDING' && row.can_confirm && auth.hasPermission('workshop_reporting.add_workreport')" class="action-link" type="button" :disabled="busy" @click="confirm(row)">核实并提交</button>
+        <button v-else-if="status === 'PENDING' && group.can_confirm && auth.hasPermission('workshop_reporting.add_workreport')" class="action-link" type="button" :disabled="busy" @click="confirm(group)">核实并提交此任务单</button>
       </article>
       <div v-if="pages > 1" class="pending-toolbar">
         <button class="action-link" type="button" :disabled="busy || page <= 1" @click="load(page - 1)">上一页</button>
@@ -129,8 +132,10 @@ onMounted(() => load())
 .status-filter button[aria-pressed="true"] { color: var(--mobile-primary); background: var(--mobile-primary-soft); font-weight: 600; }
 .pending-toolbar input { min-height: 42px; border: 1px solid var(--mobile-border); background: var(--mobile-surface); border-radius: 8px; padding-inline: 6px; color: inherit; }
 .pending-row { overflow-wrap: anywhere; }
-.pending-row p, .pending-operation { margin-top: 8px; }
+.pending-row p { margin-top: 4px; }
+.pending-line { padding: 10px 0; }
+.pending-line + .pending-line { border-top: 1px solid var(--mobile-border); }
 .pending-row p, h2 small { color: var(--mobile-muted); font-size: 14px; }
 .pending-row .action-link { min-height: 42px; margin-top: 4px; }
-.pending-operation strong:last-child { font-variant-numeric: tabular-nums; color: var(--mobile-primary); }
+.pending-operation strong:last-child { flex-shrink: 0; font-variant-numeric: tabular-nums; color: var(--mobile-primary); }
 </style>

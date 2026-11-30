@@ -291,3 +291,21 @@ export interface PendingWorkReport {
   can_confirm: boolean
   report_id: string | null
 }
+export interface PendingWorkReportOrder {
+  task_id: string
+  task_number: string
+  work_date: string
+  status: PendingWorkReport['status']
+  etag: string
+  can_confirm: boolean
+  employee_count: number
+  row_count: number
+  reports: { id: string; report_number: string }[]
+  rows: (PendingWorkReport & {
+    employee_id: string
+    report_number: string | null
+    product_base_name: string
+    product_specification: string
+    product_color: string
+  })[]
+}

@@ -9,7 +9,6 @@ import { getCurrentPunchLocation } from '@/utils/wecomLocation'
 import morningArt from '@/assets/attendance/morning.webp'
 import eveningArt from '@/assets/attendance/evening.webp'
 
-const previewLink = '/static/previews/attendance-bb1e91c3c2bd1f27a7961b9b/index.html'
 const shifts = [{ key: 'morning', label: '上班', icon: 'sun' }, { key: 'evening', label: '下班', icon: 'moon' }] as const
 const selected = ref<'morning' | 'evening'>('morning')
 const quantityDialog = ref<HTMLDialogElement>()
@@ -203,7 +202,7 @@ async function submitActual(reportLines?: PunchReportLine[]) {
 }
 
 onMounted(() => {
-  document.title = '嗨趣 ERP'
+  document.title = '上下班打卡'
   timer = window.setInterval(() => { now.value = new Date() }, 1000)
   if (inWeCom) void refresh(true)
   else { phase.value = 'ready'; message.value = '请在手机企业微信中打开此页面' }
@@ -215,7 +214,6 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
   <main class="punch-page" :data-shift="selected" @touchstart.passive="lastTouchY = $event.touches[0]?.clientY ?? 0"
     @touchmove="containDrag" @gesturestart.prevent @gesturechange.prevent @dblclick.prevent @contextmenu.prevent>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="brand" viewBox="0 0 32 32"><path d="M6 23V12m6 11V8m6 15v-9l7-5v14" stroke-width="3.5" stroke-linecap="square"/></symbol>
     <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
     <symbol id="moon" viewBox="0 0 24 24"><path d="M20 14.2A8.5 8.5 0 0 1 9.8 4a8.5 8.5 0 1 0 10.2 10.2Z"/></symbol>
     <symbol id="enter" viewBox="0 0 24 24"><path d="M14 4h5v16h-5M3 12h12m-5-5 5 5-5 5"/></symbol>
@@ -224,10 +222,6 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
     <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></symbol>
   </svg>
     <section ref="card" class="punch-card" aria-label="上下班打卡">
-      <header class="masthead">
-        <div class="brand"><span class="brand-mark"><svg aria-hidden="true"><use href="#brand" /></svg></span>嗨趣 ERP</div>
-        <a class="preview-link" :href="previewLink">体验效果 <span aria-hidden="true">↗</span></a>
-      </header>
       <div class="heading"><h1>上下班打卡</h1><div class="date"><strong>{{ dayLabel.format(date) }}</strong><span>{{ weekday.format(date) }}</span></div></div>
       <div class="tabs" role="tablist" aria-label="打卡时段">
         <button v-for="shift in shifts" :id="'tab-' + shift.key" :key="shift.key" type="button" role="tab"

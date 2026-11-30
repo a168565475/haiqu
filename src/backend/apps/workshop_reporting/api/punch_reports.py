@@ -40,6 +40,16 @@ class PendingConfirmation(serializers.Serializer):
         return attrs
 
 
+class PendingGroupConfirmation(PendingConfirmation):
+    date = serializers.DateField()
+    row_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
+
+    def validate_row_ids(self, value):
+        if len(set(value)) != len(value):
+            raise serializers.ValidationError("待核明细编号不可重复。")
+        return value
+
+
 @method_decorator(never_cache, name="dispatch")
 class MyPunchAssignmentsView(GenericAPIView):
     permission_classes = [HasActiveEmployee]
@@ -68,8 +78,7 @@ class PendingWorkReportsView(GenericAPIView):
             return Response({"data": {"count": rows.filter(confirmed_at__isnull=True).count()}})
         rows = rows.filter(confirmed_at__isnull=query.validated_data["status"] == "PENDING")
         allowed = services.confirmable_workshops(request)
-        page = self.paginate_queryset(rows.select_related("employee", "scheme_line__scheme__workshop")
-                                      .order_by("-created_at", "pk"))
+        page = self.paginate_queryset(services.pending_details(rows).order_by(services.TASK_NUMBER, "-created_at", "pk"))
         return self.get_paginated_response([services.pending_payload(row, allowed) for row in page])
 
 
@@ -83,3 +92,31 @@ class PendingWorkReportConfirmView(GenericAPIView):
         data = self.get_serializer(data=request.data)
         data.is_valid(raise_exception=True)
         return Response({"data": services.confirm_punch_row(request, pk, **data.validated_data)})
+
+
+class PendingWorkReportGroupsView(GenericAPIView):
+    permission_classes = [HasActiveEmployee]
+    pagination_class = StandardPageNumberPagination
+
+    @extend_schema(parameters=[PendingDateQuery], responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        query = PendingDateQuery(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        filters = query.validated_data
+        rows = services.visible_pending(request).filter(work_date=filters["date"],
+                                                        confirmed_at__isnull=filters["status"] == "PENDING")
+        fields = (services.TASK_NUMBER, services.TASK_ID)
+        page = self.paginate_queryset(rows.values_list(*fields).order_by(*fields).distinct())
+        return self.get_paginated_response(services.group_page_payload(rows, page, services.confirmable_workshops(request)))
+
+
+class PendingWorkReportGroupConfirmView(GenericAPIView):
+    permission_classes = [HasActiveEmployee]
+    serializer_class = PendingGroupConfirmation
+
+    @extend_schema(parameters=[OpenApiParameter("If-Match", str, OpenApiParameter.HEADER, required=True)],
+                   responses=OpenApiTypes.OBJECT)
+    def post(self, request, task_id):
+        data = self.get_serializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        return Response({"data": services.confirm_punch_group(request, task_id, **data.validated_data)})

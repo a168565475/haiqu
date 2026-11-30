@@ -21,7 +21,7 @@ const route = reactive({ query: {} as Record<string, string | string[]> })
 
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => router }))
 vi.mock('@/api/workshopReporting', () => ({
-  fetchPendingWorkReportCount: api.count, fetchPendingWorkReports: api.pending, confirmPendingWorkReport: api.confirm,
+  fetchPendingWorkReportCount: api.count, fetchPendingWorkReportOrders: api.pending, confirmPendingWorkReportOrder: api.confirm,
   fetchReportingContext: api.context,
   fetchWorkReportDay: api.detail,
   fetchWorkReportDays: api.list,
@@ -99,30 +99,41 @@ beforeEach(() => {
   api.count.mockResolvedValue(0)
 })
 
-it('显示今日待核数，按行提交并同步刷新，历史日期和零产量可查', async () => {
+it('今日角标计明细，选择任务单后仅整单提交该单所有员工，历史和零产量可查', async () => {
   const row = { id: 'pending-1', etag: '"v1"', status: 'PENDING', can_confirm: true, employee_name: '工人甲',
     task_number: 'HT26050', product_name: '折叠椅', operation_name: '切管', quantity: 4, unit: '次' }
-  api.count.mockResolvedValue(2)
-  api.pending.mockResolvedValueOnce({ data: [row], meta: { total: 1 } })
+  const sibling = { ...row, id: 'pending-2', employee_name: '工人乙', quantity: 0 }
+  const order = { task_id: 'task-a', task_number: row.task_number, work_date: '2026-11-30', rows: [row, sibling], row_count: 2, employee_count: 2, etag: 'group-v1', can_confirm: true }
+  const other = { ...order, task_id: 'task-b', task_number: 'HT26180', rows: [{ ...row, id: 'pending-3', employee_name: '工人丙' }], row_count: 1, employee_count: 1 }
+  api.count.mockResolvedValue(3)
+  api.pending.mockResolvedValueOnce({ data: [order, other], meta: { total: 2 } })
   const wrapper = mount(WorkReportDayListView, { global: { plugins: [ElementPlus] } })
   await flushPromises()
-  expect(wrapper.get('[aria-label="2 条未核实"]').text()).toBe('2')
-  expect(wrapper.get('.wr-report-records__heading .wr-report-heading-actions').findAll('button').map(item => item.text())).toEqual(['今日待提交2', '新增报工'])
+  expect(wrapper.get('[aria-label="3 条未核实"]').text()).toBe('3')
+  expect(wrapper.get('.wr-report-records__heading .wr-report-heading-actions').findAll('button').map(item => item.text())).toEqual(['今日待提交3', '新增报工'])
   await wrapper.get('.wr-pending-entry').trigger('click')
   await flushPromises()
   expect(api.pending).toHaveBeenCalledWith(1, 20, undefined, 'PENDING')
   const dialog = new DOMWrapper(document.querySelector<HTMLElement>('[role="dialog"][aria-label="今日待提交"]')!)
-  expect(dialog.get('.wr-pending-list').text()).toContain('工人甲')
+  expect(dialog.get('.pending-details').text()).toContain('工人甲')
+  expect(dialog.get('.pending-details').text()).toContain('工人乙')
+  expect(dialog.get('.pending-details').text()).not.toContain('工人丙')
+  await dialog.get('.pending-orders tbody tr:last-child button').trigger('click')
+  expect(dialog.get('.pending-details').text()).toContain('工人丙')
+  await dialog.get('.pending-orders tbody tr:first-child button').trigger('click')
   api.confirm.mockRejectedValueOnce({ response: { data: { error: { field_errors: { confirm_plan_completion: ['确认生产计划'] } } } } })
   const prompt = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
-  api.pending.mockResolvedValueOnce({ data: [], meta: { total: 0 } })
-  await dialog.findAll('button').find(item => item.text() === '提交报工')!.trigger('click')
+  api.pending.mockResolvedValueOnce({ data: [other], meta: { total: 1 } })
+  api.count.mockResolvedValue(1)
+  expect(dialog.findAll('button').filter(item => item.text() === '整单提交')).toHaveLength(1)
+  await dialog.findAll('button').find(item => item.text() === '整单提交')!.trigger('click')
   await flushPromises()
-  expect(api.confirm.mock.calls).toEqual([[row], [row, true]])
+  expect(api.confirm.mock.calls).toEqual([[order], [order, true]])
   expect(prompt).toHaveBeenCalledOnce()
   prompt.mockRestore()
-  expect(wrapper.find('.wr-pending-entry .el-badge').exists()).toBe(false)
-  api.pending.mockResolvedValue({ data: [{ ...row, quantity: 0, status: 'CONFIRMED', can_confirm: false }], meta: { total: 1 } })
+  expect(wrapper.get('[aria-label="1 条未核实"]').text()).toBe('1')
+  expect(dialog.get('.pending-details').text()).toContain('工人丙')
+  api.pending.mockResolvedValue({ data: [{ ...order, rows: [{ ...row, report_number: 'BG-202611-000010' }, sibling], status: 'CONFIRMED', can_confirm: false }], meta: { total: 1 } })
   const status = wrapper.getComponent(ElRadioGroup)
   status.vm.$emit('update:modelValue', 'CONFIRMED')
   status.vm.$emit('change', 'CONFIRMED')
@@ -130,9 +141,10 @@ it('显示今日待核数，按行提交并同步刷新，历史日期和零产�
   wrapper.getComponent(ElDatePicker).vm.$emit('update:modelValue', '2026-01-10')
   await flushPromises()
   expect(api.pending).toHaveBeenLastCalledWith(1, 20, '2026-01-10', 'CONFIRMED')
-  expect(wrapper.get('[aria-label="2 条未核实"]').text()).toBe('2')
+  expect(wrapper.get('[aria-label="1 条未核实"]').text()).toBe('1')
   expect(dialog.get('.wr-pending-list').text()).toContain('零产量已核实')
-  expect(dialog.findAll('button').some(item => item.text() === '提交报工')).toBe(false)
+  expect(dialog.findAll('.report-reference').map(cell => cell.text())).toEqual(['BG-202611-000010', '—'])
+  expect(dialog.findAll('button').some(item => item.text() === '整单提交')).toBe(false)
   await dialog.get('button[aria-label="关闭"]').trigger('click')
   await flushPromises()
   expect(wrapper.find('.wr-report-list-panel').exists()).toBe(true)
@@ -142,7 +154,7 @@ it('显示今日待核数，按行提交并同步刷新，历史日期和零产�
 it('待核列表允许只读查看，数量读取失败可重试', async () => {
   api.count.mockRejectedValueOnce(new Error('offline'))
   api.pending.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
-    data: [{ id: 'r', status: 'PENDING', quantity: 0, can_confirm: false }], meta: { total: 1 },
+    data: [{ task_id: 'task-1', task_number: 'HT26050', rows: [{ id: 'r', employee_name: '只读可见', quantity: 0 }], can_confirm: false }], meta: { total: 1 },
   })
   const wrapper = mount(WorkReportDayListView, { global: { plugins: [ElementPlus] } })
   await flushPromises()
@@ -153,8 +165,8 @@ it('待核列表允许只读查看，数量读取失败可重试', async () => {
   expect(dialog.find('.wr-pending-list .el-alert').exists()).toBe(true)
   await dialog.get('.wr-pending-toolbar .el-button').trigger('click')
   await flushPromises()
-  expect(dialog.get('.wr-pending-list').text()).toContain('待核实')
-  expect(dialog.findAll('button').some(item => item.text() === '核实零产量')).toBe(false)
+  expect(dialog.get('.pending-details').text()).toContain('只读可见')
+  expect(dialog.findAll('button').some(item => item.text() === '整单提交')).toBe(false)
 })
 
 it('只读账号不显示新增按钮', async () => {

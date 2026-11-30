@@ -62,7 +62,7 @@ def assignments_for_category(category):
     ).filter(plan_category=category)
 
 
-def _product_data(product):
+def product_fields(product):
     snapshot, source = product.product_snapshot, product.product_line
     name = snapshot.get("product_name", source.product_name_snapshot)
     color = snapshot.get("color_name", source.color_name_snapshot)
@@ -70,10 +70,14 @@ def _product_data(product):
         specification_snapshot=snapshot.get("specification", source.specification_snapshot), color_snapshot=color,
         material_snapshot=snapshot.get("material", source.material_snapshot),
     ))
+    return {"product_base_name": name, "product_specification": spec, "product_color": color}
+
+
+def _product_data(product):
+    fields = product_fields(product)
     data = {
         "schedule_product_id": str(product.pk), "task_number": product.schedule.production_task.task_number,
-        "product_name": " · ".join(part for part in (name, spec, color) if part),
-        "product_base_name": name, "product_specification": spec, "product_color": color,
+        "product_name": " · ".join(part for part in fields.values() if part), **fields,
         "order_quantity": str(product.source_quantity_snapshot), "order_unit": product.unit_name_snapshot,
     }
     if product.same_variant:

@@ -176,10 +176,10 @@ class PunchWorkReportTests(APITestCase):
         self.assertIsNotNone(row.confirmed_at)
 
     def test_confirm_once_and_find_the_checked_zero(self):
-        positive, zero = self.capture(3), self.capture(0)
         self.assertFalse(WorkReportLine.objects.exists())
-        self.assertEqual(self.client.get(self.route + "count/").data["data"]["count"], 2)
-        for pending in (positive, zero):
+        for quantity in (3, 0):
+            pending = self.capture(quantity)
+            self.assertEqual(self.client.get(self.route + "count/").data["data"]["count"], 1)
             row = next(r for r in self.client.get(self.route).data["data"] if r["id"] == str(pending.pk))
             url = self.route + row["id"] + "/confirm/"
             self.assertEqual(self.client.post(url, {}, format="json").status_code, 428)
@@ -203,7 +203,7 @@ class PunchWorkReportTests(APITestCase):
 
     def test_final_quota_checked_again_and_unprivileged_employee_cannot_confirm(self):
         required = int(Decimal(self.prepare(0)[0]["required_quantity"]))
-        waiting, last = self.capture(required), self.capture(1)
+        waiting, late_rows = self.capture(required), self.prepare(1)
         listing = {row["id"]: row for row in self.client.get(self.route).data["data"]}
         url = self.route + str(waiting.pk) + "/confirm/"
         etag = listing[str(waiting.pk)]["etag"]
@@ -219,6 +219,10 @@ class PunchWorkReportTests(APITestCase):
         self.assertIn("confirm_plan_completion", confirm.data["error"]["field_errors"])
         accepted = self.client.post(url, {"confirm_plan_completion": True}, format="json", HTTP_IF_MATCH=etag)
         self.assertEqual(accepted.status_code, 200, accepted.data)
+        punch_id = uuid4()
+        save_punch_rows(self.worker, self.today, punch_id, late_rows)
+        last = PendingWorkReport.objects.get(punch_id=punch_id)
+        listing = {row["id"]: row for row in self.client.get(self.route).data["data"]}
         remaining = self.client.post(self.route + str(last.pk) + "/confirm/", {},
                                      format="json", HTTP_IF_MATCH=listing[str(last.pk)]["etag"])
         self.assertEqual(remaining.status_code, 400, remaining.data)

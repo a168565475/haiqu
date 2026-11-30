@@ -249,7 +249,7 @@ class PendingWorkReport(TimeStampedModel):
     unit = models.CharField(max_length=100)
     confirmed_by = models.ForeignKey("organizations.Employee", null=True, on_delete=protect_pending, related_name="+")
     confirmed_at = models.DateTimeField(null=True)
-    report = models.OneToOneField("WorkReport", null=True, on_delete=clear_pending_report, related_name="punch_submission")
+    report = models.ForeignKey("WorkReport", null=True, on_delete=clear_pending_report, related_name="punch_submissions")
 
     class Meta:
         db_table = "workshop_pending_work_report"

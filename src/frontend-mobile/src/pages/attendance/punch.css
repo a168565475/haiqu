@@ -8,13 +8,9 @@ button:active:not(:disabled) { transform: translateY(1px); }
 button:disabled { cursor: default; }
 svg { display: inline-block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .symbols { display: none; }
-.masthead, .brand, .heading, .tabs, .tabs button, .status-line, .person, .primary, .receipt, .record-head, .records li, .shift-icon, .dialog-heading, .close { display: flex; align-items: center; }
-.masthead, .heading, .status-line, .record-head, .dialog-heading { justify-content: space-between; }
-.masthead { height: 43px; border-bottom: 1px solid #dce2da; padding-bottom: 11px; }
-.brand { gap: 8px; color: #193e34; font-size: 15px; font-weight: 700; letter-spacing: .015em; }
-.brand-mark { display: grid; place-items: center; width: 28px; height: 28px; background: #214d40; border-radius: 7px; color: #fafaf1; }
-.brand-mark svg { width: 22px; height: 22px; }
-.heading { padding: 24px 0 18px; }
+.heading, .tabs, .tabs button, .status-line, .person, .primary, .receipt, .record-head, .records li, .shift-icon, .dialog-heading, .close { display: flex; align-items: center; }
+.heading, .status-line, .record-head, .dialog-heading { justify-content: space-between; }
+.heading { padding: 0 0 18px; }
 h1 { font-size: clamp(28px, 7.5vw, 35px); line-height: 1.2; font-weight: 760; letter-spacing: -.065em; }
 .date { display: grid; gap: 2px; text-align: right; color: #596b63; font-size: 11px; line-height: 1.35; }
 .date strong { font-size: 13px; font-weight: 650; color: #2a4339; }
@@ -94,7 +90,6 @@ dialog::backdrop { background: #172b24a6; }
 @media (max-width: 345px), (max-height: 675px) { .punch-card { padding: max(10px, env(safe-area-inset-top)) 15px 12px; } .heading { padding: 15px 0 12px; } .scene { height: clamp(114px, 34vw, 142px); } .records { padding-top: 14px; } .action-area { padding: 13px; } .records li { min-height: 44px; } .status-line { margin-bottom: 10px; } }
 
 .site { margin: 3px 0 12px; color: #596b60; font-size: 12px; overflow-wrap: anywhere; }
-.preview-link { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; padding: 0 4px; color: #285a48; font-size: 14px; font-weight: 650; text-decoration: none; }
 .rule-note { margin: 9px 0 0; color: #596b60; font-size: 12px; line-height: 1.5; }
 .feedback { margin-top: 12px; color: #8a412a; font-size: 14px; overflow-wrap: anywhere; }
 .refresh { border: 0; background: transparent; color: var(--accent); min-height: 40px; padding: 0 2px; }

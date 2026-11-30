@@ -2,9 +2,9 @@ from django.db import DEFAULT_DB_ALIAS, connections, models
 from django.db.migrations.recorder import MigrationRecorder
 
 
-def pending_schema_ready(using=DEFAULT_DB_ALIAS):
+def pending_schema_ready(using=DEFAULT_DB_ALIAS, *, migration="0020_pending_punch_work_report"):
     return MigrationRecorder(connections[using]).migration_qs.filter(
-        app="workshop_reporting", name="0020_pending_punch_work_report",
+        app="workshop_reporting", name=migration,
     ).exists()
 
 

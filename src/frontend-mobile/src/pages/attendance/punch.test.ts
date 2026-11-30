@@ -96,8 +96,9 @@ describe('手机打卡', () => {
   it('非企业微信或不满足考勤规则时禁用打卡', async () => {
     mock.inWeCom.mockReturnValueOnce(false)
     const browser = await open()
-    expect(document.title).toBe('嗨趣 ERP')
-    expect(browser.get('.preview-link').text()).toContain('体验效果')
+    expect(document.title).toBe('上下班打卡')
+    expect(browser.find('.masthead').exists()).toBe(false)
+    expect(browser.text()).not.toMatch(/嗨趣 ERP|体验效果/)
     expect(browser.get('.punch-button strong').text()).toBe('正式打卡')
     expect(browser.text()).toContain('请在手机企业微信中打开')
     expect(mock.read).not.toHaveBeenCalled()
@@ -117,9 +118,9 @@ describe('手机打卡', () => {
     expect(mock.verify).toHaveBeenCalledTimes(2)
     expect(mock.submit).not.toHaveBeenCalled()
   })
-  it('体验和取消不定位，每个本人派工都要填，允许 0，分别上传数量和所属时段', async () => {
+  it('取消不定位，每个本人派工都要填，允许 0，分别上传数量和所属时段', async () => {
     const page = await open()
-    expect(page.get('.preview-link').attributes('href')).toBe('/static/previews/attendance-bb1e91c3c2bd1f27a7961b9b/index.html')
+    expect(page.find('a[href*="previews"]').exists()).toBe(false)
     await page.get('#tab-evening').trigger('click')
     await page.get('.punch-button').trigger('click')
     await flushPromises()

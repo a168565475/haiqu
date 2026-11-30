@@ -4,6 +4,9 @@ export interface PendingWorkReportLine {
   id: string
   employee_name: string
   product_name: string
+  product_base_name: string
+  product_specification: string
+  product_color: string
   operation_name: string
   display_name: string
   unit: string

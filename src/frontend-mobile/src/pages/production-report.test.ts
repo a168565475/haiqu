@@ -10,7 +10,8 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: mocks.pe
 const path = '/api/v1/workshop-reporting/pending-work-reports/'
 const groupsPath = path + 'groups/'
 const line = { id: 'row-1', etag: '"v1"', employee_name: '测试员工', task_number: 'HT26202', product_name: '折叠椅',
-  operation_name: '安装椅背', display_name: '安装椅背', unit: '次', quantity: 0, workshop_name: '装配车间', production_line: 2, status: 'PENDING', can_confirm: true }
+  product_base_name: '折叠椅', product_specification: '58 × 62 × 96 cm', product_color: '松柏绿',
+  operation_name: '安装椅背', display_name: '安装椅背', unit: '次', quantity: 0, workshop_name: '装配车间', production_line: 2, status: 'PENDING', can_confirm: true, report_number: null as string | null }
 const pending = { task_id: 'task-1', etag: '"group1"', work_date: shanghaiToday(), task_number: line.task_number, status: 'PENDING', can_confirm: true,
   reports: [], employee_count: 2, row_count: 2,
   rows: [line, { ...line, id: 'row-2', employee_name: '测试员工乙', operation_name: '装配椅腿', quantity: 12 }] }
@@ -29,7 +30,8 @@ beforeEach(() => {
   mocks.permission.mockReturnValue(true)
   mocks.get.mockImplementation(async (url, options) => {
     const data = (options?.params?.status === 'CONFIRMED'
-      ? [{ ...pending, status: 'CONFIRMED', can_confirm: false, reports: [{ id: 'report-1', report_number: 'WR-001' }] }]
+      ? [{ ...pending, status: 'CONFIRMED', can_confirm: false, reports: [{ id: 'report-1', report_number: 'WR-001' }],
+        rows: pending.rows.map(row => ({ ...row, report_number: row.quantity > 0 ? 'WR-001' : null })) }]
       : rows).map(group => ({ ...group, work_date: options?.params?.date }))
     return { data: url === path + 'count/' ? { data: { count: rows.reduce((n, group) => n + group.row_count, 0) } } : { data, meta: { total: data.length, page: 1, page_size: 20 } } }
   })
@@ -37,6 +39,43 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 describe('主管今日报工记录', () => {
+  it('同一任务的员工按产品和车间分区，逐行对齐显示工序、产线及数量', async () => {
+    const other = { ...line, id: 'row-3', workshop_name: '金工车间', operation_name: '切管', display_name: '椅背支撑管', quantity: 9, production_line: 1 }
+    const variant = { ...line, id: 'row-4', product_name: '折叠椅 · 58 × 62 × 96 cm · 松柏绿（第4行）' }
+    rows = [{ ...pending, row_count: 4, rows: [line, other, pending.rows[1]!, variant] }]
+    const view = await open()
+    const sections = view.findAll('.product-section')
+    expect(sections).toHaveLength(3)
+    expect(sections.map(section => section.get('h4').text())).toEqual(['折叠椅', '折叠椅', '折叠椅（第4行）'])
+    const first = sections[0]!
+    expect(first.findAll('dd').map(cell => cell.text())).toEqual(['装配车间', '58 × 62 × 96 cm', '松柏绿'])
+    expect(first.findAll('th').map(cell => cell.text())).toEqual(['员工', '工序', '数量'])
+    const details = first.findAll('tbody tr')
+    expect(details).toHaveLength(2)
+    expect(details[0]!.findAll('td').map(cell => cell.text())).toEqual(['测试员工', '安装椅背 产线 · 2 线', '0 次'])
+    expect(details[1]!.get('.quantity').text()).toBe('12 次')
+    expect(sections[1]!.text()).toContain('部位 · 椅背支撑管')
+    expect(sections[1]!.find('dd').text()).toBe('金工车间')
+    expect(view.findAll('.pending-row button')).toHaveLength(1)
+    view.unmount()
+  })
+  it('已提交编号随各产品车间显示，同一编号仅列一次，零数量行标记未出单', async () => {
+    const view = await open()
+    const confirmedRows = [line, { ...line, id: 'a', quantity: 7, report_number: 'WR-001' },
+      { ...line, id: 'b', quantity: 8, report_number: 'WR-001' },
+      { ...line, id: 'c', workshop_name: '金工车间', quantity: 3, report_number: 'WR-002' }]
+    mocks.get.mockImplementation(async (url, options) => ({ data: url === path + 'count/' ? { data: { count: 0 } } : {
+      data: [{ ...pending, status: 'CONFIRMED', can_confirm: false, work_date: options.params.date, rows: confirmedRows,
+        row_count: confirmedRows.length, reports: [{id: '1', report_number: 'WR-001'}, {id: '2', report_number: 'WR-002'}] }],
+      meta: { total: 1, page: 1, page_size: 20 },
+    } }))
+    await view.findAll('.status-filter button')[1]!.trigger('click'); await flushPromises()
+    const sections = view.findAll('.product-section')
+    expect(sections.map(section => section.findAll('.report-numbers li').map(item => item.text()))).toEqual([['WR-001'], ['WR-002']])
+    expect(sections[0]!.find('tbody tr').text()).toContain('未出单')
+    expect(sections[1]!.text()).not.toContain('未出单')
+    view.unmount()
+  })
   it('其他设备核实后，前台每分钟和回到前台会更新角标与列表；后台及离开页面停止读取', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')

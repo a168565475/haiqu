@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
-import { fetchPendingCount } from '@/api/pendingWorkReports'
+import { usePendingReportCount } from '@/utils/pendingReportCount'
 
 const props = defineProps<{ section: 'issue' | 'report'; records: boolean; today?: boolean; refreshVersion?: number }>()
 const emit = defineEmits<{ refreshVisible: [] }>()
 const auth = props.section === 'report' ? useAuthStore() : null
-const count = ref<number>()
-const countError = ref(false)
+const { current: pendingCount, refresh: refreshCount } = usePendingReportCount(auth)
 const visibleRefresh = ref(0)
 let interval: number | undefined
 function refreshVisible() {
@@ -24,16 +23,8 @@ onBeforeUnmount(() => {
   window.clearInterval(interval)
   document.removeEventListener('visibilitychange', refreshVisible)
 })
-watch(() => [auth?.hasPermission('workshop_reporting.view_workreport'), props.refreshVersion, visibleRefresh.value], async ([allowed], _, onCleanup) => {
-  if (!allowed) return
-  let current = true
-  onCleanup(() => { current = false })
-  try {
-    const result = await fetchPendingCount()
-    if (current) { count.value = result; countError.value = false }
-  } catch {
-    if (current) { count.value = undefined; countError.value = true }
-  }
+watch(() => [auth?.hasPermission('workshop_reporting.view_workreport'), auth?.generation, props.refreshVersion, visibleRefresh.value], ([allowed, , version], previous) => {
+  if (allowed) void refreshCount(!!previous && previous[2] !== version)
 }, { immediate: true })
 </script>
 
@@ -42,7 +33,7 @@ watch(() => [auth?.hasPermission('workshop_reporting.view_workreport'), props.re
     <RouterLink :to="section === 'issue' ? '/' : '/production-report'" :aria-current="!records && !today ? 'page' : undefined">{{ section === 'issue' ? '生产领料' : '生产报工' }}</RouterLink>
     <RouterLink :to="section === 'issue' ? '/issue-records' : '/production-report?view=records'" :aria-current="records ? 'page' : undefined">{{ section === 'issue' ? '领料记录' : '报工记录' }}</RouterLink>
     <RouterLink v-if="auth?.hasPermission('workshop_reporting.view_workreport')" to="/production-report?view=today" :aria-current="today ? 'page' : undefined">
-      今日报工记录<span v-if="count" class="pending-count" :aria-label="'今天未核实 ' + count + ' 条'">{{ count }}</span><span v-else-if="countError" class="count-error" aria-label="今日未核实数量读取失败">?</span>
+      今日报工记录<span v-if="pendingCount?.count" class="pending-count" :aria-label="'今天未核实 ' + pendingCount.count + ' 条'">{{ pendingCount.count }}</span><span v-else-if="pendingCount?.failed" class="count-error" aria-label="今日未核实数量读取失败">?</span>
     </RouterLink>
   </nav>
 </template>

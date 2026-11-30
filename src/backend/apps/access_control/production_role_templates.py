@@ -82,6 +82,7 @@ def templates(workshops, coating_craft_ids=()):
     result['QUALITY'] = module_rows('inventory.quality_confirm_material', 'inventory.view_material_receipt',
                                    'inventory.view_materialstockbalance', 'inventory.view_materialinbound')
     result['WAREHOUSE_KEEPER'] = module_rows(
+        'inventory.view_consumable', 'inventory.add_consumablemovement',
         *STOCK_READ, 'inventory.receive_material', 'inventory.view_warehouse', 'inventory.view_warehousezone',
         'inventory.view_warehouselocation', 'inventory.confirm_internalsemifinishedreceipt',
         'inventory.delete_internalsemifinishedreceipt', 'inventory.confirm_finishedgoodsreceipt',

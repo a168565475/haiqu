@@ -13,5 +13,6 @@ export const glassListRouteNames = [
   'production-tasks', 'workshop-scheduling', 'workshop-metalworking-plan', 'workshop-cutting-plan', 'workshop-sewing-plan', 'workshop-assembly-plan',
   'material-issues', 'wage-schemes', 'work-report-days', 'finished-goods-inventory', 'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-inventory', 'material-receipt-records', 'material-outbound-records', 'material-inbound-details', 'material-inbound-records', 'semi-receipt-records',
   'workshop-semi-receipt-records', 'workshop-finished-receipt-records',
+  'consumable-management',
   'email-account-settings', 'number-rules', 'master-data-center', 'reference-data-settings', 'production-data', 'employee-list', 'wecom-attendance',
 ] as const

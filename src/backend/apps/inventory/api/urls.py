@@ -1,4 +1,5 @@
 from rest_framework.routers import SimpleRouter
+from .consumables import ConsumableViewSet
 from .internal_receipts import InternalReceiptViewSet
 from .finished_receipts import AssemblyReceiptViewSet, FinishedRecordViewSet
 from .material_inbound_sources import MaterialInboundSourceViewSet
@@ -17,6 +18,7 @@ from .views import (
 
 
 router = SimpleRouter()
+router.register("consumables", ConsumableViewSet, basename="consumable")
 router.register("warehouse-workbench", WarehouseWorkbenchViewSet, basename="warehouse-workbench")
 router.register("assembly-finished-receipts", AssemblyReceiptViewSet, basename="assembly-finished-receipt")
 router.register("finished-goods-records", FinishedRecordViewSet, basename="finished-goods-record")

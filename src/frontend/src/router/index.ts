@@ -1385,6 +1385,12 @@ export const router = createRouter({
       },
     },
     {
+      path: '/inventory/consumables',
+      name: 'consumable-management',
+      component: () => import('@/views/inventory/ConsumableManagementView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'consumable-management', headerTitle: '仓库管理 / 耗材管理', breadcrumbs: [{ label: '仓库管理' }, { label: '耗材管理' }], pageWidth: 'fluid', flushPage: true },
+    },
+    {
       path: '/inventory/materials/inbounds',
       name: 'material-receipt-records',
       component: () => import('@/views/inventory/MaterialStockRecordsView.vue'),

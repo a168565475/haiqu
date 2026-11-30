@@ -10,6 +10,7 @@ const inboundIconTitles: Record<string, string> = {
   'purchase-inbounds': '采购入库',
   'material-inbound-details': '一般入库',
   'material-transfers': '材料收发',
+  'consumable-management': '耗材管理',
   'material-receipt-records': '材料入库记录',
   'material-outbound-records': '材料出库记录',
   'finished-goods-inbound-records': '成品入库记录',

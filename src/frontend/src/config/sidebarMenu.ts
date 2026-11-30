@@ -102,6 +102,7 @@ export const sidebarMenuItems: MenuItem[] = [
       { key: 'material-receipt-records', label: '材料入库记录', to: { name: 'material-receipt-records' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material', 'inventory.view_material_receipt'] },
       { key: 'material-outbound-records', label: '材料出库记录', to: { name: 'material-outbound-records' }, permission: 'inventory.view_material_receipt' },
       { key: 'material-transfers', label: '材料收发', to: { name: 'material-transfers' }, permission: 'inventory.receive_material' },
+      { key: 'consumable-management', label: '耗材管理', to: { name: 'consumable-management' }, permission: 'inventory.view_consumable' },
       { key: 'purchase-inbounds', label: '采购入库', to: { name: 'purchase-inbounds' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material'] },
       { key: 'purchase-receipt-records', label: '品质检验', to: { name: 'purchase-receipt-records' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material', 'inventory.view_material_receipt'] },
       { key: 'purchase-returns', label: '退货明细', to: { name: 'purchase-returns' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material'] },

@@ -329,7 +329,9 @@ class MaterialInbound(TimeStampedModel):
     )
     inbound_date = models.DateField(default=timezone.localdate)
     material_section = models.CharField(
-        max_length=1, choices=PurchaseInboundSection.choices, blank=True, default="", db_default="", editable=False,
+        max_length=1, choices=PurchaseInboundSection.choices + [
+            ("T", "管材"), ("F", "布面"), ("H", "五金"), ("P", "塑料件"), ("U", "辅料"), ("K", "包材"),
+        ], blank=True, default="", db_default="", editable=False,
     )
     status = models.CharField(
         max_length=30,
@@ -1003,3 +1005,4 @@ class PublicStockCutoverControl(TimeStampedModel):
 from .internal_receipt_models import (InternalReceiptStatus, InternalSemiFinishedReceipt,
                                       InternalSemiFinishedReceiptLine)  # noqa: F401,E402
 from .assembly_receipt_models import AssemblyReceiptSource  # noqa: F401,E402
+from .consumable_models import Consumable, ConsumableMovement  # noqa: F401,E402

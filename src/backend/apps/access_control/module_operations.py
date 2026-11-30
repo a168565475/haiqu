@@ -46,6 +46,11 @@ LEGACY_ALIASES.update({
 })
 
 ACTION_OVERRIDES = {
+    'ConsumableViewSet': {
+        'list': 'inventory.view_consumable', 'options': 'inventory.view_consumable',
+        'movements': 'inventory.view_consumable',
+        'inbound': 'inventory.add_consumablemovement', 'outbound': 'inventory.add_consumablemovement',
+    },
     'SampleMaterialSourceViewSet': {
         action: 'samples.edit_sample_materials'
         for action in ('list', 'retrieve', 'options_list', 'public_options', 'crafts', 'metadata')

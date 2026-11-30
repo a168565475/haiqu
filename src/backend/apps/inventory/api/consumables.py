@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.db.models.functions import Coalesce, TruncDate
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_serializer, extend_schema_view
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -32,7 +33,7 @@ class ConsumableStockSerializer(ConsumableOptionSerializer):
 class ConsumableMovementSerializer(serializers.ModelSerializer):
     class Meta:
         model = ConsumableMovement
-        fields = ("id", "direction", "quantity", "supplier_name", "unit_price", "recipient_name", "actor_name", "created_at")
+        fields = ("id", "direction", "quantity", "supplier_name", "unit_price", "recipient_name", "actor_name", "created_at", "source_reference", "source_date")
 
 
 class ConsumableQuantitySerializer(serializers.Serializer):
@@ -104,7 +105,10 @@ class ConsumableViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     @action(detail=True)
     def movements(self, request, pk=None):
         consumable = self.get_object()
-        page = self.paginate_queryset(consumable.movements.all())
+        movements = consumable.movements.order_by(
+            Coalesce("source_date", TruncDate("created_at")).desc(), "-created_at", "-id",
+        )
+        page = self.paginate_queryset(movements)
         return self.get_paginated_response(ConsumableMovementSerializer(page, many=True).data)
 
     @extend_schema(request=ConsumableInboundSerializer, responses={200: ConsumableMovementResponse, 201: ConsumableMovementResponse})

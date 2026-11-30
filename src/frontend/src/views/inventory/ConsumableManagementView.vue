@@ -236,8 +236,10 @@ onMounted(loadStock)
         <ElButton link @click="loadHistory(historyItem.id)">重试</ElButton>
       </ElAlert>
       <ElTable v-loading="historyLoading" :data="history" row-key="id" empty-text="暂无收发记录">
-        <ElTableColumn label="登记时间" min-width="165">
-          <template #default="{ row }">{{ dateTime.format(new Date(row.created_at)) }}</template>
+        <ElTableColumn label="收发时间" min-width="165">
+          <template #default="{ row }">
+            <span :title="row.source_reference">{{ row.source_reference ? (row.source_date ?? "—") : dateTime.format(new Date(row.created_at)) }}</span>
+          </template>
         </ElTableColumn>
         <ElTableColumn label="收发" width="72">
           <template #default="{ row }">{{ row.direction === 'IN' ? '入库' : '出库' }}</template>

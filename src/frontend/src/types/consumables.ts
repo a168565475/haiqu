@@ -20,6 +20,8 @@ export interface ConsumableMovement {
   recipient_name: string
   actor_name: string
   created_at: string
+  source_reference: string
+  source_date: string | null
 }
 
 interface ConsumableMovementInput {

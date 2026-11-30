@@ -13,7 +13,7 @@ describe('企微岗位卡片', () => {
   it.each([
     ['WAREHOUSE_KEEPER','warehouse'], ['PURCHASING','purchase'], ['MERCHANDISER','merchandising'], ['OUTSOURCING','sewing'],
     ['ASSEMBLY_DIRECTOR','director'], ['METAL_DIRECTOR','director'], ['SEWING_DIRECTOR','director'], ['FACTORY_MANAGER','production'],
-    ['GENERAL_MANAGER','production'], ['PMC','production'], ['QUALITY','quality'], ['FINANCE','finance'], ['CASHIER','finance'],
+    ['GENERAL_MANAGER','production'], ['PMC','production'], ['QUALITY','quality'], ['FINANCE','receivables'], ['CASHIER','receivables'],
     ['SALESPERSON','sales'], ['ACCOUNT_MANAGER','sales'], ['TECHNICAL','technical'], ['ADMINISTRATION','administration'],
     ['METAL_SAMPLING','metalSample'], ['FABRIC_SAMPLING','fabricSample'], ['COATING_MATERIALS','coating'],
   ])('%s 按自身岗位显示 %s', (code, expected) => { expect(workbenchRole(employee('HAIQU', [code]))).toBe(expected) })
@@ -22,7 +22,10 @@ describe('企微岗位卡片', () => {
     expect(workbenchRole(employee('DEPT_PRODUCTION', ['METAL_DIRECTOR'], true))).toBe('director')
     expect(workbenchRole(employee('HAIQU', [], true))).toBe('worker')
     expect(workbenchRole(employee('HAIQU', ['自定义']))).toBe('personal')
-    expect(workbenchRole(employee('DEPT_FINANCE', []))).toBe('finance')
+    expect(workbenchRole(employee('DEPT_FINANCE', []))).toBe('receivables')
+    const finance = employee('DEPT_FINANCE', ['FINANCE'])
+    finance.permissions = ['finance.view_purchasepayable']
+    expect(workbenchRole(finance)).toBe('finance')
   })
   it('每种卡最多三项，清单入口在该岗位内唯一', () => {
     for (const card of Object.values(roleCards)) {

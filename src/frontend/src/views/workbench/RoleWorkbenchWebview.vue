@@ -25,6 +25,10 @@ const { snapshot, savedAt, refreshing, error, retry } = useWorkbenchCardCache(
   () => !props.metric && kind.value !== 'warehouse' ? kind.value : '',
   signal => getRoleCard(kind.value, signal, workshop.value),
 )
+const visibleMetrics = computed(() => card.value.metrics.flatMap(([key, label], index) => {
+  const count = snapshot.value?.counts[index]
+  return count == null ? [] : [{ key, label, count }]
+}))
 const selected = computed(() => card.value.metrics.find(([key]) => key === props.metric))
 const page = ref(1), reload = ref(0), records = ref<CardRecords | null>(null), failure = ref('')
 watch([() => props.metric, kind], () => { page.value = 1 })
@@ -61,11 +65,12 @@ function recordLink(key: string) {
   </main>
   <main v-else class="role-card">
     <header><h1>{{ card.title }}</h1><time v-if="savedAt" :datetime="new Date(savedAt).toISOString()">{{ cardClock(savedAt) }} 更新</time></header>
-    <div v-if="snapshot" class="metrics">
-      <a v-for="([key, label], index) in card.metrics" :key="key" :href="snapshot.counts[index] != null ? recordLink(key) : undefined">
-        <strong>{{ snapshot.counts[index] ?? '—' }}</strong><span>{{ label }}</span><small v-if="snapshot.counts[index] == null">暂无可用数据</small>
+    <div v-if="visibleMetrics.length" class="metrics">
+      <a v-for="{ key, label, count } in visibleMetrics" :key="key" :href="recordLink(key)">
+        <strong>{{ count }}</strong><span>{{ label }}</span>
       </a>
     </div>
+    <p v-else-if="snapshot">当前账号暂无可查看的岗位待办。</p>
     <p v-if="error" role="alert">{{ error }} <button @click="retry">重试</button></p>
     <p v-else-if="!snapshot || refreshing" role="status">{{ snapshot ? '正在更新…' : '正在读取待办…' }}</p>
   </main>

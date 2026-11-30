@@ -18,7 +18,7 @@ async function run() {
         loginReads++
         body = { authenticated: true, user: { id: uid, username: 'test'+uid, display_name: '测试', is_superuser: false, data_scope: 'SELF',
           employee: { id: 'e'+uid, employee_code: 'E'+uid, display_name: '测试', status: 'ACTIVE', primary_department_code: role === 'PURCHASING' ? 'DEPT_PURCHASE' : 'DEPT_FINANCE' },
-          permissions: [], effective_access: { active: true, is_superuser: false, roles: [{ id: 'r', code: role, name: role }], actions: {}, legacy_sources: [], version: permission } } }
+          permissions: role === 'FINANCE' && permission !== 'receipts' ? ['finance.view_purchasepayable'] : [], effective_access: { active: true, is_superuser: false, roles: [{ id: 'r', code: role, name: role }], actions: {}, legacy_sources: [], version: permission } } }
       } else if (u.pathname.endsWith('/purchase-tracking/workbench/')) {
         requests++; body = { data: { counts: { shortage: requests, due_today: 2, overdue: 0 } } }
       } else if (u.pathname.endsWith('/purchase-tracking/workbench-items/')) {
@@ -26,6 +26,9 @@ async function run() {
         body = { data: [{ task_number: 'SC-TEST', material_name: '测试物料', specification: '' }], meta: { page:1,total:1,total_pages:1,page_size:20 } }
       } else if (u.pathname.endsWith('/finance/purchase-payables/')) {
         body = { data: [], meta: { page: 1, page_size:1,total:8,total_pages:8 } }
+      } else if (u.pathname.endsWith('/finance/statements/')) {
+        assert.equal(u.searchParams.get('status'), 'ACTIVE')
+        body = { data: [], meta: { page: 1, page_size:1,total:4,total_pages:4 } }
       } else { return route.fulfill({ json: { data: [], count: 0, unread_count: 0 } }) }
       await route.fulfill({ json: body })
     })
@@ -55,6 +58,9 @@ async function run() {
     await page.getByRole('heading',{name:'财务待办'}).waitFor()
     assert.equal(await page.getByText('待采购物料').count(),0)
     assert.equal(await page.locator('.role-card').evaluate(el => el.scrollWidth<=el.clientWidth),true)
+    permission='receipts';await resume(0);await expectCount(4)
+    await page.getByText('未核销对账单').waitFor()
+    assert.equal(await page.getByText('待补价格').count(),0)
     console.log('PASS: 360px role card, ordinary reopen, 29/30 minutes, changed permission, fresh drill and replacement account.')
   } finally { await browser.close() }
 }

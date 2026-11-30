@@ -28,6 +28,9 @@ class EmployeeSummarySerializer(serializers.Serializer):
     employee_code = serializers.CharField()
     display_name = serializers.CharField()
     status = serializers.CharField()
+
+
+class AuthEmployeeSummarySerializer(EmployeeSummarySerializer):
     primary_department_code = serializers.CharField(allow_null=True)
     in_workshop = serializers.BooleanField()
 
@@ -37,7 +40,7 @@ class AuthUserSerializer(serializers.Serializer):
     username = serializers.CharField()
     display_name = serializers.CharField()
     is_superuser = serializers.BooleanField()
-    employee = EmployeeSummarySerializer(allow_null=True)
+    employee = AuthEmployeeSummarySerializer(allow_null=True)
     permissions = serializers.ListField(child=serializers.CharField())
     data_scope = serializers.CharField()
     effective_access = serializers.DictField(required=False)

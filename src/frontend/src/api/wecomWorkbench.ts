@@ -5,6 +5,7 @@ import { getSewingOverview, getSewingItems } from './sewingOutsourcingWorkbench'
 import { getDirectorOverview, getDirectorItems } from './workshopDirectorWorkbench'
 import { fetchProductionDashboard } from './productionDashboard'
 import { fetchPurchasePayables } from './financePurchasePayables'
+import { fetchFinanceStatements } from './financeStatements'
 import { fetchPurchaseReceiptRecords } from './inventory'
 import { fetchSamples } from './samples'
 import { fetchTasks } from './tasks'
@@ -42,6 +43,11 @@ async function modulePage(role: CardKind, index: number, page: number, signal: A
   if (role === 'finance') {
     const result = await fetchPurchasePayables({ status: payableStatus[index], page, page_size: size }, signal)
     return pageOf(result, item => record(item.number, item.supplier_name, item.status_display))
+  }
+  if (role === 'receivables') {
+    const settlement_status = index === 0 ? 'UNSETTLED' : 'PARTIAL'
+    const result = await fetchFinanceStatements({ status: 'ACTIVE', settlement_status, page, page_size: size }, signal)
+    return pageOf(result, i => record(i.task_number, i.number, i.salesperson.name))
   }
   if (role === 'quality') {
     const result = await fetchPurchaseReceiptRecords({ quality: 'PENDING', page, page_size: size }, signal)

@@ -115,6 +115,13 @@ class AuthenticationApiTests(APITestCase):
         self.assertEqual(profile["primary_department_code"], "DEPT_PURCHASE")
         self.assertFalse(profile["in_workshop"])
 
+    def test_existing_employee_summary_reads_an_employee_instance(self):
+        from apps.core.serializers import EmployeeSummarySerializer
+
+        data = EmployeeSummarySerializer(self.employee).data
+        self.assertEqual(set(data), {"id", "employee_code", "display_name", "status"})
+        self.assertEqual(data["id"], str(self.employee.pk))
+
     def test_login_me_and_logout_session_flow(self):
         token = self.csrf_token()
         login_response = self.client.post(

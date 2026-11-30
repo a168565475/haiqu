@@ -9,11 +9,12 @@ export const roleCards = {
   production: { title: '生产待办', metrics: [['overdue', '逾期任务'], ['due_soon', '近期到期'], ['unscheduled', '待排产']] },
   quality: { title: '品质待办', metrics: [['pending', '收货待检'], ['unread', '未读消息']] },
   finance: { title: '财务待办', metrics: [['WAITING_PRICE', '待补价格'], ['WAITING_FINANCE_CONFIRM', '待财务确认'], ['WAITING_PAYMENT', '待付款']] },
+  receivables: { title: '财务待办', metrics: [['UNSETTLED', '未核销对账单'], ['PARTIAL', '部分核销对账单'], ['unread', '未读消息']] },
   sales: { title: '业务待办', metrics: [['PENDING', '待处理任务'], ['IN_PROGRESS', '进行中任务'], ['unread', '未读消息']] },
   worker: { title: '我的车间待办', metrics: [['assignments', '今日派工'], ['unread', '未读消息']] },
   technical: { title: '技术待办', metrics: [['bom', '待确认 BOM'], ['unread', '未读消息']] },
-  metalSample: { title: '金工打样待办', metrics: [['METALWORK_PENDING', '待金工打样'], ['unread', '未读消息']] },
-  fabricSample: { title: '布面打样待办', metrics: [['CUTTING_PENDING', '待裁剪打样'], ['unread', '未读消息']] },
+  metalSample: { title: '金工打样待办', metrics: [['METALWORK_PENDING', '待上传金工参数'], ['unread', '未读消息']] },
+  fabricSample: { title: '布面打样待办', metrics: [['CUTTING_PENDING', '待上传裁剪参数'], ['unread', '未读消息']] },
   coating: { title: '喷塑收发待办', metrics: [['OVERDUE', '回货已逾期'], ['DUE_TODAY', '今天应回'], ['NEAR_DUE', '近期应回']] },
   administration: { title: '行政待办', metrics: [['PENDING', '待处理任务'], ['unread', '未读消息']] },
   support: { title: '技术支持待办', metrics: [['PENDING', '待处理任务'], ['unread', '未读消息']] },
@@ -52,8 +53,10 @@ export function workbenchRole(user: AuthUser | null): CardKind {
   const names = user?.effective_access?.roles.map(role => role.name) ?? []
   const customRole = names.some(n => ['金工车间', '缝纫车间', '装配车间'].includes(n)) ? 'worker'
     : names.includes('中台') ? 'sales' : names.includes('管理员') ? 'support' : undefined
-  return (matches.find(([, dept]) => dept === department) ?? matches[0])?.[0]
+  const kind = (matches.find(([, dept]) => dept === department) ?? matches[0])?.[0]
     ?? customRole ?? (user?.employee?.in_workshop ? 'worker' : departmentDefaults[department] ?? 'personal')
+  if (kind === 'finance' && !user?.is_superuser && !user?.permissions.includes('finance.view_purchasepayable')) return 'receivables'
+  return kind
 }
 
 export function wecomCardHref(path: string, wecom: boolean) {

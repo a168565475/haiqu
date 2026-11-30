@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
 import { startWeComLoginIfNeeded, wecomRouteRedirect } from './wecomGuard'
 import { canOpenPage, hasWorkshopOnlyPlanAccess } from './pageAccess'
@@ -2217,10 +2218,12 @@ router.beforeEach(async (to, from) => {
   try {
     if (to.meta.requiresAuth) await authStore.ensureAuthentication()
     else await authStore.initialize()
-  } catch {
+  } catch (error) {
     if (authStore.isAuthenticated && authStore.waitingForRole) {
       return to.name === 'waiting-role' || to.name === 'wecom-error' ? true : { name: 'waiting-role' }
     }
+    if (to.name === 'warehouse-webview' && !from.matched.length && isAxiosError(error)
+      && (!error.response || error.response.status >= 500)) return false
     if (to.meta.requiresAuth) {
       if (authStore.isAuthenticated) {
         ElMessage.error('暂时无法验证登录状态，请稍后重试。')
@@ -2249,7 +2252,10 @@ router.beforeEach(async (to, from) => {
     return { name: 'login', params: {}, query: {}, hash: '', replace: true }
   }
 
-  if (startWeComLoginIfNeeded(to.name, to.meta.requiresAuth === true, authStore.isAuthenticated, to.fullPath)) return false
+  if (startWeComLoginIfNeeded(to.name, to.meta.requiresAuth === true, authStore.isAuthenticated, to.fullPath)) {
+    if (to.name === 'warehouse-webview') document.getElementById('warehouse-start')?.dispatchEvent(new Event('warehouse-login'))
+    return false
+  }
 
   const wecomRedirect = wecomRouteRedirect(to.name, authStore.isAuthenticated, authStore.waitingForRole)
   if (wecomRedirect) return wecomRedirect

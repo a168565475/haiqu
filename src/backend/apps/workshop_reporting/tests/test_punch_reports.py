@@ -5,19 +5,21 @@ from uuid import uuid4
 
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.db.models.deletion import ProtectedError
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient, APITestCase
 
+from apps.attendance.models import PersonalPunch
 from apps.attendance.punch_views import PunchSubmission
 from apps.core.api.exceptions import Conflict
-from apps.organizations.models import Employee
+from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
 from apps.wecom.credentials import encrypt_secret
 from apps.wecom.models import WeComBinding, WeComConfig
 from apps.workshop_config.models import Workshop
+from apps.workshop_config.tests.factories import production_employee
 from ..models import EmployeeWorkAssignment, PendingWorkReport, WageSchemeLine, WorkReport, WorkReportLine, WorkshopReportingScope
 from ..punch_reports import personal_assignments, prepare_punch_rows, save_punch_rows
 from . import test_workshop_reporting_api as fixtures
@@ -45,24 +47,41 @@ class PunchWorkReportTests(APITestCase):
         save_punch_rows(self.worker, date, punch, prepared)
         return PendingWorkReport.objects.get(punch_id=punch)
 
+    def login_punch_employee(self, employee):
+        member_id = str(employee.pk)
+        user = get_user_model().objects.create_user("punch-" + member_id)
+        user.user_permissions.add(Permission.objects.get(content_type__app_label="inventory", codename="view_materialinbound"))
+        employee.user = user
+        employee.save(update_fields=["user"])
+        config, _ = WeComConfig.objects.update_or_create(singleton=1, defaults={
+            "corp_id": "test-corp", "enabled": True, "secret_ciphertext": encrypt_secret("test-only")})
+        WeComBinding.objects.create(corp_id=config.corp_id, user_id=member_id, employee=employee, source="MANUAL")
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(user)
+        session = client.session
+        session["wecom_punch_identity"] = {"corp_id": config.corp_id, "user_id": member_id, "employee_id": member_id}
+        session.save()
+        client.get("/api/auth/me/")
+        return client
+
+    def assign_role(self, employee, code, *, ended=False):
+        role, _ = RoleProfile.objects.get_or_create(role_code=code, defaults={
+            "display_name": code, "auth_group": Group.objects.get_or_create(name="punch-" + code)[0],
+        })
+        now = timezone.now()
+        EmployeeRoleAssignment.objects.create(employee=employee, role_profile=role,
+            effective_from=now-timedelta(days=2), effective_to=now-timedelta(days=1) if ended else None)
+
     @override_settings(WECOM_FERNET_KEYS=[Fernet.generate_key().decode()], CACHES={
         "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
         "wecom": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "punch-joint-api"},
     })
     def test_employee_checkout_persists_only_pending_lines_until_supervisor_confirms(self):
-        user = get_user_model().objects.create_user("punch-on-own-plan")
-        user.user_permissions.add(Permission.objects.get(content_type__app_label="inventory", codename="view_materialinbound"))
-        self.worker.user = user
-        self.worker.save(update_fields=["user"])
-        config, _ = WeComConfig.objects.update_or_create(singleton=1, defaults={
-            "corp_id": "test-corp", "enabled": True, "secret_ciphertext": encrypt_secret("test-only")})
-        WeComBinding.objects.create(corp_id=config.corp_id, user_id="self", employee=self.worker, source="MANUAL")
-        client = APIClient(enforce_csrf_checks=True)
-        client.force_login(user)
-        session = client.session
-        session["wecom_punch_identity"] = {"corp_id": config.corp_id, "user_id": "self", "employee_id": str(self.worker.pk)}
-        session.save()
-        client.get("/api/auth/me/")
+        self.worker.workshop_is_supervisor = True
+        self.worker.workshop_position = "班组长"
+        self.worker.save(update_fields=["workshop_is_supervisor", "workshop_position"])
+        self.assign_role(self.worker, "METAL_DIRECTOR", ended=True)
+        client = self.login_punch_employee(self.worker)
         assigned = client.get("/api/v1/workshop-reporting/my-punch-assignments/")
         self.assertEqual(assigned.status_code, 200, assigned.data)
         self.assertEqual([row["assignment_id"] for row in assigned.data["data"]["assignments"]], [str(self.assignment.pk)])
@@ -97,6 +116,44 @@ class PunchWorkReportTests(APITestCase):
         result = self.client.post(self.route + row["id"] + "/confirm/", {}, format="json", HTTP_IF_MATCH=row["etag"])
         self.assertEqual(result.status_code, 200, result.data)
         self.assertEqual(WorkReportLine.objects.get().quantity, 4)
+
+    @override_settings(WECOM_FERNET_KEYS=[Fernet.generate_key().decode()], CACHES={
+        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+        "wecom": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "punch-without-report"},
+    })
+    def test_exempt_roles_and_staff_without_work_can_clock_out_without_a_work_report(self):
+        employees = [
+            production_employee(workshop=self.workshop, position="操作工", name="无派工员工"),
+            Employee.objects.create(employee_code="PUNCH-OFFICE", display_name="办公室员工"),
+        ]
+        for code in ("FACTORY_MANAGER", "METAL_DIRECTOR", "SEWING_DIRECTOR", "ASSEMBLY_DIRECTOR"):
+            employee = production_employee(workshop=self.workshop, position="生产岗位", name=code)
+            EmployeeWorkAssignment.objects.create(employee=employee, schedule_product=self.schedule_product,
+                                                  work_item=self.assignment.work_item)
+            self.assign_role(employee, code)
+            employees.append(employee)
+        coords = {"latitude": 30.12, "longitude": 120.12}
+        path = "/api/v1/attendance/punch/"
+        with patch("apps.attendance.punch_services.AttendanceClient") as client_type:
+            upstream = client_type.return_value
+            upstream.get_member_punch_rule.return_value = ("班组", [{"name": "厂区", "detail": "测试",
+                                                          "radius_m": 100, **coords}], "")
+            upstream.get_records.return_value = []
+            for employee in employees:
+                with self.subTest(employee=employee.display_name):
+                    client = self.login_punch_employee(employee)
+                    assigned = client.get("/api/v1/workshop-reporting/my-punch-assignments/")
+                    self.assertEqual(assigned.status_code, 200, assigned.data)
+                    self.assertEqual(assigned.data["data"]["assignments"], [])
+                    status = client.get(path)
+                    self.assertEqual(status.status_code, 200, status.data)
+                    result = client.post(path, {"shift": "evening", **coords}, format="json",
+                        HTTP_IF_MATCH=status["ETag"], HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value)
+                    self.assertEqual(result.status_code, 200, result.data)
+                    receipt = PersonalPunch.objects.get(employee=employee, direction="OUT")
+                    self.assertEqual((receipt.status, receipt.report_rows), (PersonalPunch.Status.ACCEPTED, []))
+            self.assertEqual(upstream.add_punch_record.call_count, len(employees))
+        self.assertFalse(PendingWorkReport.objects.exists())
 
     @override_settings(MODULE_ACCESS_ENABLED=False)
     def test_permission_scopes_match_workshop_and_price_change_keeps_original_quantity(self):

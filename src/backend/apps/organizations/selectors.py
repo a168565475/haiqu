@@ -19,10 +19,10 @@ def active_department_employees(department_code):
     )
 
 
-def active_role_employees(role_code):
-    """只返回当前持有指定有效角色的在职员工，不按姓名或部门推断角色。"""
+def active_role_employees(role_code, *other_role_codes):
+    """返回当前持有任一指定有效角色的在职员工。"""
     assignments = EmployeeRoleAssignment.objects.filter(
-        role_profile__role_code=role_code, role_profile__archived_at__isnull=True,
+        role_profile__role_code__in=(role_code, *other_role_codes), role_profile__archived_at__isnull=True,
         effective_from__lte=Now(),
     ).filter(Q(effective_to__isnull=True) | Q(effective_to__gt=Now()))
     return Employee.objects.filter(status="ACTIVE", archived_at__isnull=True,

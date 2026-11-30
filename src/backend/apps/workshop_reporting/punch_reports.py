@@ -14,6 +14,7 @@ from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired, 
 from apps.core.api.exceptions import Conflict, DatabaseMigrationRequired
 from apps.core.audit import write_audit_log
 from apps.organizations.models import Employee
+from apps.organizations.selectors import active_role_employees
 from apps.production_scheduling.models import ProductionScheduleProduct, ProductionScheduleProductCraft
 from apps.workshop_config.selectors import active_employees
 from .employee_assignment_selectors import _operation_data, assignment_products, product_fields
@@ -25,12 +26,16 @@ from .services import create_work_report, payload_hash
 
 VIEW = "workshop_reporting.view_workreport"
 ADD = "workshop_reporting.add_workreport"
+PUNCH_REPORT_EXEMPT_ROLES = ("FACTORY_MANAGER", "METAL_DIRECTOR", "SEWING_DIRECTOR", "ASSEMBLY_DIRECTOR")
 
 
 def personal_assignments(employee, work_date):
     """本人派工是数据范围；员工不需要主管的全车间计划查询权限。"""
+    reporting_employees = active_employees(Employee.objects.filter(pk=employee.pk)).exclude(
+        pk__in=active_role_employees(*PUNCH_REPORT_EXEMPT_ROLES).values("pk"),
+    )
     assignments = list(EmployeeWorkAssignment.objects.filter(
-        employee_id__in=active_employees(Employee.objects.filter(pk=employee.pk)).values("pk"),
+        employee_id__in=reporting_employees.values("pk"),
         work_item__workshop_id=F("employee__workshop_id"),
     ).select_related("work_item__operation").order_by("created_at", "pk"))
     if not assignments:

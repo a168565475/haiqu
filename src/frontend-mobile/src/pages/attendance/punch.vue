@@ -77,13 +77,15 @@ const otherRecords = computed(() => status.value?.records.filter(row => !kindFor
 const date = computed(() => status.value ? new Date(status.value.date + 'T12:00:00+08:00') : now.value)
 const displayTime = computed(() => clock.format(current.value.punched ? new Date(current.value.punched.time) : now.value))
 const done = computed(() => !!displayedRecord.value && !status.value?.can_repeat)
-const disabled = computed(() => !inWeCom || phase.value !== 'ready' || (!refreshRequired.value && (done.value || !!status.value?.blocked_reason)))
+const disabled = computed(() => !inWeCom || phase.value !== 'ready' || readingAssignments.value || (!refreshRequired.value && (done.value || !!status.value?.blocked_reason)))
 const buttonLabel = computed(() => {
+  if (readingAssignments.value) return '正在读取派工'
   if (phase.value === 'loading') return '读取中'
   if (phase.value === 'locating') return '正在定位'
   if (phase.value === 'submitting') return '正在提交'
   if (verificationRequired.value) return '重新验证'
   if (refreshRequired.value) return '重新核对'
+  if (selected.value === 'evening' && assignmentsError.value) return '重新读取派工'
   if (displayedRecord.value && status.value?.can_repeat) return '再次' + current.value.label + '打卡'
   return '正式打卡'
 })
@@ -143,7 +145,10 @@ async function readAssignments() {
   assignmentsError.value = ''
   quantityError.value = ''
   try { assignments.value = await getPunchAssignments() }
-  catch (error) { assignmentsError.value = errorMessage(error, '派工读取失败，请重试。') }
+  catch (error) {
+    assignmentsError.value = errorMessage(error, '派工读取失败，请重试。')
+    if (active && isAxiosError(error) && error.response?.status === 403) reportError(error)
+  }
   finally { readingAssignments.value = false }
 }
 
@@ -155,9 +160,13 @@ async function punch() {
   }
   if (refreshRequired.value || !status.value) { await refresh(); return }
   if (selected.value === 'evening') {
-    quantityDialog.value?.showModal()
+    message.value = ''
     await readAssignments()
-    return
+    if (!active || assignments.value === null) return
+    if (assignments.value.length) {
+      quantityDialog.value?.showModal()
+      return
+    }
   }
   await submitActual()
 }
@@ -225,7 +234,7 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
       <div class="heading"><h1>上下班打卡</h1><div class="date"><strong>{{ dayLabel.format(date) }}</strong><span>{{ weekday.format(date) }}</span></div></div>
       <div class="tabs" role="tablist" aria-label="打卡时段">
         <button v-for="shift in shifts" :id="'tab-' + shift.key" :key="shift.key" type="button" role="tab"
-          :aria-selected="selected === shift.key" aria-controls="shift-panel" :disabled="phase === 'locating' || phase === 'submitting'" @click="selected = shift.key">
+          :aria-selected="selected === shift.key" aria-controls="shift-panel" :disabled="readingAssignments || phase === 'locating' || phase === 'submitting'" @click="selected = shift.key">
           <svg aria-hidden="true"><use :href="'#' + shift.icon" /></svg>{{ shift.label }}
         </button>
       </div>
@@ -252,7 +261,8 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
           </button>
           <p class="rule-note">正式打卡时获取定位，上下班类型由企业微信判定。</p>
           <p v-if="message || status?.blocked_reason" class="feedback" role="status">{{ message || status?.blocked_reason }}</p>
-          <button v-if="(receipt || status?.blocked_reason) && inWeCom" class="refresh" :disabled="phase !== 'ready'" @click="receipt = undefined; refresh()">刷新记录</button>
+          <p v-else-if="selected === 'evening' && assignmentsError" class="feedback" role="alert">{{ assignmentsError }}</p>
+          <button v-if="(receipt || status?.blocked_reason) && inWeCom" class="refresh" :disabled="phase !== 'ready' || readingAssignments" @click="receipt = undefined; refresh()">刷新记录</button>
         </div>
       </section>
       <section class="records" aria-labelledby="records-title">
@@ -270,9 +280,6 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
     <dialog ref="quantityDialog" aria-labelledby="quantity-title">
       <form id="quantity-form" novalidate @input="quantityError = ''" @submit.prevent="confirmQuantity">
         <div class="dialog-heading"><h2 id="quantity-title">填写报工数量</h2><button type="button" class="close" aria-label="取消" @click="quantityDialog?.close()"><svg aria-hidden="true"><use href="#close" /></svg></button></div>
-        <p v-if="readingAssignments" role="status">正在读取派工…</p>
-        <div v-else-if="assignmentsError" role="alert">{{ assignmentsError }} <button type="button" class="refresh" @click="readAssignments">重新读取</button></div>
-        <p v-else-if="assignments?.length === 0">暂无派工任务</p>
         <div v-for="row in displayAssignments" :key="row.assignment_id" class="assignment">
           <div class="assignment-summary">
             <strong :title="row.task_number">{{ row.task_number }}</strong>

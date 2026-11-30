@@ -56,7 +56,7 @@ def personal_assignments(employee, work_date):
             if detail["status"] == "IN_PROGRESS":
                 result.append({"assignment_id": str(row.pk), "schedule_product_id": str(row.schedule_product_id),
                                "completed_quantity": detail["reported_quantity"], "production_line": row.production_line,
-                               **{key: detail[key] for key in ("task_number", "product_name", "operation_name",
+                               **{key: detail[key] for key in ("task_number", "product_name", "product_base_name", "operation_name",
                                   "display_name", "unit", "required_quantity", "scheme_line_id", "scheme_revision")}})
     return sorted(result, key=lambda row: (row["task_number"], row["product_name"], row["display_name"], row["assignment_id"]))
 

@@ -8,11 +8,11 @@ vi.mock('@/utils/wecomLocation', () => ({ getCurrentPunchLocation: mock.position
 vi.mock('@/utils/wecom', () => ({ isWeComBrowser: mock.inWeCom, startWeComLogin: mock.verify }))
 const state = { etag: '"A"', date: '2026-11-28', employee_name: '王明', locations: [{ name: '厂区', detail: '厂区东门' }], records: [], blocked_reason: '' }
 const location = { latitude: 29, longitude: 120 }
-const task = { assignment_id: 'a', task_number: 'HT26202', product_name: '折叠椅', operation_name: '安装椅背', unit: '次', required_quantity: '200.0000', completed_quantity: '80.0000' }
+const task = { assignment_id: 'a', task_number: 'HT26202', product_base_name: '折叠椅', product_name: '折叠椅 · 60×117 · 红色', operation_name: '安装椅背', unit: '次', required_quantity: '200.0000', completed_quantity: '80.0000' }
 const receipt = { time: '2026-11-28T09:00:00+08:00', location: '厂区' }
 const pages: ReturnType<typeof mount>[] = []
 async function open() {
-  const view = mount(PunchPage)
+  const view = mount(PunchPage, { attachTo: document.body })
   pages.push(view)
   await flushPromises()
   return view
@@ -124,25 +124,38 @@ describe('手机打卡', () => {
     await page.get('.punch-button').trigger('click')
     await flushPromises()
     expect(page.get('dialog').attributes('open')).toBeDefined()
-    expect(page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
-    expect(page.get('.assignment-title').text()).toContain('HT26202 折叠椅')
-    expect(page.get('.assignment-details').text()).toContain('总共200次已完成80次')
-    expect(page.get('dialog').text()).not.toMatch(/添加任务|移除|本次确认，不保存/)
+    const confirm = page.get<HTMLButtonElement>('button[type="submit"]').element
+    expect(confirm.disabled).toBe(false)
+    confirm.click()
+    expect(document.activeElement).toBe(page.get('#punch-a').element)
+    expect(page.get('.assignment-summary').findAll(':scope > *').map(cell => cell.text())).toEqual(['HT26202', '折叠椅', '安装椅背'])
+    expect(page.get('.assignment-details').text()).toBe('总次数200次已完成80次')
+    expect(page.get('#punch-a').attributes('placeholder')).toBe('报工数量')
+    expect(page.get('dialog').text()).not.toMatch(/添加任务|移除|体验|60×117|红色/)
     await page.get('#punch-a').setValue('-1')
     expect(page.find('.quantity-hint').exists()).toBe(true)
     await page.get('#punch-a').setValue('1.5')
-    expect(page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    confirm.focus()
+    confirm.click()
+    expect(document.activeElement).toBe(page.get('#punch-a').element)
+    await page.get('#punch-a').setValue('121')
+    confirm.click()
+    await flushPromises()
+    expect(page.get('.quantity-hint').text()).toContain('剩余可报 120次')
     await page.get('button[aria-label="取消"]').trigger('click')
     expect(mock.position).not.toHaveBeenCalled()
     await page.get('.punch-button').trigger('click')
     await flushPromises()
     await page.get('#punch-a').setValue('0')
-    expect(page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    confirm.click()
+    expect(document.activeElement).toBe(page.get('#punch-b').element)
+    expect(mock.position).not.toHaveBeenCalled()
     await page.get('#punch-b').setValue('24')
     expect(page.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
     await page.get('form').trigger('submit')
     await flushPromises()
     expect(mock.submit).toHaveBeenCalledExactlyOnceWith(location, '"A"', 'evening', [{ assignment_id: 'a', quantity: 0 }, { assignment_id: 'b', quantity: 24 }])
+    expect(page.get('.receipt').text()).toContain('报工已提交，等待主管核实。')
     expect(page.get('.records').text()).not.toContain('已打卡')
     await page.get('#tab-morning').trigger('click')
     expect(page.text()).not.toContain('打卡记录已提交至企业微信')
@@ -165,6 +178,7 @@ describe('手机打卡', () => {
     await page.get('form').trigger('submit')
     await flushPromises()
     expect(mock.submit).toHaveBeenCalledExactlyOnceWith(location, '"A"', 'evening', [])
+    expect(page.get('.receipt').text()).not.toContain('报工已提交')
   })
   it('仅同单同产品同工序的不同部位补上名称，数量框也可按部位区分', async () => {
     mock.assignments.mockResolvedValueOnce([
@@ -174,7 +188,7 @@ describe('手机打卡', () => {
     const page = await open()
     await page.get('#tab-evening').trigger('click')
     await page.get('.punch-button').trigger('click'); await flushPromises()
-    expect(page.findAll('.assignment-details label').map(el => el.text())).toEqual(['安装椅背 · 左侧', '安装椅背 · 右侧', '安装椅背'])
+    expect(page.findAll('.assignment-summary label').map(el => el.text())).toEqual(['安装椅背 · 左侧', '安装椅背 · 右侧', '安装椅背'])
     expect(page.get('#punch-b').attributes('aria-label')).toContain('安装椅背 · 右侧')
   })
   it('ERP已签时段普通员工隐藏按钮，特许重复按后台权限，保留企微认定的类型', async () => {

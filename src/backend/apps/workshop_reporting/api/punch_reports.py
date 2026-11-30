@@ -49,7 +49,7 @@ class MyPunchAssignmentsView(GenericAPIView):
         punch_identity(request)
         services.require_punch_reporting_schema()
         rows = services.personal_assignments(request.employee, timezone.localdate())
-        display_fields = ("assignment_id", "production_line", "task_number", "product_name", "operation_name",
+        display_fields = ("assignment_id", "production_line", "task_number", "product_name", "product_base_name", "operation_name",
                           "display_name", "unit", "required_quantity", "completed_quantity")
         return Response({"data": {"assignments": [{key: row[key] for key in display_fields} for row in rows]}})
 

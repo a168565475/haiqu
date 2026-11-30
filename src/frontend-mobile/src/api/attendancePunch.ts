@@ -26,6 +26,7 @@ export interface PunchAssignment {
   assignment_id: string
   task_number: string
   product_name: string
+  product_base_name: string
   operation_name: string
   display_name: string
   unit: string
@@ -45,7 +46,7 @@ export async function getPunchAssignments(): Promise<PunchAssignment[]> {
   const { data } = await apiClient.get<{ data: { assignments: PunchAssignment[] } }>('/api/v1/workshop-reporting/my-punch-assignments/')
   const rows = data.data?.assignments
   if (!Array.isArray(rows) || rows.some(row => !row.assignment_id || !row.unit || !row.task_number
-    || !row.product_name || !row.operation_name || !/^\d+(\.\d+)?$/.test(row.required_quantity) || !/^\d+(\.\d+)?$/.test(row.completed_quantity))) {
+    || !row.product_base_name || !row.product_name || !row.operation_name || !/^\d+(\.\d+)?$/.test(row.required_quantity) || !/^\d+(\.\d+)?$/.test(row.completed_quantity))) {
     throw new Error('派工清单不完整，请重新读取。')
   }
   return rows

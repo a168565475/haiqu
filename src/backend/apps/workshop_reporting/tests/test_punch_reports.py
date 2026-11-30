@@ -66,6 +66,9 @@ class PunchWorkReportTests(APITestCase):
         assigned = client.get("/api/v1/workshop-reporting/my-punch-assignments/")
         self.assertEqual(assigned.status_code, 200, assigned.data)
         self.assertEqual([row["assignment_id"] for row in assigned.data["data"]["assignments"]], [str(self.assignment.pk)])
+        assigned_row = assigned.data["data"]["assignments"][0]
+        self.assertEqual(assigned_row["product_base_name"], self.product_line.product_name_snapshot)
+        self.assertNotEqual(assigned_row["product_base_name"], assigned_row["product_name"])
         coords = {"latitude": 30.12, "longitude": 120.12}
         with patch("apps.attendance.punch_services.AttendanceClient") as client_type:
             upstream = client_type.return_value

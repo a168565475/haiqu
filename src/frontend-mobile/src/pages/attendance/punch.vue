@@ -33,7 +33,7 @@ const quantities = ref<Record<string, string>>({})
 const readingAssignments = ref(false)
 const assignmentsError = ref('')
 const validQuantity = (value: string | undefined) => /^\d{1,14}$/.test(value ?? '')
-const canConfirm = computed(() => assignments.value !== null && assignments.value.every(row => validQuantity(quantities.value[row.assignment_id])))
+const quantityError = ref('')
 const zone = { timeZone: 'Asia/Shanghai' }
 const fullClock = new Intl.DateTimeFormat('zh-CN', { ...zone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 const dayLabel = new Intl.DateTimeFormat('zh-CN', { ...zone, month: 'long', day: 'numeric' })
@@ -45,6 +45,7 @@ let lastTouchY = 0
 const status = ref<PunchStatus>()
 const receipt = ref<PunchReceipt>()
 const receiptTab = ref<typeof selected.value>()
+const submittedReportCount = ref(0)
 const currentReceipt = computed(() => selected.value === receiptTab.value ? receipt.value : undefined)
 const phase = ref<'loading' | 'ready' | 'locating' | 'submitting'>('loading')
 const message = ref('')
@@ -141,6 +142,7 @@ async function readAssignments() {
   assignments.value = null
   quantities.value = {}
   assignmentsError.value = ''
+  quantityError.value = ''
   try { assignments.value = await getPunchAssignments() }
   catch (error) { assignmentsError.value = errorMessage(error, '派工读取失败，请重试。') }
   finally { readingAssignments.value = false }
@@ -162,7 +164,20 @@ async function punch() {
 }
 
 function confirmQuantity() {
-  if (!canConfirm.value || !assignments.value || !quantityDialog.value?.open) return
+  if (phase.value !== 'ready' || !assignments.value || !quantityDialog.value?.open) return
+  for (const row of assignments.value) {
+    const quantity = quantities.value[row.assignment_id]
+    const remaining = Number(row.required_quantity) - Number(row.completed_quantity)
+    if (!validQuantity(quantity)) {
+      quantityError.value = quantity ? '' : '请填写报工数量。'
+    } else if (Number(quantity) > remaining) {
+      quantityError.value = row.task_number + ' · ' + row.operation_name + ' 剩余可报 ' + quantityText(String(remaining)) + row.unit
+    } else {
+      continue
+    }
+    document.getElementById('punch-' + row.assignment_id)?.focus()
+    return
+  }
   const lines = assignments.value.map(({ assignment_id }) => ({ assignment_id, quantity: Number(quantities.value[assignment_id]) }))
   quantityDialog.value.close()
   void submitActual(lines)
@@ -177,6 +192,7 @@ async function submitActual(reportLines?: PunchReportLine[]) {
     if (!active) return
     phase.value = 'submitting'
     receipt.value = await submitPunch(position, status.value.etag, selected.value, reportLines)
+    submittedReportCount.value = reportLines?.length ?? 0
     receiptTab.value = selected.value
     if (active) await refresh()
   } catch (error) {
@@ -234,7 +250,8 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
           <div v-if="displayedRecord" :key="displayedRecord.time" class="receipt play" aria-live="polite">
             <svg class="stamp" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="14.5" /><path d="m11 18 4.5 4.5L25.5 12" /></svg>
             <div><strong>{{ currentReceipt ? '打卡记录已提交至企业微信' : current.label + '已打卡' }}</strong>
-              <small>{{ fullClock.format(new Date(displayedRecord.time)) }}　{{ displayedRecord.location }}</small></div>
+              <small>{{ fullClock.format(new Date(displayedRecord.time)) }}　{{ displayedRecord.location }}</small>
+              <small v-if="currentReceipt && submittedReportCount">报工已提交，等待主管核实。</small></div>
           </div>
           <button v-if="!done || refreshRequired" class="primary punch-button" type="button" :disabled="disabled" @click="punch">
             <svg aria-hidden="true"><use :href="selected === 'morning' ? '#enter' : '#exit'" /></svg><strong>{{ buttonLabel }}</strong>
@@ -257,27 +274,27 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
       </section>
     </section>
     <dialog ref="quantityDialog" aria-labelledby="quantity-title">
-      <form id="quantity-form" novalidate @submit.prevent="confirmQuantity">
+      <form id="quantity-form" novalidate @input="quantityError = ''" @submit.prevent="confirmQuantity">
         <div class="dialog-heading"><h2 id="quantity-title">填写报工数量</h2><button type="button" class="close" aria-label="取消" @click="quantityDialog?.close()"><svg aria-hidden="true"><use href="#close" /></svg></button></div>
         <p v-if="readingAssignments" role="status">正在读取派工…</p>
         <div v-else-if="assignmentsError" role="alert">{{ assignmentsError }} <button type="button" class="refresh" @click="readAssignments">重新读取</button></div>
         <p v-else-if="assignments?.length === 0">暂无派工任务</p>
         <div v-for="row in displayAssignments" :key="row.assignment_id" class="assignment">
-          <p class="assignment-title"><strong>{{ row.task_number }}</strong> {{ row.product_name }}</p>
+          <div class="assignment-summary">
+            <strong :title="row.task_number">{{ row.task_number }}</strong>
+            <span :title="row.product_base_name">{{ row.product_base_name }}</span>
+            <label :for="'punch-' + row.assignment_id" :title="row.label">{{ row.label }}</label>
+          </div>
           <div class="assignment-details">
-            <label :for="'punch-' + row.assignment_id">{{ row.label }}</label>
-            <span>总共<b>{{ quantityText(row.required_quantity) }}{{ row.unit }}</b></span>
+            <span>总次数<b>{{ quantityText(row.required_quantity) }}{{ row.unit }}</b></span>
             <span>已完成<b>{{ quantityText(row.completed_quantity) }}{{ row.unit }}</b></span>
-            <div class="quantity-field">
-              <input :id="'punch-' + row.assignment_id" v-model="quantities[row.assignment_id]" type="text" inputmode="numeric" autocomplete="off" required
-                placeholder="必填" :aria-label="row.task_number + ' ' + row.product_name + ' ' + row.label + '报工数量'" :aria-invalid="!!quantities[row.assignment_id] && !validQuantity(quantities[row.assignment_id])"
-                :style="{ width: Math.max(4, Math.min(15, (quantities[row.assignment_id]?.length || 0) + 1)) + 'ch' }">
-              <span>{{ row.unit }}</span>
-            </div>
+            <input :id="'punch-' + row.assignment_id" v-model="quantities[row.assignment_id]" class="quantity-field" type="text" inputmode="numeric" autocomplete="off" required
+              placeholder="报工数量" :aria-label="[row.task_number, row.product_base_name, row.label].join(' ') + '报工数量'" :aria-invalid="!!quantities[row.assignment_id] && !validQuantity(quantities[row.assignment_id])">
           </div>
           <p v-if="quantities[row.assignment_id] && !validQuantity(quantities[row.assignment_id])" class="quantity-hint" role="alert">请输入 0 或更大的整数，最多 14 位。</p>
         </div>
-        <button class="primary" type="submit" :disabled="!canConfirm">确认下班打卡</button>
+        <p v-if="quantityError" class="quantity-hint" role="alert">{{ quantityError }}</p>
+        <button class="primary" type="submit" :disabled="assignments === null">确认下班打卡</button>
       </form>
     </dialog>
   </main>

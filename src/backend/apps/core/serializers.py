@@ -28,6 +28,8 @@ class EmployeeSummarySerializer(serializers.Serializer):
     employee_code = serializers.CharField()
     display_name = serializers.CharField()
     status = serializers.CharField()
+    primary_department_code = serializers.CharField(allow_null=True)
+    in_workshop = serializers.BooleanField()
 
 
 class AuthUserSerializer(serializers.Serializer):

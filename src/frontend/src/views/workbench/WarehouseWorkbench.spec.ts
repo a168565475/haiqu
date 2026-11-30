@@ -137,7 +137,13 @@ describe('企微仓库待办', () => {
     const routes = erpRouter.options.routes.filter(route => route.name === 'warehouse-webview')
     const router = createRouter({ history: createMemoryHistory(), routes })
     await router.push('/wecom/workbench/warehouse')
-    const page = mount(RouterView, { global: { plugins: [createPinia(), router], stubs: { teleport: true, ElPagination: true } } })
+    const pinia = createPinia()
+    useAuthStore(pinia).applyAuthResponse({ authenticated: true, user: { id: 123, username: 'warehouse', display_name: '仓管',
+      is_superuser: false, employee: { id: 'e1', employee_code: 'E1', display_name: '仓管', status: 'ACTIVE' },
+      permissions: [], data_scope: 'SELF' } })
+    localStorage.removeItem('haiqu.wecom.workbench.v1')
+    const page = mount(RouterView, { global: { plugins: [pinia, router], stubs: { teleport: true, ElPagination: true } } })
+    await vi.waitFor(() => expect(page.find('.metrics').exists()).toBe(true))
     await flushPromises()
     return { page, router }
   }

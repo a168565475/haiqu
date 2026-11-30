@@ -27,7 +27,7 @@ docker compose --env-file "$ERP_ENV_FILE" -f deployment/compose.yml ps
 
 手机访问电脑端页面时，由内层 Nginx 跳到 `/m/`。报工、工价、领料记录、生产入库和车间配置跳到对应的手机入口，仅支持电脑的页面跳到手机首页。更新内层配置时以当前版本为基线，保留 `/m/`、静态文件、API 和登录回调路由。配置见 [20261126-mobile-entry](releases/20261126-mobile-entry/web.conf)。
 
-企业微信仓管卡和它的清单使用单独的网页入口。发布桌面前端时，保留构建中的 `wecom/workbench/warehouse.html`，让 `/wecom/workbench/warehouse` 及其清单路径直接读取该文件。手机可先显示卡片，再加载 ERP。对应规则见[仓管卡手机分流配置](releases/20261130-punch-entry/web.conf)。
+企业微信「ERP」岗位卡入口为 `/wecom/workbench`，当前账号按有效岗位和主部门选择卡片，原仓管深链接继续可用。桌面构建保留 `wecom/workbench/warehouse.html`；岗位卡和清单直接读取该入口。基础网页与经当前身份核验的卡片摘要缓存 30 分钟，点击后的业务清单实时读取。带内容版本的静态资源可以长期缓存。[工作台手机分流配置](releases/20261130-punch-entry/web.conf)
 
 更新时先保留数据库/附件备份及旧镜像，再完成本地构建和镜像加载、切换新版本 context 目录，执行 `config`、必要迁移和 `up -d --no-build`；不要把本地数据库再次覆盖到已使用的服务器库，也不要执行 `down -v`。
 

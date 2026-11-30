@@ -3,6 +3,8 @@ export interface AuthEmployee {
   employee_code: string
   display_name: string
   status: string
+  primary_department_code?: string | null
+  in_workshop?: boolean
 }
 
 export interface AuthUser {

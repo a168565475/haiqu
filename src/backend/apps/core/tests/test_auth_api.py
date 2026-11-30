@@ -7,7 +7,9 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
-from apps.organizations.models import Employee, EmployeeRoleAssignment, EmployeeStatus, RoleProfile
+from apps.organizations.models import (
+    Employee, EmployeeOrganizationAssignment, EmployeeRoleAssignment, EmployeeStatus, OrganizationUnit, RoleProfile,
+)
 from apps.audit.models import AuditLog
 from apps.core.login_records import login_account_id
 
@@ -99,6 +101,19 @@ class AuthenticationApiTests(APITestCase):
 
         me_response = self.client.get("/api/auth/me/")
         self.assertTrue(me_response.data["authenticated"])
+
+    def test_me_identifies_only_the_current_primary_department_for_workbench(self):
+        self.client.force_login(self.user)
+        current = OrganizationUnit.objects.create(unit_code="DEPT_PURCHASE", unit_name="采购部")
+        previous = OrganizationUnit.objects.create(unit_code="OLD_PURCHASE", unit_name="原部门")
+        now = timezone.now()
+        EmployeeOrganizationAssignment.objects.create(employee=self.employee, organization_unit=previous,
+            is_primary=True, effective_from=now - timedelta(days=2), effective_to=now - timedelta(days=1))
+        EmployeeOrganizationAssignment.objects.create(employee=self.employee, organization_unit=current,
+            is_primary=True, effective_from=now)
+        profile = self.client.get("/api/auth/me/").data["user"]["employee"]
+        self.assertEqual(profile["primary_department_code"], "DEPT_PURCHASE")
+        self.assertFalse(profile["in_workshop"])
 
     def test_login_me_and_logout_session_flow(self):
         token = self.csrf_token()

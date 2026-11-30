@@ -4,6 +4,16 @@ from django.db.models.functions import Now
 from .models import Employee, EmployeeOrganizationAssignment, EmployeeRoleAssignment
 
 
+def primary_department_code(employee):
+    now = Now()
+    return employee.organization_assignments.filter(
+        is_primary=True, effective_from__lte=now, organization_unit__status="ACTIVE",
+        organization_unit__archived_at__isnull=True,
+    ).filter(Q(effective_to__isnull=True) | Q(effective_to__gt=now)).values_list(
+        "organization_unit__unit_code", flat=True,
+    ).first()
+
+
 def active_department_employees(department_code):
     """按当前有效归属查询部门员工，兼岗员工也包含在内。"""
     now = Now()

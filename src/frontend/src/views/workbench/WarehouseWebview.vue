@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed } from 'vue'
+import { cardClock, useWorkbenchCardCache } from '@/composables/useWorkbenchCardCache'
+import type { CardSnapshot } from '@/types/wecomWorkbench'
 import { useRoute, useRouter } from 'vue-router'
 import { getWarehouseDetail, getWarehouseOverview } from '@/api/warehouseWorkbench'
 import { useAuthStore } from '@/stores/auth'
-import type { WarehouseDrill, WarehouseOverview, WarehouseQueue, WarehouseReference } from '@/types/warehouseWorkbench'
+import type { WarehouseDrill, WarehouseQueue, WarehouseReference } from '@/types/warehouseWorkbench'
 import { isWeComBrowser } from '@/utils/wecom'
-import { workbenchErrorMessage } from '@/utils/workbench'
+import { wecomCardHref } from './wecomCardRoles'
 import WarehouseWorkbenchDialog from './WarehouseWorkbenchDialog.vue'
 import { quantity, queueLabels, rowIdentity } from './WarehouseWorkbenchDisplay'
 
@@ -16,13 +18,8 @@ const queues = [
   { key: 'issue', label: '生产待发料', unit: '个生产任务' },
   { key: 'inbound', label: '交仓待入库', unit: '张入库单' },
 ] as const
-const overview = ref<WarehouseOverview | null>(null)
-const error = ref(''), retry = ref(0)
-const priority = computed(() => overview.value?.priority[0])
-const material = ref(''), materialError = ref('')
 const inWeCom = isWeComBrowser()
 const home = { name: 'warehouse-webview', params: { queue: '' } }
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', timeZone: 'Asia/Shanghai' })
 const drill = computed<WarehouseDrill | null>(() => {
   if (!props.queue) return null
   const { kind, id } = route.query
@@ -34,45 +31,32 @@ const drill = computed<WarehouseDrill | null>(() => {
 function entryUrl(queue: WarehouseQueue, document?: WarehouseReference) {
   const path = router.resolve({ name: 'warehouse-webview', params: { queue },
     query: document ? { kind: document.kind, id: document.id } : {} }).href
-  return inWeCom ? 'wxwork://openurl?url=' + encodeURIComponent(new URL(path, window.location.origin).href) : path
+  return wecomCardHref(path, inWeCom)
 }
 
-watch([() => auth.identityGeneration, () => !props.queue, retry], async ([, showCard], _, cleanup) => {
-  overview.value = null
-  error.value = ''
-  if (!showCard) return
-  const request = new AbortController()
-  cleanup(() => request.abort())
-  try {
-    const data = await getWarehouseOverview(request.signal)
-    if (!request.signal.aborted) overview.value = data
-  } catch (cause) {
-    if (!request.signal.aborted) error.value = workbenchErrorMessage(cause, '加载仓库待办')
-  }
-}, { immediate: true })
-
-watch([priority, drill], async ([row, openDrill], _, cleanup) => {
-  material.value = ''
-  materialError.value = ''
-  if (!row || openDrill) return
-  const request = new AbortController()
-  cleanup(() => request.abort())
-  try {
-    const doc = await getWarehouseDetail(row, request.signal)
-    // 同一采购单可分多次到货，只提示触发这张优先单的到货日所欠的物料。
-    const line = doc.lines.find(item => item.remaining !== null && Number(item.remaining) > 0
-      && (row.queue !== 'purchase' || item.date === row.date))
-    if (!request.signal.aborted && line) material.value = line.name + ' · ' + queueLabels[row.queue].remaining + ' ' + quantity(line.remaining, line.unit)
-  } catch (cause) {
-    if (!request.signal.aborted) materialError.value = workbenchErrorMessage(cause, '加载优先单物料')
-  }
-}, { immediate: true })
-
-function refreshVisibleCard() {
-  if (!props.queue && document.visibilityState === 'visible') retry.value++
-}
-onMounted(() => document.addEventListener('visibilitychange', refreshVisibleCard))
-onUnmounted(() => document.removeEventListener('visibilitychange', refreshVisibleCard))
+const { snapshot, savedAt, refreshing, error, retry } = useWorkbenchCardCache(
+  () => props.queue ? '' : 'warehouse',
+  async (signal, show) => {
+    const data = await getWarehouseOverview(signal)
+    const result: CardSnapshot = { counts: queues.map(({ key }) => data.queues[key].available ? data.queues[key].count : null) }
+    const row = data.priority[0]
+    if (!row) return result
+    const priority = { id: row.id, kind: row.kind, queue: row.queue, number: rowIdentity(row),
+      title: [queueLabels[row.queue].title, row.party].filter(Boolean).join(' · '), detailFailed: false }
+    show({ ...result, priority })
+    try {
+      const doc = await getWarehouseDetail(row, signal)
+      const line = doc.lines.find(item => item.remaining !== null && Number(item.remaining) > 0
+        && (row.queue !== 'purchase' || item.date === row.date))
+      if (line) priority.title = line.name + ' · ' + queueLabels[row.queue].remaining + ' ' + quantity(line.remaining, line.unit)
+    } catch (cause) {
+      if (signal.aborted) throw cause
+      priority.detailFailed = true
+    }
+    return { ...result, priority }
+  },
+)
+const priority = computed(() => snapshot.value?.priority)
 </script>
 
 <template>
@@ -83,24 +67,23 @@ onUnmounted(() => document.removeEventListener('visibilitychange', refreshVisibl
   </main>
   <div v-else class="warehouse-webview-stage" :class="{ 'local-preview': !inWeCom }">
     <main class="warehouse-webview-card" aria-label="仓库待办">
-      <header><h1>仓库待办</h1><time v-if="overview" :datetime="overview.as_of">{{ dateFormat.format(new Date(overview.as_of)) }}</time></header>
-      <p v-if="error" class="state" role="alert">{{ error }} <button type="button" @click="retry++">重试</button></p>
-      <p v-else-if="!overview" class="state" role="status">正在加载仓库待办…</p>
+      <header><h1>仓库待办</h1><time v-if="savedAt" :datetime="new Date(savedAt).toISOString()">{{ cardClock(savedAt) }} 更新</time></header>
+      <p v-if="!snapshot && error" class="state" role="alert">{{ error }} <button type="button" @click="retry">重试</button></p>
+      <p v-else-if="!snapshot" class="state" role="status">正在加载仓库待办…</p>
       <template v-else>
         <div class="metrics">
-          <a v-for="{ key, label, unit } in queues" :key="key" :data-queue="key"
-            :href="overview.queues[key].available ? entryUrl(key) : undefined"
-            :aria-disabled="!overview.queues[key].available"
-            :aria-label="label + '，' + (overview.queues[key].available ? (overview.queues[key].count ?? '—') + ' ' + unit : '无查看权限')">
-            <strong>{{ overview.queues[key].count ?? '—' }}</strong><span>{{ label }}</span>
-            <small v-if="!overview.queues[key].available">无查看权限</small>
+          <a v-for="({ key, label, unit }, index) in queues" :key="key" :data-queue="key"
+            :href="snapshot.counts[index] != null ? entryUrl(key) : undefined" :aria-disabled="snapshot.counts[index] == null"
+            :aria-label="label + '，' + (snapshot.counts[index] == null ? '无查看权限' : snapshot.counts[index] + ' ' + unit)">
+            <strong>{{ snapshot.counts[index] ?? '—' }}</strong><span>{{ label }}</span>
+            <small v-if="snapshot.counts[index] == null">无查看权限</small>
           </a>
         </div>
-        <a v-if="priority" class="priority" :href="entryUrl(priority.queue, priority)">
-          <b>先处理</b><span><strong>{{ material || [queueLabels[priority.queue].title, priority.party].filter(Boolean).join(' · ') }}</strong>
-            <small :title="materialError || undefined">{{ rowIdentity(priority) }}<template v-if="materialError"> · 明细需重试</template></small></span><i aria-hidden="true">›</i>
+        <p v-if="error" class="no-priority" role="alert">{{ error }} <button type="button" @click="retry">重试</button></p>
+        <a v-else-if="priority" class="priority" :href="entryUrl(priority.queue, priority)">
+          <b>先处理</b><span><strong>{{ priority.title }}</strong><small>{{ priority.number }}<template v-if="priority.detailFailed"> · 明细需重试</template></small></span><i aria-hidden="true">›</i>
         </a>
-        <p v-else class="no-priority">暂无需要优先跟进的到期单据</p>
+        <p v-else class="no-priority">{{ refreshing ? '正在更新…' : '暂无需要优先跟进的到期单据' }}</p>
       </template>
     </main>
   </div>

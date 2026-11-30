@@ -19,7 +19,7 @@ export default defineConfig({
     name: 'development-proxy-connections',
     configureServer(server) {
       server.middlewares.use((request, _response, next) => {
-        if (/^\/wecom\/workbench\/warehouse(?:\/(?:purchase|issue|inbound|dispatch|returns))?\/?(?:\?|$)/.test(request.url ?? '')) {
+        if (/^\/wecom\/workbench(?:\/warehouse(?:\/(?:purchase|issue|inbound|dispatch|returns))?|\/[A-Za-z_]+)?\/?(?:\?|$)/.test(request.url ?? '')) {
           request.url = '/wecom/workbench/warehouse.html'
         }
         next()

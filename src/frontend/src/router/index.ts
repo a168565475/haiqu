@@ -314,6 +314,13 @@ export const router = createRouter({
       },
     },
     {
+      path: '/wecom/workbench/:metric([A-Za-z_]+)?',
+      name: 'role-workbench-webview',
+      component: () => import('@/views/workbench/RoleWorkbenchWebview.vue'),
+      props: true,
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/wecom/workbench/warehouse/:queue(purchase|issue|inbound|dispatch|returns)?',
       name: 'warehouse-webview',
       component: () => import('@/views/workbench/WarehouseWebview.vue'),
@@ -2222,7 +2229,7 @@ router.beforeEach(async (to, from) => {
     if (authStore.isAuthenticated && authStore.waitingForRole) {
       return to.name === 'waiting-role' || to.name === 'wecom-error' ? true : { name: 'waiting-role' }
     }
-    if (to.name === 'warehouse-webview' && !from.matched.length && isAxiosError(error)
+    if ((to.name === 'warehouse-webview' || to.name === 'role-workbench-webview') && !from.matched.length && isAxiosError(error)
       && (!error.response || error.response.status >= 500)) return false
     if (to.meta.requiresAuth) {
       if (authStore.isAuthenticated) {
@@ -2253,7 +2260,7 @@ router.beforeEach(async (to, from) => {
   }
 
   if (startWeComLoginIfNeeded(to.name, to.meta.requiresAuth === true, authStore.isAuthenticated, to.fullPath)) {
-    if (to.name === 'warehouse-webview') document.getElementById('warehouse-start')?.dispatchEvent(new Event('warehouse-login'))
+    if (to.name === 'warehouse-webview' || to.name === 'role-workbench-webview') document.getElementById('warehouse-start')?.dispatchEvent(new Event('warehouse-login'))
     return false
   }
 

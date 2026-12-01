@@ -41,6 +41,7 @@ import type {
   PurchaseSetPricing,
 } from '@/types/purchaseOrder'
 import { materialAttributeFields, materialSpecificationValue } from '@/utils/materialAttributes'
+import { fixedSectionDefinitions } from '@/views/boms/bomEditorHelpers'
 import { isHardwareWeightLine, isWeightPurchaseLine as isWeightSourceLine } from './purchaseWeight'
 import { decimalParts, formatScaled, scaledProduct } from './purchaseAmounts'
 import { formatMoney } from './purchaseOrderDetailDisplay'
@@ -1496,6 +1497,15 @@ async function loadGroup(preserveInput = false): Promise<void> {
         }
         if (members.length) ElMessage.warning('采购需求已变化，原套餐剩余部件请重新按套或填写单价。')
       }
+    }
+    if (!isPackaging.value && (result.data.products?.length ?? 0) > 1) {
+      const sectionRanks = new Map(fixedSectionDefinitions.map(({ title }, index) => [title, index]))
+      for (const { section_title } of lines.value) {
+        const title = section_title.trim()
+        if (!sectionRanks.has(title)) sectionRanks.set(title, sectionRanks.size)
+      }
+      lines.value.sort((left, right) => sectionRanks.get(left.section_title.trim())! - sectionRanks.get(right.section_title.trim())!
+        || left.line_number! - right.line_number!)
     }
     batchConflict.value = ''
     sourceError.value = result.data.progress.status === 'UNKNOWN' ? '采购需求来源待核对，暂不能创建批次。' : ''

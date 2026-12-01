@@ -7,7 +7,12 @@ export interface MenuItem {
   anyPermissions?: string[]
   allPermissions?: string[]
   available?: boolean
+  section?: string
   children?: MenuItem[]
+}
+
+function menuSection(section: string, items: MenuItem[]): MenuItem[] {
+  return items.map(item => ({ ...item, section }))
 }
 
 export const sidebarMenuItems: MenuItem[] = [
@@ -76,39 +81,55 @@ export const sidebarMenuItems: MenuItem[] = [
     key: 'workshop-management',
     label: '车间',
     children: [
-      { key: 'workshop-scheduling', label: '计划排产', to: { name: 'workshop-scheduling' }, permission: 'production_scheduling.view_productionschedule' },
-      { key: 'workshop-internal-plan', label: '作业计划', to: { name: 'workshop-metalworking-plan' }, permission: 'production_scheduling.view_productionschedule' },
-      { key: 'workshop-material-tracking', label: '材料跟踪', to: { name: 'workshop-material-tracking' }, permission: 'production_scheduling.view_productionschedule' },
-      { key: 'workshop-outsourcing', label: '委外加工', to: { name: 'workshop-outsourcing' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'material_issues.view_metalprocessingsource', 'outsourcing.manage_cutpieceprinting'] },
-      { key: 'workshop-powder-coating', label: '喷塑收发', to: { name: 'workshop-powder-coating' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'material_issues.view_metalprocessingsource'] },
-      { key: 'workshop-outsourcing-movements', label: '外协收发', to: { name: 'workshop-outsourcing-movements' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'outsourcing.manage_cutpieceprinting', 'outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder'] },
+      ...menuSection('计划与配置', [
+        { key: 'workshop-scheduling', label: '计划排产', to: { name: 'workshop-scheduling' }, permission: 'production_scheduling.view_productionschedule' },
+        { key: 'workshop-internal-plan', label: '作业计划', to: { name: 'workshop-metalworking-plan' }, permission: 'production_scheduling.view_productionschedule' },
+        { key: 'workshop-material-tracking', label: '材料跟踪', to: { name: 'workshop-material-tracking' }, permission: 'production_scheduling.view_productionschedule' },
+        { key: 'workshop-configuration', label: '生产配置', to: { name: 'workshop-configuration' }, anyPermissions: ['workshop_config.view_workshop', 'workshop_config.view_workshopemployee', 'workshop_config.view_operation'] },
+      ]),
+      ...menuSection('委外跟进', [
+        { key: 'workshop-outsourcing', label: '委外加工', to: { name: 'workshop-outsourcing' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'material_issues.view_metalprocessingsource', 'outsourcing.manage_cutpieceprinting'] },
+        { key: 'workshop-powder-coating', label: '喷塑收发', to: { name: 'workshop-powder-coating' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'material_issues.view_metalprocessingsource'] },
+        { key: 'workshop-outsourcing-movements', label: '外协收发', to: { name: 'workshop-outsourcing-movements' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'outsourcing.manage_cutpieceprinting', 'outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder'] },
         { key: 'workshop-sewing-tracking', label: '布面跟踪单', to: { name: 'workshop-sewing-tracking' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'outsourcing.manage_cutpieceprinting'] },
-      { key: 'wage-schemes', label: '工价方案', to: { name: 'wage-schemes' }, permission: 'workshop_reporting.view_wagescheme' },
-      { key: 'work-report-days', label: '报工记录', to: { name: 'work-report-days' }, allPermissions: ['workshop_reporting.view_workreport'] },
-      { key: 'workshop-daily-report', label: '车间日报', to: { name: 'workshop-daily-report' }, anyPermissions: ['material_issues.view_metalprocessingsource', 'workshop_reporting.view_workreport'] },
-      { key: 'workshop-semi-receipt-records', label: '半成品入库记录', to: { name: 'workshop-semi-receipt-records' }, allPermissions: ['production_scheduling.view_productionschedule', 'inventory.view_internalsemifinishedreceipt'] },
-      { key: 'workshop-finished-receipt-records', label: '成品入库记录', to: { name: 'workshop-finished-receipt-records' }, allPermissions: ['production_scheduling.view_productionschedule', 'inventory.view_finishedgoodsreceipt'] },
-      { key: 'workshop-configuration', label: '生产配置', to: { name: 'workshop-configuration' }, anyPermissions: ['workshop_config.view_workshop', 'workshop_config.view_workshopemployee', 'workshop_config.view_operation'] },
+      ]),
+      ...menuSection('报工与工价', [
+        { key: 'work-report-days', label: '报工记录', to: { name: 'work-report-days' }, allPermissions: ['workshop_reporting.view_workreport'] },
+        { key: 'workshop-daily-report', label: '车间日报', to: { name: 'workshop-daily-report' }, anyPermissions: ['material_issues.view_metalprocessingsource', 'workshop_reporting.view_workreport'] },
+        { key: 'wage-schemes', label: '工价方案', to: { name: 'wage-schemes' }, permission: 'workshop_reporting.view_wagescheme' },
+      ]),
+      ...menuSection('交仓记录', [
+        { key: 'workshop-semi-receipt-records', label: '半成品入库记录', to: { name: 'workshop-semi-receipt-records' }, allPermissions: ['production_scheduling.view_productionschedule', 'inventory.view_internalsemifinishedreceipt'] },
+        { key: 'workshop-finished-receipt-records', label: '成品入库记录', to: { name: 'workshop-finished-receipt-records' }, allPermissions: ['production_scheduling.view_productionschedule', 'inventory.view_finishedgoodsreceipt'] },
+      ]),
     ],
   },
   {
     key: 'warehouse-management',
     label: '仓库',
     children: [
-      { key: 'finished-goods-inventory', label: '成品汇总', to: { name: 'finished-goods-inventory' }, permission: 'inventory.view_finishedgoodsreceipt' },
-      { key: 'finished-goods-inbound-records', label: '成品入库记录', to: { name: 'finished-goods-inbound-records' }, permission: 'inventory.view_finishedgoodsreceipt' },
-      { key: 'finished-goods-outbounds', label: '成品出库记录', to: { name: 'finished-goods-outbounds' }, permission: 'inventory.view_finishedgoodsoutbound' },
-      { key: 'material-inventory', label: '材料汇总', to: { name: 'material-inventory' }, permission: 'inventory.view_materialinbound' },
-      { key: 'material-receipt-records', label: '材料入库记录', to: { name: 'material-receipt-records' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material', 'inventory.view_material_receipt'] },
-      { key: 'material-outbound-records', label: '材料出库记录', to: { name: 'material-outbound-records' }, permission: 'inventory.view_material_receipt' },
-      { key: 'material-transfers', label: '材料收发', to: { name: 'material-transfers' }, permission: 'inventory.receive_material' },
-      { key: 'consumable-management', label: '耗材管理', to: { name: 'consumable-management' }, permission: 'inventory.view_consumable' },
-      { key: 'purchase-inbounds', label: '采购入库', to: { name: 'purchase-inbounds' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material'] },
-      { key: 'purchase-receipt-records', label: '品质检验', to: { name: 'purchase-receipt-records' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material', 'inventory.view_material_receipt'] },
-      { key: 'purchase-returns', label: '退货明细', to: { name: 'purchase-returns' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material'] },
-      { key: 'material-issues', label: '车间领料', to: { name: 'material-issues' }, permission: 'material_issues.view_materialissue' },
-      { key: 'semi-receipt-records', label: '车间入库', to: { name: 'semi-receipt-records' }, permission: 'inventory.view_internalsemifinishedreceipt' },
-      { key: 'warehouse-outsourcing', label: '委外管理', to: { name: 'warehouse-outsourcing' }, anyPermissions: ['outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder', 'outsourcing.return_raw_outsourcingorder', 'material_issues.create_metalprocessingoriginalhandoff', 'material_issues.confirm_metalprocessingexternalhandoff', 'material_issues.confirm_metalprocessingexternalreturn'] },
+      ...menuSection('成品', [
+        { key: 'finished-goods-inventory', label: '成品汇总', to: { name: 'finished-goods-inventory' }, permission: 'inventory.view_finishedgoodsreceipt' },
+        { key: 'finished-goods-inbound-records', label: '成品入库记录', to: { name: 'finished-goods-inbound-records' }, permission: 'inventory.view_finishedgoodsreceipt' },
+        { key: 'finished-goods-outbounds', label: '成品出库记录', to: { name: 'finished-goods-outbounds' }, permission: 'inventory.view_finishedgoodsoutbound' },
+      ]),
+      ...menuSection('材料', [
+        { key: 'material-inventory', label: '材料汇总', to: { name: 'material-inventory' }, permission: 'inventory.view_materialinbound' },
+        { key: 'material-receipt-records', label: '材料入库记录', to: { name: 'material-receipt-records' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material', 'inventory.view_material_receipt'] },
+        { key: 'material-outbound-records', label: '材料出库记录', to: { name: 'material-outbound-records' }, permission: 'inventory.view_material_receipt' },
+        { key: 'material-transfers', label: '材料收发', to: { name: 'material-transfers' }, permission: 'inventory.receive_material' },
+        { key: 'consumable-management', label: '耗材管理', to: { name: 'consumable-management' }, permission: 'inventory.view_consumable' },
+      ]),
+      ...menuSection('采购收货', [
+        { key: 'purchase-inbounds', label: '采购入库', to: { name: 'purchase-inbounds' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material'] },
+        { key: 'purchase-receipt-records', label: '品质检验', to: { name: 'purchase-receipt-records' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material', 'inventory.view_material_receipt'] },
+        { key: 'purchase-returns', label: '退货明细', to: { name: 'purchase-returns' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material'] },
+      ]),
+      ...menuSection('车间与委外', [
+        { key: 'material-issues', label: '车间领料', to: { name: 'material-issues' }, permission: 'material_issues.view_materialissue' },
+        { key: 'semi-receipt-records', label: '车间入库', to: { name: 'semi-receipt-records' }, permission: 'inventory.view_internalsemifinishedreceipt' },
+        { key: 'warehouse-outsourcing', label: '委外管理', to: { name: 'warehouse-outsourcing' }, anyPermissions: ['outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder', 'outsourcing.return_raw_outsourcingorder', 'material_issues.create_metalprocessingoriginalhandoff', 'material_issues.confirm_metalprocessingexternalhandoff', 'material_issues.confirm_metalprocessingexternalreturn'] },
+      ]),
     ],
   },
   {

@@ -43,6 +43,12 @@ const inboundIconTitles: Record<string, string> = {
       <path d="M3 21h18M5 10v8m5-8v8m4-8v8m5-8v8"/>
       <path d="M7 21h10" class="accent part" style="stroke:var(--icon-accent,var(--erp-menu-accent))"/>
     </g>
+    <g v-else-if="name === 'purchase-plans'">
+      <title>采购计划表</title>
+      <rect x="3" y="5" width="18" height="16" rx="2" style="fill:var(--icon-muted,#e7e9e4)" />
+      <path d="M7 3v4m10-4v4M3 10h18" />
+      <path class="accent part" d="M9 10v11m6-11v11M3 15.5h18" style="stroke:var(--icon-accent,var(--erp-menu-accent))" />
+    </g>
     <g v-else-if="name === 'finance-subjects'">
       <title>会计科目</title>
       <path d="M5 3v15h5M5 7h5m4 0h5m-5 11h5"/>

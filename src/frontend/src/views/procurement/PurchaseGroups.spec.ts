@@ -707,6 +707,22 @@ describe('总单与批次页面契约', () => {
     expect(heading.get('strong').text()).toBe('SC-1')
     expect(heading.text()).toBe('新增采购批次SC-1')
   })
+  it('多 BOM 的采购批次按 BOM 分区排列，分区内沿用原有行顺序', async () => {
+    const group = groupFixture()
+    group.products = [group.product!, { ...group.product!, product_line_id: 'product-2' }]
+    const base = group.progress.lines[0]!
+    const sections = ['五金件', '辅料类', '面料类', '五金件', '塑料件类', '面料类']
+    group.progress.lines = sections.map((section, index) => ({
+      ...base, id: `group-line-${index + 1}`, line_number: index + 1,
+      source_snapshot: { ...base.source_snapshot, section_title_snapshot: section, bom_line_id: `line-${index + 1}` },
+    }))
+    group.progress.line_count = sections.length
+    vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'parent-v1' })
+    await mountPage(PurchaseOrderFormView)
+    const rows = wrapper!.getComponent({ name: 'ElTable' }).props('data')
+    expect(rows.map((line: { purchase_group_line_id: string }) => line.purchase_group_line_id))
+      .toEqual(['group-line-1', 'group-line-4', 'group-line-5', 'group-line-2', 'group-line-3', 'group-line-6'])
+  })
   it.each([
     ['铆钉', '个', '0.00396000', '4.7520', '1,010'],
     ['垫片', '片', '0.00101645', '1.2197', '3,935'],

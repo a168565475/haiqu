@@ -42,8 +42,8 @@ const secondaryIconKeys: Record<string, string[]> = {
   'sample-management': ['samples', 'sample-library'],
   'product-management': ['product-catalog', 'material-catalog'],
   'production-management': ['production-tasks', 'boms'],
-  'procurement-management': ['purchase-orders', 'packaging-purchases', 'purchase-tracking', 'purchase-alerts', 'purchase-return-records'],
-  'workshop-management': ['workshop-scheduling', 'workshop-internal-plan', 'workshop-material-tracking', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'wage-schemes', 'work-report-days', 'workshop-daily-report', 'workshop-semi-receipt-records', 'workshop-finished-receipt-records', 'workshop-configuration'],
+  'procurement-management': ['purchase-orders', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts', 'purchase-return-records'],
+  'workshop-management': ['workshop-scheduling', 'workshop-internal-plan', 'workshop-material-tracking', 'workshop-configuration', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'work-report-days', 'workshop-daily-report', 'wage-schemes', 'workshop-semi-receipt-records', 'workshop-finished-receipt-records'],
   'warehouse-management': ['finished-goods-inventory', 'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-inventory', 'material-receipt-records', 'material-outbound-records', 'material-transfers', 'consumable-management', 'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'material-issues', 'semi-receipt-records', 'warehouse-outsourcing'],
   'employee-management': ['employee-list', 'attendance'],
   boards: boardEntries.map(([name]) => name),
@@ -86,6 +86,10 @@ async function setup() {
 
 const group = (key: string) => wrapper.get(`[data-menu-key="${key}-management"]`)
 const panel = () => wrapper.find('[data-sidebar-flyout]')
+const sectionLabels = () => panel().findAll('.app-sidebar__flyout-section').map(section => [
+  section.get('.app-sidebar__section-heading').text(),
+  section.findAll('.app-sidebar__flyout-label').map(item => item.text()),
+])
 const advance = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); await nextTick() }
 
 afterEach(() => {
@@ -125,14 +129,19 @@ describe('全局悬停侧栏', () => {
     }
   })
 
-  it('悬停各主菜单时浮层标题复用该菜单的确认图标', async () => {
+  it('普通浮层标题复用主菜单图标，车间和仓库直接显示分组', async () => {
     await setup()
     for (const key of sidebarIconKeys.slice(0, 10)) {
       const entry = wrapper.get(`[data-menu-key="${key}"]`)
       await entry.trigger('mouseenter')
       await advance(100)
       expect(panel().attributes('data-flyout-menu-key')).toBe(key)
-      const heading = panel().get('.app-sidebar__flyout-heading')
+      const heading = panel().find('.app-sidebar__flyout-heading')
+      if (key === 'workshop-management' || key === 'warehouse-management') {
+        expect(heading.exists()).toBe(false)
+        expect(panel().findAll('.app-sidebar__section-heading')).toHaveLength(4)
+        continue
+      }
       expect(heading.get('h2').text()).toBe(entry.get('.app-sidebar__menu-label').text())
       expect(heading.findAll('[data-confirmed-sidebar-icon]')).toHaveLength(1)
       expect(heading.get('[data-confirmed-sidebar-icon]').attributes('data-confirmed-sidebar-icon')).toBe(key)
@@ -146,13 +155,15 @@ describe('全局悬停侧栏', () => {
     await nextTick()
     const renderedKeys: string[] = []
     const menuOrder: Record<string, string[]> = {
-      'procurement-management': ['purchase-orders', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts', 'purchase-return-records'],
+      'production-management': ['production-tasks', 'boms'],
     }
     for (const [groupKey, keys] of Object.entries(secondaryIconKeys)) {
       await wrapper.get(`[data-menu-key="${groupKey}"]`).trigger('focus')
       expect(panel().findAll('[data-menu-key]').map(item => item.attributes('data-menu-key'))).toEqual(menuOrder[groupKey] ?? keys)
       if (groupKey === 'procurement-management') {
-        expect(panel().get('[data-menu-key="purchase-plans"] .app-sidebar__flyout-label').text()).toBe('采购计划表')
+        const entry = panel().get('[data-menu-key="purchase-plans"]')
+        expect(entry.get('.app-sidebar__flyout-label').text()).toBe('采购计划表')
+        expect(entry.get('svg title').text()).toBe('采购计划表')
       }
       for (const key of keys) {
         const entry = panel().get(`[data-menu-key="${key}"]`)
@@ -184,7 +195,7 @@ describe('全局悬停侧栏', () => {
     await group('workshop').trigger('focus')
     const plate = panel().get('[data-sidebar-hover-plate]')
     expect(plate.attributes('data-hover-menu-key')).toBe('')
-    for (const key of ['workshop-scheduling']) {
+    for (const key of ['workshop-scheduling', 'workshop-outsourcing']) {
       await panel().get(`[data-menu-key="${key}"]`).trigger('mouseenter')
       expect(wrapper.findAll('[data-sidebar-hover-plate]')).toHaveLength(1)
       expect(panel().get('[data-sidebar-hover-plate]').element).toBe(plate.element)
@@ -242,20 +253,26 @@ describe('全局悬停侧栏', () => {
     expect(panel().get('[data-menu-key="customers"]').attributes('aria-current')).toBe('page')
   })
 
-  it('长菜单切换短菜单时清除背景几何，避免透明背景撑出滚动范围', async () => {
+  it('悬停背景贴合所在列，切换菜单后清除背景尺寸和位置', async () => {
     await setup()
-    await group('customer').trigger('focus')
-    const row = panel().get('[data-menu-key="complaints"]')
+    await group('warehouse').trigger('focus')
+    const row = panel().get('[data-menu-key="warehouse-outsourcing"]')
     Object.defineProperties(row.element, {
+      offsetLeft: { configurable: true, value: 560 },
       offsetTop: { configurable: true, value: 216 },
+      offsetWidth: { configurable: true, value: 178 },
       offsetHeight: { configurable: true, value: 44 },
     })
     await row.trigger('mouseenter')
-    expect((panel().get('[data-sidebar-hover-plate]').element as HTMLElement).style.transform).toBe('translateY(216px)')
+    const style = (panel().get('[data-sidebar-hover-plate]').element as HTMLElement).style
+    expect(style.transform).toBe('translate(560px, 216px)')
+    expect(style.width).toBe('178px')
     await group('procurement').trigger('focus')
     const plate = panel().get('[data-sidebar-hover-plate]')
-    expect((plate.element as HTMLElement).style.transform).toBe('translateY(0px)')
-    expect((plate.element as HTMLElement).style.height).toBe('0px')
+    const resetStyle = (plate.element as HTMLElement).style
+    expect(resetStyle.transform).toBe('translate(0px, 0px)')
+    expect(resetStyle.width).toBe('0px')
+    expect(resetStyle.height).toBe('0px')
     expect(plate.isVisible()).toBe(false)
   })
 
@@ -499,11 +516,40 @@ describe('全局悬停侧栏', () => {
     expect(group('product').classes()).toContain('is-active')
   })
 
-  it('车间计划排产排第一、生产配置移到最后，键盘先进入计划排产', async () => {
+  it('宽菜单与一级入口垂直居中，靠近边缘时留在侧栏范围内', async () => {
+    await setup()
+    const sidebar = wrapper.get('.app-sidebar').element
+    const warehouse = group('warehouse')
+    vi.spyOn(sidebar, 'getBoundingClientRect').mockReturnValue({ top: 62 } as DOMRect)
+    const triggerBox = vi.spyOn(warehouse.element, 'getBoundingClientRect').mockReturnValue({ top: 518, height: 64 } as DOMRect)
+    const sidebarHeight = vi.spyOn(sidebar, 'clientHeight', 'get').mockReturnValue(1000)
+
+    await warehouse.trigger('focus')
+    const flyout = panel().element as HTMLElement
+    vi.spyOn(flyout, 'offsetHeight', 'get').mockReturnValue(288)
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    expect(flyout.style.top).toBe('344px')
+    sidebarHeight.mockReturnValue(600)
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    expect(flyout.style.top).toBe('312px')
+    triggerBox.mockReturnValue({ top: 100, height: 64 } as DOMRect)
+    await wrapper.get('.app-sidebar__scroll').trigger('scroll')
+    expect(flyout.style.top).toBe('0px')
+
+    await group('procurement').trigger('focus')
+    expect(flyout.style.top).toBe('')
+  })
+
+  it('车间按四组显示入口，键盘先进入计划排产', async () => {
     await setup()
     await group('workshop').trigger('keydown', { key: 'ArrowRight' })
-    expect(panel().findAll('.app-sidebar__flyout-label').map(item => item.text())).toEqual([
-      '计划排产', '作业计划', '材料跟踪', '委外加工', '喷塑收发', '外协收发', '布面跟踪单', '工价方案', '报工记录', '车间日报', '半成品入库记录', '成品入库记录', '生产配置',
+    expect(sectionLabels()).toEqual([
+      ['计划与配置', ['计划排产', '作业计划', '材料跟踪', '生产配置']],
+      ['委外跟进', ['委外加工', '喷塑收发', '外协收发', '布面跟踪单']],
+      ['报工与工价', ['报工记录', '车间日报', '工价方案']],
+      ['交仓记录', ['半成品入库记录', '成品入库记录']],
     ])
     expect(document.activeElement?.getAttribute('data-menu-key')).toBe('workshop-scheduling')
   })
@@ -545,11 +591,14 @@ describe('全局悬停侧栏', () => {
     expect(router.currentRoute.value.name).toBe('workshop-metalworking-plan')
   })
 
-  it('仓库菜单中车间领料的下一项可直接打开车间入库记录', async () => {
+  it('仓库按四组显示入口，车间入库可直接打开记录', async () => {
     const { router } = await setup()
     await group('warehouse').trigger('keydown', { key: 'ArrowRight' })
-    expect(panel().findAll('.app-sidebar__flyout-label').map(item => item.text())).toEqual([
-      '成品汇总', '成品入库记录', '成品出库记录', '材料汇总', '材料入库记录', '材料出库记录', '材料收发', '耗材管理', '采购入库', '品质检验', '退货明细', '车间领料', '车间入库', '委外管理',
+    expect(sectionLabels()).toEqual([
+      ['成品', ['成品汇总', '成品入库记录', '成品出库记录']],
+      ['材料', ['材料汇总', '材料入库记录', '材料出库记录', '材料收发', '耗材管理']],
+      ['采购收货', ['采购入库', '品质检验', '退货明细']],
+      ['车间与委外', ['车间领料', '车间入库', '委外管理']],
     ])
     const inboundIcon = panel().get('[data-menu-key="purchase-receipt-records"] svg')
     expect(inboundIcon.find('rect').exists()).toBe(true)
@@ -560,11 +609,15 @@ describe('全局悬停侧栏', () => {
     expect(router.currentRoute.value.name).toBe('semi-receipt-records')
   })
 
-  it('只有材料收发记录查看权限时不能进入材料收发编辑页', async () => {
+  it('仓库按权限显示入口并省掉没有可见入口的组', async () => {
     const { auth, router } = await setup()
     auth.user = { ...auth.user!, is_superuser: false, permissions: ['inventory.view_material_receipt'] }
     await nextTick()
     await group('warehouse').trigger('focus')
+    expect(sectionLabels()).toEqual([
+      ['材料', ['材料入库记录', '材料出库记录']],
+      ['采购收货', ['品质检验']],
+    ])
     expect(panel().findAll('[data-menu-key]').map(item => item.attributes('data-menu-key'))).toEqual(['material-receipt-records', 'material-outbound-records', 'purchase-receipt-records'])
     expect(router.currentRoute.value.name).toBe('workshop-metalworking-plan')
   })

@@ -153,7 +153,8 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
                 snapshot = pipe_plan(**inputs, order_quantity=order_quantity, calculation_version=version,
                     source_purchase_allowance_percent=(line.raw_values or {}).get("source_purchase_allowance_percent"),
                     source_raw_bar_length_m=(line.raw_values or {}).get("source_raw_bar_length_m"),
-                    purchase_allowance_mode=mode, purchase_allowance_rule=rule)
+                    purchase_allowance_mode=mode, purchase_allowance_rule=rule,
+                    purchase_allowance_custom_bar_count=raw_values.get("purchase_allowance_custom_bar_count"))
             for field in PIPE_FIELDS:
                 setattr(line, field, snapshot[field] if snapshot else None)
             line.branch_count = str(snapshot["suggested_bar_count"]) if snapshot else ""

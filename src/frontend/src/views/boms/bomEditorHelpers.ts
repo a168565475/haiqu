@@ -106,6 +106,7 @@ export function editableLine(line: BomLine): BomLineInput {
     tube_cut_piece_count: line.tube_cut_piece_count,
     purchase_allowance_mode: line.purchase_allowance_mode || undefined,
     purchase_allowance_rule: line.purchase_allowance_rule || undefined,
+    purchase_allowance_custom_bar_count: line.purchase_allowance_custom_bar_count == null ? undefined : String(line.purchase_allowance_custom_bar_count),
     source_purchase_allowance_percent: line.source_purchase_allowance_percent ?? line.raw_values?.source_purchase_allowance_percent,
     source_raw_bar_length_m: line.source_raw_bar_length_m ?? line.raw_values?.source_raw_bar_length_m,
     source_inventory_material_id: line.source_inventory_material_id || null,

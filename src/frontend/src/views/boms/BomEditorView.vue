@@ -62,7 +62,7 @@ import type {
   BomSemiFinishedMaterial,
   BomSectionInput,
 } from '@/types/bom'
-import { pipePlan } from '@/utils/materialFlow'
+import { customPurchaseAllowanceRoots, pipePlan } from '@/utils/materialFlow'
 import { cuttingCalculation, cuttingCompatibilityValues, legacyPipeCuttingValues } from '@/utils/bomCuttingQuantities'
 import { cuttingSpecificationError } from '@/utils/cuttingSpecification'
 import { useBomMaterialCandidates } from './useBomMaterialCandidates'
@@ -1650,6 +1650,9 @@ function lineFieldError(section: BomSectionInput, line: BomLineInput, lineIndex:
     const message = componentLineError(line, section, sections.value, requireChildren, !preservedLegacyComponent)
     return message ? `${prefix}${message}` : ''
   }
+  if (section.section_type === 'PROFILE' && line.purchase_allowance_rule === 'CUSTOM' && customPurchaseAllowanceRoots(line.purchase_allowance_custom_bar_count) === null) {
+    return `${prefix}的自定义采购余量请填写 0 或正整数（根）。`
+  }
   if (section.section_type === 'PROFILE' && !pipePlan(line.length_value, line.unit_consumption, line.tube_cut_piece_count, String(bom.value?.order_quantity || ''), 3, line)) {
     return `${prefix}的切割长度、单耗和每根切割支数必须为正整数；原表余量及长料长度须有效，且计算结果不能超出范围。`
   }
@@ -1751,6 +1754,7 @@ async function commitLineDrawer() {
       await previewBomMaterialFlow(targetSection.section_type === 'PROFILE'
         ? { kind: 'PIPE', order_quantity: String(bom.value?.order_quantity || ''), cutting_length_mm: line.length_value, pieces_per_product: line.unit_consumption, pieces_per_bar: line.tube_cut_piece_count,
             purchase_allowance_mode: line.purchase_allowance_mode || undefined, purchase_allowance_rule: line.purchase_allowance_rule || undefined,
+            purchase_allowance_custom_bar_count: line.purchase_allowance_custom_bar_count,
             source_purchase_allowance_percent: line.source_purchase_allowance_percent || undefined, source_raw_bar_length_m: line.source_raw_bar_length_m || undefined }
         : { kind: 'FABRIC', order_quantity: String(bom.value?.order_quantity || ''), unit_consumption: line.unit_consumption })
       if (!lineDrawerVisible.value || line !== editingLineDraft.value || draftSnapshot !== JSON.stringify(editingLineDraft.value)) {

@@ -105,6 +105,9 @@ function selectPurchaseAllowance(value: PurchaseAllowanceRule | 'AUTO') {
   if (!props.editingLineDraft) return
   props.editingLineDraft.purchase_allowance_mode = value === 'AUTO' ? 'AUTO' : 'MANUAL'
   props.editingLineDraft.purchase_allowance_rule = value === 'AUTO' ? '' : value
+  props.editingLineDraft.purchase_allowance_custom_bar_count = value === 'CUSTOM'
+    ? props.editingLineDraft.purchase_allowance_custom_bar_count ?? ''
+    : undefined
 }
 const coatingOptions = computed(() => props.catalogMode ? (catalogSprayOptions.value?.values || []).filter(value => value.field_key === 'color').map(value => ({ id: value.id, color_name: value.value })) : props.tubeCoatingColors)
 const catalogCoatingEnabled = computed(() => !!currentCatalog.value?.spray_enabled && !!catalogSprayOptions.value && currentCatalog.value.id === props.editingLineDraft?.material_catalog_id)
@@ -188,6 +191,10 @@ const {
                 <ElOption value="AUTO" :label="automaticPurchaseAllowanceLabel" />
                 <ElOption v-for="option in purchaseAllowanceOptions" :key="option.value" :value="option.value" :label="option.label" />
               </ElSelect>
+            </label>
+            <label v-if="selectedPurchaseAllowance === 'CUSTOM'" class="drawer-field">
+              <span>自定义余量（根）</span>
+              <ElInput :model-value="editingLineDraft.purchase_allowance_custom_bar_count ?? ''" inputmode="numeric" placeholder="0 或正整数" aria-label="自定义余量（根）" @update:model-value="editingLineDraft.purchase_allowance_custom_bar_count = $event" />
             </label>
             <div class="pipe-quantity-row">
               <label class="drawer-field"><span>切割长度（mm）</span><ElInput v-model="editingLineDraft.length_value" inputmode="numeric" placeholder="正整数毫米" aria-label="切割长度（mm）" /></label>

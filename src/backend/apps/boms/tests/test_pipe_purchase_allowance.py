@@ -73,6 +73,16 @@ class PipePurchaseAllowanceCalculationTests(SimpleTestCase):
             serializer = BomLineWriteSerializer(data={"part_name": "管材", **data})
             self.assertFalse(serializer.is_valid())
 
+    def test_custom_allowance_requires_a_nonnegative_integer(self):
+        payload = {"part_name": "管材", "purchase_allowance_mode": "MANUAL", "purchase_allowance_rule": "CUSTOM"}
+        for count in (None, "", -1, "1.5", 100000000000000):
+            with self.subTest(count=count):
+                serializer = BomLineWriteSerializer(data={**payload, "purchase_allowance_custom_bar_count": count})
+                self.assertFalse(serializer.is_valid())
+                self.assertIn("purchase_allowance_custom_bar_count", serializer.errors)
+        serializer = BomLineWriteSerializer(data={**payload, "purchase_allowance_custom_bar_count": 0})
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+
 
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
 class PipePurchaseAllowanceApiTests(TestCase):
@@ -131,6 +141,37 @@ class PipePurchaseAllowanceApiTests(TestCase):
         line.refresh_from_db()
         self.assertEqual((line.raw_values["base_purchase_bar_count"], line.raw_values["purchase_allowance_rule"],
                           line.suggested_bar_count), (501, "PLUS_8", 509))
+
+    def test_custom_count_matches_preview_save_and_purchase_after_quantity_sync(self):
+        custom = {"purchase_allowance_mode": "MANUAL", "purchase_allowance_rule": "CUSTOM",
+                  "purchase_allowance_custom_bar_count": 12}
+        preview = self.client.post("/api/v1/boms/material-flow-preview/", {
+            "kind": "PIPE", "order_quantity": "1000", "cutting_length_mm": "500",
+            "pieces_per_product": "2", "pieces_per_bar": "6", **custom,
+        }, format="json")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["data"]["suggested_bar_count"], 346)
+        line = self.create_pipe(**custom, source_purchase_allowance_percent="1")
+        self.assertEqual(line.suggested_bar_count, 346)
+        _, row = self.row()
+        self.assertEqual(row["purchase_allowance_custom_bar_count"], 12)
+
+        self.bom.order_quantity = 3000
+        self.bom.save(update_fields=["order_quantity"])
+        with transaction.atomic():
+            _sync_profile_lines_to_order_quantity(self.bom, previous_order_quantity=1000)
+        line.refresh_from_db()
+        self.assertEqual(line.suggested_bar_count, 1012)
+        self.assertEqual(pipe_source_snapshot(line)["purchase_allowance_bar_count"], 12)
+
+        sections, row = self.row()
+        row.update(purchase_allowance_mode="AUTO", purchase_allowance_rule="",
+                   purchase_allowance_custom_bar_count=None)
+        response = self.save(sections)
+        self.assertEqual(response.status_code, 200, response.data)
+        line.refresh_from_db()
+        self.assertEqual(line.suggested_bar_count, 1008)
+        self.assertNotIn("purchase_allowance_custom_bar_count", line.raw_values)
 
     def test_copy_preserves_manual_selection_and_recalculates_for_target_quantity(self):
         original = self.create_pipe(purchase_allowance_mode="MANUAL", purchase_allowance_rule="PERCENT_0_5")

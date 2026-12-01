@@ -773,11 +773,18 @@ def create_material_inbound(*, inbound_date, remark, items, actor_employee, requ
     for item in items:
         line = line_map[item["purchase_order_line_id"]]
         raw_material = purchase_materials[line.pk]
+        pipe_values = {key: value for key, value in item['_pipe_values'].items() if key != 'raw_material_information'}
+        if not sample_direct:
+            pipe_values["calculation_snapshot"] = {
+                **pipe_values.get("calculation_snapshot", {}),
+                "purchase_receipt_expected_quantity": str(expected_values[line.pk]),
+                **({"purchase_receipt_ordered_roots": line.actual_bar_count} if line.pk in root_lines else {}),
+            }
         created.append(
             MaterialInboundLine.objects.create(
                 inbound=inbound,
                 purchase_order_line=line,
-                **{key: value for key, value in item.get('_pipe_values', {}).items() if key != 'raw_material_information'},
+                **pipe_values,
                 raw_material_information=raw_material,
                 zone=zone_map[item["zone_id"]],
                 location=location_map.get(item.get("location_id")),

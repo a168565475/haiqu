@@ -4,12 +4,22 @@ import type {
   PurchasePayablePage,
   PurchasePayablePricingInput,
   PurchasePayableQuery,
+  PurchasePayableLinePage,
+  PurchasePayableFilterOptions,
 } from '@/types/financePurchasePayables'
 
 const root = '/api/v1/finance/purchase-payables/'
 
 export async function fetchPurchasePayables(query: PurchasePayableQuery, signal?: AbortSignal): Promise<PurchasePayablePage> {
   return (await apiClient.get<PurchasePayablePage>(root, { params: query, signal })).data
+}
+
+export async function fetchPurchasePayableLines(query: PurchasePayableQuery): Promise<PurchasePayableLinePage> {
+  return (await apiClient.get<PurchasePayableLinePage>(`${root}lines/`, { params: query })).data
+}
+
+export async function fetchPurchasePayableFilterOptions(): Promise<PurchasePayableFilterOptions> {
+  return (await apiClient.get<{ data: PurchasePayableFilterOptions }>(`${root}filter-options/`)).data.data
 }
 
 export async function fetchPurchasePayable(id: string, signal?: AbortSignal): Promise<PurchasePayable> {

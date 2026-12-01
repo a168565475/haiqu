@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
@@ -158,6 +159,10 @@ def complete_purchase_order(*, order_id, remark, allowed_task_ids, actor_employe
     order.completed_by_employee = actor_employee
     order.completion_remark = remark
     order.save(update_fields=["status", "completed_at", "completed_by_employee", "completion_remark", "updated_at"])
+    if order.lines.filter(Q(calculation_snapshot__has_key="set_pricing") | Q(calculation_snapshot__has_key="set_pricing_review")).exists():
+        from apps.finance.purchase_payable_services import refresh_package_payables
+
+        refresh_package_payables(order, actor=actor_employee, request=request)
     write_audit_log(
         object_type="PURCHASE_ORDER", object_id=order.pk, action="COMPLETED",
         actor_employee=actor_employee, before_data={"status": previous_status},

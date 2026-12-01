@@ -16,6 +16,7 @@ function invalidate() {
   void router.replace({ path: '/login', query: { reason: 'identity' } })
 }
 onMounted(() => {
+  if (window.__HQ_TRAINING__) void import('@/training/mobileTour').then(({ registerMobileTour }) => registerMobileTour())
   window.addEventListener('focus', expire)
   document.addEventListener('visibilitychange', expire)
   window.addEventListener('mobile-session-invalid', invalidate)

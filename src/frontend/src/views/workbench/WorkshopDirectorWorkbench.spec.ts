@@ -6,6 +6,8 @@ import type { DirectorActivity, DirectorJob, DirectorOverview, DirectorPage, Dir
 import WorkshopDirectorWorkbench from './WorkshopDirectorWorkbench.vue'
 
 const api = vi.hoisted(() => ({ overview: vi.fn(), items: vi.fn(), detail: vi.fn(), activity: vi.fn() }))
+const trainingAvailable = vi.hoisted(() => vi.fn())
+vi.mock('@/api/workshopTraining', () => ({ workshopTrainingAvailable: trainingAvailable }))
 vi.mock('@/api/workshopDirectorWorkbench', () => ({
   getDirectorOverview: api.overview, getDirectorItems: api.items, getDirectorDetail: api.detail, getDirectorActivity: api.activity,
 }))
@@ -47,6 +49,29 @@ beforeEach(() => {
 })
 
 describe('车间主管工作台', () => {
+  it('即使没有计划也可从标题打开授权练习，换人时忽略原账号的迟到响应', async () => {
+    api.overview.mockResolvedValue({ ...overview, jobs: [], counts: { ...overview.counts, working: 0 } })
+    const { page, auth } = await render()
+    const user = { id: 42, username: 'test-supervisor', display_name: '练习主管', is_superuser: false,
+      employee: null, permissions: [], data_scope: 'SELF' as const }
+    let release!: (allowed: boolean) => void
+    trainingAvailable.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+    auth.applyAuthResponse({ authenticated: true, user })
+    await flushPromises()
+    auth.applyAuthResponse({ authenticated: true, user: { ...user, id: 43 } })
+    await flushPromises()
+    release(true); await flushPromises()
+    const link = 'a[href="/api/workshop-training/open/?device=desktop"]'
+    expect(page.find(link).exists()).toBe(false)
+    trainingAvailable.mockResolvedValueOnce(true)
+    auth.applyAuthResponse({ authenticated: true, user })
+    await flushPromises()
+    expect(page.get(link).text()).toBe('新手引导')
+    expect(page.get('.empty-jobs').text()).toContain('当前没有')
+    auth.clearAuthentication()
+    await flushPromises()
+    expect(page.find(link).exists()).toBe(false)
+  })
   it('单岗直接看自己车间的产品和排产倒计时，按任务号打开工序、报工记录', async () => {
     const { page } = await render()
     expect(page.find('select').exists()).toBe(false)

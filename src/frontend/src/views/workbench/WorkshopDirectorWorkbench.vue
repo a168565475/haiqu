@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { ArrowRight, Flag, InfoFilled, OfficeBuilding } from '@element-plus/icons-vue'
 import { getDirectorOverview } from '@/api/workshopDirectorWorkbench'
+import { workshopTrainingAvailable } from '@/api/workshopTraining'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import type { DirectorOverview, DirectorSelection, DirectorWorkshop } from '@/types/workshopDirectorWorkbench'
@@ -18,6 +19,19 @@ const requested = ref<DirectorWorkshop>()
 const overview = ref<DirectorOverview | null>(null)
 const error = ref(''), retry = ref(0), showRule = ref(false)
 const selection = ref<DirectorSelection | null>(null)
+const showTraining = ref(false)
+watch([() => auth.identityReady && auth.user?.id, () => auth.identityRequestGeneration], async ([userId], _, cleanup) => {
+  showTraining.value = false
+  if (!userId) return
+  const request = new AbortController()
+  cleanup(() => request.abort())
+  try {
+    const allowed = await workshopTrainingAvailable(request.signal)
+    if (!request.signal.aborted) showTraining.value = allowed
+  } catch (cause) {
+    if (!request.signal.aborted) console.warn('未能读取新手引导入口', cause)
+  }
+}, { immediate: true })
 const follow = [
   { category: 'late', title: '排产已超期', color: 'late' },
   { category: 'today', title: '今天到期', color: 'today' },
@@ -51,6 +65,7 @@ watch([() => auth.identityGeneration, requested, retry], async ([, workshop], _,
           </select>
           <span v-else class="current-workshop">{{ workshopName[overview.workshop] }}车间</span>
         </template>
+        <a v-if="showTraining" class="action" href="/api/workshop-training/open/?device=desktop">新手引导</a>
       </div>
       <time v-if="overview" :datetime="overview.as_of">{{ formatDate.format(new Date(overview.as_of)) }}</time>
     </header>

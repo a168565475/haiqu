@@ -1,0 +1,13 @@
+services:
+  backend:
+    environment:
+      HQ_TRAINING_PUBLIC_ORIGIN: https://training.erp.cnhitree.com
+      HQ_TRAINING_POSTGRES_USER: ${HQ_TRAINING_POSTGRES_USER:?configure the practice-only role}
+      HQ_TRAINING_POSTGRES_PASSWORD: ${HQ_TRAINING_POSTGRES_PASSWORD:?configure the practice-only password}
+    volumes:
+      - ${HQ_TRAINING_RELEASE_DIR:?configure the practice release}/campaign:/app/media/workshop-guidance
+    networks: [erp, practice-data]
+networks:
+  practice-data:
+    name: haiqu-workshop-training-data
+    external: true

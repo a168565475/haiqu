@@ -2,11 +2,12 @@
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onMounted, ref, watch } from 'vue'
 import { AxiosError, isCancel } from 'axios'
-import { ArrowDown, Refresh, Search } from '@element-plus/icons-vue'
+import { ArrowDown, Reading, Refresh, Search } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { fetchScheduleItems, fetchSchedulePlanCategories } from '@/api/productionScheduling'
 import { fetchPlanWageStatuses } from '@/api/workshopReporting'
+import { workshopTrainingAvailable } from '@/api/workshopTraining'
 import { useAuthStore } from '@/stores/auth'
 import { useIdentityOwnedStorage } from '@/composables/useIdentityOwnedStorage'
 import type { PlanCategory, ScheduleItem } from '@/types/productionScheduling'
@@ -56,6 +57,31 @@ const config = computed(() => configs[String(route.name)] || configs['workshop-m
 const activePlanName = computed(() => String(route.name || 'workshop-metalworking-plan'))
 const planCategories = ref<PlanCategory[] | null>(null)
 const availablePlanTabs = computed(() => planTabs.filter(tab => planCategories.value?.includes(configs[tab.routeName]!.category)))
+const trainingWorkshop = computed(() => {
+  const category = config.value.category
+  if (!auth.identityReady || !planCategories.value?.includes(category) || '__HQ_TRAINING__' in window) return
+  return category === 'CUTTING' ? 'SEWING' : category
+})
+const showTraining = ref(false)
+watch([trainingWorkshop, () => auth.identityRequestGeneration], async ([workshop], _, cleanup) => {
+  showTraining.value = false
+  if (!workshop) return
+  const request = new AbortController()
+  cleanup(() => request.abort())
+  try {
+    const available = await workshopTrainingAvailable(request.signal, workshop)
+    if (!request.signal.aborted) showTraining.value = available
+  } catch (cause) {
+    if (!request.signal.aborted) console.warn('未能读取作业计划的新手引导入口', cause)
+  }
+}, { immediate: true, flush: 'sync' })
+function openTraining() {
+  if (auth.user?.is_superuser) {
+    void router.push({ name: 'workshop-training-data', query: { workshop: trainingWorkshop.value, device: 'desktop' } })
+  } else {
+    window.location.assign('/api/workshop-training/open/?device=desktop')
+  }
+}
 const rows = ref<ScheduleItem[]>([])
 const wageStatuses = ref<Record<string, PlanWageStatus>>({})
 const loading = ref(false)
@@ -243,6 +269,7 @@ onMounted(() => { void load() })
       <div class="erp-list-title-row"><h1>作业计划</h1></div>
       <ElButton v-if="canViewWorkReport && planCategories?.includes(config.category)" class="erp-button-motion"
         type="primary" @click="assignmentsOpen = true">员工派工</ElButton>
+      <ElButton v-if="showTraining" class="erp-button-motion" :icon="Reading" @click="openTraining">新手引导</ElButton>
     </header>
     <div class="schedule-filter-bar plan-filter-bar erp-list-filters"><ElInput v-model="search" class="schedule-search" :prefix-icon="Search" clearable placeholder="搜索排产单号、生产任务单号、产品" @keyup.enter="apply" @clear="apply" /><div class="plan-date-filter"><span>{{ config.date.replace('日期', '时间') }}</span><ElDatePicker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" popper-class="schedule-date-popper" @change="apply" /></div><div class="erp-list-filter-actions"><ElButton class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load">刷新</ElButton><ElButton class="erp-button-motion" @click="search=''; dateRange=[]; apply()">重置</ElButton><ElButton class="erp-button-motion" type="primary" @click="apply">应用筛选</ElButton></div></div>
     <ElAlert v-if="route.query.schedule_id" class="plan-context" type="info" :closable="false" show-icon title="已从主计划带入筛选上下文"><ElButton link type="primary" @click="router.replace({ path: route.path })">清除筛选</ElButton></ElAlert>
@@ -267,7 +294,7 @@ onMounted(() => { void load() })
       <ElTableColumn label="完成进度" width="108" align="center"><template #default="{ row }">{{ progressLabel(row) }}</template></ElTableColumn>
       <ElTableColumn label="预计工价" width="110" align="right"><template #default="{ row }">{{ formatWageMoney(wageStatus(row)?.estimated_wage) }}</template></ElTableColumn>
       <ElTableColumn label="工价状态" width="120"><template #default="{ row }"><span class="plan-status-tag erp-list-tag" :class="wageStatusTone(row).replace('status-', 'erp-list-tag--')">{{ wageStatusLabel(row) }}</span></template></ElTableColumn>
-      <ElTableColumn label="操作" width="100" fixed="right"><template #default="{ row }"><div class="plan-row-actions"><ElDropdown trigger="click"><ElButton link type="primary">更多<ElIcon class="el-icon--right"><ArrowDown /></ElIcon></ElButton><template #dropdown><ElDropdownMenu><ElDropdownItem v-if="canReceiveFinished && config.category==='ASSEMBLY'" :disabled="receiptEntryDisabled(row)" :title="receiptEntryBlockReason(row) || undefined" @click="finishedReceiptPlanId = row.id">成品入库</ElDropdownItem><ElDropdownItem v-if="canReceiveSemi &amp;&amp; ['METAL','CUTTING','SEWING'].includes(config.category)" :disabled="receiptEntryDisabled(row)" :title="receiptEntryBlockReason(row) || undefined" @click="router.push({name: 'internal-semi-receipt', query: {schedule_product_id: row.id, plan_category: config.category}})">半成品入库</ElDropdownItem><ElDropdownItem v-if="canCreateMaterialIssue" @click="createMaterialIssue(row)">生产领料</ElDropdownItem><ElDropdownItem v-if="canViewMaterialIssue" @click="openMaterialIssueRecords(row)">查看领料记录</ElDropdownItem><ElDropdownItem v-if="config.category === 'METAL' && canViewMetalProcessing" data-testid="plan-metal-processing-entry" @click="openMetalProcessing(row)">金工完成登记</ElDropdownItem><ElDropdownItem v-if="canManageWageScheme && (wageStatus(row)?.scheme_id || canCreateWageScheme)" @click="openWageScheme(row)">{{ wageStatus(row)?.scheme_id ? '查看工价' : '新建工价' }}</ElDropdownItem><ElDropdownItem v-if="canCreateWorkReport" :disabled="!wageStatus(row)?.can_report" @click="openWorkReport(row)">计件报工</ElDropdownItem><ElDropdownItem v-if="canViewWorkReport" :disabled="!wageStatus(row)?.workshop_id" @click="openWorkReportRecords(row)">查看报工记录</ElDropdownItem></ElDropdownMenu></template></ElDropdown></div></template></ElTableColumn>
+      <ElTableColumn label="操作" width="100" fixed="right"><template #default="{ row }"><div class="plan-row-actions" :data-task-number="row.task_number" :data-ready="Boolean(wageStatus(row)?.craft_id)"><ElDropdown trigger="click"><ElButton link type="primary">更多<ElIcon class="el-icon--right"><ArrowDown /></ElIcon></ElButton><template #dropdown><ElDropdownMenu><ElDropdownItem v-if="canReceiveFinished && config.category==='ASSEMBLY'" :disabled="receiptEntryDisabled(row)" :title="receiptEntryBlockReason(row) || undefined" @click="finishedReceiptPlanId = row.id">成品入库</ElDropdownItem><ElDropdownItem v-if="canReceiveSemi &amp;&amp; ['METAL','CUTTING','SEWING'].includes(config.category)" :disabled="receiptEntryDisabled(row)" :title="receiptEntryBlockReason(row) || undefined" @click="router.push({name: 'internal-semi-receipt', query: {schedule_product_id: row.id, plan_category: config.category}})">半成品入库</ElDropdownItem><ElDropdownItem v-if="canCreateMaterialIssue" @click="createMaterialIssue(row)">生产领料</ElDropdownItem><ElDropdownItem v-if="canViewMaterialIssue" @click="openMaterialIssueRecords(row)">查看领料记录</ElDropdownItem><ElDropdownItem v-if="config.category === 'METAL' && canViewMetalProcessing" data-testid="plan-metal-processing-entry" @click="openMetalProcessing(row)">金工完成登记</ElDropdownItem><ElDropdownItem v-if="canManageWageScheme && (wageStatus(row)?.scheme_id || canCreateWageScheme)" @click="openWageScheme(row)">{{ wageStatus(row)?.scheme_id ? '查看工价' : '新建工价' }}</ElDropdownItem><ElDropdownItem v-if="canCreateWorkReport" :disabled="!wageStatus(row)?.can_report" @click="openWorkReport(row)">计件报工</ElDropdownItem><ElDropdownItem v-if="canViewWorkReport" :disabled="!wageStatus(row)?.workshop_id" @click="openWorkReportRecords(row)">查看报工记录</ElDropdownItem></ElDropdownMenu></template></ElDropdown></div></template></ElTableColumn>
     </ElTable></div>
     <footer class="schedule-pagination erp-list-footer"><span>共 {{ total }} 条</span><ElPagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[20, 50, 100]" :total="total" layout="sizes, prev, pager, next" @current-change="load" @size-change="page = 1; load()" /></footer>
     </section>

@@ -2080,6 +2080,13 @@ export const router = createRouter({
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'settings', headerTitle: '系统配置', breadcrumbs: [{ label: '系统配置' }], pageWidth: 'fluid' },
     },
     {
+      path: '/settings/workshop-training',
+      name: 'workshop-training-data',
+      component: () => import('@/views/settings/WorkshopTrainingDataView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'settings', headerTitle: '系统配置 / 车间练习数据',
+        breadcrumbs: [{ label: '系统配置', to: '/settings' }, { label: '车间练习数据' }], pageWidth: 'fluid', fitViewport: true },
+    },
+    {
       path: '/settings/email-accounts',
       name: 'email-account-settings',
       component: EmailAccountSettingsView,

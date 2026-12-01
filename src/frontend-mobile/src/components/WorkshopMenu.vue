@@ -5,6 +5,7 @@ import { Icon as VanIcon, Popup as VanPopup } from 'vant'
 import 'vant/es/icon/style'
 import 'vant/es/popup/style'
 import { useAuthStore } from '@/stores/auth'
+import WorkshopTrainingLink from './WorkshopTrainingLink.vue'
 import { canEnterWageSchemes } from '@/utils/wageSchemes'
 import { canViewEmployeeAssignments } from '@/utils/employeeAssignments'
 import { usePendingReportCount } from '@/utils/pendingReportCount'
@@ -44,7 +45,7 @@ function focusMenu() {
 function keydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { expanded.value = false; return }
   if (event.key !== 'Tab') return
-  const buttons = drawer.value?.querySelectorAll<HTMLButtonElement>('button')
+  const buttons = drawer.value?.querySelectorAll<HTMLElement>('button, a[href]')
   if (!buttons?.length) return
   const first = buttons[0]!
   const last = buttons[buttons.length - 1]!
@@ -69,6 +70,7 @@ function keydown(event: KeyboardEvent) {
           </template>
           <VanIcon name="arrow" size="16" aria-hidden="true" />
         </button>
+        <WorkshopTrainingLink v-if="expanded" menu class="menu-entry" />
       </nav>
     </div>
   </VanPopup>
@@ -83,7 +85,8 @@ function keydown(event: KeyboardEvent) {
 .menu-heading h2 { margin: 0 8px; font-size: 18px; font-weight: 650; color: var(--mobile-text); }
 .workshop-menu nav { display: grid; gap: 8px; }
 .menu-entry { display: flex; align-items: center; gap: 12px; min-height: 56px; width: 100%; padding: 12px 14px; border: 0; border-radius: 10px; background: transparent; color: var(--mobile-text); font: inherit; font-size: 16px; text-align: left; cursor: pointer; }
-.menu-entry > span { flex: 1; }
+.menu-entry > :deep(span) { flex: 1; }
+a.menu-entry { text-decoration: none; }
 .pending-count { padding: 1px 6px; border-radius: 12px; background: #b83430; color: white; font-size: 12px; font-variant-numeric: tabular-nums; }
 .count-error { color: var(--mobile-muted); font-size: 13px; }
 .menu-entry[aria-current="page"] { color: var(--mobile-primary); background: var(--mobile-primary-soft); font-weight: 600; }

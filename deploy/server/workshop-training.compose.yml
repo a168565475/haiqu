@@ -1,0 +1,51 @@
+services:
+  workshop-training-postgres:
+    image: public.ecr.aws/docker/library/postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: ${HQ_TRAINING_POSTGRES_USER:?configure the practice-only role}
+      POSTGRES_PASSWORD: ${HQ_TRAINING_POSTGRES_PASSWORD:?configure the practice-only password}
+    volumes:
+      - practice-postgres:/var/lib/postgresql/data
+    networks: [practice-data]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U $$POSTGRES_USER -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  workshop-training:
+    image: haiqu-erp-server-backend:${RELEASE_TAG:?configure the verified release}
+    pull_policy: never
+    init: true
+    mem_limit: 768m
+    pids_limit: 96
+    restart: unless-stopped
+    command: [python, -m, apps.workshop_reporting.training_gateway]
+    environment:
+      HQ_TRAINING_PUBLIC_ORIGIN: https://training.erp.cnhitree.com
+      POSTGRES_HOST: workshop-training-postgres
+      POSTGRES_USER: ${HQ_TRAINING_POSTGRES_USER:?configure the practice-only role}
+      POSTGRES_PASSWORD: ${HQ_TRAINING_POSTGRES_PASSWORD:?configure the practice-only password}
+      MODULE_ACCESS_ENABLED: "true"
+      ACCESS_RESOURCE_SCOPES_ENABLED: "true"
+      ACCESS_MANAGEMENT_ENABLED: "true"
+      CONFIRMED_ROLE_POLICY_ENABLED: "true"
+      TUBE_OUTSOURCING_ENABLED: "true"
+    ports:
+      - 127.0.0.1:18771:18771
+    volumes:
+      - ${HQ_TRAINING_RELEASE_DIR:?configure the practice release}/campaign:/run/training-campaign:ro
+      - ${HQ_TRAINING_RELEASE_DIR:?configure the practice release}/desktop:/opt/training-ui/desktop:ro
+      - ${HQ_TRAINING_RELEASE_DIR:?configure the practice release}/mobile:/opt/training-ui/mobile:ro
+    networks: [practice-data, practice-proxy]
+    depends_on:
+      workshop-training-postgres:
+        condition: service_healthy
+networks:
+  practice-data:
+    name: haiqu-workshop-training-data
+    internal: true
+  practice-proxy:
+volumes:
+  practice-postgres:

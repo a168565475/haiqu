@@ -13,7 +13,7 @@ export function setRequestIdentity(version: string | null, force = false) {
 
 export const apiClient = axios.create({
   baseURL: '/', timeout: 20000, withCredentials: true, withXSRFToken: true,
-  xsrfCookieName: 'csrftoken', xsrfHeaderName: 'X-CSRFToken',
+  xsrfCookieName: window.__HQ_TRAINING__?.csrfCookieName ?? 'csrftoken', xsrfHeaderName: 'X-CSRFToken',
   headers: { Accept: 'application/json' },
 })
 

@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { getPunchAssignments, getPunchStatus, submitPunch, type PunchAssignment, type PunchReceipt, type PunchReportLine, type PunchStatus } from '@/api/attendancePunch'
+import { createPunchReportSession, type LocalPunchSession } from '@/api/localPunchTrial'
+import { useAuthStore } from '@/stores/auth'
 import { quantityText } from '@/utils/reporting'
 import { errorMessage } from '@/utils/errors'
 import { isWeComBrowser, startWeComLogin } from '@/utils/wecom'
@@ -9,8 +11,12 @@ import { getCurrentPunchLocation } from '@/utils/wecomLocation'
 import morningArt from '@/assets/attendance/morning.webp'
 import eveningArt from '@/assets/attendance/evening.webp'
 
+const props = defineProps<{ preview?: LocalPunchSession }>()
+const training = !!window.__HQ_TRAINING__
+const preview = training ? createPunchReportSession(useAuthStore().user?.employee?.display_name || '员工', 'training') : props.preview
+const emit = defineEmits<{ 'exit-preview': [] }>()
 const shifts = [{ key: 'morning', label: '上班', icon: 'sun' }, { key: 'evening', label: '下班', icon: 'moon' }] as const
-const selected = ref<'morning' | 'evening'>('morning')
+const selected = ref<'morning' | 'evening'>(preview ? 'evening' : 'morning')
 const quantityDialog = ref<HTMLDialogElement>()
 const assignments = ref<PunchAssignment[] | null>(null)
 const displayAssignments = computed(() => {
@@ -31,8 +37,9 @@ const displayAssignments = computed(() => {
 const quantities = ref<Record<string, string>>({})
 const readingAssignments = ref(false)
 const assignmentsError = ref('')
-const validQuantity = (value: string | undefined) => /^\d{1,14}$/.test(value ?? '')
 const quantityError = ref('')
+const previewNeedsReload = ref(false)
+const validQuantity = (value: string | undefined) => /^\d{1,14}$/.test(value ?? '')
 const zone = { timeZone: 'Asia/Shanghai' }
 const fullClock = new Intl.DateTimeFormat('zh-CN', { ...zone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 const dayLabel = new Intl.DateTimeFormat('zh-CN', { ...zone, month: 'long', day: 'numeric' })
@@ -77,7 +84,7 @@ const otherRecords = computed(() => status.value?.records.filter(row => !kindFor
 const date = computed(() => status.value ? new Date(status.value.date + 'T12:00:00+08:00') : now.value)
 const displayTime = computed(() => clock.format(current.value.punched ? new Date(current.value.punched.time) : now.value))
 const done = computed(() => !!displayedRecord.value && !status.value?.can_repeat)
-const disabled = computed(() => !inWeCom || phase.value !== 'ready' || readingAssignments.value || (!refreshRequired.value && (done.value || !!status.value?.blocked_reason)))
+const disabled = computed(() => (!preview && !inWeCom) || phase.value !== 'ready' || readingAssignments.value || (!refreshRequired.value && (done.value || !!status.value?.blocked_reason)))
 const buttonLabel = computed(() => {
   if (readingAssignments.value) return '正在读取派工'
   if (phase.value === 'loading') return '读取中'
@@ -86,6 +93,8 @@ const buttonLabel = computed(() => {
   if (verificationRequired.value) return '重新验证'
   if (refreshRequired.value) return '重新核对'
   if (selected.value === 'evening' && assignmentsError.value) return '重新读取派工'
+  if (training) return '下班打卡'
+  if (preview) return '体验' + current.value.label + '打卡'
   if (displayedRecord.value && status.value?.can_repeat) return '再次' + current.value.label + '打卡'
   return '正式打卡'
 })
@@ -144,10 +153,11 @@ async function readAssignments() {
   quantities.value = {}
   assignmentsError.value = ''
   quantityError.value = ''
-  try { assignments.value = await getPunchAssignments() }
+  previewNeedsReload.value = false
+  try { assignments.value = preview ? await preview.loadAssignments() : await getPunchAssignments() }
   catch (error) {
     assignmentsError.value = errorMessage(error, '派工读取失败，请重试。')
-    if (active && isAxiosError(error) && error.response?.status === 403) reportError(error)
+    if (!preview && active && isAxiosError(error) && error.response?.status === 403) reportError(error)
   }
   finally { readingAssignments.value = false }
 }
@@ -168,11 +178,13 @@ async function punch() {
       return
     }
   }
-  await submitActual()
+  if (training) { message.value = '当前员工没有进行中的派工，请先完成员工派工。'; return }
+  if (preview) finishPreview()
+  else await submitActual()
 }
 
-function confirmQuantity() {
-  if (phase.value !== 'ready' || !assignments.value || !quantityDialog.value?.open) return
+async function confirmQuantity() {
+  if (phase.value !== 'ready' || previewNeedsReload.value || !assignments.value || !quantityDialog.value?.open) return
   for (const row of assignments.value) {
     const quantity = quantities.value[row.assignment_id]
     const remaining = Number(row.required_quantity) - Number(row.completed_quantity)
@@ -187,12 +199,48 @@ function confirmQuantity() {
     return
   }
   const lines = assignments.value.map(({ assignment_id }) => ({ assignment_id, quantity: Number(quantities.value[assignment_id]) }))
+  if (preview) {
+    phase.value = 'submitting'
+    quantityError.value = ''
+    try {
+      await preview.submitReports(lines)
+    } catch (error) {
+      previewNeedsReload.value = isAxiosError(error) && [409, 412].includes(error.response?.status ?? 0)
+      quantityError.value = errorMessage(error, '报工保存失败，请重试。')
+      return
+    } finally { phase.value = 'ready' }
+    quantityDialog.value.close()
+    finishPreview()
+    return
+  }
   quantityDialog.value.close()
   void submitActual(lines)
 }
 
+function resetPreview() {
+  if (!preview) return
+  selected.value = 'evening'
+  status.value = {
+    date: new Intl.DateTimeFormat('sv-SE', { ...zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
+    employee_name: preview.employeeName, can_repeat: false, rule_name: '', blocked_reason: '', locations: [], records: [], etag: '',
+  }
+  receipt.value = undefined
+  receiptTab.value = undefined
+  assignments.value = null
+  quantities.value = {}
+  phase.value = 'ready'
+}
+
+function finishPreview() {
+  if (!status.value || !preview) return
+  const record = { time: new Date().toISOString(), location: training ? '练习车间' : '本地体验' }
+  status.value.records.push({ ...record, kind: current.value.label + '打卡', erp_shift: selected.value, exception: '' })
+  receipt.value = record
+  receiptTab.value = selected.value
+}
+
 async function submitActual(reportLines?: PunchReportLine[]) {
-  if (disabled.value || !status.value) return
+  if (preview || disabled.value || !status.value) return
   message.value = ''
   phase.value = 'locating'
   try {
@@ -213,7 +261,8 @@ async function submitActual(reportLines?: PunchReportLine[]) {
 onMounted(() => {
   document.title = '上下班打卡'
   timer = window.setInterval(() => { now.value = new Date() }, 1000)
-  if (inWeCom) void refresh(true)
+  if (preview) resetPreview()
+  else if (inWeCom) void refresh(true)
   else { phase.value = 'ready'; message.value = '请在手机企业微信中打开此页面' }
 })
 onUnmounted(() => { active = false; window.clearInterval(timer); document.title = previousTitle })
@@ -234,7 +283,7 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
       <div class="heading"><h1>上下班打卡</h1><div class="date"><strong>{{ dayLabel.format(date) }}</strong><span>{{ weekday.format(date) }}</span></div></div>
       <div class="tabs" role="tablist" aria-label="打卡时段">
         <button v-for="shift in shifts" :id="'tab-' + shift.key" :key="shift.key" type="button" role="tab"
-          :aria-selected="selected === shift.key" aria-controls="shift-panel" :disabled="readingAssignments || phase === 'locating' || phase === 'submitting'" @click="selected = shift.key">
+          :aria-selected="selected === shift.key" aria-controls="shift-panel" :disabled="(training && shift.key === 'morning') || readingAssignments || phase === 'locating' || phase === 'submitting'" @click="selected = shift.key">
           <svg aria-hidden="true"><use :href="'#' + shift.icon" /></svg>{{ shift.label }}
         </button>
       </div>
@@ -246,23 +295,29 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
         <div class="action-area">
           <div class="status-line">
             <div><h2>{{ selected === 'morning' ? '上班签到' : '下班签退' }}</h2>
-              <p v-if="status?.employee_name" class="person"><svg aria-hidden="true"><use href="#person" /></svg>{{ status.employee_name }}</p></div>
+              <p v-if="status?.employee_name" class="person"><svg aria-hidden="true"><use href="#person" /></svg>{{ status.employee_name }}
+                <button v-if="preview && !training" class="refresh" type="button" @click="emit('exit-preview')">换员工</button></p></div>
             <span class="state" :class="{ done: current.punched }">{{ current.punched ? '已打卡' : current.exception || (status ? '暂无记录' : '未核对') }}</span>
           </div>
-          <p v-if="title" class="site">打卡地点 · {{ title }}<span v-if="detail && detail !== title">　{{ detail }}</span></p>
+          <p v-if="!preview && title" class="site">打卡地点 · {{ title }}<span v-if="detail && detail !== title">　{{ detail }}</span></p>
           <div v-if="displayedRecord" :key="displayedRecord.time" class="receipt play" aria-live="polite">
             <svg class="stamp" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="14.5" /><path d="m11 18 4.5 4.5L25.5 12" /></svg>
-            <div><strong>{{ currentReceipt ? '打卡记录已提交至企业微信' : current.label + '已打卡' }}</strong>
+            <div><strong>{{ training ? '报工已提交，等待主管核实' : preview ? (selected === 'evening' && assignments?.length ? '体验报工已提交' : '体验打卡已完成') : currentReceipt ? '打卡记录已提交至企业微信' : current.label + '已打卡' }}</strong>
               <small>{{ fullClock.format(new Date(displayedRecord.time)) }}　{{ displayedRecord.location }}</small>
-              <small v-if="currentReceipt && submittedReportCount">报工已提交，等待主管核实。</small></div>
+              <small v-if="!preview && currentReceipt && submittedReportCount">报工已提交，等待主管核实。</small></div>
           </div>
           <button v-if="!done || refreshRequired" class="primary punch-button" type="button" :disabled="disabled" @click="punch">
             <svg aria-hidden="true"><use :href="selected === 'morning' ? '#enter' : '#exit'" /></svg><strong>{{ buttonLabel }}</strong>
           </button>
-          <p class="rule-note">正式打卡时获取定位，上下班类型由企业微信判定。</p>
+          <p class="rule-note">{{ training ? '按派工填写完成数量，主管核实后生成报工单。' : preview ? (selected === 'evening' ? '下班报工保存到本地 ERP，由主管核实。' : '上班打卡仅供体验。') : '正式打卡时获取定位，上下班类型由企业微信判定。' }}</p>
+          <template v-if="preview && displayedRecord">
+            <p v-for="row in selected === 'evening' ? displayAssignments : []" :key="row.assignment_id" class="site">{{ row.task_number }} · {{ row.label }}　{{ quantities[row.assignment_id] }}{{ row.unit }}</p>
+            <a v-if="!training && selected === 'evening' && assignments?.length" class="refresh" href="/m/production-report?view=today">查看今日报工记录</a>
+            <button v-if="!training" class="refresh" type="button" @click="resetPreview">{{ selected === 'evening' && assignments?.length ? '再填一笔' : '再试一次' }}</button>
+          </template>
           <p v-if="message || status?.blocked_reason" class="feedback" role="status">{{ message || status?.blocked_reason }}</p>
           <p v-else-if="selected === 'evening' && assignmentsError" class="feedback" role="alert">{{ assignmentsError }}</p>
-          <button v-if="(receipt || status?.blocked_reason) && inWeCom" class="refresh" :disabled="phase !== 'ready' || readingAssignments" @click="receipt = undefined; refresh()">刷新记录</button>
+          <button v-if="!preview && (receipt || status?.blocked_reason) && inWeCom" class="refresh" :disabled="phase !== 'ready' || readingAssignments" @click="receipt = undefined; refresh()">刷新记录</button>
         </div>
       </section>
       <section class="records" aria-labelledby="records-title">
@@ -277,9 +332,12 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
         </ul>
       </section>
     </section>
-    <dialog ref="quantityDialog" aria-labelledby="quantity-title">
-      <form id="quantity-form" novalidate @input="quantityError = ''" @submit.prevent="confirmQuantity">
-        <div class="dialog-heading"><h2 id="quantity-title">填写报工数量</h2><button type="button" class="close" aria-label="取消" @click="quantityDialog?.close()"><svg aria-hidden="true"><use href="#close" /></svg></button></div>
+    <dialog ref="quantityDialog" aria-labelledby="quantity-title" @cancel="phase === 'submitting' && $event.preventDefault()">
+      <form id="quantity-form" novalidate @input="!previewNeedsReload && (quantityError = '')" @submit.prevent="confirmQuantity">
+        <div class="dialog-heading"><h2 id="quantity-title">填写报工数量</h2><button type="button" class="close" aria-label="取消" :disabled="phase === 'submitting'" @click="quantityDialog?.close()"><svg aria-hidden="true"><use href="#close" /></svg></button></div>
+        <p v-if="readingAssignments" role="status">正在读取派工…</p>
+        <div v-else-if="assignmentsError" role="alert">{{ assignmentsError }} <button type="button" class="refresh" @click="readAssignments">重新读取</button></div>
+        <p v-else-if="assignments?.length === 0">暂无派工任务</p>
         <div v-for="row in displayAssignments" :key="row.assignment_id" class="assignment">
           <div class="assignment-summary">
             <strong :title="row.task_number">{{ row.task_number }}</strong>
@@ -289,13 +347,13 @@ onUnmounted(() => { active = false; window.clearInterval(timer); document.title 
           <div class="assignment-details">
             <span>总次数<b>{{ quantityText(row.required_quantity) }}{{ row.unit }}</b></span>
             <span>已完成<b>{{ quantityText(row.completed_quantity) }}{{ row.unit }}</b></span>
-            <input :id="'punch-' + row.assignment_id" v-model="quantities[row.assignment_id]" class="quantity-field" type="text" inputmode="numeric" autocomplete="off" required
+            <input :id="'punch-' + row.assignment_id" v-model="quantities[row.assignment_id]" class="quantity-field" type="text" inputmode="numeric" autocomplete="off" required :disabled="phase === 'submitting'"
               placeholder="报工数量" :aria-label="[row.task_number, row.product_base_name, row.label].join(' ') + '报工数量'" :aria-invalid="!!quantities[row.assignment_id] && !validQuantity(quantities[row.assignment_id])">
           </div>
           <p v-if="quantities[row.assignment_id] && !validQuantity(quantities[row.assignment_id])" class="quantity-hint" role="alert">请输入 0 或更大的整数，最多 14 位。</p>
         </div>
-        <p v-if="quantityError" class="quantity-hint" role="alert">{{ quantityError }}</p>
-        <button class="primary" type="submit" :disabled="assignments === null">确认下班打卡</button>
+        <p v-if="quantityError" class="quantity-hint" role="alert">{{ quantityError }} <button v-if="previewNeedsReload" type="button" class="refresh" @click="readAssignments">重新读取派工</button></p>
+        <button class="primary" type="submit" :disabled="phase === 'submitting' || previewNeedsReload || assignments === null">{{ phase === 'submitting' ? '正在提交' : training ? '确认下班报工' : preview ? '确认体验报工' : '确认下班打卡' }}</button>
       </form>
     </dialog>
   </main>

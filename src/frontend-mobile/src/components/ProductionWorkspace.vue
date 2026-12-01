@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isCancel } from 'axios'
 import WorkPage from '@/components/WorkPage.vue'
+import WorkshopTrainingLink from '@/components/WorkshopTrainingLink.vue'
 import ProductionPlanList from '@/components/ProductionPlanList.vue'
 import ProductionSectionTabs from '@/components/ProductionSectionTabs.vue'
 import { fetchMobileContext, fetchMobilePlans } from '@/api/mobilePlans'
@@ -94,6 +95,7 @@ onUnmounted(() => controller?.abort())
 
 <template>
   <WorkPage :title="title" :section="section" home>
+    <template v-if="section === 'issue' && !records" #header-action><WorkshopTrainingLink class="training-shortcut" /></template>
     <ProductionSectionTabs v-if="section !== 'receipt'" :section="section" :records="records" />
     <section class="task-tools" :class="{ 'has-workshops': canSwitchCategories }" aria-label="查找生产计划">
       <div class="task-search"><van-search v-model="search" aria-label="搜索生产单号或产品" placeholder="搜索生产单号、产品" :clearable="true" @search="load(true)" @clear="load(true)" /><button class="action-link" @click="load(true)">搜索</button></div>
@@ -124,6 +126,7 @@ onUnmounted(() => controller?.abort())
 </template>
 
 <style scoped>
+.training-shortcut { display: inline-flex; align-items: center; min-height: 44px; color: var(--mobile-primary); font-size: 14px; text-decoration: none; }
 .task-tools { background: var(--mobile-surface); border-radius: 12px; overflow: hidden; }
 .task-search { display: flex; align-items: center; padding: 12px; gap: 4px; }
 .has-workshops .task-search { padding-bottom: 4px; }

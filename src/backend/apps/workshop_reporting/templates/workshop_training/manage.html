@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>车间练习数据 · 嗨趣 ERP</title>
+  <style>{% include "workshop_training/manage.css" %} main{max-width:740px} form{margin-top:20px} form p{margin:8px 0} .danger{background:#a62c27} .danger:hover{background:#8e2521} .danger:disabled{opacity:.5;cursor:default}.try{margin-bottom:18px}.try a{display:inline-flex;align-items:center;min-height:44px;padding:4px 9px;color:#185ac1}.try .warehouse-row{align-items:center}.try .warehouse-row span{white-space:nowrap}</style>
+</head>
+<body>
+  <header class="appbar"><span>嗨趣 ERP / 系统配置</span><a class="quiet" href="/settings" target="_top">返回系统配置</a></header>
+  <main>
+    <h1>车间练习数据</h1>
+    {% if can_preview and available %}
+    <section class="worksheet try">
+      <h2>我先试一遍</h2><p class="muted">选车间和设备，从刚排完产的任务单开始练习。</p>
+      <div class="warehouse-row"><strong>金工车间</strong><span><a href="/settings/workshop-training?workshop=METAL&amp;device=desktop" target="_top">电脑版</a><a href="/settings/workshop-training?workshop=METAL&amp;device=mobile" target="_top">手机版</a></span></div>
+      <div class="warehouse-row"><strong>车缝车间</strong><span><a href="/settings/workshop-training?workshop=SEWING&amp;device=desktop" target="_top">电脑版</a><a href="/settings/workshop-training?workshop=SEWING&amp;device=mobile" target="_top">手机版</a></span></div>
+      <div class="warehouse-row"><strong>装配车间</strong><span><a href="/settings/workshop-training?workshop=ASSEMBLY&amp;device=desktop" target="_top">电脑版</a><a href="/settings/workshop-training?workshop=ASSEMBLY&amp;device=mobile" target="_top">手机版</a></span></div>
+    </section>
+    {% endif %}
+    <div class="worksheet">
+      {% if available %}
+      <h2>三位主管的车间练习</h2>
+      <form id="remove">{% csrf_token %}
+        <p>删除后，练习副本、复制的仓库资料和三个人的练习记录将一起清除。正式生产单和仓库台账保留。</p>
+        <label class="choice"><input type="checkbox" id="confirm"> 三人已学完，确认删除练习数据</label>
+        <button class="primary danger" id="delete" type="submit" disabled>删除练习数据</button>
+      </form>
+      <p id="message" role="status"></p>
+      {% else %}<p>当前没有车间练习数据。</p>{% endif %}
+    </div>
+  </main>
+  {% if available %}
+  {{ etag|json_script:"revision" }}{{ identity_version|json_script:"version" }}
+  <script type="module">
+    const form = document.getElementById('remove'), confirm = document.getElementById('confirm'), button = document.getElementById('delete')
+    const message = document.getElementById('message')
+    confirm.addEventListener('change', () => { button.disabled = !confirm.checked })
+    form.addEventListener('submit', async event => {
+      event.preventDefault()
+      if (!confirm.checked || button.disabled) return
+      button.disabled = confirm.disabled = true
+      const headers = {Accept: 'application/json', 'X-CSRFToken': form.elements.csrfmiddlewaretoken.value}
+      const version = JSON.parse(document.getElementById('version').textContent)
+      if (version) headers['X-Identity-Version'] = version
+      const body = new URLSearchParams({confirm:'delete', etag:JSON.parse(document.getElementById('revision').textContent)})
+      try {
+        const response = await fetch('/api/workshop-training/manage/', {method:'POST',credentials:'same-origin',headers,body})
+        if (response.ok && (await response.json()).deleted === true) {
+          form.remove()
+          message.textContent = '练习副本和三位主管的练习记录已删除。'
+        } else {
+          message.textContent = response.status === 412 ? '练习记录刚有更新。请重新打开本页后确认。' : '删除未完成，请重新打开本页查看状态。'
+        }
+      } catch { message.textContent = '未收到删除回执，请重新打开本页查看状态。' }
+      finally { button.disabled = confirm.disabled = false }
+    })
+  </script>
+  {% endif %}
+</body></html>

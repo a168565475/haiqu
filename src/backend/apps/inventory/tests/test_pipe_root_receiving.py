@@ -75,7 +75,7 @@ class PipeRootReceivingTests(APITestCase):
         payable = PurchasePayableLine.objects.get(material_inbound_line=line)
         self.assertEqual(payable.accepted_quantity, Decimal("9.6"))
         data = PurchasePayableLineSerializer(payable).data
-        self.assertEqual(Decimal(data["settlement_quantity"]), Decimal("9.6"))
+        self.assertIsNone(data["settlement_quantity"])
         self.assertEqual(data["receipt_bar_counts"], {"received": 4, "returned": 0})
         self.user.user_permissions.add(*Permission.objects.filter(
             codename__in=["view_purchasepayable", "change_purchasepayable"]))
@@ -83,11 +83,16 @@ class PipeRootReceivingTests(APITestCase):
         url = f"/api/v1/finance/purchase-payables/{payable.payable_id}/"
         detail = self.client.get(url, HTTP_HOST="localhost")
         self.assertEqual(detail.status_code, 200, detail.data)
+        offer = detail.data["data"]["lines"][0]["quantity_review"]
+        self.assertTrue(offer["selection_required"])
+        self.assertEqual(Decimal(offer["accepted_option"]), Decimal("4"))
         pricing = self.client.patch(url + "pricing/", {"lines": [{
-            "id": str(payable.pk), "unit_price": "3", "price_unit": "KG"}]}, format="json",
+            "id": str(payable.pk), "unit_price": "3", "price_unit": "KG",
+            "settlement_basis": "ACCEPTED", "selection_quantity": "4"}]}, format="json",
             HTTP_HOST="localhost", HTTP_IF_MATCH=detail["ETag"])
         self.assertEqual(pricing.status_code, 200, pricing.data)
         self.assertEqual(Decimal(pricing.data["data"]["amount"]), Decimal("28.80"))
+        self.assertEqual(Decimal(pricing.data["data"]["lines"][0]["settlement_quantity"]), Decimal("9.6"))
         balance = PublicStockBalance.objects.get()
         trace = self.client.get(self.root + f"{self.line.material_catalog_id}/order-purchases/",
                                 {"identity_key": balance.identity_key}, HTTP_HOST="localhost")

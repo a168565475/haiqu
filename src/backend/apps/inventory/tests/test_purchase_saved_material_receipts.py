@@ -171,7 +171,8 @@ class PurchaseSavedMaterialReceiptsTests(APITestCase):
         self.assertEqual(current.status_code, 200, current.data)
         priced = self.client.patch(detail + "pricing/", {
             "tax_mode": "含税", "freight_mode": "含运费", "lines": [
-                {"line_id": str(line.pk), "unit_price": "2", "price_unit_text": line.source_unit_text_snapshot},
+                {"line_id": str(line.pk), "unit_price": "2", "price_unit_text": line.source_unit_text_snapshot,
+                 "settlement_basis": "ACCEPTED", "selection_quantity": "4.25"},
             ],
         }, format="json", HTTP_IF_MATCH=current["ETag"])
         self.assertEqual(priced.status_code, 200, priced.data)
@@ -187,10 +188,17 @@ class PurchaseSavedMaterialReceiptsTests(APITestCase):
         self.assertEqual(quality.status_code, 200, quality.data)
         payable.refresh_from_db()
         line.refresh_from_db()
-        self.assertEqual((line.accepted_quantity, payable.amount, line.unit_price), (Decimal("3"), Decimal("6"), Decimal("2")))
+        self.assertEqual((line.accepted_quantity, payable.amount, line.unit_price), (Decimal("3"), None, Decimal("2")))
         refreshed = self.client.get(detail)
-        self.assertTrue(refreshed.data["data"]["can_confirm"])
-        final = self.client.post(detail + "confirm/", {}, format="json", HTTP_IF_MATCH=refreshed["ETag"])
+        self.assertFalse(refreshed.data["data"]["can_confirm"])
+        repriced = self.client.patch(detail + "pricing/", {"tax_mode": "含税", "freight_mode": "含运费", "lines": [
+            {"line_id": str(line.pk), "settlement_basis": "ACCEPTED", "selection_quantity": "3",
+             "unit_price": "2", "price_unit_text": line.source_unit_text_snapshot},
+        ]}, format="json", HTTP_IF_MATCH=refreshed["ETag"])
+        self.assertEqual(repriced.status_code, 200, repriced.data)
+        self.assertEqual(repriced.data["data"]["amount"], "6.00")
+        self.assertTrue(repriced.data["data"]["can_confirm"])
+        final = self.client.post(detail + "confirm/", {}, format="json", HTTP_IF_MATCH=repriced["ETag"])
         self.assertEqual(final.status_code, 200, final.data)
         self.assertEqual(final.data["data"]["status"], "WAITING_PAYMENT")
 

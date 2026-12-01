@@ -1264,6 +1264,18 @@ export const router = createRouter({
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'work-report-days', headerTitle: '生产车间 / 报工记录 / 日期明细', breadcrumbs: [{ label: '生产车间' }, { label: '报工记录', to: '/workshop/work-reports' }, { label: '日期明细' }], pageWidth: 'fluid', flushPage: true },
     },
     {
+      path: '/inventory/material-returns',
+      name: 'material-returns',
+      component: () => import('@/views/inventory/material-returns/MaterialReturnListView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'material-returns', headerTitle: '仓库管理 / 登记退料', breadcrumbs: [{ label: '仓库管理' }, { label: '登记退料' }], pageWidth: 'fluid', flushPage: true },
+    },
+    {
+      path: '/inventory/material-returns/new',
+      name: 'material-return-new',
+      component: () => import('@/views/inventory/material-returns/MaterialReturnFormView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'material-returns', headerTitle: '仓库管理 / 登记退料', breadcrumbs: [{ label: '仓库管理' }, { label: '退料记录', to: '/inventory/material-returns' }, { label: '登记退料' }], pageWidth: 'fluid', flushPage: true },
+    },
+    {
       path: '/workshop/material-issues',
       name: 'material-issues',
       component: MaterialIssueListView,

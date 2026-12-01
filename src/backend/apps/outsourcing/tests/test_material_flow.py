@@ -129,6 +129,24 @@ class MaterialFlowFixture:
 
 
 class MaterialFlowApiTests(MaterialFlowFixture, APITestCase):
+    def test_workshop_return_restores_only_proven_fifo_batch_amounts(self):
+        from apps.inventory.stock_services import credit_material_stock, debit_material_stock
+
+        first = self.f.material_inbound_line
+        second = copy.copy(first)
+        second.pk = uuid.uuid4()
+        second.save(force_insert=True)
+        credit_confirmed_inbound_line(line=second, actor_employee=self.f.employee)
+        stock = dict(raw_material=self.f.raw_material, unit=self.f.material_unit, zone=first.zone,
+                     actor_employee=self.f.employee, production_task=self.f.product_line.production_task)
+        issued = debit_material_stock(**stock, quantity=250, source_type="MATERIAL_ISSUE",
+            source_id=uuid.uuid4(), source_line_id=uuid.uuid4())
+        for quantity, first_free, second_free in [(20, 0, 150), (50, 20, 150), (180, 200, 200)]:
+            credit_material_stock(**stock, quantity=quantity, source_type="MATERIAL_RETURN",
+                source_id=uuid.uuid4(), source_line_id=uuid.uuid4(), snapshot={"source_id": str(issued.pk)})
+            self.assertEqual(inbound_batch_available_quantities([first, second]), {
+                first.pk: first_free, second.pk: second_free})
+
     def revoke(self, order_id, *, request_id=None, reason="发料作废，原料退回", expected=200, etag=None):
         payload = {"request_id": request_id or str(uuid.uuid4()), "reason": reason}
         response = self.post(order_id, "revoke-dispatched", payload, expected, etag=etag)

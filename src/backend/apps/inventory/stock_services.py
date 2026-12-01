@@ -320,7 +320,13 @@ def inbound_batch_available_quantities(inbound_lines, *, lock_balances=False):
             .only("id", "inbound_line_id")
         }
 
-        def consume_fifo(quantity):
+        returned_sources = {row.snapshot.get("source_id") for row in movements if row.source_type == "MATERIAL_RETURN"}
+        # 部分批次列表不足以还原原出库的先进先出顺序。
+        if any(row.source_type == "MATERIAL_INBOUND" and row.source_line_id not in available for row in movements):
+            returned_sources.clear()
+        issued_batches, returned_totals = {}, defaultdict(Decimal)
+
+        def consume_fifo(quantity, allocations=None):
             remaining = quantity
             for inbound_line_id in fifo_ids:
                 if remaining <= 0:
@@ -328,6 +334,8 @@ def inbound_batch_available_quantities(inbound_lines, *, lock_balances=False):
                 used = min(available[inbound_line_id], remaining)
                 available[inbound_line_id] -= used
                 remaining -= used
+                if allocations is not None and used:
+                    allocations[inbound_line_id] = used
 
         for movement in movements:
             if movement.direction == MaterialStockDirection.IN:
@@ -339,6 +347,17 @@ def inbound_batch_available_quantities(inbound_lines, *, lock_balances=False):
                     restored_id = inbound_ids_by_text.get(source_id)
                     if restored_id is not None:
                         available[restored_id] += movement.quantity
+                elif movement.source_type == "MATERIAL_RETURN":
+                    source_id = movement.snapshot.get("source_id")
+                    if source_id in issued_batches:
+                        issued, allocations = issued_batches[source_id]
+                        previous = returned_totals[source_id]
+                        total = min(issued, previous + movement.quantity)
+                        # 混批部分退回时只恢复能确定的份额，不指定无法证明的采购批次。
+                        for batch_id, taken in allocations.items():
+                            other = issued - taken
+                            available[batch_id] += max(total - other, 0) - max(previous - other, 0)
+                        returned_totals[source_id] = total
                 continue
             if movement.source_type == "PURCHASE_RETURN":
                 returned_id = inbound_ids_by_text.get(movement.snapshot.get("inbound_line_id"))
@@ -350,6 +369,10 @@ def inbound_batch_available_quantities(inbound_lines, *, lock_balances=False):
                 available[selected_inbound_line_id] = max(
                     Decimal("0"), available[selected_inbound_line_id] - movement.quantity
                 )
+            elif movement.source_type == "MATERIAL_ISSUE" and str(movement.pk) in returned_sources:
+                allocations = {}
+                consume_fifo(movement.quantity, allocations)
+                issued_batches[str(movement.pk)] = movement.quantity, allocations
             else:
                 consume_fifo(movement.quantity)
 

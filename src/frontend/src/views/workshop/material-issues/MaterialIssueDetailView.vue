@@ -40,6 +40,9 @@ const canEdit = computed(() => auth.user?.is_superuser === true || (
 ))
 const rawLines = computed(() => issue.value?.lines.filter((item) => item.line_type === 'RAW') || [])
 const semiLines = computed(() => issue.value?.lines.filter((item) => item.line_type === 'SEMI') || [])
+const wasReturned = (line: MaterialIssueLine) => Number(line.returned_quantity) > 0
+const rawReturns = computed(() => rawLines.value.some(wasReturned))
+const semiReturns = computed(() => semiLines.value.some(wasReturned))
 const pipeInRoots = computed(() => issue.value?.workshop?.name === '金工车间')
 const showSemiDetails = computed(() => semiLines.value.length > 0)
 const showPipeLength = computed(() => pipeInRoots.value && rawLines.value.some(isRawIssuePipe))
@@ -254,6 +257,10 @@ onMounted(load)
             <ElTableColumn label="本订单需求" min-width="110" align="center"><template #default="{ row }">{{ lineQuantity(row, row.required_quantity) }}</template></ElTableColumn>
             <template v-if="isIssued">
               <ElTableColumn label="本次实领" min-width="105" align="center"><template #default="{ row }">{{ lineQuantity(row, row.issued_quantity) }}</template></ElTableColumn>
+              <template v-if="rawReturns">
+                <ElTableColumn label="累计已退" min-width="105" align="center"><template #default="{ row }">{{ lineQuantity(row, row.returned_quantity) }}</template></ElTableColumn>
+                <ElTableColumn label="净领数量" min-width="105" align="center"><template #default="{ row }">{{ lineQuantity(row, row.net_issued_quantity) }}</template></ElTableColumn>
+              </template>
               <ElTableColumn label="累计厂内已领" min-width="120" align="center"><template #default="{ row }">{{ lineQuantity(row, row.internal_issued_quantity) }}</template></ElTableColumn>
               <ElTableColumn label="累计委外已发" min-width="120" align="center"><template #default="{ row }">{{ lineQuantity(row, row.outsourcing_issued_quantity) }}</template></ElTableColumn>
               <ElTableColumn label="BOM剩余参考" min-width="105" align="center"><template #default="{ row }">{{ lineQuantity(row, row.order_remaining) }}</template></ElTableColumn>
@@ -287,6 +294,10 @@ onMounted(load)
             <ElTableColumn :label="isIssued ? '本单出库前库存' : '公共可用库存'" min-width="140" align="center"><template #default="{ row }">{{ isDirectLine(row) ? '不扣库存' : numberText(isIssued ? (isPublicLine(row) ? row.stock_before : row.required_quantity) : row.available_stock) }}</template></ElTableColumn>
             <ElTableColumn label="申请数量" min-width="110" align="center"><template #default="{ row }">{{ numberText(row.requested_quantity) }}</template></ElTableColumn>
             <ElTableColumn :label="isIssued ? '实际扣库' : '预计扣库'" min-width="110" align="center"><template #default="{ row }">{{ numberText(isIssued ? row.issued_quantity : row.requested_quantity) }}</template></ElTableColumn>
+            <template v-if="isIssued && semiReturns">
+              <ElTableColumn label="累计已退" min-width="105" align="center"><template #default="{ row }">{{ numberText(row.returned_quantity) }}</template></ElTableColumn>
+              <ElTableColumn label="净领数量" min-width="105" align="center"><template #default="{ row }">{{ numberText(row.net_issued_quantity) }}</template></ElTableColumn>
+            </template>
             <ElTableColumn v-if="isIssued" label="出库后结余" min-width="120" align="center"><template #default="{ row }">{{ numberText(isPublicLine(row) ? row.stock_after : row.order_remaining) }}</template></ElTableColumn>
           </ElTable>
           <p class="snapshot-note"><template v-if="hasPublicSemi">半成品按各行单位填写正整数；库存领料扣半成品库存，车间直交不扣库存。</template><template v-else>管材半成品按正整数支领取，裁片按正整数套领取；只扣半成品库存，不扣原材料根数和米数。</template><template v-if="isIssued">表内库存及扣库数量为本单出库时记录。</template></p>

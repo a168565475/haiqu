@@ -127,6 +127,7 @@ export const sidebarMenuItems: MenuItem[] = [
       ]),
       ...menuSection('车间与委外', [
         { key: 'material-issues', label: '车间领料', to: { name: 'material-issues' }, permission: 'material_issues.view_materialissue' },
+        { key: 'material-returns', label: '登记退料', to: { name: 'material-returns' }, permission: 'material_issues.review_materialissue' },
         { key: 'semi-receipt-records', label: '车间入库', to: { name: 'semi-receipt-records' }, permission: 'inventory.view_internalsemifinishedreceipt' },
         { key: 'warehouse-outsourcing', label: '委外管理', to: { name: 'warehouse-outsourcing' }, anyPermissions: ['outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder', 'outsourcing.return_raw_outsourcingorder', 'material_issues.create_metalprocessingoriginalhandoff', 'material_issues.confirm_metalprocessingexternalhandoff', 'material_issues.confirm_metalprocessingexternalreturn'] },
       ]),

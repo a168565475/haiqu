@@ -639,6 +639,17 @@ describe('公共库存领料数量展示与实时预检', () => {
     expect(tableValue(wrapper, '出库后结余')).toBe('7')
     expect(wrapper.findAll('section.detail-table')[1]!.text()).not.toContain('本订单需求')
     expect(wrapper.get('.detail-footer').text()).not.toContain('从公共库存扣减')
+    expect(wrapper.text()).not.toContain('净领数量')
+  })
+
+  it('已出库的半成品有退料时，原数量、已退和净领并列显示', async () => {
+    const value = detail()
+    value.status = 'ISSUED'
+    Object.assign(value.lines[0]!, { issued_quantity: '5', returned_quantity: '2', net_issued_quantity: '3' })
+    const wrapper = await detailView(value)
+    expect(tableValue(wrapper, '实际扣库')).toBe('5')
+    expect(tableValue(wrapper, '累计已退')).toBe('2')
+    expect(tableValue(wrapper, '净领数量')).toBe('3')
   })
 
   it('重新核对使用最新公共库存与订单额度，预检不完整阻止确认', async () => {

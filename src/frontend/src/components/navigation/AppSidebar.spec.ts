@@ -44,7 +44,7 @@ const secondaryIconKeys: Record<string, string[]> = {
   'production-management': ['production-tasks', 'boms'],
   'procurement-management': ['purchase-orders', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts', 'purchase-return-records'],
   'workshop-management': ['workshop-scheduling', 'workshop-internal-plan', 'workshop-material-tracking', 'workshop-configuration', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'work-report-days', 'workshop-daily-report', 'wage-schemes', 'workshop-semi-receipt-records', 'workshop-finished-receipt-records'],
-  'warehouse-management': ['finished-goods-inventory', 'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-inventory', 'material-receipt-records', 'material-outbound-records', 'material-transfers', 'consumable-management', 'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'material-issues', 'semi-receipt-records', 'warehouse-outsourcing'],
+  'warehouse-management': ['finished-goods-inventory', 'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-inventory', 'material-receipt-records', 'material-outbound-records', 'material-transfers', 'consumable-management', 'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'material-issues', 'material-returns', 'semi-receipt-records', 'warehouse-outsourcing'],
   'employee-management': ['employee-list', 'attendance'],
   boards: boardEntries.map(([name]) => name),
 }
@@ -52,7 +52,7 @@ const secondaryIconKeys: Record<string, string[]> = {
 const routeNames = ['home', 'manager-workbench', 'sales-workbench', 'production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench', 'customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks',
   'samples', 'sample-inventory', 'products', 'raw-materials', 'material-catalog', 'product-catalog', 'production-tasks', 'boms', 'purchase-orders', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts',
   'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'purchase-return-records', 'workshop-configuration', 'workshop-scheduling', 'workshop-metalworking-plan',
-  'workshop-material-tracking', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'warehouse-outsourcing', 'material-issues', 'semi-receipt-records', 'wage-schemes', 'work-report-days', 'workshop-daily-report', 'finished-goods-inventory',
+  'workshop-material-tracking', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'warehouse-outsourcing', 'material-issues', 'material-returns', 'material-returns', 'semi-receipt-records', 'wage-schemes', 'work-report-days', 'workshop-daily-report', 'finished-goods-inventory',
   'workshop-semi-receipt-records', 'workshop-finished-receipt-records',
   'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-receipt-records', 'material-outbound-records',
   'material-inventory', 'material-transfers', 'consumable-management', 'material-inbound-records', 'material-inbound-details', 'employee-list', 'wecom-attendance', 'finance-accounts', 'finance-subjects', 'finance-statements', 'finance-purchase-payables', 'finance-receipts', ...settingsEntries.map(([name]) => name),
@@ -598,7 +598,7 @@ describe('全局悬停侧栏', () => {
       ['成品', ['成品汇总', '成品入库记录', '成品出库记录']],
       ['材料', ['材料汇总', '材料入库记录', '材料出库记录', '材料收发', '耗材管理']],
       ['采购收货', ['采购入库', '品质检验', '退货明细']],
-      ['车间与委外', ['车间领料', '车间入库', '委外管理']],
+      ['车间与委外', ['车间领料', '登记退料', '车间入库', '委外管理']],
     ])
     const inboundIcon = panel().get('[data-menu-key="purchase-receipt-records"] svg')
     expect(inboundIcon.find('rect').exists()).toBe(true)

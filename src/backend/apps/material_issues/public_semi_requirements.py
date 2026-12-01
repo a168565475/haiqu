@@ -20,6 +20,7 @@ from apps.reference_data.models import ProductionUnit
 from apps.workshop_config.models import Craft
 
 from .models import MaterialIssueLine, OrderSemiFinishedRequirement
+from .return_limits import with_returned_quantity
 
 
 SEMI_REQUIREMENT_NAMESPACE = UUID("c12c9377-ddc0-47b5-a401-8b8272ec9402")
@@ -58,9 +59,9 @@ def _legacy_history(task_id, product_id, *, exclude_issue_id=None):
         issue__production_task_id=task_id, issue__product_line_id=product_id,
         issue__status__in=["ISSUED", "PENDING_REVIEW"], line_type="SEMI", semi_requirement__isnull=True,
     ).select_related("issue", "semi_finished_balance__bom_line", "semi_finished_balance__completed_craft", "semi_finished_balance__unit")
-    history = defaultdict(lambda: {"issued": ZERO, "pending": ZERO, "issued_rows": {}, "unit_id": None})
+    history = defaultdict(lambda: {"issued": ZERO, "returned": ZERO, "pending": ZERO, "issued_rows": {}, "unit_id": None})
     blockers = []
-    for line in rows:
+    for line in with_returned_quantity(rows):
         balance = line.semi_finished_balance
         snapshot = line.conversion_snapshot
         if balance is None or not isinstance(snapshot, dict):
@@ -80,7 +81,8 @@ def _legacy_history(task_id, product_id, *, exclude_issue_id=None):
             blockers.append(_blocker("SEMI_LEGACY_HISTORY_UNRESOLVED", f"历史领料行 {line.pk} 部位或单位存在冲突。", requirement_id=requirement_id))
             continue
         value = line.issued_quantity if line.issue.status == "ISSUED" else line.requested_quantity
-        if value is None or not value.is_finite() or value <= 0 or value != value.to_integral_value():
+        if (value is None or not value.is_finite() or value <= 0 or value != value.to_integral_value()
+                or line.returned_issue_quantity > value):
             blockers.append(_blocker("SEMI_LEGACY_HISTORY_UNRESOLVED", f"历史领料行 {line.pk} 缺少准确的整数支／套实发数量。", requirement_id=requirement_id))
             continue
         item = history[(component, balance.completed_craft_id)]
@@ -92,6 +94,7 @@ def _legacy_history(task_id, product_id, *, exclude_issue_id=None):
         item["unit_id"] = line.unit_id
         if line.issue.status == "ISSUED":
             item["issued"] += value
+            item["returned"] += line.returned_issue_quantity
             item["issued_rows"][str(line.pk)] = str(value)
         elif line.issue_id != exclude_issue_id:
             item["pending"] += value
@@ -158,7 +161,7 @@ def _public_balances():
 
 def _effective_issued(current, legacy):
     if current is None:
-        return legacy["issued"]
+        return legacy["issued"] - legacy["returned"]
     previous = current.source_snapshot
     if not isinstance(previous, dict):
         _error("SEMI_LEGACY_HISTORY_UNRESOLVED", "半成品额度缺少历史继承快照。")
@@ -167,11 +170,13 @@ def _effective_issued(current, legacy):
         _error("SEMI_LEGACY_HISTORY_CHANGED", "已经继承的历史实发记录发生变化，不能重算或清零额度。")
     try:
         inherited = decimal_quantity(previous.get("legacy_issued_quantity", "0"), "legacy_issued_quantity", allow_zero=True)
+        returned = decimal_quantity(previous.get("legacy_returned_quantity", "0"), "legacy_returned_quantity", allow_zero=True)
     except MaterialFlowValueError:
         _error("SEMI_LEGACY_HISTORY_UNRESOLVED", "历史已领继承数量格式不正确。")
-    if inherited > legacy["issued"] or current.internal_issued_quantity < inherited:
+    if (inherited > legacy["issued"] or returned > legacy["returned"] or returned > inherited
+            or current.internal_issued_quantity < inherited - returned):
         _error("SEMI_LEGACY_HISTORY_CHANGED", "历史实发数量小于已继承记录，不能减少已领额度。")
-    return current.internal_issued_quantity + legacy["issued"] - inherited
+    return current.internal_issued_quantity + (legacy["issued"] - inherited) - (legacy["returned"] - returned)
 
 
 def build_public_semi_specs(task_id, product_id, *, exclude_issue_id=None, allow_excess_issue=False, plan_category=None):
@@ -300,6 +305,7 @@ def build_public_semi_specs(task_id, product_id, *, exclude_issue_id=None, allow
                     "bom_version": bom.version_number, "component_identity": str(line.component_identity),
                     "public_identity": identity, "calculation": calculation}
                 source = {**revision_source, "legacy_issued_quantity": str(legacy["issued"]),
+                          "legacy_returned_quantity": str(legacy["returned"]),
                           "legacy_issued_rows": legacy["issued_rows"]}
                 if requirement_id in seen_specs:
                     if seen_specs[requirement_id] != identity["identity_key"]:
@@ -317,10 +323,16 @@ def build_public_semi_specs(task_id, product_id, *, exclude_issue_id=None, allow
     components = set(counts)
     for item in existing:
         legacy = history[(item.component_identity, item.completed_craft_id)]
-        if item.component_identity not in components and (item.internal_issued_quantity > 0 or legacy["issued"] > 0 or legacy["pending"] > 0):
-            blockers.append(_blocker("REQUIREMENT_REMOVED_AFTER_ISSUE", "最新 BOM 删除了已有半成品领用或待审核占用的部位。", requirement_id=item.pk))
+        if item.component_identity not in components:
+            try:
+                issued = _effective_issued(item, legacy)
+            except InventoryStockValidationError as error:
+                blockers.append(_blocker(error.api_error_code, str(error), requirement_id=item.pk))
+                continue
+            if issued > 0 or legacy["pending"] > 0:
+                blockers.append(_blocker("REQUIREMENT_REMOVED_AFTER_ISSUE", "最新 BOM 删除了已有半成品领用或待审核占用的部位。", requirement_id=item.pk))
     for (component, craft_id), item in history.items():
-        if component not in components and (item["issued"] > 0 or item["pending"] > 0):
+        if component not in components and (item["issued"] > item["returned"] or item["pending"] > 0):
             blockers.append(_blocker("SEMI_LEGACY_HISTORY_UNRESOLVED", "历史半成品领用部位无法关联到接收订单当前 BOM，不能另给新额度。"))
     return specs, blockers
 

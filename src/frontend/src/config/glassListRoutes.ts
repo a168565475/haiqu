@@ -1,5 +1,6 @@
 // 仅独立列表接入公共骨架；详情、编辑和内嵌列表保留各自布局。
 export const glassListRouteNames = [
+  'material-returns',
   'finance-accounts',
   'finance-subjects',
   'finance-statements',

@@ -53,16 +53,17 @@ def record_processing(*, request, issue_line_id, data, operation):
         source = MetalProcessingSource.objects.create(
             issue_line=line, source_snapshot=snapshot, source_hash=digest(snapshot), issued_pieces=snapshot["issued_pieces"],
         )
+    quantities = quantity_state(source, source.issued_pieces, int(line.returned_issue_quantity))
     if operation == "completion":
-        if source.completed_pieces + data["good_pieces"] > source.issued_pieces:
-            raise ValidationError({"good_pieces": "累计完成支数不能超过该来源已实际领用支数。"})
+        if data["good_pieces"] > quantities["remaining_completion_pieces"]:
+            raise ValidationError({"good_pieces": "累计完成支数不能超过该来源扣除退料后的实际领用支数。"})
         source.completed_pieces += data["good_pieces"]
         fields = {"good_pieces": data["good_pieces"], "completion_date": data["completion_date"]}
         model = MetalProcessingCompletion
     else:
         if source.reserved_pieces:
             raise Conflict("存在待外发占用，请先确认交接或取消分配后再结清。")
-        fields = {"remark": data["remark"], "quantity_snapshot": quantity_state(source, source.issued_pieces)}
+        fields = {"remark": data["remark"], "quantity_snapshot": quantities}
         source.status = "CLOSED"
         model = MetalProcessingClosure
     source.version += 1

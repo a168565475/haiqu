@@ -626,7 +626,9 @@ def confirm_public_issue(issue, actor_employee):
                     product_line=issue.product_line_id, bom_line=bom_line_id,
                     snapshot={"issue_number": issue.issue_number, "issue_line_id": str(line.pk),
                               "requested_quantity": str(input_quantity), "stock_quantity": str(taken),
-                              "public_identity": _json(identity), "conversion": line.conversion_snapshot},
+                              "public_identity": _json(identity), "conversion": line.conversion_snapshot,
+                              **({"bar_weight_kg": str(balance.bar_weight_kg) if balance.bar_weight_kg is not None else None}
+                                 if balance.raw_bar_length_m is not None else {})},
                 )
                 allocation.movement = movement
                 allocation.snapshot.update({"before_quantity": str(movement.before_quantity), "after_quantity": str(movement.after_quantity),

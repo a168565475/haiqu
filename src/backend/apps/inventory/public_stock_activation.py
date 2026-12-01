@@ -401,10 +401,14 @@ def _active_boms(blockers):
 
 def _quotas(blockers, pipe_limits, active_products):
     from apps.material_issues.public_semi_requirements import build_public_semi_specs
+    from apps.material_issues.return_limits import with_returned_quantity
     result = []
     requirements = list(OrderMaterialRequirement.objects.order_by("id"))
+    issued_by_requirement = dict(with_returned_quantity(MaterialIssueLine.objects.filter(issue__status="ISSUED"))
+        .values("requirement_id").annotate(total=Sum(F("issued_quantity") - F("returned_issue_quantity")))
+        .values_list("requirement_id", "total"))
     for row in requirements:
-        issued = MaterialIssueLine.objects.filter(requirement=row, issue__status="ISSUED").aggregate(total=Sum("issued_quantity"))["total"] or ZERO
+        issued = issued_by_requirement.get(row.pk) or ZERO
         pending = MaterialIssueLine.objects.filter(requirement=row, issue__status="PENDING_REVIEW").aggregate(total=Sum("requested_quantity"))["total"] or ZERO
         external = ZERO
         for dispatched in OutsourcingDispatchLine.objects.filter(requirement=row).order_by("id"):

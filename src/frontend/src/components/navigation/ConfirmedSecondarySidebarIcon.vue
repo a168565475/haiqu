@@ -2,6 +2,7 @@
 defineProps<{ name: string }>()
 
 const purchaseIconTitles: Record<string, string> = {
+  'material-returns': '登记退料',
   'purchase-orders': '采购订单', 'purchase-tracking': '采购跟踪',
   'purchase-alerts': '采购提醒', 'purchase-workbench': '采购工作台',
 }

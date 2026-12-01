@@ -27,7 +27,7 @@ RAW_KINDS = ("RAW_PIPE", "CATALOG_RAW")
 MOVEMENT_LABELS = {
     "MATERIAL_INBOUND": "采购入库", "MANUAL_INBOUND": "普通收料",
     "TRANSFER_IN": "普通收进", "TRANSFER_OUT": "普通发出",
-    "MATERIAL_ISSUE": "车间实发", "SAMPLE_MATERIAL_ISSUE": "样品领料",
+    "MATERIAL_ISSUE": "车间实发", "MATERIAL_RETURN": "登记退料", "SAMPLE_MATERIAL_ISSUE": "样品领料",
     "OUTSOURCING_DISPATCH": "委外发料", "TUBE_OUTSOURCING_DISPATCH": "委外发料",
     "TUBE_OUTSOURCING_MATERIAL_DISPATCH": "委外发料", "OUTSOURCING_RAW_RETURN": "委外退回原料",
     "PURCHASE_RETURN": "采购退货扣库",
@@ -98,6 +98,16 @@ def _sources(request, direction, allowed):
     lines = _purchase_lines(request, allowed)
     receipt_history = with_receipt_section_history(MaterialInbound.objects.all())
     if direction == "IN":
+        from apps.material_issues.return_schema import return_schema_ready
+        from apps.material_issues.return_selectors import RETURN_PERMISSION, returnable_issues, visible_return_lines
+        if has_permission(request, RETURN_PERMISSION) and return_schema_ready():
+            returns = visible_return_lines(returnable_issues(request))
+            sources["MATERIAL_RETURN"] = Source(returns, {
+                "voucher_number": "document__return_number", "origin_id": "document_id",
+                "business_date": TruncDate("document__created_at"),
+                "counterparty": "issue_line__issue__workshop__name",
+                "item_name": "issue_line__material_name_snapshot", "specification": "issue_line__specification_snapshot",
+            }, "source_line_id")
         lines = lines.annotate(
             record_kind=Case(When(inbound__purchase_order__isnull=True, then=Value("MANUAL_INBOUND")), default=Value("MATERIAL_INBOUND")),
             legacy_packaging=Exists(receipt_history.filter(pk=OuterRef("inbound_id"), has_legacy_packaging=True)),

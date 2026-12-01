@@ -1,0 +1,11 @@
+.partition :deep(.el-table th.el-table__cell), .selector-content :deep(.el-table th.el-table__cell) { background: var(--erp-table-header-fill); color: var(--erp-table-header-text); height: 44px; padding: 0; font-weight: 500; }
+.partition :deep(.el-table td.el-table__cell), .selector-content :deep(.candidate-table td.el-table__cell) { height: 40px; padding: 0; }
+.selector-content { display: grid; gap: 12px; }
+.selector-content :deep(.candidate-table .el-table__body tr) { cursor: pointer; }
+.selector-filters { display: flex; align-items: center; gap: 12px; }
+.selector-filters :deep(.el-input) { width: 370px; }
+.selector-filters :deep(.el-select) { width: 180px; }
+.selector-filters :deep(.el-input__wrapper), .selector-filters :deep(.el-select__wrapper), .selector-filters :deep(.el-button) { min-height: 32px; height: 32px; }
+.quantity-input :deep(.el-input__inner) { text-align: center; }
+.selector-content :deep(.candidate-table .el-table__body tr.is-picked > td.el-table__cell),
+.selector-content :deep(.candidate-table .el-table__body tr.is-picked:hover > td.el-table__cell) { background: var(--erp-color-selected); }

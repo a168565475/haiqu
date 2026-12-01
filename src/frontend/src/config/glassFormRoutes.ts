@@ -1,5 +1,6 @@
 // 明确接入已核对的表单页；工作区滚动仍由各页面的布局负责。
 export const glassFormRouteNames = [
+  'material-return-new',
   'inquiry-create', 'inquiry-edit',
   'sales-order-create', 'sales-order-edit', 'quotation-edit',
   'production-task-create', 'production-task-manual-create', 'production-task-edit',

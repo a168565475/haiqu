@@ -80,6 +80,7 @@ export type MaterialIssueLine = Omit<MaterialRequirement,
   id: string; line_number: number; requirement_id: string; raw_material_id: string | null
   semi_finished_balance_id?: string
   requested_quantity: string; issued_quantity: string | null
+  returned_quantity?: string; net_issued_quantity?: string
 }
 export interface MaterialIssueEvent {
   id: string; action: string; action_display: string; issue_version: number

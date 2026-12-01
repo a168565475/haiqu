@@ -55,6 +55,12 @@ def _is_metal_pipe_stock(identity):
     return snapshot.get("semi_kind") == "PIPE" and snapshot.get("completed_craft", {}).get("code") == "METAL"
 
 
+def warehouse_accepts_public_stock(warehouse, identity):
+    return (warehouse.warehouse_type == _warehouse_type_for_stock(identity["stock_kind"])
+            or (warehouse.warehouse_type == WarehouseType.MATERIAL and warehouse.warehouse_name == RAW_PIPE_WAREHOUSE_NAME
+                and _is_metal_pipe_stock(identity)))
+
+
 def stock_warehouse_filter(identity):
     result = Q(zone__warehouse__warehouse_type=_warehouse_type_for_stock(identity["stock_kind"]))
     if _is_metal_pipe_stock(identity):
@@ -230,10 +236,7 @@ def _validate_location(*, zone_id, identity, quality):
     zone = lock_public_stock_locations([zone_id])[zone_id]
     if zone.status != RecordStatus.ACTIVE or zone.warehouse.status != RecordStatus.ACTIVE:
         _invalid("库区或仓库不存在或已停用。", "ZONE_UNAVAILABLE")
-    warehouse = zone.warehouse
-    metal_pipe_storage = (warehouse.warehouse_type == WarehouseType.MATERIAL
-        and warehouse.warehouse_name == RAW_PIPE_WAREHOUSE_NAME and _is_metal_pipe_stock(identity))
-    if warehouse.warehouse_type != _warehouse_type_for_stock(identity["stock_kind"]) and not metal_pipe_storage:
+    if not warehouse_accepts_public_stock(zone.warehouse, identity):
         _invalid("原材料管材须存放材料仓，半成品须存放半成品仓。", "WAREHOUSE_SCOPE_INVALID")
     return zone
 

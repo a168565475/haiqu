@@ -16,6 +16,7 @@ from apps.material_issues.models import (MaterialIssue, MaterialIssueLine, Mater
                                         MaterialIssuePublicStockAllocation, MetalProcessingSource,
                                         OriginalHandoffPublicTransition)
 from apps.material_issues.processing_selectors import digest, frozen_source
+from apps.material_issues.return_limits import with_returned_quantity
 from apps.products.material_identity import resolve_bom_line_raw_material
 from apps.production_scheduling.models import ProductionSchedule, ProductionScheduleProduct
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
@@ -156,11 +157,11 @@ def metal_component_limits(product_line, *, as_of=None, exclude_tube_order_id=No
             invalid_items.add(row['work_item_id'])
     metal_origin = MaterialIssueAuditEvent.objects.filter(
         issue_id=OuterRef('issue_id'), action='CREATED', snapshot__plan_source__plan_category='METAL')
-    issued_rows = list(MaterialIssueLine.objects.filter(
+    issued_rows = list(with_returned_quantity(MaterialIssueLine.objects.filter(
         issue__product_line=product_line, issue__status='ISSUED', issue__stock_mode='PUBLIC_V2',
         line_type='RAW', requirement__measurement_kind__in=['PIPE', 'CATALOG'], requirement__product_line=product_line,
         conversion_snapshot__kind='PIPE',
-    ).annotate(metal_origin=Exists(metal_origin)).filter(metal_origin=True).order_by('issue__issued_at', 'pk')
+    )).annotate(metal_origin=Exists(metal_origin)).filter(metal_origin=True).order_by('issue__issued_at', 'pk')
         .select_related('requirement', 'unit', 'issue__product_line')
         .prefetch_related(
             Prefetch('issue__audit_events', queryset=MaterialIssueAuditEvent.objects.filter(action='CREATED')),
@@ -195,7 +196,7 @@ def metal_component_limits(product_line, *, as_of=None, exclude_tube_order_id=No
                     or Decimal(str(frozen.get('pieces_per_bar', 0))) != line.pieces_per_bar
                     or Decimal(str(frozen.get('raw_bar_length_m', 0))) != line.raw_bar_length_m):
                 raise ValueError()
-            issued[key] += whole_pieces(row.issued_quantity, '实际领用投入')
+            issued[key] += whole_pieces(row.issued_quantity - row.returned_issue_quantity, '实际领用投入')
         except (ValueError, TypeError, ArithmeticError, ValidationError):
             invalid_inputs[key].append('已领管材原料、单位、部位、切割参数或实际出库凭证与当前BOM不一致。')
     result = {}

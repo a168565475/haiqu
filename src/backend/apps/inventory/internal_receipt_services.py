@@ -20,6 +20,7 @@ from apps.core.numbering import next_business_number
 from apps.material_issues.models import (MaterialIssue, MaterialIssueLine, MaterialIssueAuditEvent,
     MaterialIssuePublicStockAllocation, MetalProcessingSource, RequirementContribution)
 from apps.material_issues.processing_selectors import digest, frozen_source
+from apps.material_issues.return_limits import with_returned_quantity
 from apps.production_scheduling.models import ProductionSchedule, ProductionScheduleProduct
 from apps.production_scheduling.selectors import schedule_items_for_category
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
@@ -256,7 +257,7 @@ def load_receipt_context(request, schedule_product_id, category, *, lock=False, 
         'issue__product_line', 'issue__production_task', 'requirement').prefetch_related(
         Prefetch('issue__audit_events', queryset=MaterialIssueAuditEvent.objects.filter(action='CREATED')),
         Prefetch('public_stock_allocations', queryset=MaterialIssuePublicStockAllocation.objects.select_related('movement', 'balance'))).order_by('issue_id','id')
-    issued_lines = list(issued_query) if category == 'METAL' else []
+    issued_lines = list(with_returned_quantity(issued_query)) if category == 'METAL' else []
     sources_query = MetalProcessingSource.objects.filter(issue_line_id__in=[line.pk for line in issued_lines]).order_by('id')
     if lock:
         sources_query = sources_query.select_for_update()
@@ -272,7 +273,8 @@ def load_receipt_context(request, schedule_product_id, category, *, lock=False, 
         if line.issued_quantity is None or line.issued_quantity <= 0:
             _fail('实际领料数量不完整，请核对原领料单。')
         source_key = f'{product.pk}:{line.requirement_id}'
-        issued[source_key] += line.issued_quantity
+        net_issued = line.issued_quantity - line.returned_issue_quantity
+        issued[source_key] += net_issued
         source = sources.get(line.pk)
         if category == 'METAL':
             if line.issue.stock_mode != 'PUBLIC_V2':
@@ -289,7 +291,7 @@ def load_receipt_context(request, schedule_product_id, category, *, lock=False, 
                 raise Conflict('已领管材冻结资料有变化，请核对来源。')
             consumed = source.reserved_pieces + source.dispatched_pieces if source else 0
             if source and source.status == 'CLOSED':
-                consumed = source.issued_pieces - source.internal_received_pieces
+                consumed = net_issued - source.internal_received_pieces
             committed[source_key] += consumed
             source_facts.append((line, source, snapshot))
     history_query = InternalSemiFinishedReceiptLine.objects.filter(
@@ -543,10 +545,13 @@ def confirm_receipt(request, receipt_id, *, zone_id=None):
             for issue_line, source, snapshot in context['sources']:
                 if issue_line.requirement_id != fact['requirement'].pk or (source and source.status == 'CLOSED'):
                     continue
+                used = source.internal_received_pieces + source.reserved_pieces + source.dispatched_pieces if source else 0
+                available = int(issue_line.issued_quantity - issue_line.returned_issue_quantity) - used
+                if available <= 0:
+                    continue
                 if source is None:
                     source = MetalProcessingSource.objects.create(issue_line=issue_line, source_snapshot=snapshot,
                         source_hash=digest(snapshot), issued_pieces=snapshot['issued_pieces'])
-                available = source.issued_pieces-source.internal_received_pieces-source.reserved_pieces-source.dispatched_pieces
                 take = min(remaining, available)
                 source.internal_received_pieces += take
                 source.completed_pieces = max(source.completed_pieces,

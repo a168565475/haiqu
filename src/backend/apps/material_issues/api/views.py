@@ -1,3 +1,4 @@
+from decimal import Decimal
 from uuid import UUID, NAMESPACE_URL, uuid5
 from pathlib import Path
 
@@ -117,7 +118,16 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
 
     def retrieve(self, request, pk=None):
         issue = get_object_or_404(self.get_queryset(), pk=pk)
-        response = Response({"data": MaterialIssueReadSerializer(issue).data})
+        result = MaterialIssueReadSerializer(issue).data
+        if issue.status == MaterialIssueStatus.ISSUED:
+            from ..return_limits import with_returned_quantity
+            quantities = with_returned_quantity(issue.lines.all()).values_list("pk", "returned_issue_quantity")
+            returned = {str(line_id): quantity for line_id, quantity in quantities if quantity}
+            for row in result["lines"]:
+                if row["id"] in returned:
+                    amount = returned[row["id"]]
+                    row.update(returned_quantity=str(amount), net_issued_quantity=str(Decimal(row["issued_quantity"]) - amount))
+        response = Response({"data": result})
         response["ETag"] = etag_for_instance(issue)
         return response
 

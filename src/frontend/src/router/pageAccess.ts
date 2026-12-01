@@ -48,6 +48,7 @@ export function canOpenMenu(item: MenuItem, auth: PageAccessReader): boolean {
 
 // 仅约束独立页面；作业中的来源选择仍由各业务API授权，不继承其来源菜单的查看权。
 const pagePermissions: Record<string, string[]> = {
+  'material-return-new': ['material_issues.review_materialissue'],
   'products': ['products.view_productinformation'],
   'raw-materials': ['products.view_rawmaterialinformation'],
   'purchase-order-create': ['procurement.add_purchaseorder'],

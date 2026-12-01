@@ -5,7 +5,7 @@ from collections import defaultdict
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import F, Q, Sum
 from rest_framework.exceptions import ValidationError
 
 from apps.boms.component_parts import required_component_quantity
@@ -25,6 +25,7 @@ from .models import (
     OrderMaterialRequirement,
     RequirementContribution,
 )
+from .return_limits import with_returned_quantity
 
 
 REQUIREMENT_NAMESPACE = uuid.UUID("988256a2-1e48-4db2-9217-2c5b28464636")
@@ -112,8 +113,8 @@ def product_material_usage(product_line_id, requirement_ids, *, exclude_issue_id
         issue__product_line_id=product_line_id, issue__status__in=["ISSUED", "PENDING_REVIEW"])
     if exclude_issue_id:
         issues = issues.exclude(issue_id=exclude_issue_id, issue__status="PENDING_REVIEW")
-    for row in issues.values("requirement_id").annotate(
-        issued=Sum("issued_quantity", filter=Q(issue__status="ISSUED"), default=0),
+    for row in with_returned_quantity(issues).values("requirement_id").annotate(
+        issued=Sum(F("issued_quantity") - F("returned_issue_quantity"), filter=Q(issue__status="ISSUED"), default=0),
         pending=Sum("requested_quantity", filter=Q(issue__status="PENDING_REVIEW"), default=0),
     ):
         used[row["requirement_id"]] += row["issued"] + row["pending"]

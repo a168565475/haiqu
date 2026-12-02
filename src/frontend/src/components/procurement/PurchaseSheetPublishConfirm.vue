@@ -32,7 +32,7 @@ function close(): void {
       <div><dt>采购表编号</dt><dd class="publish-number"><span :title="sheetNumber">{{ sheetNumber || '—' }}</span><ElTag>V{{ version }}</ElTag></dd></div>
       <div><dt>供应商</dt><dd :title="supplierName">{{ supplierName || '—' }}</dd></div>
       <div><dt>合同模板</dt><dd :title="templateName">{{ templateName || '—' }}</dd></div>
-      <div><dt>采购金额</dt><dd class="publish-amount"><strong :title="amount">{{ amount }}</strong><span>共 {{ lineCount }} 项明细</span></dd></div>
+      <div><dt>采购记录金额</dt><dd class="publish-amount"><strong :title="amount">{{ amount }}</strong><span>共 {{ lineCount }} 项明细</span></dd></div>
     </dl>
     <div class="publish-notices">
       <div class="publish-lock-notice">

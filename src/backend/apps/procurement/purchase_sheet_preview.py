@@ -9,12 +9,9 @@ from zipfile import ZipFile
 
 from openpyxl import load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
-from openpyxl.utils import get_column_letter
-
+from .purchase_sheet_display_cells import sheet_dimensions
 from .purchase_sheet_xlsx import build_supplier_purchase_sheet_xlsx
 from .purchase_sheet_template_edits import original_template_terms
-from .fabric_purchase_sheet_template import FabricPurchaseSheetTemplateError, uses_fabric_contract_template
-from .original_purchase_sheet_templates import uses_original_purchase_contract_template
 
 
 def _color(color, default="#000000"):
@@ -54,24 +51,20 @@ def _display(value, number_format):
 
 
 def build_purchase_sheet_preview(sheet):
-    if not (uses_fabric_contract_template(sheet) or uses_original_purchase_contract_template(sheet)):
-        raise FabricPurchaseSheetTemplateError("该采购表未配置原版 Excel，继续使用现有编辑视图。")
     data = build_supplier_purchase_sheet_xlsx(sheet)
+    edits = sheet.content_snapshot.get("display_cells") or {}
     workbook = load_workbook(BytesIO(data), rich_text=True)
     try:
         ws = workbook.active
-        # 原件在打印区外留有格式单元格；不能把这些空列算进合同宽度。
-        last_column = max([cell.column for row in ws for cell in row if cell.value is not None] + [area.max_col for area in ws.merged_cells.ranges])
+        columns, heights = sheet_dimensions(ws, edits)
         with ZipFile(BytesIO(data)) as archive:
             root = ET.fromstring(archive.read("xl/worksheets/sheet1.xml"))
         ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-        cached = {cell.get("r"): cell.findtext("m:v", namespaces=ns) for cell in root.findall(".//m:c[m:f]", ns)}
-        columns = []
-        for index in range(1, last_column + 1):
-            dimension = next((dim for dim in ws.column_dimensions.values() if dim.min <= index <= dim.max), None)
-            width = dimension.width if dimension else ws.sheet_format.defaultColWidth or 8.43
-            columns.append(0 if dimension and dimension.hidden else int(width * 7 + 5))
-        heights = [0 if ws.row_dimensions[index].hidden else float(ws.row_dimensions[index].height or ws.sheet_format.defaultRowHeight or 15) * 4 / 3 for index in range(1, ws.max_row + 1)]
+        cached = {}
+        for cell in root.findall(".//m:c[m:f]", ns):
+            result = cell.findtext("m:v", namespaces=ns)
+            if result:
+                cached[cell.get("r")] = result if cell.get("t") == "e" else Decimal(result)
         merges, covered = {}, set()
         for merged in ws.merged_cells.ranges:
             merges[(merged.min_row, merged.min_col)] = (merged.max_row - merged.min_row + 1, merged.max_col - merged.min_col + 1)
@@ -84,9 +77,7 @@ def build_purchase_sheet_preview(sheet):
                     continue
                 cell = ws.cell(r, c)
                 row_span, col_span = merges.get((r, c), (1, 1))
-                value = cell.value
-                if cell.data_type == "f":
-                    value = Decimal(cached[cell.coordinate]) if cached.get(cell.coordinate) else ""
+                value = cached.get(cell.coordinate, "") if cell.data_type == "f" else cell.value
                 runs = ([{"text": str(part.text) if isinstance(part, TextBlock) else str(part), "style": _font(part.font) if isinstance(part, TextBlock) else {}} for part in value]
                         if isinstance(value, CellRichText) else [{"text": _display(value, cell.number_format), "style": {}}])
                 style = {
@@ -98,7 +89,9 @@ def build_purchase_sheet_preview(sheet):
                     "borderBottom": _border(cell.border.bottom), "borderLeft": _border(cell.border.left),
                     "backgroundColor": _color(cell.fill.fgColor, "transparent") if cell.fill.patternType == "solid" else "transparent",
                 }
-                cells.append({"address": f"{get_column_letter(c)}{r}", "rowspan": row_span, "colspan": col_span, "runs": runs, "style": style})
+                cells.append({"address": cell.coordinate, "rowspan": row_span, "colspan": col_span, "runs": runs, "style": style,
+                              "editable": bool(height and columns[c - 1]),
+                              "editValue": edits.get(cell.coordinate, _display(value, ""))})
             rows.append({"height": height, "cells": cells})
         images = []
         for picture in ws._images:

@@ -1250,7 +1250,7 @@ class SupplierPurchaseSheetViewSet(
         serializer.is_valid(raise_exception=True)
         sheet = update_supplier_purchase_sheet(
             sheet_id=current.pk,
-            content=serializer.validated_data["content"],
+            **serializer.validated_data,
             allowed_task_ids=self._accessible_task_ids(),
             actor_employee=getattr(request, "employee", None),
             request=request,
@@ -1283,10 +1283,11 @@ class SupplierPurchaseSheetViewSet(
                 raise ValidationError({"detail": "已发布合同只能预览正式内容。"})
             serializer = SupplierPurchaseSheetUpdateSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
-            # 与保存共用校验；仅复制内存对象，预览不会写入业务数据库。
-            normalized, _ = normalize_sheet_content(sheet, serializer.validated_data["content"])
             sheet = copy(sheet)
-            sheet.content_snapshot = normalized
+            if "display_cells" in serializer.validated_data:
+                sheet.content_snapshot = {**sheet.content_snapshot, "display_cells": serializer.validated_data["display_cells"]}
+            else:
+                sheet.content_snapshot, _ = normalize_sheet_content(sheet, serializer.validated_data["content"])
         try:
             return Response({"data": build_purchase_sheet_preview(sheet)})
         except FabricPurchaseSheetTemplateError as exc:

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, watchEffect } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { completePurchaseGroup, deletePurchaseGroup, fetchVersionedPurchaseGroup } from '@/api/purchaseGroups'
@@ -37,7 +37,18 @@ function startBatch(groupId: string, sessionId?: string) {
 }
 const group = ref<PurchaseGroup | null>(null)
 const localDrafts = usePurchaseBatchDraft(() => group.value!.id)
-const unfinishedSession = computed(() => !packaging.value && group.value ? localDrafts.read()[0]?.sessionId : undefined)
+const unfinishedSession = ref<string>()
+let draftExpiryTimer: number | undefined
+function refreshUnfinishedSession() {
+  window.clearTimeout(draftExpiryTimer)
+  const draft = !packaging.value && group.value ? localDrafts.read()[0] : undefined
+  unfinishedSession.value = draft?.sessionId
+  if (draft?.expiresAt) {
+    draftExpiryTimer = window.setTimeout(refreshUnfinishedSession, Math.max(0, draft.expiresAt - Date.now()))
+  }
+  return draft?.sessionId
+}
+watchEffect(refreshUnfinishedSession)
 const groupEtag = ref('')
 const loading = ref(false)
 const errorMessage = ref('')
@@ -201,7 +212,7 @@ watch([() => route.params.id, packaging], () => {
   completionRemark.value = ''
   void load()
 }, { immediate: true })
-onBeforeUnmount(() => { version++ })
+onBeforeUnmount(() => { version++; window.clearTimeout(draftExpiryTimer) })
 </script>
 
 <template>
@@ -214,7 +225,7 @@ onBeforeUnmount(() => { version++ })
       <ElButton v-if="group?.combined_into_group_id" data-testid="open-combined-group" type="primary" @click="router.push({ name: detailRouteName, params: { id: group.combined_into_group_id } })">打开合并采购需求</ElButton>
       <template v-else-if="group && canAdd">
         <ElButton v-if="unfinishedSession" :disabled="!group.progress.line_count || group.progress.status === 'UNKNOWN' || deleting" @click="startBatch(group.id, createClientUuid())">另开新批次</ElButton>
-        <ElButton data-testid="purchase-group-add-batch" type="primary" :disabled="!group.progress.line_count || group.progress.status === 'UNKNOWN' || deleting" @click="startBatch(group.id, unfinishedSession)">{{ unfinishedSession ? '继续填写采购批次' : '新增采购批次' }}</ElButton>
+        <ElButton data-testid="purchase-group-add-batch" type="primary" :disabled="!group.progress.line_count || group.progress.status === 'UNKNOWN' || deleting" @click="startBatch(group.id, refreshUnfinishedSession())">{{ unfinishedSession ? '继续填写采购批次' : '新增采购批次' }}</ElButton>
       </template>
     </div></header>
     <ElAlert v-if="!canView" title="当前账号无权查看采购需求。" type="warning" :closable="false" />

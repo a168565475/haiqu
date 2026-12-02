@@ -29,6 +29,9 @@ export interface PurchaseBatchDraft {
   rows: { id: string; remaining: string | null; inputs: BatchInputs }[]
 }
 
+const draftLifetime = 5 * 60 * 60 * 1000
+type StoredDraft = PurchaseBatchDraft & { expiresAt: number }
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -53,33 +56,49 @@ export function usePurchaseBatchDraft(groupId: () => string) {
   const storage = useIdentityOwnedStorage({
     storage: 'local', key: uid => `purchase-batch-drafts:v1:${uid}:${groupId()}`,
   })
-  function read(): PurchaseBatchDraft[] {
+  function persist(drafts: StoredDraft[], previous: string | null) {
+    if (drafts.length) storage.write(JSON.stringify(drafts))
+    else if (previous !== null) storage.removeIfUnchanged(previous)
+  }
+  function read(): StoredDraft[] {
     if (!storage.isCurrent()) return []
     try {
       const raw = storage.read()
       if (!raw) return []
       const drafts = JSON.parse(raw)
       if (!Array.isArray(drafts)) throw new Error('草稿格式错误')
-      return drafts.filter(validDraft)
+      const now = Date.now()
+      const live: StoredDraft[] = []
+      let migrated = false
+      for (const item of drafts) {
+        if (!validDraft(item)) continue
+        if (!('expiresAt' in item)) {
+          // 旧草稿没有修改时间，首次读取时给它一个完整的续填期限。
+          live.push({ ...item, expiresAt: now + draftLifetime })
+          migrated = true
+        } else if (typeof item.expiresAt === 'number' && Number.isFinite(item.expiresAt) && item.expiresAt > now) {
+          live.push({ ...item, expiresAt: item.expiresAt })
+        }
+      }
+      if (migrated || live.length !== drafts.length) persist(live, raw)
+      return live
     } catch {
       ElMessage.warning('无法读取此浏览器的采购填写记录。')
       return []
     }
   }
   function save(sessionId: string, draft: PurchaseBatchDraft | null) {
-    if (!storage.isCurrent()) return
+    if (!storage.isCurrent()) return false
     const drafts = read()
     const remaining = drafts.filter(item => item.sessionId !== sessionId)
-    if (draft) remaining.unshift(draft)
-    else if (remaining.length === drafts.length) return
+    if (draft) remaining.unshift({ ...draft, expiresAt: Date.now() + draftLifetime })
+    else if (remaining.length === drafts.length) return true
     try {
-      if (remaining.length) storage.write(JSON.stringify(remaining))
-      else {
-        const raw = storage.read()
-        if (raw !== null) storage.removeIfUnchanged(raw)
-      }
+      persist(remaining, storage.read())
+      return true
     } catch {
       ElMessage.warning('此浏览器未能保存采购填写进度。')
+      return false
     }
   }
   return { read, save, isCurrent: storage.isCurrent }

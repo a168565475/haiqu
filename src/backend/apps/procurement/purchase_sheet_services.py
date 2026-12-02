@@ -598,8 +598,9 @@ def normalize_sheet_content(sheet, raw_content, *, for_publish=False):
     template_edits = raw_content.get("original_template_edits", current.get("original_template_edits", []))
     if not isinstance(template_edits, list) or any(not isinstance(key, str) or key not in EDITABLE_TEMPLATE_FIELDS for key in template_edits):
         raise ValidationError({"original_template_edits": "原版合同编辑字段不正确。"})
-    return {
+    normalized = {
         "original_template_edits": list(dict.fromkeys(template_edits)),
+        **({"display_cells": current["display_cells"]} if current.get("display_cells") else {}),
         "title": _string(raw_content.get("title"), field_name="title", max_length=150, allow_blank=not for_publish),
         "sheet_number": sheet.sheet_number,
         "purchase_date": _date_text(raw_content.get("purchase_date"), field_name="purchase_date", allow_blank=not for_publish),
@@ -621,7 +622,15 @@ def normalize_sheet_content(sheet, raw_content, *, for_publish=False):
         "lines": normalized_lines,
         'schema_version': 3 if any(row.get('measurement_kind') == 'PIPE_WEIGHT' for row in normalized_lines) else (2 if any(row.get('measurement_kind') == 'PIPE' for row in normalized_lines) else 1),
         "total_amount": format(total, "f") if total is not None else None,
-    }, total
+    }
+    if current.get("display_cells") and normalized != current:
+        from .fabric_purchase_sheet_template import FabricPurchaseSheetTemplateError
+        from .purchase_sheet_xlsx import relocate_sheet_display_cells
+        try:
+            normalized["display_cells"] = relocate_sheet_display_cells(sheet, normalized)
+        except FabricPurchaseSheetTemplateError as exc:
+            raise ValidationError({"display_cells": str(exc)}) from exc
+    return normalized, total
 
 
 def active_purchase_sheet_template_versions():
@@ -739,7 +748,7 @@ def generate_supplier_purchase_sheets(*, order_id, assignments, allowed_task_ids
 
 
 @transaction.atomic
-def update_supplier_purchase_sheet(*, sheet_id, content, allowed_task_ids, actor_employee, request):
+def update_supplier_purchase_sheet(*, sheet_id, allowed_task_ids, actor_employee, request, content=None, display_cells=None):
     sheet = (
         SupplierPurchaseSheet.objects.select_for_update(of=("self",))
         .filter(_sheet_access_filter(allowed_task_ids, request), pk=sheet_id, archived_at__isnull=True, is_current=True)
@@ -751,11 +760,22 @@ def update_supplier_purchase_sheet(*, sheet_id, content, allowed_task_ids, actor
         raise Conflict("已发布采购表只读；如需修改，请先创建新版本。")
     require_matching_etag(request, sheet)
     before = sheet_snapshot(sheet)
-    normalized, total = normalize_sheet_content(sheet, content, for_publish=False)
-    sheet.content_snapshot = normalized
-    sheet.total_amount = total
+    fields = ["content_snapshot", "updated_by_employee", "updated_at"]
+    if display_cells is not None:
+        # 成本查询使用结构化金额；供应商看到的改单只保存在本版本的单元格中。
+        sheet.content_snapshot = {**sheet.content_snapshot, "display_cells": display_cells}
+    else:
+        sheet.content_snapshot, sheet.total_amount = normalize_sheet_content(sheet, content)
+        fields.append("total_amount")
+    if sheet.content_snapshot.get("display_cells"):
+        from .fabric_purchase_sheet_template import FabricPurchaseSheetTemplateError
+        from .purchase_sheet_xlsx import build_supplier_purchase_sheet_xlsx
+        try:
+            build_supplier_purchase_sheet_xlsx(sheet)
+        except FabricPurchaseSheetTemplateError as exc:
+            raise ValidationError({"display_cells": str(exc)}) from exc
     sheet.updated_by_employee = actor_employee
-    sheet.save(update_fields=["content_snapshot", "total_amount", "updated_by_employee", "updated_at"])
+    sheet.save(update_fields=fields)
     context_type, context_id = _sheet_context(sheet)
     write_audit_log(
         object_type="SUPPLIER_PURCHASE_SHEET",

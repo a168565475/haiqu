@@ -439,7 +439,7 @@ export interface SupplierPurchaseSheetLine {
 
 export interface PurchaseSheetPreview {
   columns: number[]
-  rows: { height: number; cells: { address: string; rowspan: number; colspan: number; runs: { text: string; style: Record<string, string> }[]; style: Record<string, string> }[] }[]
+  rows: { height: number; cells: { address: string; rowspan: number; colspan: number; editable: boolean; editValue: string; runs: { text: string; style: Record<string, string> }[]; style: Record<string, string> }[] }[]
   images: { src: string; left: number; top: number; width: number; height: number }[]
   width: number
   height: number
@@ -448,6 +448,7 @@ export interface PurchaseSheetPreview {
 }
 
 export interface SupplierPurchaseSheetContent {
+  display_cells?: Record<string, string>
   original_template_edits?: string[]
   title: string
   sheet_number: string

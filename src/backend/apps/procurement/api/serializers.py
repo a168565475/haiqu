@@ -730,7 +730,23 @@ class SupplierPurchaseSheetSerializer(serializers.ModelSerializer):
 
 
 class SupplierPurchaseSheetUpdateSerializer(serializers.Serializer):
-    content = serializers.JSONField()
+    content = serializers.JSONField(required=False)
+    display_cells = serializers.DictField(required=False, help_text="本版采购表的 Excel 单元格地址及显示文字；发送完整映射，空对象恢复原表。")
+
+    def validate(self, attrs):
+        if ("content" in attrs) == ("display_cells" in attrs):
+            raise serializers.ValidationError("请单独保存采购表显示内容或基础资料。")
+        return attrs
+
+    def validate_display_cells(self, values):
+        for address, text in values.items():
+            if not re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]{0,6}", address):
+                raise serializers.ValidationError("单元格地址无效。")
+            if not isinstance(text, str) or re.search(r"[^\x09\x0A\x0D\x20-\uD7FF\uE000-\uFFFD\U00010000-\U0010FFFF]", text):
+                raise serializers.ValidationError(f"{address} 必须是有效的表格文字。")
+            if len(text.encode("utf-16-le")) // 2 > 32767:
+                raise serializers.ValidationError(f"{address} 的内容超过 Excel 单元格长度限制。")
+        return values
 
     def validate_content(self, value):
         if not isinstance(value, dict):

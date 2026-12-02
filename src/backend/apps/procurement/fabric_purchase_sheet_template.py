@@ -233,7 +233,7 @@ def _numeric_style(styles, cell, value, cache, suffix=""):
             raise FabricPurchaseSheetTemplateError("布面原版数字样式缺失。")
         matching = next((item.get("numFmtId") for item in formats if item.get("formatCode") == code), None)
         if matching is None:
-            matching = str(max(163, *(int(item.get("numFmtId")) for item in formats)) + 1)
+            matching = str(max([163, *(int(item.get("numFmtId")) for item in formats)]) + 1)
             ET.SubElement(formats, f"{{{MAIN}}}numFmt", {"numFmtId": matching, "formatCode": code})
             formats.set("count", str(len(formats)))
         style = deepcopy(xfs[base_index])

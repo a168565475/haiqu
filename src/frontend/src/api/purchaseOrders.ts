@@ -239,6 +239,14 @@ export async function saveSupplierPurchaseSheet(
   ))
 }
 
+export async function saveSupplierPurchaseSheetDisplay(
+  id: string, displayCells: Record<string, string>, etag: string,
+): Promise<VersionedSupplierPurchaseSheet> {
+  return versionedSheet(await apiClient.patch<DataResponse<SupplierPurchaseSheet>>(
+    `${sheetBasePath}${id}/`, { display_cells: displayCells }, { headers: { 'If-Match': etag } },
+  ))
+}
+
 export async function publishSupplierPurchaseSheet(id: string, etag: string): Promise<VersionedSupplierPurchaseSheet> {
   return versionedSheet(await apiClient.post<DataResponse<SupplierPurchaseSheet>>(
     `${sheetBasePath}${id}/publish/`,

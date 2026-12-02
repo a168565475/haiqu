@@ -10,10 +10,10 @@ from apps.files.models import is_file_scan_usable
 from openpyxl import Workbook
 from openpyxl.drawing.image import Image as ExcelImage
 from openpyxl.styles import Alignment, Border, Font, Side
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import coordinate_to_tuple, get_column_letter
 from openpyxl.worksheet.page import PageMargins
 
-from .fabric_purchase_sheet_template import build_fabric_purchase_sheet_xlsx, uses_fabric_contract_template
+from .fabric_purchase_sheet_template import FabricPurchaseSheetTemplateError, build_fabric_purchase_sheet_xlsx, uses_fabric_contract_template
 from .original_purchase_sheet_templates import build_original_purchase_contract_xlsx, uses_original_purchase_contract_template
 from .purchase_sheet_pdf import _contract_date, _structured_sections
 from .purchase_sheet_line_display import purchase_sheet_line_display
@@ -100,13 +100,24 @@ def _text_chunks(value, width, *, max_lines=24):
     return chunks
 
 
-def _merge_text(ws, row, column_count, text, *, height=26, bold=False, center=False, font=None):
+def _collect_rows(owners, block, count):
+    """保存基础资料时只计算行归属，跳过图片、样式和 XLSX 序列化。"""
+    if owners is None:
+        return False
+    owners.extend((block, continuation) for continuation in range(count))
+    return True
+
+
+def _merge_text(ws, row, column_count, text, *, height=26, bold=False, center=False, font=None, owners=None, block=None):
     font = font or (BOLD_FONT if bold else BODY_FONT)
     width = sum(ws.column_dimensions[get_column_letter(column)].width for column in range(1, column_count + 1))
     leading = float(font.sz) * 1.4
-    for chunk, count in _text_chunks(text, width * 10 / float(font.sz), max_lines=int(380 / leading)):
+    parts = _text_chunks(text, width * 10 / float(font.sz), max_lines=int(380 / leading))
+    if _collect_rows(owners, block, len(parts)):
+        return row + len(parts)
+    for chunk, count in parts:
         ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=column_count)
-        ws.cell(row=row, column=1, value=chunk)
+        ws.cell(row=row, column=1, value=chunk).data_type = "s"
         _style_range(ws, row, row, 1, column_count, bold=bold, center=center)
         ws.cell(row=row, column=1).font = font
         ws.row_dimensions[row].height = max(height, count * leading + 12)
@@ -157,26 +168,32 @@ def _add_image(ws, image_path, anchor, *, width=140, height=98):
     return True
 
 
-def _write_detail_rows(ws, sheet, content, layout, config, start_row):
+def _write_detail_rows(ws, sheet, content, layout, config, start_row, owners=None):
     line_images = {
         str(item.source_purchase_order_line_id): item.image_file
         for item in sheet.line_images.select_related("image_file").all()
-    } if content.get("show_image", True) else {}
+    } if owners is None and content.get("show_image", True) else {}
     lines = list(content.get("lines") or [])
     order = content.get("order") or {}
     actual_weight = content.get("settlement_mode") == "ACTUAL_WEIGHT"
     row = start_row
     if not lines:
-        return lines, line_images, _merge_text(ws, row, 7, "暂无采购明细", center=True)
+        return lines, line_images, _merge_text(ws, row, 7, "暂无采购明细", center=True, owners=owners, block="empty")
     for index, line in enumerate(lines, start=1):
         values = _line_values(layout, line, index, "", actual_weight, order.get("source_type") == "SAMPLE")
         parts = [_text_chunks(value, width) for value, width in zip(values, config["widths"])]
-        for continuation in range(max(len(part) for part in parts)):
+        row_count = max(len(part) for part in parts)
+        if _collect_rows(owners, ("line", line.get("source_purchase_order_line_id")), row_count):
+            row += row_count
+            continue
+        for continuation in range(row_count):
             height = 1
             for column, part in enumerate(parts, 1):
                 if continuation < len(part):
                     value, count = part[continuation]
-                    ws.cell(row=row, column=column, value=value)
+                    cell = ws.cell(row=row, column=column, value=value)
+                    if isinstance(value, str):
+                        cell.data_type = "s"
                     height = max(height, count)
             _style_range(ws, row, row, 1, 7)
             for column in (4, 5, 6, 7):
@@ -199,10 +216,13 @@ def _write_detail_rows(ws, sheet, content, layout, config, start_row):
     return lines, line_images, row
 
 
-def _write_total_and_note(ws, content, layout, config, row, lines, line_images, *, detail_start=6):
+def _write_total_and_note(ws, content, layout, config, row, lines, line_images, *, detail_start=6, owners=None):
     start_row = row
     note = f"备注：\n{_text(content.get('remark'), '')}\n税率 {_text(content.get('tax_rate'), '13')}% · 运费由{_text(content.get('freight_bearer'))}承担"
-    for chunk, count in _text_chunks(note, sum(config["widths"][2:5])):
+    parts = _text_chunks(note, sum(config["widths"][2:5]))
+    if _collect_rows(owners, "total", len(parts)):
+        return row + len(parts)
+    for chunk, count in parts:
         _style_range(ws, row, row, 1, 7)
         ws.merge_cells(start_row=row, start_column=3, end_row=row, end_column=5)
         ws.cell(row=row, column=3, value=chunk)
@@ -232,13 +252,15 @@ def _write_total_and_note(ws, content, layout, config, row, lines, line_images, 
     return row
 
 
-def _write_sections_and_signature(ws, sheet, content, start_row, column_count):
+def _write_sections_and_signature(ws, sheet, content, start_row, column_count, owners=None):
     row = start_row
     for label, value in _structured_sections(content):
-        row = _merge_text(ws, row, column_count, label, bold=True)
+        row = _merge_text(ws, row, column_count, label, bold=True, owners=owners, block=("heading", label))
         text = "\n".join(f"{index}. {_text(item)}" for index, item in enumerate(value, 1)) if isinstance(value, list) else _text(value)
-        row = _merge_text(ws, row, column_count, text)
+        row = _merge_text(ws, row, column_count, text, owners=owners, block=("clause", label))
 
+    if _collect_rows(owners, "signature", 3):
+        return row + 2
     for offset, height in enumerate((26, 64, 26)):
         _style_range(ws, row + offset, row + offset, 1, 7)
         ws.merge_cells(start_row=row + offset, start_column=1, end_row=row + offset, end_column=3)
@@ -254,12 +276,20 @@ def _write_sections_and_signature(ws, sheet, content, start_row, column_count):
 
 
 def build_supplier_purchase_sheet_xlsx(sheet):
+    from .purchase_sheet_display_cells import apply_display_cells
     from .purchase_sheet_template_edits import apply_original_template_edits
-    if uses_fabric_contract_template(sheet):
-        return apply_original_template_edits(build_fabric_purchase_sheet_xlsx(sheet), sheet.content_snapshot)
-    if uses_original_purchase_contract_template(sheet):
-        return apply_original_template_edits(build_original_purchase_contract_xlsx(sheet), sheet.content_snapshot)
     content = sheet.content_snapshot if isinstance(sheet.content_snapshot, dict) else {}
+    edits = content.get("display_cells") or {}
+    if uses_fabric_contract_template(sheet):
+        data = apply_original_template_edits(build_fabric_purchase_sheet_xlsx(sheet), content)
+    elif uses_original_purchase_contract_template(sheet):
+        data = apply_original_template_edits(build_original_purchase_contract_xlsx(sheet), content)
+    else:
+        return apply_display_cells(_build_generic_sheet(sheet, content), edits, fill_formula_caches=True)
+    return apply_display_cells(data, edits)
+
+
+def _build_generic_sheet(sheet, content, *, owners=None):
     config = _layout_config()
     workbook = Workbook()
     worksheet = workbook.active
@@ -271,21 +301,25 @@ def build_supplier_purchase_sheet_xlsx(sheet):
     buyer, seller, order = (content.get(key) or {} for key in ("buyer", "seller", "order"))
     order_number = _text(order.get("source_number") if order.get("source_type") == "SAMPLE" else order.get("production_task_number"))
     title = f"{_text(content.get('title'), '购销合同')}　（订单编号  {order_number}）"
-    row = _merge_text(worksheet, 1, 7, title, height=38, center=True, font=TITLE_FONT)
+    row = _merge_text(worksheet, 1, 7, title, height=38, center=True, font=TITLE_FONT, owners=owners, block="title")
     party = f"采购单号：{_text(sheet.sheet_number)}\n甲方（采购方）：{_text(buyer.get('name'))}\n乙方（供货方）：{_text(seller.get('name'))}"
-    row = _merge_text(worksheet, row, 7, party, height=56)
+    row = _merge_text(worksheet, row, 7, party, height=56, owners=owners, block="parties")
     legal = "根据《中华人民共和国民法典》《中华人民共和国产品质量法》等国家和地方政府部门有关法律法规，双方经过充分友好协商，本着诚实守信的原则，就采购方向供货方购买产品一事，达成以下约定："
-    row = _merge_text(worksheet, row, 7, legal, height=46)
-    row = _merge_text(worksheet, row, 7, "一、采购产品名称、规格、数量、单价及金额", bold=True)
-    for column, header in enumerate(config["headers"], start=1):
-        worksheet.cell(row=row, column=column, value=header)
-    _style_range(worksheet, row, row, 1, 7, bold=True, center=True)
-    worksheet.row_dimensions[row].height = 40
-    worksheet.print_title_rows = f"{row}:{row}"
+    row = _merge_text(worksheet, row, 7, legal, height=46, owners=owners, block="legal")
+    row = _merge_text(worksheet, row, 7, "一、采购产品名称、规格、数量、单价及金额", bold=True, owners=owners, block="goods")
+    if not _collect_rows(owners, "columns", 1):
+        for column, header in enumerate(config["headers"], start=1):
+            worksheet.cell(row=row, column=column, value=header)
+        _style_range(worksheet, row, row, 1, 7, bold=True, center=True)
+        worksheet.row_dimensions[row].height = 40
+        worksheet.print_title_rows = f"{row}:{row}"
     detail_start = row + 1
-    lines, images, total_row = _write_detail_rows(worksheet, sheet, content, "CONTRACT", config, detail_start)
-    section_start = _write_total_and_note(worksheet, content, "CONTRACT", config, total_row, lines, images, detail_start=detail_start)
-    final_row = _write_sections_and_signature(worksheet, sheet, content, section_start, 7)
+    lines, images, total_row = _write_detail_rows(worksheet, sheet, content, "CONTRACT", config, detail_start, owners)
+    section_start = _write_total_and_note(worksheet, content, "CONTRACT", config, total_row, lines, images, detail_start=detail_start, owners=owners)
+    final_row = _write_sections_and_signature(worksheet, sheet, content, section_start, 7, owners)
+    if owners is not None:
+        workbook.close()
+        return
 
     worksheet.print_area = f"A1:G{final_row}"
     worksheet.page_setup.orientation = "portrait"
@@ -298,3 +332,42 @@ def build_supplier_purchase_sheet_xlsx(sheet):
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()
+
+
+def relocate_sheet_display_cells(sheet, new_content):
+    previous = sheet.content_snapshot
+    edits = previous["display_cells"]
+    original = uses_fabric_contract_template(sheet) or uses_original_purchase_contract_template(sheet)
+    if original:
+        # 五份原版均从第 6 行起，每条明细占一行。调换明细时整表的合并格仍属于表头。
+        old_rows = [line["source_purchase_order_line_id"] for line in previous["lines"]]
+        new_rows = [line["source_purchase_order_line_id"] for line in new_content["lines"]]
+        first = 6
+        fixed = {"FABRIC": "G6", "PLASTIC_PART": "A6"}.get(sheet.template_version.template.template_code)
+    else:
+        old_rows, new_rows = [], []
+        _build_generic_sheet(sheet, previous, owners=old_rows)
+        _build_generic_sheet(sheet, new_content, owners=new_rows)
+        first, fixed = 1, None
+    if old_rows == new_rows:
+        return edits
+    positions = {owner: row for row, owner in enumerate(new_rows, first)}
+    result = {}
+    missing = []
+    for source, value in edits.items():
+        address = source
+        row, col = coordinate_to_tuple(source)
+        offset = row - first
+        if address != fixed and 0 <= offset < len(old_rows):
+            new_row = positions.get(old_rows[offset])
+            if new_row is None:
+                missing.append(address)
+                continue
+            address = f"{get_column_letter(col)}{new_row}"
+        if address in result:
+            raise FabricPurchaseSheetTemplateError(f"两项手填内容会落在同一格 {address}，请先核对并恢复 {source} 的原值。")
+        result[address] = value
+    if missing:
+        cells = "、".join(missing)
+        raise FabricPurchaseSheetTemplateError(f"基础资料变更会移除已手填的续行（{cells}）。请先将需要保留的文字移至其他格，并恢复这些单元格原值。")
+    return result

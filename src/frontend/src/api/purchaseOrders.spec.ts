@@ -21,6 +21,7 @@ import {
   generatePurchaseSheets,
   ensureDefaultPurchaseSheets,
   saveSupplierPurchaseSheet,
+  saveSupplierPurchaseSheetDisplay,
   updatePurchaseContractTemplate,
   updatePurchaseOrder,
   uploadSupplierPurchaseSheetSealImage,
@@ -319,6 +320,15 @@ describe('采购订单 API', () => {
       { content },
       { headers: { 'If-Match': '"sheet-v1"' } },
     )
+  })
+
+  it('采购表内的修改只提交单元格文字和版本', async () => {
+    mockedPatch.mockResolvedValueOnce({ data: { data: { id: 'sheet-1' } }, headers: { etag: '"sheet-v2"' } })
+    const cells = { G6: '190', A7: '' }
+    const saved = await saveSupplierPurchaseSheetDisplay('sheet-1', cells, '"sheet-v1"')
+    expect(saved.etag).toBe('"sheet-v2"')
+    expect(mockedPatch).toHaveBeenCalledWith('/api/v1/supplier-purchase-sheets/sheet-1/',
+      { display_cells: cells }, { headers: { 'If-Match': '"sheet-v1"' } })
   })
 
   it('供应商采购表筛选项使用采购表专用供应商接口', async () => {

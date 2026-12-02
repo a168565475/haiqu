@@ -32,7 +32,7 @@ from apps.production_tasks.models import (
 )
 from apps.reference_data.models import Currency, ProductCategory, ProductColor, ProductionUnit, ReferenceStatus
 
-from ..models import PurchaseOrder, Supplier, SupplierPurchaseSheet, SupplierPurchaseSheetSealImage
+from ..models import PurchaseContractTemplate, PurchaseContractTemplateVersion, PurchaseOrder, Supplier, SupplierPurchaseSheet, SupplierPurchaseSheetSealImage
 
 
 class PurchaseOrderApiTests(APITestCase):
@@ -259,10 +259,20 @@ class PurchaseOrderApiTests(APITestCase):
             "lines": lines,
         }
 
-    def create_generated_supplier_sheet(self, suffix):
+    def create_generated_supplier_sheet(self, suffix, *, template_code=None):
         task = self.make_task(suffix)
         product_line = self.make_product_line(task)
-        self.make_bom(product_line, section_type=BomSectionType.ACCESSORY, budget_quantity="12")
+        if template_code == "FABRIC":
+            unit, _ = ProductionUnit.objects.get_or_create(unit_name="米", catalog_owner=None, defaults={"unit_code": "QA-DISPLAY-M"})
+            fabric = RawMaterialInformation.objects.create(
+                material_number=f"DISPLAY-{suffix}", item_type="MATERIAL", material_name="测试布", unit=unit,
+                category=self.inventory_material.category, specification="600D", warehouse_number="QA", warehouse_name="面料仓",
+            )
+            _, line = self.make_bom(product_line, section_type=BomSectionType.FABRIC, unit="米", total_purchase_quantity="12")
+            line.raw_values = {"source_inventory_material_id": str(fabric.pk)}
+            line.save(update_fields=["raw_values"])
+        else:
+            self.make_bom(product_line, section_type=BomSectionType.ACCESSORY, budget_quantity="12")
         source_data = self.get_source(task).data["data"]
         payload = self.create_payload(
             task,
@@ -280,12 +290,14 @@ class PurchaseOrderApiTests(APITestCase):
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         options = self.client.get(f"/api/v1/purchase-orders/{order_id}/sheet-options/")
         self.assertEqual(options.status_code, 200, options.data)
+        templates = options.data["data"]["templates"]
+        template = next(item for item in templates if template_code is None or item["template_code"] == template_code)
         generated = self.client.post(
             f"/api/v1/purchase-orders/{order_id}/generate-sheets/",
             {
                 "assignments": [{
                     "supplier_id": str(self.supplier.pk),
-                    "template_version_id": options.data["data"]["templates"][0]["version_id"],
+                    "template_version_id": template["version_id"],
                 }]
             },
             format="json",
@@ -294,6 +306,96 @@ class PurchaseOrderApiTests(APITestCase):
         return SupplierPurchaseSheet.objects.select_related("purchase_order", "template_version").get(
             pk=generated.data["data"][0]["id"]
         )
+
+    def test_sheet_display_cells_survive_publish_download_and_new_version_without_changing_purchase(self):
+        generic = PurchaseContractTemplate.objects.create(template_code="DISPLAY_GENERIC", template_name="通用合同测试", status="ACTIVE")
+        PurchaseContractTemplateVersion.objects.create(template=generic, version_number=1)
+        for code, quantity, amount, total in (("FABRIC", "D6", "F6", "F7"), ("DISPLAY_GENERIC", "E6", "G6", "G7")):
+            with self.subTest(template=code):
+                sheet = self.create_generated_supplier_sheet(code.replace("_", ""), template_code=code)
+                url = f"/api/v1/supplier-purchase-sheets/{sheet.pk}/"
+                original = deepcopy(sheet.content_snapshot)
+                source_line = sheet.purchase_order.lines.get()
+                self.assertEqual(original["lines"][0]["source_purchase_order_line_id"], str(source_line.pk))
+                original_amount = sheet.total_amount
+                original_qty = source_line.actual_purchase_quantity
+                edits = {"A1": "=1+1", "A6": "", quantity: "75", amount: "88.50", total: "123.45"}
+                etag = self.client.get(url)["ETag"]
+                saved = self.client.patch(url, {"display_cells": edits}, format="json", HTTP_IF_MATCH=etag)
+                self.assertEqual(saved.status_code, 200, saved.data)
+                reopened = self.client.get(url)
+                self.assertEqual(reopened.data["data"]["content_snapshot"], {**original, "display_cells": edits})
+                stale = self.client.patch(url, {"display_cells": {}}, format="json", HTTP_IF_MATCH=etag)
+                self.assertEqual(stale.status_code, 412, stale.data)
+                published = self.client.post(url + "publish/", {}, format="json", HTTP_IF_MATCH=reopened["ETag"])
+                self.assertEqual(published.status_code, 200, published.data)
+                sheet.refresh_from_db()
+                self.assertEqual(sheet.content_snapshot["display_cells"], edits)
+                self.assertEqual(sheet.content_snapshot["lines"][0]["amount"], original["lines"][0]["amount"])
+                self.assertEqual(sheet.total_amount, original_amount)
+                source_line.refresh_from_db()
+                self.assertEqual((source_line.actual_purchase_quantity, source_line.amount), (original_qty, original_amount))
+
+                download = self.client.get(url + "download-xlsx/")
+                self.assertEqual(download.status_code, 200)
+                workbook = load_workbook(BytesIO(download.content))
+                try:
+                    ws = workbook.active
+                    self.assertEqual((ws["A1"].value, ws["A1"].data_type), ("=1+1", "s"))
+                    self.assertIn(ws["A6"].value, (None, ""))
+                    self.assertEqual([ws[address].value for address in (quantity, amount, total)], [75, 88.5, 123.45])
+                finally:
+                    workbook.close()
+                preview = self.client.get(url + "preview/")
+                self.assertEqual(preview.status_code, 200, preview.data)
+                cells = {c["address"]: "".join(r["text"] for r in c["runs"]) for row in preview.data["data"]["rows"] for c in row["cells"]}
+                self.assertEqual((cells["A1"], cells["A6"], cells[amount], cells[total]), ("=1+1", "", "88.5", "123.45"))
+
+                new = self.client.post(url + "new-version/", {}, format="json", HTTP_IF_MATCH=published["ETag"])
+                self.assertEqual(new.status_code, 201, new.data)
+                self.assertEqual(new.data["data"]["content_snapshot"]["display_cells"], edits)
+                new_url = f"/api/v1/supplier-purchase-sheets/{new.data['data']['id']}/"
+                cleared = self.client.patch(new_url, {"display_cells": {}}, format="json", HTTP_IF_MATCH=new["ETag"])
+                self.assertEqual(cleared.status_code, 200, cleared.data)
+                self.assertFalse(cleared.data["data"]["content_snapshot"].get("display_cells"))
+                self.assertEqual(self.client.get(url).data["data"]["content_snapshot"]["display_cells"], edits)
+
+    def test_sheet_display_cells_validate_coordinates_strings_and_permissions(self):
+        sheet = self.create_generated_supplier_sheet("DISPLAYRULE", template_code="FABRIC")
+        url = f"/api/v1/supplier-purchase-sheets/{sheet.pk}/"
+        etag = self.client.get(url)["ETag"]
+        for payload in ({"display_cells": {"A1": 7}}, {"display_cells": {"A0": "文字"}},
+                        {"display_cells": {"XFD1048576": "越界"}}, {"display_cells": {"B1": "合并内部"}},
+                        {"display_cells": {"A1": "标题"}, "content": sheet.content_snapshot}):
+            with self.subTest(payload=tuple(payload)):
+                invalid = self.client.patch(url, payload, format="json", HTTP_IF_MATCH=etag)
+                self.assertEqual(invalid.status_code, 400, invalid.data)
+        self.user.user_permissions.clear()
+        self.client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
+        denied = self.client.patch(url, {"display_cells": {"A1": "标题"}}, format="json", HTTP_IF_MATCH=etag)
+        self.assertEqual(denied.status_code, 403, denied.data)
+        sheet.refresh_from_db()
+        self.assertFalse(sheet.content_snapshot.get("display_cells"))
+
+    def test_blank_regular_and_merged_cells_can_be_filled_cleared_and_filled_again(self):
+        sheet = self.create_generated_supplier_sheet("DISPLAYBLANK", template_code="FABRIC")
+        url = f"/api/v1/supplier-purchase-sheets/{sheet.pk}/"
+        etag = self.client.get(url)["ETag"]
+        for value in (None, "第一次填", "", "重新填写"):
+            if value is not None:
+                edits = {"G7": value, "A17": value}
+                saved = self.client.patch(url, {"display_cells": edits}, format="json", HTTP_IF_MATCH=etag)
+                self.assertEqual(saved.status_code, 200, saved.data)
+                etag = saved["ETag"]
+                self.assertEqual(self.client.get(url).data["data"]["content_snapshot"]["display_cells"], edits)
+            preview = self.client.get(url + "preview/")
+            self.assertEqual(preview.status_code, 200, preview.data)
+            cells = {cell["address"]: cell for row in preview.data["data"]["rows"] for cell in row["cells"]}
+            self.assertEqual(cells["G7"]["colspan"], 1)
+            self.assertGreater(cells["A17"]["colspan"], 1)
+            for address in ("G7", "A17"):
+                self.assertTrue(cells[address]["editable"], address)
+                self.assertEqual("".join(run["text"] for run in cells[address]["runs"]), value or "", address)
 
     def test_source_and_options_return_contract_and_cny_default(self):
         task = self.make_task("SOURCE")

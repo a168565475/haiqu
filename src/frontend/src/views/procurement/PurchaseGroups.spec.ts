@@ -106,6 +106,68 @@ describe('普通采购批次离页续填', () => {
     state.draftUserId = 0
     localStorage.clear()
   })
+  describe('本机填写记录保留五小时', () => {
+    const hour = 60 * 60 * 1000
+    const draftKey = 'purchase-batch-drafts:v1:7:group-1'
+    function closePage() {
+      wrapper?.unmount()
+      wrapper = undefined
+    }
+    async function fillFirstPrice(value: string) {
+      wrapper = mount(PurchaseOrderFormView, { global: { plugins: [ElementPlus], stubs: { ElDatePicker: true } } })
+      await flushPromises()
+      await wrapper.get('[data-testid="purchase-line-unit-price"] input').setValue(value)
+    }
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+      vi.setSystemTime(new Date('2026-12-02T08:00:00+08:00'))
+    })
+    afterEach(() => { closePage(); vi.useRealTimers() })
+
+    it('从实际填写起算，查看和离开不续期，到期后再退出也不会恢复旧输入', async () => {
+      await fillFirstPrice(inputs.unit_price)
+      await vi.advanceTimersByTimeAsync(4 * hour)
+      closePage()
+      await vi.advanceTimersByTimeAsync(hour - 1)
+      const reopened = await mountPage(PurchaseOrderFormView)
+      expect(reopened.lines[0].unit_price).toBe(inputs.unit_price)
+      await vi.advanceTimersByTimeAsync(1)
+      closePage()
+      expect((await mountPage(PurchaseOrderFormView)).lines[0].unit_price).toBe('')
+      expect(localStorage.getItem(draftKey)).toBeNull()
+    })
+
+    it('再次修改会续满五小时，已打开的需求详情在新期限到达时切回新增批次', async () => {
+      await fillFirstPrice(inputs.unit_price)
+      closePage()
+      await vi.advanceTimersByTimeAsync(4 * hour)
+      await fillFirstPrice('3.80')
+      closePage()
+      await vi.advanceTimersByTimeAsync(5 * hour - 1)
+      expect((await mountPage(PurchaseOrderFormView)).lines[0].unit_price).toBe('3.80')
+      closePage()
+      await openDetail()
+      const action = () => wrapper!.get('[data-testid="purchase-group-add-batch"]').text()
+      expect(action()).toBe('继续填写采购批次')
+      await vi.advanceTimersByTimeAsync(1)
+      await wrapper!.vm.$nextTick()
+      expect(action()).toBe('新增采购批次')
+    })
+
+    it('无时间戳的旧草稿从首次读取起保留五小时，重复打开不延后', async () => {
+      localStorage.setItem(draftKey, JSON.stringify([{ sessionId, batchType: 'SUPPLEMENT', supplierCategory: null, rows: [] }]))
+      await vi.advanceTimersByTimeAsync(8 * hour)
+      await openDetail()
+      expect(wrapper!.get('[data-testid="purchase-group-add-batch"]').text()).toBe('继续填写采购批次')
+      closePage()
+      await vi.advanceTimersByTimeAsync(5 * hour - 1)
+      expect((await mountPage(PurchaseOrderFormView)).batchType).toBe('SUPPLEMENT')
+      closePage()
+      await vi.advanceTimersByTimeAsync(1)
+      expect((await mountPage(PurchaseOrderFormView)).batchType).toBe('NORMAL')
+      expect(localStorage.getItem(draftKey)).toBeNull()
+    })
+  })
   it('离开后从需求继续同批，恢复逐行填写和补料类型，成功保存后可新增空白批次', async () => {
     const vm = await mountPage(PurchaseOrderFormView)
     Object.assign(vm.lines[0], inputs)
@@ -853,7 +915,7 @@ describe('总单与批次页面契约', () => {
     expect(heading.get('strong').text()).toBe('SC-1')
     expect(heading.text()).toBe('新增采购批次SC-1')
   })
-  it('多 BOM 的采购批次按 BOM 分区排列，分区内沿用原有行顺序', async () => {
+  it('多 BOM 的采购批次按固定 BOM 分区排列，同品名同规格保留原行顺序', async () => {
     const group = groupFixture()
     group.products = [group.product!, { ...group.product!, product_line_id: 'product-2' }]
     const base = group.progress.lines[0]!
@@ -868,6 +930,64 @@ describe('总单与批次页面契约', () => {
     const rows = wrapper!.getComponent({ name: 'ElTable' }).props('data')
     expect(rows.map((line: { purchase_group_line_id: string }) => line.purchase_group_line_id))
       .toEqual(['group-line-1', 'group-line-4', 'group-line-5', 'group-line-2', 'group-line-3', 'group-line-6'])
+  })
+  it.each(['单款', '多款'])('%s普通采购按分区、品名和规格聚拢，重新读取和保存仍对应各色号原行', async count => {
+    const group = groupFixture()
+    if (count === '多款') group.products = [group.product!, { ...group.product!, product_line_id: 'product-2' }]
+    const base = group.progress.lines[0]!
+    const materials = [
+      ['fabric', '面料类', '网布', '粗孔', '黑色'],
+      ['57', '辅料类', '包边带', '2.3', '57'],
+      ['foam', '辅料类', '珍珠棉', '', '白色'],
+      ['mesh', '辅料类', '网布', '粗孔', '黑色'],
+      ['wide', '辅料类', '包边带', '3', '红色'],
+      ['53', '辅料类', '包边带', '2.3', '53'],
+      ['75', '辅料类', '包边带', '2.3', '75'],
+      ['wide-blue', '辅料类', '包边带', '3', '蓝色'],
+      ['771', '辅料类', '包边带', '2.3', '771'],
+      ['16', '辅料类', '包边带', '2.3', '16'],
+    ] as const
+    group.progress.lines = materials.map(([id, section, name, spec, color], index) => ({
+      ...base, id, line_number: index + 1, source_bom_line_id_snapshot: id, remaining_purchase_quantity: '100',
+      product_line_id_snapshot: count === '多款' && index % 2 ? 'product-2' : 'product-1',
+      source_snapshot: {
+        ...base.source_snapshot, bom_line_id: id, source_bom_line_id_snapshot: id,
+        bom_id: count === '多款' && index % 2 ? 'bom-2' : 'bom-1',
+        product_line_id_snapshot: count === '多款' && index % 2 ? 'product-2' : 'product-1',
+        section_title_snapshot: section, section_type_snapshot: 'FABRIC',
+        part_name_snapshot: name, specification_snapshot: '', material_attributes_snapshot: {},
+        material_selection_snapshot: {
+          schema_version: 1, catalog_id: id, catalog_version: '1', category_key: section, template_key: name === '包边带' ? 'TAPE' : name === '珍珠棉' ? 'COTTON' : 'FABRIC',
+          name, display_name: name, unit_id: 'meter', unit_name: '米', scope: 'BASE', processing_state: 'RAW', processing_stage: 'RAW',
+          attributes: { specification: spec, color }, ...(name === '包边带' ? { color_card: '潘通', color_code: color } : {}),
+        },
+      },
+    }))
+    group.progress.line_count = materials.length
+    vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'parent-v1' })
+    const vm = await mountPage(PurchaseOrderFormView)
+    const orderedIds = () => wrapper!.getComponent({ name: 'ElTable' }).props('data')
+      .map((line: { purchase_group_line_id: string }) => line.purchase_group_line_id)
+    const expected = ['57', '53', '75', '771', '16', 'wide', 'wide-blue', 'foam', 'mesh']
+    const withSections = (auxiliary: string[]) => count === '单款' ? ['fabric', ...auxiliary] : [...auxiliary, 'fabric']
+    expect(orderedIds()).toEqual(withSections(expected))
+
+    for (const [id, quantity, price] of [['57', '7', '3.50'], ['16', '9', '4.80']]) {
+      const line = vm.lines.find((row: { purchase_group_line_id: string }) => row.purchase_group_line_id === id)
+      Object.assign(line, { supplier_id: 'supplier-1', delivery_date: '2099-12-01', actual_purchase_quantity: quantity, unit_price: price })
+    }
+    const tape = group.progress.lines[1]!
+    const newLine = { ...tape, id: 'extra', line_number: 11, source_bom_line_id_snapshot: 'extra',
+      source_snapshot: { ...tape.source_snapshot, bom_line_id: 'extra', source_bom_line_id_snapshot: 'extra' } }
+    const refreshed = { ...group, progress: { ...group.progress, lines: [...group.progress.lines, newLine], line_count: 11 } }
+    vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: refreshed, etag: 'parent-v2' })
+    await vm.loadGroup(true)
+    expect(orderedIds()).toEqual(withSections(['57', '53', '75', '771', '16', 'extra', 'wide', 'wide-blue', 'foam', 'mesh']))
+    await vm.createOrder('confirm')
+    expect(groupsApi.createPurchaseBatch).toHaveBeenCalledWith('group-1', expect.objectContaining({ lines: [
+      expect.objectContaining({ purchase_group_line_id: '57', supplier_id: 'supplier-1', delivery_date: '2099-12-01', actual_purchase_quantity: '7', unit_price: '3.50' }),
+      expect.objectContaining({ purchase_group_line_id: '16', supplier_id: 'supplier-1', delivery_date: '2099-12-01', actual_purchase_quantity: '9', unit_price: '4.80' }),
+    ] }), 'parent-v2')
   })
   it('多款合并后同品名同规格的面料按首次出现顺序相邻，每种颜色保留自己的需求行', async () => {
     const group = groupFixture()
@@ -903,7 +1023,7 @@ describe('总单与批次页面契约', () => {
       expect(rows.map((row: { purchase_group_line_id: string; material_color: string; required_quantity: string }) =>
         [row.purchase_group_line_id, row.material_color, row.required_quantity])).toEqual([
         ['fabric-0', '宝蓝', '10'], ['fabric-5', '藏青', '15'], ['fabric-1', '宝蓝', '11'], ['fabric-6', '藏青', '16'],
-        ['fabric-2', '白色', '12'], ['fabric-3', '绿色', '13'], ['fabric-4', '灰色', '14'],
+        ['fabric-2', '白色', '12'], ['fabric-4', '灰色', '14'], ['fabric-3', '绿色', '13'],
       ])
     }
   })
@@ -1528,12 +1648,13 @@ describe('总单与批次页面契约', () => {
     const vm = wrapper.vm as any
     expect(wrapper.get('.page-heading').text()).toContain('第 2 批')
     const filled = { supplier_id: 'supplier-1', unit_price: '2', delivery_date: '2026-12-05' }
-    Object.assign(vm.lines[0], filled, { actual_purchase_quantity: '100' })
-    Object.assign(vm.lines[1], filled, { actual_purchase_quantity: '60' })
+    const lineById = (id: string) => vm.lines.find((line: { purchase_group_line_id: string }) => line.purchase_group_line_id === id)
+    Object.assign(lineById('group-line-1'), filled, { actual_purchase_quantity: '100' })
+    Object.assign(lineById('group-line-2'), filled, { actual_purchase_quantity: '60' })
     const otherInput = { supplier_id: 'supplier-2', actual_purchase_quantity: '150.125', unit_price: '3.5', delivery_date: '' }
-    Object.assign(vm.lines[2], otherInput)
+    Object.assign(lineById('other-line'), otherInput)
     const unpricedInput = { supplier_id: 'supplier-1', actual_purchase_quantity: '10', unit_price: '', delivery_date: '' }
-    Object.assign(vm.lines[3], unpricedInput)
+    Object.assign(lineById('unpriced-line'), unpricedInput)
     expect(vm.supplierBatchOptions).toEqual([
       { id: 'supplier-1', name: '供应商', count: 3 }, { id: 'supplier-2', name: '其他供应商', count: 1 },
     ])

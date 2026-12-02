@@ -110,7 +110,8 @@ const packagingDraftGroup = computed(() => new Map(packagingGroups.value.flatMap
 const isMultiTask = computed(() => packagingGroupIds.value.length > 1)
 const group = ref<PurchaseGroup | null>(null)
 const batchDrafts = usePurchaseBatchDraft(() => group.value!.id)
-let draftSession = ''
+const draftSession = ref('')
+let savedDraftContent = 'null'
 const groupEtag = ref('')
 const batchSessionId = computed(() => typeof route.query.batch_session_id === 'string' ? route.query.batch_session_id : undefined)
 const currentBatchNumber = ref<number | null>(null)
@@ -1079,6 +1080,7 @@ async function submitPendingSupplierBatch(): Promise<void> {
       const draft = source ? groupDraft(source) : { ...line, actual_purchase_quantity: '', actual_bar_count: '' }
       return [{ ...draft, supplier_id: line.supplier_id, delivery_date: line.delivery_date, unit_price: '', set_pricing: null }]
     })
+    sortBatchLines()
     refreshBulkSupplier()
     refreshBulkDeliveryDate()
     lastSupplierBatch.value = {
@@ -1446,33 +1448,36 @@ function groupDraft(line: PurchaseGroupProgressLine): PurchaseLineDraft {
   }
 }
 
-function fabricDisplayGroup(line: PurchaseLineDraft): string | undefined {
-  if (line.section_title.trim() !== '面料类') return
-  const selected = line.material_selection_snapshot
-  if (selected?.template_key && selected.template_key !== 'FABRIC') return
-  const name = (line.part_name || selected?.name || '').trim()
-  const specification = (selected?.template_key === 'FABRIC' ? selected.attributes.fabric_spec
-    : line.material_attributes_snapshot?.fields?.find(field => field.key === 'specification')?.value || line.specification)?.trim()
-  if (!name || !specification || [name, specification].some(value => ['—', '-', '/', '未知', '待核对'].includes(value))) return
-  return JSON.stringify([name, specification.toUpperCase()])
+function groupBatchLines(rows: PurchaseLineDraft[], keyOf: (line: PurchaseLineDraft) => string) {
+  const groups = new Map<string, PurchaseLineDraft[]>()
+  for (const line of rows) {
+    const key = keyOf(line)
+    const group = groups.get(key)
+    if (group) group.push(line)
+    else groups.set(key, [line])
+  }
+  return groups
 }
 
-function sortCombinedBatchLines(rows: PurchaseLineDraft[]): PurchaseLineDraft[] {
-  const sectionRanks = new Map(fixedSectionDefinitions.map(({ title }, index) => [title, index]))
-  for (const row of rows) {
-    const section = row.section_title.trim()
-    if (!sectionRanks.has(section)) sectionRanks.set(section, sectionRanks.size)
+function sortBatchLines(): void {
+  if (isPackaging.value) return
+  // 每次从需求行号确定首次出现的位置，刷新加入的新行也沿用同一顺序。
+  const sourceOrder = lines.value.slice().sort((a, b) => a.line_number! - b.line_number!)
+  const sections = groupBatchLines(sourceOrder, line => line.section_title.trim())
+  const sectionOrder = (group.value?.products?.length ?? 0) > 1
+    ? new Set([...fixedSectionDefinitions.map(section => section.title), ...sections.keys()])
+    : sections.keys()
+  const sorted: PurchaseLineDraft[] = []
+  for (const title of sectionOrder) {
+    const section = sections.get(title)
+    if (!section) continue
+    const names = groupBatchLines(section, line => materialTitle(line).trim())
+    for (const sameName of names.values()) {
+      const specs = groupBatchLines(sameName, line => materialSpecificationValue(line).toUpperCase())
+      for (const sameSpec of specs.values()) sorted.push(...sameSpec)
+    }
   }
-  rows.sort((left, right) => sectionRanks.get(left.section_title.trim())! - sectionRanks.get(right.section_title.trim())!
-    || left.line_number! - right.line_number!)
-  const blocks = new Map<string | PurchaseLineDraft, PurchaseLineDraft[]>()
-  for (const line of rows) {
-    const key = fabricDisplayGroup(line) ?? line
-    const block = blocks.get(key)
-    if (block) block.push(line)
-    else blocks.set(key, [line])
-  }
-  return [...blocks.values()].flat()
+  lines.value = sorted
 }
 
 function packagingDisplayGroup(groups: PurchaseGroup[]): PurchaseGroup {
@@ -1546,13 +1551,13 @@ async function loadGroup(preserveInput = false): Promise<void> {
         if (members.length) ElMessage.warning('采购需求已变化，原套餐剩余部件请重新按套或填写单价。')
       }
     }
-    if (!isPackaging.value && (result.data.products?.length ?? 0) > 1) {
-      lines.value = sortCombinedBatchLines(lines.value)
-    }
-    if (!draftSession && route.name === 'purchase-batch-create' && batchSessionId.value) {
-      draftSession = batchSessionId.value
+    sortBatchLines()
+    if (!draftSession.value && route.name === 'purchase-batch-create' && batchSessionId.value) {
+      draftSession.value = batchSessionId.value
       restoreBatchDraft()
     }
+    // 恢复、刷新需求都会更新页面字段，这两种操作不延长草稿期限。
+    savedDraftContent = JSON.stringify(currentBatchDraft.value)
     batchConflict.value = ''
     sourceError.value = result.data.progress.status === 'UNKNOWN' ? '采购需求来源待核对，暂不能创建批次。' : ''
   } catch (error) {
@@ -1560,8 +1565,8 @@ async function loadGroup(preserveInput = false): Promise<void> {
   } finally { if (current === sourceRequestId) sourceLoading.value = false }
 }
 
-function rememberBatchDraft(): void {
-  if (!draftSession || !group.value || !batchDrafts.isCurrent()) return
+const currentBatchDraft = computed(() => {
+  if (!draftSession.value || !group.value || !batchDrafts.isCurrent()) return null
   const rows = lines.value.flatMap(line => {
     const source = line.batch_source!
     const inputs = batchInputs(line)
@@ -1569,18 +1574,26 @@ function rememberBatchDraft(): void {
     return [{ id: source.id, remaining: source.remaining_purchase_quantity ?? source.purchased_quantity, inputs }]
   })
   const hasDraft = rows.length || savedSupplierOrders.value.length || batchType.value !== 'NORMAL' || bulkSupplierCategory.value
-  batchDrafts.save(draftSession, hasDraft ? {
-    sessionId: draftSession, batchType: batchType.value, supplierCategory: bulkSupplierCategory.value, rows,
-  } : null)
+  return hasDraft ? {
+    sessionId: draftSession.value, batchType: batchType.value, supplierCategory: bulkSupplierCategory.value, rows,
+  } : null
+})
+
+function rememberBatchDraft(): void {
+  if (!draftSession.value || !group.value || !batchDrafts.isCurrent()) return
+  const draft = currentBatchDraft.value
+  const serialized = JSON.stringify(draft)
+  if (serialized !== savedDraftContent && batchDrafts.save(draftSession.value, draft)) savedDraftContent = serialized
 }
+watch(currentBatchDraft, rememberBatchDraft)
 
 function clearBatchDraft(): void {
-  if (draftSession && group.value) batchDrafts.save(draftSession, null)
-  draftSession = ''
+  if (draftSession.value && group.value) batchDrafts.save(draftSession.value, null)
+  draftSession.value = ''
 }
 
 function restoreBatchDraft(): void {
-  const draft = batchDrafts.read().find(item => item.sessionId === draftSession)
+  const draft = batchDrafts.read().find(item => item.sessionId === draftSession.value)
   if (!draft || !group.value) return
   if (currentBatchNumber.value !== null && !savedSupplierOrders.value.length) {
     clearBatchDraft()
@@ -1629,7 +1642,7 @@ async function openExistingGroup(blocker = existingSourceBlocker.value): Promise
 
 watch(() => route.fullPath, () => {
   rememberBatchDraft()
-  draftSession = ''
+  draftSession.value = ''
   editingSetId.value = ''
   supplierBatchReview.value = null
   finalBatchReview.value = null

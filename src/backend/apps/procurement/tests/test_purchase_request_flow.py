@@ -1,21 +1,25 @@
+from copy import deepcopy
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from apps.boms.models import Bom, BomCreationMethod, BomLine, BomSection, BomStatus
 from apps.customers.models import CustomerAccount, CustomerEntityAddress, CustomerTransactionEntity
 from apps.files.models import BusinessFile, FileScanStatus
-from apps.organizations.models import Employee
+from apps.organizations.models import Employee, EmployeeOrganizationAssignment, EmployeeRoleAssignment, OrganizationUnit, RoleProfile
 from apps.procurement.models import (
     PurchaseAllocationStatus,
     PurchaseContractTemplate,
+    PurchaseContractTemplateVersion,
     PurchaseRequest,
     Supplier,
     SupplierPurchaseSheet,
 )
 from apps.products.models import ProductInformation
+from apps.production_tasks.cost_selectors import task_cost_summary
 
 
 class PurchaseRequestFlowApiTests(APITestCase):
@@ -27,6 +31,12 @@ class PurchaseRequestFlowApiTests(APITestCase):
             employee_code="PURCHASE_REQUEST_ADMIN",
             display_name="采购申请测试员工",
         )
+        for code, name in (("DEPT_BUSINESS", "业务部"), ("DEPT_PRODUCTION", "生产部")):
+            department, _ = OrganizationUnit.objects.get_or_create(unit_code=code, defaults={"unit_name": name})
+            EmployeeOrganizationAssignment.objects.create(employee=self.employee, organization_unit=department, effective_from=timezone.now())
+        group, _ = Group.objects.get_or_create(name="采购申请用例跟单员")
+        role, _ = RoleProfile.objects.get_or_create(role_code="MERCHANDISER", defaults={"display_name": "跟单", "auth_group": group})
+        EmployeeRoleAssignment.objects.create(employee=self.employee, role_profile=role, effective_from=timezone.now())
         self.customer = CustomerAccount.objects.create(
             account_code="PURCHASE_REQUEST_CUSTOMER",
             account_name="采购申请测试客户",
@@ -242,9 +252,8 @@ class PurchaseRequestFlowApiTests(APITestCase):
         )
         self.assertEqual(allocated.status_code, 201, allocated.data)
 
-        template = PurchaseContractTemplate.objects.filter(status="ACTIVE", archived_at__isnull=True).first()
-        self.assertIsNotNone(template)
-        template_version = template.versions.get(version_number=template.current_version_number)
+        template = PurchaseContractTemplate.objects.create(template_code="REQUEST_DISPLAY", template_name="采购申请通用合同", status="ACTIVE")
+        template_version = PurchaseContractTemplateVersion.objects.create(template=template, version_number=1)
         generated = self.client.post(
             f"/api/v1/purchase-requests/{request_id}/generate-supplier-order/",
             {
@@ -266,3 +275,33 @@ class PurchaseRequestFlowApiTests(APITestCase):
         self.assertEqual(sheet.procurement_batch_number, "PC-PR-FLOW-001")
         self.assertEqual(allocation.status, PurchaseAllocationStatus.ORDERED)
         self.assertEqual(allocation.supplier_purchase_sheet_id, sheet.pk)
+
+        # 采购申请的成本直接取供应商采购表，显示改价不能替代实际定价。
+        url = f"/api/v1/supplier-purchase-sheets/{sheet.pk}/"
+        original = deepcopy(sheet.content_snapshot)
+        edits = {"E6": "80", "G6": "800", "G7": "900"}
+        before_cost = task_cost_summary(task=purchase_request.production_task)["categories"][0]
+        unpriced = self.client.patch(url, {"display_cells": edits}, format="json", HTTP_IF_MATCH=self.client.get(url)["ETag"])
+        self.assertEqual(unpriced.status_code, 200, unpriced.data)
+        sheet.refresh_from_db()
+        self.assertIsNone(sheet.total_amount)
+        self.assertEqual(sheet.content_snapshot["lines"], original["lines"])
+        self.assertEqual(task_cost_summary(task=purchase_request.production_task)["categories"][0], before_cost)
+
+        priced = deepcopy(original)
+        priced["lines"][0]["unit_price"] = "3.25"
+        saved = self.client.patch(url, {"content": priced}, format="json", HTTP_IF_MATCH=unpriced["ETag"])
+        self.assertEqual(saved.status_code, 200, saved.data)
+        priced_amount = Decimal("32.50")
+        priced_cost = task_cost_summary(task=purchase_request.production_task)["categories"][0]
+        self.assertEqual(Decimal(priced_cost["amount"]), priced_amount)
+        edited = self.client.patch(url, {"display_cells": {**edits, "G7": "1000"}}, format="json", HTTP_IF_MATCH=saved["ETag"])
+        self.assertEqual(edited.status_code, 200, edited.data)
+        published = self.client.post(url + "publish/", {}, format="json", HTTP_IF_MATCH=edited["ETag"])
+        self.assertEqual(published.status_code, 200, published.data)
+        sheet.refresh_from_db()
+        self.assertEqual(sheet.total_amount, priced_amount)
+        source_line = sheet.content_snapshot["lines"][0]
+        self.assertEqual(source_line["source_purchase_order_line_id"], str(allocation.pk))
+        self.assertEqual((Decimal(source_line["quantity"]), Decimal(source_line["amount"])), (allocation.quantity, priced_amount))
+        self.assertEqual(task_cost_summary(task=purchase_request.production_task)["categories"][0], priced_cost)

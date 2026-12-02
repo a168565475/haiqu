@@ -6,6 +6,7 @@ import { canOpenPage, hasWorkshopOnlyPlanAccess } from './pageAccess'
 
 import { useAuthStore } from '@/stores/auth'
 import { createClientUuid } from '@/utils/clientUuid'
+import { usePurchaseBatchDraft } from '@/views/procurement/purchaseBatchDraft'
 import { approveRouteIdentity, hasStaleRouteIdentity, isCleanIdentityLanding } from '@/composables/useRouteIdentityBoundary'
 import LoginView from '@/views/LoginView.vue'
 
@@ -1902,7 +1903,8 @@ export const router = createRouter({
       beforeEnter: (to) => {
         const sessionId = to.query.batch_session_id
         if (typeof sessionId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) return
-        return { name: 'purchase-batch-create', params: to.params, query: { ...to.query, batch_session_id: createClientUuid() } }
+        const draft = usePurchaseBatchDraft(() => String(to.params.groupId)).read()[0]
+        return { name: 'purchase-batch-create', params: to.params, query: { ...to.query, batch_session_id: draft?.sessionId ?? createClientUuid() } }
       },
       meta: {
         requiresAuth: true, layout: 'erp', activeMenu: 'purchase-orders',

@@ -10,7 +10,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { Supplier, SupplierInput, SupplierOptions } from '@/types/supplier'
 
 const props = defineProps<{ visible: boolean; supplierId?: string }>()
-const emit = defineEmits<{ 'update:visible': [value: boolean]; created: [] }>()
+const emit = defineEmits<{ 'update:visible': [value: boolean]; created: [supplier: Supplier] }>()
 const auth = useAuthStore()
 const isEditing = computed(() => Boolean(props.supplierId))
 const title = computed(() => isEditing.value ? '编辑供应商' : '新建供应商')
@@ -148,12 +148,13 @@ async function save(): Promise<void> {
       supplier_type: form.supplier_type, supplier_categories: [...form.supplier_categories], supplier_name: form.supplier_name.trim(),
       payment_cycle: form.payment_cycle || '', phone: form.phone.trim(), is_disabled: form.is_disabled, remark: form.remark.trim(),
     }
-    if (isEditing.value) await updateSupplier(editTargetId.value, payload, etag.value)
-    else await createSupplier(payload)
+    const result = isEditing.value
+      ? await updateSupplier(editTargetId.value, payload, etag.value)
+      : await createSupplier(payload)
     if (disposed) return
     ElMessage.success(isEditing.value ? '供应商资料已更新' : '供应商已创建')
     emit('update:visible', false)
-    emit('created')
+    emit('created', result.data)
   } catch (error) {
     if (!disposed) {
       const status = (error as { response?: { status?: number } })?.response?.status

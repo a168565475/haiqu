@@ -5,6 +5,8 @@ import { AxiosError } from 'axios'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as groupsApi from '@/api/purchaseGroups'
 import * as ordersApi from '@/api/purchaseOrders'
+import * as suppliersApi from '@/api/suppliers'
+import SupplierCreateDrawer from '@/components/procurement/SupplierCreateDrawer.vue'
 import { fetchPurchaseOrderReadDetail } from '@/api/purchaseOrderReadDetail'
 import type { PackagingPurchaseSource, PurchaseGroup } from '@/types/purchaseGroup'
 import type { PurchaseOrderSource } from '@/types/purchaseOrder'
@@ -17,15 +19,17 @@ import PurchaseOrderListView from './PurchaseOrderListView.vue'
 import PurchaseOrderDetailView from './PurchaseOrderDetailView.vue'
 import PurchaseOrderConfirmView from './PurchaseOrderConfirmView.vue'
 
-const state = vi.hoisted(() => ({ route: {} as Record<string, any>, push: vi.fn(), replace: vi.fn(), permissions: [] as string[] }))
+const state = vi.hoisted(() => ({ route: {} as Record<string, any>, push: vi.fn(), replace: vi.fn(), permissions: [] as string[], draftUserId: 0 }))
 vi.mock('vue-router', () => ({
   useRoute: () => state.route,
+  onBeforeRouteLeave: vi.fn(),
+  onBeforeRouteUpdate: vi.fn(),
   useRouter: () => ({
     push: state.push, replace: state.replace,
     resolve: (target: { query: { purchase_order_id: string } }) => ({ href: `/supplier-purchase-sheets?purchase_order_id=${target.query.purchase_order_id}` }),
   }),
 }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 'u', is_superuser: false }, hasPermission: (permission: string) => state.permissions.includes(permission), moduleCan: (permission: string) => state.permissions.includes(permission) }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ initialized: true, identityReady: true, get user() { return { id: state.draftUserId || 'u', is_superuser: false } }, hasPermission: (permission: string) => state.permissions.includes(permission), moduleCan: (permission: string) => state.permissions.includes(permission) }) }))
 vi.mock('@/stores/pageTabs', () => ({ usePageTabsStore: () => ({ accountId: 'u', setTabTitle: vi.fn() }) }))
 vi.mock('@/api/purchaseGroups', () => ({ fetchPurchaseGroups: vi.fn(), fetchPurchaseGroupFilterOptions: vi.fn(), fetchVersionedPurchaseGroup: vi.fn(), createPurchaseGroup: vi.fn(), createPurchaseBatch: vi.fn(), submitPurchaseSupplierBatch: vi.fn(), confirmPurchaseBatchPage: vi.fn(), completePurchaseGroup: vi.fn(), deletePurchaseGroup: vi.fn(),
   fetchPackagingPurchaseSources: vi.fn(), preparePackagingPurchase: vi.fn() }))
@@ -85,6 +89,100 @@ const completableGroup = (): PurchaseGroup => {
   return group
 }
 const manuallyCompletedGroup = (): PurchaseGroup => ({ ...completableGroup(), display_status: 'COMPLETED', manual_completed_at: '2026-11-02T02:30:00Z', manual_completed_by_name: '采购员', manual_completion_remark: '按实际需求结束', completion: { can_complete: false, blocked_reason: '采购需求已手动完成。' } })
+
+describe('普通采购批次离页续填', () => {
+  const sessionId = '7302e9cf-b54a-4dbf-a947-5078253ef045'
+  const inputs = { supplier_id: 'supplier-1', delivery_date: '2099-09-10', actual_purchase_quantity: '15', unit_price: '2.30' }
+  async function openDetail() {
+    wrapper = mount(PurchaseGroupDetailView, { global: { plugins: [ElementPlus] } })
+    await flushPromises()
+  }
+  beforeEach(() => {
+    state.draftUserId = 7
+    state.route.query = { batch_session_id: sessionId }
+  })
+  afterEach(() => {
+    wrapper?.unmount(); wrapper = undefined
+    state.draftUserId = 0
+    localStorage.clear()
+  })
+  it('离开后从需求继续同批，恢复逐行填写和补料类型，成功保存后可新增空白批次', async () => {
+    const vm = await mountPage(PurchaseOrderFormView)
+    Object.assign(vm.lines[0], inputs)
+    vm.batchType = 'SUPPLEMENT'
+    wrapper!.unmount()
+    await openDetail()
+    const resume = wrapper!.get('[data-testid="purchase-group-add-batch"]')
+    expect(resume.text()).toContain('继续填写')
+    await resume.trigger('click')
+    expect(state.push).toHaveBeenLastCalledWith({ name: 'purchase-batch-create', params: { groupId: 'group-1' }, query: { batch_session_id: sessionId } })
+    wrapper!.unmount()
+    const reopened = await mountPage(PurchaseOrderFormView)
+    expect(reopened.lines[0]).toMatchObject(inputs)
+    expect(reopened.batchType).toBe('SUPPLEMENT')
+    await reopened.createOrder('list')
+    expect(groupsApi.createPurchaseBatch).toHaveBeenCalledOnce()
+    wrapper!.unmount()
+    await openDetail()
+    expect(wrapper!.get('[data-testid="purchase-group-add-batch"]').text()).toBe('新增采购批次')
+  })
+  it('浏览器刷新后恢复同账号同需求；其他账号和需求不读取草稿', async () => {
+    const vm = await mountPage(PurchaseOrderFormView)
+    Object.assign(vm.lines[1], inputs)
+    window.dispatchEvent(new Event('pagehide'))
+    expect(localStorage.length).toBe(1)
+    wrapper!.unmount()
+    state.draftUserId = 8
+    expect((await mountPage(PurchaseOrderFormView)).lines[1].unit_price).toBe('')
+    wrapper!.unmount()
+    state.draftUserId = 7
+    const other = { ...groupFixture(), id: 'group-2' }
+    state.route.params.groupId = other.id
+    vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: other, etag: 'other' })
+    expect((await mountPage(PurchaseOrderFormView)).lines[1].unit_price).toBe('')
+  })
+  it('恢复分供应商草稿会话，已买足或余量变动的行按服务器重新读取', async () => {
+    const group = groupFixture()
+    group.batch_page = { current_batch_number: 1, next_batch_number: 2, submitted_line_ids: ['group-line-1'],
+      draft_orders: [{ id: 'saved', order_number: 'CG-1', suppliers: ['甲'], line_count: 1, total_amount: '20' }] }
+    group.progress.lines.forEach(line => { line.remaining_purchase_quantity = '70' })
+    vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'before' })
+    const vm = await mountPage(PurchaseOrderFormView)
+    vm.lines.forEach((line: object) => Object.assign(line, inputs))
+    wrapper!.unmount()
+    group.progress.lines[0]!.remaining_purchase_quantity = '0'
+    group.progress.lines[1]!.remaining_purchase_quantity = '50'
+    const reopened = await mountPage(PurchaseOrderFormView)
+    expect(groupsApi.fetchVersionedPurchaseGroup).toHaveBeenLastCalledWith('group-1', sessionId)
+    expect(reopened.savedSupplierOrders[0].id).toBe('saved')
+    expect(reopened.lines).toHaveLength(1)
+    expect(reopened.lines[0]).toMatchObject({ purchase_group_line_id: 'group-line-2', actual_purchase_quantity: '50', unit_price: '' })
+  })
+  it('恢复时套餐成员余量变化，保留交期和供应商，清空整套的旧单价', async () => {
+    const group = groupFixture()
+    group.progress.lines.forEach(line => { line.remaining_purchase_quantity = '70' })
+    vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'before' })
+    const vm = await mountPage(PurchaseOrderFormView)
+    const set_pricing = { anchor_id: 'group-line-1', quantity: 5, unit_price: '199' }
+    vm.lines.forEach((line: object) => Object.assign(line, inputs, { unit_price: '199', set_pricing }))
+    wrapper!.unmount()
+    group.progress.lines[1]!.remaining_purchase_quantity = '50'
+    const reopened = await mountPage(PurchaseOrderFormView)
+    for (const line of reopened.lines) {
+      expect(line.set_pricing).toBeFalsy()
+      expect(line).toMatchObject({ unit_price: '', delivery_date: inputs.delivery_date, supplier_id: inputs.supplier_id })
+    }
+  })
+  it('损坏的本地填写记录不影响采购需求的服务端读取和后续填写', async () => {
+    localStorage.setItem('purchase-batch-drafts:v1:7:group-1', JSON.stringify([
+      { sessionId, batchType: 'NORMAL', supplierCategory: null, rows: [{ id: 'group-line-1', remaining: null, inputs: null }] },
+    ]))
+    const reopened = await mountPage(PurchaseOrderFormView)
+    expect(reopened.batchConflict).toBe('')
+    expect(reopened.lines).toHaveLength(2)
+    expect(reopened.canWriteLines).toBe(true)
+  })
+})
 const mountCompletionPage = async (group = completableGroup(), permitted = true) => {
   if (permitted) state.permissions.push('access_control.complete_purchaseorder')
   vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'parent-v1' })
@@ -701,6 +799,54 @@ describe('采购总单手动完成', () => {
 })
 
 describe('总单与批次页面契约', () => {
+  it.each(['无供应商权限', 'procurement.view_supplier', 'procurement.add_supplier'])('批次内建档须同时有查看和新增供应商权限（%s）', async permission => {
+    if (permission !== '无供应商权限') state.permissions.push(permission)
+    await mountPage(PurchaseOrderFormView)
+    expect(wrapper!.find('[data-testid="purchase-create-supplier"]').exists()).toBe(false)
+  })
+
+  it('在批次内创建供应商后，立即按类别搜索选择，保留已经填写的采购行', async () => {
+    state.permissions.push('procurement.view_supplier', 'procurement.add_supplier')
+    vi.spyOn(suppliersApi, 'fetchSupplierOptions').mockResolvedValue({
+      supplier_types: [{ value: 'MATERIAL', label: '原料供应商' }],
+      supplier_categories: [{ value: 'AUXILIARY', label: '辅料' }],
+      payment_cycles: [], next_supplier_number: 'GYS01000',
+    })
+    const create = vi.spyOn(suppliersApi, 'createSupplier').mockImplementation(async payload => ({
+      data: { ...payload, id: 'new-supplier', supplier_number: 'GYS01000' }, etag: 'supplier-v1',
+    }) as Awaited<ReturnType<typeof suppliersApi.createSupplier>>)
+    wrapper = mount(PurchaseOrderFormView, { attachTo: document.body, global: { plugins: [ElementPlus], stubs: { ElDatePicker: { template: '<div />' } } } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.lines[1].supplier_id = 'supplier-1'
+    vm.lines[1].unit_price = '12.3'
+    await wrapper.get('[data-testid="purchase-create-supplier"]').trigger('click')
+    await flushPromises()
+    const drawer = wrapper.getComponent(SupplierCreateDrawer)
+    const dialog = new DOMWrapper(document.body.querySelector('.supplier-create-drawer')!)
+    await dialog.get('input[placeholder="请输入供应商名称"]').setValue('新辅料厂')
+    drawer.findAllComponents({ name: 'ElSelect' }).find(select => select.props('ariaLabel') === '供应商类别')!
+      .vm.$emit('update:modelValue', ['AUXILIARY'])
+    await dialog.findAll('button').find(button => button.text() === '创建供应商')!.trigger('click')
+    await flushPromises()
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ supplier_name: '新辅料厂', supplier_categories: ['AUXILIARY'] }))
+    expect(wrapper.findComponent(SupplierCreateDrawer).exists()).toBe(false)
+    const field = wrapper.get('[data-testid="purchase-line-supplier"]')
+    await field.get('.el-select__wrapper').trigger('click')
+    await field.get('input').setValue('新辅料')
+    const match = await vi.waitFor(() => {
+      const option = new DOMWrapper(document.body).findAll('[role="option"]').find(item => item.isVisible() && item.text() === '新辅料厂')
+      expect(option).toBeDefined()
+      return option!
+    })
+    await match.trigger('click')
+    expect(vm.lines[0].supplier_id).toBe('new-supplier')
+    expect(vm.lines[1]).toMatchObject({ supplier_id: 'supplier-1', unit_price: '12.3' })
+    vm.bulkSupplierCategory = '辅料'
+    expect(vm.bulkSupplierOptions.map((supplier: { id: string }) => supplier.id)).toContain('new-supplier')
+    expect(groupsApi.createPurchaseBatch).not.toHaveBeenCalled()
+  })
+
   it('新增采购批次标题旁只显示生产任务单号', async () => {
     await mountPage(PurchaseOrderFormView)
     const heading = wrapper!.get('.page-heading > div:first-child')
@@ -722,6 +868,44 @@ describe('总单与批次页面契约', () => {
     const rows = wrapper!.getComponent({ name: 'ElTable' }).props('data')
     expect(rows.map((line: { purchase_group_line_id: string }) => line.purchase_group_line_id))
       .toEqual(['group-line-1', 'group-line-4', 'group-line-5', 'group-line-2', 'group-line-3', 'group-line-6'])
+  })
+  it('多款合并后同品名同规格的面料按首次出现顺序相邻，每种颜色保留自己的需求行', async () => {
+    const group = groupFixture()
+    group.products = [group.product!, { ...group.product!, product_line_id: 'product-2' }]
+    const base = group.progress.lines[0]!
+    const products = [
+      ['布料', '300*300D', '宝蓝'], ['布料', '210D', '宝蓝'], ['布料', '', '白色'],
+      ['网布', '210D', '绿色'], ['布料', '', '灰色'], ['布料', '300*300D', '藏青'], ['布料', '210D', '藏青'],
+    ] as const
+    group.progress.lines = products.map(([name, spec, color], index) => ({
+      ...base, id: `fabric-${index}`, line_number: index + 1, required_quantity: String(10 + index),
+      source_snapshot: {
+        ...base.source_snapshot, section_title_snapshot: '面料类', section_type_snapshot: 'FABRIC',
+        part_name_snapshot: name, specification_snapshot: [spec, '1.5'].filter(Boolean).join(' / '),
+        material_selection_snapshot: {
+          schema_version: 1, name, catalog_id: name, catalog_version: '1', category_key: 'FABRIC', template_key: 'FABRIC',
+          scope: 'BASE', processing_state: 'RAW', processing_stage: 'RAW', unit_id: 'meter', unit_name: '米',
+          display_name: name, attributes: { fabric_spec: spec, color, width: '1.5' },
+        },
+      },
+    }))
+    const legacy = group.progress.lines[6]!.source_snapshot
+    legacy.material_selection_snapshot = {}
+    legacy.material_attributes_snapshot = { fields: [
+      { key: 'specification', label: '规格', value: '210D' }, { key: 'fabric_color_name', label: '颜色', value: '藏青' },
+    ] }
+    group.progress.line_count = products.length
+    vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'parent-v1' })
+    const vm = await mountPage(PurchaseOrderFormView)
+    for (const refresh of [false, true]) {
+      if (refresh) await vm.loadGroup(true)
+      const rows = wrapper!.getComponent({ name: 'ElTable' }).props('data')
+      expect(rows.map((row: { purchase_group_line_id: string; material_color: string; required_quantity: string }) =>
+        [row.purchase_group_line_id, row.material_color, row.required_quantity])).toEqual([
+        ['fabric-0', '宝蓝', '10'], ['fabric-5', '藏青', '15'], ['fabric-1', '宝蓝', '11'], ['fabric-6', '藏青', '16'],
+        ['fabric-2', '白色', '12'], ['fabric-3', '绿色', '13'], ['fabric-4', '灰色', '14'],
+      ])
+    }
   })
   it.each([
     ['铆钉', '个', '0.00396000', '4.7520', '1,010'],

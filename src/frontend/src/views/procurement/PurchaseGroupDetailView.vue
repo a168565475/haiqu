@@ -6,6 +6,8 @@ import { completePurchaseGroup, deletePurchaseGroup, fetchVersionedPurchaseGroup
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import { compactDecimal } from '@/utils/compactDecimal'
+import { createClientUuid } from '@/utils/clientUuid'
+import { usePurchaseBatchDraft } from './purchaseBatchDraft'
 import { materialAttributeFields, materialSpecificationValue } from '@/utils/materialAttributes'
 import type { PurchaseGroup, PurchaseGroupProgressLine } from '@/types/purchaseGroup'
 import { formatMoney, formatTime } from './purchaseOrderDetailDisplay'
@@ -28,12 +30,14 @@ const getGroup = (id: string) => packaging.value ? fetchVersionedPurchaseGroup(i
 function returnToList() {
   void router.push(packaging.value ? { name: 'packaging-purchases' } : { name: 'purchase-orders', query: { view: 'groups' } })
 }
-function startBatch(groupId: string) {
+function startBatch(groupId: string, sessionId?: string) {
   void router.push(packaging.value
     ? { name: 'packaging-purchase-batch', query: { group_ids: [groupId] } }
-    : { name: 'purchase-batch-create', params: { groupId } })
+    : { name: 'purchase-batch-create', params: { groupId }, ...(sessionId ? { query: { batch_session_id: sessionId } } : {}) })
 }
 const group = ref<PurchaseGroup | null>(null)
+const localDrafts = usePurchaseBatchDraft(() => group.value!.id)
+const unfinishedSession = computed(() => !packaging.value && group.value ? localDrafts.read()[0]?.sessionId : undefined)
 const groupEtag = ref('')
 const loading = ref(false)
 const errorMessage = ref('')
@@ -208,7 +212,10 @@ onBeforeUnmount(() => { version++ })
       <ElTooltip v-if="group?.completion && canComplete" :content="completionBlockedReason" :disabled="!completionBlockedReason" placement="bottom"><span><ElButton data-testid="purchase-group-complete" :loading="completionLoading" :disabled="!!completionBlockedReason || completionSubmitting || deleting" @click="openCompletion">完成采购</ElButton></span></ElTooltip>
       <ElTooltip v-if="group && canDelete" :content="deletionBlockedReason" :disabled="!deletionBlockedReason" placement="bottom"><span><ElButton data-testid="purchase-group-delete" type="danger" plain :loading="deleting" :disabled="!!deletionBlockedReason || completionLoading || completionSubmitting || completionVisible" @click="removeGroup">删除采购需求</ElButton></span></ElTooltip>
       <ElButton v-if="group?.combined_into_group_id" data-testid="open-combined-group" type="primary" @click="router.push({ name: detailRouteName, params: { id: group.combined_into_group_id } })">打开合并采购需求</ElButton>
-      <ElButton v-else-if="group && canAdd" data-testid="purchase-group-add-batch" type="primary" :disabled="!group.progress.line_count || group.progress.status === 'UNKNOWN' || deleting" @click="startBatch(group.id)">新增采购批次</ElButton>
+      <template v-else-if="group && canAdd">
+        <ElButton v-if="unfinishedSession" :disabled="!group.progress.line_count || group.progress.status === 'UNKNOWN' || deleting" @click="startBatch(group.id, createClientUuid())">另开新批次</ElButton>
+        <ElButton data-testid="purchase-group-add-batch" type="primary" :disabled="!group.progress.line_count || group.progress.status === 'UNKNOWN' || deleting" @click="startBatch(group.id, unfinishedSession)">{{ unfinishedSession ? '继续填写采购批次' : '新增采购批次' }}</ElButton>
+      </template>
     </div></header>
     <ElAlert v-if="!canView" title="当前账号无权查看采购需求。" type="warning" :closable="false" />
     <ElAlert v-if="errorMessage" :title="errorMessage" type="error" :closable="false"><ElButton link @click="load">重新加载</ElButton></ElAlert>
@@ -257,7 +264,9 @@ onBeforeUnmount(() => { version++ })
             <ElButton link type="primary" @click="router.push({ name: 'purchase-order-detail', params: { id: batch.id } })">查看明细</ElButton>
             <ElButton v-if="packaging && batch.status === 'DRAFT' && batch.batch_session_id" link
               @click="router.push({ name: 'packaging-purchase-batch', query: { batch_session_id: batch.batch_session_id } })">继续填写</ElButton>
-            <ElButton v-else-if="!packaging && batch.status === 'DRAFT'" link
+            <ElButton v-if="!packaging && canAdd && batch.status === 'DRAFT' && batch.batch_session_id" link
+              @click="startBatch(group.id, batch.batch_session_id)">继续填写</ElButton>
+            <ElButton v-if="!packaging && batch.status === 'DRAFT'" link
               @click="router.push({ name: 'purchase-order-confirm', params: { id: batch.id } })">编辑 / 确认</ElButton>
           </td>
         </tr>

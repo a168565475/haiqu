@@ -2,6 +2,7 @@
 import { compactDecimal } from '@/utils/compactDecimal'
 import { createClientUuid } from '@/utils/clientUuid'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import SupplierCreateDrawer from '@/components/procurement/SupplierCreateDrawer.vue'
 import PurchaseGridCell from './PurchaseGridCell.vue'
 import { pipeMeters, pipeRootsFromMeters, samplePipeSuggestedWeight } from '@/utils/pipeQuantities'
 import { computed, h, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -25,7 +26,7 @@ import {
 import { confirmPurchaseBatchPage, createPurchaseBatch, createPurchaseGroup, fetchPurchaseGroups, fetchVersionedPurchaseGroup, submitPurchaseSupplierBatch } from '@/api/purchaseGroups'
 import { fetchPackagingPurchaseOptions, fetchPackagingPurchasePage, fetchPackagingPurchaseSources, preparePackagingPurchase, writePackagingPurchasePage } from '@/api/purchaseGroups'
 import type { PackagingPurchaseSource, PurchaseBatchInput, PurchaseBatchPageConfirmationInput, PurchaseGroup, PurchaseGroupProgressLine } from '@/types/purchaseGroup'
-import type { SupplierCategory } from '@/types/supplier'
+import type { SupplierCategory, Supplier } from '@/types/supplier'
 import { useAuthStore } from '@/stores/auth'
 import type {
   PurchaseOrderSourceBlocker,
@@ -45,6 +46,7 @@ import { fixedSectionDefinitions } from '@/views/boms/bomEditorHelpers'
 import { isHardwareWeightLine, isWeightPurchaseLine as isWeightSourceLine } from './purchaseWeight'
 import { decimalParts, formatScaled, scaledProduct } from './purchaseAmounts'
 import { formatMoney } from './purchaseOrderDetailDisplay'
+import { batchInputs, usePurchaseBatchDraft } from './purchaseBatchDraft'
 import PurchaseSetPriceCell from './PurchaseSetPriceCell.vue'
 import PurchaseSetPricingDialog from './PurchaseSetPricingDialog.vue'
 import PurchaseQuantitySources from './PurchaseQuantitySources.vue'
@@ -94,6 +96,10 @@ const isSuperuser = computed(() => authStore.user?.is_superuser === true)
 const isPackaging = computed(() => route.name === 'packaging-purchase-create' || route.name === 'packaging-purchase-batch')
 const canAdd = computed(() => isSuperuser.value || authStore.hasPermission(isPackaging.value ? 'procurement.manage_packagingpurchase' : 'procurement.add_purchaseorder'))
 const isBatchMode = computed(() => route.name === 'purchase-batch-create' || route.name === 'packaging-purchase-batch')
+const canCreateSupplier = computed(() => route.name === 'purchase-batch-create' && (isSuperuser.value || (
+  authStore.hasPermission('procurement.view_supplier') && authStore.hasPermission('procurement.add_supplier')
+)))
+const supplierCreateVisible = ref(false)
 const packagingSources = ref<PackagingPurchaseSource[]>([])
 let packagingNoticeApplied = false
 const selectedPackagingGroupIds = computed(() => [route.query.group_ids].flat().filter((id): id is string => typeof id === 'string'))
@@ -103,6 +109,8 @@ const packagingLineGroup = computed(() => new Map(packagingGroups.value.flatMap(
 const packagingDraftGroup = computed(() => new Map(packagingGroups.value.flatMap(item => (item.batch_page?.draft_orders ?? []).map(order => [order.id, item] as const))))
 const isMultiTask = computed(() => packagingGroupIds.value.length > 1)
 const group = ref<PurchaseGroup | null>(null)
+const batchDrafts = usePurchaseBatchDraft(() => group.value!.id)
+let draftSession = ''
 const groupEtag = ref('')
 const batchSessionId = computed(() => typeof route.query.batch_session_id === 'string' ? route.query.batch_session_id : undefined)
 const currentBatchNumber = ref<number | null>(null)
@@ -258,7 +266,9 @@ const suppliersByCategory = computed(() => {
   }
   return grouped
 })
-const noMatchingSupplierText = '暂无匹配供应商，请在供应商信息中维护对应类别'
+const noMatchingSupplierText = computed(() => canCreateSupplier.value
+  ? '暂无匹配供应商，可点击“新建供应商”添加对应类别'
+  : '暂无匹配供应商，请在供应商信息中维护对应类别')
 const bulkSupplierLines = computed(() => {
   if (!bulkSupplierCategory.value) return []
   return bulkSupplierCategory.value === '__all__'
@@ -274,7 +284,7 @@ const bulkSupplierOptions = computed(() => {
 })
 const bulkSupplierEmptyText = computed(() => bulkSupplierLines.value.some((line) => !line.suggested_supplier_category)
   ? '当前物料分类尚未对应供应商类别，请逐行选择供应商'
-  : noMatchingSupplierText)
+  : noMatchingSupplierText.value)
 const completeLineCount = computed(() => selectedLines.value.filter(isLineComplete).length)
 const isPreviewMode = computed(() => Boolean(source.value && !source.value.can_create && lines.value.length))
 const detailTableHeight = computed(() => detailFullscreen.value ? 'calc(100dvh - 108px)'
@@ -551,6 +561,12 @@ function onLineSupplierChange(line: PurchaseLineDraft) {
 function lineSupplierOptions(line: PurchaseLineDraft): PurchaseOrderSupplierOption[] {
   const category = line.suggested_supplier_category
   return category ? suppliersByCategory.value.get(category) ?? [] : options.value.suppliers
+}
+
+function addCreatedSupplier(supplier: Supplier): void {
+  if (supplier.is_disabled) return
+  const { id, supplier_number, supplier_name, supplier_categories, supplier_type } = supplier
+  options.value.suppliers.push({ id, supplier_number, supplier_name, supplier_categories, supplier_type })
 }
 
 function onLineDeliveryChange(line: PurchaseLineDraft) {
@@ -960,6 +976,7 @@ async function createOrder(nextStep: 'list' | 'confirm'): Promise<void> {
     const result = batchInput && group.value
       ? await createPurchaseBatch(group.value.id, batchInput, groupEtag.value)
       : await createPurchaseOrder(buildPayload())
+    clearBatchDraft()
     if (nextStep === 'confirm') {
       ElMessage.success('采购订单已保存，请核对后确认。')
       await router.push({ name: 'purchase-order-confirm', params: { id: result.data.id } })
@@ -1069,6 +1086,7 @@ async function submitPendingSupplierBatch(): Promise<void> {
     }
     pendingSupplierBatch.value = null
     batchConflict.value = ''
+    rememberBatchDraft()
   } catch (error) {
     if (pendingSupplierBatch.value !== submission) return
     const status = (error as { response?: { status?: number } })?.response?.status
@@ -1142,6 +1160,7 @@ async function confirmSavedSupplierOrders(): Promise<void> {
         .then(page => ({ etag: page.etag, data: packagingDisplayGroup(page.groups) }))
       : await confirmPurchaseBatchPage(review.groupId, review.payload, review.etag)
     if (finalBatchReview.value !== review) return
+    clearBatchDraft()
     group.value = result.data
     groupEtag.value = result.etag
     finalBatchReview.value = null
@@ -1427,6 +1446,35 @@ function groupDraft(line: PurchaseGroupProgressLine): PurchaseLineDraft {
   }
 }
 
+function fabricDisplayGroup(line: PurchaseLineDraft): string | undefined {
+  if (line.section_title.trim() !== '面料类') return
+  const selected = line.material_selection_snapshot
+  if (selected?.template_key && selected.template_key !== 'FABRIC') return
+  const name = (line.part_name || selected?.name || '').trim()
+  const specification = (selected?.template_key === 'FABRIC' ? selected.attributes.fabric_spec
+    : line.material_attributes_snapshot?.fields?.find(field => field.key === 'specification')?.value || line.specification)?.trim()
+  if (!name || !specification || [name, specification].some(value => ['—', '-', '/', '未知', '待核对'].includes(value))) return
+  return JSON.stringify([name, specification.toUpperCase()])
+}
+
+function sortCombinedBatchLines(rows: PurchaseLineDraft[]): PurchaseLineDraft[] {
+  const sectionRanks = new Map(fixedSectionDefinitions.map(({ title }, index) => [title, index]))
+  for (const row of rows) {
+    const section = row.section_title.trim()
+    if (!sectionRanks.has(section)) sectionRanks.set(section, sectionRanks.size)
+  }
+  rows.sort((left, right) => sectionRanks.get(left.section_title.trim())! - sectionRanks.get(right.section_title.trim())!
+    || left.line_number! - right.line_number!)
+  const blocks = new Map<string | PurchaseLineDraft, PurchaseLineDraft[]>()
+  for (const line of rows) {
+    const key = fabricDisplayGroup(line) ?? line
+    const block = blocks.get(key)
+    if (block) block.push(line)
+    else blocks.set(key, [line])
+  }
+  return [...blocks.values()].flat()
+}
+
 function packagingDisplayGroup(groups: PurchaseGroup[]): PurchaseGroup {
   packagingGroups.value = groups
   const first = groups[0]!
@@ -1499,19 +1547,75 @@ async function loadGroup(preserveInput = false): Promise<void> {
       }
     }
     if (!isPackaging.value && (result.data.products?.length ?? 0) > 1) {
-      const sectionRanks = new Map(fixedSectionDefinitions.map(({ title }, index) => [title, index]))
-      for (const { section_title } of lines.value) {
-        const title = section_title.trim()
-        if (!sectionRanks.has(title)) sectionRanks.set(title, sectionRanks.size)
-      }
-      lines.value.sort((left, right) => sectionRanks.get(left.section_title.trim())! - sectionRanks.get(right.section_title.trim())!
-        || left.line_number! - right.line_number!)
+      lines.value = sortCombinedBatchLines(lines.value)
+    }
+    if (!draftSession && route.name === 'purchase-batch-create' && batchSessionId.value) {
+      draftSession = batchSessionId.value
+      restoreBatchDraft()
     }
     batchConflict.value = ''
     sourceError.value = result.data.progress.status === 'UNKNOWN' ? '采购需求来源待核对，暂不能创建批次。' : ''
   } catch (error) {
     if (current === sourceRequestId) batchConflict.value = apiErrorMessage(error, '采购需求读取失败。')
   } finally { if (current === sourceRequestId) sourceLoading.value = false }
+}
+
+function rememberBatchDraft(): void {
+  if (!draftSession || !group.value || !batchDrafts.isCurrent()) return
+  const rows = lines.value.flatMap(line => {
+    const source = line.batch_source!
+    const inputs = batchInputs(line)
+    if (JSON.stringify(inputs) === JSON.stringify(batchInputs(groupDraft(source)))) return []
+    return [{ id: source.id, remaining: source.remaining_purchase_quantity ?? source.purchased_quantity, inputs }]
+  })
+  const hasDraft = rows.length || savedSupplierOrders.value.length || batchType.value !== 'NORMAL' || bulkSupplierCategory.value
+  batchDrafts.save(draftSession, hasDraft ? {
+    sessionId: draftSession, batchType: batchType.value, supplierCategory: bulkSupplierCategory.value, rows,
+  } : null)
+}
+
+function clearBatchDraft(): void {
+  if (draftSession && group.value) batchDrafts.save(draftSession, null)
+  draftSession = ''
+}
+
+function restoreBatchDraft(): void {
+  const draft = batchDrafts.read().find(item => item.sessionId === draftSession)
+  if (!draft || !group.value) return
+  if (currentBatchNumber.value !== null && !savedSupplierOrders.value.length) {
+    clearBatchDraft()
+    void router.replace({ name: 'purchase-batch-create', params: { groupId: group.value.id },
+      query: { ...route.query, batch_session_id: createClientUuid() } })
+    return
+  }
+  batchType.value = draft.batchType
+  bulkSupplierCategory.value = draft.supplierCategory
+  const current = new Map(lines.value.map(line => [line.purchase_group_line_id, line]))
+  const changedSets = new Set<string>()
+  let skipped = false
+  for (const row of draft.rows) {
+    const line = current.get(row.id)
+    const source = line?.batch_source
+    if (!line || !source || row.remaining !== (source.remaining_purchase_quantity ?? source.purchased_quantity)) {
+      skipped = true
+      if (line) {
+        line.supplier_id = row.inputs.supplier_id
+        line.delivery_date = row.inputs.delivery_date
+      }
+      if (row.inputs.set_pricing) changedSets.add(row.inputs.set_pricing.anchor_id)
+      continue
+    }
+    Object.assign(line, batchInputs(row.inputs))
+  }
+  for (const line of lines.value) {
+    if (line.set_pricing && changedSets.has(line.set_pricing.anchor_id)) {
+      line.set_pricing = null
+      line.unit_price = ''
+    }
+  }
+  refreshBulkSupplier()
+  refreshBulkDeliveryDate()
+  if (skipped) ElMessage.warning('部分材料或待采购数量已变化，请按最新余量重新填写这些材料。')
 }
 
 async function openExistingGroup(blocker = existingSourceBlocker.value): Promise<void> {
@@ -1524,6 +1628,8 @@ async function openExistingGroup(blocker = existingSourceBlocker.value): Promise
 }
 
 watch(() => route.fullPath, () => {
+  rememberBatchDraft()
+  draftSession = ''
   editingSetId.value = ''
   supplierBatchReview.value = null
   finalBatchReview.value = null
@@ -1548,10 +1654,16 @@ function handleWindowKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
+  window.addEventListener('pagehide', rememberBatchDraft)
   window.addEventListener('keydown', handleWindowKeydown)
   void initializePage()
 })
-onBeforeUnmount(() => { sourceRequestId++; window.removeEventListener('keydown', handleWindowKeydown) })
+onBeforeUnmount(() => {
+  rememberBatchDraft()
+  sourceRequestId++
+  window.removeEventListener('pagehide', rememberBatchDraft)
+  window.removeEventListener('keydown', handleWindowKeydown)
+})
 </script>
 
 <template>
@@ -1734,6 +1846,8 @@ onBeforeUnmount(() => { sourceRequestId++; window.removeEventListener('keydown',
               <ElOption v-for="supplier in bulkSupplierOptions" :key="supplier.id" :label="supplier.supplier_name" :value="supplier.id" />
               </ElSelect>
             </label>
+            <ElButton v-if="canCreateSupplier" link type="primary" :disabled="!canWriteLines || optionsLoading || sourceLoading"
+              data-testid="purchase-create-supplier" @click="supplierCreateVisible = true">新建供应商</ElButton>
             <label class="bulk-field bulk-field--date" data-testid="purchase-bulk-delivery-date">
               <span>统一交期</span>
               <ElDatePicker
@@ -1884,6 +1998,7 @@ onBeforeUnmount(() => { sourceRequestId++; window.removeEventListener('keydown',
       <ElAlert v-if="isBatchMode && lastSupplierBatch" class="supplier-submit-result" type="success" :closable="false" show-icon
         :title="`${isMultiTask ? '本页' : `第 ${lastSupplierBatch.number} 批`}已保存 · ${lastSupplierBatch.supplierName} · ${lastSupplierBatch.lineCount} 项 · 待统一确认`" />
     </template>
+    <SupplierCreateDrawer v-if="canCreateSupplier && supplierCreateVisible" v-model:visible="supplierCreateVisible" @created="addCreatedSupplier" />
     <AppWindowDialog v-if="supplierBatchReview" :model-value="true" title="保存供应商采购" :width="1000"
       :min-width="290" :minimizable="false" :close-on-click-modal="false"
       @update:model-value="value => { if (!value) supplierBatchReview = null }">

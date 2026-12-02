@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 
+from django.apps import apps
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -23,6 +24,16 @@ def _name_conflict(exc):
     if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) == "prod_cat_category_name_uniq":
         raise ValidationError({"name": "该类别下已存在相同完整品名，不能自动合并。"}) from exc
     raise exc
+
+
+def require_unused_selection(key, record_id):
+    # 手填产品也能选已有品名；颜色只以 UUID 随产品选择快照保存。
+    for label, source in (("inquiries.InquiryItem", "询价"), ("quotations.QuotationLine", "报价"),
+                          ("sales_orders.SalesOrderLine", "销售订单"), ("production_tasks.ProductionTaskProduct", "生产任务"),
+                          ("boms.Bom", "BOM"), ("samples.SampleProduct", "样品")):
+        model = apps.get_model(label)
+        if model.objects.filter(**{f"product_selection_snapshot__{key}": str(record_id)}).exists():
+            raise ValidationError({"detail": f"{source}单据正在使用该选项，不能删除。"})
 
 
 def validate_unit(value, *, previous=None):
@@ -126,7 +137,7 @@ def _finish_product(product, before, action, request, *, fields=()):
     product.save(update_fields=[*fields, "updated_at"])
     product.name.save(update_fields=["updated_at"])
     after = product_detail(product)
-    _audit(product, action, before, after, request)
+    _audit(product, action, before, {"updated_at": after["updated_at"]} if action == "COLOR_REMOVED" else after, request)
     return after, etag_for_instance(product)
 
 
@@ -164,9 +175,7 @@ def add_color(*, product_id, value, request):
 def remove_color(*, product_id, color_id, request):
     product = _locked_product(product_id, request)
     color = get_object_or_404(ProductCatalogColor, pk=color_id, product=product, archived_at__isnull=True)
-    before = product_detail(product)
-    color.archived_at = timezone.now()
-    color.archived_by_employee = getattr(request, "employee", None)
-    color.archive_reason = "从产品管理移除颜色"
-    color.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "updated_at"])
+    before = {"removed_color_count": 1}
+    require_unused_selection("color_id", color.pk)
+    color.delete()
     return _finish_product(product, before, "COLOR_REMOVED", request)

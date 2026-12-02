@@ -1,5 +1,6 @@
 from datetime import timedelta
 import json
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -299,6 +300,57 @@ class SampleApiTests(APITestCase):
         self.assertEqual(len(created.data["data"]["items"]), 2)
         self.assertEqual(created.data["data"]["items"][0]["unit_code"], "PCS")
         self.assertEqual(created.data["data"]["items"][0]["color_code_snapshot"], "CUSTOM-C-001")
+
+    def test_legacy_form_releases_replaced_and_removed_product_images(self):
+        def image():
+            return SimpleUploadedFile("task.png", b"\x89PNG\r\n\x1a\n" + b"sample", content_type="image/png")
+
+        url = "/api/v1/sample-requests/"
+        payload = self.sample_form_payload()
+        with TemporaryDirectory() as folder, self.settings(MEDIA_ROOT=folder), patch("apps.files.uploads._clamav_scan", return_value="OK"):
+            created = self.client.post(url, {
+                "payload": json.dumps(payload), "task_sheet_product-one": image(),
+                "sampling_image_sampling-material-pipe": image(),
+            }, format="multipart")
+            self.assertEqual(created.status_code, 201, created.data)
+            sample = SampleRequest.objects.get(pk=created.data["data"]["id"])
+            product = sample.products.get()
+            old_sheet = product.task_sheet_file
+            old_image = product.sampling_details.exclude(image_file=None).get().image_file
+            sample.reference_image = old_sheet
+            sample.save(update_fields=["reference_image"])
+            self.assertTrue((Path(folder) / old_image.storage_key).exists())
+
+            url = f"{url}{sample.pk}/form/"
+            row = payload["products"][0]
+            row["id"] = str(product.pk)
+            for field in ["details", "sampling_details"]:
+                for submitted, saved in zip(row[field], getattr(product, field).all(), strict=True):
+                    submitted["id"] = str(saved.pk)
+            with self.captureOnCommitCallbacks(execute=True):
+                replaced = self.client.patch(url, {
+                    "payload": json.dumps(payload), "task_sheet_product-one": image(),
+                    "sampling_image_sampling-material-pipe": image(),
+                }, format="multipart", HTTP_IF_MATCH=created["ETag"])
+            self.assertEqual(replaced.status_code, 200, replaced.data)
+            self.assertFalse(BusinessFile.objects.filter(pk=old_image.pk).exists())
+            self.assertFalse((Path(folder) / old_image.storage_key).exists())
+            product.refresh_from_db()
+            sheet = product.task_sheet_file
+            detail_image = product.sampling_details.exclude(image_file=None).get().image_file
+            row.pop("id")
+            for d in [*row["sampling_details"], *row["details"]]:
+                d.pop("id")
+            with self.captureOnCommitCallbacks(execute=True):
+                updated = self.client.patch(url, {"payload": json.dumps(payload), "task_sheet_product-one": image()},
+                                            format="multipart", HTTP_IF_MATCH=replaced["ETag"])
+            self.assertEqual(updated.status_code, 200, updated.data)
+            self.assertFalse(sample.products.filter(pk=product.pk).exists())
+            for removed in (sheet, detail_image):
+                self.assertFalse(BusinessFile.objects.filter(pk=removed.pk).exists())
+                self.assertFalse((Path(folder) / removed.storage_key).exists())
+            self.assertTrue(BusinessFile.objects.filter(pk=old_sheet.pk).exists())
+            self.assertTrue((Path(folder) / old_sheet.storage_key).is_file())
 
     def test_new_production_workflow_finance_pmc_parameters_and_finish(self):
         created = self.create_sample_form(

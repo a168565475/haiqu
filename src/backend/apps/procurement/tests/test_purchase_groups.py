@@ -665,7 +665,7 @@ class PurchaseGroupApiTests(APITestCase):
         batch_id = created.data["data"]["id"]
         deleted = self.client.delete(f"/api/v1/purchase-orders/{batch_id}/", HTTP_IF_MATCH=created["ETag"])
         self.assertEqual(deleted.status_code, 204, deleted.data)
-        self.assertIsNotNone(PurchaseOrder.objects.get(pk=batch_id).archived_at)
+        self.assertFalse(PurchaseOrder.objects.filter(pk=batch_id).exists())
         self.assertEqual(self.detail().data["data"]["batches"], [])
         repeated = self.client.post(url, payload, format="json", HTTP_IF_MATCH=self.detail()["ETag"])
         self.assertEqual(repeated.status_code, 409, repeated.data)

@@ -8,7 +8,10 @@ from apps.access_control.module_policy import has_permission
 from apps.procurement.source_access import purchase_order_access
 from apps.production_tasks.selectors import accessible_production_tasks
 
-from .models import MaterialInbound, MaterialInboundLine, MaterialTransfer, MaterialTransferLine, PURCHASE_INBOUND_SECTION_NAMES, PurchaseInboundSection
+from .models import (
+    MaterialInbound, MaterialInboundLine, MaterialTransfer, MaterialTransferLine, PURCHASE_INBOUND_SECTION_NAMES,
+    PURCHASE_RECEIVING_SECTION_CODES, PurchaseInboundSection,
+)
 from .purchase_receiving_sections import SECTION_CATEGORIES, assigned_receiving_sections, receiving_lines_in_scope, with_receipt_section_history
 from .selectors import can_read_inventory_overview, inbound_product_summaries
 
@@ -112,7 +115,7 @@ def transfer_receipt_scope(request, allowed):
 
 def receipt_record_page(purchases, transfers, purchase_lines, *, section, status, keyword, page, page_size):
     if section is not None:
-        purchases = purchases.filter(material_section=section)
+        purchases = purchases.filter(material_section=PURCHASE_RECEIVING_SECTION_CODES.get(section, section))
         transfers = transfers.filter(material_section=section)
     purchases = purchases.annotate(production_task_number=Coalesce(
         NullIf('purchase_order__production_task_number_snapshot', Value('')),

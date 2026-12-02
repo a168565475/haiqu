@@ -1,5 +1,6 @@
 from apps.procurement.source_access import purchase_order_access
 from ..selectors import scoped_finished_receipts, scoped_finished_outbounds, scoped_inventory_records, require_inventory_overview
+from ..receipt_permissions import receipt_record_workshops
 from uuid import UUID
 from collections.abc import Mapping
 from pathlib import Path
@@ -53,7 +54,7 @@ from apps.reference_data.pinyin_search import build_pinyin_search
 from ..pipe_receipts import estimated_receipt_roots
 from ..pipe_receipt_basis import root_receipt_line_ids
 from ..purchase_receiving_sections import (
-    SECTION_BY_CATEGORY, assigned_receiving_sections, open_receiving_orders, receiving_categories,
+    assigned_receiving_sections, open_receiving_orders, receiving_categories,
     receiving_lines_in_scope, with_receiving_section,
 )
 
@@ -70,6 +71,7 @@ from ..models import (
     MaterialStockQuality,
     PublicStockBalance,
     PURCHASE_INBOUND_SECTION_NAMES,
+    PURCHASE_RECEIVING_SECTION_NAMES,
     RecordStatus,
     Warehouse,
     WarehouseLocation,
@@ -315,6 +317,9 @@ class FinishedGoodsInventoryViewSet(viewsets.ViewSet):
 
     @extend_schema(parameters=[FinishedGoodsInventoryScopeSerializer])
     def list(self, request):
+        permission = 'inventory.view_finishedgoodsreceipt'
+        if receipt_record_workshops(request, permission) is not None:
+            require_inventory_overview(request, permission)
         scope = FinishedGoodsInventoryScopeSerializer(data=request.query_params)
         scope.is_valid(raise_exception=True)
         warehouse_id = request.query_params.get("warehouse_id", "").strip()
@@ -461,12 +466,18 @@ class FinishedGoodsInventoryViewSet(viewsets.ViewSet):
                 raise ValidationError({"q": "搜索内容不能超过300字。"})
             task_id = request.query_params.get("production_task_id", "").strip()
             product_line_id = request.query_params.get("product_line_id", "").strip()
+            plan_id = request.query_params.get("schedule_product_id", "").strip()
             warehouse_id = request.query_params.get("warehouse_id", "").strip()
+            plans = None
+            if plan_id:
+                from apps.production_scheduling.selectors import schedule_items_for_category
+                plans = schedule_items_for_category(request, "ASSEMBLY").filter(pk=uuid_value(plan_id, "schedule_product_id"))
             queryset = finished_goods_outbounds(
                 keyword=keyword,
                 production_task_id=uuid_value(task_id, "production_task_id") if task_id else None,
                 product_line_id=uuid_value(product_line_id, "product_line_id") if product_line_id else None,
                 warehouse_id=uuid_value(warehouse_id, "warehouse_id") if warehouse_id else None,
+                schedule_products=plans,
             )
             queryset = scoped_finished_outbounds(queryset, request)
             page = positive_int(request.query_params.get("page"), "page", 1)
@@ -1166,7 +1177,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
                 has_open_return=order.pk in orders_with_open_scoped_returns,
             )
             supplier_names = list(dict.fromkeys(line.supplier_name_snapshot for line in lines if line.supplier_name_snapshot))
-            remaining_sections = {SECTION_BY_CATEGORY.get(line.receiving_section) for line in remaining_lines}
+            remaining_sections = {line.receiving_section for line in remaining_lines}
             data.append({
                 "id": order.pk,
                 "order_number": order.order_number,
@@ -1181,7 +1192,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
                 "supplier_names": supplier_names,
                 "line_count": len(lines),
                 "remaining_line_count": len(remaining_lines),
-                "receiving_sections": [{"id": key, "name": name} for key, name in PURCHASE_INBOUND_SECTION_NAMES.items()
+                "receiving_sections": [{"id": key, "name": name} for key, name in PURCHASE_RECEIVING_SECTION_NAMES.items()
                     if order.source_type == "PRODUCTION" and key in remaining_sections],
                 "pending_quality_count": pending_count,
                 "confirmed_batch_count": confirmed_count,
@@ -1418,6 +1429,12 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         allowed = receipt_record_permissions(request)
         records, purchase_lines, sections = purchase_receipt_scope(request, allowed)
         transfers, _ = transfer_receipt_scope(request, allowed)
+        if quality := filters.get('quality'):
+            transfers = transfers.none()
+            if quality == 'PENDING':
+                records = records.filter(status='PENDING_QUALITY')
+            else:
+                records = records.filter(status='CONFIRMED', quality_confirmed_at__isnull=False)
         if records.filter(material_section='').exists() or transfers.filter(material_section='').exists():
             sections.append({'id': UNASSIGNED_SECTION, 'name': '未登记'})
         available = {entry['id'] for entry in sections}

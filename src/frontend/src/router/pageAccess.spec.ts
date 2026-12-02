@@ -16,6 +16,30 @@ function followedReader(permissions: string[]): PageAccessReader {
 }
 
 describe('岗位菜单与独立页面权限', () => {
+  it('车间练习数据的直接路由仅供超级管理员', () => {
+    expect(canOpenPage('workshop-training-data', reader(['workshop_reporting.view_workreport']))).toBe(false)
+    expect(canOpenPage('workshop-training-data', reader([], true))).toBe(true)
+  })
+  it('仓管按任职进入工作台，仅持有库存查看权的其他岗位不开放', () => {
+    const auth = followedReader(['inventory.view_materialinbound'])
+    expect(canOpenPage('warehouse-workbench', auth)).toBe(false)
+    expect(canOpenPage('warehouse-webview', auth)).toBe(false)
+    auth.user!.effective_access!.roles.push({ id: 'warehouse', code: 'WAREHOUSE_KEEPER', name: '仓管' })
+    expect(canOpenPage('warehouse-workbench', auth)).toBe(true)
+    expect(canOpenPage('warehouse-webview', auth)).toBe(true)
+    expect(canOpenPage('warehouse-workbench', reader([], true))).toBe(true)
+  })
+  it('跟单工作台按有效岗位和生产任务查看权开放', () => {
+    const key = 'merchandiser-workbench'
+    const task = 'production_tasks.view_productiontask'
+    const auth = followedReader([task])
+    expect(canOpenPage(key, auth)).toBe(false)
+    auth.user!.effective_access!.roles.push({ id: 'role-1', code: 'MERCHANDISER', name: '跟单' })
+    expect(canOpenPage(key, auth)).toBe(true)
+    auth.hasPermission = () => false
+    expect(canOpenPage(key, auth)).toBe(false)
+    expect(canOpenPage(key, reader([], true))).toBe(true)
+  })
   it('车间入库使用半成品入库查看权，跟单角色保留关联记录入口', () => {
     const key = 'semi-receipt-records'
     const item = sidebarMenuItems.flatMap(group => group.children ?? [group]).find(item => item.key === key)!
@@ -100,12 +124,28 @@ describe('岗位菜单与独立页面权限', () => {
     auth.user!.effective_access.actions['inventory.view_materialinbound']!.scopes.push('MODULE')
     expect(canOpenPage('material-inventory', auth)).toBe(true)
   })
+  it('丝印专权可进入委外加工，建单和本人详情仍需专权', () => {
+    const follower = followedReader(['outsourcing.manage_cutpieceprinting'])
+    const workshop = reader(['outsourcing.view_outsourcingorder', 'outsourcing.add_outsourcingorder'])
+    const items = sidebarMenuItems.flatMap(group => group.children ?? [group])
+    expect(items.some(item => item.key === 'cut-piece-printing')).toBe(false)
+    const menu = items.find(item => item.key === 'workshop-outsourcing')!
+    expect(canOpenMenu(menu, follower)).toBe(true)
+    expect(canOpenPage('workshop-outsourcing', follower)).toBe(true)
+    expect(canOpenPage('workshop-sewing-tracking', follower)).toBe(true)
+    expect(canOpenPage('workshop-outsourcing-movements', follower)).toBe(true)
+    expect(canOpenPage('workshop-powder-coating', follower)).toBe(false)
+    for (const route of ['cut-piece-printing-new', 'cut-piece-printing-detail']) {
+      expect(canOpenPage(route, follower)).toBe(true)
+      expect(canOpenPage(route, workshop)).toBe(false)
+    }
+  })
   it('仅跟单范围保留任务关联读取，不开放领料和委外独立菜单或列表', () => {
     const auth = followedReader([
       'production_tasks.view_productiontask', 'material_issues.view_materialissue',
       'outsourcing.view_outsourcingorder', 'material_issues.view_metalprocessingsource',
     ])
-    for (const key of ['material-issues', 'workshop-outsourcing']) {
+    for (const key of ['material-issues', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'sewing-outsourcing-workbench', 'workshop-sewing-tracking']) {
       const item = sidebarMenuItems.flatMap(group => group.children ?? [group]).find(item => item.key === key)!
       expect(canOpenMenu(item, auth), key).toBe(false)
       expect(canOpenPage(key, auth), key).toBe(false)
@@ -119,6 +159,8 @@ describe('岗位菜单与独立页面权限', () => {
     ['material_issues.view_materialissue', 'WORKSHOP', 'material-issues'],
     ['outsourcing.view_outsourcingorder', 'MODULE', 'workshop-outsourcing'],
     ['material_issues.view_metalprocessingsource', 'CRAFT', 'workshop-outsourcing'],
+    ['outsourcing.view_outsourcingorder', 'MODULE', 'workshop-powder-coating'],
+    ['material_issues.view_metalprocessingsource', 'CRAFT', 'workshop-powder-coating'],
   ] as const)('兼岗的独立 %s %s 授权仍可进入 %s', (permission, scope, page) => {
     const auth = followedReader(['material_issues.view_materialissue', 'outsourcing.view_outsourcingorder', 'material_issues.view_metalprocessingsource'])
     auth.user!.effective_access!.actions[permission]!.scopes.push(scope)
@@ -155,5 +197,16 @@ describe('岗位菜单与独立页面权限', () => {
     expect(canOpenPage('production-overview', reader())).toBe(false)
     expect(canOpenPage('production-overview', reader(['production_tasks.view_productiontask']))).toBe(true)
     expect(canOpenPage('bom-edit', reader([], true))).toBe(true)
+  })
+
+  it('员工或工序查看权即可进入生产配置的侧栏和页面', () => {
+    const item = sidebarMenuItems.find(group => group.key === 'workshop-management')!
+      .children!.find(child => child.key === 'workshop-configuration')!
+    expect(canOpenPage('workshop-configuration', reader())).toBe(false)
+    for (const permission of ['workshop_config.view_workshopemployee', 'workshop_config.view_operation']) {
+      const auth = reader([permission])
+      expect(canOpenMenu(item, auth)).toBe(true)
+      expect(canOpenPage('workshop-configuration', auth)).toBe(true)
+    }
   })
 })

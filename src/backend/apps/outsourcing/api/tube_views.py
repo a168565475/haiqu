@@ -11,6 +11,7 @@ from rest_framework import serializers
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiTypes
 
 from apps.access_control import module_policy
+from apps.access_control.module_operations import CUT_PIECE_PRINTING
 from apps.core.api.permissions import HasActiveEmployee
 from apps.production_tasks.selectors import production_task_product_image
 
@@ -25,6 +26,7 @@ from ..tube_receipt_selectors import (receipt_candidates, receipt_data, receipt_
                                      receipt_queryset, require_receipt_read_access)
 from ..tube_kinds import CUTTING_SOURCES, source_category, output_unit
 from ..warehouse_access import warehouse_read_permission, warehouse_stage, warehouse_tube_orders
+from .print_pdf import PRINT_KIND_PARAMETER, PRINT_PDF_RESPONSES, PRINT_WAREHOUSE_PARAMETER, print_kind, print_pdf_response
 from .tube_serializers import (TubeCancelWriteSerializer, TubeDispatchWriteSerializer,
     TubeOrderWriteSerializer, TubeSourceQuerySerializer, TubeReceiptCandidatesQuerySerializer,
     TubeReceiptWriteSerializer, TubeReceiptResponseSerializer, TubeReceiptPreviewResponseSerializer,
@@ -36,6 +38,8 @@ class TubeActionPermission(BasePermission):
     message = '当前账号没有执行外发单操作的权限。'
 
     def has_permission(self, request, view):
+        if view.printing:
+            return module_policy.has_permission(request, CUT_PIECE_PRINTING)
         warehouse_allowed = warehouse_read_permission(request, view)
         if warehouse_allowed is not None:
             return warehouse_allowed
@@ -45,12 +49,14 @@ class TubeActionPermission(BasePermission):
 
 
 class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
+    printing = False
+    write_serializer = TubeOrderWriteSerializer
     permission_classes = [HasActiveEmployee, TubeActionPermission]
-    warehouse_read_actions = {'retrieve', 'action_by_request', 'receipt_preview', 'receipt'}
+    warehouse_read_actions = {'retrieve', 'print_pdf', 'action_by_request', 'receipt_preview', 'receipt'}
     warehouse_read_permissions = (DISPATCH_PERMISSION, RETURN_PERMISSION)
     action_permission_map = {'options': VIEW_PERMISSION, 'source_context': (VIEW_PERMISSION, DISPATCH_PERMISSION), 'product_image': VIEW_PERMISSION,
                              'create': CREATE_PERMISSION, 'by_request': VIEW_PERMISSION,
-                             'retrieve': VIEW_PERMISSION, 'confirm_dispatch': DISPATCH_PERMISSION,
+                             'retrieve': VIEW_PERMISSION, 'print_pdf': VIEW_PERMISSION, 'confirm_dispatch': DISPATCH_PERMISSION,
                              'cancel': CANCEL_PERMISSION, 'action_by_request': VIEW_PERMISSION,
                              'receipt_candidates': RETURN_PERMISSION, 'receipt_preview': (VIEW_PERMISSION, RETURN_PERMISSION),
                              'confirm_receipt': RETURN_PERMISSION, 'receipt_by_request': RETURN_PERMISSION,
@@ -68,6 +74,8 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         OpenApiParameter('category', str, location=OpenApiParameter.QUERY, enum=['tube', 'cutting'], default='tube')])
     @action(detail=False, methods=['get'])
     def options(self, request):
+        if self.printing:
+            return Response({'data': tube_options(request, category='screen_printing', permission=CUT_PIECE_PRINTING)})
         return Response({'data': tube_options(request, category=request.query_params.get('category', 'tube'))})
 
     @extend_schema(request=None, parameters=[
@@ -76,12 +84,17 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         responses={(200, 'application/octet-stream'): OpenApiTypes.BINARY})
     @action(detail=False, methods=['get'],
         url_path=r'product-images/(?P<schedule_product_id>[^/.]+)/(?P<file_id>[^/.]+)')
-    def product_image(self, request, schedule_product_id=None, file_id=None):
-        schedule_product_id = serializers.UUIDField().run_validation(schedule_product_id)
+    def product_image(self, request, schedule_product_id=None, file_id=None, product_line_id=None):
         file_id = serializers.UUIDField().run_validation(file_id)
-        product = get_object_or_404(visible_products(request, category='all'), pk=schedule_product_id)
+        if self.printing and product_line_id is not None:
+            from ..tube_selectors import printing_product_lines
+            line = get_object_or_404(printing_product_lines(request), pk=product_line_id)
+        else:
+            schedule_product_id = serializers.UUIDField().run_validation(schedule_product_id)
+            permission = CUT_PIECE_PRINTING if self.printing else VIEW_PERMISSION
+            line = get_object_or_404(visible_products(request, permission, category='all'), pk=schedule_product_id).product_line
         # 图片读取只继承当前外发产品的可见范围，不能转为整张任务或通用文件权限。
-        image = production_task_product_image(product.product_line)
+        image = production_task_product_image(line)
         if image is None or image.pk != file_id or not image.content_type.startswith('image/'):
             raise Http404('产品图片不存在。')
         media_root = Path(settings.MEDIA_ROOT).resolve()
@@ -103,40 +116,72 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         serializer = TubeSourceQuerySerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        if data['source_kind'] == 'PROCESSOR' and (not data.get('plan_id') or data.get('is_plan')):
+            raise serializers.ValidationError('加工点发出须从仓库已保存的车缝总单办理。')
         permission = DISPATCH_PERMISSION if data.get('plan_id') else VIEW_PERMISSION
-        product, craft = source_product(request, data['schedule_product_id'], permission,
-            source_kind=data['source_kind'], craft_id=data.get('craft_id'))
+        plan = None
+        if data.get('plan_id'):
+            identifiers = {key: data[key] for key in ('product_line_id', 'schedule_product_id') if key in data}
+            plan = get_object_or_404(TubeOutsourcingOrder, pk=data['plan_id'], is_plan=True, **identifiers)
+            require_saved_order_access(request, plan, permission)
+        saved_printing = plan is not None and plan.source_snapshot.get('screen_print_pieces')
+        if saved_printing:
+            product, craft = plan.schedule_product, plan.craft
+            if data.get('craft_id') != plan.craft_id:
+                raise Http404('所选工艺与丝印总单不符。')
+        else:
+            if not data.get('schedule_product_id'):
+                raise serializers.ValidationError({'schedule_product_id': '请选择已排产的产品。'})
+            product, craft = source_product(request, data['schedule_product_id'], permission,
+                source_kind=data['source_kind'], craft_id=data.get('craft_id'))
         if data.get('category') == 'cutting' and craft.outsourcing_code == 'SEWING':
             # 沿用已有单据的加工分类；实际发料来源仍由后续发货单独选择。
             from apps.boms.models import BomLine
             if BomLine.objects.filter(section__bom__product_line_id=product.product_line_id,
                     section__bom__archived_at__isnull=True, component_kind='SEWN_PART').exists():
                 data['source_kind'] = 'CUTTING'
-        if data.get('plan_id'):
-            plan = get_object_or_404(TubeOutsourcingOrder, pk=data['plan_id'], is_plan=True,
-                schedule_product=product, craft=craft)
-            require_saved_order_access(request, plan, permission)
+        if plan is not None:
+            if plan.craft_id != craft.pk:
+                raise Http404('所选工艺与委外总单不符。')
+            if data['source_kind'] == 'PROCESSOR' and not (plan.craft.outsourcing_code == 'SEWING'
+                    and plan.source_snapshot.get('sewing_inputs')):
+                raise serializers.ValidationError('加工点发出只适用于以裁片为投入的车缝总单。')
         zone = source_zone(data['source_kind'], data.get('zone_id'))
         from apps.inventory.tube_outsourcing_limits import tube_source_context
         from ..tube_materials import tube_material_context
-        if data.get('is_plan') or data.get('plan_id'):
+        if saved_printing:
+            from ..part_flow_services import printing_dispatch_context
+            context = printing_dispatch_context(plan, data['source_kind'], zone, request)
+        elif data.get('is_plan') or data.get('plan_id'):
             from ..plan_services import plan_source_context
             context = plan_source_context(schedule_product=product, source_kind=data['source_kind'],
-                zone=zone, craft=craft, for_plan=bool(data.get('is_plan')))
-            if data.get('plan_id') and data['source_kind'] == 'CUTTING' and context.get('sewing_inputs'):
-                from ..part_flow_sources import add_cut_piece_stock_zones
-                from ..source_access import allowed_source_kinds
-                if 'PUBLIC_PIECE' in allowed_source_kinds(request, permission):
-                    add_cut_piece_stock_zones(product, plan, context['inputs'])
+                zone=zone, craft=craft, for_plan=bool(data.get('is_plan')), request=request)
+            if data.get('plan_id'):
+                if bool(plan.source_snapshot.get('screen_print_pieces')) != bool(context.get('screen_print_pieces')):
+                    raise serializers.ValidationError('该发料来源与委外总单记录的工艺不符。')
+            elif context.get('screen_print_pieces'):
+                raise serializers.ValidationError('请选择对应的委外建单入口。')
         elif data['source_kind'] in CUTTING_SOURCES:
             from ..cutting_sources import cutting_source_context
             context = cutting_source_context(schedule_product=product, source_kind=data['source_kind'], zone=zone, craft=craft)
         else:
             context = tube_source_context(schedule_product=product, source_kind=data['source_kind'], zone=zone)
-        options = tube_options(request, category=source_category(data['source_kind'])) if not data.get('plan_id') else {}
-        context = {**context, **product_summary(product), **product_display(product),
-                   **tube_material_context(product, source_kind=data['source_kind'],
-                       plan_mode=bool(data.get('is_plan') or data.get('plan_id')), for_plan=bool(data.get('is_plan'))),
+        if plan is not None and not data.get('is_plan') and data['source_kind'] in {'CUTTING', 'PUBLIC_PIECE'}:
+            from ..source_access import allowed_source_kinds
+            kinds = allowed_source_kinds(request, permission)
+            if saved_printing and data['source_kind'] == 'CUTTING' and 'PUBLIC_PIECE' in kinds:
+                from ..part_flow_sources import add_cut_piece_stock_zones
+                add_cut_piece_stock_zones(plan, context['rows'])
+            elif plan.source_snapshot.get('sewing_inputs') and context.get('sewing_inputs'):
+                from ..part_flow_sources import add_sewing_print_sources
+                add_sewing_print_sources(plan, context, request, kinds)
+        options = tube_options(request, permission=permission, category='screen_printing' if self.printing
+                               else source_category(data['source_kind'])) if not data.get('plan_id') else {}
+        skip_materials = context.get('screen_print_pieces') or (data.get('is_plan') and craft.outsourcing_code == 'SEWING')
+        materials = {'material_rows': []} if skip_materials else tube_material_context(product, source_kind=data['source_kind'],
+                       plan_mode=bool(data.get('is_plan') or data.get('plan_id')), for_plan=bool(data.get('is_plan')))
+        line = plan.product_line if plan else product.product_line
+        context = {**context, **product_summary(product, product_line=line), **product_display(product, printing=bool(self.printing or saved_printing), product_line=line), **materials,
                    **options, 'craft_name': craft.name, 'craft_id': str(craft.pk),
                    'output_unit': output_unit(data['source_kind']),
                    'material_category': '辅料' if data['source_kind'] in CUTTING_SOURCES else '五金',
@@ -148,18 +193,35 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         context['inputs'] = [{key: value for key, value in row.items() if key not in {'input_identity', 'snapshot'}}
                              for row in context.get('inputs', [])]
         if context.get('part_flow'):
+            if data.get('is_plan') and context.get('sewing_inputs'):
+                from ..sewing_assignments import internal_sewing_factory_id
+                own_id = internal_sewing_factory_id()
+                context['internal_sewing_factory_id'] = str(own_id) if own_id else None
+            if data.get('plan_id') and 'sewing_part_assignments' in plan.source_snapshot:
+                external = {str(value) for value in plan.lines.values_list('component_identity', flat=True)}
+                context['rows'] = [row for row in context['rows'] if row['component_identity'] in external]
+                context['inputs'] = [row for row in context['inputs'] if row['parent_component_identity'] in external]
+                own_id = plan.source_snapshot['sewing_part_assignments'].get('internal_factory_id')
+                context['factories'] = [row for row in context['factories'] if row['id'] != own_id]
             units = {row['unit'] for row in context['rows']}
             context['output_unit'] = next(iter(units)) if len(units) == 1 else ''
-        if data.get('is_plan'):
+        if data.get('is_plan') and not self.printing:
             from ..plan_purchase_reference import add_plan_purchase_reference
-            add_plan_purchase_reference(context, product)
+            add_plan_purchase_reference(context, line)
         return Response({'data': context})
 
     @extend_schema(request=TubeOrderWriteSerializer, responses={200: OpenApiTypes.OBJECT, 201: OpenApiTypes.OBJECT})
     def create(self, request):
-        serializer = TubeOrderWriteSerializer(data=request.data)
+        serializer = self.write_serializer(data=request.data, context={'cut_piece_printing': self.printing})
         serializer.is_valid(raise_exception=True)
-        order, created = create_tube_order(data=serializer.validated_data, request=request)
+        data = serializer.validated_data
+        if self.printing:
+            if not data.get('is_plan') or data.get('source_kind') != 'CUTTING':
+                raise serializers.ValidationError('跟单入口仅支持裁片丝印总单。')
+            from ..plan_services import create_plan
+            order, created = create_plan(data=data, request=request, permission=CUT_PIECE_PRINTING)
+        else:
+            order, created = create_tube_order(data=data, request=request)
         order = tube_order_queryset().get(pk=order.pk)
         data = saved_order_data(order, created=created, request=request)
         response = Response({'data': data}, status=201 if created else 200)
@@ -172,7 +234,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
     def by_request(self, request, request_id=None):
         request_id = serializers.UUIDField().run_validation(request_id)
         order = get_object_or_404(tube_order_queryset(), client_request_id=request_id)
-        require_saved_order_access(request, order)
+        require_saved_order_access(request, order, CUT_PIECE_PRINTING if self.printing else VIEW_PERMISSION)
         data = saved_order_data(order, request=request)
         response = Response({'data': data})
         response['ETag'] = data['etag']
@@ -181,13 +243,29 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT, parameters=[
         OpenApiParameter('id', OpenApiTypes.UUID, location=OpenApiParameter.PATH)])
     def retrieve(self, request, pk=None):
+        order = self._get_detail_order(request, pk)
+        return self._detail_response(order, request)
+
+    @extend_schema(responses=PRINT_PDF_RESPONSES, parameters=[
+        OpenApiParameter('id', OpenApiTypes.UUID, location=OpenApiParameter.PATH),
+        PRINT_KIND_PARAMETER, PRINT_WAREHOUSE_PARAMETER])
+    @action(detail=True, methods=['get'], url_path='print-pdf')
+    def print_pdf(self, request, pk=None):
+        order = self._get_detail_order(request, pk)
+        kind = print_kind(request, spray_allowed=order.source_kind in {'RAW_PIPE', 'PUBLIC_SEMI', 'METAL'})
+        detail = saved_order_data(order, include_metal_basis=False)
+        return print_pdf_response(detail, kind=kind, tube=True)
+
+    def _get_detail_order(self, request, pk):
         pk = serializers.UUIDField().run_validation(pk)
         order = get_object_or_404(tube_order_queryset(), pk=pk)
         self._require_detail_access(request, order)
-        return self._detail_response(order, request)
+        return order
 
     def _require_detail_access(self, request, order):
-        if warehouse_stage(request):
+        if self.printing:
+            require_saved_order_access(request, order, CUT_PIECE_PRINTING)
+        elif warehouse_stage(request):
             get_object_or_404(warehouse_tube_orders(request), pk=order.pk)
         else:
             require_saved_order_access(request, order)

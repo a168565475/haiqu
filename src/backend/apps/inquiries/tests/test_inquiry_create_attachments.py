@@ -105,6 +105,11 @@ class InquiryCreateAttachmentTests(APITestCase):
             with self.subTest(state=state):
                 BusinessFile.objects.filter(pk=item.product_image_id).update(scan_status=state)
                 self.assertEqual(self.client.get(url).status_code, 400)
+        with self.captureOnCommitCallbacks(execute=True):
+            removed = self.client.delete(url, HTTP_IF_MATCH=result["ETag"])
+        self.assertEqual(removed.status_code, 200, removed.data)
+        self.assertFalse(BusinessFile.objects.filter(pk=item.product_image_id).exists())
+        self.assertFalse((Path(self.media.name) / item.product_image.storage_key).exists())
 
     @patch('apps.inquiries.uploads._clamav_scan')
     def test_permission_scope_version_and_submitted_guards_precede_scan(self, scanner):

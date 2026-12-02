@@ -1,5 +1,6 @@
 import { CanceledError, isAxiosError } from 'axios'
 import { defineStore } from 'pinia'
+import { clearWorkbenchCardCache } from '@/utils/wecomCardStorage'
 
 import {
   fetchCurrentUser,
@@ -50,7 +51,8 @@ function identitySignature(user: AuthUser | null, accountSwitch: AccountSwitchSt
   return JSON.stringify(canonical({
     user: user && {
       id: user.id, username: user.username, superuser: user.is_superuser,
-      employee: user.employee && { id: user.employee.id, status: user.employee.status },
+      employee: user.employee && { id: user.employee.id, status: user.employee.status,
+        department: user.employee.primary_department_code, inWorkshop: user.employee.in_workshop },
       permissions: [...user.permissions].sort(), dataScope: user.data_scope,
       waitingForRole: user.waiting_for_role === true,
       salesAccess: user.sales_access_enabled === true, moduleAccess: user.module_access_enabled === true,
@@ -106,6 +108,9 @@ export const useAuthStore = defineStore('auth', {
       return this.identityReady && this.accountSwitch?.can_return === true
     },
     isAuthenticated: (state) => state.user !== null,
+    isWorkshopDirector: (state) => state.user?.effective_access?.roles.some(
+      role => ['METAL_DIRECTOR', 'SEWING_DIRECTOR', 'ASSEMBLY_DIRECTOR'].includes(role.code),
+    ) === true,
     waitingForRole: (state) => state.user?.waiting_for_role === true,
     managementCan: (state) => (permission: string) => {
       const user = state.user
@@ -146,6 +151,7 @@ export const useAuthStore = defineStore('auth', {
       const user = response.authenticated ? response.user : null
       const accountSwitch = response.account_switch ?? null
       const changed = forceIdentityBoundary || this.identitySignature !== identitySignature(user, accountSwitch)
+      if (changed && this.user) clearWorkbenchCardCache()
       if (changed) this.identityTransitionPending = true
       this.invalidatePendingAuthentication()
       // 独立保存：匿名也可能保有显式返回能力，active=false 也仍有有效版本。

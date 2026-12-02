@@ -59,15 +59,46 @@ def schedules_with_context(queryset=None, request=None):
     ).prefetch_related(Prefetch("products", queryset=active_products, to_attr="active_products"), "production_task__followers")
 
 
-def schedule_items_for_category(request, category):
+def schedule_plan_categories(request):
+    from apps.access_control.resource_scopes import has_legacy_permission, resource_ids
+    from apps.access_control.sales_policy import access_for
+    from apps.material_issues.scopes import PLAN_WORKSHOP_NAMES
+    from apps.workshop_config.models import PlanCategory, Workshop
+
+    code = "production_scheduling.view_productionschedule"
+    ids = resource_ids(request, code, "WORKSHOP", include_legacy=False)
+    if ids is None or request.user.has_perm("production_scheduling.view_all_productionschedule"):
+        return PlanCategory.values
+    names = set(Workshop.objects.filter(pk__in=ids).values_list("name", flat=True))
+    access = access_for(request)["actions"].get(code, {})
+    has_task_scope = "FOLLOWED" in access.get("scopes", []) or has_legacy_permission(request, code)
+    return [
+        category for category in PlanCategory.values
+        if PLAN_WORKSHOP_NAMES[category] in names
+        or (has_task_scope and schedule_items_for_category(request, category).exists())
+    ]
+
+
+def available_internal_craft_links(links):
+    from apps.outsourcing.sewing_assignments import internal_sewing_products
+    return links.filter(~Q(plan_category="SEWING") | Q(schedule_product_id__in=internal_sewing_products().values("pk")))
+
+
+def schedule_items_for_category(request, category, *, include_history=False, workshop_id=None):
     from apps.access_control.resource_scopes import resource_ids, has_legacy_permission
     from apps.access_control.role_policy import filter_task_scope
     code = 'production_scheduling.view_productionschedule'
     ids = resource_ids(request, code, 'WORKSHOP', include_legacy=False)
     craft_match = ProductionScheduleProductCraft.objects.filter(
-        schedule_product_id=OuterRef("pk"), removed_at__isnull=True,
+        schedule_product_id=OuterRef("pk"),
         craft_type_snapshot="INTERNAL", plan_category=category,
     )
+    if workshop_id is not None:
+        craft_match = craft_match.filter(craft__workshop_id=workshop_id)
+    if not include_history:
+        craft_match = craft_match.filter(removed_at__isnull=True)
+    if category == "SEWING" and not include_history:
+        craft_match = available_internal_craft_links(craft_match)
     visible_crafts = ProductionScheduleProductCraft.objects.filter(removed_at__isnull=True)
     if ids is not None:
         allowed = Q(craft__workshop_id__in=ids)
@@ -78,12 +109,12 @@ def schedule_items_for_category(request, category):
             allowed = Q()
         craft_match = craft_match.filter(allowed)
         visible_crafts = visible_crafts.filter(allowed)
-    schedule_ids = accessible_production_schedules(request).filter(
-        record_status=ScheduleStatus.ACTIVE
-    ).values("id")
-    return ProductionScheduleProduct.objects.filter(
-        schedule_id__in=schedule_ids, removed_at__isnull=True,
-    ).annotate(_category_match=Exists(craft_match)).filter(_category_match=True).select_related(
+    schedules = accessible_production_schedules(request)
+    products = ProductionScheduleProduct.objects.all()
+    if not include_history:
+        schedules = schedules.filter(record_status=ScheduleStatus.ACTIVE)
+        products = products.filter(removed_at__isnull=True)
+    return products.filter(schedule__in=schedules).annotate(_category_match=Exists(craft_match)).filter(_category_match=True).select_related(
         "schedule", "schedule__production_task", "schedule__production_task__customer_account",
         "product_line", "unit", "image_file",
     ).prefetch_related(

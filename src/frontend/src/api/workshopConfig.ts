@@ -25,6 +25,10 @@ export async function deleteWorkshopEmployee(id: string, etag: string): Promise<
   await apiClient.delete(`${basePath}employees/${encodeURIComponent(id)}/`, { headers: { 'If-Match': etag } })
 }
 
+export async function deleteWorkshopOperation(id: string, etag: string): Promise<void> {
+  await apiClient.delete(`${basePath}operations/${encodeURIComponent(id)}/`, { headers: { 'If-Match': etag } })
+}
+
 function resourcePath(kind: ResourceKind): string {
   return `${basePath}${kind}/`
 }
@@ -75,6 +79,12 @@ export async function createWorkshopConfig<T extends WorkshopConfigRecord>(
 ): Promise<VersionedWorkshopConfig<T>> {
   const response = await apiClient.post<DataResponse<T>>(resourcePath(kind), payload)
   return versioned(response)
+}
+
+export async function copyOperationScheme(craft: string, sourceName: string, targetName: string): Promise<void> {
+  await apiClient.post(`${resourcePath('operations')}copy-scheme/`, {
+    craft, source_name: sourceName, target_name: targetName,
+  })
 }
 
 export async function updateWorkshopConfig<T extends WorkshopConfigRecord>(

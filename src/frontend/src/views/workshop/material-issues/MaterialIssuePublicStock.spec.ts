@@ -12,9 +12,8 @@ import type { MaterialIssueProduct, MaterialRequirement } from '@/types/material
 const route = vi.hoisted(() => ({ params: {} as Record<string, string>, query: {} as Record<string, string> }))
 const api = vi.hoisted(() => ({ list: vi.fn(), options: vi.fn(), products: vi.fn(), requirements: vi.fn(), detail: vi.fn(),
   create: vi.fn(), update: vi.fn(), submit: vi.fn(), preview: vi.fn(), confirm: vi.fn(), returned: vi.fn() }))
-vi.mock('vue-router', () => ({ useRoute: () => route }))
-vi.mock('@/router', () => ({ router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() } }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 1, is_superuser: true }, identityReady: true, identityGeneration: 0, identityRequestGeneration: 0, identityVersion: null, hasPermission: () => true }) }))
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 1, is_superuser: true, employee: { id: 'recipient-1' } }, identityReady: true, identityGeneration: 0, identityRequestGeneration: 0, identityVersion: null, hasPermission: () => true }) }))
 vi.mock('@/api/materialIssues', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/materialIssues')>(),
   fetchMaterialIssues: api.list,
@@ -32,6 +31,11 @@ const semi: MaterialRequirement = {
   completed_craft: '喷塑', warehouse_zone: '半成品仓 / 一楼',
 }
 const product: MaterialIssueProduct = { id: 'product-1', product_number: 'P001', product_name: '折叠椅', specification: '', color: '黑色', quantity: '100', unit: '套', image_file_id: null }
+const metalPipe: MaterialRequirement = {
+  ...semi, requirement_id: 'pipe', line_type: 'RAW', section_code: 'PROFILE', material_name: '方管', unit: '支',
+  required_quantity: '60', internal_issued_quantity: '6', pending_issue_quantity: '6', order_remaining: '48',
+  available_stock: '54', max_issue_quantity: '48', conversion_snapshot: { kind: 'PIPE', pieces_per_bar: 6, raw_bar_length_m: '3.05', cutting_length_mm: 500 },
+}
 function detail(stockMode: 'PUBLIC_V2' | null = 'PUBLIC_V2') {
   return { id: 'issue-1', stock_mode: stockMode || undefined, issue_number: '领料-001', status: 'DRAFT', status_display: '草稿',
     production_task: { id: 'task-1', task_number: '生产001', customer_name: '客户' }, product,
@@ -43,8 +47,9 @@ function detail(stockMode: 'PUBLIC_V2' | null = 'PUBLIC_V2') {
 }
 const wrappers: ReturnType<typeof mount>[] = []
 const dialogStub = { template: '<section><slot/><slot name="footer"/></section>' }
-async function formView() {
-  const wrapper = mount(MaterialIssueFormView, { global: { plugins: [ElementPlus, createPinia()], stubs: { MaterialIssuePartitions: true } } })
+async function formView(renderPartitions = false) {
+  const wrapper = mount(MaterialIssueFormView, { global: { plugins: [ElementPlus, createPinia()],
+    stubs: { MaterialIssuePartitions: !renderPartitions, AppWindowDialog: dialogStub } } })
   wrappers.push(wrapper); await flushPromises(); return wrapper
 }
 async function detailView(value = detail()) {
@@ -121,6 +126,58 @@ describe('领料产品展示', () => {
 })
 
 describe('公共库存领料按接收订单提交', () => {
+  it.each([['SEWING', '车缝车间'], ['ASSEMBLY', '装配车间']])('%s 的套数换算只作用于选中行，保存时保留人工调整', async (category, workshop) => {
+    route.query.plan_category = category!
+    api.products.mockResolvedValue([{ ...product, unit: '把' }])
+    api.options.mockResolvedValue({ production_tasks: [{ id: 'task-1' }], workshops: [{ id: 'workshop-1', name: workshop }], recipients: [] })
+    const piece = { ...semi, material_name: '座面裁片', unit: '片', quantity_per_set: '2', max_issue_quantity: '750' }
+    const zipper = { ...semi, line_type: 'RAW', requirement_id: 'zipper', material_name: '拉链', unit: '条', quantity_per_set: '1', max_issue_quantity: '500' }
+    api.requirements.mockResolvedValue({ items: [piece, zipper], blockers: [] })
+    api.create.mockResolvedValue({ data: { id: 'issue-1' }, etag: '"draft"' })
+    const wrapper = await formView(true)
+    const pick = async (partition: string, confirm: string) => {
+      await wrapper.get(`[data-testid="${partition}-partition"] header button`).trigger('click')
+      await wrapper.get('.candidate-table tbody tr').trigger('click')
+      await wrapper.findAll('button').find(button => button.text() === confirm)!.trigger('click')
+    }
+    await pick('semi', '加入本次领料')
+    const actions = wrapper.get('[data-testid="raw-partition"] .raw-actions')
+    expect(actions.get('button').text()).toContain('添加原材料')
+    expect(actions.get('.reference-set-field').text()).toBe('按订单把')
+    await actions.get('input[aria-label="按订单"]').setValue('400')
+    const pieceInput = wrapper.get<HTMLInputElement>('input[aria-label="座面裁片半成品申请数量"]')
+    expect(pieceInput.element.value).toBe('800')
+    expect(pieceInput.attributes('aria-invalid')).toBe('true')
+    const tooltip = wrapper.get('[data-testid="semi-partition"] .quantity-input')
+    await tooltip.trigger('mouseenter')
+    await vi.waitFor(() => expect(document.body.textContent).toContain('需 800 片，当前可领 750 片，还差 50 片'))
+    await pieceInput.setValue('750')
+    expect(pieceInput.attributes('aria-invalid')).toBe('false')
+    await pick('raw', '完成选择')
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="拉链申请数量"]').element.value).toBe('400')
+    expect(pieceInput.element.value).toBe('750')
+    await wrapper.findAll('button').find(button => button.text() === '保存草稿')!.trigger('click')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      reference_set_count: 400, lines: [
+        { requirement_id: piece.requirement_id, requested_quantity: '750' }, { requirement_id: 'zipper', requested_quantity: '400' },
+      ],
+    }))
+  })
+
+  it('无计划参数编辑时用原单工序，显示参考套数和保存的人工数量', async () => {
+    route.query = {}
+    const saved = { ...detail(), product: { ...product, unit: '把' }, plan_category: 'ASSEMBLY', reference_set_count: 400 }
+    saved.lines[0]!.requested_quantity = '750'
+    const detailPage = await detailView(saved)
+    expect(detailPage.text()).toContain('本次参考数量400 把')
+    api.requirements.mockResolvedValue({ items: [{ ...semi, quantity_per_set: '2' }], blockers: [] })
+    const wrapper = await formView(true)
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="按订单"]').element.value).toBe('400')
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="前脚管半成品申请数量"]').element.value).toBe('750')
+    await wrapper.get('input[aria-label="按订单"]').setValue('300')
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="前脚管半成品申请数量"]').element.value).toBe('600')
+  })
   it.each([
     { section: 'SEMI', allowed: true, title: '仅半成品属性缺漏仍允许合格原材料提交' },
     { section: 'ACCESSORY', allowed: false, title: '原材料未解析继续阻止原材料提交' },
@@ -150,11 +207,14 @@ describe('公共库存领料按接收订单提交', () => {
     expect(api.create).not.toHaveBeenCalled()
   })
 
-  it('申请数量为零或空白时保留选择但不生成领料明细', async () => {
+  it('裁剪申请数量为零或空白时保留选择但不生成领料明细', async () => {
+    route.query.plan_category = 'CUTTING'
+    api.options.mockResolvedValue({ production_tasks: [{ id: 'task-1' }], workshops: [{ id: 'workshop-1', name: '车缝车间' }], recipients: [] })
+    const fabric = { ...semi, line_type: 'RAW', section_code: 'FABRIC', material_name: '靠背面料', unit: '米' }
     api.requirements.mockResolvedValue({ items: [
-      structuredClone(semi),
-      { ...structuredClone(semi), requirement_id: 'receiving-bom-line-2', material_name: '后脚管' },
-      { ...structuredClone(semi), requirement_id: 'receiving-bom-line-3', material_name: '连接管' },
+      fabric,
+      { ...fabric, requirement_id: 'receiving-bom-line-2', material_name: '座面面料' },
+      { ...fabric, requirement_id: 'receiving-bom-line-3', material_name: '侧袋面料' },
     ], blockers: [] })
     const wrapper = await formView()
     const vm = wrapper.vm as any
@@ -171,6 +231,25 @@ describe('公共库存领料按接收订单提交', () => {
     expect(vm.validate()).toContain('至少填写一项大于 0 的领料数量')
   })
 
+  it('按套领料有一项缺单套用量时提示补填，防止保存或提交时漏掉所选材料', async () => {
+    const manual = { ...semi, requirement_id: 'manual', material_name: '挂钩', quantity_per_set: null }
+    api.requirements.mockResolvedValue({ items: [{ ...semi, quantity_per_set: '1' }, manual], blockers: [] })
+    const wrapper = await formView(true)
+    const vm = wrapper.vm as any
+    vm.selected[semi.requirement_id] = ''
+    vm.selected.manual = ''
+    await wrapper.get('input[aria-label="按订单"]').setValue('5')
+    const input = wrapper.get('input[aria-label="挂钩半成品申请数量"]')
+    expect(input.attributes('placeholder')).toContain('手填')
+    const warning = vi.spyOn(ElMessage, 'warning')
+    for (const [quantity, action] of [['', '保存草稿'], ['0', '提交仓库审核']]) {
+      await input.setValue(quantity)
+      await wrapper.findAll('button').find(button => button.text() === action)!.trigger('click')
+      expect(warning).toHaveBeenLastCalledWith(expect.stringContaining('挂钩：请填写'))
+      expect(api.create).not.toHaveBeenCalled()
+    }
+  })
+
   it('缺少stock_mode的旧候选仍按既有余额分配提交', async () => {
     api.requirements.mockResolvedValue({ items: [{ ...semi, stock_mode: undefined, semi_balance_allocations: [
       { balance_id: 'legacy-a', max_issue_quantity: '2' }, { balance_id: 'legacy-b', max_issue_quantity: '8' },
@@ -179,6 +258,21 @@ describe('公共库存领料按接收订单提交', () => {
     const vm = wrapper.vm as any
     vm.selected['receiving-bom-line'] = '5'
     expect(vm.payload().lines).toEqual([{ requirement_id: 'legacy-a', requested_quantity: '2' }, { requirement_id: 'legacy-b', requested_quantity: '3' }])
+  })
+
+  it('旧库存草稿无法拆分全部申请时保留输入并提示缺口', async () => {
+    const legacy = { ...semi, stock_mode: undefined, quantity_per_set: '2', max_issue_quantity: '750',
+      semi_balance_allocations: [{ balance_id: 'legacy-a', max_issue_quantity: '750' }] }
+    api.requirements.mockResolvedValue({ items: [legacy], blockers: [] })
+    const wrapper = await formView(true)
+    const vm = wrapper.vm as any
+    vm.selected[legacy.requirement_id] = ''
+    await wrapper.get('input[aria-label="按订单"]').setValue('400')
+    const warning = vi.spyOn(ElMessage, 'warning')
+    await wrapper.findAll('button').find(button => button.text() === '保存草稿')!.trigger('click')
+    expect(warning).toHaveBeenLastCalledWith(expect.stringContaining('还差 50 支'))
+    expect(vm.selected[legacy.requirement_id]).toBe('800')
+    expect(api.create).not.toHaveBeenCalled()
   })
 
   it('编辑公共库存单加载需求携带已读取的issue_id并按接收行回填', async () => {
@@ -232,6 +326,80 @@ describe('提交仓库审核时核对本产品剩余需求', () => {
     return new DOMWrapper(boxes[boxes.length - 1]!)
   }
   afterEach(() => { ElMessageBox.close() })
+
+  it('金工原管显示按根可领，零碎根数不写入，整根由系统换算提交', async () => {
+    route.query.plan_category = 'METAL'
+    api.options.mockResolvedValue({ production_tasks: [{ id: 'task-1', task_number: '生产001', customer_name: '客户' }],
+      workshops: [{ id: 'workshop-1', name: '金工车间' }], recipients: [
+        { id: 'recipient-2', name: '其他员工', workshop_id: 'workshop-1' },
+        { id: 'recipient-1', name: '登录员工', workshop_id: 'workshop-1' },
+      ] })
+    api.requirements.mockResolvedValue({ items: [metalPipe], blockers: [] })
+    api.create.mockResolvedValue(saved)
+    api.submit.mockResolvedValue(saved)
+    const wrapper = await formView(true)
+    const vm = wrapper.vm as any
+    expect(vm.form.recipient_workshop_employee_id).toBe('recipient-1')
+    expect(wrapper.find('[data-testid="semi-partition"]').exists()).toBe(false)
+    vm.selected.pipe = '0'
+    await flushPromises()
+    const table = wrapper.get('[data-testid="raw-partition"]')
+    const headers = table.findAll('thead th').map(cell => cell.text())
+    const cells = table.get('tbody tr').findAll('td')
+    expect(cells[headers.indexOf('单位')]!.text()).toBe('根')
+    expect(cells[headers.indexOf('原管长度')]!.text()).toBe('3.05 m')
+    expect(cells[headers.indexOf('切割长度')]!.text()).toBe('500 mm')
+    expect(cells[headers.indexOf('本次可领')]!.text()).toBe('8')
+    const input = table.get('input[aria-label="方管申请数量"]')
+    await input.setValue('1.5')
+    expect(table.get('.quantity-input').classes()).toContain('is-rule-error')
+    const warning = vi.spyOn(ElMessage, 'warning')
+    await clickForm(wrapper, '保存草稿')
+    expect(warning).toHaveBeenLastCalledWith(expect.stringContaining('整根数'))
+    expect(api.create).not.toHaveBeenCalled()
+    await input.setValue('9')
+    await clickForm(wrapper, '提交仓库审核')
+    expect(warning).toHaveBeenLastCalledWith(expect.stringContaining('超过当前可领上限'))
+    expect(api.create).not.toHaveBeenCalled()
+    await input.setValue('3')
+    await clickForm(wrapper, '提交仓库审核')
+    expect(api.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      recipient_workshop_employee_id: 'recipient-1', lines: [{ requirement_id: 'pipe', requested_quantity: '18' }],
+    }))
+    expect(api.submit).toHaveBeenCalledExactlyOnceWith('issue-1', saved.etag)
+  })
+
+  it.each([
+    { category: 'CUTTING', showSemi: false },
+    { category: 'SEWING', showSemi: true },
+  ])('$category 按计划类型展示半成品，领料人限定在当前车间', async ({ category, showSemi }) => {
+    route.query.plan_category = category
+    api.options.mockResolvedValue({ production_tasks: [{ id: 'task-1', task_number: '生产001', customer_name: '客户' }],
+      workshops: [{ id: 'workshop-1', name: '车缝车间' }], recipients: [
+        { id: 'recipient-2', name: '本车间员工', workshop_id: 'workshop-1' },
+        { id: 'recipient-1', name: '登录员工', workshop_id: 'other-workshop' },
+      ] })
+    const wrapper = await formView(true)
+    expect(wrapper.find('[data-testid="raw-partition"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="semi-partition"]').exists()).toBe(showSemi)
+    expect((wrapper.vm as any).form.recipient_workshop_employee_id).toBe('')
+  })
+
+  it('金工旧草稿读取原单根数，保存时保留原单和待扣数量', async () => {
+    route.params = { issueId: 'issue-1' }
+    api.detail.mockResolvedValue({
+      data: { ...detail(), workshop: { id: 'workshop-1', name: '金工车间' },
+        lines: [{ ...metalPipe, id: 'line-1', requested_quantity: '12.0000', issued_quantity: null }] }, etag: '"original"',
+    })
+    api.requirements.mockResolvedValue({ items: [metalPipe], blockers: [] })
+    api.update.mockResolvedValue(saved)
+    const wrapper = await formView(true)
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="方管申请数量"]').element.value).toBe('2')
+    await clickForm(wrapper, '保存草稿')
+    expect(api.update).toHaveBeenCalledExactlyOnceWith('issue-1', expect.objectContaining({
+      lines: [{ requirement_id: 'pipe', requested_quantity: '12' }],
+    }), '"original"')
+  })
 
   it.each([
     { requested: '1.2344', remaining: '1.2345' },
@@ -332,6 +500,65 @@ describe('提交仓库审核时核对本产品剩余需求', () => {
 })
 
 describe('公共库存领料数量展示与实时预检', () => {
+  it('装配领料单只有原材料时隐藏半成品明细', async () => {
+    const value = detail()
+    value.status = 'ISSUED'
+    Object.assign(value.lines[0]!, metalPipe, { requested_quantity: '12', issued_quantity: '12' })
+    const wrapper = await detailView(value)
+    expect(wrapper.text()).toContain('方管')
+    expect(wrapper.text()).not.toContain('外发回库半成品领料')
+    expect(wrapper.get('.detail-footer').text()).not.toContain('半成品领用')
+  })
+
+  it.each([
+    { line: metalPipe, showSemi: false },
+    { line: semi, showSemi: true },
+  ])('金工详情按实际记录展示 $line.material_name 对应的明细', async ({ line, showSemi }) => {
+    const value = detail()
+    value.workshop.name = '金工车间'
+    value.status = 'ISSUED'
+    Object.assign(value.lines[0]!, line, { requested_quantity: '12', issued_quantity: '12' })
+    if (line.line_type === 'RAW') {
+      Object.assign(value.lines[0]!, { public_stock_allocations: [{
+        id: 'allocation-1', balance_id: 'balance-1', warehouse_zone: '管材仓 / 一楼',
+        requested_quantity: '12', stock_quantity: '2', stock_unit: '根', meter_quantity: '6.10',
+        before_quantity: '10', after_quantity: '8',
+      }] })
+    }
+    const wrapper = await detailView(value)
+    expect(wrapper.findAll('.detail-table h2').map(title => title.text()).includes('外发回库半成品领料')).toBe(showSemi)
+    expect(wrapper.get('.detail-footer').text().includes('半成品领用')).toBe(showSemi)
+    expect(wrapper.text()).toContain(line.material_name)
+    if (line.line_type === 'RAW') {
+      for (const table of [wrapper.get('.detail-table'), wrapper.get('[data-testid="public-stock-deductions"]')]) {
+        const headers = table.findAll('thead th').map(cell => cell.text())
+        const cells = table.get('tbody tr').findAll('td')
+        expect(cells[headers.indexOf('原管长度')]!.text()).toBe('3.05 m')
+        expect(cells[headers.indexOf('切割长度')]!.text()).toBe('500 mm')
+      }
+    }
+  })
+
+  it('仓库审核金工管材时预检按整根显示', async () => {
+    const value = detail()
+    value.workshop.name = '金工车间'
+    value.status = 'PENDING_REVIEW'
+    Object.assign(value.lines[0]!, metalPipe, { requested_quantity: '12' })
+    api.preview.mockResolvedValue({ can_confirm: true, lines: [{ line_id: 'line-1',
+      available_stock: '54', order_remaining: '30', max_issue_quantity: '48', bar_count: '2' }] })
+    const wrapper = await detailView(value)
+    await wrapper.findAll('button').find(button => button.text() === '审核通过并出库')!.trigger('click')
+    await flushPromises()
+    const preview = wrapper.get('[data-testid="issue-live-preview"]')
+    const headers = preview.findAll('thead th').map(cell => cell.text())
+    const cells = preview.get('tbody tr').findAll('td')
+    expect(cells[headers.indexOf('原管长度')]!.text()).toBe('3.05 m')
+    expect(cells[headers.indexOf('切割长度')]!.text()).toBe('500 mm')
+    expect(preview.text()).toContain('8 根')
+    expect(preview.text()).toContain('2 根')
+    expect(preview.text()).not.toContain('12 支')
+  })
+
   it('非片单位的裁片可从车间直交，显示行单位并原样提交数量', async () => {
     const direct = { ...semi, component_kind: 'CUT_PIECE' as const, unit: '件', available_stock: '0',
       max_issue_quantity: '0', direct_available_quantity: '20', source_kind: 'CUTTING_DIRECT' as const }
@@ -412,6 +639,17 @@ describe('公共库存领料数量展示与实时预检', () => {
     expect(tableValue(wrapper, '出库后结余')).toBe('7')
     expect(wrapper.findAll('section.detail-table')[1]!.text()).not.toContain('本订单需求')
     expect(wrapper.get('.detail-footer').text()).not.toContain('从公共库存扣减')
+    expect(wrapper.text()).not.toContain('净领数量')
+  })
+
+  it('已出库的半成品有退料时，原数量、已退和净领并列显示', async () => {
+    const value = detail()
+    value.status = 'ISSUED'
+    Object.assign(value.lines[0]!, { issued_quantity: '5', returned_quantity: '2', net_issued_quantity: '3' })
+    const wrapper = await detailView(value)
+    expect(tableValue(wrapper, '实际扣库')).toBe('5')
+    expect(tableValue(wrapper, '累计已退')).toBe('2')
+    expect(tableValue(wrapper, '净领数量')).toBe('3')
   })
 
   it('重新核对使用最新公共库存与订单额度，预检不完整阻止确认', async () => {

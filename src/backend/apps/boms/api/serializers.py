@@ -60,6 +60,9 @@ class BomLineSerializer(serializers.ModelSerializer):
     source_purchase_allowance_percent = serializers.SerializerMethodField()
     purchase_allowance_mode = serializers.SerializerMethodField()
     purchase_allowance_rule = serializers.SerializerMethodField()
+    purchase_allowance_custom_bar_count = serializers.IntegerField(
+        source="raw_values.purchase_allowance_custom_bar_count", read_only=True, allow_null=True,
+    )
     base_purchase_bar_count = serializers.SerializerMethodField()
     purchase_allowance_bar_count = serializers.SerializerMethodField()
     source_raw_bar_length_m = serializers.SerializerMethodField()
@@ -454,6 +457,7 @@ class BomLineSerializer(serializers.ModelSerializer):
             "source_purchase_allowance_percent",
             "purchase_allowance_mode",
             "purchase_allowance_rule",
+            "purchase_allowance_custom_bar_count",
             "base_purchase_bar_count",
             "purchase_allowance_bar_count",
             "source_raw_bar_length_m",
@@ -1070,6 +1074,17 @@ class BomHardwareWeightResponseSerializer(serializers.Serializer):
     data = BomHardwareWeightResultSerializer()
 
 
+def _validate_custom_purchase_allowance(attrs):
+    count = attrs.get("purchase_allowance_custom_bar_count")
+    if attrs.get("purchase_allowance_rule") == "CUSTOM":
+        if attrs.get("purchase_allowance_mode") != "MANUAL":
+            raise serializers.ValidationError({"purchase_allowance_rule": "自定义根数仅用于手动采购余量。"})
+        if count is None:
+            raise serializers.ValidationError({"purchase_allowance_custom_bar_count": "请填写自定义余量根数。"})
+    elif count is not None:
+        raise serializers.ValidationError({"purchase_allowance_custom_bar_count": "请先选择自定义根数。"})
+
+
 class BomLineWriteSerializer(serializers.Serializer):
     purchase_required = serializers.BooleanField(required=False)
     component_kind = serializers.ChoiceField(choices=("", "CUT_PIECE", "SEWN_PART"), required=False, allow_blank=True)
@@ -1122,6 +1137,9 @@ class BomLineWriteSerializer(serializers.Serializer):
     source_purchase_allowance_percent = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     purchase_allowance_mode = serializers.ChoiceField(choices=PIPE_PURCHASE_ALLOWANCE_MODES, required=False, allow_blank=True)
     purchase_allowance_rule = serializers.ChoiceField(choices=PIPE_PURCHASE_ALLOWANCE_RULES, required=False, allow_blank=True)
+    purchase_allowance_custom_bar_count = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0, max_value=99999999999999,
+    )
     base_purchase_bar_count = serializers.IntegerField(read_only=True, allow_null=True)
     purchase_allowance_bar_count = serializers.IntegerField(read_only=True, allow_null=True)
     source_raw_bar_length_m = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
@@ -1178,6 +1196,7 @@ class BomLineWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError({"purchase_allowance_rule": "手动采购余量必须选择有效选项。"})
         if attrs.get("purchase_allowance_rule") and not attrs.get("purchase_allowance_mode"):
             raise serializers.ValidationError({"purchase_allowance_mode": "选择采购余量时必须同时指定模式。"})
+        _validate_custom_purchase_allowance(attrs)
         if attrs.get("pending_raw_material") and any(attrs.get(field) for field in (
             "source_inventory_material_id", "source_raw_material_id", "source_cutting_material_id",
             "source_packaging_material_id",
@@ -1278,6 +1297,9 @@ class BomMaterialFlowPreviewInputSerializer(serializers.Serializer):
     unit_consumption = serializers.CharField(max_length=30, required=False)
     purchase_allowance_mode = serializers.ChoiceField(choices=PIPE_PURCHASE_ALLOWANCE_MODES, required=False, allow_blank=True)
     purchase_allowance_rule = serializers.ChoiceField(choices=PIPE_PURCHASE_ALLOWANCE_RULES, required=False, allow_blank=True)
+    purchase_allowance_custom_bar_count = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0, max_value=99999999999999,
+    )
     source_purchase_allowance_percent = serializers.CharField(max_length=100, required=False, allow_blank=True)
     source_raw_bar_length_m = serializers.CharField(max_length=100, required=False, allow_blank=True)
 
@@ -1286,6 +1308,7 @@ class BomMaterialFlowPreviewInputSerializer(serializers.Serializer):
             "purchase_allowance_mode", "purchase_allowance_rule", "source_purchase_allowance_percent", "source_raw_bar_length_m",
         )):
             raise serializers.ValidationError("采购余量和原表管材参数只能用于管材。")
+        _validate_custom_purchase_allowance(attrs)
         return attrs
 
 

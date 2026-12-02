@@ -17,6 +17,7 @@ from rest_framework.exceptions import ValidationError
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
+from apps.files.cleanup import release_file_after_commit
 from apps.core.numbering import next_business_number
 from apps.customers.services import model_snapshot, write_customer_timeline
 from apps.email_accounts.services import (
@@ -1044,6 +1045,7 @@ def delete_line(*, line, actor_employee, request):
     line.quantity_tiers.all().delete()
     line.container_tiers.all().delete()
     QuotationLinePackaging.objects.filter(quotation_line=line).delete()
+    release_file_after_commit(line.product_image_id)
     line.delete()
     _recalculate_version_amounts(version)
     write_audit_log(
@@ -1957,6 +1959,7 @@ def set_line_product_image(*, line, business_file, actor_employee, request):
     _ensure_draft(version)
     line = QuotationLine.objects.select_for_update().get(pk=line.pk)
     before_data = model_snapshot(line, LINE_FIELDS)
+    release_file_after_commit(line.product_image_id)
     line.product_image = business_file
     line.save(update_fields=["product_image", "updated_at"])
     _touch(version)
@@ -1980,6 +1983,7 @@ def remove_line_product_image(*, line, actor_employee, request):
     _ensure_draft(version)
     line = QuotationLine.objects.select_for_update().get(pk=line.pk)
     before_data = model_snapshot(line, LINE_FIELDS)
+    release_file_after_commit(line.product_image_id)
     line.product_image = None
     line.save(update_fields=["product_image", "updated_at"])
     _touch(version)

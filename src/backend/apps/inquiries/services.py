@@ -11,6 +11,7 @@ from rest_framework.exceptions import ValidationError
 from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
+from apps.files.cleanup import release_file_after_commit
 from apps.core.numbering import next_business_number
 from apps.customers.services import model_snapshot, write_customer_timeline
 from apps.workflow.models import SlaPolicy, SlaTracking, SlaTrackingStatus
@@ -322,6 +323,7 @@ def save_inquiry_draft(*, inquiry, validated_data, actor_employee, request):
                 InquiryItem.objects.create(inquiry=inquiry, line_number=line_number, **item_data)
         for item_id, item in existing.items():
             if item_id not in retained_ids:
+                release_file_after_commit(item.product_image_id)
                 item.delete()
 
     _record_draft_revision(
@@ -434,6 +436,7 @@ def set_inquiry_item_product_image(*, item, business_file, actor_employee, reque
     _ensure_draft(inquiry)
     item = InquiryItem.objects.select_for_update().get(pk=item.pk)
     before_data = model_snapshot(item, ITEM_FIELDS)
+    release_file_after_commit(item.product_image_id)
     item.product_image = business_file
     item.save(update_fields=["product_image", "updated_at"])
     _touch_inquiry(inquiry)
@@ -458,6 +461,7 @@ def remove_inquiry_item_product_image(*, item, actor_employee, request):
     _ensure_draft(inquiry)
     item = InquiryItem.objects.select_for_update().get(pk=item.pk)
     before_data = model_snapshot(item, ITEM_FIELDS)
+    release_file_after_commit(item.product_image_id)
     item.product_image = None
     item.save(update_fields=["product_image", "updated_at"])
     _touch_inquiry(inquiry)
@@ -483,6 +487,7 @@ def delete_inquiry_item(*, item, actor_employee, request):
     item = InquiryItem.objects.select_for_update().get(pk=item.pk)
     before_data = model_snapshot(item, ITEM_FIELDS)
     item_id = item.pk
+    release_file_after_commit(item.product_image_id)
     item.delete()
     _touch_inquiry(inquiry)
     write_audit_log(

@@ -41,12 +41,13 @@ from apps.files.uploads import save_scanned_image
 from apps.inventory.models import (
     MaterialInbound,
     MaterialInboundStatus,
+    PURCHASE_RECEIVING_SECTION_CODES,
     Warehouse,
     WarehouseLocation,
     WarehouseType,
     WarehouseZone,
 )
-from apps.inventory.purchase_receiving_sections import SECTION_BY_CATEGORY, with_receiving_section
+from apps.inventory.purchase_receiving_sections import with_receiving_section
 from apps.inventory.services import create_material_inbound, confirm_material_quality
 from apps.inquiries.models import Inquiry, InquiryFileLink, InquiryStatus, format_inquiry_item_specification
 from apps.inquiries.services import create_inquiry, link_inquiry_file, transition_inquiry
@@ -1984,8 +1985,8 @@ class Command(BaseCommand):
                         raise CommandError(f"采购单 {order.order_number} 的管材明细缺少根米参数。")
                     item["received_bar_count"] = int(line.actual_bar_count)
                     item["raw_bar_length_m"] = line.raw_bar_length_m
-                section = SECTION_BY_CATEGORY.get(line.receiving_section)
-                if not section:
+                section = line.receiving_section
+                if section not in PURCHASE_RECEIVING_SECTION_CODES:
                     raise CommandError(f"采购单 {order.order_number} 第 {line.line_number} 行缺少材料分区。")
                 items_by_section.setdefault(section, []).append(item)
             for section, items in items_by_section.items():
@@ -2074,7 +2075,7 @@ class Command(BaseCommand):
         purchase_count = PurchaseOrder.objects.count()
         material_inbound_count = MaterialInbound.objects.count()
         expected_inbound_sections = {
-            (order_id, SECTION_BY_CATEGORY.get(category))
+            (order_id, PURCHASE_RECEIVING_SECTION_CODES.get(category))
             for order_id, category in with_receiving_section(PurchaseOrderLine.objects.all())
             .order_by().values_list("purchase_order_id", "receiving_section").distinct()
         }

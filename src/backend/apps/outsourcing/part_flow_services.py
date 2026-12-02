@@ -18,13 +18,35 @@ from .tube_selectors import source_product, source_zone, source_factories, DISPA
 from .tube_services import _json
 
 
+def printing_dispatch_context(order, source_kind, zone, request):
+    from .printed_pieces import screen_print_context
+    from .source_access import require_source_product
+
+    if source_kind not in {'CUTTING', 'PUBLIC_PIECE'}:
+        raise ValidationError({'source_kind': '丝印发料请选择车间已裁好的裁片或裁片库存。'})
+    if order.craft.status != 'ACTIVE' or order.craft.outsourcing_code != 'SCREEN_PRINTING':
+        raise ValidationError({'craft_id': '本单丝印工艺已停用。'})
+    task = order.product_line.production_task
+    if task.archived_at or task.status not in {'READY', 'IN_PRODUCTION'}:
+        raise ValidationError({'product_line_id': '当前生产任务状态不能发料。'})
+    require_source_product(request, DISPATCH_PERMISSION, source_kind, order.schedule_product, product_line=order.product_line)
+    return screen_print_context(product_line=order.product_line, source_kind=source_kind, zone=zone,
+                                craft=order.craft, for_plan=False)
+
+
 def dispatch_parts(*, order, data, request, payload_hash):
     sewing = bool(order.source_snapshot.get('sewing_inputs'))
+    printing = bool(order.source_snapshot.get('screen_print_pieces'))
     entered = data.get('inputs' if sewing else 'lines', [])
     if not entered or data.get('lines' if sewing else 'inputs'):
-        raise ValidationError({'inputs': '车缝发出裁片；丝印、刺绣发出原部位。'})
-    product, craft = source_product(request, order.schedule_product_id, DISPATCH_PERMISSION,
-        source_kind=data['source_kind'], craft_id=order.craft_id)
+        raise ValidationError({'inputs': '请按当前总单的加工对象提交发料明细。'})
+    if printing and (data['source_kind'] not in {'CUTTING', 'PUBLIC_PIECE'} or data.get('materials')):
+        raise ValidationError({'source_kind': '裁片丝印只发出总单选中的原裁片。'})
+    if printing:
+        product, craft = order.schedule_product, order.craft
+    else:
+        product, craft = source_product(request, order.schedule_product_id, DISPATCH_PERMISSION,
+            source_kind=data['source_kind'], craft_id=order.craft_id)
     zone = source_zone(data['source_kind'], data.get('zone_id'))
     targets = {str(line.component_identity): line for line in order.lines.select_for_update(of=('self',)).order_by('pk')}
     frozen = {piece['component_identity']: (line, piece) for line in targets.values()
@@ -35,21 +57,39 @@ def dispatch_parts(*, order, data, request, payload_hash):
     from apps.material_issues.models import MaterialIssue, MaterialIssueLine
     from apps.material_issues.public_issue_services import _lock_public_issue_stock
     material_inputs = data.get('materials', [])
+    assignment = order.source_snapshot.get('sewing_part_assignments')
+    if assignment:
+        if any(str(row['factory_id']) == assignment['internal_factory_id'] for row in material_inputs):
+            raise ValidationError({'materials': '附带外发辅料应选择外厂，本厂用料请在车间领料。'})
     stock_lines = lock_material_sources(product, material_inputs, source_kind=data['source_kind'])
-    issue = MaterialIssue(production_task_id=product.schedule.production_task_id,
+    issue = MaterialIssue(production_task_id=order.product_line.production_task_id,
         product_line_id=order.product_line_id, stock_mode='PUBLIC_V2')
+    from .printed_pieces import printed_pieces_for_sewing
+    printed = printed_pieces_for_sewing(order.product_line_id) if sewing else {}
     if zone:
         for value in entered:
-            target, piece = frozen[str(value['component_identity'])]
+            key = str(value['component_identity'])
+            target, piece = frozen[key]
             identity = piece['input_identity'] if sewing else target.input_identity
+            if key in printed:
+                identity = printed[key][0]
             stock_lines.append(MaterialIssueLine(id=piece['bom_line_id'] if sewing else target.bom_line_id,
                 issue=issue, line_type='SEMI', unit_id=identity['unit_id'], requested_quantity=1,
                 conversion_snapshot={'kind': 'PUBLIC_SEMI', 'public_identity': identity}))
     if stock_lines:
         _lock_public_issue_stock(issue, stock_lines)
-    context = part_source_context(schedule_product=product, source_kind=data['source_kind'], zone=zone, craft=craft)
+    context = (printing_dispatch_context(order, data['source_kind'], zone, request) if printing else
+               part_source_context(schedule_product=product, source_kind=data['source_kind'], zone=zone, craft=craft, request=request))
+    if bool(context.get('screen_print_pieces')) != printing:
+        raise ValidationError({'source_kind': '发出来源与当前总单保存的加工对象不一致。'})
     rows = {row['component_identity']: row for row in context['inputs' if sewing else 'rows']}
     current_parts = {row['component_identity']: row for row in context['rows']}
+    from_processor = data['source_kind'] == 'PROCESSOR'
+    origins = {}
+    if from_processor:
+        origins = {str(line.pk): line for line in TubeOutsourcingLine.objects.filter(
+            order__product_line_id=order.product_line_id, pk__in=[row['print_order_line_id'] for row in entered],
+        ).select_related('order').select_for_update(of=('self',)).order_by('pk')}
     sent = input_dispatched(order) if sewing else {str(line.component_identity): int(values['dispatched_quantity'])
         for line in targets.values() for values in [plan_quantities([order])[str(order.pk)]['lines'][str(line.pk)]]}
     factory_ids = source_factories(request, craft, DISPATCH_PERMISSION).values('pk')
@@ -70,6 +110,15 @@ def dispatch_parts(*, order, data, request, payload_hash):
         if not sewing and value.get('factory_id') != target.factory_id:
             raise ValidationError({'lines': '本次部位发货须使用总单保存的加工厂。'})
         identity = piece.get('input_identity') if sewing else target.input_identity
+        if from_processor:
+            origin = origins.get(str(value['print_order_line_id']))
+            source = row.get('processor_source')
+            if not source or not origin or str(origin.pk) != source['order_line_id']:
+                raise ValidationError({'inputs': '请选择该订单当前裁片所属的原丝印总单行。'})
+        if row.get('screen_print_required'):
+            if not zone and not from_processor:
+                raise ValidationError({'zone_id': f'“{row["part_name"]}”需要丝印，请从已丝印裁片的回货库区发出。'})
+            identity = printed[key][0]
         if identity != row['input_identity']:
             raise Conflict('当前 BOM 的投入实物与总单保存身份不一致。')
         if not sewing and target.snapshot['public_output_identity'] != row['snapshot']['public_output_identity']:
@@ -97,6 +146,7 @@ def dispatch_parts(*, order, data, request, payload_hash):
         expected_return_date=max(order.expected_return_date, data['actual_dispatch_date']), status='PROCESSING',
         remark=data.get('remark', ''), client_request_id=data['client_request_id'], request_payload_hash=payload_hash,
         source_revision_hash=context['source_revision'], source_snapshot={'part_flow': True, 'sewing_inputs': sewing,
+            'screen_print_pieces': printing,
             'fees_deferred': bool(order.source_snapshot.get('fees_deferred')),
             'billing_basis': order.source_snapshot.get('billing_basis'), 'plan_dispatch_payload_hash': payload_hash},
         created_by_employee=request.employee, updated_by_employee=request.employee)
@@ -111,6 +161,11 @@ def dispatch_parts(*, order, data, request, payload_hash):
         fields = dict(order=batch, bom_line_id=row['bom_line_id'], component_identity=row['component_identity'],
             quantity=quantity, factory=target.factory, stock_quantity=stock_quantity,
             input_identity=_json(identity), snapshot=_json(snapshot))
+        if from_processor:
+            from .part_flow_prices import receipt_price_snapshot
+            origin = origins[row['processor_source']['order_line_id']]
+            fields['print_order_line'] = origin
+            fields['snapshot']['print_price'] = receipt_price_snapshot(origin)
         line = (TubeOutsourcingInput.objects.create(parent_line=target, source_kind=data['source_kind'], **fields)
                 if sewing else TubeOutsourcingLine.objects.create(unit_price=None, **fields))
         if zone:
@@ -120,7 +175,7 @@ def dispatch_parts(*, order, data, request, payload_hash):
                 raise Conflict('所选来源库区没有该实物库存。')
             movement = debit_public_stock(balance_id=balance.pk, quantity=quantity,
                 source_type='TUBE_OUTSOURCING_DISPATCH', source_id=batch.pk, source_line_id=line.pk,
-                actor_employee=request.employee, production_task=product.schedule.production_task_id,
+                actor_employee=request.employee, production_task=order.product_line.production_task_id,
                 product_line=order.product_line_id, bom_line=line.bom_line_id,
                 snapshot=_json({'public_identity': identity, 'order_number': batch.order_number,
                     'source_kind': data['source_kind'], 'quantity': quantity}))
@@ -140,6 +195,8 @@ def dispatch_parts(*, order, data, request, payload_hash):
         snapshot={'quantity': sum(quantity for _, _, quantity, _ in pending), 'source_revision': context['source_revision'],
             'movements': movements, 'material_movements': material_movements})
     from .plan_services import _update_plan
+    for origin_order in {line.order_id: line.order for line in origins.values()}.values():
+        _update_plan(origin_order, request)
     _update_plan(order, request)
     write_audit_log(object_type='TUBE_OUTSOURCING_ORDER', object_id=batch.pk, action='DISPATCH_CONFIRMED',
         actor_employee=request.employee, after_data={'plan_id': str(order.pk), 'order_number': batch.order_number,
@@ -148,5 +205,5 @@ def dispatch_parts(*, order, data, request, payload_hash):
             'movements': movements, 'material_movements': material_movements,
             'quantities': [{'component_identity': row['component_identity'], 'quantity': quantity,
                 'unit': row['unit']} for _, row, quantity, _ in pending]},
-        context_type='PRODUCTION_SCHEDULE', context_id=product.schedule_id, request=request)
+        **order.audit_context, request=request)
     return order, True

@@ -1,4 +1,6 @@
 from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -8,6 +10,7 @@ from rest_framework.test import APIClient, APITestCase
 
 from apps.audit.models import AuditLog
 from apps.crm.models import CommunicationTaskLink, CustomerCommunication, CustomerTimelineEvent
+from apps.files.models import BusinessFile
 from apps.organizations.models import Employee, EmployeeOrganizationAssignment, OrganizationUnit
 from apps.quotations.models import (
     Quotation,
@@ -27,6 +30,7 @@ from ..models import (
     CustomerBusinessSnapshot,
     CustomerContact,
     CustomerDataAccessGrant,
+    CustomerFileLink,
     CustomerGradeReview,
     CustomerTag,
     CustomerTaskLink,
@@ -284,6 +288,29 @@ class CustomerApiTests(APITestCase):
         self.assertFalse(CustomerAccount.objects.filter(pk=customer.pk).exists())
         self.assertFalse(CustomerContact.objects.filter(pk=contact.pk).exists())
         self.assertFalse(BusinessTask.objects.filter(pk=task.pk).exists())
+
+    def test_permanent_deletion_removes_only_last_reference_to_customer_files(self):
+        first = self.create_customer("FILE_DELETE_FIRST", "客户甲")
+        second = self.create_customer("FILE_DELETE_SECOND", "客户乙")
+        media = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(self.settings(MEDIA_ROOT=media))
+        for key in ("owned.txt", "shared.txt"):
+            (media / key).write_bytes(b"file")
+            file = BusinessFile.objects.create(original_name=key, storage_key=key, content_type="text/plain", size_bytes=4)
+            CustomerFileLink.objects.create(customer_account=first, business_file=file, file_role="DOCUMENT")
+            if key == "shared.txt":
+                CustomerFileLink.objects.create(customer_account=second, business_file=file, file_role="DOCUMENT")
+
+        for customer, shared_remains in ((first, True), (second, False)):
+            url = f"/api/v1/customers/{customer.pk}/"
+            etag = self.client.get(url).headers["ETag"]
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.delete(url, HTTP_IF_MATCH=etag)
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertFalse(BusinessFile.objects.filter(storage_key="owned.txt").exists())
+            self.assertFalse((media / "owned.txt").exists())
+            self.assertEqual(BusinessFile.objects.filter(storage_key="shared.txt").exists(), shared_remains)
+            self.assertEqual((media / "shared.txt").exists(), shared_remains)
 
     def test_customer_options_and_duplicate_check(self):
         existing = self.create_customer("DUPLICATE_CHECK", "海趣贸易有限公司")

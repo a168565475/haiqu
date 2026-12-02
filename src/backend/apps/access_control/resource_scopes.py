@@ -22,7 +22,11 @@ def enforcing(request, code):
 def scope_kind(code):
     if code == 'inventory.receive_material':
         return 'MATERIAL'
-    if code in {'workshop_config.view_workshopemployee', 'workshop_config.change_workshopemployee'}:
+    if code in {
+        'workshop_config.view_workshopemployee', 'workshop_config.change_workshopemployee',
+        'workshop_config.view_craft', 'workshop_config.view_operation',
+        'workshop_config.add_operation', 'workshop_config.change_operation',
+    }:
         return 'WORKSHOP'
     if code in {f'inventory.{action}_{kind}' for action in ('view', 'add', 'delete')
                 for kind in ('internalsemifinishedreceipt', 'finishedgoodsreceipt')}:
@@ -166,18 +170,19 @@ def require_workshop(request, permission, workshop_id):
 def scope_options():
     if not configured():
         return {'enabled': False, 'workshops': [], 'crafts': [], 'material_sections': []}
-    from apps.inventory.purchase_receiving_sections import MATERIAL_SECTIONS
+    from apps.inventory.models import PURCHASE_RECEIVING_SECTION_NAMES
     from apps.workshop_config.models import Workshop, Craft
     # Include inactive historical selections for honest display; no business activation implied.
     def rows(queryset):
         return [{'id': str(obj.pk), 'name': obj.name, 'active': obj.status == 'ACTIVE'} for obj in queryset.order_by('name', 'id')]
     return {'enabled': True, 'workshops': rows(Workshop.objects.all()),
-            'material_sections': [{'id': key, 'name': name, 'active': True} for key, name in MATERIAL_SECTIONS.items()],
+            'material_sections': [{'id': key, 'name': name, 'active': True}
+                                  for key, name in PURCHASE_RECEIVING_SECTION_NAMES.items()],
             'crafts': rows(Craft.objects.filter(craft_type='EXTERNAL'))}
 
 
 def validate_resources(rows):
-    from apps.inventory.purchase_receiving_sections import MATERIAL_SECTIONS
+    from apps.inventory.models import PURCHASE_RECEIVING_SECTION_NAMES
     from apps.workshop_config.models import Workshop, Craft
     result = {}
     for row in rows:
@@ -195,7 +200,7 @@ def validate_resources(rows):
         if len(ids) != len(set(ids)):
             raise ValidationError({'grants': '所选资源不能重复。'})
         if scope == 'MATERIAL':
-            if not set(ids) <= MATERIAL_SECTIONS.keys():
+            if not set(ids) <= PURCHASE_RECEIVING_SECTION_NAMES.keys():
                 raise ValidationError({'grants': '所选材料分区不存在。'})
             result[(row['permission'], scope)] = sorted(ids)
             continue

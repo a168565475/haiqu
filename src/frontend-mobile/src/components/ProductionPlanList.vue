@@ -37,7 +37,7 @@ function handleSummaryKey(event: KeyboardEvent, key: string) {
 
 <template>
   <div v-if="mode === 'list'" class="production-plan-list plan-list-mode">
-    <article v-for="plan in plans" :key="plan.key" class="plan-list-row" :data-plan-key="plan.key">
+    <article v-for="plan in plans" :key="plan.key" class="plan-list-row" :data-plan-key="plan.key" :data-task-number="plan.task_number" :data-category="plan.plan_category">
       <div class="list-product-header">
         <button type="button" class="plan-open list-product" @click="emit('open', plan)">
           <ProductImage class="list-photo" :src="plan.product.image_url" :alt="plan.product.name" />
@@ -72,7 +72,6 @@ function handleSummaryKey(event: KeyboardEvent, key: string) {
       <p v-if="section === 'report' && !records && !plan.can_report && plan.report_reason" class="plan-unavailable">报工：{{ plan.report_reason }}</p>
       <p v-if="section === 'receipt' && plan.plan_category === 'ASSEMBLY' && !plan.can_receive_finished && plan.finished_receipt_reason" class="plan-unavailable">入库：{{ plan.finished_receipt_reason }}</p>
       <p v-if="section === 'receipt' && ['METAL', 'CUTTING', 'SEWING'].includes(plan.plan_category) && !plan.can_receive_semi && plan.semi_receipt_reason" class="plan-unavailable">入库：{{ plan.semi_receipt_reason }}</p>
-      <p v-if="section === 'receipt' && plan.plan_category === 'CUTTING'" class="plan-unavailable">裁剪计划暂无手机入库入口</p>
     </article>
   </div>
 
@@ -117,7 +116,6 @@ function handleSummaryKey(event: KeyboardEvent, key: string) {
         <p v-if="section === 'report' && !records && !plan.can_report && plan.report_reason" class="plan-unavailable">报工：{{ plan.report_reason }}</p>
         <p v-if="section === 'receipt' && plan.plan_category === 'ASSEMBLY' && !plan.can_receive_finished && plan.finished_receipt_reason" class="plan-unavailable">入库：{{ plan.finished_receipt_reason }}</p>
         <p v-if="section === 'receipt' && ['METAL', 'CUTTING', 'SEWING'].includes(plan.plan_category) && !plan.can_receive_semi && plan.semi_receipt_reason" class="plan-unavailable">入库：{{ plan.semi_receipt_reason }}</p>
-        <p v-if="section === 'receipt' && plan.plan_category === 'CUTTING'" class="plan-unavailable">裁剪计划暂无手机入库入口</p>
       </div>
     </van-collapse-item>
   </van-collapse>

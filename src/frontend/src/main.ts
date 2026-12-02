@@ -34,3 +34,8 @@ const removeIdentityGuard = installIdentityRequestGuard(apiClient, () => ({
 app.onUnmount(removeIdentityGuard)
 if (import.meta.hot) import.meta.hot.dispose(removeIdentityGuard)
 app.use(router).use(ElementPlus, { locale: zhCn }).mount('#app')
+if ('__HQ_TRAINING__' in window) {
+  void import('./training/desktopTour').then(({ registerDesktopTour }) => registerDesktopTour())
+}
+
+export { router }

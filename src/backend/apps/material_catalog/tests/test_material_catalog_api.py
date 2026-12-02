@@ -6,12 +6,17 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.db import IntegrityError, transaction
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from apps.audit.models import AuditLog
+from apps.customers.models import CustomerAccount
+from apps.inventory.models import MaterialTransfer, MaterialTransferLine, PublicStockBalance, Warehouse, WarehouseZone
 from apps.organizations.models import Employee
+from apps.procurement.models import PurchaseGroup, PurchaseGroupLine
+from apps.production_tasks.models import ProductionTask
 from apps.products.models import RawMaterialInformation
-from apps.reference_data.models import ProductionUnit
+from apps.reference_data.models import Currency, ProductionUnit
 
 
 ROOT = "/api/v1/material-catalog/"
@@ -95,7 +100,7 @@ class MaterialCatalogApiTests(APITestCase):
         self.assertEqual(current.data["data"]["units"], allowed_units)
         self.assertFalse(any(value["field_key"] == "flow_unit" for value in current.data["data"]["values"]))
         model = apps.get_model("material_catalog", "MaterialAttributeValue")
-        self.assertIsNotNone(model.objects.get(pk=option["id"]).archived_at)
+        self.assertFalse(model.objects.filter(pk=option["id"]).exists())
 
     def test_flow_unit_is_rejected_outside_hardware_base_group(self):
         tube = self.create_catalog()
@@ -246,7 +251,7 @@ class MaterialCatalogApiTests(APITestCase):
         self.assertIn({**shape, "value": "矩形管"}, changed.data["data"]["values"])
         self.assertEqual(self.write(changed, "delete", f"values/{shape['id']}/").status_code, 400)
 
-    def test_edit_value_rejects_active_and_archived_duplicates_without_merging(self):
+    def test_edit_value_rejects_active_duplicate_and_can_use_deleted_value(self):
         current = self.assert_write(self.add_value(self.create_catalog(), value="Q235"))
         original = next(row for row in current.data["data"]["values"] if row["field_key"] == "material")
         current = self.assert_write(self.add_value(current, value="Q345"))
@@ -254,9 +259,8 @@ class MaterialCatalogApiTests(APITestCase):
         suffix = f"values/{original['id']}/"
         self.assertEqual(self.write(current, "patch", suffix, {"value": "Q345"}).status_code, 400)
         current = self.assert_write(self.write(current, "delete", f"values/{duplicate['id']}/"))
-        self.assertEqual(self.write(current, "patch", suffix, {"value": "Q345"}).status_code, 400)
-        detail = self.client.get(f"{ROOT}{current.data['data']['id']}/")
-        self.assertEqual((detail.data, detail["ETag"]), (current.data, current["ETag"]))
+        changed = self.assert_write(self.write(current, "patch", suffix, {"value": "Q345"}))
+        self.assertTrue(any(row["id"] == original["id"] and row["value"] == "Q345" for row in changed.data["data"]["values"]))
 
     def test_edit_value_rejects_missing_blank_oversized_and_relationship_payloads(self):
         current = self.create_catalog()
@@ -318,7 +322,8 @@ class MaterialCatalogApiTests(APITestCase):
         suffix = f"units/{option['id']}/"
         self.assertEqual(self.write(current, "patch", suffix, {"unit_id": str(second.pk)}).status_code, 400)
         current = self.assert_write(self.write(current, "delete", f"units/{duplicate['id']}/"))
-        self.assertEqual(self.write(current, "patch", suffix, {"unit_id": str(second.pk)}).status_code, 400)
+        current = self.assert_write(self.write(current, "patch", suffix, {"unit_id": str(second.pk)}))
+        current = self.assert_write(self.write(current, "patch", suffix, {"unit_id": str(first.pk)}))
         for payload in ({}, {"unit_id": "bad"}, {"unit_id": str(uuid4())},
                         {"unit_id": str(first.pk), "scope": "SPRAY"}):
             with self.subTest(payload=payload):
@@ -386,18 +391,17 @@ class MaterialCatalogApiTests(APITestCase):
             current = self.assert_write(self.add_value(current, field="section_size", value="20×20", parent_id=shape))
         self.assertEqual(sum(v["field_key"] == "section_size" for v in current.data["data"]["values"]), 2)
 
-    def test_value_delete_is_soft_and_readdition_restores_with_audit(self):
+    def test_value_delete_and_readdition_create_new_option_with_audit(self):
         current = self.assert_write(self.add_value(self.create_catalog()))
         option_id = next(v["id"] for v in current.data["data"]["values"] if v["field_key"] == "material")
         deleted = self.assert_write(self.write(current, "delete", f"values/{option_id}/"))
         model = apps.get_model("material_catalog", "MaterialAttributeValue")
-        self.assertIsNotNone(model.objects.get(pk=option_id).archived_at)
+        self.assertFalse(model.objects.filter(pk=option_id).exists())
         self.assertEqual(self.write(deleted, "delete", f"values/{option_id}/").status_code, 404)
         restored = self.assert_write(self.add_value(deleted))
-        self.assertIn(option_id, [v["id"] for v in restored.data["data"]["values"]])
-        self.assertIsNone(model.objects.get(pk=option_id).archived_at)
+        self.assertNotEqual(option_id, next(v["id"] for v in restored.data["data"]["values"] if v["field_key"] == "material"))
         actions = set(AuditLog.objects.filter(object_type="MATERIAL_CATALOG", object_id=current.data["data"]["id"]).values_list("action", flat=True))
-        self.assertTrue({"VALUE_REMOVED", "VALUE_RESTORED"}.issubset(actions))
+        self.assertTrue({"VALUE_REMOVED", "VALUE_ADDED"}.issubset(actions))
 
     def test_spray_toggle_preserves_same_catalog_and_hidden_group_values(self):
         original = self.create_catalog()
@@ -529,7 +533,7 @@ class MaterialCatalogApiTests(APITestCase):
                 with self.assertRaises(IntegrityError), transaction.atomic():
                     model.objects.create(name="不允许喷塑", category_key=category, template_key=template, spray_enabled=True)
 
-    def test_allowed_units_are_options_without_conversion_and_use_soft_delete(self):
+    def test_deleting_allowed_unit_removes_link_and_preserves_shared_unit(self):
         current = self.create_catalog()
         units = list(ProductionUnit.objects.filter(status="ACTIVE", archived_at__isnull=True)[:2])
         for unit in units:
@@ -540,8 +544,10 @@ class MaterialCatalogApiTests(APITestCase):
         self.assertEqual(self.write(current, "post", "units/", {"scope": "BASE", "unit_id": str(units[0].pk)}).status_code, 400)
         option_id = current.data["data"]["units"][0]["id"]
         deleted = self.assert_write(self.write(current, "delete", f"units/{option_id}/"))
-        self.assertIsNotNone(apps.get_model("material_catalog", "MaterialAllowedUnit").objects.get(pk=option_id).archived_at)
-        self.assert_write(self.write(deleted, "post", "units/", {"scope": "BASE", "unit_id": str(units[0].pk)}))
+        self.assertFalse(apps.get_model("material_catalog", "MaterialAllowedUnit").objects.filter(pk=option_id).exists())
+        restored = self.assert_write(self.write(deleted, "post", "units/", {"scope": "BASE", "unit_id": str(units[0].pk)}))
+        new_option = next(row for row in restored.data["data"]["units"] if row["unit_id"] == str(units[0].pk))
+        self.assertNotEqual(new_option["id"], option_id)
 
     def test_unit_selection_rejects_disabled_unknown_and_wrong_scope_units(self):
         current = self.create_catalog()
@@ -574,7 +580,102 @@ class MaterialCatalogApiTests(APITestCase):
         value_id = next(v["id"] for v in first.data["data"]["values"] if v["field_key"] == "material")
         self.assertEqual(self.write(second, "delete", f"values/{value_id}/").status_code, 404)
         self.assertEqual(self.write(second, "delete", f"units/{uuid4()}/").status_code, 404)
-        self.assertEqual(self.write(first, "delete").status_code, 405)
+        self.assertEqual(self.write(first, "delete").status_code, 204)
+        self.assertEqual(self.client.get(f"{ROOT}{second.data['data']['id']}/").status_code, 200)
+
+    def test_archived_name_and_deleted_name_can_each_be_created_again(self):
+        model = apps.get_model("material_catalog", "MaterialCatalog")
+        attrs = {"name": "前脚连接支撑", "category_key": "HARDWARE", "template_key": "HARDWARE"}
+        archived = model.objects.create(**attrs, archived_at=timezone.now())
+        current = self.create_catalog(**attrs)
+        current = self.assert_write(self.write(current, "post", "units/", {"scope": "BASE", "unit_name": "目录专用测试单位"}))
+        deleted_id = current.data["data"]["id"]
+        self.assertEqual(self.write(current, "delete").status_code, 204)
+        self.assertFalse(model.objects.filter(pk=deleted_id).exists())
+        self.assertFalse(ProductionUnit.all_objects.filter(catalog_owner_id=deleted_id).exists())
+        log = AuditLog.objects.get(object_id=deleted_id, action="DELETED")
+        self.assertEqual(set(log.before_data), {"category_key", "name", "value_count", "unit_option_count"})
+        self.assertEqual(log.before_data["unit_option_count"], 1)
+        self.assertNotEqual(self.create_catalog(**attrs).data["data"]["id"], deleted_id)
+        archived.refresh_from_db()
+        self.assertIsNotNone(archived.archived_at)
+
+    def test_editor_save_deletes_removed_values_and_allowed_units(self):
+        catalog = self.create_catalog()
+        catalog = self.assert_write(self.write(catalog, "post", "units/", {"scope": "BASE", "unit_name": "测试单位"}))
+        data = catalog.data["data"]
+        saved = self.assert_write(self.write(catalog, "put", payload={
+            "name": data["name"], "spray_enabled": False, "base_warehouse_id": None,
+            "semi_warehouse_id": None, "values": [], "units": [],
+        }))
+        self.assertEqual((saved.data["data"]["values"], saved.data["data"]["units"]), ([], []))
+        model = apps.get_model("material_catalog", "MaterialCatalog")
+        root = model.objects.get(pk=data["id"])
+        self.assertFalse(root.attribute_values.exists())
+        self.assertFalse(root.allowed_units.exists())
+        self.assertFalse(ProductionUnit.all_objects.filter(pk=data["units"][0]["unit_id"]).exists())
+        change = AuditLog.objects.get(object_id=root.pk, action="CATALOG_SAVED")
+        self.assertEqual(change.before_data["removed_counts"], {"values": len(data["values"]), "units": 1})
+        self.assertNotIn("values", change.before_data)
+
+    def test_catalog_used_by_frozen_purchase_demand_cannot_be_deleted(self):
+        catalog = self.create_catalog()
+        catalog = self.assert_write(self.write(catalog, "post", "units/", {"scope": "BASE", "unit_name": "采购专用捆"}))
+        option = catalog.data["data"]["units"][0]
+        pk = catalog.data["data"]["id"]
+        customer = CustomerAccount.objects.create(account_code="CAT-DELETE", account_name="原料测试", primary_country_code="CN")
+        currency, _ = Currency.objects.get_or_create(code="CNY", defaults={"numeric_code": "156", "chinese_name": "人民币"})
+        task = ProductionTask.objects.create(task_number="CAT-DELETE", contract_number="CT-DELETE", order_number="SO-DELETE",
+            order_source="NEW", customer_account=customer, salesperson=self.employee, currency=currency,
+            order_date=timezone.localdate(), delivery_date=timezone.localdate(), delivery_method="SINGLE",
+            includes_tax=True, order_tolerance_percent=0, is_repeat_order=False, preproduction_sample_required=False)
+        group = PurchaseGroup.objects.create(group_number="CGZD261129001", production_task=task)
+        frozen = PurchaseGroupLine.objects.create(purchase_group=group, line_number=1,
+            source_snapshot={"source_contributions": [{"source_snapshot": {"material_catalog_id": pk}}]})
+        catalog = self.assert_write(self.write(catalog, "delete", f"units/{option['id']}/"))
+        self.assertTrue(ProductionUnit.all_objects.filter(pk=option["unit_id"]).exists())
+        blocked = self.write(catalog, "delete")
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("采购需求", str(blocked.data))
+        self.assertEqual(self.client.get(f"{ROOT}{pk}/").data, catalog.data)
+        self.assertTrue(PurchaseGroupLine.objects.filter(pk=frozen.pk).exists())
+
+    def test_full_unit_edit_keeps_stock_and_transfer_history_and_only_deletes_detached_units(self):
+        current = self.create_catalog()
+        for name in ("库存专用捆", "调拨专用捆", "待更名捆"):
+            current = self.assert_write(self.write(current, "post", "units/", {"scope": "BASE", "unit_name": name}))
+        data = current.data["data"]
+        options = {row["unit_name"]: row for row in data["units"]}
+        stock, transfer, renamed = (options[name] for name in ("库存专用捆", "调拨专用捆", "待更名捆"))
+        unrelated = ProductionUnit.all_objects.create(catalog_owner_id=data["id"], unit_code="UNLINKED", unit_name="旧档单位")
+        warehouse = Warehouse.objects.create(warehouse_number="UNIT", warehouse_name="测试仓", warehouse_type="MATERIAL")
+        zone = WarehouseZone.objects.create(warehouse=warehouse, zone_name="一区")
+        PublicStockBalance.objects.create(stock_kind="CATALOG_RAW", identity_key="2"*64, identity_snapshot={},
+            material_catalog_id=data["id"], unit_id=stock["unit_id"], zone=zone, quantity=1)
+        voucher = MaterialTransfer.objects.create(transfer_number="UNIT-TEST", client_request_id=uuid4(),
+            direction="IN", remark="单位快照保护", operated_by_employee=self.employee)
+        MaterialTransferLine.objects.create(transfer=voucher, material_catalog_id=data["id"], zone=zone, quantity=1,
+            material_selection_snapshot={"catalog_id": data["id"], "unit_id": transfer["unit_id"], "unit_name": transfer["unit_name"]})
+        saved = self.assert_write(self.write(current, "put", payload={
+            "name": data["name"], "spray_enabled": False, "base_warehouse_id": None, "semi_warehouse_id": None,
+            "values": [], "units": [{"id": renamed["id"], "scope": "BASE", "unit_name": "新生产单位"}],
+        }))
+        self.assertNotEqual(saved.data["data"]["units"][0]["unit_id"], renamed["unit_id"])
+        self.assertFalse(ProductionUnit.all_objects.filter(pk=renamed["unit_id"]).exists())
+        self.assertEqual(ProductionUnit.all_objects.filter(pk__in=[stock["unit_id"], transfer["unit_id"], unrelated.pk]).count(), 3)
+
+    def test_stock_reference_names_warehouse_and_rolls_back_option_deletions(self):
+        catalog = self.create_catalog(name="前脚连接支撑", category_key="HARDWARE", template_key="HARDWARE")
+        unit = ProductionUnit.objects.filter(archived_at__isnull=True, status="ACTIVE").first()
+        warehouse = Warehouse.objects.create(warehouse_number="MATDEL", warehouse_name="原料删除测试仓", warehouse_type="MATERIAL")
+        zone = WarehouseZone.objects.create(warehouse=warehouse, zone_name="一区")
+        balance = PublicStockBalance.objects.create(stock_kind="CATALOG_RAW", identity_key="1"*64, identity_snapshot={},
+            material_catalog_id=catalog.data["data"]["id"], unit=unit, zone=zone, quantity=1)
+        rejected = self.write(catalog, "delete")
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn("仓库库存", str(rejected.data))
+        self.assertEqual(self.client.get(f"{ROOT}{catalog.data['data']['id']}/").data, catalog.data)
+        self.assertEqual(PublicStockBalance.objects.get(pk=balance.pk).quantity, 1)
 
     def test_all_mutation_routes_require_parent_etag(self):
         current = self.create_catalog()

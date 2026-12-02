@@ -67,7 +67,7 @@ def external_business_blocker(instance, *, retained_bom_ids=()):
 
 
 def archived_bom_business_blocker(bom_ids):
-    """归档任务前仍检查历史 BOM 及用料的下游；本组内部版本和用料关系保留。"""
+    """检查历史 BOM 的下游引用，删除受阻时向用户指出具体业务来源。"""
     from apps.boms.models import Bom, BomLine, BomSection
 
     records = {
@@ -186,7 +186,9 @@ def accessible_production_tasks(request, permission=None):
             'purchase_receipt_records', 'purchase_receipt_record',
             'receipts', 'batch_receipts',
         }
+        or view_name == 'MaterialStockRecordsView'
         or view_name == 'PurchaseOrderViewSet' and view.action == 'details'
+        or view_name == 'WarehouseWorkbenchViewSet'
         or view_name == 'PurchaseReturnViewSet' and view.action in {'list', 'retrieve', 'stats', 'filter_options'}
     )
     if (receiving_action and module_policy.enabled() and permission == 'inventory.receive_material'

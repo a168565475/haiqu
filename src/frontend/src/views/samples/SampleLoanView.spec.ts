@@ -20,7 +20,7 @@ const fixture = vi.hoisted(() => ({
     id: 'loan-line-1',
     loan_id: 'loan-1',
     loan_number: 'JC-20260901-002',
-    operator_name: '陈方煜',
+    operator_name: '考勤样例员工甲',
     operated_at: '2026-09-01T11:08:00+08:00',
     sample_request_id: 'sample-1',
     sample_request_number: 'SYGJ-20260828-016',

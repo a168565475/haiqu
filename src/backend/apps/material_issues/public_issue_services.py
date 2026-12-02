@@ -15,7 +15,7 @@ from apps.inventory.models import MaterialStockBalance, PublicStockBalance, Ware
 from apps.inventory.public_stock_identity import build_pipe_stock_identity, validate_public_identity
 from apps.inventory.public_bom_snapshot import freeze_bom_line
 from apps.inventory.public_stock_mode import public_flow_enabled
-from apps.inventory.public_stock_services import _lock_source, debit_public_stock, lock_public_stock_locations
+from apps.inventory.public_stock_services import _lock_source, debit_public_stock, lock_public_stock_locations, stock_warehouse_filter
 from apps.boms.material_attributes import bom_attribute_fields, merge_bom_attribute_fields
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
 
@@ -117,13 +117,8 @@ def _public_filter(identities):
                          raw_bar_length_m=identity["raw_bar_length_m"],
                          raw_material__archived_at__isnull=True, raw_material__unit_id=identity["unit_id"],
                          raw_material__item_type="MATERIAL", raw_material__category__category_name="管材",
-                         raw_material__category__status="ACTIVE", raw_material__category__archived_at__isnull=True,
-                         zone__warehouse__warehouse_type="MATERIAL")
-        elif identity["stock_kind"] == "CATALOG_RAW":
-            current &= Q(zone__warehouse__warehouse_type="MATERIAL")
-        else:
-            current &= Q(zone__warehouse__warehouse_type="SEMI_FINISHED")
-        result |= current
+                         raw_material__category__status="ACTIVE", raw_material__category__archived_at__isnull=True)
+        result |= current & stock_warehouse_filter(identity)
     return result
 
 
@@ -631,7 +626,9 @@ def confirm_public_issue(issue, actor_employee):
                     product_line=issue.product_line_id, bom_line=bom_line_id,
                     snapshot={"issue_number": issue.issue_number, "issue_line_id": str(line.pk),
                               "requested_quantity": str(input_quantity), "stock_quantity": str(taken),
-                              "public_identity": _json(identity), "conversion": line.conversion_snapshot},
+                              "public_identity": _json(identity), "conversion": line.conversion_snapshot,
+                              **({"bar_weight_kg": str(balance.bar_weight_kg) if balance.bar_weight_kg is not None else None}
+                                 if balance.raw_bar_length_m is not None else {})},
                 )
                 allocation.movement = movement
                 allocation.snapshot.update({"before_quantity": str(movement.before_quantity), "after_quantity": str(movement.after_quantity),

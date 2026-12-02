@@ -35,7 +35,7 @@ from apps.production_tasks.models import (
 )
 from apps.reference_data.models import Currency, ProductCategory, ProductColor, ProductionUnit, ReferenceStatus
 
-from ..models import PurchaseOrder, Supplier, SupplierPurchaseSheet
+from ..models import PurchaseOrder, Supplier, SupplierPurchaseSheet, SupplierPurchaseSheetSealImage
 
 
 class PurchaseOrderApiTests(APITestCase):
@@ -1619,7 +1619,8 @@ class PurchaseOrderApiTests(APITestCase):
             if image_file_id is not None
         )
 
-        deleted = self.client.delete(f"/api/v1/purchase-orders/{order_id}/")
+        with tempfile.TemporaryDirectory() as media_root, self.settings(MEDIA_ROOT=media_root), self.captureOnCommitCallbacks(execute=True):
+            deleted = self.client.delete(f"/api/v1/purchase-orders/{order_id}/")
         self.assertEqual(deleted.status_code, 204, getattr(deleted, "data", None))
         self.assertFalse(PurchaseOrder.objects.filter(pk=order_id).exists())
         self.assertFalse(SupplierPurchaseSheet.objects.filter(pk__in=sheet_ids).exists())
@@ -1632,6 +1633,46 @@ class PurchaseOrderApiTests(APITestCase):
             ).count(),
             2,
         )
+
+    def test_delete_sheet_images_removes_file_only_after_last_reference(self):
+        sheet = self.create_generated_supplier_sheet("DELETE-IMAGE")
+        line = sheet.purchase_order.lines.get()
+        url = f"/api/v1/supplier-purchase-sheets/{sheet.pk}/"
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
+            path = Path(media) / "shared.png"
+            path.write_bytes(b"image")
+            file = BusinessFile.objects.create(storage_key=path.name, original_name=path.name,
+                                               content_type="image/png", size_bytes=5, scan_status="CLEAN")
+            sheet.line_images.create(source_purchase_order_line_id=line.pk, image_file=file)
+            SupplierPurchaseSheetSealImage.objects.create(sheet=sheet, image_file=file)
+            with self.captureOnCommitCallbacks(execute=True):
+                first = self.client.delete(url + f"line-images/{line.pk}/", HTTP_IF_MATCH=self.client.get(url)["ETag"])
+            self.assertEqual(first.status_code, 200, first.data)
+            self.assertFalse(sheet.line_images.exists())
+            self.assertTrue(BusinessFile.objects.filter(pk=file.pk).exists())
+            self.assertTrue(path.is_file())
+            with self.captureOnCommitCallbacks(execute=True):
+                last = self.client.delete(url + "seal-image/", HTTP_IF_MATCH=first["ETag"])
+            self.assertEqual(last.status_code, 200, last.data)
+            self.assertFalse(SupplierPurchaseSheetSealImage.objects.filter(sheet=sheet).exists())
+            self.assertFalse(BusinessFile.objects.filter(pk=file.pk).exists())
+            self.assertFalse(path.exists())
+
+    def test_deleting_purchase_order_removes_generated_sheet_and_unshared_file(self):
+        sheet = self.create_generated_supplier_sheet("DELETE-SHEET-FILE")
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
+            path = Path(media) / "seal.png"
+            path.write_bytes(b"seal")
+            file = BusinessFile.objects.create(storage_key=path.name, original_name=path.name,
+                                               content_type="image/png", size_bytes=4, scan_status="CLEAN")
+            SupplierPurchaseSheetSealImage.objects.create(sheet=sheet, image_file=file)
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.delete(f"/api/v1/purchase-orders/{sheet.purchase_order_id}/")
+            self.assertEqual(response.status_code, 204, response.data)
+            self.assertFalse(PurchaseOrder.objects.filter(pk=sheet.purchase_order_id).exists())
+            self.assertFalse(SupplierPurchaseSheet.objects.filter(pk=sheet.pk).exists())
+            self.assertFalse(BusinessFile.objects.filter(pk=file.pk).exists())
+            self.assertFalse(path.exists())
 
     def test_batch_publish_is_atomic_and_rejects_duplicate_selection(self):
         first = self.create_generated_supplier_sheet("BATCH-PUBLISH")

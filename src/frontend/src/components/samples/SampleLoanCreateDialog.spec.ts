@@ -75,7 +75,7 @@ describe('SampleLoanCreateDialog', () => {
     apiMocks.createLoan.mockReset().mockResolvedValue({
       loan_id: 'loan-1',
       loan_number: 'JC-202609-000001',
-      operated_by: '陈方煜',
+      operated_by: '考勤样例员工甲',
       operated_at: '2026-09-02T10:00:00+08:00',
       line_count: 1,
     })
@@ -195,8 +195,8 @@ describe('SampleLoanCreateDialog', () => {
     const authStore = useAuthStore(pinia)
     authStore.user = {
       id: 1,
-      username: 'chenfangyu',
-      display_name: '陈方煜',
+      username: 'migrationtestidentity8f2194d1',
+      display_name: '考勤样例员工甲',
       is_superuser: false,
       employee: null,
       permissions: ['samples.add_sampleinventoryloan'],

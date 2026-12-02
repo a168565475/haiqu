@@ -19,6 +19,7 @@ export interface MaterialRequirement {
   component_kind?: '' | 'CUT_PIECE' | 'SEWN_PART'; parent_part_id?: string | null; parent_part_name?: string
   direct_available_quantity?: string; source_kind?: MaterialIssueSourceKind
   required_quantity: string; internal_issued_quantity: string; outsourcing_issued_quantity: string
+  quantity_per_set?: string | null; packaging_sets_per_unit?: string[]
   pending_issue_quantity?: string; order_remaining: string; available_stock: string; max_issue_quantity: string
   product_order_remaining?: string | null; component_order_remaining?: string
   validation_errors: string[]; warehouse_zones?: string[]; warehouse_zone?: string; completed_craft?: string
@@ -31,10 +32,15 @@ export interface MaterialRequirement {
     kind: string; pieces_per_bar?: number; raw_bar_length_m?: string; part_name?: string
     integer_required?: boolean; physical_issued_quantity?: string
     component_identity?: string; public_bom_snapshot?: { line?: { part_name?: string } }
+    public_identity?: { identity_key: string }
   }
   semi_balance_allocations?: { balance_id: string; max_issue_quantity: string }[]
 }
-export interface MaterialIssueLine extends Omit<MaterialRequirement, 'stock_item_id' | 'validation_errors'> {
+type MaterialIssueQuantityField = 'required_quantity' | 'internal_issued_quantity' | 'outsourcing_issued_quantity'
+  | 'order_remaining' | 'available_stock' | 'max_issue_quantity'
+
+export type MaterialIssueLine = Omit<MaterialRequirement, 'stock_item_id' | 'validation_errors' | MaterialIssueQuantityField>
+  & Record<MaterialIssueQuantityField, string | null> & {
   id: string; requested_quantity: string; issued_quantity: string | null
   bar_count?: string; meters?: string
   public_stock_allocations?: {
@@ -44,6 +50,8 @@ export interface MaterialIssueLine extends Omit<MaterialRequirement, 'stock_item
 export interface MaterialIssue {
   id: string; issue_number: string; status: MaterialIssueStatus; status_display: string; version: number
   stock_mode?: MaterialIssueStockMode
+  plan_category?: string | null; reference_set_count?: number | null
+  stock_quantities_unavailable?: boolean
   production_task: { id: string; task_number: string; order_number: string } | null
   product: MaterialIssueProduct | null; workshop: NamedOption | null
   recipient: { id: string | null; name: string } | null; created_by: NamedOption
@@ -60,6 +68,7 @@ export interface IssueWritePayload {
   production_task_id: string; product_line_id: string; workshop_id: string
   recipient_workshop_employee_id: string; issue_at: string; remark: string; lines: IssueWriteLine[]
   schedule_product_id?: string; plan_category?: string; client_request_id?: string
+  reference_set_count?: number | null
 }
 export interface VersionedIssue { data: MaterialIssue; etag: string }
 export interface MaterialIssuePage {

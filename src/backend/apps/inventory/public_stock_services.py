@@ -6,7 +6,7 @@ import uuid
 from decimal import Decimal, InvalidOperation
 
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 
 from apps.boms.models import BomLine
 from apps.organizations.models import Employee
@@ -25,7 +25,7 @@ from .models import (
     WarehouseZone,
 )
 from .public_stock_identity import validate_public_identity
-from .catalog_stock_identity import CATALOG_STOCK_KINDS
+from .catalog_stock_identity import CATALOG_STOCK_KINDS, build_catalog_stock_identity
 from .stock_services import InventoryStockValidationError
 from .pipe_weight_quantities import actual_pipe_weight, issued_pipe_weight
 from .hardware_stock_weights import catalog_piece_weight_identity, piece_weight_change
@@ -34,6 +34,38 @@ from .hardware_stock_weights import catalog_piece_weight_identity, piece_weight_
 MAX_QUANTITY = Decimal("99999999999999.9999")
 MAX_METERS = Decimal("99999999999999999999.99")
 MAX_RAW_BAR_LENGTH = Decimal("9999999999999999.99")
+RAW_PIPE_WAREHOUSE_NAME = "原料管材仓"
+
+
+def raw_pipe_warehouse_filter(prefix="warehouse__"):
+    return Q(**{
+        f"{prefix}warehouse_type": WarehouseType.MATERIAL,
+        f"{prefix}warehouse_name": RAW_PIPE_WAREHOUSE_NAME,
+    })
+
+
+def _warehouse_type_for_stock(stock_kind):
+    return WarehouseType.MATERIAL if stock_kind in ("RAW_PIPE", "CATALOG_RAW") else WarehouseType.SEMI_FINISHED
+
+
+def _is_metal_pipe_stock(identity):
+    if identity["stock_kind"] not in ("SEMI", "CATALOG_SEMI"):
+        return False
+    snapshot = identity["identity_snapshot"]
+    return snapshot.get("semi_kind") == "PIPE" and snapshot.get("completed_craft", {}).get("code") == "METAL"
+
+
+def warehouse_accepts_public_stock(warehouse, identity):
+    return (warehouse.warehouse_type == _warehouse_type_for_stock(identity["stock_kind"])
+            or (warehouse.warehouse_type == WarehouseType.MATERIAL and warehouse.warehouse_name == RAW_PIPE_WAREHOUSE_NAME
+                and _is_metal_pipe_stock(identity)))
+
+
+def stock_warehouse_filter(identity):
+    result = Q(zone__warehouse__warehouse_type=_warehouse_type_for_stock(identity["stock_kind"]))
+    if _is_metal_pipe_stock(identity):
+        result |= raw_pipe_warehouse_filter("zone__warehouse__")
+    return result
 
 
 def _invalid(message, code):
@@ -64,8 +96,42 @@ def _uuid(value, field, *, optional=False):
         _invalid(f"{field}必须是有效且已保存的记录。", "SOURCE_INVALID")
 
 
-def _database_identity(identity):
-    identity = validate_public_identity(identity)
+def registered_stock_identity(identity):
+    try:
+        return validate_public_identity(identity)
+    except InventoryStockValidationError as error:
+        if (error.api_error_code != "PUBLIC_STOCK_IDENTITY_INVALID" or not isinstance(identity, dict)
+                or identity.get("stock_kind") != "CATALOG_RAW"
+                or not identity.get("raw_bar_length_m")):
+            raise
+        # 早期目录管材的选料信息完整，但派生材料键与当前算法不同。
+        # 只接续库存表中已存在、且能逐项核对的完整冻结身份。
+        snapshot = identity.get("identity_snapshot")
+        if not isinstance(snapshot, dict):
+            raise
+        selected = snapshot.get("material_selection_snapshot")
+        material_key = snapshot.get("material_key")
+        if (not isinstance(selected, dict) or not selected.get("catalog_id") or selected.get("category_key") != "TUBE"
+                or not isinstance(material_key, str) or len(material_key) != 64
+                or any(ch not in "0123456789abcdef" for ch in material_key)):
+            raise
+        rebuilt = build_catalog_stock_identity(material_catalog_id=selected["catalog_id"],
+            material_selection_snapshot=selected, raw_bar_length_m=identity["raw_bar_length_m"])
+        frozen = {**rebuilt["identity_snapshot"], "material_key": snapshot["material_key"]}
+        key_data = {"material_key": frozen["material_key"], "raw_bar_length_m": frozen["raw_bar_length_m"]}
+        frozen_key = hashlib.sha256(json.dumps(key_data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if (identity.keys() != rebuilt.keys() or snapshot != frozen
+                or identity["identity_key"] != frozen_key or identity["unit_id"] != rebuilt["unit_id"]
+                or identity["raw_material_id"] is not None or not PublicStockBalance.objects.filter(
+                    stock_kind="CATALOG_RAW", identity_key=frozen_key, identity_snapshot=frozen,
+                    unit_id=rebuilt["unit_id"], material_catalog_id=selected["catalog_id"],
+                    raw_bar_length_m=rebuilt["raw_bar_length_m"]).exists()):
+            raise
+        return {**rebuilt, "identity_key": frozen_key, "identity_snapshot": frozen}
+
+
+def _database_identity(identity, *, registered=False):
+    identity = registered_stock_identity(identity) if registered else validate_public_identity(identity)
     # 冻结快照和哈希保留 JSON 字符串；仅数据库外围外键转为 UUID，避免重放误判。
     identity["unit_id"] = _uuid(identity["unit_id"], "库存单位")
     identity["raw_material_id"] = _uuid(identity["raw_material_id"], "管材原料", optional=True)
@@ -161,7 +227,8 @@ def _check_replay(movement, *, source, quantity, balance_id=None, identity=None,
         same_balance = same_balance and all((
             movement.balance.stock_kind == identity["stock_kind"],
             movement.balance.identity_key == identity["identity_key"],
-            movement.balance.identity_snapshot == identity["identity_snapshot"],
+            (identity["stock_kind"] in CATALOG_STOCK_KINDS
+             or movement.balance.identity_snapshot == identity["identity_snapshot"]),
             movement.balance.unit_id == identity["unit_id"],
             movement.balance.zone_id == zone_id,
             movement.balance.quality == quality,
@@ -197,14 +264,13 @@ def lock_public_stock_locations(zone_ids):
     return {row.pk: row for row in zones}
 
 
-def _validate_location(*, zone_id, stock_kind, quality):
+def _validate_location(*, zone_id, identity, quality):
     if quality not in MaterialStockQuality.values:
         _invalid("库存品质无效。", "QUALITY_INVALID")
     zone = lock_public_stock_locations([zone_id])[zone_id]
     if zone.status != RecordStatus.ACTIVE or zone.warehouse.status != RecordStatus.ACTIVE:
         _invalid("库区或仓库不存在或已停用。", "ZONE_UNAVAILABLE")
-    expected = WarehouseType.MATERIAL if stock_kind in ("RAW_PIPE", "CATALOG_RAW") else WarehouseType.SEMI_FINISHED
-    if zone.warehouse.warehouse_type != expected:
+    if not warehouse_accepts_public_stock(zone.warehouse, identity):
         _invalid("原材料管材须存放材料仓，半成品须存放半成品仓。", "WAREHOUSE_SCOPE_INVALID")
     return zone
 
@@ -301,12 +367,14 @@ def _record(*, balance, quantity, direction, source, weight_quantity=None):
     ):
         # 只点根数后，剩余库存的实重未知；此前单据上的实重仍保留。
         balance.bar_weight_kg = None
-    elif before_weight is None and weight_quantity is not None and direction == MaterialStockDirection.IN:
+    elif before_weight is None and weight_quantity is not None and (
+        direction == MaterialStockDirection.IN or source["source_type"] == "PURCHASE_RETURN"
+    ):
         movement_weight = weight_quantity
     elif balance.bar_weight_kg is not None or before_weight is not None or weight_quantity is not None:
         if before_weight is None or not before_weight.is_finite() or before_weight < 0:
             _invalid("管材重量余额无效。", "PIPE_BALANCE_INVALID")
-        if direction == MaterialStockDirection.OUT:
+        if direction == MaterialStockDirection.OUT and weight_quantity is None:
             movement_weight = issued_pipe_weight(available_roots=before, available_weight_kg=before_weight,
                 issued_roots=quantity)
         else:
@@ -322,7 +390,8 @@ def _record(*, balance, quantity, direction, source, weight_quantity=None):
     return PublicStockMovement.objects.create(
         balance=balance, stock_kind_snapshot=balance.stock_kind, direction=direction, quantity=quantity,
         before_quantity=before, after_quantity=after,
-        meter_quantity=movement_meters, before_meter_quantity=before_meters, after_meter_quantity=after_meters,
+        meter_quantity=movement_meters if quantity else None,
+        before_meter_quantity=before_meters if quantity else None, after_meter_quantity=after_meters if quantity else None,
         weight_quantity=movement_weight, before_weight_quantity=before_weight, after_weight_quantity=after_weight,
         **source,
     )
@@ -335,7 +404,8 @@ def credit_public_stock(*, identity, zone, quantity, source_type, source_id, sou
                         weight_quantity=None):
     from .public_stock_cutover import require_business_stock_write
     require_business_stock_write(source_type=source_type, direction="IN")
-    identity = _database_identity(identity)
+    registered = source_type == "MATERIAL_RETURN" and isinstance(snapshot, dict) and snapshot.get("source_kind") == "REGISTER"
+    identity = _database_identity(identity, registered=registered)
     if weight_quantity is not None:
         weight_quantity = actual_pipe_weight(weight_quantity)
         if identity["raw_bar_length_m"] is None and not catalog_piece_weight_identity(identity):
@@ -358,7 +428,7 @@ def credit_public_stock(*, identity, zone, quantity, source_type, source_id, sou
     validate_combined_output(source=source, identity=identity, quantity=quantity, quality=quality)
     if identity["stock_kind"] == "RAW_PIPE":
         _validate_pipe_material(raw_material_id=identity["raw_material_id"], unit_id=identity["unit_id"])
-    _validate_location(zone_id=zone_id, stock_kind=identity["stock_kind"], quality=quality)
+    _validate_location(zone_id=zone_id, identity=identity, quality=quality)
     catalog_id = identity["identity_snapshot"]["material_selection_snapshot"]["catalog_id"] if identity["stock_kind"] in CATALOG_STOCK_KINDS else None
     _validate_unit_and_quantity(unit_id=identity["unit_id"], catalog_id=catalog_id, stock_kind=identity["stock_kind"], quantity=quantity,
                                 expected_unit_name=identity["identity_snapshot"]["unit_name"])
@@ -369,25 +439,28 @@ def credit_public_stock(*, identity, zone, quantity, source_type, source_id, sou
 
 @transaction.atomic
 def debit_public_stock(*, balance_id, quantity, source_type, source_id, source_line_id,
-                       actor_employee, production_task=None, product_line=None, bom_line=None, snapshot=None):
+                       actor_employee, production_task=None, product_line=None, bom_line=None, snapshot=None, weight_quantity=None):
     from .public_stock_cutover import require_business_stock_write
     require_business_stock_write(source_type=source_type, direction="OUT")
     balance_id = _uuid(balance_id, "公共库存")
-    quantity = _quantity(quantity)
+    weight_only_return = source_type == "PURCHASE_RETURN" and weight_quantity is not None and weight_quantity > 0
+    quantity = _quantity(quantity, allow_zero=weight_only_return)
     source = _source(source_type=source_type, source_id=source_id, source_line_id=source_line_id,
                      actor_employee=actor_employee, production_task=production_task,
                      product_line=product_line, bom_line=bom_line, snapshot=snapshot)
     _lock_source(source, MaterialStockDirection.OUT)
     existing = _existing_event(source, MaterialStockDirection.OUT)
     if existing:
-        return _check_replay(existing, source=source, quantity=quantity, balance_id=balance_id)
+        return _check_replay(existing, source=source, quantity=quantity, balance_id=balance_id,
+                             check_weight=weight_quantity is not None, weight_quantity=weight_quantity)
     _validate_source_context(source)
-    hint = PublicStockBalance.objects.filter(pk=balance_id).values("zone_id", "stock_kind", "quality", "raw_material_id", "unit_id").first()
+    hint = PublicStockBalance.objects.filter(pk=balance_id).values(
+        "zone_id", "stock_kind", "quality", "raw_material_id", "unit_id", "identity_snapshot").first()
     if hint is None:
         _invalid("公共库存记录不存在。", "STOCK_NOT_FOUND")
     if hint["stock_kind"] == "RAW_PIPE":
         _validate_pipe_material(raw_material_id=hint["raw_material_id"], unit_id=hint["unit_id"])
-    _validate_location(zone_id=hint["zone_id"], stock_kind=hint["stock_kind"], quality=hint["quality"])
+    _validate_location(zone_id=hint["zone_id"], identity=hint, quality=hint["quality"])
     balance = PublicStockBalance.objects.select_for_update(of=("self",)).filter(pk=balance_id).order_by("id").first()
     if balance is None:
         _invalid("公共库存记录不存在。", "STOCK_NOT_FOUND")
@@ -401,7 +474,8 @@ def debit_public_stock(*, balance_id, quantity, source_type, source_id, source_l
     reserved = reserved_quantity_for_balance(balance)
     if reserved and quantity > max(balance.quantity - reserved, Decimal(0)):
         _invalid("本库区库存已被待发管材外发单预留，不能占用已预留数量。", "TUBE_OUTSOURCING_STOCK_RESERVED")
-    return _record(balance=balance, quantity=quantity, direction=MaterialStockDirection.OUT, source=source)
+    return _record(balance=balance, quantity=quantity, direction=MaterialStockDirection.OUT, source=source,
+                   weight_quantity=weight_quantity)
 
 
 def available_public_stock(*, identity, zone_id=None, quality=MaterialStockQuality.AVAILABLE):
@@ -413,9 +487,6 @@ def available_public_stock(*, identity, zone_id=None, quality=MaterialStockQuali
         "stock_kind": identity["stock_kind"], "identity_key": identity["identity_key"],
         "unit_id": identity["unit_id"], "quality": quality,
         "zone__status": RecordStatus.ACTIVE, "zone__warehouse__status": RecordStatus.ACTIVE,
-        "zone__warehouse__warehouse_type": (
-            WarehouseType.MATERIAL if identity["stock_kind"] in ("RAW_PIPE", "CATALOG_RAW") else WarehouseType.SEMI_FINISHED
-        ),
         "unit__status": "ACTIVE", "unit__archived_at__isnull": True,
         "unit__unit_name": identity["identity_snapshot"]["unit_name"],
     }
@@ -430,4 +501,4 @@ def available_public_stock(*, identity, zone_id=None, quality=MaterialStockQuali
         filters.pop("unit__unit_name", None)
     if zone_id is not None:
         filters["zone_id"] = _uuid(zone_id, "库区")
-    return PublicStockBalance.objects.filter(**filters).aggregate(total=Sum("quantity"))["total"] or Decimal("0")
+    return PublicStockBalance.objects.filter(stock_warehouse_filter(identity), **filters).aggregate(total=Sum("quantity"))["total"] or Decimal("0")

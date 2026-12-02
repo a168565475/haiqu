@@ -12,6 +12,13 @@ class PurchasePayableStatus(models.TextChoices):
     VOID = "VOID", "已作废"
 
 
+class PurchaseSettlementBasis(models.TextChoices):
+    MATCHED = "MATCHED", "数量一致"
+    ORDER = "ORDER", "按订单"
+    ACCEPTED = "ACCEPTED", "按合格实收"
+    AGREED = "AGREED", "按双方约定"
+
+
 class PurchasePayable(TimeStampedModel):
     """采购入库转财务应付的结算单；本期只走到待付款。"""
 
@@ -19,6 +26,10 @@ class PurchasePayable(TimeStampedModel):
     material_inbound = models.ForeignKey(
         "inventory.MaterialInbound", on_delete=models.PROTECT, related_name="purchase_payables",
     )
+    set_anchor_line = models.OneToOneField(
+        "procurement.PurchaseOrderLine", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    set_snapshot = models.JSONField(default=dict, blank=True)
     supplier = models.ForeignKey(
         "procurement.Supplier", null=True, blank=True, on_delete=models.PROTECT, related_name="purchase_payables",
     )
@@ -59,7 +70,8 @@ class PurchasePayable(TimeStampedModel):
             ("view_supplierledger", "查看供应商往来明细"),
         ]
         constraints = [
-            models.UniqueConstraint(fields=["material_inbound", "supplier"], name="finance_payable_inbound_supplier_unique"),
+            models.UniqueConstraint(fields=["material_inbound", "supplier"], condition=Q(set_anchor_line__isnull=True),
+                                    name="finance_payable_inbound_supplier_unique"),
             models.CheckConstraint(condition=Q(status__in=PurchasePayableStatus.values), name="finance_payable_status_valid"),
             models.CheckConstraint(condition=Q(amount__isnull=True) | Q(amount__gte=0), name="finance_payable_amount_nonnegative"),
             models.CheckConstraint(
@@ -82,7 +94,7 @@ class PurchasePayable(TimeStampedModel):
 class PurchasePayableLine(TimeStampedModel):
     payable = models.ForeignKey(PurchasePayable, on_delete=models.PROTECT, related_name="lines")
     material_inbound_line = models.OneToOneField(
-        "inventory.MaterialInboundLine", on_delete=models.PROTECT, related_name="purchase_payable_line",
+        "inventory.MaterialInboundLine", null=True, blank=True, on_delete=models.PROTECT, related_name="purchase_payable_line",
     )
     purchase_order_line = models.ForeignKey(
         "procurement.PurchaseOrderLine", on_delete=models.PROTECT, related_name="purchase_payable_lines",
@@ -96,6 +108,11 @@ class PurchasePayableLine(TimeStampedModel):
     accepted_weight_kg = models.DecimalField(max_digits=22, decimal_places=4, null=True, blank=True,
                                              validators=[MinValueValidator(0)])
     accepted_bar_count = models.PositiveBigIntegerField(null=True, blank=True)
+    settlement_basis = models.CharField(max_length=16, choices=PurchaseSettlementBasis.choices, blank=True)
+    settlement_quantity = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True,
+                                               validators=[MinValueValidator(0)])
+    quantity_snapshot = models.JSONField(default=dict, blank=True)
+    batch_detail = models.BooleanField(default=False)
     reference_unit_price = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True,
                                                validators=[MinValueValidator(0)])
     reference_amount = models.DecimalField(max_digits=22, decimal_places=4, null=True, blank=True,

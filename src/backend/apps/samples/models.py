@@ -1063,7 +1063,7 @@ class SampleFileLink(TimeStampedModel):
 
 
 class SampleParameterImage(ArchivableModel):
-    """新版样品参数图片；一张图片一条记录，删除采用软归档。"""
+    """样品的一张工序参数图片。"""
 
     sample_request = models.ForeignKey(
         SampleRequest,

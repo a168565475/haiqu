@@ -409,12 +409,12 @@ onBeforeUnmount(() => { orderRequestId++; optionsRequestId++ })
         <header>
           <div class="detail-title-context">
             <h2>采购明细</h2><span>{{ order.lines.length }} 项</span>
-            <div class="source-context"><span>{{ order.source_type === 'SAMPLE' ? '打样单号' : '生产单号' }}</span><strong>{{ (order.source_type === 'SAMPLE' ? order.source_number : order.production_task_number) || '—' }}</strong></div>
+            <div class="source-context"><span>{{ order.source_type === 'SAMPLE' ? '打样单号' : '生产任务单号' }}</span><strong>{{ (order.source_type === 'SAMPLE' ? order.source_number : order.production_task_number) || '—' }}</strong></div>
+            <div class="source-context"><span>采购单号</span><span class="purchase-order-number">{{ order.order_number }}</span></div>
             <div v-if="order.product_summary[0]" class="product-context" :title="`${order.product_summary[0].product_name || '—'}\n规格：${order.product_summary[0].specification || '—'}\n颜色：${productColor(order.product_summary[0])}`">
               <span>产品</span><strong>{{ order.product_summary[0].product_name || '—' }}<template v-if="order.product_summary.length > 1"> 等{{ order.product_summary.length }}款</template></strong><small>规格：{{ order.product_summary[0].specification || '—' }}　颜色：{{ productColor(order.product_summary[0]) }}</small>
             </div>
           </div>
-          <strong class="purchase-order-number">{{ order.order_number }}</strong>
         </header>
         <ElTable :data="order.lines" row-key="id" height="100%" class="erp-table-editor detail-table" @cell-mouse-enter="handleLineMouseEnter" @mouseleave="handleLineMouseLeave">
           <ElTableColumn type="index" label="序号" width="48" align="center" />
@@ -538,13 +538,14 @@ onBeforeUnmount(() => { orderRequestId++; optionsRequestId++ })
 .detail-card { flex: none; min-height: 150px; display: flex; flex-direction: column; margin-bottom: 14px; }
 .detail-card > header { display: flex; flex: 0 0 53px; align-items: center; justify-content: space-between; padding: 0 18px; }
 .detail-title-context { display: flex; min-width: 0; align-items: center; gap: 14px; }
-.detail-title-context > span, .source-context span, .product-context span { flex: none; color: crm.$crm-text-secondary; font-size: 12px; }
+.detail-title-context > span, .source-context > span:first-child, .product-context span { flex: none; color: crm.$crm-text-secondary; font-size: 12px; }
 .source-context, .product-context { display: flex; min-width: 0; align-items: center; gap: 8px; padding-left: 14px; border-left: 1px solid crm.$crm-border-default; }
-.source-context strong, .product-context strong, .purchase-order-number { overflow: hidden; color: crm.$crm-text-primary; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.source-context strong, .product-context strong, .purchase-order-number { overflow: hidden; color: crm.$crm-text-primary; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.source-context strong { font-weight: 600; }
+.product-context strong { font-weight: 500; }
 .product-context { flex: 1; }
 .product-context strong { max-width: 190px; }
 .product-context small { overflow: hidden; color: crm.$crm-text-secondary; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.purchase-order-number { flex: none; margin-left: 14px; }
 .detail-table { flex: none; min-height: 0; width: 100%; --el-table-border-color: var(--erp-table-grid); --el-table-tr-bg-color: var(--erp-table-body-fill); --el-table-bg-color: var(--erp-table-body-fill); --el-table-header-bg-color: var(--erp-table-header-fill); --el-table-row-hover-bg-color: var(--erp-color-hover); }
 .confirm-page .detail-card .detail-table :deep(.el-table__header tr),
 .confirm-page .detail-card .detail-table :deep(.el-table__header th.el-table__cell) { height: 40px !important; }

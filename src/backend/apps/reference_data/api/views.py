@@ -20,6 +20,7 @@ from apps.core.api.exceptions import Conflict
 from apps.core.api.permissions import HasActiveEmployee
 from apps.core.audit import write_audit_log
 from apps.files.uploads import save_scanned_image
+from apps.files.cleanup import release_file_after_commit
 from apps.files.models import USABLE_FILE_SCAN_STATUSES
 from apps.reference_data.published_reads import published_config_state, published_catalog
 from apps.reference_data.configuration_cache import ConfigurationListCacheMixin
@@ -529,15 +530,6 @@ class ProductColorViewSet(ManagedReferenceViewSet):
             queryset = queryset.filter(image_file__isnull=True)
         return queryset
 
-    @staticmethod
-    def _archive_replaced_file(business_file, actor_employee):
-        if business_file is None or business_file.product_colors.filter(archived_at__isnull=True).exists():
-            return
-        business_file.archived_at = timezone.now()
-        business_file.archived_by_employee = actor_employee
-        business_file.archive_reason = "颜色图片已替换或清除。"
-        business_file.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "updated_at"])
-
     @action(detail=True, methods=["get", "post", "delete"])
     def image(self, request, pk=None):
         current = self.get_object()
@@ -567,7 +559,7 @@ class ProductColorViewSet(ManagedReferenceViewSet):
             instance = self.locked_instance(current.pk)
             require_matching_etag(request, instance)
             before_data = self.get_serializer(instance).data
-            old_file = instance.image_file
+            old_file_id = instance.image_file_id
             if request.method == "POST":
                 instance.image_file = save_scanned_image(
                     uploaded_file,
@@ -580,7 +572,7 @@ class ProductColorViewSet(ManagedReferenceViewSet):
                 instance.image_file = None
                 audit_action = "IMAGE_CLEARED"
             instance.save(update_fields=["image_file", "updated_at"])
-            self._archive_replaced_file(old_file, self.actor_employee())
+            release_file_after_commit(old_file_id)
             after_data = self.get_serializer(instance).data
             write_audit_log(
                 object_type=self.object_type,

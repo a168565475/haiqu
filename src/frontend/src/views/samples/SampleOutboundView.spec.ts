@@ -20,7 +20,7 @@ const fixture = vi.hoisted(() => ({
     id: 'outbound-line-1',
     outbound_id: 'outbound-1',
     outbound_number: 'CK-20260902-001',
-    operator_name: '陈方煜',
+    operator_name: '考勤样例员工甲',
     operated_at: '2026-09-02T09:28:00+08:00',
     sample_request_id: 'sample-1',
     sample_request_number: 'SYGJ-20260828-016',

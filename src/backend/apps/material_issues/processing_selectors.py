@@ -10,6 +10,7 @@ from django.db.models import Exists, OuterRef, Prefetch, Q
 from rest_framework.exceptions import ValidationError
 
 from .models import MaterialIssueAuditEvent, MaterialIssueLine, MaterialIssuePublicStockAllocation
+from .return_limits import with_returned_quantity
 from .selectors import accessible_material_issues
 
 
@@ -61,10 +62,10 @@ def processing_lines(request, *, scoped=True, permission=None):
     metal_origin = MaterialIssueAuditEvent.objects.filter(
         issue_id=OuterRef("issue_id"), action="CREATED", snapshot__plan_source__plan_category="METAL",
     )
-    return MaterialIssueLine.objects.filter(
+    return with_returned_quantity(MaterialIssueLine.objects.filter(
         issue__in=issues, issue__status="ISSUED",
         issue__workshop__name="金工车间", line_type="RAW", conversion_snapshot__kind="PIPE",
-    ).annotate(has_metal_origin=Exists(metal_origin)).filter(has_metal_origin=True).select_related(
+    )).annotate(has_metal_origin=Exists(metal_origin)).filter(has_metal_origin=True).select_related(
         "issue__product_line", "issue__production_task", "requirement", "processing_source",
     ).prefetch_related(
         "batch_allocations",
@@ -197,7 +198,7 @@ def _public_frozen_source(line, snapshot, quantity, pieces_per_bar, length, orig
     }
 
 
-def quantity_state(source, issued_pieces):
+def quantity_state(source, issued_pieces, returned_pieces=0):
     completed = source.completed_pieces if source else 0
     reserved = source.reserved_pieces if source else 0
     dispatched = source.dispatched_pieces if source else 0
@@ -206,16 +207,16 @@ def quantity_state(source, issued_pieces):
     return {"issued_pieces": issued_pieces, "completed_pieces": completed,
             "dispatched_pieces": dispatched, "reserved_pieces": reserved,
             "internal_received_pieces": received,
-            "unfinished_pieces": issued_pieces - completed,
+            "unfinished_pieces": issued_pieces - returned_pieces - completed,
             "unallocated_pieces": completed - dispatched - reserved - received,
             "available_pieces": 0 if closed else completed - dispatched - reserved - received,
-            "remaining_completion_pieces": 0 if closed else issued_pieces - completed,
+            "remaining_completion_pieces": 0 if closed else issued_pieces - returned_pieces - completed,
             "status": "CLOSED" if closed else "OPEN", "version": source.version if source else 0}
 
 
 def source_etag(line, source, snapshot):
     return '"' + digest({"line_id": str(line.pk), "snapshot": snapshot,
-                         "quantities": quantity_state(source, snapshot["issued_pieces"])}) + '"'
+                         "quantities": quantity_state(source, snapshot["issued_pieces"], int(line.returned_issue_quantity))}) + '"'
 
 
 def source_data(line, *, detail=False):
@@ -232,7 +233,7 @@ def source_data(line, *, detail=False):
     except ValidationError as exc:
         result.update(can_register=False, can_close=False, blockers=exc.detail, etag=None)
         return result
-    quantities = quantity_state(source, snapshot["issued_pieces"])
+    quantities = quantity_state(source, snapshot["issued_pieces"], int(line.returned_issue_quantity))
     result.update(**quantities, etag=source_etag(line, source, snapshot),
                   bar_count=snapshot["bar_count"], meters=snapshot["meters"],
                   can_register=quantities["status"] == "OPEN" and quantities["remaining_completion_pieces"] > 0,

@@ -1,7 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
 import { startWeComLoginIfNeeded, wecomRouteRedirect } from './wecomGuard'
-import { canOpenPage } from './pageAccess'
+import { canOpenPage, hasWorkshopOnlyPlanAccess } from './pageAccess'
 
 import { useAuthStore } from '@/stores/auth'
 import { createClientUuid } from '@/utils/clientUuid'
@@ -94,6 +95,7 @@ const WorkshopConfigurationView = () => import('@/views/workshop/WorkshopConfigu
 const ProductionSchedulingDetailView = () => import('@/views/workshop/ProductionSchedulingDetailView.vue')
 const ProductionSchedulingFormView = () => import('@/views/workshop/ProductionSchedulingFormView.vue')
 const ProductionSchedulingListView = () => import('@/views/workshop/ProductionSchedulingListView.vue')
+const MaterialTrackingView = () => import('@/views/workshop/MaterialTrackingView.vue')
 const WorkshopPlanListView = () => import('@/views/workshop/WorkshopPlanListView.vue')
 const MaterialIssueListView = () => import('@/views/workshop/material-issues/MaterialIssueListView.vue')
 const MaterialIssueFormView = () => import('@/views/workshop/material-issues/MaterialIssueFormView.vue')
@@ -103,6 +105,7 @@ const WageSchemeFormView = () => import('@/views/workshop/wage-schemes/WageSchem
 const WageSchemeDetailView = () => import('@/views/workshop/wage-schemes/WageSchemeDetailView.vue')
 const WorkReportFormView = () => import('@/views/workshop/work-reports/WorkReportFormView.vue')
 const WorkReportDayListView = () => import('@/views/workshop/work-reports/WorkReportDayListView.vue')
+const WorkshopDailyReportView = () => import('@/views/workshop/WorkshopDailyReportView.vue')
 const WorkReportDayDetailView = () => import('@/views/workshop/work-reports/WorkReportDayDetailView.vue')
 const FactoryDetailView = () => import('@/views/outsourcing/FactoryDetailView.vue')
 const FactoryListView = () => import('@/views/outsourcing/FactoryListView.vue')
@@ -179,13 +182,24 @@ export const router = createRouter({
     },
     {
       path: '/inventory/finished-goods/receive', name: 'assembly-finished-receipt',
-      component: () => import('@/views/inventory/AssemblyFinishedReceiptView.vue'),
-      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'workshop-internal-plan', headerTitle: '生产车间 / 内部计划 / 成品入库', breadcrumbs: [{label:'生产车间'},{label:'内部计划',to:'/workshop/plans/assembly'},{label:'成品入库'}], pageWidth: 'fluid', flushPage: true },
+      redirect: to => ({ name: 'workshop-assembly-plan', query: { receipt_plan_id: to.query.schedule_product_id } }),
+    },
+    {
+      path: '/workshop/receipts/semi-finished', name: 'workshop-semi-receipt-records',
+      component: () => import('@/views/inventory/SemiReceiptRecordsView.vue'),
+      props: { readOnly: true },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'workshop-semi-receipt-records', headerTitle: '车间 / 半成品入库记录', breadcrumbs: [{ label: '车间' }, { label: '半成品入库记录' }], pageWidth: 'fluid', flushPage: true },
+    },
+    {
+      path: '/workshop/receipts/finished', name: 'workshop-finished-receipt-records',
+      component: () => import('@/views/inventory/FinishedReceiptRecordsPanel.vue'),
+      props: { readOnly: true },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'workshop-finished-receipt-records', headerTitle: '车间 / 成品入库记录', breadcrumbs: [{ label: '车间' }, { label: '成品入库记录' }], pageWidth: 'fluid', flushPage: true },
     },
     {
       path: '/inventory/semi-finished/receive', name: 'internal-semi-receipt',
       component: () => import('@/views/inventory/InternalSemiReceiptEntryView.vue'),
-      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'material-inventory', headerTitle: '生产车间 / 内部计划 / 半成品入库', breadcrumbs: [{label:'生产车间'},{label:'内部计划',to:'/workshop/plans/metalworking'},{label:'半成品入库'}], pageWidth: 'fluid', flushPage: true },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'material-inventory', headerTitle: '生产车间 / 作业计划 / 半成品入库', breadcrumbs: [{label:'生产车间'},{label:'作业计划',to:'/workshop/plans/metalworking'},{label:'半成品入库'}], pageWidth: 'fluid', flushPage: true },
     },
     {
       path: '/inventory/semi-finished/outbounds', name: 'semi-outbound-records',
@@ -257,12 +271,62 @@ export const router = createRouter({
     {
       path: '/workbench/workshop',
       name: 'workshop-workbench',
-      component: () => import('@/views/workbench/production/ProductionDashboardView.vue'),
+      component: () => import('@/views/workbench/WorkshopWorkbenchEntry.vue'),
       props: { role: 'workshop' },
       meta: {
         requiresAuth: true, layout: 'erp', activeMenu: 'workshop-workbench',
         headerTitle: '车间主管工作台', pageWidth: 'fluid', flushPage: true,
       },
+    },
+    {
+      path: '/workbench/purchase',
+      name: 'purchase-workbench',
+      component: () => import('@/views/workbench/PurchaseWorkbenchView.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'purchase-workbench',
+        headerTitle: '采购工作台', pageWidth: 'fluid', flushPage: true,
+      },
+    },
+    {
+      path: '/workbench/sewing-outsourcing',
+      name: 'sewing-outsourcing-workbench',
+      component: () => import('@/views/workbench/SewingOutsourcingWorkbench.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'sewing-outsourcing-workbench',
+        headerTitle: '车缝外协工作台', pageWidth: 'fluid', flushPage: true,
+      },
+    },
+    {
+      path: '/workbench/merchandiser',
+      name: 'merchandiser-workbench',
+      component: () => import('@/views/workbench/MerchandiserWorkbench.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'merchandiser-workbench',
+        headerTitle: '跟单工作台', pageWidth: 'fluid', flushPage: true,
+      },
+    },
+    {
+      path: '/workbench/warehouse',
+      name: 'warehouse-workbench',
+      component: () => import('@/views/workbench/WarehouseWorkbench.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'warehouse-workbench',
+        headerTitle: '仓库工作台', pageWidth: 'fluid', flushPage: true,
+      },
+    },
+    {
+      path: '/wecom/workbench/:metric([A-Za-z_]+)?',
+      name: 'role-workbench-webview',
+      component: () => import('@/views/workbench/RoleWorkbenchWebview.vue'),
+      props: true,
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/wecom/workbench/warehouse/:queue(purchase|issue|inbound|dispatch|returns)?',
+      name: 'warehouse-webview',
+      component: () => import('@/views/workbench/WarehouseWebview.vue'),
+      props: true,
+      meta: { requiresAuth: true },
     },
     {
       path: '/customers',
@@ -1072,6 +1136,16 @@ export const router = createRouter({
       },
     },
     {
+      path: '/workshop/material-tracking',
+      name: 'workshop-material-tracking',
+      component: MaterialTrackingView,
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'workshop-material-tracking',
+        headerTitle: '车间 / 材料跟踪', breadcrumbs: [{ label: '车间' }, { label: '材料跟踪' }],
+        pageWidth: 'fluid', flushPage: true,
+      },
+    },
+    {
       path: '/workshop/scheduling',
       name: 'workshop-scheduling',
       component: ProductionSchedulingListView,
@@ -1094,9 +1168,9 @@ export const router = createRouter({
         requiresAuth: true,
         layout: 'erp',
         activeMenu: 'workshop-internal-plan',
-        headerTitle: '生产车间 / 内部计划',
-        planTitle: '内部计划',
-        breadcrumbs: [{ label: '生产车间' }, { label: '内部计划' }],
+        headerTitle: '生产车间 / 作业计划',
+        planTitle: '作业计划',
+        breadcrumbs: [{ label: '生产车间' }, { label: '作业计划' }],
         pageWidth: 'fluid',
         flushPage: true,
       },
@@ -1109,9 +1183,9 @@ export const router = createRouter({
         requiresAuth: true,
         layout: 'erp',
         activeMenu: 'workshop-internal-plan',
-        headerTitle: '生产车间 / 内部计划',
-        planTitle: '内部计划',
-        breadcrumbs: [{ label: '生产车间' }, { label: '内部计划' }],
+        headerTitle: '生产车间 / 作业计划',
+        planTitle: '作业计划',
+        breadcrumbs: [{ label: '生产车间' }, { label: '作业计划' }],
         pageWidth: 'fluid',
         flushPage: true,
       },
@@ -1124,9 +1198,9 @@ export const router = createRouter({
         requiresAuth: true,
         layout: 'erp',
         activeMenu: 'workshop-internal-plan',
-        headerTitle: '生产车间 / 内部计划',
-        planTitle: '内部计划',
-        breadcrumbs: [{ label: '生产车间' }, { label: '内部计划' }],
+        headerTitle: '生产车间 / 作业计划',
+        planTitle: '作业计划',
+        breadcrumbs: [{ label: '生产车间' }, { label: '作业计划' }],
         pageWidth: 'fluid',
         flushPage: true,
       },
@@ -1139,9 +1213,9 @@ export const router = createRouter({
         requiresAuth: true,
         layout: 'erp',
         activeMenu: 'workshop-internal-plan',
-        headerTitle: '生产车间 / 内部计划',
-        planTitle: '内部计划',
-        breadcrumbs: [{ label: '生产车间' }, { label: '内部计划' }],
+        headerTitle: '生产车间 / 作业计划',
+        planTitle: '作业计划',
+        breadcrumbs: [{ label: '生产车间' }, { label: '作业计划' }],
         pageWidth: 'fluid',
         flushPage: true,
       },
@@ -1171,6 +1245,16 @@ export const router = createRouter({
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'wage-schemes', headerTitle: '生产车间 / 工价方案 / 详情', breadcrumbs: [{ label: '生产车间' }, { label: '工价方案', to: '/workshop/wage-schemes' }, { label: '详情' }], pageWidth: 'fluid', flushPage: true },
     },
     {
+      path: '/workshop/daily-report',
+      name: 'workshop-daily-report',
+      component: WorkshopDailyReportView,
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'workshop-daily-report',
+        headerTitle: '车间 / 车间日报', breadcrumbs: [{ label: '车间' }, { label: '车间日报' }],
+        pageWidth: 'fluid', flushPage: true,
+      },
+    },
+    {
       path: '/workshop/work-reports',
       name: 'work-report-days',
       component: WorkReportDayListView,
@@ -1193,6 +1277,18 @@ export const router = createRouter({
       name: 'work-report-day-detail',
       component: WorkReportDayDetailView,
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'work-report-days', headerTitle: '生产车间 / 报工记录 / 日期明细', breadcrumbs: [{ label: '生产车间' }, { label: '报工记录', to: '/workshop/work-reports' }, { label: '日期明细' }], pageWidth: 'fluid', flushPage: true },
+    },
+    {
+      path: '/inventory/material-returns',
+      name: 'material-returns',
+      component: () => import('@/views/inventory/material-returns/MaterialReturnListView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'material-returns', headerTitle: '仓库管理 / 登记退料', breadcrumbs: [{ label: '仓库管理' }, { label: '登记退料' }], pageWidth: 'fluid', flushPage: true },
+    },
+    {
+      path: '/inventory/material-returns/new',
+      name: 'material-return-new',
+      component: () => import('@/views/inventory/material-returns/MaterialReturnFormView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'material-returns', headerTitle: '仓库管理 / 登记退料', breadcrumbs: [{ label: '仓库管理' }, { label: '退料记录', to: '/inventory/material-returns' }, { label: '登记退料' }], pageWidth: 'fluid', flushPage: true },
     },
     {
       path: '/workshop/material-issues',
@@ -1242,8 +1338,8 @@ export const router = createRouter({
         requiresAuth: true,
         layout: 'erp',
         activeMenu: 'finished-goods-inventory',
-        headerTitle: '仓库管理 / 成品库存',
-        breadcrumbs: [{ label: '仓库管理' }, { label: '成品库存' }],
+        headerTitle: '仓库管理 / 成品汇总',
+        breadcrumbs: [{ label: '仓库管理' }, { label: '成品汇总' }],
         pageWidth: 'fluid',
         flushPage: true,
       },
@@ -1252,18 +1348,26 @@ export const router = createRouter({
       path: '/inventory/finished-goods/outbound/new',
       name: 'finished-goods-outbound-new',
       component: FinishedGoodsOutboundFormView,
-      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'finished-goods-inventory', headerTitle: '仓库管理 / 成品库存 / 新建出库', breadcrumbs: [{ label: '仓库管理' }, { label: '成品库存', to: '/inventory/finished-goods' }, { label: '新建出库' }], pageWidth: 'fluid', flushPage: true },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'finished-goods-inventory', headerTitle: '仓库管理 / 成品汇总 / 新建出库', breadcrumbs: [{ label: '仓库管理' }, { label: '成品汇总', to: '/inventory/finished-goods' }, { label: '新建出库' }], pageWidth: 'fluid', flushPage: true },
+    },
+    {
+      path: '/inventory/finished-goods/inbounds',
+      name: 'finished-goods-inbound-records',
+      component: () => import('@/views/inventory/FinishedReceiptRecordsPanel.vue'),
+      props: { warehouseStatus: 'CONFIRMED' },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'finished-goods-inbound-records', headerTitle: '仓库管理 / 成品入库记录', breadcrumbs: [{ label: '仓库管理' }, { label: '成品入库记录' }], pageWidth: 'fluid', flushPage: true },
     },
     {
       path: '/inventory/finished-goods/outbounds',
       name: 'finished-goods-outbounds',
-      redirect: to => ({ name: 'finished-goods-inventory', query: { ...to.query, tab: 'outbounds' } }),
+      component: () => import('@/views/inventory/FinishedGoodsOutboundListView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'finished-goods-outbounds', headerTitle: '仓库管理 / 成品出库记录', breadcrumbs: [{ label: '仓库管理' }, { label: '成品出库记录' }], pageWidth: 'fluid', flushPage: true },
     },
     {
       path: '/inventory/finished-goods/outbounds/:outboundId',
       name: 'finished-goods-outbound-detail',
       component: FinishedGoodsOutboundDetailView,
-      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'finished-goods-inventory', headerTitle: '仓库管理 / 成品库存 / 出货单详情', breadcrumbs: [{ label: '仓库管理' }, { label: '成品库存', to: '/inventory/finished-goods' }, { label: '出货单详情' }], pageWidth: 'fluid', flushPage: true },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'finished-goods-outbounds', headerTitle: '仓库管理 / 成品出库记录 / 出货单详情', breadcrumbs: [{ label: '仓库管理' }, { label: '成品出库记录', to: '/inventory/finished-goods/outbounds' }, { label: '出货单详情' }], pageWidth: 'fluid', flushPage: true },
     },
     {
       path: '/inventory/materials',
@@ -1273,8 +1377,8 @@ export const router = createRouter({
         requiresAuth: true,
         layout: 'erp',
         activeMenu: 'material-inventory',
-        headerTitle: '仓库管理 / 材料库存',
-        breadcrumbs: [{ label: '仓库管理' }, { label: '材料库存' }],
+        headerTitle: '仓库管理 / 材料汇总',
+        breadcrumbs: [{ label: '仓库管理' }, { label: '材料汇总' }],
         pageWidth: 'fluid',
         flushPage: true,
       },
@@ -1301,11 +1405,31 @@ export const router = createRouter({
         requiresAuth: true,
         layout: 'erp',
         activeMenu: 'purchase-receipt-records',
-        headerTitle: '仓库管理 / 入库记录',
-        breadcrumbs: [{ label: '仓库管理' }, { label: '入库记录' }],
+        headerTitle: '仓库管理 / 品质检验',
+        breadcrumbs: [{ label: '仓库管理' }, { label: '品质检验' }],
         pageWidth: 'fluid',
         flushPage: true,
       },
+    },
+    {
+      path: '/inventory/consumables',
+      name: 'consumable-management',
+      component: () => import('@/views/inventory/ConsumableManagementView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'consumable-management', headerTitle: '仓库管理 / 耗材管理', breadcrumbs: [{ label: '仓库管理' }, { label: '耗材管理' }], pageWidth: 'fluid', flushPage: true },
+    },
+    {
+      path: '/inventory/materials/inbounds',
+      name: 'material-receipt-records',
+      component: () => import('@/views/inventory/MaterialStockRecordsView.vue'),
+      props: { direction: 'IN' },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'material-receipt-records', headerTitle: '仓库管理 / 材料入库记录', breadcrumbs: [{ label: '仓库管理' }, { label: '材料入库记录' }], pageWidth: 'fluid', flushPage: true },
+    },
+    {
+      path: '/inventory/materials/outbounds',
+      name: 'material-outbound-records',
+      component: () => import('@/views/inventory/MaterialStockRecordsView.vue'),
+      props: { direction: 'OUT' },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'material-outbound-records', headerTitle: '仓库管理 / 材料出库记录', breadcrumbs: [{ label: '仓库管理' }, { label: '材料出库记录' }], pageWidth: 'fluid', flushPage: true },
     },
     {
       path: '/inventory/materials/:stockItemId',
@@ -1313,7 +1437,7 @@ export const router = createRouter({
       component: MaterialInventoryDetailView,
       meta: {
         requiresAuth: true, layout: 'erp', activeMenu: 'material-inventory',
-        headerTitle: '仓库管理 / 材料库存 / 订单追溯', breadcrumbs: [{ label: '仓库管理' }, { label: '材料库存', to: '/inventory/materials' }, { label: '订单追溯' }],
+        headerTitle: '仓库管理 / 材料汇总 / 订单追溯', breadcrumbs: [{ label: '仓库管理' }, { label: '材料汇总', to: '/inventory/materials' }, { label: '订单追溯' }],
         pageWidth: 'fluid', flushPage: true,
       },
     },
@@ -1382,6 +1506,36 @@ export const router = createRouter({
       },
     },
     {
+      path: '/workshop/outsourcing-movements',
+      name: 'workshop-outsourcing-movements',
+      component: () => import('@/views/workshop/OutsourcingMovementsView.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'workshop-outsourcing-movements',
+        headerTitle: '车间 / 外协收发', breadcrumbs: [{ label: '车间' }, { label: '外协收发' }],
+        pageWidth: 'fluid', flushPage: true,
+      },
+    },
+    {
+      path: '/workshop/powder-coating',
+      name: 'workshop-powder-coating',
+      component: () => import('@/views/workshop/PowderCoatingMovementsView.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'workshop-powder-coating',
+        headerTitle: '车间 / 喷塑收发', breadcrumbs: [{ label: '车间' }, { label: '喷塑收发' }],
+        pageWidth: 'fluid', flushPage: true,
+      },
+    },
+    {
+      path: '/workshop/sewing-tracking',
+      name: 'workshop-sewing-tracking',
+      component: () => import('@/views/workshop/SewingTrackingView.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'workshop-sewing-tracking',
+        headerTitle: '车间 / 布面跟踪单', breadcrumbs: [{ label: '车间' }, { label: '布面跟踪单' }],
+        pageWidth: 'fluid', flushPage: true,
+      },
+    },
+    {
       path: '/workshop/outsourcing/tube/new',
       name: 'workshop-outsourcing-tube-new',
       component: () => import('@/views/outsourcing/TubeOutsourcingFormView.vue'),
@@ -1391,6 +1545,23 @@ export const router = createRouter({
         breadcrumbs: [{ label: '生产车间' }, { label: '委外加工', to: '/workshop/outsourcing' }, { label: '新建外发单' }],
         pageWidth: 'fluid', flushPage: true,
       },
+    },
+    {
+      path: '/workshop/cut-piece-printing',
+      redirect: { name: 'workshop-outsourcing' },
+    },
+    {
+      path: '/workshop/outsourcing/screen-printing/new', alias: '/workshop/cut-piece-printing/new', name: 'cut-piece-printing-new',
+      component: () => import('@/views/outsourcing/TubeOutsourcingFormView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'workshop-outsourcing', headerTitle: '生产车间 / 委外加工 / 新建丝印外发单',
+        breadcrumbs: [{ label: '委外加工', to: '/workshop/outsourcing' }, { label: '新建丝印外发单' }], pageWidth: 'fluid', flushPage: true },
+    },
+    {
+      path: '/workshop/outsourcing/screen-printing/:id', alias: '/workshop/cut-piece-printing/:id', name: 'cut-piece-printing-detail',
+      component: () => import('@/views/outsourcing/TubeOutsourcingDetailView.vue'),
+      props: { printTracking: true },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'workshop-outsourcing', headerTitle: '生产车间 / 委外加工 / 丝印外发单',
+        breadcrumbs: [{ label: '委外加工', to: '/workshop/outsourcing' }, { label: '丝印外发单' }], pageWidth: 'fluid', flushPage: true },
     },
     {
       path: '/workshop/outsourcing/tube/:id',
@@ -1412,9 +1583,15 @@ export const router = createRouter({
       redirect: { name: 'workshop-outsourcing' },
     },
     {
+      path: '/workshop/metal-processing', name: 'workshop-metal-processing',
+      component: () => import('@/views/outsourcing/MetalProcessingP4View.vue'),
+      beforeEnter: to => ['issue_id', 'production_task_id'].some(key => typeof to.query[key] === 'string' && to.query[key]) || { name: 'workshop-metalworking-plan' },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'workshop-metalworking-plan', headerTitle: '生产车间 / 金工完成登记',
+        breadcrumbs: [{ label: '金工计划', to: '/workshop/plans/metalworking' }, { label: '金工完成登记' }], pageWidth: 'fluid', flushPage: true },
+    },
+    {
       path: '/workshop/outsourcing/metal-processing',
-      name: 'workshop-outsourcing-metal-processing',
-      redirect: to => ({ name: 'workshop-outsourcing', query: { ...to.query, tab: 'sources' } }),
+      redirect: { name: 'workshop-outsourcing' },
     },
     {
       path: '/workshop/outsourcing/rework/:orderId',
@@ -1690,6 +1867,17 @@ export const router = createRouter({
       },
     },
     {
+      path: '/purchase-plans',
+      name: 'purchase-plans',
+      component: () => import('@/views/procurement/PurchasePlansView.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'purchase-plans',
+        headerTitle: '采购管理 / 采购计划表',
+        breadcrumbs: [{ label: '采购管理' }, { label: '采购计划表' }],
+        pageWidth: 'fluid', flushPage: true,
+      },
+    },
+    {
       path: '/purchase-tracking',
       name: 'purchase-tracking',
       component: PurchaseTrackingView,
@@ -1907,6 +2095,13 @@ export const router = createRouter({
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'settings', headerTitle: '系统配置', breadcrumbs: [{ label: '系统配置' }], pageWidth: 'fluid' },
     },
     {
+      path: '/settings/workshop-training',
+      name: 'workshop-training-data',
+      component: () => import('@/views/settings/WorkshopTrainingDataView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'settings', headerTitle: '系统配置 / 车间练习数据',
+        breadcrumbs: [{ label: '系统配置', to: '/settings' }, { label: '车间练习数据' }], pageWidth: 'fluid', fitViewport: true },
+    },
+    {
       path: '/settings/email-accounts',
       name: 'email-account-settings',
       component: EmailAccountSettingsView,
@@ -2088,10 +2283,12 @@ router.beforeEach(async (to, from) => {
   try {
     if (to.meta.requiresAuth) await authStore.ensureAuthentication()
     else await authStore.initialize()
-  } catch {
+  } catch (error) {
     if (authStore.isAuthenticated && authStore.waitingForRole) {
       return to.name === 'waiting-role' || to.name === 'wecom-error' ? true : { name: 'waiting-role' }
     }
+    if ((to.name === 'warehouse-webview' || to.name === 'role-workbench-webview') && !from.matched.length && isAxiosError(error)
+      && (!error.response || error.response.status >= 500)) return false
     if (to.meta.requiresAuth) {
       if (authStore.isAuthenticated) {
         ElMessage.error('暂时无法验证登录状态，请稍后重试。')
@@ -2120,7 +2317,10 @@ router.beforeEach(async (to, from) => {
     return { name: 'login', params: {}, query: {}, hash: '', replace: true }
   }
 
-  if (startWeComLoginIfNeeded(to.name, to.meta.requiresAuth === true, authStore.isAuthenticated, to.fullPath)) return false
+  if (startWeComLoginIfNeeded(to.name, to.meta.requiresAuth === true, authStore.isAuthenticated, to.fullPath)) {
+    if (to.name === 'warehouse-webview' || to.name === 'role-workbench-webview') document.getElementById('warehouse-start')?.dispatchEvent(new Event('warehouse-login'))
+    return false
+  }
 
   const wecomRedirect = wecomRouteRedirect(to.name, authStore.isAuthenticated, authStore.waitingForRole)
   if (wecomRedirect) return wecomRedirect
@@ -2133,6 +2333,17 @@ router.beforeEach(async (to, from) => {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
 
+  if (to.name === 'finished-goods-inventory' && (to.query.tab === 'records' || to.query.tab === 'outbounds')) {
+    const { tab, ...query } = to.query
+    return { name: tab === 'records' ? 'finished-goods-inbound-records' : 'finished-goods-outbounds', query, replace: true }
+  }
+  if (hasWorkshopOnlyPlanAccess(authStore) && !authStore.hasPermission('inventory.receive_material')) {
+    const workshopRecords = to.name === 'semi-receipt-records' ? 'workshop-semi-receipt-records'
+      : to.name === 'finished-goods-inventory' || to.name === 'finished-goods-inbound-records' ? 'workshop-finished-receipt-records' : ''
+    if (workshopRecords && canOpenPage(workshopRecords, authStore)) {
+      return { name: workshopRecords, query: to.query, replace: true }
+    }
+  }
   if (to.meta.requiresAuth && !canOpenPage(to.name, authStore)) {
     ElMessage.warning('当前岗位没有此页面的访问权限。')
     return { name: 'home', query: {}, hash: '', replace: true }
@@ -2140,6 +2351,20 @@ router.beforeEach(async (to, from) => {
 
   if (to.name === 'home') {
     const notificationQuery = to.query.notification === undefined ? {} : { notification: to.query.notification }
+    const user = authStore.user
+    if (user?.effective_access?.roles.some(role => role.code === 'WAREHOUSE_KEEPER')) {
+      return { name: 'warehouse-workbench', query: notificationQuery }
+    }
+    if (authStore.isWorkshopDirector && canOpenPage('workshop-workbench', authStore)) {
+      return { name: 'workshop-workbench', query: notificationQuery }
+    }
+    if (!user?.is_superuser && user?.effective_access?.roles.some(role => role.code === 'OUTSOURCING')
+      && canOpenPage('sewing-outsourcing-workbench', authStore)) {
+      return { name: 'sewing-outsourcing-workbench', query: notificationQuery }
+    }
+    if (!user?.is_superuser && canOpenPage('merchandiser-workbench', authStore)) {
+      return { name: 'merchandiser-workbench', query: notificationQuery }
+    }
     if (authStore.hasPermission('production_tasks.view_productiontask')) {
       return { name: 'production-overview', query: notificationQuery }
     }
@@ -2149,6 +2374,9 @@ router.beforeEach(async (to, from) => {
       'inventory.view_finishedgoodsreceipt',
     ])) {
       return { name: 'workshop-workbench', query: notificationQuery }
+    }
+    if (authStore.hasPermission('procurement.view_purchaseorder')) {
+      return { name: 'purchase-workbench', query: notificationQuery }
     }
   }
 

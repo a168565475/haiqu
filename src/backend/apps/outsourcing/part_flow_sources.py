@@ -20,16 +20,16 @@ from .tube_services import _json
 
 
 def uses_part_flow(product_id, source_kind):
-    return source_kind in {'CUTTING', 'PUBLIC_PIECE', 'PUBLIC_PART'} or (
+    return source_kind in {'CUTTING', 'PUBLIC_PIECE', 'PUBLIC_PART', 'PROCESSOR'} or (
         source_kind == 'SEWING' and BomLine.objects.filter(section__bom__product_line_id=product_id,
             section__bom__archived_at__isnull=True, component_kind='SEWN_PART').exists())
 
 
-def _part_stock_by_zone(schedule_product, rows):
+def _part_stock_by_zone(product_line, rows):
     if not rows:
         return
-    issue = MaterialIssue(production_task_id=schedule_product.schedule.production_task_id,
-        product_line_id=schedule_product.product_line_id, stock_mode='PUBLIC_V2')
+    issue = MaterialIssue(production_task_id=product_line.production_task_id,
+        product_line_id=product_line.pk, stock_mode='PUBLIC_V2')
     lines = [MaterialIssueLine(id=row['bom_line_id'], issue=issue, line_type='SEMI',
         unit_id=row['input_identity']['unit_id'], requested_quantity=1,
         conversion_snapshot={'kind': 'PUBLIC_SEMI', 'public_identity': row['input_identity']}) for row in rows]
@@ -45,19 +45,56 @@ def _part_stock_by_zone(schedule_product, rows):
         yield row, by_zone
 
 
-def add_cut_piece_stock_zones(schedule_product, plan, inputs):
-    targets = {piece['component_identity']: quantity * piece['pieces_per_part']
-        for quantity, snapshot in plan.lines.values_list('quantity', 'snapshot') for piece in snapshot.get('pieces', [])}
-    short_rows = [row for row in inputs if not row['blockers']
-        and Decimal(row['max_quantity']) < targets.get(row['component_identity'], 0)]
-    for row, by_zone in _part_stock_by_zone(schedule_product, short_rows):
+def add_cut_piece_stock_zones(plan, rows, *, include_printed=False):
+    if plan.source_snapshot.get('screen_print_pieces'):
+        from .plan_selectors import plan_quantities
+        quantities = plan_quantities([plan])[str(plan.pk)]['lines']
+        targets = {
+            str(line.component_identity): line.quantity - int(quantities[str(line.pk)]['dispatched_quantity'])
+            for line in plan.lines.all()
+        }
+    else:
+        targets = {piece['component_identity']: quantity * piece['pieces_per_part']
+            for quantity, snapshot in plan.lines.values_list('quantity', 'snapshot') for piece in snapshot.get('pieces', [])}
+    short_rows = [row for row in rows if not row['blockers'] and row['component_identity'] in targets
+        and ((include_printed and row.get('screen_print_required'))
+             or Decimal(row['max_quantity']) < targets[row['component_identity']])]
+    for row, by_zone in _part_stock_by_zone(plan.product_line, short_rows):
+        if row.get('screen_print_required'):
+            limit = Decimal(row['printed_available_quantity'])
+            by_zone = {key: (total, min(free, limit)) for key, (total, free) in by_zone.items()}
         row['stock_zones'] = [{'zone_id': str(zone_id), 'available_quantity': str(available)}
             for zone_id, (_, available) in by_zone.items() if available > 0]
 
 
-def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=False):
+def add_sewing_print_sources(plan, context, request, allowed_kinds):
+    inputs = context['inputs']
+    components = {piece['component_identity']
+                  for snapshot in plan.lines.values_list('snapshot', flat=True)
+                  for piece in snapshot.get('pieces', [])}
+    printed = [row for row in inputs if row.get('screen_print_required') and row['component_identity'] in components]
+    if 'PUBLIC_PIECE' in allowed_kinds:
+        rows = inputs if context['source_kind'] == 'CUTTING' else printed
+        add_cut_piece_stock_zones(plan, rows, include_printed=True)
+    if printed:
+        context['sewing_print_sources'] = True
+        if 'PROCESSOR' in allowed_kinds:
+            from .printed_pieces import processor_sources
+            sources = processor_sources(plan.product_line_id, request)
+            for row in printed:
+                if row['component_identity'] in sources:
+                    row['processor_source'] = sources[row['component_identity']]
+
+
+def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=False, request=None):
     sewing = craft.outsourcing_code == 'SEWING'
-    if (sewing and source_kind not in {'CUTTING', 'PUBLIC_PIECE'}) or (
+    if craft.outsourcing_code == 'SCREEN_PRINTING' and source_kind in {'CUTTING', 'PUBLIC_PIECE'}:
+        from .printed_pieces import screen_print_context
+        return screen_print_context(product_line=schedule_product.product_line, source_kind=source_kind,
+            zone=zone, craft=craft, for_plan=for_plan)
+    if source_kind == 'PROCESSOR' and (for_plan or request is None):
+        raise ValidationError({'source_kind': '加工点发出仅用于仓库登记车缝总单的实际交接。'})
+    if (sewing and source_kind not in {'CUTTING', 'PUBLIC_PIECE', 'PROCESSOR'}) or (
             not sewing and (craft.outsourcing_code not in {'SCREEN_PRINTING', 'EMBROIDERY'}
                            or source_kind not in {'SEWING', 'PUBLIC_PART'})):
         raise ValidationError({'source_kind': '车缝请选择裁片来源；丝印、刺绣请选择车缝部位来源。'})
@@ -107,18 +144,35 @@ def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
         except (ValidationError, ProductionUnit.DoesNotExist) as error:
             row['blockers'].append(str(getattr(error, 'detail', error)))
     candidates = inputs if sewing else rows
+    from .printed_pieces import printed_pieces_for_sewing, processor_sources
+    printed = printed_pieces_for_sewing(schedule_product.product_line_id) if sewing and not for_plan else {}
+    at_processor = processor_sources(schedule_product.product_line_id, request) if source_kind == 'PROCESSOR' else {}
     by_id = {str(row.pk): row for row in parents}
     stock_rows = []
     for row in candidates:
         line = row.pop('_line', None) or by_id[row['bom_line_id']]
         if row['blockers']:
             continue
+        if row['component_identity'] in printed:
+            identity, free = printed[row['component_identity']]
+            row.update(input_identity=identity, screen_print_required=True, printed_available_quantity=str(free))
+            if source_kind == 'PROCESSOR':
+                source = at_processor.get(row['component_identity'])
+                if source:
+                    row.update(processor_source=source, max_quantity=source['available_quantity'])
+            elif zone:
+                stock_rows.append(row)
+            continue
+        if source_kind == 'PROCESSOR':
+            continue
         if source_kind in {'CUTTING', 'SEWING'}:
             row['max_quantity'] = str(first_output_available(schedule_product.product_line_id, line, bom.order_quantity))
         elif row['input_identity']:
             stock_rows.append(row)
-    for row, by_zone in _part_stock_by_zone(schedule_product, stock_rows):
+    for row, by_zone in _part_stock_by_zone(schedule_product.product_line, stock_rows):
         amount, available = by_zone.get(zone.pk, (Decimal(0), Decimal(0)))
+        if row.get('screen_print_required'):
+            available = min(available, Decimal(row['printed_available_quantity']))
         row['stock_quantity'] = str(amount)
         row['max_quantity'] = str(available)
     if for_plan:

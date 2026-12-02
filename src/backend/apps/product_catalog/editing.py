@@ -21,12 +21,14 @@ def _check_external_references(instance, *, owned_relations=()):
 
 def _check_product_delete(product):
     _check_external_references(product, owned_relations=((ProductCatalogColor, "product"),))
+    services.require_unused_selection("catalog_id", product.pk)
     for color in product.colors.all():
         _check_external_references(color)
 
 
 def _delete_product(product, request):
-    before = selectors.product_detail(product)
+    before = {"name_id": str(product.name_id), "product_code": product.product_code, "item_number": product.item_number,
+              "color_count": product.colors.count()}
     product_id = product.pk
     product.colors.all().delete()
     product.delete()
@@ -35,9 +37,8 @@ def _delete_product(product, request):
     services._audit(product, "DELETED", before, None, request)
 
 
-def _replace_colors(product, values, request):
+def _replace_colors(product, values):
     existing = {color.value: color for color in product.colors.all()}
-    now = timezone.now()
     for value, color in existing.items():
         if value in values and color.archived_at is not None:
             color.archived_at = None
@@ -45,10 +46,8 @@ def _replace_colors(product, values, request):
             color.archive_reason = ""
             color.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "updated_at"])
         elif value not in values and color.archived_at is None:
-            color.archived_at = now
-            color.archived_by_employee = getattr(request, "employee", None)
-            color.archive_reason = "从产品管理移除颜色"
-            color.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "updated_at"])
+            services.require_unused_selection("color_id", color.pk)
+            color.delete()
     for value in values:
         if value not in existing:
             ProductCatalogColor.objects.create(product=product, value=value)
@@ -67,8 +66,14 @@ def _write_product(name, data, request, *, product=None):
         product.save(update_fields=[*fields, "updated_at"])
         colors = data.get("colors")
     if colors is not None:
-        _replace_colors(product, colors, request)
-    services._audit(product, "UPDATED" if before else "CREATED", before, selectors.product_detail(product), request)
+        _replace_colors(product, colors)
+    after = selectors.product_detail(product)
+    if before and colors is not None:
+        removed_count = len({row["id"] for row in before["colors"]} - {row["id"] for row in after["colors"]})
+        if removed_count:
+            services._audit(product, "UPDATED", {"removed_color_count": removed_count}, {"updated_at": after["updated_at"]}, request)
+            return
+    services._audit(product, "UPDATED" if before else "CREATED", before, after, request)
 
 
 @transaction.atomic
@@ -129,6 +134,7 @@ def save_editor(*, name_id, data, request):
 def delete_name(*, name_id, request):
     name = services.locked_name(name_id)
     require_matching_etag(request, name)
+    services.require_unused_selection("name_id", name.pk)
     _check_external_references(name, owned_relations=((ProductCatalog, "name"),))
     products = list(ProductCatalog.objects.select_for_update().filter(name=name).order_by("id"))
     for product in products:

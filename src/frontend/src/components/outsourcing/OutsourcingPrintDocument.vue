@@ -77,7 +77,7 @@ defineProps<{ document: OutsourcingPrintDocumentData }>()
             <td>{{ row.factoryName }}</td><td>{{ row.partName }}</td><td>{{ row.specification }}</td><td>{{ row.cuttingLength }}</td><td>{{ row.unitConsumption }}</td><td>{{ row.orderQuantity }}</td><td>{{ row.totalQuantity }}</td><td>{{ row.sprayColor }}</td>
           </tr>
           <tr v-if="!document.sprayRows.length"><td colspan="8" class="print-empty">暂无明细</td></tr>
-          <tr class="print-spray-footer"><td>制表人：</td><td>{{ document.preparedBy }}</td><td>日期：</td><td colspan="2">{{ document.submittedAt }}</td><td colspan="3" data-warehouse-note>喷塑回来请注明单号，否则一律拒收。仓库电话：15284640047张</td></tr>
+          <tr class="print-spray-footer"><td>制表人：</td><td>{{ document.preparedBy }}</td><td>日期：</td><td colspan="2">{{ document.submittedAt }}</td><td colspan="3" data-warehouse-note>喷塑回来请注明单号，否则一律拒收。联系电话：待填写</td></tr>
         </tbody>
       </table>
       <p class="print-remark" data-field="remark">备注：<span>{{ document.remark }}</span></p>

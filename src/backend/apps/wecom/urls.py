@@ -1,5 +1,6 @@
 from django.urls import path
 
+from .attendance_location import AttendanceLocationSignatureView
 from .views import AuditsView, BindingsView, ConfigCheckView, ConfigView, EmployeesView
 from .message_views import MessageAttemptsView, MessageTemplateView, MessageTestView
 from .directory_views import DirectoryMatchView, DirectoryPreviewView, DirectoryRefreshView, DirectorySyncView, DirectoryProgressView
@@ -7,6 +8,7 @@ from .department_mapping_views import DepartmentMappingDetailView, DepartmentMap
 
 
 urlpatterns = [
+    path("attendance-location-signature/", AttendanceLocationSignatureView.as_view(), name="wecom-attendance-location-signature"),
     path("config/", ConfigView.as_view(), name="wecom-config"),
     path("config/check/", ConfigCheckView.as_view(), name="wecom-config-check"),
     path("bindings/", BindingsView.as_view(), name="wecom-bindings"),

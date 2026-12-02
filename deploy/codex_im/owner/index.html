@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>连接我的服务器 Codex · 海趣 ERP</title>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: #f6f7f8; color: #253034; font: 16px/1.65 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; }
+    header { border-bottom: 1px solid #dce2e3; background: #fff; padding: 15px clamp(20px, 5vw, 72px); }
+    header strong { color: #214f54; font-size: 18px; }
+    main { width: min(100% - 32px, 550px); margin: clamp(24px, 8vh, 88px) auto; padding: clamp(20px, 5vw, 40px); background: #fff; border: 1px solid #dce2e3; border-radius: 10px; }
+    h1 { margin: 0; font-size: clamp(24px, 5vw, 30px); line-height: 1.4; }
+    dl { margin: 24px 0 20px; border-top: 1px solid #e1e6e6; }
+    dl div { display: grid; grid-template-columns: 5em 1fr; gap: 16px; padding: 12px 0; border-bottom: 1px solid #e1e6e6; }
+    dt { color: #58656b; }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    #status { font-weight: 650; }
+    #status.active { color: #216447; }
+    p { margin: 12px 0; }
+    #guide { color: #4c5a60; }
+    #notice { color: #273f45; }
+    #notice.error, noscript { color: #983527; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+    button, .button { appearance: none; border: 1px solid #a7b3b5; border-radius: 5px; background: #fff; color: #263c41; padding: 9px 16px; font: inherit; font-weight: 550; text-decoration: none; cursor: pointer; }
+    .primary { background: #21595d; border-color: #21595d; color: #fff; }
+    #revoke { color: #92382c; border-color: #c5a19b; }
+    button:hover:enabled, .button:hover { filter: brightness(.95); }
+    button:disabled { cursor: wait; opacity: .6; }
+    :focus-visible { outline: 3px solid #166baf; outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <header><strong>海趣 ERP</strong></header>
+  <main>
+    <h1>连接我的服务器 Codex</h1>
+    <dl>
+      <div><dt>当前状态</dt><dd id="status" aria-live="polite">正在检查…</dd></div>
+      <div id="scope-row" hidden><dt>授权范围</dt><dd id="scope"></dd></div>
+      <div id="expiry-row" hidden><dt>有效期</dt><dd id="expiry"></dd></div>
+    </dl>
+    <p id="guide" hidden></p>
+    <p id="notice" role="status" hidden></p>
+    <noscript>请开启浏览器的 JavaScript 后重新打开授权页。</noscript>
+    <div class="actions">
+      <a class="button primary" id="login" href="/login" target="_blank" rel="noopener noreferrer" hidden>打开 ERP 登录页</a>
+      <button class="primary" id="authorize" type="button" hidden>授权绑定我的企微私聊</button>
+      <button id="revoke" type="button" hidden>撤销授权</button>
+      <button id="check" type="button" hidden>重新检查</button>
+    </div>
+  </main>
+  <script>
+    'use strict';
+    const byId = id => document.getElementById(id);
+    // 只在当前页面保留私聊挑战。ERP 登录在另一标签打开。
+    let challenge = '';
+    function readChallenge() {
+      const value = location.hash.slice(1);
+      challenge = /^[A-Za-z0-9_-]{43}$/.test(value) ? value : '';
+      if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    }
+    readChallenge();
+    let current = null;
+    let busy = false;
+    let expiryTimer;
+    const shanghaiTime = new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hour12: false
+    });
+    const errors = {
+      login_required: 'ERP 登录已失效，请重新登录。',
+      owner_required: '请在 ERP 中切换到本人的管理员账号，再回到这里重新检查。',
+      csrf_failed: '登录校验已失效，请重新检查后再操作。',
+      invalid_challenge: '这条私聊链接已失效，请回到与机器人的私聊获取新链接。',
+      erp_unavailable: '暂时无法连接 ERP，请稍后重新检查。'
+    };
+    function notice(message = '', error = false) {
+      byId('notice').textContent = message;
+      byId('notice').hidden = !message;
+      byId('notice').classList.toggle('error', error);
+    }
+    function show(state) {
+      current = state;
+      clearTimeout(expiryTimer);
+      const owner = state?.authenticated && state.is_owner;
+      const active = owner && state.authorized;
+      byId('status').textContent = !state ? '状态待确认' : !state.authenticated ? '请先登录 ERP'
+        : !owner ? '当前账号无授权权限' : active ? '已授权绑定' : '尚未绑定';
+      byId('status').classList.toggle('active', Boolean(active));
+      byId('scope').textContent = state?.scope_label || '';
+      byId('scope-row').hidden = !state?.scope_label;
+      byId('expiry-row').hidden = !active;
+      if (active && state.expires_at) {
+        const expires = new Date(state.expires_at);
+        byId('expiry').textContent = shanghaiTime.format(expires) + '（北京时间）';
+        expiryTimer = setTimeout(() => request(), Math.max(1000, expires.getTime() - Date.now() + 1000));
+      } else byId('expiry').textContent = active ? '直到你撤销授权' : '';
+      const identityNotice = ['inactive', 'mismatch'].includes(state?.identity_check)
+        ? 'ERP 账号状态或企微绑定发生变化，请核对后重新检查。'
+        : ['unavailable', 'stale'].includes(state?.identity_check)
+          ? '暂时无法核实 ERP 身份，请稍后重新检查。' : '';
+      const guide = !state ? '' : !state.authenticated ? '请用本人的 ERP 管理员账号登录，完成后回到本页。'
+        : !owner ? errors.owner_required : active ? identityNotice
+        : challenge ? '确认后，你的企微私聊将绑定到本人的服务器 Codex。'
+        : '请在与机器人的企微私聊中获取授权链接，然后从链接打开本页。';
+      byId('guide').textContent = guide;
+      byId('guide').hidden = !guide;
+      byId('login').hidden = !state || owner;
+      byId('authorize').hidden = !owner || active || !challenge;
+      byId('revoke').hidden = !active;
+      byId('check').hidden = false;
+    }
+    async function request(action = 'state') {
+      if (busy) return;
+      const write = action !== 'state';
+      if (write && (!current?.is_owner || (action === 'authorize' && !challenge))) return;
+      busy = true;
+      for (const button of document.querySelectorAll('button')) button.disabled = true;
+      notice();
+      try {
+        const options = { credentials: 'same-origin', cache: 'no-store', redirect: 'error' };
+        if (write) {
+          const csrfCookie = () => document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1];
+          let token = csrfCookie();
+          if (!token) {
+            await fetch('/api/auth/me/', options);
+            token = csrfCookie();
+          }
+          if (!token) throw new Error('csrf_failed');
+          options.method = 'POST';
+          options.headers = { 'Content-Type': 'application/json', 'X-CSRFToken': token };
+          options.body = JSON.stringify(action === 'authorize' ? { challenge } : {});
+        }
+        const response = await fetch('./api/' + action, options);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error);
+        if (typeof data.authenticated !== 'boolean' || typeof data.is_owner !== 'boolean'
+            || typeof data.authorized !== 'boolean' || !data.scope_label
+            || (data.expires_at != null && !Number.isFinite(Date.parse(data.expires_at)))
+            || (write && (!data.is_owner || data.authorized !== (action === 'authorize')))) {
+          throw new Error('invalid_state');
+        }
+        if (write) challenge = '';
+        show(data);
+        if (action === 'authorize') notice('已完成绑定，可以返回企微私聊。');
+        if (action === 'revoke') notice('已撤销授权。');
+      } catch (error) {
+        if (error.message === 'invalid_challenge') challenge = '';
+        show(null);
+        notice(errors[error.message] || (write ? '暂时无法确认操作结果，请重新检查授权状态。' : '无法读取授权状态，请重新检查。'), true);
+      } finally {
+        busy = false;
+        for (const button of document.querySelectorAll('button')) button.disabled = false;
+      }
+    }
+    byId('check').addEventListener('click', () => request());
+    byId('authorize').addEventListener('click', () => request('authorize'));
+    byId('revoke').addEventListener('click', () => request('revoke'));
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) request(); });
+    window.addEventListener('hashchange', () => { readChallenge(); request(); });
+    request();
+  </script>
+</body>
+</html>

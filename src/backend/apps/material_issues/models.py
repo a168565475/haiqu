@@ -7,6 +7,7 @@ from django.db.models import F, Q
 from django.db.models.functions import Floor
 
 from apps.core.models import TimeStampedModel
+from .return_models import MaterialReturn, MaterialReturnLine
 
 
 class MaterialIssueStatus(models.TextChoices):

@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { issuePipePlan, issueQuantityError, issueSelectedQuantityError } from './materialIssueQuantities'
+import { issuePipePlan, issueQuantityError, issueSelectedQuantityError, issueSetQuantity } from './materialIssueQuantities'
 import type { MaterialRequirement } from '@/types/materialIssue'
 
 const pipe = { line_type: 'RAW', unit: '支', max_issue_quantity: '99999999999999',
   conversion_snapshot: { kind: 'PIPE', pieces_per_bar: 6, raw_bar_length_m: '3.05' } } as MaterialRequirement
 describe('生产领料计量', () => {
+  it('按单套净用量精确计算，包装按各自装量向上取整，缺少用量留给人工填写', () => {
+    expect(issueSetQuantity({ quantity_per_set: '1.2345' }, 400)).toBe('493.8')
+    expect(issueSetQuantity({ quantity_per_set: '0.123456' }, 400)).toBe('49.3824')
+    expect(issueSetQuantity({ quantity_per_set: '0', packaging_sets_per_unit: ['12', '12'] }, 400)).toBe('68')
+    expect(issueSetQuantity({ quantity_per_set: '0.25', packaging_sets_per_unit: ['2.5'] }, 6)).toBe('4.5')
+    expect(issueSetQuantity({ quantity_per_set: null }, 400)).toBeNull()
+    expect(issueSetQuantity({ quantity_per_set: '1' }, null)).toBeNull()
+  })
   it('车间裁片直交独立校验产出额度，不能借用库存或把直交加入库存合计', () => {
     const stock = { requirement_id: 'stock', stock_item_id: 'piece', line_type: 'SEMI', component_kind: 'CUT_PIECE',
       unit: '片', stock_mode: 'PUBLIC_V2', source_kind: 'STOCK', max_issue_quantity: '5', direct_available_quantity: '20' } as MaterialRequirement

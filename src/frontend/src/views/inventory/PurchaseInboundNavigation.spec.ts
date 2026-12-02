@@ -80,7 +80,7 @@ describe('采购入库使用当前应用的路由', () => {
     const expected = [
       ['purchase-inbounds', '/purchase-inbound', '采购入库'],
       ['purchase-returns', '/purchase-returns', '退货明细'],
-      ['material-issues', '/workshop/material-issues', '生产领料'],
+      ['material-issues', '/workshop/material-issues', '车间领料'],
     ] as const
     for (const [name, path, label] of expected) {
       const route = actualRouter.getRoutes().find(item => item.name === name)

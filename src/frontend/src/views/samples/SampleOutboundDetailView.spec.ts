@@ -26,7 +26,7 @@ const detailFixture = {
   outbound_id: 'outbound-1',
   outbound_number: 'CK-20260902-001',
   document_type: '样品出库',
-  submitted_by: '陈方煜',
+  submitted_by: '考勤样例员工甲',
   submitted_at: '2026-09-02T09:28:00+08:00',
   operation_source: '样品库',
   status: 'COMPLETED',
@@ -91,7 +91,7 @@ describe('SampleOutboundDetailView', () => {
     expect(apiMocks.fetchDetail).toHaveBeenCalledWith('outbound-1')
     expect(wrapper.text()).toContain('出库单详情')
     expect(wrapper.text()).toContain('CK-20260902-001')
-    expect(wrapper.text()).toContain('陈方煜')
+    expect(wrapper.text()).toContain('考勤样例员工甲')
     expect(wrapper.text()).toContain('2 条明细')
     expect(wrapper.text()).toContain('跟单员邮寄')
     expect(wrapper.text()).toContain('SF1234567890')

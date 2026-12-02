@@ -250,6 +250,26 @@ class TubeProcessingFixture:
 
 @override_settings(PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True)
 class TubeProcessingServiceTests(TubeProcessingFixture, TestCase):
+    def test_material_return_respects_each_source_and_shared_work_in_progress(self):
+        from apps.material_issues.return_limits import production_return_limit
+        from apps.material_issues.return_services import confirm_material_return, return_candidates_etag
+        from apps.material_issues.return_sources import issue_return_sources, source_candidates
+
+        second = self.make_issue(50)
+        self.requirement.internal_issued_quantity = 150
+        self.requirement.save(update_fields=['internal_issued_quantity'])
+        self.report((100, 130))
+        self.assertEqual(production_return_limit(self.issue_line)[0], 0)
+        self.assertEqual(production_return_limit(second)[0], 20)
+        issues = MaterialIssue.objects.filter(product_line=self.product_line)
+        rows = source_candidates(issue_return_sources(issues, self.task.pk))
+        row = next(row for row in rows if row['issue_line_id'] == str(second.pk))
+        confirm_material_return(issues=issues, task_id=self.task.pk, request_id=uuid.uuid4(), actor_employee=self.employee,
+            lines=[{'source_id': row['source_id'], 'quantity': Decimal(2)}],
+            etag=return_candidates_etag(self.task.pk, rows))
+        self.assertEqual(production_return_limit(second)[0], 0)
+        self.assertEqual(self.allowance()['issued'], 130)
+
     def test_each_current_operation_takes_minimum_and_real_input_caps_output(self):
         self.report()
         allowance = self.allowance()

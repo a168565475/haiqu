@@ -1,6 +1,8 @@
 import hashlib
 import json
 import re
+import secrets
+import time
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -183,6 +185,27 @@ class WeComClient:
             token = self._access_token(rejected_token=token)
             result = self._request(endpoint, {**params, "access_token": token})
         return result
+
+    @sensitive_variables()
+    def location_signature(self, url):
+        # 企业票据用于 getConfigSignature，复用当前 ERP 应用凭据分区。
+        key = self.token_key + ":jsapi-ticket"
+        try:
+            cache = caches["wecom"]
+            ticket = cache.get(key)
+            if ticket is None:
+                result = self._authenticated_get("get_jsapi_ticket", {})
+                _check_result(result)
+                ticket, expires_in = result.get("ticket"), result.get("expires_in")
+                if not _valid_text(ticket, 512) or type(expires_in) is not int or not 1 < expires_in <= 86400:
+                    raise _error()
+                cache.set(key, ticket, timeout=expires_in - min(60, max(1, expires_in // 10)))
+        except CACHE_ERRORS:
+            raise _error() from None
+        timestamp, nonce = int(time.time()), secrets.token_hex(16)
+        material = f"jsapi_ticket={ticket}&noncestr={nonce}&timestamp={timestamp}&url={url}"
+        return {"corpId": self.corp_id, "agentId": str(self.agent_id), "timestamp": timestamp,
+                "nonceStr": nonce, "signature": hashlib.sha1(material.encode()).hexdigest()}
 
     @sensitive_variables()
     def get_identity(self, code):

@@ -29,6 +29,7 @@ def user_payload(user):
 
     from apps.access_control import module_policy, sales_policy
     from apps.wecom.selectors import waiting_for_role
+    from apps.organizations.selectors import primary_department_code
 
     employee_payload = None
     try:
@@ -42,6 +43,8 @@ def user_payload(user):
             "employee_code": employee.employee_code,
             "display_name": employee.display_name,
             "status": employee.status,
+            "primary_department_code": primary_department_code(employee),
+            "in_workshop": bool(employee.workshop_id and employee.workshop_status == "ACTIVE"),
         }
 
     if user.is_superuser or user.has_perm("customers.view_all_customer"):

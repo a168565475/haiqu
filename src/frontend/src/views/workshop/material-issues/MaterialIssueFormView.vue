@@ -4,21 +4,23 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, Check, DocumentChecked } from '@element-plus/icons-vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import {
   createMaterialIssue, fetchEligibleMaterialIssueProducts, fetchMaterialIssue, fetchMaterialIssueOptions,
   fetchMaterialRequirements, materialIssueProductImageUrl, submitMaterialIssue, updateMaterialIssue,
 } from '@/api/materialIssues'
 import MaterialIssuePartitions from '@/components/workshop/MaterialIssuePartitions.vue'
-import { issueOrderOverages, issueSelectedQuantityError } from '@/utils/materialIssueQuantities'
+import { isRawIssuePipe, issueOrderOverages, issuePipeRootCount, issueQuantityError, issueRequestedQuantity, issueSelectedQuantityError, issueSetQuantity } from '@/utils/materialIssueQuantities'
 import { decimalUnits } from '@/utils/outsourcingQuantities'
 import type { MaterialIssueBatch } from '@/types/materialIssue'
 import productImagePlaceholder from '@/assets/productionScheduling/product-image-placeholder.png'
-import { router } from '@/router'
+import { useAuthStore } from '@/stores/auth'
 import type { MaterialIssueOptions, MaterialIssueProduct, MaterialRequirement, MaterialRequirementBlocker } from '@/types/materialIssue'
 
 const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
 const issueId = computed(() => String(route.params.issueId || ''))
 const editing = computed(() => Boolean(issueId.value))
 const loading = ref(false)
@@ -37,6 +39,13 @@ const selected = reactive<Record<string, string>>({})
 const allocations = reactive<Record<string, MaterialIssueBatch[]>>({})
 const originalTaskId = ref('')
 const loadedIssueId = ref('')
+const savedWorkshopName = ref('')
+const savedPlanCategory = ref('')
+const referenceSetInput = ref('')
+const referenceSets = computed(() => {
+  const value = Number(referenceSetInput.value)
+  return /^\d+$/.test(referenceSetInput.value) && value > 0 && value <= 2147483647 ? value : null
+})
 function currentMinuteValue() {
   const now = new Date()
   now.setSeconds(0, 0)
@@ -49,6 +58,7 @@ function currentMinuteValue() {
 const form = reactive({ production_task_id: '', product_line_id: '', workshop_id: '', recipient_workshop_employee_id: '', issue_at: currentMinuteValue(), remark: '' })
 const contextError = ref('')
 const planCategory = computed(() => String(route.query.plan_category || '').toUpperCase())
+const useReferenceSets = computed(() => ['SEWING', 'ASSEMBLY'].includes(editing.value ? savedPlanCategory.value : planCategory.value))
 const scheduleProductId = computed(() => String(route.query.schedule_product_id || ''))
 const planWorkshopNames: Record<string, string> = {
   METAL: '金工车间', CUTTING: '车缝车间', SEWING: '车缝车间', ASSEMBLY: '装配车间',
@@ -57,18 +67,31 @@ const planCategoryLabels: Record<string, string> = {
   METAL: '金工计划', CUTTING: '裁剪计划', SEWING: '车缝计划', ASSEMBLY: '装配计划',
 }
 const planContextActive = computed(() => !editing.value && Boolean(planWorkshopNames[planCategory.value]))
-const isAssemblyIssue = computed(() => {
-  if (planCategory.value === 'ASSEMBLY') return true
-  return options.value.workshops.find((item) => item.id === form.workshop_id)?.name === '装配车间'
-})
+const showSemiPartition = computed(() => editing.value || !['METAL', 'CUTTING'].includes(planCategory.value))
+const workshopName = computed(() => savedWorkshopName.value || options.value.workshops.find(item => item.id === form.workshop_id)?.name)
+const isAssemblyIssue = computed(() => planCategory.value === 'ASSEMBLY' || workshopName.value === '装配车间')
+const pipeInRoots = computed(() => workshopName.value === '金工车间')
 
 const recipients = computed(() => options.value.recipients.filter((item) => !form.workshop_id || item.workshop_id === form.workshop_id))
 const selectedRows = computed(() => requirements.value.filter((item) => item.requirement_id in selected))
+function changeReferenceSets(value: string) {
+  const previous = referenceSets.value
+  referenceSetInput.value = value.trim()
+  if (!referenceSets.value || referenceSets.value === previous) return
+  for (const row of selectedRows.value) {
+    const suggested = issueSetQuantity(row, referenceSets.value)
+    if (suggested !== null) selected[row.requirement_id] = suggested
+  }
+}
 function omittedQuantity(value: string | undefined): boolean {
   const text = String(value ?? '').trim()
   return text === '' || decimalUnits(text) === 0n
 }
 const recordedRows = computed(() => selectedRows.value.filter((item) => !omittedQuantity(selected[item.requirement_id])))
+const incompleteSetMessage = computed(() => {
+  const row = useReferenceSets.value && selectedRows.value.find(row => omittedQuantity(selected[row.requirement_id]))
+  return row ? `${row.material_name}：请填写大于零的申请数量，或移除这一项。` : ''
+})
 const currentProduct = computed(() => products.value.find((item) => item.id === form.product_line_id))
 const productImageUrl = computed(() => {
   const imageId = currentProduct.value?.image_file_id
@@ -137,10 +160,11 @@ function validate(): string {
   if (!form.workshop_id) return '请选择领料车间。'
   if (!form.recipient_workshop_employee_id) return '请选择领料人。'
   if (!form.issue_at) return '请选择领料时间。'
+  if (incompleteSetMessage.value) return incompleteSetMessage.value
   if (!recordedRows.value.length) return '请至少填写一项大于 0 的领料数量。'
   if (blockers.value.some((item) => item.section_code !== 'SEMI') && recordedRows.value.some((item) => item.line_type === 'RAW')) return '当前 BOM 存在未解析原材料，请先处理页面提示；仅领取已回库半成品不受此项影响。'
   for (const item of recordedRows.value) {
-    const error = issueSelectedQuantityError(selected[item.requirement_id] || '', item, requirements.value, selected)
+    const error = issueSelectedQuantityError(selected[item.requirement_id] || '', item, requirements.value, selected, pipeInRoots.value)
     if (error) return `${item.material_name}：${error}`
   }
   return ''
@@ -148,7 +172,7 @@ function validate(): string {
 function payload() {
   const issueLines = recordedRows.value.flatMap((item) => {
     if (item.stock_mode === 'PUBLIC_V2' || item.line_type !== 'SEMI' || !item.semi_balance_allocations?.length) {
-      return [{ requirement_id: item.requirement_id, requested_quantity: selected[item.requirement_id],
+      return [{ requirement_id: item.requirement_id, requested_quantity: issueRequestedQuantity(selected[item.requirement_id] || '', item, pipeInRoots.value),
         ...(item.source_kind === 'CUTTING_DIRECT' ? { source_kind: 'CUTTING_DIRECT' } : {}) }]
     }
     let remaining = decimalUnits(selected[item.requirement_id]) || 0n
@@ -169,6 +193,7 @@ function payload() {
     workshop_id: form.workshop_id || null,
     recipient_workshop_employee_id: form.recipient_workshop_employee_id || null,
     issue_at: form.issue_at || null,
+    ...(useReferenceSets.value ? { reference_set_count: referenceSets.value } : {}),
     lines: issueLines,
   }
   if (!editing.value) {
@@ -189,7 +214,7 @@ async function confirmOrderQuantities() {
   blockers.value = latestBlockers
   const message = validate()
   if (message) { ElMessage.warning(message); return false }
-  const overages = issueOrderOverages(items, selected)
+  const overages = issueOrderOverages(items, selected, pipeInRoots.value)
   if (!overages.length) return true
   try {
     await ElMessageBox.confirm(overages.join('\n\n'), '领料超出本产品需求', {
@@ -204,8 +229,26 @@ async function confirmOrderQuantities() {
 }
 async function save(submit: boolean) {
   if (saving.value) return
+  if (useReferenceSets.value && referenceSetInput.value && !referenceSets.value) {
+    ElMessage.warning('按订单填写的数量须为 1 至 2147483647 的整数。')
+    return
+  }
+  if (!submit && incompleteSetMessage.value) { ElMessage.warning(incompleteSetMessage.value); return }
   if (editing.value && !editLoadComplete.value) { ElMessage.warning('编辑数据尚未完整加载，请先重试。'); return }
   if (submit) { const message = validate(); if (message) { ElMessage.warning(message); return } }
+  else if (useReferenceSets.value) {
+    // 旧库存半成品必须拆到具体余额行，草稿也不能把超出的部分丢掉。
+    for (const row of recordedRows.value) {
+      if (row.stock_mode === 'PUBLIC_V2' || !row.semi_balance_allocations?.length) continue
+      const error = issueQuantityError(selected[row.requirement_id]!, row, false, true)
+      if (error) { ElMessage.warning(`${row.material_name}：${error}`); return }
+    }
+  }
+  else if (pipeInRoots.value && recordedRows.value.some(row =>
+    isRawIssuePipe(row) && !issueRequestedQuantity(selected[row.requirement_id] || '', row, true))) {
+    ElMessage.warning('管材请填写有效的整根数。')
+    return
+  }
   saving.value = true
   try {
     if (submit && !await confirmOrderQuantities()) return
@@ -246,6 +289,9 @@ async function loadEdit() {
     const result = await fetchMaterialIssue(issueId.value)
     if (!['DRAFT', 'RETURNED'].includes(result.data.status)) { ElMessage.warning('当前状态不允许修改。'); await router.replace({ name: 'material-issue-detail', params: { issueId: issueId.value } }); return }
     etag.value = result.etag
+    savedWorkshopName.value = result.data.workshop?.name || ''
+    savedPlanCategory.value = result.data.plan_category || ''
+    referenceSetInput.value = String(result.data.reference_set_count ?? '')
     Object.assign(form, {
       production_task_id: result.data.production_task?.id || '', product_line_id: result.data.product?.id || '',
       workshop_id: result.data.workshop?.id || '', recipient_workshop_employee_id: result.data.recipient?.id || '',
@@ -262,11 +308,17 @@ async function loadEdit() {
       const key = matching?.requirement_id || line.requirement_id
       const requirement = requirements.value.find(item => item.requirement_id === key)
       if (requirement) requirement.source_kind = line.source_kind || line.conversion_snapshot?.source_kind || 'STOCK'
+      const requested = pipeInRoots.value && isRawIssuePipe(line)
+        ? issuePipeRootCount(line.requested_quantity, line) : line.requested_quantity
+      if (requested === null) {
+        loadError.value = `原领料单的${line.material_name}无法还原整根数，请核对原单。`
+        return
+      }
       const toScaled = (value: string) => {
         const [whole, fraction = ''] = String(value || '0').split('.')
         return BigInt(whole || '0') * 10000n + BigInt(fraction.padEnd(4, '0').slice(0, 4) || '0')
       }
-      const scaled = toScaled(restored.get(key) || '0') + toScaled(line.requested_quantity || '0')
+      const scaled = toScaled(restored.get(key) || '0') + toScaled(requested || '0')
       restored.set(key, `${scaled / 10000n}.${String(scaled % 10000n).padStart(4, '0')}`.replace(/\.?0+$/, '') || '0')
     }
     for (const [key, value] of restored) selected[key] = value
@@ -305,6 +357,9 @@ async function loadPlanContext() {
     return
   }
   Object.assign(form, { production_task_id: taskId, product_line_id: productLineId, workshop_id: workshop.id })
+  if (!form.recipient_workshop_employee_id) {
+    form.recipient_workshop_employee_id = recipients.value.find(item => item.id === auth.user?.employee?.id)?.id || ''
+  }
   originalTaskId.value = taskId
   await loadProducts(false)
   if (!products.value.some((item) => item.id === productLineId)) {
@@ -363,7 +418,7 @@ onMounted(initialize)
             </div>
             <article v-if="currentProduct" class="product-preview">
               <ProtectedImage :src="productImageUrl" :class="{ 'is-placeholder': !currentProduct.image_file_id }" :alt="`${currentProduct.product_name}图片`" @error="useProductImageFallback" />
-              <div><strong>{{ currentProduct.product_number }}　{{ currentProduct.product_name }}</strong><p>{{ currentProduct.color || '—' }}　订单数量 {{ quantity(String(currentProduct.quantity || '0')) }} {{ currentProduct.unit || '套' }}</p></div>
+              <div><strong>{{ currentProduct.product_number }}　{{ currentProduct.product_name }}</strong><p>{{ currentProduct.color || '—' }}　订单数量 {{ quantity(String(currentProduct.quantity || '0')) }} {{ currentProduct.unit }}</p></div>
             </article>
           </div>
           <div class="basic-row basic-row--bottom">
@@ -387,7 +442,7 @@ onMounted(initialize)
         </section>
 
         <details v-if="blockers.length" class="requirement-warning">
-          <summary><span><strong>当前车间有 {{ blockers.length }} 项材料资料需要处理</strong><small>请先核对下方资料提示，系统按原材料与半成品分别校验。</small></span><em>查看明细</em></summary>
+          <summary><span><strong>当前车间有 {{ blockers.length }} 项材料资料需要处理</strong><small>请先核对下方资料提示<template v-if="showSemiPartition">，系统按原材料与半成品分别校验</template>。</small></span><em>查看明细</em></summary>
           <ul><li v-for="item in blockerSummary" :key="item.detail"><span>{{ item.detail }}</span><b v-if="item.count > 1">{{ item.count }} 项</b></li></ul>
         </details>
 
@@ -396,13 +451,26 @@ onMounted(initialize)
           :requirements="requirements"
           :selected="selected"
           :allocations="allocations"
+          :pipe-in-roots="pipeInRoots"
+          :use-reference-sets="useReferenceSets"
+          :reference-sets="referenceSets"
+          :show-semi-partition="showSemiPartition"
           :show-pipe-deduction-columns="!isAssemblyIssue"
-        />
+        >
+          <template v-if="useReferenceSets" #order-quantity>
+            <div class="reference-set-field">
+              <label for="issue-reference-sets">按订单</label>
+              <ElInput id="issue-reference-sets" :model-value="referenceSetInput" aria-label="按订单" inputmode="numeric" @update:model-value="changeReferenceSets" />
+              <span v-if="currentProduct?.unit">{{ currentProduct.unit }}</span>
+              <span v-if="referenceSetInput && !referenceSets" role="alert">请输入 1 至 2147483647 的整数</span>
+            </div>
+          </template>
+        </MaterialIssuePartitions>
         <section v-else class="mi-surface mi-empty empty-requirements">请先从作业计划带入生产订单与产品。</section>
       </div>
 
       <footer class="form-action-footer">
-        <span><b>原材料 {{ recordedRows.filter(r => r.line_type === 'RAW').length }} 项 · 半成品 {{ recordedRows.filter(r => r.line_type === 'SEMI').length }} 项</b><i></i>不同单位的物料 / 半成品，按各自计量单位领料</span>
+        <span><b>原材料 {{ recordedRows.filter(r => r.line_type === 'RAW').length }} 项<template v-if="showSemiPartition"> · 半成品 {{ recordedRows.filter(r => r.line_type === 'SEMI').length }} 项</template></b><i></i>不同单位的物料<template v-if="showSemiPartition"> / 半成品</template>，按各自计量单位领料</span>
         <div>
           <ElButton :icon="ArrowLeft" :disabled="saving" @click="router.back()">{{ editing ? '返回详情' : '返回' }}</ElButton>
           <ElButton :loading="saving" :icon="DocumentChecked" @click="save(false)">保存草稿</ElButton>
@@ -428,6 +496,9 @@ onMounted(initialize)
 .form-basic { margin-bottom: 14px; padding: 8px 15px 12px; }
 .form-basic h2, .category-panel h2, .pick-panel h2 { margin: 0; color: var(--erp-color-text-primary); font-size: 16px; font-weight: 600; line-height: 24px; }
 .basic-row { display: grid; align-items: center; column-gap: 18px; }
+.reference-set-field { display: flex; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; }
+.reference-set-field :deep(.el-input) { width: 108px; }
+.reference-set-field [role=alert] { color: var(--erp-color-danger); }
 .basic-row--top { grid-template-columns: repeat(2, 352px) minmax(0, 1fr); min-height: 68px; }
 .basic-row--bottom { grid-template-columns: 352px 18px 352px 26px 352px 18px 352px; column-gap: 0; }
 .basic-row--bottom > :nth-child(1) { grid-column: 1; }

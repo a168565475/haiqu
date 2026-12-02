@@ -55,7 +55,7 @@ describe('企业微信消息模板', () => {
     expect(button(wrapper, '发送测试').attributes('disabled')).toBeDefined()
     expect(wrapper.get('.message-bubble').text()).toContain('员工甲')
     expect(wrapper.text()).toContain('暂无发送记录')
-    expect(wrapper.text()).not.toContain('陈方煜')
+    expect(wrapper.text()).not.toContain('考勤样例员工甲')
   })
   it('保存携带模板版本并回填新版本，编辑后重新禁止发送', async () => {
     const wrapper = await renderMessages()

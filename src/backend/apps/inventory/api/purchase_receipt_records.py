@@ -3,7 +3,7 @@ from drf_spectacular.utils import PolymorphicProxySerializer
 
 from apps.procurement.api.read_details import ReadInboundSerializer
 
-from ..models import LEGACY_PACKAGING_RECEIPT_NAME, PURCHASE_INBOUND_SECTION_NAMES
+from ..models import LEGACY_PACKAGING_RECEIPT_NAME, PURCHASE_INBOUND_SECTION_NAMES, purchase_receipt_section_key
 from ..purchase_receipt_records import RECEIPT_SOURCES, RECEIPT_STATUSES, UNASSIGNED_SECTION
 from .serializers import ProcurementInboundProductSerializer
 
@@ -14,6 +14,7 @@ SECTION_NAMES = {**PURCHASE_INBOUND_SECTION_NAMES, UNASSIGNED_SECTION: '未登�
 class PurchaseReceiptRecordQuerySerializer(serializers.Serializer):
     section = serializers.ChoiceField(choices=SECTION_NAMES, required=False)
     status = serializers.ChoiceField(choices=RECEIPT_STATUSES, required=False)
+    quality = serializers.ChoiceField(choices=("PENDING", "CHECKED"), required=False)
     q = serializers.CharField(max_length=200, allow_blank=True, default='')
     page = serializers.IntegerField(min_value=1, default=1)
     page_size = serializers.IntegerField(min_value=1, max_value=100, default=20)
@@ -44,7 +45,7 @@ class PurchaseReceiptRecordSerializer(serializers.Serializer):
     def get_material_section_display(self, record) -> str:
         if record['has_legacy_packaging']:
             return LEGACY_PACKAGING_RECEIPT_NAME
-        return PURCHASE_INBOUND_SECTION_NAMES.get(record['material_section'], '未登记')
+        return PURCHASE_INBOUND_SECTION_NAMES.get(purchase_receipt_section_key(record['material_section']), '未登记')
 
 
 class PurchaseReceiptSectionSerializer(serializers.Serializer):
@@ -61,13 +62,14 @@ class PurchaseReceiptRecordsResponseSerializer(serializers.Serializer):
 
 class PurchaseReceiptRecordDetailSerializer(ReadInboundSerializer):
     purchase_order_id = serializers.UUIDField()
+    sample_number = serializers.CharField(source='purchase_order.sample_number_snapshot', read_only=True)
     status_display = serializers.SerializerMethodField()
 
     def get_status_display(self, instance) -> str:
         return RECEIPT_STATUSES[instance.record_status]
 
     class Meta(ReadInboundSerializer.Meta):
-        fields = ReadInboundSerializer.Meta.fields + ['purchase_order_id']
+        fields = ReadInboundSerializer.Meta.fields + ['purchase_order_id', 'sample_number']
 
 
 class ReceiptRecordDetailQuerySerializer(serializers.Serializer):

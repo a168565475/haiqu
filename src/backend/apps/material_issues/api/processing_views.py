@@ -56,10 +56,11 @@ class MetalProcessingSourceViewSet(viewsets.GenericViewSet):
         if self.action in {'list', 'retrieve', 'closure_preview'}:
             if self.action in self.warehouse_read_actions and warehouse_stage(self.request):
                 from ..models import MaterialIssueLine
-                return MaterialIssueLine.objects.filter(
+                from ..return_limits import with_returned_quantity
+                return with_returned_quantity(MaterialIssueLine.objects.filter(
                     Q(pk__in=warehouse_original_handoffs(self.request).values('source__issue_line_id'))
                     | Q(pk__in=warehouse_rework_orders(self.request).values('source__issue_line_id')),
-                ).select_related('issue__product_line', 'issue__production_task', 'requirement', 'processing_source').order_by('-issue__issued_at', 'issue_id', 'line_number', 'id')
+                )).select_related('issue__product_line', 'issue__production_task', 'requirement', 'processing_source').order_by('-issue__issued_at', 'issue_id', 'line_number', 'id')
             return readable_processing_lines(self.request)
         return processing_lines(self.request, scoped=self.action not in {'completions', 'close'},
             permission=self.action_permission_map.get(self.action))

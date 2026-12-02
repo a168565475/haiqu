@@ -75,7 +75,7 @@ class PipeRootReceivingTests(APITestCase):
         payable = PurchasePayableLine.objects.get(material_inbound_line=line)
         self.assertEqual(payable.accepted_quantity, Decimal("9.6"))
         data = PurchasePayableLineSerializer(payable).data
-        self.assertEqual(Decimal(data["settlement_quantity"]), Decimal("9.6"))
+        self.assertIsNone(data["settlement_quantity"])
         self.assertEqual(data["receipt_bar_counts"], {"received": 4, "returned": 0})
         self.user.user_permissions.add(*Permission.objects.filter(
             codename__in=["view_purchasepayable", "change_purchasepayable"]))
@@ -84,7 +84,8 @@ class PipeRootReceivingTests(APITestCase):
         detail = self.client.get(url, HTTP_HOST="localhost")
         self.assertEqual(detail.status_code, 200, detail.data)
         pricing = self.client.patch(url + "pricing/", {"lines": [{
-            "id": str(payable.pk), "unit_price": "3", "price_unit": "KG"}]}, format="json",
+            "id": str(payable.pk), "unit_price": "3", "price_unit": "KG",
+            "settlement_basis": "ACCEPTED", "selection_quantity": "4"}]}, format="json",
             HTTP_HOST="localhost", HTTP_IF_MATCH=detail["ETag"])
         self.assertEqual(pricing.status_code, 200, pricing.data)
         self.assertEqual(Decimal(pricing.data["data"]["amount"]), Decimal("28.80"))
@@ -102,7 +103,7 @@ class PipeRootReceivingTests(APITestCase):
     def test_over_receipt_credits_every_accepted_root_to_public_stock(self):
         batch = self.receive(6, 5, remark="供应商实到6根")
         self.assertEqual(batch.status_code, 201, batch.data)
-        self.assertFalse(PublicStockBalance.objects.exists())
+        self.assertEqual(PublicStockBalance.objects.get().quantity, 6)
         line = self.inspect(batch, 0)
         self.assertEqual(line.accepted_bar_count, 6)
         balance = PublicStockBalance.objects.get()

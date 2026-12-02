@@ -1,4 +1,5 @@
 import uuid
+from decimal import Decimal
 
 from django.contrib.auth.models import Permission
 from django.test import override_settings
@@ -24,6 +25,9 @@ class PartFlowReceiptTests(D1Fixture, APITestCase):
 
     def setUp(self):
         super().setUp()
+        self.cutting_zone = self.make_zone('CUT-RECEIPT', 'SEMI_FINISHED')
+        self.cutting_zone.warehouse.warehouse_name = '裁剪布面仓'
+        self.cutting_zone.warehouse.save(update_fields=['warehouse_name'])
         ProductCategory.objects.get_or_create(category_name='面料', item_type='MATERIAL')
         SewingFixture.prepare_sewing(self)
         self.cut_unit, _ = ProductionUnit.objects.get_or_create(unit_name='片', defaults={'unit_code': 'PFPIECE'})
@@ -60,8 +64,9 @@ class PartFlowReceiptTests(D1Fixture, APITestCase):
         return response.data['data']
 
     def submit(self, category, line, quantity, etag=None):
+        zone = self.cutting_zone if category == 'CUTTING' else self.semi_zone
         data = {'request_id': str(uuid.uuid4()), 'schedule_product_id': str(self.schedule_product.pk),
-            'plan_category': category, 'zone_id': str(self.semi_zone.pk), 'receipt_date': str(timezone.localdate()),
+            'plan_category': category, 'zone_id': str(zone.pk), 'receipt_date': str(timezone.localdate()),
             'lines': [{'bom_line_id': str(line.pk), 'quantity': str(quantity)}]}
         response = self.client.post(self.url, data, format='json',
             HTTP_IF_MATCH=etag or self.preview(category)['etag'])
@@ -80,6 +85,38 @@ class PartFlowReceiptTests(D1Fixture, APITestCase):
         invalid, _ = self.submit('SEWING', self.parts[0], 1)
         self.assertEqual(invalid.status_code, 400, invalid.data)
 
+    def test_unassigned_mixed_sewing_keeps_cutting_but_has_no_internal_pieces_or_outputs(self):
+        ProductionScheduleProductCraft.objects.create(schedule_product=self.schedule_product,
+            craft=self.external_sewing, craft_type_snapshot='EXTERNAL', craft_name_snapshot=self.external_sewing.name)
+        query = {'schedule_product_id': str(self.schedule_product.pk), 'plan_category': 'SEWING'}
+        self.assertEqual(self.client.get(self.url + 'preview/', query).status_code, 404)
+        self.assertEqual(len(self.preview('CUTTING')['lines']), len(self.parts))
+        rows, _ = public_semi_requirement_rows(self.task.pk, self.product_line.pk, plan_category='SEWING')
+        self.assertFalse(any(row['component_kind'] == 'CUT_PIECE' for row in rows))
+        invalid, _ = self.submit('SEWING', self.part, 1, etag='"unassigned"')
+        self.assertEqual(invalid.status_code, 404, invalid.data)
+
+    def test_internal_receipt_and_pick_list_use_assigned_parent(self):
+        from apps.outsourcing.models import TubeOutsourcingOrder
+        external = BomLine.objects.create(section=self.part.section, line_number=10,
+            component_kind='SEWN_PART', part_name='外厂靠背', unit='个', parts_per_product=1)
+        piece = self.parts[0]
+        piece.parent_part = external
+        piece.save(update_fields=['parent_part'])
+        TubeOutsourcingOrder.objects.create(order_number='RK-SEW-MIX', schedule_product=self.schedule_product,
+            product_line=self.product_line, bom=self.bom, craft=self.external_sewing, source_kind='CUTTING',
+            is_plan=True, planned_dispatch_date=timezone.localdate(), expected_return_date=timezone.localdate(),
+            client_request_id=uuid.uuid4(), created_by_employee=self.employee, updated_by_employee=self.employee,
+            source_snapshot={'part_flow': True, 'sewing_inputs': True, 'sewing_part_assignments': {
+                'internal': [{'component_identity': str(self.part.component_identity), 'quantity': 100}],
+                'has_external': True}})
+        self.assertEqual([row['bom_line_id'] for row in self.preview('SEWING')['lines']], [str(self.part.pk)])
+        rows, _ = public_semi_requirement_rows(self.task.pk, self.product_line.pk, plan_category='SEWING')
+        names = {row['material_name'] for row in rows if row['component_kind'] == 'CUT_PIECE'}
+        self.assertEqual(names, {row.part_name for row in self.parts[1:]})
+        invalid, _ = self.submit('SEWING', external, 1)
+        self.assertEqual(invalid.status_code, 400, invalid.data)
+
     def test_pending_confirm_and_replay_credit_cut_pieces_once(self):
         created, payload = self.submit('CUTTING', self.parts[0], 20)
         self.assertEqual(created.status_code, 201, created.data)
@@ -95,12 +132,59 @@ class PartFlowReceiptTests(D1Fixture, APITestCase):
         self.assertIsNone(line.input_requirement_id)
         self.assertEqual(line.unit_id, self.cut_unit.pk)
 
+    def test_cutting_receipt_without_zone_requires_warehouse_assignment(self):
+        target = self.cutting_zone
+        self.semi_zone.warehouse.warehouse_name = '成品布面仓'
+        self.semi_zone.warehouse.save(update_fields=['warehouse_name'])
+        preview = self.preview('CUTTING')
+        self.assertEqual([zone['id'] for zone in preview['zones']], [str(target.pk)])
+        piece = self.parts[0]
+        payload = {
+            'request_id': str(uuid.uuid4()), 'schedule_product_id': str(self.schedule_product.pk),
+            'plan_category': 'CUTTING', 'receipt_date': str(timezone.localdate()),
+            'lines': [{'bom_line_id': str(piece.pk), 'quantity': '20'}],
+        }
+        submitted = self.client.post(self.url, payload, format='json', HTTP_IF_MATCH=preview['etag'])
+        self.assertEqual(submitted.status_code, 201, submitted.data)
+        receipt_id = submitted.data['data']['receipt_id']
+        receipt = InternalSemiFinishedReceipt.objects.get(pk=receipt_id)
+        self.assertIsNone(receipt.zone_id)
+        self.assertEqual(receipt.status, 'PENDING')
+        movements = PublicStockMovement.objects.filter(source_type='INTERNAL_SEMI_RECEIPT', source_id=receipt_id)
+        self.assertFalse(movements.exists())
+        def available(data):
+            return Decimal(next(row['can_receive'] for row in data['lines'] if row['bom_line_id'] == str(piece.pk)))
+
+        self.assertEqual(available(self.preview('CUTTING')), available(preview) - 20)
+        self.assertEqual(self.client.get(self.url + 'pending/').data['data']['items'][0]['zone'], '')
+
+        detail = self.client.get(f'{self.url}{receipt_id}/').data['data']
+        self.assertIsNone(detail['zone_id'])
+        self.assertEqual([zone['id'] for zone in detail['zones']], [str(target.pk)])
+        url = f'{self.url}{receipt_id}/confirm/'
+        for body in ({}, {'zone_id': str(self.raw_zone.pk)}, {'zone_id': str(self.semi_zone.pk)}):
+            blocked = self.client.post(url, body, format='json', HTTP_IF_MATCH=detail['etag'])
+            self.assertEqual(blocked.status_code, 400, blocked.data)
+        self.assertFalse(movements.exists())
+
+        zone = {'zone_id': str(target.pk)}
+        confirmed = self.client.post(url, zone, format='json', HTTP_IF_MATCH=detail['etag'])
+        self.assertEqual(confirmed.status_code, 200, confirmed.data)
+        replay = self.client.post(url, zone, format='json', HTTP_IF_MATCH=detail['etag'])
+        self.assertTrue(replay.data['data']['replayed'])
+        changed = self.client.post(url, {'zone_id': str(self.semi_zone.pk)}, format='json', HTTP_IF_MATCH=detail['etag'])
+        self.assertEqual(changed.status_code, 409, changed.data)
+        receipt.refresh_from_db()
+        self.assertEqual((receipt.status, receipt.zone_id), ('CONFIRMED', target.pk))
+        movement = movements.get()
+        self.assertEqual((movement.balance.zone_id, movement.quantity), (target.pk, 20))
+
     def test_receipt_list_groups_both_statuses_and_detail_keeps_each_cut_piece(self):
         parts = self.parts[:2]
         preview = self.preview('CUTTING')
         submitted = self.client.post(self.url, {
             'request_id': str(uuid.uuid4()), 'schedule_product_id': str(self.schedule_product.pk),
-            'plan_category': 'CUTTING', 'zone_id': str(self.semi_zone.pk), 'receipt_date': str(timezone.localdate()),
+            'plan_category': 'CUTTING', 'zone_id': str(self.cutting_zone.pk), 'receipt_date': str(timezone.localdate()),
             'lines': [{'bom_line_id': str(part.pk), 'quantity': str(quantity)} for part, quantity in zip(parts, (10, 20))],
         }, format='json', HTTP_IF_MATCH=preview['etag'])
         self.assertEqual(submitted.status_code, 201, submitted.data)

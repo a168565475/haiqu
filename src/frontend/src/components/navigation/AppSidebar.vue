@@ -1,32 +1,35 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import ConfirmedSidebarIcon from './ConfirmedSidebarIcon.vue'
 import ConfirmedSecondarySidebarIcon from './ConfirmedSecondarySidebarIcon.vue'
 import '@icon-park/vue-next/styles/index.css'
 import { useAuthStore } from '@/stores/auth'
 import { systemSettings, canOpenSystemSetting } from '@/config/systemSettings'
 import { sidebarMenuItems as menuItems, settingsMenu, type MenuItem } from '@/config/sidebarMenu'
-import { canOpenMenu } from '@/router/pageAccess'
+import { canOpenMenu, hasWorkshopOnlyPlanAccess } from '@/router/pageAccess'
 
 const route = useRoute()
-const router = useRouter()
 const authStore = useAuthStore()
 const activeMenu = computed(() => {
   return typeof route.meta.activeMenu === 'string' ? route.meta.activeMenu : ''
 })
 
+const workshopOnlyScheduling = computed(() => hasWorkshopOnlyPlanAccess(authStore))
+
 const canShowMenuItem = (item: MenuItem) => {
+  if (workshopOnlyScheduling.value) {
+    if (item.key === 'workshop-scheduling') return false
+    if (item.key === 'warehouse-management' && !authStore.hasPermission('inventory.receive_material')) return false
+  }
   return canOpenMenu(item, authStore)
 }
 
 const visibleMenuItems = computed(() => {
-  return menuItems.flatMap((item) => {
-    if (item.children) {
-      const visibleChildren = item.children.filter(canShowMenuItem)
-      return visibleChildren.length > 0 ? [{ ...item, children: visibleChildren }] : []
-    }
-    return canShowMenuItem(item) ? [item] : []
+  return menuItems.filter(canShowMenuItem).flatMap((item) => {
+    if (!item.children) return [item]
+    const visibleChildren = item.children.filter(canShowMenuItem)
+    return visibleChildren.length > 0 ? [{ ...item, children: visibleChildren }] : []
   })
 })
 
@@ -38,22 +41,34 @@ const navigation = ref<HTMLElement>()
 const flyout = ref<HTMLElement>()
 const displayedGroupKey = ref('')
 const panelOpen = ref(false)
+const panelPinned = ref(false)
 const displayedGroup = computed(() => visibleMenuItems.value.find(item => item.key === displayedGroupKey.value))
-const hoveredChildKey = ref('')
-const hoverPlateTop = ref(0)
-const hoverPlateHeight = ref(0)
+const displayedSections = computed(() => {
+  const sections = new Map<string, MenuItem[]>()
+  for (const child of displayedGroup.value?.children ?? []) {
+    const label = child.section ?? ''
+    const items = sections.get(label)
+    if (items) items.push(child)
+    else sections.set(label, [child])
+  }
+  return Array.from(sections, ([label, items]) => ({ label, items }))
+})
+const groupedFlyout = computed(() => displayedSections.value.some(section => section.label))
+const groupedFlyoutTop = ref(0)
+
+const emptyHoverPlate = { key: '', left: 0, top: 0, width: 0, height: 0 }
+const hoverPlate = ref(emptyHoverPlate)
 const hoverPlateStyle = computed(() => ({
-  transform: `translateY(${hoverPlateTop.value}px)`,
-  height: `${hoverPlateHeight.value}px`,
-  opacity: hoveredChildKey.value ? 1 : 0,
+  transform: `translate(${hoverPlate.value.left}px, ${hoverPlate.value.top}px)`,
+  width: `${hoverPlate.value.width}px`,
+  height: `${hoverPlate.value.height}px`,
+  opacity: hoverPlate.value.key ? 1 : 0,
 }))
 let openTimer: ReturnType<typeof setTimeout> | undefined
 let closeTimer: ReturnType<typeof setTimeout> | undefined
 
 function clearFlyoutHover() {
-  hoveredChildKey.value = ''
-  hoverPlateTop.value = 0
-  hoverPlateHeight.value = 0
+  hoverPlate.value = emptyHoverPlate
 }
 
 function hoverFlyoutChild(event: MouseEvent, child: MenuItem) {
@@ -61,11 +76,9 @@ function hoverFlyoutChild(event: MouseEvent, child: MenuItem) {
     clearFlyoutHover()
     return
   }
-  const row = event.currentTarget as HTMLElement
   // 使用滚动容器内的布局坐标，让共享背景与对应菜单行一起滚动。
-  hoverPlateTop.value = row.offsetTop
-  hoverPlateHeight.value = row.offsetHeight
-  hoveredChildKey.value = child.key
+  const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = event.currentTarget as HTMLElement
+  hoverPlate.value = { key: child.key, left: offsetLeft, top: offsetTop, width: offsetWidth, height: offsetHeight }
 }
 
 function cancelTimers() {
@@ -84,7 +97,12 @@ function openGroup(key: string) {
   panelOpen.value = true
 }
 
+function previewGroup(key: string) {
+  if (!panelPinned.value) openGroup(key)
+}
+
 function scheduleOpen(key: string) {
+  if (panelPinned.value) return
   cancelTimers()
   // 短暂经过主栏时不闪出面板；只为最后停留的模块创建一次定时器。
   openTimer = setTimeout(() => openGroup(key), 100)
@@ -94,22 +112,22 @@ function closePanel() {
   cancelTimers()
   clearFlyoutHover()
   panelOpen.value = false
+  panelPinned.value = false
 }
 
-async function navigateToDefault(item: MenuItem) {
-  // item 的子菜单已按当前权限过滤；默认列表不可访问时仍提供其他可用入口。
-  const target = item.children?.find(child => child.key === item.defaultChildKey)
-  if (!target?.to) {
-    openGroup(item.key)
+function toggleGroup(key: string) {
+  if (panelPinned.value && displayedGroupKey.value === key) {
+    closePanel()
     return
   }
-  closePanel()
-  await router.push(target.to)
+  panelPinned.value = true
+  openGroup(key)
 }
 
 function scheduleClose() {
   cancelTimers()
   clearFlyoutHover()
+  if (panelPinned.value) return
   // 给从主栏移入面板的斜向移动留出余量。
   closeTimer = setTimeout(closePanel, 160)
 }
@@ -133,12 +151,39 @@ function handleFocusOut(event: FocusEvent) {
   if (!navigation.value?.contains(event.relatedTarget as Node | null)) closePanel()
 }
 
+function handleOutsidePointerDown(event: PointerEvent) {
+  if (panelPinned.value && !navigation.value?.contains(event.target as Node | null)) closePanel()
+}
+
+function alignGroupedFlyout() {
+  if (!panelOpen.value || !groupedFlyout.value) return
+  const sidebar = navigation.value
+  const panel = flyout.value
+  const trigger = sidebar?.querySelector(`[data-menu-key="${displayedGroupKey.value}"]`)
+  if (!sidebar || !panel || !trigger) return
+
+  const triggerBox = trigger.getBoundingClientRect()
+  const triggerCenter = triggerBox.top + triggerBox.height / 2 - sidebar.getBoundingClientRect().top
+  const panelHeight = panel.offsetHeight
+  const maxTop = sidebar.clientHeight - panelHeight
+  groupedFlyoutTop.value = Math.max(0, Math.min(triggerCenter - panelHeight / 2, maxTop))
+}
+
 watch(() => route.fullPath, closePanel)
 watch(displayedGroup, group => {
   clearFlyoutHover()
   if (!group) closePanel()
 })
-onBeforeUnmount(cancelTimers)
+watch([displayedGroup, panelOpen], () => nextTick(alignGroupedFlyout))
+onMounted(() => {
+  document.addEventListener('pointerdown', handleOutsidePointerDown, true)
+  window.addEventListener('resize', alignGroupedFlyout)
+})
+onBeforeUnmount(() => {
+  cancelTimers()
+  document.removeEventListener('pointerdown', handleOutsidePointerDown, true)
+  window.removeEventListener('resize', alignGroupedFlyout)
+})
 
 const canViewSystemSettings = computed(() => systemSettings.some(entry => canOpenSystemSetting(authStore, entry.key)))
 const settingsActive = computed(() => activeMenu.value === 'settings')
@@ -147,15 +192,15 @@ const settingsActive = computed(() => activeMenu.value === 'settings')
   <nav ref="navigation" class="app-sidebar" aria-label="ERP 主导航"
     @mouseenter="cancelClose" @mouseleave="scheduleClose"
     @keydown="handleEscape" @focusout="handleFocusOut">
-    <div class="app-sidebar__scroll">
+    <div class="app-sidebar__scroll" @scroll="alignGroupedFlyout">
       <ul class="app-sidebar__menu">
         <li v-for="item in visibleMenuItems" :key="item.key">
           <button v-if="item.children?.length" type="button" class="app-sidebar__menu-item"
             :class="{ 'is-active': isMenuActive(item), 'is-open': panelOpen && displayedGroupKey === item.key }"
             :data-menu-key="item.key" :aria-expanded="panelOpen && displayedGroupKey === item.key"
             aria-controls="erp-sidebar-flyout" :title="item.label"
-            @mouseenter="scheduleOpen(item.key)" @focus="openGroup(item.key)"
-            @click="navigateToDefault(item)" @keydown.right.prevent="focusGroup(item.key)">
+            @mouseenter="scheduleOpen(item.key)" @focus="previewGroup(item.key)"
+            @click="toggleGroup(item.key)" @keydown.right.prevent="focusGroup(item.key)">
             <span class="app-sidebar__menu-icon" data-primary-icon-wrapper aria-hidden="true">
               <ConfirmedSidebarIcon :name="item.key" />
             </span>
@@ -163,7 +208,7 @@ const settingsActive = computed(() => activeMenu.value === 'settings')
           </button>
           <RouterLink v-else :to="item.to!" class="app-sidebar__menu-item"
             :class="{ 'is-active': isMenuActive(item) }" :data-menu-key="item.key"
-            :aria-current="isMenuActive(item) ? 'page' : undefined" @mouseenter="scheduleClose" @focus="closePanel">
+            :aria-current="isMenuActive(item) ? 'page' : undefined" @mouseenter="scheduleClose" @focus="closePanel" @click="closePanel">
             <span class="app-sidebar__menu-icon" data-primary-icon-wrapper aria-hidden="true">
               <ConfirmedSidebarIcon :name="item.key" />
             </span>
@@ -176,7 +221,7 @@ const settingsActive = computed(() => activeMenu.value === 'settings')
     <div class="app-sidebar__footer" @mouseenter="scheduleClose">
       <RouterLink v-if="canViewSystemSettings" :to="{ name: 'system-settings' }" class="app-sidebar__footer-link"
         :class="{ 'is-active': settingsActive }" :aria-current="settingsActive ? 'page' : undefined"
-        data-menu-key="settings" title="系统配置" @focus="closePanel">
+        data-menu-key="settings" title="系统配置" @focus="closePanel" @click="closePanel">
         <span class="app-sidebar__footer-icon" data-primary-icon-wrapper aria-hidden="true">
           <ConfirmedSidebarIcon name="settings" />
         </span>
@@ -186,35 +231,37 @@ const settingsActive = computed(() => activeMenu.value === 'settings')
 
     <Transition v-if="displayedGroup" name="sidebar-flyout" appear>
       <section v-show="panelOpen" id="erp-sidebar-flyout" ref="flyout" class="app-sidebar__flyout"
+        :class="{ 'app-sidebar__flyout--grouped': groupedFlyout }"
+        :style="groupedFlyout ? { '--sidebar-section-count': displayedSections.length, top: `${groupedFlyoutTop}px` } : undefined"
         data-sidebar-flyout :data-flyout-menu-key="displayedGroup.key"
         :aria-label="`${displayedGroup.label}子菜单`" :aria-hidden="!panelOpen" :inert="!panelOpen"
         @mouseenter="cancelTimers" @mouseleave="clearFlyoutHover">
-        <div class="app-sidebar__flyout-heading">
+        <div v-if="!groupedFlyout" class="app-sidebar__flyout-heading">
           <span class="app-sidebar__menu-icon" aria-hidden="true"><ConfirmedSidebarIcon :name="displayedGroup.key" /></span>
-          <div>
-            <h2>{{ displayedGroup.label }}</h2>
-            <p v-if="displayedGroup.key === 'workshop-management'">车间作业</p>
-          </div>
+          <h2>{{ displayedGroup.label }}</h2>
         </div>
         <div :key="displayedGroup.key" class="app-sidebar__flyout-menu" :class="{ 'is-open': panelOpen }"
           @mouseleave="clearFlyoutHover" @scroll="clearFlyoutHover">
-          <span v-show="hoveredChildKey" class="app-sidebar__hover-plate" data-sidebar-hover-plate
-            :data-hover-menu-key="hoveredChildKey" :style="hoverPlateStyle" aria-hidden="true" />
-          <component :is="child.to ? RouterLink : 'span'" v-for="(child, index) in displayedGroup.children" :key="child.key"
-            :to="child.to" class="app-sidebar__flyout-link"
-            :style="{ '--sidebar-row-index': index }"
-            :target="child.openInNewTab ? '_blank' : undefined"
-            :rel="child.openInNewTab ? 'noopener noreferrer' : undefined"
-            :aria-label="child.openInNewTab ? `${child.label}（在新标签页打开）` : undefined"
-            :class="{ 'is-active': activeMenu === child.key, 'is-disabled': !child.to }"
-            :aria-current="activeMenu === child.key ? 'page' : undefined" :aria-disabled="child.to ? undefined : 'true'"
-            :title="child.to ? child.label : `${child.label}（暂未开放）`" :data-menu-key="child.key"
-            @mouseenter="hoverFlyoutChild($event, child)">
-            <span class="app-sidebar__flyout-icon" aria-hidden="true">
-              <ConfirmedSecondarySidebarIcon :name="child.key" />
-            </span>
-            <span class="app-sidebar__flyout-label">{{ child.label }}</span>
-          </component>
+          <span v-show="hoverPlate.key" class="app-sidebar__hover-plate" data-sidebar-hover-plate
+            :data-hover-menu-key="hoverPlate.key" :style="hoverPlateStyle" aria-hidden="true" />
+          <div v-for="section in displayedSections" :key="section.label" class="app-sidebar__flyout-section">
+            <h2 v-if="section.label" class="app-sidebar__section-heading">{{ section.label }}</h2>
+            <component :is="child.to ? RouterLink : 'span'" v-for="(child, index) in section.items" :key="child.key"
+              :to="child.to" class="app-sidebar__flyout-link"
+              :style="{ '--sidebar-row-index': index }"
+              :target="child.openInNewTab ? '_blank' : undefined"
+              :rel="child.openInNewTab ? 'noopener noreferrer' : undefined"
+              :aria-label="child.openInNewTab ? `${child.label}（在新标签页打开）` : undefined"
+              :class="{ 'is-active': activeMenu === child.key, 'is-disabled': !child.to }"
+              :aria-current="activeMenu === child.key ? 'page' : undefined" :aria-disabled="child.to ? undefined : 'true'"
+              :title="child.to ? child.label : `${child.label}（暂未开放）`" :data-menu-key="child.key"
+              @mouseenter="hoverFlyoutChild($event, child)" @click="child.to && closePanel()">
+              <span class="app-sidebar__flyout-icon" aria-hidden="true">
+                <ConfirmedSecondarySidebarIcon :name="child.key" />
+              </span>
+              <span class="app-sidebar__flyout-label">{{ child.label }}</span>
+            </component>
+          </div>
         </div>
       </section>
     </Transition>
@@ -405,7 +452,12 @@ const settingsActive = computed(() => activeMenu.value === 'settings')
 }
 
 .app-sidebar__flyout-heading h2 { margin: 0; color: var(--sidebar-ink); font-size: 20px; line-height: 26px; font-weight: 700; }
-.app-sidebar__flyout-heading p { margin: 4px 0 0; color: var(--erp-color-text-muted); font-size: 12px; line-height: 18px; }
+
+.app-sidebar__flyout--grouped {
+  width: min(max(200px, calc(var(--sidebar-section-count) * 190px)), calc(100vw - var(--erp-sidebar-width) - 28px));
+  height: auto;
+  max-height: 100%;
+}
 
 .app-sidebar__flyout-menu {
   position: relative;
@@ -420,16 +472,32 @@ const settingsActive = computed(() => activeMenu.value === 'settings')
 
 .app-sidebar__flyout-menu::-webkit-scrollbar { width: 0; height: 0; display: none; }
 
+.app-sidebar__flyout--grouped .app-sidebar__flyout-menu {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  align-items: start;
+  gap: 8px;
+  padding: 10px 10px 12px;
+}
+
+.app-sidebar__section-heading {
+  margin: 0;
+  padding: 0 10px 4px;
+  color: var(--erp-color-text-muted);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
 .app-sidebar__hover-plate {
   position: absolute;
   z-index: 0;
   top: 0;
-  right: 6px;
-  left: 6px;
+  left: 0;
   border-radius: 8px;
   background: var(--sidebar-hover);
   pointer-events: none;
-  transition: transform 180ms var(--sidebar-motion-ease), height 180ms var(--sidebar-motion-ease), opacity 120ms ease;
+  transition: transform 180ms var(--sidebar-motion-ease), width 180ms var(--sidebar-motion-ease), height 180ms var(--sidebar-motion-ease), opacity 120ms ease;
 }
 
 .app-sidebar__flyout-link {
@@ -451,6 +519,7 @@ const settingsActive = computed(() => activeMenu.value === 'settings')
 }
 
 .app-sidebar__flyout-icon { display: flex; flex: none; width: 22px; height: 22px; align-items: center; }
+.app-sidebar__flyout--grouped .app-sidebar__flyout-link { gap: 8px; padding-inline: 10px; }
 .app-sidebar__flyout-label { min-width: 0; transition: transform 180ms var(--sidebar-motion-ease); }
 .app-sidebar__flyout-link:not(.is-active):not(.is-disabled):hover .app-sidebar__flyout-label { transform: translateX(3px); }
 .app-sidebar__flyout-link.is-active {

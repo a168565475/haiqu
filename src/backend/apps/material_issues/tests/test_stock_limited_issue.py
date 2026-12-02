@@ -119,6 +119,50 @@ class PublicStockFixture(StockLimitedApiMixin, public_fixtures.PublicIssueFixtur
 
 @override_settings(PUBLIC_STOCK_ISSUES_ENABLED=True)
 class PublicStockLimitedIssueTests(PublicStockFixture, APITestCase):
+    def test_reference_sets_survive_manual_quantity_edits_and_only_actual_units_are_issued(self):
+        self.credit(self.semi_identity, self.semi_zone, 650)
+        payload = self.issue_payload(750, semi=True)
+        payload["reference_set_count"] = 400
+        created = self.client.post("/api/v1/material-issues/", payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        detail = created.data["data"]
+        self.assertEqual((detail["plan_category"], detail["reference_set_count"]), ("ASSEMBLY", 400))
+        issue = MaterialIssue.objects.get(pk=detail["id"])
+        path = f"/api/v1/material-issues/{issue.pk}/"
+        changed = self.client.patch(path, {"remark": "按现场实领"}, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(changed.status_code, 200, changed.data)
+        self.assertEqual(changed.data["data"]["reference_set_count"], 400)
+        self.action_api(issue, "submit")
+        self.action_api(issue, "confirm-issue", {"request_id": str(uuid.uuid4())})
+        saved = self.client.get(path).data["data"]
+        self.assertEqual(saved["reference_set_count"], 400)
+        self.assertEqual(Decimal(saved["lines"][0]["issued_quantity"]), 750)
+        self.public_semi.refresh_from_db()
+        self.assertEqual(self.public_semi.quantity, 0)
+
+    def test_reference_sets_are_optional_clearable_and_restricted_to_the_saved_plan(self):
+        path = "/api/v1/material-issues/"
+        assembly = self.issue_payload(1, semi=True)
+        assembly["lines"] = []
+        created = self.client.post(path, assembly, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertIsNone(created.data["data"]["reference_set_count"])
+        detail_path = path + created.data["data"]["id"] + "/"
+        version = created["ETag"]
+        for value in (0, -1, "1.5", 2147483648):
+            invalid = self.client.patch(detail_path, {"reference_set_count": value}, format="json", HTTP_IF_MATCH=version)
+            self.assertEqual(invalid.status_code, 400, invalid.data)
+        for value in (400, None):
+            changed = self.client.patch(detail_path, {"reference_set_count": value}, format="json", HTTP_IF_MATCH=version)
+            self.assertEqual(changed.status_code, 200, changed.data)
+            self.assertEqual(self.client.get(detail_path).data["data"]["reference_set_count"], value)
+            version = changed["ETag"]
+        metal = self.create_api(6)
+        metal_path = f"{path}{metal.pk}/"
+        denied = self.client.patch(metal_path, {"plan_category": "ASSEMBLY", "reference_set_count": 9},
+                                   format="json", HTTP_IF_MATCH=self.client.get(metal_path)["ETag"])
+        self.assertEqual(denied.status_code, 400, denied.data)
+
     def test_pipe_two_rounds_above_bom_keep_source_and_exact_root_meter_debits(self):
         self.credit(self.pipe_identity, self.zone, 400)
         self.assertEqual(Decimal(self.rows()[0]["required_quantity"]), 2022)

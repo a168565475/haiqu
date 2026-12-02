@@ -105,13 +105,21 @@ class TubePlanQuantityWriteSerializer(serializers.Serializer):
 class TubeSourceQuerySerializer(serializers.Serializer):
     is_plan = serializers.BooleanField(required=False)
     plan_id = serializers.UUIDField(required=False)
-    schedule_product_id = serializers.UUIDField()
+    schedule_product_id = serializers.UUIDField(required=False)
+    product_line_id = serializers.UUIDField(required=False)
     source_kind = serializers.ChoiceField(choices=TubeSourceKind.choices, required=False)
     category = serializers.ChoiceField(choices=['tube', 'cutting'], required=False)
     zone_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     craft_id = serializers.UUIDField(required=False)
 
     def validate(self, attrs):
+        if not self.context.get('cut_piece_printing'):
+            if not attrs.get('schedule_product_id') and not (attrs.get('plan_id') and attrs.get('product_line_id')):
+                raise serializers.ValidationError({'schedule_product_id': '请选择产品。'})
+            if attrs.get('product_line_id') and not attrs.get('plan_id'):
+                raise serializers.ValidationError({'product_line_id': '生产任务产品仅用于已有丝印单发料。'})
+        if attrs.get('is_plan') and attrs.get('plan_id'):
+            raise serializers.ValidationError({'plan_id': '已有总单按实际可发数量登记。'})
         if attrs.get('category'):
             if not attrs.get('is_plan') or attrs.get('plan_id'):
                 raise serializers.ValidationError({'category': '加工类别仅用于新建需求计划，实际发货请选择材料来源。'})
@@ -169,6 +177,9 @@ class TubePlanMaterialWriteSerializer(TubeMaterialWriteSerializer):
 
 class TubeOrderWriteSerializer(TubeSourceQuerySerializer):
     category = None
+    plan_id = None
+    product_line_id = None
+    schedule_product_id = serializers.UUIDField()
     source_kind = serializers.ChoiceField(choices=TubeSourceKind.choices)
     client_request_id = serializers.UUIDField()
     source_revision = serializers.CharField(min_length=64, max_length=64)
@@ -234,17 +245,20 @@ class TubeDispatchWriteSerializer(TubeActionWriteSerializer):
     actual_dispatch_date = serializers.DateField()
 
 
+class TubePlanInputSerializer(TubeCorrectionLineSerializer):
+    print_order_line_id = serializers.UUIDField(required=False)
+
+
 class TubeCancelWriteSerializer(TubeActionWriteSerializer):
     remark = serializers.CharField(required=False, allow_blank=True, max_length=2000, default='')
 
 
-class TubePlanDispatchSerializer(TubeActionWriteSerializer):
+class TubePlanDispatchBatchSerializer(TubeActionWriteSerializer):
+    client_request_id = None
     source_kind = serializers.ChoiceField(choices=TubeSourceKind.choices)
     zone_id = serializers.UUIDField(required=False, allow_null=True, default=None)
-    actual_dispatch_date = serializers.DateField()
-    remark = serializers.CharField(required=False, allow_blank=True, max_length=2000, default='')
     lines = TubeLineWriteSerializer(many=True, allow_empty=True, required=False)
-    inputs = TubeCorrectionLineSerializer(many=True, allow_empty=False, required=False, max_length=500)
+    inputs = TubePlanInputSerializer(many=True, allow_empty=False, required=False, max_length=500)
     materials = TubeMaterialWriteSerializer(many=True, required=False)
     material_source_revision = serializers.CharField(min_length=64, max_length=64, required=False)
 
@@ -261,6 +275,11 @@ class TubePlanDispatchSerializer(TubeActionWriteSerializer):
             identifiers = [row['component_identity'] for row in attrs['inputs']]
             if len(set(identifiers)) != len(identifiers):
                 raise serializers.ValidationError({'inputs': '同一种裁片不能重复提交。'})
+        transfer = attrs['source_kind'] == 'PROCESSOR'
+        if any(('print_order_line_id' in line) != transfer for line in attrs.get('inputs', [])):
+            raise serializers.ValidationError({'inputs': '加工点发出须指定每种裁片的原丝印总单行。'})
+        if transfer and (not attrs.get('inputs') or attrs.get('zone_id') or attrs.get('materials')):
+            raise serializers.ValidationError({'inputs': '加工点交接只登记裁片，不选择库区和随单辅料。'})
         if attrs['source_kind'] in CUTTING_SOURCES and any(
                 line.get('price_unit', PriceUnit.PIECE) != PriceUnit.PIECE for line in attrs.get('lines', [])):
             raise serializers.ValidationError({'lines': '裁片委外只支持按支计价。'})
@@ -269,6 +288,24 @@ class TubePlanDispatchSerializer(TubeActionWriteSerializer):
         if attrs.get('materials') and not attrs.get('material_source_revision'):
             raise serializers.ValidationError({'material_source_revision': '请选择并刷新辅料来源。'})
         return attrs
+
+
+class TubePlanDispatchSerializer(TubePlanDispatchBatchSerializer):
+    client_request_id = serializers.UUIDField()
+    actual_dispatch_date = serializers.DateField()
+    remark = serializers.CharField(required=False, allow_blank=True, max_length=2000, default='')
+    source_kind = serializers.ChoiceField(choices=TubeSourceKind.choices, required=False)
+    batches = TubePlanDispatchBatchSerializer(many=True, required=False, allow_empty=False, max_length=500)
+
+    def validate(self, attrs):
+        if 'batches' in attrs:
+            if any(key in self.initial_data for key in ('source_kind', 'zone_id', 'lines', 'inputs',
+                                                        'materials', 'material_source_revision')):
+                raise serializers.ValidationError({'batches': '分来源发出时请将材料和辅料放在各自的发料明细中。'})
+            return attrs
+        if 'source_kind' not in attrs:
+            raise serializers.ValidationError({'source_kind': '请选择实际发料来源。'})
+        return super().validate(attrs)
 
 
 class TubeReceiptCandidatesQuerySerializer(serializers.Serializer):

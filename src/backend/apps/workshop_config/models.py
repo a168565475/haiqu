@@ -163,7 +163,7 @@ class Craft(NoPhysicalDeleteModel):
         return f"{self.get_craft_type_display()} - {self.name}"
 
 
-class Operation(NoPhysicalDeleteModel):
+class Operation(TimeStampedModel):
     operation_number = models.CharField(max_length=50, unique=True)
     product_name = models.CharField(max_length=200, blank=True)
     craft = models.ForeignKey(Craft, on_delete=models.PROTECT, related_name="operations")

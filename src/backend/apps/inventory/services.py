@@ -1,5 +1,5 @@
 from .catalog_receipts import catalog_receipt_values, validate_catalog_inbound
-from .catalog_manual_receipts import lock_manual_request, manual_request_snapshot, resolve_manual_catalog
+from .catalog_manual_receipts import inbound_request_snapshot, lock_manual_request, resolve_manual_catalog
 from apps.procurement.catalog_materials import purchase_catalog_selection
 from apps.inventory.public_stock_cutover import stock_write_transaction
 from .pipe_receipts import receipt_pipe_values, quality_pipe_quantities
@@ -9,12 +9,15 @@ from apps.procurement.pipe_purchase import pipe_meters
 from apps.procurement.set_pricing import material_calculation_snapshot
 from collections import defaultdict
 from decimal import Decimal, ROUND_FLOOR
+from hashlib import sha256
+import json
 
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.audit.models import AuditLog
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.core.numbering import next_business_number
@@ -58,6 +61,7 @@ from .selectors import material_inbounds, material_received_totals
 from .stock_services import credit_confirmed_inbound_line, validate_inbound_stock_identity
 from .public_stock_mode import new_stock_mode, require_document_stock_mode
 from .public_stock_services import lock_public_stock_locations
+from .purchase_return_stock import debit_quality_return, posted_purchase_receipt_lines, validate_posted_receipt_identity
 
 
 def packaging_values(quantity, quantity_per_box):
@@ -280,9 +284,13 @@ def create_finished_goods_receipt(*, validated_data, actor_employee, request):
     if Decimal(received_total) + Decimal(quantity) > maximum:
         raise ValidationError({"received_quantity": f"累计入库不能超过 {int(maximum)}；装配各工序最低累计报工 {reporting['reported_minimum']}，已入库 {received_total}。"})
 
-    location = lock_finished_goods_locations([validated_data["location_id"]]).get(str(validated_data["location_id"]))
-    if location is None:
-        raise ValidationError({"location_id": "入库库位不存在。"})
+    location_id = validated_data.get("location_id")
+    location = None
+    if location_id:
+        location = lock_finished_goods_locations([location_id]).get(str(location_id))
+        if location is None:
+            raise ValidationError({"location_id": "入库库位不存在。"})
+        _validate_finished_goods_location(location)
 
     supplier = validated_data.get("supplier")
     if supplier and (supplier.is_disabled or supplier.supplier_type != SupplierType.FINISHED):
@@ -293,7 +301,6 @@ def create_finished_goods_receipt(*, validated_data, actor_employee, request):
     box_count, tail_quantity, occupied_box_slots = packaging_values(
         quantity, validated_data["quantity_per_box"]
     )
-    _validate_finished_goods_location(location)
     product = line.product
     category_name = (line.product_selection_snapshot.get("category_name", "") if line.product_catalog_id
                      else getattr(getattr(product, "category", None), "category_name", ""))
@@ -331,7 +338,8 @@ def create_finished_goods_receipt(*, validated_data, actor_employee, request):
     write_audit_log(
         object_type="FINISHED_GOODS_RECEIPT", object_id=receipt.pk, action="CREATED",
         context_type="PRODUCTION_TASK", context_id=line.production_task_id, actor_employee=actor_employee,
-        after_data={"receipt_number": receipt.receipt_number, "quantity": quantity, "location_id": str(location.pk),
+        after_data={"receipt_number": receipt.receipt_number, "quantity": quantity,
+                    "location_id": str(location_id) if location_id else None,
                     "status": receipt.status},
         request=request,
     )
@@ -339,35 +347,52 @@ def create_finished_goods_receipt(*, validated_data, actor_employee, request):
 
 
 @transaction.atomic
-def confirm_finished_goods_receipt(*, receipt_id, actor_employee, request):
-    receipt = FinishedGoodsReceipt.objects.select_for_update().select_related(
-        "location", "location__zone", "location__zone__warehouse",
-    ).filter(pk=receipt_id).first()
+def confirm_finished_goods_receipt(*, receipt_id, actor_employee, request, confirmation):
+    receipt = FinishedGoodsReceipt.objects.select_for_update().filter(pk=receipt_id).first()
     if receipt is None:
         raise FinishedGoodsReceipt.DoesNotExist
     if receipt.status == FinishedGoodsReceiptStatus.CONFIRMED:
+        if (confirmation.get("location_id", receipt.location_id) != receipt.location_id
+                or confirmation.get("quantity_per_box", receipt.quantity_per_box) != receipt.quantity_per_box):
+            raise Conflict("该单据已确认入库，请刷新核对实际库位与包装。")
         return receipt, True
     if receipt.status != FinishedGoodsReceiptStatus.PENDING:
         raise Conflict("当前成品入库单状态不能确认。")
-    location = lock_finished_goods_locations([receipt.location_id]).get(str(receipt.location_id))
+    location_id = confirmation.get("location_id", receipt.location_id)
+    if not location_id:
+        raise ValidationError({"location_id": "请选择成品入库库位。"})
+    if confirmation or request.headers.get("If-Match"):
+        from apps.core.api.concurrency import require_matching_etag
+        require_matching_etag(request, receipt)
+    location = lock_finished_goods_locations([location_id]).get(str(location_id))
     if location is None:
         raise ValidationError({"location_id": "入库库位不存在。"})
     _validate_finished_goods_location(location)
+    quantity_per_box = confirmation.get("quantity_per_box", receipt.quantity_per_box)
+    box_count, tail_quantity, occupied_box_slots = packaging_values(receipt.received_quantity, quantity_per_box)
     occupied_now = FinishedGoodsReceipt.objects.filter(
         location=location, status=FinishedGoodsReceiptStatus.CONFIRMED, remaining_quantity__gt=0,
     ).exclude(pk=receipt.pk).aggregate(total=Sum("remaining_box_slots"))["total"] or 0
     if (
-        receipt.occupied_box_slots is not None
+        occupied_box_slots is not None
         and location.capacity_box_slots is not None
-        and occupied_now + receipt.occupied_box_slots > location.capacity_box_slots
+        and occupied_now + occupied_box_slots > location.capacity_box_slots
     ):
         raise ValidationError({"receipt": f"库位剩余 {location.capacity_box_slots - occupied_now} 个箱位，无法确认本次入库。"})
+    receipt.location = location
+    receipt.quantity_per_box = quantity_per_box
+    receipt.box_count = box_count
+    receipt.tail_quantity = tail_quantity
+    receipt.occupied_box_slots = occupied_box_slots
     receipt.status = FinishedGoodsReceiptStatus.CONFIRMED
     receipt.remaining_quantity = receipt.received_quantity
     receipt.remaining_box_slots = receipt.occupied_box_slots
     receipt.confirmed_by_employee = actor_employee
     receipt.confirmed_at = timezone.now()
-    receipt.save(update_fields=["status", "remaining_quantity", "remaining_box_slots", "confirmed_by_employee", "confirmed_at", "updated_at"])
+    receipt.save(update_fields=[
+        "location", "quantity_per_box", "box_count", "tail_quantity", "occupied_box_slots", "status",
+        "remaining_quantity", "remaining_box_slots", "confirmed_by_employee", "confirmed_at", "updated_at",
+    ])
     write_audit_log(
         object_type="FINISHED_GOODS_RECEIPT", object_id=receipt.pk, action="CONFIRMED",
         context_type="PRODUCTION_TASK", context_id=receipt.production_task_product.production_task_id,
@@ -553,6 +578,9 @@ def create_material_inbound(*, inbound_date, remark, items, actor_employee, requ
 
     stock_mode = new_stock_mode()
     line_ids = sorted({item["purchase_order_line_id"] for item in items}, key=str)
+    if stock_mode == "PUBLIC_V2" and not sample_direct:
+        task_ids = PurchaseOrderLine.objects.filter(pk__in=line_ids).values_list("purchase_order__production_task_id", flat=True)
+        list(ProductionTask.objects.select_for_update(of=("self",)).filter(pk__in=task_ids).order_by("id"))
     # 与采购完成、品质确认统一先锁采购单，避免并发时读到过期状态。
     order_ids = PurchaseOrderLine.objects.filter(pk__in=line_ids).values_list("purchase_order_id", flat=True)
     list(PurchaseOrder.objects.select_for_update().filter(pk__in=order_ids).order_by("id"))
@@ -569,7 +597,28 @@ def create_material_inbound(*, inbound_date, remark, items, actor_employee, requ
         raise ValidationError({"items": "部分采购明细不存在。"})
     if any((line.purchase_order.source_type == 'SAMPLE') != sample_direct for line in locked_lines):
         raise Conflict('样品采购请使用全部入库；普通采购仍须收货并完成品质确认。')
-    receipt_section = "" if sample_direct else resolve_receiving_section(request, locked_lines, material_section)
+    purchase_order_ids = {line.purchase_order_id for line in locked_lines}
+    if len(purchase_order_ids) != 1:
+        raise ValidationError({"items": "一次仓库收货只能选择同一张采购单的明细。"})
+    purchase_order_id = purchase_order_ids.pop()
+    request_fingerprint = None
+    existing = None
+    if client_request_id and not sample_direct:
+        lock_manual_request(client_request_id)
+        original = inbound_request_snapshot(inbound_date=inbound_date, remark=remark, items=items)
+        request_fingerprint = sha256(json.dumps(original, sort_keys=True).encode()).hexdigest()
+        existing = MaterialInbound.objects.filter(client_request_id=client_request_id).first()
+    receipt_section = "" if sample_direct else resolve_receiving_section(
+        request, locked_lines, material_section, previous_section=existing.material_section if existing else None,
+    )
+    if existing:
+        if (existing.purchase_order_id == purchase_order_id and existing.received_by_employee_id == actor_employee.pk
+            and existing.material_section == receipt_section and AuditLog.objects.filter(
+                object_type="MATERIAL_INBOUND", object_id=existing.pk, action="SUBMITTED_FOR_QUALITY",
+                after_data__request_fingerprint=request_fingerprint,
+            ).exists()):
+            return existing
+        raise Conflict("同一提交标识已被使用，请从采购单的收货明细核对本批收货。")
     line_map = {line.pk: line for line in locked_lines}
     existing_identity_rows = list(
         MaterialInboundLine.objects.filter(
@@ -584,10 +633,6 @@ def create_material_inbound(*, inbound_date, remark, items, actor_employee, requ
         .filter(purchase_order_line_id__in=line_ids)
         .order_by("id")
     )
-    purchase_order_ids = {line.purchase_order_id for line in locked_lines}
-    if len(purchase_order_ids) != 1:
-        raise ValidationError({"items": "一次仓库收货只能选择同一张采购单的明细。"})
-
     zone_ids = sorted({item["zone_id"] for item in items}, key=str)
     lock_public_stock_locations(zone_ids)
     zones = list(
@@ -719,7 +764,7 @@ def create_material_inbound(*, inbound_date, remark, items, actor_employee, requ
     inbound = MaterialInbound.objects.create(
         stock_mode=stock_mode,
         inbound_number=next_business_number("MATERIAL_INBOUND", business_date=inbound_date),
-        purchase_order_id=purchase_order_ids.pop(),
+        purchase_order_id=purchase_order_id,
         inbound_date=inbound_date,
         material_section=receipt_section,
         status=MaterialInboundStatus.CONFIRMED if sample_direct else MaterialInboundStatus.PENDING_QUALITY,
@@ -731,11 +776,18 @@ def create_material_inbound(*, inbound_date, remark, items, actor_employee, requ
     for item in items:
         line = line_map[item["purchase_order_line_id"]]
         raw_material = purchase_materials[line.pk]
+        pipe_values = {key: value for key, value in item['_pipe_values'].items() if key != 'raw_material_information'}
+        if not sample_direct:
+            pipe_values["calculation_snapshot"] = {
+                **pipe_values.get("calculation_snapshot", {}),
+                "purchase_receipt_expected_quantity": str(expected_values[line.pk]),
+                **({"purchase_receipt_ordered_roots": line.actual_bar_count} if line.pk in root_lines else {}),
+            }
         created.append(
             MaterialInboundLine.objects.create(
                 inbound=inbound,
                 purchase_order_line=line,
-                **{key: value for key, value in item.get('_pipe_values', {}).items() if key != 'raw_material_information'},
+                **pipe_values,
                 raw_material_information=raw_material,
                 zone=zone_map[item["zone_id"]],
                 location=location_map.get(item.get("location_id")),
@@ -763,6 +815,13 @@ def create_material_inbound(*, inbound_date, remark, items, actor_employee, requ
                 material_pinyin_search=build_pinyin_search(_material_search_text(line)),
             )
         )
+    if not sample_direct and locked_lines[0].purchase_order.source_type == "PRODUCTION":
+        from apps.finance.purchase_payable_services import create_payables_for_inbound
+
+        for line in sorted(created, key=lambda row: (str(row.raw_material_information_id), str(row.zone_id), str(row.pk))):
+            credit_confirmed_inbound_line(line=line, actor_employee=actor_employee, on_receipt=True)
+        create_payables_for_inbound(inbound_id=inbound.pk, actor_employee=actor_employee, request=request, on_receipt=True)
+
     write_audit_log(
         object_type="MATERIAL_INBOUND",
         object_id=inbound.pk,
@@ -774,6 +833,7 @@ def create_material_inbound(*, inbound_date, remark, items, actor_employee, requ
             "material_section": inbound.material_section,
             "line_count": len(created),
             "total_quantity": str(sum((line.received_quantity for line in created), Decimal("0"))),
+            **({"request_fingerprint": request_fingerprint} if request_fingerprint else {}),
         },
         request=request,
     )
@@ -831,7 +891,7 @@ def create_manual_material_inbound(*, client_request_id, inbound_date, remark, i
     """登记无采购单来源的额外材料，并直接作为已确认库存入账。"""
     stock_mode = new_stock_mode()
     items = [dict(item) for item in items]
-    original_request = manual_request_snapshot(inbound_date=inbound_date, remark=remark, items=items)
+    original_request = inbound_request_snapshot(inbound_date=inbound_date, remark=remark, items=items)
     lock_manual_request(client_request_id)
     for item in items:
         if bool(item.get("raw_material_id")) == bool(item.get("material_catalog_id")):
@@ -1121,6 +1181,7 @@ def confirm_material_quality(*, inbound_id, items, actor_employee, request):
         .order_by("id")
     )
     locked_lines = [line for line in locked_purchase_lines if line.inbound_id == inbound.pk]
+    stock_credits = posted_purchase_receipt_lines(inbound)
     line_map = {line.pk: line for line in locked_lines}
     input_ids = [item["line_id"] for item in items]
     if len(input_ids) != len(set(input_ids)):
@@ -1135,8 +1196,10 @@ def confirm_material_quality(*, inbound_id, items, actor_employee, request):
                 raise Conflict("入库库区或仓库已停用，请先核对库区状态。")
 
     prepared = []
+    production = candidate_inbound.purchase_order_id and candidate_inbound.purchase_order.source_type == "PRODUCTION"
     for item in items:
         line = line_map[item["line_id"]]
+        validate_posted_receipt_identity(line, stock_credits.get(line.pk))
         expected_received = line.received_bar_count if is_root_receipt(line) else (
             line.received_weight_kg
             if line.source_unit_text_snapshot in {"KG", "kg", "千克"} and line.received_weight_kg is not None
@@ -1144,7 +1207,7 @@ def confirm_material_quality(*, inbound_id, items, actor_employee, request):
         )
         if item["expected_received_quantity"] != expected_received:
             raise Conflict(f"第 {line.purchase_order_line.line_number} 行到货数量已变化，请刷新后重试。")
-        return_quantity = quality_pipe_quantities(line, item)
+        return_quantity = quality_pipe_quantities(line, item, production=production)
         if return_quantity < 0 or return_quantity > line.received_quantity:
             raise ValidationError({"items": f"退货数量不能超过到货数量 {line.received_quantity}。"})
         accepted_quantity = line.received_quantity - return_quantity
@@ -1185,17 +1248,27 @@ def confirm_material_quality(*, inbound_id, items, actor_employee, request):
     inbound.quality_confirmed_by_employee = actor_employee
     inbound.quality_confirmed_at = timezone.now()
     inbound.save(update_fields=["status", "quality_confirmed_by_employee", "quality_confirmed_at", "updated_at"])
-    generate_quality_returns(inbound=inbound, lines=locked_lines, actor_employee=actor_employee, request=request)
+    returns = generate_quality_returns(inbound=inbound, lines=locked_lines, actor_employee=actor_employee, request=request)
+    for returned in returns:
+        credit = stock_credits.get(returned.inbound_line_id)
+        if credit is not None:
+            debit_quality_return(return_line=returned, receipt_credit=credit, actor_employee=actor_employee)
     if inbound.purchase_order_id:
-        from apps.finance.purchase_payable_services import create_payables_for_inbound
-        create_payables_for_inbound(inbound_id=inbound.pk, actor_employee=actor_employee, request=request)
+        from apps.finance.purchase_payable_services import create_payables_for_inbound, reconcile_receipt_payables
+
+        if stock_credits:
+            reconcile_receipt_payables(inbound=inbound, actor_employee=actor_employee, request=request)
+        else:
+            create_payables_for_inbound(inbound_id=inbound.pk, actor_employee=actor_employee, request=request)
     binding_by_line = {binding.purchase_order_line_id: binding for binding in bindings}
     for line in sorted(
         locked_lines,
         key=lambda item: (str(item.raw_material_information_id), str(item.zone_id), str(item.pk)),
     ):
-        if line.accepted_quantity > 0 or ((line.calculation_snapshot or {}).get("measurement_kind") == "HARDWARE_WEIGHT"
-                and line.accepted_weight_kg is not None and line.accepted_weight_kg > 0):
+        if line.pk not in stock_credits and (line.accepted_quantity > 0 or (
+            (line.calculation_snapshot or {}).get("measurement_kind") == "HARDWARE_WEIGHT"
+            and line.accepted_weight_kg is not None and line.accepted_weight_kg > 0
+        )):
             credit_confirmed_inbound_line(line=line, actor_employee=actor_employee)
         binding = binding_by_line.get(line.purchase_order_line_id)
         if binding and line.accepted_quantity > 0:

@@ -4,24 +4,30 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElDropdownItem } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkshopPlanListView from './WorkshopPlanListView.vue'
+import AssemblyFinishedReceiptDialog from '@/views/inventory/AssemblyFinishedReceiptDialog.vue'
 
-const api = vi.hoisted(() => ({ items: vi.fn(), wages: vi.fn(), push: vi.fn() }))
+const api = vi.hoisted(() => ({ items: vi.fn(), categories: vi.fn(), wages: vi.fn(), training: vi.fn(), push: vi.fn(), replace: vi.fn() }))
 const state = vi.hoisted(() => ({
   route: { name: 'workshop-metalworking-plan', query: {} },
+  superuser: false,
   permissions: new Set<string>(),
 }))
-vi.mock('@/api/productionScheduling', () => ({ fetchScheduleItems: api.items }))
+vi.mock('@/api/productionScheduling', () => ({ fetchScheduleItems: api.items, fetchSchedulePlanCategories: api.categories }))
 vi.mock('@/api/workshopReporting', () => ({ fetchPlanWageStatuses: api.wages }))
-vi.mock('vue-router', () => ({ useRoute: () => state.route, useRouter: () => ({ push: api.push }) }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 7, is_superuser: false }, initialized: true, identityReady: true, identityGeneration: 0, identityRequestGeneration: 0, hasPermission: (code: string) => state.permissions.has(code) }) }))
+vi.mock('@/api/workshopTraining', () => ({ workshopTrainingAvailable: api.training }))
+vi.mock('vue-router', () => ({ useRoute: () => state.route, useRouter: () => ({ push: api.push, replace: api.replace }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 7, is_superuser: state.superuser }, initialized: true, identityReady: true, identityGeneration: 0, identityRequestGeneration: 0, hasPermission: (code: string) => state.permissions.has(code) }) }))
 
 const wrappers: ReturnType<typeof mount>[] = []
 beforeEach(() => {
   vi.clearAllMocks()
   sessionStorage.clear()
   state.route.name = 'workshop-metalworking-plan'
+  state.superuser = false
+  api.training.mockResolvedValue(false)
   state.permissions = new Set(['inventory.add_finishedgoodsreceipt', 'inventory.add_internalsemifinishedreceipt', 'inventory.view_internalsemifinishedreceipt'])
   api.wages.mockResolvedValue([])
+  api.categories.mockResolvedValue(['METAL', 'CUTTING', 'SEWING', 'ASSEMBLY'])
 })
 afterEach(() => {
   wrappers.splice(0).forEach(wrapper => wrapper.unmount())
@@ -35,7 +41,7 @@ async function createPlan(status: string | undefined) {
     production_task_status: status, job_status: 'IN_PROGRESS', job_status_display: '进行中',
   }], meta: { total: 1 } })
   const wrapper = mount(WorkshopPlanListView, { global: {
-    plugins: [ElementPlus], stubs: { WageSchemeDetailDialog: true },
+    plugins: [ElementPlus], stubs: { WageSchemeDetailDialog: true, AssemblyFinishedReceiptDialog: true },
   } })
   wrappers.push(wrapper)
   await flushPromises()
@@ -51,9 +57,18 @@ describe('内部计划入库入口的订单状态', () => {
     const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === (category === 'ASSEMBLY' ? '成品入库' : '半成品入库'))!
     expect(entry.props('disabled')).toBe(false)
     await entry.get('[role="menuitem"]').trigger('click')
-    expect(api.push).toHaveBeenCalledWith({ name: category === 'ASSEMBLY' ? 'assembly-finished-receipt' : 'internal-semi-receipt', query: {
-      schedule_product_id: 'plan-1', ...(category === 'ASSEMBLY' ? {} : { plan_category: category }),
-    } })
+    if (category === 'ASSEMBLY') {
+      const dialog = wrapper.getComponent(AssemblyFinishedReceiptDialog)
+      expect(dialog.props('scheduleProductId')).toBe('plan-1')
+      expect(api.push).not.toHaveBeenCalled()
+      dialog.vm.$emit('closed')
+      await flushPromises()
+      expect(wrapper.findComponent(AssemblyFinishedReceiptDialog).exists()).toBe(false)
+    } else {
+      expect(api.push).toHaveBeenCalledWith({
+        name: 'internal-semi-receipt', query: { schedule_product_id: 'plan-1', plan_category: category },
+      })
+    }
   })
 
   it.each(['READY', 'COMPLETED', 'PAUSED', 'CANCELLED', undefined])('任务状态 %s 即使作业显示进行中也不能新入库', async status => {
@@ -71,6 +86,7 @@ describe('内部计划入库入口的订单状态', () => {
     const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === '成品入库')!
     expect(entry.props('disabled')).toBe(true)
     await entry.get('[role="menuitem"]').trigger('click')
+    expect(wrapper.findComponent(AssemblyFinishedReceiptDialog).exists()).toBe(false)
     expect(api.push).not.toHaveBeenCalled()
   })
 
@@ -83,7 +99,10 @@ describe('内部计划入库入口的订单状态', () => {
     const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === (category === 'ASSEMBLY' ? '成品入库' : '半成品入库'))!
     expect(entry.props('disabled')).toBe(false)
     await entry.get('[role="menuitem"]').trigger('click')
-    expect(api.push).toHaveBeenCalledOnce()
+    if (category === 'ASSEMBLY') {
+      expect(wrapper.getComponent(AssemblyFinishedReceiptDialog).props('scheduleProductId')).toBe('plan-1')
+      expect(api.push).not.toHaveBeenCalled()
+    } else expect(api.push).toHaveBeenCalledOnce()
     expect(sessionStorage.getItem(key)).toBe(saved)
   })
 
@@ -120,7 +139,53 @@ describe('内部计划入库入口的订单状态', () => {
   })
 })
 
+describe('作业计划的新手引导', () => {
+  it.each([
+    ['workshop-metalworking-plan', 'METAL'], ['workshop-cutting-plan', 'SEWING'],
+    ['workshop-sewing-plan', 'SEWING'], ['workshop-assembly-plan', 'ASSEMBLY'],
+  ])('管理员可从 %s 的标题旁直接进入本车间练习', async (route, workshop) => {
+    state.route.name = route
+    state.superuser = true
+    api.training.mockResolvedValue(true)
+    const view = await createPlan('IN_PRODUCTION')
+    const buttons = view.get('.erp-list-heading').findAll('button')
+    expect(buttons.map(button => button.text())).toEqual(['员工派工', '新手引导'])
+    expect(api.training).toHaveBeenCalledWith(expect.any(AbortSignal), workshop)
+    await buttons[1]!.trigger('click')
+    expect(api.push).toHaveBeenCalledWith({ name: 'workshop-training-data', query: { workshop, device: 'desktop' } })
+  })
+  it('当前车间未开通时隐藏入口', async () => {
+    const view = await createPlan('IN_PRODUCTION')
+    expect(view.get('.erp-list-heading').text()).not.toContain('新手引导')
+  })
+})
+
 describe('内部作业计划报工记录入口', () => {
+  it('只有入库权限的员工看不到员工派工入口', async () => {
+    const view = await createPlan('IN_PRODUCTION')
+    expect(view.get('.erp-list-heading').findAll('button').some(button => button.text() === '员工派工')).toBe(false)
+  })
+
+  it('金工只显示金工，车缝主管在裁剪和车缝之间切换', async () => {
+    api.categories.mockResolvedValueOnce(['METAL'])
+    const metal = await createPlan('IN_PRODUCTION')
+    expect(metal.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['金工计划'])
+    state.route.name = 'workshop-cutting-plan'
+    api.categories.mockResolvedValueOnce(['CUTTING', 'SEWING'])
+    const sewing = await createPlan('IN_PRODUCTION')
+    expect(sewing.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['裁剪计划', '车缝计划'])
+    await sewing.findAll('[role="tab"]')[1]!.trigger('click')
+    expect(api.push).toHaveBeenCalledWith({ name: 'workshop-sewing-plan', query: {} })
+  })
+
+  it('车缝主管从默认金工入口自动打开裁剪计划', async () => {
+    api.categories.mockResolvedValueOnce(['CUTTING', 'SEWING'])
+    const wrapper = mount(WorkshopPlanListView, { global: { plugins: [ElementPlus], stubs: { WageSchemeDetailDialog: true } } })
+    wrappers.push(wrapper)
+    await flushPromises()
+    expect(api.replace).toHaveBeenCalledWith({ name: 'workshop-cutting-plan', query: {} })
+    expect(api.items).not.toHaveBeenCalled()
+  })
   it('四个计划共用的操作菜单包含按排产产品查看报工记录的入口', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/views/workshop/WorkshopPlanListView.vue'),

@@ -18,6 +18,8 @@ import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import type { SupplierPurchaseSheet } from '@/types/purchaseOrder'
 
+type ApiError = { response?: { data?: { error?: { message?: string; field_errors?: Record<string, string[]> }; detail?: string } } }
+
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
@@ -64,7 +66,7 @@ function money(value: string | null): string {
 }
 
 function apiErrorMessage(error: unknown, fallback: string): string {
-  const response = (error as { response?: { data?: { error?: { message?: string; field_errors?: Record<string, string[]> }; detail?: string } } })?.response
+  const response = (error as ApiError)?.response
   const fieldError = response?.data?.error?.field_errors ? Object.values(response.data.error.field_errors).flat()[0] : ''
   return fieldError || response?.data?.error?.message || response?.data?.detail || (error instanceof Error && !response ? error.message : '') || fallback
 }
@@ -186,6 +188,17 @@ async function confirmBatchPublish(): Promise<void> {
     await load()
   } catch (error) {
     publishError.value = apiErrorMessage(error, '批量发布失败，请检查采购表内容后重试。')
+    const fields = (error as ApiError)?.response?.data?.error?.field_errors
+    if (packaging.value && fields?.ids?.length) {
+      publishConfirmVisible.value = false
+      pendingPublishIds.value = []
+      await load()
+      ElMessage.warning({
+        message: loadError.value ? publishError.value : `${publishError.value}列表已刷新，请重新勾选草稿采购表。`,
+        showClose: true,
+        duration: 6000,
+      })
+    }
   } finally {
     publishing.value = false
   }
@@ -225,8 +238,10 @@ onMounted(() => {
       <div class="erp-list-table-frame">
       <ElTable ref="tableRef" v-loading="loading" :data="rows" height="100%" row-key="id" @selection-change="selected = $event">
         <ElTableColumn type="selection" width="46" align="center" header-align="center" :selectable="() => !busy && !loading" />
+        <ElTableColumn label="任务/打样单号" width="110" show-overflow-tooltip>
+          <template #default="{ row }"><strong>{{ (row.content_snapshot?.order?.source_type === 'SAMPLE' ? row.content_snapshot.order.source_number : row.production_task_number || row.content_snapshot?.order?.production_task_number) || '—' }}</strong></template>
+        </ElTableColumn>
         <ElTableColumn prop="sheet_number" label="采购表编号" width="152" show-overflow-tooltip />
-        <ElTableColumn label="订单来源" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.content_snapshot?.order?.source_type === 'SAMPLE' ? row.content_snapshot.order.source_number : (row.production_task_number || row.sales_order_number || '—') }}</template></ElTableColumn>
         <ElTableColumn label="采购批次" width="96"><template #default="{ row }">{{ row.purchase_batch_number == null ? '—' : `第 ${row.purchase_batch_number} 批` }}</template></ElTableColumn>
         <ElTableColumn prop="supplier_name_snapshot" label="供应商" min-width="200" show-overflow-tooltip />
         <ElTableColumn prop="template_name" label="模板" width="126" show-overflow-tooltip />

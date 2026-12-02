@@ -1,6 +1,10 @@
 import axios from 'axios'
 
+const training = typeof window === 'undefined' ? undefined
+  : (window as Window & { __HQ_TRAINING__?: { csrfCookieName: string } }).__HQ_TRAINING__
+
 function resolveApiBaseUrl(): string {
+  if (training) return window.location.origin
   const configuredUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
 
   if (configuredUrl === 'same-origin' && typeof window !== 'undefined') {
@@ -25,7 +29,7 @@ export const apiClient = axios.create({
   timeout: 5000,
   withCredentials: true,
   withXSRFToken: true,
-  xsrfCookieName: 'csrftoken',
+  xsrfCookieName: training?.csrfCookieName || 'csrftoken',
   xsrfHeaderName: 'X-CSRFToken',
   headers: {
     Accept: 'application/json',

@@ -4,9 +4,7 @@ import hashlib
 import json
 import re
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
-from pathlib import Path
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
@@ -19,7 +17,7 @@ from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.core.numbering import next_business_number
-from apps.files.models import BusinessFile
+from apps.files.cleanup import release_file_after_commit
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct, ProductionTaskStatus
 from apps.products.material_identity import resolve_bom_line_raw_material, lock_bom_line_material_identities
 from apps.reference_data.models import Currency, ReferenceStatus
@@ -1364,10 +1362,18 @@ def delete_purchase_order(*, order_id, allowed_task_ids, actor_employee, request
     ).exists():
         raise Conflict("该采购订单已经产生材料入库记录，不能删除。")
 
-    order_with_lines = purchase_orders_with_context().get(pk=order.pk)
-    before = purchase_order_snapshot(order_with_lines)
+    before = {
+        "order_number": order.order_number, "status": order.status, "batch_number": order.batch_number,
+        "purchase_group_id": str(order.purchase_group_id) if order.purchase_group_id else None,
+        "line_count": order.lines.count(),
+    }
+    if order.sample_procurement_request_id:
+        before["lines"] = [
+            {"purchase_order_line_id": str(pk), "sample_line_key": str(key) if key else None,
+             "source_bom_line_id": str(bom_line) if bom_line else None}
+            for pk, key, bom_line in order.lines.values_list("pk", "sample_material_source__line_key", "source_bom_line_id_snapshot")
+        ]
     order_id_value = order.pk
-    production_task_id = order.production_task_id
 
     sheets = list(
         SupplierPurchaseSheet.objects.select_for_update()
@@ -1378,20 +1384,9 @@ def delete_purchase_order(*, order_id, allowed_task_ids, actor_employee, request
         raise Conflict("该采购订单生成的供应商采购表已关联采购申请分配，不能删除。")
 
     if order.batch_request_id:
-        # 新批次保留幂等请求和序号，避免删除后重放同一请求重新下单。
         require_matching_etag(request, order)
-        now = timezone.now()
-        order.archived_at = now
-        order.archived_by_employee = actor_employee
-        order.archive_reason = "删除未入库采购批次"
-        order.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "updated_at"])
-        SupplierPurchaseSheet.objects.filter(pk__in=[sheet.pk for sheet in sheets]).update(
-            archived_at=now, archived_by_employee=actor_employee, archive_reason="采购批次已删除", updated_at=now,
-        )
-        refresh_batch_demand_version(order.purchase_group_id)
-        write_audit_log(object_type="PURCHASE_ORDER", object_id=order.pk, **purchase_order_audit_context(order),
-                        action="ARCHIVED", actor_employee=actor_employee, before_data=before, request=request)
-        return
+        before["batch_request_id"] = str(order.batch_request_id)
+        before["batch_session_id"] = str(order.batch_session_id) if order.batch_session_id else None
 
     sheet_ids = [sheet.pk for sheet in sheets]
     business_file_ids = {sheet.pdf_file_id for sheet in sheets if sheet.pdf_file_id}
@@ -1432,37 +1427,18 @@ def delete_purchase_order(*, order_id, allowed_task_ids, actor_employee, request
         )
 
     if sheet_ids:
-        SupplierPurchaseSheet.objects.filter(pk__in=sheet_ids).delete()
-
-    storage_paths = []
-    for business_file in BusinessFile.objects.select_for_update().filter(pk__in=business_file_ids):
-        has_references = any(
-            relation.related_model._base_manager.filter(
-                **{relation.field.name: business_file.pk}
-            ).exists()
-            for relation in business_file._meta.related_objects
-        )
-        if has_references:
-            continue
-        media_root = Path(settings.MEDIA_ROOT).resolve()
-        storage_path = (media_root / business_file.storage_key).resolve()
         try:
-            storage_path.relative_to(media_root)
-        except ValueError:
-            storage_path = None
-        if storage_path == media_root:
-            storage_path = None
-        try:
-            business_file.delete()
-        except ProtectedError:
-            continue
-        if storage_path is not None:
-            storage_paths.append(storage_path)
+            SupplierPurchaseSheet.objects.filter(pk__in=sheet_ids).delete()
+        except ProtectedError as exc:
+            raise Conflict("采购表已有关联业务单据，不能删除采购订单。") from exc
 
-    before["deleted_supplier_purchase_sheets"] = sheet_snapshots
+    before["deleted_sheet_count"] = len(sheet_snapshots)
     from apps.samples.models import SampleMaterialPurchaseSource
     SampleMaterialPurchaseSource.objects.filter(purchase_order_line__purchase_order=order).delete()
-    order.delete()
+    try:
+        order.delete()
+    except ProtectedError as exc:
+        raise Conflict("采购订单或明细已被其他业务记录引用，不能删除。") from exc
     refresh_batch_demand_version(order.purchase_group_id)
     write_audit_log(
         object_type="PURCHASE_ORDER",
@@ -1474,15 +1450,8 @@ def delete_purchase_order(*, order_id, allowed_task_ids, actor_employee, request
         request=request,
     )
 
-    def remove_files_after_commit():
-        for storage_path in storage_paths:
-            try:
-                storage_path.unlink(missing_ok=True)
-            except OSError:
-                # 数据库删除已经提交；磁盘清理失败交由运维处理，避免返回假失败。
-                pass
-
-    transaction.on_commit(remove_files_after_commit)
+    for file_id in business_file_ids:
+        release_file_after_commit(file_id)
 
 
 # 兼容已经使用旧函数名的内部调用；新页面和新接口统一使用“确认”。

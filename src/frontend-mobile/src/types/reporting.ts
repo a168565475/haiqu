@@ -1,3 +1,5 @@
+import type { CuttingGroupComponent } from './wageSchemes'
+
 export interface ReportingScope {
   schedule_product_id: string
   plan_category: 'METAL' | 'CUTTING' | 'SEWING' | 'ASSEMBLY'
@@ -37,6 +39,8 @@ export interface ReportingContext {
   employees: ReportingOption[]
 }
 
+export interface AssignedReportEmployee { workshop_employee_id: string; production_line: number | null }
+
 export interface ReportingSchemeLine {
   id: string
   work_item_id: string
@@ -48,6 +52,9 @@ export interface ReportingSchemeLine {
   required_quantity: string | null
   cumulative_quantity: string
   declared_price: string
+  cutting_components?: CuttingGroupComponent[]
+  assigned_employees?: AssignedReportEmployee[]
+  last_employees?: AssignedReportEmployee[]
   status: 'ACTIVE' | 'VOID'
 }
 
@@ -78,6 +85,7 @@ export interface ReportBusinessPayload {
   scheme_revision: number
   confirm_plan_completion: boolean
   lines: Array<Omit<ReportEntry, 'key'>>
+  assignment_changes?: { scheme_line_id: string; previous: AssignedReportEmployee[]; selected: AssignedReportEmployee[] }[]
 }
 
 export interface CreateReportPayload extends ReportBusinessPayload {

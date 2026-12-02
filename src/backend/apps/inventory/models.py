@@ -33,15 +33,30 @@ class PurchaseInboundSection(models.TextChoices):
     B = "B", "B区"
     C = "C", "C区"
     D = "D", "包材"
+    TUBE = "T", "管材"
+    FABRIC = "F", "布面"
+    HARDWARE = "H", "五金"
+    PLASTIC = "P", "塑料件"
+    AUXILIARY = "U", "辅料"
+    PACKAGING = "K", "包材"
 
 
+_MATERIAL_SECTION_CHOICES = tuple(section for section in PurchaseInboundSection if len(section.name) > 1)
+PURCHASE_RECEIVING_SECTION_NAMES = {section.name: section.label for section in _MATERIAL_SECTION_CHOICES}
+PURCHASE_RECEIVING_SECTION_CODES = {section.name: section.value for section in _MATERIAL_SECTION_CHOICES}
+_MATERIAL_SECTION_KEYS = {section.value: section.name for section in _MATERIAL_SECTION_CHOICES}
 PURCHASE_INBOUND_SECTION_NAMES = {
     PurchaseInboundSection.A: "管材",
     PurchaseInboundSection.B: "五金件、塑料件",
     PurchaseInboundSection.C: "面料、辅料",
     PurchaseInboundSection.D: "包材",
+    **PURCHASE_RECEIVING_SECTION_NAMES,
 }
 LEGACY_PACKAGING_RECEIPT_NAME = "五金件、塑料件、包材（历史）"
+
+
+def purchase_receipt_section_key(code):
+    return _MATERIAL_SECTION_KEYS.get(code, code)
 
 
 class MaterialTransferDirection(models.TextChoices):
@@ -181,7 +196,9 @@ class FinishedGoodsReceipt(TimeStampedModel):
         on_delete=models.PROTECT,
         related_name="finished_goods_receipt",
     )
-    location = models.ForeignKey(WarehouseLocation, on_delete=models.PROTECT, related_name="finished_goods_receipts")
+    location = models.ForeignKey(
+        WarehouseLocation, null=True, blank=True, on_delete=models.PROTECT, related_name="finished_goods_receipts",
+    )
     supplier = models.ForeignKey(
         "procurement.Supplier", null=True, blank=True, on_delete=models.PROTECT, related_name="finished_goods_receipts"
     )
@@ -235,6 +252,10 @@ class FinishedGoodsReceipt(TimeStampedModel):
             models.CheckConstraint(
                 condition=Q(status__in=FinishedGoodsReceiptStatus.values),
                 name="inv_receipt_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(location__isnull=False) | Q(status="PENDING", source_type="PRODUCTION_ORDER"),
+                name="inv_receipt_confirmed_location",
             ),
             models.CheckConstraint(condition=Q(received_quantity__gt=0), name="inv_receipt_qty_positive"),
             models.CheckConstraint(
@@ -346,10 +367,14 @@ class MaterialInbound(TimeStampedModel):
     quality_confirmed_at = models.DateTimeField(null=True, blank=True)
 
     @property
+    def material_section_key(self):
+        return purchase_receipt_section_key(self.material_section)
+
+    @property
     def material_section_display(self):
         if getattr(self, "has_legacy_packaging", False):
             return LEGACY_PACKAGING_RECEIPT_NAME
-        return PURCHASE_INBOUND_SECTION_NAMES.get(self.material_section, "")
+        return PURCHASE_INBOUND_SECTION_NAMES.get(self.material_section_key, "")
 
     class Meta:
         db_table = "inventory_material_inbound"
@@ -629,6 +654,13 @@ class MaterialStockBalance(TimeStampedModel):
         ]
 
 
+PURCHASE_RETURN_WEIGHT_ONLY = Q(
+    quantity=0, direction="OUT", source_type="PURCHASE_RETURN",
+    snapshot__has_key="measurement_kind", snapshot__measurement_kind__isnull=False,
+    snapshot__measurement_kind="HARDWARE_WEIGHT", weight_quantity__isnull=False, weight_quantity__gt=0,
+)
+
+
 class MaterialStockMovement(TimeStampedModel):
     meter_quantity = models.DecimalField(max_digits=23, decimal_places=3, null=True, blank=True)
     before_meter_quantity = models.DecimalField(max_digits=23, decimal_places=3, null=True, blank=True)
@@ -694,7 +726,8 @@ class MaterialStockMovement(TimeStampedModel):
             ),
             models.CheckConstraint(condition=Q(quantity__gt=0) | Q(quantity=0, direction="IN", source_type="MATERIAL_INBOUND",
                 snapshot__has_key="measurement_kind", snapshot__measurement_kind__isnull=False, snapshot__measurement_kind="HARDWARE_WEIGHT",
-                weight_quantity__isnull=False, weight_quantity__gt=0), name="inv_mat_movement_qty_positive"),
+                weight_quantity__isnull=False, weight_quantity__gt=0) | PURCHASE_RETURN_WEIGHT_ONLY,
+                name="inv_mat_movement_qty_positive"),
             models.CheckConstraint(
                 condition=Q(direction__in=MaterialStockDirection.values),
                 name="inv_mat_movement_direction_valid",
@@ -935,7 +968,7 @@ class PublicStockMovement(TimeStampedModel):
                                        stock_kind_snapshot__in=["CATALOG_RAW", "CATALOG_SEMI"],
                                        snapshot__has_key="measurement_kind", snapshot__measurement_kind__isnull=False,
                                        snapshot__measurement_kind="HARDWARE_WEIGHT",
-                                       weight_quantity__isnull=False, weight_quantity__gt=0))
+                                       weight_quantity__isnull=False, weight_quantity__gt=0) | PURCHASE_RETURN_WEIGHT_ONLY)
                                    & Q(before_quantity__gte=0) & Q(after_quantity__gte=0)
                                    & (Q(stock_kind_snapshot__in=["CATALOG_RAW", "CATALOG_SEMI"])
                                       | (Q(quantity=Floor(F("quantity"))) & Q(before_quantity=Floor(F("before_quantity")))
@@ -989,3 +1022,4 @@ class PublicStockCutoverControl(TimeStampedModel):
 from .internal_receipt_models import (InternalReceiptStatus, InternalSemiFinishedReceipt,
                                       InternalSemiFinishedReceiptLine)  # noqa: F401,E402
 from .assembly_receipt_models import AssemblyReceiptSource  # noqa: F401,E402
+from .consumable_models import Consumable, ConsumableMovement  # noqa: F401,E402

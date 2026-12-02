@@ -1,4 +1,4 @@
-"""管理对象删除：有历史引用时归档，无引用时物理删除；不级联业务历史。"""
+"""永久删除未被引用的管理对象，保留业务历史与独立审计。"""
 import hashlib
 import json
 
@@ -15,7 +15,7 @@ from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired, 
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.audit.models import AuditLog
-from apps.organizations.models import Employee, OrganizationUnit, RoleProfile
+from apps.organizations.models import Employee, EmployeeOrganizationAssignment, EmployeeRoleAssignment, OrganizationUnit, RoleProfile
 from apps.wecom.models import WeComBinding, OAuthState
 from .models import MaterialSectionGrant, RoleActionGrant, RoleGrantResource
 from .services import require_manager
@@ -29,11 +29,26 @@ KINDS = {
 }
 
 
-def referenced(obj, ignored=()):
+REFERENCE_NAMES = {
+    AuditLog: "审计日志",
+    EmployeeOrganizationAssignment: "员工部门任职记录",
+    EmployeeRoleAssignment: "员工角色任职记录",
+    RoleProfile: "部门角色",
+}
+
+
+def reference_name(obj, ignored=()):
     """连 SET_NULL、隐藏反向关系及无外键 UUID 引用也保留，避免改写历史。"""
     # 先检查常见的审计引用，批量处理导入员工时避免逐人扫描全部业务表。
-    if not isinstance(obj.pk, int) and AuditLog.objects.filter(Q(object_id=obj.pk) | Q(context_id=obj.pk)).exists():
-        return True
+    if not isinstance(obj.pk, int):
+        target_logs = Q(object_id=obj.pk)
+        for model, _, object_type in KINDS.values():
+            if isinstance(obj, model):
+                # 对象自身的维护日志用 UUID 和快照保留，独立于主档。
+                target_logs &= ~Q(object_type=object_type)
+                break
+        if AuditLog.objects.filter(target_logs | Q(context_id=obj.pk)).exists():
+            return "审计日志"
     for relation in obj._meta.get_fields(include_hidden=True):
         if not relation.auto_created or relation.concrete or not (relation.one_to_many or relation.one_to_one):
             continue
@@ -41,10 +56,14 @@ def referenced(obj, ignored=()):
         if model in ignored:
             continue
         if model._base_manager.filter(**{relation.field.attname: obj.pk}).exists():
-            return True
+            if model is OrganizationUnit and relation.field.name == "parent":
+                return "下级部门"
+            return REFERENCE_NAMES.get(model, str(model._meta.verbose_name))
     if isinstance(obj.pk, int):
-        return OAuthState.objects.filter(initiator_user_id=obj.pk).exists()
+        return "企业微信登录授权记录" if OAuthState.objects.filter(initiator_user_id=obj.pk).exists() else ""
     for model in apps.get_models():
+        if model is AuditLog:
+            continue
         fields = [field.name for field in model._meta.concrete_fields
                   if isinstance(field, models.UUIDField) and not field.primary_key]
         if fields:
@@ -52,31 +71,33 @@ def referenced(obj, ignored=()):
             for name in fields:
                 query |= Q(**{name: obj.pk})
             if model._base_manager.filter(query).exists():
-                return True
-    return False
+                return REFERENCE_NAMES.get(model, str(model._meta.verbose_name))
+    return ""
 
 
-def deletion_mode(obj, kind, actor):
+def deletion_block_reason(obj, kind, actor):
     if kind == "employees":
         if obj.pk == actor.pk:
-            return "ARCHIVE"
+            return "不能删除当前登录员工。"
         binding = WeComBinding.objects.filter(employee=obj).first()
-        if binding and referenced(binding):
-            return "ARCHIVE"
-        if referenced(obj, (WeComBinding,)):
-            return "ARCHIVE"
-        if obj.user_id and referenced(obj.user, (Employee,)):
-            return "ARCHIVE"
+        if binding and (name := reference_name(binding)):
+            return f"企业微信绑定已被{name}引用，不能删除。"
+        if name := reference_name(obj, (WeComBinding,)):
+            return f"员工已被{name}引用，不能删除。"
+        if obj.user_id and (name := reference_name(obj.user, (Employee,))):
+            return f"关联账号已被{name}引用，不能删除。"
     elif kind == "roles":
-        if referenced(obj, (RoleActionGrant,)) or obj.auth_group.user_set.exists():
-            return "ARCHIVE"
+        if name := reference_name(obj, (RoleActionGrant,)):
+            return f"角色已被{name}引用，不能删除。"
+        if obj.auth_group.user_set.exists():
+            return "角色仍有关联的账号成员，不能删除。"
         # 角色授权本身可以随误建角色清理，授权被其他对象使用则保留。
         for grant in obj.action_grants.all():
-            if referenced(grant, (RoleGrantResource, MaterialSectionGrant)):
-                return "ARCHIVE"
-    elif referenced(obj):
-        return "ARCHIVE"
-    return "DELETE"
+            if name := reference_name(grant, (RoleGrantResource, MaterialSectionGrant)):
+                return f"角色授权已被{name}引用，不能删除。"
+    elif name := reference_name(obj):
+        return f"部门已被{name}引用，不能删除。"
+    return ""
 
 
 def rows_for(request, kind, items, *, lock=False):
@@ -100,10 +121,10 @@ def rows_for(request, kind, items, *, lock=False):
             raise Conflict("公司根组织不是可删除部门。")
         if kind == "employees" and obj.user_id and lock:
             obj.user = get_user_model().objects.select_for_update().get(pk=obj.user_id)
-        mode = deletion_mode(obj, kind, actor)
+        block_reason = deletion_block_reason(obj, kind, actor)
         rows.append({"id": str(obj.pk), "name": obj.unit_name if kind == "departments" else obj.display_name,
-                     "etag": etag_for_instance(obj), "mode": mode,
-                     "reason": "从列表移除并停止生效，保留历史记录" if mode == "ARCHIVE" else "无历史引用，永久删除",
+                     "etag": etag_for_instance(obj), "mode": "BLOCKED" if block_reason else "DELETE",
+                     "reason": block_reason or "永久删除",
                      "account": obj.user.username if kind == "employees" and obj.user_id else None,
                      "account_id": obj.user_id if kind == "employees" else None,
                      "group_permissions": sorted(obj.auth_group.permissions.values_list("pk", flat=True)) if kind == "roles" else []})
@@ -136,44 +157,33 @@ def delete_selected(request, kind, items, token):
         raise PreconditionFailed("缺少或不匹配删除预览版本，请重新核对。")
     if preview != {"actor": str(actor.pk), "kind": kind, "rows": fingerprint(rows)}:
         raise PreconditionFailed("删除范围或引用已变化，请重新核对影响。")
-    now = timezone.now()
+    for row in rows:
+        if row["mode"] == "BLOCKED":
+            raise Conflict(f"{row['name']}：{row['reason']}")
     user_ids = {str(obj.user_id) for obj in objects if kind == "employees" and obj.user_id}
-    # 先写审计，再停用当前操作者，允许管理员删除自己且保留操作者快照。
     for obj, row in zip(objects, rows):
         write_audit_log(object_type=KINDS[kind][2], object_id=obj.pk,
                         action={"employees": "EMPLOYEE_DELETE", "roles": "ROLE_DELETE", "departments": "DEPARTMENT_DELETE"}[kind],
                         actor_employee=actor, before_data=row, after_data={"deleted": True, "mode": row["mode"]}, request=request)
-    for obj, row in zip(objects, rows):
-        if row["mode"] == "ARCHIVE":
-            obj.archived_at, obj.archived_by_employee, obj.archive_reason = now, actor, DELETED_REASON
-            fields = ["archived_at", "archived_by_employee", "archive_reason", "updated_at"]
-            if kind in ("employees", "departments"):
-                obj.status = "INACTIVE"
-                fields.append("status")
-            obj.save(update_fields=fields)
-            if kind == "employees" and obj.user_id:
-                get_user_model().objects.filter(pk=obj.user_id).update(is_active=False)
-            if kind == "roles":
-                obj.auth_group.permissions.clear()
+    for obj in objects:
+        if kind == "employees":
+            user = obj.user if obj.user_id else None
+            WeComBinding.objects.filter(employee=obj).delete()
+            obj.delete()
+            if user:
+                user.delete()
+        elif kind == "roles":
+            from .resource_scopes import delete_material_grants
+            group = obj.auth_group
+            delete_material_grants(obj)
+            RoleGrantResource.objects.filter(grant__role=obj).delete()
+            RoleActionGrant.objects.filter(role=obj).delete()
+            obj.delete()
+            group.delete()
         else:
-            if kind == "employees":
-                user = obj.user if obj.user_id else None
-                WeComBinding.objects.filter(employee=obj).delete()
-                obj.delete()
-                if user:
-                    user.delete()
-            elif kind == "roles":
-                from .resource_scopes import delete_material_grants
-                group = obj.auth_group
-                delete_material_grants(obj)
-                RoleGrantResource.objects.filter(grant__role=obj).delete()
-                RoleActionGrant.objects.filter(role=obj).delete()
-                obj.delete()
-                group.delete()
-            else:
-                obj.delete()
+            obj.delete()
     if user_ids:
-        keys = [session.session_key for session in Session.objects.filter(expire_date__gt=now).iterator()
+        keys = [session.session_key for session in Session.objects.filter(expire_date__gt=timezone.now()).iterator()
                 if str(session.get_decoded().get("_auth_user_id")) in user_ids]
         Session.objects.filter(session_key__in=keys).delete()
-    return {"rows": rows, "self_deleted": kind == "employees" and any(row["id"] == str(actor.pk) for row in rows)}
+    return {"rows": rows, "self_deleted": False}

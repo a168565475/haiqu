@@ -122,9 +122,22 @@ class U1ContractTests(TestCase):
         self.assertEqual(duplicate.status_code, 400, duplicate.data)
         self.assertFalse(ProductionUnit.all_objects.filter(unit_code="OTHER-BUNDLE").exists())
         a = self.assert_write(self.write(a, "delete", f"units/{unit['id']}/"))
+        self.assertFalse(ProductionUnit.all_objects.filter(pk=actual.pk).exists())
+        self.assertTrue(ProductionUnit.for_catalog(b_id).filter(pk=b.data["data"]["units"][0]["unit_id"]).exists())
         a = self.assert_write(self.write(a, "post", "units/", unit_input))
-        self.assertEqual(a.data["data"]["units"][0]["unit_id"], unit["unit_id"])
+        self.assertEqual(a.data["data"]["units"][0]["unit_id"], str(public.pk))
         self.assertEqual(ProductionUnit.objects.get(unit_name=actual.unit_name), public)
+
+    def test_private_unit_is_retired_only_after_last_scope_detaches_or_renames_it(self):
+        catalog = self.create_catalog(spray_enabled=True)
+        for scope in ("BASE", "SPRAY"):
+            catalog = self.assert_write(self.write(catalog, "post", "units/", {"scope": scope, "unit_name": "私有测试捆"}))
+        base, spray = sorted(catalog.data["data"]["units"], key=lambda row: row["scope"])
+        self.assertEqual(base["unit_id"], spray["unit_id"])
+        catalog = self.assert_write(self.write(catalog, "delete", f"units/{base['id']}/"))
+        self.assertTrue(ProductionUnit.all_objects.filter(pk=spray["unit_id"]).exists())
+        self.assert_write(self.write(catalog, "patch", f"units/{spray['id']}/", {"unit_name": "另一种捆"}))
+        self.assertFalse(ProductionUnit.all_objects.filter(pk=spray["unit_id"]).exists())
 
     def test_unit_xor_validation_and_inactive_units_not_restored(self):
         current = self.create_catalog()

@@ -66,11 +66,13 @@ class SupplierLedgerFixture:
         for number in range(1, count + 1):
             source = PurchaseOrderLine.objects.create(
                 purchase_order=order, line_number=number, quantity_parse_status="READY", supplier=supplier,
+                source_unit_text="KG", actual_purchase_quantity=200,
             )
             MaterialInboundLine.objects.create(
                 inbound=inbound, purchase_order_line=source, zone=self.zone, material_snapshot=f"钢管 {number}",
                 specification_snapshot="φ25 × 1.2 mm", source_unit_text_snapshot="KG",
-                received_quantity=110, return_quantity=10, accepted_quantity=100, accepted_weight_kg=Decimal("125.0000"),
+                received_quantity=110, return_quantity=10, accepted_quantity=100, received_weight_kg=135,
+                return_weight_kg=10, accepted_weight_kg=Decimal("125.0000"),
                 purchased_quantity_snapshot=200,
             )
         payable, = create_payables_for_inbound(inbound_id=inbound.pk, actor_employee=actor)
@@ -87,7 +89,8 @@ class SupplierLedgerFixture:
         self.assertEqual(detail.status_code, 200, detail.data)
         response = self.client.patch(url + "pricing/", {
             "tax_mode": "含税", "freight_mode": "含运费", "lines": [
-                {"line_id": str(line.pk), "unit_price": "4.0000", "price_unit_text": "KG"}
+                {"line_id": str(line.pk), "unit_price": "4.0000", "price_unit_text": "KG",
+                 "settlement_basis": "ACCEPTED", "selection_quantity": "125"}
                 for line in payable.lines.all()
             ],
         }, format="json", HTTP_IF_MATCH=detail["ETag"])

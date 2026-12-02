@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, local
 
 CUTTING_USAGE_FIELDS = ("cutting_pieces_per_set", "fabric_meters_per_piece", "cutting_sets_per_product")
 CUTTING_QUANTITY_FIELDS = ("cutting_pieces_per_set", "cutting_sets_per_product")
-PIPE_PURCHASE_ALLOWANCE_RULES = ("NONE", "PLUS_5", "PLUS_8", "PERCENT_0_5", "PERCENT_1")
+PIPE_PURCHASE_ALLOWANCE_RULES = ("NONE", "PLUS_5", "PLUS_8", "PERCENT_0_5", "PERCENT_1", "CUSTOM")
 PIPE_PURCHASE_ALLOWANCE_MODES = ("AUTO", "MANUAL")
 
 
@@ -54,7 +54,7 @@ def default_pipe_purchase_allowance_rule(base_bar_count):
     return "PERCENT_1"
 
 
-def pipe_purchase_allowance_roots(base_bar_count, rule):
+def pipe_purchase_allowance_roots(base_bar_count, rule, *, custom_bar_count=None):
     roots = positive_integer(base_bar_count, "base_purchase_bar_count")
     if rule not in PIPE_PURCHASE_ALLOWANCE_RULES:
         raise MaterialFlowValueError("purchase_allowance_rule", "采购余量选项无效。")
@@ -64,6 +64,8 @@ def pipe_purchase_allowance_roots(base_bar_count, rule):
         return 5
     if rule == "PLUS_8":
         return 8
+    if rule == "CUSTOM":
+        return positive_integer(custom_bar_count, "purchase_allowance_custom_bar_count", allow_zero=True)
     percent = Decimal("0.5") if rule == "PERCENT_0_5" else Decimal("1")
     with localcontext() as context:
         context.prec = 64
@@ -134,7 +136,7 @@ def cutting_usage_plan(*, cutting_pieces_per_set=None, fabric_meters_per_piece=N
 
 def pipe_plan(*, cutting_length_mm, pieces_per_product, pieces_per_bar, order_quantity, calculation_version=3,
               source_purchase_allowance_percent=None, source_raw_bar_length_m=None,
-              purchase_allowance_rule=None, purchase_allowance_mode=None):
+              purchase_allowance_rule=None, purchase_allowance_mode=None, purchase_allowance_custom_bar_count=None):
     if type(calculation_version) is not int or calculation_version not in (2, 3, 4):
         raise MaterialFlowValueError("pipe_plan_version", "管材计算版本无效。")
     uses_allowance = calculation_version == 4 or purchase_allowance_mode not in (None, "")
@@ -181,7 +183,9 @@ def pipe_plan(*, cutting_length_mm, pieces_per_product, pieces_per_bar, order_qu
         if uses_allowance:
             allowance_rule = (default_pipe_purchase_allowance_rule(base_bars)
                               if purchase_allowance_mode == "AUTO" else purchase_allowance_rule)
-            allowance_bars = pipe_purchase_allowance_roots(base_bars, allowance_rule)
+            allowance_bars = pipe_purchase_allowance_roots(
+                base_bars, allowance_rule, custom_bar_count=purchase_allowance_custom_bar_count,
+            )
             bars = positive_integer(base_bars + allowance_bars, "suggested_bar_count")
             allowance_values = {
                 "base_purchase_bar_count": base_bars,
@@ -223,6 +227,7 @@ def pipe_plan_for_line(line, *, order_quantity=None):
         source_raw_bar_length_m=(line.raw_values or {}).get("source_raw_bar_length_m"),
         purchase_allowance_rule=(line.raw_values or {}).get("purchase_allowance_rule"),
         purchase_allowance_mode=(line.raw_values or {}).get("purchase_allowance_mode"),
+        purchase_allowance_custom_bar_count=(line.raw_values or {}).get("purchase_allowance_custom_bar_count"),
     )
 
 

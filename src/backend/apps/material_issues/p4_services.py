@@ -537,6 +537,8 @@ def _source_result(source, line, request=None):
         {
             "id": str(row.pk), "original_order_id": str(row.original_order_id),
             "original_order_number": row.original_order.order_number,
+            "original_production_task_number": (line.issue.production_task.task_number
+                if line.issue.production_task_id == row.original_order.schedule.production_task_id else ""),
             "factory_id": str(row.factory_id), "factory_name": row.factory.name,
             "handoff_pieces": row.handoff_pieces,
             "handoff_date": row.handoff_date.isoformat(),
@@ -648,7 +650,9 @@ def create_original_handoff(*, request, issue_line_id, request_id, original_orde
     if existing:
         if existing.request_payload_hash != request_hash:
             raise Conflict("相同请求标识已用于不同原外发交接内容。")
-        return _source_result(existing.source, existing.source.issue_line, request)
+        from .return_limits import with_returned_quantity
+        line = with_returned_quantity(MaterialIssueLine.objects.all()).get(pk=issue_line_id)
+        return _source_result(existing.source, line, request)
 
     # 与新版金工入库、待发预留共用产品锁，先锁产品范围再取得单个旧来源锁。
     # 不能等看到入库记录后才加锁，否则并发的第一笔入库可能被遗漏。

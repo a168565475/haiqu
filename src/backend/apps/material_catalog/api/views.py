@@ -173,10 +173,10 @@ class MaterialCatalogViewSet(viewsets.GenericViewSet):
         ))
 
     @extend_schema(request=None, parameters=[IF_MATCH], responses={204: None, **{
-        code: CatalogErrorResponseSerializer for code in (401, 403, 404, 412, 428)
+        code: CatalogErrorResponseSerializer for code in (400, 401, 403, 404, 412, 428)
     }})
     def destroy(self, request, pk=None):
-        editing.archive_catalog(catalog_id=pk, request=request)
+        editing.delete_catalog(catalog_id=pk, request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(request=AttributeValueCreateSerializer, responses=WRITE_RESPONSES, parameters=[IF_MATCH, ETAG])

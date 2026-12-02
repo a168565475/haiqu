@@ -82,6 +82,7 @@ def templates(workshops, coating_craft_ids=()):
     result['QUALITY'] = module_rows('inventory.quality_confirm_material', 'inventory.view_material_receipt',
                                    'inventory.view_materialstockbalance', 'inventory.view_materialinbound')
     result['WAREHOUSE_KEEPER'] = module_rows(
+        'inventory.view_consumable', 'inventory.add_consumablemovement',
         *STOCK_READ, 'inventory.receive_material', 'inventory.view_warehouse', 'inventory.view_warehousezone',
         'inventory.view_warehouselocation', 'inventory.confirm_internalsemifinishedreceipt',
         'inventory.delete_internalsemifinishedreceipt', 'inventory.confirm_finishedgoodsreceipt',
@@ -135,10 +136,12 @@ def templates(workshops, coating_craft_ids=()):
         'procurement.view_supplierpurchasesheet', 'finance.view_financeaccount', 'finance.view_accountingsubject',
         'finance.view_receivablestatement', 'finance.view_purchasepayable', 'finance.view_receipt'))
     result['FACTORY_MANAGER'] = module_rows(*sorted(factory_codes))
-    # 车间员工配置仅补给三主任，不纳入上面的厂长动作并集。
+    # 车间员工与工序配置仅补给三主任，不纳入上面的厂长动作并集。
     for role, workshop in DIRECTORS.items():
         result[role] += scoped_rows((
             'workshop_config.view_workshopemployee', 'workshop_config.change_workshopemployee',
+            'workshop_config.view_craft', 'workshop_config.view_operation',
+            'workshop_config.add_operation', 'workshop_config.change_operation',
         ), 'WORKSHOP', [workshops[workshop]])
     return {role: sorted({(row['permission'], row['scope']): row for row in rows}.values(),
                          key=lambda row: (row['permission'], row['scope'])) for role, rows in result.items()}

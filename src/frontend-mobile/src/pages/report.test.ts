@@ -36,7 +36,7 @@ const multipleOperations: ReportingScheme = {
 }
 let wrapper: VueWrapper | undefined
 async function openPage(params: Record<string, string> = query) {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div>领料列表</div>' } }, { path: '/production-report', component: { template: '<div>报工计划列表</div>' } }, { path: '/report', component: ReportView }, { path: '/report-records', component: { template: '<div>记录</div>' } }] })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div>领料列表</div>' } }, { path: '/production-report', component: { template: '<div>报工计划列表</div>' } }, { path: '/report', component: ReportView }, { path: '/report-records', component: { template: '<div>记录</div>' } }, { path: '/wage-schemes', component: { template: '<div>报工资料</div>' } }] })
   await router.push({ path: '/report', query: params })
   await router.isReady()
   wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router], components: { VanButton: Button, VanCell: Cell, VanDatePicker: DatePicker, VanEmpty: Empty, VanField: Field, VanIcon: Icon, VanLoading: Loading, VanPopup: Popup, VanRadio: Radio, VanRadioGroup: RadioGroup, VanSearch: Search } } })
@@ -92,6 +92,73 @@ afterEach(async () => {
 })
 
 describe('手机报工页面', () => {
+  it('普通车间优先显示全部正式派工，空名单不回填历史，报工只附带已变更工序的完整名单', async () => {
+    const member = (id: string) => ({ workshop_employee_id: id, production_line: null })
+    const a = member('worker-a'), b = member('worker-b')
+    api.scheme.mockResolvedValueOnce({
+      ...multipleOperations,
+      lines: [
+        { ...multipleOperations.lines[0], assigned_employees: [a, b], last_employees: [b] },
+        { ...multipleOperations.lines[1], assigned_employees: [], last_employees: [a] },
+      ],
+    })
+    const view = await openPage()
+    const names = () => view.findAll<HTMLInputElement>('.report-choice input').map(input => input.element.value)
+    expect(names()).toEqual(['测试员工甲', '测试员工乙', ''])
+    await fillQuantity(view, 0, '1')
+    await fillEmployee(view, 2, '测试员工乙')
+    await clickButton(view, '提交报工')
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      lines: [expect.objectContaining({ scheme_line_id: multipleOperations.lines[0].id, workshop_employee_id: 'worker-a', quantity: '1' })],
+      assignment_changes: [{ scheme_line_id: multipleOperations.lines[1].id, previous: [], selected: [b] }],
+    }))
+  })
+  it('裁片做齐后按套报工，显示套数和每套工价', async () => {
+    api.scheme.mockResolvedValueOnce({
+      ...reportingScheme,
+      lines: [{ ...reportingScheme.lines[0], cutting_components: [
+        { component_identity: 'front', name: '床面', quantity_per_group: 1, unit: '片' },
+        { component_identity: 'side', name: '侧片', quantity_per_group: 2, unit: '片' },
+      ] }],
+    })
+    const view = await openPage({ ...query, plan_category: 'CUTTING' })
+    expect(view.get('.report-quantity').text()).toContain('本次套数')
+    expect(view.get('.report-quantity-unit').text()).toBe('套')
+    expect(view.get('.report-entry').text()).toContain('全部做齐才算 1 套')
+    expect(view.get('.report-line-details').text()).toContain('元 / 套')
+  })
+
+  it('装配沿用整组员工和线别，合计超 20 次时保留输入', async () => {
+    api.scheme.mockResolvedValueOnce({
+      ...reportingScheme,
+      lines: [{ ...reportingScheme.lines[0], cumulative_quantity: '0.0000', declared_price: '2.0000',
+        last_employees: [{ workshop_employee_id: 'worker-a', production_line: 1 }, { workshop_employee_id: 'worker-b', production_line: 2 }],
+      }],
+    })
+    const view = await openPage({ ...query, plan_category: 'ASSEMBLY' })
+    expect(view.findAll('.report-entry')).toHaveLength(1)
+    expect(view.findAll<HTMLInputElement>('.report-choice input').map(input => input.element.value)).toEqual(['测试员工甲', '测试员工乙'])
+    expect(view.findAllComponents(RadioGroup).map(component => component.props('modelValue'))).toEqual([1, 2])
+    expect(view.findAll<HTMLInputElement>('.report-quantity input').map(input => input.element.value)).toEqual(['', ''])
+    expect(view.get('.report-submit-count').text()).toContain('0')
+    await fillQuantity(view, 0, '60')
+    await fillQuantity(view, 1, '60')
+    await clickButton(view, '提交报工')
+    expect(view.text()).toContain('2 人合计 120 次')
+    expect(view.text()).toContain('超出 20 次')
+    expect(view.findAll<HTMLInputElement>('.report-quantity input').map(input => input.element.value)).toEqual(['60', '60'])
+    expect(api.create).not.toHaveBeenCalled()
+    await fillQuantity(view, 1, '40')
+    expect(view.text()).toContain('2 人合计 100 次')
+    expect(view.text()).toContain('本人工费 120.00 元')
+    expect(view.text()).toContain('本人工费 80.00 元')
+    await clickButton(view, '提交报工')
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ lines: [
+      { scheme_line_id: 'line', workshop_employee_id: 'worker-a', production_line: 1, quantity: '60' },
+      { scheme_line_id: 'line', workshop_employee_id: 'worker-b', production_line: 2, quantity: '40' },
+    ] }))
+  })
+
   it('成功后只合并本次员工，换版按工作项恢复员工且次数仍为空', async () => {
     localStorage.setItem(memoryKey(), JSON.stringify({ 'work-two': 'worker-b', 'old-work': 'worker-a' }))
     api.scheme.mockResolvedValueOnce(structuredClone(multipleOperations))
@@ -460,15 +527,25 @@ describe('手机报工页面', () => {
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ confirm_plan_completion: true }))
   })
   it('今天没有适用工价时仍可改选历史日期并重新取得方案', async () => {
-    api.scheme.mockRejectedValueOnce(new Error('当前日期没有适用的已批准工价方案'))
+    api.scheme.mockRejectedValueOnce(new Error('该生产日期没有适用的已批准工价方案。'))
     const view = await openPage()
-    expect(view.text()).toContain('当前日期没有适用的已批准工价方案')
+    expect(view.text()).toContain('该生产日期没有适用的已批准工价方案。')
     expect(view.find('#report-production-date').exists()).toBe(true)
     expect(view.findAll('.report-entry')).toHaveLength(0)
     await chooseDate(view, '2026-10-01')
     expect(api.scheme).toHaveBeenLastCalledWith(query, 'product', '2026-10-01', expect.any(AbortSignal))
     expect(view.findAll('.report-entry')).toHaveLength(1)
-    expect(view.text()).not.toContain('当前日期没有适用的已批准工价方案')
+    expect(view.text()).not.toContain('该生产日期没有适用的已批准工价方案。')
+  })
+  it('缺工价时从报工带任务和工艺去填写报工资料', async () => {
+    api.scheme.mockRejectedValueOnce(new Error('该生产日期没有适用的已批准工价方案。'))
+    const view = await openPage()
+    expect(view.get('.error-panel').text()).not.toContain('重新加载')
+    await clickButton(view, '去填写报工资料')
+    expect(view.vm.$route.path).toBe('/wage-schemes')
+    expect(view.vm.$route.query).toEqual({
+      task_number: 'SC-TEST', schedule_product_id: query.schedule_product_id, craft_id: query.craft_id,
+    })
   })
   it('取消日期草稿或确认原日期均不修改明细，不重新请求工价', async () => {
     const view = await openPage()

@@ -6,7 +6,7 @@ import type { RawMaterialInput } from './rawMaterial'
 export type BomStatus = 'PENDING_CONFIRMATION' | 'VERIFIED'
 export type BomCreationMethod = 'IMPORT' | 'COPY' | 'BLANK'
 export type BomSectionType = 'PROFILE' | 'ACCESSORY' | 'FABRIC'
-export type PurchaseAllowanceRule = 'NONE' | 'PLUS_5' | 'PLUS_8' | 'PERCENT_0_5' | 'PERCENT_1'
+export type PurchaseAllowanceRule = 'NONE' | 'PLUS_5' | 'PLUS_8' | 'PERCENT_0_5' | 'PERCENT_1' | 'CUSTOM'
 export type PurchaseAllowanceMode = 'AUTO' | 'MANUAL'
 
 export type HardwareWeightKind = 'RIVET_GB873_STEEL' | 'PLAIN_WASHER'
@@ -83,6 +83,7 @@ export interface BomLine extends HardwareWeightFields {
   suggested_purchase_weight_kg?: string | null
   base_purchase_bar_count?: number | null
   purchase_allowance_bar_count?: number | null
+  purchase_allowance_custom_bar_count?: number | null
   purchase_allowance_rule?: PurchaseAllowanceRule | ''
   purchase_allowance_mode?: PurchaseAllowanceMode | ''
   fabric_source_line_id?: string | null
@@ -282,6 +283,7 @@ export interface BomLineInput extends HardwareWeightFields {
   hardware_weight_saved?: { input_key: string; unit_material_weight_kg: string }
   purchase_allowance_rule?: PurchaseAllowanceRule | ''
   purchase_allowance_mode?: PurchaseAllowanceMode | ''
+  purchase_allowance_custom_bar_count?: string | number | null
   material_quantity?: string | null
   material_catalog_id?: string | null
   material_selection_snapshot?: MaterialSelectionSnapshot

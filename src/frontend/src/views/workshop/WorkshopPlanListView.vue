@@ -2,16 +2,19 @@
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onMounted, ref, watch } from 'vue'
 import { AxiosError, isCancel } from 'axios'
-import { ArrowDown, Refresh, Search } from '@element-plus/icons-vue'
+import { ArrowDown, Reading, Refresh, Search } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { fetchScheduleItems } from '@/api/productionScheduling'
+import { fetchScheduleItems, fetchSchedulePlanCategories } from '@/api/productionScheduling'
 import { fetchPlanWageStatuses } from '@/api/workshopReporting'
+import { workshopTrainingAvailable } from '@/api/workshopTraining'
 import { useAuthStore } from '@/stores/auth'
 import { useIdentityOwnedStorage } from '@/composables/useIdentityOwnedStorage'
 import type { PlanCategory, ScheduleItem } from '@/types/productionScheduling'
 import type { PlanWageStatus } from '@/types/workshopReporting'
 import { formatWageMoney } from '@/utils/wageMoney'
+import EmployeeAssignmentsDialog from '@/components/workshop/EmployeeAssignmentsDialog.vue'
+import AssemblyFinishedReceiptDialog from '@/views/inventory/AssemblyFinishedReceiptDialog.vue'
 import WageSchemeDetailDialog from '@/views/workshop/wage-schemes/WageSchemeDetailDialog.vue'
 
 const route = useRoute()
@@ -52,6 +55,33 @@ const planTabs = [
 ]
 const config = computed(() => configs[String(route.name)] || configs['workshop-metalworking-plan'])
 const activePlanName = computed(() => String(route.name || 'workshop-metalworking-plan'))
+const planCategories = ref<PlanCategory[] | null>(null)
+const availablePlanTabs = computed(() => planTabs.filter(tab => planCategories.value?.includes(configs[tab.routeName]!.category)))
+const trainingWorkshop = computed(() => {
+  const category = config.value.category
+  if (!auth.identityReady || !planCategories.value?.includes(category) || '__HQ_TRAINING__' in window) return
+  return category === 'CUTTING' ? 'SEWING' : category
+})
+const showTraining = ref(false)
+watch([trainingWorkshop, () => auth.identityRequestGeneration], async ([workshop], _, cleanup) => {
+  showTraining.value = false
+  if (!workshop) return
+  const request = new AbortController()
+  cleanup(() => request.abort())
+  try {
+    const available = await workshopTrainingAvailable(request.signal, workshop)
+    if (!request.signal.aborted) showTraining.value = available
+  } catch (cause) {
+    if (!request.signal.aborted) console.warn('未能读取作业计划的新手引导入口', cause)
+  }
+}, { immediate: true, flush: 'sync' })
+function openTraining() {
+  if (auth.user?.is_superuser) {
+    void router.push({ name: 'workshop-training-data', query: { workshop: trainingWorkshop.value, device: 'desktop' } })
+  } else {
+    window.location.assign('/api/workshop-training/open/?device=desktop')
+  }
+}
 const rows = ref<ScheduleItem[]>([])
 const wageStatuses = ref<Record<string, PlanWageStatus>>({})
 const loading = ref(false)
@@ -63,7 +93,9 @@ const dateRange = ref<[string, string] | []>([])
 const errorMessage = ref('')
 const wageStatusError = ref('')
 const wageDetailVisible = ref(false)
+const assignmentsOpen = ref(false)
 const wageDetailSchemeId = ref<string | null>(null)
+const finishedReceiptPlanId = ref<string | null>(null)
 const shanghaiToday = () => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(new Date())
@@ -79,6 +111,20 @@ async function load() {
   loading.value = true
   try {
     owned.assertCurrent()
+    if (planCategories.value === null) {
+      const categories = await fetchSchedulePlanCategories()
+      owned.assertCurrent()
+      if (current !== requestSequence) return
+      planCategories.value = categories
+    }
+    if (!planCategories.value.includes(config.value.category)) {
+      rows.value = []; total.value = 0; wageStatuses.value = {}; wageStatusError.value = ''; errorMessage.value = ''
+      const first = availablePlanTabs.value[0]
+      if (first && await router.replace({ name: first.routeName, query: route.query })) {
+        errorMessage.value = '无法打开已授权的作业计划，请重试。'
+      }
+      return
+    }
     const result = await fetchScheduleItems({ category: config.value.category, page: page.value, page_size: pageSize.value, search: search.value.trim() || undefined, date_from: dateRange.value[0] || undefined, date_to: dateRange.value[1] || undefined, schedule_id: route.query.schedule_id || undefined, schedule_product_id: route.query.schedule_product_id || undefined })
     owned.assertCurrent()
     if (current !== requestSequence) return
@@ -122,8 +168,15 @@ function receiptEntryBlockReason(row: ScheduleItem): string {
   }
 }
 function receiptEntryDisabled(row: ScheduleItem) { return !!receiptEntryBlockReason(row) }
+function closeFinishedReceipt() {
+  finishedReceiptPlanId.value = null
+  if (route.query.receipt_plan_id === undefined) return
+  const query = { ...route.query }
+  delete query.receipt_plan_id
+  void router.replace({ query })
+}
 function changePlan(name: string | number) {
-  const target = planTabs.find(item => item.routeName === String(name))
+  const target = availablePlanTabs.value.find(item => item.routeName === String(name))
   if (!target || target.routeName === activePlanName.value) return
   void router.push({ name: target.routeName, query: route.query })
 }
@@ -149,7 +202,7 @@ function openMaterialIssueRecords(row: ScheduleItem) {
 }
 function openMetalProcessing(row: ScheduleItem) {
   if (config.value.category !== 'METAL' || !canViewMetalProcessing.value) return
-  void router.push({ name: 'workshop-outsourcing', query: { tab: 'sources',
+  void router.push({ name: 'workshop-metal-processing', query: {
     production_task_id: row.production_task_id, product_line_id: row.product_line_id,
   } })
 }
@@ -167,7 +220,10 @@ function openWorkReport(row: ScheduleItem) {
 }
 function openWorkReportRecords(row: ScheduleItem) {
   if (!wageStatuses.value[row.id]?.workshop_id) return
-  void router.push({ name: 'work-report-days', query: { schedule_product_id: row.id, workshop_id: wageStatuses.value[row.id]?.workshop_id || undefined, craft_id: wageStatuses.value[row.id]?.craft_id || undefined } })
+  const category = config.value.category
+  void router.push({ name: 'work-report-days', query: { schedule_product_id: row.id, workshop_id: wageStatuses.value[row.id]?.workshop_id || undefined, craft_id: wageStatuses.value[row.id]?.craft_id || undefined,
+    ...(category === 'CUTTING' || category === 'SEWING' ? { plan_category: category } : {}),
+  } })
 }
 function wageStatus(row: ScheduleItem) { return wageStatuses.value[row.id] }
 function wageStatusLabel(row: ScheduleItem) {
@@ -198,22 +254,31 @@ function progressLabel(row: ScheduleItem) {
     ? '待设置工价'
     : `${status.progress_percent}%`
 }
-watch(() => route.name, () => { search.value = ''; dateRange.value = []; apply() })
+watch(() => route.name, () => { assignmentsOpen.value = false; search.value = ''; dateRange.value = []; apply() })
+watch([() => route.query.receipt_plan_id, () => config.value.category, canReceiveFinished],
+  ([id, category, allowed]) => {
+    finishedReceiptPlanId.value = allowed && category === 'ASSEMBLY' && typeof id === 'string' ? id : null
+  }, { immediate: true })
 onMounted(() => { void load() })
 </script>
 
 <template>
   <section class="schedule-page workshop-plan-list erp-glass-list" :data-testid="`workshop-plan-${config.category.toLowerCase()}`">
     <section v-glass-spotlight class="erp-list-filter">
-    <header class="schedule-heading erp-list-heading"><div class="erp-list-title-row"><h1>内部计划</h1></div></header>
+    <header class="schedule-heading erp-list-heading">
+      <div class="erp-list-title-row"><h1>作业计划</h1></div>
+      <ElButton v-if="canViewWorkReport && planCategories?.includes(config.category)" class="erp-button-motion"
+        type="primary" @click="assignmentsOpen = true">员工派工</ElButton>
+      <ElButton v-if="showTraining" class="erp-button-motion" :icon="Reading" @click="openTraining">新手引导</ElButton>
+    </header>
     <div class="schedule-filter-bar plan-filter-bar erp-list-filters"><ElInput v-model="search" class="schedule-search" :prefix-icon="Search" clearable placeholder="搜索排产单号、生产任务单号、产品" @keyup.enter="apply" @clear="apply" /><div class="plan-date-filter"><span>{{ config.date.replace('日期', '时间') }}</span><ElDatePicker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" popper-class="schedule-date-popper" @change="apply" /></div><div class="erp-list-filter-actions"><ElButton class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load">刷新</ElButton><ElButton class="erp-button-motion" @click="search=''; dateRange=[]; apply()">重置</ElButton><ElButton class="erp-button-motion" type="primary" @click="apply">应用筛选</ElButton></div></div>
     <ElAlert v-if="route.query.schedule_id" class="plan-context" type="info" :closable="false" show-icon title="已从主计划带入筛选上下文"><ElButton link type="primary" @click="router.replace({ path: route.path })">清除筛选</ElButton></ElAlert>
     <ElAlert v-if="errorMessage" type="error" :title="errorMessage" show-icon :closable="false"><ElButton class="erp-button-motion" @click="load">重试</ElButton></ElAlert>
     <ElAlert v-else-if="wageStatusError" type="warning" :title="wageStatusError" show-icon :closable="false"><ElButton class="erp-button-motion" @click="load">重试</ElButton></ElAlert>
     </section>
     <section class="erp-list-data">
-    <ElTabs class="internal-plan-tabs erp-list-tabs" :model-value="activePlanName" @tab-change="changePlan">
-      <ElTabPane v-for="tab in planTabs" :key="tab.routeName" :name="tab.routeName" :label="tab.label" />
+    <ElTabs v-if="availablePlanTabs.length" class="internal-plan-tabs erp-list-tabs" :model-value="activePlanName" @tab-change="changePlan">
+      <ElTabPane v-for="tab in availablePlanTabs" :key="tab.routeName" :name="tab.routeName" :label="tab.label" />
     </ElTabs>
     <div class="schedule-table-card erp-list-table-frame"><ElTable height="100%" v-loading="loading" :data="rows" border row-key="id" empty-text="暂无符合条件的产品计划">
       <ElTableColumn label="生产任务单号" width="170"><template #default="{ row }"><span class="plan-text-cell">{{ row.task_number || '—' }}</span></template></ElTableColumn>
@@ -229,11 +294,15 @@ onMounted(() => { void load() })
       <ElTableColumn label="完成进度" width="108" align="center"><template #default="{ row }">{{ progressLabel(row) }}</template></ElTableColumn>
       <ElTableColumn label="预计工价" width="110" align="right"><template #default="{ row }">{{ formatWageMoney(wageStatus(row)?.estimated_wage) }}</template></ElTableColumn>
       <ElTableColumn label="工价状态" width="120"><template #default="{ row }"><span class="plan-status-tag erp-list-tag" :class="wageStatusTone(row).replace('status-', 'erp-list-tag--')">{{ wageStatusLabel(row) }}</span></template></ElTableColumn>
-      <ElTableColumn label="操作" width="100" fixed="right"><template #default="{ row }"><div class="plan-row-actions"><ElDropdown trigger="click"><ElButton link type="primary">更多<ElIcon class="el-icon--right"><ArrowDown /></ElIcon></ElButton><template #dropdown><ElDropdownMenu><ElDropdownItem v-if="canReceiveFinished && config.category==='ASSEMBLY'" :disabled="receiptEntryDisabled(row)" :title="receiptEntryBlockReason(row) || undefined" @click="router.push({name:'assembly-finished-receipt',query:{schedule_product_id:row.id}})">成品入库</ElDropdownItem><ElDropdownItem v-if="canReceiveSemi &amp;&amp; ['METAL','CUTTING','SEWING'].includes(config.category)" :disabled="receiptEntryDisabled(row)" :title="receiptEntryBlockReason(row) || undefined" @click="router.push({name: 'internal-semi-receipt', query: {schedule_product_id: row.id, plan_category: config.category}})">半成品入库</ElDropdownItem><ElDropdownItem v-if="canCreateMaterialIssue" @click="createMaterialIssue(row)">生产领料</ElDropdownItem><ElDropdownItem v-if="canViewMaterialIssue" @click="openMaterialIssueRecords(row)">查看领料记录</ElDropdownItem><ElDropdownItem v-if="config.category === 'METAL' && canViewMetalProcessing" data-testid="plan-metal-processing-entry" @click="openMetalProcessing(row)">金工完成登记</ElDropdownItem><ElDropdownItem v-if="canManageWageScheme && (wageStatus(row)?.scheme_id || canCreateWageScheme)" @click="openWageScheme(row)">{{ wageStatus(row)?.scheme_id ? '查看工价' : '新建工价' }}</ElDropdownItem><ElDropdownItem v-if="canCreateWorkReport" :disabled="!wageStatus(row)?.can_report" @click="openWorkReport(row)">计件报工</ElDropdownItem><ElDropdownItem v-if="canViewWorkReport" :disabled="!wageStatus(row)?.workshop_id" @click="openWorkReportRecords(row)">查看报工记录</ElDropdownItem></ElDropdownMenu></template></ElDropdown></div></template></ElTableColumn>
+      <ElTableColumn label="操作" width="100" fixed="right"><template #default="{ row }"><div class="plan-row-actions" :data-task-number="row.task_number" :data-ready="Boolean(wageStatus(row)?.craft_id)"><ElDropdown trigger="click"><ElButton link type="primary">更多<ElIcon class="el-icon--right"><ArrowDown /></ElIcon></ElButton><template #dropdown><ElDropdownMenu><ElDropdownItem v-if="canReceiveFinished && config.category==='ASSEMBLY'" :disabled="receiptEntryDisabled(row)" :title="receiptEntryBlockReason(row) || undefined" @click="finishedReceiptPlanId = row.id">成品入库</ElDropdownItem><ElDropdownItem v-if="canReceiveSemi &amp;&amp; ['METAL','CUTTING','SEWING'].includes(config.category)" :disabled="receiptEntryDisabled(row)" :title="receiptEntryBlockReason(row) || undefined" @click="router.push({name: 'internal-semi-receipt', query: {schedule_product_id: row.id, plan_category: config.category}})">半成品入库</ElDropdownItem><ElDropdownItem v-if="canCreateMaterialIssue" @click="createMaterialIssue(row)">生产领料</ElDropdownItem><ElDropdownItem v-if="canViewMaterialIssue" @click="openMaterialIssueRecords(row)">查看领料记录</ElDropdownItem><ElDropdownItem v-if="config.category === 'METAL' && canViewMetalProcessing" data-testid="plan-metal-processing-entry" @click="openMetalProcessing(row)">金工完成登记</ElDropdownItem><ElDropdownItem v-if="canManageWageScheme && (wageStatus(row)?.scheme_id || canCreateWageScheme)" @click="openWageScheme(row)">{{ wageStatus(row)?.scheme_id ? '查看工价' : '新建工价' }}</ElDropdownItem><ElDropdownItem v-if="canCreateWorkReport" :disabled="!wageStatus(row)?.can_report" @click="openWorkReport(row)">计件报工</ElDropdownItem><ElDropdownItem v-if="canViewWorkReport" :disabled="!wageStatus(row)?.workshop_id" @click="openWorkReportRecords(row)">查看报工记录</ElDropdownItem></ElDropdownMenu></template></ElDropdown></div></template></ElTableColumn>
     </ElTable></div>
     <footer class="schedule-pagination erp-list-footer"><span>共 {{ total }} 条</span><ElPagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[20, 50, 100]" :total="total" layout="sizes, prev, pager, next" @current-change="load" @size-change="page = 1; load()" /></footer>
     </section>
+    <EmployeeAssignmentsDialog v-if="assignmentsOpen && canViewWorkReport && owned.isCurrent()"
+      v-model="assignmentsOpen" :category="config.category" :plan-categories="planCategories ?? []" />
     <WageSchemeDetailDialog v-model="wageDetailVisible" :scheme-id="wageDetailSchemeId" />
+    <AssemblyFinishedReceiptDialog v-if="finishedReceiptPlanId" :key="finishedReceiptPlanId"
+      :schedule-product-id="finishedReceiptPlanId" @closed="closeFinishedReceipt" />
   </section>
 </template>
 

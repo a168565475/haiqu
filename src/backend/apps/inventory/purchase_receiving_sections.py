@@ -8,23 +8,25 @@ from apps.procurement.models import PurchaseOrderStatus, PurchaseScope
 from apps.procurement.purchase_scope import packaging_order_filter
 
 from .bom_inventory_sections import RAW_SECTIONS
-from .models import MaterialInboundLine, PURCHASE_INBOUND_SECTION_NAMES, PurchaseInboundSection
+from .models import (
+    MaterialInboundLine, PURCHASE_INBOUND_SECTION_NAMES, PURCHASE_RECEIVING_SECTION_CODES,
+    PURCHASE_RECEIVING_SECTION_NAMES, PurchaseInboundSection,
+)
 
-MATERIAL_SECTIONS = {key: label for key, (label, _) in RAW_SECTIONS.items()}
 OTHER_SECTION = "OTHER"
-SECTION_CATEGORIES = {
+LEGACY_SECTION_CATEGORIES = {
     PurchaseInboundSection.A: {"TUBE"},
     PurchaseInboundSection.B: {"HARDWARE", "PLASTIC"},
     PurchaseInboundSection.C: {"FABRIC", "AUXILIARY"},
     PurchaseInboundSection.D: {"PACKAGING"},
 }
-SECTION_BY_CATEGORY = {category: section for section, categories in SECTION_CATEGORIES.items() for category in categories}
+SECTION_CATEGORIES = {**LEGACY_SECTION_CATEGORIES, **{key: {key} for key in PURCHASE_RECEIVING_SECTION_NAMES}}
 # Existing links and clients may still pass a single material category.
-RECEIVING_SELECTIONS = {**PURCHASE_INBOUND_SECTION_NAMES, **MATERIAL_SECTIONS, OTHER_SECTION: "其他材料"}
+RECEIVING_SELECTIONS = {**PURCHASE_INBOUND_SECTION_NAMES, OTHER_SECTION: "其他材料"}
 
 
 def with_receiving_section(queryset):
-    saved_category = Q(material_selection_snapshot__category_key__in=list(MATERIAL_SECTIONS))
+    saved_category = Q(material_selection_snapshot__category_key__in=tuple(PURCHASE_RECEIVING_SECTION_NAMES))
     return queryset.annotate(receiving_section=Case(
         When(saved_category, then=KeyTextTransform("category_key", F("material_selection_snapshot"))),
         When(section_type_snapshot="PROFILE", then=Value("TUBE")),
@@ -87,16 +89,17 @@ def receiving_categories(allowed, selection):
     return visible
 
 
-def resolve_receiving_section(request, lines, selected_section):
+def resolve_receiving_section(request, lines, selected_section, previous_section=None):
     allowed = assigned_receiving_sections(request)
     submitted = {line.receiving_section for line in lines}
     if allowed is not None and not submitted <= allowed:
         raise PermissionDenied("本次收货包含未授权材料分区。")
-    sections = {SECTION_BY_CATEGORY.get(category) for category in submitted}
-    if None in sections:
+    if submitted - PURCHASE_RECEIVING_SECTION_NAMES.keys():
         raise ValidationError({"items": "本次收货含未能识别分区的材料，请核对采购明细的材料分类。"})
-    if len(sections) != 1 or (
-        selected_section and not submitted <= receiving_categories(allowed, selected_section)
-    ):
+    if selected_section and not submitted <= receiving_categories(allowed, selected_section):
         raise ValidationError({"items": "每次收货只能提交当前分区的材料。"})
-    return next(iter(sections))
+    if previous_section in LEGACY_SECTION_CATEGORIES and submitted <= LEGACY_SECTION_CATEGORIES[previous_section]:
+        return previous_section
+    if len(submitted) != 1:
+        raise ValidationError({"items": "每次收货只能提交当前分区的材料。"})
+    return PURCHASE_RECEIVING_SECTION_CODES[next(iter(submitted))]

@@ -17,7 +17,7 @@ vi.mock('@/api/tubeOutsourcing', () => ({ fetchTubeOrder: vi.fn(), createTubeOrd
 vi.mock('@/api/tubeReceipts', () => ({ fetchTubeReceiptPreview: vi.fn(), fetchTubeReceipt: vi.fn(), fetchTubeReceiptCandidates: vi.fn(), confirmTubeReceipt: vi.fn(), findTubeReceipt: vi.fn() }))
 vi.mock('element-plus', async original => ({ ...await original<typeof import('element-plus')>(), ElMessage: { closeAll: vi.fn(), warning: vi.fn(), success: vi.fn() } }))
 
-const labels: Record<TubeSourceKind, string> = { RAW_PIPE: '原材料', PUBLIC_SEMI: '未喷塑半成品', METAL: '未入库半成品', PUBLIC_CUTTING: '已入库裁片半成品', SEWING: '车缝完成未入库直发', CUTTING: '车间裁片直发', PUBLIC_PIECE: '裁片库存', PUBLIC_PART: '车缝部位库存' }
+const labels: Record<TubeSourceKind, string> = { RAW_PIPE: '原材料', PUBLIC_SEMI: '未喷塑半成品', METAL: '未入库半成品', PUBLIC_CUTTING: '已入库裁片半成品', SEWING: '车缝完成未入库直发', CUTTING: '车间裁片直发', PUBLIC_PIECE: '裁片库存', PUBLIC_PART: '车缝部位库存', PROCESSOR: '加工点发出' }
 const order: TubeOrderDetail = {
   id: 'order-1', order_number: 'WF-ended-real', status: 'COMPLETED', version: 3, etag: '"order-1:v3"', created: false,
   client_request_id: 'creation-id', source_kind: 'RAW_PIPE', source_label: labels.RAW_PIPE, schedule_product_id: 'plan-1', product_line_id: 'product-1',
@@ -147,7 +147,7 @@ describe('D4已结束原单详情与只读入库凭证', () => {
     expect(wrapper.findAll('.d4-ended-lines th').map(item => item.text())).toEqual(expected)
     expect(wrapper.get('.d4-ended-footer').text()).not.toContain('计划加工金额')
     expect(wrapper.text()).toContain(labels[source]); expect(wrapper.text()).toContain('当前订单量')
-    expect(wrapper.findAll('.d4-ended-context .info-cell')).toHaveLength(12)
+    expect(wrapper.findAll('.d4-ended-context .info-cell')).toHaveLength(13)
     expect(wrapper.findAll('.d4-ended-meta .info-cell')).toHaveLength(8)
     expect(wrapper.find('.d4-ended-lines input').exists()).toBe(false)
     expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
@@ -384,6 +384,7 @@ describe('D4已结束原单详情与只读入库凭证', () => {
   it('缺少回货办理权限仍能在既有查看权限下读取已结束凭证', async () => {
     permission.canReceive = false
     const { wrapper } = await mountPage()
+    expect(wrapper.findAll('.d4-ended-context strong').slice(0, 2).map(value => value.text())).toEqual([order.task_number, order.order_number])
     expect(button(wrapper, '查看入库凭证').attributes('disabled')).toBeUndefined()
     await button(wrapper, '查看入库凭证').trigger('click')
     expect(wrapper.find('.d4-ended-receipt').exists()).toBe(true)

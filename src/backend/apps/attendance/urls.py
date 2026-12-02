@@ -1,9 +1,11 @@
 from django.urls import path
 
 from . import schedule_views, views
+from .punch_views import PersonalPunchView
 
 
 urlpatterns = [
+    path("punch/", PersonalPunchView.as_view(), name="attendance-personal-punch"),
     path("overview/", views.OverviewView.as_view(), name="attendance-overview"),
     path("records/monthly/", views.MonthlyRecordsView.as_view(), name="attendance-monthly"),
     path("records/daily/", views.DailyRecordsView.as_view(), name="attendance-daily"),

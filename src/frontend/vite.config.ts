@@ -7,9 +7,23 @@ import { createDevelopmentProxy } from './devProxy'
 const proxyTransport = createDevelopmentProxy(process.env.VITE_PROXY_TARGET)
 
 export default defineConfig({
+  build: {
+    rollupOptions: {
+      input: {
+        index: fileURLToPath(new URL('./index.html', import.meta.url)),
+        warehouse: fileURLToPath(new URL('./wecom/workbench/warehouse.html', import.meta.url)),
+      },
+    },
+  },
   plugins: [vue(), {
     name: 'development-proxy-connections',
     configureServer(server) {
+      server.middlewares.use((request, _response, next) => {
+        if (/^\/wecom\/workbench(?:\/warehouse(?:\/(?:purchase|issue|inbound|dispatch|returns))?|\/[A-Za-z_]+)?\/?(?:\?|$)/.test(request.url ?? '')) {
+          request.url = '/wecom/workbench/warehouse.html'
+        }
+        next()
+      })
       server.httpServer?.once('close', () => proxyTransport.agent.destroy())
     },
   }],

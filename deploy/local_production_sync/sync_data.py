@@ -21,7 +21,7 @@ from django.apps import apps
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from psycopg import sql
 
 
@@ -167,7 +167,10 @@ class Database:
             sql.Identifier(table), sql.SQL(",").join(map(sql.Identifier, fields)),
             sql.SQL(",").join(sql.SQL("%s::") + sql.SQL(self.columns[table][field][0]) for field in fields),
         )
-        self.cursor.execute(statement, [row[field] for field in fields])
+        try:
+            self.cursor.execute(statement, [row[field] for field in fields])
+        except DatabaseError as error:
+            raise database_sync_error(error, table) from error
 
 
 def production_ids(db, remote):
@@ -361,9 +364,34 @@ def insert_rows(db, rows, prepared):
         "production_task": 0, "production_task_product": 1, "production_schedule": 2,
         "production_schedule_product": 3, "production_schedule_product_craft": 4,
     }
+    schedules = [prepared["production_schedule"][key] for key in rows.get("production_schedule", {})]
+    tasks_with_schedule = {row["production_task_id"] for row in schedules if row["record_status"] == "ACTIVE"}
+    saved_tasks = {}
     for table in sorted(rows, key=lambda name: order.get(name, 5)):
         for key in rows[table]:
-            db.insert(table, prepared[table][key])
+            row = prepared[table][key]
+            if table == "production_task" and key in tasks_with_schedule and (
+                row["status"] != "READY" or row["archived_at"] is not None
+            ):
+                # Replay the state in which an active schedule can be created, then restore the live state.
+                saved_tasks[key] = row
+                row = {**row, "status": "READY", "archived_at": None}
+            db.insert(table, row)
+    for key, row in saved_tasks.items():
+        db.cursor.execute("UPDATE production_task SET status=%s, archived_at=%s WHERE id=%s",
+                          [row["status"], row["archived_at"], key])
+    # Schedule children touch the parent on insert. Keep the version and timestamp from the server.
+    for row in schedules:
+        db.cursor.execute("UPDATE production_schedule SET version=%s, updated_at=%s WHERE id=%s",
+                          [row["version"], row["updated_at"], row["id"]])
+
+
+def database_sync_error(error, table=None):
+    diag = getattr(error.__cause__, "diag", None)
+    if diag is None:
+        return SyncError("本地数据库写入失败，本次覆盖已撤销。")
+    location = diag.constraint_name or table or diag.table_name or "本地事务"
+    return SyncError(f"本地覆盖已撤销。数据库错误 {diag.sqlstate}（{location}）。")
 
 
 def replace_local(db, payload, cleanup):
@@ -447,4 +475,7 @@ if __name__ == "__main__":
         main(sys.argv[1])
     except SyncError as error:
         print(str(error), file=sys.stderr)
+        raise SystemExit(2)
+    except DatabaseError as error:
+        print(str(database_sync_error(error)), file=sys.stderr)
         raise SystemExit(2)

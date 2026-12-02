@@ -26,6 +26,7 @@ RESOURCE_NAMES = dict(item.split(":", 1) for item in (
     "samplerequest:打样申请", "sampleitem:打样明细", "samplefeerecord:样品费用", "sampleshipment:样品发货", "samplefeedback:样品反馈", "samplefilelink:样品附件", "sampleinventoryreceipt:样品入库", "sampleinventoryline:样品库存", "sampleinventoryoutbound:样品出库", "sampleinventoryoutboundline:样品出库明细", "sampleinventoryloan:样品借出", "sampleinventoryloanline:样品借出明细",
     "salesorder:销售订单", "productiontask:生产订单", "productionschedule:计划排产", "outsourcingfactory:外协工厂", "outsourcingorder:外协订单", "bom:BOM", "supplier:供应商", "purchaseorder:采购订单", "purchaserequest:采购申请", "purchaserequestallocation:采购分配", "supplierorder:供应商订单", "purchasereturn:采购退货", "purchasecontracttemplate:采购合同模板", "supplierpurchasesheet:供应商采购单",
     "warehouse:仓库", "warehousezone:库区", "warehouselocation:库位", "finishedgoodsreceipt:成品入库", "finishedgoodsoutbound:成品出库", "materialinbound:材料入库", "materialstockbalance:材料库存", "semifinishedstockbalance:半成品库存", "internalsemifinishedreceipt:厂内半成品入库", "materialissue:生产领料",
+    "consumable:耗材库存", "consumablemovement:耗材收发",
     "metalprocessingsource:金工料源", "metalprocessingcompletion:金工完工", "metalprocessingoriginalhandoff:原始交接", "metalprocessingunsprayedreturn:未喷塑回厂", "metalprocessingrework:金工返工", "metalprocessingexternalorder:金工外协单", "metalprocessingexternalhandoff:金工外协交接",
     "workshopemployee:车间员工", "craft:工艺", "operation:工序", "wagescheme:工价方案", "workreport:报工记录", "customercommunication:沟通记录", "customertimelineevent:客户动态", "auditlog:业务审计",
 ))
@@ -82,6 +83,9 @@ def presentation(code, permission, module):
     if code == "organizations.manage_organization":
         return {"resource": "organizations.organizationunit", "resource_name": "部门与组织",
                 "action": "special", "action_name": "管理部门与组织归属", "label": "部门与组织 · 管理部门与组织归属"}
+    if code == "outsourcing.manage_cutpieceprinting":
+        return {"resource": "outsourcing.cutpieceprinting", "resource_name": "裁片丝印",
+                "action": "special", "action_name": "办理外发", "label": "裁片丝印 · 办理外发"}
     if code == "procurement.manage_packagingpurchase":
         return {"resource": "procurement.purchasegroup", "resource_name": "包材采购",
                 "action": "special", "action_name": "办理采购", "label": "包材采购 · 办理采购"}

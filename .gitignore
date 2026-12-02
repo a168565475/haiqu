@@ -81,6 +81,7 @@ qa/*
 !qa/outsourcing_print_readonly_20261026.cjs
 !qa/mobile_workshop_anonymous_20261031.cjs
 !qa/mobile_wecom_readonly_20261102.cjs
+!qa/workshop_training_ui.cjs
 
 # 手机端独占测试媒体；清理受阻时也不能混入源码提交。
 /src/backend/_tmp/mobile_workshop_20261031_backend_media/

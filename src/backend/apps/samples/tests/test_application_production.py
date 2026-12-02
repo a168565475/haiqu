@@ -104,13 +104,17 @@ class ApplicationProductionTests(APITestCase):
         uploaded = self.upload('cutting', ready['ETag'])
         self.assertEqual(uploaded.status_code, 200, uploaded.data)
         image_id = uploaded.data['data']['parameter_images'][0]['id']
-        deleted = self.client.delete(
-            self.root + f'parameter-images/{image_id}/',
-            HTTP_IF_MATCH=uploaded['ETag'],
-        )
+        file = SampleParameterImage.objects.get(pk=image_id).business_file
+        with TemporaryDirectory() as folder, override_settings(MEDIA_ROOT=folder), self.captureOnCommitCallbacks(execute=True):
+            deleted = self.client.delete(
+                self.root + f'parameter-images/{image_id}/',
+                HTTP_IF_MATCH=uploaded['ETag'],
+            )
         self.assertEqual(deleted.status_code, 200, deleted.data)
         self.assertEqual(deleted.data['data']['status'], 'METALWORK_PENDING')
         self.assertEqual(deleted.data['data']['parameter_images'], [])
+        self.assertFalse(SampleParameterImage.objects.filter(pk=image_id).exists())
+        self.assertFalse(type(file).objects.filter(pk=file.pk).exists())
 
     def test_report_validation_permissions_and_material_gate(self):
         self.prepare()

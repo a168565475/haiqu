@@ -6,9 +6,9 @@ import WorkPage from '@/components/WorkPage.vue'
 import ProductionSectionTabs from '@/components/ProductionSectionTabs.vue'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
-import { materialAttributes, quantityText } from '@/utils/materialQuantities'
+import { isRawIssuePipe, issueLineQuantityText, materialAttributes, quantityText } from '@/utils/materialQuantities'
 import { fetchMaterialIssue, fetchMaterialIssues } from '@/api/materialIssues'
-import type { MaterialIssue, MaterialIssueStatus } from '@/types/materialIssue'
+import type { MaterialIssue, MaterialIssueLine, MaterialIssueStatus } from '@/types/materialIssue'
 
 const route = useRoute()
 const router = useRouter()
@@ -16,6 +16,10 @@ const auth = useAuthStore()
 const query = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
 const records = ref<MaterialIssue[]>([])
 const detail = ref<MaterialIssue | null>(null)
+const pipeInRoots = computed(() => detail.value?.workshop?.name === '金工车间')
+const rootPipe = (line: MaterialIssueLine) => pipeInRoots.value && isRawIssuePipe(line)
+const lineQuantity = (line: MaterialIssueLine, value: string | null | undefined, withUnit = false) =>
+  issueLineQuantityText(value, line, pipeInRoots.value, withUnit)
 const loading = ref(false)
 const loadError = ref('')
 const page = ref(1)
@@ -86,25 +90,26 @@ onBeforeUnmount(() => { active = false; generation += 1 })
       <div v-else-if="loadError" class="error-panel" role="alert"><p>{{ loadError }}</p><VanButton block @click="load">重新加载</VanButton></div>
       <template v-else-if="detail">
         <section class="section-card record-overview">
-          <div class="record-heading"><h2>{{ detail.issue_number }}</h2><VanTag plain :type="statusType(detail.status)">{{ statusLabels[detail.status] || detail.status_display }}</VanTag></div>
+          <div class="record-heading"><h2>{{ detail.production_task?.task_number || '生产任务单号未记录' }}</h2><VanTag plain :type="statusType(detail.status)">{{ statusLabels[detail.status] || detail.status_display }}</VanTag></div>
           <h3>{{ detail.product?.product_name || '产品未记录' }}</h3>
           <p class="muted">{{ detail.product?.product_number }} · {{ detail.product?.specification_display || detail.product?.specification || '规格未记录' }}</p>
-          <dl class="record-fields"><dt>生产单</dt><dd>{{ detail.production_task?.task_number || '未记录' }}</dd><dt>车间</dt><dd>{{ detail.workshop?.name || '未记录' }}</dd><dt>领料人</dt><dd>{{ detail.recipient?.name || '未记录' }}</dd><dt>领料时间</dt><dd>{{ dateText(detail.issue_at) }}</dd><dt>申请人</dt><dd>{{ detail.created_by.name }}</dd><dt>提交时间</dt><dd>{{ dateText(detail.submitted_at) }}</dd><dt>发料时间</dt><dd>{{ dateText(detail.issued_at) }}</dd></dl>
+          <dl class="record-fields"><dt>领料单号</dt><dd>{{ detail.issue_number }}</dd><dt>车间</dt><dd>{{ detail.workshop?.name || '未记录' }}</dd><template v-if="detail.reference_set_count != null"><dt>本次参考数量</dt><dd>{{ detail.reference_set_count }} {{ detail.product?.unit }}</dd></template><dt>领料人</dt><dd>{{ detail.recipient?.name || '未记录' }}</dd><dt>领料时间</dt><dd>{{ dateText(detail.issue_at) }}</dd><dt>申请人</dt><dd>{{ detail.created_by.name }}</dd><dt>提交时间</dt><dd>{{ dateText(detail.submitted_at) }}</dd><dt>发料时间</dt><dd>{{ dateText(detail.issued_at) }}</dd></dl>
           <p v-if="detail.remark" class="record-remark">备注：{{ detail.remark }}</p>
         </section>
         <div v-if="detail.status === 'RETURNED'" class="error-panel" role="alert"><b>仓库退回原因</b><p>{{ returnReason || '未记录退回说明，请联系仓库。' }}</p></div>
-        <p v-if="detail.status === 'PENDING_REVIEW'" class="muted pending-note">申请已提交，实际发料由仓库在 ERP 中确认。</p>
+        <p v-if="detail.stock_quantities_unavailable" class="error-panel" role="alert">该单保存的库存标识与当前规则不一致，已显示原申请明细。仓库需核对库存。</p>
+        <p v-else-if="detail.status === 'PENDING_REVIEW'" class="muted pending-note">申请已提交，实际发料由仓库在 ERP 中确认。</p>
         <h2 class="section-title detail-section-title">申请材料</h2>
         <article v-for="line in detail.lines" :key="line.id" class="section-card line-card">
           <p v-if="line.source_kind === 'CUTTING_DIRECT'" class="muted">领取来源：裁剪直交</p>
           <h3>{{ line.material_name }}</h3><p class="muted">{{ [line.specification, line.color, line.completed_craft].filter(Boolean).join(' · ') || '规格未记录' }}</p>
-          <div class="summary-grid line-quantities"><span>申请 <b>{{ quantityText(line.requested_quantity) }} {{ line.unit }}</b></span><span>已发料 <b>{{ quantityText(line.issued_quantity) }} {{ line.unit }}</b></span></div>
+          <div class="summary-grid line-quantities"><span>申请 <b>{{ lineQuantity(line, line.requested_quantity, true) }}</b></span><span>已发料 <b>{{ lineQuantity(line, line.issued_quantity, true) }}</b></span></div>
           <details class="line-details"><summary>材料与数量详情</summary>
             <p v-for="attribute in materialAttributes(line)" :key="attribute.key">{{ attribute.label }}：{{ attribute.value }}</p>
-            <p>需求 {{ quantityText(line.required_quantity) }} · 累计已领 {{ quantityText(line.internal_issued_quantity) }} · 已外发 {{ quantityText(line.outsourcing_issued_quantity) }} {{ line.unit }}</p>
-            <p>待审核 {{ quantityText(line.pending_issue_quantity) }} · 可领 {{ quantityText(line.max_issue_quantity) }} {{ line.unit }}</p>
-            <p v-if="line.bar_count || line.meters">实际折合 {{ quantityText(line.bar_count) }} 根／{{ quantityText(line.meters) }} 米</p>
-            <p v-for="allocation in line.public_stock_allocations || []" :key="allocation.id">{{ allocation.warehouse_zone }}：{{ quantityText(allocation.stock_quantity) }} {{ allocation.stock_unit }}<template v-if="allocation.meter_quantity !== null">／{{ quantityText(allocation.meter_quantity) }} 米</template></p>
+            <p>需求 {{ lineQuantity(line, line.required_quantity) }} · 累计已领 {{ lineQuantity(line, line.internal_issued_quantity) }} · 已外发 {{ lineQuantity(line, line.outsourcing_issued_quantity, true) }}</p>
+            <p>待审核 {{ lineQuantity(line, line.pending_issue_quantity) }} · 可领 {{ lineQuantity(line, line.max_issue_quantity, true) }}</p>
+            <p v-if="!rootPipe(line) && (line.bar_count || line.meters)">实际折合 {{ quantityText(line.bar_count) }} 根／{{ quantityText(line.meters) }} 米</p>
+            <p v-for="allocation in line.public_stock_allocations || []" :key="allocation.id">{{ allocation.warehouse_zone }}：{{ quantityText(allocation.stock_quantity) }} {{ allocation.stock_unit }}<template v-if="!rootPipe(line) && allocation.meter_quantity !== null">／{{ quantityText(allocation.meter_quantity) }} 米</template></p>
           </details>
         </article>
         <section class="section-card audit-card"><h3>处理记录</h3><p v-if="!detail.audit_events.length" class="muted">暂无处理记录</p><div v-for="event in detail.audit_events" :key="event.id" class="event-row"><b>{{ event.action_display }}</b><span>{{ event.actor.name }} · {{ dateText(event.created_at) }}</span><p v-if="event.reason">{{ event.reason }}</p></div></section>
@@ -112,8 +117,8 @@ onBeforeUnmount(() => { active = false; generation += 1 })
       <template v-else>
         <p v-if="!records.length" class="section-card empty-records">当前筛选范围内暂无领料申请。</p>
         <button v-for="record in records" :key="record.id" type="button" class="section-card record-button" @click="openDetail(record)">
-          <div class="record-heading"><b>{{ record.issue_number }}</b><VanTag plain :type="statusType(record.status)">{{ statusLabels[record.status] || record.status_display }}</VanTag></div>
-          <h3>{{ record.product?.product_name || '产品未记录' }}</h3><p>{{ record.production_task?.task_number || '生产单未记录' }} · {{ record.workshop?.name || '车间未记录' }}</p>
+          <div class="record-heading"><b>{{ record.production_task?.task_number || '生产任务单号未记录' }}</b><VanTag plain :type="statusType(record.status)">{{ statusLabels[record.status] || record.status_display }}</VanTag></div>
+          <h3>{{ record.product?.product_name || '产品未记录' }}</h3><p>{{ record.issue_number }} · {{ record.workshop?.name || '车间未记录' }}</p>
           <p class="muted">领料人 {{ record.recipient?.name || '未记录' }} · {{ record.line_count }} 项材料</p><div class="record-footer"><span class="muted">{{ dateText(record.created_at) }}</span><span class="view-detail">查看申请详情</span></div>
         </button>
         <div v-if="totalPages > 1" class="pagination"><VanButton :disabled="page <= 1" @click="changePage(page - 1)">上一页</VanButton><span>{{ page }} / {{ totalPages }} · 共 {{ total }} 条</span><VanButton :disabled="page >= totalPages" @click="changePage(page + 1)">下一页</VanButton></div>
@@ -145,7 +150,7 @@ onBeforeUnmount(() => { active = false; generation += 1 })
 .record-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--mobile-border); font-size: 13px; }
 .record-footer .muted { font-variant-numeric: tabular-nums; }
 .record-button .view-detail { color: var(--mobile-primary); font-size: 14px; font-weight: 500; }
-.record-fields { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: 12px 14px; margin: 18px 0 0; padding-top: 16px; border-top: 1px solid var(--mobile-border); font-size: 16px; line-height: 1.5; }
+.record-fields { display: grid; grid-template-columns: minmax(5em, max-content) minmax(0, 1fr); gap: 12px 14px; margin: 18px 0 0; padding-top: 16px; border-top: 1px solid var(--mobile-border); font-size: 16px; line-height: 1.5; }
 .record-fields dt { color: var(--mobile-muted); }
 .record-fields dd { min-width: 0; margin: 0; color: var(--mobile-text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .record-overview .record-remark { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--mobile-border); font-size: 14px; }

@@ -1,6 +1,74 @@
 import type { PageMeta } from './referenceData'
 
 export type PurchasePayableStatus = 'WAITING_PRICE' | 'WAITING_FINANCE_CONFIRM' | 'WAITING_PAYMENT' | 'VOID'
+export type PayableSettlementChoice = 'ORDER' | 'ACCEPTED' | 'AGREED'
+
+export interface PayableQuantityReview {
+  order_quantity: string | null
+  expected_quantity: string | null
+  received_quantity: string | null
+  return_quantity: string | null
+  accepted_quantity: string | null
+  accepted_option: string | null
+  previously_settled_quantity: string | null
+  order_limit: string | null
+  difference_quantity: string | null
+  selection_quantity: string | null
+  settlement_basis: PayableSettlementChoice | 'MATCHED' | ''
+  receipt_unit: string
+  by_roots: boolean
+  multiple_batches: boolean
+  quantity_known: boolean
+  selection_required: boolean
+}
+
+export interface PayableReceiptSource {
+  id: string
+  zone: string
+  location: string
+  received_quantity: string | null
+  return_quantity: string | null
+  accepted_quantity: string | null
+  unit: string
+}
+
+interface PackageReceiptBatch {
+  inbound_id: string
+  inbound_number: string
+  inbound_date: string
+  received_quantity: string | null
+  return_quantity: string | null
+  accepted_quantity: string | null
+  unit: string
+}
+
+export interface PayablePackageComponent {
+  id: string
+  name: string
+  specification: string
+  color: string
+  order_quantity: string | null
+  received_quantity: string | null
+  return_quantity: string | null
+  accepted_quantity: string | null
+  missing_quantity: string | null
+  unit: string
+  batches: PackageReceiptBatch[]
+}
+
+export interface PayablePackage {
+  state: 'NEEDS_REVIEW' | 'WAITING_COMPONENTS' | 'WAITING_QUALITY' | 'READY'
+  order_quantity: string | null
+  reference_unit_price: string | null
+  completed_receipt_date: string | null
+  settlement_month: string | null
+  can_close_short: boolean
+  full_order_received: boolean
+  short_delivery_reference: string
+  purchase_completion: { order_number: string; confirmed_by: string; confirmed_at: string; remark: string } | null
+  historical_payable: boolean
+  components: PayablePackageComponent[]
+}
 
 export interface PurchasePayablePerson {
   id: string
@@ -11,8 +79,8 @@ export interface PurchasePayablePerson {
 export interface PurchasePayableLine {
   id?: string
   line_id: string
-  inbound_line_id?: string
-  material_inbound_line_id?: string
+  inbound_line_id?: string | null
+  material_inbound_line_id?: string | null
   purchase_order_line_id?: string | null
   purchase_order_number?: string
   inbound_number?: string
@@ -27,7 +95,13 @@ export interface PurchasePayableLine {
   material_attributes?: Record<string, unknown>
   material_attributes_snapshot?: Record<string, unknown>
   accepted_quantity: string
-  settlement_quantity: string
+  settlement_quantity: string | null
+  production_task_number: string
+  color: string
+  quantity_review: PayableQuantityReview | null
+  receipt_sources: PayableReceiptSource[]
+  package: PayablePackage | null
+  legacy_package: boolean
   accepted_unit?: string
   source_unit_text_snapshot?: string
   accepted_bar_count?: number | null
@@ -92,6 +166,7 @@ export interface PurchasePayable {
   voided_at: string | null
   etag: string
   can_price: boolean
+  can_sync_packages: boolean
   can_confirm: boolean
   can_void: boolean
   lines: PurchasePayableLine[]
@@ -139,6 +214,8 @@ export interface PurchasePayableFilterOptions {
 export interface PurchasePayablePricingInput {
   tax_mode?: string | null
   freight_mode?: string | null
+  short_delivery_reference?: string
+  sync_packages?: boolean
   lines: Array<{
     line_id: string
     unit_price: string
@@ -146,5 +223,7 @@ export interface PurchasePayablePricingInput {
     price_source?: string
     price_confirmed_by_name?: string
     price_remark?: string
+    settlement_basis?: PayableSettlementChoice | null
+    selection_quantity?: string | null
   }>
 }

@@ -12,6 +12,8 @@ from apps.procurement.source_access import purchase_order_access
 from apps.production_tasks.selectors import accessible_production_tasks
 
 from .purchase_payable_models import PurchasePayableLine, PurchasePayableStatus
+from .purchase_payable_packages import payable_status_display
+from .purchase_payable_selectors import pricing_lines
 from .supplier_settlement_models import SupplierAllocation, SupplierPayment
 from .supplier_settlement_selectors import ACTIVE, active_allocations
 
@@ -22,7 +24,7 @@ ZERO = Decimal("0.00")
 
 
 def ledger_payable_lines():
-    return PurchasePayableLine.objects.filter(
+    return pricing_lines().filter(
         payable__currency_code_snapshot="CNY", payable__supplier__isnull=False,
         payable__status__in=[
             PurchasePayableStatus.WAITING_PRICE, PurchasePayableStatus.WAITING_FINANCE_CONFIRM,
@@ -150,7 +152,7 @@ def payable_entry_rows(request, lines):
             "payable_id": payable.pk if can_view_payable else None,
             "number": payable.number,
             "status": payable.status,
-            "status_display": payable.get_status_display(),
+            "status_display": payable_status_display(payable),
             "amount": line.amount if confirmed else None,
             "inbound_date": inbound.inbound_date,
             "confirmed_date": timezone.localdate(payable.confirmed_at) if confirmed else None,
@@ -161,9 +163,9 @@ def payable_entry_rows(request, lines):
             "inbound_number": payable.inbound_number_snapshot,
             "production_task_id": order.production_task_id if order and order.production_task_id in task_ids else None,
             "production_task_number": order.production_task_number_snapshot if order else "",
-            "material": line.material_snapshot,
+            "material": line.part_name_snapshot if payable.set_anchor_line_id else line.material_snapshot,
             "specification": line.specification_snapshot,
-            "quantity": line.accepted_quantity,
+            "quantity": line.settlement_quantity if line.settlement_quantity is not None else line.accepted_quantity,
             "unit": line.price_unit_text or line.source_unit_text_snapshot,
             "unit_price": line.unit_price,
         }

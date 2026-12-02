@@ -89,6 +89,7 @@ TUBE_DETAIL_FIELDS = [
     "source_purchase_allowance_percent",
     "purchase_allowance_mode",
     "purchase_allowance_rule",
+    "purchase_allowance_custom_bar_count",
     "source_raw_bar_length_m",
 ]
 
@@ -231,7 +232,8 @@ def _tube_calculations(line_data, product_quantity, *, calculation_version=3):
                           source_purchase_allowance_percent=line_data.get("source_purchase_allowance_percent"),
                           source_raw_bar_length_m=line_data.get("source_raw_bar_length_m"),
                           purchase_allowance_mode=line_data.get("purchase_allowance_mode"),
-                          purchase_allowance_rule=line_data.get("purchase_allowance_rule"))
+                          purchase_allowance_rule=line_data.get("purchase_allowance_rule"),
+                          purchase_allowance_custom_bar_count=line_data.get("purchase_allowance_custom_bar_count"))
         total_consumption = Decimal(plan["demand_pieces"])
         cut_length = Decimal(plan["raw_bar_length_m"])
         branch_count = Decimal(plan["suggested_bar_count"])
@@ -304,6 +306,10 @@ def _merged_raw_values(existing_values, line_data, section_type, section_title, 
                     if field == "tube_cut_piece_count"
                     else line_data[field]
                 )
+        if values.get("purchase_allowance_mode") == "AUTO" and values.get("purchase_allowance_rule") == "CUSTOM":
+            values.pop("purchase_allowance_rule")
+        if values.get("purchase_allowance_rule") != "CUSTOM":
+            values.pop("purchase_allowance_custom_bar_count", None)
         for field in TUBE_CALCULATED_FIELDS:
             if field in calculated_values:
                 values[field] = calculated_values[field]
@@ -1123,6 +1129,7 @@ def _sync_profile_lines_to_order_quantity(bom, *, previous_order_quantity=None):
                                          "source_purchase_allowance_percent": (line.raw_values or {}).get("source_purchase_allowance_percent"),
                                          "purchase_allowance_mode": (line.raw_values or {}).get("purchase_allowance_mode"),
                                          "purchase_allowance_rule": (line.raw_values or {}).get("purchase_allowance_rule"),
+                                         "purchase_allowance_custom_bar_count": (line.raw_values or {}).get("purchase_allowance_custom_bar_count"),
                                          "source_raw_bar_length_m": (line.raw_values or {}).get("source_raw_bar_length_m")}, bom.order_quantity,
                                         calculation_version=(line.raw_values or {}).get("pipe_plan_version", 2))
             line.raw_values = {**line.raw_values, **raw}

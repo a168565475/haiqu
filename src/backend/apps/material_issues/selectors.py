@@ -6,26 +6,37 @@ from .models import MaterialIssue, MaterialIssuePublicStockAllocation
 
 
 def accessible_material_issues(request, permission=None):
-    queryset = MaterialIssue.objects.all()
-    from apps.access_control.resource_scopes import enforcing, current_permission, resource_ids
-    from apps.access_control.role_policy import filter_task_scope
+    from apps.access_control.resource_scopes import current_permission
     code = permission or current_permission(request, 'material_issues.view_materialissue')
-    if request.user.is_superuser or (code == 'material_issues.view_materialissue'
-                                   and request.user.has_perm("material_issues.view_all_materialissue")):
+    queryset = MaterialIssue.objects.all()
+    if request.user.is_superuser or (code == 'material_issues.view_materialissue' and request.user.has_perm("material_issues.view_all_materialissue")):
+        return queryset
+    return scope_material_workshop_records(request, queryset, code, task='production_task', workshop='workshop_id',
+        unassigned=Q(production_task__isnull=True, created_by_employee=request.employee))
+
+
+def scope_material_workshop_records(request, queryset, code, *, task, workshop, unassigned=None):
+    from apps.access_control.resource_scopes import enforcing, has_legacy_permission, resource_ids
+    from apps.access_control.role_policy import filter_task_scope
+    if request.user.is_superuser:
         return queryset
     if enforcing(request, code):
-        from apps.access_control.resource_scopes import has_legacy_permission
         ids = resource_ids(request, code, 'WORKSHOP', include_legacy=False)
-        selected = queryset if ids is None else queryset.filter(workshop_id__in=ids)
-        selected = selected.distinct() | filter_task_scope(request, queryset, code).distinct()
-        legacy = queryset.filter(Q(production_task_id__in=legacy_accessible_production_tasks(request).values('id')) |
-            Q(production_task__isnull=True, created_by_employee=request.employee))
-        return selected.distinct() | legacy.distinct() if has_legacy_permission(request, code) else selected
-    task_ids = accessible_production_tasks(request).values("id")
-    return queryset.filter(
-        Q(production_task_id__in=task_ids)
-        | Q(production_task__isnull=True, created_by_employee=request.employee)
-    )
+        if ids is None:
+            return queryset
+        selected = queryset.filter(**{f'{workshop}__in': ids}).distinct() | filter_task_scope(
+            request, queryset, code, task_lookup=task).distinct()
+        if not has_legacy_permission(request, code):
+            return selected
+        tasks = legacy_accessible_production_tasks(request)
+    else:
+        selected = None
+        tasks = accessible_production_tasks(request)
+    legacy = Q(**{f'{task}__in': tasks.order_by().values('id')})
+    if unassigned is not None:
+        legacy |= unassigned
+    legacy_records = queryset.filter(legacy)
+    return legacy_records if selected is None else selected | legacy_records.distinct()
 
 
 def material_issues_with_context(queryset=None):

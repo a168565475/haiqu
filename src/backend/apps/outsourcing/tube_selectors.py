@@ -2,15 +2,19 @@
 from types import SimpleNamespace
 
 from django.conf import settings
+from django.db.models import OuterRef, Prefetch, Q, Subquery
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from apps.access_control.resource_scopes import filter_crafts, require_craft
+from apps.access_control.module_operations import CUT_PIECE_PRINTING
+from apps.access_control.module_policy import has_permission
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.exceptions import Conflict
 from apps.inventory.models import WarehouseZone
 from apps.inventory.public_stock_mode import public_flow_enabled
+from apps.inventory.public_stock_services import raw_pipe_warehouse_filter
 from apps.production_scheduling.models import ProductionScheduleProduct, ProductionScheduleProductCraft
 from apps.production_tasks.selectors import production_task_product_image
 from apps.sales_orders.presentation import specification_display
@@ -30,7 +34,8 @@ CANCEL_PERMISSION = 'outsourcing.cancel_outsourcingorder'
 RETURN_PERMISSION = 'outsourcing.confirm_return_outsourcingorder'
 SOURCE_LABELS = {'RAW_PIPE': '原材料', 'PUBLIC_SEMI': '未喷塑半成品', 'METAL': '未入库半成品',
                  'PUBLIC_CUTTING': '已入库裁片半成品', 'SEWING': '未入库车缝完成件',
-                 'CUTTING': '车间裁片直发', 'PUBLIC_PIECE': '裁片库存', 'PUBLIC_PART': '车缝部位库存'}
+                 'CUTTING': '车间裁片直发', 'PUBLIC_PIECE': '裁片库存', 'PUBLIC_PART': '车缝部位库存',
+                 'PROCESSOR': '加工点发出'}
 
 
 def require_tube_feature():
@@ -41,6 +46,8 @@ def require_tube_feature():
 
 
 def powder_crafts(request, permission=VIEW_PERMISSION, *, category='tube'):
+    if permission == CUT_PIECE_PRINTING:
+        return Craft.objects.filter(craft_type='EXTERNAL', status='ACTIVE', outsourcing_code='SCREEN_PRINTING')
     codes = CUTTING_CRAFT_CODES if category == 'cutting' else {'POWDER_COATING'}
     if category == 'all':
         codes = codes | CUTTING_CRAFT_CODES
@@ -49,18 +56,65 @@ def powder_crafts(request, permission=VIEW_PERMISSION, *, category='tube'):
 
 
 def visible_products(request, permission=VIEW_PERMISSION, *, category='tube'):
-    crafts = powder_crafts(request, permission, category=category)
-    links = ProductionScheduleProductCraft.objects.filter(craft__in=crafts, craft_type_snapshot='EXTERNAL',
-                                                          removed_at__isnull=True)
-    schedules = outsourcing_source_schedules(request, permission=permission).filter(record_status='ACTIVE')
-    queryset = ProductionScheduleProduct.objects.filter(schedule__in=schedules, removed_at__isnull=True,
-        pk__in=links.values('schedule_product_id'), product_line__production_task__archived_at__isnull=True
+    queryset = ProductionScheduleProduct.objects.filter(schedule__record_status='ACTIVE', removed_at__isnull=True,
+        product_line__production_task__archived_at__isnull=True
     ).select_related('schedule__production_task', 'product_line__unit', 'unit',
         'product_line__production_task', 'product_line__image_file',
         'product_line__sales_order_delivery_batch_line__sales_order_line__product_image'
     ).prefetch_related('product_line__images__image_file').order_by('schedule_id', 'line_number', 'pk')
+    if permission == CUT_PIECE_PRINTING:
+        return queryset.filter(product_line_id__in=printing_product_lines(request).values('pk'))
+    links = ProductionScheduleProductCraft.objects.filter(craft__in=powder_crafts(request, permission, category=category),
+                                                          craft_type_snapshot='EXTERNAL', removed_at__isnull=True)
+    queryset = queryset.filter(pk__in=links.values('schedule_product_id'))
+    schedules = outsourcing_source_schedules(request, permission=permission)
     from .source_access import filter_source_products
-    return filter_source_products(queryset, request, permission)
+    return filter_source_products(queryset.filter(schedule__in=schedules), request, permission)
+
+
+def followed_printing_scope(queryset, request, task_field):
+    if not has_permission(request, CUT_PIECE_PRINTING):
+        return queryset.none()
+    if request.user.is_superuser:
+        return queryset
+    return queryset.filter(**{f'{task_field}__followers': request.employee}).distinct()
+
+
+def printing_product_lines(request):
+    from apps.boms.models import Bom, BomLine
+    from apps.production_tasks.models import ProductionTaskProduct
+    latest_bom = Bom.objects.filter(product_line_id=OuterRef('pk'), archived_at__isnull=True).order_by('-version_number', '-pk')
+    piece_boms = BomLine.objects.filter(component_kind='CUT_PIECE', section__bom__status='VERIFIED').values('section__bom_id')
+    lines = ProductionTaskProduct.objects.filter(production_task__archived_at__isnull=True,
+        production_task__status__in=['READY', 'IN_PRODUCTION']).alias(print_bom_id=Subquery(latest_bom.values('pk')[:1])
+        ).filter(print_bom_id__in=piece_boms).select_related('production_task', 'unit', 'image_file',
+        'sales_order_delivery_batch_line__sales_order_line__product_image').prefetch_related('images__image_file',
+        Prefetch('schedule_products', queryset=ProductionScheduleProduct.objects.filter(removed_at__isnull=True,
+            schedule__record_status='ACTIVE').select_related('schedule'), to_attr='active_print_schedules')
+        ).order_by('production_task__task_number', 'line_number', 'pk')
+    return followed_printing_scope(lines, request, 'production_task')
+
+
+def printing_source(request, data):
+    lines = printing_product_lines(request)
+    if data.get('product_line_id'):
+        lines = lines.filter(pk=data['product_line_id'])
+    schedule_id = data.get('schedule_product_id')
+    if schedule_id:
+        lines = lines.filter(schedule_products__pk=schedule_id, schedule_products__removed_at__isnull=True,
+                             schedule_products__schedule__record_status='ACTIVE')
+    line = get_object_or_404(lines)
+    schedules = line.active_print_schedules
+    if schedule_id:
+        schedule = next((product for product in schedules if product.pk == schedule_id), None)
+        if schedule is None:
+            raise NotFound('所选排产已变更，请重新选择产品。')
+    else:
+        schedule = schedules[0] if len(schedules) == 1 else None
+    craft = powder_crafts(request, CUT_PIECE_PRINTING).filter(pk=data['craft_id']).first()
+    if not craft:
+        raise ValidationError({'craft_id': '请选择已启用的丝印外协工艺。'})
+    return line, schedule, craft
 
 
 def source_product(request, schedule_product_id, permission=VIEW_PERMISSION, *, source_kind='RAW_PIPE', craft_id=None):
@@ -97,8 +151,11 @@ def source_zone(source_kind, zone_id):
     if not zone_id:
         raise ValidationError({'zone_id': '请选择来源仓库和库区。'})
     warehouse_type = 'MATERIAL' if source_kind == TubeSourceKind.RAW_PIPE else 'SEMI_FINISHED'
-    zone = WarehouseZone.objects.select_related('warehouse').filter(pk=zone_id, status='ACTIVE',
-        warehouse__status='ACTIVE', warehouse__warehouse_type=warehouse_type).first()
+    locations = Q(warehouse__warehouse_type=warehouse_type)
+    if source_kind == TubeSourceKind.PUBLIC_SEMI:
+        locations |= raw_pipe_warehouse_filter()
+    zone = WarehouseZone.objects.select_related('warehouse').filter(
+        locations, pk=zone_id, status='ACTIVE', warehouse__status='ACTIVE').first()
     if zone is None:
         raise ValidationError({'zone_id': '来源库区已停用或与所选材料来源不符。'})
     return zone
@@ -113,18 +170,18 @@ def source_factories(request, craft=None, permission=VIEW_PERMISSION, *, categor
     return OutsourcingFactory.objects.filter(status='ACTIVE', craft_links__craft__in=crafts).distinct().order_by('name', 'pk')
 
 
-def product_summary(product):
-    task = product.schedule.production_task
-    line = product.product_line
-    return {'schedule_product_id': str(product.pk), 'product_line_id': str(line.pk),
+def product_summary(product, *, product_line=None):
+    line = product_line if product_line is not None else product.product_line
+    task = line.production_task
+    return {'schedule_product_id': str(product.pk) if product else None, 'product_line_id': str(line.pk),
         'task_id': str(task.pk), 'task_number': task.task_number, 'order_number': task.order_number,
-        'schedule_number': product.schedule.schedule_number, 'product_number': line.product_number_snapshot,
+        'schedule_number': product.schedule.schedule_number if product else '', 'product_number': line.product_number_snapshot,
         'item_number': line.item_number_snapshot, 'product_name': line.product_name_snapshot,
         'quantity': str(line.quantity), 'unit': line.unit.unit_name, 'color': line.color_name_snapshot}
 
 
-def product_display(product):
-    line = product.product_line
+def product_display(product, *, printing=False, product_line=None):
+    line = product_line if product_line is not None else product.product_line
     image = production_task_product_image(line)
     if image is not None and not image.content_type.startswith('image/'):
         image = None
@@ -135,29 +192,37 @@ def product_display(product):
             color_snapshot=line.color_name_snapshot, customer_color_snapshot=line.customer_color_snapshot,
             material_snapshot=line.material_snapshot)),
         'material': line.material_snapshot, 'image_file_id': str(image.pk) if image else None,
-        'image_url': reverse('tube-outsourcing-order-product-image', kwargs={
-            'schedule_product_id': product.pk, 'file_id': image.pk}) if image else ''}
+        'image_url': (reverse('cut-piece-printing-line-image', kwargs={'product_line_id': line.pk, 'file_id': image.pk})
+            if printing else reverse('tube-outsourcing-order-product-image',
+                kwargs={'schedule_product_id': product.pk, 'file_id': image.pk})) if image else ''}
 
 
-def tube_options(request, *, category='tube'):
-    if category not in {'tube', 'cutting'}:
+def tube_options(request, *, category='tube', permission=VIEW_PERMISSION):
+    printing = permission == CUT_PIECE_PRINTING
+    if category not in ({'screen_printing'} if printing else {'tube', 'cutting'}):
         raise ValidationError({'category': '外发类别只能是管材或裁片。'})
     tasks = {}
     seen_products = set()
-    crafts = powder_crafts(request, category=category)
-    for product in visible_products(request, category=category):
-        if product.schedule.production_task.status not in {'READY', 'IN_PRODUCTION'}:
+    crafts = powder_crafts(request, permission, category=category)
+    printing_craft_ids = [str(craft.pk) for craft in crafts] if printing else []
+    if printing:
+        candidates = ((line, line.active_print_schedules[0] if len(line.active_print_schedules) == 1 else None)
+                      for line in printing_product_lines(request))
+    else:
+        candidates = ((product.product_line, product) for product in visible_products(request, permission, category=category))
+    for line, product in candidates:
+        if line.production_task.status not in {'READY', 'IN_PRODUCTION'}:
             continue
-        if product.product_line_id in seen_products:
+        if line.pk in seen_products:
             continue
-        seen_products.add(product.product_line_id)
-        row = product_summary(product)
+        seen_products.add(line.pk)
+        row = product_summary(product, product_line=line)
         task = tasks.setdefault(row['task_id'], {'id': row['task_id'], 'task_number': row['task_number'],
                                                 'order_number': row['order_number'], 'products': []})
         task['products'].append({'id': row['product_line_id'], **{key: row[key] for key in (
             'schedule_product_id', 'schedule_number', 'product_number', 'item_number', 'product_name',
-            'quantity', 'unit', 'color')}, **product_display(product),
-            'craft_ids': [str(value) for value in product.crafts.filter(removed_at__isnull=True,
+            'quantity', 'unit', 'color')}, **product_display(product, printing=printing, product_line=line),
+            'craft_ids': printing_craft_ids if printing else [str(value) for value in product.crafts.filter(removed_at__isnull=True,
                 craft_type_snapshot='EXTERNAL', craft__in=crafts).values_list('craft_id', flat=True)]})
     zones = WarehouseZone.objects.filter(status='ACTIVE', warehouse__status='ACTIVE',
         warehouse__warehouse_type__in=['MATERIAL', 'SEMI_FINISHED']).select_related('warehouse').order_by('warehouse_id', 'zone_name', 'pk')
@@ -165,13 +230,13 @@ def tube_options(request, *, category='tube'):
               TubeSourceKind.SEWING, TubeSourceKind.PUBLIC_CUTTING] if category == 'cutting' else
              [TubeSourceKind.RAW_PIPE, TubeSourceKind.PUBLIC_SEMI, TubeSourceKind.METAL])
     from .source_access import allowed_source_kinds
-    kinds = [kind for kind in kinds if kind in allowed_source_kinds(request, VIEW_PERMISSION)]
+    kinds = [] if printing else [kind for kind in kinds if kind in allowed_source_kinds(request, permission)]
     return {'category': category, 'crafts': [{'id': str(craft.pk), 'name': craft.name,
         'outsourcing_code': craft.outsourcing_code} for craft in crafts],
         'tasks': list(tasks.values()), 'factories': [{'id': str(factory.pk), 'name': factory.name}
-        for factory in source_factories(request, category=category)], 'zones': [{'id': str(zone.pk), 'name': zone.zone_name,
+        for factory in source_factories(request, permission=permission, category=category)], 'zones': [{'id': str(zone.pk), 'name': zone.zone_name,
         'warehouse_id': str(zone.warehouse_id), 'warehouse_name': zone.warehouse.warehouse_name,
-        'warehouse_type': zone.warehouse.warehouse_type} for zone in zones],
+        'warehouse_type': zone.warehouse.warehouse_type} for zone in ([] if printing else zones)],
         'source_kinds': [{'value': value, 'label': SOURCE_LABELS[value]} for value in kinds]}
 
 
@@ -182,6 +247,12 @@ def saved_orders_for_permission(request, permission=VIEW_PERMISSION):
     # 已保存单按自身冻结工艺鉴权，不能因当前计划移除工艺/产品而失去取消或回查入口。
     # 与既有外发单相同：新工艺范围只授权对应原单，旧权限仍受旧任务可见范围约束。
     queryset = TubeOutsourcingOrder.objects.all()
+    if permission == CUT_PIECE_PRINTING:
+        printing = queryset.filter(Q(is_plan=True) | Q(plan__source_snapshot__screen_print_pieces=True),
+            craft__outsourcing_code='SCREEN_PRINTING', source_snapshot__screen_print_pieces=True)
+        return followed_printing_scope(printing, request, 'product_line__production_task')
+    if permission not in {DISPATCH_PERMISSION, RETURN_PERMISSION} and not request.user.is_superuser:
+        queryset = queryset.exclude(source_snapshot__contains={'screen_print_pieces': True})
     legacy = queryset.filter(schedule_product__schedule_id__in=accessible_production_schedules(request).values('id'))
     from apps.access_control.resource_scopes import enforcing
     from .source_access import scoped_tube_orders
@@ -192,7 +263,8 @@ def saved_orders_for_permission(request, permission=VIEW_PERMISSION):
 
 
 def require_saved_order_access(request, order, permission=VIEW_PERMISSION):
-    require_craft(request, permission, order.craft_id)
+    if permission != CUT_PIECE_PRINTING:
+        require_craft(request, permission, order.craft_id)
     get_object_or_404(saved_orders_for_permission(request, permission), pk=order.pk)
 
 
@@ -259,7 +331,7 @@ def saved_order_data(order, *, created=False, request=None, action_record=None, 
                 total_meters += meter_value
         except (InvalidOperation, TypeError, ValueError, ArithmeticError):
             pass  # 只读详情保留原值；动作门禁会阻断不完整换算凭证。
-    summary = product_summary(order.schedule_product)
+    summary = product_summary(order.schedule_product, product_line=order.product_line)
     task_order_number = summary.pop('order_number')
     from .tube_materials import material_data
     result = {**summary, 'task_order_number': task_order_number,
@@ -279,7 +351,7 @@ def saved_order_data(order, *, created=False, request=None, action_record=None, 
         'material_category': '辅料' if order.source_kind in CUTTING_SOURCES else '五金',
         'created_at': order.created_at.isoformat(), 'created_by_name': order.created_by_employee.display_name,
         'updated_at': order.updated_at.isoformat(),
-        'planned_quantity': str(order.schedule_product.planned_quantity),
+        'planned_quantity': str(order.schedule_product.planned_quantity if order.schedule_product_id else order.product_line.quantity),
         'specification': order.product_line.specification_snapshot, 'material': order.product_line.material_snapshot,
         'actual_dispatch_date': str(dispatch.actual_dispatch_date) if dispatch else None,
         'dispatched_at': dispatch.created_at.isoformat() if dispatch else None,
@@ -287,7 +359,6 @@ def saved_order_data(order, *, created=False, request=None, action_record=None, 
         'cancelled_at': cancel.created_at.isoformat() if cancel else None,
         'cancelled_by_name': cancel.actor_employee.display_name if cancel else '',
         'cancel_remark': cancel.remark if cancel else '', 'permissions': permissions,
-        'schedule_product_id': str(order.schedule_product_id), 'product_line_id': str(order.product_line_id),
         'planned_dispatch_date': str(order.planned_dispatch_date), 'expected_return_date': str(order.expected_return_date),
         'total_quantity': str(total_quantity), 'total_stock_quantity': None if order.source_kind in DIRECT_SOURCES else str(total_stock),
         'total_meters': format(total_meters, '.2f') if order.source_kind == 'RAW_PIPE' else None, 'lines': lines,
@@ -311,7 +382,7 @@ def tube_order_queryset():
     from .models import TubeOutsourcingOrder
     from django.db.models import Prefetch
     from .models import TubeOutsourcingAction
-    return TubeOutsourcingOrder.objects.select_related('schedule_product__schedule__production_task',
-        'schedule_product__product_line__unit', 'product_line', 'craft', 'zone__warehouse', 'created_by_employee')\
+    return TubeOutsourcingOrder.objects.select_related('schedule_product__schedule',
+        'product_line__production_task', 'product_line__unit', 'craft', 'zone__warehouse', 'created_by_employee')\
         .prefetch_related('lines', 'materials__order_line',
             Prefetch('actions', queryset=TubeOutsourcingAction.objects.select_related('actor_employee')))

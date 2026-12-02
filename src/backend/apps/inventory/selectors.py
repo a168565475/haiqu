@@ -77,6 +77,20 @@ def visible_confirmed_material_receipts(request):
 
 
 def scoped_finished_receipts(queryset, request, permission='inventory.view_finishedgoodsreceipt'):
+    from .receipt_permissions import receipt_record_workshops
+
+    workshops = receipt_record_workshops(request, permission)
+    if workshops is not None:
+        from apps.production_scheduling.models import ProductionScheduleProductCraft
+
+        assembly_crafts = ProductionScheduleProductCraft.objects.filter(
+            schedule_product_id=OuterRef('assembly_source__schedule_product_id'),
+            plan_category='ASSEMBLY', craft_type_snapshot='INTERNAL',
+        )
+        return queryset.filter(
+            Exists(assembly_crafts.filter(craft__workshop_id__in=workshops)),
+            ~Exists(assembly_crafts.exclude(craft__workshop_id__in=workshops)),
+        )
     return scoped_inventory_records(queryset, request, permission,
         task_lookup='production_task_product__production_task',
         workshop_lookup='assembly_source__schedule_product__crafts__craft__workshop_id')
@@ -94,7 +108,10 @@ def scoped_finished_outbounds(queryset, request):
 def can_read_inventory_overview(request, permission):
     from apps.access_control.role_policy import role_scopes
     from apps.access_control.resource_scopes import has_legacy_permission
+    from .receipt_permissions import receipt_record_workshops
 
+    if permission == 'inventory.view_finishedgoodsreceipt' and receipt_record_workshops(request, permission) is not None:
+        return False
     return request.user.is_superuser or role_scopes(request, permission) != {'FOLLOWED'} or has_legacy_permission(request, permission)
 
 
@@ -105,14 +122,14 @@ def require_inventory_overview(request, permission='inventory.view_materialinbou
         raise PermissionDenied('当前权限仅可在关联任务中读取库存来源和出入库记录。')
 
 
-def finished_goods_outbounds(*, keyword="", warehouse_id=None, production_task_id=None, product_line_id=None):
+def finished_goods_outbounds(*, keyword="", warehouse_id=None, production_task_id=None, product_line_id=None, schedule_products=None):
     lines = FinishedGoodsOutboundLine.objects.select_related(
         "receipt__unit", "receipt__production_task_product", "receipt__location__zone__warehouse",
     )
     queryset = FinishedGoodsOutbound.objects.select_related(
         "outbound_by_employee", "responsible_employee",
     ).prefetch_related(Prefetch("lines", queryset=lines), "attachments__business_file")
-    if keyword or warehouse_id or production_task_id or product_line_id:
+    if keyword or warehouse_id or production_task_id or product_line_id or schedule_products is not None:
         # 所有条件必须命中同一条出库明细；命中后仍返回整张单据的全部明细。
         matching_lines = FinishedGoodsOutboundLine.objects.filter(outbound_id=OuterRef("pk"))
         if keyword:
@@ -131,6 +148,8 @@ def finished_goods_outbounds(*, keyword="", warehouse_id=None, production_task_i
             matching_lines = matching_lines.filter(receipt__production_task_product__production_task_id=production_task_id)
         if product_line_id:
             matching_lines = matching_lines.filter(receipt__production_task_product_id=product_line_id)
+        if schedule_products is not None:
+            matching_lines = matching_lines.filter(receipt__production_task_product_id__in=schedule_products.order_by().values("product_line_id"))
         queryset = queryset.filter(Exists(matching_lines))
     return queryset
 
@@ -253,6 +272,12 @@ def finished_goods_inventory_rows(*, keyword="", warehouse_id="", zone_id="", ca
     )
 
 
+def stock_receipt_source_lines(movement_model):
+    posted = movement_model.objects.filter(source_type="MATERIAL_INBOUND", direction=MaterialStockDirection.IN,
+                                           source_line_id=OuterRef("pk"))
+    return MaterialInboundLine.objects.filter(Q(inbound__status=MaterialInboundStatus.CONFIRMED) | Q(Exists(posted)))
+
+
 def material_inventory_rows(
     *, keyword="", section_title="", warehouse_id="", zone_id="", location_id="", raw_category_names=(),
     attribute_fields=(),
@@ -264,9 +289,8 @@ def material_inventory_rows(
         balance_id=OuterRef('pk'), direction=MaterialStockDirection.IN,
     ).order_by().values('balance_id').annotate(total=Count('source_id', distinct=True), latest=Max('occurred_at'))
     if keyword:
-        matching_inbound = MaterialInboundLine.objects.filter(
+        matching_inbound = stock_receipt_source_lines(MaterialStockMovement).filter(
             raw_material_information_id=OuterRef("raw_material_id"),
-            inbound__status=MaterialInboundStatus.CONFIRMED,
             material_pinyin_search__icontains=keyword,
         )
         queryset = queryset.annotate(has_matching_inbound=Exists(matching_inbound)).filter(
@@ -278,9 +302,8 @@ def material_inventory_rows(
             | Q(has_matching_inbound=True)
         )
     if section_title:
-        matching_section = MaterialInboundLine.objects.filter(
+        matching_section = stock_receipt_source_lines(MaterialStockMovement).filter(
             raw_material_information_id=OuterRef("raw_material_id"),
-            inbound__status=MaterialInboundStatus.CONFIRMED,
             section_title_snapshot=section_title,
         )
         queryset = queryset.annotate(has_matching_section=Exists(matching_section)).filter(has_matching_section=True)

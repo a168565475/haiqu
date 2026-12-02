@@ -134,6 +134,8 @@ onBeforeUnmount(() => { disposed = true; requestVersion++ })
         <span class="settings-hub-copy"><strong>{{ entry.name }}</strong><span>{{ entry.description }}</span></span>
       </button>
     </div>
+    <a v-if="!visible && auth.identityReady && auth.user?.is_superuser" class="training-management"
+      href="/settings/workshop-training" @click.prevent="router.push({ name: 'workshop-training-data' })">车间练习数据</a>
     <AppWindowDialog v-model="visible" :title="activeEntry?.name || '系统配置'" :width="1120" :height="740"
       fullscreen edge-to-edge destroy-on-close :close-on-click-modal="false" :before-close="beforeClose"
       class="system-settings-window" @closed="closed">
@@ -150,6 +152,7 @@ onBeforeUnmount(() => { disposed = true; requestVersion++ })
 <style scoped lang="scss">
 @use '@/styles/workbench' as workbench;
 .system-settings-hub { min-width: 0; }
+.training-management { display: inline-block; margin-top: 16px; color: var(--erp-menu-accent); font-size: 14px; }
 .settings-hub-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .settings-hub-card {
   @include workbench.glass-card;

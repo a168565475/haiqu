@@ -1,0 +1,32 @@
+services:
+  workshop-training:
+    image: haiqu-erp-backend:latest
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    command: ["python", "-m", "apps.workshop_reporting.training_gateway"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      MODULE_ACCESS_ENABLED: ${MODULE_ACCESS_ENABLED:-false}
+      ACCESS_RESOURCE_SCOPES_ENABLED: ${ACCESS_RESOURCE_SCOPES_ENABLED:-false}
+      ACCESS_MANAGEMENT_ENABLED: ${ACCESS_MANAGEMENT_ENABLED:-false}
+      CONFIRMED_ROLE_POLICY_ENABLED: ${CONFIRMED_ROLE_POLICY_ENABLED:-false}
+      TUBE_OUTSOURCING_ENABLED: "True"
+    ports:
+      - "127.0.0.1:18771-18776:18771-18776"
+    volumes:
+      - ./src/backend:/app:ro
+      - ./src/frontend/dist:/opt/training-ui/desktop:ro
+      - ./src/frontend-mobile/dist:/opt/training-ui/mobile:ro
+      - ./data/media/workshop-guidance:/run/training-campaign:ro
+    networks: [workshop-training-private, workshop-training-loopback]
+  postgres:
+    networks:
+      default:
+      workshop-training-private:
+networks:
+  workshop-training-private:
+    internal: true
+  workshop-training-loopback:

@@ -1,6 +1,7 @@
 """Stage 5 operation overrides; old independently granted codes retain compatibility."""
 
 PACKAGING_PURCHASE = "procurement.manage_packagingpurchase"
+CUT_PIECE_PRINTING = "outsourcing.manage_cutpieceprinting"
 
 MODULE_OPERATIONS = (
     ('complete_purchaseorder', '完成采购订单', 'procurement', 'procurement.submit_purchaseorder'),
@@ -45,6 +46,11 @@ LEGACY_ALIASES.update({
 })
 
 ACTION_OVERRIDES = {
+    'ConsumableViewSet': {
+        'list': 'inventory.view_consumable', 'options': 'inventory.view_consumable',
+        'movements': 'inventory.view_consumable',
+        'inbound': 'inventory.add_consumablemovement', 'outbound': 'inventory.add_consumablemovement',
+    },
     'SupplierLedgerViewSet': dict.fromkeys(('list', 'entries', 'suppliers'), 'finance.view_supplierledger'),
     'SupplierPaymentViewSet': {},
     'SupplierPaymentApplicationViewSet': {},

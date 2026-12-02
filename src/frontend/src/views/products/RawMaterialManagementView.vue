@@ -10,7 +10,7 @@ import MaterialCatalogSelect from '@/components/products/MaterialCatalogSelect.v
 import { useAuthStore } from '@/stores/auth'
 import { createClientUuid } from '@/utils/clientUuid'
 import {
-  archiveMaterialCatalog, createMaterialCatalog, fetchMaterialCatalog, fetchMaterialCatalogOptions,
+  deleteMaterialCatalog, createMaterialCatalog, fetchMaterialCatalog, fetchMaterialCatalogOptions,
   fetchMaterialCatalogs, materialCatalogError, materialCatalogErrorStatus, saveMaterialCatalog,
 } from '@/api/materialCatalog'
 import type {
@@ -380,17 +380,17 @@ async function saveDraft() {
     if ([412, 428].includes(materialCatalogErrorStatus(issue) ?? 0)) versionWarning.value = saveError.value
   } finally { saving.value = false; collecting.value = false }
 }
-async function archiveName(item: MaterialCatalogSummary) {
+async function deleteName(item: MaterialCatalogSummary) {
   if (!canChange.value || navigationLocked.value || listLoading.value) return
   cancelPendingSearch()
   const isSelected = selectedId.value === item.id
   if (isSelected && !await canLeave()) return
-  if (!await confirmAction(`确定删除品名“${item.name}”吗？删除后不再可选，已有单据和历史记录会保留。`, '删除品名', '删除')) return
+  if (!await confirmAction(`确定永久删除品名“${item.name}”及其选项吗？已被业务单据使用的品名无法删除。`, '删除品名', '删除')) return
   deleting.value = true
   try {
     const version = isSelected ? etag.value : (await fetchMaterialCatalog(item.id)).etag
     if (!version) throw new Error('未取得档案版本，请重新读取后再删除。')
-    await archiveMaterialCatalog(item.id, version)
+    await deleteMaterialCatalog(item.id, version)
     emit('saved')
     if (names.value.length === 1 && page.value > 1) page.value -= 1
     await loadList(!isSelected)
@@ -436,7 +436,7 @@ defineExpose({ canLeave })
           <div v-for="item in listedNames" :key="item.id" class="material-name-row">
             <button type="button" class="material-name-button" :title="item.name" :data-catalog-id="item.id" :class="{ selected: selectedId === item.id }"
               :aria-current="selectedId === item.id ? 'true' : undefined" :disabled="navigationLocked || listLoading" @click="selectCatalog(item.id)">{{ item.name }}</button>
-            <button v-if="canChange" type="button" class="delete-name" :aria-label="`删除品名${item.name}`" :title="`删除${item.name}`" :disabled="navigationLocked || listLoading" @click="archiveName(item)"><Delete aria-hidden="true" /></button>
+            <button v-if="canChange" type="button" class="delete-name" :aria-label="`删除品名${item.name}`" :title="`删除${item.name}`" :disabled="navigationLocked || listLoading" @click="deleteName(item)"><Delete aria-hidden="true" /></button>
           </div>
           <span v-if="!listedNames.length && !listLoading && !optionsLoading && !listError" class="list-empty">暂无品名</span>
           <span v-if="listLoading" class="list-empty" role="status">加载中…</span>

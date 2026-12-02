@@ -40,7 +40,8 @@ class WeComOAuthSensitiveMiddleware:
 
     @sensitive_variables()
     def __call__(self, request):
-        if request.path.rstrip("/") in {"/api/v1/wecom/config", "/api/v1/wecom/config/check", "/api/auth/wecom/qr"}:
+        if request.path.rstrip("/") in {"/api/v1/wecom/config", "/api/v1/wecom/config/check", "/api/auth/wecom/qr",
+                                      "/api/v1/wecom/attendance-location-signature"}:
             request.exception_reporter_filter = WeComExceptionReporterFilter()
             request.sensitive_post_parameters = ("secret", "callback_token", "callback_aes_key", "state")
             response = self.get_response(request)

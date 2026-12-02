@@ -70,6 +70,7 @@ describe('系统配置卡片与页面窗口', () => {
   it('首页展示13个入口，未点击时不实例化任何业务页面', () => {
     const wrapper = render()
     expect(keys(wrapper)).toHaveLength(13)
+    expect(wrapper.get('a[href="/settings/workshop-training"]').text()).toBe('车间练习数据')
     expect(keys(wrapper).indexOf('sendRecords')).toBe(keys(wrapper).indexOf('notifications') + 1)
     expect(pages.created).not.toHaveBeenCalled()
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
@@ -78,6 +79,7 @@ describe('系统配置卡片与页面窗口', () => {
     useAuthStore().user = { ...useAuthStore().user!, username: 'worker', is_superuser: false, permissions: [] }
     const wrapper = render()
     expect(keys(wrapper)).toEqual(['email', 'theme'])
+    expect(wrapper.find('a[href="/settings/workshop-training"]').exists()).toBe(false)
     expect(wrapper.find('[data-settings-key="access"]').exists()).toBe(false)
   })
   it('未登录显示明确空状态且不能打开业务页面', () => {

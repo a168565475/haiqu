@@ -3,11 +3,13 @@ from types import SimpleNamespace
 
 from rest_framework import serializers
 
+from apps.inventory.stock_services import InventoryStockValidationError
 from apps.production_tasks.selectors import production_task_product_image
 from apps.sales_orders.presentation import specification_display
 
 from ..material_flow import line_stock, line_flow_data, legacy_pending_stock, legacy_line_stock_quantities
 from ..models import MaterialIssue, MaterialIssueAction, MaterialIssueStatus
+from ..scopes import issue_plan_category
 
 
 QUANTITY_SNAPSHOT_FIELDS = (
@@ -74,6 +76,10 @@ class MaterialIssueWriteSerializer(serializers.Serializer):
     workshop_id = serializers.UUIDField(required=False, allow_null=True)
     recipient_workshop_employee_id = serializers.UUIDField(required=False, allow_null=True)
     issue_at = serializers.DateTimeField(required=False, allow_null=True)
+    reference_set_count = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=2147483647,
+        help_text="车缝、装配领料的参考套数。库存按明细申请数量审核和出库。",
+    )
     remark = serializers.CharField(required=False, allow_blank=True, max_length=2000)
     lines = MaterialIssueLineWriteSerializer(many=True, required=False)
 
@@ -84,6 +90,10 @@ class MaterialIssueWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError({"schedule_product_id": "生产领料必须从作业计划发起。"})
         if self.instance is None and "plan_category" not in attrs:
             raise serializers.ValidationError({"plan_category": "生产领料必须携带作业计划类型。"})
+        if attrs.get("reference_set_count") is not None:
+            category = issue_plan_category(self.instance) if self.instance is not None else attrs["plan_category"]
+            if category not in {"SEWING", "ASSEMBLY"}:
+                raise serializers.ValidationError({"reference_set_count": "仅车缝和装配领料可填写参考套数。"})
         return attrs
 
 
@@ -100,6 +110,7 @@ class MaterialIssueReadSerializer(serializers.Serializer):
         include_detail = self.context.get("include_detail", True)
         lines = []
         public_quantity_context = None
+        stock_quantities_unavailable = False
         issued_snapshots = {}
         if include_detail and issue.status == MaterialIssueStatus.ISSUED:
             issued_event = next(
@@ -125,10 +136,19 @@ class MaterialIssueReadSerializer(serializers.Serializer):
                         if 'direct_available_quantity' in issued_snapshot:
                             quantities['direct_available_quantity'] = issued_snapshot['direct_available_quantity']
                     else:
-                        if public_quantity_context is None:
-                            public_quantity_context = public_issue_quantity_context(issue, exclude_issue_id=issue.pk,
-                                                                                    lines=list(issue.lines.all()))
-                        quantities = public_line_quantities(line, context=public_quantity_context, limit_to_order=False)
+                        if public_quantity_context is None and not stock_quantities_unavailable:
+                            try:
+                                public_quantity_context = public_issue_quantity_context(
+                                    issue, exclude_issue_id=issue.pk, lines=list(issue.lines.all()),
+                                )
+                            except InventoryStockValidationError as error:
+                                if error.api_error_code != "PUBLIC_STOCK_IDENTITY_INVALID":
+                                    raise
+                                stock_quantities_unavailable = True
+                        if stock_quantities_unavailable:
+                            quantities = {field: issued_snapshot.get(field) for field in QUANTITY_SNAPSHOT_FIELDS}
+                        else:
+                            quantities = public_line_quantities(line, context=public_quantity_context, limit_to_order=False)
                     semi_requirement = line.semi_requirement if line.semi_requirement_id else None
                     flow = public_line_flow_data(line)
                     lines.append({
@@ -234,7 +254,16 @@ class MaterialIssueReadSerializer(serializers.Serializer):
                     }
                 )
         events = []
+        header = {}
         if include_detail:
+            history = sorted(issue.audit_events.all(), key=lambda item: (item.created_at, item.pk))
+            created = next((event for event in history if event.action == MaterialIssueAction.CREATED), None)
+            header["plan_category"] = (created.snapshot.get("plan_source") or {}).get("plan_category") if created else None
+            # 参考套数随单据版本保存。旧客户端的局部编辑可能仅更新明细，显式清空则保留 null。
+            header["reference_set_count"] = next(
+                (event.snapshot["reference_set_count"] for event in reversed(history) if "reference_set_count" in event.snapshot),
+                None,
+            )
             events = [
                 {
                     "id": str(event.pk),
@@ -245,7 +274,7 @@ class MaterialIssueReadSerializer(serializers.Serializer):
                     "reason": event.reason,
                     "created_at": event.created_at,
                 }
-                for event in sorted(issue.audit_events.all(), key=lambda item: (item.created_at, item.pk))
+                for event in history
             ]
         task = issue.production_task
         product = issue.product_line
@@ -279,10 +308,12 @@ class MaterialIssueReadSerializer(serializers.Serializer):
                 else None
             ),
             "issue_at": issue.issue_at,
+            **header,
             "remark": issue.remark,
             "source_revision_hash": issue.source_revision_hash,
             "line_count": len(lines) if include_detail else issue.lines.count(),
             "lines": lines,
+            **({"stock_quantities_unavailable": True} if stock_quantities_unavailable else {}),
             "audit_events": events,
             "created_by": {"id": str(issue.created_by_employee_id), "name": issue.created_by_employee.display_name},
             "submitted_at": issue.submitted_at,

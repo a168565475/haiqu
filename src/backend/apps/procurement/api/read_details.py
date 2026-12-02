@@ -168,6 +168,7 @@ class ReadInboundLineSerializer(serializers.ModelSerializer):
 
 class ReadInboundSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source="get_status_display", read_only=True)
+    material_section = serializers.CharField(source="material_section_key", read_only=True)
     material_section_display = serializers.CharField(read_only=True)
     received_by_name = serializers.CharField(source="received_by_employee.display_name", read_only=True)
     quality_confirmed_by_name = serializers.CharField(source="quality_confirmed_by_employee.display_name", read_only=True, default="")

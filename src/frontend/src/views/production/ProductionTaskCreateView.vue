@@ -13,6 +13,7 @@ import ProductImage from '@/components/products/ProductImage.vue'
 import type { ProductionTaskOptions, ProductionSalesOrderSource, ProductionSalesOrderSourceSummary, ProductionSalesOrderSourceBatch } from '@/types/productionTask'
 import type { SalesOrderBatchLine } from '@/types/salesOrder'
 import { multiplyAmount4, sumAmounts4 } from '@/utils/salesCny'
+import { taskWriteResultNotice } from './productionTaskDisplay'
 
 interface ColorProductionLine {
   key: string
@@ -288,7 +289,7 @@ function nextStep() {
 }
 
 async function save(submitToPmc: boolean) {
-  if (!validateStepOne() || !validateLines() || !validatePlan() ) return
+  if (submitting.value || !validateStepOne() || !validateLines() || !validatePlan()) return
   submitting.value = true
   let createdId = ''
   try {
@@ -318,14 +319,14 @@ async function save(submitToPmc: boolean) {
         const submitted = await submitProductionTask(created.data.id, created.etag)
         ElMessage.success(`生产任务单 ${submitted.data.task_number} 已提交 PMC。`)
       } catch (error) {
-        ElMessage.warning(`生产任务单已保存为草稿，但提交 PMC 失败：${apiError(error)}`)
+        ElMessage.warning(taskWriteResultNotice(error, created.data.task_number, '提交 PMC') ?? `生产任务单已保存为草稿，但提交 PMC 失败：${apiError(error)}`)
       }
     } else {
       ElMessage.success(`生产任务单 ${created.data.task_number} 已保存为草稿。`)
     }
     await router.replace({ name: 'production-task-detail', params: { taskId: created.data.id } })
   } catch (error) {
-    if (!createdId) ElMessage.error(apiError(error))
+    if (!createdId) ElMessage.error(taskWriteResultNotice(error, `HT${taskNumberSuffix.value}`, '建单') ?? apiError(error))
   } finally {
     submitting.value = false
   }
@@ -434,7 +435,9 @@ function manualPayload(): Omit<ProductionTaskInput, 'contract_number' | 'contrac
   }
 }
 async function saveManual() {
-  const reserved = await reserveProductionTaskContractNumber(plan.orderDate)
+  const reserved = await reserveProductionTaskContractNumber(plan.orderDate).catch(error => {
+    throw new Error(`获取合同编号失败，任务单尚未提交。${apiError(error)}`)
+  })
   const payload: ProductionTaskInput = { ...manualPayload(), contract_number: reserved.contract_number, contract_number_token: reserved.token }
   return createProductionTask(payload, Object.fromEntries(manualProducts.value.filter(row => row.file).map(row => [row.key, [row.file!]])), {})
 }

@@ -33,15 +33,19 @@ class MaterialCatalogSchemaTests(SimpleTestCase):
         paths = self.schema["paths"]
         for url, operations in paths.items():
             for method, operation in operations.items():
-                if method not in {"get", "post", "patch", "delete"}:
+                if method not in {"get", "post", "put", "patch", "delete"}:
                     continue
                 detail_response = method != "get" or url == f"{ROOT}{{id}}/"
                 if not detail_response:
                     continue
                 with self.subTest(url=url, method=method):
                     success = "201" if url == ROOT and method == "post" else "200"
+                    if method == "delete" and url == f"{ROOT}{{id}}/":
+                        success = "204"
+                        self.assertIn("400", operation["responses"])
                     self.assertIn(success, operation["responses"])
-                    self.assertIn("ETag", operation["responses"][success].get("headers", {}))
+                    if success != "204":
+                        self.assertIn("ETag", operation["responses"][success].get("headers", {}))
                     if method != "get" and url != ROOT:
                         header = next(parameter for parameter in operation["parameters"] if parameter["name"] == "If-Match")
                         self.assertEqual(header["in"], "header")

@@ -78,7 +78,7 @@ describe('SampleInventoryReceiptDialog', () => {
     apiMocks.createReceipt.mockReset().mockResolvedValue({
       receipt_id: 'receipt-1',
       receipt_number: 'RK-202609-000001',
-      submitted_by: '陈方煜',
+      submitted_by: '考勤样例员工甲',
       submitted_at: '2026-09-02T10:00:00+08:00',
       line_count: 1,
     })
@@ -93,8 +93,8 @@ describe('SampleInventoryReceiptDialog', () => {
     const authStore = useAuthStore(pinia)
     authStore.user = {
       id: 1,
-      username: 'chenfangyu',
-      display_name: '陈方煜',
+      username: 'migrationtestidentity8f2194d1',
+      display_name: '考勤样例员工甲',
       is_superuser: false,
       employee: null,
       permissions: ['samples.add_sampleinventoryreceipt'],

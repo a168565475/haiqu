@@ -182,8 +182,11 @@ def _record_event(
     request_hash="",
     plan_source=None,
     snapshot_extra=None,
+    header_changes=None,
 ):
     snapshot = _event_snapshot(issue)
+    if header_changes and "reference_set_count" in header_changes:
+        snapshot["reference_set_count"] = header_changes["reference_set_count"]
     if plan_source:
         snapshot["plan_source"] = plan_source
     if snapshot_extra:
@@ -224,6 +227,10 @@ def _validate_plan_source(*, schedule_product_id, plan_category, production_task
     ).exists()
     if not has_category:
         raise ValidationError({"plan_category": "该产品当前排产中不存在对应的厂内作业计划。"})
+    if plan_category == 'SEWING':
+        from apps.outsourcing.sewing_assignments import sewing_part_scope
+        if sewing_part_scope(schedule_product.pk) == {}:
+            raise ValidationError({"plan_category": "当前产品没有已分给本厂的车缝部位，可在车间委外加工中核对分工。"})
     return {
         "schedule_id": str(schedule.pk),
         "schedule_product_id": str(schedule_product.pk),
@@ -446,7 +453,7 @@ def create_issue(*, validated_data, actor_employee, request=None):
             issue.full_clean(validate_unique=False)
             issue.save()
             _replace_lines(issue, line_inputs)
-            _record_event(issue, MaterialIssueAction.CREATED, actor_employee, plan_source=plan_source)
+            _record_event(issue, MaterialIssueAction.CREATED, actor_employee, plan_source=plan_source, header_changes=validated_data)
             return issue
     except IntegrityError as exc:
         existing = MaterialIssue.objects.filter(client_request_id=request_id).first()
@@ -493,7 +500,7 @@ def update_issue(*, issue_id, validated_data, actor_employee, request):
     issue.save()
     if line_inputs is not None:
         _replace_lines(issue, line_inputs)
-    _record_event(issue, MaterialIssueAction.UPDATED, actor_employee)
+    _record_event(issue, MaterialIssueAction.UPDATED, actor_employee, header_changes=validated_data)
     return issue
 
 

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>仓库待办 · 海趣 ERP</title>
+    <style>
+      #warehouse-start { box-sizing: border-box; height: 171px; padding: 10px 14px; background: linear-gradient(110deg, #f4f8fa, #e0edf2); color: #18374a; font: 14px/1.45 system-ui, sans-serif; }
+      #warehouse-start h1 { margin: 0; font-size: 18px; line-height: 25px; }
+      #warehouse-start dl { display: flex; gap: 16px; margin: 13px 0 8px; }
+      #warehouse-start dt { font-size: 13px; }
+      #warehouse-start dd { margin: 0; font-size: 23px; line-height: 28px; color: #68818d; }
+      #warehouse-start footer { display: flex; align-items: center; gap: 10px; min-height: 44px; color: #405965; }
+      #warehouse-start button { min-height: 44px; padding: 0 10px; border: 0; background: transparent; color: #225f82; font: inherit; text-decoration: underline; }
+    </style>
+  </head>
+  <body style="margin: 0">
+    <section id="warehouse-start" aria-labelledby="warehouse-start-title">
+      <h1 id="warehouse-start-title">仓库待办</h1>
+      <dl aria-hidden="true">
+        <div><dt>采购待收货</dt><dd>—</dd></div>
+        <div><dt>生产待发料</dt><dd>—</dd></div>
+        <div><dt>交仓待入库</dt><dd>—</dd></div>
+      </dl>
+      <footer><span role="status">正在连接海趣 ERP…</span><button type="button" hidden>重新加载</button></footer>
+    </section>
+    <div id="app"></div>
+    <script>
+      {
+        const card = document.getElementById('warehouse-start')
+        const message = card.querySelector('[role=status]')
+        const retry = card.querySelector('button')
+        function showRetry(text) {
+          message.textContent = text
+          retry.hidden = false
+        }
+        const warehouse = /^\/wecom\/workbench\/warehouse(?:\/|$)/.test(location.pathname)
+        const title = warehouse ? '仓库待办' : '岗位待办'
+        if (!warehouse) {
+          document.title = title + ' · 海趣 ERP'
+          card.querySelector('h1').textContent = title
+          card.querySelector('dl').style.visibility = 'hidden'
+        }
+        let authorizing = false
+        const timer = setTimeout(() => showRetry('连接较慢，可以继续等待。'), 5000)
+        retry.onclick = () => location.reload()
+        card.addEventListener('warehouse-login', () => { authorizing = true; message.textContent = '正在进入企业微信登录…' }, { once: true })
+        card.addEventListener('warehouse-ready', () => { clearTimeout(timer); card.remove() }, { once: true })
+        card.addEventListener('warehouse-error', () => {
+          if (authorizing) return
+          clearTimeout(timer)
+          showRetry(title + '加载失败，请检查网络。')
+        }, { once: true })
+      }
+    </script>
+    <script type="module">
+      const card = document.getElementById('warehouse-start')
+      import('/src/main.ts')
+        .then(({ router }) => router.isReady())
+        .then(() => card.dispatchEvent(new Event('warehouse-ready')))
+        .catch(() => card.dispatchEvent(new Event('warehouse-error')))
+    </script>
+  </body>
+</html>

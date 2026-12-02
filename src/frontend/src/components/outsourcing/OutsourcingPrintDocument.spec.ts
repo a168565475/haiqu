@@ -43,7 +43,7 @@ describe('外发打印纸面模板', () => {
       const table = wrapper.get('[data-section="spray"]')
       expect(table.get('th[colspan="2"]').text()).toBe('材料规格')
       expect(table.get('[data-spray-row]').findAll('td').map(cell => cell.text())).toEqual(['加工厂甲', '扶手管', '22', '650', '2', '1000', '60', '黑色亮光'])
-      expect(table.get('[data-warehouse-note]').text()).toBe('喷塑回来请注明单号，否则一律拒收。仓库电话：15284640047张')
+      expect(table.get('[data-warehouse-note]').text()).toBe('喷塑回来请注明单号，否则一律拒收。联系电话：待填写')
       expect(wrapper.get('[data-field="remark"]').text()).toContain('真实订单备注')
       expect(wrapper.find('[data-section="basic"]').exists()).toBe(false)
     } finally { wrapper.unmount() }

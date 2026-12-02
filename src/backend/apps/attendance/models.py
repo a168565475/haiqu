@@ -106,3 +106,31 @@ class AttendanceSchedule(TimeStampedModel):
         db_table = "attendance_schedule"
         default_permissions = ()
         constraints = [models.UniqueConstraint(fields=["corp_id", "month"], name="attendance_schedule_month_unique")]
+
+
+class PersonalPunch(TimeStampedModel):
+    """员工选择的打卡时段及接口回执；企微最终分类仍取个人原始记录。"""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "提交中"
+        ACCEPTED = "ACCEPTED", "企微已接收"
+        UNKNOWN = "UNKNOWN", "回执待核对"
+        REJECTED = "REJECTED", "企微未接收"
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.PROTECT, related_name="personal_punches")
+    work_date = models.DateField()
+    direction = models.CharField(max_length=3, choices=[("IN", "上班"), ("OUT", "下班")])
+    quantity = models.PositiveBigIntegerField(null=True)
+    report_rows = models.JSONField(default=list)
+    submitted_at = models.DateTimeField()
+    location = models.CharField(max_length=1024)
+    status = models.CharField(max_length=8, choices=Status, default=Status.PENDING)
+
+    class Meta:
+        db_table = "attendance_personal_punch"
+        default_permissions = ()
+        indexes = [models.Index(fields=["employee", "work_date", "direction"], name="attendance_punch_slot_idx")]
+        constraints = [models.CheckConstraint(
+            condition=(Q(direction="IN", quantity__isnull=True) | Q(direction="OUT")),
+            name="attendance_punch_direction_qty",
+        )]

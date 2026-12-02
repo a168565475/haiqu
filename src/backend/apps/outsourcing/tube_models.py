@@ -15,6 +15,7 @@ class TubeSourceKind(models.TextChoices):
     CUTTING = 'CUTTING', '车间裁片直发'
     PUBLIC_PIECE = 'PUBLIC_PIECE', '裁片库存'
     PUBLIC_PART = 'PUBLIC_PART', '部位半成品库存'
+    PROCESSOR = 'PROCESSOR', '加工点发出'
 
 
 class PriceUnit(models.TextChoices):
@@ -27,7 +28,7 @@ class TubeOutsourcingOrder(TimeStampedModel):
     is_plan = models.BooleanField(default=False)
     plan = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT, related_name='dispatch_batches')
     stock_mode = models.CharField(max_length=16, default='PUBLIC_V2')
-    schedule_product = models.ForeignKey('production_scheduling.ProductionScheduleProduct', on_delete=models.PROTECT,
+    schedule_product = models.ForeignKey('production_scheduling.ProductionScheduleProduct', null=True, blank=True, on_delete=models.PROTECT,
                                          related_name='tube_outsourcing_orders')
     product_line = models.ForeignKey('production_tasks.ProductionTaskProduct', on_delete=models.PROTECT,
                                      related_name='tube_outsourcing_orders')
@@ -55,6 +56,8 @@ class TubeOutsourcingOrder(TimeStampedModel):
         default_permissions = ()
         ordering = ['-created_at', '-id']
         constraints = [
+            models.CheckConstraint(condition=Q(schedule_product__isnull=False) | Q(source_snapshot__contains={'screen_print_pieces': True}),
+                                   name='tube_schedule_or_piece_print'),
             models.CheckConstraint(condition=Q(is_plan=False) | Q(plan__isnull=True), name='tube_plan_not_nested'),
             models.UniqueConstraint(fields=['product_line', 'craft'], condition=Q(is_plan=True) & ~Q(status='CANCELLED'), name='tube_active_plan_unique'),
             models.CheckConstraint(condition=Q(stock_mode='PUBLIC_V2'), name='tube_order_public_mode'),
@@ -62,10 +65,16 @@ class TubeOutsourcingOrder(TimeStampedModel):
             models.CheckConstraint(condition=Q(status__in=['PENDING_DISPATCH', 'PROCESSING', 'COMPLETED', 'CANCELLED']),
                                    name='tube_order_saved_status'),
             models.CheckConstraint(condition=Q(version__gt=0), name='tube_order_version_positive'),
-            models.CheckConstraint(condition=(Q(source_kind__in=['METAL', 'SEWING', 'CUTTING'], zone__isnull=True)
+            models.CheckConstraint(condition=(Q(source_kind__in=['METAL', 'SEWING', 'CUTTING', 'PROCESSOR'], zone__isnull=True)
                 | Q(source_kind__in=['RAW_PIPE', 'PUBLIC_SEMI', 'PUBLIC_CUTTING', 'PUBLIC_PIECE', 'PUBLIC_PART'], zone__isnull=False)), name='tube_order_zone_shape'),
         ]
         indexes = [models.Index(fields=['product_line', 'source_kind', 'status'], name='tube_order_quota_idx')]
+
+    @property
+    def audit_context(self):
+        if self.schedule_product_id:
+            return {'context_type': 'PRODUCTION_SCHEDULE', 'context_id': self.schedule_product.schedule_id}
+        return {'context_type': 'PRODUCTION_TASK', 'context_id': self.product_line.production_task_id}
 
     def delete(self, *args, **kwargs):
         raise ValidationError('已保存管材外发单须保留，不支持直接删除。')
@@ -125,7 +134,9 @@ class TubeOutsourcingInput(TimeStampedModel):
     bom_line = models.ForeignKey('boms.BomLine', on_delete=models.PROTECT, related_name='outsourcing_inputs')
     component_identity = models.UUIDField()
     quantity = models.PositiveBigIntegerField()
-    source_kind = models.CharField(max_length=16, choices=[('CUTTING', '车间裁片直发'), ('PUBLIC_PIECE', '裁片库存')])
+    source_kind = models.CharField(max_length=16, choices=[('CUTTING', '车间裁片直发'), ('PUBLIC_PIECE', '裁片库存'), ('PROCESSOR', '加工点发出')])
+    print_order_line = models.ForeignKey(TubeOutsourcingLine, null=True, blank=True,
+        on_delete=models.PROTECT, related_name='printing_transfers')
     factory = models.ForeignKey('outsourcing.OutsourcingFactory', on_delete=models.PROTECT, related_name='piece_inputs')
     stock_quantity = models.PositiveBigIntegerField(null=True, blank=True)
     input_identity = models.JSONField(default=dict)
@@ -138,8 +149,10 @@ class TubeOutsourcingInput(TimeStampedModel):
         constraints = [
             models.UniqueConstraint(fields=['order', 'component_identity'], name='tube_input_component_unique'),
             models.CheckConstraint(condition=Q(quantity__gt=0, quantity__lte=99999999999999), name='tube_input_quantity_valid'),
-            models.CheckConstraint(condition=(Q(source_kind='CUTTING', stock_quantity__isnull=True)
-                | Q(source_kind='PUBLIC_PIECE', stock_quantity__isnull=False, stock_quantity=models.F('quantity'))), name='tube_input_source_shape'),
+            models.CheckConstraint(condition=(
+                Q(source_kind='CUTTING', stock_quantity__isnull=True, print_order_line__isnull=True)
+                | Q(source_kind='PUBLIC_PIECE', stock_quantity__isnull=False, stock_quantity=models.F('quantity'), print_order_line__isnull=True)
+                | Q(source_kind='PROCESSOR', stock_quantity__isnull=True, print_order_line__isnull=False)), name='tube_input_source_shape'),
         ]
 
     def delete(self, *args, **kwargs):

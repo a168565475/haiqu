@@ -13,6 +13,7 @@ from apps.core.api.exceptions import BuyerAddressRequired, Conflict
 from apps.core.audit import write_audit_log
 from apps.core.numbering import next_business_number
 from apps.files.models import FileScanStatus
+from apps.files.cleanup import release_file_after_commit
 from apps.inquiries.models import InquiryStatus
 from apps.quotations.models import QuotationOutcomeStatus
 from apps.customers.models import CustomerEntityAddress
@@ -363,6 +364,7 @@ def _replace_children(order, lines, batches, evidence_files, actor_employee):
     for business_file in evidence_files:
         require_non_finance_receipt_file(business_file)
     existing_lines = {str(line.pk): line for line in order.lines.select_related("product_image").all()}
+    old_images = {line.product_image_id for line in existing_lines.values() if line.product_image_id}
     SalesOrderDeliveryBatchLine.objects.filter(delivery_batch__sales_order=order).delete()
     SalesOrderDeliveryBatch.objects.filter(sales_order=order).delete()
     SalesOrderPriceException.objects.filter(sales_order_line__sales_order=order).delete()
@@ -436,6 +438,8 @@ def _replace_children(order, lines, batches, evidence_files, actor_employee):
             business_file=business_file,
             uploaded_by_employee=actor_employee,
         )
+    for file_id in old_images - {line.product_image_id for line in lines_by_key.values()}:
+        release_file_after_commit(file_id)
     order.total_amount = _money(total)
     validate_cny_total(total_cny)
     order.total_amount_cny = total_cny
@@ -544,6 +548,7 @@ def set_sales_order_line_product_image(*, order, line, business_file, actor_empl
         raise Conflict("销售订单确认后不能直接修改产品图片，请发起订单变更。")
     line = SalesOrderLine.objects.select_for_update().get(pk=line.pk, sales_order=order)
     before_image_id = str(line.product_image_id) if line.product_image_id else None
+    release_file_after_commit(line.product_image_id)
     line.product_image = business_file
     line.save(update_fields=["product_image", "updated_at"])
     order.updated_at = timezone.now()
@@ -571,6 +576,7 @@ def remove_sales_order_line_product_image(*, order, line, actor_employee, reques
         raise Conflict("销售订单确认后不能直接修改产品图片，请发起订单变更。")
     line = SalesOrderLine.objects.select_for_update().get(pk=line.pk, sales_order=order)
     before_image_id = str(line.product_image_id) if line.product_image_id else None
+    release_file_after_commit(line.product_image_id)
     line.product_image = None
     line.save(update_fields=["product_image", "updated_at"])
     order.updated_at = timezone.now()
@@ -720,6 +726,8 @@ def _update_confirmed_children_in_place(order, lines, batches):
         quantity = Decimal(values["quantity"])
         difference = unit_price - quote_price if quote_price is not None else Decimal("0")
         difference_rate = (difference / quote_price).quantize(RATE_QUANT) if quote_price else None
+        if "product_image" in values and getattr(values["product_image"], "pk", None) != line.product_image_id:
+            release_file_after_commit(line.product_image_id)
         for field_name, value in values.items():
             setattr(line, field_name, value)
         line.line_number = line_number

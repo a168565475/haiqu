@@ -1,10 +1,13 @@
 """委外总单、实际外发与独立入库；共同产品锁后锁总单，数量在同一事务累加。"""
 from decimal import Decimal
+from uuid import uuid4
 
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import ValidationError
 
 from apps.boms.models import Bom, BomLine
+from apps.access_control.module_operations import CUT_PIECE_PRINTING
+from rest_framework.exceptions import PermissionDenied
 from apps.core.api.concurrency import PreconditionRequired, require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
@@ -22,20 +25,23 @@ from .processing_materials import processing_line_fields, require_saved_processi
 from apps.inventory.processing_material_snapshots import KILOGRAM_TUBE_PROCESSING_MESSAGE
 from .tube_kinds import CUTTING_FIELDS, CUTTING_SOURCES, lock_source_product, output_unit, source_category
 from .tube_selectors import (CREATE_PERMISSION, DISPATCH_PERMISSION, RETURN_PERMISSION,
-    require_saved_order_access, require_tube_feature, source_factories, source_product, source_zone)
+    printing_source, require_saved_order_access, require_tube_feature, source_factories, source_product, source_zone)
 from .tube_services import _json
 from .tube_prices import parse_unit_area
 
 
-def plan_source_context(*, schedule_product, source_kind, zone, craft, for_plan=False):
+def plan_source_context(*, schedule_product, source_kind, zone, craft, for_plan=False, request=None, printing_line=None):
     from .part_flow_sources import uses_part_flow, part_source_context
     if source_kind == 'PUBLIC_CUTTING' and BomLine.objects.filter(
             section__bom__product_line_id=schedule_product.product_line_id,
             section__bom__archived_at__isnull=True, component_kind='SEWN_PART').exists():
         raise ValidationError({'source_kind': '该 BOM 使用部位与裁片结构：车缝请选择车间裁片直发或裁片库存；丝印、刺绣请选择车缝部位来源。'})
-    if uses_part_flow(schedule_product.product_line_id, source_kind):
+    if printing_line is not None:
+        from .printed_pieces import screen_print_context
+        context = screen_print_context(product_line=printing_line, source_kind=source_kind, zone=zone, craft=craft, for_plan=for_plan)
+    elif uses_part_flow(schedule_product.product_line_id, source_kind):
         context = part_source_context(schedule_product=schedule_product, source_kind=source_kind,
-            zone=zone, craft=craft, for_plan=for_plan)
+            zone=zone, craft=craft, for_plan=for_plan, request=request)
     elif source_kind in CUTTING_SOURCES:
         from .cutting_sources import cutting_source_context
         context = cutting_source_context(schedule_product=schedule_product, source_kind=source_kind,
@@ -58,28 +64,39 @@ def plan_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
     return context
 
 
+def _plan_product(request, data, permission):
+    if permission == CUT_PIECE_PRINTING:
+        return printing_source(request, data)
+    product, craft = source_product(request, data['schedule_product_id'], permission,
+        source_kind=data['source_kind'], craft_id=data.get('craft_id'))
+    return product.product_line, product, craft
+
+
 @stock_write_transaction
-def create_plan(*, data, request):
+def create_plan(*, data, request, permission=CREATE_PERMISSION):
     require_tube_feature()
     lock_request('tube-create', data['client_request_id'])
     payload_hash = _json_hash(data)
     existing = TubeOutsourcingOrder.objects.filter(client_request_id=data['client_request_id']).first()
     if existing:
-        require_saved_order_access(request, existing, CREATE_PERMISSION)
+        require_saved_order_access(request, existing, permission)
+        if bool(existing.source_snapshot.get('screen_print_pieces')) != (permission == CUT_PIECE_PRINTING):
+            raise PermissionDenied('请选择对应的委外建单入口。')
         if not existing.is_plan or existing.request_payload_hash != payload_hash:
             raise Conflict('相同提交标识已用于不同委外内容。')
         return existing, False
-    product, craft = source_product(request, data['schedule_product_id'], CREATE_PERMISSION,
-        source_kind=data['source_kind'], craft_id=data.get('craft_id'))
-    lock_source_product(product.product_line_id, data['source_kind'])
-    boms = list(Bom.objects.filter(product_line_id=product.product_line_id, archived_at__isnull=True)
+    line, product, craft = _plan_product(request, data, permission)
+    lock_source_product(line.pk, data['source_kind'])
+    boms = list(Bom.objects.filter(product_line=line, archived_at__isnull=True)
         .order_by('pk').select_for_update(of=('self',)))
     bom_lines = {str(line.pk): line for line in BomLine.objects.filter(section__bom__in=boms)
         .select_related('section').order_by('pk').select_for_update(of=('self',))}
-    product, craft = source_product(request, data['schedule_product_id'], CREATE_PERMISSION,
-        source_kind=data['source_kind'], craft_id=data.get('craft_id'))
+    product_line, product, craft = _plan_product(request, data, permission)
     zone = source_zone(data['source_kind'], data.get('zone_id'))
-    context = plan_source_context(schedule_product=product, source_kind=data['source_kind'], zone=zone, craft=craft, for_plan=True)
+    context = plan_source_context(schedule_product=product, source_kind=data['source_kind'], zone=zone, craft=craft, for_plan=True,
+                                  printing_line=product_line if permission == CUT_PIECE_PRINTING else None)
+    if bool(context.get('screen_print_pieces')) != (permission == CUT_PIECE_PRINTING):
+        raise PermissionDenied('请选择对应的委外建单入口。')
     if any(row.get('unit_price') is None for row in data['lines']):
         raise ValidationError({'lines': '每个委外计划部件都须填写加工单价。'})
     selected_components = {str(row['component_identity']) for row in data['lines']}
@@ -90,12 +107,24 @@ def create_plan(*, data, request):
         raise ValidationError({'lines': '；'.join(context['blockers']) or '当前BOM部件或实物身份不完整。'})
     if data['source_revision'] != context['source_revision']:
         raise Conflict('BOM或加工身份已变化，请刷新后重新保存。')
-    if TubeOutsourcingOrder.objects.filter(is_plan=True, product_line=product.product_line, craft=craft).exclude(status='CANCELLED').exists():
+    if TubeOutsourcingOrder.objects.filter(is_plan=True, product_line=product_line, craft=craft).exclude(status='CANCELLED').exists():
         raise ValidationError({'detail': '该产品与工艺已有有效委外总单，请在原总单登记发货或补料。'})
     requested_materials = data.get('materials', [])
+    if requested_materials and craft.outsourcing_code == 'SEWING':
+        raise ValidationError({'materials': '车缝辅料请在实际外发时填写。'})
+    if context.get('screen_print_pieces'):
+        from .models import TubeOutsourcingInput
+        from .printed_pieces import planned_print_lines
+        if requested_materials:
+            raise ValidationError({'materials': '裁片丝印总单只选择需要丝印的裁片。'})
+        if planned_print_lines(product_line.pk).filter(component_identity__in=selected_components).exists():
+            raise ValidationError({'lines': '所选裁片已有有效丝印总单。'})
+        if TubeOutsourcingInput.objects.filter(order__product_line=product_line,
+                order__status__in=['PROCESSING', 'COMPLETED'], component_identity__in=selected_components).exists():
+            raise ValidationError({'lines': '所选裁片已经实际发出车缝，无法再安排整项丝印。'})
     if requested_materials and data['source_kind'] not in CUTTING_SOURCES:
         raise ValidationError({'materials': '管材委外总单不再选择附带五金。'})
-    factory_ids = source_factories(request, craft, CREATE_PERMISSION).values('pk')
+    factory_ids = source_factories(request, craft, permission).values('pk')
     factories = {value.pk: value for value in OutsourcingFactory.objects.filter(pk__in=factory_ids).select_for_update(of=('self',))}
     if any(row['factory_id'] not in factories for row in [*data['lines'], *requested_materials]):
         raise ValidationError({'lines': '加工厂不存在、已停用或无对应工艺权限。'})
@@ -106,6 +135,8 @@ def create_plan(*, data, request):
         available = {row['bom_line_id']: row for row in material_context['material_rows']}
         for entered in requested_materials:
             material = available.get(str(entered['bom_line_id']))
+            if material and material.get('external_supply'):
+                raise ValidationError({'materials': '该辅料已标为外供，无需填写发料数量。'})
             if not material or material['blockers']:
                 raise ValidationError({'materials': '辅料不属于当前产品的有效材料。'})
             if entered.get('zone_id') and not any(str(zone['zone_id']) == str(entered['zone_id']) for zone in material['zones']):
@@ -117,10 +148,17 @@ def create_plan(*, data, request):
                 'factory_name': factories[entered['factory_id']].name})
     rows = {row['component_identity']: row for row in context['rows']}
     lines = []
+    internal_parts = []
+    own_factory_id = None
+    if context.get('sewing_inputs'):
+        from .sewing_assignments import internal_sewing_factory_id
+        own_factory_id = internal_sewing_factory_id()
     for entered in data['lines']:
         row = rows.get(str(entered['component_identity']))
         if not row or row['blockers'] or Decimal(row['order_required']) <= 0:
             raise ValidationError({'lines': '所选部件不属于有效BOM或加工身份不完整。'})
+        if context.get('screen_print_pieces') and entered['quantity'] != Decimal(row['order_required']):
+            raise ValidationError({'lines': f'“{row["part_name"]}”须按订单全部需求安排丝印，数量为{row["order_required"]}{row["unit"]}。'})
         validate_public_identity(row['snapshot']['public_output_identity'])
         snapshot = {**row['snapshot'], **{key: row.get(key) for key in (
             'part_name', 'material', 'specification', 'thickness', 'cutting_length_mm', 'raw_color',
@@ -129,6 +167,17 @@ def create_plan(*, data, request):
         price_unit = entered.get('price_unit', PriceUnit.PIECE)
         if context.get('part_flow') and price_unit != PriceUnit.PIECE:
             raise ValidationError({'lines': '部位须按各自单位填写单价，按实际回货数量计费。'})
+        if entered['factory_id'] == own_factory_id:
+            required = int(Decimal(row['order_required']))
+            if entered['quantity'] != required:
+                raise ValidationError({'lines': f'本厂负责整个“{row["part_name"]}”部位，计划数量应为 {required}。'})
+            internal_parts.append({
+                'component_identity': row['component_identity'], 'bom_line_id': row['bom_line_id'],
+                'part_name': row['part_name'], 'unit': row['unit'], 'quantity': required,
+                'factory_id': str(own_factory_id), 'factory_name': snapshot['factory_name'],
+                'unit_price': str(entered['unit_price']),
+            })
+            continue
         explicit_price_unit = 'price_unit' in entered
         bom_line = bom_lines[row['bom_line_id']]
         unit_area = (parse_unit_area((bom_line.raw_values or {}).get('coating_unit_area_sqm'))
@@ -140,8 +189,14 @@ def create_plan(*, data, request):
             factory_id=entered['factory_id'], quantity=entered['quantity'], price_unit=price_unit,
             unit_area_sqm=unit_area, unit_price=entered.get('unit_price'),
             stock_quantity=None, input_identity=_json(row['input_identity']), snapshot=_json(snapshot)))
+    if context.get('sewing_inputs'):
+        context['sewing_part_assignments'] = {'internal': internal_parts, 'has_external': bool(lines),
+                                              'internal_factory_id': str(own_factory_id) if own_factory_id else None}
+        if internal_parts and not product.crafts.filter(removed_at__isnull=True, craft_type_snapshot='INTERNAL',
+                                                       plan_category='SEWING').exists():
+            raise ValidationError({'lines': '该产品未安排厂内车缝，请在生产排产中补选厂内车缝后再保存本厂部位。'})
     order = TubeOutsourcingOrder.objects.create(is_plan=True, order_number=next_business_number('OUTSOURCING_ORDER'),
-        schedule_product=product, product_line=product.product_line, bom_id=context['bom_id'], craft=craft,
+        schedule_product=product, product_line=product_line, bom_id=context['bom_id'], craft=craft,
         source_kind=data['source_kind'], zone=zone, planned_dispatch_date=data['planned_dispatch_date'],
         expected_return_date=data['expected_return_date'], remark=data.get('remark', ''),
         client_request_id=data['client_request_id'], request_payload_hash=payload_hash,
@@ -157,9 +212,10 @@ def create_plan(*, data, request):
                        'price_unit': line.price_unit,
                        'unit_area_sqm': str(line.unit_area_sqm) if line.unit_area_sqm is not None else None,
                        'unit_price': str(line.unit_price) if line.unit_price is not None else None} for line in lines]},
-        context_type='PRODUCTION_SCHEDULE', context_id=product.schedule_id, request=request)
+        **order.audit_context, request=request)
     from apps.wecom.workshop_notifications import outsourcing_created
-    outsourcing_created(order, request.employee, tube=True)
+    if lines:
+        outsourcing_created(order, request.employee, tube=True)
     return order, True
 
 
@@ -175,6 +231,9 @@ def _lock_plan(order_id, request, permission):
     require_matching_etag(request, order)
     if order.status == 'CANCELLED':
         raise Conflict('已取消的委外总单不能再办理。')
+    assignment = order.source_snapshot.get('sewing_part_assignments')
+    if assignment is not None and not assignment['has_external'] and permission in {DISPATCH_PERMISSION, RETURN_PERMISSION}:
+        raise Conflict('本单车缝部位均由本厂制作，无需外发或回货。')
     return order
 
 
@@ -197,6 +256,9 @@ def update_plan_quantity(*, order_id, data, request):
     if len(entered) != len(data['lines']) or set(entered) != {str(line.pk) for line in lines}:
         raise ValidationError({'lines': '须完整提交原委外总单部件，不能增加、删除或重复部件。'})
     part_flow = bool(order.source_snapshot.get('part_flow'))
+    if order.source_snapshot.get('screen_print_pieces') and any(
+            entered[str(line.pk)]['quantity'] != line.quantity for line in lines):
+        raise ValidationError({'lines': '丝印计划数量由订单裁片需求确定，不能调整。'})
     if not part_flow and any('unit_price' in row for row in entered.values()):
         raise ValidationError({'lines': '本入口只允许修改部位总单单价；原管材和旧裁剪计价不变。'})
     changed = [line for line in lines if entered[str(line.pk)]['quantity'] != line.quantity
@@ -241,7 +303,7 @@ def update_plan_quantity(*, order_id, data, request):
     write_audit_log(object_type='TUBE_OUTSOURCING_ORDER', object_id=order.pk, action='PLAN_QUANTITY_UPDATED',
         actor_employee=request.employee, before_data={'lines': before},
         after_data={'lines': after, 'version': order.version},
-        context_type='PRODUCTION_SCHEDULE', context_id=order.schedule_product.schedule_id, request=request)
+        **order.audit_context, request=request)
     return order
 
 
@@ -258,13 +320,24 @@ def dispatch_plan(*, order_id, data, request):
         require_saved_order_access(request, existing.plan, DISPATCH_PERMISSION)
         return existing.plan, False
     order = _lock_plan(order_id, request, DISPATCH_PERMISSION)
-    if order.source_snapshot.get('part_flow'):
-        from .part_flow_services import dispatch_parts
-        return dispatch_parts(order=order, data=data, request=request, payload_hash=payload_hash)
-    if data.get('inputs') or not data.get('lines'):
-        raise ValidationError({'lines': '该历史总单须提交原部件发货明细。'})
+    for index, batch in enumerate(data.get('batches', [data])):
+        # 首批保留整次请求编号，重试时从首批确认整笔事务。
+        _dispatch_plan_batch(order, {
+            **batch, 'client_request_id': uuid4() if index else data['client_request_id'],
+            'actual_dispatch_date': data['actual_dispatch_date'], 'remark': data.get('remark', ''),
+        }, request, payload_hash)
+    return order, True
+
+
+def _dispatch_plan_batch(order, data, request, payload_hash):
     if source_category(order.source_kind) != source_category(data['source_kind']):
         raise ValidationError({'source_kind': '实际发货来源与总单加工类别不一致。'})
+    if order.source_snapshot.get('part_flow'):
+        from .part_flow_services import dispatch_parts
+        dispatch_parts(order=order, data=data, request=request, payload_hash=payload_hash)
+        return
+    if data.get('inputs') or not data.get('lines'):
+        raise ValidationError({'lines': '该历史总单须提交原部件发货明细。'})
     expected = {str(line.component_identity): line for line in order.lines.all()}
     if any(str(line['component_identity']) not in expected for line in data['lines']):
         raise ValidationError({'lines': '只能发出本委外总单包含的部件。'})
@@ -296,7 +369,6 @@ def dispatch_plan(*, order_id, data, request):
     confirm_tube_action(order_id=batch.pk, kind='DISPATCH', data={'client_request_id': data['client_request_id'],
         'actual_dispatch_date': data['actual_dispatch_date'], 'remark': data.get('remark', '')}, request=request, plan_dispatch=True)
     _update_plan(order, request)
-    return order, True
 
 
 @stock_write_transaction
@@ -313,6 +385,7 @@ def receive_plan(*, order_id, data, request):
         return existing.order, False
     order = _lock_plan(order_id, request, RETURN_PERMISSION)
     lines = {line.pk: line for line in order.lines.select_for_update(of=('self',)).order_by('pk')}
+    print_quantities = plan_quantities([order])[str(order.pk)]['lines'] if order.source_snapshot.get('screen_print_pieces') else {}
     pending = []
     for entered in data['lines']:
         line = lines.get(entered['order_line_id'])
@@ -321,6 +394,8 @@ def receive_plan(*, order_id, data, request):
         quantity = entered['received_quantity']
         if not quantity:
             continue
+        if print_quantities and quantity > int(print_quantities[str(line.pk)]['receivable_quantity']):
+            raise ValidationError({'lines': f'“{line.snapshot["part_name"]}”本次丝印收回不能超过实际已发未收数量。'})
         require_saved_processing_materials(line)
         identity = validate_public_identity(line.snapshot['public_output_identity'])
         if identity['identity_snapshot']['completed_craft']['id'] != str(order.craft_id):
@@ -347,7 +422,7 @@ def receive_plan(*, order_id, data, request):
         row.receipt = receipt
         row.stock_movement = credit_public_stock(identity=identity, zone=row.zone, quantity=row.received_quantity,
             source_type='TUBE_OUTSOURCING_RETURN', source_id=receipt.pk, source_line_id=row.pk, actor_employee=request.employee,
-            production_task=order.schedule_product.schedule.production_task_id, product_line=order.product_line_id,
+            production_task=order.product_line.production_task_id, product_line=order.product_line_id,
             bom_line=row.order_line.bom_line_id, snapshot=_json({'order_id': order.pk, 'order_number': order.order_number,
                 'receipt_number': receipt.receipt_number, 'receipt_date': receipt.receipt_date, 'is_plan': True,
                 'source_kind': order.source_kind,
@@ -363,5 +438,5 @@ def receive_plan(*, order_id, data, request):
         actor_employee=request.employee, after_data={'receipt_id': str(receipt.pk), 'receipt_number': receipt.receipt_number,
             'quantity': sum(row.received_quantity for row, _, _ in pending), 'version': order.version,
             'previous_status': previous_status},
-        context_type='PRODUCTION_SCHEDULE', context_id=order.schedule_product.schedule_id, request=request)
+        **order.audit_context, request=request)
     return order, True

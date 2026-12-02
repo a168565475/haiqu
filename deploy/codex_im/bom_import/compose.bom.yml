@@ -1,0 +1,104 @@
+services:
+  assistant:
+    init: false
+    volumes:
+      - ./bom-import/ingress:/run/haiqu-bom:ro
+
+  bom-ingress:
+    image: ${BOM_PYTHON_IMAGE:?}
+    container_name: haiqu-codex-bom-ingress
+    pull_policy: never
+    depends_on: [assistant]
+    pid: service:assistant
+    network_mode: none
+    restart: unless-stopped
+    user: "23143:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["python", "-B", "/opt/bom/ingress_guard.py"]
+    volumes:
+      - ./bom-import/code:/opt/bom:ro
+      - ./bom-import/ingress:/run/haiqu-bom
+      - ./bom-import/private:/run/bom-private:ro
+    mem_limit: 256m
+    pids_limit: 24
+
+  bom-model:
+    image: ${BOM_PYTHON_IMAGE:?}
+    container_name: haiqu-codex-bom-model
+    pull_policy: never
+    depends_on: [assistant, codex-proxy]
+    network_mode: service:assistant
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["python", "-B", "/opt/bom/model_worker.py"]
+    env_file:
+      - path: ./bom-import/model.env
+        format: raw
+    environment:
+      HOME: /home/assistant
+      CODEX_HOME: /home/assistant/.codex
+      CODEX_SQLITE_HOME: /var/lib/bom-codex/sqlite
+      BOM_ERP_UID: "10001"
+      PATH: /opt/assistant/bin:/usr/local/bin:/usr/bin:/bin
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=240m,mode=1777"]
+    volumes:
+      - ./bom-import/code:/opt/bom:ro
+      - ./bom-import/evidence:/evidence:ro
+      - ./bom-import/model:/run/bom-model
+      - ./bin:/opt/assistant/bin:ro
+      - ./home/.codex:/home/assistant/.codex
+      - ./cc-connect-config/codex.toml:/home/assistant/.codex/config.toml:ro
+      - ./bom-import/model-state:/var/lib/bom-codex
+      - ./bom-import/model-state/sessions:/home/assistant/.codex/sessions
+      - ./bom-import/model-state/archived_sessions:/home/assistant/.codex/archived_sessions
+      - ./bom-import/model-state/log:/home/assistant/.codex/log
+      - ./bom-import/model-state/shell_snapshots:/home/assistant/.codex/shell_snapshots
+      - ./bom-import/model-state/memories:/home/assistant/.codex/memories
+      - ./bom-import/model-state/cache:/home/assistant/.codex/cache
+      - ./bom-import/model-state/plugins:/home/assistant/.codex/plugins
+      - ./bom-import/model-state/skills:/home/assistant/.codex/skills
+      - ./bom-import/model-state/tmp:/home/assistant/.codex/tmp
+      - ./bom-import/model-state/thread-writer-locks:/home/assistant/.codex/thread-writer-locks
+      - ./bom-import/model-state/history.jsonl:/home/assistant/.codex/history.jsonl
+      - /opt/haiqu-dsh-private/socket:/run/erp-read:ro
+    mem_limit: 640m
+    pids_limit: 100
+
+  bom-erp:
+    image: ${BOM_ERP_IMAGE:?}
+    container_name: haiqu-codex-bom-erp
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["python", "-B", "/opt/bom/import_service.py"]
+    command: []
+    networks: [bom-erp-internal]
+    env_file:
+      - path: ./bom-import/erp.env
+        format: raw
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=280m,mode=1777", "/app/media/quarantine:rw,nosuid,nodev,size=100m,mode=0700,uid=10001,gid=10001"]
+    volumes:
+      - ./bom-import/code:/opt/bom:ro
+      - ./bom-import/private:/run/bom-private
+      - ./bom-import/model:/run/bom-model:ro
+      - ./bom-import/jobs:/jobs
+      - ./bom-import/state:/state
+      - ./bom-import/evidence:/evidence
+      - /srv/haiqu-erp/media/boms:/app/media/boms
+    mem_limit: 640m
+    pids_limit: 45
+
+networks:
+  bom-erp-internal:
+    external: true
+    name: haiqu-erp-server_erp

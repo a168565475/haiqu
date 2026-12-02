@@ -26,7 +26,7 @@ from apps.reference_data.models import Currency, ReferenceStatus
 
 from .material_receipt_identity import build_purchase_material_snapshot, resolve_purchase_material
 from .group_selectors import (
-    purchase_group_batch_numbers, purchase_group_completion_summary, purchase_group_deletion_summary,
+    deleted_purchase_batches, purchase_group_batch_numbers, purchase_group_completion_summary, purchase_group_deletion_summary,
     purchase_group_progress, purchase_groups_with_context,
 )
 from .models import PurchaseGroup, PurchaseGroupBomSource, PurchaseGroupLine, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, PurchaseScope, Supplier, SupplierCategory
@@ -498,6 +498,8 @@ def create_purchase_batch(*, group_id, validated_data, allowed_task_ids, actor_e
         if existing.archived_at:
             raise Conflict("该请求创建的采购批次已归档，请使用新的请求编号。")
         return purchase_orders_with_context().get(pk=existing.pk), False
+    if deleted_purchase_batches(group).filter(before_data__batch_request_id=str(validated_data["request_id"])).exists():
+        raise Conflict("该请求创建的采购批次已删除，请使用新的请求编号。")
     destination = group.combined_into_sources.filter(purchase_group__archived_at__isnull=True).select_related("purchase_group").first()
     if destination:
         raise Conflict(f"该产品已合并采购，请在采购需求 {destination.purchase_group.group_number} 中新增批次。")
@@ -554,7 +556,7 @@ def create_purchase_batch(*, group_id, validated_data, allowed_task_ids, actor_e
     ):
         raise ValidationError({"lines": "包材采购只能选择包材类供应商。"})
     batch_session_id = validated_data.get("batch_session_id")
-    current_batch, next_batch = purchase_group_batch_numbers(group.pk, batch_session_id)
+    current_batch, next_batch = purchase_group_batch_numbers(group, batch_session_id)
     order = PurchaseOrder.objects.create(
         purchase_group=group, batch_number=current_batch or next_batch, batch_session_id=batch_session_id,
         batch_type=validated_data["batch_type"], batch_request_id=validated_data["request_id"],

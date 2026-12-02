@@ -123,7 +123,8 @@ const fields = computed(() => {
     PLASTIC: ['material', 'color', 'specification', 'unit'],
     FABRIC: ['material', 'color', 'fabric_spec', 'width', 'unit'],
   }
-  const keys = categoryFields[catalog.value?.category_key || '']
+  const keys = catalog.value?.category_key === 'FABRIC' && catalog.value.template_key !== 'FABRIC'
+    ? undefined : categoryFields[catalog.value?.category_key || '']
   return (keys ? selectedFields.filter(field => keys.includes(field.key)).sort((left, right) => keys.indexOf(left.key) - keys.indexOf(right.key)) : selectedFields)
     .map(field => ({ ...field, label: field.key === 'unit' ? (catalog.value?.category_key === 'FABRIC' ? '单位' : '本次数量单位')
       : field.key === 'specification' && catalog.value?.category_key === 'HARDWARE' ? '型号规格'
@@ -642,6 +643,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
 .material-selection--dropdown .catalog-names > header { flex-shrink: 0; }
 .material-selection--dropdown .catalog-name-list { flex: 1; min-height: 0; overflow-y: auto; }
 .material-selection--dropdown > .attribute-groups { grid-column: 2; grid-row: 2; grid-template-rows: repeat(var(--material-attribute-rows, 2), minmax(0, 1fr)); min-height: 0; overflow: hidden; padding: 10px; gap: 8px; }
+.material-selection--dropdown > .attribute-groups--fabric-colors { grid-template-rows: none; grid-auto-rows: minmax(0, 1fr); }
 .material-selection--dropdown > .attribute-groups--four-columns { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .material-selection--dropdown > .attribute-groups--seven > .attribute-group:last-of-type { grid-column: span 2; }
 .material-selection--dropdown .attribute-group { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }

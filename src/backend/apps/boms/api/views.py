@@ -600,7 +600,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             if values['kind'] == 'PIPE':
                 result = pipe_plan(**{key: values.get(key) for key in (
                     'cutting_length_mm', 'pieces_per_product', 'pieces_per_bar', 'order_quantity',
-                    'purchase_allowance_mode', 'purchase_allowance_rule',
+                    'purchase_allowance_mode', 'purchase_allowance_rule', 'purchase_allowance_custom_bar_count',
                     'source_purchase_allowance_percent', 'source_raw_bar_length_m',
                 )})
             else:

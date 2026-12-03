@@ -76,7 +76,7 @@ MASTER_KEYS = {
     "product_catalog_category": ("name",),
     "product_catalog_name": ("category_id", "name"),
     "product_information": ("product_number",),
-    "raw_material_information": ("semi_finished_number",),
+    "raw_material_information": ("id", "item_type"),
     "reference_currency": ("code",),
     "reference_product_category": ("category_name",),
     "reference_product_color": ("color_code",),
@@ -259,9 +259,6 @@ def export_data(db):
 def local_match(db, table, row):
     existing = db.rows(table, [row["id"]]).get(row["id"])
     keys = MASTER_KEYS.get(table, ())
-    if table == "raw_material_information" and row.get("item_type") == "MATERIAL":
-        # 原料的 UUID 可以跨库存、BOM 保持身份；属性完全相同也可能是不同档案。
-        keys = ("id", "item_type")
     if existing and all(existing.get(key) == row.get(key) for key in keys):
         return row["id"]
     if keys and all(key in db.columns[table] for key in keys):
@@ -288,9 +285,6 @@ def map_masters(db, masters):
         row = masters.get(table, {}).get(key)
         if row is None or table not in db.columns:
             return None
-        if table == "raw_material_information" and row["item_type"] == "SEMI_FINISHED" and "semi_finished_number" not in row:
-            # 老版本导出的半成品使用共用品号列。
-            row = {**row, "semi_finished_number": row["material_number"]}
         identity = dict(row)
         for field in MASTER_KEYS.get(table, ()):
             if field in db.fks[table] and row.get(field):

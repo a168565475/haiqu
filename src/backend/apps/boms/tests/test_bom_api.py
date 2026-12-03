@@ -2343,7 +2343,7 @@ class BomApiTests(APITestCase):
         self.assertEqual(saved_cutting["material"], "BOM 自填半成品材质")
         self.assertEqual(saved_cutting["specification"], "BOM 自填半成品规格")
         self.assertEqual(saved_cutting["unit"], "BOM 自填单位")
-        self.assertEqual(saved_cutting["cutting_material_number"], cutting_source.semi_finished_number)
+        self.assertEqual(saved_cutting["cutting_material_number"], "")
         self.assertEqual(saved_cutting["cutting_item_type"], cutting_source.item_type)
         self.assertEqual(saved_cutting["cutting_item_type_display"], cutting_source.get_item_type_display())
         self.assertEqual(saved_cutting["cutting_category"], cutting_source.category.category_name)

@@ -65,7 +65,7 @@ class SampleMaterialActionsMixin:
         query = MaterialCandidateQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         rows = self.paginate_queryset(material_candidates(query.validated_data['category'], query.validated_data['q'], query.validated_data['name']))
-        return self.get_paginated_response([{'id': str(row.pk), 'number': row.semi_finished_number or "", 'name': row.material_name,
+        return self.get_paginated_response([{'id': str(row.pk), 'number': "", 'name': row.material_name,
                                             'specification': row.specification, 'material': row.material,
                                             'color': color_label(row.color) if row.color_id else row.color_snapshot,
                                             'unitId': str(row.unit_id), 'unitLabel': row.unit.unit_name} for row in rows])

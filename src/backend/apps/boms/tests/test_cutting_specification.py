@@ -15,7 +15,7 @@ from . import test_material_save_confirmation as fixtures
 class PendingCuttingSnapshotTests(SimpleTestCase):
     def validate_pending(self, *, source_specification="400 × 600 mm", **changes):
         row = {"part_name": "座布", "pending_raw_material": {
-            "semi_finished_number": "PENDING-CUTTING", "material_name": "座布", "item_type": "SEMI_FINISHED",
+            "material_name": "座布", "item_type": "SEMI_FINISHED",
             "category": ProductCategory(item_type="SEMI_FINISHED", category_name="裁片"),
             "unit": ProductionUnit(unit_code="PENDING-SET", unit_name="套"),
             "material": "档案材质", "specification": source_specification,
@@ -62,7 +62,7 @@ class CuttingSpecificationTests(TestCase):
         fixtures.MaterialSaveConfirmationTests.setUp(self)
         category = ProductCategory.objects.create(item_type="SEMI_FINISHED", category_name="裁片规格测试")
         self.cutting_source = RawMaterialInformation.objects.create(
-            semi_finished_number="CUTTING-SPEC-001", material_name="座布", item_type="SEMI_FINISHED",
+            material_name="座布", item_type="SEMI_FINISHED",
             category=category, unit=self.root_unit, specification="400 × 600 mm", material="测试面料",
         )
 
@@ -81,6 +81,34 @@ class CuttingSpecificationTests(TestCase):
             self.assertIn("裁剪明细", str(response.data))
             self.assertIn("规格", str(response.data))
             self.assertEqual(self.snapshot(), before)
+
+    def test_switching_a_cutting_source_clears_only_the_previous_archive_number(self):
+        first = str(self.cutting_source.pk)
+        body, etag = self.cutting_body({"source_inventory_material_id": first, "cutting_material_number": "虚构号"})
+        saved = self.commit(body, etag)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        line = BomLine.objects.get(section__bom=self.bom)
+        self.assertEqual(line.raw_values["source_cutting_material_id"], first)
+        self.assertFalse(line.raw_values.get("cutting_material_number"))
+        line.raw_values["cutting_material_number"] = "旧裁片号"
+        line.raw_material = "旧裁片号"
+        line.save(update_fields=["raw_values", "raw_material"])
+        body, etag = self.cutting_body({"id": str(line.pk), "source_inventory_material_id": first})
+        kept = self.commit(body, etag)
+        self.assertEqual(kept.status_code, 200, kept.data)
+        line.refresh_from_db()
+        self.assertEqual((line.raw_material, line.raw_values["cutting_material_number"]), ("旧裁片号", "旧裁片号"))
+
+        second = RawMaterialInformation.objects.create(item_type="SEMI_FINISHED", category=self.cutting_source.category,
+            material_name="新裁片", specification="30 × 40 cm", unit=self.cutting_source.unit)
+        body, etag = self.cutting_body({"id": str(line.pk), "source_inventory_material_id": str(second.pk),
+                                       "cutting_material_number": "旧裁片号"})
+        changed = self.commit(body, etag)
+        self.assertEqual(changed.status_code, 200, changed.data)
+        line.refresh_from_db()
+        self.assertEqual(line.raw_values["source_cutting_material_id"], str(second.pk))
+        self.assertFalse(line.raw_values.get("cutting_material_number"))
+        self.assertEqual(line.raw_material, "")
 
     def test_missing_specification_in_source_snapshot_is_rejected_for_both_source_fields(self):
         self.cutting_source.specification = "/"

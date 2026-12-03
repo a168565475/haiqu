@@ -870,6 +870,6 @@ before_data 和 after_data 只保存业务字段，不保存密码、Session、C
 - 查看、新增、编辑分别使用 `products.view_rawmaterialinformation`、`products.add_rawmaterialinformation`、`products.change_rawmaterialinformation`。
 - 类别的 `item_type` 必须与原料类型一致；停用或归档的类别、单位、颜色不能用于新的关联。
 - “是否包材辅料”和“箱子形状”只允许用于“材料 / 包材”。仓库号与仓库名称必须是附件中已确认的同一组组合。
-- 原料（`MATERIAL`）按档案 `id` 关联 BOM 和库存，创建、更新时省略 `material_number`，原料响应也省略该字段。
-- 半成品（`SEMI_FINISHED`）的新档案继续提交唯一的 `material_number`，详情和列表返回该品号。历史半成品重号的档案仍各自保留原 ID。
+- 原料（`MATERIAL`）及库存半成品（`SEMI_FINISHED`）按档案 `id` 关联，创建、更新时均省略 `material_number`，列表与详情响应也省略该字段。
+- BOM 的车缝部位（`SEWN_PART`）和裁片（`CUT_PIECE`）可直接按名称录入。裁片引用本 BOM 的部位行和来源面辅料行，无需逐片创建库存档案。
 - 更新使用 ETag 乐观锁；创建和更新写入 `RAW_MATERIAL_INFORMATION` 审计日志；不开放删除端点。

@@ -436,8 +436,7 @@ class RawMaterialInformationViewSet(
         keyword = self.request.query_params.get("q", "").strip()
         if keyword:
             queryset = queryset.filter(
-                Q(semi_finished_number__icontains=keyword)
-                | Q(material_name__icontains=keyword)
+                Q(material_name__icontains=keyword)
                 | Q(specification__icontains=keyword)
                 | Q(color_snapshot__icontains=keyword)
                 | Q(material__icontains=keyword)
@@ -463,12 +462,10 @@ class RawMaterialInformationViewSet(
         if warehouse_number:
             queryset = queryset.filter(warehouse_number=warehouse_number)
 
-        default_ordering = "material_number" if item_type == ProductItemType.SEMI_FINISHED else "material_name"
-        ordering = self.request.query_params.get("ordering", default_ordering).strip()
+        ordering = self.request.query_params.get("ordering", "material_name").strip()
         descending = ordering.startswith("-")
         ordering_key = ordering[1:] if descending else ordering
         allowed_ordering = {
-            "material_number",
             "item_type",
             "category_name",
             "material_name",
@@ -537,7 +534,6 @@ class RawMaterialInformationViewSet(
             ),
         )
         text_ordering = {
-            "material_number": "semi_finished_number",
             "item_type": "item_type",
             "category_name": "category__category_name",
             "material_name": "material_name",
@@ -577,7 +573,7 @@ class RawMaterialInformationViewSet(
                 type=str,
                 location=OpenApiParameter.QUERY,
                 description=(
-                    "排序字段。支持 material_number（半成品品号）、item_type、category_name、"
+                    "排序字段。支持 item_type、category_name、"
                     "material_name、specification、unit_name、color_name、warehouse、"
                     "is_packaging_auxiliary、box_shape、updated_at；前缀 - 表示降序。"
                 ),
@@ -601,47 +597,37 @@ class RawMaterialInformationViewSet(
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            with transaction.atomic():
-                instance = serializer.save()
-                write_audit_log(
-                    object_type="RAW_MATERIAL_INFORMATION",
-                    object_id=instance.pk,
-                    action="CREATED",
-                    actor_employee=self.actor_employee(),
-                    after_data=self.get_serializer(instance).data,
-                    request=request,
-                )
-        except IntegrityError as exc:
-            if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) != "semi_finished_new_number_uniq":
-                raise
-            raise ValidationError({"material_number": "半成品品号已存在。"}) from exc
+        with transaction.atomic():
+            instance = serializer.save()
+            write_audit_log(
+                object_type="RAW_MATERIAL_INFORMATION",
+                object_id=instance.pk,
+                action="CREATED",
+                actor_employee=self.actor_employee(),
+                after_data=self.get_serializer(instance).data,
+                request=request,
+            )
         return self.response_with_etag(instance, status.HTTP_201_CREATED)
 
     def _update(self, request, *, partial):
         current = self.get_object()
         require_matching_etag(request, current)
-        try:
-            with transaction.atomic():
-                instance = RawMaterialInformation.objects.select_for_update().get(pk=current.pk)
-                require_matching_etag(request, instance)
-                before_data = self.get_serializer(instance).data
-                serializer = self.get_serializer(instance, data=request.data, partial=partial)
-                serializer.is_valid(raise_exception=True)
-                instance = serializer.save()
-                write_audit_log(
-                    object_type="RAW_MATERIAL_INFORMATION",
-                    object_id=instance.pk,
-                    action="UPDATED",
-                    actor_employee=self.actor_employee(),
-                    before_data=before_data,
-                    after_data=self.get_serializer(instance).data,
-                    request=request,
-                )
-        except IntegrityError as exc:
-            if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) != "semi_finished_new_number_uniq":
-                raise
-            raise ValidationError({"material_number": "半成品品号已存在。"}) from exc
+        with transaction.atomic():
+            instance = RawMaterialInformation.objects.select_for_update().get(pk=current.pk)
+            require_matching_etag(request, instance)
+            before_data = self.get_serializer(instance).data
+            serializer = self.get_serializer(instance, data=request.data, partial=partial)
+            serializer.is_valid(raise_exception=True)
+            instance = serializer.save()
+            write_audit_log(
+                object_type="RAW_MATERIAL_INFORMATION",
+                object_id=instance.pk,
+                action="UPDATED",
+                actor_employee=self.actor_employee(),
+                before_data=before_data,
+                after_data=self.get_serializer(instance).data,
+                request=request,
+            )
         return self.response_with_etag(instance)
 
     def update(self, request, *args, **kwargs):

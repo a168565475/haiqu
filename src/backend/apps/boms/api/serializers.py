@@ -558,13 +558,6 @@ class BomHardwareMaterialSerializer(serializers.ModelSerializer):
         return instance.color.color_name if instance.color_id else instance.color_snapshot
 
 
-class BomSemiFinishedMaterialSerializer(BomHardwareMaterialSerializer):
-    material_number = serializers.CharField(source="semi_finished_number", read_only=True)
-
-    class Meta(BomHardwareMaterialSerializer.Meta):
-        fields = [*BomHardwareMaterialSerializer.Meta.fields, "material_number"]
-
-
 class BomPipeMaterialMatchQuerySerializer(serializers.Serializer):
     material = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
     diameter = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
@@ -1018,12 +1011,6 @@ class BomPreviewInputSerializer(serializers.Serializer):
     production_task_product_update = ProductionTaskProductUpdateField(required=False)
 
 
-class PendingRawMaterialSerializer(RawMaterialInformationSerializer):
-    def validate_material_number(self, value):
-        # 半成品先匹配已有档案，规划阶段只对实际新建的半成品检查品号冲突。
-        return value
-
-
 class BomCatalogSelectionSerializer(serializers.Serializer):
     catalog_version = serializers.CharField(max_length=100)
     scope = serializers.ChoiceField(choices=("BASE", "SPRAY"))
@@ -1144,7 +1131,7 @@ class BomLineWriteSerializer(serializers.Serializer):
     purchase_allowance_bar_count = serializers.IntegerField(read_only=True, allow_null=True)
     source_raw_bar_length_m = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     source_inventory_material_id = serializers.UUIDField(required=False, allow_null=True)
-    pending_raw_material = PendingRawMaterialSerializer(required=False, write_only=True)
+    pending_raw_material = RawMaterialInformationSerializer(required=False, write_only=True)
     source_raw_material_id = serializers.UUIDField(required=False, allow_null=True)
     hardware_color = serializers.CharField(required=False, allow_blank=True, max_length=200, trim_whitespace=True)
     hardware_flow_unit = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
@@ -1492,7 +1479,7 @@ class BomUpdateInputSerializer(serializers.Serializer):
                 "part_name": source.material_name,
                 "material": source.material,
                 "specification": source.specification,
-                "raw_material": source.semi_finished_number if source.item_type == ProductItemType.SEMI_FINISHED else "",
+                "raw_material": "",
                 "unit": source.unit.unit_name,
             }
         )
@@ -1569,7 +1556,9 @@ class BomUpdateInputSerializer(serializers.Serializer):
             for field in ("material", "specification", "unit")
             if field in line
         }
-        if cls._same_source(existing_line, "source_cutting_material_id", source.pk):
+        old_source_id = (cls._raw_source_id(existing_line, "source_inventory_material_id")
+                         or cls._raw_source_id(existing_line, "source_cutting_material_id"))
+        if old_source_id == str(source.pk):
             line.update(
                 {
                     "category": existing_line.category,
@@ -1594,9 +1583,9 @@ class BomUpdateInputSerializer(serializers.Serializer):
                     "part_name": source.material_name,
                     "material": source.material,
                     "specification": source.specification,
-                    "raw_material": source.semi_finished_number,
+                    "raw_material": "",
                     "unit": source.unit.unit_name,
-                    "cutting_material_number": source.semi_finished_number,
+                    "cutting_material_number": "",
                     "cutting_item_type": source.item_type,
                     "cutting_item_type_display": source.get_item_type_display(),
                     "cutting_category": source.category.category_name,
@@ -1866,6 +1855,9 @@ class BomUpdateInputSerializer(serializers.Serializer):
                 if section["title"].strip() == "裁剪明细" and field in line
             }
             self._set_inventory_source_snapshot(line, source, existing_line)
+            if section["title"].strip() == "裁剪明细":
+                self._set_cutting_source_snapshot(line, source, existing_line)
+                line["source_cutting_material_id"] = str(source.pk)
             if existing_line and not same_source:
                 snapshot_key = {"五金件": "hardware_material_number", "塑料件类": "plastic_material_number",
                                 "包材类": "packaging_material_number"}.get(section["title"].strip())

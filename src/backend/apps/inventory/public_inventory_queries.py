@@ -38,8 +38,7 @@ def public_raw_inventory_page(*, page, page_size, keyword="", section_title="", 
         matching = stock_receipt_source_lines(PublicStockMovement).filter(
             raw_material_information_id=OuterRef("raw_material_id"), material_pinyin_search__icontains=keyword)
         balances = balances.annotate(inbound_match=Exists(matching)).filter(
-            Q(raw_material__semi_finished_number__icontains=keyword)
-            | Q(raw_material__category__category_name__icontains=keyword)
+            Q(raw_material__category__category_name__icontains=keyword)
             | Q(raw_material__material_name__icontains=keyword)
             | Q(raw_material__specification__icontains=keyword)
             | Q(raw_material__material__icontains=keyword) | Q(inbound_match=True)
@@ -87,7 +86,7 @@ def public_raw_inventory_page(*, page, page_size, keyword="", section_title="", 
                 "inventory_key": f"CATALOG_RAW|{balance.pk}", "measurement_kind": "PIPE" if balance.raw_bar_length_m else "HARDWARE_WEIGHT" if selected["category_key"] == "HARDWARE" else "CATALOG",
                 "raw_bar_length_m": balance.raw_bar_length_m,
                 "raw_material_id": balance.material_catalog_id, "raw_material__item_type": "MATERIAL",
-                "raw_material__category__category_name": title, "raw_material__semi_finished_number": "",
+                "raw_material__category__category_name": title,
                 "raw_material__material_name": selected["name"], "raw_material__specification": " / ".join(attrs.values()),
                 "raw_material__material": attrs.get("material", ""), "raw_material__color__color_name": attrs.get("color", ""),
                 "raw_material__color_snapshot": "", "unit__unit_name": selected["unit_name"],
@@ -103,7 +102,6 @@ def public_raw_inventory_page(*, page, page_size, keyword="", section_title="", 
             "measurement_kind": "PIPE", "raw_bar_length_m": balance.raw_bar_length_m,
             "raw_material_id": material.pk, "raw_material__item_type": material.item_type,
             "raw_material__category__category_name": material.category.category_name,
-            "raw_material__semi_finished_number": material.semi_finished_number or "",
             "raw_material__material_name": material.material_name,
             "raw_material__specification": material.specification, "raw_material__material": material.material,
             "raw_material__color__color_name": material.color.color_name if material.color_id else "",
@@ -139,7 +137,7 @@ def public_pipe_summary(material):
         quantities.append(query.aggregate(inbound=Sum("quantity", filter=Q(direction="IN")),
                                           issued=Sum("quantity", filter=Q(direction="OUT"))))
     return {
-        "stock_item_id": str(material.pk), "material_number": material.semi_finished_number or "",
+        "stock_item_id": str(material.pk), "material_number": "",
         "material_name": material.material_name, "category": material.category.category_name,
         "specification": material.specification,
         "color": material.color.color_name if material.color_id else material.color_snapshot,

@@ -42,7 +42,7 @@ class SavedPurchaseMaterialIdentityTests(APITestCase):
             format="json",
         )
 
-    def make_saved_material(self, number="SAVED-PURCHASE-001", **overrides):
+    def make_saved_material(self, **overrides):
         values = {
             "item_type": "MATERIAL",
             "category": self.inventory_material.category,
@@ -53,8 +53,6 @@ class SavedPurchaseMaterialIdentityTests(APITestCase):
             "warehouse_name": "测试仓库",
         }
         values.update(overrides)
-        if values["item_type"] == "SEMI_FINISHED":
-            values["semi_finished_number"] = number
         return RawMaterialInformation.objects.create(**values)
 
     def test_create_saves_raw_material_and_unit_identity(self):
@@ -161,8 +159,7 @@ class SavedPurchaseMaterialIdentityTests(APITestCase):
         for archived_at, item_type in ((None, "MATERIAL"), (timezone.now(), "MATERIAL"), (None, "SEMI_FINISHED")):
             duplicate.archived_at = archived_at
             duplicate.item_type = item_type
-            duplicate.semi_finished_number = "SEMI-OLD" if item_type == "SEMI_FINISHED" else None
-            duplicate.save(update_fields=["archived_at", "item_type", "semi_finished_number"])
+            duplicate.save(update_fields=["archived_at", "item_type"])
             with self.subTest(archived=bool(archived_at), item_type=item_type), self.assertRaises(Conflict):
                 resolve_purchase_material(line)
 
@@ -177,8 +174,8 @@ class SavedPurchaseMaterialIdentityTests(APITestCase):
     def test_explicit_missing_archived_or_non_material_id_never_falls_back_to_number(self):
         from apps.procurement.material_receipt_identity import resolve_purchase_material
         fallback = self.make_saved_material()
-        archived = self.make_saved_material("SAVED-ARCHIVED", archived_at=timezone.now())
-        semi_finished = self.make_saved_material("SAVED-SEMI", item_type="SEMI_FINISHED")
+        archived = self.make_saved_material(archived_at=timezone.now())
+        semi_finished = self.make_saved_material(item_type="SEMI_FINISHED")
         for material_id in (uuid4(), archived.pk, semi_finished.pk):
             with self.subTest(material_id=material_id), self.assertRaises(Conflict):
                 resolve_purchase_material(PurchaseOrderLine(

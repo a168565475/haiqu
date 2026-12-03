@@ -44,14 +44,12 @@ class BomRawMaterialPickerApiTests(APITestCase):
     def create_raw_material(
         self,
         *,
-        semi_finished_number=None,
         material_name,
         category,
         number_value="",
         archived_at=None,
     ):
         return RawMaterialInformation.objects.create(
-            semi_finished_number=semi_finished_number,
             item_type=category.item_type,
             category=category,
             material_name=material_name,
@@ -149,11 +147,10 @@ class BomRawMaterialPickerApiTests(APITestCase):
         ]
         created = [
             self.create_raw_material(
-                semi_finished_number=f"BOM-SEMI-QX8-{index}",
                 material_name=shared_name,
                 category=category,
             )
-            for index, category in enumerate(categories, start=1)
+            for category in categories
         ]
         listed = self.client.get(
             "/api/v1/boms/semi-finished-materials/",
@@ -165,7 +162,7 @@ class BomRawMaterialPickerApiTests(APITestCase):
             {item["category_name"] for item in listed.data["data"]},
             {"喷塑五金", "喷塑管材", "委外布面"},
         )
-        self.assertEqual({item["material_number"] for item in listed.data["data"]}, {row.semi_finished_number for row in created})
+        self.assertTrue(all("material_number" not in item for item in listed.data["data"]))
         self.assertEqual({item["item_type"] for item in listed.data["data"]}, {"SEMI_FINISHED"})
         self.assertEqual({item["item_type_display"] for item in listed.data["data"]}, {"半成品"})
         self.assertEqual(
@@ -184,9 +181,8 @@ class BomRawMaterialPickerApiTests(APITestCase):
         spray_hardware = self.category("SEMI_FINISHED", "喷塑五金")
         spray_tube = self.category("SEMI_FINISHED", "喷塑管材")
         outsourced_fabric = self.category("SEMI_FINISHED", "委外布面")
-        for index, category in enumerate((spray_hardware, spray_tube, outsourced_fabric), start=1):
+        for category in (spray_hardware, spray_tube, outsourced_fabric):
             self.create_raw_material(
-                semi_finished_number=f"BOM-SEMI-QW7-{index}",
                 material_name=shared_name,
                 category=category,
             )

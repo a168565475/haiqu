@@ -97,7 +97,6 @@ class ProductInformation(ArchivableModel):
 
 
 class RawMaterialInformation(ArchivableModel):
-    semi_finished_number = models.CharField(max_length=100, null=True, blank=True, db_index=True)
     item_type = models.CharField(
         max_length=30,
         choices=[
@@ -156,19 +155,6 @@ class RawMaterialInformation(ArchivableModel):
                 condition=Q(box_shape="") | Q(box_shape__in=RawMaterialBoxShape.values),
                 name="raw_material_box_shape_valid",
             ),
-            models.CheckConstraint(
-                condition=(
-                    Q(item_type=ProductItemType.MATERIAL, semi_finished_number__isnull=True)
-                    | (Q(item_type=ProductItemType.SEMI_FINISHED, semi_finished_number__isnull=False)
-                       & ~Q(semi_finished_number=""))
-                ),
-                name="semi_finished_number_by_type",
-            ),
-            models.UniqueConstraint(
-                fields=["semi_finished_number"],
-                condition=Q(item_type=ProductItemType.SEMI_FINISHED, source_row_number__isnull=True),
-                name="semi_finished_new_number_uniq",
-            ),
         ]
         indexes = [
             models.Index(
@@ -206,4 +192,4 @@ class RawMaterialInformation(ArchivableModel):
         raise ValidationError("原料信息不允许物理删除。")
 
     def __str__(self):
-        return f"{self.semi_finished_number} - {self.material_name}" if self.semi_finished_number else self.material_name
+        return self.material_name

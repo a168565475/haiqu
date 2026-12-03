@@ -89,14 +89,11 @@ def _identity(source):
 
 def _source_data(source):
     # 档案 UUID 和追溯备注在确认后建立。
-    data = {field: getattr(source, field) for field in (
+    return {field: getattr(source, field) for field in (
         "item_type", "category_id", "material_name", "specification", "unit_id", "color_id",
         "color_snapshot", "material", "warehouse_number", "warehouse_name", "diameter", "length",
         "width", "thickness", "is_packaging_auxiliary", "box_shape", "source_unique_check",
     )}
-    if source.item_type == "SEMI_FINISHED":
-        data["material_number"] = source.semi_finished_number
-    return data
 
 
 def _active(source):
@@ -150,22 +147,14 @@ def _validate_source(source, label):
 
 def _generic_source(proposed, sources, *, request, label, current_id=""):
     matches = [source for source in sources if _active(source) and _identity(source) == _identity(proposed)]
-    if proposed.item_type == "MATERIAL":
-        if proposed.warehouse_number:
-            matches = [source for source in matches if (source.warehouse_number, source.warehouse_name)
-                       == (proposed.warehouse_number, proposed.warehouse_name)]
-        source = select_matching_raw_material(matches, current_id, label)
-    else:
-        source = min(matches, key=lambda item: (item.semi_finished_number, str(item.pk)), default=None)
+    if proposed.warehouse_number:
+        matches = [source for source in matches if (source.warehouse_number, source.warehouse_name)
+                   == (proposed.warehouse_number, proposed.warehouse_name)]
+    source = select_matching_raw_material(matches, current_id, label)
     if source is not None:
         return source
     if not request.user.has_perm("products.add_rawmaterialinformation"):
         raise PermissionDenied(f"{label}需要新增原料，当前账号缺少新增原料权限。")
-    if proposed.item_type == "SEMI_FINISHED" and (
-        any(item.semi_finished_number == proposed.semi_finished_number for item in sources)
-        or RawMaterialInformation.objects.filter(semi_finished_number=proposed.semi_finished_number).exists()
-    ):
-        raise ValidationError({"sections": f"{label}填写的半成品品号已被其他档案占用。"})
     _validate_source(proposed, label)
     sources.append(proposed)
     return proposed
@@ -326,7 +315,7 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
             source = _auxiliary_source(line, sources, request)
         if source:
             if str(line.raw_values.get("source_inventory_material_id") or "") != str(source.pk) or pending is not None:
-                line.raw_material = source.semi_finished_number if source.item_type == "SEMI_FINISHED" else ""
+                line.raw_material = ""
             line.raw_values["source_inventory_material_id"] = str(source.pk)
             line.category, line.unit = source.category.category_name, source.unit.unit_name
             # 暂存新增行也保留各分区已有来源字段，刷新后的编辑和图片流程继续使用真实 UUID。
@@ -336,7 +325,7 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
                 if key:
                     line.raw_values[key] = str(source.pk)
                 if section.title == "裁剪明细":
-                    line.raw_values["cutting_material_number"] = source.semi_finished_number
+                    line.raw_values["cutting_material_number"] = ""
                 if section.title == "五金件":
                     line.raw_values["hardware_flow_unit"] = source.flow_unit or ""
         apply_hardware_weight(line, data, old=old)

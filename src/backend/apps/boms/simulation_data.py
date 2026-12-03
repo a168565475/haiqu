@@ -133,7 +133,7 @@ def load_bom_simulation_catalog():
                 archived_at__isnull=True,
             ).exclude(unit__unit_name__in=("", "-", "—", "/"))
             .select_related("category", "unit", "color")
-            .order_by("category__sort_order", "semi_finished_number", "id")
+            .order_by("category__sort_order", "material_name", "specification", "id")
         ),
     }
     missing = [key for key, rows in catalog.items() if not rows]

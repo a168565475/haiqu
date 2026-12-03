@@ -294,8 +294,7 @@ def material_inventory_rows(
             material_pinyin_search__icontains=keyword,
         )
         queryset = queryset.annotate(has_matching_inbound=Exists(matching_inbound)).filter(
-            Q(raw_material__semi_finished_number__icontains=keyword)
-            | Q(raw_material__category__category_name__icontains=keyword)
+            Q(raw_material__category__category_name__icontains=keyword)
             | Q(raw_material__material_name__icontains=keyword)
             | Q(raw_material__specification__icontains=keyword)
             | Q(raw_material__material__icontains=keyword)
@@ -320,7 +319,6 @@ def material_inventory_rows(
             "raw_material_id",
             "raw_material__item_type",
             "raw_material__category__category_name",
-            "raw_material__semi_finished_number",
             "raw_material__material_name",
             "raw_material__specification",
             "raw_material__material",

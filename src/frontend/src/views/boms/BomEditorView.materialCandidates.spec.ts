@@ -24,13 +24,13 @@ const cases = [
   { kind: 'packaging', name: 'Packaging', title: '包材类', fetch: api.fetchBomPackagingMaterials, groups: api.fetchBomPackagingMaterialGroups,
     expected: { category: '包材', source_packaging_material_id: 'm1', packaging_material_number: '', packaging_color: '黑色', units_per_box: '', unit: '个' } },
   { kind: 'cutting', name: 'Cutting', title: '裁剪明细', fetch: api.fetchBomSemiFinishedMaterials, groups: api.fetchBomSemiFinishedMaterialGroups,
-    expected: { category: '裁片', source_cutting_material_id: 'm1', cutting_material_number: 'M-1', cutting_color: '黑色', cutting_item_type: 'SEMI_FINISHED', cutting_category: '裁片', cutting_pieces_per_set: null, fabric_meters_per_piece: null, cutting_sets_per_product: 1, draft_images: [], unit: '套' } },
+    expected: { category: '裁片', source_cutting_material_id: 'm1', cutting_material_number: '', cutting_color: '黑色', cutting_item_type: 'SEMI_FINISHED', cutting_category: '裁片', cutting_pieces_per_set: null, fabric_meters_per_piece: null, cutting_sets_per_product: 1, draft_images: [], unit: '套' } },
 ] as const
 type PickerCase = typeof cases[number]
 type Editor = Record<string, unknown> & { sections: BomSectionInput[]; activeSectionIndex: number; lineDrawerVisible: boolean; editingLineDraft: BomLineInput }
 function call(vm: Editor, name: string, ...args: unknown[]) { return (vm[name] as (...values: unknown[]) => unknown)(...args) }
 function material(id = 'm1'): BomHardwareMaterial {
-  return { id, material_number: 'M-1', item_type: 'SEMI_FINISHED', item_type_display: '半成品', category_name: '裁片',
+  return { id, item_type: 'SEMI_FINISHED', item_type_display: '半成品', category_name: '裁片',
     material_name: '测试材料', material: '钢', color_name: '黑色', specification: '20×30cm', unit_code: 'piece', unit_name: '个', weight_kg: '0.25', flow_unit: '千件', number_value: '' }
 }
 function result(...rows: BomHardwareMaterial[]): PaginatedBomHardwareMaterials {
@@ -76,7 +76,7 @@ describe.each(cases)('$title 选料复用边界', entry => {
     call(vm, `confirm${entry.name}Selection`)
     const section = vm.sections[vm.activeSectionIndex]!
     expect(section.lines).toHaveLength(1)
-    expect(section.lines[0]).toMatchObject({ ...entry.expected, part_name: '测试材料', material: '钢', specification: '20×30cm', raw_material: entry.kind === 'cutting' ? 'M-1' : '' })
+    expect(section.lines[0]).toMatchObject({ ...entry.expected, part_name: '测试材料', material: '钢', specification: '20×30cm', raw_material: '' })
     expect(vm[`${entry.kind}PickerVisible`]).toBe(false)
     if (entry.kind === 'cutting') {
       expect(section.lines[0]?.draft_key).toBeTruthy()
@@ -177,7 +177,7 @@ describe.each(cases)('$title 选料复用边界', entry => {
 
   it('请求失败仍回显本类型临时材料，重新选入时按临时标识去重', async () => {
     const vm = await open(entry)
-    const identity = entry.kind === 'cutting' ? { item_type: 'SEMI_FINISHED', material_number: 'PENDING-1' } : { item_type: 'MATERIAL' }
+    const identity = { item_type: entry.kind === 'cutting' ? 'SEMI_FINISHED' : 'MATERIAL' }
     const payload = { ...identity, category: 'category-1', material_name: '临时材料',
       specification: '10×20cm', unit: 'piece', color: null, material: '钢', is_packaging_auxiliary: false,
       box_shape: '', notes: '', warehouse_number: 'W1', warehouse_name: '原料仓' }

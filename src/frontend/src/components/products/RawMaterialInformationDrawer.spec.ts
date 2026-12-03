@@ -104,7 +104,7 @@ describe('RawMaterialInformationDrawer', () => {
     expect(wrapper.find('input[placeholder="请输入唯一品号"]').exists()).toBe(false)
     selects.find((select) => select.props('placeholder') === '请选择类型')!.vm.$emit('update:modelValue', 'SEMI_FINISHED')
     await flushPromises()
-    expect(wrapper.find('input[placeholder="请输入唯一品号"]').exists()).toBe(true)
+    expect(wrapper.find('input[placeholder="请输入唯一品号"]').exists()).toBe(false)
   })
 
   it('切换历史原料类型时清除已经不在有效选项中的旧类别', async () => {

@@ -95,7 +95,7 @@ class UnsavedFabricLinkApiTests(TestCase):
         category = ProductCategory.objects.create(item_type="SEMI_FINISHED", category_name="未保存面料测试裁片")
         unit, _ = ProductionUnit.objects.get_or_create(unit_name="套", defaults={"unit_code": "UNSAVED_SET"})
         self.cutting_source = RawMaterialInformation.objects.create(
-            semi_finished_number="UNSAVED_CUTTING", material_name="未保存面料测试裁片", item_type="SEMI_FINISHED",
+            material_name="未保存面料测试裁片", item_type="SEMI_FINISHED",
             category=category, unit=unit, specification="100 × 100", material="测试面料",
         )
 

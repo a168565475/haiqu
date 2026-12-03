@@ -138,6 +138,20 @@ class DirectErpClientTest(LiveServerTestCase):
                 self.assertNotIn("material_number", saved_material)
                 self.assertEqual({key: saved_material[key] for key in material}, material)
                 self.assertTrue(RawMaterialInformation.objects.filter(pk=material_id, item_type="MATERIAL").exists())
+                aux_category = next(c for c in raw_options["categories"] if c["item_type"] == "MATERIAL" and c["category_name"] == "辅料")
+                meter = next(u for u in raw_options["units"] if u["unit_name"] == "米")
+                aux = request("POST", "/api/v1/raw-materials/", {
+                    **material, "category": aux_category["id"], "unit": meter["id"],
+                    "material_name": "测试珍珠棉", "material": "珍珠棉", "specification": "1.2米门幅/4mm厚",
+                })["data"]
+                semi_category = next(c for c in raw_options["categories"] if c["item_type"] == "SEMI_FINISHED")
+                semi = request("POST", "/api/v1/raw-materials/", {
+                    **material, "item_type": "SEMI_FINISHED", "category": semi_category["id"],
+                    "material_name": "测试库存半成品", "specification": "M6", "material": "铁",
+                })["data"]
+                self.assertNotIn("material_number", semi)
+                self.assertEqual(request("GET", f"/api/v1/raw-materials/{semi['id']}/")["data"], semi)
+                semi_count = RawMaterialInformation.objects.filter(item_type="SEMI_FINISHED").count()
                 excel = root / "测试源表.xlsx"
                 book = Workbook()
                 book.active.title = "生产任务"
@@ -243,6 +257,21 @@ class DirectErpClientTest(LiveServerTestCase):
                 payload["sections"][0]["id"] = existing["data"]["sections"][0]["id"]
                 payload["sections"][1]["lines"][0].update(source_inventory_material_id=mat["id"],part_name=mat["material_name"],
                     unit=mat["unit_name"],specification=mat["specification"],unit_consumption=str(consumption))
+                cutting = example("bom.md", "cut_piece")
+                source_key = str(uuid4())
+                source = dict(cutting["source"], client_key=source_key, source_inventory_material_id=aux["id"],
+                              part_name=aux["material_name"], unit=aux["unit_name"], specification=aux["specification"])
+                by_title = {section["title"]: section["lines"] for section in payload["sections"]}
+                by_title["辅料类"].append(source)
+                expected_parents = {}
+                for part_name, piece_count in (("椅面", 12), ("扶手", 7), ("外袋", 4)):
+                    part_key = str(uuid4())
+                    by_title["裁剪明细"].append(dict(cutting["sewn_part"], client_key=part_key, part_name=part_name))
+                    for n in range(1, piece_count + 1):
+                        piece_name = f"{part_name}测试裁片{n}"
+                        expected_parents[piece_name] = part_name
+                        by_title["裁剪明细"].append(dict(cutting["cut_piece"], part_name=piece_name,
+                            parent_part_client_key=part_key, fabric_source_client_key=source_key))
                 plan = request("POST",url+"material-save-preview/",payload,etag=existing["etag"])["data"]
                 if plan["confirmation_token"]:
                     payload["confirmation_token"] = plan["confirmation_token"]
@@ -250,11 +279,22 @@ class DirectErpClientTest(LiveServerTestCase):
                 detail = request("GET",url)["data"]
                 self.assertEqual(detail["status"],"PENDING_CONFIRMATION")
                 self.assertTrue(detail["product_information_confirmed"])
-                line, = [line for section in detail["sections"] for line in section["lines"]]
+                saved_sections = {s["title"]: s["lines"] for s in detail["sections"]}
+                line, = saved_sections["五金件"]
                 self.assertEqual(line["source_inventory_material_id"], material_id)
                 self.assertEqual(Decimal(line["unit_consumption"]),Decimal(2))
+                saved_aux, = saved_sections["辅料类"]
+                parts = {row["id"]: row["part_name"] for row in saved_sections["裁剪明细"] if row["component_kind"] == "SEWN_PART"}
+                pieces = [row for row in saved_sections["裁剪明细"] if row["component_kind"] == "CUT_PIECE"]
+                self.assertEqual(len(pieces), 23)
+                self.assertEqual({row["part_name"]: parts[row["parent_part_id"]] for row in pieces}, expected_parents)
+                for row in pieces:
+                    self.assertEqual(row["fabric_source_line_id"], saved_aux["id"])
+                    self.assertEqual(row["specification"], cutting["cut_piece"]["specification"])
+                    self.assertIsNone(row["source_cutting_material_id"])
+                self.assertEqual(RawMaterialInformation.objects.filter(item_type="SEMI_FINISHED").count(), semi_count)
                 self.assertEqual(ProductionTask.objects.filter(task_number=task_no).count(),1)
-                self.assertEqual(BomLine.objects.count(),1)
+                self.assertEqual(BomLine.objects.count(), 28)
                 current_task = request("GET", task_url)
                 self.assertEqual(current_task["data"]["status"], "DRAFT")
                 employee_client = staff_client(self.user)

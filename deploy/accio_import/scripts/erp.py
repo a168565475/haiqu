@@ -281,7 +281,7 @@ def main(argv=None):
     except ErpError as exc:
         result = {"status": exc.status, "error": str(exc)}
     except (URLError, HTTPException, TimeoutError, ConnectionError, EOFError):
-        result = {"status": 0, "error": "未收到完整 ERP 回执。请先按品号或单号查回，再决定是否继续。"}
+        result = {"status": 0, "error": "未收到完整 ERP 回执。请先按已知档案 ID、名称和规格或单据号查回，再决定是否继续。"}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         result = {"status": 0, "error": "本地文件、输入或会话不可用：" + type(exc).__name__}
     print(json.dumps(result, ensure_ascii=False))

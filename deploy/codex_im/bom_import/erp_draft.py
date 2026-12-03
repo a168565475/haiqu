@@ -180,11 +180,6 @@ def _material(line, section, sheet, row, issues, *, for_update):
         wrong = [name for title, name in section_fields.items() if section != title and line.get(name)]
         if wrong:
             issues.append(_issue("material_field_section", "原料字段不属于当前用料分区。", wrong[0], sheet, row))
-    semi_number = None
-    if section == "裁剪明细":
-        semi_number = line.get("cutting_material_number") or line.get("material_number")
-        if semi_number:
-            query = query.filter(semi_finished_number=semi_number)
     for field, db_field in (("part_name", "material_name"),
                              ("specification", "specification"), ("material", "material"), ("unit", "unit__unit_name")):
         if line.get(field):
@@ -198,7 +193,7 @@ def _material(line, section, sheet, row, issues, *, for_update):
     matches = list(query.values("pk", "material_name", "material", "specification",
                                 "unit__unit_name", "color_snapshot", "color__color_name")[:2])
     supplied_id = line.get("source_inventory_material_id")
-    if (not (semi_number or line.get("part_name")) or len(matches) != 1
+    if (not line.get("part_name") or len(matches) != 1
             or (supplied_id and str(matches[0]["pk"]) != str(supplied_id))):
         issues.append(_issue("material_match", "请核对品名、规格和单位，当前不能唯一对应现有物料。",
                              "source_inventory_material_id", sheet, row) |

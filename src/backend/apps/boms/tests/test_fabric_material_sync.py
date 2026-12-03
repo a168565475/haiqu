@@ -354,7 +354,6 @@ class FabricMaterialSyncApiTests(TestCase):
     def test_new_cutting_links_in_same_save_and_material_inheritance_is_preserved(self):
         cutting = self.material("FABRIC_AUTO_CUTTING", "面料", self.meter_unit)
         cutting.item_type = "SEMI_FINISHED"
-        cutting.semi_finished_number = "FABRIC_AUTO_CUTTING"
         cutting.category = flow_fixtures.ProductCategory.objects.create(item_type="SEMI_FINISHED", category_name="面料同步裁片")
         cutting.unit, _ = flow_fixtures.ProductionUnit.objects.get_or_create(unit_name="套")
         cutting.save()

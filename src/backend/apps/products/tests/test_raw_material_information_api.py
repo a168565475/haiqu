@@ -1,7 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.db import connection
-from django.db.models import Count
 from rest_framework.test import APIClient, APITestCase
 
 from apps.audit.models import AuditLog
@@ -60,13 +59,6 @@ class RawMaterialInformationApiTests(APITestCase):
             8,
         )
         self.assertEqual(
-            RawMaterialInformation.objects.filter(item_type="SEMI_FINISHED").values("semi_finished_number")
-            .annotate(record_count=Count("id"))
-            .filter(record_count__gt=1)
-            .count(),
-            3,
-        )
-        self.assertEqual(
             set(
                 RawMaterialInformation.objects.filter(source_row_number__in=(63, 64))
                 .values_list("specification", flat=True)
@@ -117,7 +109,6 @@ class RawMaterialInformationApiTests(APITestCase):
 
     def test_list_accepts_every_public_ordering_key_and_rejects_unknown_values(self):
         ordering_keys = [
-            "material_number",
             "item_type",
             "category_name",
             "material_name",
@@ -186,7 +177,6 @@ class RawMaterialInformationApiTests(APITestCase):
         )
         empty = RawMaterialInformation.objects.create(
             **shared,
-            semi_finished_number="QA-SORT-003",
             item_type="SEMI_FINISHED",
             category=semi_finished_category,
             color_snapshot="",
@@ -288,7 +278,7 @@ class RawMaterialInformationApiTests(APITestCase):
         with connection.cursor() as cursor:
             fields = connection.introspection.get_table_description(cursor, RawMaterialInformation._meta.db_table)
         self.assertNotIn("material_number", {field.name for field in fields})
-        self.assertFalse(RawMaterialInformation.objects.filter(item_type="MATERIAL", semi_finished_number__isnull=False).exists())
+        self.assertNotIn("semi_finished_number", {field.name for field in fields})
         payload = self.valid_payload()
         ids = []
         for suffix in ("A", "B"):
@@ -302,31 +292,27 @@ class RawMaterialInformationApiTests(APITestCase):
         self.assertEqual(rejected.status_code, 400)
         self.assertIn("material_number", rejected.data["error"]["field_errors"])
 
-    def test_semi_finished_number_stays_required_unique_and_searchable(self):
+    def test_semi_finished_archives_can_share_a_name_and_use_distinct_ids_without_numbers(self):
         payload = self.valid_payload()
-        payload.update(item_type="SEMI_FINISHED", category=str(
+        payload.update(item_type="SEMI_FINISHED", material_name="测试椅面背大片", category=str(
             ProductCategory.objects.get(item_type="SEMI_FINISHED", category_name="喷塑管材").pk
         ))
-        for number in (None, "2500020002421"):
-            with self.subTest(number=number):
-                if number:
-                    payload["material_number"] = number
-                rejected = self.client.post("/api/v1/raw-materials/", payload, format="json")
-                self.assertEqual(rejected.status_code, 400, rejected.data)
-                self.assertIn("material_number", rejected.data["error"]["field_errors"])
-        payload["material_number"] = "QA-SEMI-001"
-        created = self.client.post("/api/v1/raw-materials/", payload, format="json")
-        self.assertEqual(created.status_code, 201, created.data)
-        found = self.client.get("/api/v1/raw-materials/", {"q": "QA-SEMI-001"})
-        self.assertEqual([item["id"] for item in found.data["data"]], [created.data["data"]["id"]])
-        self.assertEqual(found.data["data"][0]["material_number"], "QA-SEMI-001")
-
-        historical = RawMaterialInformation.objects.filter(semi_finished_number="2500020002421").first()
-        detail_url = f"/api/v1/raw-materials/{historical.pk}/"
-        etag = self.client.get(detail_url)["ETag"]
-        updated = self.client.patch(detail_url, {"notes": "保留历史半成品重复号"}, format="json", HTTP_IF_MATCH=etag)
+        ids = []
+        for specification in ("111×62 cm", "80×58 cm"):
+            created = self.client.post("/api/v1/raw-materials/", {**payload, "specification": specification}, format="json")
+            self.assertEqual(created.status_code, 201, created.data)
+            self.assertNotIn("material_number", created.data["data"])
+            ids.append(created.data["data"]["id"])
+        self.assertNotEqual(*ids)
+        found = self.client.get("/api/v1/raw-materials/", {"q": "测试椅面背大片", "item_type": "SEMI_FINISHED"})
+        self.assertEqual({row["id"] for row in found.data["data"]}, set(ids))
+        detail_url = f"/api/v1/raw-materials/{ids[0]}/"
+        updated = self.client.patch(detail_url, {"notes": "裁片确认"}, format="json",
+                                    HTTP_IF_MATCH=self.client.get(detail_url)["ETag"])
         self.assertEqual(updated.status_code, 200, updated.data)
-        self.assertEqual(updated.data["data"]["material_number"], "2500020002421")
+        self.assertNotIn("material_number", updated.data["data"])
+        rejected = self.client.post("/api/v1/raw-materials/", {**payload, "material_number": "OLD"}, format="json")
+        self.assertEqual(rejected.status_code, 400, rejected.data)
 
     def test_view_permission_is_required(self):
         self.user.user_permissions.clear()

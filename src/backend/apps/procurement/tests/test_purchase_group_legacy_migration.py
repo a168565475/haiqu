@@ -23,6 +23,7 @@ class PurchaseGroupsMigrationLoader(MigrationLoader):
     # 本组专测旧 0025。保留真实的历史模型，避免试图回退后来不可逆的原料品号删除。
     def load_disk(self):
         super().load_disk()
+        self.disk_migrations.pop(("products", "0006_remove_semi_finished_number"))
         self.disk_migrations.pop(("products", "0005_semi_finished_number"))
 
 

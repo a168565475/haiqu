@@ -77,7 +77,7 @@ def candidate_payload(balance, available, stock_mode):
         unit_label = balance.unit.unit_name
     return {
         'balanceId': str(balance.pk), 'stockMode': stock_mode,
-        'materialNumber': balance.raw_material.semi_finished_number or "" if balance.raw_material_id else '',
+        'materialNumber': '',
         'warehouseName': balance.zone.warehouse.warehouse_name, 'zoneName': balance.zone.zone_name,
         'unitLabel': unit_label, 'availableQuantity': str(available),
         'rawBarLengthM': str(balance.raw_bar_length_m) if balance.raw_bar_length_m else None,

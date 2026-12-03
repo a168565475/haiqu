@@ -43,7 +43,7 @@ def material_candidates(category, keyword, name=''):
     if category == 'tube':
         queryset = queryset.filter(unit__unit_name='根')
     if keyword:
-        queryset = queryset.filter(Q(semi_finished_number__icontains=keyword) | Q(material_name__icontains=keyword) | Q(specification__icontains=keyword) | Q(material__icontains=keyword) | Q(color__color_name__icontains=keyword) | Q(color_snapshot__icontains=keyword))
+        queryset = queryset.filter(Q(material_name__icontains=keyword) | Q(specification__icontains=keyword) | Q(material__icontains=keyword) | Q(color__color_name__icontains=keyword) | Q(color_snapshot__icontains=keyword))
     if name:
         queryset = queryset.filter(material_name=name)
     return queryset

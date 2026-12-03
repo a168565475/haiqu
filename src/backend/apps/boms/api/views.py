@@ -106,6 +106,14 @@ RAW_MATERIAL_LIST_PARAMETERS = [
 ]
 
 
+BOM_CREATION_TASK_STATUSES = (
+    ProductionTaskStatus.DRAFT,
+    ProductionTaskStatus.PENDING_VALIDATION,
+    ProductionTaskStatus.READY,
+    ProductionTaskStatus.IN_PRODUCTION,
+)
+
+
 @extend_schema_view(list=extend_schema(parameters=[BomProductCategoryQuerySerializer]))
 class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     permission_classes = [HasActiveEmployee, BusinessActionPermission]
@@ -332,11 +340,8 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                 raise NotFound("未找到可复制的历史 BOM。") from exc
         with transaction.atomic():
             locked_task = ProductionTask.objects.select_for_update().get(pk=product_line.production_task_id)
-            if locked_task.status not in {
-                ProductionTaskStatus.READY,
-                ProductionTaskStatus.IN_PRODUCTION,
-            }:
-                raise Conflict("生产任务单必须经 PMC 确认后，才能创建 BOM。")
+            if locked_task.status not in BOM_CREATION_TASK_STATUSES:
+                raise Conflict(f"生产任务单{locked_task.get_status_display()}，不能创建 BOM。")
             locked_line = ProductionTaskProduct.objects.select_for_update(of=("self",)).select_related(
                 "production_task", "unit", "currency"
             ).get(pk=product_line.pk)
@@ -783,7 +788,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                 accessible_production_tasks(request)
                 .filter(
                     archived_at__isnull=True,
-                    status__in=[ProductionTaskStatus.READY, ProductionTaskStatus.IN_PRODUCTION],
+                    status__in=BOM_CREATION_TASK_STATUSES,
                 )
                 .order_by("-updated_at")
             )

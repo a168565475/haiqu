@@ -1,0 +1,76 @@
+# 从 Excel 建立 BOM 草稿
+
+下面的路径由 `scripts/erp.py request` 通过 HTTPS 发送。客户端携带已绑定员工的会话和 CSRF 校验值。一次创建对应一个生产任务产品行，一张工作簿可能对应多行。以下参数中的尖括号表示运行时替换项。
+
+## 从表中提取什么
+
+先读全工作簿，包括隐藏行列、合并表头和公式结果。对每个产品记录完整生产任务单号、产品编码或客户货号、品名、规格、颜色、订单数量及其单位。单号 `HT-26169-1` 取 `HT26169-1`，保留数字后缀。对每条用料记录工作表、行号、所属产品、材料分区、编码、品名、规格、材质、颜色、单位及有明确口径的用量。区分单件用量、整单总量、损耗、采购量和包装数。对账时分开统计用料行、表头、说明及合计，避免把同一行计两次。空值保留为空；看不清的单位、产品归属或公式，用工作表名和单元格位置向员工提问。
+
+## 找到任务和产品行
+
+1. `GET /api/v1/boms/options/?task_q=<完整任务单号>`。从 `data.production_task_products` 里按完整 `task_number` 精确核对，再核对产品、规格、颜色、`order_quantity` 和 `unit_name`。保存选项的 `id` 作为 `production_task_product_id`；它表示该任务的产品行。产品主档 ID、生产任务 ID 和这个 ID 各自不同。
+2. 选项显示当前员工可见、符合建 BOM 条件且尚无 BOM 的产品行。选项为空时，到生产任务接口按完整单号查状态与产品行，并查已有 BOM。任务处于草稿 `DRAFT`、待校验 `PENDING_VALIDATION`、已接单 `READY` 或生产中 `IN_PRODUCTION` 时均可建立 BOM 草稿。刚从同一份表建好任务即继续准备 BOM，任务的 PMC 审批仍按原流程办理。
+3. 以 `GET /api/v1/boms/?q=<完整任务单号>&page=1&page_size=100` 核对已存在的 BOM。搜索可能返回其他相近单号，按 `data[].production_task_number` 精确核对，必要时按 `meta.total_pages` 翻页。对候选 `GET /api/v1/boms/<BOM的id>/`，用 `data.production_task_product_id` 确认具体产品行。已有版本时，已有本次回执的就读回同一条；无法区分重发、更正或另建版本时，带上现有单号询问。服务端每次成功创建都会生成一个版本，同一份文件可重复创建。多人处理同一产品行时由一人提交。
+
+## 在聊天里完成 ERP 的“核对产品信息”
+
+模板导入、空白草稿和继续处理已有草稿都走这一步。拿到 BOM ID 后立即 `GET /api/v1/boms/<id>/`，记下 `etag`，逐项比较 Excel、当前任务产品行、BOM 的产品快照。
+
+1. 看 `data.product_information_confirmed`。为 `true` 且与原表相符，沿用 ERP 的核对记录，继续处理材料。为 `false` 时，即使只查到一个候选，也将完整任务单号、BOM 单号、原表品名与货号、ERP 候选的类别、品名、货号、编码、规格、单位、颜色和材质发给员工。标清实际差异及拟手填的值，要求员工回复所选产品或更正项。多个产品按任务产品行编号，可一次确认。之前说的“导入”只触发建单，首次核对以员工看过具体产品后的回复为准。
+2. 使用与产品核对弹窗相同的 `GET /api/v1/product-catalog/selection-options/`。按 `data.categories`、`names`、`products`、`units` 找真实关联。用具体产品的 `id`、`catalog_version`、`colors[].id/value`、`materials` 和 `thicknesses` 核对。也可先按货号、产品编码或名称查 `GET /api/v1/product-catalog/?q=<关键词>&page_size=100` 并翻页，再读 `GET /api/v1/product-catalog/<目录产品id>/`。看到同名多规格、单位不一致或客户货号指向多个产品时，列出能区分它们的字段让员工选。
+3. 得到回复后按下表组装 JSON，用 `scripts/erp.py request POST /api/v1/boms/<id>/confirm-product/ --json-file <请求文件> --if-match <本张BOM的etag>` 保存本次产品核对。`--if-match` 实际参数须保留 ETag 自带的双引号，产品选项的 `catalog_version` 则按原字符串填在 JSON 中。
+
+| 员工确认的产品来源 | 请求体中的字段 |
+| --- | --- |
+| 现有产品目录记录，所选属性已维护 | `{"product_catalog_id":"<目录产品id>","product_selection":{"catalog_version":"<选项版本>","color_id":"<本产品颜色id>","material":"<所选材质>","thickness":"<所选壁厚>"}}`。仅传适用选项；同一属性有多个候选时使用员工确认的值。 |
+| 新产品，或现有目录产品要填新的颜色、材质等逐项信息 | 传 `product_catalog_id` 与 `product_selection.draft`。已有目录产品填其 ID，并在 `product_selection` 中带该行的 `catalog_version`；新产品填 `product_catalog_id: null`。草稿的八个文本字段是 `category_name`、`name`、`item_number`、`specification`、`product_code`、`unit_name`、`color_name`、`material`。`draft.sources` 用同样八个键逐项标记选自 ERP 的 `selected` 或照员工确认值手填的 `typed`。选中的类别、品名、单位、颜色分别带 `category_id`、`name_id`、`unit_id`、`color_id`，手填的对应 ID 留空。所选品名须属该类别，所选颜色须属该目录产品。新产品先补齐类别、品名、货号、规格、产品编码和单位。修改已有产品的货号、规格或编码会改变产品身份，先请员工选对档案或确认为新产品。新产品在最终确认 BOM 时由 ERP 按权限复用或建档。 |
+| 已关联的旧成品档案及 ERP 色卡 | 查 `GET /api/v1/products/?q=<品号或名称>&status=ACTIVE` 及 `GET /api/v1/products/<成品id>/`，用 `GET /api/v1/production-tasks/options/?scope=full` 的 `data.colors` 按色卡、名称和色号核对。传 `{"product_id":"<旧成品id>","product_color_id":"<色卡颜色id>","color_code":"<该颜色的色号>"}`。需更新材质才传 `material`。目录产品的颜色 ID 与旧档的色卡颜色 ID 各有来源。 |
+
+4. 成功应为 HTTP 200 且 `data.product_information_confirmed=true`。检查返回的产品快照与员工所选一致，用返回的新 `etag` 做后续材料保存。不重复提交已核对的同一产品。即使显示已核对，也须把 BOM 快照及实际关联档案的完整编码、品名与原表及员工明确的产品编码逐项比对。任务行还没有档案关联时，直接用 BOM 的 `product_catalog_id` 或 `product_master_id` 查回档案核实。若不一致，列出“当前 BOM 编码／品名”和“本次目标编码／品名”，按产品行请员工选；只写着“已核对”不能算匹配。员工明确更正可编辑的 `PENDING_CONFIRMATION` 草稿后，重读同一 BOM 的版本，按第 3 步传入新选择，再 GET 同一 BOM，对照档案 ID、`product_code_snapshot` 和 `product_name_snapshot`，全部符合后再继续材料。已正式确认的 `VERIFIED` 单据只回报状态，另行确认变更要求。
+5. 员工晚些回复、请求超时、收到 412（BOM 已变化）或 428（缺少版本）时，先重读原 BOM；若已按所选产品保存就继续。如当前产品、材料或候选已改变，先核对差异再续办。接口提示目录版本变化或选项失效时重新取选项。403 表示需该账号具备对应 ERP 权限。回执分别说明“产品已核对”“材料草稿已保存”。最终“确认 BOM”涉及正式建档及依来源首次回写，留给原有业务确认流程。
+
+## ERP 支持的 Excel 模板
+
+1. `POST /api/v1/boms/preview-import/`，用 `multipart/form-data` 发送 `production_task_product_id` 及 `workbook`（Excel 文件的原始字节和原文件名）。此步可先试模板兼容性。解析器需要至少两个工作表，优先读第二张，再找其他可识别的表；表头需有生产单号、产品编号、产品名称及产品数量或订单数量。既有模板的型材、配件或面料分区标题后面有“序号”表头。
+2. 核对返回的 `data.sheet_name`、`metadata`、`line_count`、`sections`、`identity_errors`、`identity_warnings`、`quantity`。逐个核对来源编号和完整数字后缀。预览可能只返回一部分明细，`has_more_preview_rows` 为真时须结合原表行清单和写后详情核对。若跳过了其他产品的工作表或用料行，按下面的结构化路径处理对应产品。若 `identity_errors` 非空或数量存在矛盾，先厘清。原表与任务产品仅名称不同时，`identity_warnings` 给出原表名和所选任务产品名。如任务内有多个可能的产品行，列出规格、颜色、编号和行号，让员工指明对应行后再创建。产品行已明确时保留原件，带着名称差异在聊天里核对产品。需要数量差异说明时使用员工明确给出的原因。
+3. `POST /api/v1/boms/`，沿用上一步的同一产品行和同一文件，再加表单字段 `creation_method=IMPORT`，有具体原因时加 `quantity_difference_reason`。收到 HTTP 201 后读取 `data.id`、`data.bom_number`、`data.status` 和响应的 `ETag`。ERP 已将原文件及解析出的材料明细存入该 BOM。名称差异保存在 `data.source_metadata.product_name_warning`，据此把原表品名和 ERP 品名列到回执。立即按“核对产品信息”处理同一张单，再逐行读回材料身份和用量。等待员工选产品时说明“已存草稿，产品待核对”。
+
+## 不同排版的 Excel
+
+先在 Accio 中提取和匹配，建立空白草稿后先核对产品，再向同一条 BOM 保存材料。
+
+### 查已有原料
+
+- 库存物料档案用 `GET /api/v1/raw-materials/?item_type=MATERIAL&q=<品号或名称>&page_size=100` 搜索，按 `meta.total_pages` 翻页。用实际返回的 `material_number`、`material_name`、`category_name`、`specification`、`material`、`color_name`、`unit_name` 和 `warehouse_name` 核对。采用这条库存档案作为 BOM 用料来源时，将其 `id` 传入 `source_inventory_material_id`。档案里的仓库是归属信息，实际库存余额需以库存业务查询为准。
+
+- 管材、五金、塑料、面料、包材、裁剪也可分别从 `GET /api/v1/boms/{pipe-materials|hardware-materials|plastic-materials|fabric-materials|packaging-materials|semi-finished-materials}/?q=<编码或名称>` 查询分区候选；花括号内每次选一个入口。如需核对辅料，可用 `GET /api/v1/boms/editor-reference-options/` 读取 `data.auxiliary_products` 的品名与所关联的规格、颜色、材质选项。核对类别、完整编码、规格、材质、颜色、单位后再引用实际对应的档案。
+- 为每个产品准备完整七个分区，空分区的 `lines` 留空。明细必填 `part_name`。通用字段包括 `specification`、`material`、`unit`、`unit_consumption`（单件用量）、`total_consumption`（整单用量）、`notes`。库存物料可用 `source_inventory_material_id`。各分区字段不同，五金编码与颜色为 `hardware_material_number`、`hardware_color`。裁剪行的用量、套数和关联面料有单独的计算规则，按本单实际结构填写；不把裁剪行的派生单耗、总耗写成普通材料字段。对不确定的分区专用字段可用 `OPTIONS /api/v1/boms/<BOM的id>/` 核对当前账号暴露的元数据；若未提供 PATCH 字段，从同类已有 BOM 的详情核对字段含义，并按写接口返回的字段校验修正；确实无法核实的值列入追问。
+- 原件追溯有区别。下面的 `BLANK` 加结构化明细路径不会把非标 Excel 自动存为 BOM 原件。保留员工提交的原文件，并在聊天回执写明文件名、工作表、采用行范围和对应 BOM；如用户要求 ERP 内归档，不把聊天里的附件当作已归档。
+
+### 创建、预览与保存
+
+1. `POST /api/v1/boms/`，JSON 请求体为 `{"production_task_product_id":"<实际产品行UUID>","creation_method":"BLANK"}`。收到 201 立刻记录 BOM 的 `id`、`bom_number`，并读取 `ETag`，保留其引号。若确认响应丢失，先按任务和产品行找回草稿。不要重发创建。
+2. 按“核对产品信息”取得这条 BOM 的已核对快照和最新 `etag`。从本次回执或 `GET /api/v1/boms/<id>/` 读取 `data.sections`。初建空白 BOM 已有“管材类”分区，下方示例中的该分区 ID 必须取自回执。原有分区、原有行都使用自己的 ID。更新接口一次提交完整明细，漏掉现有行可能将其删除。自动导入只续写有本次明确回执且内容核对一致的草稿。
+3. 下面是一行五金件的完整请求体示意。应把示意值改为当前 Excel 及 ERP 中核实的实际值，其他六个分区的材料也按实填写。先向 `POST /api/v1/boms/<id>/material-save-preview/` 提交 JSON，带 `If-Match: <最新响应的ETag>`。
+
+```json
+{
+  "intent": "draft",
+  "sections": [
+    {"id":"<创建回执中的管材类分区UUID>","section_type":"PROFILE","title":"管材类","lines":[]},
+    {"section_type":"ACCESSORY","title":"五金件","lines":[
+      {"source_inventory_material_id":"<已核实的五金原料UUID>","part_name":"螺母","specification":"M6","unit":"个","unit_consumption":"2"}
+    ]},
+    {"section_type":"ACCESSORY","title":"塑料件类","lines":[]},
+    {"section_type":"FABRIC","title":"辅料类","lines":[]},
+    {"section_type":"FABRIC","title":"面料类","lines":[]},
+    {"section_type":"ACCESSORY","title":"包材类","lines":[]},
+    {"section_type":"FABRIC","title":"裁剪明细","lines":[]}
+  ]
+}
+```
+
+4. 核实预览返回的 `data.new_materials`。为空时，以相同 JSON 和 `If-Match` 调用 `PATCH /api/v1/boms/<id>/` 保存。出现新增原料时，把拟新增的类别、名称、规格、单位列给员工。员工明确同意建立这些主档后，在相同请求体增加本次预览返回的 `confirmation_token` 并提交，收到 409 时重新预览。
+5. 预览或 PATCH 失败，保留已建 BOM ID、错误字段和原始提取结果。428 表示缺少版本标识，412 表示记录已变化；重新 GET，核对差异再续写同一条。请求超时先读回该 ID，核对每一分区、每行物料与用量。仅在数量与明细都吻合后交付。多产品分别写明已成功、等待选产品、等待补充或保存失败的产品。
+
+草稿成功状态为 `PENDING_CONFIRMATION`。返回生产任务单号、产品/颜色、BOM 单号、已录行数和可点击链接 `https://erp.cnhitree.com/boms/<实际BOM的id>/edit`。草稿创建与业务确认是两个步骤。

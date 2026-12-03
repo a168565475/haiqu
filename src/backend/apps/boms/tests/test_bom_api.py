@@ -11,6 +11,7 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.test import override_settings
 from django.utils import timezone
 from openpyxl import Workbook
@@ -948,27 +949,35 @@ class BomApiTests(APITestCase):
         self.assertEqual(candidates[0]["unit_name"], self.product.unit.unit_name)
         self.assertTrue(any(item["id"] == created.data["data"]["id"] for item in after.data["data"]["history_boms"]))
 
-    def test_create_and_options_require_pmc_confirmed_task(self):
-        for task_status in (ProductionTaskStatus.DRAFT, ProductionTaskStatus.PENDING_VALIDATION):
-            with self.subTest(task_status=task_status):
+    def test_bom_options_preview_and_creation_follow_task_status(self):
+        for task_status in ProductionTaskStatus:
+            with self.subTest(task_status=task_status), transaction.atomic():
                 self.task.status = task_status
                 self.task.save(update_fields=["status", "updated_at"])
-
-                options = self.client.get("/api/v1/boms/options/")
-                self.assertEqual(options.status_code, 200, options.data)
-                self.assertEqual(options.data["data"]["production_task_products"], [])
-
-                created = self.client.post(
-                    "/api/v1/boms/",
-                    {
-                        "production_task_product_id": str(self.product_line.pk),
-                        "creation_method": "BLANK",
-                    },
-                    format="json",
+                allowed = task_status in (
+                    ProductionTaskStatus.DRAFT, ProductionTaskStatus.PENDING_VALIDATION,
+                    ProductionTaskStatus.READY, ProductionTaskStatus.IN_PRODUCTION,
                 )
-                self.assertEqual(created.status_code, 409, created.data)
-                self.assertIn("PMC", str(created.data))
+                product_line_id = str(self.product_line.pk)
+                options = self.client.get("/api/v1/boms/options/", {"task_q": self.task.task_number})
+                self.assertEqual(options.status_code, 200, options.data)
+                selectable = [str(row["id"]) for row in options.data["data"]["production_task_products"]]
+                self.assertEqual(product_line_id in selectable, allowed)
+                preview = self.client.post("/api/v1/boms/preview-import/", {
+                    "production_task_product_id": product_line_id, "workbook": self.workbook_bytes(),
+                }, format="multipart")
+                self.assertEqual(preview.status_code, 200, preview.data)
                 self.assertFalse(Bom.objects.exists())
+                created = self.client.post("/api/v1/boms/", {
+                    "production_task_product_id": product_line_id, "creation_method": "BLANK",
+                }, format="json")
+                self.assertEqual(created.status_code, 201 if allowed else 409, created.data)
+                self.assertEqual(Bom.objects.count(), int(allowed))
+                if allowed:
+                    self.assertEqual(created.data["data"]["status"], "PENDING_CONFIRMATION")
+                self.task.refresh_from_db()
+                self.assertEqual(self.task.status, task_status)
+                transaction.set_rollback(True)
 
     def test_copy_from_a_different_product_to_an_unbound_task_line(self):
         source = self.client.post(

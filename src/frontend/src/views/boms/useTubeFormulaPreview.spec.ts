@@ -149,6 +149,22 @@ describe('管材公式预览', () => {
     expect(draft.value.long_material_unit_weight_kg).toBe(result.long_material_unit_weight_kg)
   })
 
+  it('已手填重量时，改整根长度或恢复自动只使旧长料单重失效', async () => {
+    vi.mocked(previewBomTubeCalculation).mockRejectedValue(new Error('400'))
+    const { draft, state } = setup()
+    await state.calculate()
+    draft.value.purchase_unit_weight_kg = '0.4'
+    draft.value.coating_unit_area_sqm = '0.03'
+    for (const length of ['6.305', '']) {
+      draft.value.long_material_unit_weight_kg = '2.5'
+      draft.value.source_raw_bar_length_m = length
+      expect(await state.calculate()).toBe(true)
+      expect(draft.value).toMatchObject({ manual_tube_metrics: true, long_material_unit_weight_kg: '',
+        purchase_unit_weight_kg: '0.4', coating_unit_area_sqm: '0.03' })
+    }
+    expect(previewBomTubeCalculation).toHaveBeenCalledTimes(1)
+  })
+
   it('只改数量或重开保留手填长料单重，D形换料也会清空', async () => {
     const { draft, active, state } = setup()
     draft.value.tube_shape = 'D形管'

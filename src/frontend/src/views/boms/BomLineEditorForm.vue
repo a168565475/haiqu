@@ -203,7 +203,11 @@ const {
               <BomPurchaseRequiredField v-model="editingLineDraft.purchase_required" />
             </div>
             <label class="drawer-field"><span>原材料单位</span><strong class="drawer-readonly-value">根</strong></label>
-            <label class="drawer-field"><span>原材料长度（m）</span><strong class="drawer-readonly-value">{{ editingLineCalculations?.tube_cut_length_m }}</strong></label>
+            <label class="drawer-field">
+              <span>原材料长度（m）</span>
+              <ElInput v-model="editingLineDraft.source_raw_bar_length_m" inputmode="decimal" clearable aria-label="原材料长度（m）"
+                :placeholder="compactDecimal(editingLineCalculations?.tube_cut_length_m, '自动计算')" title="留空自动计算，可手填至小数点后三位" />
+            </label>
             <label class="drawer-field"><span>喷塑单支面积（㎡）</span><ElInput v-model="editingLineDraft.coating_unit_area_sqm" inputmode="decimal" :readonly="tubeCalculationReadonly" :placeholder="tubeCalculationReadonly ? (tubeCalculationLoading ? '计算中…' : '按生产维护公式计算') : '填写'" aria-label="喷塑单支面积" /></label>
             <label class="drawer-field drawer-purchase-weight-field"><span>单支重量（kg）</span><ElInput v-model="editingLineDraft.purchase_unit_weight_kg" inputmode="decimal" :readonly="tubeCalculationReadonly" :placeholder="tubeCalculationReadonly ? (tubeCalculationLoading ? '计算中…' : '按生产维护公式计算') : '填写'" aria-label="单支重量" /></label>
             <label v-if="!tubeCalculationReadonly" class="drawer-field"><span>长料单重（kg/根）</span><ElInput v-model="editingLineDraft.long_material_unit_weight_kg" inputmode="decimal" placeholder="填写每根长料重量" aria-label="长料单重" /></label>

@@ -34,6 +34,14 @@ describe('管材重量显示', () => {
     expect(values.long_material_unit_weight_kg).toBe('—')
   })
 
+  it('清空已存原材料长度后使用自动米数，不再显示旧根重和总重', () => {
+    const saved = { ...line(), id: 'pipe', source_raw_bar_length_m: '5.75', long_material_unit_weight_kg: '2.7' }
+    const bom = { order_quantity: '100', sections: [{ lines: [saved] }] } as unknown as BomDetail
+    expect(tubeCalculations({ ...saved, source_raw_bar_length_m: '' }, bom)).toMatchObject({
+      tube_cut_length_m: '5.05', long_material_unit_weight_kg: '—', suggested_purchase_weight_kg: '—',
+    })
+  })
+
   it('使用服务端单支重量，改变单耗不把单支重量乘数量', () => {
     const draft = line()
     Object.assign(draft, { tube_calculation_preview: {

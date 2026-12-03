@@ -67,7 +67,7 @@ describe('BOM API', () => {
     expect(payload.sections[0]!.lines[0]).not.toHaveProperty('hardware_weight_saved')
   })
 
-  it('读取后转为编辑行，再预检和保存时保留原表余量与长料长度', async () => {
+  it.each([undefined, '6.305', ''])('读取后预检和保存时保留原表余量，并提交长料长度修改 %s', async updatedLength => {
     const fields = { source_purchase_allowance_percent: '1.0000', source_raw_bar_length_m: '5.72' }
     const detail = { id: 'bom-1', sections: [{ id: 'pipes', title: '管材类', section_type: 'PROFILE', lines: [{
       id: 'pipe-1', part_name: '衬管', length_value: '470', unit_consumption: '3', tube_cut_piece_count: '12', ...fields,
@@ -78,10 +78,11 @@ describe('BOM API', () => {
     mockedPatch.mockResolvedValueOnce({ data: { data: detail }, headers: { etag: 'v2' } })
     const fetched = await fetchBomForEdit('bom-1')
     const sections = fetched.data.sections.map(editableSection)
+    if (updatedLength !== undefined) sections[0]!.lines[0]!.source_raw_bar_length_m = updatedLength
     await previewBomMaterialSave('bom-1', sections, fetched.etag, { intent: 'draft' })
     await saveBomDraft('bom-1', sections, fetched.etag, { intent: 'draft' })
     for (const call of [mockedPost.mock.calls[0]!, mockedPatch.mock.calls[0]!]) {
-      expect(call[1]).toMatchObject({ intent: 'draft', sections: [{ lines: [{ id: 'pipe-1', ...fields }] }] })
+      expect(call[1]).toMatchObject({ intent: 'draft', sections: [{ lines: [{ id: 'pipe-1', ...fields, source_raw_bar_length_m: updatedLength ?? fields.source_raw_bar_length_m }] }] })
       expect(call[2]).toEqual({ headers: { 'If-Match': 'v1' }, timeout: 60_000 })
     }
     expect(detail.sections[0]!.lines[0]!.raw_values.import_material_matching_deferred).toBe(true)

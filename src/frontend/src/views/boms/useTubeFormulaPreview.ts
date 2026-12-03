@@ -79,7 +79,7 @@ export function useTubeFormulaPreview(
     return promise
   }
 
-  watch(() => [active.value, draft.value, draft.value && JSON.stringify(inputs(draft.value))], (_current, previous) => {
+  watch(() => [active.value, draft.value, draft.value && JSON.stringify(inputs(draft.value)), draft.value?.source_raw_bar_length_m] as const, (current, previous) => {
     ++generation
     if (timer) clearTimeout(timer)
     pending = null
@@ -94,6 +94,12 @@ export function useTubeFormulaPreview(
     draft.value.expected_tube_formula_version = undefined
     if (!preserveManualValues) draft.value.long_material_unit_weight_kg = ''
     if (!supported.value) return
+    if (draft.value.manual_tube_metrics && previous?.[0] && previous[1] === draft.value && current[3] !== previous[3]
+      && (draft.value.coating_unit_area_sqm || draft.value.purchase_unit_weight_kg)) {
+      // 只改整根长度时，切后单支的手填重量和面积仍然有效。
+      failedKey = current[2] || ''
+      return
+    }
     draft.value.manual_tube_metrics = false
     if (!preserveManualValues) {
       draft.value.coating_unit_area_sqm = ''

@@ -365,7 +365,9 @@ export function tubeCalculations(line: BomLineInput, bom: BomDetail | null): Rec
   const unchanged = savedLine && ['tube_shape', 'tube_diameter', 'tube_thickness', 'length_value', 'tube_cut_piece_count'].every(
     key => String(line[key as keyof BomLineInput] ?? '') === String(savedLine[key as keyof typeof savedLine] ?? ''),
   )
-  const longWeight = line.manual_tube_metrics || !supportsTubeFormula(line) ? line.long_material_unit_weight_kg : metrics?.long_material_unit_weight_kg ?? (unchanged ? savedLine.long_material_unit_weight_kg : '')
+  const savedLength = savedLine?.source_raw_bar_length_m ?? savedLine?.raw_values?.source_raw_bar_length_m ?? ''
+  const sameBarLength = line.source_raw_bar_length_m === undefined || line.source_raw_bar_length_m === savedLength
+  const longWeight = line.manual_tube_metrics || !supportsTubeFormula(line) ? line.long_material_unit_weight_kg : metrics?.long_material_unit_weight_kg ?? (unchanged && sameBarLength ? savedLine.long_material_unit_weight_kg : '')
   const unitWeight = line.manual_tube_metrics ? line.purchase_unit_weight_kg : metrics?.purchase_unit_weight_kg ?? (unchanged && savedLine.raw_values?.tube_formula_snapshot ? savedLine.purchase_unit_weight_kg : '')
   return {
     total_consumption: plan?.total_consumption || '—', tube_cut_length_m: plan?.tube_cut_length_m || '—',

@@ -10,6 +10,21 @@ vi.mock('@/api/boms', () => ({ fetchBomCatalogSelectionOptions: vi.fn() }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }))
 
 describe('BOM管材沿原根米支输入流程', () => {
+  it('原材料长度默认展示自动值，手填和清空只更改整根长度', async () => {
+    const line = reactive({ ...blankLine('根'), source_raw_bar_length_m: '', length_value: '500', tube_cut_piece_count: '6' })
+    const wrapper = shallowMount(BomLineEditorForm, { props: {
+      editingSection: { title: '管材类', section_type: 'PROFILE', lines: [] }, editingLineDraft: line,
+      editingLineCalculations: { tube_cut_length_m: '3.05' }, displayLineImages: () => [],
+    } as never, global: { plugins: [ElementPlus] } })
+    const input = wrapper.findAllComponents({ name: 'ElInput' }).find(item => item.props('ariaLabel') === '原材料长度（m）')!
+    expect(input.props()).toMatchObject({ modelValue: '', placeholder: '3.05', clearable: true })
+    input.vm.$emit('update:modelValue', '3.105')
+    await wrapper.vm.$nextTick()
+    expect(input.props('modelValue')).toBe('3.105')
+    input.vm.$emit('update:modelValue', '')
+    expect(line).toMatchObject({ source_raw_bar_length_m: '', length_value: '500', tube_cut_piece_count: '6' })
+    wrapper.unmount()
+  })
   it('手工模式独立填写每根长料重量，自动模式仅保留公式结果', async () => {
     const line = reactive({ ...blankLine('根'), manual_tube_metrics: true, purchase_unit_weight_kg: '0.4' })
     const wrapper = shallowMount(BomLineEditorForm, { props: {

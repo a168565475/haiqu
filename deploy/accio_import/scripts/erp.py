@@ -26,15 +26,19 @@ TASKS = "/api/v1/production-tasks/"
 BOMS = "/api/v1/boms/"
 UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 BOM_DETAIL = rf"{BOMS}{UUID}/"
+RAW_DETAIL = rf"/api/v1/raw-materials/{UUID}/"
+CATALOG_DETAIL = rf"/api/v1/material-catalog/{UUID}/"
+CATALOG_ADD = rf"{CATALOG_DETAIL}(?:values|units)/"
 PREVIEW = rf"{BOM_DETAIL}material-save-preview/"
 CONFIRM_PRODUCT = rf"{BOM_DETAIL}confirm-product/"
 READ = (
     r"/api/v1/(?:production-tasks|products|product-catalog|raw-materials|boms)/"
     rf"|/api/v1/(?:production-tasks|products|product-catalog|raw-materials|boms)/{UUID}/"
     r"|/api/v1/product-catalog/selection-options/|/api/v1/(?:products|raw-materials)/options/"
+    rf"|{CATALOG_DETAIL}|/api/v1/material-catalog/(?:options/|public-options/)?|{BOMS}pipe-material-matches/"
     rf"|{TASKS}options/|{BOMS}(?:options|(?:pipe|hardware|plastic|fabric|packaging|semi-finished)-materials|editor-reference-options)/"
 )
-WRITE = rf"{TASKS}(?:reserve-contract-number/)?|{BOMS}(?:preview-import/)?|{PREVIEW}|{CONFIRM_PRODUCT}|/api/v1/(?:products|raw-materials)/"
+WRITE = rf"{TASKS}(?:reserve-contract-number/)?|{BOMS}(?:preview-import/)?|{PREVIEW}|{CONFIRM_PRODUCT}|{CATALOG_ADD}|/api/v1/(?:products|raw-materials|material-catalog)/"
 
 
 class RefusedRedirect(HTTPRedirectHandler):
@@ -108,7 +112,7 @@ def endpoint(method, raw):
     if not raw.startswith("/api/v1/") or any(c in raw for c in ("\\", "#", "\r", "\n", "\t")):
         raise ErpError("请使用海趣 ERP 的相对业务接口路径。")
     url = urlsplit(raw)
-    valid = {"GET": READ, "PATCH": BOM_DETAIL, "OPTIONS": BOM_DETAIL, "POST": WRITE}
+    valid = {"GET": READ, "PATCH": rf"{BOM_DETAIL}|{RAW_DETAIL}", "OPTIONS": BOM_DETAIL, "POST": WRITE}
     if not re.fullmatch(valid[method], url.path) or (method != "GET" and url.query):
         raise ErpError("该路径或请求方法不在本客户端支持的 ERP 接口范围内。")
     return url.path + ("?" + quote(url.query, safe="=&%+:,;/@") if url.query else "")
@@ -220,8 +224,8 @@ def request_body(args, path):
         raise ErpError("导入只接收新任务和 BOM 草稿。")
     if path == BOMS and obj.get("creation_method") not in {"BLANK", "IMPORT"}:
         raise ErpError("创建 BOM 时须说明 BLANK 或 IMPORT。")
-    if (args.method == "PATCH" or re.fullmatch(PREVIEW, path)) and (not args.if_match or args.if_match.strip() == "*"):
-        raise ErpError("预览或保存 BOM 明细需要上次响应的 ETag。")
+    if (args.method == "PATCH" or re.fullmatch(rf"{PREVIEW}|{CATALOG_ADD}", path)) and (not args.if_match or args.if_match.strip() == "*"):
+        raise ErpError("请先读取对应档案或 BOM，使用最新响应的 ETag。")
     if re.fullmatch(CONFIRM_PRODUCT, path) and not re.fullmatch(r'"[!#-~]+"', args.if_match or ""):
         raise ErpError("保存产品核对需要读取本张 BOM 返回的完整 ETag，保留双引号。")
     upload = path == BOMS + "preview-import/" or (path == BOMS and obj.get("creation_method") == "IMPORT")

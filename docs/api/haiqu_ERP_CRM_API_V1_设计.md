@@ -873,3 +873,21 @@ before_data 和 after_data 只保存业务字段，不保存密码、Session、C
 - 原料（`MATERIAL`）及库存半成品（`SEMI_FINISHED`）按档案 `id` 关联，创建、更新时均省略 `material_number`，列表与详情响应也省略该字段。
 - BOM 的车缝部位（`SEWN_PART`）和裁片（`CUT_PIECE`）可直接按名称录入。裁片引用本 BOM 的部位行和来源面辅料行，无需逐片创建库存档案。
 - 更新使用 ETag 乐观锁；创建和更新写入 `RAW_MATERIAL_INFORMATION` 审计日志；不开放删除端点。
+
+### 16.3 Accio 写入规格与 BOM 引用
+
+使用当前绑定的 ERP 账号。新档调用 `POST /api/v1/raw-materials/`。补已有档案时，先按 ID 取详情，再用返回的 `ETag` 作为 `If-Match` 调用 `PATCH /api/v1/raw-materials/{id}/`，只传本次确认的字段。
+
+| 材料类别 | 字段 | 含义和单位 |
+| --- | --- | --- |
+| 管材 | `diameter` | 管径或截面尺寸，毫米 |
+| 管材 | `thickness` | 壁厚，毫米 |
+| 管材 | `length` | 整根原管长度，毫米。BOM 的每段切长另填 |
+| 面料 | `width` | 门幅，米 |
+| 面料、辅料 | `gram_weight_gsm` | 每平方米克重，g/m²。缺失时留空，单件公斤重量仍使用原字段 |
+
+其他类别的既有尺寸可使用该类别的原单位，例如包材厚度 `4丝`。
+
+BOM 库存用料行通过 `source_inventory_material_id` 引用档案，保存后按行读取 `inventory_specification_attributes` 核对选用的规格。继续已有草稿时，如员工要求该行采用原料档案刚改过的规格，提交原行 ID、档案 ID 和 `refresh_inventory_specification: true`。普通保存沿用既有快照。
+
+选用“品名→规格”的目录用料行时，按所选目录 ID 及版本提交 `material_selection`。目录的管材规格使用 `section_size`、`thickness`、`length`，面料使用 `width`、`gram_weight`。员工要求新建独立品名时，使用 `POST /api/v1/material-catalog/`。补已有品名的可选值时，使用 `POST /api/v1/material-catalog/{id}/values/`，随后读回当前版本和选项 ID。

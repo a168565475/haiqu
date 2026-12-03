@@ -1,3 +1,6 @@
+from decimal import Decimal
+
+from django.core.validators import MinValueValidator
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
@@ -136,6 +139,8 @@ class RawMaterialInformation(ArchivableModel):
     length = models.CharField(max_length=100, blank=True)
     width = models.CharField(max_length=100, blank=True)
     thickness = models.CharField(max_length=100, blank=True)
+    gram_weight_gsm = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True,
+                                          validators=[MinValueValidator(Decimal("0.001"))])
     model_number = models.CharField(max_length=100, blank=True)
     weight_kg = models.CharField(max_length=100, blank=True)
     flow_unit = models.CharField(max_length=100, blank=True)
@@ -190,6 +195,13 @@ class RawMaterialInformation(ArchivableModel):
 
     def delete(self, *args, **kwargs):
         raise ValidationError("原料信息不允许物理删除。")
+
+    def specification_attributes(self):
+        attributes = {key: getattr(self, key) for key in ("diameter", "thickness", "length", "width")
+                      if getattr(self, key) not in ("", "/", "-", "—")}
+        if self.gram_weight_gsm is not None:
+            attributes["gram_weight_gsm"] = format(self.gram_weight_gsm, ".3f")
+        return attributes
 
     def __str__(self):
         return self.material_name

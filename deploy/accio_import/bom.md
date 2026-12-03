@@ -62,9 +62,23 @@
 
 1. 清单记录来源工作表和行号、名称、完整规格、材质、颜色、类别、计量单位及仓库。用简短品名或规格关键词查现有档案，按类型传 `item_type=MATERIAL` 或 `item_type=SEMI_FINISHED`，可传 `category_id` 及 `page_size` 并按 `meta.total_pages` 翻页。查询值按 URL 编码。多种颜色、箱型、面料门幅或魔术贴毛面/勾面要分别核实。完整信息唯一吻合时复用该 ID。有多个候选或关键属性不足时，用原表行号列出候选和差异，请员工确认。管材行的零件名称和每件切长属于 BOM 用料信息；按原管本身核实是否可复用同一原料。
 2. 用 `GET /api/v1/raw-materials/options/` 取 `data.categories[]` 中与当前档案类型一致的类别 ID、`units[].id`、适用的 `colors[].id` 和 `warehouses[]`。颜色可按色卡、色号和色名核对；需要指定却找不到对应颜色时，保留原表文字向员工核对。仓库号和仓库名从同一个有效选项成对取值。
-3. 得到员工的建档要求后，用 `scripts/erp.py request POST /api/v1/raw-materials/ --json-file -` 每次提交一条 JSON。提交 `item_type`（原料为 `MATERIAL`，库存半成品为 `SEMI_FINISHED`）、`category`、`material_name`、`specification`、`unit`、`warehouse_number` 和 `warehouse_name`。类别和单位传上一步的 UUID。已知材质填 `material`，颜色填 `color` UUID。包材可另填 `is_packaging_auxiliary` 和选项中的 `box_shape`。完整规格保留外径、壁厚、门幅、尺寸等区别；档案 API 的 `diameter/length/width/thickness` 为只读。两种档案均省略品号，以返回的档案 ID 续办。
+3. 得到员工的建档要求后，用 `scripts/erp.py request POST /api/v1/raw-materials/ --json-file -` 每次提交一条 JSON。提交 `item_type`（原料为 `MATERIAL`，库存半成品为 `SEMI_FINISHED`）、`category`、`material_name`、`specification`、`unit`、`warehouse_number` 和 `warehouse_name`。类别和单位传上一步的 UUID。已知材质填 `material`，颜色填 `color` UUID。包材可另填 `is_packaging_auxiliary` 和选项中的 `box_shape`。完整规格保留外径、壁厚、门幅、尺寸等区别，并按[原料规格写入](#原料规格写入)同步填写适用的结构化属性。两种档案均省略品号，以返回的档案 ID 续办。
 4. 创建成功返回 201，取 ERP 返回的 UUID（`data.id`），立即 `GET /api/v1/raw-materials/<id>/`，按同一条记录核对名称、类别、完整规格、材质、颜色、单位和仓库。正式权限由 ERP 检查（新增需要 `products.add_rawmaterialinformation`，查询需要相应查看权限）。400 按具体错误字段处理。创建请求中断时，已知 ID 就读回该档案，否则按第 1 步查回并核对属性。结果仍不确定时请员工确认，避免重建。多条清单记录每行对应的已有、新建或待补档案及 ID，接续只处理剩余行。
 5. 员工同时要求保存 BOM 时，把核实后的 `id` 填在对应库存原料行的 `source_inventory_material_id`，按下节用当前 BOM 的 ETag 预览、保存并回读。库存类别须符合 BOM 的目标分区（管材、五金、塑料件、辅料、面料、包材）。裁片与车缝部位仍引用同一 BOM 的原料行及部位关系。逐条建库存原料与保存一张 BOM 是独立操作，某步失败时按原表行号回报已核实的档案 ID 和待处理行。
+
+### 原料规格写入
+
+1. 先用原表行号、材料类别、完整规格和单位核对候选。管材传 `diameter`（圆管外径或方矩管截面，毫米）、`thickness`（壁厚，毫米）、`length`（整支原管长度，毫米）；面料及适用的面辅料传 `width`（门幅，米）、`gram_weight_gsm`（克重，g/m²）。保留原表写法；圆管列的 Φ10、Ø10、Ф10、o10 或 O10 在单位已确定为毫米时写 `"diameter":"10"`。150 厘米门幅换算为 `"1.5"`，6 米原管传 `"6000mm"`。原表有整支原管长时，在 BOM 管材行另传 `source_raw_bar_length_m`（米，如 6），切长传 `length_value`（毫米），每支原管的切割支数传 `tube_cut_piece_count`。这三个数各自从原表或员工答复中取值。规格中的 300D 是纱线规格。只把明确的面料平方米克重写入 `gram_weight_gsm`；`weight_kg` 表示单重。单位无法确定时先收值。
+2. 同一材料的缺项放进一个 Accio 原生弹窗。使用 `ask_user` 的 `mode="fields"`，`question` 说明工作表、行号、品名、原表值和当前 ERP 值，`fields` 仅列本次待填或有冲突的字段，标签写明单位。例如：
+
+```json
+{"mode":"fields","question":"面辅料表第 18 行，椅面布 300×300D/PE。请填写这款布的实际门幅和平方米克重。","fields":[{"id":"width","label":"门幅（米）"},{"id":"gram_weight_gsm","label":"克重（g/m²）"}]}
+```
+
+   原表值、单位、目标档案都明确时可直接采用。共享档案已有不同值时，先展示目标档案 ID、原值和拟写值，请员工判断应改当前档案还是另选规格。用户给出修改决定后续写。跳过、取消或答复为空的项保留待核，保留原值。
+3. 新档案通过 `POST /api/v1/raw-materials/` 随建档资料提交规格。补已有档案先 `GET /api/v1/raw-materials/<档案ID>/`，再 `PATCH` 同一地址，带该详情最新 `ETag` 到 `--if-match`，JSON 只含本次补的属性。管材示例 `{"diameter":"19","thickness":"0.7","length":"6000mm"}`；面料示例 `{"width":"1.5","gram_weight_gsm":180}`。每次写完 GET 同一 ID，逐个核对写入值；历史档案在非适用字段可能返回 `"/"`，把它视为无值；本次请求省略这些无关字段。412 时重新读取和比对并发更改。
+4. 在对应 BOM 分区写 `source_inventory_material_id`，预览、保存后 GET BOM 明细，核对该行的档案 ID、`inventory_specification_attributes` 和用量。续存已经有规格快照的旧行时，若本次确需采用刚确认的新规格，保留 BOM 行 `id` 和原库存档案 ID，预览与 PATCH 都给该行加 `refresh_inventory_specification:true`。其余行沿用原快照。
+5. 如果 BOM 行采用材料目录 `material_catalog_id + material_selection`，先 `GET /api/v1/material-catalog/?category=<类别键>&q=<品名>` 和对应的 `GET /api/v1/material-catalog/<品名ID>/`。模板见 `GET /api/v1/material-catalog/options/`，公共选项见 `GET /api/v1/material-catalog/public-options/?category_key=...&template_key=...&scope=BASE`。若整个品名缺失且员工已要求新增品名，按选项确认类别和模板，`POST /api/v1/material-catalog/` 提交 `name`、`category_key`、`template_key`，取回新 ID 和 ETag。原目录规格已有在用候选而本单需要另一种，新增本单规格候选可保留其余单据的原选项。仅在员工要给此品名补候选时，带品名详情的最新 ETag，向 `POST /api/v1/material-catalog/<品名ID>/values/` 传 `{"scope":"BASE","field_key":"width","value":"1.5"}` 等具体值。多个属性每次沿用写入回执的最新 ETag。管材目录的直径/截面键是 `section_size`，须用当前品名形状值的 `parent_id`；壁厚和原管长用 `thickness`、`length`。面料目录用 `width`、`gram_weight`。目录可用单位需要补充时，同样带 ETag 向 `.../units/` 传 `scope` 和已核实的 `unit_id`。BOM 行的 `part_name` 取所选品名，按实际用量传 `unit_consumption`。读回品名详情，按选定属性组装 `material_selection`，带 `catalog_version`（详情的 `updated_at`）、`scope:"BASE"`、`processing_state:"RAW"`、选定的 `attributes` 及 `unit_id`。库存档案的属性写入口用步骤 3；正常库存建档和选档无需写共享品名目录。
 
 ### 部位与裁片
 

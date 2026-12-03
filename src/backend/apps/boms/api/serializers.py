@@ -71,6 +71,9 @@ class BomLineSerializer(serializers.ModelSerializer):
     tube_unit_weight_kg = serializers.SerializerMethodField()
     long_material_total_weight_kg = serializers.SerializerMethodField()
     source_inventory_material_id = serializers.SerializerMethodField()
+    inventory_specification_attributes = serializers.DictField(
+        source="raw_values.inventory_specification_attributes", default=dict, read_only=True,
+    )
     source_raw_material_id = serializers.SerializerMethodField()
     hardware_material_number = serializers.SerializerMethodField()
     hardware_color = serializers.SerializerMethodField()
@@ -466,6 +469,7 @@ class BomLineSerializer(serializers.ModelSerializer):
             "tube_unit_weight_kg",
             "long_material_total_weight_kg",
             "source_inventory_material_id",
+            "inventory_specification_attributes",
             "source_raw_material_id",
             "hardware_material_number",
             "hardware_color",
@@ -1131,6 +1135,7 @@ class BomLineWriteSerializer(serializers.Serializer):
     purchase_allowance_bar_count = serializers.IntegerField(read_only=True, allow_null=True)
     source_raw_bar_length_m = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     source_inventory_material_id = serializers.UUIDField(required=False, allow_null=True)
+    refresh_inventory_specification = serializers.BooleanField(required=False, write_only=True)
     pending_raw_material = RawMaterialInformationSerializer(required=False, write_only=True)
     source_raw_material_id = serializers.UUIDField(required=False, allow_null=True)
     hardware_color = serializers.CharField(required=False, allow_blank=True, max_length=200, trim_whitespace=True)

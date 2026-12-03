@@ -324,3 +324,38 @@ class RawMaterialInformationApiTests(APITestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(options.status_code, 403)
+
+    def test_write_pipe_dimensions_and_patch_keeps_other_data(self):
+        data = {**self.valid_payload(), "diameter": "25*15", "thickness": "1.2", "length": "6000mm"}
+        response = self.client.post("/api/v1/raw-materials/", data, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        row = response.data["data"]
+        self.assertEqual((row["diameter"], row["thickness"], row["length"]), ("25*15", "1.2", "6000mm"))
+        url = "/api/v1/raw-materials/{}/".format(row["id"])
+        updated = self.client.patch(url, {"thickness": "0.8"}, HTTP_IF_MATCH=response["ETag"], format="json")
+        self.assertEqual(updated.status_code, 200, updated.data)
+        again = self.client.get(url).data["data"]
+        self.assertEqual((again["diameter"], again["length"], again["thickness"], again["notes"]),
+                         ("25*15", "6000mm", "0.8", data["notes"]))
+        self.assertEqual(self.client.patch(url, {"length": "500mm"}, HTTP_IF_MATCH=response["ETag"],
+                                           format="json").status_code, 412)
+        for field, value in (("diameter", "19*"), ("thickness", "-1"), ("length", "6m"), ("gram_weight_gsm", 150)):
+            bad = self.client.patch(url, {field: value}, HTTP_IF_MATCH=updated["ETag"], format="json")
+            self.assertEqual(bad.status_code, 400, bad.data)
+
+    def test_fabric_width_and_gram_weight_round_trip_without_changing_weight_kg(self):
+        fabric = {**self.valid_payload(), "width": "1.5", "gram_weight_gsm": "215.5",
+                  "category": str(ProductCategory.objects.get(item_type="MATERIAL", category_name="面料").pk)}
+        created = self.client.post("/api/v1/raw-materials/", fabric, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        values = self.client.get(f"/api/v1/raw-materials/{created.data['data']['id']}/").data["data"]
+        self.assertEqual((values["width"], values["gram_weight_gsm"], values["weight_kg"]), ("1.5", "215.500", ""))
+        for column, value in (("gram_weight_gsm", "0"), ("width", "1.5米"), ("width", "-1")):
+            failed = self.client.post("/api/v1/raw-materials/", {**fabric, column: value}, format="json")
+            self.assertEqual(failed.status_code, 400, failed.data)
+
+    def test_packaging_dimensions_retain_units_used_by_this_category(self):
+        payload = {**self.valid_payload(packaging=True), "thickness": "4丝", "length": "250mm"}
+        result = self.client.post("/api/v1/raw-materials/", payload, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual((result.data["data"]["thickness"], result.data["data"]["length"]), ("4丝", "250mm"))

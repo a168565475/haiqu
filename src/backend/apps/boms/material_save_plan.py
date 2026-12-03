@@ -20,11 +20,11 @@ from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import (AccessoryColor, AccessoryMaterial, AccessoryProductName,
     AccessorySpecification, FabricMaterial, FabricSpecification, FabricWidth, ProductCategory,
     ProductColor, ProductionUnit)
-from .fabric_material_sync import fabric_parameter_values, synchronize_fabric_material, _specification
+from .fabric_material_sync import fabric_parameter_values, synchronize_fabric_material, _specification, _width
 from .duplicate_lines import validate_duplicate_material_lines
 from .models import BomCreationMethod, BomLine, BomSection, BomStatus
 from .catalog_selection import apply_catalog_selection, uses_catalog
-from .selectors import select_matching_raw_material
+from .selectors import pipe_dimension_numbers, select_matching_raw_material
 from .pipe_material_sync import pipe_parameter_values, synchronize_pipe_material
 from .hardware_weight_bom import apply_hardware_weight
 from .component_parts import is_cut_piece, is_sewn_part, is_cut_piece_source, validate_component_parts, validate_used_component_structure
@@ -92,7 +92,7 @@ def _source_data(source):
     return {field: getattr(source, field) for field in (
         "item_type", "category_id", "material_name", "specification", "unit_id", "color_id",
         "color_snapshot", "material", "warehouse_number", "warehouse_name", "diameter", "length",
-        "width", "thickness", "is_packaging_auxiliary", "box_shape", "source_unique_check",
+        "width", "thickness", "gram_weight_gsm", "is_packaging_auxiliary", "box_shape", "source_unique_check",
     )}
 
 
@@ -145,8 +145,23 @@ def _validate_source(source, label):
         raise ValidationError({"sections": f"{label}原料档案参数无效：{'；'.join(error.messages)}"}) from error
 
 
+def _matching_specifications(source):
+    attributes = source.specification_attributes()
+    category = source.category.category_name
+    if category == "管材":
+        for key in ("diameter", "thickness", "length"):
+            if key in attributes:
+                attributes[key] = pipe_dimension_numbers(attributes[key]) or attributes[key]
+    elif category == "面料" and "width" in attributes:
+        attributes["width"] = _width(attributes["width"]) or attributes["width"]
+    return attributes
+
+
 def _generic_source(proposed, sources, *, request, label, current_id=""):
     matches = [source for source in sources if _active(source) and _identity(source) == _identity(proposed)]
+    selected = _matching_specifications(proposed)
+    if selected:
+        matches = [source for source in matches if selected.items() <= _matching_specifications(source).items()]
     if proposed.warehouse_number:
         matches = [source for source in matches if (source.warehouse_number, source.warehouse_name)
                    == (proposed.warehouse_number, proposed.warehouse_name)]
@@ -364,7 +379,21 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
             locations.setdefault(str(source_id), []).append({"section_title": section.title, "line_number": line_number})
     validate_component_parts(list(planned_lines.values()))
     validate_used_component_structure(bom, existing.values(), planned_lines.values())
-    new_sources = {str(source.pk): source for source in [*sources, *pipe_sources, *fabric_sources] if source._state.adding}
+    all_sources = {str(source.pk): source for source in [*sources, *pipe_sources, *fabric_sources]}
+    for line in planned_lines.values():
+        data, old = inputs[line.pk]
+        source_id = str(line.raw_values.get("source_inventory_material_id") or "")
+        source = all_sources.get(source_id)
+        if not source or line.material_catalog_id:
+            if data.get("refresh_inventory_specification"):
+                raise ValidationError({"sections": f"{line.section.title}第 {line.line_number} 行须先选择库存档案，再刷新规格属性。"})
+            line.raw_values.pop("inventory_specification_attributes", None)
+            continue
+        old_values = old.raw_values if old else {}
+        if (data.get("refresh_inventory_specification") or "inventory_specification_attributes" not in old_values
+                or source_id != str(old_values.get("source_inventory_material_id") or "")):
+            line.raw_values["inventory_specification_attributes"] = source.specification_attributes()
+    new_sources = {key: source for key, source in all_sources.items() if source._state.adding}
     entries = []
     for source_id, source in new_sources.items():
         data = _source_data(source)

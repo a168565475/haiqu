@@ -144,6 +144,39 @@ class DirectErpClientTest(LiveServerTestCase):
                     **material, "category": aux_category["id"], "unit": meter["id"],
                     "material_name": "测试珍珠棉", "material": "珍珠棉", "specification": "1.2米门幅/4mm厚",
                 })["data"]
+                raw_collection = "/api/v1/raw-materials/"
+                categories = {r["category_name"]: r["id"] for r in raw_options["categories"] if r["item_type"] == "MATERIAL"}
+                root_unit = next(u for u in raw_options["units"] if u["unit_name"] == "根")
+                tube_specs = {"diameter": "19", "thickness": "0.7", "length": "6000mm"}
+                pipe = request("POST", raw_collection, {**material, **tube_specs, "category": categories["管材"],
+                    "unit": root_unit["id"], "material_name": "测试钢圆管", "specification": "Φ19*0.7*6000"})["data"]
+                self.assertEqual({key: pipe[key] for key in tube_specs}, tube_specs)
+                fabric = request("POST", raw_collection, {**material, "category": categories["面料"], "unit": meter["id"],
+                    "material_name": "测试椅面布", "specification": "300*300D", "material": "PE", "width": "1.5"})["data"]
+                fabric_url = raw_collection + fabric["id"] + "/"
+                first = request("GET", fabric_url)
+                self.assertEqual(first["data"]["width"], "1.5")
+                self.assertIsNone(first["data"]["gram_weight_gsm"])
+                self.assertEqual(request("PATCH", fabric_url, {"gram_weight_gsm": 180}, etag=first["etag"], success=False)["status"], 403)
+                self.user.user_permissions.add(Permission.objects.get(codename="change_rawmaterialinformation"))
+                self.assertEqual(request("PATCH", fabric_url, {"gram_weight_gsm": 180}, etag=first["etag"])["status"], 200)
+                self.assertEqual(request("PATCH", fabric_url, {"gram_weight_gsm": 200}, etag=first["etag"], success=False)["status"], 412)
+                self.assertEqual(Decimal(request("GET", fabric_url)["data"]["gram_weight_gsm"]), 180)
+                self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="material_catalog",
+                    codename__in=["view_materialcatalog", "add_materialcatalog", "change_materialcatalog"]))
+                catalog_fabric = request("POST", "/api/v1/material-catalog/",
+                    {"category_key": "FABRIC", "template_key": "COTTON", "name": "测试品名门幅"})
+                self.assertEqual(catalog_fabric["status"], 201)
+                catalog_url = f"/api/v1/material-catalog/{catalog_fabric['data']['id']}/"
+                catalog_record = request("GET", catalog_url)
+                added = request("POST", catalog_url + "values/", {"scope": "BASE", "field_key": "width", "value": "1.65"},
+                                etag=catalog_record["etag"])
+                self.assertEqual(added["status"], 200)
+                gram = request("POST", catalog_url + "values/", {"scope": "BASE", "field_key": "gram_weight", "value": "160"},
+                               etag=added["etag"])
+                request("POST", catalog_url + "units/", {"scope": "BASE", "unit_id": meter["id"]}, etag=gram["etag"])
+                fabric_choice = request("GET", catalog_url)["data"]
+                self.assertIn(("width", "1.65"), [(v["field_key"], v["value"]) for v in fabric_choice["values"]])
                 semi_category = next(c for c in raw_options["categories"] if c["item_type"] == "SEMI_FINISHED")
                 semi = request("POST", "/api/v1/raw-materials/", {
                     **material, "item_type": "SEMI_FINISHED", "category": semi_category["id"],
@@ -262,6 +295,16 @@ class DirectErpClientTest(LiveServerTestCase):
                 source = dict(cutting["source"], client_key=source_key, source_inventory_material_id=aux["id"],
                               part_name=aux["material_name"], unit=aux["unit_name"], specification=aux["specification"])
                 by_title = {section["title"]: section["lines"] for section in payload["sections"]}
+                by_title["管材类"].append({"part_name": "后座管", "material": pipe["material"],
+                    "source_inventory_material_id": pipe["id"], "tube_shape": "圆管", "tube_diameter": "19",
+                    "tube_thickness": "0.7", "specification": pipe["specification"], "length_value": "500",
+                    "unit_consumption": "2", "tube_cut_piece_count": "12", "source_raw_bar_length_m": "6"})
+                by_title["面料类"].append({"source_inventory_material_id": fabric["id"], "part_name": fabric["material_name"],
+                    "unit": meter["unit_name"], "specification": fabric["specification"], "unit_consumption": "0.56"})
+                catalog_attributes = {"width": "1.65", "gram_weight": "160"}
+                by_title["面料类"].append({"part_name": fabric_choice["name"], "material_catalog_id": fabric_choice["id"], "material_selection": {
+                    "catalog_version": fabric_choice["updated_at"], "scope": "BASE", "processing_state": "RAW",
+                    "attributes": catalog_attributes, "unit_id": meter["id"]}, "unit_consumption": "1"})
                 by_title["辅料类"].append(source)
                 expected_parents = {}
                 for part_name, piece_count in (("椅面", 12), ("扶手", 7), ("外袋", 4)):
@@ -273,6 +316,7 @@ class DirectErpClientTest(LiveServerTestCase):
                         by_title["裁剪明细"].append(dict(cutting["cut_piece"], part_name=piece_name,
                             parent_part_client_key=part_key, fabric_source_client_key=source_key))
                 plan = request("POST",url+"material-save-preview/",payload,etag=existing["etag"])["data"]
+                self.assertEqual(plan["new_materials"], [])
                 if plan["confirmation_token"]:
                     payload["confirmation_token"] = plan["confirmation_token"]
                 self.assertEqual(request("PATCH",url,payload,etag=existing["etag"])["status"],200)
@@ -283,6 +327,17 @@ class DirectErpClientTest(LiveServerTestCase):
                 line, = saved_sections["五金件"]
                 self.assertEqual(line["source_inventory_material_id"], material_id)
                 self.assertEqual(Decimal(line["unit_consumption"]),Decimal(2))
+                saved_pipe, = saved_sections["管材类"]
+                self.assertEqual(saved_pipe["source_inventory_material_id"], pipe["id"])
+                for key, value in tube_specs.items():
+                    self.assertEqual(saved_pipe["inventory_specification_attributes"][key], value)
+                catalog_line, = [r for r in saved_sections["面料类"] if r["material_catalog_id"]]
+                self.assertEqual(catalog_line["material_catalog_id"], fabric_choice["id"])
+                self.assertEqual(catalog_line["material_selection_snapshot"]["attributes"], catalog_attributes)
+                saved_fabric, = [r for r in saved_sections["面料类"] if r["source_inventory_material_id"]]
+                self.assertEqual(saved_fabric["source_inventory_material_id"], fabric["id"])
+                self.assertEqual(saved_fabric["inventory_specification_attributes"]["width"], "1.5")
+                self.assertEqual(Decimal(saved_fabric["inventory_specification_attributes"]["gram_weight_gsm"]), 180)
                 saved_aux, = saved_sections["辅料类"]
                 parts = {row["id"]: row["part_name"] for row in saved_sections["裁剪明细"] if row["component_kind"] == "SEWN_PART"}
                 pieces = [row for row in saved_sections["裁剪明细"] if row["component_kind"] == "CUT_PIECE"]
@@ -294,7 +349,7 @@ class DirectErpClientTest(LiveServerTestCase):
                     self.assertIsNone(row["source_cutting_material_id"])
                 self.assertEqual(RawMaterialInformation.objects.filter(item_type="SEMI_FINISHED").count(), semi_count)
                 self.assertEqual(ProductionTask.objects.filter(task_number=task_no).count(),1)
-                self.assertEqual(BomLine.objects.count(), 28)
+                self.assertEqual(BomLine.objects.count(), 31)
                 current_task = request("GET", task_url)
                 self.assertEqual(current_task["data"]["status"], "DRAFT")
                 employee_client = staff_client(self.user)

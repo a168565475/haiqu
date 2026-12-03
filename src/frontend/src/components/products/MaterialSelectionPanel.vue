@@ -323,7 +323,7 @@ function options(key: string) {
 function chosenValue(key: string) {
   return key === 'spray_color' ? selectedSprayColor.value : drafts.value[key]
 }
-function syncLine(updateSpecification = false) {
+function syncLine(updateSpecification = false, color?: ReturnType<typeof colorSelection>) {
   if (!catalog.value || props.disabled) return
   const attributes = Object.fromEntries(Object.entries(drafts.value).filter(([key, value]) => key !== 'unit' && value))
   if (props.componentReference) {
@@ -335,7 +335,7 @@ function syncLine(updateSpecification = false) {
   const selected = publicOptions.value?.units.find(unit => unit.unit_name === quantityUnit)
   const craft = crafts.value.find(item => item.id === craftId.value)
   const selection: MaterialSelectionInput = {
-    ...props.line.material_selection, catalog_version: catalog.value.updated_at, attributes,
+    ...props.line.material_selection, ...color, catalog_version: catalog.value.updated_at, attributes,
     unit_id: selected?.id, unit_name: selected ? undefined : quantityUnit || undefined,
     ...(category.value === 'FABRIC_SEMI' ? { completed_craft: craft ? { id: craft.id, craft_type: craft.craft_type as 'INTERNAL' | 'EXTERNAL', code: craft.code } : null } : {}),
   }
@@ -373,8 +373,7 @@ function colorSelection(row: MaterialAttributeValue) {
 function chooseColor(row: MaterialAttributeValue) {
   if (loading.value || error.value || !catalog.value || !props.line.material_selection || !colorRows.value.includes(row)) return
   drafts.value.color = row.value
-  Object.assign(props.line.material_selection, colorSelection(row))
-  syncLine()
+  syncLine(false, colorSelection(row))
 }
 function chooseSprayColor(value: string) {
   if (loading.value || error.value || !catalog.value?.spray_enabled || !showSprayColors.value || !sprayColors.value.includes(value)) return

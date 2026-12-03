@@ -91,6 +91,43 @@ class CatalogSelectionTests(TestCase):
         self.assertEqual(self.catalog.allowed_units.count(), 1)
         self.assertFalse(BomLine.objects.filter(section__bom=self.bom, material_catalog__isnull=False).exists())
 
+    def test_fabric_color_mismatch_identifies_row_in_draft_preview_and_save(self):
+        from apps.reference_data.models import ProductColor
+
+        catalog = MaterialCatalog.objects.create(category_key="FABRIC", template_key="FABRIC", name="测试面料")
+        catalog.allowed_units.create(scope="BASE", unit=self.meter_unit)
+        attrs = {"material": "PE", "fabric_spec": "300D", "width": "1.5"}
+        for key, value in attrs.items():
+            catalog.attribute_values.create(scope="BASE", field_key=key, value=value)
+        lines = []
+        for card, code, name in (("", "", "测试色卡/19/深灰色"), ("测试色卡", "#19", "深灰色"), ("/", "/", "白色")):
+            color, _ = ProductColor.objects.get_or_create(color_card=card, color_code=code, color_name=name)
+            catalog.attribute_values.create(scope="BASE", field_key="color", value=name, product_color=color)
+            lines.append({"part_name": catalog.name, "material_catalog_id": str(catalog.pk), "unit_consumption": "1",
+                "material_selection": {"scope": "BASE", "processing_state": "RAW", "catalog_version": catalog.updated_at.isoformat(),
+                    "unit_id": str(self.meter_unit.pk), "attributes": {**attrs, "color": name}, "product_color_id": str(color.pk),
+                    "color_card": card, "color_code": code, "color_name": name}})
+        saved = self.save([{"title": "面料类", "section_type": "FABRIC", "lines": lines}])
+        self.assertEqual(saved.status_code, 200, saved.data)
+        current = self.get()
+        sections = current.data["data"]["sections"]
+        fabrics = next(section["lines"] for section in sections if section["title"] == "面料类")
+        for line, original in zip(fabrics, lines, strict=True):
+            for field in ("product_color_id", "color_card", "color_code", "color_name"):
+                self.assertEqual(line["material_selection_snapshot"][field], original["material_selection"][field])
+        fabrics[1]["material_selection"] = {**lines[1]["material_selection"], "color_name": "其他颜色"}
+        url = f"/api/v1/boms/{self.bom.pk}/"
+        for method, endpoint in ((self.client.post, url + "material-save-preview/"), (self.client.patch, url)):
+            with self.subTest(endpoint=endpoint):
+                response = method(endpoint, {"sections": sections}, format="json", HTTP_IF_MATCH=current["ETag"])
+                self.assertEqual(response.status_code, 400, response.data)
+                error = response.data["error"]
+                self.assertEqual(error["code"], "VALIDATION_ERROR")
+                self.assertEqual(error["field_errors"], {"color_name": error["message"]})
+                self.assertIn("面料类第 2 行", error["message"])
+                self.assertIn("编辑当前行", error["message"])
+        self.assertEqual(self.get()["ETag"], current["ETag"])
+
     def test_multiple_lines_reuse_configured_options_within_transaction(self):
         self.configure_tube()
         response = self.save(self.supplied(self.line(), self.line(length_value="600")))

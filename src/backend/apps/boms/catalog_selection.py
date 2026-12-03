@@ -277,7 +277,13 @@ def apply_catalog_selection(line, data, *, old, request, persist, versions, allo
                     raise ValidationError({result_field: "请先在当前品名维护中启用半成品属性。"})
                 require_catalog_attribute(catalog, "SPRAY", "color", result_color)
             unit = require_catalog_unit(catalog, scope, unit_id=selection.get("unit_id"), unit_name=selection.get("unit_name"))
-            color_option = require_catalog_attribute(catalog, scope, "color", attrs["color"], color=selection) if ordinary_color else None
+            try:
+                color_option = require_catalog_attribute(catalog, scope, "color", attrs["color"], color=selection) if ordinary_color else None
+            except ValidationError as exc:
+                if "color_name" not in exc.detail:
+                    raise
+                raise ValidationError({"color_name": f"{line.section.title}第 {line.line_number} 行，{exc.detail['color_name']}"
+                    "请点行号处的“编辑当前行”重新选择颜色。"}) from exc
             snapshot = build_material_snapshot(catalog=catalog, scope=scope, processing_state=selection["processing_state"],
                 attributes=attrs, unit_id=unit.pk, required_fields=required, completed_craft=craft, semi_kind=semi_kind,
                 color_option=color_option, inherited_attributes=inherited)

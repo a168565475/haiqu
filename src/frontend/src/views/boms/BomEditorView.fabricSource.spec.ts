@@ -2,6 +2,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import ElementPlus, { ElOption, ElSelect } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/boms'
+import * as catalogApi from '@/api/materialCatalog'
 import type { BomLineInput, BomSectionInput } from '@/types/bom'
 import BomEditorView from './BomEditorView.vue'
 
@@ -9,6 +10,7 @@ vi.mock('vue-router', () => ({ useRoute: () => ({ params: { bomId: 'b1' } }), us
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true, moduleCan: () => true }) }))
 vi.mock('@/api/boms', async original => ({ ...await original<typeof import('@/api/boms')>(), fetchBomForEdit: vi.fn(), previewBomMaterialSave: vi.fn(), saveBomDraft: vi.fn(), fetchBomEditorReferenceOptions: vi.fn(), fetchBomFlowMaterials: vi.fn(), previewBomMaterialFlow: vi.fn() }))
 vi.mock('@/api/productionData', async original => ({ ...await original<typeof import('@/api/productionData')>(), fetchAllProductionDataRecords: vi.fn().mockResolvedValue([]) }))
+vi.mock('@/api/materialCatalog', async original => ({ ...await original<typeof import('@/api/materialCatalog')>(), fetchMaterialCatalog: vi.fn(), fetchMaterialCatalogOptions: vi.fn(), fetchMaterialCatalogs: vi.fn() }))
 
 const versioned = { data: { id: 'b1', status: 'PENDING_CONFIRMATION', order_quantity: '1000', current_order_quantity: '1000', product_information_confirmed: true, sections: [], configured_field_labels: {} }, etag: 'v1' }
 interface Editor {
@@ -21,6 +23,7 @@ interface Editor {
   addFabricLine: () => Promise<void>
   openLineDrawer: (index: number) => void
   applyLineDrawer: () => Promise<void>
+  saveAndEditNextLine: () => Promise<void>
   cancelLineDrawer: () => Promise<void>
   blankLine: (unit?: string) => BomLineInput
   followingLineDraft: (section: BomSectionInput, line: BomLineInput) => BomLineInput
@@ -29,8 +32,10 @@ interface Editor {
   editableLine: (line: never) => BomLineInput
   persistDraft: () => Promise<boolean>
 }
-async function open() {
-  const wrapper = shallowMount(BomEditorView, { global: { plugins: [ElementPlus], renderStubDefaultSlot: true, stubs: { BomSectionSidebar: false, BomMaterialSectionTables: false, BomLineEditorForm: false, ElTableColumn: { template: '<div />' } } } })
+async function open(withCatalogPicker = false) {
+  const wrapper = shallowMount(BomEditorView, { global: { plugins: [ElementPlus], renderStubDefaultSlot: true, stubs: { BomSectionSidebar: false, BomMaterialSectionTables: false, BomLineEditorForm: false, ElTableColumn: { template: '<div />' },
+    ...(withCatalogPicker ? { MaterialSelectionPanel: false, ElPopover: { template: '<div><slot name="reference"/><slot/></div>' } } : {}),
+  } } })
   await flushPromises()
   const vm = wrapper.vm as unknown as Editor
   vm.sections.forEach(section => { section.lines = [] })
@@ -63,6 +68,46 @@ beforeEach(() => {
 })
 
 describe('BOM 面料保存时自动关联原料', () => {
+  it('连续新增面料时换色只修改当前行，取消换色后仍能提交各行原选颜色', async () => {
+    const historical = { product_color_id: null, color_card: '', color_code: '', color_name: '样卡/19/深灰色' }
+    const red = { product_color_id: 'red', color_card: '样卡', color_code: '1', color_name: '大红色' }
+    const colors = [
+      historical, red,
+      { product_color_id: 'white', color_card: '/', color_code: '/', color_name: '白色' },
+    ]
+    const catalog = { id: 'fabric', name: '布料', category_key: 'FABRIC', template_key: 'FABRIC', updated_at: 'v1',
+      values: colors.map((color, i) => ({ ...color, id: String(i), scope: 'BASE', field_key: 'color', value: color.color_name })),
+      units: [{ scope: 'BASE', unit_name: '米', unit_id: 'meter' }] }
+    vi.mocked(catalogApi.fetchMaterialCatalog).mockResolvedValue({ data: catalog, etag: 'v1' } as never)
+    vi.mocked(catalogApi.fetchMaterialCatalogs).mockResolvedValue({ data: [catalog], meta: { total_pages: 1 } } as never)
+    vi.mocked(catalogApi.fetchMaterialCatalogOptions).mockResolvedValue({ categories: [{ templates: [{ key: 'FABRIC', fields: [{ key: 'color', label: '颜色', kind: 'text' }] }] }] } as never)
+    vi.mocked(api.saveBomDraft).mockResolvedValue(versioned as never)
+    const { wrapper, vm, fabric } = await open(true)
+    try {
+      fabric.lines.push({ ...vm.blankLine('米'), id: 'saved', part_name: '布料', unit_consumption: '1.1', fabric_color_name: historical.color_name, material_catalog_id: 'fabric',
+        material_selection_snapshot: { ...historical, schema_version: 1, category_key: 'FABRIC', template_key: 'FABRIC', catalog_id: 'fabric', catalog_version: 'v1',
+          name: '布料', display_name: '布料', scope: 'BASE', processing_state: 'RAW', processing_stage: 'RAW', attributes: { color: historical.color_name }, unit_name: '米', unit_id: 'meter' } })
+      vm.openLineDrawer(0)
+      await flushPromises()
+      await vm.saveAndEditNextLine()
+      await flushPromises()
+      const radios = () => wrapper.findAll('.line-drawer-form [data-field="color"] input[type="radio"]')
+      await radios()[1]!.setValue(true)
+      vm.editingLineDraft.unit_consumption = '0.355'
+      await vm.applyLineDrawer()
+      vm.openLineDrawer(1)
+      await flushPromises()
+      await radios()[2]!.setValue(true)
+      await vm.cancelLineDrawer()
+      expect(await vm.persistDraft()).toBe(true)
+      const lines = vi.mocked(api.saveBomDraft).mock.calls[0]![1].find(section => section.title === '面料类')!.lines
+      expect(lines.map(line => line.material_selection)).toMatchObject([
+        { ...historical, attributes: { color: historical.color_name } },
+        { ...red, attributes: { color: '大红色' } },
+      ])
+    } finally { wrapper.unmount() }
+  })
+
   it('裁片与部位只能新选本单面料，已有辅料关联能回看但不会带到下一条', async () => {
     const { wrapper, vm, fabric, cutting } = await open()
     try {

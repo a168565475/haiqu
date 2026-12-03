@@ -14,7 +14,7 @@ from .api.serializers import (
     SprayEnabledField,
     StrictSerializer,
 )
-from .definitions import SPRAY_FIELDS, TEMPLATES
+from .definitions import CATEGORY_TEMPLATES, SPRAY_FIELDS, TEMPLATES
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .selectors import catalog_detail
 from .services import spray_defaults_unused
@@ -109,7 +109,7 @@ def _prepare_catalog(row, catalog, units):
         catalog.allowed_units.select_related("unit").order_by("archived_at", "pk")
     } if catalog else {}
     desired_values = dict(row["values"])
-    fields = {field["key"]: field for field in TEMPLATES[row["template_key"]]["fields"]}
+    fields = {field["key"]: field for field in CATEGORY_TEMPLATES[row["category_key"]][row["template_key"]]["fields"]}
     # 与页面新建规则一致；已有档案的默认颜色不补回，避免恢复用户删除的选项。
     default_scopes = []
     if catalog is None and "color" in fields:

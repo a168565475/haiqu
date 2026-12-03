@@ -22,9 +22,9 @@ def purchase_sheet_line_display(line, *, sample_source=False):
     selected = line.get("material_selection_snapshot")
     if line.get("material_catalog_id") and isinstance(selected, dict):
         from apps.material_catalog.saved_selection import validate_saved_material
-        from apps.material_catalog.definitions import TEMPLATES, SPRAY_FIELDS
+        from apps.material_catalog.definitions import CATEGORY_TEMPLATES, SPRAY_FIELDS
         selected = validate_saved_material(selected, material_catalog_id=line["material_catalog_id"])
-        labels = {field["key"]: field["label"] for field in [*TEMPLATES[selected["template_key"]]["fields"], *SPRAY_FIELDS]}
+        labels = {field["key"]: field["label"] for field in [*CATEGORY_TEMPLATES[selected["category_key"]][selected["template_key"]]["fields"], *SPRAY_FIELDS]}
         for key, value in selected["attributes"].items():
             if key == "color":
                 colors.append(value)

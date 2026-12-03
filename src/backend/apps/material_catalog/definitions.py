@@ -73,5 +73,8 @@ CATEGORY_CHOICES = [(item["key"], item["label"]) for item in CATEGORIES]
 TEMPLATES = {item["key"]: item for category in CATEGORIES for item in category["templates"]}
 TEMPLATE_CHOICES = [(key, item["label"]) for key, item in TEMPLATES.items()]
 fabric_templates = next(category["templates"] for category in CATEGORIES if category["key"] == "FABRIC")
-fabric_templates.extend([TEMPLATES["COTTON"], {**TEMPLATES["AUXILIARY_GENERAL"], "label": "网布"}])
-CATEGORY_TEMPLATES = {item["key"]: {row["key"] for row in item["templates"]} for item in CATEGORIES}
+mesh = TEMPLATES["AUXILIARY_GENERAL"]
+fabric_templates.extend([TEMPLATES["COTTON"], {
+    **mesh, "label": "网布", "fields": [*mesh["fields"][:-1], field("width", "门幅"), mesh["fields"][-1]],
+}])
+CATEGORY_TEMPLATES = {item["key"]: {row["key"]: row for row in item["templates"]} for item in CATEGORIES}

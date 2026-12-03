@@ -4,7 +4,7 @@ from copy import deepcopy
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired
-from apps.material_catalog.definitions import TEMPLATES
+from apps.material_catalog.definitions import CATEGORY_TEMPLATES
 from apps.material_catalog.colors import COLOR_FIELDS, catalog_color_metadata, color_identity, color_metadata, unchanged_snapshot_color, uses_product_color_identity
 from apps.material_catalog.models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog
 from apps.material_catalog.public_configuration import ensure_public_value, require_public_value
@@ -270,7 +270,7 @@ def apply_catalog_selection(line, data, *, old, request, persist, versions, allo
         if scope != "BASE":
             raise ValidationError({"scope": "BOM基础用料选择基础属性，不能把半成品属性当作完成工艺。"})
         craft, semi_kind = _craft_input(selection, catalog.category_key)
-        fields = {field["key"] for field in TEMPLATES[catalog.template_key]["fields"] if field["kind"] != "unit"}
+        fields = {field["key"] for field in CATEGORY_TEMPLATES[catalog.category_key][catalog.template_key]["fields"] if field["kind"] != "unit"}
         if not attrs or set(attrs) - fields or any(not value.strip() or value.strip() in {"/", "-", "—"} for value in attrs.values()):
             raise ValidationError({"attributes": "属性必须属于当前模板且为实际有效值。"})
         if any(not attrs.get(key) for key in required):

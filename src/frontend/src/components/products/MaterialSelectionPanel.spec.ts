@@ -1324,6 +1324,29 @@ describe('BOM包材精简选择属性', () => {
   })
 })
 
+it('网布使用面料分类的门幅，即使另一分类有同键的通用模板', async () => {
+  const template = 'AUXILIARY_GENERAL'
+  const width = { key: 'width', label: '门幅', kind: 'text' }
+  api.options.mockResolvedValue({ categories: [
+    { key: 'AUXILIARY', templates: [{ key: template, fields: [] }] },
+    { key: 'FABRIC', templates: [{ key: template, fields: [width] }] },
+  ] })
+  api.detail.mockResolvedValue({ data: { ...catalog, category_key: 'FABRIC', template_key: template,
+    values: [{ id: 'mesh-width', scope: 'BASE', field_key: 'width', value: '1.42' }] } })
+  const line = reactive({ ...blankLine(), material_catalog_id: catalog.id, material_selection: {
+    catalog_version: catalog.updated_at, scope: 'BASE' as const, processing_state: 'RAW' as const, attributes: {},
+  } })
+  const wrapper = mount(MaterialSelectionPanel, { props: { line, sectionTitle: '面料类', presentation: 'dropdown' },
+    global: { stubs: { ElPopover: PopoverStub } } })
+  await flushPromises()
+  await wrapper.get('.material-name-trigger').trigger('click')
+  expect(wrapper.findAll('legend').map(field => field.text())).toContain('门幅')
+  await choose(wrapper, '1.42')
+  expect(line.fabric_width).toBe('1.42')
+  expect(line.specification).toBe('')
+  wrapper.unmount()
+})
+
 describe('BOM弹层独立喷塑颜色', () => {
   it.each([
     ['PLASTIC', '塑料件类', ['material', 'color', 'model', 'size', 'tube_size', 'specification', 'unit'], ['材质', '颜色', '规格', '适配管材尺寸', '本次数量单位'], 'model'],

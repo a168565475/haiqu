@@ -10,7 +10,7 @@ from rest_framework.exceptions import ValidationError
 from apps.core.audit import write_audit_log
 from apps.inventory.models import Warehouse
 
-from .definitions import SPRAY_FIELDS, TEMPLATES
+from .definitions import CATEGORY_TEMPLATES, SPRAY_FIELDS, TEMPLATES
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .selectors import catalog_detail
 from .services import (_finish_change, _locked_catalog, _restore, catalog_value_fields, delete_unused_private_units,
@@ -47,7 +47,7 @@ def _validate_settings(catalog, data):
 
 def _draft_fields(catalog, scope):
     if scope == MaterialScope.BASE:
-        return TEMPLATES[catalog.template_key]["fields"]
+        return CATEGORY_TEMPLATES[catalog.category_key][catalog.template_key]["fields"]
     # 开关只决定是否提供半成品入口，关闭时仍可完整保存已经编辑的配置。
     if scope == MaterialScope.SPRAY and TEMPLATES[catalog.template_key]["supports_spray"]:
         return SPRAY_FIELDS

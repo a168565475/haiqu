@@ -12,7 +12,7 @@ from apps.core.audit import write_audit_log
 from apps.reference_data.models import ProductionUnit
 from apps.inventory.models import Warehouse
 
-from .definitions import SPRAY_FIELDS, TEMPLATES
+from .definitions import CATEGORY_TEMPLATES, SPRAY_FIELDS, TEMPLATES
 from .colors import color_identity, unchanged_color, uses_product_color_identity
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .public_configuration import SOURCES, _resolve_product_color, _validate_color_source, source_for
@@ -29,7 +29,7 @@ def _locked_catalog(catalog_id, request):
 
 def _scope_fields(catalog, scope):
     if scope == MaterialScope.BASE:
-        return TEMPLATES[catalog.template_key]["fields"]
+        return CATEGORY_TEMPLATES[catalog.category_key][catalog.template_key]["fields"]
     if scope == MaterialScope.SPRAY and catalog.spray_enabled and TEMPLATES[catalog.template_key]["supports_spray"]:
         return SPRAY_FIELDS
     raise ValidationError({"scope": "该物料未启用所选属性组。"})

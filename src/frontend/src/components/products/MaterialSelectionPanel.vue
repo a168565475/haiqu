@@ -96,7 +96,8 @@ let nameComposing = false
 let disposed = false
 let initialized = false
 let initializing: Promise<void> | undefined
-const templateDefinition = computed(() => definitions.value?.categories.flatMap(item => item.templates).find(item => item.key === catalog.value?.template_key))
+const templateDefinition = computed(() => definitions.value?.categories.find(item => item.key === catalog.value?.category_key)
+  ?.templates.find(item => item.key === catalog.value?.template_key))
 const fields = computed(() => {
   const selectedFields = (templateDefinition.value?.fields || []).filter(field =>
     (!props.componentReference || COMPONENT_OWN_ATTRIBUTE_KEYS.includes(field.key)) &&
@@ -246,7 +247,8 @@ async function pickName(id: string, preserve = false) {
     if (props.componentReference && (result.data.category_key !== 'FABRIC_SEMI' || result.data.template_key !== 'FABRIC_SEMI')) throw new Error('请选择部位或裁片品名。')
     const query = { category_key: result.data.category_key, template_key: result.data.template_key }
     const cacheKey = JSON.stringify([query.category_key, query.template_key])
-    const supportsSpray = props.source !== 'inventory' && definitions.value?.categories.flatMap(item => item.templates).find(item => item.key === result.data.template_key)?.supports_spray
+    const supportsSpray = props.source !== 'inventory' && definitions.value?.categories.find(item => item.key === query.category_key)
+      ?.templates.find(item => item.key === query.template_key)?.supports_spray
     const [baseOptions, sprayOptions] = usesOwnOptions.value
       ? [catalogOwnOptions(result.data, 'BASE'), supportsSpray ? catalogOwnOptions(result.data, 'SPRAY') : undefined] as const
       : await Promise.all([

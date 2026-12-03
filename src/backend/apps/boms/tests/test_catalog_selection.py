@@ -42,6 +42,30 @@ class CatalogSelectionTests(TestCase):
     def supplied(self, *lines):
         return [{"title": "管材类", "section_type": "PROFILE", "lines": list(lines)}]
 
+    def test_mesh_width_from_catalog_maintenance_through_bom_readback(self):
+        from apps.material_catalog.saved_selection import validate_saved_material
+        mesh = MaterialCatalog.objects.create(category_key="FABRIC", template_key="AUXILIARY_GENERAL", name="验收网布")
+        attrs = {"material": "六角普网", "color": "黑色六角普网"}
+        for key, value in attrs.items():
+            mesh.attribute_values.create(scope="BASE", field_key=key, value=value)
+        mesh.allowed_units.create(scope="BASE", unit=self.meter_unit)
+        url = f"/api/v1/material-catalog/{mesh.pk}/"
+        current = self.client.get(url)
+        added = self.client.post(url + "values/", {"scope": "BASE", "field_key": "width", "value": "1.42"},
+                                 content_type="application/json", HTTP_IF_MATCH=current["ETag"])
+        self.assertEqual(added.status_code, 200, added.data)
+        mesh.refresh_from_db()
+        attrs["width"] = "1.42"
+        line = {"part_name": mesh.name, "material_catalog_id": str(mesh.pk), "unit_consumption": "1",
+                "material_selection": {"catalog_version": mesh.updated_at.isoformat(), "scope": "BASE",
+                                       "processing_state": "RAW", "attributes": attrs, "unit_id": str(self.meter_unit.pk)}}
+        result = self.save([{"title": "面料类", "section_type": "FABRIC", "lines": [line]}])
+        self.assertEqual(result.status_code, 200, result.data)
+        fabric = next(section for section in self.get().data["data"]["sections"] if section["title"] == "面料类")["lines"][0]
+        self.assertEqual(fabric["fabric_width"], "1.42")
+        self.assertEqual(fabric["specification"], "")
+        self.assertEqual(validate_saved_material(fabric["material_selection_snapshot"])["attributes"], attrs)
+
     def test_save_freezes_current_name_attributes_without_public_material_or_directory_writes(self):
         self.configure_tube()
         self.catalog.attribute_values.filter(field_key="material").update(value="此品名私有管材")

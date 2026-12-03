@@ -1,10 +1,23 @@
+from types import SimpleNamespace
+
 from django.test import SimpleTestCase
+
+from ..services import _scope_fields
 
 from ..api.serializers import CatalogCreateSerializer
 from ..importing import ImportPayloadSerializer
 
 
 class MaterialCatalogGenericTemplateValidationTests(SimpleTestCase):
+    def test_mesh_has_optional_width_separate_from_ordinary_accessories(self):
+        for category, expected in (("FABRIC", True), ("AUXILIARY", False)):
+            with self.subTest(category=category):
+                catalog = SimpleNamespace(category_key=category, template_key="AUXILIARY_GENERAL")
+                labels = {field["key"]: field["label"] for field in _scope_fields(catalog, "BASE")}
+                self.assertEqual("width" in labels, expected)
+                if expected:
+                    self.assertEqual(labels["width"], "门幅")
+
     def test_creation_accepts_generic_template_in_its_own_category(self):
         for category, template in (
             ("PACKAGING", "PACKAGING_GENERAL"),

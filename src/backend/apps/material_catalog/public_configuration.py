@@ -46,7 +46,7 @@ def context(category_key, template_key, scope="BASE"):
 
 def source_for(catalog, scope, key):
     context(catalog.category_key, catalog.template_key, scope)
-    fields = SPRAY_FIELDS if scope == "SPRAY" else TEMPLATES[catalog.template_key]["fields"]
+    fields = SPRAY_FIELDS if scope == "SPRAY" else CATEGORY_TEMPLATES[catalog.category_key][catalog.template_key]["fields"]
     if key not in {field["key"] for field in fields}:
         raise ValidationError({"field_key": "属性不在当前模板固定名单中。"})
     if key in {"unit", "flow_unit"}:
@@ -65,7 +65,7 @@ def source_for(catalog, scope, key):
 
 
 def fields_for(catalog, scope):
-    fields = SPRAY_FIELDS if scope == "SPRAY" else TEMPLATES[catalog.template_key]["fields"]
+    fields = SPRAY_FIELDS if scope == "SPRAY" else CATEGORY_TEMPLATES[catalog.category_key][catalog.template_key]["fields"]
     return [{**field, "source": source_for(catalog, scope, field["key"]),
              "manage_url": "/settings/production-data?tab=" + SOURCES[source_for(catalog, scope, field["key"])][2]
              if source_for(catalog, scope, field["key"]) in SOURCES else ""} for field in fields]

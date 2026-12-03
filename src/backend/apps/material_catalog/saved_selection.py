@@ -4,7 +4,7 @@ from uuid import UUID
 
 from rest_framework.exceptions import ValidationError
 
-from .definitions import CATEGORIES, SPRAY_FIELDS, TEMPLATES
+from .definitions import CATEGORY_TEMPLATES, SPRAY_FIELDS
 
 
 def validate_saved_material(snapshot, *, material_catalog_id=None):
@@ -30,9 +30,8 @@ def validate_saved_material(snapshot, *, material_catalog_id=None):
     for field in ("catalog_version", "category_key", "template_key", "name", "unit_name", "display_name"):
         if not isinstance(snapshot[field], str) or not snapshot[field].strip():
             invalid(f"{field}须为非空文字。")
-    template = TEMPLATES.get(snapshot["template_key"])
-    categories = {item["key"]: {row["key"] for row in item["templates"]} for item in CATEGORIES}
-    if template is None or snapshot["template_key"] not in categories.get(snapshot["category_key"], set()):
+    template = CATEGORY_TEMPLATES.get(snapshot["category_key"], {}).get(snapshot["template_key"])
+    if template is None:
         invalid("材料类别与模板不一致。")
     if not isinstance(snapshot["scope"], str) or not isinstance(snapshot["processing_state"], str) or snapshot["scope"] not in {"BASE", "SPRAY"} or snapshot["processing_state"] not in {"RAW", "PROCESSED"}:
         invalid("材料属性组或加工状态无效。")

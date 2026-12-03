@@ -4,24 +4,32 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>仓库待办 · 海趣 ERP</title>
+    <script>
+      // 入口脚本本身缺失时，它里面的加载失败处理也无法运行。
+      document.addEventListener('error', event => {
+        if (!event.target.matches?.('script[type="module"][src]')) return
+        const notify = () => document.getElementById('warehouse-start')?.dispatchEvent(new Event('warehouse-error'))
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', notify, { once: true })
+        else notify()
+      }, true)
+    </script>
     <style>
-      #warehouse-start { box-sizing: border-box; height: 171px; padding: 10px 14px; background: linear-gradient(110deg, #f4f8fa, #e0edf2); color: #18374a; font: 14px/1.45 system-ui, sans-serif; }
-      #warehouse-start h1 { margin: 0; font-size: 18px; line-height: 25px; }
-      #warehouse-start dl { display: flex; gap: 16px; margin: 13px 0 8px; }
-      #warehouse-start dt { font-size: 13px; }
-      #warehouse-start dd { margin: 0; font-size: 23px; line-height: 28px; color: #68818d; }
-      #warehouse-start footer { display: flex; align-items: center; gap: 10px; min-height: 44px; color: #405965; }
-      #warehouse-start button { min-height: 44px; padding: 0 10px; border: 0; background: transparent; color: #225f82; font: inherit; text-decoration: underline; }
+      #warehouse-start {
+        box-sizing: border-box; min-height: min(171px, 100vh); padding: 12px 20px;
+        display: grid; align-content: center; gap: 6px;
+        background: linear-gradient(112deg, #f5faf9, #e4f1ef); color: #183e40;
+        font: 14px/1.45 system-ui, sans-serif; user-select: none; -webkit-user-select: none;
+      }
+      #warehouse-start + #app { display: none; }
+      #warehouse-start h1 { margin: 0; font-size: 19px; line-height: 26px; }
+      #warehouse-start footer { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; color: #416461; }
+      #warehouse-start footer::before { content: ''; width: 7px; height: 7px; background: #398579; border-radius: 50%; }
+      #warehouse-start button { min-height: 36px; padding: 0 10px; border: 1px solid #96b9b2; border-radius: 7px; background: #fff; color: #205c52; font: inherit; cursor: pointer; }
     </style>
   </head>
   <body style="margin: 0">
     <section id="warehouse-start" aria-labelledby="warehouse-start-title">
       <h1 id="warehouse-start-title">仓库待办</h1>
-      <dl aria-hidden="true">
-        <div><dt>采购待收货</dt><dd>—</dd></div>
-        <div><dt>生产待发料</dt><dd>—</dd></div>
-        <div><dt>交仓待入库</dt><dd>—</dd></div>
-      </dl>
       <footer><span role="status">正在连接海趣 ERP…</span><button type="button" hidden>重新加载</button></footer>
     </section>
     <div id="app"></div>
@@ -39,17 +47,25 @@
         if (!warehouse) {
           document.title = title + ' · 海趣 ERP'
           card.querySelector('h1').textContent = title
-          card.querySelector('dl').style.visibility = 'hidden'
         }
         let authorizing = false
-        const timer = setTimeout(() => showRetry('连接较慢，可以继续等待。'), 5000)
+        function slowConnection() {
+          showRetry(authorizing ? '正在等待企业微信登录…' : '工作台加载较慢…')
+        }
+        let timer = setTimeout(slowConnection, 5000)
         retry.onclick = () => location.reload()
-        card.addEventListener('warehouse-login', () => { authorizing = true; message.textContent = '正在进入企业微信登录…' }, { once: true })
+        card.addEventListener('warehouse-login', () => {
+          authorizing = true
+          clearTimeout(timer)
+          message.textContent = '正在进入企业微信登录…'
+          retry.hidden = true
+          timer = setTimeout(slowConnection, 5000)
+        }, { once: true })
         card.addEventListener('warehouse-ready', () => { clearTimeout(timer); card.remove() }, { once: true })
         card.addEventListener('warehouse-error', () => {
           if (authorizing) return
           clearTimeout(timer)
-          showRetry(title + '加载失败，请检查网络。')
+          showRetry('工作台加载失败，请重新加载。')
         }, { once: true })
       }
     </script>

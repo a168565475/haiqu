@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import ElementPlus, { ElMessage, ElMessageBox, ElSelect, ElTooltip } from 'element-plus'
+import ElementPlus, { ElMessage, ElMessageBox, ElOption, ElSelect, ElTooltip } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/boms'
 import * as rawApi from '@/api/rawMaterials'
@@ -107,7 +107,7 @@ describe('裁剪规格提醒和新增裁片', () => {
     const vm = page.vm as unknown as Editor
     const fabricSection = vm.sections.find(section => section.title === '面料类')!
     Object.assign(fabricSection.lines[0]!, { fabric_color_name: '蓝色', fabric_color_code: 'B01', fabric_width: '150cm' })
-    const otherSource = { ...vm.blankLine('米'), part_name: '里布', material: '棉', specification: '300D', unit_consumption: '1', fabric_color_name: '米白', fabric_color_code: 'W01', fabric_width: '140cm' }
+    const otherSource = { ...vm.blankLine('米'), part_name: '牛津布', material: '棉', specification: '600D', unit_consumption: '1', fabric_color_name: '米白', fabric_color_code: 'W01', fabric_width: '140cm' }
     fabricSection.lines.push(otherSource)
     vi.mocked(api.saveBomDraft).mockImplementationOnce(async (_id, sections) => {
       const saved = JSON.parse(JSON.stringify(sections)) as BomSectionInput[]
@@ -135,8 +135,14 @@ describe('裁剪规格提醒和新增裁片', () => {
     expect(form.get('.drawer-image-action').text()).toContain('上传图片')
     const faceSelect = form.findAllComponents(ElSelect).find((item: VueWrapper<InstanceType<typeof ElSelect>>) => item.props('ariaLabel') === '归属面布')!
     expect(faceSelect.props('modelValue')).toBe('')
+    const firstFabric = '牛津布 · 600D · 材质 涤纶 · 颜色 蓝色 · 门幅 150cm'
+    const secondFabric = '牛津布 · 600D · 材质 棉 · 颜色 米白 · 门幅 140cm'
+    expect(faceSelect.findAllComponents(ElOption).map((option: VueWrapper<InstanceType<typeof ElOption>>) => [option.props('value'), option.props('label')])).toEqual([
+      ['fabric-1', firstFabric], [otherSource.client_key, secondFabric],
+    ])
     faceSelect.vm.$emit('update:modelValue', otherSource.client_key)
     await flushPromises()
+    expect(faceSelect.find('.el-select__placeholder').text()).toBe(secondFabric)
     expect(form.get('[aria-label="归属面布"]').element.closest('.drawer-field')!.getAttribute('title')).toContain('颜色：米白；色号：W01')
     expect(form.text()).not.toContain('错误自身材质')
     expect((form.get('input[aria-label="部位规格"]').element as HTMLInputElement).value).toBe('成品50×60cm')
@@ -149,7 +155,9 @@ describe('裁剪规格提醒和新增裁片', () => {
     expect(submitted[0]).toMatchObject({ fabric_source_client_key: otherSource.client_key, specification: '成品50×60cm', unit: '套' })
     expect(submitted[1]).toMatchObject({ fabric_source_line_id: 'fabric-1', specification: '裁片55×65cm', unit: '片' })
     expect(vm.sections.find(section => section.title === '裁剪明细')!.lines[0]).toMatchObject({ fabric_source_line_id: 'saved-face-fabric', unit: '套' })
-    expect(page.getComponent({ name: 'BomMaterialSectionTables' }).findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '归属面布')!.props('modelValue')).toBe('saved-face-fabric')
+    const savedSelect = page.getComponent({ name: 'BomMaterialSectionTables' }).findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '归属面布')!
+    expect(savedSelect.props('modelValue')).toBe('saved-face-fabric')
+    expect(savedSelect.find('.el-select__placeholder').text()).toBe(secondFabric)
   })
 
   it.each(['SEWN_PART', 'CUT_PIECE'] as const)('%s 抽屉选择真实单位后保存刷新，回显持久关联与所选单位', async kind => {

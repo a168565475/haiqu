@@ -6,6 +6,7 @@ import type {
   BomSectionInput,
   BomSectionType,
 } from '@/types/bom'
+import { componentMaterialValue } from '@/utils/bomComposition'
 import { pipePlan, pipePlanForBomLine } from '@/utils/materialFlow'
 
 export interface FixedSectionDefinition {
@@ -13,9 +14,18 @@ export interface FixedSectionDefinition {
   section_type: BomSectionType
 }
 
+export function fabricSourceLabel(source: BomLineInput) {
+  const parts = [source.part_name, source.specification]
+  for (const [field, label] of [['material', '材质'], ['color', '颜色'], ['width', '门幅']] as const) {
+    const value = componentMaterialValue(source, [], field)
+    if (value !== '—') parts.push(`${label} ${value}`)
+  }
+  return parts.filter(Boolean).join(' · ')
+}
+
 export function selectedSourceLabel(sources: BomLineInput[], key: unknown, fallback: string) {
   const source = sources.find(line => (line.id || line.client_key) === key)
-  return source ? `${source.part_name} · ${source.specification}` : fallback
+  return source ? fabricSourceLabel(source) : fallback
 }
 
 export const fixedSectionDefinitions: FixedSectionDefinition[] = [

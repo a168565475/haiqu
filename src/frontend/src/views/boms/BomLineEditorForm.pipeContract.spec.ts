@@ -176,7 +176,11 @@ describe('BOM管材沿原根米支输入流程', () => {
       editingLineCalculations: null,
     } as never })
     const values = wrapper.findAll('.drawer-readonly-value').map(item => item.text())
-    expect(values).toEqual(expect.arrayContaining(['涤纶', '600D / 1.5', 'A色卡', '102', '蓝色', '1.5']))
+    expect(values).toEqual(expect.arrayContaining(['涤纶', 'A色卡', '102', '蓝色']))
+    const fields = wrapper.findAll('label.drawer-field')
+    const valueFor = (label: string) => fields.find(field => field.find('span').text() === label)?.get('strong').text()
+    expect(valueFor('规格')).toBe('600D')
+    expect(valueFor('门幅')).toBe('1.5')
     expect(wrapper.findComponent({ name: 'MaterialSelectionPanel' }).props('fixedUnit')).toBe('米')
     expect(wrapper.find('[aria-label="单耗"]').exists()).toBe(true)
     expect(wrapper.find('[aria-label="单个用量"]').exists()).toBe(false)

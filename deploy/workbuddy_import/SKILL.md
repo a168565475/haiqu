@@ -39,6 +39,14 @@ python3 scripts/erp.py whoami
 
 读取返回的 `data.username`。本机尚未绑定或会话过期时，让员工在本机打开 [Mac 绑定入口](bind-mac.command) 或 [Windows 绑定入口](bind-windows.cmd)，在终端输入本人的 ERP 账号和密码。登录后继续当前原表，在 WorkBuddy 聊天中收业务资料。只看表不需要登录。账号按 WorkBuddy 和操作系统用户独立保存。
 
+## 查管材品名与选料
+
+原表“配件名称”写了具体管件时，逐个用完整原名查管材品名目录。例如 `scripts/erp.py request GET '/api/v1/material-catalog/?category=TUBE&q=扶手管&page_size=100'`。查询值用 URL 编码，核对返回的 `category_key == TUBE` 和 `name` 与原名全字相符（例如“座管”与“前座管”分开）。`len(data)` 只代表当前页；总数看 `meta.total`。如有多页且还没有找到精确名称，按 `meta.total_pages` 继续请求同一条件的各页。接口出错、只查过首页或只搜了库存时，都不能断言目录缺品名。
+
+需要在网页“品名→规格”显示已选项时，用同名条目的 `id` 读目录详情，逐行核对材质、形状、截面、壁厚和“根”单位，按 [BOM 规格写入](bom.md#原料规格写入) 提交 `material_catalog_id + material_selection`。如果部件名存在但没有所需规格，说明差在哪个属性。明确走库存选料时才用库存档案 ID；该 ID 和行上显示的 `part_name` 都不能填充品名目录下拉框。
+
+员工要求把已有行改为目录选料时，沿用同一草稿、分区和行 ID，仅对改选的行清除旧库存来源 ID 和待建原料项，保留其他行。核对原有切长、每件用几支、每根切几支、原管长及重量；几何参数改变时重新核算相应重量。预览、保存后 GET 草稿，逐行比较 `material_catalog_id` 和 `material_selection_snapshot` 的品名/规格，并核对原来的切割数值。员工只问“为什么”时，只读查证。
+
 ## 从识别到保存
 
 1. 按完整任务单号、产品行查已有记录，保留单号后缀和分批交期。能复用的草稿继续原 ID；要新建时从 ERP 选项取真实人员、产品和单位。目录产品使用同一条的 `catalog_version`。员工明确要求新建产品、原料或半成品主档时，按相应文档查重、建档并读回 ID。

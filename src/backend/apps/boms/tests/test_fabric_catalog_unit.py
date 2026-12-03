@@ -7,7 +7,8 @@ from uuid import uuid4
 from django.test import SimpleTestCase
 from rest_framework.exceptions import ValidationError
 
-from apps.boms.catalog_selection import apply_catalog_selection
+from apps.boms.api.serializers import BomLineSerializer
+from apps.boms.catalog_selection import apply_catalog_selection, required_fields
 
 
 class FabricCatalogUnitTests(SimpleTestCase):
@@ -40,6 +41,22 @@ class FabricCatalogUnitTests(SimpleTestCase):
             flags = {"require_fabric_meter": policy, "allow_public_creation": False} if policy is not None else {}
             apply_catalog_selection(line, data, old=None, request=request, persist=False, versions={}, **flags)
         return line
+
+    def test_width_is_independent_in_new_and_historical_fabric(self):
+        line = self.preview("米", policy=True)
+        self.assertEqual(line.specification, "600D")
+        self.assertEqual(line.raw_values["fabric_width"], "150")
+        line.specification = "600D / 150"
+        self.assertEqual(BomLineSerializer().get_specification(line), "600D")
+
+    def test_fitting_and_mesh_can_be_identified_without_an_item_size(self):
+        self.assertEqual(required_fields("PLASTIC", {"tube_size": "Φ22"}), ("tube_size",))
+        attrs = {"material": "六角普网", "color": "黑色六角普网"}
+        self.assertEqual(required_fields("AUXILIARY_GENERAL", attrs, category="FABRIC"), ("material", "color"))
+        with self.assertRaises(ValidationError):
+            required_fields("AUXILIARY_GENERAL", attrs, category="AUXILIARY")
+        with self.assertRaises(ValidationError):
+            required_fields("AUXILIARY_GENERAL", {"color": attrs["color"]}, category="FABRIC")
 
     def test_formal_bom_new_fabric_selection_requires_meter(self):
         self.assertEqual(self.preview("米", policy=True).unit, "米")

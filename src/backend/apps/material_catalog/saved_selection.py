@@ -60,7 +60,7 @@ def validate_saved_material(snapshot, *, material_catalog_id=None):
     # 正式 BOM 的原管选料不含目录长度；实际原长由采购/库存独立校验。
     # 加工管材仍须保留加工后的长度，不查询当前目录或补写旧快照。
     from apps.boms.catalog_selection import required_fields
-    for field in required_fields(snapshot["template_key"], attrs, require_tube_length=snapshot["processing_state"] != "RAW"):
+    for field in required_fields(snapshot["template_key"], attrs, category=snapshot["category_key"], require_tube_length=snapshot["processing_state"] != "RAW"):
         if attrs.get(field, "").strip() in {"", "/", "-", "—"}:
             invalid(f"保存材料缺少必要属性：{field}。")
     if snapshot["processing_state"] == "RAW":

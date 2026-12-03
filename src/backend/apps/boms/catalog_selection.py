@@ -44,7 +44,12 @@ def validate_catalog_input(data, old=None):
         raise ValidationError("新增或更换品名必须同时选择具体属性及单位。")
 
 
-def required_fields(template, attributes, *, require_tube_length=True):
+def fabric_specification(snapshot):
+    attributes = snapshot["attributes"]
+    return attributes.get("fabric_spec") or attributes.get("specification", "")
+
+
+def required_fields(template, attributes, *, category=None, require_tube_length=True):
     fixed = {
         "TUBE": ("material", "shape", "section_size", "thickness") + (("length",) if require_tube_length else ()),
         "FABRIC": ("material", "fabric_spec", "width", "color"),
@@ -53,13 +58,16 @@ def required_fields(template, attributes, *, require_tube_length=True):
         return fixed[template]
     # 沿既有入口要求具体规格；多模板的尺寸/型号不强行映射为管材规格。
     identities = {
-        "HARDWARE": ("specification", "size", "thread"), "PLASTIC": ("specification", "model", "size"),
+        "HARDWARE": ("specification", "size", "thread"), "PLASTIC": ("specification", "model", "size", "tube_size"),
         "CARTON": ("size", "model"), "BAG": ("size", "model"),
         "PACKAGING_GENERAL": ("specification", "model"), "TAPE": ("specification", "width"),
         "COTTON": ("specification", "thickness", "width"), "AUXILIARY_GENERAL": ("specification",),
         "FABRIC_SEMI": ("size", "specification", "model"),
     }
     identity = next((key for key in identities[template] if attributes.get(key, "").strip() not in {"", "/", "-", "—"}), None)
+    if not identity and template == "AUXILIARY_GENERAL" and category == "FABRIC":
+        if all(attributes.get(key, "").strip() not in {"", "/", "-", "—"} for key in ("material", "color")):
+            return ("material", "color")
     if not identity:
         raise ValidationError({"attributes": "请选择实际规格、尺寸或型号，不能仅保存品名。"})
     # 旧原料合同的material允许为空；不把新目录所有模板的材质一律升级为必填。
@@ -257,7 +265,7 @@ def apply_catalog_selection(line, data, *, old, request, persist, versions, allo
         if version != original_version:
             raise PreconditionFailed("原料品名选项已变化，请刷新该品名后重选；BOM草稿仍保留。")
         attrs = selection["attributes"]
-        required = required_fields(catalog.template_key, attrs, require_tube_length=require_tube_length)
+        required = required_fields(catalog.template_key, attrs, category=catalog.category_key, require_tube_length=require_tube_length)
         scope = selection["scope"]
         if scope != "BASE":
             raise ValidationError({"scope": "BOM基础用料选择基础属性，不能把半成品属性当作完成工艺。"})
@@ -310,7 +318,12 @@ def apply_catalog_selection(line, data, *, old, request, persist, versions, allo
     line.part_name, line.material, line.unit = snapshot["name"], attrs.get("material", ""), snapshot["unit_name"]
     line.category = line.section.title.strip()
     line.raw_material = ""
-    line.specification = attrs.get("size", "") if is_cut_piece(line) else " / ".join(attrs[key] for key in ("fabric_spec", "specification", "section_size", "size", "model", "width") if attrs.get(key))
+    if is_cut_piece(line):
+        line.specification = attrs.get("size", "")
+    elif snapshot["category_key"] == "FABRIC":
+        line.specification = fabric_specification(snapshot)
+    else:
+        line.specification = " / ".join(attrs[key] for key in ("fabric_spec", "specification", "section_size", "size", "model", "width") if attrs.get(key))
     for key in LEGACY_SOURCE_FIELDS:
         line.raw_values.pop(key, None)
     line.raw_values.pop("pipe_source_sync_pending", None)

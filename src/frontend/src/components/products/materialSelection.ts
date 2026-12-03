@@ -32,6 +32,11 @@ export function inboundCatalogOptions(catalog: MaterialCatalog, shared: PublicMa
   return { ...shared, values, units: [...own.units, ...shared.units.filter(unit => !names.has(unit.unit_name))] }
 }
 
+export function catalogLineSpecification(category: string | undefined, attrs: Record<string, string>) {
+  if (category === 'FABRIC') return attrs.fabric_spec || attrs.specification || ''
+  return ['fabric_spec', 'specification', 'section_size', 'size', 'model', 'width'].map(key => attrs[key]).filter(Boolean).join(' / ')
+}
+
 export function applyMaterialSelection(line: BomLineInput, catalog: MaterialCatalog, selection: MaterialSelectionInput) {
   const attrs = selection.attributes
   line.material_catalog_id = catalog.id
@@ -42,7 +47,7 @@ export function applyMaterialSelection(line: BomLineInput, catalog: MaterialCata
   }
   line.part_name = catalog.name
   line.material = attrs.material || ''
-  line.specification = ['fabric_spec', 'specification', 'section_size', 'size', 'model', 'width'].map(key => attrs[key]).filter(Boolean).join(' / ')
+  line.specification = catalogLineSpecification(catalog.category_key, attrs)
   line.raw_material = ''
   line.unit = selection.unit_id ? catalog.units.find(unit => unit.unit_id === selection.unit_id)?.unit_name || line.unit : selection.unit_name || ''
   line.tube_shape = attrs.shape || ''

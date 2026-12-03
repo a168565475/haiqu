@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, toRefs } from 'vue'
+import { bomCatalogCategories, catalogLineSpecification } from '@/components/products/materialSelection'
 import MaterialSelectionPanel from '@/components/products/MaterialSelectionPanel.vue'
 import BomCuttingCatalogSelect from './BomCuttingCatalogSelect.vue'
 import BomPurchaseRequiredField from './BomPurchaseRequiredField.vue'
@@ -130,8 +131,7 @@ function selectedAttribute(key: string, fallback: string): string {
 }
 const selectedSpecification = computed(() => {
   if (props.catalogMode && selectedAttributes.value) {
-    return ['fabric_spec', 'specification', 'section_size', 'size', 'model', 'width']
-      .map(key => selectedAttributes.value?.[key]).filter(Boolean).join(' / ') || '—'
+    return catalogLineSpecification(bomCatalogCategories[props.editingSection?.title || ''], selectedAttributes.value) || '—'
   }
   return props.editingLineDraft?.specification || '—'
 })

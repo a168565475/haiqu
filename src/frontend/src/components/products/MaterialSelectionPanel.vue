@@ -120,7 +120,7 @@ const fields = computed(() => {
   if (!isDropdown.value) return selectedFields
   const categoryFields: Record<string, string[]> = {
     HARDWARE: ['material', 'color', 'specification', 'flow_unit', 'unit'],
-    PLASTIC: ['material', 'color', 'specification', 'unit'],
+    PLASTIC: ['material', 'color', 'specification', 'tube_size', 'unit'],
     FABRIC: ['material', 'color', 'fabric_spec', 'width', 'unit'],
   }
   const keys = catalog.value?.category_key === 'FABRIC' && catalog.value.template_key !== 'FABRIC'

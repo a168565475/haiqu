@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { applyMaterialSelection } from './materialSelection'
 import MaterialSelectionPanel from './MaterialSelectionPanel.vue'
 import { blankLine } from '@/views/boms/bomEditorHelpers'
 import type { MaterialCatalog } from '@/types/materialCatalog'
@@ -26,6 +27,16 @@ const catalog: MaterialCatalog = {
     { id: 'material', scope: 'BASE', field_key: 'material', value: '铁', parent_id: null },
   ], units: [{ id: 'allowed', scope: 'BASE', unit_id: 'root', unit_name: '根' }],
 }
+it('面料选料将织物规格和门幅分别写回草稿', () => {
+  const line = blankLine()
+  applyMaterialSelection(line, { ...catalog, category_key: 'FABRIC', template_key: 'FABRIC' }, {
+    catalog_version: catalog.updated_at, scope: 'BASE', processing_state: 'RAW',
+    attributes: { fabric_spec: '300*300D', width: '1.5' }, unit_name: '米',
+  })
+  expect(line.specification).toBe('300*300D')
+  expect(line.fabric_width).toBe('1.5')
+})
+
 function publicOptions() {
   return {
     category_key: 'TUBE', template_key: 'TUBE', scope: 'BASE', fields: [],
@@ -1315,10 +1326,10 @@ describe('BOM包材精简选择属性', () => {
 
 describe('BOM弹层独立喷塑颜色', () => {
   it.each([
-    ['PLASTIC', '塑料件类', ['material', 'color', 'model', 'size', 'tube_size', 'specification', 'unit'], ['材质', '颜色', '规格', '本次数量单位'], 'model'],
+    ['PLASTIC', '塑料件类', ['material', 'color', 'model', 'size', 'tube_size', 'specification', 'unit'], ['材质', '颜色', '规格', '适配管材尺寸', '本次数量单位'], 'model'],
     ['FABRIC', '面料类', ['material', 'color', 'fabric_spec', 'width', 'gram_weight', 'finish', 'unit'], ['材质', '颜色', '面料规格', '门幅', '单位'], 'finish'],
   ] as const)('%s精简可选字段，改选时不删除已保存的隐藏属性', async (categoryKey, sectionTitle, keys, labels, hiddenKey) => {
-    const fieldLabels: Record<string, string> = { material: '材质', color: '颜色', specification: '规格描述', fabric_spec: '面料规格', width: '门幅', unit: '可用单位' }
+    const fieldLabels: Record<string, string> = { material: '材质', color: '颜色', specification: '规格描述', tube_size: '适配管材尺寸', fabric_spec: '面料规格', width: '门幅', unit: '可用单位' }
     api.options.mockResolvedValue({ categories: [{ key: categoryKey, templates: [{ key: categoryKey,
       fields: keys.map(key => ({ key, label: fieldLabels[key] || key, kind: 'text' })),
     }] }] })

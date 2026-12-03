@@ -24,6 +24,7 @@ from apps.reference_data.models import (
 from apps.reference_data.pinyin_search import build_pinyin_search
 from apps.production_tasks.api.serializers import ProductionTaskProductInputSerializer
 
+from ..catalog_selection import fabric_specification
 from ..maintenance import CONFIGURED_FIELD_LABELS
 from ..fabric_material_sync import FABRIC_REFERENCE_FIELDS
 from ..material_flow_bom import validate_cutting_specification
@@ -45,6 +46,7 @@ FIXED_BOM_SECTIONS = (
 
 
 class BomLineSerializer(serializers.ModelSerializer):
+    specification = serializers.SerializerMethodField()
     purchase_required = serializers.BooleanField(read_only=True)
     parent_part_id = serializers.UUIDField(read_only=True, allow_null=True)
     material_catalog_id = serializers.UUIDField(read_only=True, allow_null=True)
@@ -158,6 +160,12 @@ class BomLineSerializer(serializers.ModelSerializer):
             obj.section.section_type == BomSectionType.FABRIC
             and obj.section.title.strip() == "裁剪明细"
         )
+
+    def get_specification(self, obj) -> str:
+        snapshot = obj.material_selection_snapshot or {}
+        if snapshot.get("category_key") == "FABRIC" and "attributes" in snapshot:
+            return fabric_specification(snapshot)
+        return obj.specification
 
     def get_tube_shape(self, obj):
         if obj.section.section_type != BomSectionType.PROFILE:

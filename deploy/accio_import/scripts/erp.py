@@ -15,7 +15,7 @@ import secrets
 import sys
 import tempfile
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import build_opener, HTTPCookieProcessor, HTTPRedirectHandler, Request
 import warnings
 
@@ -254,6 +254,50 @@ def request_body(args, path):
     return json.dumps(obj, ensure_ascii=False).encode(), "application/json"
 
 
+def bom_color(opener, jar, args, identity_version):
+    name = args.name.strip()
+    if not name:
+        raise ErpError("请提供原表上的完整颜色名称。")
+    attributes = {"color_name": name}
+    for key, value in (("color_card", args.card), ("color_code", args.code)):
+        if value is not None:
+            if args.kind != "product":
+                raise ErpError("喷塑色按名称识别，只有普通色卡使用色卡和色号。")
+            attributes[key] = value.strip()
+    catalog = "product-colors" if args.kind == "product" else "tube-coating-colors"
+    base = f"/api/v1/reference-data/{catalog}/"
+    matches = []
+    page = 1
+    while True:
+        query = urlencode({"q": name, "include_archived": "true", "page_size": 100, "page": page})
+        result = request(opener, jar, "GET", base + "?" + query)
+        if result["status"] != 200:
+            return result
+        matches.extend(row for row in result["data"] if all(row[k] == v for k, v in attributes.items()))
+        if page >= result["meta"]["total_pages"]:
+            break
+        page += 1
+    active = [row for row in matches if row["status"] == "ACTIVE" and not row["archived_at"]]
+    if len(active) == 1:
+        return {"status": 200, "data": {"outcome": "found", "color": active[0]}}
+    if matches:
+        return {"status": 200, "data": {"outcome": "ambiguous" if active else "inactive",
+                                        "candidates": active or matches}}
+    if not args.create:
+        return {"status": 200, "data": {"outcome": "missing"}}
+    created = request(opener, jar, "POST", base, json.dumps(attributes).encode(), "application/json", identity_version)
+    if created["status"] != 201:
+        return created
+    color_id = created["data"]["id"]
+    checked = request(opener, jar, "GET", base + color_id + "/")
+    if checked["status"] != 200:
+        return {**checked, "created_id": color_id}
+    row = checked["data"]
+    if row["id"] != color_id or row["status"] != "ACTIVE" or any(row[k] != v for k, v in attributes.items()):
+        return {"status": 409, "error": "色卡已新增，回读值与请求不一致；请核对该档案。", "created_id": color_id}
+    return {"status": 201, "data": {"outcome": "created", "color": row}}
+
+
 def execute(args):
     jar = CookieJar()
     opener = build_opener(RefusedRedirect(), HTTPCookieProcessor(jar))
@@ -263,12 +307,14 @@ def execute(args):
         expected = load(state, jar)
         me = request(opener, jar, "GET", ME)
         user = identity(me, expected)
+        version = (me.get("account_switch") or {}).get("identity_version")
         if args.command == "whoami":
             result = {"status": 200, "etag": None, "data": user}
+        elif args.command == "bom-color":
+            result = bom_color(opener, jar, args, version)
         else:
             path = endpoint(args.method, args.path)
             body, mime = request_body(args, path)
-            version = (me.get("account_switch") or {}).get("identity_version")
             result = request(opener, jar, args.method, path, body, mime, version, args.if_match)
             if result["status"] == 200 and re.fullmatch(rf"/api/v1/product-catalog/{UUID}/", urlsplit(path).path):
                 # ERP 使用这条目录记录的更新时间作为选品版本，保留接口返回的时间原文。
@@ -285,6 +331,12 @@ def main(argv=None):
     login.add_argument("--username")
     login.add_argument("--password-stdin", action="store_true")
     sub.add_parser("whoami", help="核实当前 ERP 身份")
+    color = sub.add_parser("bom-color", help="按原名查找 BOM 普通色卡或喷塑颜色，需要新增时使用 --create")
+    color.add_argument("kind", choices=("product", "spray"))
+    color.add_argument("name", help="原表颜色全名")
+    color.add_argument("--card", help="普通色卡对应的色卡名称")
+    color.add_argument("--code", help="普通色卡对应的色号")
+    color.add_argument("--create", action="store_true", help="没有精确匹配时按原名新增并回读")
     call = sub.add_parser("request", help="调用成品、原料档案、生产任务或 BOM 接口")
     call.add_argument("method", choices=("GET", "POST", "PATCH", "OPTIONS"))
     call.add_argument("path")

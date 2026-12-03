@@ -21,12 +21,15 @@ from django.test import LiveServerTestCase
 from openpyxl import Workbook, load_workbook
 from rest_framework.test import APIClient
 
+from apps.boms.maintenance import match_maintenance_configuration
 from apps.boms.models import Bom, BomLine
+from apps.boms.workbook_import import parse_bom_workbook
 from apps.boms.tests import test_bom_api as bom_fixtures
 from apps.product_catalog.models import ProductCatalog, ProductCatalogCategory, ProductCatalogColor, ProductCatalogName
 from apps.production_tasks.models import ProductionTask
 from apps.production_tasks.tests import test_production_task_api as fixtures
 from apps.products.models import RawMaterialInformation
+from apps.reference_data.models import ProductColor, TubeCoatingColor
 
 
 SKILL = Path(__file__).resolve().parents[1] / "accio_import"
@@ -209,18 +212,66 @@ class DirectErpClientTest(LiveServerTestCase):
                 weights = book.create_sheet("实测重量")
                 weights.append(["原管 kg/6米整根", "铆钉 g/颗"])
                 weights.append([1.82, 4.8])
+                finishes = book.create_sheet("用料颜色")
+                finishes.append(["铆钉表面", "管材及五金喷塑"])
+                finishes.append(["镀黑锌", "黑色哑光"])
                 book.save(excel)
                 book.close()
                 book = load_workbook(excel, read_only=True, data_only=True)
                 task_no, quantity, color = next(book["生产任务"].iter_rows(min_row=2, values_only=True))
                 material_name, consumption = next(book["用料"].iter_rows(min_row=2, values_only=True))
                 bar_weight, rivet_grams = next(book["实测重量"].iter_rows(min_row=2, values_only=True))
+                rivet_finish, spray_finish = next(book["用料颜色"].iter_rows(min_row=2, values_only=True))
                 book.close()
+                ProductColor.objects.get_or_create(color_card="", color_code="", color_name="黑锌")
+                TubeCoatingColor.objects.get_or_create(color_name="黑色")
+                # Start with the near match only; migrations may already seed the exact coating.
+                TubeCoatingColor.objects.filter(color_name=spray_finish).update(color_name="QA旧涂层")
+                reference = root / "已识别的 BOM 模板.xlsx"
+                template = load_workbook(bom_fixtures.BomApiTests.workbook_bytes(self, task_number=task_no.replace("HT-", "HT")))
+                sheet = template["BOM数据"]
+                for cell, value in {"A11": 2, "D11": "塑粉", "E11": spray_finish, "K11": "公斤"}.items():
+                    sheet[cell] = value
+                template.save(reference)
+                template.close()
+                parsed = parse_bom_workbook(reference, reference.name)
+                powder, = [row for section in parsed["sections"] for row in section["lines"] if row["part_name"] == "塑粉"]
+                self.assertEqual((powder["source_row_number"], powder["specification"], powder["unit"]), (11, spray_finish, "公斤"))
+                missing_powder = {"field": "涂层颜色", "value": spray_finish}
+                # Workbook maintenance uses substring matching; 黑色 alone suppresses the preview warning.
+                self.assertNotIn(missing_powder, match_maintenance_configuration(parsed)["unmatched_values"])
+                spray_command = ["bom-color", "spray", spray_finish]
+                self.assertEqual(run([*spray_command, "--create"], success=False)["status"], 403)
+                self.user.user_permissions.add(Permission.objects.get(codename="add_tubecoatingcolor"))
+                verified = {}
+                for kind, target, model in (("product", rivet_finish, ProductColor), ("spray", spray_finish, TubeCoatingColor)):
+                    args = ["bom-color", kind, target]
+                    self.assertEqual(run(args)["data"]["outcome"], "missing")
+                    created = run([*args, "--create"])
+                    self.assertEqual((created["status"], created["data"]["outcome"]), (201, "created"))
+                    found = run([*args, "--create"])
+                    self.assertEqual((found["status"], found["data"]["outcome"]), (200, "found"))
+                    entry = found["data"]["color"]
+                    self.assertEqual((entry["color_name"], entry["id"]), (target, created["data"]["color"]["id"]))
+                    self.assertEqual(model.objects.filter(color_name=target).count(), 1)
+                    verified[kind] = entry
+                self.assertEqual((verified["product"]["color_card"], verified["product"]["color_code"]), ("", ""))
+                self.assertNotIn(missing_powder, match_maintenance_configuration(parsed)["unmatched_values"])
+                twin_shades = [request("POST", colors_url, {"color_card": card, "color_code": "1", "color_name": "同名灰样"})["data"]["id"]
+                               for card in ("QA甲", "QA乙")]
+                ambiguous = run(["bom-color", "product", "同名灰样", "--create"])["data"]
+                self.assertEqual(ambiguous["outcome"], "ambiguous")
+                self.assertCountEqual([c["id"] for c in ambiguous["candidates"]], twin_shades)
+                self.assertEqual(ProductColor.objects.filter(color_name="同名灰样").count(), 2)
+                selected = run(["bom-color", "product", "同名灰样", "--card", "QA乙", "--code", "1"])["data"]
+                self.assertEqual(selected["color"]["id"], twin_shades[1])
                 bar_weight = str(bar_weight)
                 rivet_kg = str(Decimal(str(rivet_grams)) / 1000)
                 rivet = request("POST", raw_collection, {**material, "material_name": "测试扁圆头半空心铆钉",
-                    "specification": "Φ5×30", "weight_kg": rivet_kg})["data"]
+                    "specification": "Φ5×30", "weight_kg": rivet_kg, "color": verified["product"]["id"]})["data"]
                 rivet_url = raw_collection + rivet["id"] + "/"
+                stored_rivet = request("GET", rivet_url)["data"]
+                self.assertEqual((stored_rivet["color"], stored_rivet["color_name"]), (verified["product"]["id"], rivet_finish))
                 pipe_url = raw_collection + pipe["id"] + "/"
                 request("PATCH", pipe_url, {"weight_kg": bar_weight}, etag=request("GET", pipe_url)["etag"])
                 self.assertEqual(Decimal(request("GET", rivet_url)["data"]["weight_kg"]), Decimal(rivet_kg))
@@ -260,13 +311,16 @@ class DirectErpClientTest(LiveServerTestCase):
                 preview = request("POST", "/api/v1/boms/preview-import/", {"production_task_product_id":product_id},
                                   workbook=excel, success=False)
                 self.assertEqual(preview["status"],400,preview)
-                reference = root / "已识别的 BOM 模板.xlsx"
-                reference.write_bytes(bom_fixtures.BomApiTests.workbook_bytes(self, task_number=task_no).read())
                 valid_preview = request("POST", "/api/v1/boms/preview-import/", {"production_task_product_id":product_id},
                                         workbook=reference)["data"]
                 self.assertEqual(valid_preview["file_name"], reference.name)
                 self.assertEqual(valid_preview["sheet_name"], "BOM数据")
                 self.assertGreater(valid_preview["line_count"],0)
+                self.assertNotIn(missing_powder, valid_preview["maintenance"]["unmatched_values"])
+                preview_powder, = [row for section in valid_preview["sections"] for row in section["preview_rows"]
+                                   if row["material_name"] == "塑粉"]
+                self.assertEqual((preview_powder["source_row_number"], preview_powder["specification"], preview_powder["unit"]),
+                                 (11, spray_finish, "公斤"))
                 candidates = request("GET", "/api/v1/boms/hardware-materials/?" + urlencode({"q": material_name}))["data"]
                 mat, = [row for row in candidates if row["id"] == material_id]
                 raw_rows = request("GET", "/api/v1/raw-materials/?" + urlencode({"item_type": "MATERIAL", "q": material_name}))["data"]
@@ -340,7 +394,8 @@ class DirectErpClientTest(LiveServerTestCase):
                 tube_input = {"tube_shape": "圆管", "tube_diameter": "19", "tube_thickness": "0.7",
                     "length_value": "500", "tube_cut_piece_count": "12", "source_raw_bar_length_m": "6"}
                 tube = request("POST", "/api/v1/boms/tube-calculation-preview/", tube_input)["data"]
-                pipe_line = {**tube_input, "material": pipe["material"], "source_inventory_material_id": pipe["id"],
+                by_title["五金件"][0]["powder_coating_color"] = verified["spray"]["color_name"]
+                pipe_line = {**tube_input, "tube_coating_color": verified["spray"]["color_name"], "material": pipe["material"], "source_inventory_material_id": pipe["id"],
                     "specification": pipe["specification"], "unit_consumption": "2"}
                 by_title["管材类"].append({**pipe_line, "part_name": "后座管", "recalculate_tube_metrics": True,
                     "expected_tube_formula_version": tube["formula_version"]})
@@ -352,7 +407,8 @@ class DirectErpClientTest(LiveServerTestCase):
                 self.assertEqual(hardware_weight["calculation_snapshot"]["method"], "STANDARD_TABLE")
                 self.assertEqual(Decimal(hardware_weight["unit_weight_g"]), 1000 * Decimal(hardware_weight["unit_material_weight_kg"]))
                 rivet_line = {"part_name": rivet["material_name"], "material": rivet["material"], "specification": rivet["specification"],
-                    "source_inventory_material_id": rivet["id"], "unit": unit["unit_name"], "unit_consumption": "2"}
+                    "source_inventory_material_id": rivet["id"], "hardware_color": stored_rivet["color_name"],
+                    "unit": unit["unit_name"], "unit_consumption": "2"}
                 by_title["五金件"].append({**rivet_line, "hardware_weight_mode": "AUTO", "hardware_weight_input": rivet_input})
                 by_title["五金件"].append({**rivet_line, "hardware_weight_mode": "MANUAL", "unit_material_weight_kg": rivet["weight_kg"]})
                 by_title["面料类"].append({"source_inventory_material_id": fabric["id"], "part_name": fabric["material_name"],
@@ -395,14 +451,17 @@ class DirectErpClientTest(LiveServerTestCase):
                 line, = [row for row in saved_sections["五金件"] if row["source_inventory_material_id"] == material_id]
                 self.assertEqual(line["source_inventory_material_id"], material_id)
                 self.assertEqual(Decimal(line["unit_consumption"]),Decimal(2))
+                self.assertEqual(line["powder_coating_color"], spray_finish)
                 rivet_rows = {row["hardware_weight_mode"]: row for row in saved_sections["五金件"] if row["source_inventory_material_id"] == rivet["id"]}
                 for mode, value, method in (("AUTO", hardware_weight["unit_material_weight_kg"], "STANDARD_TABLE"),
                                              ("MANUAL", rivet_kg, "MANUAL")):
+                    self.assertEqual((rivet_rows[mode]["hardware_color"], rivet_rows[mode]["powder_coating_color"]), (rivet_finish, ""))
                     self.assertEqual(Decimal(rivet_rows[mode]["unit_material_weight_kg"]), Decimal(value))
                     self.assertEqual(rivet_rows[mode]["hardware_weight_snapshot"]["method"], method)
                 saved_pipe, = [row for row in saved_sections["管材类"] if not row["manual_tube_metrics"]]
                 manual_pipe, = [row for row in saved_sections["管材类"] if row["manual_tube_metrics"]]
                 for row in (saved_pipe, manual_pipe):
+                    self.assertEqual(row["tube_coating_color"], spray_finish)
                     for field in ("coating_unit_area_sqm", "purchase_unit_weight_kg"):
                         self.assertEqual(Decimal(row[field]), Decimal(tube[field]))
                     self.assertEqual(Decimal(row["tube_unit_weight_kg"]), Decimal(tube["purchase_unit_weight_kg"]))

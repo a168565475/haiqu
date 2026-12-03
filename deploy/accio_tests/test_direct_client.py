@@ -165,7 +165,7 @@ class DirectErpClientTest(LiveServerTestCase):
                 self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="material_catalog",
                     codename__in=["view_materialcatalog", "add_materialcatalog", "change_materialcatalog"]))
                 catalog_fabric = request("POST", "/api/v1/material-catalog/",
-                    {"category_key": "FABRIC", "template_key": "COTTON", "name": "测试品名门幅"})
+                    {"category_key": "FABRIC", "template_key": "COTTON", "name": fabric["material_name"]})
                 self.assertEqual(catalog_fabric["status"], 201)
                 catalog_url = f"/api/v1/material-catalog/{catalog_fabric['data']['id']}/"
                 catalog_record = request("GET", catalog_url)
@@ -174,7 +174,20 @@ class DirectErpClientTest(LiveServerTestCase):
                 self.assertEqual(added["status"], 200)
                 gram = request("POST", catalog_url + "values/", {"scope": "BASE", "field_key": "gram_weight", "value": "160"},
                                etag=added["etag"])
-                request("POST", catalog_url + "units/", {"scope": "BASE", "unit_id": meter["id"]}, etag=gram["etag"])
+                colors_url = "/api/v1/reference-data/product-colors/"
+                self.user.user_permissions.add(*Permission.objects.filter(codename__in=[
+                    "view_productcolor", "add_productcolor", "change_productcolor", "change_productcatalog"]))
+                shade = request("POST", colors_url, {"color_card": "QA_色卡", "color_code": "23", "color_name": "初始灰"})["data"]
+                shade_url = colors_url + shade["id"] + "/"
+                self.assertEqual(request("POST", shade_url, {}, success=False)["status"], 0)
+                request("PATCH", shade_url, {"color_name": "已核灰"}, etag=request("GET", shade_url)["etag"])
+                shade = request("GET", shade_url)["data"]
+                self.assertEqual(shade["color_name"], "已核灰")
+                self.assertIn(shade["id"], [r["id"] for r in request("GET", colors_url + "?q=QA_色卡")["data"]])
+                shade_fields = {k: shade[k] for k in ("color_card", "color_code", "color_name")}
+                named_color = request("POST", catalog_url + "values/", {"scope": "BASE", "field_key": "color",
+                    "value": shade["color_name"], "product_color_id": shade["id"], **shade_fields}, etag=gram["etag"])
+                request("POST", catalog_url + "units/", {"scope": "BASE", "unit_id": meter["id"]}, etag=named_color["etag"])
                 fabric_choice = request("GET", catalog_url)["data"]
                 self.assertIn(("width", "1.65"), [(v["field_key"], v["value"]) for v in fabric_choice["values"]])
                 semi_category = next(c for c in raw_options["categories"] if c["item_type"] == "SEMI_FINISHED")
@@ -224,6 +237,11 @@ class DirectErpClientTest(LiveServerTestCase):
                 self.assertEqual((res["status"],res["data"]["status"]), (201, "DRAFT"))
                 task_url = "/api/v1/production-tasks/"+res["data"]["id"]+"/"
                 product_id = res["data"]["products"][0]["id"]
+                self.assertEqual(request("POST", task_url, {}, success=False)["status"], 0)
+                request("PATCH", task_url, {"order_tolerance_percent": "2.75"}, etag=res["etag"])
+                updated_task = request("GET", task_url)["data"]
+                self.assertEqual(Decimal(updated_task["order_tolerance_percent"]), Decimal("2.75"))
+                self.assertEqual(updated_task["products"][0]["id"], product_id)
                 draft = {"production_task_product_id":product_id, "creation_method":"BLANK"}
                 task_choices = request("GET", "/api/v1/boms/options/?" + urlencode({"task_q": task_no}))["data"]["production_task_products"]
                 self.assertIn(product_id, [r["id"] for r in task_choices])
@@ -278,7 +296,11 @@ class DirectErpClientTest(LiveServerTestCase):
                 legacy_product, = [r for r in product_rows if r["product_number"] == self.product.product_number]
                 self.assertEqual(request("GET", f"/api/v1/products/{legacy_product['id']}/")["data"]["id"], str(self.product.pk))
                 catalog_row, = request("GET", "/api/v1/product-catalog/?q=ACCIO-CHAIR")["data"]
-                catalog_detail = request("GET", f"/api/v1/product-catalog/{catalog_row['id']}/")["data"]
+                product_catalog_url = f"/api/v1/product-catalog/{catalog_row['id']}/"
+                request("POST", product_catalog_url + "colors/", {"value": shade["color_name"]},
+                        etag=request("GET", product_catalog_url)["etag"])
+                catalog_detail = request("GET", product_catalog_url)["data"]
+                self.assertIn(shade["color_name"], [c["value"] for c in catalog_detail["colors"]])
                 choices = request("GET", "/api/v1/product-catalog/selection-options/")["data"]["products"]
                 selected, = [p for p in choices if p["id"] == catalog_detail["id"]]
                 self.assertEqual(catalog_detail["catalog_version"], selected["catalog_version"])
@@ -335,20 +357,32 @@ class DirectErpClientTest(LiveServerTestCase):
                 by_title["五金件"].append({**rivet_line, "hardware_weight_mode": "MANUAL", "unit_material_weight_kg": rivet["weight_kg"]})
                 by_title["面料类"].append({"source_inventory_material_id": fabric["id"], "part_name": fabric["material_name"],
                     "unit": meter["unit_name"], "specification": fabric["specification"], "unit_consumption": "0.56"})
-                catalog_attributes = {"width": "1.65", "gram_weight": "160"}
-                by_title["面料类"].append({"part_name": fabric_choice["name"], "material_catalog_id": fabric_choice["id"], "material_selection": {
+                face_key = str(uuid4())
+                option, = [v for v in fabric_choice["values"] if v["field_key"] == "color" and v.get("product_color_id") == shade["id"]]
+                color_identity = {k: option[k] for k in ("product_color_id", "color_card", "color_code", "color_name")}
+                catalog_attributes = {"width": "1.65", "gram_weight": "160", "color": option["value"]}
+                by_title["面料类"].append({"part_name": fabric_choice["name"], "client_key": face_key, "material_catalog_id": fabric_choice["id"], "material_selection": {
                     "catalog_version": fabric_choice["updated_at"], "scope": "BASE", "processing_state": "RAW",
-                    "attributes": catalog_attributes, "unit_id": meter["id"]}, "unit_consumption": "1"})
+                    "attributes": catalog_attributes, "unit_id": meter["id"], **color_identity}, "unit_consumption": "1"})
                 by_title["辅料类"].append(source)
                 expected_parents = {}
                 for part_name, piece_count in (("椅面", 12), ("扶手", 7), ("外袋", 4)):
                     part_key = str(uuid4())
-                    by_title["裁剪明细"].append(dict(cutting["sewn_part"], client_key=part_key, part_name=part_name))
+                    by_title["裁剪明细"].append(dict(cutting["sewn_part"], client_key=part_key, part_name=part_name,
+                        fabric_source_client_key=face_key, specification="50×60cm"))
                     for n in range(1, piece_count + 1):
                         piece_name = f"{part_name}测试裁片{n}"
                         expected_parents[piece_name] = part_name
                         by_title["裁剪明细"].append(dict(cutting["cut_piece"], part_name=piece_name,
                             parent_part_client_key=part_key, fabric_source_client_key=source_key))
+                selection = by_title["面料类"][-1]["material_selection"]
+                selection["color_name"] = "与色档不符"
+                for method, endpoint in (("POST", url + "material-save-preview/"), ("PATCH", url)):
+                    rejected = request(method, endpoint, payload, etag=existing["etag"], success=False)
+                    self.assertEqual(rejected["status"], 400)
+                    self.assertIn("面料类第 2 行", rejected["error"]["field_errors"]["color_name"])
+                self.assertEqual(request("GET", url)["etag"], existing["etag"])
+                selection["color_name"] = color_identity["color_name"]
                 plan = request("POST",url+"material-save-preview/",payload,etag=existing["etag"])["data"]
                 self.assertEqual(plan["new_materials"], [])
                 if plan["confirmation_token"]:
@@ -382,13 +416,18 @@ class DirectErpClientTest(LiveServerTestCase):
                     self.assertEqual(saved_pipe["inventory_specification_attributes"][key], value)
                 catalog_line, = [r for r in saved_sections["面料类"] if r["material_catalog_id"]]
                 self.assertEqual(catalog_line["material_catalog_id"], fabric_choice["id"])
+                self.assertEqual({k: catalog_line["material_selection_snapshot"][k] for k in color_identity}, color_identity)
                 self.assertEqual(catalog_line["material_selection_snapshot"]["attributes"], catalog_attributes)
                 saved_fabric, = [r for r in saved_sections["面料类"] if r["source_inventory_material_id"]]
                 self.assertEqual(saved_fabric["source_inventory_material_id"], fabric["id"])
                 self.assertEqual(saved_fabric["inventory_specification_attributes"]["width"], "1.5")
                 self.assertEqual(Decimal(saved_fabric["inventory_specification_attributes"]["gram_weight_gsm"]), 180)
                 saved_aux, = saved_sections["辅料类"]
-                parts = {row["id"]: row["part_name"] for row in saved_sections["裁剪明细"] if row["component_kind"] == "SEWN_PART"}
+                sewn_parts = [row for row in saved_sections["裁剪明细"] if row["component_kind"] == "SEWN_PART"]
+                parts = {row["id"]: row["part_name"] for row in sewn_parts}
+                for row in sewn_parts:
+                    self.assertEqual(row["fabric_source_line_id"], catalog_line["id"])
+                    self.assertEqual(row["specification"], "50×60cm")
                 pieces = [row for row in saved_sections["裁剪明细"] if row["component_kind"] == "CUT_PIECE"]
                 self.assertEqual(len(pieces), 23)
                 self.assertEqual({row["part_name"]: parts[row["parent_part_id"]] for row in pieces}, expected_parents)

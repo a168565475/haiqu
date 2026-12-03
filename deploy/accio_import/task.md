@@ -31,6 +31,12 @@
 | 每种产品／颜色、规格、下单数量、单位、单价 | 各填一个 `products[]`。生成不重复的行标识 `client_key`（如 p1）。数量 `quantity` 是正整数，单位 `unit_id` 使用 ERP 生产单位，关联成品/目录时须与其单位一致。价格是单价。自由填写行须有 `customer_product_name` 和 `customer_specification`。客户颜色可照写 `customer_color`；选 ERP 色卡时 `product_color_id` 和 `color_code` 要成对一致。 |
 | 生产要求、包装要求、备注和勾选项 | 每条产品行至少有一项 `details[]`，每项必填 `detail_type`，按原表填写 `is_selected` 和 `description`。按 `data.detail_template` 映射时，用条目的 `type` 填 `detail_type`、`key` 填 `template_key`、`category` 填 `category_label`。每项的选用状态从原表勾选或明确要求得出。原表只有材料消耗、没有生产要求时，请用户补充。产品包装可写 `packaging_method`，原料/材质可写 `material`。 |
 
+## 接续已有任务与产品
+
+员工要求修改已有生产任务时，先按完整单号 GET 任务详情，向 `PATCH /api/v1/production-tasks/<任务ID>/` 发送本次改动字段及详情最新 ETag。涉及产品或交货批次列表时，保留未改的行和已有 ID。若 ERP 返回 `BOM_SYNC_CONFIRMATION_REQUIRED`，将受影响的 BOM 行交给员工决定是否同步，再按其选择带 `bom_sync_mode`（`SYNC` 或 `KEEP`）及 `bom_sync_token` 续办。保存后重读任务和受影响的 BOM。
+
+员工明确要给已有目录产品加颜色时，GET 目录产品详情并查重，再用该产品的 ETag 向 `POST /api/v1/product-catalog/<产品ID>/colors/` 传 `{"value":"员工确认的颜色"}`，重读取回目录颜色 ID 及最新版本。该目录颜色和公共色卡各有自己的 ID。修改目录产品规格等普通字段用 PATCH 产品详情，按该次变更提供字段；更改材质、厚度列表时保留同组其他选项。
+
 ## 保存与回读
 
 先确认所需信息齐备；被退回时按字段与出处更正。准备建单时才以同一员工会话发送 `POST /api/v1/production-tasks/reserve-contract-number/`，JSON 为 `{"order_date":"2026-11-23"}`，日期取实际下单日。每次预留会分配合同号。将响应的 `data.contract_number` 和 `data.token` 成对带入创建请求。预留票据与员工绑定，有效期 24 小时；超时或合同号已占用时，先查任务是否已经建成，确认没有后重新预留。勿将票据写进共享文件。

@@ -76,6 +76,14 @@
 4. 在对应 BOM 分区写 `source_inventory_material_id`，预览、保存后 GET BOM 明细，核对该行的档案 ID、`inventory_specification_attributes` 和用量。续存已经有规格快照的旧行时，若本次确需采用刚确认的新规格，保留 BOM 行 `id` 和原库存档案 ID，预览与 PATCH 都给该行加 `refresh_inventory_specification:true`。其余行沿用原快照。
 5. 如果 BOM 行采用材料目录 `material_catalog_id + material_selection`，先 `GET /api/v1/material-catalog/?category=<类别键>&q=<品名>` 和对应的 `GET /api/v1/material-catalog/<品名ID>/`。模板见 `GET /api/v1/material-catalog/options/`，公共选项见 `GET /api/v1/material-catalog/public-options/?category_key=...&template_key=...&scope=BASE`。若整个品名缺失且员工已要求新增品名，按选项确认类别和模板，`POST /api/v1/material-catalog/` 提交 `name`、`category_key`、`template_key`，取回新 ID 和 ETag。原目录规格已有在用候选而本单需要另一种，新增本单规格候选可保留其余单据的原选项。仅在员工要给此品名补候选时，带品名详情的最新 ETag，向 `POST /api/v1/material-catalog/<品名ID>/values/` 传 `{"scope":"BASE","field_key":"width","value":"1.5"}` 等具体值。多个属性每次沿用写入回执的最新 ETag。管材目录的直径/截面键是 `section_size`，须用当前品名形状值的 `parent_id`；壁厚和原管长用 `thickness`、`length`。面料目录用 `width`、`gram_weight`。目录可用单位需要补充时，同样带 ETag 向 `.../units/` 传 `scope` 和已核实的 `unit_id`。BOM 行的 `part_name` 取所选品名，按实际用量传 `unit_consumption`。读回品名详情，按选定属性组装 `material_selection`，带 `catalog_version`（详情的 `updated_at`）、`scope:"BASE"`、`processing_state:"RAW"`、选定的 `attributes` 及 `unit_id`。库存档案的属性写入口用步骤 3；正常库存建档和选档无需写共享品名目录。
 
+### 同款面料有多个颜色
+
+用“品名→规格”选择目录面料时，读取该品名详情的 `data.values[]`，按 `scope=BASE`、`field_key=color` 和可选状态匹配当前原表行。**一行一份颜色选择**。把所选项的 `value` 写入 `material_selection.attributes.color`，把同一项的 `product_color_id`、`color_card`、`color_code`、`color_name` 放在该行的 `material_selection` 中。目录选项自身的 `id` 与 `product_color_id` 用途不同。旧文字色项没有公共色卡 ID 时按返回值处理；空色号或原有的 `/` 按原值保留。库存档案选料沿用该库存档案 ID 及其颜色。
+
+预览或保存返回颜色不符时，将 ERP 指出的「面料类第 N 行」对应到本次提交顺序和原表坐标，重新读取该品名的候选，只更正出错行，再带最新 ETag 提交完整草稿。如果 ERP 只返回颜色字段，按提交的各行色卡组合排查。成功后核对每一行的 `material_selection_snapshot` 以及颜色与原表的对应关系。
+
+确需维护共享色卡时才更新对应字典。普通产品色卡用 `/api/v1/reference-data/product-colors/`（色卡 `color_card`、色号 `color_code`、颜色名 `color_name`）；辅料色用 `accessory-colors/`（`product_name` 为该辅料品名 UUID，可从 BOM 编辑选项的 `data.auxiliary_products` 核实，另传 `color_name`）；喷塑色用 `tube-coating-colors/`（`color_name`）。三者均在 `/api/v1/reference-data/` 下，先 GET 查重，新增 POST 集合，改一条时 GET 详情并用其 ETag PATCH 同一详情。若公共色卡已有、该面料品名还缺这个选项，员工确认要增加后，用该品名详情的 ETag 调用 `POST /api/v1/material-catalog/<品名ID>/values/`。传 `scope:"BASE"`、`field_key:"color"`、对应的 `value` 及同一公共色卡的 ID（`product_color_id`）、色卡、色号、颜色名。随后重读品名详情，以新版本和返回的候选选色。
+
 ### 管材与铆钉单重
 
 先核实原表行、规格、单位和重量对应的实物。查已选库存档案的 `unit_name`、`weight_kg`，用已知的对应重量；原表和档案值冲突时说明两者并请员工选用。单重可来自实测、已选档案或 ERP 计算。对员工说明采用哪一种。
@@ -93,6 +101,8 @@
 
 有实测值时可用 `manual_tube_metrics:true`：必须同时提交 `coating_unit_area_sqm`（平方米/切段）和 `purchase_unit_weight_kg`；整根实测值写 `long_material_unit_weight_kg`。这三个 BOM 手填值最多 4 位小数。原表精度更高时保留原文，用十进制四舍五入到 4 位后提交，并在回执列出原值和 ERP 实际保存值。若正重量舍入后成为 0，先询问员工如何处理。仅有整根实测且规格齐全时，用同次 ERP 预览提供面积和切段重量，整根采用实测，在回执分别注明来源。同理，可用实测切段重量替换对应字段。若没能算出必需值，向员工集中询问缺项，保留已知的整根值；员工要求维护库存档案时可以先单独保存。勿用 0 代替未知值。
 
+**接续草稿时更改原管长。** `source_raw_bar_length_m` 是员工指定的整根米数（最多 3 位小数），`raw_bar_length_m` 是 ERP 最终采用的米数。沿用已有手填值可省略输入；员工明确要求恢复自动时传 `source_raw_bar_length_m:""`，按切长和每根切割支数重新预览，读回最终原长和整根重量。其余条件相同，切段重量和喷塑面积继续沿用；如果原先手填了整根重量，换长度时清除旧的 `long_material_unit_weight_kg` 或填写新原长对应的实测值。
+
 **铆钉。** 原表有实测值，或同规格、按个计量的已选档案有可靠的 `weight_kg` 时，传 `hardware_weight_mode:"MANUAL"` 和每颗公斤数 `unit_material_weight_kg`。无现成值但已确定是 GB/T 873 钢制扁圆头半空心铆钉时，向 `POST /api/v1/boms/hardware-weight-preview/` 传 `{"kind":"RIVET_GB873_STEEL","material":"铁","specification":"Φ5×30"}`（替换为本行真实材质和规格）。读 `unit_weight_g`、`unit_material_weight_kg` 和 `calculation_snapshot.method`。`STANDARD_TABLE` 是查标准表，`RIVET_GEOMETRY_ESTIMATE` 是几何估算；在回执标出。五金行传 `hardware_weight_mode:"AUTO"`，将同一输入作为 `hardware_weight_input`。从五金选择接口取所选档案的 `flow_unit`，在 BOM 行沿用为 `hardware_flow_unit`。按公斤流转（`KG`）时仍填每颗公斤数。普通平垫片另可用 `PLAIN_WASHER` 和真实内径、外径、厚度。铆钉类型、材质不明或预览不适用时，再向员工问规格标准或实测每颗重量。
 
 走下面的材料保存预览和 PATCH，随后 GET 同一张 BOM。逐行用原表规格、部位及材料 ID 核对，读回管材的面积、切段和整根重量，五金的模式、每颗公斤数及 `hardware_weight_snapshot.method`。回执按“kg/整根、kg/切段、g/颗”标明计量对象。
@@ -100,6 +110,8 @@
 ### 部位与裁片
 
 在“裁剪明细”中，椅面、扶手、外袋等部位使用 `component_kind=SEWN_PART`。所属裁片使用 `component_kind=CUT_PIECE`，填写裁片自己的名称、规格、单位、每部位片数。部位的每成品数量与裁片的每部位片数分别取自原表。单位可从 `GET /api/v1/boms/editor-reference-options/` 的 `data.component_units` 核对。结构化裁片保存不要求库存半成品档案，部位和裁片行都省略 `source_inventory_material_id` 和 `source_cutting_material_id`。
+
+**部位归属面布与裁片来源分开选。** 例如椅面归属灰布，内层裁片用珍珠棉，两行可以关联不同的来源料。分别按本 BOM 内来源行的品名、规格、材质、颜色/色号、门幅匹配；同规格多色时，仅凭规格无法选定。部位按原表保留成形尺寸，裁片保留自己的裁剪规格。明确归属时，部位和裁片各自填写已有来源行的 `fabric_source_line_id`，或同次新建来源行的 `fabric_source_client_key`。裁片另填所属部位。原表未说明部位面布时可留空。保存后分别读取部位与裁片的 `fabric_source_line_id`、`specification`，并回到对应的来源行核对属性。
 
 下面是一组关联示例。把 `source` 放入实际的“面料类”或“辅料类”，把 `sewn_part` 和 `cut_piece` 放入“裁剪明细”的 `lines`。同一次新增时，每个被引用的行生成一个唯一 UUID 作为 `client_key`；裁片的两个关联字段分别复用所属部位和来源面辅料行的键。已有行则传真实的 `parent_part_id`、`fabric_source_line_id`。同一条来源料供多片使用时，各裁片引用同一料行。
 

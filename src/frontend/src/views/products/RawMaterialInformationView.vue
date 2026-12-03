@@ -35,7 +35,7 @@ const optionsError = ref('')
 const page = ref(1)
 const pageSize = ref(50)
 const total = ref<number | null>(null)
-const ordering = ref<RawMaterialOrdering>('material_number')
+const ordering = ref<RawMaterialOrdering>('material_name')
 const selectedRows = ref<RawMaterialInformation[]>([])
 const tableRef = ref<TableInstance>()
 let listRequestId = 0
@@ -99,13 +99,17 @@ async function loadRawMaterials(): Promise<'success' | 'stale' | 'error'> {
 async function reloadAll(): Promise<void> { await Promise.all([loadOptions(), loadRawMaterials()]) }
 function applyFilters(): void { page.value = 1; void loadRawMaterials() }
 function changeItemType(): void {
+  if (filters.itemType !== 'SEMI_FINISHED' && ordering.value.endsWith('material_number')) {
+    ordering.value = 'material_name'
+    syncTableSort(ordering.value)
+  }
   const selected = options.value.categories.find((item) => item.id === filters.category)
   if (selected && selected.item_type !== filters.itemType) filters.category = ''
   applyFilters()
 }
 function resetFilters(): void {
   filters.keyword = ''; filters.itemType = ''; filters.category = ''; filters.warehouseNumber = ''
-  ordering.value = 'material_number'; page.value = 1; syncTableSort(ordering.value); void loadRawMaterials()
+  ordering.value = 'material_name'; page.value = 1; syncTableSort(ordering.value); void loadRawMaterials()
 }
 function handleSortChange(sort: { prop: RawMaterialOrderingField; order: 'ascending' | 'descending' | null }): void {
   if (!sort.prop || !sort.order) return
@@ -157,7 +161,7 @@ onMounted(() => { if (canViewPage.value) void reloadAll() })
       </header>
 
       <section class="filter-row erp-list-filters" aria-label="原料筛选">
-        <ElInput v-model="filters.keyword" clearable :prefix-icon="Search" placeholder="搜索品号、品名、规格、颜色" @keyup.enter="applyFilters" />
+        <ElInput v-model="filters.keyword" clearable :prefix-icon="Search" :placeholder="filters.itemType === 'SEMI_FINISHED' ? '搜索半成品品号、品名、规格、颜色' : '搜索品名、规格、颜色'" @keyup.enter="applyFilters" />
         <ElSelect v-model="filters.itemType" clearable placeholder="类型：全部" @change="changeItemType"><ElOption v-for="item in options.item_types" :key="item.value" :label="item.label" :value="item.value" /></ElSelect>
         <ElSelect v-model="filters.category" clearable filterable placeholder="类别：全部" :loading="optionsLoading" @change="applyFilters"><ElOption v-for="item in filterCategories" :key="item.id" :label="item.category_name" :value="item.id" /></ElSelect>
         <ElSelect v-model="filters.warehouseNumber" clearable filterable placeholder="仓库：全部" :loading="optionsLoading" @change="applyFilters"><ElOption v-for="item in options.warehouses" :key="`${item.warehouse_number}\u0000${item.warehouse_name}`" :label="item.warehouse_name" :value="item.warehouse_number" /></ElSelect>
@@ -170,16 +174,16 @@ onMounted(() => { if (canViewPage.value) void reloadAll() })
         <div class="list-toolbar erp-list-toolbar">
           <div class="toolbar-leading"><ElButton v-if="canAdd" type="primary" :icon="Plus" class="erp-button-motion create-button" @click="openCreate">新增原料</ElButton><span>已选 {{ selectedRows.length }} 项</span></div>
           <div class="toolbar-actions erp-list-filters">
-            <ElSelect :model-value="ordering" aria-label="原料排序" @update:model-value="handleToolbarOrdering"><ElOption label="排序：品号升序" value="material_number" /><ElOption label="排序：品号降序" value="-material_number" /><ElOption label="排序：最近更新" value="-updated_at" /><ElOption label="排序：最早更新" value="updated_at" /></ElSelect>
+            <ElSelect :model-value="ordering" aria-label="原料排序" @update:model-value="handleToolbarOrdering"><ElOption label="排序：品名升序" value="material_name" /><ElOption label="排序：品名降序" value="-material_name" /><ElOption v-if="filters.itemType === 'SEMI_FINISHED'" label="排序：半成品品号升序" value="material_number" /><ElOption v-if="filters.itemType === 'SEMI_FINISHED'" label="排序：半成品品号降序" value="-material_number" /><ElOption label="排序：最近更新" value="-updated_at" /><ElOption label="排序：最早更新" value="updated_at" /></ElSelect>
             <ElButton class="erp-button-motion" :icon="Refresh" :loading="loading" @click="reloadAll">刷新</ElButton>
           </div>
         </div>
         <div v-if="optionsError" class="inline-warning" role="status"><span>{{ optionsError }}</span><ElButton link type="primary" @click="loadOptions">重试选项</ElButton></div>
         <div class="erp-list-table-frame">
         <div v-if="loadError" class="table-state" role="alert"><strong>原料信息加载失败</strong><span>{{ loadError }}</span><ElButton class="erp-button-motion" @click="loadRawMaterials">重新加载</ElButton></div>
-        <ElTable ref="tableRef" v-else v-loading="loading" :data="rawMaterials" row-key="id" height="100%" class="raw-table" :default-sort="{ prop: 'material_number', order: 'ascending' }" @selection-change="selectedRows = $event" @sort-change="handleSortChange">
+        <ElTable ref="tableRef" v-else v-loading="loading" :data="rawMaterials" row-key="id" height="100%" class="raw-table" :default-sort="{ prop: 'material_name', order: 'ascending' }" @selection-change="selectedRows = $event" @sort-change="handleSortChange">
           <ElTableColumn type="selection" width="56" />
-          <ElTableColumn prop="material_number" label="品号" width="126" sortable="custom" :sort-orders="['ascending', 'descending']" show-overflow-tooltip />
+          <ElTableColumn v-if="filters.itemType === 'SEMI_FINISHED' || (!filters.itemType && rawMaterials.some(row => row.item_type === 'SEMI_FINISHED'))" prop="material_number" label="半成品品号" width="126" sortable="custom" :sort-orders="['ascending', 'descending']" show-overflow-tooltip />
           <ElTableColumn prop="item_type" label="类型" width="114" align="center" header-align="center" sortable="custom" :sort-orders="['ascending', 'descending']"><template #default="{ row }"><span :class="['strong-tag', row.item_type === 'MATERIAL' ? 'is-material' : 'is-semi', 'erp-list-tag', row.item_type === 'MATERIAL' ? 'erp-list-tag--info' : 'erp-list-tag--brand']">{{ row.item_type_label }}</span></template></ElTableColumn>
           <ElTableColumn prop="category_name" label="类别" width="125" sortable="custom" :sort-orders="['ascending', 'descending']" show-overflow-tooltip><template #default="{ row }"><ElTooltip :content="row.category_name" :disabled="row.category_name.length < 7"><span class="strong-tag is-category erp-list-tag erp-list-tag--neutral">{{ row.category_name }}</span></ElTooltip></template></ElTableColumn>
           <ElTableColumn prop="material_name" label="品名" min-width="202" sortable="custom" :sort-orders="['ascending', 'descending']" show-overflow-tooltip />

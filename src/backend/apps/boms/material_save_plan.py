@@ -3,7 +3,7 @@ from copy import copy, deepcopy
 from decimal import Decimal
 from hashlib import sha256
 import json
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from django.core import signing
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -24,6 +24,7 @@ from .fabric_material_sync import fabric_parameter_values, synchronize_fabric_ma
 from .duplicate_lines import validate_duplicate_material_lines
 from .models import BomCreationMethod, BomLine, BomSection, BomStatus
 from .catalog_selection import apply_catalog_selection, uses_catalog
+from .selectors import select_matching_raw_material
 from .pipe_material_sync import pipe_parameter_values, synchronize_pipe_material
 from .hardware_weight_bom import apply_hardware_weight
 from .component_parts import is_cut_piece, is_sewn_part, is_cut_piece_source, validate_component_parts, validate_used_component_structure
@@ -87,12 +88,15 @@ def _identity(source):
 
 
 def _source_data(source):
-    # 自动编号、UUID 和追溯备注不属于用户确认的属性；其余实际建档字段必须与预检一致。
-    return {field: getattr(source, field) for field in (
+    # 档案 UUID 和追溯备注在确认后建立。
+    data = {field: getattr(source, field) for field in (
         "item_type", "category_id", "material_name", "specification", "unit_id", "color_id",
         "color_snapshot", "material", "warehouse_number", "warehouse_name", "diameter", "length",
         "width", "thickness", "is_packaging_auxiliary", "box_shape", "source_unique_check",
     )}
+    if source.item_type == "SEMI_FINISHED":
+        data["material_number"] = source.semi_finished_number
+    return data
 
 
 def _active(source):
@@ -145,17 +149,23 @@ def _validate_source(source, label):
 
 
 def _generic_source(proposed, sources, *, request, label, current_id=""):
-    matches = sorted((source for source in sources if _active(source) and _identity(source) == _identity(proposed)),
-                     key=lambda source: (source.material_number, str(source.pk)))
-    source = next((source for source in matches if str(source.pk) == str(current_id)), None)
-    if source or matches:
-        return source or matches[0]
+    matches = [source for source in sources if _active(source) and _identity(source) == _identity(proposed)]
+    if proposed.item_type == "MATERIAL":
+        if proposed.warehouse_number:
+            matches = [source for source in matches if (source.warehouse_number, source.warehouse_name)
+                       == (proposed.warehouse_number, proposed.warehouse_name)]
+        source = select_matching_raw_material(matches, current_id, label)
+    else:
+        source = min(matches, key=lambda item: (item.semi_finished_number, str(item.pk)), default=None)
+    if source is not None:
+        return source
     if not request.user.has_perm("products.add_rawmaterialinformation"):
         raise PermissionDenied(f"{label}需要新增原料，当前账号缺少新增原料权限。")
-    if any(item.material_number == proposed.material_number for item in sources) or RawMaterialInformation.objects.filter(
-        material_number=proposed.material_number,
-    ).exists():
-        raise ValidationError({"sections": f"{label}填写的品号已被其他属性的原料占用。"})
+    if proposed.item_type == "SEMI_FINISHED" and (
+        any(item.semi_finished_number == proposed.semi_finished_number for item in sources)
+        or RawMaterialInformation.objects.filter(semi_finished_number=proposed.semi_finished_number).exists()
+    ):
+        raise ValidationError({"sections": f"{label}填写的半成品品号已被其他档案占用。"})
     _validate_source(proposed, label)
     sources.append(proposed)
     return proposed
@@ -173,7 +183,7 @@ def _auxiliary_source(line, sources, request):
     unit = ProductionUnit.objects.filter(unit_name=line.unit, status="ACTIVE", archived_at__isnull=True).first()
     if category is None or unit is None:
         raise ValidationError({"sections": f"{label}须使用有效的辅料类别和生产单位。"})
-    proposed = RawMaterialInformation(material_number=f"FL-{uuid4().hex.upper()}", item_type="MATERIAL",
+    proposed = RawMaterialInformation(item_type="MATERIAL",
         category=category, unit=unit, material_name=line.part_name, specification=_specification(line.specification),
         material=line.material, color_snapshot=str(raw.get("accessory_color") or "").strip())
     matches = [source for source in sources if _active(source) and _identity(source) == _identity(proposed)]
@@ -315,18 +325,18 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
         elif section.title == "辅料类":
             source = _auxiliary_source(line, sources, request)
         if source:
+            if str(line.raw_values.get("source_inventory_material_id") or "") != str(source.pk) or pending is not None:
+                line.raw_material = source.semi_finished_number if source.item_type == "SEMI_FINISHED" else ""
             line.raw_values["source_inventory_material_id"] = str(source.pk)
-            line.raw_material, line.category, line.unit = source.material_number, source.category.category_name, source.unit.unit_name
+            line.category, line.unit = source.category.category_name, source.unit.unit_name
             # 暂存新增行也保留各分区已有来源字段，刷新后的编辑和图片流程继续使用真实 UUID。
             if pending is not None:
                 key = {"五金件": "source_raw_material_id", "塑料件类": "source_raw_material_id",
                        "包材类": "source_packaging_material_id", "裁剪明细": "source_cutting_material_id"}.get(section.title)
                 if key:
                     line.raw_values[key] = str(source.pk)
-                number_key = {"五金件": "hardware_material_number", "塑料件类": "plastic_material_number",
-                              "包材类": "packaging_material_number", "裁剪明细": "cutting_material_number"}.get(section.title)
-                if number_key:
-                    line.raw_values[number_key] = source.material_number
+                if section.title == "裁剪明细":
+                    line.raw_values["cutting_material_number"] = source.semi_finished_number
                 if section.title == "五金件":
                     line.raw_values["hardware_flow_unit"] = source.flow_unit or ""
         apply_hardware_weight(line, data, old=old)
@@ -421,4 +431,4 @@ def persist_material_plan(*, plan, bom, request, actor_employee, intent, confirm
         source.save()
         write_audit_log(object_type="RAW_MATERIAL_INFORMATION", object_id=source.pk, action="CREATED",
             context_type="BOM", context_id=bom.pk, actor_employee=actor_employee, request=request,
-            after_data={"material_number": source.material_number, **_source_data(source)})
+            after_data=_source_data(source))

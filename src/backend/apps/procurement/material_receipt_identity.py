@@ -47,18 +47,9 @@ def get_purchase_material_id(purchase_line):
 
 def resolve_purchase_material(purchase_line):
     material_id = get_purchase_material_id(purchase_line)
-    materials = RawMaterialInformation.objects.select_related("unit")
-    if material_id is not None:
-        material = materials.filter(pk=material_id).first()
-    else:
-        material_number = purchase_line.raw_material_snapshot
-        if not material_number:
-            raise PurchaseMaterialIdentityMissing()
-        # 历史导入允许重号；包括归档及其他类型，防止编号复用后静默换料。
-        matches = list(materials.filter(material_number=material_number).order_by("pk")[:2])
-        if len(matches) != 1:
-            raise PurchaseMaterialIdentityMissing()
-        material = matches[0]
+    if material_id is None:
+        raise PurchaseMaterialIdentityMissing()
+    material = RawMaterialInformation.objects.select_related("unit").filter(pk=material_id).first()
     if material is None or material.archived_at is not None or material.item_type != "MATERIAL" or material.unit.catalog_owner_id:
         raise PurchaseMaterialIdentityMissing()
 

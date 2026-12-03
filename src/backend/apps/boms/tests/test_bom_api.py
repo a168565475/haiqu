@@ -150,16 +150,16 @@ class BomApiTests(APITestCase):
         # S4 确认前必须补齐真实根制原料及每根切割支数；保留原测试的权限/ETag目的。
         from apps.reference_data.models import ProductionUnit, ProductCategory
         unit, _ = ProductionUnit.objects.get_or_create(unit_name="根", defaults={"unit_code": "S4LEGROOT"})
-        source, _ = RawMaterialInformation.objects.get_or_create(material_number="S4LEGPIPE", defaults={
-            "material_name": "测试管材", "material": "铁", "specification": "Φ25 × 1.2 mm", "unit": unit,
+        source, _ = RawMaterialInformation.objects.get_or_create(material_name="S4LEGPIPE", defaults={
+            "material": "铁", "specification": "Φ25 × 1.2 mm", "unit": unit,
             "item_type": "MATERIAL", "category": ProductCategory.objects.get(category_name="管材", item_type="MATERIAL")})
         for line in BomLine.objects.filter(section__bom_id=bom_id, section__section_type="PROFILE"):
             line.raw_values = {**line.raw_values, "source_inventory_material_id": str(source.pk), "tube_cut_piece_count": "10"}
             line.specification = source.specification
             line.save()
         meter, _ = ProductionUnit.objects.get_or_create(unit_name="米", defaults={"unit_code": "S4LEGMETER"})
-        fabric, _ = RawMaterialInformation.objects.get_or_create(material_number="S4LEGFABRIC", defaults={
-            "material_name": "测试面料", "unit": meter, "item_type": "MATERIAL",
+        fabric, _ = RawMaterialInformation.objects.get_or_create(material_name="S4LEGFABRIC", defaults={
+            "unit": meter, "item_type": "MATERIAL",
             "category": ProductCategory.objects.get(category_name="面料", item_type="MATERIAL")})
         for line in BomLine.objects.filter(section__bom_id=bom_id, section__section_type="FABRIC"):
             if "面" in line.section.title:
@@ -547,7 +547,7 @@ class BomApiTests(APITestCase):
 
         from apps.reference_data.models import ProductCategory, ProductionUnit
         accessory = RawMaterialInformation.objects.create(
-            material_number="BOM-REVIEW-ACCESSORY", material_name="核对测试配件", item_type="MATERIAL",
+            material_name="核对测试配件", item_type="MATERIAL",
             category=ProductCategory.objects.get(category_name="五金", item_type="MATERIAL"),
             unit=ProductionUnit.objects.get(unit_name="PCS"),
         )
@@ -1181,7 +1181,7 @@ class BomApiTests(APITestCase):
         self.assertLessEqual(len(response.data["data"]), 5)
         for item in response.data["data"]:
             self.assertEqual(item["category_name"], "五金")
-            self.assertIn("material_number", item)
+            self.assertNotIn("material_number", item)
             self.assertIn("material", item)
             self.assertIn("color_name", item)
             self.assertIn("weight_kg", item)
@@ -1200,9 +1200,8 @@ class BomApiTests(APITestCase):
         )
         self.assertIsNotNone(source)
 
-        def create_hardware(material_number, material_name, **extra_fields):
+        def create_hardware(material_name, **extra_fields):
             return RawMaterialInformation.objects.create(
-                material_number=material_number,
                 item_type=source.item_type,
                 category=source.category,
                 material_name=material_name,
@@ -1217,11 +1216,10 @@ class BomApiTests(APITestCase):
             )
 
         group_name = "BOM分组专测QX9"
-        first_group_item = create_hardware("BOM-GROUP-QX9-001", group_name)
-        second_group_item = create_hardware("BOM-GROUP-QX9-002", group_name)
-        fuzzy_only_item = create_hardware("BOM-GROUP-QX9-003", f"{group_name}扩展")
+        first_group_item = create_hardware(group_name)
+        second_group_item = create_hardware(group_name)
+        fuzzy_only_item = create_hardware(f"{group_name}扩展")
         archived_group_item = create_hardware(
-            "BOM-GROUP-QX9-004",
             group_name,
             archived_at=timezone.now(),
         )
@@ -1282,7 +1280,6 @@ class BomApiTests(APITestCase):
                 set(item),
                 {
                     "id",
-                    "material_number",
                     "item_type",
                     "item_type_display",
                     "category_name",
@@ -1388,13 +1385,18 @@ class BomApiTests(APITestCase):
         self.assertEqual(line["part_name"], source.material_name)
         self.assertEqual(line["material"], source.material)
         self.assertEqual(line["specification"], source.specification)
-        self.assertEqual(line["raw_material"], source.material_number)
+        self.assertEqual(line["raw_material"], "")
         self.assertEqual(line["unit"], source.unit.unit_name)
         self.assertEqual(line["source_raw_material_id"], str(source.pk))
-        self.assertEqual(line["plastic_material_number"], source.material_number)
+        self.assertEqual(line["plastic_material_number"], "")
         self.assertEqual(line["plastic_color"], expected_color)
         self.assertEqual(line["raw_values"]["source_raw_material_id"], str(source.pk))
 
+        # 模拟升版前已存在的单据，客户端重传时历史号取自已保存快照。
+        stored = BomLine.objects.get(pk=line["id"])
+        stored.raw_values["plastic_material_number"] = "历史原料品号"
+        stored.save(update_fields=["raw_values"])
+        line["plastic_material_number"] = "客户端覆盖"
         line["part_name"] = "同来源时也不能篡改快照"
         source.archived_at = timezone.now()
         source.save(update_fields=["archived_at", "updated_at"])
@@ -1407,6 +1409,7 @@ class BomApiTests(APITestCase):
         self.assertEqual(historical.status_code, 200, historical.data)
         historical_line = historical.data["data"]["sections"][2]["lines"][0]
         self.assertEqual(historical_line["part_name"], source.material_name)
+        self.assertEqual(historical_line["plastic_material_number"], "历史原料品号")
 
         historical_line["source_raw_material_id"] = None
         cleared = self.client.patch(
@@ -1463,7 +1466,7 @@ class BomApiTests(APITestCase):
         self.assertEqual(line["part_name"], source.material_name)
         self.assertEqual(line["material"], source.material)
         self.assertEqual(line["specification"], source.specification)
-        self.assertEqual(line["raw_material"], source.material_number)
+        self.assertEqual(line["raw_material"], "")
         self.assertEqual(line["unit"], source.unit.unit_name)
 
     def test_auxiliary_sources_validate_relations_and_round_trip(self):
@@ -1979,7 +1982,7 @@ class BomApiTests(APITestCase):
 
         from apps.reference_data.models import ProductionUnit, ProductCategory
         meter_unit, _ = ProductionUnit.objects.get_or_create(unit_name="米", defaults={"unit_code": "S4LEGMETER"})
-        fabric_source = RawMaterialInformation.objects.create(material_number="S4EDITFABRIC", material_name="测试面料", item_type="MATERIAL",
+        fabric_source = RawMaterialInformation.objects.create(material_name="测试面料", item_type="MATERIAL",
             category=ProductCategory.objects.get(category_name="面料", item_type="MATERIAL"), unit=meter_unit)
         for section in sections:
             if section["title"] == "面料类":
@@ -2024,10 +2027,10 @@ class BomApiTests(APITestCase):
         self.assertEqual(hardware_line["part_name"], hardware_source.material_name)
         self.assertEqual(hardware_line["material"], hardware_source.material)
         self.assertEqual(hardware_line["specification"], hardware_source.specification)
-        self.assertEqual(hardware_line["raw_material"], hardware_source.material_number)
+        self.assertEqual(hardware_line["raw_material"], "")
         self.assertEqual(hardware_line["unit"], hardware_source.unit.unit_name)
         self.assertEqual(hardware_line["source_raw_material_id"], str(hardware_source.pk))
-        self.assertEqual(hardware_line["hardware_material_number"], hardware_source.material_number)
+        self.assertEqual(hardware_line["hardware_material_number"], "")
         self.assertEqual(hardware_line["hardware_color"], hardware_source.color.color_name if hardware_source.color_id else hardware_source.color_snapshot)
         self.assertEqual(hardware_line["hardware_flow_unit"], "KG")
         self.assertEqual(hardware_line["unit_material_weight_kg"], hardware_source.weight_kg)
@@ -2327,7 +2330,7 @@ class BomApiTests(APITestCase):
         self.assertEqual(saved_packaging["material"], packaging_source.material)
         self.assertEqual(saved_packaging["specification"], packaging_source.specification)
         self.assertEqual(saved_packaging["unit"], packaging_source.unit.unit_name)
-        self.assertEqual(saved_packaging["packaging_material_number"], packaging_source.material_number)
+        self.assertEqual(saved_packaging["packaging_material_number"], "")
         self.assertEqual(
             saved_packaging["packaging_color"],
             packaging_source.color.color_name if packaging_source.color_id else packaging_source.color_snapshot,
@@ -2340,7 +2343,7 @@ class BomApiTests(APITestCase):
         self.assertEqual(saved_cutting["material"], "BOM 自填半成品材质")
         self.assertEqual(saved_cutting["specification"], "BOM 自填半成品规格")
         self.assertEqual(saved_cutting["unit"], "BOM 自填单位")
-        self.assertEqual(saved_cutting["cutting_material_number"], cutting_source.material_number)
+        self.assertEqual(saved_cutting["cutting_material_number"], cutting_source.semi_finished_number)
         self.assertEqual(saved_cutting["cutting_item_type"], cutting_source.item_type)
         self.assertEqual(saved_cutting["cutting_item_type_display"], cutting_source.get_item_type_display())
         self.assertEqual(saved_cutting["cutting_category"], cutting_source.category.category_name)

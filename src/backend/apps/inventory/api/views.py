@@ -638,7 +638,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
                 "section_type": row["raw_material__item_type"],
                 "section_title": row["raw_material__category__category_name"],
                 "category": row["raw_material__category__category_name"],
-                "material_number": row["raw_material__material_number"],
+                "material_number": row["raw_material__semi_finished_number"] or "",
                 "material": row["raw_material__material"],
                 "part_name": row["raw_material__material_name"],
                 "specification": row["raw_material__specification"],
@@ -779,7 +779,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         issued = movements.filter(direction=MaterialStockDirection.OUT).aggregate(total=Sum("quantity"))["total"] or 0
         return Response({"data": {
             "stock_item_id": str(material.pk),
-            "material_number": material.material_number,
+            "material_number": material.semi_finished_number or "",
             "material_name": material.material_name,
             "category": material.category.category_name,
             "specification": material.specification,
@@ -1227,7 +1227,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         keyword = request.query_params.get("q", "").strip()
         if keyword:
             queryset = queryset.filter(
-                Q(material_number__icontains=keyword)
+                Q(semi_finished_number__icontains=keyword)
                 | Q(material_name__icontains=keyword)
                 | Q(specification__icontains=keyword)
                 | Q(material__icontains=keyword)
@@ -1238,7 +1238,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
             category__archived_at__isnull=True,
             category__status=ReferenceStatus.ACTIVE,
         ).values("category_id", "category__category_name").distinct().order_by("category__category_name")
-        items = queryset.order_by("material_number", "id")[:100]
+        items = queryset.order_by("material_name", "specification", "id")[:100]
         return Response({"data": {
             "categories": [
                 {"id": row["category_id"], "name": row["category__category_name"]}
@@ -1247,7 +1247,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
             "materials": [
                 {
                     "id": item.pk,
-                    "material_number": item.material_number,
+                    "material_number": item.semi_finished_number or "",
                     "category_id": item.category_id,
                     "category_name": item.category.category_name,
                     "material_name": item.material_name,

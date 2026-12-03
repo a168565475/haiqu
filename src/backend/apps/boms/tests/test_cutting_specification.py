@@ -15,7 +15,7 @@ from . import test_material_save_confirmation as fixtures
 class PendingCuttingSnapshotTests(SimpleTestCase):
     def validate_pending(self, *, source_specification="400 × 600 mm", **changes):
         row = {"part_name": "座布", "pending_raw_material": {
-            "material_number": "PENDING-CUTTING", "material_name": "座布", "item_type": "SEMI_FINISHED",
+            "semi_finished_number": "PENDING-CUTTING", "material_name": "座布", "item_type": "SEMI_FINISHED",
             "category": ProductCategory(item_type="SEMI_FINISHED", category_name="裁片"),
             "unit": ProductionUnit(unit_code="PENDING-SET", unit_name="套"),
             "material": "档案材质", "specification": source_specification,
@@ -62,7 +62,7 @@ class CuttingSpecificationTests(TestCase):
         fixtures.MaterialSaveConfirmationTests.setUp(self)
         category = ProductCategory.objects.create(item_type="SEMI_FINISHED", category_name="裁片规格测试")
         self.cutting_source = RawMaterialInformation.objects.create(
-            material_number="CUTTING-SPEC-001", material_name="座布", item_type="SEMI_FINISHED",
+            semi_finished_number="CUTTING-SPEC-001", material_name="座布", item_type="SEMI_FINISHED",
             category=category, unit=self.root_unit, specification="400 × 600 mm", material="测试面料",
         )
 

@@ -45,7 +45,7 @@ def _uuid(value):
 
 
 def _materials(snapshots, bom_lines=()):
-    ids, numbers = set(), set()
+    ids = set()
     references = defaultdict(set)
     for snapshot in snapshots:
         if not isinstance(snapshot, dict):
@@ -53,8 +53,6 @@ def _materials(snapshots, bom_lines=()):
         calculation = snapshot.get('calculation_snapshot') or {}
         if isinstance(calculation, dict) and _uuid(calculation.get('raw_material_id')):
             ids.add(_uuid(calculation['raw_material_id']))
-        elif isinstance(snapshot.get('raw_material_snapshot'), str) and snapshot['raw_material_snapshot']:
-            numbers.add(snapshot['raw_material_snapshot'])
     for line in bom_lines:
         raw = line.raw_values if isinstance(line.raw_values, dict) else {}
         for key in DIRECT_RAW_MATERIAL_SOURCE_KEYS:
@@ -70,16 +68,12 @@ def _materials(snapshots, bom_lines=()):
                 mappings[(key, str(mapping_id))] = material_id
                 if material_id:
                     ids.add(material_id)
-    records = list(RawMaterialInformation.objects.filter(Q(pk__in=ids) | Q(material_number__in=numbers))
-                   .select_related('unit', 'category')) if ids or numbers else []
-    by_number = defaultdict(list)
-    for material in records:
-        by_number[material.material_number].append(material)
-    return {str(material.pk): material for material in records}, by_number, mappings
+    records = RawMaterialInformation.objects.filter(pk__in=ids).select_related('unit', 'category')
+    return {str(material.pk): material for material in records}, mappings
 
 
 def _identity(snapshot, materials):
-    """历史材料允许按已存编号精确唯一匹配，绝不按当前BOM/名称补身份。"""
+    """按采购单保存的档案 ID 核实材料。"""
     if not isinstance(snapshot, dict):
         return None, ['保存的采购来源格式待核对']
     unit = str(snapshot.get('source_unit_text') or '').strip()
@@ -102,14 +96,7 @@ def _identity(snapshot, materials):
     calculation = snapshot.get('calculation_snapshot')
     if not isinstance(calculation, dict):
         return None, notes + ['保存的材料身份格式待核对']
-    if 'raw_material_id' in calculation:
-        material = materials[0].get(str(_uuid(calculation.get('raw_material_id'))))
-    else:
-        number = snapshot.get('raw_material_snapshot')
-        if not isinstance(number, str) or not number:
-            return None, notes + ['保存的历史材料编号缺失或格式待核对']
-        matches = materials[1].get(number, [])
-        material = matches[0] if len(matches) == 1 else None
+    material = materials[0].get(str(_uuid(calculation.get('raw_material_id'))))
     if material is None or material.archived_at or material.item_type != 'MATERIAL':
         return None, notes + ['历史材料身份无法唯一核实']
     if calculation.get('unit_id') and str(calculation['unit_id']) != str(material.unit_id):
@@ -367,7 +354,7 @@ def _bom_snapshot(line, bom, materials):
     if not material_id:
         for key in REFERENCE_MAPPING_MODELS:
             if raw.get(key):
-                material_id = materials[2].get((key, str(raw[key])))
+                material_id = materials[1].get((key, str(raw[key])))
                 break
     if not material_id and not line.material_catalog_id:
         notes.append('当前BOM没有已保存的材料身份关联')

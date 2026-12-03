@@ -21,7 +21,7 @@ from apps.files.models import BusinessFile
 from apps.procurement.models import PurchaseGroup, PurchaseOrder, PurchaseRequest
 from apps.production_tasks.models import ProductionTaskProduct
 from apps.products.models import RawMaterialInformation
-from apps.reference_data.models import AccessoryMaterial, AccessoryProductName, AccessorySpecification, ProductCategory, ProductionUnit
+from apps.reference_data.models import AccessoryMaterial, AccessoryProductName, AccessorySpecification, ProductCategory
 from apps.wecom.models import WeComBinding, WeComConfig
 
 from . import erp_draft
@@ -48,7 +48,7 @@ class OwnerBomDraftTests(TestCase):
         AccessoryMaterial.objects.create(material_name='测试专用钢')
         AccessorySpecification.objects.create(product_name=part, specification_value='TEST-4X35')
         raw = RawMaterialInformation.objects.create(
-            material_number='TEST-RIVET-001', material_name=part.product_name, item_type='MATERIAL',
+            material_name=part.product_name, item_type='MATERIAL',
             category=ProductCategory.objects.get(category_name='五金', item_type='MATERIAL'),
             material='测试专用钢', specification='TEST-4X35', unit=unit,
         )
@@ -61,7 +61,7 @@ class OwnerBomDraftTests(TestCase):
         sheet['C5'] = self.product_line.quantity
         sheet['C10'], sheet['D10'], sheet['E10'] = raw.material, raw.material_name, raw.specification
         sheet['J10'], sheet['K10'] = self.product_line.quantity, unit.unit_name
-        sheet['O9'], sheet['O10'] = '物料编码', raw.material_number
+        sheet['O9'], sheet['O10'] = '物料编码', '历史原表编号'
         output = BytesIO()
         book.save(output)
         book.close()
@@ -111,7 +111,7 @@ class OwnerBomDraftTests(TestCase):
         self.assertEqual(bom.source_file.content_hash, hashlib.sha256(args['content']).hexdigest())
         self.assertEqual((Path(self.media_dir.name) / bom.source_file.storage_key).read_bytes(), args['content'])
         saved_line = BomLine.objects.get(section__bom=bom)
-        source_material = RawMaterialInformation.objects.get(material_number='TEST-RIVET-001')
+        source_material = RawMaterialInformation.objects.get(material_name='测试专用铆钉')
         self.assertEqual(saved_line.part_name, source_material.material_name)
         self.assertEqual(saved_line.raw_values['source_inventory_material_id'], str(source_material.pk))
         self.assertEqual(AuditLog.objects.filter(object_type='BOM', object_id=bom.pk, action='CREATE', actor_employee=self.employee).count(), 1)
@@ -185,7 +185,7 @@ class OwnerBomDraftTests(TestCase):
         self.assertEqual(draft.source_quantity, self.product_line.quantity)
         self.assertEqual(draft.source_metadata['wecom_product_evidence'], args['product_evidence'])
         source = draft.source_metadata['wecom_source_rows'][0]
-        raw = RawMaterialInformation.objects.get(material_number='TEST-RIVET-001')
+        raw = RawMaterialInformation.objects.get(material_name='测试专用铆钉')
         self.assertEqual((source['sheet'], source['row'], source['cells'], source['material_id']), ('工程部用料', 10, cells, str(raw.pk)))
         self.assertEqual(draft.sections.count(), 7)
         self.assertEqual(BomLine.objects.get(section__bom=draft).raw_values['source_inventory_material_id'], str(raw.pk))
@@ -256,7 +256,7 @@ class OwnerBomDraftTests(TestCase):
             erp_draft.commit(actor, **args, preview_digest=preview['preview_digest'])
         self.assertFalse(Bom.objects.filter(product_line=self.product_line).exists())
 
-    def test_stock_code_with_known_usage_resolves_only_a_unique_stock_name_and_unit(self):
+    def test_old_stock_number_alone_does_not_match_a_raw_material(self):
         args, row = self.one_sheet_plan()
         book = load_workbook(BytesIO(args['content']))
         sheet = book['工程部用料']
@@ -270,21 +270,10 @@ class OwnerBomDraftTests(TestCase):
             del row[field]
             del row['source_cells'][field]
         self.assertEqual(set(row['source_cells']), {'material_number', 'unit_consumption'})
-        raw = RawMaterialInformation.objects.get(material_number=row['material_number'])
-        actor = self.actor()
-        preview = erp_draft.prepare(actor, **args)
-        self.assertTrue(preview['ready'], preview['issues'])
-        saved = erp_draft.commit(actor, **args, preview_digest=preview['preview_digest'])
-        line = BomLine.objects.get(section__bom_id=saved['bom_id'])
-        self.assertEqual((line.part_name, line.unit, line.raw_values['source_inventory_material_id']),
-                         (raw.material_name, raw.unit.unit_name, str(raw.pk)))
-
-        different_unit = ProductionUnit.objects.create(unit_code='TEST-PACK', unit_name='测试专用包')
-        RawMaterialInformation.objects.create(material_number=raw.material_number, material_name=raw.material_name,
-            unit=different_unit, item_type=raw.item_type, category=raw.category, source_row_number=987654321)
-        ambiguous = erp_draft.prepare(actor, **args)
-        self.assertFalse(ambiguous['ready'])
-        self.assertTrue(any(i['code'] == 'material_match' for i in ambiguous['issues']))
+        preview = erp_draft.prepare(self.actor(), **args)
+        self.assertFalse(preview['ready'])
+        self.assertTrue(any(i['code'] == 'material_match' for i in preview['issues']))
+        self.assertFalse(Bom.objects.filter(product_line=self.product_line).exists())
 
     def test_section_color_must_match_inventory_even_when_name_is_unique(self):
         args, row = self.one_sheet_plan()
@@ -298,7 +287,7 @@ class OwnerBomDraftTests(TestCase):
         book.save(output)
         book.close()
         args['content'] = output.getvalue()
-        raw = RawMaterialInformation.objects.get(material_number='TEST-RIVET-001')
+        raw = RawMaterialInformation.objects.get(material_name='测试专用铆钉')
         for section_name, category, color_key in (
             ('五金件', '五金', 'hardware_color'), ('塑料件类', '塑料件', 'plastic_color'), ('包材类', '包材', 'packaging_color'),
         ):

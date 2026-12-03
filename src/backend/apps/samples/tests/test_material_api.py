@@ -37,8 +37,7 @@ class SampleMaterialApiTests(APITestCase):
         category, _ = ProductCategory.objects.get_or_create(category_name='五金', defaults={'item_type': 'MATERIAL'})
         lines = []
         for i, quantity in enumerate(quantities):
-            material, _ = RawMaterialInformation.objects.get_or_create(material_number=f'SAMPLE-GENERIC-{i}', defaults={
-                'item_type': 'MATERIAL', 'category': category, 'material_name': f'五金{i}',
+            material, _ = RawMaterialInformation.objects.get_or_create(item_type='MATERIAL', category=category, material_name=f'五金{i}', defaults={
                 'specification': '25×1.2', 'material': '6063', 'unit': self.unit,
             })
             lines.append({'key': str(uuid.uuid4()), 'category': 'hardware', 'rawMaterialId': str(material.pk),

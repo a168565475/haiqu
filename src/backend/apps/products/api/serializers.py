@@ -220,6 +220,9 @@ class ProductInformationSerializer(serializers.ModelSerializer):
 
 
 class RawMaterialInformationSerializer(serializers.ModelSerializer):
+    material_number = serializers.CharField(
+        source="semi_finished_number", max_length=100, required=False, help_text="半成品品号，仅半成品必填。",
+    )
     item_type_label = serializers.CharField(source="get_item_type_display", read_only=True)
     category_name = serializers.CharField(source="category.category_name", read_only=True)
     unit_code = serializers.CharField(source="unit.unit_code", read_only=True)
@@ -311,15 +314,18 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
             return True
         return getattr(self.instance, f"{field_name}_id") != (value.pk if value else None)
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.item_type == ProductItemType.MATERIAL:
+            data.pop("material_number", None)
+        return data
+
     def validate_material_number(self, value):
-        normalized = value.strip()
-        if not normalized:
-            raise serializers.ValidationError("请输入品号。")
-        if self.instance is not None and normalized == self.instance.material_number:
-            return normalized
-        if RawMaterialInformation.objects.filter(material_number=normalized).exists():
-            raise serializers.ValidationError("品号已存在。")
-        return normalized
+        if self.instance is not None and value == self.instance.semi_finished_number:
+            return value
+        if RawMaterialInformation.objects.filter(semi_finished_number=value).exists():
+            raise serializers.ValidationError("半成品品号已存在。")
+        return value
 
     def validate_item_type(self, value):
         if value not in {ProductItemType.MATERIAL, ProductItemType.SEMI_FINISHED}:
@@ -374,6 +380,13 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
         item_type = attrs.get("item_type", getattr(self.instance, "item_type", None))
+        if item_type == ProductItemType.MATERIAL:
+            if "semi_finished_number" in attrs:
+                raise serializers.ValidationError({"material_number": "原料不使用品号。"})
+            if self.instance is not None and self.instance.item_type == ProductItemType.SEMI_FINISHED:
+                attrs["semi_finished_number"] = None
+        elif not attrs.get("semi_finished_number", getattr(self.instance, "semi_finished_number", None)):
+            raise serializers.ValidationError({"material_number": "请输入半成品品号。"})
         category = attrs.get("category", getattr(self.instance, "category", None))
         if category is not None and category.item_type != item_type:
             raise serializers.ValidationError({"category": "原料类别必须与所选类型一致。"})

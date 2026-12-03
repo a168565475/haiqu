@@ -85,8 +85,7 @@ class HardwareWeightFlowTests(APITestCase):
             unit_consumption="1", weight_input={"kind": kind, "material": "65Mn", "specification": specification})
         if not catalog:
             category, _ = ProductCategory.objects.get_or_create(item_type="MATERIAL", category_name="五金")
-            self.raw_material = RawMaterialInformation.objects.create(material_number="HW-FLOW-RAW",
-                material_name=self.catalog.name, category=category, item_type="MATERIAL", material="65Mn",
+            self.raw_material = RawMaterialInformation.objects.create(material_name=self.catalog.name, category=category, item_type="MATERIAL", material="65Mn",
                 specification=specification, unit=self.piece_unit)
             payload.pop("material_catalog_id")
             payload.pop("material_selection")

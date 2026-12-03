@@ -6,6 +6,15 @@
 
 先读全工作簿，包括隐藏行列、合并表头和公式结果。对每个产品记录完整生产任务单号、产品编码或客户货号、品名、规格、颜色、订单数量及其单位。单号 `HT-26169-1` 取 `HT26169-1`，保留数字后缀。对每条用料记录工作表、行号、所属产品、材料分区、编码、品名、规格、材质、颜色、单位及有明确口径的用量。区分单件用量、整单总量、损耗、采购量和包装数。对账时分开统计用料行、表头、说明及合计，避免把同一行计两次。空值保留为空；看不清的单位、产品归属或公式，用工作表名和单元格位置向员工提问。
 
+## 原表逐行核对
+
+保留每一条用料的来源工作表、行号、合并范围和原文。先标记所属类别，再匹配档案。员工只要求学习或预览时，到核对清单为止。
+
+- **管材**。分开读单支切割长度（毫米）、每件成品用几支、每根原管切几支。在管材行里，原长旁连续的“切｜正整数｜支”也表示每根切割支数；读相邻单元格和公式验证含义，随表布局定位。结构化写入用 `length_value`、`unit_consumption` 和 `tube_cut_piece_count`。另列原管长度、采购根数和余量；原表带余量的采购公式可能有小数。把每根切割数逐行与预览和回读比较：凡原表有值而 ERP 对应字段为空或不一致，指出行号和原值，保留待处理；同时列出受影响的采购根数、米数等。管材清单内的塑粉按行上的面积/重量标签和单位另读。
+- **五金、塑料、包材和辅料**。按行读取分类栏、该行所在的纵向合并块、品名和用途。“配件清单”或一个跨多类别的大标题只作定位。塑料件、包材的标签可能写在表头叫“材质”的列。类别明确时按该类查库存原料及分区候选。先用品名检索，再对照完整规格、材质、颜色、类别、单位、仓库和用途。组合关键词无结果时，缩短关键词复查；多格规格按表头拼全，例如铆钉的直径符号、直径、长度。包材仍区分箱型；同为塑料材质可以有不同用途。水洗标以当前表范围和档案为准。前座底下织带、魔术贴按已确认用途进辅料；魔术贴的勾面和毛面分别核对。在回执里明确区分“类别待确认”和“类别已定、档案待选”。零候选、多候选、属性冲突，给员工列出原值和差异再决定，保留全部原始行。
+- **部位、裁片和来源料**。面辅料清单里，纵向合并的配件名称可表示椅面、扶手、外袋等部位。按该范围归属，用同一行的裁片名称拆出名称和裁剪规格（保留不规则尺寸、斜线、单位），另取裁片量。面料的规格、材质、门幅、色卡/色号、计量单位分别保留。例如 `300*300D／PE/1.5M门幅/永前色卡2026-F/23#灰` 表示规格 `300*300D`、材质 `PE`、门幅 `1.5 m` 和对应的色卡色号；原材料用量栏的 `M` 表示米。部位和裁片放“裁剪明细”，用 `SEWN_PART`、`CUT_PIECE`、`parent_part_id` 或 `parent_part_client_key` 关联；裁片保留自己的 `specification`，并指向同张 BOM 的来源面料或辅料行。只有数量口径明确时填每件成品有几个部位（`parts_per_product`）、每个部位有几片（`pieces_per_part`）。同区可混入织带、扣件等，保留使用部位和用量，按实际材料归类；仅凭裁片量一栏有数不能判成裁片。
+- **合计和待问**。一个合并材料块可供多个裁片；只在该合并范围内共享原料信息，单采购量和总采购量每块各计一次。表尾汇总用于对账。缺裁片量、规格残缺、匹配冲突或 ERP 无法表达的用量，逐行列“位置、原表值、待核点”，有原值的先展示。比较原表与预览在每行的类别、关键量及关联，不能以行数相同或请求成功代替核对。
+
 ## 找到任务和产品行
 
 1. `GET /api/v1/boms/options/?task_q=<完整任务单号>`。从 `data.production_task_products` 里按完整 `task_number` 精确核对，再核对产品、规格、颜色、`order_quantity` 和 `unit_name`。保存选项的 `id` 作为 `production_task_product_id`；它表示该任务的产品行。产品主档 ID、生产任务 ID 和这个 ID 各自不同。
@@ -31,6 +40,8 @@
 
 ## ERP 支持的 Excel 模板
 
+原件预览后先按上节核对。遇到混排被折叠成大类、裁片未分部位、或原表关键值未进入业务字段时，向员工展示差异。已明确的行可按下文结构化准备；待确认行保留在本次清单，员工决定后再提交涉及的 BOM。已有 BOM 复用其 ID；采用全量明细更新时带回需保留的已有行。换用结构化路径时在回执说明原文件的留存位置。
+
 1. `POST /api/v1/boms/preview-import/`，用 `multipart/form-data` 发送 `production_task_product_id` 及 `workbook`（Excel 文件的原始字节和原文件名）。此步可先试模板兼容性。解析器需要至少两个工作表，优先读第二张，再找其他可识别的表；表头需有生产单号、产品编号、产品名称及产品数量或订单数量。既有模板的型材、配件或面料分区标题后面有“序号”表头。
 2. 核对返回的 `data.sheet_name`、`metadata`、`line_count`、`sections`、`identity_errors`、`identity_warnings`、`quantity`。逐个核对来源编号和完整数字后缀。预览可能只返回一部分明细，`has_more_preview_rows` 为真时须结合原表行清单和写后详情核对。若跳过了其他产品的工作表或用料行，按下面的结构化路径处理对应产品。若 `identity_errors` 非空或数量存在矛盾，先厘清。原表与任务产品仅名称不同时，`identity_warnings` 给出原表名和所选任务产品名。如任务内有多个可能的产品行，列出规格、颜色、编号和行号，让员工指明对应行后再创建。产品行已明确时保留原件，带着名称差异在聊天里核对产品。需要数量差异说明时使用员工明确给出的原因。
 3. `POST /api/v1/boms/`，沿用上一步的同一产品行和同一文件，再加表单字段 `creation_method=IMPORT`，有具体原因时加 `quantity_difference_reason`。收到 HTTP 201 后读取 `data.id`、`data.bom_number`、`data.status` 和响应的 `ETag`。ERP 已将原文件及解析出的材料明细存入该 BOM。名称差异保存在 `data.source_metadata.product_name_warning`，据此把原表品名和 ERP 品名列到回执。立即按“核对产品信息”处理同一张单，再逐行读回材料身份和用量。等待员工选产品时说明“已存草稿，产品待核对”。
@@ -41,11 +52,19 @@
 
 ### 查已有原料
 
-- 库存物料档案用 `GET /api/v1/raw-materials/?item_type=MATERIAL&q=<品号或名称>&page_size=100` 搜索，按 `meta.total_pages` 翻页。用实际返回的 `material_number`、`material_name`、`category_name`、`specification`、`material`、`color_name`、`unit_name` 和 `warehouse_name` 核对。采用这条库存档案作为 BOM 用料来源时，将其 `id` 传入 `source_inventory_material_id`。档案里的仓库是归属信息，实际库存余额需以库存业务查询为准。
+- 库存物料档案用 `GET /api/v1/raw-materials/?item_type=MATERIAL&q=<原料名称或规格关键词>&page_size=100` 搜索，按 `meta.total_pages` 翻页。用实际返回的 `material_name`、`category_name`、`specification`、`material`、`color_name`、`unit_name` 和 `warehouse_name` 核对。采用这条库存档案作为 BOM 用料来源时，将其 `id` 传入 `source_inventory_material_id`。档案里的仓库是归属信息，实际库存余额需以库存业务查询为准。
 
-- 管材、五金、塑料、面料、包材、裁剪也可分别从 `GET /api/v1/boms/{pipe-materials|hardware-materials|plastic-materials|fabric-materials|packaging-materials|semi-finished-materials}/?q=<编码或名称>` 查询分区候选；花括号内每次选一个入口。如需核对辅料，可用 `GET /api/v1/boms/editor-reference-options/` 读取 `data.auxiliary_products` 的品名与所关联的规格、颜色、材质选项。核对类别、完整编码、规格、材质、颜色、单位后再引用实际对应的档案。
-- 为每个产品准备完整七个分区，空分区的 `lines` 留空。明细必填 `part_name`。通用字段包括 `specification`、`material`、`unit`、`unit_consumption`（单件用量）、`total_consumption`（整单用量）、`notes`。库存物料可用 `source_inventory_material_id`。各分区字段不同，五金编码与颜色为 `hardware_material_number`、`hardware_color`。裁剪行的用量、套数和关联面料有单独的计算规则，按本单实际结构填写；不把裁剪行的派生单耗、总耗写成普通材料字段。对不确定的分区专用字段可用 `OPTIONS /api/v1/boms/<BOM的id>/` 核对当前账号暴露的元数据；若未提供 PATCH 字段，从同类已有 BOM 的详情核对字段含义，并按写接口返回的字段校验修正；确实无法核实的值列入追问。
+- 管材、五金、塑料、面料、包材、裁剪也可分别从 `GET /api/v1/boms/{pipe-materials|hardware-materials|plastic-materials|fabric-materials|packaging-materials|semi-finished-materials}/?q=<名称或规格关键词>` 查询分区候选；花括号内每次选一个入口。半成品仍可按已有编码或名称检索，核对完整编码、规格、材质、颜色和单位。如需核对辅料，可用 `GET /api/v1/boms/editor-reference-options/` 读取 `data.auxiliary_products` 的品名与所关联的规格、颜色、材质选项。对库存原料，根据原表核对类别、名称、完整规格、材质、颜色、单位和归属仓库；候选未带齐时，读原料详情再引用。
+- 为每个产品准备完整七个分区，空分区的 `lines` 留空。明细必填 `part_name`。通用字段包括 `specification`、`material`、`unit`、`unit_consumption`（单件用量）、`total_consumption`（整单用量）、`notes`。库存物料可用 `source_inventory_material_id`。各分区字段不同，五金颜色字段为 `hardware_color`。裁剪行的用量、套数和关联面料有单独的计算规则，按本单实际结构填写；不把裁剪行的派生单耗、总耗写成普通材料字段。对不确定的分区专用字段可用 `OPTIONS /api/v1/boms/<BOM的id>/` 核对当前账号暴露的元数据；若未提供 PATCH 字段，从同类已有 BOM 的详情核对字段含义，并按写接口返回的字段校验修正；确实无法核实的值列入追问。
 - 原件追溯有区别。下面的 `BLANK` 加结构化明细路径不会把非标 Excel 自动存为 BOM 原件。保留员工提交的原文件，并在聊天回执写明文件名、工作表、采用行范围和对应 BOM；如用户要求 ERP 内归档，不把聊天里的附件当作已归档。
+
+### 原料建档
+
+1. 清单记录来源工作表和行号、名称、完整规格、材质、颜色、类别、计量单位及仓库。用简短品名或规格关键词查现有档案，可传 `item_type=MATERIAL`、`category_id` 及 `page_size` 并按 `meta.total_pages` 翻页。查询值按 URL 编码。多种颜色、箱型、面料门幅或魔术贴毛面/勾面要分别核实。完整信息唯一吻合时复用该 ID。有多个候选或关键属性不足时，用原表行号列出候选和差异，请员工确认。管材行的零件名称和每件切长属于 BOM 用料信息；按原管本身核实是否可复用同一原料。
+2. 用 `GET /api/v1/raw-materials/options/` 取 `data.categories[]` 中对应 `item_type=MATERIAL` 的类别 ID、`units[].id`、适用的 `colors[].id` 和 `warehouses[]`。颜色可按色卡、色号和色名核对；需要指定却找不到对应颜色时，保留原表文字向员工核对。仓库号和仓库名从同一个有效选项成对取值。
+3. 得到员工的建档要求后，用 `scripts/erp.py request POST /api/v1/raw-materials/ --json-file -` 每次提交一条 JSON。提交 `item_type`（原料为 `MATERIAL`）、`category`、`material_name`、`specification`、`unit`、`warehouse_number` 和 `warehouse_name`。类别和单位传上一步的 UUID。已知材质填 `material`，颜色填 `color` UUID。包材可另填 `is_packaging_auxiliary` 和选项中的 `box_shape`。完整规格保留外径、壁厚、门幅、尺寸等区别；档案 API 的 `diameter/length/width/thickness` 为只读。若旧版 ERP 返回“品号必填”，向员工说明该行未建档、原料建档接口需要升级，保留行号和原始信息。
+4. 创建成功返回 201，取 ERP 返回的 UUID（`data.id`），立即 `GET /api/v1/raw-materials/<id>/`，按同一条记录核对名称、类别、完整规格、材质、颜色、单位和仓库。正式权限由 ERP 检查（新增需要 `products.add_rawmaterialinformation`，查询需要相应查看权限）。400 按具体错误字段处理。创建请求中断时，已知 ID 就读回该档案，否则按第 1 步查回并核对属性。结果仍不确定时请员工确认，避免重建。多条清单记录每行对应的已有、新建或待补档案及 ID，接续只处理剩余行。
+5. 员工同时要求保存 BOM 时，把核实后的 `id` 填在对应库存原料行的 `source_inventory_material_id`，按下节用当前 BOM 的 ETag 预览、保存并回读。库存类别须符合 BOM 的目标分区（管材、五金、塑料件、辅料、面料、包材）。裁片与车缝部位仍引用同一 BOM 的原料行及部位关系。逐条建库存原料与保存一张 BOM 是独立操作，某步失败时按原表行号回报已核实的档案 ID 和待处理行。
 
 ### 创建、预览与保存
 

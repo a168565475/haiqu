@@ -97,7 +97,7 @@ class ProductInformation(ArchivableModel):
 
 
 class RawMaterialInformation(ArchivableModel):
-    material_number = models.CharField(max_length=100, db_index=True)
+    semi_finished_number = models.CharField(max_length=100, null=True, blank=True, db_index=True)
     item_type = models.CharField(
         max_length=30,
         choices=[
@@ -146,7 +146,7 @@ class RawMaterialInformation(ArchivableModel):
 
     class Meta:
         db_table = "raw_material_information"
-        ordering = ["material_number", "source_row_number", "id"]
+        ordering = ["material_name", "source_row_number", "id"]
         constraints = [
             models.CheckConstraint(
                 condition=Q(item_type__in=[ProductItemType.MATERIAL, ProductItemType.SEMI_FINISHED]),
@@ -156,15 +156,23 @@ class RawMaterialInformation(ArchivableModel):
                 condition=Q(box_shape="") | Q(box_shape__in=RawMaterialBoxShape.values),
                 name="raw_material_box_shape_valid",
             ),
+            models.CheckConstraint(
+                condition=(
+                    Q(item_type=ProductItemType.MATERIAL, semi_finished_number__isnull=True)
+                    | (Q(item_type=ProductItemType.SEMI_FINISHED, semi_finished_number__isnull=False)
+                       & ~Q(semi_finished_number=""))
+                ),
+                name="semi_finished_number_by_type",
+            ),
             models.UniqueConstraint(
-                fields=["material_number"],
-                condition=Q(source_row_number__isnull=True),
-                name="raw_material_new_number_uniq",
+                fields=["semi_finished_number"],
+                condition=Q(item_type=ProductItemType.SEMI_FINISHED, source_row_number__isnull=True),
+                name="semi_finished_new_number_uniq",
             ),
         ]
         indexes = [
             models.Index(
-                fields=["item_type", "category", "material_number"],
+                fields=["item_type", "category", "material_name"],
                 name="raw_material_type_cat_idx",
             ),
             models.Index(
@@ -198,4 +206,4 @@ class RawMaterialInformation(ArchivableModel):
         raise ValidationError("原料信息不允许物理删除。")
 
     def __str__(self):
-        return f"{self.material_number} - {self.material_name}"
+        return f"{self.semi_finished_number} - {self.material_name}" if self.semi_finished_number else self.material_name

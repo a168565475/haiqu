@@ -63,7 +63,7 @@ class PlanMaterialRequirementMergeTests(cutting_fixtures.SewingProcessingFixture
     def test_real_plan_dispatch_exempts_reduced_requirement_but_unbacked_issue_does_not(self):
         unit, _ = ProductionUnit.objects.get_or_create(unit_name='个', defaults={'unit_code': 'PLAN-MERGE-COUNT'})
         category, _ = ProductCategory.objects.get_or_create(category_name='辅料', item_type='MATERIAL')
-        raw = RawMaterialInformation.objects.create(material_number='PLAN-MERGE-AUX', item_type='MATERIAL',
+        raw = RawMaterialInformation.objects.create(item_type='MATERIAL',
             category=category, unit=unit, material_name='合并回归扣件', material='塑料', specification='M6', color_snapshot='黑色')
         section = BomSection.objects.create(bom=self.bom, line_number=4, section_type='FABRIC', title='辅料类')
         line = BomLine.objects.create(section=section, line_number=1, part_name='合并回归扣件', category='辅料',

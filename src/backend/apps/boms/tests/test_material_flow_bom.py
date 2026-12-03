@@ -50,7 +50,7 @@ class MaterialFlowBomTests(TestCase):
         self.fabric = self.material("S4FABRIC", "面料", self.meter_unit)
 
     def material(self, code, category, unit):
-        return RawMaterialInformation.objects.create(material_number=code, material_name=code, material="测试材质",
+        return RawMaterialInformation.objects.create(material_name=code, material="测试材质",
             item_type="MATERIAL", category=ProductCategory.objects.get(category_name=category, item_type="MATERIAL"),
             specification="S4规格", unit=unit)
 

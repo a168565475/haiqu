@@ -30,11 +30,11 @@ PREVIEW = rf"{BOM_DETAIL}material-save-preview/"
 CONFIRM_PRODUCT = rf"{BOM_DETAIL}confirm-product/"
 READ = (
     r"/api/v1/(?:production-tasks|products|product-catalog|raw-materials|boms)/"
-    rf"|/api/v1/(?:production-tasks|products|product-catalog|boms)/{UUID}/"
-    r"|/api/v1/product-catalog/selection-options/"
+    rf"|/api/v1/(?:production-tasks|products|product-catalog|raw-materials|boms)/{UUID}/"
+    r"|/api/v1/product-catalog/selection-options/|/api/v1/(?:products|raw-materials)/options/"
     rf"|{TASKS}options/|{BOMS}(?:options|(?:pipe|hardware|plastic|fabric|packaging|semi-finished)-materials|editor-reference-options)/"
 )
-WRITE = rf"{TASKS}(?:reserve-contract-number/)?|{BOMS}(?:preview-import/)?|{PREVIEW}|{CONFIRM_PRODUCT}"
+WRITE = rf"{TASKS}(?:reserve-contract-number/)?|{BOMS}(?:preview-import/)?|{PREVIEW}|{CONFIRM_PRODUCT}|/api/v1/(?:products|raw-materials)/"
 
 
 class RefusedRedirect(HTTPRedirectHandler):
@@ -110,7 +110,7 @@ def endpoint(method, raw):
     url = urlsplit(raw)
     valid = {"GET": READ, "PATCH": BOM_DETAIL, "OPTIONS": BOM_DETAIL, "POST": WRITE}
     if not re.fullmatch(valid[method], url.path) or (method != "GET" and url.query):
-        raise ErpError("该路径或请求方法不是任务和 BOM 导入接口。")
+        raise ErpError("该路径或请求方法不在本客户端支持的 ERP 接口范围内。")
     return url.path + ("?" + quote(url.query, safe="=&%+:,;/@") if url.query else "")
 
 
@@ -253,6 +253,10 @@ def execute(args):
             body, mime = request_body(args, path)
             version = (me.get("account_switch") or {}).get("identity_version")
             result = request(opener, jar, args.method, path, body, mime, version, args.if_match)
+            if result["status"] == 200 and re.fullmatch(rf"/api/v1/product-catalog/{UUID}/", urlsplit(path).path):
+                # ERP 使用这条目录记录的更新时间作为选品版本，保留接口返回的时间原文。
+                detail = result["data"]
+                detail.setdefault("catalog_version", detail["updated_at"])
         save(state, user, jar)
         return result
 
@@ -264,7 +268,7 @@ def main(argv=None):
     login.add_argument("--username")
     login.add_argument("--password-stdin", action="store_true")
     sub.add_parser("whoami", help="核实当前 ERP 身份")
-    call = sub.add_parser("request", help="调用任务或 BOM 接口")
+    call = sub.add_parser("request", help="调用成品、原料档案、生产任务或 BOM 接口")
     call.add_argument("method", choices=("GET", "POST", "PATCH", "OPTIONS"))
     call.add_argument("path")
     call.add_argument("--json-file", help="UTF-8 JSON 文件，- 表示标准输入")
@@ -277,7 +281,7 @@ def main(argv=None):
     except ErpError as exc:
         result = {"status": exc.status, "error": str(exc)}
     except (URLError, HTTPException, TimeoutError, ConnectionError, EOFError):
-        result = {"status": 0, "error": "未收到完整 ERP 回执。写入请先按单号查回，再决定是否继续。"}
+        result = {"status": 0, "error": "未收到完整 ERP 回执。请先按品号或单号查回，再决定是否继续。"}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         result = {"status": 0, "error": "本地文件、输入或会话不可用：" + type(exc).__name__}
     print(json.dumps(result, ensure_ascii=False))

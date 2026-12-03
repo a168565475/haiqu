@@ -18,7 +18,7 @@ export type RawMaterialOrdering = RawMaterialOrderingField | `-${RawMaterialOrde
 
 export interface RawMaterialInformation {
   id: string
-  material_number: string
+  material_number?: string
   item_type: RawMaterialItemType
   item_type_label: string
   category: string
@@ -54,7 +54,7 @@ export interface RawMaterialInformation {
 }
 
 export interface RawMaterialInput {
-  material_number: string
+  material_number?: string
   item_type: RawMaterialItemType
   category: string
   material_name: string

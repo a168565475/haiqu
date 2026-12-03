@@ -61,7 +61,7 @@ class DashboardUnifiedSourcesTests(DashboardFixture, APITestCase):
         )
         category = ProductCategory.objects.create(category_name="看板测试管材", item_type="MATERIAL")
         raw = RawMaterialInformation.objects.create(
-            material_number="DASH-RAW", item_type="MATERIAL", category=category, material_name="测试原管",
+            item_type="MATERIAL", category=category, material_name="测试原管",
             specification="20*1.0*6000", unit=self.unit, warehouse_number="DASH-WH", warehouse_name="测试原料仓",
         )
         requirement = OrderMaterialRequirement.objects.create(
@@ -83,7 +83,7 @@ class DashboardUnifiedSourcesTests(DashboardFixture, APITestCase):
         )
         self.line = MaterialIssueLine.objects.create(
             issue=issue, line_number=1, requirement=requirement, line_type="RAW", raw_material=raw, unit=self.unit,
-            section_code_snapshot="PROFILE", material_number_snapshot=raw.material_number,
+            section_code_snapshot="PROFILE", material_number_snapshot="HISTORICAL-RAW",
             material_name_snapshot=raw.material_name, unit_snapshot=self.unit.unit_name,
             requested_quantity=20, issued_quantity=20,
             conversion_snapshot={"kind": "PIPE", "component_identity": str(bom_line.component_identity),

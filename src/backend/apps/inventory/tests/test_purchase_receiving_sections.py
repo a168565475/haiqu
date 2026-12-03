@@ -217,13 +217,13 @@ class AuthorizedSectionReceiptTests(ScopedActorMixin, APITestCase):
         MaterialSectionGrant.objects.create(grant=grant, sections=['HARDWARE', 'PACKAGING'])
         category, _ = ProductCategory.objects.get_or_create(category_name='包材', defaults={'item_type': 'MATERIAL'})
         material = RawMaterialInformation.objects.create(
-            material_number='SECTION-BOX', item_type='MATERIAL', category=category, unit=self.raw_material.unit,
+            item_type='MATERIAL', category=category, unit=self.raw_material.unit,
             material_name='验收纸箱', specification='验收规格',
         )
         packaging = self.purchase_line.purchase_order.lines.create(
             line_number=2, quantity_parse_status='READY', section_type_snapshot='ACCESSORY',
             section_title_snapshot='包材', category_snapshot='包材', part_name_snapshot=material.material_name,
-            raw_material_snapshot=material.material_number, source_unit_text=self.purchase_line.source_unit_text,
+            raw_material_snapshot="OLD-MATERIAL-NUMBER", source_unit_text=self.purchase_line.source_unit_text,
             supplier=self.supplier, supplier_name_snapshot=self.supplier.supplier_name, unit_price=2, amount=10,
             actual_purchase_quantity=5, calculation_snapshot={
                 'schema_version': 1, 'source': 'PRODUCTION_PURCHASE', 'raw_material_id': str(material.pk),

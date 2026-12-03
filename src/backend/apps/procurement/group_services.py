@@ -188,17 +188,6 @@ def source_issues(snapshot):
 
 
 def _save_group_line(group, number, snapshot):
-    # 历史采购允许凭已保存的原料编号精确唯一识别；绝不按品名或当前BOM猜配。
-    identity = snapshot.get("calculation_snapshot") or {}
-    if not isinstance(identity, dict):
-        identity = {}
-    if "raw_material_id" not in identity and snapshot.get("raw_material_snapshot"):
-        matches = list(RawMaterialInformation.objects.filter(
-            material_number=snapshot["raw_material_snapshot"],
-        ).values("id", "item_type", "archived_at", "unit_id")[:2])
-        if len(matches) == 1 and matches[0]["item_type"] == "MATERIAL" and matches[0]["archived_at"] is None:
-            snapshot["calculation_snapshot"] = {**identity, "raw_material_id": str(matches[0]["id"]),
-                                                 "unit_id": str(matches[0]["unit_id"])}
     return PurchaseGroupLine.objects.create(
         purchase_group=group, line_number=number,
         source_bom_line_id_snapshot=snapshot.get("source_bom_line_id_snapshot"),

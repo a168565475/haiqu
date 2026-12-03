@@ -332,7 +332,7 @@ def public_pipe_requirement_rows(task_id, product_id, *, exclude_issue_id=None):
         spec, raw = by_id[line.requirement_id], line.raw_material
         rows.append({"requirement_id": str(line.requirement_id), "stock_item_id": str(raw.pk),
             "line_type": "RAW", "section_code": "PROFILE", "stock_mode": PUBLIC_MODE,
-            "material_number": raw.material_number, "material_name": raw.material_name,
+            "material_number": raw.semi_finished_number or "", "material_name": raw.material_name,
             "specification": raw.specification, "part_names": [spec["line"].part_name] if spec["line"].part_name else [],
              "bom_attributes": bom_attribute_fields(spec["line"]),
             "color": raw.color.color_name if raw.color_id else raw.color_snapshot, "unit": "支",
@@ -439,7 +439,7 @@ def replace_public_issue_lines(issue, inputs):
                 ))
                 snapshot["public_bom_snapshot"] = _frozen_requirement_bom(raw)
             values = dict(line_type="RAW", requirement=raw, raw_material=material, unit=raw.unit,
-                material_number_snapshot=material.material_number, material_name_snapshot=material.material_name,
+                material_number_snapshot=material.semi_finished_number or "", material_name_snapshot=material.material_name,
                 specification_snapshot=material.specification, color_snapshot=_material_color(material),
                 unit_snapshot=raw.unit.unit_name, conversion_snapshot=snapshot)
         created.append(MaterialIssueLine(issue=issue, line_number=index, requested_quantity=quantity,

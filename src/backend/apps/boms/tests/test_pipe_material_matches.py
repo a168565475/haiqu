@@ -210,11 +210,15 @@ class PipeMaterialMatchApiTests(TestCase):
             with self.subTest(model=instance.__class__.__name__, field=field):
                 previous = getattr(instance, field)
                 setattr(instance, field, value)
+                if field == "item_type":
+                    instance.semi_finished_number = "PIPE-MATCH-SEMI"
                 instance.save()
                 response = self.client.get(self.endpoint, self.query)
                 self.assertEqual(response.status_code, 200, response.data)
                 self.assertEqual(response.data["data"]["candidates"], [])
                 setattr(instance, field, previous)
+                if field == "item_type":
+                    instance.semi_finished_number = None
                 instance.save()
 
     def test_invalid_query_and_permission_are_enforced(self):

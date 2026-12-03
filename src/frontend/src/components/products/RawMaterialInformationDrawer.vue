@@ -171,7 +171,7 @@ function assignMaterial(material: RawMaterialInformation, etag: string): void {
   legacyColorLabel.value = material.has_legacy_color ? material.color_name : ''
   currentEtag.value = etag
   Object.assign(form, {
-    material_number: material.material_number,
+    material_number: material.material_number ?? '',
     item_type: material.item_type,
     category: material.category,
     material_name: material.material_name,
@@ -259,7 +259,7 @@ async function save(): Promise<void> {
   if (saving.value) return
 
   const payload: RawMaterialInput = {
-    material_number: form.material_number.trim(),
+    ...(form.item_type === 'SEMI_FINISHED' ? { material_number: form.material_number.trim() } : {}),
     item_type: form.item_type,
     category: form.category,
     material_name: form.material_name.trim(),
@@ -397,6 +397,7 @@ watch(
   () => form.item_type,
   (itemType) => {
     if (suspendFormWatch) return
+    if (itemType !== 'SEMI_FINISHED') form.material_number = ''
     const selected = options.value.categories.find((item) => item.id === form.category)
     if (form.category && (!selected || selected.item_type !== itemType)) form.category = ''
     form.is_packaging_auxiliary = false
@@ -474,7 +475,7 @@ defineExpose({ hasUnsavedChanges: isDirty, confirmDiscard, canLeave })
           <section class="form-section">
             <h3>基本识别</h3>
             <div class="form-grid">
-              <ElFormItem label="品号" prop="material_number" required :error="fieldError('material_number')">
+              <ElFormItem v-if="form.item_type === 'SEMI_FINISHED'" label="半成品品号" prop="material_number" required :error="fieldError('material_number')">
                 <ElInput v-model="form.material_number" maxlength="100" placeholder="请输入唯一品号" />
               </ElFormItem>
               <ElFormItem label="类型" prop="item_type" required :error="fieldError('item_type')">

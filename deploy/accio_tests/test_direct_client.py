@@ -100,25 +100,57 @@ class DirectErpClientTest(LiveServerTestCase):
                 bind(pmc, uuid4().hex, success=False)
                 self.assertEqual(before, {p.name: p.read_bytes() for p in (root / "session").iterdir() if p.is_file()})
                 self.assertIn(self.user.username, json.dumps(run(["whoami"])))
+                product_options = request("GET", "/api/v1/products/options/")["data"]
+                item = product_options["items"][0]
+                variant = {
+                    "category": item["category_id"], "product_item": item["id"], "unit": product_options["units"][0]["id"],
+                    "product_name": "测试扶手椅", "specification": "62*62*104cm", "scale": "CUSTOM",
+                    "product_number": "QA-ACCIO-310", "product_code": "QA-CHAIR-310",
+                }
+                self.assertEqual(request("POST", "/api/v1/products/", variant, success=False)["status"], 403)
+                self.user.user_permissions.add(Permission.objects.get(codename="add_productinformation"))
+                new_product = request("POST", "/api/v1/products/", variant)
+                self.assertEqual(new_product["status"], 201)
+                saved_product = request("GET", f"/api/v1/products/{new_product['data']['id']}/")["data"]
+                self.assertEqual({key: saved_product[key] for key in variant}, variant)
+                self.assertEqual(request("POST", "/api/v1/products/", variant, success=False)["status"], 400)
+                self.assertEqual(request("GET", "/api/v1/products/?q=QA-CHAIR-310")["data"], [saved_product])
                 opts = request("GET", "/api/v1/production-tasks/options/?scope=full")["data"]
                 currency = next(x["id"] for x in opts["currencies"] if x["code"] == "CNY")
                 salesperson = next(x["id"] for x in opts["salespeople"] if x["employee_code"] == self.employee.employee_code)
                 follower = next(x["id"] for x in opts["employees"] if x["employee_code"] == self.follower.employee_code)
-                raw_material = RawMaterialInformation.objects.filter(category__category_name="五金", category__status="ACTIVE",
-                     category__archived_at__isnull=True, archived_at__isnull=True, item_type="MATERIAL").select_related("unit").first()
+                raw_options = request("GET", "/api/v1/raw-materials/options/")["data"]
+                hardware = next(c for c in raw_options["categories"] if c["item_type"] == "MATERIAL" and c["category_name"] == "五金")
+                unit = next(u for u in raw_options["units"] if u["unit_name"] == "个")
+                warehouse = raw_options["warehouses"][0]
+                material = {
+                    "item_type": "MATERIAL", "category": hardware["id"], "unit": unit["id"],
+                    "material_name": "测试螺母", "specification": "M6",
+                    "material": "铁", "warehouse_number": warehouse["warehouse_number"], "warehouse_name": warehouse["warehouse_name"],
+                }
+                self.assertEqual(request("POST", "/api/v1/raw-materials/", material, success=False)["status"], 403)
+                self.user.user_permissions.add(Permission.objects.get(codename="add_rawmaterialinformation"))
+                created_material = request("POST", "/api/v1/raw-materials/", material)
+                self.assertEqual(created_material["status"], 201)
+                self.assertNotIn("material_number", created_material["data"])
+                material_id = created_material["data"]["id"]
+                saved_material = request("GET", f"/api/v1/raw-materials/{material_id}/")["data"]
+                self.assertNotIn("material_number", saved_material)
+                self.assertEqual({key: saved_material[key] for key in material}, material)
+                self.assertTrue(RawMaterialInformation.objects.filter(pk=material_id, item_type="MATERIAL").exists())
                 excel = root / "测试源表.xlsx"
                 book = Workbook()
                 book.active.title = "生产任务"
                 book.active.append(["任务单号", "订单数量", "颜色"])
                 book.active.append(["HT-98765419-1", 120, "蓝色"])
                 materials = book.create_sheet("用料")
-                materials.append(["物料编码", "单件用量"])
-                materials.append([raw_material.material_number, 2])
+                materials.append(["物料名称", "单件用量"])
+                materials.append([saved_material["material_name"], 2])
                 book.save(excel)
                 book.close()
                 book = load_workbook(excel, read_only=True, data_only=True)
                 task_no, quantity, color = next(book["生产任务"].iter_rows(min_row=2, values_only=True))
-                material_no, consumption = next(book["用料"].iter_rows(min_row=2, values_only=True))
+                material_name, consumption = next(book["用料"].iter_rows(min_row=2, values_only=True))
                 book.close()
                 task_no = re.sub(r"^HT-(?=[0-9])", "HT", task_no)
                 self.assertEqual(request("GET", "/api/v1/production-tasks/?search="+task_no)["data"], [])
@@ -157,11 +189,12 @@ class DirectErpClientTest(LiveServerTestCase):
                 self.assertEqual(valid_preview["file_name"], reference.name)
                 self.assertEqual(valid_preview["sheet_name"], "BOM数据")
                 self.assertGreater(valid_preview["line_count"],0)
-                candidates = request("GET","/api/v1/boms/hardware-materials/?"+urlencode({"q":material_no}))["data"]
-                mat, = [r for r in candidates if r["material_number"] == material_no]
-                raw_rows = request("GET", "/api/v1/raw-materials/?" + urlencode({"item_type": "MATERIAL", "q": material_no}))["data"]
-                raw, = [r for r in raw_rows if r["material_number"] == material_no]
-                self.assertEqual(raw["id"], mat["id"])
+                candidates = request("GET", "/api/v1/boms/hardware-materials/?" + urlencode({"q": material_name}))["data"]
+                mat, = [row for row in candidates if row["id"] == material_id]
+                raw_rows = request("GET", "/api/v1/raw-materials/?" + urlencode({"item_type": "MATERIAL", "q": material_name}))["data"]
+                raw, = [row for row in raw_rows if row["id"] == material_id]
+                self.assertNotIn("material_number", raw)
+                self.assertEqual(raw["material_name"], mat["material_name"])
                 # Lose the response after ERP has committed the real write.
                 responses = []
                 receive = http.client.HTTPConnection.getresponse
@@ -188,6 +221,7 @@ class DirectErpClientTest(LiveServerTestCase):
                 catalog_detail = request("GET", f"/api/v1/product-catalog/{catalog_row['id']}/")["data"]
                 choices = request("GET", "/api/v1/product-catalog/selection-options/")["data"]["products"]
                 selected, = [p for p in choices if p["id"] == catalog_detail["id"]]
+                self.assertEqual(catalog_detail["catalog_version"], selected["catalog_version"])
                 selected_color, = [c for c in selected["colors"] if c["value"] == color]
                 product_review = {"product_catalog_id": selected["id"], "product_selection": {
                     "catalog_version": selected["catalog_version"], "color_id": selected_color["id"], "material": selected["materials"][0]}}
@@ -217,7 +251,7 @@ class DirectErpClientTest(LiveServerTestCase):
                 self.assertEqual(detail["status"],"PENDING_CONFIRMATION")
                 self.assertTrue(detail["product_information_confirmed"])
                 line, = [line for section in detail["sections"] for line in section["lines"]]
-                self.assertEqual(line["source_inventory_material_id"],mat["id"])
+                self.assertEqual(line["source_inventory_material_id"], material_id)
                 self.assertEqual(Decimal(line["unit_consumption"]),Decimal(2))
                 self.assertEqual(ProductionTask.objects.filter(task_number=task_no).count(),1)
                 self.assertEqual(BomLine.objects.count(),1)

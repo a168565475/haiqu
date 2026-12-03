@@ -276,7 +276,7 @@ function withPendingMaterials(target: RawMaterialTarget, candidates: BomHardware
   const query = keyword.trim().toLocaleLowerCase('zh-CN')
   const pending = Object.values(pendingRawMaterials.value).filter(item => item.target === target).map(item => item.candidate)
     .filter(item => (!materialName || item.material_name === materialName)
-      && (!query || [item.material_number, item.material_name, item.specification, item.material, item.color_name].some(value => value.toLocaleLowerCase('zh-CN').includes(query))))
+      && (!query || [item.material_number, item.material_name, item.specification, item.material, item.color_name].some(value => value?.toLocaleLowerCase('zh-CN').includes(query))))
   return [...pending, ...candidates]
 }
 
@@ -715,9 +715,7 @@ function hardwareLine(item: BomHardwareMaterial): BomLineInput {
     part_name: item.material_name,
     material: item.material,
     specification: item.specification,
-    raw_material: item.material_number,
     source_raw_material_id: pendingRawMaterials.value[item.id] ? null : item.id,
-    hardware_material_number: item.material_number,
     hardware_color: item.color_name,
     hardware_flow_unit: item.flow_unit,
     unit_material_weight_kg: item.weight_kg,
@@ -734,7 +732,8 @@ function openHardwareCreate() {
 
 async function stageRawMaterial(target: RawMaterialTarget, payload: RawMaterialInput, display: Pick<RawMaterialInformation, 'category_name' | 'unit_name' | 'unit_code' | 'color_name'>) {
   const candidate: BomHardwareMaterial = {
-    id: createDraftKey(), material_number: payload.material_number, item_type: payload.item_type,
+    id: createDraftKey(), item_type: payload.item_type,
+    ...(payload.item_type === 'SEMI_FINISHED' ? { material_number: payload.material_number } : {}),
     item_type_display: payload.item_type === 'SEMI_FINISHED' ? '半成品' : '材料',
     material_name: payload.material_name, material: payload.material, specification: payload.specification,
     weight_kg: '', flow_unit: '', number_value: '', ...display,
@@ -822,9 +821,7 @@ function plasticLine(item: BomPlasticMaterial): BomLineInput {
     part_name: item.material_name,
     material: item.material,
     specification: item.specification,
-    raw_material: item.material_number,
     source_raw_material_id: pendingRawMaterials.value[item.id] ? null : item.id,
-    plastic_material_number: item.material_number,
     plastic_color: item.color_name,
   }
 }
@@ -852,9 +849,7 @@ function packagingLine(item: BomPackagingMaterial): BomLineInput {
     part_name: item.material_name,
     material: item.material,
     specification: item.specification,
-    raw_material: item.material_number,
     source_packaging_material_id: pendingRawMaterials.value[item.id] ? null : item.id,
-    packaging_material_number: item.material_number,
     packaging_color: item.color_name,
     units_per_box: '',
   }
@@ -886,9 +881,9 @@ function cuttingLine(item: BomSemiFinishedMaterial): BomLineInput {
     part_name: item.material_name,
     material: item.material,
     specification: item.specification,
-    raw_material: item.material_number,
+    raw_material: item.material_number ?? '',
     source_cutting_material_id: pendingRawMaterials.value[item.id] ? null : item.id,
-    cutting_material_number: item.material_number,
+    cutting_material_number: item.material_number ?? '',
     cutting_item_type: item.item_type,
     cutting_item_type_display: item.item_type_display,
     cutting_category: item.category_name,

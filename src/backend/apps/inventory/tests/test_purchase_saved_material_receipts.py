@@ -26,7 +26,7 @@ class PurchaseSavedMaterialReceiptsTests(APITestCase):
     def setUp(self):
         inventory_fixture.MaterialInventoryApiTests.setUp(self)
         inventory_fixture.MaterialInventoryApiTests.use_general_material(self)
-        self.purchase_line.raw_material_snapshot = self.raw_material.material_number
+        self.purchase_line.raw_material_snapshot = "MAT-INV-TEST-001"
         self.purchase_line.calculation_snapshot = {
             'schema_version': 1, 'source': 'PRODUCTION_PURCHASE',
             'raw_material_id': str(self.raw_material.pk), 'unit_id': str(self.raw_material.unit_id),
@@ -35,7 +35,7 @@ class PurchaseSavedMaterialReceiptsTests(APITestCase):
 
     def change_bom_material(self):
         other = RawMaterialInformation.objects.create(
-            material_number='SAVED-RECEIPT-OTHER', item_type='MATERIAL',
+            item_type='MATERIAL',
             category=self.raw_material.category, material_name='另一种材料',
             specification='另一种规格', unit=self.raw_material.unit,
             warehouse_number='CKM01', warehouse_name='测试材料仓',
@@ -60,12 +60,12 @@ class PurchaseSavedMaterialReceiptsTests(APITestCase):
         for number, (section, label) in enumerate(descriptions, 2):
             category, _ = ProductCategory.objects.get_or_create(category_name=label, defaults={'item_type': 'MATERIAL'})
             raw = RawMaterialInformation.objects.create(
-                material_number=f'WH-SECTION-{number}', item_type='MATERIAL', category=category,
+                item_type='MATERIAL', category=category,
                 unit=self.raw_material.unit, material_name=f'{label}样料{number}', specification='原规格')
             line = order.lines.create(
                 line_number=number, quantity_parse_status='READY', section_type_snapshot='ACCESSORY',
                 section_title_snapshot=label, category_snapshot=label, part_name_snapshot=raw.material_name,
-                raw_material_snapshot=raw.material_number, source_unit_text=self.purchase_line.source_unit_text,
+                raw_material_snapshot="HISTORICAL-RAW", source_unit_text=self.purchase_line.source_unit_text,
                 supplier=self.supplier, supplier_name_snapshot=self.supplier.supplier_name, unit_price=2, amount=20,
                 actual_purchase_quantity=10, calculation_snapshot={
                     'schema_version': 1, 'source': 'PRODUCTION_PURCHASE',
@@ -117,7 +117,7 @@ class PurchaseSavedMaterialReceiptsTests(APITestCase):
         self.assertEqual(response.status_code, 201, response.data)
         line = MaterialInboundLine.objects.get(inbound_id=response.data['data']['id'])
         self.assertEqual(line.raw_material_information_id, self.raw_material.pk)
-        self.assertEqual(line.raw_material_snapshot, self.raw_material.material_number)
+        self.assertEqual(line.raw_material_snapshot, "MAT-INV-TEST-001")
         confirmed = self.confirm_quality(response)
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         movement = MaterialStockMovement.objects.get(source_line_id=line.pk)
@@ -310,20 +310,20 @@ class PurchaseSavedMaterialReceiptsTests(APITestCase):
         self.assertEqual([Decimal(row['actual_quantity']) for row in ledger.data['data']], [Decimal('3')])
         self.assertEqual(self.client.get(url, {'direction': 'OUT', 'section': 'HARDWARE'}).data['total'], 0)
 
-    def test_legacy_saved_material_number_works_without_bom(self):
+    def test_migrated_legacy_purchase_works_without_bom(self):
         PurchaseOrderLine.objects.filter(pk=self.purchase_line.pk).update(
-            calculation_snapshot={}, bom_line=None, bom=None, part_name_snapshot='部件名称与原料名称不同')
+            bom_line=None, bom=None, part_name_snapshot='部件名称与原料名称不同')
         response = self.receive()
         self.assertEqual(response.status_code, 201, response.data)
         line = MaterialInboundLine.objects.get(inbound_id=response.data['data']['id'])
         self.assertEqual(line.raw_material_information_id, self.raw_material.pk)
         self.assertEqual(self.confirm_quality(response).status_code, 200)
 
-    def test_legacy_quality_uses_purchase_number_without_bom(self):
+    def test_legacy_quality_uses_saved_material_id_without_bom(self):
         response = self.receive()
         self.assertEqual(response.status_code, 201, response.data)
         MaterialInboundLine.objects.filter(inbound_id=response.data['data']['id']).update(raw_material_information=None)
-        PurchaseOrderLine.objects.filter(pk=self.purchase_line.pk).update(calculation_snapshot={}, bom_line=None, bom=None)
+        PurchaseOrderLine.objects.filter(pk=self.purchase_line.pk).update(bom_line=None, bom=None)
         confirmed = self.confirm_quality(response)
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         self.assertEqual(MaterialInboundLine.objects.get().raw_material_information_id, self.raw_material.pk)
@@ -374,13 +374,12 @@ class PurchaseSavedMaterialReceiptsTests(APITestCase):
         self.assertEqual((movement.direction, movement.quantity), ('IN', Decimal('4.2500')))
         self.assertFalse(PurchaseReturn.objects.exists())
 
-    def test_stock_lookup_uses_saved_purchase_number_and_returns_none_when_missing(self):
+    def test_stock_lookup_uses_saved_purchase_id_and_returns_none_when_missing(self):
         from ..stock_services import inbound_line_material
         self.change_bom_material()
-        self.purchase_line.calculation_snapshot = {}
         line = MaterialInboundLine(purchase_order_line=self.purchase_line)
         self.assertEqual(inbound_line_material(line).pk, self.raw_material.pk)
-        self.purchase_line.raw_material_snapshot = ''
+        self.purchase_line.calculation_snapshot = {}
         self.assertIsNone(inbound_line_material(line))
 
     def test_stock_lookup_reuses_other_frozen_receipt_without_writing_legacy_row(self):

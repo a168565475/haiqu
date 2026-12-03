@@ -28,7 +28,7 @@ const fixtures = vi.hoisted(() => {
   }
   const fabricMaterial = {
     id: 'fabric-material-1', material_name: '加密尼龙', status: 'ACTIVE', sort_order: 1,
-    inventory_raw_material: null, inventory_material_number: null, inventory_material_name: null,
+    inventory_raw_material: null, inventory_material_name: null,
     inventory_material_unit: null,
     description: '', created_at: '2026-08-31T00:00:00Z', updated_at: '2026-08-31T00:00:00Z', archived_at: null,
   }
@@ -80,7 +80,7 @@ const fixtures = vi.hoisted(() => {
   }
   const accessoryMaterial = {
     id: 'accessory-material-1', material_name: '橡胶', status: 'ACTIVE', sort_order: 1,
-    inventory_raw_material: null, inventory_material_number: null, inventory_material_name: null,
+    inventory_raw_material: null, inventory_material_name: null,
     inventory_material_unit: null,
     description: '', created_at: '2026-08-31T00:00:00Z', updated_at: '2026-08-31T00:00:00Z', archived_at: null,
   }

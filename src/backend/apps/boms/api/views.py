@@ -71,6 +71,7 @@ from .serializers import (
     BomFabricSpecificationOptionSerializer,
     BomFabricWidthOptionSerializer,
     BomHardwareMaterialSerializer,
+    BomSemiFinishedMaterialSerializer,
     BomPipeMaterialMatchQuerySerializer,
     BomPipeMaterialMatchResponseSerializer,
     BomPipeMaterialMatchResultSerializer,
@@ -95,7 +96,7 @@ RAW_MATERIAL_LIST_PARAMETERS = [
         name="q",
         type=str,
         required=False,
-        description="按品号、品名、材质、颜色或规格模糊搜索，最长 100 个字符。",
+        description="按品名、材质、颜色或规格搜索；半成品还可按品号搜索，最长 100 个字符。",
     ),
     OpenApiParameter(
         name="material_name",
@@ -545,17 +546,24 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         if material_name:
             queryset = queryset.filter(material_name=material_name)
         if keyword:
-            queryset = queryset.filter(
-                Q(material_number__icontains=keyword)
-                | Q(material_name__icontains=keyword)
+            search = (
+                Q(material_name__icontains=keyword)
                 | Q(material__icontains=keyword)
                 | Q(color__color_name__icontains=keyword)
                 | Q(color_snapshot__icontains=keyword)
                 | Q(specification__icontains=keyword)
             )
-        queryset = queryset.order_by("material_number", "id")
+            if item_type == ProductItemType.SEMI_FINISHED:
+                search |= Q(semi_finished_number__icontains=keyword)
+            queryset = queryset.filter(search)
+        if item_type == ProductItemType.SEMI_FINISHED:
+            queryset = queryset.order_by("semi_finished_number", "id")
+            serializer_class = BomSemiFinishedMaterialSerializer
+        else:
+            queryset = queryset.order_by("material_name", "specification", "id")
+            serializer_class = BomHardwareMaterialSerializer
         page = self.paginate_queryset(queryset)
-        serializer = BomHardwareMaterialSerializer(page, many=True)
+        serializer = serializer_class(page, many=True)
         return self.get_paginated_response(serializer.data)
 
     def _raw_material_groups_response(self, *, item_type, category_name=None):
@@ -693,7 +701,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             category_name="包材",
         )
 
-    @extend_schema(parameters=RAW_MATERIAL_LIST_PARAMETERS, responses=BomHardwareMaterialSerializer(many=True))
+    @extend_schema(parameters=RAW_MATERIAL_LIST_PARAMETERS, responses=BomSemiFinishedMaterialSerializer(many=True))
     @action(detail=False, methods=["get"], url_path="semi-finished-materials")
     def semi_finished_materials(self, request):
         return self._raw_material_list_response(

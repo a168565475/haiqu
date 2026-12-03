@@ -1,13 +1,15 @@
 """在旧表结构写入隔离夹具，验证总单迁移不改写既有履约记录。"""
 from contextlib import contextmanager
 from datetime import timedelta
+from importlib import import_module
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
 from django.apps import apps
-from django.db import connection
+from django.db import connection, models
 from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.loader import MigrationLoader
 from django.test import TransactionTestCase
 from django.utils import timezone
 
@@ -15,6 +17,19 @@ from apps.core.api.concurrency import etag_for_instance
 from apps.procurement.tests import test_purchase_order_api as fixtures
 
 from .group_test_fixtures import ensure_group_test_reference_data
+
+
+class PurchaseGroupsMigrationLoader(MigrationLoader):
+    # 本组专测旧 0025。保留真实的历史模型，避免试图回退后来不可逆的原料品号删除。
+    def load_disk(self):
+        super().load_disk()
+        self.disk_migrations.pop(("products", "0005_semi_finished_number"))
+
+
+def purchase_group_executor():
+    executor = MigrationExecutor(connection)
+    executor.loader = PurchaseGroupsMigrationLoader(connection)
+    return executor
 
 
 class PurchaseGroupLegacyMigrationTests(TransactionTestCase):
@@ -30,20 +45,41 @@ class PurchaseGroupLegacyMigrationTests(TransactionTestCase):
         self.bom, self.bom_line = self.make_bom(
             self.product_line, section_type="ACCESSORY", budget_quantity="999",
         )
+        # 在独占测试表补旧版档案列，只给需要验证的旧单赋实际测试品号。
+        old_materials = purchase_group_executor().loader.project_state().apps.get_model("products", "RawMaterialInformation")
+        old_number = models.CharField(max_length=100, null=True)
+        old_number.set_attributes_from_name("material_number")
+        with connection.schema_editor() as editor:
+            editor.add_field(old_materials, old_number)
+        self.addCleanup(self.remove_legacy_number, old_materials, old_number)
+        self.legacy_material_number = "GROUP-MIGRATION-OLD-NUMBER"
+        old_materials.objects.filter(pk=self.inventory_material.pk).update(material_number=self.legacy_material_number)
         self.saved_at = timezone.now() - timedelta(days=30)
+
+    def remove_legacy_number(self, model, field):
+        with connection.schema_editor() as editor:
+            editor.remove_field(model, field)
 
     @contextmanager
     def legacy_schema(self):
-        executor = MigrationExecutor(connection)
+        executor = purchase_group_executor()
         final_targets = executor.loader.graph.leaf_nodes()
-        old_targets = [node for node in final_targets if node[0] != "procurement"]
-        old_targets.append(("procurement", "0023_purchase_orders_per_product"))
         try:
-            executor.migrate(old_targets)
-            yield executor.loader.project_state(old_targets).apps
+            executor.migrate([("procurement", "0023_purchase_orders_per_product")])
+            # 最新财务和库存迁移依赖较新的采购表；使用实际已应用节点还原此时的夹具模型。
+            history = purchase_group_executor().loader
+            applied = history.applied_migrations.keys() & history.graph.nodes.keys()
+            yield history.project_state(list(applied)).apps
         finally:
             # 即使断言失败也恢复测试库结构，避免影响随后串行执行的其他测试。
-            MigrationExecutor(connection).migrate(final_targets)
+            purchase_group_executor().migrate(final_targets)
+
+    def reverse_group_guard(self, migration_name, operation):
+        # 在历史模型上单独运行真实反向操作，保留后续版本以便继续执行现行收货和补单接口。
+        registry = purchase_group_executor().loader.project_state([("procurement", migration_name)]).apps
+        migration = import_module(f"apps.procurement.migrations.{migration_name}")
+        with connection.schema_editor() as editor:
+            getattr(migration, operation)(registry, editor)
 
     def make_order(self, old_apps, number="CGDD2026092901", **overrides):
         values = {
@@ -72,7 +108,7 @@ class PurchaseGroupLegacyMigrationTests(TransactionTestCase):
             "product_number_snapshot": "LEGACY-PRODUCT", "product_name_snapshot": "历史产品名称",
             "section_type_snapshot": "ACCESSORY", "section_title_snapshot": "配件类",
             "part_name_snapshot": "不同于库存主档品名的部件", "specification_snapshot": "保存时规格",
-            "raw_material_snapshot": self.inventory_material.material_number,
+            "raw_material_snapshot": self.legacy_material_number,
             "material_attributes_snapshot": {"color": "保存时颜色"}, "calculation_snapshot": {},
             "required_quantity": Decimal("100"), "source_quantity_field": "budget_quantity",
             "source_quantity_text": "100", "source_unit_text": "PCS", "quantity_parse_status": "READY",
@@ -98,7 +134,11 @@ class PurchaseGroupLegacyMigrationTests(TransactionTestCase):
     def assert_saved_rows_unchanged(self, rows, registry=apps):
         for app_label, model_name, pk, before in rows:
             with self.subTest(model=model_name, pk=pk):
-                after = registry.get_model(app_label, model_name).objects.values(*before).get(pk=pk)
+                model = registry.get_model(app_label, model_name)
+                if app_label == "procurement" and model_name == "purchaseorder" and registry is apps:
+                    # 0034 专门删除了已邮寄字段，仅在仍有该列的历史版本核对它。
+                    before = {key: value for key, value in before.items() if key != "is_mailed"}
+                after = model.objects.values(*before).get(pk=pk)
                 self.assertEqual(after, before)
 
     def make_fulfilment(self, old_apps, order, line):
@@ -172,7 +212,7 @@ class PurchaseGroupLegacyMigrationTests(TransactionTestCase):
 
         with self.legacy_schema() as old_apps:
             order = self.make_order(old_apps)
-            line = self.make_line(old_apps, order)
+            line = self.make_line(old_apps, order, category_snapshot="五金")
             saved = self.make_fulfilment(old_apps, order, line)
 
         self.assert_saved_rows_unchanged(saved)
@@ -189,6 +229,18 @@ class PurchaseGroupLegacyMigrationTests(TransactionTestCase):
         self.assertEqual(source.source_snapshot["calculation_snapshot"]["raw_material_id"], str(self.inventory_material.pk))
         self.assertEqual(source.compatibility_issues, [])
         self.assertEqual(old_line.calculation_snapshot, {})
+        # 0025 保留旧行原貌；独立运行 0005 的身份迁移后，仅新增原料和单位 UUID。
+        migration = import_module("apps.products.migrations.0005_semi_finished_number")
+        old_apps = purchase_group_executor().loader.project_state().apps
+        with connection.schema_editor() as editor:
+            migration.preserve_purchase_material_links(old_apps, editor)
+        old_line.refresh_from_db()
+        self.assertEqual(old_line.calculation_snapshot, {
+            "raw_material_id": str(self.inventory_material.pk), "unit_id": str(self.inventory_material.unit_id),
+        })
+        for app, model, pk, before in saved:
+            if (app, model, pk) == ("procurement", "purchaseorderline", old_line.pk):
+                before["calculation_snapshot"] = old_line.calculation_snapshot
         self.assertEqual(resolve_purchase_material(old_line).pk, self.inventory_material.pk)
         validate_pipe_purchase_source(old_line)
 
@@ -211,11 +263,14 @@ class PurchaseGroupLegacyMigrationTests(TransactionTestCase):
         self.assertEqual(batch.lines.get().required_quantity, Decimal("100"))
         self.assertEqual(batch.lines.get().calculation_snapshot["raw_material_id"], str(self.inventory_material.pk))
         self.assert_saved_rows_unchanged(saved)
+        # 草稿补单只增加计划采购量；已下单、收货进度和旧单归属仍完全相同。
+        self.assertEqual(progress["lines"][0]["planned_purchase_quantity"], Decimal("120"))
+        progress["lines"][0]["planned_purchase_quantity"] = Decimal("150")
         self.assertEqual(purchase_group_progress(PurchaseGroup.objects.get(pk=group.pk)), progress)
 
         # 新批次已有独立身份后，回退必须失败，不能静默删除归属或履约。
         with self.assertRaisesRegex(RuntimeError, "不能自动回退"):
-            MigrationExecutor(connection).migrate([("procurement", "0024_purchase_groups")])
+            self.reverse_group_guard("0025_link_legacy_purchase_groups", "backwards")
         self.assertTrue(PurchaseOrder.objects.filter(pk=batch.pk, purchase_group_id=group.pk).exists())
         self.assert_saved_rows_unchanged(saved)
 
@@ -268,7 +323,7 @@ class PurchaseGroupLegacyMigrationTests(TransactionTestCase):
                          Decimal("95"))
         self.assert_saved_rows_unchanged([row for row in saved if row[1] != "materialstockbalance"])
         old_line.refresh_from_db()
-        self.assertEqual(old_line.calculation_snapshot, {})
+        self.assertEqual(old_line.calculation_snapshot["raw_material_id"], str(self.inventory_material.pk))
 
     def test_forward_marks_unresolved_history_unknown_without_guessing_identity(self):
         from apps.procurement.group_selectors import purchase_group_progress
@@ -423,21 +478,17 @@ class PurchaseGroupLegacyMigrationTests(TransactionTestCase):
             line = self.make_line(old_apps, order)
             saved = self.saved_rows(order, line)
         group = PurchaseOrder.objects.get(pk=order.pk).purchase_group
-        final_targets = MigrationExecutor(connection).loader.graph.leaf_nodes()
-        try:
-            MigrationExecutor(connection).migrate([("procurement", "0024_purchase_groups")])
-            self.assert_saved_rows_unchanged(saved)
-            batch, created = create_purchase_batch(
-                group_id=group.pk, allowed_task_ids=[self.task.pk], actor_employee=self.employee,
-                request=SimpleNamespace(headers={"If-Match": etag_for_instance(group)}, META={}),
-                validated_data={"request_id": uuid4(), "batch_type": "NORMAL", "currency_id": self.cny.pk,
-                                "lines": [{"purchase_group_line_id": group.lines.get().pk,
-                                           "actual_purchase_quantity": Decimal("1"), "unit_price": Decimal("2")}]},
-            )
-            self.assertTrue(created)
-            with self.assertRaisesRegex(RuntimeError, "不能自动回退"):
-                MigrationExecutor(connection).migrate([("procurement", "0023_purchase_orders_per_product")])
-            self.assertTrue(PurchaseOrder.objects.filter(pk=batch.pk, purchase_group_id=group.pk, batch_number=2).exists())
-            self.assert_saved_rows_unchanged(saved)
-        finally:
-            MigrationExecutor(connection).migrate(final_targets)
+        self.reverse_group_guard("0025_link_legacy_purchase_groups", "backwards")
+        self.assert_saved_rows_unchanged(saved)
+        batch, created = create_purchase_batch(
+            group_id=group.pk, allowed_task_ids=[self.task.pk], actor_employee=self.employee,
+            request=SimpleNamespace(headers={"If-Match": etag_for_instance(group)}, META={}),
+            validated_data={"request_id": uuid4(), "batch_type": "NORMAL", "currency_id": self.cny.pk,
+                            "lines": [{"purchase_group_line_id": group.lines.get().pk,
+                                       "actual_purchase_quantity": Decimal("1"), "unit_price": Decimal("2")}]},
+        )
+        self.assertTrue(created)
+        with self.assertRaisesRegex(RuntimeError, "不能自动回退"):
+            self.reverse_group_guard("0024_purchase_groups", "guard_schema_rollback")
+        self.assertTrue(PurchaseOrder.objects.filter(pk=batch.pk, purchase_group_id=group.pk, batch_number=2).exists())
+        self.assert_saved_rows_unchanged(saved)

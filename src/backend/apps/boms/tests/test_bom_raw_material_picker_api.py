@@ -44,14 +44,14 @@ class BomRawMaterialPickerApiTests(APITestCase):
     def create_raw_material(
         self,
         *,
-        material_number,
+        semi_finished_number=None,
         material_name,
         category,
         number_value="",
         archived_at=None,
     ):
         return RawMaterialInformation.objects.create(
-            material_number=material_number,
+            semi_finished_number=semi_finished_number,
             item_type=category.item_type,
             category=category,
             material_name=material_name,
@@ -69,24 +69,20 @@ class BomRawMaterialPickerApiTests(APITestCase):
         packaging = self.category("MATERIAL", "包材")
         exact_name = "选择器包材分组QZ9"
         first = self.create_raw_material(
-            material_number="BOM-PACK-QZ9-001",
             material_name=exact_name,
             category=packaging,
             number_value="24",
         )
         second = self.create_raw_material(
-            material_number="BOM-PACK-QZ9-002",
             material_name=exact_name,
             category=packaging,
             number_value="36",
         )
         fuzzy_only = self.create_raw_material(
-            material_number="BOM-PACK-QZ9-003",
             material_name=f"{exact_name}扩展",
             category=packaging,
         )
         self.create_raw_material(
-            material_number="BOM-PACK-QZ9-004",
             material_name=exact_name,
             category=packaging,
             archived_at=timezone.now(),
@@ -153,7 +149,7 @@ class BomRawMaterialPickerApiTests(APITestCase):
         ]
         created = [
             self.create_raw_material(
-                material_number=f"BOM-SEMI-QX8-{index}",
+                semi_finished_number=f"BOM-SEMI-QX8-{index}",
                 material_name=shared_name,
                 category=category,
             )
@@ -169,6 +165,7 @@ class BomRawMaterialPickerApiTests(APITestCase):
             {item["category_name"] for item in listed.data["data"]},
             {"喷塑五金", "喷塑管材", "委外布面"},
         )
+        self.assertEqual({item["material_number"] for item in listed.data["data"]}, {row.semi_finished_number for row in created})
         self.assertEqual({item["item_type"] for item in listed.data["data"]}, {"SEMI_FINISHED"})
         self.assertEqual({item["item_type_display"] for item in listed.data["data"]}, {"半成品"})
         self.assertEqual(
@@ -189,7 +186,7 @@ class BomRawMaterialPickerApiTests(APITestCase):
         outsourced_fabric = self.category("SEMI_FINISHED", "委外布面")
         for index, category in enumerate((spray_hardware, spray_tube, outsourced_fabric), start=1):
             self.create_raw_material(
-                material_number=f"BOM-SEMI-QW7-{index}",
+                semi_finished_number=f"BOM-SEMI-QW7-{index}",
                 material_name=shared_name,
                 category=category,
             )

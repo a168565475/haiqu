@@ -202,7 +202,7 @@ async function submit(): Promise<void> {
   }
 
   const payload: RawMaterialInput = {
-    material_number: form.material_number.trim(),
+    ...(props.itemType === 'SEMI_FINISHED' ? { material_number: form.material_number.trim() } : {}),
     item_type: props.itemType || 'MATERIAL',
     category: selectedCategoryId,
     material_name: form.material_name.trim(),
@@ -334,7 +334,7 @@ watch(
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="品号" prop="material_number" required>
+        <el-form-item v-if="itemType === 'SEMI_FINISHED'" label="半成品品号" prop="material_number" required>
           <el-input v-model="form.material_number" :aria-label="`${subjectLabel || categoryName || '原料'}品号`" maxlength="100" placeholder="请输入唯一品号" />
         </el-form-item>
         <el-form-item label="品名" prop="material_name" required>

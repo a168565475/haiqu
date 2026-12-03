@@ -472,9 +472,9 @@ class UnrelatedMaterialOutsourcingTests(StockLimitedApiMixin, outsourcing_fixtur
             craft_type_snapshot="INTERNAL", craft_name_snapshot=craft.name, plan_category="METAL")
         unit, _ = ProductionUnit.objects.get_or_create(unit_name="个", defaults={"unit_code": "U3-EACH"})
         category, _ = ProductCategory.objects.get_or_create(category_name="五金", defaults={"item_type": "MATERIAL"})
-        self.raw_a = RawMaterialInformation.objects.create(material_number="U3-OUT-A", item_type="MATERIAL",
+        self.raw_a = RawMaterialInformation.objects.create(item_type="MATERIAL",
             category=category, material_name="已超领材料A", specification="A", unit=unit)
-        self.raw_b = RawMaterialInformation.objects.create(material_number="U3-OUT-B", item_type="MATERIAL",
+        self.raw_b = RawMaterialInformation.objects.create(item_type="MATERIAL",
             category=category, material_name="未超领材料B", specification="B", unit=unit)
         self.f.hardware.raw_values = {"source_inventory_material_id": str(self.raw_b.pk)}
         self.f.hardware.save(update_fields=["raw_values", "updated_at"])

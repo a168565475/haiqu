@@ -436,7 +436,7 @@ class RawMaterialInformationViewSet(
         keyword = self.request.query_params.get("q", "").strip()
         if keyword:
             queryset = queryset.filter(
-                Q(material_number__icontains=keyword)
+                Q(semi_finished_number__icontains=keyword)
                 | Q(material_name__icontains=keyword)
                 | Q(specification__icontains=keyword)
                 | Q(color_snapshot__icontains=keyword)
@@ -463,7 +463,8 @@ class RawMaterialInformationViewSet(
         if warehouse_number:
             queryset = queryset.filter(warehouse_number=warehouse_number)
 
-        ordering = self.request.query_params.get("ordering", "material_number").strip()
+        default_ordering = "material_number" if item_type == ProductItemType.SEMI_FINISHED else "material_name"
+        ordering = self.request.query_params.get("ordering", default_ordering).strip()
         descending = ordering.startswith("-")
         ordering_key = ordering[1:] if descending else ordering
         allowed_ordering = {
@@ -536,7 +537,7 @@ class RawMaterialInformationViewSet(
             ),
         )
         text_ordering = {
-            "material_number": "material_number",
+            "material_number": "semi_finished_number",
             "item_type": "item_type",
             "category_name": "category__category_name",
             "material_name": "material_name",
@@ -576,7 +577,7 @@ class RawMaterialInformationViewSet(
                 type=str,
                 location=OpenApiParameter.QUERY,
                 description=(
-                    "排序字段。支持 material_number、item_type、category_name、"
+                    "排序字段。支持 material_number（半成品品号）、item_type、category_name、"
                     "material_name、specification、unit_name、color_name、warehouse、"
                     "is_packaging_auxiliary、box_shape、updated_at；前缀 - 表示降序。"
                 ),
@@ -612,7 +613,9 @@ class RawMaterialInformationViewSet(
                     request=request,
                 )
         except IntegrityError as exc:
-            raise ValidationError({"detail": "品号已存在。"}) from exc
+            if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) != "semi_finished_new_number_uniq":
+                raise
+            raise ValidationError({"material_number": "半成品品号已存在。"}) from exc
         return self.response_with_etag(instance, status.HTTP_201_CREATED)
 
     def _update(self, request, *, partial):
@@ -636,7 +639,9 @@ class RawMaterialInformationViewSet(
                     request=request,
                 )
         except IntegrityError as exc:
-            raise ValidationError({"detail": "品号已存在。"}) from exc
+            if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) != "semi_finished_new_number_uniq":
+                raise
+            raise ValidationError({"material_number": "半成品品号已存在。"}) from exc
         return self.response_with_etag(instance)
 
     def update(self, request, *args, **kwargs):

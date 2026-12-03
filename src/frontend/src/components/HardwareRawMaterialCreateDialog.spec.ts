@@ -14,7 +14,7 @@ async function open(stageMaterial?: (payload: unknown, display: unknown) => void
   const wrapper = shallowMount(HardwareRawMaterialCreateDialog, { props: { modelValue: true, categoryName: '五金', stageMaterial }, global: { plugins: [ElementPlus], renderStubDefaultSlot: true, stubs: { ElForm: false } } })
   await flushPromises()
   const vm = wrapper.vm as unknown as { form: Record<string, string>; submit: () => Promise<void>; submitError: string }
-  Object.assign(vm.form, { material_number: 'TEST-1', material_name: '垫片', specification: 'M6', unit: 'u1', color: 'color1', material: '钢', warehouse_number: 'W1', notes: '测试' })
+  Object.assign(vm.form, { material_name: '垫片', specification: 'M6', unit: 'u1', color: 'color1', material: '钢', warehouse_number: 'W1', notes: '测试' })
   return { wrapper, vm }
 }
 describe('原料新增窗暂存模式', () => {
@@ -23,8 +23,9 @@ describe('原料新增窗暂存模式', () => {
     const { wrapper, vm } = await open(stage)
     try {
       expect(wrapper.findAllComponents({ name: 'ElAlert' }).some(alert => String(alert.props('title')).includes('暂存'))).toBe(true)
+      expect(wrapper.find('[aria-label="原料品号"]').exists()).toBe(false)
       await vm.submit()
-      expect(stage).toHaveBeenCalledWith({ material_number: 'TEST-1', item_type: 'MATERIAL', category: 'c1', material_name: '垫片', specification: 'M6', unit: 'u1', color: 'color1', material: '钢', is_packaging_auxiliary: false, box_shape: '', notes: '测试', warehouse_number: 'W1', warehouse_name: '原料仓' }, { category_name: '五金', unit_code: 'PCS', unit_name: '个', color_name: '黑色' })
+      expect(stage).toHaveBeenCalledWith({ item_type: 'MATERIAL', category: 'c1', material_name: '垫片', specification: 'M6', unit: 'u1', color: 'color1', material: '钢', is_packaging_auxiliary: false, box_shape: '', notes: '测试', warehouse_number: 'W1', warehouse_name: '原料仓' }, { category_name: '五金', unit_code: 'PCS', unit_name: '个', color_name: '黑色' })
       expect(api.createRawMaterial).not.toHaveBeenCalled()
       expect(wrapper.emitted('created')).toBeUndefined()
       expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
@@ -45,6 +46,7 @@ describe('原料新增窗暂存模式', () => {
       await wrapper.setProps({ inheritFabricAttributes: true })
       expect(wrapper.find('[aria-label="五金颜色"]').exists()).toBe(false)
       expect(wrapper.find('[aria-label="五金材质"]').exists()).toBe(false)
+      expect(wrapper.find('[aria-label="原料品号"]').exists()).toBe(false)
       await vm.submit()
       expect(stage).toHaveBeenCalledWith(expect.objectContaining({ color: null, material: '' }), expect.objectContaining({ color_name: '' }))
       expect(api.createRawMaterial).not.toHaveBeenCalled()

@@ -2,13 +2,13 @@
 import { returnSections } from '@/types/materialReturn'
 import { compactDecimal } from '@/utils/compactDecimal'
 
-defineProps<{ quantities?: boolean; showSection?: boolean; showProcessing?: boolean; hasRegistration?: boolean }>()
+defineProps<{ quantities?: boolean; showSection?: boolean; showProcessing?: boolean; hasRegistration?: boolean; hasNumber?: boolean }>()
 </script>
 
 <template>
   <ElTableColumn v-if="showSection" label="分区" width="90"><template #default="{ row }">{{ returnSections[row.section_code as keyof typeof returnSections] }}</template></ElTableColumn>
   <ElTableColumn prop="material_name" label="品名" min-width="145" show-overflow-tooltip />
-  <ElTableColumn prop="material_number" label="物料编号" min-width="115" show-overflow-tooltip />
+  <ElTableColumn v-if="hasNumber" prop="material_number" label="物料编号" min-width="115" show-overflow-tooltip />
   <ElTableColumn prop="part_name" label="部位" min-width="108" show-overflow-tooltip />
   <ElTableColumn prop="specification" label="规格" min-width="135" show-overflow-tooltip />
   <ElTableColumn prop="color" label="颜色" min-width="86" show-overflow-tooltip />

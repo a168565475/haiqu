@@ -180,7 +180,12 @@ def _material(line, section, sheet, row, issues, *, for_update):
         wrong = [name for title, name in section_fields.items() if section != title and line.get(name)]
         if wrong:
             issues.append(_issue("material_field_section", "原料字段不属于当前用料分区。", wrong[0], sheet, row))
-    for field, db_field in (("material_number", "material_number"), (SECTION_NUMBER.get(section), "material_number"), ("part_name", "material_name"),
+    semi_number = None
+    if section == "裁剪明细":
+        semi_number = line.get("cutting_material_number") or line.get("material_number")
+        if semi_number:
+            query = query.filter(semi_finished_number=semi_number)
+    for field, db_field in (("part_name", "material_name"),
                              ("specification", "specification"), ("material", "material"), ("unit", "unit__unit_name")):
         if line.get(field):
             query = query.filter(**{db_field: line[field]})
@@ -190,12 +195,12 @@ def _material(line, section, sheet, row, issues, *, for_update):
     for field, db_field in (("fabric_color_card", "color__color_card"), ("fabric_color_code", "color__color_code")):
         if line.get(field):
             query = query.filter(**{db_field: line[field]})
-    matches = list(query.values("pk", "material_number", "material_name", "material", "specification",
+    matches = list(query.values("pk", "material_name", "material", "specification",
                                 "unit__unit_name", "color_snapshot", "color__color_name")[:2])
     supplied_id = line.get("source_inventory_material_id")
-    if (not (line.get("material_number") or line.get(SECTION_NUMBER.get(section)) or line.get("part_name")) or len(matches) != 1
+    if (not (semi_number or line.get("part_name")) or len(matches) != 1
             or (supplied_id and str(matches[0]["pk"]) != str(supplied_id))):
-        issues.append(_issue("material_match", "请核对原料编码、品名、规格和单位，当前不能唯一对应现有物料。",
+        issues.append(_issue("material_match", "请核对品名、规格和单位，当前不能唯一对应现有物料。",
                              "source_inventory_material_id", sheet, row) |
                       {"source": {key: line[key] for key in ("material_number", "part_name", "material", "specification", "unit", "color") if line.get(key)},
                        "candidates": [{**item, "pk": str(item["pk"])} for item in matches]})

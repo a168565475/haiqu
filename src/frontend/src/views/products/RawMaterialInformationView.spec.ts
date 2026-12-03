@@ -7,7 +7,7 @@ import RawMaterialInformationView from './RawMaterialInformationView.vue'
 const fixtures = vi.hoisted(() => ({
   granted: new Set<string>(),
   row: {
-    id: 'raw-1', material_number: 'YL0004', item_type: 'MATERIAL', item_type_label: '材料',
+    id: 'raw-1', item_type: 'MATERIAL', item_type_label: '材料',
     category: 'category-package', category_name: '包材', material_name: '12号半盖纸箱',
     specification: '87×23×30.5', unit: 'unit-pcs', unit_code: 'PCS', unit_name: 'PCS',
     color: null, color_name: '/', color_label: '/', has_legacy_color: true, material: '/',
@@ -64,10 +64,10 @@ describe('RawMaterialInformationView', () => {
     await flushPromises()
 
     expect(apiMocks.fetchRawMaterials).toHaveBeenCalledWith(expect.objectContaining({
-      page: 1, page_size: 50, ordering: 'material_number',
+      page: 1, page_size: 50, ordering: 'material_name',
     }))
     expect(wrapper.text()).toContain('368 条')
-    expect(wrapper.text()).toContain('YL0004')
+    expect(wrapper.text()).not.toContain('品号')
     expect(wrapper.text()).not.toContain('CK04')
     expect(wrapper.text()).toContain('包材仓')
     expect(wrapper.find('.strong-tag.is-material').text()).toBe('材料')
@@ -100,7 +100,7 @@ describe('RawMaterialInformationView', () => {
     await flushPromises()
     const table = wrapper.findComponent({ name: 'ElTable' })
     const keys = [
-      'material_number', 'item_type', 'category_name', 'material_name', 'specification',
+      'item_type', 'category_name', 'material_name', 'specification',
       'unit_name', 'color_name', 'warehouse', 'is_packaging_auxiliary', 'box_shape',
     ] as const
 
@@ -123,9 +123,9 @@ describe('RawMaterialInformationView', () => {
     const toolbar = wrapper.findAllComponents({ name: 'ElSelect' })
       .find((select) => select.props('ariaLabel') === '原料排序')!
 
-    toolbar.vm.$emit('update:modelValue', '-material_number')
+    toolbar.vm.$emit('update:modelValue', '-material_name')
     await flushPromises()
-    expect(sort).toHaveBeenCalledWith('material_number', 'descending')
+    expect(sort).toHaveBeenCalledWith('material_name', 'descending')
   })
 
   it('没有查看权限时不请求列表和选项', async () => {

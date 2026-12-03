@@ -332,7 +332,7 @@ onBeforeUnmount(reset)
         <template #cell-planned_amount="{ value }">{{ formatOutsourcingMoney(value, '—') }}</template>
       </TubeOutsourcingDetailTable>
       <p v-if="order.part_flow && !warehouse" class="muted">发出记录只记录实物交接，加工费按部位实际回货数量计算。</p><h2 class="record-subheading">本次外发辅料</h2>
-      <TubeOutsourcingDetailTable class="dispatch-record-materials" :columns="materialColumns" :rows="batch.materials || []" empty="本次未外发辅料">
+      <TubeOutsourcingDetailTable class="dispatch-record-materials" :columns="batch.materials?.some(row => row.material_number) ? materialColumns : materialColumns.filter(column => column.key !== 'material_number')" :rows="batch.materials || []" empty="本次未外发辅料">
         <template #cell-name="{ row }"><ProcessingMaterialDetails :materials="{ input_material_selection_snapshot: row.material_selection_snapshot }">{{ row.name }}</ProcessingMaterialDetails></template><template #cell-specification="{ row }">{{ materialSpecificationValue(row) }}</template>
         <template #cell-quantity="{ value }">{{ number(value) }}</template>
       </TubeOutsourcingDetailTable>

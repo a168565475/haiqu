@@ -42,15 +42,15 @@ class SampleMaterialReferenceApiTests(APITestCase):
         category, _ = ref.ProductCategory.objects.get_or_create(category_name='五金', defaults={'item_type': 'MATERIAL'})
         plastic, _ = ref.ProductCategory.objects.get_or_create(category_name='塑料件', defaults={'item_type': 'MATERIAL'})
         unit = ref.ProductionUnit.objects.create(unit_code='QA_SELECT', unit_name='验收单位')
-        def create(number, **updates):
-            return RawMaterialInformation.objects.create(**{'material_number': number, 'material_name': 'QA 螺钉', 'specification': 'QA-M4', 'material': '不锈钢', 'color_snapshot': 'QA黑色', 'category': category, 'unit': unit, 'item_type': 'MATERIAL', **updates})
-        expected = create('QA-1')
-        create('QA-2', archived_at=timezone.now())
-        create('QA-3', category=plastic)
+        def create(**updates):
+            return RawMaterialInformation.objects.create(**{'material_name': 'QA 螺钉', 'specification': 'QA-M4', 'material': '不锈钢', 'color_snapshot': 'QA黑色', 'category': category, 'unit': unit, 'item_type': 'MATERIAL', **updates})
+        expected = create()
+        create(archived_at=timezone.now())
+        create(category=plastic)
         groups = self.client.get('/api/v1/sample-requests/material-reference-options/').data['data']['catalogNames']
         self.assertEqual(groups['hardware'].count('QA 螺钉'), 1)
         url = '/api/v1/sample-requests/material-candidates/'
-        for keyword in ['QA-1', 'QA-M4', 'QA黑色', '不锈钢']:
+        for keyword in ['QA 螺钉', 'QA-M4', 'QA黑色', '不锈钢']:
             response = self.client.get(url, {'category': 'hardware', 'q': keyword})
             self.assertEqual(response.status_code, 200, response.data)
             self.assertEqual([row['id'] for row in response.data['data']], [str(expected.pk)])
@@ -64,7 +64,7 @@ class SampleMaterialReferenceApiTests(APITestCase):
         category, _ = ref.ProductCategory.objects.get_or_create(category_name='五金', defaults={'item_type': 'MATERIAL'})
         unit = ref.ProductionUnit.objects.create(unit_code='QA_GROUP', unit_name='分组个')
         for index, name in enumerate(['螺钉', '螺钉', '自攻螺钉']):
-            RawMaterialInformation.objects.create(material_number=f'GROUP-{index}', material_name=name, specification=f'M{index}', category=category, unit=unit, item_type='MATERIAL')
+            RawMaterialInformation.objects.create(material_name=name, specification=f'M{index}', category=category, unit=unit, item_type='MATERIAL')
         result = self.client.get('/api/v1/sample-requests/material-candidates/', {'category': 'hardware', 'name': '螺钉', 'page_size': 1})
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.data['meta']['total'], 2)

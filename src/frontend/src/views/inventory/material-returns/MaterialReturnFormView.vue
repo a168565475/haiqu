@@ -209,7 +209,7 @@ onMounted(() => searchTasks())
       <header class="mi-section-title"><h2>退料明细</h2><ElButton :disabled="!taskId || !etag || locked" @click="openPicker">＋ 添加退料材料</ElButton></header>
       <div @keydown.down="focusTableInputBelow">
         <ElTable :data="lines" class="erp-table-editor" row-key="source_id" border :empty-text="taskId ? '请选择本次退料的材料或半成品' : '请先选择生产任务单'">
-          <ReturnSourceColumns quantities show-section :show-processing="lines.some(line => line.line_type === 'SEMI')" :has-registration="lines.some(line => line.source_kind === 'REGISTER')">
+          <ReturnSourceColumns :has-number="lines.some(line => line.material_number)" quantities show-section :show-processing="lines.some(line => line.line_type === 'SEMI')" :has-registration="lines.some(line => line.source_kind === 'REGISTER')">
             <template #receiving-zone="{ row }">
               <ElSelect :model-value="row.zoneKey" :aria-label="`${row.material_name}收货库区`" :disabled="locked || !row.receiving_zones?.length"
                 :placeholder="row.receiving_zones?.length ? '选择收货库区' : '无可用收货库区'" @update:model-value="selectZone(row, $event)">
@@ -248,7 +248,7 @@ onMounted(() => searchTasks())
           <template #header><ElCheckbox :model-value="allChecked" :disabled="!selectableRows.length" aria-label="全选当前分区材料" @change="(value: boolean | string | number) => selectableRows.forEach(row => select(row, Boolean(value)))" @click.stop /></template>
           <template #default="{ row }"><ElCheckbox :model-value="checked.has(row.source_id)" :disabled="!canSelect(row)" :aria-label="`选择${row.material_name}`" @change="(value: boolean | string | number) => select(row, Boolean(value))" @click.stop /></template>
         </ElTableColumn>
-        <ReturnSourceColumns quantities :show-processing="section === 'SEMI'" :has-registration="candidates.some(row => row.source_kind === 'REGISTER')">
+        <ReturnSourceColumns :has-number="candidates.some(row => row.material_number)" quantities :show-processing="section === 'SEMI'" :has-registration="candidates.some(row => row.source_kind === 'REGISTER')">
           <template #receiving-zone="{ row }">
             <span v-if="!canSelect(row)">{{ row.limit_reason || '无可用收货库区' }}</span>
             <span v-else-if="row.receiving_zones.length === 1">{{ zoneLabel(row.receiving_zones[0]) }}</span>

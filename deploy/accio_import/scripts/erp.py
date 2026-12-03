@@ -19,6 +19,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, HTTPCookieProcessor, HTTPRedirectHandler, Request
 import warnings
 
+CLIENT_NAME = "Accio"
 ORIGIN = "https://erp.cnhitree.com"
 ME = "/api/auth/me/"
 LOGIN = "/api/auth/login/"
@@ -60,10 +61,10 @@ class ErpError(Exception):
 
 def state_dir():
     if sys.platform == "win32":
-        return Path(os.environ["LOCALAPPDATA"]) / "HaiquERP" / "Accio"
+        return Path(os.environ["LOCALAPPDATA"]) / "HaiquERP" / CLIENT_NAME
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "HaiquERP" / "Accio"
-    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "haiqu-erp" / "accio"
+        return Path.home() / "Library" / "Application Support" / "HaiquERP" / CLIENT_NAME
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "haiqu-erp" / CLIENT_NAME.lower()
 
 
 @contextmanager
@@ -72,7 +73,7 @@ def private_state():
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     if os.name == "posix":
         directory.chmod(0o700)
-    # Different Accio chats or a concurrent account binding share one session.
+    # Different chats or a concurrent account binding share one session.
     fd = os.open(directory / "session.lock", os.O_RDWR | os.O_CREAT, 0o600)
     with os.fdopen(fd, "r+b") as lock:
         if os.name == "nt":

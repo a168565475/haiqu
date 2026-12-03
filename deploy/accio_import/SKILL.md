@@ -42,6 +42,14 @@ python3 scripts/erp.py bind --username 本人ERP账号
 
 查询产品或原料时直接用 ERP 当前数据。目录产品在选择接口里带 `catalog_version`，按同一条记录的 ID 取版本原值。遇到字段、分区或材料匹配规则不明确时，按[四处源码索引](source.md)查本机项目。核对工作簿时保留员工原件；名称差异用预览提示处理。
 
+## 补问资料
+
+使用 Accio 的原生 `ask_user`，选择 `mode="fields"`。用工作表、行号、品名和原表或 ERP 的值说明要核对什么，把同一材料的缺项放进一个弹窗。例如
+
+```json
+{"mode":"fields","question":"面辅料表第 18 行，椅面布 300×300D/PE。请填写这款布的实际门幅和平方米克重。","fields":[{"id":"width","label":"门幅（米）"},{"id":"gram_weight_gsm","label":"克重（g/m²）"}]}
+```
+
 ## 发请求与回读
 
 读请求示例（完整单号换成本次原表内容）：

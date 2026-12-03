@@ -1,6 +1,6 @@
 """整单原料预检和确认：规划阶段只读，确认凭据不在数据库中落地。"""
 from copy import copy, deepcopy
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 from uuid import UUID
@@ -92,7 +92,7 @@ def _source_data(source):
     return {field: getattr(source, field) for field in (
         "item_type", "category_id", "material_name", "specification", "unit_id", "color_id",
         "color_snapshot", "material", "warehouse_number", "warehouse_name", "diameter", "length",
-        "width", "thickness", "gram_weight_gsm", "is_packaging_auxiliary", "box_shape", "source_unique_check",
+        "width", "thickness", "gram_weight_gsm", "weight_kg", "is_packaging_auxiliary", "box_shape", "source_unique_check",
     )}
 
 
@@ -167,6 +167,13 @@ def _generic_source(proposed, sources, *, request, label, current_id=""):
                    == (proposed.warehouse_number, proposed.warehouse_name)]
     source = select_matching_raw_material(matches, current_id, label)
     if source is not None:
+        if proposed.weight_kg:
+            try:
+                matches_weight = Decimal(source.weight_kg) == Decimal(proposed.weight_kg)
+            except InvalidOperation:
+                matches_weight = False
+            if not matches_weight:
+                raise ValidationError({"sections": f"{label}匹配的原料档案单重与提交值不同，请核对后更新档案或修改本行。"})
         return source
     if not request.user.has_perm("products.add_rawmaterialinformation"):
         raise PermissionDenied(f"{label}需要新增原料，当前账号缺少新增原料权限。")
@@ -403,6 +410,7 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
             "color_label": " / ".join(part for part in (source.color.color_card, source.color.color_code,
                 source.color.color_name) if part) if source.color_id else source.color_snapshot,
             "width": source.width if source.item_type == "MATERIAL" and source.category.category_name == "面料" else "",
+            "weight_kg": source.weight_kg,
             "material": source.material, "unit_name": source.unit.unit_name, "warehouse_name": source.warehouse_name,
             "locations": locations[source_id]})
     attributes = [{"position": position, "part_name": line.part_name, "material": line.material,

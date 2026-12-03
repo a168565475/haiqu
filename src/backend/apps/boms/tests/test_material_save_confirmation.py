@@ -330,6 +330,33 @@ class MaterialSaveConfirmationTests(TestCase):
         self.assertFalse(line.raw_values.get("hardware_material_number"))
         self.assertEqual(line.raw_values["source_inventory_material_id"], str(source.pk))
 
+    def test_pending_weight_is_previewed_persisted_and_checked_when_reusing_the_archive(self):
+        body, etag = self.body()
+        section = next(item for item in body["sections"] if item["title"] == "五金件")
+        pending = self.pending("五金", weight_kg="0.00773000")
+        section["lines"] = [{"part_name": "铆钉", "pending_raw_material": pending}]
+        preview = self.preview(body, etag)
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["data"]["new_materials"][0]["weight_kg"], "0.00773000")
+        saved = self.commit({**body, "confirmation_token": preview.data["data"]["confirmation_token"]}, etag)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        line = BomLine.objects.get(section__bom=self.bom)
+        source = RawMaterialInformation.objects.get(pk=line.raw_values["source_inventory_material_id"])
+        self.assertEqual(source.weight_kg, "0.00773000")
+        body, etag = self.body()
+        section = next(item for item in body["sections"] if item["title"] == "五金件")
+        section["lines"] = [{"id": str(line.pk), "part_name": "铆钉", "pending_raw_material": pending}]
+        pending["weight_kg"] = "0.00773"
+        reused = self.preview(body, etag)
+        self.assertEqual(reused.status_code, 200, reused.data)
+        self.assertEqual(reused.data["data"]["new_materials"], [])
+        pending["weight_kg"] = "0.008"
+        conflict = self.preview(body, etag)
+        self.assertEqual(conflict.status_code, 400, conflict.data)
+        self.assertIn("单重", str(conflict.data))
+        source.refresh_from_db()
+        self.assertEqual(source.weight_kg, "0.00773000")
+
     def test_duplicate_cutting_archives_require_an_explicit_id(self):
         pending = self.pending("半成品", material_name="同名椅面", material="")
         archives = []

@@ -2354,6 +2354,7 @@ class BomNewMaterialPreviewSerializer(serializers.Serializer):
     color_name = serializers.CharField(allow_blank=True)
     color_label = serializers.CharField(allow_blank=True)
     width = serializers.CharField(allow_blank=True)
+    weight_kg = serializers.CharField(allow_blank=True)
     material = serializers.CharField(allow_blank=True)
     unit_name = serializers.CharField()
     warehouse_name = serializers.CharField()

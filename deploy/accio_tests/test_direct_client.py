@@ -56,7 +56,7 @@ class DirectErpClientTest(LiveServerTestCase):
         self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="boms",
                                        codename__in=["view_bom", "add_bom", "change_bom"]))
         self.user.user_permissions.add(*Permission.objects.filter(codename__in=[
-            "view_productcatalog", "view_productinformation", "view_rawmaterialinformation",
+            "view_productcatalog", "view_productinformation", "view_rawmaterialinformation", "view_tubecoatingcolor",
         ]))
         category = ProductCatalogCategory.objects.create(name="测试椅类")
         name = ProductCatalogName.objects.create(category=category, name="扶手椅")
@@ -193,12 +193,25 @@ class DirectErpClientTest(LiveServerTestCase):
                 materials = book.create_sheet("用料")
                 materials.append(["物料名称", "单件用量"])
                 materials.append([saved_material["material_name"], 2])
+                weights = book.create_sheet("实测重量")
+                weights.append(["原管 kg/6米整根", "铆钉 g/颗"])
+                weights.append([1.82, 4.8])
                 book.save(excel)
                 book.close()
                 book = load_workbook(excel, read_only=True, data_only=True)
                 task_no, quantity, color = next(book["生产任务"].iter_rows(min_row=2, values_only=True))
                 material_name, consumption = next(book["用料"].iter_rows(min_row=2, values_only=True))
+                bar_weight, rivet_grams = next(book["实测重量"].iter_rows(min_row=2, values_only=True))
                 book.close()
+                bar_weight = str(bar_weight)
+                rivet_kg = str(Decimal(str(rivet_grams)) / 1000)
+                rivet = request("POST", raw_collection, {**material, "material_name": "测试扁圆头半空心铆钉",
+                    "specification": "Φ5×30", "weight_kg": rivet_kg})["data"]
+                rivet_url = raw_collection + rivet["id"] + "/"
+                pipe_url = raw_collection + pipe["id"] + "/"
+                request("PATCH", pipe_url, {"weight_kg": bar_weight}, etag=request("GET", pipe_url)["etag"])
+                self.assertEqual(Decimal(request("GET", rivet_url)["data"]["weight_kg"]), Decimal(rivet_kg))
+                self.assertEqual(Decimal(request("GET", pipe_url)["data"]["weight_kg"]), Decimal(bar_weight))
                 task_no = re.sub(r"^HT-(?=[0-9])", "HT", task_no)
                 self.assertEqual(request("GET", "/api/v1/production-tasks/?search="+task_no)["data"], [])
                 task = example("task.md", "products")
@@ -295,10 +308,31 @@ class DirectErpClientTest(LiveServerTestCase):
                 source = dict(cutting["source"], client_key=source_key, source_inventory_material_id=aux["id"],
                               part_name=aux["material_name"], unit=aux["unit_name"], specification=aux["specification"])
                 by_title = {section["title"]: section["lines"] for section in payload["sections"]}
-                by_title["管材类"].append({"part_name": "后座管", "material": pipe["material"],
-                    "source_inventory_material_id": pipe["id"], "tube_shape": "圆管", "tube_diameter": "19",
-                    "tube_thickness": "0.7", "specification": pipe["specification"], "length_value": "500",
-                    "unit_consumption": "2", "tube_cut_piece_count": "12", "source_raw_bar_length_m": "6"})
+                for group in ("hardware", "plastic", "packaging", "semi-finished"):
+                    self.assertEqual(request("GET", f"/api/v1/boms/{group}-material-groups/")["status"], 200)
+                self.assertIn("crafts", request("GET", "/api/v1/boms/material-selection-options/")["data"])
+                self.assertEqual(request("GET", "/api/v1/reference-data/tube-coating-colors/")["status"], 200)
+                flow = request("POST", "/api/v1/boms/material-flow-preview/", {
+                    "kind": "FABRIC", "order_quantity": str(quantity), "unit_consumption": "0.56"})["data"]
+                self.assertEqual(Decimal(flow["suggested_purchase_meters"]), quantity * Decimal("0.56"))
+                tube_input = {"tube_shape": "圆管", "tube_diameter": "19", "tube_thickness": "0.7",
+                    "length_value": "500", "tube_cut_piece_count": "12", "source_raw_bar_length_m": "6"}
+                tube = request("POST", "/api/v1/boms/tube-calculation-preview/", tube_input)["data"]
+                pipe_line = {**tube_input, "material": pipe["material"], "source_inventory_material_id": pipe["id"],
+                    "specification": pipe["specification"], "unit_consumption": "2"}
+                by_title["管材类"].append({**pipe_line, "part_name": "后座管", "recalculate_tube_metrics": True,
+                    "expected_tube_formula_version": tube["formula_version"]})
+                by_title["管材类"].append({**pipe_line, "part_name": "实测原管", "manual_tube_metrics": True,
+                    "purchase_unit_weight_kg": tube["purchase_unit_weight_kg"], "coating_unit_area_sqm": tube["coating_unit_area_sqm"],
+                    "long_material_unit_weight_kg": bar_weight})
+                rivet_input = {"kind": "RIVET_GB873_STEEL", "material": rivet["material"], "specification": rivet["specification"]}
+                hardware_weight = request("POST", "/api/v1/boms/hardware-weight-preview/", rivet_input)["data"]
+                self.assertEqual(hardware_weight["calculation_snapshot"]["method"], "STANDARD_TABLE")
+                self.assertEqual(Decimal(hardware_weight["unit_weight_g"]), 1000 * Decimal(hardware_weight["unit_material_weight_kg"]))
+                rivet_line = {"part_name": rivet["material_name"], "material": rivet["material"], "specification": rivet["specification"],
+                    "source_inventory_material_id": rivet["id"], "unit": unit["unit_name"], "unit_consumption": "2"}
+                by_title["五金件"].append({**rivet_line, "hardware_weight_mode": "AUTO", "hardware_weight_input": rivet_input})
+                by_title["五金件"].append({**rivet_line, "hardware_weight_mode": "MANUAL", "unit_material_weight_kg": rivet["weight_kg"]})
                 by_title["面料类"].append({"source_inventory_material_id": fabric["id"], "part_name": fabric["material_name"],
                     "unit": meter["unit_name"], "specification": fabric["specification"], "unit_consumption": "0.56"})
                 catalog_attributes = {"width": "1.65", "gram_weight": "160"}
@@ -324,10 +358,25 @@ class DirectErpClientTest(LiveServerTestCase):
                 self.assertEqual(detail["status"],"PENDING_CONFIRMATION")
                 self.assertTrue(detail["product_information_confirmed"])
                 saved_sections = {s["title"]: s["lines"] for s in detail["sections"]}
-                line, = saved_sections["五金件"]
+                line, = [row for row in saved_sections["五金件"] if row["source_inventory_material_id"] == material_id]
                 self.assertEqual(line["source_inventory_material_id"], material_id)
                 self.assertEqual(Decimal(line["unit_consumption"]),Decimal(2))
-                saved_pipe, = saved_sections["管材类"]
+                rivet_rows = {row["hardware_weight_mode"]: row for row in saved_sections["五金件"] if row["source_inventory_material_id"] == rivet["id"]}
+                for mode, value, method in (("AUTO", hardware_weight["unit_material_weight_kg"], "STANDARD_TABLE"),
+                                             ("MANUAL", rivet_kg, "MANUAL")):
+                    self.assertEqual(Decimal(rivet_rows[mode]["unit_material_weight_kg"]), Decimal(value))
+                    self.assertEqual(rivet_rows[mode]["hardware_weight_snapshot"]["method"], method)
+                saved_pipe, = [row for row in saved_sections["管材类"] if not row["manual_tube_metrics"]]
+                manual_pipe, = [row for row in saved_sections["管材类"] if row["manual_tube_metrics"]]
+                for row in (saved_pipe, manual_pipe):
+                    for field in ("coating_unit_area_sqm", "purchase_unit_weight_kg"):
+                        self.assertEqual(Decimal(row[field]), Decimal(tube[field]))
+                    self.assertEqual(Decimal(row["tube_unit_weight_kg"]), Decimal(tube["purchase_unit_weight_kg"]))
+                self.assertEqual(Decimal(saved_pipe["long_material_unit_weight_kg"]), Decimal(tube["long_material_unit_weight_kg"]))
+                self.assertEqual(Decimal(manual_pipe["long_material_unit_weight_kg"]), Decimal(bar_weight))
+                self.assertNotEqual(Decimal(bar_weight), Decimal(tube["long_material_unit_weight_kg"]))
+                self.assertEqual(Decimal(request("GET", pipe_url)["data"]["weight_kg"]), Decimal(bar_weight))
+                self.assertEqual(Decimal(request("GET", rivet_url)["data"]["weight_kg"]), Decimal(rivet_kg))
                 self.assertEqual(saved_pipe["source_inventory_material_id"], pipe["id"])
                 for key, value in tube_specs.items():
                     self.assertEqual(saved_pipe["inventory_specification_attributes"][key], value)
@@ -349,7 +398,7 @@ class DirectErpClientTest(LiveServerTestCase):
                     self.assertIsNone(row["source_cutting_material_id"])
                 self.assertEqual(RawMaterialInformation.objects.filter(item_type="SEMI_FINISHED").count(), semi_count)
                 self.assertEqual(ProductionTask.objects.filter(task_number=task_no).count(),1)
-                self.assertEqual(BomLine.objects.count(), 31)
+                self.assertEqual(BomLine.objects.count(), 34)
                 current_task = request("GET", task_url)
                 self.assertEqual(current_task["data"]["status"], "DRAFT")
                 employee_client = staff_client(self.user)

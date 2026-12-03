@@ -891,3 +891,15 @@ before_data 和 after_data 只保存业务字段，不保存密码、Session、C
 BOM 库存用料行通过 `source_inventory_material_id` 引用档案，保存后按行读取 `inventory_specification_attributes` 核对选用的规格。继续已有草稿时，如员工要求该行采用原料档案刚改过的规格，提交原行 ID、档案 ID 和 `refresh_inventory_specification: true`。普通保存沿用既有快照。
 
 选用“品名→规格”的目录用料行时，按所选目录 ID 及版本提交 `material_selection`。目录的管材规格使用 `section_size`、`thickness`、`length`，面料使用 `width`、`gram_weight`。员工要求新建独立品名时，使用 `POST /api/v1/material-catalog/`。补已有品名的可选值时，使用 `POST /api/v1/material-catalog/{id}/values/`，随后读回当前版本和选项 ID。
+
+### 16.4 管材与五金单重
+
+库存档案的 `weight_kg` 允许随 `POST /api/v1/raw-materials/` 建档，或用详情的 `ETag` 通过 `PATCH /api/v1/raw-materials/{id}/` 补写实测值。先核对重量对应的物料、规格和计量对象。例如原管按根建档时填 kg/整根，铆钉按个建档时填 kg/颗。面料的每平方米克重继续用 `gram_weight_gsm`。
+
+| BOM 操作 | 接口与字段 |
+| --- | --- |
+| 根据规格计算管材单重 | `POST /api/v1/boms/tube-calculation-preview/`。分别使用 `purchase_unit_weight_kg`（切后单支）和 `long_material_unit_weight_kg`（整根原管），同时取得喷塑面积及公式版本。 |
+| 在管材行保留实测重量 | 按行提交 `manual_tube_metrics`、`purchase_unit_weight_kg`、`coating_unit_area_sqm` 及适用的 `long_material_unit_weight_kg`。面积和切段重量通过 ERP 手工模式的原有校验。 |
+| 计算或手填铆钉单重 | `POST /api/v1/boms/hardware-weight-preview/` 返回单个重量的 g、kg 两种单位和计算依据。BOM 行按 `hardware_weight_mode` 选择计算或手填。自动模式传 `hardware_weight_input`，手填重量使用 `unit_material_weight_kg`。 |
+
+计算预览不会写入业务单。保存草稿后按 BOM 行读回切段、整根或单颗的重量。库存档案写入单独回读档案详情；同一张 BOM 的理论重量和实测档案单重可分别保留。

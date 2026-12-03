@@ -279,7 +279,6 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
             "color_label",
             "has_legacy_color",
             "model_number",
-            "weight_kg",
             "flow_unit",
             "number_value",
             "source_unique_check",
@@ -288,6 +287,9 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
             "updated_at",
             "archived_at",
         ]
+        extra_kwargs = {
+            "weight_kg": {"help_text": "每个档案单位的单重，单位 kg。最多 8 位小数，空字符串表示未知。"},
+        }
 
     def get_color_name(self, instance) -> str:
         return instance.color.color_name if instance.color_id else instance.color_snapshot
@@ -346,6 +348,13 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
         if not normalized:
             raise serializers.ValidationError("请输入品名。")
         return normalized
+
+    def validate_weight_kg(self, value):
+        if not value or (self.instance is not None and value == self.instance.weight_kg):
+            return value
+        if not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]{1,8})?|\.[0-9]{1,8})", value) or Decimal(value) <= 0:
+            raise serializers.ValidationError("单重按每个档案单位的公斤数填写，请输入正数，最多 8 位小数。")
+        return value
 
     def validate_specification(self, value):
         normalized = value.strip()

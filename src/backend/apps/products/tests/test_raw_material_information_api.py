@@ -359,3 +359,49 @@ class RawMaterialInformationApiTests(APITestCase):
         result = self.client.post("/api/v1/raw-materials/", payload, format="json")
         self.assertEqual(result.status_code, 201, result.data)
         self.assertEqual((result.data["data"]["thickness"], result.data["data"]["length"]), ("4丝", "250mm"))
+
+    def test_unit_weight_can_be_created_and_updated_without_changing_gram_weight(self):
+        for category_name, unit_name, weight_kg, measured in (
+            ("管材", "根", "2.3150", "2.2960"), ("五金", "个", "0.00828000", "0.00621"),
+        ):
+            with self.subTest(category=category_name):
+                category = ProductCategory.objects.get(item_type="MATERIAL", category_name=category_name)
+                unit = ProductionUnit.objects.get(unit_name=unit_name)
+                payload = {
+                    **self.valid_payload(category_name), "category": str(category.pk),
+                    "unit": str(unit.pk), "weight_kg": weight_kg,
+                }
+                created = self.client.post("/api/v1/raw-materials/", payload, format="json")
+                self.assertEqual(created.status_code, 201, created.data)
+                url = f"/api/v1/raw-materials/{created.data['data']['id']}/"
+                detail = self.client.get(url)
+                self.assertEqual(detail.data["data"]["weight_kg"], weight_kg)
+                self.assertIsNone(detail.data["data"]["gram_weight_gsm"])
+                self.assertEqual(str(detail.data["data"]["unit"]), str(unit.pk))
+                patch = {"weight_kg": measured}
+                self.assertEqual(self.client.patch(url, patch, format="json").status_code, 428)
+                saved = self.client.patch(url, patch, format="json", HTTP_IF_MATCH=detail["ETag"])
+                self.assertEqual(saved.status_code, 200, saved.data)
+                self.assertEqual(self.client.get(url).data["data"]["weight_kg"], measured)
+                self.assertEqual(self.client.patch(url, patch, format="json", HTTP_IF_MATCH=detail["ETag"]).status_code, 412)
+                cleared = self.client.patch(url, {"weight_kg": ""}, format="json", HTTP_IF_MATCH=saved["ETag"])
+                self.assertEqual(cleared.status_code, 200, cleared.data)
+                self.assertEqual(self.client.get(url).data["data"]["weight_kg"], "")
+
+    def test_unit_weight_rejects_invalid_measures_and_preserves_legacy_unknown(self):
+        legacy = RawMaterialInformation.objects.filter(item_type="MATERIAL", archived_at__isnull=True).first()
+        RawMaterialInformation.objects.filter(pk=legacy.pk).update(weight_kg="/")
+        url = f"/api/v1/raw-materials/{legacy.pk}/"
+        before = self.client.get(url)
+        for value in ("0", "-1", "NaN", "8.28g", "0.000000001"):
+            with self.subTest(value=value):
+                failed = self.client.patch(url, {"weight_kg": value}, format="json", HTTP_IF_MATCH=before["ETag"])
+                self.assertEqual(failed.status_code, 400, failed.data)
+                self.assertIn("weight_kg", failed.data["error"]["field_errors"])
+        result = self.client.patch(url, {"notes": "保留旧档案", "weight_kg": "/"}, format="json", HTTP_IF_MATCH=before["ETag"])
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data["data"]["weight_kg"], "/")
+        self.user.user_permissions.remove(Permission.objects.get(codename="change_rawmaterialinformation"))
+        self.client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
+        denied = self.client.patch(url, {"weight_kg": "0.007"}, format="json", HTTP_IF_MATCH=result["ETag"])
+        self.assertEqual(denied.status_code, 403, denied.data)

@@ -55,7 +55,7 @@
 - 库存物料档案用 `GET /api/v1/raw-materials/?item_type=MATERIAL&q=<原料名称或规格关键词>&page_size=100` 搜索，按 `meta.total_pages` 翻页。用实际返回的 `material_name`、`category_name`、`specification`、`material`、`color_name`、`unit_name` 和 `warehouse_name` 核对。采用这条库存档案作为 BOM 用料来源时，将其 `id` 传入 `source_inventory_material_id`。档案里的仓库是归属信息，实际库存余额需以库存业务查询为准。
 
 - 管材、五金、塑料、面料、包材、裁剪也可分别从 `GET /api/v1/boms/{pipe-materials|hardware-materials|plastic-materials|fabric-materials|packaging-materials|semi-finished-materials}/?q=<名称或规格关键词>` 查询分区候选；花括号内每次选一个入口。单独查库存半成品时，按名称或规格检索，核对类别、规格、材质、颜色、单位和仓库。如需核对辅料，可用 `GET /api/v1/boms/editor-reference-options/` 读取 `data.auxiliary_products` 的品名与所关联的规格、颜色、材质选项。对库存原料，根据原表核对类别、名称、完整规格、材质、颜色、单位和归属仓库；候选未带齐时，读原料详情再引用。
-- 为每个产品准备完整七个分区，空分区的 `lines` 留空。明细必填 `part_name`。通用字段包括 `specification`、`material`、`unit`、`unit_consumption`（单件用量）、`total_consumption`（整单用量）、`notes`。库存物料可用 `source_inventory_material_id`。各分区字段不同，五金颜色字段为 `hardware_color`。裁剪行的用量、套数和关联面料有单独的计算规则，按本单实际结构填写；不把裁剪行的派生单耗、总耗写成普通材料字段。对不确定的分区专用字段可用 `OPTIONS /api/v1/boms/<BOM的id>/` 核对当前账号暴露的元数据；若未提供 PATCH 字段，从同类已有 BOM 的详情核对字段含义，并按写接口返回的字段校验修正；确实无法核实的值列入追问。
+- 为每个产品准备完整七个分区，空分区的 `lines` 留空。明细必填 `part_name`。通用字段包括 `specification`、`material`、`unit`、`unit_consumption`（单件用量）、`total_consumption`（整单用量）、`notes`。库存物料可用 `source_inventory_material_id`。各分区字段不同，五金颜色字段为 `hardware_color`。裁剪行的用量、套数和关联面料有单独的计算规则，按本单实际结构填写；不把裁剪行的派生单耗、总耗写成普通材料字段。分区专用字段先查[网页录入与接口对照](source.md)及同类 BOM 的详情，沿用网页实际发送的请求，按写接口的字段错误修正。当前正式账号查询通用 OPTIONS 元数据会返回 403；判断能否录入，以相应业务接口的权限和回执为准。
 - 原件追溯有区别。下面的 `BLANK` 加结构化明细路径不会把非标 Excel 自动存为 BOM 原件。保留员工提交的原文件，并在聊天回执写明文件名、工作表、采用行范围和对应 BOM；如用户要求 ERP 内归档，不把聊天里的附件当作已归档。
 
 ### 库存档案建档
@@ -79,6 +79,27 @@
 3. 新档案通过 `POST /api/v1/raw-materials/` 随建档资料提交规格。补已有档案先 `GET /api/v1/raw-materials/<档案ID>/`，再 `PATCH` 同一地址，带该详情最新 `ETag` 到 `--if-match`，JSON 只含本次补的属性。管材示例 `{"diameter":"19","thickness":"0.7","length":"6000mm"}`；面料示例 `{"width":"1.5","gram_weight_gsm":180}`。每次写完 GET 同一 ID，逐个核对写入值；历史档案在非适用字段可能返回 `"/"`，把它视为无值；本次请求省略这些无关字段。412 时重新读取和比对并发更改。
 4. 在对应 BOM 分区写 `source_inventory_material_id`，预览、保存后 GET BOM 明细，核对该行的档案 ID、`inventory_specification_attributes` 和用量。续存已经有规格快照的旧行时，若本次确需采用刚确认的新规格，保留 BOM 行 `id` 和原库存档案 ID，预览与 PATCH 都给该行加 `refresh_inventory_specification:true`。其余行沿用原快照。
 5. 如果 BOM 行采用材料目录 `material_catalog_id + material_selection`，先 `GET /api/v1/material-catalog/?category=<类别键>&q=<品名>` 和对应的 `GET /api/v1/material-catalog/<品名ID>/`。模板见 `GET /api/v1/material-catalog/options/`，公共选项见 `GET /api/v1/material-catalog/public-options/?category_key=...&template_key=...&scope=BASE`。若整个品名缺失且员工已要求新增品名，按选项确认类别和模板，`POST /api/v1/material-catalog/` 提交 `name`、`category_key`、`template_key`，取回新 ID 和 ETag。原目录规格已有在用候选而本单需要另一种，新增本单规格候选可保留其余单据的原选项。仅在员工要给此品名补候选时，带品名详情的最新 ETag，向 `POST /api/v1/material-catalog/<品名ID>/values/` 传 `{"scope":"BASE","field_key":"width","value":"1.5"}` 等具体值。多个属性每次沿用写入回执的最新 ETag。管材目录的直径/截面键是 `section_size`，须用当前品名形状值的 `parent_id`；壁厚和原管长用 `thickness`、`length`。面料目录用 `width`、`gram_weight`。目录可用单位需要补充时，同样带 ETag 向 `.../units/` 传 `scope` 和已核实的 `unit_id`。BOM 行的 `part_name` 取所选品名，按实际用量传 `unit_consumption`。读回品名详情，按选定属性组装 `material_selection`，带 `catalog_version`（详情的 `updated_at`）、`scope:"BASE"`、`processing_state:"RAW"`、选定的 `attributes` 及 `unit_id`。库存档案的属性写入口用步骤 3；正常库存建档和选档无需写共享品名目录。
+
+### 管材与铆钉单重
+
+先核实原表行、规格、单位和重量对应的实物。查已选库存档案的 `unit_name`、`weight_kg`，用已知的对应重量；原表和档案值冲突时说明两者并请员工选用。单重可来自实测、已选档案或 ERP 计算。对员工说明采用哪一种。
+
+| 重量对应的实物 | 写入和回读 |
+| --- | --- |
+| 库存档案一个计量单位 | 员工要建档或更新档案时，`POST /api/v1/raw-materials/` 或用详情最新 ETag `PATCH /api/v1/raw-materials/<id>/`，传 `weight_kg`（公斤，正数，最多 8 位小数），再 GET 核对。档案按根时是 kg/整根，按个时是 kg/个。按公斤计量的档案不能提供每颗或每根重量。单次 BOM 的理论值只存该 BOM。 |
+| 管材切下的一段 | 本 BOM 的 `purchase_unit_weight_kg`（kg/切段），读回同时核对 `tube_unit_weight_kg`。 |
+| 整根原管 | 本 BOM 的 `long_material_unit_weight_kg`（kg/整根），整单长料总重由 ERP 根据建议采购根数计算。 |
+| 铆钉一颗 | 本 BOM 五金行的 `unit_material_weight_kg`（kg/颗）。原表或称量是 g/颗时除以 1000，如 4.8 g/颗写 `"0.0048"`。自动预览返回的公斤数保留到 8 位小数；五金 BOM 手填校验有效数字，保留原表换算精度，库存档案另限 8 位。布料的 `gram_weight_gsm` 另按 g/m² 录入。 |
+
+五金用料随 BOM 建新档时，核实过的档案单重也可传在行内 `pending_raw_material.weight_kg`，在保存预览的 `new_materials` 中核对。已有同规格档案单重不一致时，向员工展示两个值；员工确认修改共享档案后才用其详情 ETag 更新并重新预览。档案原来填有单重时，省略 `weight_kg` 会保留原值；显式空字符串会清掉它。
+
+**管材。** 规格齐全且当前形状和用料适用 ERP 配置的公式时，向 `POST /api/v1/boms/tube-calculation-preview/` 传 `tube_shape`、`tube_diameter`（外径或截面，mm）、`tube_thickness`（mm）、`length_value`（切长，mm），并带原表已知的 `tube_cut_piece_count`（每根切几段）、`source_raw_bar_length_m`（原管长，m）。用返回的喷塑面积、切段单重、整根单重核对原表。自动模式在该管材行提交 `recalculate_tube_metrics:true`、`expected_tube_formula_version` 取同次预览的 `formula_version`。公式版本冲突时重新预览和核对。
+
+有实测值时可用 `manual_tube_metrics:true`：必须同时提交 `coating_unit_area_sqm`（平方米/切段）和 `purchase_unit_weight_kg`；整根实测值写 `long_material_unit_weight_kg`。这三个 BOM 手填值最多 4 位小数。原表精度更高时保留原文，用十进制四舍五入到 4 位后提交，并在回执列出原值和 ERP 实际保存值。若正重量舍入后成为 0，先询问员工如何处理。仅有整根实测且规格齐全时，用同次 ERP 预览提供面积和切段重量，整根采用实测，在回执分别注明来源。同理，可用实测切段重量替换对应字段。若没能算出必需值，向员工集中询问缺项，保留已知的整根值；员工要求维护库存档案时可以先单独保存。勿用 0 代替未知值。
+
+**铆钉。** 原表有实测值，或同规格、按个计量的已选档案有可靠的 `weight_kg` 时，传 `hardware_weight_mode:"MANUAL"` 和每颗公斤数 `unit_material_weight_kg`。无现成值但已确定是 GB/T 873 钢制扁圆头半空心铆钉时，向 `POST /api/v1/boms/hardware-weight-preview/` 传 `{"kind":"RIVET_GB873_STEEL","material":"铁","specification":"Φ5×30"}`（替换为本行真实材质和规格）。读 `unit_weight_g`、`unit_material_weight_kg` 和 `calculation_snapshot.method`。`STANDARD_TABLE` 是查标准表，`RIVET_GEOMETRY_ESTIMATE` 是几何估算；在回执标出。五金行传 `hardware_weight_mode:"AUTO"`，将同一输入作为 `hardware_weight_input`。从五金选择接口取所选档案的 `flow_unit`，在 BOM 行沿用为 `hardware_flow_unit`。按公斤流转（`KG`）时仍填每颗公斤数。普通平垫片另可用 `PLAIN_WASHER` 和真实内径、外径、厚度。铆钉类型、材质不明或预览不适用时，再向员工问规格标准或实测每颗重量。
+
+走下面的材料保存预览和 PATCH，随后 GET 同一张 BOM。逐行用原表规格、部位及材料 ID 核对，读回管材的面积、切段和整根重量，五金的模式、每颗公斤数及 `hardware_weight_snapshot.method`。回执按“kg/整根、kg/切段、g/颗”标明计量对象。
 
 ### 部位与裁片
 

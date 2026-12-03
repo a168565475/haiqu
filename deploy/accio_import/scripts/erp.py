@@ -37,8 +37,14 @@ READ = (
     r"|/api/v1/product-catalog/selection-options/|/api/v1/(?:products|raw-materials)/options/"
     rf"|{CATALOG_DETAIL}|/api/v1/material-catalog/(?:options/|public-options/)?|{BOMS}pipe-material-matches/"
     rf"|{TASKS}options/|{BOMS}(?:options|(?:pipe|hardware|plastic|fabric|packaging|semi-finished)-materials|editor-reference-options)/"
+    rf"|{BOMS}(?:material-selection-options|(?:hardware|plastic|packaging|semi-finished)-material-groups)/"
+    r"|/api/v1/reference-data/tube-coating-colors/"
 )
-WRITE = rf"{TASKS}(?:reserve-contract-number/)?|{BOMS}(?:preview-import/)?|{PREVIEW}|{CONFIRM_PRODUCT}|{CATALOG_ADD}|/api/v1/(?:products|raw-materials|material-catalog)/"
+WRITE = (
+    rf"{TASKS}(?:reserve-contract-number/)?|{BOMS}(?:preview-import/)?|{PREVIEW}|{CONFIRM_PRODUCT}"
+    rf"|{BOMS}(?:tube-calculation-preview|hardware-weight-preview|material-flow-preview)/"
+    rf"|{CATALOG_ADD}|/api/v1/(?:products|raw-materials|material-catalog)/"
+)
 
 
 class RefusedRedirect(HTTPRedirectHandler):

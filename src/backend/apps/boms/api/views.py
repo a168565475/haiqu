@@ -314,7 +314,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                 raise PermissionDenied("当前账号没有修改生产任务单的权限。")
             if str(product_update["client_key"]) != str(product_line.pk):
                 raise ValidationError({"production_task_product_update": "颜色明细编号与当前生产任务不一致。"})
-            if getattr(product_update.get("currency"), "pk", None) != product_line.production_task.currency_id:
+            if product_update["currency"].pk != product_line.production_task.currency_id:
                 raise ValidationError({"production_task_product_update": "币种必须与生产任务基础信息一致。"})
         creation_method = serializer.validated_data["creation_method"]
         source_bom = None
@@ -484,7 +484,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                 raise PermissionDenied("当前账号没有修改生产任务单的权限。")
             if str(product_update["client_key"]) != str(product_line.pk):
                 raise ValidationError({"production_task_product_update": "颜色明细编号与当前生产任务不一致。"})
-            if getattr(product_update.get("currency"), "pk", None) != product_line.production_task.currency_id:
+            if product_update["currency"].pk != product_line.production_task.currency_id:
                 raise ValidationError({"production_task_product_update": "币种必须与生产任务基础信息一致。"})
             if product_line.boms.exists():
                 raise Conflict("该颜色明细已经生成 BOM，不能更换产品。")
@@ -818,7 +818,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                         "order_number": task.order_number,
                         "customer_name": task.customer_account.account_name if task.customer_account_id else "",
                         "task_currency_id": task.currency_id,
-                        "task_currency_code": task.currency.code if task.currency_id else None,
+                        "task_currency_code": task.currency.code,
                         "task_status": task.status,
                         "task_status_display": task.get_status_display(),
                         "product_number": product.product_number_snapshot,

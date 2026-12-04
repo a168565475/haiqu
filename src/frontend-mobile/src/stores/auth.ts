@@ -3,10 +3,37 @@ import { isAxiosError } from 'axios'
 import { ref } from 'vue'
 import { apiClient, setRequestIdentity } from '@/utils/request'
 
+export interface MobileEmployeeSummary {
+  id: string
+  employee_code?: string
+  display_name: string
+  status?: string
+  primary_department_code?: string | null
+  in_workshop?: boolean
+}
+
+export interface MobileEffectiveRole {
+  id: string
+  code: string
+  name: string
+}
+
+export interface MobileEffectiveAccess {
+  active?: boolean
+  is_superuser?: boolean
+  roles?: MobileEffectiveRole[]
+  actions?: Record<string, { scopes?: string[] }>
+}
+
 export interface MobileUser {
-  id: number; display_name: string; username: string; is_superuser: boolean
-  employee: { id: string; display_name: string } | null
-  permissions: string[]; waiting_for_role?: boolean
+  id: number
+  display_name: string
+  username: string
+  is_superuser: boolean
+  employee: MobileEmployeeSummary | null
+  permissions: string[]
+  effective_access?: MobileEffectiveAccess
+  waiting_for_role?: boolean
 }
 interface AuthResponse {
   authenticated: boolean; user: MobileUser | null

@@ -16,7 +16,7 @@ const section = computed(() => {
   if (value === 'issue' || value === 'report' || value === 'receipt') return value
   return route.query.action === 'report' ? 'report' : 'issue'
 })
-const backTo = computed(() => section.value === 'receipt' ? '/production-receipt' : section.value === 'report' ? '/production-report' : '/')
+const backTo = computed(() => section.value === 'receipt' ? '/production-receipt' : section.value === 'report' ? '/production-report' : '/production-issue')
 const plan = ref<MobilePlan | null>(null)
 const busy = ref(false)
 const message = ref('')

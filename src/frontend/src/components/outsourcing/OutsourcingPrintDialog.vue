@@ -80,10 +80,10 @@ async function load(): Promise<void> {
         error.value = '管材喷塑打印仅支持管材喷塑单。'
         return
       }
-      if (detail.sewing_products?.length && props.kind === 'processing') {
+      if (detail.sewing_products?.length) {
         const members = await Promise.all(detail.sewing_products.map(item =>
           item.id === detail.id ? detail : fetchTubeOrder(item.id, props.warehouse)))
-        if (active) printDocument.value = buildSewingGroupPrintDocument(detail, members)
+        if (active) printDocument.value = buildSewingGroupPrintDocument(detail, members, props.kind)
       } else printDocument.value = buildTubePrintDocument(detail, props.kind)
     } else if (props.record.record_type === 'ORIGINAL' && props.record.detail_access === 'REGULAR' && props.kind === 'processing') {
       const detail = props.warehouse ? await fetchOutsourcingOrder(props.record.id, true) : await fetchOutsourcingOrder(props.record.id)

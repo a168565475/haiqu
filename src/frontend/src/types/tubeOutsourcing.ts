@@ -109,11 +109,11 @@ interface TubeOrderFields {
   lines: Array<{ component_identity: string; quantity: string; factory_id: string; expected_return_date?: string; price_unit?: OutsourcingPriceUnit; unit_price: string | null }>
   materials?: TubePlannedMaterialInput[]; material_source_revision?: string
 }
-export type SewingPlanProductInput = Pick<TubeOrderFields, 'source_revision' | 'source_kind' | 'lines'> & { schedule_product_id: string }
-export type TubeOrderInput = TubeOrderFields & TubeProductReference & { products?: SewingPlanProductInput[] }
+export type OutsourcingPlanProductInput = Pick<TubeOrderFields, 'source_revision' | 'source_kind' | 'lines'> & TubeProductReference
+export type TubeOrderInput = TubeOrderFields & TubeProductReference & { products?: OutsourcingPlanProductInput[] }
 // 已提交但结果未知的旧请求须按原内容核对，不能补价或重写五金的绑定方式。
 export type TubePendingOrderInput = Omit<TubeOrderFields, 'lines' | 'materials'> & TubeProductReference & {
-  products?: SewingPlanProductInput[]
+  products?: OutsourcingPlanProductInput[]
   lines: Array<{ component_identity: string; quantity: string; factory_id: string; expected_return_date?: string; price_unit?: OutsourcingPriceUnit; unit_price?: string | null }>
   materials?: Array<TubePlannedMaterialInput | { bom_line_id: string; component_identity: string; quantity: string; zone_id: string }>
 }

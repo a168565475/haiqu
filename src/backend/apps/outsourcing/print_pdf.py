@@ -66,6 +66,13 @@ def _detail_table(title, headings, rows):
     )
 
 
+def _printed_part_name(line, order):
+    due = line.get('expected_return_date')
+    if due and due != order['expected_return_date']:
+        return f"{line['part_name']}\n预计回货 {due}"
+    return line['part_name']
+
+
 def _tube_processing_rows(order):
     number = order['task_order_number']
     quantity = order['quantity']
@@ -79,7 +86,7 @@ def _tube_processing_rows(order):
         if order['category'] != 'cutting' and line['cutting_length_mm'] not in (None, ''):
             specification += f" × {line['cutting_length_mm']}mm"
         materials.append([
-            number, line['part_name'], line['pieces_per_product'], quantity, line['quantity'],
+            number, _printed_part_name(line, order), line['pieces_per_product'], quantity, line['quantity'],
             line['unit'] if order['part_flow'] else order['output_unit'], specification,
             line['raw_color'], line['material'],
         ])
@@ -155,10 +162,15 @@ def _processing_story(order, *, tube):
 
 
 def _spray_story(order):
-    rows = [[
-        row['factory_name'], row['part_name'], row['tube_diameter'] or row['specification'], row['cutting_length_mm'],
-        row['pieces_per_product'], order['quantity'], row['quantity'], row['spray_color'],
-    ] for row in order['lines']]
+    members = order.get('print_products') or [order]
+    rows = []
+    for member in members:
+        for row in member['lines']:
+            part = _printed_part_name(row, member)
+            if order.get('print_products'):
+                part = ' · '.join(filter(None, [member['product_name'], member['color'], part]))
+            rows.append([row['factory_name'], part, row['tube_diameter'] or row['specification'], row['cutting_length_mm'],
+                row['pieces_per_product'], member['quantity'], row['quantity'], row['spray_color']])
     commands = [('SPAN', (2, 0), (3, 0)), ('SPAN', (3, -1), (4, -1)), ('SPAN', (5, -1), (7, -1))]
     if not rows:
         rows = [['暂无明细', '', '', '', '', '', '', '']]
@@ -168,7 +180,7 @@ def _spray_story(order):
         _paragraph(f"{_text(order['task_order_number'])}单 嗨趣休闲用品有限公司喷塑计划", TITLE),
         Spacer(1, 9.5 * mm),
         _table([
-            [f"产品名称：{_text(order['product_name'])}", f"回厂时间：{_text(order['expected_return_date'])}"],
+            [f"产品名称：{'、'.join(dict.fromkeys(_text(member['product_name']) for member in members))}", f"回厂时间：{_text(order['expected_return_date'])}"],
             [f"来厂拉货时间：{_text(dispatch)}", f"外发单号：{_text(order['order_number'])}"],
             [f"生产任务单号：{_text(order['task_number'])}", ''],
         ], [41, 59], grid=False),

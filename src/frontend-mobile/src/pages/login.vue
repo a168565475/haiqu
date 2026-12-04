@@ -44,12 +44,12 @@ async function retryWeCom() {
   <main class="login-page">
     <header class="login-brand">
       <span class="brand-mark" aria-hidden="true"><van-icon name="apps-o" size="24" /></span>
-      <span>海趣车间</span>
+      <span>嗨趣移动工作台</span>
     </header>
     <section class="login-form" aria-labelledby="login-title">
       <div class="login-heading">
         <h1 id="login-title">登录工作账号</h1>
-        <p class="login-description">领料申请 · 生产报工</p>
+        <p class="login-description">生产车间 · 外发协同 · 移动工作台</p>
       </div>
       <van-form class="login-fields" label-align="top" @submit="submit">
         <van-field v-model="username" label="账号" placeholder="请输入 ERP 账号" autocomplete="username" :rules="[{ required: true, message: '请输入账号' }]" :disabled="busy" :border="false" />
@@ -70,15 +70,17 @@ async function retryWeCom() {
 
 <style scoped>
 .login-page {
+  min-height: 100dvh;
   max-width: 480px;
   margin-inline: auto;
   padding: max(28px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, #c5deff 0%, #e4efff 38%, #f2f6fc 100%);
   color: var(--mobile-text, #172b4d);
   font-family: inherit;
 }
-.login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 28px; font-size: 20px; font-weight: 700; line-height: 1.4; }
-.brand-mark { display: grid; place-items: center; flex-shrink: 0; width: 40px; height: 40px; border-radius: 12px; color: var(--mobile-primary, #2563eb); background: var(--mobile-primary-soft, #eaf1ff); }
-.login-form { padding: 24px 20px 20px; border: 1px solid var(--mobile-border, #dce4ef); border-radius: 16px; background: var(--mobile-surface, #fff); }
+.login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; font-size: 20px; font-weight: 750; color: #0d2544; line-height: 1.4; }
+.brand-mark { display: grid; place-items: center; flex-shrink: 0; width: 42px; height: 42px; border-radius: 13px; color: #fff; background: linear-gradient(135deg, #4da3ff, #1d4ed8); box-shadow: 0 6px 14px rgba(37, 99, 235, 0.24); }
+.login-form { padding: 26px 20px 22px; border: 1px solid #ffffff; border-radius: 20px; background: rgba(255, 255, 255, 0.94); box-shadow: 0 10px 28px rgba(20, 56, 116, 0.07); }
 .login-heading { margin-bottom: 28px; }
 .login-heading h1 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.4; }
 .login-description { margin: 8px 0 0; color: var(--mobile-muted, #64748b); font-size: 16px; line-height: 1.5; }

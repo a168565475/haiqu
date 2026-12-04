@@ -166,6 +166,9 @@ class SewingGroupTests(SewingGroupFixture, APITestCase):
         self.assertEqual(result.data['meta']['total'], 1)
         row = result.data['data'][0]
         self.assertEqual((row['id'], row['product_count'], row['order_number']), (visible, 1, group['order_number']))
+        self.assertEqual([p['id'] for p in row['sewing_products']], [visible])
+        self.assertEqual(row['sewing_products'][0]['planned_quantities'], [
+            {'unit': amount['unit'], 'quantity': amount['planned_quantity']} for amount in row['plan_summary']['quantity_totals']])
         self.assertEqual(self.client.get(BASE + group['id'] + '/', warehouse).status_code, 404)
         detail = self.client.get(BASE + visible + '/', warehouse).data['data']
         self.assertEqual([p['id'] for p in detail['sewing_products']], [visible])

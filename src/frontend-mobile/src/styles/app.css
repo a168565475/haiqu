@@ -1,5 +1,7 @@
 /* 主题优先于按路由加载的 Vant 默认变量，避免切换页面后控件尺寸回退。 */
 html:root {
+  overflow-x: clip;
+  overscroll-behavior-x: none;
   --mobile-primary: #2563eb;
   --mobile-primary-soft: #eaf1ff;
   --mobile-text: #172b4d;
@@ -24,7 +26,7 @@ html:root {
   --van-progress-color: var(--mobile-primary); --van-progress-background: #e5ecf5;
 }
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; font-family: var(--van-base-font-family); font-size: 16px; line-height: 1.55; color: var(--mobile-text); }
+body { margin: 0; font-family: var(--van-base-font-family); font-size: 16px; line-height: 1.55; color: var(--mobile-text); }
 button, input, textarea, select { font: inherit; }
 button { touch-action: manipulation; }
 a { color: var(--mobile-primary); text-underline-offset: 3px; }
@@ -33,6 +35,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 input, textarea { caret-color: var(--mobile-primary); }
 #app { min-height: 100dvh; }
 .work-page { max-width: 640px; min-height: 100dvh; margin-inline: auto; background: var(--mobile-canvas); }
+.workbench-page { touch-action: pan-y pinch-zoom; }
 .work-header { position: sticky; top: 0; z-index: 20; padding-top: env(safe-area-inset-top); background: var(--mobile-surface); border-bottom: 1px solid var(--mobile-border); }
 .work-header .van-nav-bar__title { max-width: none; margin: 0 76px 0 52px; text-align: left; }
 .work-header.is-home .van-nav-bar__title { margin-left: 20px; }

@@ -6,6 +6,9 @@ import PendingWorkReports from '@/components/PendingWorkReports.vue'
 import { useRoute } from 'vue-router'
 import { ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+
+defineOptions({ name: 'ProductionReportPage' })
+
 const route = useRoute()
 const auth = useAuthStore()
 const refreshVersion = ref(0)

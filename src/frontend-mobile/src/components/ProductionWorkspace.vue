@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isCancel } from 'axios'
 import WorkPage from '@/components/WorkPage.vue'
@@ -7,6 +7,8 @@ import WorkshopTrainingLink from '@/components/WorkshopTrainingLink.vue'
 import ProductionPlanList from '@/components/ProductionPlanList.vue'
 import ProductionSectionTabs from '@/components/ProductionSectionTabs.vue'
 import { fetchMobileContext, fetchMobilePlans } from '@/api/mobilePlans'
+import { canEnterMaterialIssue, canEnterProductionReceipt, canEnterProductionReport } from '@/registry/modules'
+import { useAuthStore } from '@/stores/auth'
 import type { MobilePlan } from '@/types/mobilePlan'
 import { planQuery } from '@/utils/planDisplay'
 import { errorMessage } from '@/utils/errors'
@@ -14,6 +16,12 @@ import { errorMessage } from '@/utils/errors'
 const props = defineProps<{ section: 'issue' | 'report' | 'receipt' }>()
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
+const allowed = computed(() => {
+  if (props.section === 'issue') return canEnterMaterialIssue(auth.hasPermission)
+  if (props.section === 'report') return canEnterProductionReport(auth.hasPermission)
+  return canEnterProductionReceipt(auth.hasPermission)
+})
 const search = ref('')
 const planCategories = [
   { value: 'METAL', label: '金工' },
@@ -37,6 +45,7 @@ const records = computed(() => props.section === 'report' && route.query.view ==
 const title = computed(() => ({ issue: '生产领料', report: '生产报工', receipt: '生产入库' })[props.section])
 
 async function load(reset = false) {
+  if (!allowed.value) return
   if (!reset && (finished.value || controller)) return
   if (reset) {
     controller?.abort()
@@ -89,13 +98,16 @@ function open(plan: MobilePlan, action?: 'issue' | 'report' | 'finished-receipt'
   else if (action === 'report' && plan.reporting_crafts.length === 1) void router.push({ path: '/report', query: { ...query, craft_id: plan.reporting_crafts[0]!.id } })
   else void router.push({ path: '/plan', query: { ...query, ...(action ? { action } : {}) } })
 }
-onMounted(() => load(true))
+onMounted(() => { if (allowed.value) void load(true) })
+watch(allowed, value => { if (value && !contextLoaded && !loading.value) void load(true) })
 onUnmounted(() => controller?.abort())
 </script>
 
 <template>
   <WorkPage :title="title" :section="section" home>
-    <template v-if="section === 'issue' && !records" #header-action><WorkshopTrainingLink class="training-shortcut" /></template>
+    <template v-if="allowed && section === 'issue' && !records" #header-action><WorkshopTrainingLink class="training-shortcut" /></template>
+    <van-empty v-if="!allowed" class="task-empty" image-size="72" :description="`当前账号没有查看${title}的权限`" />
+    <template v-else>
     <ProductionSectionTabs v-if="section !== 'receipt'" :section="section" :records="records" />
     <section class="task-tools" :class="{ 'has-workshops': canSwitchCategories }" aria-label="查找生产计划">
       <div class="task-search"><van-search v-model="search" aria-label="搜索生产单号或产品" placeholder="搜索生产单号、产品" :clearable="true" @search="load(true)" @clear="load(true)" /><button class="action-link" @click="load(true)">搜索</button></div>
@@ -122,6 +134,7 @@ onUnmounted(() => controller?.abort())
         <p class="empty-help">若已有计划，请联系管理员确认车间授权。</p>
       </van-empty>
     </van-pull-refresh>
+    </template>
   </WorkPage>
 </template>
 

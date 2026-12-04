@@ -9,8 +9,9 @@ import SewingGroupRecordDialog from './SewingGroupRecordDialog.vue'
 import SewingProductSelect from './SewingProductSelect.vue'
 import { fetchTubeOrder, findTubePlanRecordCorrection } from '@/api/tubeOutsourcing'
 import { fetchSewingGroupMaterials, postSewingOperation } from '@/api/sewingPlanOperations'
+import { fetchPrintOrder } from '@/api/cutPiecePrinting'
 import { useIdentityOwnedStorage } from '@/composables/useIdentityOwnedStorage'
-import { sewingMemberLabel } from '@/utils/tubeOutsourcing'
+import { isCuttingSource, noPrintingPiecesToReceive, sewingMemberLabel } from '@/utils/tubeOutsourcing'
 import { createClientUuid } from '@/utils/clientUuid'
 import type { SewingGroupCorrection, SewingGroupDispatch, SewingGroupReceipt, SewingGroupRecord, SewingOperation } from '@/types/sewingPlanOperations'
 import type { TubeOrderDetail } from '@/types/tubeOutsourcing'
@@ -27,6 +28,7 @@ const pending = ref<SewingOperation | null>(null), storageFailed = ref(false), n
 let pendingRaw: string | null = null
 const members = ref<TubeOrderDetail[]>([])
 const detailProduct = ref(''), entryProduct = ref('')
+const combinedPrint = computed(() => props.order.screen_print_pieces === true)
 const entryIssue = ref<HTMLElement | null>(null)
 const names = computed(() => new Map((props.order.sewing_products || []).map(p => [p.id, p])))
 function name(planId: string) {
@@ -44,17 +46,24 @@ function setEditor(id: string, value: unknown) {
   if (value) editors.set(id,value as InstanceType<typeof TubeOutsourcingPlanDetail>)
   else editors.delete(id)
 }
-const entryMembers = computed(() => members.value.filter(m => mode.value === 'dispatch' ? m.permissions.can_dispatch : m.permissions.can_receive))
+const sharedMaterials = computed(() => isCuttingSource(props.order.source_kind) && !props.order.screen_print_pieces)
+const materialOptionsPending = computed(() => mode.value === 'dispatch' && sharedMaterials.value && !options.value)
+const entryMembers = computed(() => members.value.filter(m => mode.value === 'dispatch'
+  ? m.permissions.can_dispatch : m.permissions.can_receive && !noPrintingPiecesToReceive(m)))
 const detailProducts = computed(() => members.value.map(m => ({ id: m.id, label: name(m.id) })))
 const entryProducts = computed(() => entryMembers.value.map(m => ({
   id: m.id, label: name(m.id),
   filled: mode.value === 'dispatch' ? editors.get(m.id)?.hasDispatchQuantity === true : undefined,
 })))
 const activeMember = computed(() => members.value.find(m => m.id === detailProduct.value))
+const printedTransfers = computed(() => combinedPrint.value ? members.value.flatMap(member =>
+  (member.transferred_records || []).flatMap(record => record.lines.map(line => ({
+    record, line, product: name(member.id), key: member.id + ':' + record.id + ':' + line.component_identity,
+  })))) : [])
 const records = computed(() => props.order.group_records || [])
 const locked = computed(() => !current() || props.blocked || props.readOnly || !props.warehouse || loading.value || posting.value || storageFailed.value || Boolean(pending.value) || needsReload.value)
 const canDispatch = computed(() => members.value.some(m => m.permissions.can_dispatch))
-const canReceive = computed(() => members.value.some(m => m.permissions.can_receive))
+const canReceive = computed(() => members.value.some(m => m.permissions.can_receive && !noPrintingPiecesToReceive(m)))
 const recordSections = computed(() => [
   { action: 'dispatch' as const, title: '实际外发记录', button: '材料发出', number: '外发单号', date: '外发日期',
     allowed: canDispatch.value, rows: records.value.filter(r => r.record_kind === 'DISPATCH') },
@@ -75,6 +84,9 @@ function errorMessage(cause: unknown, fallback: string) {
   }
   return cause instanceof Error ? cause.message : fallback
 }
+function readMember(id: string) {
+  return props.readOnly && props.order.screen_print_pieces ? fetchPrintOrder(id) : fetchTubeOrder(id, props.warehouse)
+}
 async function loadMembers() {
   if (!current()) return false
   const sequence = ++readSequence
@@ -82,7 +94,7 @@ async function loadMembers() {
   try {
     const visible = props.order.sewing_products || []
     if (!visible.length) throw new Error('该外发单没有可查看的产品。')
-    const result = await Promise.all(visible.map(m => m.id === ownerId ? props.order : fetchTubeOrder(m.id,props.warehouse)))
+    const result = await Promise.all(visible.map(m => m.id === ownerId ? props.order : readMember(m.id)))
     if (!current() || sequence !== readSequence) return false
     if (result.some((m,i) => m.id !== visible[i]!.id || m.sewing_group_id !== groupId)) throw new Error('产品所属外发单已变化，请刷新。')
     members.value = result
@@ -97,7 +109,7 @@ async function loadMembers() {
 async function refresh() {
   if (!current() || posting.value) return
   try {
-    const detail = await fetchTubeOrder(ownerId,props.warehouse)
+    const detail = await readMember(ownerId)
     if (!current()) return
     if (needsReload.value) {
       selected.value = null
@@ -121,7 +133,7 @@ async function open(action: 'dispatch' | 'return') {
   receiptWarehouses.clear()
   const now = new Date()
   date.value = [now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-')
-  if (action === 'dispatch') {
+  if (action === 'dispatch' && sharedMaterials.value) {
     try {
       const materials = await fetchSewingGroupMaterials(representative('DISPATCH')!.id)
       if (current() && mode.value === action) options.value = materials
@@ -160,12 +172,12 @@ function contains(detail: TubeOrderDetail, action: SewingOperation) {
 }
 async function finish(detail: TubeOrderDetail, action: SewingOperation) {
   if (!contains(detail,action)) throw new Error('未找到本次请求对应的整单凭证，请核对原请求。')
-  const visible = detail.id === ownerId ? detail : await fetchTubeOrder(ownerId,props.warehouse)
+  const visible = detail.id === ownerId ? detail : await readMember(ownerId)
   if (!current()) return
   if (visible.id !== ownerId || visible.sewing_group_id !== groupId) throw new Error('本次提交已保存，请重新核对当前外发单。')
   clearPending()
   operationError.value = ''; mode.value = ''; selected.value = null
-  ElMessage.success(action.kind === 'DISPATCH' ? '已登记整单材料发出。' : action.kind === 'RECEIPT' ? '已登记部位入库。' : '已更正本次凭证。')
+  ElMessage.success(action.kind === 'DISPATCH' ? '已登记整单材料发出。' : action.kind === 'RECEIPT' ? '已登记本次入库。' : '已更正本次凭证。')
   emit('updated',visible)
   if (props.actionOnly) emit('closed')
 }
@@ -230,9 +242,9 @@ async function submit() {
     if (!handler) throw new Error('当前没有可办理的产品。')
     const common = {client_request_id:createClientUuid(),remark:remark.value.trim()}
     if (mode.value === 'dispatch') {
-      if (!options.value) throw new Error('请先加载整单辅料。')
+      if (materialOptionsPending.value) throw new Error('请先加载整单辅料。')
       const materials = materialForm.value?.collect() || []
-      if (!productsToSend.length && !materials.length) throw new Error('请填写至少一项裁片或共用辅料的实际发出数量。')
+      if (!productsToSend.length && !materials.length) throw new Error('请填写本次实际发出数量。')
       if (materials.length && productsToSend.some(p => p.batches.some(b => b.source_kind === 'PROCESSOR'))) throw new Error('加工点直送与整单辅料请分次登记。')
       await send({kind:'DISPATCH',planId:handler.id,etag:handler.etag,payload:{...common,actual_dispatch_date:date.value,products:productsToSend,materials}})
     } else {
@@ -283,11 +295,11 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
     </section>
     <p v-else-if="!activeMember && loading" role="status">正在读取产品明细…</p>
     <template v-else-if="activeMember">
-      <section class="group-member" :aria-label="name(activeMember.id)">
-        <TubeOutsourcingPlanDetail :key="activeMember.id" :order="activeMember" :warehouse="warehouse" group-member
+      <section class="group-member" :aria-label="combinedPrint ? '丝印合单明细' : name(activeMember.id)">
+        <TubeOutsourcingPlanDetail :key="activeMember.id" :order="activeMember" :warehouse="warehouse" group-member :print-members="combinedPrint ? members : undefined"
           :read-only="readOnly" :blocked="Boolean(blocked || posting)" @updated="updateMember" @refresh="refresh">
           <template #product-select>
-            <SewingProductSelect v-model="detailProduct" :products="detailProducts" label="详情产品颜色" />
+            <SewingProductSelect v-if="!combinedPrint" v-model="detailProduct" :products="detailProducts" label="详情产品颜色" />
           </template>
           <template #group-actions>
             <ElButton v-if="!warehouse && !readOnly && order.permissions.can_cancel" :disabled="loading || posting" @click="emit('cancel')">取消委外总单</ElButton>
@@ -299,17 +311,26 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
           <ElButton v-if="warehouse && section.allowed" type="primary" :disabled="locked" @click="open(section.action)">{{ section.button }}</ElButton>
         </div>
         <div class="tube-detail-table-wrap"><table class="tube-detail-table">
-          <thead><tr><th>{{ section.number }}</th><th>{{ section.date }}</th><th>产品</th><th v-if="section.action === 'dispatch'">整单辅料</th><th>操作</th></tr></thead>
+          <thead><tr><th>{{ section.number }}</th><th>{{ section.date }}</th><th>产品</th><th v-if="section.action === 'dispatch' && sharedMaterials">整单辅料</th><th>操作</th></tr></thead>
           <tbody><tr v-for="record in section.rows" :key="record.id"><td>{{ record.record_number }}</td><td>{{ record.business_date }}</td>
-            <td>{{ labelProducts(record) }}</td><td v-if="section.action === 'dispatch'">{{ record.materials.map(m => m.name + ' ' + m.quantity + ' ' + m.unit).join('、') || '—' }}</td>
+            <td>{{ labelProducts(record) }}</td><td v-if="section.action === 'dispatch' && sharedMaterials">{{ record.materials.map(m => m.name + ' ' + m.quantity + ' ' + m.unit).join('、') || '—' }}</td>
             <td><ElButton link type="primary" :disabled="loading || posting" @click="openRecord(record)">查看明细</ElButton></td></tr>
-            <tr v-if="!section.rows.length"><td :colspan="section.action === 'dispatch' ? 5 : 4" class="empty-cell">{{ section.action === 'dispatch' ? '尚未登记实际外发' : '尚未登记入库' }}</td></tr>
+            <tr v-if="!section.rows.length"><td :colspan="section.action === 'dispatch' && sharedMaterials ? 5 : 4" class="empty-cell">{{ section.action === 'dispatch' ? '尚未登记实际外发' : '尚未登记入库' }}</td></tr>
           </tbody>
+        </table></div>
+      </section>
+      <section v-if="printedTransfers.length" class="panel">
+        <h2>丝印厂直送车缝厂记录</h2>
+        <div class="tube-detail-table-wrap"><table class="tube-detail-table">
+          <thead><tr><th>产品及颜色</th><th>裁片</th><th>直送数量</th><th>发出日期</th><th>车缝总单号</th><th>发料单号</th><th>来源丝印厂</th><th>目的车缝厂</th><th>经办人</th></tr></thead>
+          <tbody><tr v-for="{ record, line, product, key } in printedTransfers" :key="key">
+            <td>{{ product }}</td><td>{{ line.part_name }}</td><td>{{ line.quantity }} {{ line.unit }}</td><td>{{ record.actual_dispatch_date }}</td><td>{{ record.sewing_plan_number }}</td><td>{{ record.order_number }}</td><td>{{ line.source_factory_name }}</td><td>{{ line.factory_name }}</td><td>{{ record.actor_name }}</td>
+          </tr></tbody>
         </table></div>
       </section>
     </template>
   </div>
-  <SewingGroupRecordDialog v-if="selected && current() && !pending && !needsReload" :key="selected.id" :record="selected" :members="members" :order="order" :warehouse="Boolean(warehouse && !readOnly && representative(selected.record_kind,true))" :busy="posting" :issue="operationError" @close="close" @correct="correct" />
+  <SewingGroupRecordDialog v-if="selected && current() && !pending && !needsReload" :key="selected.id" :record="selected" :members="members" :order="order" :warehouse-view="warehouse" :warehouse="Boolean(warehouse && !readOnly && representative(selected.record_kind,true))" :busy="posting" :issue="operationError" @close="close" @correct="correct" />
   <AppWindowDialog :model-value="Boolean(mode || pending || needsReload || (actionOnly && !selected))" :fullscreen="Boolean(mode)" :width="pending ? 760 : 1800" class="tube-outsourcing-detail-dialog plan-action-dialog" :title="pending ? '核对整单提交结果' : mode === 'return' ? '外发入库' : '材料发出'" :close-on-click-modal="!posting" :close-on-press-escape="!posting" :show-close="!posting" @update:model-value="v => !v && close()">
     <div v-if="current()"><p><strong>生产任务单号 {{ order.task_number }}</strong> · {{ order.order_number }} · {{ order.craft_name }}</p>
       <div v-if="error || operationError" ref="entryIssue" tabindex="-1"><ElAlert :title="error || operationError" type="warning" :closable="false" /></div>
@@ -320,28 +341,42 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
       <section v-if="mode && !error" v-show="!pending && !needsReload">
         <div class="plan-fields"><label class="form-field"><span>{{ mode === 'dispatch' ? '实际发出日期' : '入库日期' }}</span><ElDatePicker v-model="date" type="date" value-format="YYYY-MM-DD" :disabled="posting" aria-label="业务日期" /></label>
           <label v-if="mode === 'return'" class="form-field"><span>入库仓库</span><ElSelect v-model="warehouseId" :disabled="posting" aria-label="入库仓库"><ElOption v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id" /></ElSelect></label>
-          <div class="form-field"><span>产品颜色</span>
+          <div v-if="!combinedPrint" class="form-field"><span>产品颜色</span>
             <SewingProductSelect v-model="entryProduct" :products="entryProducts" :disabled="posting" :label="mode === 'return' ? '入库产品颜色' : '材料发出产品颜色'" />
           </div>
         </div>
-        <fieldset v-for="member in entryMembers" v-show="member.id === entryProduct" :key="mode + member.id"
+        <div v-if="combinedPrint" class="tube-detail-table-wrap" :inert="posting">
+          <table class="tube-detail-table print-entry-table">
+            <thead><tr><th>产品及颜色</th><th>裁片</th><th>规格</th><th>加工厂</th>
+              <th v-if="mode === 'dispatch'" class="num">需要外发</th><th class="num">{{ mode === 'dispatch' ? '累计实发' : '累计回仓' }}</th>
+              <th v-if="mode === 'dispatch'" class="num">剩余待发</th><th class="num">{{ mode === 'dispatch' ? '可外发数量' : '丝印厂待交' }}</th>
+              <th class="num">{{ mode === 'dispatch' ? '本次发出' : '本次收回' }}</th><th>{{ mode === 'dispatch' ? '来源 / 库区' : '入库库区' }}</th></tr></thead>
+            <TubeOutsourcingPlanDetail v-for="member in entryMembers" :key="mode + member.id" :ref="v => setEditor(member.id,v)"
+              :order="member" warehouse action-only group-entry :print-entry-label="name(member.id)" :entry-action="mode" :group-warehouse="warehouseId"
+              @updated="updateMember" @warehouses="(list,preferred) => storeWarehouses(member.id,list,preferred)" />
+          </table>
+        </div>
+        <fieldset v-for="member in (combinedPrint ? [] : entryMembers)" v-show="member.id === entryProduct" :key="mode + member.id"
           class="group-entry" :aria-label="name(member.id)" :disabled="posting" :inert="posting">
           <TubeOutsourcingPlanDetail :ref="v => setEditor(member.id,v)" :order="member" warehouse action-only group-entry :entry-action="mode" :group-warehouse="warehouseId" @updated="updateMember" @warehouses="(list,preferred) => storeWarehouses(member.id,list,preferred)" />
         </fieldset>
-        <SewingGroupMaterials v-if="mode === 'dispatch' && options" ref="materialForm" :options="options.material_rows" :factories="options.factories" :disabled="posting" />
+        <SewingGroupMaterials v-if="mode === 'dispatch' && options" ref="materialForm" :options="options.material_rows" :factories="options.factories" :records="records" :disabled="posting" />
         <label class="form-field"><span>备注（选填）</span><ElInput v-model="remark" type="textarea" :rows="2" :maxlength="2000" :disabled="posting" aria-label="整单收发备注" /></label>
       </section>
     </div><ElAlert v-else title="当前身份已变化，请重新打开委外单。" type="warning" :closable="false" />
     <template #footer><ElButton :disabled="posting" @click="close">关闭</ElButton>
       <template v-if="pending && current() && !storageFailed"><ElButton v-if="!pending.requestConflict" :loading="posting" @click="checkPending">核对本次提交</ElButton><ElButton v-if="!pending.requestConflict" :disabled="posting" @click="send(pending)">按原请求重试</ElButton></template>
       <ElButton v-else-if="needsReload || error" :disabled="posting || !current()" @click="refresh">刷新总单</ElButton>
-      <ElButton v-else-if="mode" type="primary" :loading="posting" :disabled="locked || (mode === 'dispatch' && !options)" @click="submit">{{ mode === 'dispatch' ? '确认材料发出' : '确认入库' }}</ElButton>
+      <ElButton v-else-if="mode" type="primary" :loading="posting" :disabled="locked || materialOptionsPending" @click="submit">{{ mode === 'dispatch' ? '确认材料发出' : '确认入库' }}</ElButton>
     </template>
   </AppWindowDialog>
 </template>
 <style scoped>
 .sewing-group-detail { display: flex; flex-direction: column; gap: 14px; overflow: auto; min-height: 0; }
 .sewing-group-detail > * { flex-shrink: 0; }
+.print-entry-table { width: 100%; min-width: 880px; }
+.print-entry-table th:nth-last-child(2) { width: 140px; }
+.print-entry-table th:last-child { width: 200px; }
 .group-member { min-width: 0; }
 .group-entry { border: 0; padding: 0; margin: 0; min-width: 0; }
 </style>

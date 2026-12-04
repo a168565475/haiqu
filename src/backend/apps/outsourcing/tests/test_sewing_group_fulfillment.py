@@ -25,7 +25,7 @@ class SewingGroupFulfillmentTests(SewingGroupFixture, APITestCase):
     def setUp(self):
         super().setUp()
         category, _ = ProductCategory.objects.get_or_create(category_name='辅料', item_type='MATERIAL')
-        self.raw = RawMaterialInformation.objects.create(item_type='MATERIAL', category=category,
+        self.raw = RawMaterialInformation.objects.create(material_number='TEST-SEW-BUTTON', item_type='MATERIAL', category=category,
             unit=self.part_unit, material_name='共用扣件')
         auxiliary = self.cotton.fabric_source_line.section
         auxiliary2 = self.duplicate(auxiliary, bom=self.second_bom)
@@ -88,6 +88,17 @@ class SewingGroupFulfillmentTests(SewingGroupFixture, APITestCase):
             self.assertEqual(PublicStockMovement.objects.get(product_line_id=line.order.product_line_id,
                 source_type='TUBE_OUTSOURCING_RETURN', bom_line_id=line.bom_line_id).quantity, count)
             verify_group_warehouse(self, 'first' if count == 4 else 'last')
+            listing = self.client.get('/api/v1/unified-outsourcing-orders/', {'warehouse_stage': 'all'})
+            self.assertEqual(listing.status_code, 200, listing.data)
+            members = listing.data['data'][0]['sewing_products']
+            self.assertEqual([row['id'] for row in members], self.ids)
+            for member, returned in zip(members, [4, 0 if count == 4 else 7]):
+                self.assertEqual([int(q['quantity']) for q in member['returned_quantities']], [returned])
+                plan = self.client.get(BASE + member['id'] + '/', {'warehouse_stage': 'all'}).data['data']['plan_summary']
+                self.assertCountEqual(member['dispatched_quantities'], [
+                    {'unit': q['unit'], 'quantity': q['dispatched_quantity']} for q in plan['input_totals']])
+                self.assertCountEqual(member['planned_quantities'], [
+                    {'unit': q['unit'], 'quantity': q['planned_quantity']} for q in plan['quantity_totals']])
         saved = SewingGroupRecord.objects.get(kind='DISPATCH')
         void = {'client_request_id': str(uuid4()), 'record_kind': 'DISPATCH',
                 'record_id': str(saved.pk), 'operation': 'DELETE'}

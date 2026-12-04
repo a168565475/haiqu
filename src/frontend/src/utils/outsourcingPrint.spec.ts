@@ -57,6 +57,8 @@ describe('外发打印数据', () => {
     expect(result.materials[0]!.expectedReturnDate).toBe('2026-10-27')
     expect(buildTubePrintDocument(blue, 'spray').sprayRows[0]!.expectedReturnDate).toBe('2026-10-27')
     expect(result.materials.at(-1)!.name).toContain('折叠椅 · 卡其')
+    const spray = buildSewingGroupPrintDocument(blue, [blue, khaki], 'spray')
+    expect(spray.sprayRows.map(row => row.partName)).toEqual(['折叠椅 · 湖蓝 · 前脚管', '折叠椅 · 卡其 · 前脚管'])
   })
 
   it('部位流程打印逐行使用冻结单位，不套用统一套单位', () => {

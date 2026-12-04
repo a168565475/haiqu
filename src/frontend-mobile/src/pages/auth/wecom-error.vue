@@ -49,7 +49,7 @@ function passwordLogin() {
 
 <template>
   <main class="auth-page">
-    <div class="auth-brand"><van-icon name="apps-o" aria-hidden="true" /><span>海趣车间</span></div>
+    <div class="auth-brand"><van-icon name="apps-o" aria-hidden="true" /><span>嗨趣车间</span></div>
     <section class="auth-card" aria-labelledby="error-title">
       <div class="auth-symbol" aria-hidden="true"><van-icon name="warning-o" size="32" /></div>
       <h1 id="error-title">企业微信登录未完成</h1>

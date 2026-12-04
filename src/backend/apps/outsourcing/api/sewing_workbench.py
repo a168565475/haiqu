@@ -75,6 +75,7 @@ class SewingWorkItem(serializers.Serializer):
     target = serializers.CharField()
     actual = serializers.CharField()
     remaining = serializers.CharField()
+    expected_return_date = serializers.DateField(required=False)
 
 
 class SewingOrderItem(serializers.Serializer):

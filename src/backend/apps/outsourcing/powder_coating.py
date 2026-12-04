@@ -36,14 +36,15 @@ ENDED = ("COMPLETED", "CLOSED", "CANCELLED")
 
 def _movement(record, *, line_id, order, task_number, source, business_date, voucher_number, quantity, unit, factory_name,
               part, responsibility, unreliable=False):
+    order_number = order.public_order_number if isinstance(order, TubeOutsourcingOrder) else order.order_number
     return {
         "id": str(line_id), "order_id": order.pk, "task_number": task_number, "source": source,
         "business_date": business_date, "created_at": record.created_at,
-        "voucher_number": voucher_number or order.order_number,
+        "voucher_number": voucher_number or order_number,
         "quantity": quantity, "unit": unit, "factory_name": factory_name,
         "part_name": part.get("part_name") or "", "specification": part.get("specification") or "",
         "spray_color": part.get("spray_color") or "",
-        "_responsibility": responsibility, "_unreliable": unreliable, "_order_number": order.order_number,
+        "_responsibility": responsibility, "_unreliable": unreliable, "_order_number": order_number,
         "_deadline": getattr(order, "expected_return_date", None) or getattr(order, "delivery_date", None),
         "_open": order.status not in ENDED,
     }
@@ -58,7 +59,7 @@ def _tube_movements(orders, direction):
             Q(order__plan_id__in=plans.values("pk")) | Q(order_id__in=independent.values("pk")),
             order__is_plan=False, order__craft__outsourcing_code=POWDER, order__source_kind__in=TUBE_SOURCES,
             order__status__in=("PROCESSING", "COMPLETED"), order__actions__kind="DISPATCH",
-        ).select_related("order__plan", "order__product_line__production_task", "factory").annotate(
+        ).select_related("order__plan__sewing_group", "order__product_line__production_task", "factory").annotate(
             business_date=F("order__actions__actual_dispatch_date"), dispatched_at=F("order__actions__created_at"),
         )
         for line in lines:
@@ -70,6 +71,8 @@ def _tube_movements(orders, direction):
                             factory_name=line.snapshot.get("factory_name") or line.factory.name, part=line.snapshot,
                             responsibility=(batch.plan_id or batch.pk, line.factory_id, line.component_identity))
             row["created_at"] = line.dispatched_at
+            if line.expected_return_date:
+                row["_deadline"] = line.expected_return_date
             yield row
         return
 
@@ -80,15 +83,18 @@ def _tube_movements(orders, direction):
         receipt__order_id__in=independent.filter(status="COMPLETED").values("pk"), received_quantity__gt=0,
     )
     for queryset in (plan_lines, final_lines):
-        for line in queryset.select_related("receipt__order__product_line__production_task", "order_line__factory"):
+        for line in queryset.select_related("receipt__order__product_line__production_task", "receipt__order__sewing_group", "order_line__factory"):
             receipt, ordered = line.receipt, line.order_line
             part = {**ordered.snapshot, **line.snapshot}
-            yield _movement(receipt, line_id=line.pk, order=receipt.order, source="TUBE",
+            row = _movement(receipt, line_id=line.pk, order=receipt.order, source="TUBE",
                             task_number=receipt.order.product_line.production_task.task_number,
                             business_date=receipt.receipt_date, voucher_number=receipt.receipt_number,
                             quantity=line.received_quantity, unit=part.get("unit") or "支",
                             factory_name=ordered.snapshot.get("factory_name") or ordered.factory.name, part=part,
                             responsibility=(receipt.order_id, ordered.factory_id, ordered.component_identity))
+            if ordered.expected_return_date:
+                row["_deadline"] = ordered.expected_return_date
+            yield row
 
 
 def _legacy_part(allocation):

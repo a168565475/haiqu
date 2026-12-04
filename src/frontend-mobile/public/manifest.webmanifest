@@ -1,0 +1,9 @@
+{
+  "name": "嗨趣移动工作台",
+  "short_name": "嗨趣工作台",
+  "start_url": "/m/",
+  "scope": "/m/",
+  "display": "standalone",
+  "background_color": "#f3f6fa",
+  "theme_color": "#2563eb"
+}

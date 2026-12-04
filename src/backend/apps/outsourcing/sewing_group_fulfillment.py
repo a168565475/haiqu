@@ -34,7 +34,7 @@ def group_scope(order, permission, request):
         raise PermissionDenied('当前账号缺少本次收发操作权限。')
     require_saved_order_access(request, order, permission)
     if not is_sewing_group(order):
-        raise ValidationError('该单不是多产品车缝合单。')
+        raise ValidationError('该单不是多产品委外合单。')
     plans = sewing_group_orders(order).filter(pk__in=saved_orders_for_permission(request, permission).values('pk')).select_related(
         'product_line__production_task', 'craft', 'schedule_product__schedule')
     return [plan for plan in plans if plan.status != 'CANCELLED'
@@ -43,7 +43,7 @@ def group_scope(order, permission, request):
 
 def shared_options(order, request):
     plans = group_scope(order, DISPATCH_PERMISSION, request)
-    if not plans or 'PUBLIC_PIECE' not in allowed_source_kinds(request, DISPATCH_PERMISSION):
+    if not plans or order.craft.outsourcing_code != 'SEWING' or 'PUBLIC_PIECE' not in allowed_source_kinds(request, DISPATCH_PERMISSION):
         return {'material_rows': [], 'factories': []}
     rows, _ = group_material_options(plans, request)
     return {'material_rows': list(rows.values()), 'factories': list(group_factories(plans, request).values('id', 'name'))}
@@ -70,7 +70,7 @@ def _locked_group(order_id, permission, request):
     host = get_object_or_404(TubeOutsourcingOrder, pk=order_id, is_plan=True)
     require_saved_order_access(request, host, permission)
     if not is_sewing_group(host):
-        raise ValidationError('该单不是多产品车缝合单。')
+        raise ValidationError('该单不是多产品委外合单。')
     plans = lock_sewing_group_rows(host)
     host = next(plan for plan in plans if plan.pk == order_id)
     scope = {p.pk: p for p in group_scope(host, permission, request)}
@@ -107,6 +107,8 @@ def group_fulfillment(*, order_id, data, request, kind):
         raise ValidationError({'products': '产品重复或不属于本单可办理的产品。'})
     if not scope:
         raise ValidationError('本单没有可办理的外厂部位。')
+    if data.get('materials') and host.craft.outsourcing_code != 'SEWING':
+        raise ValidationError({'materials': '丝印和喷塑外发不附带辅料。'})
     date = data['actual_dispatch_date' if kind == 'DISPATCH' else 'receipt_date']
     record = SewingGroupRecord(order_id=root_id, kind=kind, business_date=date,
         record_number=next_business_number('OUTSOURCING_ORDER' if kind == 'DISPATCH' else 'TUBE_OUTSOURCING_RECEIPT', date),

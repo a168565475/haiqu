@@ -392,7 +392,7 @@ onBeforeRouteLeave(allowLeave)
 </script>
 
 <template>
-  <WorkPage class="wage-form-page" :title="target.task_number" :subtitle="formTitle" home section="wages">
+  <WorkPage class="wage-form-page" :title="target.task_number" :subtitle="formTitle" section="wages" :back-action="back">
     <template #header-action><button type="button" class="action-link wage-back" :disabled="saving" @click="back">返回</button></template>
     <div class="wage-editor">
       <section class="section-card wage-summary">

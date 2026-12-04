@@ -1,4 +1,4 @@
-import type { TubeSourceKind, TubeSourceRow } from '@/types/tubeOutsourcing'
+import type { TubeOrderDetail, TubeSourceKind, TubeSourceRow } from '@/types/tubeOutsourcing'
 import type { SewingPlanMember } from '@/types/sewingPlanOperations'
 import type { TubeReceiptPreview } from '@/types/tubeReceipts'
 import type { ProcessingMaterialPair } from '@/types/processingMaterial'
@@ -15,6 +15,10 @@ export function tubeMaterialColumn(row: ProcessingMaterialPair & { thickness?: s
 const stateLabels: Record<string, string> = { PENDING_DISPATCH: '待外发', PROCESSING: '加工中', CANCELLED: '已取消', COMPLETED: '已结束' }
 export function tubeOrderStatusLabel(status: string, isPlan?: boolean) {
   return isPlan && status === 'COMPLETED' ? '入库达标' : stateLabels[status] || '—'
+}
+
+export function noPrintingPiecesToReceive(order: TubeOrderDetail) {
+  return order.screen_print_pieces === true && !order.lines.some(line => Number(line.receivable_quantity) > 0)
 }
 
 export function sewingMemberLabel(product: SewingPlanMember) {

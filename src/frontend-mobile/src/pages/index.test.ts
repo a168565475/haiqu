@@ -68,12 +68,21 @@ async function switchCategory(view: VueWrapper, name: string) {
 beforeEach(() => {
   vi.resetAllMocks()
   route.query = {}
+  mocks.permission.mockReturnValue(true)
   mocks.context.mockResolvedValue(managementContext())
   mocks.fetch.mockImplementation(async ({ page }) => ({ data: [plan(String(page))], meta: { page, page_size: 12, total: 36, total_pages: 3 } }))
 })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined })
 
 describe('首页生产分类与生产计划视图切换', () => {
+  it('无模块权限时显示无权限提示且不请求接口', async () => {
+    mocks.permission.mockReturnValue(false)
+    const view = await openPage('issue')
+    expect(mocks.context).not.toHaveBeenCalled()
+    expect(mocks.fetch).not.toHaveBeenCalled()
+    expect(view.text()).toContain('当前账号没有查看生产领料的权限')
+  })
+
   it('半成品入库导航保留金工/裁剪/车缝类别，拒绝装配类别与无权限入口', async () => {
     const view = await openPage('receipt')
     for (const category of ['METAL', 'CUTTING', 'SEWING']) {

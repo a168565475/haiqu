@@ -36,7 +36,7 @@ const editorStub = {
 let wrapper: VueWrapper
 async function open() {
   wrapper = mount(EmployeeAssignments, { global: { stubs: {
-    WorkshopMenu: true,
+    WorkbenchBackButton: true,
     EmployeeAssignmentEditor: editorStub,
   } } })
   await flushPromises()

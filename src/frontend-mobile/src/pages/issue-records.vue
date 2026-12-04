@@ -78,7 +78,7 @@ onBeforeUnmount(() => { active = false; generation += 1 })
 </script>
 
 <template>
-  <WorkPage :title="allRecords ? '生产领料' : query('issue_id') ? '领料申请详情' : '领料记录'" :subtitle="scopeText" section="issue" :home="allRecords" back-to="/">
+  <WorkPage :title="allRecords ? '生产领料' : query('issue_id') ? '领料申请详情' : '领料记录'" :subtitle="scopeText" section="issue" :home="allRecords" :back-to="allRecords ? '/' : '/production-issue'">
     <ProductionSectionTabs v-if="allRecords" section="issue" :records="true" />
     <div class="page-stack issue-records-page">
       <button v-if="query('issue_id')" type="button" class="action-link back-to-records" @click="showList">返回领料记录列表</button>

@@ -45,7 +45,8 @@
   .tube-table th, .tube-table td { border-right: 1px solid var(--erp-table-grid); border-bottom: 1px solid var(--erp-table-grid); }
   .tube-table th:last-child, .tube-table td:last-child { border-right: 0; }
   .tube-table tbody tr:last-child td { border-bottom: 0; }
-  .tube-table .product-lines + .product-lines > tr:first-child > td { border-top: 2px solid var(--erp-color-border-strong); }
+  .tube-table.single-print-piece { --product-divider: 1px solid var(--erp-table-grid); }
+  .tube-table .product-lines + .product-lines > tr:first-child > td { border-top: var(--product-divider, 2px solid var(--erp-color-border-strong)); }
   .tube-table tr:hover td { background: var(--erp-color-hover); }
   .tube-table .num { text-align: center; }
   .tube-table .cell-text { display: block; overflow: hidden; text-overflow: ellipsis; }

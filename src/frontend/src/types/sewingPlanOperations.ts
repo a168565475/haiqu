@@ -3,7 +3,7 @@ import type { TubeMaterialRow, TubePlanDispatchBatch, TubePlanReceiptInput } fro
 export interface SewingPlanMember {
   id: string
   product_line_id: string
-  schedule_product_id: string
+  schedule_product_id: string | null
   product_name: string
   product_color_display: string
   line_number: number

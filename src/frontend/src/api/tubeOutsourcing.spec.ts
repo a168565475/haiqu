@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { apiClient } from './request'
-import { fetchPrintOptions } from './cutPiecePrinting'
+import { createPrintOrder, fetchPrintOptions } from './cutPiecePrinting'
 import { createTubeOrder, correctTubePlanRecord, dispatchTubePlan, fetchTubeOptions, fetchTubeSource, findTubePlanRecordCorrection, receiveTubePlan, updateTubePlanQuantity } from './tubeOutsourcing'
 
 vi.mock('./request', () => ({ apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
@@ -68,4 +68,14 @@ it('多色建单一次发送全部产品，首个产品的本地恢复字段不�
   vi.mocked(apiClient.post).mockResolvedValue({ data: { data: {} } })
   await createTubeOrder({ ...header, ...group('khaki'), zone_id: null, products })
   expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/api/v1/tube-outsourcing-orders/', { ...header, products }, { timeout: 30000 })
+})
+
+it('两色丝印使用各自生产任务产品，发送时只传合单头和各色裁片', async () => {
+  const products = ['green', 'navy'].map(color => ({ product_line_id: color, source_kind: 'CUTTING' as const,
+    source_revision: color + '-revision', lines: [{ component_identity: color + '-back', factory_id: 'printer', quantity: '4', unit_price: '0.8' }] }))
+  const header = { client_request_id: 'print-req', is_plan: true, craft_id: 'screen-print', remark: '',
+    planned_dispatch_date: '2026-12-04', expected_return_date: '2026-12-09' }
+  vi.mocked(apiClient.post).mockResolvedValue({ data: { data: {} } })
+  await createPrintOrder({ ...header, ...products[0]!, zone_id: null, products })
+  expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/api/v1/cut-piece-printing-orders/', { ...header, products }, { timeout: 30000 })
 })

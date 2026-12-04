@@ -94,12 +94,12 @@ def processor_sources(product_line_id, request):
     allowed = saved_orders_for_permission(request, DISPATCH_PERMISSION)
     plans = TubeOutsourcingOrder.objects.filter(pk__in=allowed.values('pk'),
         product_line_id=product_line_id, is_plan=True, source_snapshot__screen_print_pieces=True,
-    ).exclude(status='CANCELLED').prefetch_related('lines__factory')
+    ).exclude(status='CANCELLED').select_related('sewing_group').prefetch_related('lines__factory')
     quantities = plan_quantities(plans)
     sources = {}
     for plan in plans:
         for line in plan.lines.all():
-            sources[str(line.component_identity)] = {'order_id': str(plan.pk), 'order_number': plan.order_number,
+            sources[str(line.component_identity)] = {'order_id': str(plan.pk), 'order_number': plan.public_order_number,
                 'order_line_id': str(line.pk), 'factory_id': str(line.factory_id),
                 'factory_name': line.snapshot['factory_name'],
                 'available_quantity': quantities[str(plan.pk)]['lines'][str(line.pk)]['receivable_quantity']}
@@ -108,7 +108,7 @@ def processor_sources(product_line_id, request):
 
 def processor_transfer_records(order):
     rows = TubeOutsourcingInput.objects.filter(print_order_line__order=order, source_kind='PROCESSOR',
-        order__status__in=['PROCESSING', 'COMPLETED']).select_related('order__plan').prefetch_related(
+        order__status__in=['PROCESSING', 'COMPLETED']).select_related('order__plan__sewing_group').prefetch_related(
         'order__actions__actor_employee').order_by('-order__created_at', 'order_id', 'pk')
     records = {}
     for row in rows:
@@ -117,7 +117,7 @@ def processor_transfer_records(order):
             dispatch = next(action for action in batch.actions.all() if action.kind == 'DISPATCH')
             records[batch.pk] = {'id': str(batch.pk), 'order_number': batch.order_number,
                 'actual_dispatch_date': str(dispatch.actual_dispatch_date), 'actor_name': dispatch.actor_employee.display_name,
-                'sewing_plan_id': str(batch.plan_id), 'sewing_plan_number': batch.plan.order_number, 'lines': []}
+                'sewing_plan_id': str(batch.plan_id), 'sewing_plan_number': batch.plan.public_order_number, 'lines': []}
         source = row.snapshot['processor_source']
         records[batch.pk]['lines'].append({'component_identity': str(row.component_identity),
             'part_name': row.snapshot['part_name'], 'unit': row.snapshot['unit'], 'quantity': str(row.quantity),

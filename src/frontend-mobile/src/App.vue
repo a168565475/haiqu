@@ -4,6 +4,18 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { resolveMobileRedirect } from '@/utils/wecom'
 
+const KEEP_ALIVE_PAGES = [
+  'WorkbenchHomePage',
+  'ProductionIssuePage',
+  'ProductionReportPage',
+  'ProductionReceiptPage',
+  'WageSchemesPage',
+  'EmployeeAssignmentsPage',
+  'WorkshopConfigurationPage',
+  'OutsourcingSewingPage',
+  'OutsourcingPrintingPage',
+]
+
 const auth = useAuthStore()
 const router = useRouter()
 function expire() { auth.expire() }
@@ -32,8 +44,12 @@ onUnmounted(() => {
 
 <template>
   <van-config-provider theme="light">
-    <router-view v-slot="{ Component, route }">
-      <component :is="Component" :key="`${auth.generation}:${route.path}`" />
-    </router-view>
+    <div :key="auth.generation" class="app-session-boundary">
+      <router-view v-slot="{ Component, route }">
+        <keep-alive :include="KEEP_ALIVE_PAGES" :max="10">
+          <component :is="Component" :key="route.path" />
+        </keep-alive>
+      </router-view>
+    </div>
   </van-config-provider>
 </template>

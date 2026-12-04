@@ -63,7 +63,7 @@ function plan(c: TrainingContext, category: Category, action: string, why: strin
 function issue(c: TrainingContext): TrainingLesson {
   const metal = c.workshop === 'METAL'
   const materialPicker = '.issue-material-picker[role=dialog]'
-  return { id: 'issue', title: '生产领料', path: '/m/', prepareAt: metal ? undefined : 0, steps: [
+  return { id: 'issue', title: '生产领料', path: '/m/production-issue', prepareAt: metal ? undefined : 0, steps: [
     ...plan(c, c.workshop, '申请领料', '从排产行领料，仓库就知道这批料用在哪张单、哪个产品上。'),
     ...(metal ? [
       step(`${materialPicker} footer button`, '选自己这次要加工的管件所用的原管，可以多选，再点「确认选择」。',

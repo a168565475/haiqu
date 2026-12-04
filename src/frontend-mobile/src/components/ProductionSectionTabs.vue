@@ -30,7 +30,7 @@ watch(() => [auth?.hasPermission('workshop_reporting.view_workreport'), auth?.ge
 
 <template>
   <nav class="production-section-tabs" :aria-label="section === 'issue' ? '生产领料页面' : '生产报工页面'">
-    <RouterLink :to="section === 'issue' ? '/' : '/production-report'" :aria-current="!records && !today ? 'page' : undefined">{{ section === 'issue' ? '生产领料' : '生产报工' }}</RouterLink>
+    <RouterLink :to="section === 'issue' ? '/production-issue' : '/production-report'" :aria-current="!records && !today ? 'page' : undefined">{{ section === 'issue' ? '生产领料' : '生产报工' }}</RouterLink>
     <RouterLink :to="section === 'issue' ? '/issue-records' : '/production-report?view=records'" :aria-current="records ? 'page' : undefined">{{ section === 'issue' ? '领料记录' : '报工记录' }}</RouterLink>
     <RouterLink v-if="auth?.hasPermission('workshop_reporting.view_workreport')" to="/production-report?view=today" :aria-current="today ? 'page' : undefined">
       今日报工记录<span v-if="pendingCount?.count" class="pending-count" :aria-label="'今天未核实 ' + pendingCount.count + ' 条'">{{ pendingCount.count }}</span><span v-else-if="pendingCount?.failed" class="count-error" aria-label="今日未核实数量读取失败">?</span>

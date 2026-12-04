@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineOptions({ name: 'WageSchemesPage' })
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Button as VanButton, Empty as VanEmpty, Loading as VanLoading, Search as VanSearch } from 'vant'

@@ -61,6 +61,18 @@ class PowderCoatingApiTests(CorrectionApiMixin, ScopedActorMixin, PowderCoatingF
         self.assertEqual(response.status_code, 200, response.data)
         return response.data["data"]
 
+    def test_part_deadline_is_used_in_both_movements_and_in_the_reminder(self):
+        plan = self.plan()
+        due = business_today() + timedelta(days=2)
+        TubeOutsourcingOrder.objects.get(pk=plan["id"]).lines.update(expected_return_date=due)
+        sent = self.write_plan(plan, "dispatch", self.dispatch_payload(quantity="20"))
+        self.write_plan(sent, "receipt", self.receipt_payload(sent, quantity="5"))
+        for direction in ("dispatch", "receipt"):
+            row, = self.rows(direction)
+            self.assertEqual(row["expected_return_date"], due.isoformat())
+        row, = self.reminders()
+        self.assertEqual((row["reminder"]["due"], row["reminder"]["quantity"]), (due.isoformat(), "15"))
+
     def test_two_same_day_batches_and_two_receipts_match_their_vouchers(self):
         order = self.split_movements()
         original = self.client.get(BASE + order["id"] + "/").data["data"]

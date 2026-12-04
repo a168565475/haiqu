@@ -8,7 +8,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework import serializers
-from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiTypes, PolymorphicProxySerializer, PolymorphicProxySerializer
+from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiTypes, PolymorphicProxySerializer
 
 from apps.access_control import module_policy
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
@@ -224,21 +224,20 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         responses={200: OpenApiTypes.OBJECT, 201: OpenApiTypes.OBJECT})
     def create(self, request):
         group = isinstance(request.data, dict) and 'products' in request.data
-        if group and self.printing:
-            raise serializers.ValidationError({'products': '多产品总单仅支持车缝工艺。'})
         serializer_class = SewingGroupWriteSerializer if group else self.write_serializer
         serializer = serializer_class(data=request.data, context={'cut_piece_printing': self.printing})
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         if self.printing:
-            if not data.get('is_plan') or data.get('source_kind') != 'CUTTING':
+            if not data.get('is_plan') or (not group and data.get('source_kind') != 'CUTTING'):
                 raise serializers.ValidationError('跟单入口仅支持裁片丝印总单。')
             from ..plan_services import create_plan
             order, created = create_plan(data=data, request=request, permission=CUT_PIECE_PRINTING)
         else:
             order, created = create_tube_order(data=data, request=request)
         order = tube_order_queryset().get(pk=order.pk)
-        data = saved_order_data(order, created=created, request=request, group_permission=CREATE_PERMISSION)
+        data = saved_order_data(order, created=created, request=request,
+                                group_permission=CUT_PIECE_PRINTING if self.printing else CREATE_PERMISSION)
         response = Response({'data': data}, status=201 if created else 200)
         response['ETag'] = data['etag']
         return response
@@ -250,10 +249,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         request_id = serializers.UUIDField().run_validation(request_id)
         order = get_object_or_404(tube_order_queryset(), client_request_id=request_id)
         require_saved_order_access(request, order, CUT_PIECE_PRINTING if self.printing else VIEW_PERMISSION)
-        data = saved_order_data(order, request=request)
-        response = Response({'data': data})
-        response['ETag'] = data['etag']
-        return response
+        return self._detail_response(order, request)
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT, parameters=[
         OpenApiParameter('id', OpenApiTypes.UUID, location=OpenApiParameter.PATH)])
@@ -269,7 +265,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         order = self._get_detail_order(request, pk)
         kind = print_kind(request, spray_allowed=order.source_kind in {'RAW_PIPE', 'PUBLIC_SEMI', 'METAL'})
         detail = saved_order_data(order, include_metal_basis=False)
-        if kind == 'processing' and order.is_plan and order.craft.outsourcing_code == 'SEWING':
+        if order.is_plan:
             from ..sewing_groups import group_detail
             members = group_detail(order, request)['sewing_products']
             if members:
@@ -293,8 +289,9 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         else:
             require_saved_order_access(request, order)
 
-    def _detail_response(self, order, request, *, action_record=None, created=False):
-        data = saved_order_data(order, request=request, action_record=action_record, created=created)
+    def _detail_response(self, order, request, *, action_record=None, created=False, group_permission=VIEW_PERMISSION):
+        data = saved_order_data(order, request=request, action_record=action_record, created=created,
+                                group_permission=CUT_PIECE_PRINTING if self.printing else group_permission)
         response = Response({'data': data})
         response['ETag'] = data['etag']
         return response
@@ -416,7 +413,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
     @action(detail=True, methods=['post'], url_path='plan-dispatch')
     def plan_dispatch(self, request, pk=None):
         from ..plan_services import dispatch_plan
-        if 'products' in request.data:
+        if isinstance(request.data, dict) and 'products' in request.data:
             from functools import partial
             from ..sewing_group_fulfillment import group_fulfillment
             return self._plan_write(request, pk, GroupDispatchSerializer, partial(group_fulfillment, kind='DISPATCH'))
@@ -428,7 +425,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
     @action(detail=True, methods=['post'], url_path='plan-receipt')
     def plan_receipt(self, request, pk=None):
         from ..plan_services import receive_plan
-        if 'products' in request.data:
+        if isinstance(request.data, dict) and 'products' in request.data:
             from functools import partial
             from ..sewing_group_fulfillment import group_fulfillment
             return self._plan_write(request, pk, GroupReceiptSerializer, partial(group_fulfillment, kind='RECEIPT'))
@@ -442,8 +439,10 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         from ..plan_correction_services import correct_plan_record
         pk = serializers.UUIDField().run_validation(pk)
         from ..plan_models import SewingGroupRecord
-        record_id = serializers.UUIDField().run_validation(request.data.get('record_id'))
-        grouped = SewingGroupRecord.objects.filter(pk=record_id).exists()
+        grouped = False
+        if isinstance(request.data, dict):
+            record_id = serializers.UUIDField().run_validation(request.data.get('record_id'))
+            grouped = SewingGroupRecord.objects.filter(pk=record_id).exists()
         serializer_class = GroupCorrectionSerializer if grouped else TubePlanRecordCorrectionSerializer
         serializer = serializer_class(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -464,7 +463,8 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
 
     def _correction_response(self, order_id, correction, request):
         from ..plan_correction_services import correction_data
-        data = saved_order_data(tube_order_queryset().get(pk=order_id), request=request)
+        permission = DISPATCH_PERMISSION if correction.record_kind == 'DISPATCH' else RETURN_PERMISSION
+        data = saved_order_data(tube_order_queryset().get(pk=order_id), request=request, group_permission=permission)
         data['record_correction'] = correction_data(correction)
         response = Response({'data': data})
         response['ETag'] = data['etag']
@@ -475,4 +475,5 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         serializer = serializer_class(data=request.data)
         serializer.is_valid(raise_exception=True)
         order, created = service(order_id=pk, data=serializer.validated_data, request=request)
-        return self._detail_response(tube_order_queryset().get(pk=order.pk), request, created=created)
+        return self._detail_response(tube_order_queryset().get(pk=order.pk), request, created=created,
+                                     group_permission=self.action_permission_map[self.action])

@@ -4,7 +4,7 @@ import { Empty as VanEmpty, Icon as VanIcon, Loading as VanLoading, showSuccessT
 import 'vant/es/empty/style'
 import 'vant/es/loading/style'
 import 'vant/es/toast/style'
-import WorkshopMenu from '@/components/WorkshopMenu.vue'
+import WorkbenchBackButton from '@/components/WorkbenchBackButton.vue'
 import EmployeeAssignmentEditor from '@/components/EmployeeAssignmentEditor.vue'
 import { fetchEmployeeAssignmentBoards } from '@/api/employeeAssignments'
 import { useAuthStore } from '@/stores/auth'
@@ -12,6 +12,8 @@ import type { AssignmentEmployee, EmployeeAssignmentBoard, PlanCategory } from '
 import { canViewEmployeeAssignments } from '@/utils/employeeAssignments'
 import { errorMessage } from '@/utils/errors'
 import { displayQuantity } from '@/utils/planDisplay'
+
+defineOptions({ name: 'EmployeeAssignmentsPage' })
 
 const auth = useAuthStore()
 const allowed = computed(() => canViewEmployeeAssignments(auth.hasPermission))
@@ -95,7 +97,7 @@ onBeforeUnmount(() => request?.abort())
   <div class="work-page assignment-page">
     <header class="dispatch-header">
       <div class="location">
-        <div class="menu"><WorkshopMenu active="assignments" /></div>
+        <WorkbenchBackButton />
         <span>{{ workshop?.[1] ?? '车间工作台' }}</span>
         <template v-if="workshop"><span aria-hidden="true">/</span><span>{{ visible.length }} 名员工</span></template>
       </div>
@@ -176,10 +178,7 @@ onBeforeUnmount(() => request?.abort())
 }
 .dispatch-header { position: sticky; top: 0; z-index: 3; padding: calc(18px + env(safe-area-inset-top)) 18px 15px; border-bottom: 1px solid var(--rule); background: #fff; }
 .location, .headline, .employee-heading, .employee-name, .employee-name label, .edit-action, .batch-footer, .workshops { display: flex; align-items: center; gap: 8px; }
-.location { gap: 7px; height: 18px; color: var(--sub); font-size: 12px; }
-.menu { position: relative; width: 16px; height: 18px; }
-.menu :deep(.menu-trigger) { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: var(--sub); }
-.menu :deep(.van-icon) { font-size: 16px !important; }
+.location { gap: 7px; flex-wrap: wrap; color: var(--sub); font-size: 12px; overflow-wrap: anywhere; }
 .headline { margin-top: 6px; min-height: var(--headline-height); }
 .headline, .employee-heading, .batch-footer { justify-content: space-between; }
 .headline h1 { margin: 0; font-size: 26px; font-weight: 680; letter-spacing: -.6px; }

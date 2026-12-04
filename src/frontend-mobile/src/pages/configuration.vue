@@ -17,6 +17,8 @@ import { errorMessage } from '@/utils/errors'
 
 type BatchResult = { succeeded: number; failed: { id: string; name: string; message: string }[] }
 
+defineOptions({ name: 'WorkshopConfigurationPage' })
+
 const props = defineProps<{ workshopId?: string }>()
 const emit = defineEmits<{ back: [] }>()
 const auth = useAuthStore()

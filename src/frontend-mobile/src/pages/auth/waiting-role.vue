@@ -38,7 +38,7 @@ async function logout() {
 
 <template>
   <main class="auth-page">
-    <div class="auth-brand"><van-icon name="apps-o" aria-hidden="true" /><span>海趣车间</span></div>
+    <div class="auth-brand"><van-icon name="apps-o" aria-hidden="true" /><span>嗨趣车间</span></div>
     <section class="auth-card" aria-labelledby="waiting-title">
       <div class="auth-symbol" aria-hidden="true"><van-icon name="clock-o" size="32" /></div>
       <h1 id="waiting-title">等待管理员分配访问权限</h1>

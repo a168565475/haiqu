@@ -246,20 +246,29 @@ class TubeOrderWriteSerializer(TubeSourceQuerySerializer):
 
 
 class SewingGroupProductSerializer(serializers.Serializer):
-    schedule_product_id = serializers.UUIDField()
-    source_kind = serializers.ChoiceField(choices=['CUTTING', 'SEWING'])
+    product_line_id = serializers.UUIDField(required=False)
+    schedule_product_id = serializers.UUIDField(required=False, allow_null=True)
+    source_kind = serializers.ChoiceField(choices=['CUTTING', 'SEWING', 'METAL'])
     source_revision = serializers.CharField(min_length=64, max_length=64)
     lines = TubeCreateLineSerializer(many=True, allow_empty=False)
 
     def validate_lines(self, rows):
-        rows = TubeOrderWriteSerializer().validate_lines(rows)
-        if any(line.get('price_unit', PriceUnit.PIECE) != PriceUnit.PIECE for line in rows):
-            raise serializers.ValidationError('车缝部位须按自身单位计价。')
-        return rows
+        return TubeOrderWriteSerializer().validate_lines(rows)
+
+    def validate(self, attrs):
+        if self.context.get('cut_piece_printing'):
+            if attrs['source_kind'] != 'CUTTING' or not (attrs.get('product_line_id') or attrs.get('schedule_product_id')):
+                raise serializers.ValidationError('丝印请选择生产任务中的产品和裁片。')
+        elif not attrs.get('schedule_product_id') or 'product_line_id' in attrs:
+            raise serializers.ValidationError('请选择已排产的产品。')
+        if attrs['source_kind'] in CUTTING_SOURCES and any(
+                line.get('price_unit', PriceUnit.PIECE) != PriceUnit.PIECE for line in attrs['lines']):
+            raise serializers.ValidationError('裁片和部位须按自身单位计价。')
+        return attrs
 
     def to_internal_value(self, data):
         if isinstance(data, dict) and set(data) - self.fields.keys():
-            raise serializers.ValidationError('产品行仅接受排产产品、来源、版本及加工部位。')
+            raise serializers.ValidationError('产品行仅接受产品、来源、版本及加工明细。')
         return super().to_internal_value(data)
 
 
@@ -269,17 +278,19 @@ class SewingGroupWriteSerializer(serializers.Serializer):
     planned_dispatch_date = serializers.DateField()
     expected_return_date = serializers.DateField()
     remark = serializers.CharField(required=False, allow_blank=True, max_length=2000, default='')
-    craft_id = serializers.UUIDField()
+    craft_id = serializers.UUIDField(required=False)
     products = SewingGroupProductSerializer(many=True, min_length=2, max_length=500)
 
     def validate(self, attrs):
         if set(self.initial_data) - self.fields.keys():
             raise serializers.ValidationError('多产品需求计划请逐产品填写部位，辅料在实际发货时登记。')
         if not attrs['is_plan']:
-            raise serializers.ValidationError({'is_plan': '多产品建单仅用于车缝需求计划。'})
+            raise serializers.ValidationError({'is_plan': '多产品建单仅用于委外需求计划。'})
         products = attrs['products']
+        if not attrs.get('craft_id') and any(row['source_kind'] in CUTTING_SOURCES for row in products):
+            raise serializers.ValidationError({'craft_id': '裁片外发请选择加工工艺。'})
         validate_plan_dates(attrs, (line for product in products for line in product['lines']))
-        if len({row['schedule_product_id'] for row in products}) != len(products):
+        if len({row.get('product_line_id') or row['schedule_product_id'] for row in products}) != len(products):
             raise serializers.ValidationError({'products': '同一产品不能重复选择。'})
         return attrs
 

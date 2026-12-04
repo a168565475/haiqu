@@ -15,10 +15,12 @@ export async function fetchTubeSource(params: TubeProductReference & {
   const response = await apiClient.get<DataResponse<TubeSourceContext>>(`${path}source-context/`, { params, timeout: 15000 })
   return response.data.data
 }
-export async function createTubeOrder(payload: TubePendingOrderInput): Promise<TubeOrderResult> {
+export function planCreateBody(payload: TubePendingOrderInput) {
   const { client_request_id, craft_id, is_plan, planned_dispatch_date, expected_return_date, remark, products } = payload
-  const body = products ? { client_request_id, craft_id, is_plan, planned_dispatch_date, expected_return_date, remark, products } : payload
-  const response = await apiClient.post<DataResponse<TubeOrderResult>>(path, body, { timeout: 30000 })
+  return products ? { client_request_id, craft_id, is_plan, planned_dispatch_date, expected_return_date, remark, products } : payload
+}
+export async function createTubeOrder(payload: TubePendingOrderInput): Promise<TubeOrderResult> {
+  const response = await apiClient.post<DataResponse<TubeOrderResult>>(path, planCreateBody(payload), { timeout: 30000 })
   return response.data.data
 }
 export async function findTubeOrder(requestId: string): Promise<TubeOrderResult> {

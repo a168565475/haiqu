@@ -1,10 +1,23 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import type { SewingMaterialDispatch, SewingMaterialOption } from '@/types/sewingPlanOperations'
+import { computed, ref, watch } from 'vue'
+import type { SewingGroupRecord, SewingMaterialDispatch, SewingMaterialOption } from '@/types/sewingPlanOperations'
 import type { TubeFactory } from '@/types/tubeOutsourcing'
 import { compactDecimal } from '@/utils/compactDecimal'
 
-const props = defineProps<{ options: SewingMaterialOption[]; factories: TubeFactory[]; disabled: boolean }>()
+const props = defineProps<{ options: SewingMaterialOption[]; factories: TubeFactory[]; records: SewingGroupRecord[]; disabled: boolean }>()
+const issuedQuantities = computed(() => {
+  const totals = new Map<string, bigint>()
+  for (const record of props.records) {
+    if (record.record_kind !== 'DISPATCH') continue
+    for (const material of record.materials) {
+      const [whole, fraction = ''] = material.quantity.split('.')
+      const quantity = BigInt(whole + fraction.padEnd(4, '0'))
+      totals.set(material.material_key, (totals.get(material.material_key) ?? 0n) + quantity)
+    }
+  }
+  return new Map(Array.from(totals, ([key, value]) => [key,
+    compactDecimal(`${value / 10000n}.${String(value % 10000n).padStart(4, '0')}`)]))
+})
 interface MaterialEntry { id: number; source: SewingMaterialOption; factory: string; zone: string; quantity: string }
 let sequence = 0
 const rows = ref<MaterialEntry[]>([])
@@ -38,9 +51,10 @@ defineExpose({ collect })
   <section v-if="rows.length">
     <h3>整单共用辅料</h3>
     <div class="tube-detail-table-wrap"><table class="tube-detail-table plan-entry-table plan-material-table shared-material-table">
-      <thead><tr><th>辅料</th><th>规格</th><th>材质</th><th>颜色</th><th>单位</th><th class="num">可用库存</th><th class="num">本次实发</th><th>加工厂</th><th>来源库区</th><th></th></tr></thead>
+      <thead><tr><th>辅料</th><th>规格</th><th>材质</th><th>颜色</th><th>单位</th><th class="num">已外发</th><th class="num">可用库存</th><th class="num">本次实发</th><th>加工厂</th><th>来源库区</th><th></th></tr></thead>
       <tbody><tr v-for="(row, index) in rows" :key="row.id">
         <td>{{ row.source.name }}</td><td>{{ row.source.specification || '—' }}</td><td>{{ row.source.material || '—' }}</td><td>{{ row.source.color || '—' }}</td><td>{{ row.source.unit }}</td>
+        <td class="num">{{ row.source.external_supply ? '—' : issuedQuantities.get(row.source.material_key) || '0' }}</td>
         <td v-if="row.source.external_supply || row.source.blockers.length" colspan="5">{{ row.source.external_supply ? '外供' : row.source.blockers.join('；') }}</td>
         <template v-else>
           <td class="num">{{ compactDecimal(row.source.available_stock) }}</td>

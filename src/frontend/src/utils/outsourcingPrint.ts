@@ -83,16 +83,18 @@ export function buildTubePrintDocument(detail: TubeOrderDetail, kind: Outsourcin
 }
 
 
-export function buildSewingGroupPrintDocument(representative: TubeOrderDetail, members: TubeOrderDetail[]): OutsourcingPrintDocumentData {
-  const document = buildTubePrintDocument(representative, 'processing')
+export function buildSewingGroupPrintDocument(representative: TubeOrderDetail, members: TubeOrderDetail[], kind: OutsourcingPrintKind = 'processing'): OutsourcingPrintDocumentData {
+  const document = buildTubePrintDocument(representative, kind)
   const colors = new Map(representative.sewing_products?.map(row => [row.id, row.product_color_display]))
   const memberDocuments = members.map(order => {
     const color = colors.get(order.id) || order.color
     const productLabel = [order.product_name, color].filter(Boolean).join(' · ')
-    const part = buildTubePrintDocument({ ...order, color }, 'processing')
+    const part = buildTubePrintDocument({ ...order, color }, kind)
     part.materials = part.materials.map(row => ({ ...row, name: productLabel + ' · ' + row.name }))
+    part.sprayRows = part.sprayRows.map(row => ({ ...row, partName: productLabel + ' · ' + row.partName }))
     return part
   })
   return { ...document, productionTaskNumber: representative.task_number, plans: memberDocuments.flatMap(item => item.plans), materials: memberDocuments.flatMap(item => item.materials),
+    sprayRows: memberDocuments.flatMap(item => item.sprayRows), productName: value([...new Set(members.map(m => m.product_name))].join('、')),
     factoryNames: value([...new Set(members.flatMap(item => item.lines.map(line => line.factory_name)).filter(Boolean))].join('、')) }
 }

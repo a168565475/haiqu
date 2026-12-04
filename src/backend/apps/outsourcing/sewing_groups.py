@@ -1,7 +1,8 @@
-"""多产品车缝总单中的产品计划，保留每条原计划的办理权限。"""
+"""多产品委外总单中的产品计划，保留每条原计划的办理权限。"""
 from django.db.models import Q
 
 from apps.access_control.resource_scopes import filter_crafts
+from apps.access_control.module_operations import CUT_PIECE_PRINTING
 from apps.core.api.concurrency import etag_for_instance
 from .models import TubeOutsourcingOrder
 from .tube_selectors import CANCEL_PERMISSION, VIEW_PERMISSION, product_color_display, saved_orders_for_permission
@@ -22,6 +23,8 @@ def lock_sewing_group_rows(order):
 
 
 def visible_group_plans(request, permission=VIEW_PERMISSION):
+    if permission == CUT_PIECE_PRINTING:
+        return saved_orders_for_permission(request, permission)
     if warehouse_stage(request):
         return warehouse_tube_orders(request)
     return filter_crafts(saved_orders_for_permission(request, permission), request, permission)
@@ -30,14 +33,13 @@ def visible_group_plans(request, permission=VIEW_PERMISSION):
 def sewing_product_summary(order):
     line = order.product_line
     return {'id': str(order.pk), 'order_number': order.public_order_number, 'status': order.status,
-        'product_line_id': str(line.pk), 'schedule_product_id': str(order.schedule_product_id),
+        'product_line_id': str(line.pk), 'schedule_product_id': str(order.schedule_product_id) if order.schedule_product_id else None,
         'line_number': line.line_number, 'product_name': line.product_name_snapshot,
         'product_color_display': product_color_display(line, order.bom), 'etag': etag_for_instance(order)}
 
 
 def group_detail(order, request, *, permission=VIEW_PERMISSION):
-    if not order.is_plan or order.craft.outsourcing_code != 'SEWING' or (
-            not order.sewing_group_id and not order.sewing_members.exists()):
+    if not order.is_plan or (not order.sewing_group_id and not order.sewing_members.exists()):
         return {'sewing_group_id': None, 'sewing_products': []}
     members = sewing_group_orders(order).filter(pk__in=visible_group_plans(request, permission).values('pk')
         ).select_related('product_line', 'bom', 'sewing_group').order_by('product_line__line_number', 'pk')

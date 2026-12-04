@@ -1,6 +1,7 @@
 """跟单丝印只注册经任务归属过滤的读接口和建总单入口。"""
 from django.urls import path
-from drf_spectacular.utils import extend_schema, OpenApiTypes
+from django.db.models import CharField, Value
+from drf_spectacular.utils import extend_schema, OpenApiTypes, PolymorphicProxySerializer
 from rest_framework import serializers
 from rest_framework.response import Response
 
@@ -9,7 +10,7 @@ from ..plan_services import plan_source_context
 from ..tube_selectors import (printing_source, product_display, product_summary, saved_orders_for_permission,
                               source_factories, tube_options)
 from ..unified_selectors import UnifiedOrderFilters, _tube_candidates, unified_order_rows
-from .tube_serializers import TubeOrderWriteSerializer
+from .tube_serializers import SewingGroupWriteSerializer, TubeOrderWriteSerializer
 from .tube_views import TubeOutsourcingOrderViewSet
 
 
@@ -64,7 +65,9 @@ class CutPiecePrintingViewSet(TubeOutsourcingOrderViewSet):
             'material_rows': [], 'material_category': '辅料', 'zone_id': None,
             'factories': [{'id': str(row.pk), 'name': row.name} for row in source_factories(request, craft, CUT_PIECE_PRINTING)]}})
 
-    @extend_schema(request=CutPiecePrintingWriteSerializer, responses={200: OpenApiTypes.OBJECT, 201: OpenApiTypes.OBJECT})
+    @extend_schema(request=PolymorphicProxySerializer(component_name='PrintingPlanCreate',
+        serializers=[CutPiecePrintingWriteSerializer, SewingGroupWriteSerializer], resource_type_field_name=None),
+        responses={200: OpenApiTypes.OBJECT, 201: OpenApiTypes.OBJECT})
     def create(self, request):
         return super().create(request)
 
@@ -75,7 +78,8 @@ class CutPiecePrintingViewSet(TubeOutsourcingOrderViewSet):
         filters = serializer.validated_data
         filters.pop('warehouse_stage', None)
         orders = saved_orders_for_permission(request, CUT_PIECE_PRINTING)
-        candidates = _tube_candidates(request, filters, queryset=orders).order_by('-updated_at', '-id')
+        candidates = _tube_candidates(request, filters, queryset=orders,
+            detail_access=Value('CUT_PIECE_PRINTING', output_field=CharField())).order_by('-updated_at', '-id')
         page = list(self.paginate_queryset(candidates.values('id', 'record_type', 'unified_source', 'unified_access')))
         return self.get_paginated_response(unified_order_rows(request, page, filters))
 

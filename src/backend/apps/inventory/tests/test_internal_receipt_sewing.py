@@ -28,7 +28,7 @@ class SewingFixture(PublicStockFixture):
         fabric_section=BomSection.objects.create(bom=self.bom,line_number=2,section_type='FABRIC',title='面料类')
         cutting_section=BomSection.objects.create(bom=self.bom,line_number=3,section_type='FABRIC',title='裁剪明细')
         category=ProductCategory.objects.get(category_name='面料',item_type='MATERIAL')
-        self.fabric_material=RawMaterialInformation.objects.create(item_type='MATERIAL',
+        self.fabric_material=RawMaterialInformation.objects.create(material_number='TEST-SEW-FABRIC', item_type='MATERIAL',
             category=category,unit=self.meter,material_name='600D面布',material='600D',specification='150cm',color_snapshot='蓝色')
         self.fabric=BomLine.objects.create(section=fabric_section,line_number=1,category='面料',material='600D',
             part_name='面布',specification='150cm',unit='米',raw_values={'fabric_color_name':'蓝色','fabric_color_code':'5865C',

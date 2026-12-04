@@ -50,14 +50,16 @@ class SewingTrackingTests(plans.PartFlowPlanFixture, APITestCase):
         piece.save(update_fields=["parent_part"])
         return part
 
-    def make_plan(self, lines, *, planned=PLANNED, due=DUE):
+    def make_plan(self, lines, *, planned=PLANNED, due=DUE, part_dates=None):
         context = self.part_context()
         response = self.client.post(BASE, {
             "is_plan": True, "client_request_id": str(uuid4()), "source_revision": context["source_revision"],
             "schedule_product_id": str(self.schedule_product.pk), "source_kind": "CUTTING",
             "craft_id": str(self.external_sewing.pk), "planned_dispatch_date": planned, "expected_return_date": due,
             "lines": [{"component_identity": str(part.component_identity), "quantity": quantity,
-                       "unit_price": "1.00", "factory_id": str(factory.pk)} for part, factory, quantity in lines],
+                       "unit_price": "1.00", "factory_id": str(factory.pk),
+                       **({"expected_return_date": part_dates[part.pk]} if part_dates and part.pk in part_dates else {})}
+                      for part, factory, quantity in lines],
         }, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         return response.data["data"]
@@ -209,6 +211,32 @@ class SewingTrackingTests(plans.PartFlowPlanFixture, APITestCase):
             self.assertEqual([row[field] for field in FIELDS], [
                 [{"unit": unit, "quantity": str(amount)}] for amount in quantities
             ])
+
+    def test_overdue_and_upcoming_parts_on_one_order_follow_each_parts_date(self):
+        self.setup_sample(100)
+        today = business_today()
+        planned, early, later = ((today + timedelta(days=offset)).isoformat() for offset in (-4, -1, 2))
+        first, side = self.parts
+        other = self.move_piece_to_part(side, "右扶手", "个")
+        plan = self.make_plan([(self.part, self.factory, 100), (other, self.factory, 100)],
+            planned=planned, due=early, part_dates={other.pk: later})
+        inputs = ((first, 20), (self.cotton, 10), (side, 20))
+        self.stock(*inputs)
+        self.send(plan, *inputs, day=planned)
+        tracked = self.results(key="part_name")
+        self.assertEqual(tracked["左扶手"]["expected_return_dates"], [early])
+        self.assertEqual(tracked["右扶手"]["expected_return_dates"], [later])
+        workbench = "/api/v1/sewing-outsourcing-workbench/"
+        counts = self.client.get(workbench).data["data"]["counts"]
+        self.assertEqual((counts["working"], counts["overdue"], counts["soon"]), (1, 1, 1))
+        for category, day, name in (("overdue", early, "左扶手"), ("upcoming", later, "右扶手")):
+            query = {"category": category, **({"date": day} if category == "upcoming" else {})}
+            response = self.client.get(workbench + "items/", query)
+            self.assertEqual(response.status_code, 200, response.data)
+            order, = response.data["data"]
+            part, = order["parts"]
+            self.assertEqual((part["name"], part["expected_return_date"], order["expected_return_date"]),
+                             (name, day, day))
 
     def test_completed_historical_order_retains_whole_sets(self):
         self.setup_sample(100)

@@ -26,6 +26,7 @@ class CutPiecePrintingAccessTests(PartFlowPlanFixture, APITestCase):
         self.task.followers.add(self.scope_employee)
         self.grant('outsourcing.add_outsourcingorder')
         self.assertEqual(self.client.get(PRINT + 'options/').status_code, 403)
+        self.assertEqual(self.client.get(PRINT + 'options/', {'for_creation': 'true'}).status_code, 403)
         self.grant(CUT_PIECE_PRINTING, 'FOLLOWED')
         response = self.client.get(PRINT + 'options/', {'category': 'screen_printing'})
         self.assertEqual(response.status_code, 200, response.data)
@@ -38,6 +39,7 @@ class CutPiecePrintingAccessTests(PartFlowPlanFixture, APITestCase):
         self.assertEqual(self.client.get(PRINT + 'source-context/', {**self.source, 'source_kind': 'SEWING'}).status_code, 400)
         self.task.followers.remove(self.scope_employee)
         self.assertEqual(self.client.get(PRINT + 'options/').data['data']['tasks'], [])
+        self.assertEqual(self.client.get(PRINT + 'options/', {'for_creation': 'true'}).data['data']['tasks'], [])
         self.assertEqual(self.client.get(PRINT + 'source-context/', self.source).status_code, 404)
 
     def test_create_list_detail_retry_and_warehouse_are_independently_authorized(self):
@@ -98,10 +100,16 @@ class CutPiecePrintingAccessTests(PartFlowPlanFixture, APITestCase):
         schedule.voided_by_employee = self.employee
         schedule.void_reason = '测试未排产产品'
         schedule.save(update_fields=['record_status', 'voided_at', 'voided_by_employee', 'void_reason'])
+        self.bom.product_color_name_snapshot = '潘通色号7716C湖蓝'
+        self.bom.save(update_fields=['product_color_name_snapshot'])
         schedules = ProductionScheduleProduct.objects.count()
         product = self.client.get(PRINT + 'options/').data['data']['tasks'][0]['products'][0]
         self.assertEqual(product['id'], str(self.schedule_product.product_line_id))
+        self.assertEqual(product['line_number'], self.product_line.line_number)
+        self.assertEqual(product['product_color_display'], '湖蓝（7716C）')
         self.assertIsNone(product['schedule_product_id'])
+        creation = self.client.get(PRINT + 'options/', {'for_creation': 'true'}).data['data']['tasks']
+        self.assertEqual([p['id'] for t in creation for p in t['products']], [product['id']])
         source = {'product_line_id': product['id'], 'craft_id': str(self.print_craft.pk)}
         self.assertEqual(self.client.get(PRINT + 'source-context/', {**source, 'schedule_product_id': str(uuid4())}).status_code, 404)
         result = self.client.get(PRINT + 'source-context/', source)
@@ -119,6 +127,8 @@ class CutPiecePrintingAccessTests(PartFlowPlanFixture, APITestCase):
         detail = response.data['data']
         self.assertIsNone(detail['schedule_product_id'])
         self.assertEqual(detail['product_line_id'], product['id'])
+        self.assertEqual(self.client.get(PRINT + 'options/', {'for_creation': 'true'}).data['data']['tasks'], [])
+        self.assertEqual(self.client.get(PRINT + 'options/').data['data']['tasks'][0]['products'][0]['id'], product['id'])
         self.assertEqual(self.client.get(PRINT + detail['id'] + '/').status_code, 200)
         self.assertEqual(self.client.post(PRINT, payload, format='json').data['data']['id'], detail['id'])
         self.assertEqual(ProductionScheduleProduct.objects.count(), schedules)

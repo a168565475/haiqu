@@ -149,7 +149,7 @@ def tube_part_progress(request, task_number, *, regular):
             name=line.snapshot.get("part_name") or line.bom_line.part_name,
             unit_price=line.unit_price, price_unit="㎡" if line.price_unit == "SQUARE_METER" else unit,
             planned_dispatch_date=order.planned_dispatch_date, dispatch_dates=actual_dates,
-            expected_return_date=order.expected_return_date, last_receipt_date=receipt_dates.get(key),
+            expected_return_date=line.expected_return_date or order.expected_return_date, last_receipt_date=receipt_dates.get(key),
             unit=unit, assigned=line.quantity, sent=sent, sent_for_return=sent,
             received=received[key], transferred=transfers.get(line.pk, 0),
             order_number=order.order_number, open_for_follow_up=order.status not in ("COMPLETED", "CLOSED"),

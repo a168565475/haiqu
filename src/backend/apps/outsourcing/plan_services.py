@@ -91,21 +91,22 @@ def create_plan(*, data, request, permission=CREATE_PERMISSION):
     latest_return = max(line.get('expected_return_date', data['expected_return_date'])
         for product in data.get('products', [data]) for line in product['lines'])
     if 'products' in data:
-        if permission != CREATE_PERMISSION:
-            raise PermissionDenied('多产品总单仅可由车缝建单入口创建。')
-        return _create_sewing_group(data, request, payload_hash, latest_return), True
+        return _create_plan_group(data, request, permission, payload_hash, latest_return), True
     return _create_plan_product(data, request, permission, payload_hash, latest_return), True
 
 
-def _create_sewing_group(data, request, payload_hash, latest_return):
+def _create_plan_group(data, request, permission, payload_hash, latest_return):
     products = data['products']
     header = {key: value for key, value in data.items() if key != 'products'}
     entries = [{**header, **product} for product in products]
-    targets = [_plan_product(request, entry, CREATE_PERMISSION) for entry in entries]
-    if any(craft.outsourcing_code != 'SEWING' for _, _, craft in targets):
-        raise ValidationError({'craft_id': '多产品总单仅支持车缝工艺。'})
+    targets = [_plan_product(request, entry, permission) for entry in entries]
+    allowed = {'SCREEN_PRINTING'} if permission == CUT_PIECE_PRINTING else {'SEWING', 'POWDER_COATING'}
+    if len({craft.pk for _, _, craft in targets}) != 1 or targets[0][2].outsourcing_code not in allowed:
+        raise ValidationError({'craft_id': '请在对应的建单入口选择同一委外工艺。'})
     if len({line.production_task_id for line, _, _ in targets}) != 1:
-        raise ValidationError({'products': '多产品车缝总单只能选择同一生产任务下的产品。'})
+        raise ValidationError({'products': '多产品总单只能选择同一生产任务下的产品。'})
+    if len({line.pk for line, _, _ in targets}) != len(targets):
+        raise ValidationError({'products': '同一产品不能重复选择。'})
     for index in sorted(range(len(targets)), key=lambda i: targets[i][0].pk):
         lock_source_product(targets[index][0].pk, entries[index]['source_kind'])
     group = None
@@ -114,10 +115,11 @@ def _create_sewing_group(data, request, payload_hash, latest_return):
         if group:
             entry['client_request_id'] = uuid4()
         try:
-            plan = _create_plan_product(entry, request, CREATE_PERMISSION, payload_hash, latest_return, group=group, notify=False)
+            plan = _create_plan_product(entry, request, permission, payload_hash, latest_return, group=group, notify=False)
         except Conflict as exc:
             exc.api_error_code = 'SEWING_GROUP_PRODUCT_CONFLICT'
-            exc.error_meta = {'schedule_product_id': str(entry['schedule_product_id'])}
+            key = 'product_line_id' if entry.get('product_line_id') else 'schedule_product_id'
+            exc.error_meta = {key: str(entry[key])}
             raise
         group = group or plan
         if plan.source_snapshot.get('sewing_part_assignments', {}).get('has_external', True):
@@ -285,7 +287,7 @@ def _lock_plan(order_id, request, permission):
     require_saved_order_access(request, order, permission)
     require_matching_etag(request, order)
     if permission in {DISPATCH_PERMISSION, RETURN_PERMISSION} and (order.sewing_group_id or order.sewing_members.exists()):
-        raise Conflict('多产品车缝单请按合单办理收发和更正。')
+        raise Conflict('多产品外发单请按合单办理收发和更正。')
     if order.status == 'CANCELLED':
         raise Conflict('已取消的委外总单不能再办理。')
     assignment = order.source_snapshot.get('sewing_part_assignments')

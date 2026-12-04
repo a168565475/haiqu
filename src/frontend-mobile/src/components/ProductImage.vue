@@ -32,7 +32,7 @@ onUnmounted(release)
 </script>
 
 <template>
-  <img v-if="imageUrl" class="product-image" :src="imageUrl" :alt="alt">
+  <img v-if="imageUrl" class="product-image" :src="imageUrl" :alt="alt" draggable="false">
   <div v-else class="product-image placeholder" role="img" :aria-label="`${alt}，图片不可用`"><van-icon name="photo-o" size="28" /><span>暂无图片</span></div>
 </template>
 

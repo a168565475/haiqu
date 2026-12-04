@@ -224,8 +224,8 @@ def _tube_candidates(request, filters, *, queryset, detail_access=None):
     if keyword:
         search = (Q(sewing_group__isnull=True, order_number__icontains=keyword)
                   | Q(sewing_group__order_number__icontains=keyword)
-                  | Q(craft__outsourcing_code='SEWING', bom__product_color_name_snapshot__icontains=keyword)
-                  | Q(craft__outsourcing_code='SEWING', bom__product_color_code_snapshot__icontains=keyword)
+                  | Q(bom__product_color_name_snapshot__icontains=keyword)
+                  | Q(bom__product_color_code_snapshot__icontains=keyword)
                   | Q(schedule_product__schedule__schedule_number__icontains=keyword)
                   | Q(product_line__production_task__task_number__icontains=keyword))
         for field in ("product_name", "product_number", "item_number", "color_name"):
@@ -517,7 +517,13 @@ def _grouped_tube_rows(request, candidates, filters):
     groups = {root or pk: by_id[pk] for pk, root in selected.values_list('pk', 'sewing_group_id')}
     if not groups:
         return _tube_rows(candidates, filters)
-    members = visible_group_plans(request).filter(Q(pk__in=groups) | Q(sewing_group_id__in=groups)
+    visible = visible_group_plans(request)
+    printing_groups = [pk for pk, row in groups.items() if row['unified_access'] == 'CUT_PIECE_PRINTING']
+    if printing_groups:
+        printed = visible_group_plans(request, CUT_PIECE_PRINTING).filter(
+            Q(pk__in=printing_groups) | Q(sewing_group_id__in=printing_groups))
+        visible = TubeOutsourcingOrder.objects.filter(Q(pk__in=visible.values('pk')) | Q(pk__in=printed.values('pk')))
+    members = visible.filter(Q(pk__in=groups) | Q(sewing_group_id__in=groups)
         ).select_related('bom', 'sewing_group', 'product_line').order_by('product_line__line_number', 'pk')
     grouped = defaultdict(list)
     for member in members:
@@ -528,7 +534,19 @@ def _grouped_tube_rows(request, candidates, filters):
     for root_id, products in grouped.items():
         representative = rows[f"TUBE:{groups[root_id]['id']}"]
         items = [rows[f'TUBE:{product.pk}'] for product in products]
-        representative.update(sewing_group_id=str(root_id), sewing_products=[sewing_product_summary(p) for p in products],
+        product_summaries = []
+        for product, item in zip(products, items):
+            quantities = item['plan_summary']['quantity_totals']
+            planned = [{'unit': amount['unit'], 'quantity': amount['planned_quantity']}
+                       for amount in quantities]
+            summary = {**sewing_product_summary(product),
+                'planned_quantities': planned, 'dispatched_quantities': item['dispatched_quantities'],
+                'returned_quantities': item['returned_quantities']}
+            if product.source_snapshot.get('screen_print_pieces'):
+                summary['receivable_quantities'] = [{'unit': amount['unit'], 'quantity': amount['receivable_quantity']}
+                                                    for amount in quantities]
+            product_summaries.append(summary)
+        representative.update(sewing_group_id=str(root_id), sewing_products=product_summaries,
             product_count=len(products), processing_count=sum(row['processing_count'] for row in items),
             factory_names=sorted({name for row in items for name in row['factory_names']}))
         representative['factory_count'] = len(representative['factory_names'])
@@ -550,18 +568,24 @@ def _grouped_tube_rows(request, candidates, filters):
         targets = defaultdict(lambda: defaultdict(Decimal))
         for summary in summaries:
             for amount in summary['quantity_totals']:
-                for key in ('bom_quantity', 'planned_quantity', 'dispatched_quantity', 'received_quantity'):
-                    targets[amount['unit']][key] += Decimal(amount[key])
+                for key, quantity in amount.items():
+                    if key != 'unit':
+                        targets[amount['unit']][key] += Decimal(quantity)
         totals = [{'unit': unit, **{key: str(value) for key, value in values.items()}}
                   for unit, values in sorted(targets.items())]
         amount = totals[0] if len(totals) == 1 else {}
         target = Decimal(amount.get('bom_quantity', 0))
-        covered = sum(Decimal(summary['bom_quantity']) * Decimal(str(summary['receipt_progress'])) for summary in summaries)
+        covered = sum(Decimal(summary['bom_quantity']) * Decimal(str(summary['receipt_progress'])) for summary in summaries
+                      if summary['receipt_progress'] is not None)
         inputs = [{'unit': value['unit'], 'dispatched_quantity': value['quantity']} for value in representative['dispatched_quantities']]
-        representative['plan_summary'] = {'quantity_totals': totals, 'input_totals': inputs, 'dispatch_progress': None,
+        dispatched = Decimal(amount.get('dispatched_quantity', 0))
+        representative['plan_summary'] = {'quantity_totals': totals, 'input_totals': inputs,
+            'dispatch_progress': float(dispatched * 100 / target) if target and all(
+                summary['dispatch_progress'] is not None for summary in summaries) else None,
             'receipt_progress': float(covered / target) if target else None,
             'dispatched_quantity': inputs[0]['dispatched_quantity'] if len(inputs) == 1 else None,
-            **{key: amount.get(key) for key in ('bom_quantity', 'planned_quantity', 'received_quantity')}}
+            **{key: amount.get(key) for key in ('bom_quantity', 'planned_quantity', 'received_quantity')},
+            **{key: amount[key] for key in ('transferred_quantity', 'receivable_quantity') if key in amount}}
     return rows
 
 

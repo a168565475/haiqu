@@ -1,4 +1,5 @@
 import { apiClient } from './request'
+import { planCreateBody } from './tubeOutsourcing'
 import type { DataResponse } from '@/types/referenceData'
 import type { TubeOptions, TubeOrderDetail, TubeOrderResult, TubePendingOrderInput, TubeSourceContext } from '@/types/tubeOutsourcing'
 
@@ -25,7 +26,7 @@ export async function fetchPrintSource(productLineId: string, craftId: string) {
 }
 
 export async function createPrintOrder(payload: TubePendingOrderInput) {
-  const { data } = await apiClient.post<DataResponse<TubeOrderResult>>(path, payload, { timeout: 30000 })
+  const { data } = await apiClient.post<DataResponse<TubeOrderResult>>(path, planCreateBody(payload), { timeout: 30000 })
   return data.data
 }
 

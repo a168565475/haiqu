@@ -50,9 +50,23 @@ def quantity_row(name, factory, unit, target, actual):
             'actual': str(actual), 'remaining': str(max(target - actual, 0))}
 
 
+def return_flags(due, today):
+    days = (due - today).days
+    flags = {'working'}
+    if days < 0:
+        flags.add('overdue')
+    elif days == 0:
+        flags.add('today')
+    elif days <= RETURN_REMINDER_DAYS:
+        flags.add('soon')
+    if 0 <= days < 7:
+        flags.add('upcoming')
+    return flags
+
+
 def open_orders(request, today, *, for_dispatch=False):
     lines = TubeOutsourcingLine.objects.select_related('factory').only(
-        'order_id', 'component_identity', 'quantity', 'snapshot', 'factory__name')
+        'order_id', 'component_identity', 'quantity', 'snapshot', 'expected_return_date', 'factory__name')
     orders = list(visible_sewing_orders(request).exclude(status='COMPLETED')
         .select_related('product_line__production_task', 'sewing_group').prefetch_related(Prefetch('lines', queryset=lines))
         .annotate(piece_inputs=F('source_snapshot__sewing_inputs')).only(
@@ -92,7 +106,8 @@ def open_orders(request, today, *, for_dispatch=False):
             # 部位应回沿用总单完工口径。新总单可以分次发裁片，不能用裁片数减部位实收数。
             expected = int(Decimal(snapshot['order_required'])) if order.is_plan else line.quantity
             if (sent_to_part or received[line.pk]) and received[line.pk] < expected:
-                parts.append(quantity_row(name, factory, unit, expected, received[line.pk]))
+                parts.append({**quantity_row(name, factory, unit, expected, received[line.pk]),
+                    'expected_return_date': line.expected_return_date or order.expected_return_date})
 
         flags = set()
         if materials:
@@ -103,17 +118,8 @@ def open_orders(request, today, *, for_dispatch=False):
                 flags.add('today_send')
             if order.pk in last_send:
                 flags.add('partial')
-        if parts:
-            flags.add('working')
-            days = (order.expected_return_date - today).days
-            if days < 0:
-                flags.add('overdue')
-            elif days == 0:
-                flags.add('today')
-            elif days <= RETURN_REMINDER_DAYS:
-                flags.add('soon')
-            if 0 <= days < 7:
-                flags.add('upcoming')
+        for due in {part['expected_return_date'] for part in parts}:
+            flags.update(return_flags(due, today))
         if flags:
             yield flags, {'id': order.pk, 'order_number': order.public_order_number, 'is_plan': order.is_plan,
                 'task_number': order.product_line.production_task.task_number,
@@ -128,19 +134,28 @@ def overview(request, today):
     counts = dict.fromkeys([*SEND, *RETURN[:-1]], 0)
     upcoming = Counter()
     for flags, order in open_orders(request, today):
-        for key in flags:
-            if key == 'upcoming':
-                upcoming[order['expected_return_date']] += 1
-            else:
-                counts[key] += 1
+        for key in flags - {'upcoming'}:
+            counts[key] += 1
+        upcoming.update({part['expected_return_date'] for part in order['parts']
+            if 0 <= (part['expected_return_date'] - today).days < 7})
     return {'as_of': today, 'counts': counts, 'upcoming': [
         {'date': day, 'count': upcoming[day]} for day in (today + timedelta(days=i) for i in range(7))]}
 
 
 def workbench_items(request, today, category, day):
     sending = category in SEND
-    rows = [row for flags, row in open_orders(request, today, for_dispatch=sending)
-            if category in flags and (day is None or row['expected_return_date'] == day)]
+    rows = []
+    for flags, row in open_orders(request, today, for_dispatch=sending):
+        if category not in flags:
+            continue
+        if not sending:
+            parts = [part for part in row['parts'] if category in return_flags(part['expected_return_date'], today)
+                     and (day is None or part['expected_return_date'] == day)]
+            if not parts:
+                continue
+            row.update(parts=parts, expected_return_date=min(part['expected_return_date'] for part in parts),
+                       factories=sorted({part['factory_name'] for part in parts}))
+        rows.append(row)
     due = 'planned_dispatch_date' if sending else 'expected_return_date'
     return sorted(rows, key=lambda row: (row[due], row['task_number'], row['order_number']))
 

@@ -1,28 +1,39 @@
+from django.db import transaction
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework.decorators import action
+from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
-from apps.boms.models import BomLine
+from apps.core.api.concurrency import etag_for_instance
+from apps.material_catalog import selectors as material_selectors
+from apps.material_catalog.api.serializers import (
+    CatalogDetailResponseSerializer, CatalogOptionsResponseSerializer, CatalogSummarySerializer,
+)
+from apps.material_catalog.definitions import CATEGORIES
+
+from apps.boms.models import Bom, BomStatus
 
 from ..models import PurchaseScope, SupplierCategory
+from ..packaging_requirements import change_packaging_requirement
 from ..packaging_purchase import (
     get_packaging_page, packaging_page_etag, prepare_packaging_groups, prepare_packaging_page, process_packaging_page,
 )
-from ..purchase_scope import PACKAGING_PERMISSION, packaging_bom_lines
+from ..purchase_scope import PACKAGING_PERMISSION
 from ..selectors import production_tasks_with_purchase_sources
 from ..services import PURCHASABLE_TASK_STATUSES, evaluate_purchase_source
 from .group_serializers import PurchaseGroupSerializer
 from .group_views import PurchaseGroupRecordViewSet
 from .packaging_serializers import (
     PackagingPageConfirmSerializer, PackagingPageReadSerializer, PackagingPageSaveSerializer,
-    PackagingPrepareSerializer, PackagingSourceSerializer,
+    PackagingPrepareSerializer, PackagingRequirementSerializer, PackagingSourceSerializer,
 )
 from .views import purchase_form_options
 
 
 PACKAGING_ACTIONS = dict.fromkeys((
     "list", "retrieve", "filter_options", "complete", "destroy",
-    "sources", "options", "prepare", "batch_page", "save_page", "confirm_page",
+    "materials", "material_options", "material_detail",
+    "sources", "options", "prepare", "batch_page", "save_page", "confirm_page", "requirements",
 ), PACKAGING_PERMISSION)
 
 group_response = inline_serializer(
@@ -42,20 +53,45 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
     def _task_ids(self):
         return self._tasks().order_by().values_list("pk", flat=True)
 
+    @extend_schema(operation_id="packaging_purchase_materials_list", responses=inline_serializer(
+        name="PackagingMaterialsResponse", fields={"data": CatalogSummarySerializer(many=True)},
+    ))
+    @action(detail=False, methods=["get"])
+    def materials(self, request):
+        records = material_selectors.catalog_list(category="PACKAGING")
+        return Response({"data": [material_selectors.catalog_summary(record) for record in records]})
+
+    @extend_schema(responses=CatalogOptionsResponseSerializer)
+    @action(detail=False, methods=["get"], url_path="material-options")
+    def material_options(self, request):
+        return Response({"data": {
+            "categories": [category for category in CATEGORIES if category["key"] == "PACKAGING"],
+            "spray_fields": [], "units": [], "warehouses": [],
+        }})
+
+    @extend_schema(responses=CatalogDetailResponseSerializer, parameters=[OpenApiParameter("material_id", type=str, location="path")])
+    @action(detail=False, methods=["get"], url_path=r"materials/(?P<material_id>[^/.]+)")
+    def material_detail(self, request, material_id):
+        with transaction.atomic():
+            catalog = get_object_or_404(material_selectors.catalog_list(category="PACKAGING").select_for_update(), pk=material_id)
+            response = Response({"data": material_selectors.catalog_detail(catalog)})
+            response["ETag"] = etag_for_instance(catalog)
+            return response
+
     @extend_schema(responses=inline_serializer(
         name="PackagingPurchaseSourcesResponse", fields={"data": PackagingSourceSerializer(many=True)},
     ))
     @action(detail=False, methods=["get"])
     def sources(self, request):
-        candidates = packaging_bom_lines(BomLine.objects.filter(
-            section__bom__archived_at__isnull=True,
-        )).order_by().values("section__bom__production_task_id")
+        candidates = Bom.objects.filter(archived_at__isnull=True, status=BomStatus.VERIFIED).order_by().values("production_task_id")
         tasks = production_tasks_with_purchase_sources(
             self._tasks().filter(status__in=PURCHASABLE_TASK_STATUSES, pk__in=candidates).order_by("-updated_at", "pk"),
         )
         rows = []
         for task in tasks:
             for option in evaluate_purchase_source(task, purchase_scope=PurchaseScope.PACKAGING)["bom_options"]:
+                if any(item["code"] in {"BOM_NOT_VERIFIED", "BOM_QUANTITY_STALE"} for item in option["blockers"]):
+                    continue
                 revision = option.get("combine_source_revision") or option.get("source_revision")
                 if revision or option.get("existing_purchase_group_id"):
                     if not revision:
@@ -104,6 +140,16 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
     @action(detail=False, methods=["post"], url_path="save-page")
     def save_page(self, request):
         return self._write_page(PackagingPageSaveSerializer, confirm=False)
+
+    @extend_schema(request=PackagingRequirementSerializer, parameters=[if_match], responses=group_response)
+    @action(detail=False, methods=["post"])
+    def requirements(self, request):
+        serializer = PackagingRequirementSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        groups = change_packaging_requirement(
+            allowed_groups=self._accessible_groups(), data=serializer.validated_data, request=request,
+        )
+        return self._page_response(groups, serializer.validated_data)
 
     @extend_schema(request=PackagingPageConfirmSerializer, parameters=[if_match], responses=group_response)
     @action(detail=False, methods=["post"], url_path="confirm-page")

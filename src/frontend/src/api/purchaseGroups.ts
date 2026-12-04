@@ -11,10 +11,12 @@ import type {
   PurchaseGroupInput,
   PurchaseGroupQuery,
   PackagingPurchaseSource,
+  PackagingRequirementInput,
   PurchaseSupplierBatchResult,
   VersionedPurchaseGroup,
 } from '@/types/purchaseGroup'
 import type { PurchaseOrderDetail, PurchaseOrderOptions, VersionedPurchaseOrder } from '@/types/purchaseOrder'
+import type { MaterialCatalog, MaterialCatalogOptions, MaterialCatalogSummary, VersionedMaterialCatalog } from '@/types/materialCatalog'
 
 const basePath = '/api/v1/purchase-groups/'
 const packagingPath = '/api/v1/packaging-purchase-groups/'
@@ -110,6 +112,26 @@ export async function fetchPackagingPurchaseSources(): Promise<PackagingPurchase
 export async function fetchPackagingPurchaseOptions(): Promise<PurchaseOrderOptions> {
   const { data } = await apiClient.get<DataResponse<PurchaseOrderOptions>>(`${packagingPath}options/`)
   return data.data
+}
+
+export async function fetchPackagingMaterials(): Promise<MaterialCatalogSummary[]> {
+  return (await apiClient.get<DataResponse<MaterialCatalogSummary[]>>(`${packagingPath}materials/`)).data.data
+}
+
+export async function fetchPackagingMaterialOptions(): Promise<MaterialCatalogOptions> {
+  return (await apiClient.get<DataResponse<MaterialCatalogOptions>>(`${packagingPath}material-options/`)).data.data
+}
+
+export async function fetchPackagingMaterial(id: string): Promise<VersionedMaterialCatalog> {
+  const response = await apiClient.get<DataResponse<MaterialCatalog>>(`${packagingPath}materials/${encodeURIComponent(id)}/`)
+  return { data: response.data.data, etag: typeof response.headers.etag === 'string' ? response.headers.etag : '' }
+}
+
+export async function writePackagingRequirement(groupIds: string[], sessionId: string, etag: string, requirement: PackagingRequirementInput) {
+  return versionedPackagingPage(await apiClient.post<DataResponse<PurchaseGroup[]>>(
+    `${packagingPath}requirements/`, { group_ids: groupIds, batch_session_id: sessionId, ...requirement },
+    { headers: { 'If-Match': etag }, timeout: 30000 },
+  ))
 }
 
 export async function preparePackagingPurchase(sources: PackagingPurchaseSource[]): Promise<PurchaseGroup[]> {

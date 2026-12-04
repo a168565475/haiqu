@@ -286,22 +286,26 @@ def purchase_group_progress(group):
                 if is_pipe and in_progress_bars is not None:
                     in_progress_bars = (None if batch_remaining_bars is None
                                         else in_progress_bars + max(batch_remaining_bars, 0))
-        if source.required_quantity is None or source.required_quantity <= 0:
+        required = source.required_quantity
+        adjusted = group.purchase_scope == PurchaseScope.PACKAGING and "packaging_required_quantity" in snapshot
+        if adjusted:
+            required = Decimal(snapshot["packaging_required_quantity"])
+        if required is None or required < 0 or (required == 0 and not adjusted):
             issues.append("SUGGESTED_QUANTITY_MISSING")
         with localcontext() as context:
             context.prec = 64
-            target = Decimal(required_bars) if roots_only else source.required_quantity
+            target = Decimal(required_bars) if roots_only else required
             done = accepted_bars if roots_only else accepted
-            percent = None if issues else (done / target * 100).quantize(Decimal("0.0001"))
+            percent = None if issues else Decimal(100) if target == 0 else (done / target * 100).quantize(Decimal("0.0001"))
         lines.append({
             "id": source.pk, "line_number": source.line_number,
             "source_bom_line_id_snapshot": source.source_bom_line_id_snapshot,
             "product_line_id_snapshot": source.product_line_id_snapshot,
-            "required_quantity": source.required_quantity, "source_unit_text": source.source_unit_text,
+            "required_quantity": required, "source_unit_text": source.source_unit_text,
             "source_snapshot": snapshot,
             "purchased_quantity": None if issues else purchased,
             "planned_purchase_quantity": None if issues else planned,
-            "remaining_purchase_quantity": None if issues else max(source.required_quantity - planned, Decimal("0")),
+            "remaining_purchase_quantity": None if issues else max(required - planned, Decimal("0")),
             "accepted_quantity": None if issues else accepted,
             "purchased_bar_count": None if issues else purchased_bars,
             "accepted_bar_count": None if issues else accepted_bars,
@@ -311,9 +315,16 @@ def purchase_group_progress(group):
             "progress_percent": percent, "is_satisfied": not issues and done >= target,
             "compatibility_issues": sorted(set(issues)),
         })
+        if (group.purchase_scope == PurchaseScope.PACKAGING and not issues
+                and len({row["product_line_id"] for row in snapshot.get("source_contributions", [])}) > 1
+                and not snapshot.get("external_source_snapshots") and not adjusted
+                and not any(origin.batch_lines.all() for origin in related_sources)):
+            lines[-1]["can_separate_packaging"] = True
     satisfied = sum(line["is_satisfied"] for line in lines)
-    if (not lines and not external_supply_line_ids) or group.compatibility_issues or any(line["compatibility_issues"] for line in lines):
+    if group.compatibility_issues or any(line["compatibility_issues"] for line in lines):
         state = "UNKNOWN"
+    elif not lines and not external_supply_line_ids:
+        state = "PENDING" if group.purchase_scope == PurchaseScope.PACKAGING and group.bom_sources.all() else "UNKNOWN"
     elif satisfied == len(lines):
         state = "COMPLETED"
     elif any(line["purchased_quantity"] > 0 for line in lines):

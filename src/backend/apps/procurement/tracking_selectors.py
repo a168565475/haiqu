@@ -45,7 +45,7 @@ def _uuid(value):
 
 
 def _materials(snapshots, bom_lines=()):
-    ids, numbers = set(), set()
+    ids = set()
     references = defaultdict(set)
     for snapshot in snapshots:
         if not isinstance(snapshot, dict):
@@ -53,8 +53,6 @@ def _materials(snapshots, bom_lines=()):
         calculation = snapshot.get('calculation_snapshot') or {}
         if isinstance(calculation, dict) and _uuid(calculation.get('raw_material_id')):
             ids.add(_uuid(calculation['raw_material_id']))
-        elif isinstance(snapshot.get('raw_material_snapshot'), str) and snapshot['raw_material_snapshot']:
-            numbers.add(snapshot['raw_material_snapshot'])
     for line in bom_lines:
         raw = line.raw_values if isinstance(line.raw_values, dict) else {}
         for key in DIRECT_RAW_MATERIAL_SOURCE_KEYS:
@@ -70,16 +68,12 @@ def _materials(snapshots, bom_lines=()):
                 mappings[(key, str(mapping_id))] = material_id
                 if material_id:
                     ids.add(material_id)
-    records = list(RawMaterialInformation.objects.filter(Q(pk__in=ids) | Q(material_number__in=numbers))
-                   .select_related('unit', 'category')) if ids or numbers else []
-    by_number = defaultdict(list)
-    for material in records:
-        by_number[material.material_number].append(material)
-    return {str(material.pk): material for material in records}, by_number, mappings
+    records = RawMaterialInformation.objects.filter(pk__in=ids).select_related('unit', 'category')
+    return {str(material.pk): material for material in records}, mappings
 
 
 def _identity(snapshot, materials):
-    """历史材料允许按已存编号精确唯一匹配，绝不按当前BOM/名称补身份。"""
+    """按采购单保存的档案 ID 核实材料。"""
     if not isinstance(snapshot, dict):
         return None, ['保存的采购来源格式待核对']
     unit = str(snapshot.get('source_unit_text') or '').strip()
@@ -102,14 +96,7 @@ def _identity(snapshot, materials):
     calculation = snapshot.get('calculation_snapshot')
     if not isinstance(calculation, dict):
         return None, notes + ['保存的材料身份格式待核对']
-    if 'raw_material_id' in calculation:
-        material = materials[0].get(str(_uuid(calculation.get('raw_material_id'))))
-    else:
-        number = snapshot.get('raw_material_snapshot')
-        if not isinstance(number, str) or not number:
-            return None, notes + ['保存的历史材料编号缺失或格式待核对']
-        matches = materials[1].get(number, [])
-        material = matches[0] if len(matches) == 1 else None
+    material = materials[0].get(str(_uuid(calculation.get('raw_material_id'))))
     if material is None or material.archived_at or material.item_type != 'MATERIAL':
         return None, notes + ['历史材料身份无法唯一核实']
     if calculation.get('unit_id') and str(calculation['unit_id']) != str(material.unit_id):
@@ -367,7 +354,7 @@ def _bom_snapshot(line, bom, materials):
     if not material_id:
         for key in REFERENCE_MAPPING_MODELS:
             if raw.get(key):
-                material_id = materials[2].get((key, str(raw[key])))
+                material_id = materials[1].get((key, str(raw[key])))
                 break
     if not material_id and not line.material_catalog_id:
         notes.append('当前BOM没有已保存的材料身份关联')
@@ -546,16 +533,31 @@ def _combined_coverage_rows(task, group, products, boms, purchases_by_source, pr
         snapshot = source.source_snapshot
         if snapshot.get('purchase_required') is False:
             continue
+        required = source.required_quantity
+        if packaging and 'packaging_required_quantity' in snapshot:
+            required = decimal_value(snapshot['packaging_required_quantity'])
+            if required == 0:
+                continue
         items = snapshot.get('source_contributions', [])
+        manual_product = (source.product_line_id_snapshot if packaging and snapshot.get('packaging_origin') == 'MANUAL'
+                          and source.product_line_id_snapshot in members else None)
         identity, notes = _identity(snapshot, materials)
         if unknown_task:
             notes.append('历史采购明细的产品归属无法核实')
-        if group.compatibility_issues or source.compatibility_issues or not items:
+        if group.compatibility_issues or source.compatibility_issues or (not items and not manual_product):
             notes.append('冻结来源行待核对')
+        if required is None or required <= 0:
+            notes.append('采购需求数量待核对')
         if task.status == 'PAUSED' and not task.accepted_by_employee_id and not task.started_at:
             notes.append('历史暂停任务的已接单来源待核对')
         origins = {source.pk: (group.pk, identity)}
         product_names = {}
+        if manual_product:
+            product_names[manual_product] = ' '.join(filter(None, (snapshot.get('product_name_snapshot'), snapshot.get('product_color'))))
+            product = products.get(manual_product)
+            current_bom = boms.get(product.tracking_bom_id) if product else None
+            if not current_bom or current_bom.status != 'VERIFIED' or current_bom.order_quantity != product.quantity:
+                notes.append('最新BOM缺失、尚未确认或与任务产品数量不一致')
         changed = False
         for item in items:
             pk = _uuid(item['product_line_id'])
@@ -594,7 +596,7 @@ def _combined_coverage_rows(task, group, products, boms, purchases_by_source, pr
         row = _coverage_material_row(task, group, bom, snapshot,
             product_id=next(iter(product_names)) if len(product_names) == 1 else None,
             product_name=' / '.join(product_names.values()), source_id=source.source_bom_line_id_snapshot,
-            row_key=f'{task.pk}:{group.pk}:{source.pk}', required=source.required_quantity,
+            row_key=f'{task.pk}:{group.pk}:{source.pk}', required=required,
             purchases=purchases, materials=materials, notes=notes, changed=changed, history=history,
             scheduled=bool(dates), inbound_date=min(dates) if dates and None not in dates else None, evaluated_at=evaluated_at)
         if policy is not None:
@@ -728,14 +730,17 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
                 continue
             if bom and bom.status == 'VERIFIED' and external_ids and not current and not source_lines:
                 continue
-            if not current:
+            manual_ids = {line.pk for line in source_lines if packaging
+                          and line.source_snapshot.get('packaging_origin') == 'MANUAL'}
+            if not current and not manual_ids:
                 product_notes.append('没有可核实的采购需求行')
             known_sources = ({str(line.source_bom_line_id_snapshot) for line in group.lines.all()}
                              if group else set(current) | external_ids)
             if any(str(line.source_bom_line_id_snapshot) not in known_sources
                    for line in purchase_map.get((task.pk, product.pk), [])):
                 product_notes.append('历史采购无法核实BOM需求行归属，不能当作未采购')
-            if group and set(current) != {str(line.source_bom_line_id_snapshot) for line in source_lines}:
+            if group and set(current) != {str(line.source_bom_line_id_snapshot) for line in source_lines
+                                          if line.pk not in manual_ids}:
                 rows.append(_unknown_product_row(task, product, group, bom, scheduled, schedules, history,
                     product_notes + ['当前BOM行集合与冻结采购需求不同，需核对增补或跨版本来源'], evaluated_at,
                     changed=bool(bom and bom.status == 'VERIFIED')))
@@ -744,7 +749,8 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
                 rows.append(_unknown_product_row(task, product, None, bom, scheduled, schedules, history,
                     product_notes, evaluated_at))
                 continue
-            entries = [(str(line.source_bom_line_id_snapshot), line.source_snapshot, line) for line in source_lines]
+            entries = [(str(line.source_bom_line_id_snapshot) if line.source_bom_line_id_snapshot else None,
+                        line.source_snapshot, line) for line in source_lines]
             if not group:
                 entries = [(key, value[0], None) for key, value in current.items()]
             for source_id, snapshot, frozen_line in entries:
@@ -754,6 +760,10 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
                 if not isinstance(snapshot, dict):
                     snapshot = {}
                 required = decimal_value(frozen_line.required_quantity if frozen_line else snapshot.get('required_quantity'))
+                if packaging and frozen_line and 'packaging_required_quantity' in snapshot:
+                    required = decimal_value(snapshot['packaging_required_quantity'])
+                    if required == 0:
+                        continue
                 if required is None or required <= 0:
                     notes.append('需求量待核对')
                 changed = False
@@ -768,12 +778,18 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
                     notes.append('冻结来源行待核对')
                 if purchase_map.get((task.pk, None)):
                     notes.append('历史采购无法核实产品归属，不能当作未采购')
-                purchases = [(line, identity, not group or (line.purchase_order.purchase_group_id == group.pk
-                    and line.purchase_group_line_id == frozen_line.pk)) for line in purchase_map.get((task.pk, product.pk), [])
-                    if str(line.source_bom_line_id_snapshot) == source_id]
+                if frozen_line and frozen_line.pk in manual_ids:
+                    purchases = [(line, identity, line.purchase_order.purchase_group_id == group.pk)
+                                 for line in purchases_by_source[frozen_line.pk]]
+                    row_key = f'{task.pk}:{product.pk}:{frozen_line.pk}'
+                else:
+                    purchases = [(line, identity, not group or (line.purchase_order.purchase_group_id == group.pk
+                        and line.purchase_group_line_id == frozen_line.pk)) for line in purchase_map.get((task.pk, product.pk), [])
+                        if str(line.source_bom_line_id_snapshot) == source_id]
+                    row_key = f'{task.pk}:{product.pk}:{source_id}'
                 rows.append(_coverage_material_row(task, group, bom, snapshot,
                     product_id=product.pk, product_name=product.product_name_snapshot, source_id=source_id,
-                    row_key=f'{task.pk}:{product.pk}:{source_id}', required=required, purchases=purchases,
+                    row_key=row_key, required=required, purchases=purchases,
                     materials=materials, notes=notes, changed=changed, history=history, scheduled=scheduled,
                     inbound_date=schedules[product.pk]['material_inbound_date'] if scheduled else None, evaluated_at=evaluated_at))
     if policy is not None:

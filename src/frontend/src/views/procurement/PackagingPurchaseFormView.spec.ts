@@ -1,9 +1,10 @@
-import ElementPlus, { ElSelect } from 'element-plus'
+import ElementPlus, { ElOption, ElSelect } from 'element-plus'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { h } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import * as api from '@/api/purchaseGroups'
+import { addMaterialAttributeValue } from '@/api/materialCatalog'
 import type { PackagingPurchaseSource, PurchaseGroup, PurchaseGroupProgressLine } from '@/types/purchaseGroup'
 import { pageInstanceKey } from '@/utils/pageInstanceKey'
 import PackagingPurchaseFormView from './PackagingPurchaseFormView.vue'
@@ -11,11 +12,16 @@ import PackagingPurchaseFormView from './PackagingPurchaseFormView.vue'
 vi.mock('@/api/purchaseGroups', () => ({
   fetchPackagingPurchaseOptions: vi.fn(), fetchPackagingPurchaseSources: vi.fn(),
   preparePackagingPurchase: vi.fn(), preparePackagingPurchasePage: vi.fn(),
-  fetchPackagingPurchasePage: vi.fn(), writePackagingPurchasePage: vi.fn(),
+  fetchPackagingPurchasePage: vi.fn(), writePackagingPurchasePage: vi.fn(), writePackagingRequirement: vi.fn(),
+  fetchPackagingMaterials: vi.fn(), fetchPackagingMaterial: vi.fn(), fetchPackagingMaterialOptions: vi.fn(),
 }))
+vi.mock('@/api/materialCatalog', async importOriginal => ({
+  ...await importOriginal<typeof import('@/api/materialCatalog')>(), addMaterialAttributeValue: vi.fn(),
+}))
+let canEditCatalog = false
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({
   user: { is_superuser: false },
-  hasPermission: (code: string) => code === 'procurement.manage_packagingpurchase',
+  hasPermission: (code: string) => code === 'procurement.manage_packagingpurchase' || (canEditCatalog && code === 'material_catalog.change_materialcatalog'),
 }) }))
 
 const session = '7956a29d-8392-45d0-ab6d-d5742c5953df'
@@ -65,6 +71,8 @@ function group(task: string, saved = false): PurchaseGroup {
       current_batch_number: saved ? 1 : null, next_batch_number: 2, submitted_line_ids: saved ? [source.id] : [],
       draft_orders: saved ? [{ id: 'draft-1', order_number: 'CGDD-1', suppliers: ['纸箱供应商'], line_count: 1, total_amount: '40' }] : [],
     },
+    products: [{ product_line_id: groupSource.product_line_id_snapshot, product_name: '测试折叠椅',
+      specification: '折叠', material: '', color_card: '', color_name: '红色', color_code: '', order_quantity: '1000', order_unit: '套' }],
     batches: saved ? [{ id: 'draft-1', batch_session_id: session, batch_number: 1, batch_type: 'SUPPLEMENT', status: 'DRAFT',
       order_number: 'CGDD-1', currency_code_snapshot: 'CNY', total_amount: '40' }] : [],
   }
@@ -77,6 +85,7 @@ afterEach(() => { wrapper?.unmount(); wrapper = undefined })
 
 beforeEach(() => {
   vi.resetAllMocks()
+  canEditCatalog = false
   vi.mocked(api.fetchPackagingPurchaseSources).mockResolvedValue(sources)
   vi.mocked(api.fetchPackagingPurchaseOptions).mockResolvedValue({
     suppliers: suppliers.map(supplier => ({ ...supplier, supplier_categories: [...supplier.supplier_categories] })),
@@ -105,7 +114,7 @@ async function open(path = '/packaging-purchases/new') {
   await router.push(path)
   wrapper = mount({
     setup: () => () => h(RouterView, { key: pageInstanceKey(router.currentRoute.value, 'buyer') }),
-  }, { global: { plugins: [router, ElementPlus] } })
+  }, { global: { plugins: [router, ElementPlus], stubs: { AppWindowDialog: { template: '<div><slot/><slot name="footer"/></div>' } } } })
   await flushPromises()
   return { router, page: wrapper }
 }
@@ -145,6 +154,14 @@ it('多选任务后仍然只有一张可填表，同任务两份 BOM 一起加�
   expect(page.findAll('[data-testid="packaging-material-table"]')).toHaveLength(1)
   expect(taskRow('two').text()).toContain('纸箱-two')
   const headings = page.get('[data-testid="packaging-material-table"]').findAll('thead th').map(cell => cell.text())
+  expect(headings).not.toContain('BOM')
+  expect(taskRow('two').text()).not.toContain('BOM-two')
+  const actionColumn = headings.indexOf('需求操作')
+  expect(actionColumn).toBeGreaterThan(-1)
+  const actionCell = taskRow('two').findAll('td')[actionColumn]!
+  expect(actionCell.classes()).not.toContain('el-table-fixed-column--right')
+  expect(actionCell.text()).toBe('更多')
+  expect(actionCell.get('button').attributes('aria-label')).toContain('纸箱-two')
   const cells = taskRow('two').findAll('td').map(cell => cell.text())
   for (const [field, value] of [['材质', '瓦楞纸'], ['尺寸', '20×30'], ['颜色', '白色'], ['印刷版本', '客户版 A'], ['单位', '个']] as const) {
     expect(cells[headings.indexOf(field)]).toBe(value)
@@ -155,6 +172,27 @@ it('多选任务后仍然只有一张可填表，同任务两份 BOM 一起加�
   expect(router.currentRoute.value.query.batch_session_id).toBe(firstSession)
   expect(router.currentRoute.value.query.group_ids).toEqual(['group-one', 'group-two'])
   expect(page.text()).not.toContain('分类')
+})
+
+it.each([
+  { scenario: '全部换规格', original: '0', replacement: '20', expected: ['A', 'B1', 'C', 'D'] },
+  { scenario: '保留两种规格', original: '10', replacement: '10', expected: ['A', 'B', 'B1', 'C', 'D'] },
+  { scenario: '再次调整拆出的规格', original: '10', replacement: '0', expected: ['A', 'B', 'B2', 'C', 'D'] },
+])('重新打开采购页后，$scenario 的包材仍在原位置，独立新增行在末尾', async ({ original, replacement, expected }) => {
+  const g = group('one')
+  const template = g.progress.lines[0]!
+  const line = (id: string, line_number: number, remaining = '20', parent?: string): PurchaseGroupProgressLine => ({
+    ...template, id, line_number, remaining_purchase_quantity: remaining,
+    source_snapshot: { ...template.source_snapshot, part_name_snapshot: id, packaging_replaces_line_id: parent },
+  })
+  // API 按写入顺序返回行，D 是单独新增的包材。
+  g.progress.lines = [line('A', 1), line('B', 2, original), line('C', 3), line('D', 4), line('B1', 5, replacement, 'B')]
+  if (replacement === '0') g.progress.lines.push(line('B2', 6, '10', 'B1'))
+  vi.mocked(api.fetchPackagingPurchasePage).mockResolvedValue({ groups: [g], etag: '"page-etag"' })
+  const { page } = await open('/packaging-purchases/batch?group_ids=group-one&batch_session_id=' + session)
+  const table = page.get('[data-testid="packaging-material-table"]')
+  const nameColumn = table.findAll('thead th').findIndex(cell => cell.text() === '品名')
+  expect(table.findAll('tbody tr').map(row => row.findAll('td')[nameColumn]!.text())).toEqual(expected)
 })
 
 it('统一交期填到所有可编辑明细，单行仍可调整', async () => {
@@ -183,4 +221,178 @@ it('续填时保留本批草稿和对应任务，满量行收起后仍可统一�
   await choose(page, [])
   expect(page.getComponent(ElSelect).props('modelValue')).toEqual(['one'])
   expect(api.preparePackagingPurchase).not.toHaveBeenCalled()
+})
+
+const carton = { id: 'catalog', name: '纸箱', category_key: 'PACKAGING', template_key: 'CARTON', updated_at: 'v1', spray_enabled: false }
+function prepareCatalogOptions() {
+  vi.mocked(api.fetchPackagingMaterials).mockResolvedValue([carton])
+  vi.mocked(api.fetchPackagingMaterialOptions).mockResolvedValue({
+    categories: [{ key: 'PACKAGING', label: '包材', templates: [{ key: 'CARTON', label: '纸箱', supports_spray: false,
+      fields: [{ key: 'size', label: '长宽高尺寸', kind: 'text' }] }] }], spray_fields: [], units: [], warehouses: [],
+  })
+  vi.mocked(api.fetchPackagingMaterial).mockResolvedValue({ etag: '"catalog-v1"', data: {
+    ...carton, base_warehouse_id: null, semi_warehouse_id: null,
+    values: [{ id: 'size-id', scope: 'BASE', field_key: 'size', value: '40×25×30', parent_id: null }],
+    units: [{ id: 'allowed-unit', unit_id: 'unit-id', unit_name: '个', scope: 'BASE' }],
+  } })
+}
+
+function button(page: VueWrapper, label: string) {
+  return page.findAll('button').find(button => button.text() === label)!
+}
+async function rowMenu(page: VueWrapper, task = 'one') {
+  const trigger = page.get(`button[aria-label="HT-${task} 纸箱-${task}的更多操作"]`)
+  await trigger.trigger('click')
+  const menuSelector = `[role="menu"][aria-labelledby="${trigger.attributes('id')}"]`
+  await vi.waitFor(() => expect(document.querySelector(menuSelector)).not.toBeNull())
+  return Array.from(document.querySelectorAll<HTMLElement>(menuSelector + ' [role="menuitem"]'))
+}
+
+async function chooseAction(page: VueWrapper, label: string) {
+  const items = await rowMenu(page)
+  const item = items.find(item => item.textContent?.trim() === label)
+  expect(item).toBeDefined()
+  item!.click()
+  await flushPromises()
+}
+
+async function chooseActualCarton(page: VueWrapper) {
+  page.findAllComponents(ElSelect).find(s => s.attributes('aria-label') === '实际包材' || s.find('input[aria-label="实际包材"]').exists())!.vm.$emit('change', 'catalog')
+  await flushPromises()
+  const size = page.findAllComponents(ElSelect).find(s => s.attributes('aria-label') === '长宽高尺寸' || s.find('input[aria-label="长宽高尺寸"]').exists())!
+  expect(size.props('allowCreate')).toBe(false)
+  size.vm.$emit('change', '40×25×30')
+  await flushPromises()
+}
+
+it('无 BOM 包材时按对应产品的订单数量新增目录包材', async () => {
+  prepareCatalogOptions()
+  const empty = group('one')
+  empty.progress.lines = []
+  vi.mocked(api.fetchPackagingPurchasePage).mockResolvedValue({ groups: [empty], etag: '"page-v1"' })
+  vi.mocked(api.writePackagingRequirement).mockResolvedValue({ groups: [group('one')], etag: '"page-v2"' })
+  const { page } = await open('/packaging-purchases/batch?group_ids=group-one&batch_session_id=' + session)
+  await button(page, '新增包材').trigger('click')
+  await flushPromises()
+  await chooseActualCarton(page)
+  await page.get('input[aria-label="每份包材装成品数"]').setValue('8')
+  expect(page.get<HTMLInputElement>('input[aria-label="包材需求量"]').element.value).toBe('125')
+  await button(page, '保存需求').trigger('click')
+  await flushPromises()
+  expect(api.writePackagingRequirement).toHaveBeenCalledWith(['group-one'], session, '"page-v1"', {
+    operation: 'add', group_id: 'group-one', product_line_id: 'product-one', material_catalog_id: 'catalog', catalog_version: 'v1',
+    attributes: { size: '40×25×30' }, unit_id: 'unit-id', units_per_box: '8',
+  })
+  expect(page.text()).toContain('纸箱-one')
+})
+
+it('已购20箱、原规格保留10箱时只对剩余700件计算新规格需求', async () => {
+  prepareCatalogOptions()
+  const g = group('one')
+  const old = g.progress.lines[0]!
+  Object.assign(old, { required_quantity: '100', planned_purchase_quantity: '20', purchased_quantity: '20', remaining_purchase_quantity: '80' })
+  Object.assign(old.source_snapshot, { source_quantity_field: 'units_per_box', source_quantity_text: '10' })
+  vi.mocked(api.fetchPackagingPurchasePage).mockResolvedValue({ groups: [g], etag: '"page-v1"' })
+  vi.mocked(api.writePackagingRequirement).mockResolvedValue({ groups: [g], etag: '"page-v2"' })
+  const { page } = await open('/packaging-purchases/batch?group_ids=group-one&batch_session_id=' + session)
+  await chooseAction(page, '调整包材')
+  await chooseActualCarton(page)
+  await page.get('input[aria-label="原规格继续采购量"]').setValue('10')
+  await page.get('input[aria-label="每份包材装成品数"]').setValue('8')
+  expect(page.get<HTMLInputElement>('input[aria-label="包材需求量"]').element.value).toBe('88')
+  await page.get('input[aria-label="包材需求量"]').setValue('90')
+  await button(page, '保存需求').trigger('click')
+  await flushPromises()
+  expect(api.writePackagingRequirement).toHaveBeenCalledWith(['group-one'], session, '"page-v1"', expect.objectContaining({
+    operation: 'adjust', line_id: 'line-one', keep_quantity: '10', units_per_box: '8', required_quantity: '90',
+  }))
+  await chooseAction(page, '无需采购')
+  await button(page, '确认无需采购').trigger('click')
+  expect(api.writePackagingRequirement).toHaveBeenLastCalledWith(['group-one'], session, '"page-v2"', {
+    operation: 'skip', group_id: 'group-one', product_line_id: 'product-one', line_id: 'line-one',
+  })
+})
+
+it('原品名的 BOM 尺寸可以直接保存，只在本行的原品名下列为选项', async () => {
+  prepareCatalogOptions()
+  const g = group('one')
+  g.progress.lines[0]!.source_snapshot.material_selection_snapshot = {
+    schema_version: 1, catalog_id: 'catalog', catalog_version: 'old', name: '纸箱', category_key: 'PACKAGING',
+    template_key: 'CARTON', scope: 'BASE', processing_state: 'RAW', processing_stage: 'RAW',
+    attributes: { size: '108*79' }, unit_id: 'unit-id', unit_name: '个', display_name: '纸箱 / 108*79 / 个',
+  }
+  const detail = await api.fetchPackagingMaterial('catalog')
+  vi.mocked(api.fetchPackagingMaterials).mockResolvedValue([carton, { ...carton, id: 'other', name: '其他纸箱' }])
+  vi.mocked(api.fetchPackagingMaterial).mockImplementation(async id => ({ ...detail, data: { ...detail.data, id } }))
+  vi.mocked(api.fetchPackagingPurchasePage).mockResolvedValue({ groups: [g], etag: '"page-v1"' })
+  vi.mocked(api.writePackagingRequirement).mockResolvedValue({ groups: [g], etag: '"page-v2"' })
+  const { page } = await open('/packaging-purchases/batch?group_ids=group-one&batch_session_id=' + session)
+  const select = (label: string) => page.findAllComponents(ElSelect).find(s => s.find(`input[aria-label="${label}"]`).exists())!
+  const sizes = () => select('长宽高尺寸').findAllComponents(ElOption).map(option => option.props('value'))
+  await chooseAction(page, '调整包材')
+  expect(sizes()).toContain('108*79')
+  expect(select('长宽高尺寸').props('modelValue')).toBe('108*79')
+  await button(page, '保存需求').trigger('click')
+  await flushPromises()
+  expect(api.writePackagingRequirement).toHaveBeenCalledWith(['group-one'], session, '"page-v1"', expect.objectContaining({
+    line_id: 'line-one', material_catalog_id: 'catalog', attributes: { size: '108*79' },
+  }))
+  expect(addMaterialAttributeValue).not.toHaveBeenCalled()
+  await chooseAction(page, '调整包材')
+  select('实际包材').vm.$emit('change', 'other')
+  await flushPromises()
+  expect(sizes()).toEqual(['40×25×30'])
+})
+
+it('有维护权限时输入新尺寸只追加属性并用新版本保存实际包材', async () => {
+  canEditCatalog = true
+  prepareCatalogOptions()
+  const initial = await api.fetchPackagingMaterial('catalog')
+  vi.mocked(addMaterialAttributeValue).mockResolvedValue({ etag: '"catalog-v2"', data: {
+    ...initial.data, updated_at: 'v2', values: [...initial.data.values, { id: 'new-size', scope: 'BASE', field_key: 'size', value: '90×40×30', parent_id: null }],
+  } })
+  vi.mocked(api.writePackagingRequirement).mockResolvedValue({ groups: [group('one')], etag: '"page-v2"' })
+  const { page } = await open('/packaging-purchases/batch?group_ids=group-one&batch_session_id=' + session)
+  await button(page, '新增包材').trigger('click')
+  await flushPromises()
+  const select = (label: string) => page.findAllComponents(ElSelect).find(s => s.find('input[aria-label="' + label + '"]').exists())!
+  select('实际包材').vm.$emit('change', 'catalog')
+  await flushPromises()
+  expect(select('长宽高尺寸').props('allowCreate')).toBe(true)
+  select('长宽高尺寸').vm.$emit('change', '90×40×30')
+  await flushPromises()
+  expect(addMaterialAttributeValue).toHaveBeenCalledWith('catalog', { scope: 'BASE', field_key: 'size', value: '90×40×30' }, '"catalog-v1"')
+  await page.get('input[aria-label="包材需求量"]').setValue('15')
+  await button(page, '保存需求').trigger('click')
+  expect(api.writePackagingRequirement).toHaveBeenCalledWith(['group-one'], session, '"page-etag"', expect.objectContaining({
+    catalog_version: 'v2', attributes: { size: '90×40×30' }, required_quantity: '15',
+  }))
+})
+
+it('按产品展开尚未下单的历史合并行，已下单的历史合并行显示原因', async () => {
+  const g = group('one')
+  const combined = g.progress.lines[0]!
+  combined.source_snapshot.source_contributions = ['a', 'b'].map(id => ({
+    bom_id: 'bom-' + id, bom_line_id: 'bom-line-' + id, product_line_id: id, product_name: id,
+    product_color: '', required_quantity: '10', source_unit_text: '个',
+  }))
+  combined.can_separate_packaging = true
+  vi.mocked(api.fetchPackagingPurchasePage).mockResolvedValue({ groups: [g], etag: '"page-etag"' })
+  const locked = group('one')
+  locked.progress.lines[0]!.source_snapshot.source_contributions = combined.source_snapshot.source_contributions
+  vi.mocked(api.writePackagingRequirement).mockResolvedValue({ groups: [locked], etag: '"page-v2"' })
+  const { page } = await open('/packaging-purchases/batch?group_ids=group-one&batch_session_id=' + session)
+  const initialMenu = await rowMenu(page)
+  expect(initialMenu.map(item => item.textContent?.trim())).toEqual(['按产品展开'])
+  initialMenu[0]!.click()
+  await flushPromises()
+  expect(api.writePackagingRequirement).toHaveBeenCalledWith(['group-one'], session, '"page-etag"', {
+    operation: 'separate', group_id: 'group-one', product_line_id: 'product-one', line_id: 'line-one',
+  })
+  const updatedMenu = await rowMenu(page)
+  expect(updatedMenu.map(item => item.textContent?.trim())).toEqual(['剩余全部无需采购'])
+  expect(updatedMenu[0]!.title).toContain('已下单的数量无法分摊')
+  updatedMenu[0]!.click()
+  await flushPromises()
+  expect(page.text()).toContain('这条合并行全部产品')
 })

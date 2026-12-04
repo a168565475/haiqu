@@ -677,7 +677,7 @@ def _bom_source_details(product, bom, purchase_scope=PurchaseScope.STANDARD):
                     invalid_lines=identity_errors[:20],
                 )
             )
-        if not source_lines:
+        if not source_lines and purchase_scope != PurchaseScope.PACKAGING:
             blockers.append(
                 _blocker(
                     "BOM_EMPTY",
@@ -823,7 +823,7 @@ def evaluate_purchase_source(task, bom_id=None, *, purchase_scope=PurchaseScope.
     if requires_bom_selection:
         blockers.append(_blocker("BOM_SELECTION_REQUIRED", "请选择本次要采购的产品 BOM。"))
 
-    can_create = bool(selected_bom_id and selected_lines and not blockers)
+    can_create = bool(selected_bom_id and (selected_lines or purchase_scope == PurchaseScope.PACKAGING) and not blockers)
     revision_products = [selected_product] if selected_product is not None else products
     return {
         "can_create": can_create,

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 from uuid import uuid4
 
 from django.contrib.auth.models import Group, Permission
@@ -9,9 +10,13 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from apps.access_control.models import RoleActionGrant
-from apps.boms.models import BomLine, BomSection, BomSectionType
+from apps.boms.models import BomLine, BomSection, BomSectionType, BomStatus
+from apps.material_catalog.models import MaterialCatalog
 from apps.organizations.models import EmployeeRoleAssignment, RoleProfile
 
+from ..external_supply import sync_external_supply
+from ..multi_bom_sources import merge_purchase_snapshots
+from ..tracking_selectors import coverage_rows
 from ..models import PurchaseGroup, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, Supplier, SupplierCategory, SupplierPurchaseSheet
 from . import test_purchase_order_api as fixtures
 
@@ -127,6 +132,145 @@ class PackagingPurchaseTests(APITestCase):
         }, format="json")
         self.assertEqual(forbidden.status_code, 404, forbidden.data)
         self.assertEqual(PurchaseGroup.objects.count(), initial_groups)
+
+    def test_empty_packaging_sources_can_be_prepared_and_reused_but_require_a_current_confirmed_bom(self):
+        self.grant_packaging()
+        task = self.tasks[0]
+        old_bom = task.boms.get()
+        old_bom.sections.get(title="包材类").delete()
+        second = self.make_product_line(task, line_number=2, quantity=800)
+        second_bom, _ = self.make_bom(second, status=BomStatus.PENDING_CONFIRMATION, empty=True)
+
+        def sources():
+            return [row for row in self.client.get(PACKAGING + "sources/").data["data"]
+                    if row["production_task_id"] == str(task.pk)]
+
+        def prepare():
+            response = self.client.post(PACKAGING + "prepare/", {
+                "sources": sources(), "batch_session_id": str(uuid4()),
+            }, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            return response.data["data"]
+
+        self.assertEqual([row["bom_id"] for row in sources()], [str(old_bom.pk)])
+        first, = prepare()
+        self.assertEqual(first["progress"]["lines"], [])
+        self.assertEqual(first["progress"]["status"], "PENDING")
+        self.assertEqual(first["products"][0]["product_line_id"], str(old_bom.product_line_id))
+
+        second_bom.status = BomStatus.VERIFIED
+        second_bom.order_quantity = 999
+        second_bom.save()
+        self.assertEqual([row["bom_id"] for row in sources()], [str(old_bom.pk)])
+        second_bom.order_quantity = second.quantity
+        second_bom.save()
+        self.assertEqual({row["bom_id"] for row in sources()}, {str(old_bom.pk), str(second_bom.pk)})
+        groups = prepare()
+        self.assertEqual({row["products"][0]["product_line_id"] for row in groups},
+                         {str(old_bom.product_line_id), str(second.pk)})
+        self.assertIn(first["id"], [row["id"] for row in groups])
+        self.assertEqual(prepare(), groups)
+
+    def test_multi_product_group_keeps_equal_packaging_materials_separately_attributable(self):
+        self.grant_packaging()
+        task = self.tasks[0]
+        second = self.make_product_line(task, line_number=2, quantity=800)
+        bom, _ = self.make_bom(second, empty=True)
+        section = BomSection.objects.create(bom=bom, line_number=2, section_type=BomSectionType.ACCESSORY, title="包材类")
+        BomLine.objects.create(section=section, line_number=1, part_name="纸箱", category="包材", unit="PCS",
+                               raw_values={"units_per_box": "1", "source_inventory_material_id": str(self.inventory_material.pk)})
+        sources = [row for row in self.client.get(PACKAGING + "sources/").data["data"]
+                   if row["production_task_id"] == str(task.pk)]
+        response = self.client.post(PACKAGING + "prepare/", {"sources": sources}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        group, = response.data["data"]
+        cartons = [line for line in group["progress"]["lines"] if line["source_snapshot"]["part_name_snapshot"] == "纸箱"]
+        self.assertEqual({row["product_line_id_snapshot"] for row in cartons},
+                         {str(item.pk) for item in task.products.all()})
+        original, = [row for row in cartons if row["product_line_id_snapshot"] != str(second.pk)]
+        line = BomLine.objects.select_related("section__bom").get(pk=original["source_bom_line_id_snapshot"])
+        line.raw_values = {**line.raw_values, "purchase_required": False}
+        line.save()
+        sync_external_supply(line.section.bom, [line], actor_employee=self.employee, request=None)
+        updated = self.client.get(PACKAGING + group["id"] + "/").data["data"]["progress"]
+        self.assertEqual(updated["external_supply_line_ids"], [original["id"]])
+
+        catalog = MaterialCatalog.objects.create(category_key="PACKAGING", template_key="CARTON", name="分产品实际纸箱")
+        catalog.attribute_values.create(scope="BASE", field_key="size", value="45x35x20")
+        catalog.allowed_units.create(scope="BASE", unit=self.inventory_material.unit)
+        query = {"group_ids": [group["id"]], "batch_session_id": str(uuid4())}
+        page = self.client.get(PACKAGING + "batch-page/", query)
+        second_carton, = [row for row in cartons if row["product_line_id_snapshot"] == str(second.pk)]
+        changed = self.client.post(PACKAGING + "requirements/", {
+            **query, "group_id": group["id"], "product_line_id": str(second.pk), "line_id": second_carton["id"],
+            "operation": "adjust", "keep_quantity": "20", "material_catalog_id": str(catalog.pk),
+            "catalog_version": catalog.updated_at.isoformat(), "attributes": {"size": "45x35x20"},
+            "unit_id": str(self.inventory_material.unit_id), "units_per_box": "10",
+        }, format="json", HTTP_IF_MATCH=page["ETag"])
+        self.assertEqual(changed.status_code, 200, changed.data)
+        tracked = {row["material_name"]: row for row in coverage_rows(task_ids=[task.pk], purchase_scope="PACKAGING")
+                   if row["product_line_id"] == str(second.pk)}
+        self.assertEqual({name: Decimal(row["required_quantity"]) for name, row in tracked.items()},
+                         {"纸箱": 20, catalog.name: 78})
+        self.assertTrue(all(row["source_reliable"] for row in tracked.values()), tracked)
+        self.assertEqual(tracked[catalog.name]["specification"], "45x35x20")
+        skipped = self.client.post(PACKAGING + "requirements/", {
+            **query, "group_id": group["id"], "product_line_id": str(second.pk), "line_id": second_carton["id"],
+            "operation": "skip",
+        }, format="json", HTTP_IF_MATCH=changed["ETag"])
+        self.assertEqual(skipped.status_code, 200, skipped.data)
+        self.assertEqual([row["material_name"] for row in coverage_rows(task_ids=[task.pk], purchase_scope="PACKAGING")
+                          if row["product_line_id"] == str(second.pk)], [catalog.name])
+
+    def test_only_unused_legacy_merged_packaging_can_be_split_back_into_product_sources(self):
+        self.grant_packaging()
+        task = self.tasks[0]
+        product = self.make_product_line(task, line_number=2, quantity=800)
+        bom, _ = self.make_bom(product, empty=True)
+        section = BomSection.objects.create(bom=bom, line_number=2, title="包材类", section_type=BomSectionType.ACCESSORY)
+        for number, name in enumerate(["纸箱", "塑料袋"], 1):
+            BomLine.objects.create(section=section, line_number=number, part_name=name, category="包材", unit="PCS",
+                raw_values={"units_per_box": "1", "source_inventory_material_id": str(self.inventory_material.pk)})
+        sources = [row for row in self.client.get(PACKAGING + "sources/").data["data"] if row["production_task_id"] == str(task.pk)]
+        page = self.client.post(PACKAGING + "prepare/", {"sources": sources, "batch_session_id": str(uuid4())}, format="json")
+        self.assertEqual(page.status_code, 200, page.data)
+        group = PurchaseGroup.objects.get(pk=page.data["data"][0]["id"])
+        legacy = {}
+        for name in ["纸箱", "塑料袋"]:
+            first, second = list(group.lines.filter(source_snapshot__part_name_snapshot=name).order_by("line_number"))
+            original = [line.source_snapshot["source_contributions"][0]["source_snapshot"] for line in (first, second)]
+            first.source_snapshot = merge_purchase_snapshots(original)
+            first.required_quantity = first.source_snapshot["required_quantity"]
+            second.delete()
+            first.save()
+            legacy[name] = first
+        query = {"group_ids": [str(group.pk)], "batch_session_id": str(uuid4())}
+        page = self.client.get(PACKAGING + "batch-page/", query)
+        saved = self.client.post(PACKAGING + "save-page/", {**query, "batch": {
+            "batch_type": "NORMAL", "request_id": str(uuid4()), "currency_id": str(self.cny.pk), "lines": [{
+                "purchase_group_line_id": str(legacy["纸箱"].pk), "actual_purchase_quantity": "1", "unit_price": "2",
+                "supplier_id": str(self.supplier.pk), "delivery_date": timezone.localdate().isoformat(),
+            }],
+        }}, format="json", HTTP_IF_MATCH=page["ETag"])
+        self.assertEqual(saved.status_code, 200, saved.data)
+        can_expand = {line["id"] for line in saved.data["data"][0]["progress"]["lines"] if line.get("can_separate_packaging")}
+        self.assertEqual(can_expand, {str(legacy["塑料袋"].pk)})
+        for name, expected in [("纸箱", 409), ("塑料袋", 200)]:
+            source = legacy[name]
+            result = self.client.post(PACKAGING + "requirements/", {**query, "group_id": str(group.pk),
+                "line_id": str(source.pk), "product_line_id": str(source.product_line_id_snapshot), "operation": "separate"},
+                format="json", HTTP_IF_MATCH=saved["ETag"])
+            self.assertEqual(result.status_code, expected, result.data)
+        bags = group.lines.filter(source_snapshot__part_name_snapshot="塑料袋")
+        self.assertEqual(set(bags.values_list("product_line_id_snapshot", "required_quantity")), set(task.products.values_list("pk", "quantity")))
+        self.assertEqual(PurchaseOrderLine.objects.get().purchase_group_line_id, legacy["纸箱"].pk)
+        carton = legacy["纸箱"]
+        closed = self.client.post(PACKAGING + "requirements/", {**query, "group_id": str(group.pk),
+            "line_id": str(carton.pk), "product_line_id": str(carton.product_line_id_snapshot), "operation": "skip"},
+            format="json", HTTP_IF_MATCH=result["ETag"])
+        self.assertEqual(closed.status_code, 200, closed.data)
+        row = next(r for r in closed.data["data"][0]["progress"]["lines"] if r["id"] == str(carton.pk))
+        self.assertEqual((row["planned_purchase_quantity"], row["remaining_purchase_quantity"]), ("1.0000", "0.0000"))
 
     def test_cross_task_drafts_resume_and_confirm_atomically(self):
         self.grant_packaging()

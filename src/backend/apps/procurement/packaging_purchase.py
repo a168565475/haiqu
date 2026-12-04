@@ -4,14 +4,15 @@ from collections import defaultdict
 from django.db import transaction
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
+from apps.boms.models import Bom, BomStatus
 from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired, etag_for_instance
 from apps.core.api.exceptions import Conflict
 from apps.production_tasks.models import ProductionTask
 
 from .group_selectors import purchase_groups_with_context
-from .group_services import _confirm_orders_with_default_sheets, _selected_group_sources, create_purchase_batch, create_purchase_group
+from .group_services import _confirm_orders_with_default_sheets, create_purchase_batch, create_purchase_group
 from .models import PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderStatus, PurchaseScope
-from .selectors import production_tasks_with_purchase_sources
+from .services import PURCHASABLE_TASK_STATUSES
 from .tracking_hooks import defer_supplier_tracking, refresh_tracking_after_commit
 
 
@@ -31,31 +32,77 @@ def _sources_by_task(sources):
     return by_task
 
 
+def _partition_packaging_sources(by_task, tasks):
+    # 同一任务可以有旧需求和后来才确认的产品；旧需求直接续用，不能把已调整行重新从 BOM 合并。
+    existing = {}
+    groups = PurchaseGroup.objects.filter(
+        production_task_id__in=tasks, purchase_scope=PurchaseScope.PACKAGING, archived_at__isnull=True,
+        combined_into_sources__isnull=True,
+    ).prefetch_related("bom_sources")
+    for group in groups:
+        memberships = [(row.product_line_id_snapshot, row.source_revision) for row in group.bom_sources.all()]
+        if not memberships and group.product_line_id_snapshot:
+            memberships.append((group.product_line_id_snapshot, group.source_revision))
+        for product_id, revision in memberships:
+            if product_id in existing:
+                raise Conflict(f"生产任务 {tasks[group.production_task_id]} 的同一产品存在多份包材需求，请先核对。")
+            existing[product_id] = (group.pk, revision)
+    latest = {
+        bom_id: (task_id, product_id) for bom_id, task_id, product_id, status, quantity, order_quantity in
+        Bom.objects.filter(production_task_id__in=tasks, archived_at__isnull=True)
+        .order_by("product_line_id", "-version_number", "-id").distinct("product_line_id")
+        .values_list("id", "production_task_id", "product_line_id", "status", "order_quantity", "product_line__quantity")
+        if status == BomStatus.VERIFIED and quantity == order_quantity
+    }
+    missing = defaultdict(list)
+    group_ids = []
+    for task_id, rows in by_task.items():
+        for row in rows:
+            product = latest.get(row["bom_id"])
+            if not product or product[0] != task_id:
+                raise Conflict(f"生产任务 {tasks[task_id]} 的产品 BOM 已变化，请重新读取已确认且数量一致的来源。")
+            previous = existing.get(product[1])
+            if previous is None:
+                missing[task_id].append(row)
+            elif previous[1] != row["source_revision"]:
+                raise Conflict(f"生产任务 {tasks[task_id]} 的包材需求已变化，请重新读取。")
+            else:
+                group_ids.append(previous[0])
+    return list(dict.fromkeys(group_ids)), missing
+
+
 @transaction.atomic
 @defer_supplier_tracking()
-def _create_packaging_group_ids(by_task, allowed_tasks, request):
-    tasks = list(allowed_tasks.filter(pk__in=by_task).order_by("pk").values_list("pk", "task_number"))
+def _prepare_packaging_ids(sources, allowed_tasks, request):
+    by_task = _sources_by_task(sources)
+    tasks = dict(allowed_tasks.filter(pk__in=by_task).values_list("pk", "task_number"))
     if len(tasks) != len(by_task):
         raise NotFound("所选生产任务不存在或不在当前账号的跟进范围内。")
-    list(ProductionTask.objects.filter(pk__in=by_task).order_by("pk").select_for_update())
+    if allowed_tasks.filter(pk__in=by_task).exclude(status__in=PURCHASABLE_TASK_STATUSES).exists():
+        raise Conflict("生产任务当前状态不允许办理包材采购。")
+    group_ids, missing = _partition_packaging_sources(by_task, tasks)
+    if not missing:
+        return group_ids
+    list(ProductionTask.objects.filter(pk__in=missing).order_by("pk").select_for_update())
+    existing_ids, missing = _partition_packaging_sources(missing, {pk: tasks[pk] for pk in missing})
+    group_ids.extend(existing_ids)
     task_ids = allowed_tasks.values_list("pk", flat=True)
-    group_ids = []
-    for task_id, task_number in tasks:
+    for task_id, rows in missing.items():
         try:
             group = create_purchase_group(
-                validated_data={"production_task_id": task_id, "sources": by_task[task_id]},
+                validated_data={"production_task_id": task_id, "sources": rows},
                 allowed_task_ids=task_ids, actor_employee=request.employee, request=request,
                 purchase_scope=PurchaseScope.PACKAGING,
             )
         except APIException as error:
-            raise _with_task_number(error, task_number)
+            raise _with_task_number(error, tasks[task_id])
         group_ids.append(group.pk)
-    refresh_tracking_after_commit(by_task)
+    refresh_tracking_after_commit(missing)
     return group_ids
 
 
 def prepare_packaging_groups(sources, allowed_tasks, request):
-    group_ids = _create_packaging_group_ids(_sources_by_task(sources), allowed_tasks, request)
+    group_ids = _prepare_packaging_ids(sources, allowed_tasks, request)
     return purchase_groups_with_context(PurchaseGroup.objects.filter(pk__in=group_ids)).order_by(
         "production_task_number_snapshot", "pk",
     )
@@ -63,20 +110,8 @@ def prepare_packaging_groups(sources, allowed_tasks, request):
 
 @transaction.atomic
 def prepare_packaging_page(*, allowed_groups, allowed_tasks, data, request):
-    by_task = _sources_by_task(data["sources"])
-    existing_task_ids = allowed_groups.filter(production_task_id__in=by_task).order_by().values("production_task_id")
     group_ids = list(data["group_ids"])
-    for task in production_tasks_with_purchase_sources(allowed_tasks.filter(pk__in=existing_task_ids)):
-        revisions = {str(row["bom_id"]): row["source_revision"] for row in by_task[task.pk]}
-        try:
-            existing, _ = _selected_group_sources(task, revisions, PurchaseScope.PACKAGING)
-        except APIException as error:
-            raise _with_task_number(error, task.task_number)
-        if existing:
-            group_ids.append(existing.pk)
-            del by_task[task.pk]
-    if by_task:
-        group_ids.extend(_create_packaging_group_ids(by_task, allowed_tasks, request))
+    group_ids.extend(_prepare_packaging_ids(data["sources"], allowed_tasks, request))
     group_ids = list(dict.fromkeys(group_ids))
     if len(group_ids) > 100:
         raise ValidationError({"group_ids": "单次填写最多选择 100 个采购需求。"})

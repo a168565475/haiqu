@@ -123,6 +123,7 @@ class PurchaseBatchPageConfirmSerializer(serializers.Serializer):
 
 class PurchaseGroupProgressLineSerializer(serializers.Serializer):
     id = serializers.UUIDField()
+    can_separate_packaging = serializers.BooleanField(read_only=True, required=False)
     line_number = serializers.IntegerField()
     source_bom_line_id_snapshot = serializers.UUIDField(allow_null=True)
     product_line_id_snapshot = serializers.UUIDField(allow_null=True)

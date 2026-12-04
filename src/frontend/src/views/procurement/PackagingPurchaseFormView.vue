@@ -9,15 +9,16 @@ import rightIcon from '@/assets/procurement/create-right.svg'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import {
   fetchPackagingPurchaseOptions, fetchPackagingPurchasePage, fetchPackagingPurchaseSources,
-  preparePackagingPurchasePage, writePackagingPurchasePage,
+  preparePackagingPurchasePage, writePackagingPurchasePage, writePackagingRequirement,
 } from '@/api/purchaseGroups'
 import { useAuthStore } from '@/stores/auth'
-import type { PackagingPurchaseSource, PurchaseBatchInput, PurchaseGroup, PurchaseGroupProgressLine } from '@/types/purchaseGroup'
+import type { PackagingPurchaseSource, PackagingRequirementInput, PurchaseBatchInput, PurchaseGroup, PurchaseGroupProgressLine } from '@/types/purchaseGroup'
 import type { PurchaseBatchType, PurchaseOrderOptions } from '@/types/purchaseOrder'
 import { compactDecimal } from '@/utils/compactDecimal'
 import { createClientUuid } from '@/utils/clientUuid'
 import { materialAttributeTable } from '@/utils/materialAttributes'
 import PurchaseQuantitySources from './PurchaseQuantitySources.vue'
+import PackagingRequirementDialog from './PackagingRequirementDialog.vue'
 import { decimalParts, formatScaled, scaledProduct } from './purchaseAmounts'
 
 interface PackagingLine {
@@ -56,6 +57,7 @@ const busy = ref(false)
 const pendingTaskIds = ref<string[] | null>(null)
 const error = ref('')
 const review = ref<PurchaseReview | null>(null)
+const requirement = ref<{ operation: Exclude<PackagingRequirementInput['operation'], 'separate'>; group?: PurchaseGroup; line?: PurchaseGroupProgressLine } | null>(null)
 let requestVersion = 0
 
 const sourcesByTask = computed(() => {
@@ -72,7 +74,7 @@ const taskOptions = computed(() => {
   for (const group of groups.value) tasks.set(group.production_task_id, group.production_task_number_snapshot)
   return [...tasks].map(([id, number]) => ({ id, number }))
 })
-const selectedTasks = computed(() => groups.value.map(group => group.production_task_id))
+const selectedTasks = computed(() => [...new Set(groups.value.map(group => group.production_task_id))])
 const groupIds = computed(() => groups.value.map(group => group.id))
 const supplierChoices = computed(() => options.value?.suppliers ?? [])
 const currencyId = computed(() => options.value?.currencies.find(currency => currency.code === 'CNY')?.id)
@@ -84,13 +86,35 @@ const confirmed = computed(() => groups.value.some(group => group.batches.some(b
 
 function availableLines(group: PurchaseGroup) {
   const external = new Set(group.progress.external_supply_line_ids ?? [])
-  return group.progress.lines.filter(line => !external.has(line.id) && compactDecimal(line.remaining_purchase_quantity, '') !== '0')
+  const lines = group.progress.lines
+  const lineIds = new Set(lines.map(line => line.id))
+  const replacements = new Map<string, PurchaseGroupProgressLine[]>()
+  const originalLines: PurchaseGroupProgressLine[] = []
+  for (const line of lines) {
+    const parent = line.source_snapshot.packaging_replaces_line_id
+    if (parent && lineIds.has(parent)) {
+      const siblings = replacements.get(parent) ?? []
+      siblings.push(line)
+      replacements.set(parent, siblings)
+    } else {
+      originalLines.push(line)
+    }
+  }
+  const visible: PurchaseGroupProgressLine[] = []
+  function appendLine(line: PurchaseGroupProgressLine) {
+    if (!external.has(line.id) && compactDecimal(line.remaining_purchase_quantity, '') !== '0') visible.push(line)
+    // 原规格余量为零时仍从原位置展开，后续再次换规格也沿用这个位置。
+    replacements.get(line.id)?.forEach(appendLine)
+  }
+  originalLines.forEach(appendLine)
+  return visible
 }
 
 const tableRows = computed(() => groups.value.flatMap(group => availableLines(group).map(line => inputs.get(line.id)!)))
 const blockedGroups = computed(() => groups.value.filter(group =>
   group.combined_into_group_id || group.manual_completed_at || group.progress.status === 'UNKNOWN'))
 const blockedGroupIds = computed(() => new Set(blockedGroups.value.map(group => group.id)))
+const requirementGroups = computed(() => groups.value.filter(group => !blockedGroupIds.value.has(group.id)))
 const editableRows = computed(() => tableRows.value.filter(row => !blockedGroupIds.value.has(row.group_id)))
 const tableAttributes = computed(() => attributesFor(tableRows.value))
 const reviewAttributes = computed(() => attributesFor(review.value?.rows ?? []))
@@ -113,6 +137,50 @@ const emptyTableText = computed(() => {
 
 function canEditRow(row: PackagingLine) {
   return canEdit.value && !blockedGroupIds.value.has(row.group_id)
+}
+
+function multipleProducts(line: PurchaseGroupProgressLine) {
+  return new Set(line.source_snapshot.source_contributions?.map(item => item.product_line_id)).size > 1
+}
+
+function openRequirement(operation: Exclude<PackagingRequirementInput['operation'], 'separate'>, row?: PackagingLine) {
+  requirement.value = { operation, line: row?.source, group: row && groups.value.find(group => group.id === row.group_id) }
+}
+
+function handleRequirementAction(action: 'adjust' | 'skip' | 'separate', row: PackagingLine) {
+  if (!canEditRow(row)) return
+  if (action === 'separate') return separateProducts(row)
+  openRequirement(action, row)
+}
+
+async function separateProducts(row: PackagingLine) {
+  const productId = row.source.product_line_id_snapshot || row.source.source_snapshot.source_contributions?.[0]?.product_line_id
+  if (!productId || !row.source.can_separate_packaging) return
+  busy.value = true
+  error.value = ''
+  try {
+    const page = await writePackagingRequirement(groupIds.value, sessionId.value, etag.value, {
+      operation: 'separate', group_id: row.group_id, product_line_id: productId, line_id: row.source.id,
+    })
+    mergePage(page, [row.source.id])
+    ElMessage.success('已按产品展开，可分别调整包材。')
+  } catch (cause) { error.value = errorMessage(cause, '按产品展开失败，请刷新后重试。') }
+  finally { busy.value = false }
+}
+
+function applyRequirement(page: { groups: PurchaseGroup[]; etag: string }) {
+  const changed = requirement.value?.line?.id
+  const row = changed && inputs.get(changed)
+  const oldRemaining = row ? compactDecimal(row.source.remaining_purchase_quantity, '') : ''
+  mergePage(page)
+  if (row) {
+    const remaining = compactDecimal(row.source.remaining_purchase_quantity, '')
+    if (row.actual_purchase_quantity === oldRemaining || Number(row.actual_purchase_quantity) > Number(remaining)) {
+      row.actual_purchase_quantity = remaining
+    }
+  }
+  requirement.value = null
+  ElMessage.success('包材需求已更新。')
 }
 
 function attributesFor(rows: PackagingLine[]) {
@@ -183,6 +251,7 @@ async function loadPage(preserveInputs = false) {
     etag.value = ''
     batchType.value = 'NORMAL'
     review.value = null
+    requirement.value = null
   }
   error.value = ''
   busy.value = true
@@ -364,7 +433,9 @@ async function submitReview() {
 
     <section class="detail-card">
       <header>
-        <div class="detail-title-context"><h2>采购明细</h2><span>{{ tableRows.length }} 项</span></div>
+        <div class="detail-title-context"><h2>采购明细</h2><span>{{ tableRows.length }} 项</span>
+          <ElButton type="primary" plain :disabled="!canEdit || !requirementGroups.length" @click="openRequirement('add')">新增包材</ElButton>
+        </div>
         <div class="detail-header-actions">
           <label class="bulk-field bulk-field--task">
             <span>生产任务单</span>
@@ -395,7 +466,6 @@ async function submitReview() {
           <template #default="{ row }"><strong class="primary-cell">{{ row.task_number }}</strong></template>
         </ElTableColumn>
         <ElTableColumn prop="source.source_snapshot.product_name_snapshot" label="产品" width="128" show-overflow-tooltip />
-        <ElTableColumn prop="source.source_snapshot.bom_number_snapshot" label="BOM" width="123" show-overflow-tooltip />
         <ElTableColumn label="品名" width="136" show-overflow-tooltip>
           <template #default="{ row }"><strong class="primary-cell">{{ row.material_name }}</strong></template>
         </ElTableColumn>
@@ -404,6 +474,8 @@ async function submitReview() {
           <template #default="{ $index }">{{ tableAttributes.cells[$index]?.get(column) || '—' }}</template>
         </ElTableColumn>
         <ElTableColumn prop="source.source_unit_text" label="单位" width="70" />
+        <ElTableColumn label="需求量" width="88" align="right"><template #default="{ row }">{{ compactDecimal(row.source.required_quantity) }}</template></ElTableColumn>
+        <ElTableColumn label="已采购" width="88" align="right"><template #default="{ row }">{{ compactDecimal(row.source.purchased_quantity) }}</template></ElTableColumn>
         <ElTableColumn label="剩余采购量" width="110" align="right" header-align="left">
           <template #default="{ row }">
             <PurchaseQuantitySources v-if="row.source.source_snapshot.source_contributions?.length > 1"
@@ -442,6 +514,25 @@ async function submitReview() {
         <ElTableColumn label="采购金额（元）" min-width="124">
           <template #default="{ row }"><span class="amount-preview">{{ amountText(row) }}</span></template>
         </ElTableColumn>
+        <ElTableColumn label="需求操作" width="96" align="center">
+          <template #default="{ row }">
+            <ElDropdown trigger="click" placement="bottom-end" :persistent="false" :disabled="!canEditRow(row)"
+              @command="handleRequirementAction($event, row)">
+              <ElButton link type="primary" :disabled="!canEditRow(row)" :aria-label="`${row.task_number} ${row.material_name}的更多操作`">
+                更多<ElIcon><ArrowDown /></ElIcon>
+              </ElButton>
+              <template #dropdown><ElDropdownMenu>
+                <ElDropdownItem v-if="row.source.can_separate_packaging" command="separate">按产品展开</ElDropdownItem>
+                <ElDropdownItem v-else-if="multipleProducts(row.source)" command="skip"
+                  title="该历史行合并了多个产品，已下单的数量无法分摊。可结束整行余量，再按产品新增实际包材。">剩余全部无需采购</ElDropdownItem>
+                <template v-else>
+                  <ElDropdownItem command="adjust">调整包材</ElDropdownItem>
+                  <ElDropdownItem command="skip">无需采购</ElDropdownItem>
+                </template>
+              </ElDropdownMenu></template>
+            </ElDropdown>
+          </template>
+        </ElTableColumn>
         <template #empty><div class="detail-empty"><strong>{{ emptyTableText }}</strong></div></template>
       </ElTable>
       <footer>
@@ -477,6 +568,8 @@ async function submitReview() {
       </div>
     </section>
 
+    <PackagingRequirementDialog v-if="requirement" v-bind="requirement" :groups="requirementGroups"
+      :page-group-ids="groupIds" :session-id="sessionId" :etag="etag" @close="requirement = null" @saved="applyRequirement" />
     <AppWindowDialog v-if="review" :model-value="true" :title="review.action === 'save' ? '保存供应商采购草稿' : '统一确认包材采购'"
       :width="1480" :min-width="288" :auto-max-height-ratio="0.9" :minimizable="false" :show-close="!busy && !review.uncertain"
       :close-on-click-modal="false" :close-on-press-escape="!busy && !review.uncertain"

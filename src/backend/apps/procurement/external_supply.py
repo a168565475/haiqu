@@ -60,10 +60,13 @@ def _sync_combined_group(group, bom, choices, previous_group_id):
     by_material, by_bom_line, by_component = {}, {}, {}
     for row in rows:
         saved = row.source_snapshot
+        if saved.get("packaging_origin") == "MANUAL":
+            continue
         active = [c["source_snapshot"] for c in saved["source_contributions"]]
         external = list(saved.get("external_source_snapshots", []))
         state = _CombinedMaterial(row, active, external)
-        by_material[purchase_merge_key(saved)] = state
+        key = saved["bom_line_id"] if group.purchase_scope == PurchaseScope.PACKAGING else purchase_merge_key(saved)
+        by_material[key] = state
         for snapshot in active + external:
             if snapshot["product_line_id_snapshot"] == str(bom.product_line_id):
                 by_bom_line[snapshot["bom_line_id"]] = (state, snapshot)
@@ -89,7 +92,7 @@ def _sync_combined_group(group, bom, choices, previous_group_id):
             snapshot = bom_group_line_snapshot(_source_line(bom, line.section, line, bom.product_line))
             if pk in previous_lines:
                 snapshot["previous_group_line_id"] = str(previous_lines[pk])
-            key = purchase_merge_key(snapshot)
+            key = snapshot["bom_line_id"] if group.purchase_scope == PurchaseScope.PACKAGING else purchase_merge_key(snapshot)
             state = by_material.get(key)
             if state is None:
                 by_material[key] = state = _CombinedMaterial()
@@ -109,6 +112,8 @@ def _sync_combined_group(group, bom, choices, previous_group_id):
         saved["external_source_snapshots"] = external
         saved["previous_group_line_ids"] = [s["previous_group_line_id"] for s in active + external if s.get("previous_group_line_id")]
         if row:
+            if "packaging_required_quantity" in row.source_snapshot:
+                saved["packaging_required_quantity"] = row.source_snapshot["packaging_required_quantity"]
             row.source_snapshot = saved
             row.required_quantity = Decimal(saved["required_quantity"])
             row.source_bom_line_id_snapshot = saved["source_bom_line_id_snapshot"]
@@ -151,7 +156,8 @@ def sync_external_supply(bom, bom_lines, *, actor_employee, request):
         if not group:
             continue
         scoped = _scope_choices(group, choices)
-        sources = {source.source_bom_line_id_snapshot: source for source in group.lines.all()}
+        group_lines = list(group.lines.all())
+        sources = {source.source_bom_line_id_snapshot: source for source in group_lines if source.source_bom_line_id_snapshot}
         # 同产品复制时 component_identity 保留，跨产品复制时重建；不能用名称映射冻结行。
         prior_ids = {}
         if group.source_bom_id_snapshot != bom.pk:
@@ -161,7 +167,7 @@ def sync_external_supply(bom, bom_lines, *, actor_employee, request):
             )
             prior_ids = dict(previous.values_list("component_identity", "pk"))
             prior_ids.update(BomLine.objects.filter(pk__in=sources).values_list("component_identity", "pk"))
-        next_number = max((row.line_number for row in sources.values()), default=0)
+        next_number = max((row.line_number for row in group_lines), default=0)
         changed = []
         for pk, line in scoped.items():
             prior_id = prior_ids.get(line.component_identity)

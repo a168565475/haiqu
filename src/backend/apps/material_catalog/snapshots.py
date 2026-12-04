@@ -40,7 +40,7 @@ def build_material_snapshot(*, catalog, scope, processing_state, attributes, uni
         raise ValidationError({"product_color_id": "普通颜色与当前基础属性不匹配。"})
     shape = next((row for row in values if row.scope == MaterialScope.BASE and row.field_key == "shape" and row.value == selected.get("shape")), None)
     for key, value in selected.items():
-        if catalog.category_key == "FABRIC_SEMI" and key in inherited_attributes:
+        if catalog.category_key in {"FABRIC_SEMI", "PACKAGING"} and key in inherited_attributes:
             continue
         if key == "color" and color_option is not None:
             if not any(row.pk == color_option.pk and row.scope == fields[key] and row.field_key == key for row in values):

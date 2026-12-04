@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from .group_serializers import PurchaseBatchCreateSerializer, PurchaseGroupBomInputSerializer
@@ -44,6 +46,38 @@ class PackagingPageSaveSerializer(PackagingPageQuerySerializer):
         if len({line["supplier_id"] for line in batch["lines"]}) != 1:
             raise serializers.ValidationError("每次只保存一家供应商的采购明细。")
         return batch
+
+
+class PackagingRequirementSerializer(PackagingPageQuerySerializer):
+    operation = serializers.ChoiceField(choices=("add", "adjust", "skip", "separate"))
+    group_id = serializers.UUIDField()
+    product_line_id = serializers.UUIDField()
+    line_id = serializers.UUIDField(required=False)
+    material_catalog_id = serializers.UUIDField(required=False)
+    catalog_version = serializers.DateTimeField(required=False)
+    unit_id = serializers.UUIDField(required=False)
+    attributes = serializers.DictField(child=serializers.CharField(max_length=300), required=False, allow_empty=False)
+    required_quantity = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0.0001"), required=False)
+    units_per_box = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0.0001"), required=False)
+    keep_quantity = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=0, required=False)
+
+    def validate(self, attrs):
+        operation = attrs["operation"]
+        if attrs["group_id"] not in attrs["group_ids"]:
+            raise serializers.ValidationError({"group_id": "请选择本页中的采购需求。"})
+        if (operation == "add") == ("line_id" in attrs):
+            raise serializers.ValidationError({"line_id": "调整或跳过须选择原包材行，新增请直接选择归属产品。"})
+        selection_fields = {"material_catalog_id", "attributes", "unit_id", "catalog_version"}
+        if operation in {"skip", "separate"}:
+            if attrs.keys() & (selection_fields | {"required_quantity", "units_per_box", "keep_quantity"}):
+                raise serializers.ValidationError("此操作只需选择原包材行。")
+        elif not selection_fields.issubset(attrs):
+            raise serializers.ValidationError("请选择包材品名、实际规格和单位。")
+        elif "required_quantity" not in attrs and "units_per_box" not in attrs:
+            raise serializers.ValidationError({"required_quantity": "请填写实际需求数量，或按装箱数计算。"})
+        if "keep_quantity" in attrs and operation != "adjust":
+            raise serializers.ValidationError({"keep_quantity": "只有调整包材时可以保留原规格的待采购量。"})
+        return attrs
 
 
 class PackagingPageConfirmSerializer(PackagingPageQuerySerializer):

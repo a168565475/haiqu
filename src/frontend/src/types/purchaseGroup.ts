@@ -12,7 +12,25 @@ export interface PackagingPurchaseSource {
   source_revision: string
 }
 
+export interface PackagingRequirementInput {
+  group_id: string
+  product_line_id: string
+  operation: 'add' | 'adjust' | 'skip' | 'separate'
+  line_id?: string
+  material_catalog_id?: string
+  catalog_version?: string
+  attributes?: Record<string, string>
+  unit_id?: string
+  units_per_box?: string
+  required_quantity?: string
+  keep_quantity?: string
+}
+
 export interface PurchaseGroupSourceSnapshot {
+  packaging_origin?: string
+  packaging_replaces_line_id?: string
+  packaging_product_quantity?: string | null
+  units_per_box?: string | null
   source_contributions?: {
     bom_id: string
     bom_line_id: string
@@ -55,6 +73,7 @@ export interface PurchaseGroupSourceSnapshot {
 }
 
 export interface PurchaseGroupProgressLine {
+  can_separate_packaging?: boolean
   id: string
   line_number: number
   source_bom_line_id_snapshot: string | null

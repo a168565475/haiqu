@@ -185,7 +185,7 @@ const selectedBomIds = ref<string[]>([])
 const selectedBomId = computed(() => selectedBomIds.value.length === 1 ? selectedBomIds.value[0]! : '')
 const selectedBomSources = computed(() => selectedBomIds.value.map(bom_id => {
   const option = source.value?.bom_options.find(item => item.bom_id === bom_id)
-  return { bom_id, source_revision: option?.combine_source_revision || option?.source_revision
+  return { bom_id, source_revision: option?.source_revision
     || (source.value?.selected_bom_id === bom_id ? source.value.source_revision : '') }
 }))
 const sourceTypeFilter = ref<'ALL' | 'PRODUCTION' | 'SAMPLE'>('ALL')
@@ -211,25 +211,33 @@ const sourceOptions = computed<PurchaseOrderProductionTaskOption[]>(() => [
   ...options.value.production_tasks.map(item => ({ ...item, source_type: 'PRODUCTION' as const, source_number: item.task_number })),
   ...(options.value.sample_requests || []).map(item => ({ ...item, source_id: item.id, id: `sample:${item.id}`, task_number: item.source_number, order_number: '' })),
 ].sort((left, right) => Number(right.can_create) - Number(left.can_create)))
-const visibleSourceOptions = computed(() => sourceOptions.value.filter(item => (item.can_create || (item.source_type !== 'SAMPLE' && item.blockers?.some(blocker => ['PURCHASE_GROUP_EXISTS', 'PURCHASE_ORDER_EXISTS'].includes(blocker.code))))
+const visibleSourceOptions = computed(() => sourceOptions.value.filter(item => item.can_create
+  && (item.source_type === 'SAMPLE' || item.remaining_product_count !== 0)
   && (sourceTypeFilter.value === 'ALL' || item.source_type === sourceTypeFilter.value)))
 const isDetailStep = computed(() => route.name === 'purchase-order-create-details' || isBatchMode.value)
 const isSampleSource = computed(() => selectedTask.value?.source_type === 'SAMPLE')
 const sourceTypeLabel = computed(() => isSampleSource.value ? '打样单' : '生产订单')
-const selectedTask = computed(() => sourceOptions.value.find((item) => item.id === selectedTaskId.value) || null)
+const selectedTask = computed<Partial<PurchaseOrderProductionTaskOption> | null>(() => {
+  const option = sourceOptions.value.find(item => item.id === selectedTaskId.value)
+  if (option) return option
+  const task = source.value?.production_task
+  return task && task.id === selectedTaskId.value ? { ...task, source_type: 'PRODUCTION', source_number: task.task_number } : null
+})
 const selectedProducts = computed(() => source.value?.production_task?.products || [])
 const productRows = computed(() => {
   const options = new Map(source.value?.bom_options.map(option => [option.product_line_id, option]))
-  return selectedProducts.value.map(product => {
+  return selectedProducts.value.flatMap(product => {
     const option = options.get(product.id)
-    return { product, option, available: selectableProduct(option),
-      checked: selectedBomIds.value.includes(option?.bom_id || '') }
+    if (hasPurchaseDemand(option)) return []
+    return [{ product, option, available: !!option?.can_create, checked: selectedBomIds.value.includes(option?.bom_id || '') }]
   })
 })
 const existingSourceBlocker = computed(() => source.value?.blockers.find(blocker => ['PURCHASE_GROUP_EXISTS', 'PURCHASE_ORDER_EXISTS'].includes(blocker.code)))
 const existingGroupLinks = computed(() => {
+  if (!route.query.production_task_id || route.query.production_task_id !== selectedTaskId.value) return []
   const links = new Map<string, { id: string; label: string; blocker: PurchaseOrderSourceBlocker }>()
   for (const option of source.value?.bom_options || []) {
+    if (route.query.bom_id && route.query.bom_id !== option.bom_id) continue
     const blocker = option.existing_purchase_group_id
       ? { code: 'PURCHASE_GROUP_EXISTS', message: '', existing_purchase_group_id: option.existing_purchase_group_id }
       : option.blockers?.find(item => item.existing_purchase_group_id || item.existing_purchase_order_id)
@@ -293,7 +301,7 @@ const detailTableHeight = computed(() => detailFullscreen.value ? 'calc(100dvh -
   : isSampleSource.value && !lines.value.some(line => isPipePurchaseLine(line)) && lines.value.length <= 4 ? `${40 + lines.value.length * 40}px` : '100%')
 const canContinueToDetails = computed(() => isPackaging.value ? selectedBomIds.value.length > 0 : Boolean(selectedTaskId.value && (isSampleSource.value
   ? source.value?.can_create && lines.value.length
-  : selectedBom.value?.existing_purchase_group_id || selectedBomSources.value.length && selectedBomSources.value.every(item => item.source_revision))))
+  : selectedBomSources.value.length && selectedBomSources.value.every(item => item.source_revision))))
 
 function apiErrorMessage(error: unknown, fallback: string): string {
   const response = (error as {
@@ -334,8 +342,9 @@ function resetSource(): void {
 function applySource(result: PurchaseOrderSource, selectAvailable = false): void {
   source.value = result
   selectedBomIds.value = selectAvailable && result.requires_bom_selection
-    ? result.bom_options.flatMap(option => selectableProduct(option) && option.bom_id ? [option.bom_id] : [])
-    : result.selected_bom_id && (result.can_create || result.bom_options.some(item => item.bom_id === result.selected_bom_id && item.can_combine)) ? [result.selected_bom_id] : []
+    ? result.bom_options.flatMap(option => option.can_create && !hasPurchaseDemand(option) && option.bom_id ? [option.bom_id] : [])
+    : result.selected_bom_id && result.can_create && !hasPurchaseDemand(result.bom_options.find(item => item.bom_id === result.selected_bom_id))
+      ? [result.selected_bom_id] : []
   bulkSupplierCategory.value = null
   bulkSupplierId.value = null
   bulkDeliveryDate.value = ''
@@ -434,12 +443,12 @@ async function selectTask(task: PurchaseOrderProductionTaskOption): Promise<void
   }
 }
 
-function selectableProduct(option?: PurchaseOrderBomOption): boolean {
-  return Boolean(option?.can_combine || (option?.can_create && !option.existing_purchase_group_id))
+function hasPurchaseDemand(option?: PurchaseOrderBomOption): boolean {
+  return !!(option?.existing_purchase_group_id || option?.blockers?.some(item => ['PURCHASE_GROUP_EXISTS', 'PURCHASE_ORDER_EXISTS'].includes(item.code)))
 }
 
 function handleProductSelection(option?: PurchaseOrderBomOption): void {
-  if (sourceLoading.value || saving.value || !option?.bom_id || !selectableProduct(option)) return
+  if (sourceLoading.value || saving.value || !option?.bom_id || !option.can_create || hasPurchaseDemand(option)) return
   if (selectedBomIds.value.includes(option.bom_id)) selectedBomIds.value = selectedBomIds.value.filter(id => id !== option.bom_id)
   else selectedBomIds.value = [...selectedBomIds.value, option.bom_id]
   sourceError.value = ''
@@ -451,7 +460,7 @@ async function handleTaskSelection(taskId: string): Promise<void> {
     resetSource()
     return
   }
-  const task = sourceOptions.value.find((item) => item.id === taskId)
+  const task = visibleSourceOptions.value.find((item) => item.id === taskId)
   if (!task) {
     selectedTaskId.value = ''
     resetSource()
@@ -464,7 +473,11 @@ async function refreshOptions(): Promise<void> {
   const previousTaskId = selectedTaskId.value
   await loadOptions()
   if (!previousTaskId || selectedTaskId.value !== previousTaskId) return
-  const task = sourceOptions.value.find((item) => item.id === previousTaskId)
+  if (route.query.production_task_id === previousTaskId) {
+    await restoreTrackingSource()
+    return
+  }
+  const task = visibleSourceOptions.value.find((item) => item.id === previousTaskId)
   if (task) await selectTask(task)
   else {
     selectedTaskId.value = ''
@@ -532,8 +545,7 @@ function productColorText(product: PurchaseOrderProductSource): string {
 function sourceQuantityText(task: PurchaseOrderProductionTaskOption): string {
   if (task.source_type === 'SAMPLE') return `${task.demand_count || 0} 项采购需求`
   const remaining = task.remaining_product_count ?? task.product_count
-  if (!task.combinable_product_count) return `${remaining} 项待采购产品`
-  return [remaining ? `${remaining} 项待采购` : '', `${task.combinable_product_count} 项已有需求可合并`].filter(Boolean).join(' · ')
+  return `${remaining} 项待采购产品`
 }
 
 function disablePastDeliveryDate(date: Date): boolean {
@@ -1226,28 +1238,20 @@ async function restoreTrackingSource(): Promise<void> {
     preselectionError.value = '采购跟踪来源信息不完整，请重新选择生产订单和产品 BOM。'
     return
   }
-  const task = visibleSourceOptions.value.find(item => item.id === taskId && item.source_type === 'PRODUCTION')
-  if (!task) {
-    preselectionError.value = '关联生产订单不在当前可选范围，可能已变更状态或权限，请重新核对来源。'
-    return
-  }
-  if (!bomId) {
-    await selectTask(task)
-    return
-  }
-  selectedTaskId.value = task.id
   sourceLoading.value = true
   try {
-    const result = await fetchPurchaseOrderSource(task.id, bomId)
+    const result = await fetchPurchaseOrderSource(taskId, bomId || undefined)
     if (requestId !== sourceRequestId) return
-    // 指定产品失效时不得静默接受接口返回的其他默认 BOM。
-    if (result.production_task?.id !== task.id || result.selected_bom_id !== bomId
-      || !result.bom_options.some(item => item.bom_id === bomId)) {
-      resetSource()
+    if (result.production_task?.id !== taskId) {
+      preselectionError.value = '读取到的生产订单与指定来源不一致，请重新选择。'
+      return
+    }
+    if (bomId && (result.selected_bom_id !== bomId || !result.bom_options.some(item => item.bom_id === bomId))) {
       preselectionError.value = '指定产品 BOM 已不在当前可选来源中，请核对后重新选择。'
       return
     }
-    applySource(result)
+    selectedTaskId.value = taskId
+    applySource(result, !bomId)
   } catch (error) {
     if (requestId === sourceRequestId) preselectionError.value = apiErrorMessage(error, '采购跟踪来源读取失败，请重试或重新选择。')
   } finally {
@@ -1355,10 +1359,6 @@ async function goToDetails(): Promise<void> {
   }
   const sourceId = isSampleSource.value ? selectedTask.value?.source_id || '' : selectedTaskId.value
   if (!isSampleSource.value) {
-    if (selectedBom.value?.existing_purchase_group_id) {
-      await router.push({ name: 'purchase-group-detail', params: { id: selectedBom.value.existing_purchase_group_id } })
-      return
-    }
     if (saving.value) return
     saving.value = true
     try { await openStandardGroup(sourceId) }
@@ -1699,7 +1699,7 @@ onBeforeUnmount(() => {
         <div class="page-action-panel">
           <div class="page-actions">
             <ElButton :disabled="saving" @click="back"><img class="purchase-icon" :src="backIcon" alt="" />{{ isBatchMode ? '返回采购需求' : isDetailStep ? '返回选择' : '返回列表' }}</ElButton>
-            <ElButton v-if="!isDetailStep" type="primary" :loading="saving" :disabled="!canContinueToDetails || sourceLoading || saving" data-testid="purchase-source-next" @click="goToDetails">{{ selectedBom?.existing_purchase_group_id ? '进入已有采购需求' : '下一步：填写明细' }}<img class="purchase-icon" :src="rightIcon" alt="" /></ElButton>
+            <ElButton v-if="!isDetailStep" type="primary" :loading="saving" :disabled="!canContinueToDetails || sourceLoading || saving" data-testid="purchase-source-next" @click="goToDetails">下一步：填写明细<img class="purchase-icon" :src="rightIcon" alt="" /></ElButton>
             <ElButton v-if="isDetailStep && !isPackaging" type="primary" plain :loading="saving && !pendingSupplierBatch" :disabled="saving || !!pendingSupplierBatch" @click="saveDraft">保存草稿</ElButton>
           </div>
         </div>
@@ -1766,7 +1766,6 @@ onBeforeUnmount(() => {
               :key="task.id"
               :label="`${task.source_number} · ${task.source_type === 'SAMPLE' ? '打样单' : '生产订单'} · ${task.customer_name}`"
               :value="task.id"
-              :disabled="!task.can_create && !task.blockers?.some(blocker => ['PURCHASE_GROUP_EXISTS', 'PURCHASE_ORDER_EXISTS'].includes(blocker.code))"
             >
               <div class="task-select-option" :data-task-id="task.id">
                 <strong>{{ task.task_number }}</strong>
@@ -1783,10 +1782,10 @@ onBeforeUnmount(() => {
             <div><dt>订单来源</dt><dd><ElTag class="purchase-source-tag" :class="{ 'is-sample': isSampleSource }" effect="dark">{{ sourceTypeLabel }}</ElTag></dd></div>
             <div><dt>客户</dt><dd>{{ selectedTask.customer_name }}</dd></div>
             <div><dt>交期</dt><dd>{{ selectedTask.delivery_date || '—' }}</dd></div>
-            <div><dt>{{ isSampleSource ? '采购需求' : '本单产品' }}</dt><dd>{{ isSampleSource ? selectedTask.demand_count : selectedProducts.length }} 项</dd></div>
+            <div><dt>{{ isSampleSource ? '采购需求' : '待建需求产品' }}</dt><dd>{{ isSampleSource ? selectedTask.demand_count : productRows.length }} 项</dd></div>
           </dl>
           <section v-if="!isSampleSource" class="selected-product-section" data-testid="selected-production-product-list">
-            <div v-if="selectedProducts.length" class="selected-product-list">
+            <div v-if="productRows.length" class="selected-product-list">
               <div class="selected-product-row selected-product-row--heading">
                 <span>选择</span><span>产品编码</span><span>货号</span><span>产品名称</span><span>规格</span><span>颜色</span><span>材质</span><span>订单数量</span><span>BOM状态</span>
               </div>

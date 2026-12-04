@@ -283,13 +283,14 @@ describe('同一生产任务合并采购', () => {
     vi.mocked(ordersApi.fetchPurchaseOrderOptions).mockResolvedValue({ ...options(), production_tasks: [
       { id: 'task-1', task_number: 'SC-1', can_create: true },
     ] } as never)
-    const products = ['红色', '蓝色', '白色'].map((color, index) => ({
+    const products = ['红色', '蓝色', '白色', '灰色', '紫色', '黑色'].map((color, index) => ({
       id: `p${index}`, line_number: index + 1, product_name: '样椅', color_name: color, color_card: '', color_code: '',
       product_number: 'CHAIR', product_code: 'CHAIR', item_number: '', specification: '', order_quantity: '100', unit_name: '把', unit_code: 'EA',
     }))
     const bom_options = products.map((p, i) => ({ product_line_id: p.id, product_color: p.color_name, bom_id: `b${i}`,
-      can_create: i === 0, can_combine: i === 1, existing_purchase_group_id: i === 1 ? 'old-group' : null,
-      source_revision: i === 0 ? 'fresh' : '', combine_source_revision: i === 1 ? 'frozen' : '', blockers: [] }))
+      can_create: i <= 2, can_combine: i === 2, existing_purchase_group_id: i === 2 ? 'old-group' : i === 4 ? 'combined-group' : null,
+      source_revision: ['fresh', 'fresh-2', 'old'][i] || '', combine_source_revision: i === 2 ? 'frozen' : '',
+      blockers: i === 5 ? [{ code: 'PURCHASE_ORDER_EXISTS', existing_purchase_order_id: 'old-order' }] : [] }))
     vi.mocked(ordersApi.fetchPurchaseOrderSource).mockResolvedValue({
       can_create: false, requires_bom_selection: true, production_task: { id: 'task-1', products },
       selected_bom_id: null, bom_options, source_revision: 'task-version', blockers: [], lines: [], preview_lines: [],
@@ -299,25 +300,24 @@ describe('同一生产任务合并采购', () => {
     await flushPromises()
     return vm
   }
-  it('默认选可采购的新产品和可合并的旧需求，分别传版本，不选未确认产品', async () => {
+  it('新建只展示尚未建立需求的产品，不提交已有独立需求、合并需求或采购单的产品', async () => {
     const vm = await openProducts()
-    expect(vm.sourceQuantityText({ remaining_product_count: 0, combinable_product_count: 2 })).toBe('2 项已有需求可合并')
+    expect(vm.sourceQuantityText({ remaining_product_count: 2, combinable_product_count: 1 })).toBe('2 项待采购产品')
     const choices = wrapper!.findAll('[role="checkbox"]')
+    expect(choices.map(row => row.attributes('data-product-line-id'))).toEqual(['p0', 'p1', 'p3'])
     expect(choices.map(row => row.attributes('aria-checked'))).toEqual(['true', 'true', 'false'])
     expect(choices[2]!.attributes('aria-disabled')).toBe('true')
+    expect(wrapper!.text()).not.toContain('进入已有采购需求')
     await choices[2]!.trigger('click')
     await wrapper!.get('[data-testid="purchase-source-next"]').trigger('click'); await flushPromises()
     expect(groupsApi.createPurchaseGroup).toHaveBeenCalledWith({ production_task_id: 'task-1',
-      sources: [{ bom_id: 'b0', source_revision: 'fresh' }, { bom_id: 'b1', source_revision: 'frozen' }] })
+      sources: [{ bom_id: 'b0', source_revision: 'fresh' }, { bom_id: 'b1', source_revision: 'fresh-2' }] })
     expect(ordersApi.fetchPurchaseOrderSource).toHaveBeenCalledTimes(1)
   })
-  it('取消新产品后单独打开原需求，全部取消禁用下一步', async () => {
+  it('取消所有新产品后禁用下一步，重选一个只建该产品的需求', async () => {
     const vm = await openProducts()
     const rows = wrapper!.findAll('[role="checkbox"]')
     await rows[0]!.trigger('keydown.space')
-    await vm.goToDetails()
-    expect(groupsApi.createPurchaseGroup).not.toHaveBeenCalled()
-    expect(state.push).toHaveBeenLastCalledWith({ name: 'purchase-group-detail', params: { id: 'old-group' } })
     await rows[1]!.trigger('click')
     expect(wrapper!.get('[data-testid="purchase-source-next"]').attributes('disabled')).toBe('true')
     await rows[0]!.trigger('click')
@@ -471,13 +471,40 @@ describe('采购跟踪来源预选', () => {
     await wrapper!.get('[data-testid="purchase-source-next"]').trigger('click'); await flushPromises()
     expect(groupsApi.createPurchaseGroup).toHaveBeenCalledWith({ production_task_id: 'task-1', bom_id: 'bom-1', source_revision: 'source-1' })
   })
-  it('任务不在可选范围时不请求或默认改选其他任务', async () => {
+  it.each([false, true])('旧通知定向读取全部已建需求的任务，保留原需求入口但不加入新建下拉，指定 BOM %s', async withBom => {
+    setupTrackingLink()
+    if (!withBom) delete state.route.query.bom_id
+    vi.mocked(ordersApi.fetchPurchaseOrderOptions).mockResolvedValue({ ...options(), production_tasks: [] } as never)
+    vi.mocked(ordersApi.fetchPurchaseOrderSource).mockResolvedValue({ ...source(), can_create: false, selected_bom_id: withBom ? 'bom-1' : null,
+      production_task: { id: 'task-1', task_number: 'SC-1', customer_name: '客户甲' },
+      bom_options: [
+        { bom_id: 'bom-1', product_line_id: 'p1', product_name: '椅子', existing_purchase_group_id: 'group-1' },
+        { bom_id: 'bom-2', product_line_id: 'p2', product_name: '桌子', existing_purchase_group_id: 'group-2' },
+      ] } as never)
+    wrapper = mount(PurchaseOrderFormView, { global: { plugins: [ElementPlus], stubs: { ElDatePicker: true } } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(ordersApi.fetchPurchaseOrderSource).toHaveBeenCalledWith('task-1', withBom ? 'bom-1' : undefined)
+    expect(vm.selectedTask?.task_number).toBe('SC-1')
+    expect(vm.visibleSourceOptions).toHaveLength(0)
+    expect(wrapper!.get('[data-testid="selected-production-task-summary"]').text()).toContain('客户甲')
+    expect(wrapper!.get('[data-testid="purchase-source-next"]').attributes('disabled')).toBeDefined()
+    const links = wrapper!.findAll('button').filter(button => button.text().includes('进入已有采购需求'))
+    expect(links.map(button => button.text())).toEqual(withBom ? ['进入已有采购需求 · 椅子'] : ['进入已有采购需求 · 椅子', '进入已有采购需求 · 桌子'])
+    expect(state.push).not.toHaveBeenCalled()
+    await links[0]!.trigger('click')
+    expect(state.push).toHaveBeenCalledWith({ name: 'purchase-group-detail', params: { id: 'group-1' } })
+    expect(groupsApi.createPurchaseGroup).not.toHaveBeenCalled()
+  })
+  it('定向来源被拒绝时不默认改选其他任务', async () => {
     setupTrackingLink()
     vi.mocked(ordersApi.fetchPurchaseOrderOptions).mockResolvedValue({ ...options(), production_tasks: [{ id: 'other', task_number: 'SC-2', can_create: true }] } as never)
+    vi.mocked(ordersApi.fetchPurchaseOrderSource).mockRejectedValueOnce({ response: { status: 404, data: { error: { message: '生产订单不在账号范围内' } } } })
     const vm = await mountPage(PurchaseOrderFormView)
-    expect(ordersApi.fetchPurchaseOrderSource).not.toHaveBeenCalled()
+    expect(ordersApi.fetchPurchaseOrderSource).toHaveBeenCalledWith('task-1', 'bom-1')
     expect(vm.selectedTaskId).toBe('')
-    expect(vm.preselectionError).toContain('当前可选范围')
+    expect(vm.preselectionError).toContain('不在账号范围')
+    expect(vm.existingGroupLinks).toEqual([])
     expect(wrapper!.get('[data-testid="purchase-source-next"]').attributes('disabled')).toBe('true')
   })
   it('指定BOM不可用时不接受接口默认的另一产品', async () => {

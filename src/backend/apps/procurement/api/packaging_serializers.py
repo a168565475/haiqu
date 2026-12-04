@@ -8,6 +8,7 @@ from .group_serializers import PurchaseBatchCreateSerializer, PurchaseGroupBomIn
 class PackagingSourceSerializer(PurchaseGroupBomInputSerializer):
     production_task_id = serializers.UUIDField()
     task_number = serializers.CharField(read_only=True)
+    existing_purchase_group_id = serializers.UUIDField(read_only=True, allow_null=True)
     bom_number = serializers.CharField(read_only=True)
     product_name = serializers.CharField(read_only=True)
 

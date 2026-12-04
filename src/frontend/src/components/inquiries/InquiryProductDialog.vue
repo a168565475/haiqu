@@ -51,6 +51,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   confirm: [value: { item: InquiryItem; imageChanged: boolean; imageFile: File | null; removeImage: boolean }]
+  cancel: []
   delete: []
   'create-product': [item: InquiryItem]
   'create-color': [name: string]
@@ -70,6 +71,11 @@ const requiresBomConfirmation = computed(() => props.scene === 'bom' && (!props.
 const canDismiss = computed(() => !props.busy && !requiresBomConfirmation.value)
 function requestVisibility(visible: boolean) {
   if (visible || canDismiss.value) emit('update:modelValue', visible)
+}
+function cancel() {
+  if (props.busy) return
+  if (props.scene === 'bom') emit('cancel')
+  else requestVisibility(false)
 }
 const imageName = computed(() => imageFile.value?.name || (!removeImage.value ? draft.value.product_image?.original_name : '') || (!removeImage.value && draft.value.product_image_id ? '已有产品图片' : '暂无产品图片'))
 const initialEntry = computed<ProductEntryDraft>(() => {
@@ -188,13 +194,13 @@ onBeforeUnmount(() => replacePreview(''))
           </template>
         </aside>
       </div>
-      <p v-if="requiresBomConfirmation" class="bom-confirmation-hint" role="status">请先确认本次产品信息，确认成功后才能关闭窗口。</p>
+      <p v-if="requiresBomConfirmation" class="bom-confirmation-hint" role="status">保存核对后可继续编辑 BOM，点击取消将返回 BOM 列表。</p>
       <p v-if="saveError" class="entry-error" role="alert">{{ saveError }}</p>
       <p v-if="error" class="entry-error" role="alert">{{ error }}</p>
       <slot name="before-actions" />
       <div v-if="embedded && !hideEmbeddedFooter" class="entry-footer"><small>人民币价格；可继续添加多条产品。</small><el-button type="primary" :loading="busy" @click="confirm">{{ item.product_description ? '保存产品信息' : '添加产品' }}</el-button></div>
     </div>
-    <template #footer><div class="entry-footer"><small>{{ scene === 'bom' ? '本次只保存核对内容；最终确认 BOM 后才写入产品管理。' : scene === 'sales-order' ? '切换产品保留订单数量、单价和图片；交付批次与产品要求在订单页维护。' : '切换产品保留数量、价格、日期和图片。' }}</small><div><el-button v-if="allowDelete" type="danger" text :disabled="busy" @click="emit('delete')">删除</el-button><el-button :disabled="!canDismiss" @click="requestVisibility(false)">取消</el-button><el-button type="primary" :loading="busy" @click="confirm">{{ scene === 'bom' ? '保存本次产品核对' : item.id || item.product_description ? '保存产品信息' : scene === 'sales-order' ? '添加到销售订单' : '添加到当前单据' }}</el-button></div></div></template>
+    <template #footer><div class="entry-footer"><small>{{ scene === 'bom' ? '本次只保存核对内容；最终确认 BOM 后才写入产品管理。' : scene === 'sales-order' ? '切换产品保留订单数量、单价和图片；交付批次与产品要求在订单页维护。' : '切换产品保留数量、价格、日期和图片。' }}</small><div><el-button v-if="allowDelete" type="danger" text :disabled="busy" @click="emit('delete')">删除</el-button><el-button :disabled="busy" @click="cancel">取消</el-button><el-button type="primary" :loading="busy" @click="confirm">{{ scene === 'bom' ? '保存本次产品核对' : item.id || item.product_description ? '保存产品信息' : scene === 'sales-order' ? '添加到销售订单' : '添加到当前单据' }}</el-button></div></div></template>
   </component>
 </template>
 

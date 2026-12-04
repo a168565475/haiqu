@@ -746,8 +746,7 @@ class PurchaseOrderViewSet(
             ).order_by("-version_number", "-id")
             existing_demands = PurchaseGroup.objects.filter(
                 production_task_id=OuterRef("production_task_id"), product_line_id_snapshot=OuterRef("pk"),
-                archived_at__isnull=True, source_bom_id_snapshot__isnull=False, purchase_scope=PurchaseScope.STANDARD,
-                manual_completed_at__isnull=True, compatibility_issues=[], combined_into_sources__isnull=True,
+                archived_at__isnull=True, purchase_scope=PurchaseScope.STANDARD,
             )
             combined = PurchaseGroupBomSource.objects.filter(
                 product_line_id_snapshot=OuterRef("pk"), purchase_group__production_task_id=OuterRef("production_task_id"),
@@ -755,7 +754,7 @@ class PurchaseOrderViewSet(
                 purchase_group__purchase_scope=PurchaseScope.STANDARD,
             )
             product_options = ProductionTaskProduct.objects.annotate(
-                has_combinable_demand=Exists(existing_demands), already_combined=Exists(combined),
+                has_purchase_demand=Exists(existing_demands) | Exists(combined),
             ).only(
                 "id", "production_task_id", "quantity",
             ).prefetch_related(
@@ -785,27 +784,18 @@ class PurchaseOrderViewSet(
                         "code": "PURCHASE_PRODUCT_UNKNOWN",
                         "message": "已有采购单缺少可核实的产品明细，请先核实原单据。",
                     })
-                if task.purchase_product_count == 0:
-                    blockers.append({
-                        "code": "BOM_MISSING",
-                        "message": "生产订单没有产品明细，无法读取 BOM。",
-                    })
                 products = getattr(task, "purchase_source_products", [])
                 verified_bom_count = 0
                 pending_bom_count = 0
                 missing_bom_count = 0
                 stale_bom_count = 0
                 empty_bom_count = 0
-                purchased_product_count = 0
-                combinable_product_count = 0
+                covered_product_count = 0
                 for product in products:
-                    latest_bom = (getattr(product, "purchase_source_boms", []) or [None])[0]
-                    if (product.has_combinable_demand and not product.already_combined and latest_bom
-                            and latest_bom.status == BomStatus.VERIFIED):
-                        combinable_product_count += 1
-                    if product.pk in existing_by_product or product.already_combined:
-                        purchased_product_count += 1
+                    if product.pk in existing_by_product or product.has_purchase_demand:
+                        covered_product_count += 1
                         continue
+                    latest_bom = (getattr(product, "purchase_source_boms", []) or [None])[0]
                     if latest_bom is None:
                         missing_bom_count += 1
                     elif latest_bom.status != BomStatus.VERIFIED:
@@ -816,13 +806,11 @@ class PurchaseOrderViewSet(
                         empty_bom_count += 1
                     else:
                         verified_bom_count += 1
-                if task.purchase_product_count and verified_bom_count == 0 and combinable_product_count < 2:
-                    if purchased_product_count == task.purchase_product_count:
-                        blockers.append({
-                            "code": "PURCHASE_ORDER_EXISTS",
-                            "message": "该生产订单的所有产品均已建立采购订单。",
-                        })
-                    elif pending_bom_count:
+                remaining_product_count = task.purchase_product_count - covered_product_count
+                if not remaining_product_count:
+                    continue
+                if verified_bom_count == 0:
+                    if pending_bom_count:
                         blockers.append({
                             "code": "BOM_NOT_VERIFIED",
                             "message": "该订单最新 BOM 尚未确认，确认后才能采购。",
@@ -842,16 +830,12 @@ class PurchaseOrderViewSet(
                             "code": "BOM_MISSING",
                             "message": "该订单没有已确认的有效 BOM。",
                         })
-                if combinable_product_count >= 2 and not blockers:
-                    source_status_display = "可合并采购"
-                elif task.purchase_product_count and purchased_product_count == task.purchase_product_count:
-                    source_status_display = "已建采购单"
-                elif task.status not in {"READY", "IN_PRODUCTION"}:
+                if task.status not in {"READY", "IN_PRODUCTION"}:
                     source_status_display = task.get_status_display()
                 elif verified_bom_count == 0:
                     source_status_display = "BOM待确认" if pending_bom_count else "未建立BOM"
-                elif purchased_product_count:
-                    source_status_display = "部分产品已建采购单"
+                elif covered_product_count:
+                    source_status_display = "部分产品已建采购需求"
                 elif pending_bom_count or missing_bom_count or stale_bom_count or empty_bom_count:
                     source_status_display = "部分BOM待确认"
                 else:
@@ -859,8 +843,8 @@ class PurchaseOrderViewSet(
                 task_rows.append({
                     **self._task_payload(task),
                     "product_count": task.purchase_product_count,
-                    "remaining_product_count": task.purchase_product_count - purchased_product_count,
-                    "combinable_product_count": combinable_product_count,
+                    "remaining_product_count": remaining_product_count,
+                    "combinable_product_count": 0,
                     "can_create": not blockers,
                     "blockers": blockers,
                     "source_status_display": source_status_display,

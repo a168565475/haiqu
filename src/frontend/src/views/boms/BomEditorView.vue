@@ -2207,6 +2207,7 @@ onBeforeUnmount(() => {
         :product-confirm-loading="productConfirmLoading"
         :product-confirm-error="productConfirmError"
         :format-number="number"
+        @cancel="router.replace({ name: 'boms' })"
         @confirm="confirmProductInformation"
       />
       <header class="editor-heading">

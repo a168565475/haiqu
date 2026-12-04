@@ -11,7 +11,7 @@ from apps.material_catalog.snapshots import build_material_snapshot
 from apps.material_issues.catalog_requirements import catalog_requirement_rows
 from apps.reference_data.models import ProductionUnit
 
-from ..models import PurchaseGroup, PurchaseOrder, SupplierPurchaseSheet
+from ..models import PurchaseGroup, PurchaseOrder, PurchaseScope, SupplierPurchaseSheet
 from ..tracking_selectors import arrival_rows, coverage_rows
 from . import test_purchase_groups as group_fixtures
 from . import test_purchase_order_api as order_fixtures
@@ -86,6 +86,37 @@ class MultiProductPurchaseFixture:
 
 
 class MultiProductPurchaseTests(MultiProductPurchaseFixture, APITestCase):
+    def source_task_options(self):
+        response = self.client.get("/api/v1/purchase-orders/options/", {"scope": "sources"})
+        self.assertEqual(response.status_code, 200, response.data)
+        return {row["id"]: row for row in response.data["data"]["production_tasks"]}
+
+    def test_creation_options_count_only_products_without_standard_demand(self):
+        task_id = str(self.task.pk)
+        PurchaseGroup.objects.create(group_number="PACK-OPTIONS", production_task=self.task,
+            purchase_scope=PurchaseScope.PACKAGING, product_line_id_snapshot=self.blue.pk,
+            source_bom_id_snapshot=self.blue_bom.pk)
+        sources = self.payload()["sources"]
+        self.assertEqual(self.source_task_options()[task_id]["remaining_product_count"], 2)
+        for index, source in enumerate(sources):
+            response = self.client.post("/api/v1/purchase-groups/",
+                {"production_task_id": task_id, **source}, format="json")
+            self.assertEqual(response.status_code, 201, response.data)
+            options = self.source_task_options()
+            if index == 0:
+                self.assertTrue(options[task_id]["can_create"])
+                self.assertEqual(options[task_id]["remaining_product_count"], 1)
+            else:
+                self.assertNotIn(task_id, options)
+
+    def test_combined_demand_without_batches_hides_task_until_a_new_product_is_added(self):
+        self.create_group()
+        task_id = str(self.task.pk)
+        self.assertNotIn(task_id, self.source_task_options())
+        third = self.make_product_line(self.task, line_number=3)
+        self.make_bom(third, section_type=BomSectionType.ACCESSORY, budget_quantity="10")
+        self.assertEqual(self.source_task_options()[task_id]["remaining_product_count"], 1)
+
     def test_select_two_products_combines_screws_but_preserves_material_colors_and_contributions(self):
         fabric = self.add_fabrics([("红", "R1"), ("蓝", "B1")])
         data = self.create_group()

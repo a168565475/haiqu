@@ -6,6 +6,7 @@ export type PurchaseGroupStatus = 'PENDING' | 'PURCHASING' | 'COMPLETED' | 'UNKN
 export interface PackagingPurchaseSource {
   production_task_id: string
   task_number: string
+  existing_purchase_group_id?: string | null
   bom_id: string
   bom_number: string
   product_name: string

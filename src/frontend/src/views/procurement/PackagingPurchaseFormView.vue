@@ -64,6 +64,7 @@ let requestVersion = 0
 const sourcesByTask = computed(() => {
   const tasks = new Map<string, PackagingPurchaseSource[]>()
   for (const source of sources.value) {
+    if (source.existing_purchase_group_id) continue
     const list = tasks.get(source.production_task_id)
     if (list) list.push(source)
     else tasks.set(source.production_task_id, [source])
@@ -276,9 +277,13 @@ async function loadPage(preserveInputs = false) {
         if (draft) batchType.value = draft.batch_type
       }
     }
-    if (fromNotice && !page && sourcesByTask.value.has(fromNotice)) {
-      busy.value = false
-      await changeTasks([fromNotice])
+    if (fromNotice && !page) {
+      const existingGroupIds = [...new Set(nextSources.flatMap(source =>
+        source.production_task_id === fromNotice && source.existing_purchase_group_id ? [source.existing_purchase_group_id] : []))]
+      if (existingGroupIds.length || sourcesByTask.value.has(fromNotice)) {
+        busy.value = false
+        await changeTasks([fromNotice], existingGroupIds)
+      }
     }
   } catch (cause) {
     if (version === requestVersion) error.value = errorMessage(cause, '包材采购明细读取失败。')
@@ -287,13 +292,13 @@ async function loadPage(preserveInputs = false) {
   }
 }
 
-async function changeTasks(next: string[]) {
+async function changeTasks(next: string[], noticeGroupIds: string[] = []) {
   if (busy.value || confirmed.value) return
   if ([...lockedTasks.value].some(id => !next.includes(id))) {
     ElMessage.warning('已保存供应商草稿的任务需保留在本批。')
     return
   }
-  const keptGroupIds = groups.value.filter(group => next.includes(group.production_task_id)).map(group => group.id)
+  const keptGroupIds = [...noticeGroupIds, ...groups.value.filter(group => next.includes(group.production_task_id)).map(group => group.id)]
   const sourcesToPrepare = next.filter(id => !selectedTasks.value.includes(id))
     .flatMap(id => sourcesByTask.value.get(id) ?? [])
   const version = ++requestVersion
@@ -308,6 +313,10 @@ async function changeTasks(next: string[]) {
       page = await fetchPackagingPurchasePage(keptGroupIds, sessionId.value)
     }
     if (version !== requestVersion) return
+    if (sourcesToPrepare.length) {
+      const preparedBoms = new Set(sourcesToPrepare.map(source => source.bom_id))
+      sources.value = sources.value.filter(source => !preparedBoms.has(source.bom_id))
+    }
     mergePage(page)
     await router.replace({
       name: page.groups.length ? route.name : 'packaging-purchase-create',

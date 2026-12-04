@@ -119,6 +119,9 @@ class PackagingPurchaseTests(APITestCase):
         self.assertEqual(second["ETag"], page["ETag"])
         self.assertEqual(second.data, page.data)
         current_sources = self.client.get(PACKAGING + "sources/").data["data"]
+        expected_groups = {str(row["production_task_id"]): str(row["id"]) for row in second.data["data"]}
+        self.assertEqual({row["production_task_id"]: row.get("existing_purchase_group_id") for row in current_sources},
+                         expected_groups)
         with CaptureQueriesContext(connection) as queries:
             repeated = self.client.post(PACKAGING + "prepare/", {
                 "sources": current_sources, "batch_session_id": session,

@@ -124,6 +124,46 @@ async function choose(page: VueWrapper, tasks: string[]) {
   await flushPromises()
 }
 
+it('新建包材只列有未建产品的任务，同任务只带入尚未建过的产品', async () => {
+  const mixed = sources.map((source, index) => ({
+    ...source, existing_purchase_group_id: index === 1 ? null : 'group-' + source.production_task_id,
+  }))
+  vi.mocked(api.fetchPackagingPurchaseSources).mockResolvedValue(mixed)
+  const { page } = await open()
+  const taskSelect = page.getComponent(ElSelect)
+  expect(taskSelect.findAllComponents({ name: 'ElOption' }).map(option => option.props('value'))).toEqual(['one'])
+  await choose(page, ['one'])
+  expect(api.preparePackagingPurchasePage).toHaveBeenCalledWith([mixed[1]], [], expect.any(String))
+  expect(taskSelect.props('modelValue')).toEqual(['one'])
+})
+
+it('从任务通知可以打开原包材需求', async () => {
+  const existing = sources.map(source => ({ ...source, existing_purchase_group_id: 'group-' + source.production_task_id }))
+  vi.mocked(api.fetchPackagingPurchaseSources).mockResolvedValue(existing)
+  const { page } = await open('/packaging-purchases/new?production_task_id=one')
+  expect(api.fetchPackagingPurchasePage).toHaveBeenCalledWith(['group-one'], expect.any(String))
+  expect(page.getComponent(ElSelect).props('modelValue')).toEqual(['one'])
+  expect(page.get('[data-testid="packaging-material-table"]').text()).toContain('纸箱-one')
+})
+
+it('同页准备失败仍可选，成功后取消勾选不再列入候选，保留的需求可续填', async () => {
+  const third = { ...sources[2]!, production_task_id: 'three', task_number: 'HT-three', bom_id: 'bom-d' }
+  vi.mocked(api.fetchPackagingPurchaseSources).mockResolvedValue([...sources, third])
+  vi.mocked(api.preparePackagingPurchasePage).mockRejectedValueOnce(new Error('prepare failed'))
+  const { page } = await open()
+  const options = () => page.getComponent(ElSelect).findAllComponents({ name: 'ElOption' }).map(option => option.props('value'))
+  await choose(page, ['one'])
+  expect(options()).toContain('one')
+  await choose(page, ['one', 'two'])
+  expect(page.getComponent(ElSelect).props('modelValue')).toEqual(['one', 'two'])
+  await choose(page, ['two'])
+  expect(options().sort()).toEqual(['three', 'two'])
+  expect(api.fetchPackagingPurchasePage).toHaveBeenLastCalledWith(['group-two'], expect.any(String))
+  expect(page.get('[data-testid="packaging-material-table"]').text()).toContain('纸箱-two')
+  await choose(page, ['two', 'three'])
+  expect(api.preparePackagingPurchasePage).toHaveBeenLastCalledWith([third], ['group-two'], expect.any(String))
+})
+
 it('多选任务后仍然只有一张可填表，同任务两份 BOM 一起加载', async () => {
   const { page, router } = await open()
   expect(page.get('h1').text()).toBe('填写包材采购')

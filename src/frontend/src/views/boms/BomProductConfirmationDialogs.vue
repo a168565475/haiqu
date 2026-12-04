@@ -14,6 +14,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
+  cancel: []
   confirm: [payload: { item: InquiryItem }]
 }>()
 
@@ -36,6 +37,7 @@ const emit = defineEmits<{
     :close-on-confirm="false"
     :save-error="props.productConfirmError"
     @update:model-value="emit('update:modelValue', $event)"
+    @cancel="emit('cancel')"
     @confirm="emit('confirm', $event)"
   >
     <template #business>

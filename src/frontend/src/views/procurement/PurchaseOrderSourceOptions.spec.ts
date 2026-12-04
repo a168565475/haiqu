@@ -17,7 +17,9 @@ describe('新建采购订单来源选项', () => {
     vi.mocked(fetchPurchaseOrderOptions).mockResolvedValue({
       production_tasks: [
         { id: 'ready', task_number: '可采购生产单', can_create: true },
-        { id: 'purchased', task_number: '已建采购单', can_create: false },
+        { id: 'purchased', task_number: '已建采购单', can_create: false, blockers: [{ code: 'PURCHASE_ORDER_EXISTS' }] },
+        { id: 'grouped', task_number: '已建采购需求', can_create: false, blockers: [{ code: 'PURCHASE_GROUP_EXISTS' }] },
+        { id: 'combinable', task_number: '所有产品已有需求', can_create: true, remaining_product_count: 0, combinable_product_count: 2 },
         { id: 'pending', task_number: 'BOM待确认', can_create: false },
       ],
       sample_requests: [

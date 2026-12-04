@@ -9,8 +9,9 @@ import InquiryProductDialog from '@/components/inquiries/InquiryProductDialog.vu
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import BomPrintDocument from '@/components/boms/BomPrintDocument.vue'
 
+const replaceRoute = vi.hoisted(() => vi.fn())
 const auth = vi.hoisted(() => ({ editable: true }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ params: { bomId: 'b1' } }), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ params: { bomId: 'b1' } }), useRouter: () => ({ push: vi.fn(), replace: replaceRoute }) }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: (key: string) => auth.editable || key === 'boms.view_bom', moduleCan: () => auth.editable }) }))
 vi.mock('@/api/boms', async original => ({ ...await original<typeof import('@/api/boms')>(), fetchBomForEdit: vi.fn(), confirmBomProduct: vi.fn() }))
 vi.mock('@/api/productionData', async original => ({ ...await original<typeof import('@/api/productionData')>(), fetchAllProductionDataRecords: vi.fn().mockResolvedValue([]) }))
@@ -79,6 +80,18 @@ describe('BOM 编辑页页签与核对集成', () => {
       await material.trigger('click')
       expect((reason.element as HTMLInputElement).value).toBe('本次核对说明')
       expect(vm.sections[0]!.lines[0]!.component_name).toBe('未保存的床架')
+      expect(api.confirmBomProduct).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+  })
+
+  it('取消产品核对直接返回 BOM 列表', async () => {
+    vi.mocked(api.fetchBomForEdit).mockResolvedValue(versioned({ product_information_confirmed: false }) as never)
+    const wrapper = open(); await flushPromises()
+    try {
+      const dialog = wrapper.getComponent(InquiryProductDialog)
+      expect(dialog.props('modelValue')).toBe(true)
+      dialog.vm.$emit('cancel')
+      expect(replaceRoute).toHaveBeenCalledWith({ name: 'boms' })
       expect(api.confirmBomProduct).not.toHaveBeenCalled()
     } finally { wrapper.unmount() }
   })

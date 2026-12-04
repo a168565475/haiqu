@@ -1,15 +1,22 @@
-import type { PurchaseGroup, PurchaseGroupProduct } from '@/types/purchaseGroup'
+import type { PurchaseGroup } from '@/types/purchaseGroup'
+
+export function groupProductRows(group: PurchaseGroup) {
+  const products = group.products?.length ? group.products : group.product ? [group.product] : []
+  return products.map(product => ({
+    name: product.product_name || '来源待核对',
+    specification: product.specification || '—',
+    color: [product.color_card, product.color_name, product.color_code].filter(Boolean).join(' / ') || '—',
+    material: product.material || '—',
+    quantity: product.order_quantity ? [product.order_quantity, product.order_unit].filter(Boolean).join(' ') : '—',
+  }))
+}
 
 export function groupProductSummary(group: PurchaseGroup) {
-  const products = group.products?.length ? group.products : group.product ? [group.product] : []
-  const column = (value: (product: PurchaseGroupProduct) => string, empty = '—') =>
-    products.map(product => value(product) || empty).join('\n') || empty
+  const products = groupProductRows(group)
+  const column = (field: keyof (typeof products)[number], empty = '—') => products.map(product => product[field]).join('\n') || empty
   return {
-    name: column(product => product.product_name, '来源待核对'),
-    specification: column(product => product.specification),
-    color: column(product => [product.color_card, product.color_name, product.color_code].filter(Boolean).join(' / ')),
-    material: column(product => product.material),
-    quantity: column(product => product.order_quantity ? [product.order_quantity, product.order_unit].filter(Boolean).join(' ') : ''),
+    name: column('name', '来源待核对'), specification: column('specification'), color: column('color'),
+    material: column('material'), quantity: column('quantity'),
   }
 }
 

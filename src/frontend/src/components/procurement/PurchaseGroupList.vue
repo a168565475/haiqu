@@ -6,7 +6,9 @@ import { ArrowDown } from '@element-plus/icons-vue'
 import { deletePurchaseGroup, fetchPurchaseGroupFilterOptions, fetchPurchaseGroups, fetchVersionedPurchaseGroup } from '@/api/purchaseGroups'
 import { vHorizontalOverflow } from '@/directives/horizontalOverflow'
 import type { PurchaseGroup, PurchaseGroupFilterOptions, PurchaseGroupProgress } from '@/types/purchaseGroup'
-import { groupProductSummary, purchaseGroupBatchCount } from '@/views/procurement/purchaseGroupDisplay'
+import ProductDetailsTable from '@/components/common/ProductDetailsTable.vue'
+import ProductListSummary from '@/components/common/ProductListSummary.vue'
+import { groupProductRows, purchaseGroupBatchCount } from '@/views/procurement/purchaseGroupDisplay'
 import { confirmPurchaseGroupDeletion, purchaseGroupDeletionBlock } from '@/views/procurement/purchaseGroupDeletion'
 
 const props = defineProps<{ canAdd: boolean; canDelete?: boolean; packaging?: boolean }>()
@@ -24,11 +26,14 @@ const deletingId = ref('')
 const deleteError = ref('')
 let requestVersion = 0
 const statusLabels = { PENDING: '待采购', PURCHASING: '采购中', COMPLETED: '采购完成', UNKNOWN: '来源待核对' }
-const displayRows = computed(() => rows.value.map(row => ({
-  row, products: groupProductSummary(row), totalPercent: totalPurchaseProgress(row.progress),
-  batchCount: purchaseGroupBatchCount(row), hasConfirmedBatch: row.batches.some(batch => batch.status !== 'DRAFT'),
-  deletionBlock: purchaseGroupDeletionBlock(row),
-})))
+const displayRows = computed(() => rows.value.map(row => {
+  const products = groupProductRows(row)
+  return {
+    row, product: products[0], products,
+    totalPercent: totalPurchaseProgress(row.progress), batchCount: purchaseGroupBatchCount(row),
+    hasConfirmedBatch: row.batches.some(batch => batch.status !== 'DRAFT'), deletionBlock: purchaseGroupDeletionBlock(row),
+  }
+}))
 
 function totalPurchaseProgress(progress: PurchaseGroupProgress): number | null {
   if (progress.status === 'UNKNOWN' || !progress.lines.length || progress.lines.length !== progress.line_count) return null
@@ -126,14 +131,21 @@ onBeforeUnmount(() => { requestVersion++ })
           <col style="width: 170px"><col style="width: 130px"><col style="width: 65px"><col style="width: 110px"><col style="width: 72px">
         </colgroup>
         <thead><tr><th>生产任务单号</th><th>采购需求单号</th><th>产品</th><th>规格</th><th>颜色</th><th>材质</th><th>订单量</th><th>订单交期</th><th>总采购进度</th><th>材料进度</th><th>批次</th><th>状态</th><th class="scroll-actions-cell">操作</th></tr></thead>
-        <tbody><tr v-for="{ row, products, totalPercent, batchCount, hasConfirmedBatch, deletionBlock } in displayRows" :key="row.id">
+        <tbody><tr v-for="{ row, product, products, totalPercent, batchCount, hasConfirmedBatch, deletionBlock } in displayRows" :key="row.id">
           <td><strong>{{ row.production_task_number_snapshot || '—' }}</strong></td>
           <td>{{ row.group_number }}<small v-if="row.combined_into_group_id">已并入合并需求</small></td>
-          <td class="product-values">{{ products.name }}</td>
-          <td class="product-values">{{ products.specification }}</td>
-          <td class="product-values">{{ products.color }}</td>
-          <td class="product-values">{{ products.material }}</td>
-          <td class="product-values">{{ products.quantity }}</td>
+          <td>
+            <ElTooltip v-if="product" placement="right" :fallback-placements="['left', 'bottom', 'top']"
+              :trigger="['hover', 'focus']" :show-after="250" popper-class="purchase-group-product-tooltip product-details-popper">
+              <template #content><ProductDetailsTable :products="products" show-quantity /></template>
+              <ProductListSummary :label="product.name" :count="products.length" tabindex="0" />
+            </ElTooltip>
+            <span v-else>来源待核对</span>
+          </td>
+          <td>{{ product?.specification || '—' }}</td>
+          <td>{{ product?.color || '—' }}</td>
+          <td>{{ product?.material || '—' }}</td>
+          <td>{{ product?.quantity || '—' }}</td>
           <td>{{ row.order_delivery_date || '—' }}</td>
           <td data-testid="purchase-group-total-progress"><div v-if="totalPercent !== null" class="total-progress"><ElProgress :percentage="totalPercent" :show-text="false" :stroke-width="10" :status="row.progress.status === 'COMPLETED' ? 'success' : undefined" :aria-label="`总采购进度 ${totalPercent}%`" /><span>{{ totalPercent }}%</span></div><span v-else class="unknown">待核对</span></td>
           <td>{{ row.progress.satisfied_line_count }} / {{ row.progress.line_count }} 项达标</td><td>{{ batchCount }}</td>
@@ -161,7 +173,6 @@ onBeforeUnmount(() => { requestVersion++ })
 <style scoped lang="scss">
 @use '@/styles/procurementGroups';
 @use '@/styles/theme/detail' as detail;
-.product-values { white-space: pre-line; }
 .group-list { @include detail.surface; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 .group-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .group-toolbar .el-select { width: 280px; }

@@ -11,11 +11,16 @@ export function taskWriteResultNotice(error: unknown, taskNumber: string, action
 export function isTaskReadyForScheduling(task: Pick<ProductionTask, 'status' | 'has_confirmed_bom_product'> | null) {
   return task?.status === 'READY' && task.has_confirmed_bom_product === true
 }
-export function productLabels(products: ProductionTaskListProduct[]) {
-  return products.map((item) => [item.customer_product_name || item.product_name || '未命名产品', item.item_number?.trim()].filter(Boolean).join(' · '))
+export function productLabel(item: ProductionTaskListProduct) {
+  return [item.customer_product_name || item.product_name || '未命名产品', item.item_number?.trim()].filter(Boolean).join(' · ')
 }
-export function productSpecifications(products: ProductionTaskListProduct[]) {
-  return products.map((item) => `${productLabels([item])[0]}：规格 ${item.specification_display || item.customer_specification || item.specification || '—'}；颜色 ${item.customer_color || item.color_name || item.color_code || '—'}；材质 ${item.material || '—'}`).join('\n')
+export function productDetailRows(products: ProductionTaskListProduct[]) {
+  return products.map(item => ({
+    name: productLabel(item),
+    specification: item.specification_display || item.customer_specification || item.specification || '—',
+    color: item.customer_color || item.color_name || item.color_code || '—',
+    material: item.material || '—',
+  }))
 }
 export function quantityWithUnits(products: ProductionTaskListProduct[]) {
   const groups = new Map<string, { name: string; quantity: number }>()

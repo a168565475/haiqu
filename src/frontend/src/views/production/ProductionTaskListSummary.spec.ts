@@ -94,15 +94,42 @@ afterEach(() => {
 })
 
 describe('生产任务列表摘要契约', () => {
-  it('仅有列表字段仍渲染产品、分单位数量、人民币金额和状态，不加载详情或图片', async () => {
-    const page = await render()
+  it('只列首个产品及其属性，保留全单数量和金额，悬停可看全部产品明细', async () => {
+    const data = summary()
+    data.products[1]!.color_name = ''
+    const page = await render(data)
     const text = page.get('.el-table__body-wrapper').text()
-    for (const label of ['HT-SUMMARY', '手动创建', '列表产品甲 · ITEM-A', '列表产品乙 · ITEM-B', '大号', '小号', '棉', '钢', '红色', '蓝色', '2 箱 / 3 件', '¥ 0.3', '2026-11-30', '业务甲', '跟单乙', '已接单', '已确认', '未发起']) {
+    for (const label of ['HT-SUMMARY', '手动创建', '列表产品甲 · ITEM-A', '+1', '大号', '棉', '红色', '2 箱 / 3 件', '¥ 0.3', '2026-11-30', '业务甲', '跟单乙', '已接单', '已确认', '未发起']) {
       expect(text).toContain(label)
     }
+    for (const hidden of ['列表产品乙', '小号', '蓝色', '钢']) expect(text).not.toContain(hidden)
+    const productCell = page.get('.el-table__body-wrapper td.production-product-cell')
+    const visibleTooltip = () => Array.from(document.querySelectorAll<HTMLElement>('.production-product-tooltip[aria-hidden="false"]'))
+      .find(node => node.style.display !== 'none')
+    await productCell.trigger('mouseenter')
+    await vi.waitFor(() => {
+      const tooltip = visibleTooltip()
+      expect(Array.from(tooltip?.querySelectorAll('th') || [], th => th.textContent)).toEqual(['产品', '规格', '颜色', '材质'])
+      const rows = Array.from(tooltip?.querySelectorAll('tbody tr') || [], row => Array.from(row.children, cell => cell.textContent))
+      expect(rows).toEqual([
+        ['列表产品甲 · ITEM-A', '大号', '红色', '棉'],
+        ['列表产品乙 · ITEM-B', '小号', '—', '钢'],
+      ])
+    })
+    await productCell.trigger('mouseleave')
+    await vi.waitFor(() => expect(visibleTooltip()).toBeUndefined())
+    productCell.get<HTMLElement>('[tabindex="0"]').element.focus()
+    await vi.waitFor(() => expect(visibleTooltip()?.querySelectorAll('tbody tr')).toHaveLength(2))
     expect(page.find('.el-table__body-wrapper img').exists()).toBe(false)
     expect(api.fetchProductionTask).not.toHaveBeenCalled()
     expect(scheduleApi.fetchTaskCandidate).not.toHaveBeenCalled()
+  })
+
+  it.each([0, 1])('有 %i 个产品时不显示额外数量', async count => {
+    const data = summary()
+    const page = await render({ ...data, products: data.products.slice(0, count) })
+    expect(page.get('.el-table__body-wrapper td.production-product-cell').text())
+      .toBe(count ? '列表产品甲 · ITEM-A' : '未添加产品')
   })
 
   it('部分 BOM 已确认的摘要行仍可打开排产弹窗，并按任务 ID 独立取得排产产品', async () => {

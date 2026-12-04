@@ -1,4 +1,4 @@
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount as fullMount, shallowMount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/purchaseOrders'
@@ -24,6 +24,25 @@ describe('采购订单分区加载', () => {
     vi.mocked(api.fetchVersionedPurchaseOrder).mockResolvedValue({ data: order, etag: 'version-1' } as never)
     vi.mocked(api.fetchPurchaseOrderOptions).mockResolvedValue(options as never)
     vi.mocked(api.fetchPurchaseOrderSupplierOptions).mockResolvedValue(options)
+  })
+  it('订单只显示首款产品的名称及属性，悬停展开其余各款', async () => {
+    const product = { product_name: '折叠椅', specification: '60cm', material: '钢', color_name: '白色', color_card: '', color_code: '' }
+    const products = [product, { ...product, product_name: '折叠床', specification: '90cm', color_name: '' }]
+    vi.mocked(api.fetchPurchaseOrders).mockResolvedValue({ data: [{ ...order, product_summary: products }], meta: { total: 1 } } as never)
+    const page = fullMount(PurchaseOrderListView, { attachTo: document.body, global: { plugins: [ElementPlus] } })
+    try {
+      await flushPromises()
+      const cell = page.get('[data-testid="purchase-order-products"]')
+      expect(cell.get('.product-list-summary__label').text()).toBe('折叠椅')
+      expect(cell.get('.el-tag.product-list-summary__count').text()).toBe('+1')
+      expect(page.get('.el-table__body').text()).not.toContain('90cm')
+      await cell.trigger('mouseenter')
+      await vi.waitFor(() => expect(document.querySelector('.purchase-product-tooltip')?.textContent).toContain('折叠床'))
+      const table = document.querySelector('.purchase-product-tooltip table')!
+      expect(Array.from(table.querySelectorAll('th'), th => th.textContent)).toEqual(['产品', '规格', '颜色', '材质'])
+      expect(Array.from(table.querySelectorAll('tbody tr'), row => Array.from(row.querySelectorAll('td'), cell => cell.textContent)))
+        .toEqual([['折叠椅', '60cm', '白色', '钢'], ['折叠床', '90cm', '—', '钢']])
+    } finally { page.unmount() }
   })
   it('搜索支持回车、放大镜和清空，返回第一页并保留采购状态', async () => {
     vi.mocked(api.fetchPurchaseOrders).mockResolvedValue({ data: [], meta: { total: 100, total_pages: 2 } } as never)

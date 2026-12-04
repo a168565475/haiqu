@@ -5,7 +5,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { AxiosError } from 'axios'
 import { ArrowDown, Plus, Upload } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type TooltipInstance } from 'element-plus'
 
 import {
   cancelProductionTask,
@@ -18,6 +18,8 @@ import {
   finishProductionTask,
 } from '@/api/productionTasks'
 import searchIcon from '@/assets/crm-v2/search.svg'
+import ProductDetailsTable from '@/components/common/ProductDetailsTable.vue'
+import ProductListSummary from '@/components/common/ProductListSummary.vue'
 import ProductionTaskScheduleDialog from '@/components/productionScheduling/ProductionTaskScheduleDialog.vue'
 import ProductionTaskCostPanel from './ProductionTaskCostPanel.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -32,7 +34,7 @@ import type {
   ProductionTaskStatus,
 } from '@/types/productionTask'
 
-import { productLabels, productSpecifications, quantityWithUnits, localAmountTotal, isTaskReadyForScheduling } from './productionTaskDisplay'
+import { productLabel, productDetailRows, quantityWithUnits, localAmountTotal, isTaskReadyForScheduling } from './productionTaskDisplay'
 
 type StatusTabKey = 'all' | 'pending' | 'draft' | 'ready' | 'production' | 'completed' | 'paused' | 'cancelled'
 type LifecycleAction = 'cancel' | 'finish'
@@ -93,12 +95,13 @@ const advancedFilters = reactive<AdvancedFilters>({
 const canViewCost = computed(() => authStore.hasPermission('production_tasks.view_productiontaskcost'))
 const deletingId = ref('')
 const hoveredProductElement = ref<HTMLElement>()
-const hoveredProductDetails = ref('')
-const rowTooltipVisible = ref(false)
+const rowProductTooltip = ref<TooltipInstance>()
+const hoveredProductDetails = ref<ReturnType<typeof productDetailRows>>([])
 function showRowProducts(row: ProductionTaskListItem, _column: unknown, cell: HTMLElement) {
   hoveredProductElement.value = cell.parentElement?.querySelector<HTMLElement>('.production-product-cell') || undefined
-  hoveredProductDetails.value = productSpecifications(row.products)
-  rowTooltipVisible.value = Boolean(hoveredProductElement.value) && row.products.length > 0
+  hoveredProductDetails.value = productDetailRows(row.products)
+  if (hoveredProductElement.value && row.products.length) rowProductTooltip.value?.onOpen()
+  else rowProductTooltip.value?.onClose()
 }
 const canCreate = computed(() => authStore.hasPermission('production_tasks.add_productiontask'))
 const canSchedule = computed(() => (
@@ -473,17 +476,24 @@ onBeforeUnmount(() => {
         <ElButton class="erp-button-motion" v-if="canCreate" type="primary" :icon="Plus" @click="openCreate">新建生产任务单</ElButton>
       </div>
       <ElAlert v-if="errorMessage" class="list-error" type="error" :title="errorMessage" show-icon :closable="false"><ElButton class="erp-button-motion" size="small" @click="loadRows">重试</ElButton></ElAlert>
-      <div v-else class="erp-list-table-frame"><ElTable height="100%" v-loading="loading" :data="rows" row-key="id" empty-text="暂无生产任务单" @cell-mouse-enter="showRowProducts" @cell-mouse-leave="rowTooltipVisible = false">
+      <div v-else class="erp-list-table-frame"><ElTable height="100%" v-loading="loading" :data="rows" row-key="id" empty-text="暂无生产任务单" @cell-mouse-enter="showRowProducts" @cell-mouse-leave="rowProductTooltip?.onClose()">
         <ElTableColumn
           prop="task_number"
           label="任务编号"
           min-width="110"
         ><template #default="{ row }"><button class="link-button" type="button" @click="openTask(row)">{{ row.task_number }}</button></template></ElTableColumn>
         <ElTableColumn label="销售订单" min-width="128" show-overflow-tooltip><template #default="{ row }">{{ row.source_sales_order_number || '手动创建' }}</template></ElTableColumn>
-        <ElTableColumn label="产品" class-name="production-product-cell" min-width="178"><template #default="{ row }"><ElTooltip trigger="focus" :content="productSpecifications(row.products)" placement="right" popper-class="production-product-tooltip"><div class="product-summary" tabindex="0"><div v-for="(label, index) in productLabels(row.products)" :key="index">{{ label }}</div><span v-if="!row.products.length">未添加产品</span></div></ElTooltip></template></ElTableColumn>
-        <ElTableColumn label="规格" min-width="150"><template #default="{ row }"><div class="product-summary"><div v-for="product in row.products" :key="product.id">{{ product.specification_display || product.customer_specification || product.specification || '—' }}</div><span v-if="!row.products.length">—</span></div></template></ElTableColumn>
-        <ElTableColumn label="材质" min-width="110"><template #default="{ row }"><div class="product-summary"><div v-for="product in row.products" :key="product.id">{{ product.material || '—' }}</div><span v-if="!row.products.length">—</span></div></template></ElTableColumn>
-        <ElTableColumn label="颜色" min-width="110"><template #default="{ row }"><div class="product-summary"><div v-for="product in row.products" :key="product.id">{{ product.customer_color || product.color_name || product.color_code || '—' }}</div><span v-if="!row.products.length">—</span></div></template></ElTableColumn>
+        <ElTableColumn label="产品" class-name="production-product-cell" min-width="178">
+          <template #default="{ row }">
+            <ElTooltip trigger="focus" :disabled="!row.products.length" placement="right" :fallback-placements="['left', 'bottom', 'top']" popper-class="product-details-popper production-product-tooltip">
+              <template #content><ProductDetailsTable :products="productDetailRows(row.products)" /></template>
+              <ProductListSummary tabindex="0" :label="row.products.length ? productLabel(row.products[0]) : '未添加产品'" :count="row.products.length" />
+            </ElTooltip>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="规格" min-width="150"><template #default="{ row }"><div class="product-attribute">{{ row.products[0]?.specification_display || row.products[0]?.customer_specification || row.products[0]?.specification || '—' }}</div></template></ElTableColumn>
+        <ElTableColumn label="材质" min-width="110"><template #default="{ row }"><div class="product-attribute">{{ row.products[0]?.material || '—' }}</div></template></ElTableColumn>
+        <ElTableColumn label="颜色" min-width="110"><template #default="{ row }"><div class="product-attribute">{{ row.products[0]?.customer_color || row.products[0]?.color_name || row.products[0]?.color_code || '—' }}</div></template></ElTableColumn>
         <ElTableColumn label="数量" min-width="88" show-overflow-tooltip align="right"><template #default="{ row }">{{ quantityWithUnits(row.products) }}</template></ElTableColumn>
         <ElTableColumn label="人民币金额合计" min-width="125" show-overflow-tooltip align="right"><template #default="{ row }">¥ {{ localAmountTotal(row.products) }}</template></ElTableColumn>
         <ElTableColumn prop="delivery_date" label="交期" min-width="102"><template #default="{ row }">{{ row.delivery_date || '—' }}</template></ElTableColumn>
@@ -516,7 +526,10 @@ onBeforeUnmount(() => {
           </template>
         </ElTableColumn>
       </ElTable></div>
-      <ElTooltip virtual-triggering :virtual-ref="hoveredProductElement" :visible="rowTooltipVisible" :content="hoveredProductDetails" popper-class="production-product-tooltip" placement="right" />
+      <ElTooltip ref="rowProductTooltip" virtual-triggering :virtual-ref="hoveredProductElement" :disabled="!hoveredProductDetails.length"
+        :hide-after="200" popper-class="product-details-popper production-product-tooltip" placement="right" :fallback-placements="['left', 'bottom', 'top']">
+        <template #content><ProductDetailsTable :products="hoveredProductDetails" /></template>
+      </ElTooltip>
       <footer class="table-footer erp-list-footer"><span>共 {{ total }} 条</span><ElPagination v-model:current-page="page" v-model:page-size="pageSize" :total="total" :page-sizes="[20, 50, 100]" :pager-count="5" layout="sizes, prev, pager, next" @current-change="loadRows" @size-change="search" /></footer>
     </section>
 
@@ -549,9 +562,8 @@ onBeforeUnmount(() => {
 .page-heading__title > span { color: var(--erp-color-text-secondary); font-size: 13px; }
 .list-filters .search-filter { width: min(100%, 250px); flex: none; }
 .list-filters > :deep(.el-select) { width: 142px; flex: none; }
-.product-summary:focus-visible, .row-action-trigger:focus-visible { outline: 2px solid var(--erp-color-focus); outline-offset: 2px; }
-.product-summary { padding: 0; line-height: 20px; }
-.product-summary > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.product-list-summary:focus-visible, .row-action-trigger:focus-visible { outline: 2px solid var(--erp-color-focus); outline-offset: 2px; }
+.product-attribute { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-button { max-width: 100%; overflow: hidden; padding: 0; border: 0; color: var(--erp-table-text); background: transparent; font: inherit; font-weight: 500; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .link-button:hover { text-decoration: underline; }
 .row-actions { display: flex; justify-content: center; align-items: center; }
@@ -570,7 +582,6 @@ onBeforeUnmount(() => {
 
 
 <style lang="scss">
-.production-product-tooltip { white-space: pre-line; max-width: min(560px, calc(100vw - 32px)); }
 .production-filter-popper .advanced-filter-panel { padding: 0; }
 .advanced-filter-panel { padding: 18px; }
 .advanced-filter-panel header { display: flex; flex-direction: column; gap: 3px; margin-bottom: 16px; }

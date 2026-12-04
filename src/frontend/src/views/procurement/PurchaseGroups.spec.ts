@@ -50,7 +50,7 @@ const purchase = () => ({ id: 'batch-1', order_number: 'CGDD-1', status: 'DRAFT'
 let wrapper: VueWrapper | undefined
 beforeAll(() => vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }))
 afterAll(() => vi.unstubAllGlobals())
-const mountPage = async (component: any) => { wrapper = shallowMount(component, { props: component === PurchaseGroupList ? { canAdd: false } : {}, global: { plugins: [ElementPlus], stubs: { ElDatePicker: true } } }); await flushPromises(); return wrapper.vm as any }
+const mountPage = async (component: any) => { wrapper = shallowMount(component, { props: component === PurchaseGroupList ? { canAdd: false } : {}, global: { plugins: [ElementPlus], stubs: { ElDatePicker: true, ...(component === PurchaseGroupList && { ElTooltip: { template: '<slot />' }, ProductListSummary: false }) } } }); await flushPromises(); return wrapper.vm as any }
 const mountDetailWithAttributes = async () => {
   wrapper = shallowMount(PurchaseGroupDetailView, { global: { plugins: [ElementPlus], stubs: {
     ElTooltip: { name: 'ElTooltip', props: ['visible'], template: '<div><slot /><slot name="content" /></div>' },
@@ -1295,6 +1295,25 @@ describe('总单与批次页面契约', () => {
     expect(cells[1]!.find('strong').exists()).toBe(false)
     expect(wrapper!.find('.group-table small').exists()).toBe(false)
     for (const hidden of ['XS-1', '测试客户', 'BOM-1', '错误的第一款产品', '材料规格', '材料材质', '材料颜色']) expect(wrapper!.get('.group-table').text()).not.toContain(hidden)
+  })
+  it('多款产品时只展示第一款和其余款数，悬停可看每款产品及订单量', async () => {
+    const group = groupFixture()
+    group.products = [group.product!, { ...group.product!, product_line_id: 'product-2', product_name: '沙滩椅',
+      specification: '60×70', color_card: '', color_name: '', color_code: '', material: '钢管', order_quantity: '120' }]
+    vi.mocked(groupsApi.fetchPurchaseGroups).mockResolvedValue({ data: [group], meta: { total: 1 } } as never)
+    wrapper = mount(PurchaseGroupList, { props: { canAdd: false }, attachTo: document.body, global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    const cells = wrapper!.findAll('.group-table tbody tr:first-child td')
+    expect(cells[2]!.get('.product-list-summary__label').text()).toBe('订单产品')
+    expect(cells[2]!.get('.product-list-summary__count').text()).toBe('+1')
+    expect(cells.slice(3, 7).map(cell => cell.text())).toEqual(['180×80', '色卡A / 深蓝 / B12', '铝合金', '240.0000 套'])
+    await cells[2]!.get('.product-list-summary').trigger('mouseenter')
+    await vi.waitFor(() => expect(document.querySelector('.purchase-group-product-tooltip')?.textContent).toContain('订单产品'))
+    const table = document.querySelector('.purchase-group-product-tooltip table')!
+    expect(Array.from(table.querySelectorAll('th'), th => th.textContent)).toEqual(['产品', '规格', '颜色', '材质', '订单量'])
+    expect(Array.from(table.querySelectorAll('tbody tr'), row => Array.from(row.querySelectorAll('td'), cell => cell.textContent))).toEqual([
+      ['订单产品', '180×80', '色卡A / 深蓝 / B12', '铝合金', '240.0000 套'], ['沙滩椅', '60×70', '—', '钢管', '120 套'],
+    ])
   })
   it.each([null, undefined])('总单产品来源缺失%s时占位，不使用材料行猜产品字段', async product => {
     const group = groupFixture(); group.product = product; group.order_delivery_date = null; group.progress.status = 'UNKNOWN'

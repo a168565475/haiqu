@@ -14,6 +14,8 @@ import {
   fetchPurchaseOrders,
 } from '@/api/purchaseOrders'
 import { useAuthStore } from '@/stores/auth'
+import ProductDetailsTable from '@/components/common/ProductDetailsTable.vue'
+import ProductListSummary from '@/components/common/ProductListSummary.vue'
 import PurchaseOrderCompleteDialog from '@/components/procurement/PurchaseOrderCompleteDialog.vue'
 import SupplierAmountPopover from '@/components/procurement/SupplierAmountPopover.vue'
 import PurchaseGroupList from '@/components/procurement/PurchaseGroupList.vue'
@@ -133,7 +135,7 @@ function supplierProgress(row: PurchaseOrderListItem): string {
 }
 
 function productField(row: PurchaseOrderListItem, field: 'specification' | 'color_name' | 'material'): string {
-  return row.product_summary.map(product => product[field]?.trim() || '—').join('、') || '—'
+  return row.product_summary[0]?.[field]?.trim() || '—'
 }
 
 function productColor(product: PurchaseOrderListItem['product_summary'][number]): string {
@@ -144,10 +146,10 @@ function productColor(product: PurchaseOrderListItem['product_summary'][number])
     .join(' · ') || '—'
 }
 
-function productDetails(row: PurchaseOrderListItem): string {
-  return row.product_summary.map((product) =>
-    `${product.product_name || '—'}\n规格：${product.specification || '—'}\n颜色：${productColor(product)}\n材质：${product.material || '—'}`,
-  ).join('\n\n')
+function productDetails(row: PurchaseOrderListItem) {
+  return row.product_summary.map(product => ({
+    name: product.product_name, specification: product.specification, color: productColor(product), material: product.material,
+  }))
 }
 
 async function loadList(): Promise<void> {
@@ -472,11 +474,11 @@ onBeforeUnmount(() => { disposed = true; requestId++; optionsRequestId++; comple
               <div v-if="row.source_type === 'SAMPLE'" class="cell-stack product-summary" data-testid="purchase-sample-requirements">
                 <strong>样品采购需求</strong><small>{{ row.line_count }}项</small>
               </div>
-              <ElTooltip v-else-if="row.product_summary.length" placement="right" :show-after="250" popper-class="purchase-product-tooltip">
-                <template #content><div class="product-tooltip-content">{{ productDetails(row) }}</div></template>
-                <div class="cell-stack product-summary" tabindex="0" data-testid="purchase-order-products">
-                  <strong>{{ row.product_summary[0].product_name || '—' }}<template v-if="row.product_summary.length > 1"> 等{{ row.product_summary.length }}款</template></strong>
-                </div>
+              <ElTooltip v-else-if="row.product_summary.length" placement="right" :fallback-placements="['left', 'bottom', 'top']"
+                :trigger="['hover', 'focus']" :show-after="250" popper-class="purchase-product-tooltip product-details-popper">
+                <template #content><ProductDetailsTable :products="productDetails(row)" /></template>
+                <ProductListSummary :label="row.product_summary[0].product_name || '—'" :count="row.product_summary.length"
+                  class="product-summary" tabindex="0" data-testid="purchase-order-products" />
               </ElTooltip>
               <span v-else class="muted">—</span>
             </template>
@@ -563,9 +565,8 @@ onBeforeUnmount(() => { disposed = true; requestId++; optionsRequestId++; comple
 .cell-stack { min-width: 0; display: flex; flex-direction: column; line-height: 18px; }
 .cell-stack > * { @include mixin.text-ellipsis; }
 .cell-stack small { color: var(--erp-table-text); font-size: 12px; }
-.product-summary strong, .order-summary > strong { font-weight: 600; }
+.product-summary strong, .product-list-summary.product-summary, .order-summary > strong { font-weight: 600; }
 .product-summary:focus-visible { @include mixin.focus-ring; }
-.product-tooltip-content { max-width: 440px; max-height: 420px; overflow: auto; white-space: pre-line; }
 .amount, .order-number { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .amount { font-weight: 500; }
 .status-badge { min-width: 88px; }

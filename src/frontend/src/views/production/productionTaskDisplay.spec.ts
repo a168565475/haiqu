@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProductionTaskProduct } from '@/types/productionTask'
-import { productLabels, productSpecifications, quantityWithUnits, localAmountTotal, isTaskReadyForScheduling } from './productionTaskDisplay'
+import { productLabel, productDetailRows, quantityWithUnits, localAmountTotal, isTaskReadyForScheduling } from './productionTaskDisplay'
 const product = (overrides: Partial<ProductionTaskProduct>) => ({ product_id: null, product_name: '产品', quantity: 1, unit_id: 'piece', unit_name: '件', local_total_amount: '0.10', ...overrides }) as ProductionTaskProduct
 
 describe('生产任务显示口径', () => {
@@ -21,7 +21,7 @@ describe('生产任务显示口径', () => {
     expect(isTaskReadyForScheduling(null)).toBe(false)
   })
   it('两个未建档产品分别显示，有货号才附带货号', () => {
-    expect(productLabels([product({ product_name: '甲' }), product({ product_name: '乙', item_number: 'B-1' })])).toEqual(['甲', '乙 · B-1'])
+    expect([product({ product_name: '甲' }), product({ product_name: '乙', item_number: 'B-1' })].map(productLabel)).toEqual(['甲', '乙 · B-1'])
   })
   it('按真实单位分组，不能把箱和件相加', () => {
     expect(quantityWithUnits([product({ quantity: 2 }), product({ quantity: 3 }), product({ unit_id: 'box', unit_name: '箱', quantity: 1 })])).toBe('5 件 / 1 箱')
@@ -50,6 +50,8 @@ describe('生产任务显示口径', () => {
     expect(localAmountTotal(amounts.map(local_total_amount => product({ local_total_amount })))).toBe(expected)
   })
   it('规格提示包含每个产品的规格颜色材质', () => {
-    expect(productSpecifications([product({ customer_product_name: '甲', customer_specification: '大号', customer_color: '红', material: '棉' })])).toBe('甲：规格 大号；颜色 红；材质 棉')
+    expect(productDetailRows([product({ customer_product_name: '甲', customer_specification: '大号', customer_color: '红', material: '棉' })])).toEqual([
+      { name: '甲', specification: '大号', color: '红', material: '棉' },
+    ])
   })
 })

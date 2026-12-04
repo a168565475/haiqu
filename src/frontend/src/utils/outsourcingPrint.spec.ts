@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { OutsourcingOrderDetail } from '@/types/outsourcing'
 import type { TubeOrderDetail } from '@/types/tubeOutsourcing'
-import { buildRegularPrintDocument, buildTubePrintDocument } from './outsourcingPrint'
+import { buildRegularPrintDocument, buildSewingGroupPrintDocument, buildTubePrintDocument } from './outsourcingPrint'
 
 function tube(overrides: Partial<TubeOrderDetail> = {}): TubeOrderDetail {
   return {
@@ -45,6 +45,18 @@ describe('外发打印数据', () => {
     expect(result.materials[0]!.specification).toBe('Φ22×0.8 × 650mm')
     expect(result.materials[1]).toMatchObject({ name: '固定螺母', unit: '个', issueQuantity: '12.3400', unitConsumption: '0.5', specification: 'M6' })
     expect(result.factoryNames).toBe('加工厂甲、加工厂乙')
+  })
+
+  it('同一张车缝加工单逐行打印各颜色的产品和加工件', () => {
+    const blue = tube({ id: 'blue', color: '湖蓝', planned_quantity: '40' })
+    const khaki = tube({ id: 'khaki', color: '卡其', planned_quantity: '60' })
+    blue.lines[0]!.expected_return_date = '2026-10-27'
+    const result = buildSewingGroupPrintDocument(blue, [blue, khaki])
+    expect(result.plans.map(line => [line.color, line.plannedQuantity])).toEqual([['湖蓝', '40'], ['卡其', '60']])
+    expect(result.materials[0]!.name).toContain('折叠椅 · 湖蓝')
+    expect(result.materials[0]!.expectedReturnDate).toBe('2026-10-27')
+    expect(buildTubePrintDocument(blue, 'spray').sprayRows[0]!.expectedReturnDate).toBe('2026-10-27')
+    expect(result.materials.at(-1)!.name).toContain('折叠椅 · 卡其')
   })
 
   it('部位流程打印逐行使用冻结单位，不套用统一套单位', () => {

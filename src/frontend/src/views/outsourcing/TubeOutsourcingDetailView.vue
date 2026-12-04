@@ -12,6 +12,7 @@ import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import TubeOutsourcingDetailTable from '@/components/outsourcing/TubeOutsourcingDetailTable.vue'
 import TubeOutsourcingEndedResult from '@/components/outsourcing/TubeOutsourcingEndedResult.vue'
 import TubeOutsourcingPlanDetail from '@/components/outsourcing/TubeOutsourcingPlanDetail.vue'
+import SewingGroupPlanDetail from '@/components/outsourcing/SewingGroupPlanDetail.vue'
 import ProcessingMaterialDetails from '@/components/inventory/ProcessingMaterialDetails.vue'
 import { cancelTubeOrder, dispatchTubeOrder, fetchTubeOrder, findTubeAction } from '@/api/tubeOutsourcing'
 import { fetchPrintOrder } from '@/api/cutPiecePrinting'
@@ -21,7 +22,7 @@ import type { TubeCancelInput, TubeDetailLine, TubeDispatchInput, TubeOrderDetai
 import type { TubeReceipt, TubeReceiptPreview } from '@/types/tubeReceipts'
 import { formatOutsourcingMoney } from '@/utils/outsourcingPrices'
 import { materialSpecificationValue } from '@/utils/componentSourceColumns'
-import { isCuttingSource, isDirectSource, tubeMaterialColumn, tubeSourceLabels } from '@/utils/tubeOutsourcing'
+import { isCuttingSource, isDirectSource, sewingMemberLabel, tubeMaterialColumn, tubeOrderStatusLabel, tubeSourceLabels } from '@/utils/tubeOutsourcing'
 import '@/styles/tubeOutsourcingDetail.scss'
 
 const props = defineProps<{ orderId?: string; entryAction?: string; actionOnly?: boolean; printTracking?: boolean }>()
@@ -63,7 +64,6 @@ function storageAvailable(): boolean {
 }
 
 const labels = tubeSourceLabels
-const stateLabels: Record<string, string> = { PENDING_DISPATCH: '待外发', PROCESSING: '加工中', CANCELLED: '已取消', COMPLETED: '已结束' }
 const source = computed(() => detail.value?.source_kind)
 const cutting = computed(() => isCuttingSource(source.value))
 const direct = computed(() => isDirectSource(source.value))
@@ -75,7 +75,7 @@ const quantityUnit = computed(() => cutting.value ? '套' : '支')
 const receiptTitle = computed(() => cutting.value ? `${detail.value?.craft_name || '裁片'}入库` : '喷塑入库')
 const sourceLabel = computed(() => source.value ? labels[source.value] || '—' : '—')
 const state = computed(() => detail.value?.status || '')
-const stateLabel = computed(() => detail.value?.is_plan && state.value === 'COMPLETED' ? '入库达标' : stateLabels[state.value] || '—')
+const stateLabel = computed(() => tubeOrderStatusLabel(state.value, detail.value?.is_plan))
 const showDetails = computed(() => !identityBlocked.value && Boolean(detail.value) && !loading.value && !readError.value)
 const rows = computed(() => detail.value?.lines || [])
 const materialRows = computed(() => detail.value?.materials || [])
@@ -84,7 +84,8 @@ const locked = computed(() => identityBlocked.value || loading.value || saving.v
 const hasLines = computed(() => rows.value.length > 0 && Number(detail.value?.total_quantity) > 0)
 const dispatchWorkspace = computed(() => Boolean(source.value) && warehouseWorkspace.value)
 const canDispatch = computed(() => !detail.value?.is_plan && dispatchWorkspace.value && !locked.value && hasLines.value && state.value === 'PENDING_DISPATCH' && detail.value?.permissions.can_dispatch === true)
-const canCancel = computed(() => !warehouseWorkspace.value && !locked.value && (hasLines.value || Boolean(detail.value?.internal_sewing_parts?.length)) && state.value === 'PENDING_DISPATCH' && detail.value?.permissions.can_cancel === true)
+const canCancel = computed(() => !warehouseWorkspace.value && !locked.value && detail.value?.permissions.can_cancel === true
+  && (Boolean(detail.value.sewing_group_id) || (state.value === 'PENDING_DISPATCH' && (hasLines.value || Boolean(detail.value.internal_sewing_parts?.length)))))
 const canCreate = computed(() => !warehouseWorkspace.value && Boolean(auth.user?.is_superuser || auth.hasPermission('outsourcing.add_outsourcingorder')))
 const canReceive = computed(() => warehouseWorkspace.value && !locked.value && state.value === 'PROCESSING'
   && receiptPermissionEtag.value === detail.value?.etag
@@ -390,14 +391,15 @@ onBeforeUnmount(() => { disposed = true; readSequence += 1 })
 <template>
   <section v-if="!actionOnly" class="tube-outsourcing-detail-page d4-page" :class="{ 'd4-ended-page': !detail?.is_plan && (endedPresentation || state === 'COMPLETED') }">
     <header class="page-heading">
-      <div class="title-row"><h1>{{ pageTitle }}</h1><span v-if="state" class="status" :class="state === 'COMPLETED' ? 'success' : state === 'PROCESSING' ? 'info' : state === 'CANCELLED' ? 'neutral' : 'warning'">{{ stateLabel }}</span><span v-if="source" class="status">{{ sourceLabel }}</span></div>
+      <div class="title-row"><h1>{{ pageTitle }}</h1><span v-if="state && !detail?.sewing_group_id" class="status" :class="state === 'COMPLETED' ? 'success' : state === 'PROCESSING' ? 'info' : state === 'CANCELLED' ? 'neutral' : 'warning'">{{ stateLabel }}</span><span v-if="source && !detail?.sewing_group_id" class="status">{{ sourceLabel }}</span></div>
       <ElButton :icon="ArrowLeft" :disabled="saving" @click="owned.isCurrent() && router.push(canOpenList ? listPath : { name: 'workshop-scheduling' })">{{ canOpenList ? '返回列表' : '返回排产' }}</ElButton>
     </header>
     <ElAlert v-if="pending" type="warning" :closable="false" show-icon title="提交结果尚未确认，请核对原请求结果，避免再次发出或取消。" />
     <ElAlert v-else-if="recheckError" type="warning" :closable="false" show-icon :title="`${recheckError} 尚未发出。可刷新重核原单数量；需要改量、加工厂或库区时，取消后重新创建。`" />
     <ElAlert v-if="identityBlocked" type="warning" :closable="false" show-icon title="身份尚未核验或已变化，已暂停本页操作。请核验身份后重新打开本页。" />
     <ElAlert v-if="storageError" type="warning" :closable="false" show-icon :title="storageReason" />
-    <TubeOutsourcingPlanDetail v-if="showDetails && detail?.is_plan" :order="detail" :warehouse="warehouseWorkspace" :read-only="printTracking" :blocked="locked" :entry-action="typeof route.query?.action === 'string' ? route.query.action : undefined" @updated="detail = $event" @refresh="loadDetail" @cancel="openCancel" />
+    <SewingGroupPlanDetail v-if="showDetails && detail?.is_plan && detail.sewing_group_id" :order="detail" :warehouse="warehouseWorkspace" :read-only="printTracking" :blocked="locked" :entry-action="typeof requestedAction === 'string' ? requestedAction : undefined" @updated="detail = $event" @refresh="loadDetail" @cancel="openCancel" />
+    <TubeOutsourcingPlanDetail v-else-if="showDetails && detail?.is_plan" :order="detail" :warehouse="warehouseWorkspace" :read-only="printTracking" :blocked="locked" :entry-action="typeof route.query?.action === 'string' ? route.query.action : undefined" @updated="detail = $event" @refresh="loadDetail" @cancel="openCancel" />
     <ElButton v-if="detail?.is_plan && pending" type="primary" :loading="saving" :disabled="storageError" @click="recoverPending(true)">核对本次提交</ElButton>
     <section v-if="showDetails && !detail?.is_plan && state === 'COMPLETED' && !pending && materialRows.length" class="panel d4-material-panel d4-ended-materials" :aria-label="`附带${materialName}`">
       <div class="section-heading"><h2>附带{{ materialName }} · {{ materialRows.length }} 项</h2><span class="muted">按所选加工厂随本单一起发出，不单独回货</span></div>
@@ -492,7 +494,7 @@ onBeforeUnmount(() => { disposed = true; readSequence += 1 })
 
   <AppWindowDialog :model-value="dialog === 'cancel'" title="取消待发外发单" :width="720" class="tube-outsourcing-detail-dialog" :before-close="beforeClose" :close-on-click-modal="!saving" :close-on-press-escape="!saving" @update:model-value="closeDialog">
     <div class="d4-cancel">
-      <div class="info-grid"><div class="info-cell"><span>外发单号</span><strong :title="detail?.order_number">{{ detail?.order_number || '—' }}</strong></div><div class="info-cell"><span>当前状态</span><strong>{{ stateLabel }}</strong></div><div class="info-cell"><span>材料来源</span><strong>{{ sourceLabel }}</strong></div><div class="info-cell"><span>原单数量</span><strong v-if="detail?.internal_sewing_parts?.length">本厂 {{ detail.internal_sewing_parts.length }} 个部位，外厂 {{ rows.length }} 个部位</strong><strong v-else>{{ format(detail?.total_quantity) }} {{ quantityUnit }} · {{ rows.length }} 个部位</strong></div></div>
+      <div class="info-grid"><div class="info-cell"><span>外发单号</span><strong :title="detail?.order_number">{{ detail?.order_number || '—' }}</strong></div><div v-if="detail?.sewing_group_id" class="info-cell"><span>本次取消的产品</span><strong v-for="product in detail.sewing_products" :key="product.id">{{ sewingMemberLabel(product) }}</strong></div><template v-else><div class="info-cell"><span>当前状态</span><strong>{{ stateLabel }}</strong></div><div class="info-cell"><span>材料来源</span><strong>{{ sourceLabel }}</strong></div><div class="info-cell"><span>原单数量</span><strong v-if="detail?.internal_sewing_parts?.length">本厂 {{ detail.internal_sewing_parts.length }} 个部位，外厂 {{ rows.length }} 个部位</strong><strong v-else>{{ format(detail?.total_quantity) }} {{ quantityUnit }} · {{ rows.length }} 个部位</strong></div></template></div>
       <p class="d4-cancel-text">{{ detail?.is_plan ? '确认后取消未发生收发的委外总单，原记录保留；仓库库存不发生变化。' : '确认后释放此单的待发预留，保留已取消原单。仓库库存不发生扣减。' }}</p>
       <label class="form-field"><span>取消备注 <small class="muted">选填</small></span><ElInput v-model="cancellationRemark" :disabled="saving || Boolean(pending)" type="textarea" :rows="3" maxlength="2000" placeholder="填写取消原因或调整说明" aria-label="取消备注" /></label>
       <p class="d4-cancel-note muted">需要调整数量或加工厂时，取消后重新创建外发单。</p>

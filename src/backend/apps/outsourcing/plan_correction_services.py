@@ -323,6 +323,10 @@ def correct_plan_record(*, order_id, data, request):
     initial = get_object_or_404(TubeOutsourcingOrder, pk=order_id, is_plan=True)
     permission = _permission(request, initial, data['record_kind'])
     order = _lock_plan(order_id, request, permission)
+    return correct_locked_plan_record(order, data, request, digest)
+
+
+def correct_locked_plan_record(order, data, request, digest):
     correction = TubePlanRecordCorrection(order=order, client_request_id=data['client_request_id'],
         request_payload_hash=digest, record_kind=data['record_kind'], record_id=data['record_id'],
         operation=data['operation'], actor_employee=request.employee)

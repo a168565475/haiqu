@@ -159,6 +159,23 @@ class TubeLineWriteSerializer(serializers.Serializer):
         return attrs
 
 
+class TubeCreateLineSerializer(TubeLineWriteSerializer):
+    expected_return_date = serializers.DateField(required=False, allow_null=True)
+
+
+def validate_plan_dates(attrs, lines):
+    dispatch, default_return = attrs['planned_dispatch_date'], attrs['expected_return_date']
+    if default_return < dispatch:
+        raise serializers.ValidationError({'expected_return_date': '预计回货日期不能早于计划发出日期。'})
+    for line in lines:
+        day = line.get('expected_return_date')
+        if day and day < dispatch:
+            raise serializers.ValidationError({'lines': '部位预计回货日期不能早于计划发出日期。'})
+        # 相同日期与沿用表头是同一请求，保留旧客户端已保存的幂等摘要。
+        if day is None or day == default_return:
+            line.pop('expected_return_date', None)
+
+
 class TubeMaterialWriteSerializer(serializers.Serializer):
     bom_line_id = serializers.UUIDField()
     factory_id = serializers.UUIDField()
@@ -186,7 +203,7 @@ class TubeOrderWriteSerializer(TubeSourceQuerySerializer):
     planned_dispatch_date = serializers.DateField()
     expected_return_date = serializers.DateField()
     remark = serializers.CharField(required=False, allow_blank=True, max_length=2000, default='')
-    lines = TubeLineWriteSerializer(many=True, allow_empty=False)
+    lines = TubeCreateLineSerializer(many=True, allow_empty=False)
     materials = TubePlanMaterialWriteSerializer(many=True, required=False)
     material_source_revision = serializers.CharField(min_length=64, max_length=64, required=False)
 
@@ -196,8 +213,7 @@ class TubeOrderWriteSerializer(TubeSourceQuerySerializer):
         if attrs['source_kind'] in CUTTING_SOURCES and any(
                 line.get('price_unit', PriceUnit.PIECE) != PriceUnit.PIECE for line in attrs['lines']):
             raise serializers.ValidationError({'lines': '裁片委外只支持按支计价。'})
-        if attrs['expected_return_date'] < attrs['planned_dispatch_date']:
-            raise serializers.ValidationError({'expected_return_date': '预计回货日期不能早于计划发出日期。'})
+        validate_plan_dates(attrs, attrs['lines'])
         materials = attrs.get('materials', [])
         if not attrs.get('is_plan') and any(not row.get('zone_id') for row in materials):
             raise serializers.ValidationError({'materials': '实际发货的随单材料必须选择来源库区。'})
@@ -227,6 +243,45 @@ class TubeOrderWriteSerializer(TubeSourceQuerySerializer):
         if not rows:
             raise serializers.ValidationError('请至少填写一项大于0的外发数量。')
         return sorted(rows, key=lambda row: str(row['component_identity']))
+
+
+class SewingGroupProductSerializer(serializers.Serializer):
+    schedule_product_id = serializers.UUIDField()
+    source_kind = serializers.ChoiceField(choices=['CUTTING', 'SEWING'])
+    source_revision = serializers.CharField(min_length=64, max_length=64)
+    lines = TubeCreateLineSerializer(many=True, allow_empty=False)
+
+    def validate_lines(self, rows):
+        rows = TubeOrderWriteSerializer().validate_lines(rows)
+        if any(line.get('price_unit', PriceUnit.PIECE) != PriceUnit.PIECE for line in rows):
+            raise serializers.ValidationError('车缝部位须按自身单位计价。')
+        return rows
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and set(data) - self.fields.keys():
+            raise serializers.ValidationError('产品行仅接受排产产品、来源、版本及加工部位。')
+        return super().to_internal_value(data)
+
+
+class SewingGroupWriteSerializer(serializers.Serializer):
+    client_request_id = serializers.UUIDField()
+    is_plan = serializers.BooleanField()
+    planned_dispatch_date = serializers.DateField()
+    expected_return_date = serializers.DateField()
+    remark = serializers.CharField(required=False, allow_blank=True, max_length=2000, default='')
+    craft_id = serializers.UUIDField()
+    products = SewingGroupProductSerializer(many=True, min_length=2, max_length=500)
+
+    def validate(self, attrs):
+        if set(self.initial_data) - self.fields.keys():
+            raise serializers.ValidationError('多产品需求计划请逐产品填写部位，辅料在实际发货时登记。')
+        if not attrs['is_plan']:
+            raise serializers.ValidationError({'is_plan': '多产品建单仅用于车缝需求计划。'})
+        products = attrs['products']
+        validate_plan_dates(attrs, (line for product in products for line in product['lines']))
+        if len({row['schedule_product_id'] for row in products}) != len(products):
+            raise serializers.ValidationError({'products': '同一产品不能重复选择。'})
+        return attrs
 
 
 class TubeActionWriteSerializer(serializers.Serializer):

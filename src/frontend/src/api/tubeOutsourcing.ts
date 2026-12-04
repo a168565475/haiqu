@@ -4,8 +4,9 @@ import type { TubeCancelInput, TubeDispatchInput, TubeOptions, TubeOrderDetail, 
 
 const path = '/api/v1/tube-outsourcing-orders/'
 
-export async function fetchTubeOptions(category?: 'cutting'): Promise<TubeOptions> {
-  const response = await apiClient.get<DataResponse<TubeOptions>>(`${path}options/`, ...(category ? [{ params: { category } }] : []))
+export async function fetchTubeOptions(category?: 'cutting', forCreation = false): Promise<TubeOptions> {
+  const params = { ...(category && { category }), ...(forCreation && { for_creation: true }) }
+  const response = await apiClient.get<DataResponse<TubeOptions>>(`${path}options/`, ...(category || forCreation ? [{ params }] : []))
   return response.data.data
 }
 export async function fetchTubeSource(params: TubeProductReference & {
@@ -15,7 +16,9 @@ export async function fetchTubeSource(params: TubeProductReference & {
   return response.data.data
 }
 export async function createTubeOrder(payload: TubePendingOrderInput): Promise<TubeOrderResult> {
-  const response = await apiClient.post<DataResponse<TubeOrderResult>>(path, payload, { timeout: 30000 })
+  const { client_request_id, craft_id, is_plan, planned_dispatch_date, expected_return_date, remark, products } = payload
+  const body = products ? { client_request_id, craft_id, is_plan, planned_dispatch_date, expected_return_date, remark, products } : payload
+  const response = await apiClient.post<DataResponse<TubeOrderResult>>(path, body, { timeout: 30000 })
   return response.data.data
 }
 export async function findTubeOrder(requestId: string): Promise<TubeOrderResult> {

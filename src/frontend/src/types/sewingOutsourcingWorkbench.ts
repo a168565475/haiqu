@@ -24,6 +24,7 @@ export interface SewingWorkbenchActivity {
 }
 
 export interface SewingQuantityLine {
+  expected_return_date?: string
   name: string
   factory_name: string
   unit: string

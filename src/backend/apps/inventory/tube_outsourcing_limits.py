@@ -73,7 +73,7 @@ def _new_pending(product_id, *, exclude_order_id=None):
         rows.values('component_identity').annotate(quantity=Sum('quantity'))}
 
 
-def _build_context(*, schedule_product, source_kind, zone=None, exclude_order_id=None, plan_mode=False):
+def _build_context(*, schedule_product, source_kind, zone=None, exclude_order_id=None, plan_mode=False, check_plan_parts=False):
     if source_kind not in {'RAW_PIPE', 'PUBLIC_SEMI', 'METAL'}:
         _fail('请选择有效的管材来源。')
     plan = ProductionScheduleProduct.objects.select_related('schedule__production_task', 'product_line').get(pk=schedule_product.pk)
@@ -99,7 +99,7 @@ def _build_context(*, schedule_product, source_kind, zone=None, exclude_order_id
     if any(value != 1 for value in counts.values()):
         blockers.append('BOM存在重复部位编号，请先修正。')
     specs, spec_errors = pipe_specs(task.pk, product.pk) if not blockers else ([], [])
-    if not blockers:
+    if not blockers and not check_plan_parts:
         catalog_specs, catalog_errors = catalog_requirement_specs(task.pk, product.pk)
         specs.extend({**spec, 'raw_material': None} for spec in catalog_specs
                      if spec['section_code'] == 'PROFILE' and spec['snapshot']['kind'] == 'PIPE')
@@ -121,17 +121,19 @@ def _build_context(*, schedule_product, source_kind, zone=None, exclude_order_id
         metal_crafts = list(Craft.objects.filter(craft_type='INTERNAL', plan_category='METAL', status='ACTIVE'))
     issue = MaterialIssue(production_task=task, product_line=product, stock_mode='PUBLIC_V2')
     stock_lines, rows = [], []
-    all_pending = _new_pending(product.pk, exclude_order_id=exclude_order_id)
-    from apps.outsourcing.models import TubeOutsourcingLine
-    new_dispatched = TubeOutsourcingLine.objects.filter(order__product_line_id=product.pk,
-        order__status__in=['PROCESSING', 'COMPLETED'], order__source_kind__in=['METAL', 'PUBLIC_SEMI'], order__is_plan=False)
-    if exclude_order_id:
-        new_dispatched = new_dispatched.exclude(order_id=exclude_order_id)
-    new_dispatched = {str(row['component_identity']): Decimal(row['quantity']) for row in
-        new_dispatched.values('component_identity').annotate(quantity=Sum('quantity'))}
-    metal_dispatched = {str(row['issue_line__requirement__component_identity']): row['quantity'] or ZERO
-        for row in MetalProcessingSource.objects.filter(issue_line__issue__product_line=product)
-        .values('issue_line__requirement__component_identity').annotate(quantity=Sum('dispatched_pieces'))}
+    all_pending, new_dispatched, metal_dispatched = {}, {}, {}
+    if not check_plan_parts:
+        all_pending = _new_pending(product.pk, exclude_order_id=exclude_order_id)
+        from apps.outsourcing.models import TubeOutsourcingLine
+        new_dispatched = TubeOutsourcingLine.objects.filter(order__product_line_id=product.pk,
+            order__status__in=['PROCESSING', 'COMPLETED'], order__source_kind__in=['METAL', 'PUBLIC_SEMI'], order__is_plan=False)
+        if exclude_order_id:
+            new_dispatched = new_dispatched.exclude(order_id=exclude_order_id)
+        new_dispatched = {str(row['component_identity']): Decimal(row['quantity']) for row in
+            new_dispatched.values('component_identity').annotate(quantity=Sum('quantity'))}
+        metal_dispatched = {str(row['issue_line__requirement__component_identity']): row['quantity'] or ZERO
+            for row in MetalProcessingSource.objects.filter(issue_line__issue__product_line=product)
+            .values('issue_line__requirement__component_identity').annotate(quantity=Sum('dispatched_pieces'))}
     for line in lines:
         key = str(line.component_identity)
         values = line.raw_values or {}
@@ -214,6 +216,8 @@ def _build_context(*, schedule_product, source_kind, zone=None, exclude_order_id
                 row['input_identity'] = _json(input_identity)
             if source_kind == 'METAL' and plan_mode:
                 row['max_quantity'] = '99999999999999'
+                if check_plan_parts and not blockers and Decimal(row['order_required']) > 0:
+                    return {'ready': True}, issue, []
             elif source_kind == 'METAL':
                 basis = metal['components'].get(key)
                 if not basis or not basis['basis_ready']:
@@ -255,6 +259,8 @@ def _build_context(*, schedule_product, source_kind, zone=None, exclude_order_id
                 row['max_quantity'] = str(min(Decimal(row['max_quantity']), shared_remaining))
         except (ValidationError, InventoryStockValidationError, TubeQuantityError, TypeError) as error:
             row_errors.append(str(getattr(error, 'detail', error)))
+    if check_plan_parts:
+        return {'ready': False}, issue, []
     stock_context = public_issue_quantity_context(issue, lines=stock_lines,
         exclude_tube_order_id=exclude_order_id) if stock_lines else None
     for row in rows:
@@ -309,6 +315,12 @@ def _build_context(*, schedule_product, source_kind, zone=None, exclude_order_id
 
 def tube_source_context(*, schedule_product, source_kind, zone=None, plan_mode=False):
     return _build_context(schedule_product=schedule_product, source_kind=source_kind, zone=zone, plan_mode=plan_mode)[0]
+
+
+def tube_plan_has_parts(schedule_product):
+    context, _, _ = _build_context(schedule_product=schedule_product, source_kind='METAL', plan_mode=True,
+                                   check_plan_parts=True)
+    return context['ready']
 
 
 def prepare_tube_source(*, schedule_product, source_kind, zone, requested, expected_revision,

@@ -11,6 +11,7 @@ export interface OutsourcingQuantitySummary {
 }
 
 export interface UnifiedOutsourcingOrder extends Omit<OutsourcingOrder, 'status' | 'delivery_date' | 'planned_amount'> {
+  sewing_products?: import('./sewingPlanOperations').SewingPlanMember[]
   is_plan?: boolean
   part_flow?: boolean
   fees_deferred?: boolean

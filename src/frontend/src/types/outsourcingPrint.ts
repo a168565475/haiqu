@@ -13,6 +13,7 @@ export interface OutsourcingPrintPlanRow {
 
 export interface OutsourcingPrintMaterialRow {
   id: string
+  expectedReturnDate?: string
   orderNumber: string
   name: string
   unitConsumption: string
@@ -26,6 +27,7 @@ export interface OutsourcingPrintMaterialRow {
 
 export interface OutsourcingPrintSprayRow {
   id: string
+  expectedReturnDate?: string
   factoryName: string
   partName: string
   specification: string
@@ -40,6 +42,7 @@ export interface OutsourcingPrintDocumentData {
   kind: OutsourcingPrintKind
   title: string
   orderNumber: string
+  productionTaskNumber?: string
   submittedBy: string
   submittedAt: string
   updatedAt: string

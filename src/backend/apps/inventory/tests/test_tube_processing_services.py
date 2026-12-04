@@ -52,7 +52,7 @@ class TubeProcessingFixture:
         category, _ = ProductCategory.objects.get_or_create(
             category_name="管材", item_type="MATERIAL")
         self.raw = RawMaterialInformation.objects.create(
-            material_number="TUBE-RAW", item_type="MATERIAL", category=category,
+            item_type="MATERIAL", category=category,
             material_name="测试原管", specification="20*1.0*6000", material="铁",
             unit=self.root_unit, color_snapshot="本色", warehouse_number="TUBE-RAW-WH",
             warehouse_name="隔离原料仓")
@@ -110,7 +110,7 @@ class TubeProcessingFixture:
         line = MaterialIssueLine.objects.create(
             issue=issue, line_number=1, requirement=self.requirement, line_type="RAW",
             raw_material=self.raw, unit=self.piece_unit, unit_snapshot="支",
-            section_code_snapshot="PROFILE", material_number_snapshot=self.raw.material_number,
+            section_code_snapshot="PROFILE", material_number_snapshot="HISTORICAL-RAW",
             material_name_snapshot=self.raw.material_name, specification_snapshot=self.raw.specification,
             color_snapshot="本色", conversion_snapshot=frozen,
             requested_quantity=quantity, issued_quantity=quantity)

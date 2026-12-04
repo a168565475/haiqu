@@ -8,6 +8,8 @@ from django.db.models.functions import Cast, Coalesce, NullIf, TruncDate
 from apps.access_control.module_policy import has_permission
 from apps.material_issues.selectors import accessible_material_issues
 from apps.outsourcing.models import OutsourcingDispatch, OutsourcingOrder, OutsourcingRawReturn, TubeOutsourcingAction, TubeOutsourcingOrder
+from apps.outsourcing.plan_models import SewingGroupRecord
+from apps.outsourcing.sewing_group_materials import GROUP_MATERIAL_SOURCE
 from apps.outsourcing.plan_correction_stock import DISPATCH_SOURCE, MATERIAL_SOURCE
 from apps.outsourcing.selectors import accessible_outsourcing_orders
 from apps.outsourcing.tube_selectors import VIEW_PERMISSION, saved_orders_for_permission
@@ -30,7 +32,7 @@ MOVEMENT_LABELS = {
     "MATERIAL_ISSUE": "车间实发", "MATERIAL_RETURN": "登记退料", "SAMPLE_MATERIAL_ISSUE": "样品领料",
     "OUTSOURCING_DISPATCH": "委外发料", "TUBE_OUTSOURCING_DISPATCH": "委外发料",
     "TUBE_OUTSOURCING_MATERIAL_DISPATCH": "委外发料", "OUTSOURCING_RAW_RETURN": "委外退回原料",
-    "PURCHASE_RETURN": "采购退货扣库",
+    "PURCHASE_RETURN": "采购退货扣库", GROUP_MATERIAL_SOURCE: "车缝辅料发出",
 }
 
 
@@ -39,6 +41,7 @@ class Source:
     records: QuerySet
     fields: dict
     lookup: str = "source_id"
+    movement_scope: Exists | None = None
 
 
 def _purchase_lines(request, allowed):
@@ -83,6 +86,15 @@ def _outsourcing_sources(request, direction):
         "business_date": "actual_dispatch_date", "voucher_number": "order__order_number",
         "origin_id": "original_order", "note": "remark",
     }, "order_id")
+    group_plans = tubes.filter(is_plan=True)
+    members = group_plans.filter(Q(pk=OuterRef("order_id")) | Q(sewing_group_id=OuterRef("order_id")))
+    records = SewingGroupRecord.objects.filter(kind="DISPATCH", voided_at__isnull=True).annotate(
+        visible_order=Subquery(members.order_by("product_line__line_number", "pk").values("pk")[:1]),
+    ).filter(visible_order__isnull=False)
+    factory_access = group_plans.alias(visible_factory=Cast("lines__factory_id", CharField())).filter(
+        Q(sewing_group_records=OuterRef("source_id")) | Q(sewing_group__sewing_group_records=OuterRef("source_id")),
+        visible_factory=KeyTextTransform("factory_id", OuterRef("snapshot")),
+    )
     return {
         "OUTSOURCING_DISPATCH": Source(dispatches, {
             "business_date": "dispatch_date", "voucher_number": Coalesce(NullIf("dispatch_number", Value("")), "order__order_number"),
@@ -90,6 +102,10 @@ def _outsourcing_sources(request, direction):
         }),
         "TUBE_OUTSOURCING_DISPATCH": tube,
         "TUBE_OUTSOURCING_MATERIAL_DISPATCH": tube,
+        GROUP_MATERIAL_SOURCE: Source(records, {
+            "business_date": "business_date", "voucher_number": "order__order_number",
+            "origin_id": "visible_order", "note": "remark",
+        }, movement_scope=Exists(factory_access)),
     }
 
 
@@ -206,7 +222,10 @@ def _record_query(model, sources, filters, assigned):
     auth = Q(pk__in=[])
     for code, source in sources.items():
         local_field, outer_field = ("order_id", "source_id") if source.lookup == "order_id" else ("pk", source.lookup)
-        auth |= Q(source_type=code, **{f"{outer_field}__in": source.records.order_by().values(local_field)})
+        permitted = Q(source_type=code, **{f"{outer_field}__in": source.records.order_by().values(local_field)})
+        if source.movement_scope is not None:
+            permitted &= Q(source.movement_scope)
+        auth |= permitted
     rows = model.objects.filter(auth, direction=filters["direction"])
     if public:
         rows = rows.filter(balance__stock_kind__in=RAW_KINDS)

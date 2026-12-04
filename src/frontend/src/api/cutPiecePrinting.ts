@@ -9,8 +9,10 @@ export async function fetchPrintOrder(id: string) {
   return data.data
 }
 
-export async function fetchPrintOptions() {
-  const { data } = await apiClient.get<DataResponse<TubeOptions>>(`${path}options/`, { params: { category: 'screen_printing' } })
+export async function fetchPrintOptions(forCreation = false) {
+  const { data } = await apiClient.get<DataResponse<TubeOptions>>(`${path}options/`, {
+    params: { category: 'screen_printing', ...(forCreation && { for_creation: true }) },
+  })
   return data.data
 }
 

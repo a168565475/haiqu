@@ -71,3 +71,25 @@ class TubePlanRecordCorrection(TimeStampedModel):
             models.CheckConstraint(condition=Q(operation__in=['UPDATE', 'DELETE']),
                                    name='tube_correction_operation_valid'),
         ]
+
+
+class SewingGroupRecord(TimeStampedModel):
+    """一次跨产品收发；产品凭证保留各自库存归属，共用辅料只随本次记录。"""
+
+    order = models.ForeignKey('outsourcing.TubeOutsourcingOrder', on_delete=models.PROTECT,
+                              related_name='sewing_group_records')
+    record_number = models.CharField(max_length=50, unique=True)
+    kind = models.CharField(max_length=8, choices=[('DISPATCH', '外发'), ('RECEIPT', '回货')])
+    business_date = models.DateField()
+    client_request_id = models.UUIDField(unique=True)
+    request_payload_hash = models.CharField(max_length=64)
+    actor_employee = models.ForeignKey('organizations.Employee', on_delete=models.PROTECT, related_name='+')
+    remark = models.TextField(blank=True)
+    product_records = models.JSONField(default=list)
+    shared_materials = models.JSONField(default=list)
+    voided_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = 'sewing_group_record'
+        default_permissions = ()
+        ordering = ['created_at', 'id']

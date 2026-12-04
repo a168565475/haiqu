@@ -15,6 +15,9 @@ export interface CuttingAttributes {
 
 export interface TubeProduct {
   craft_ids?: string[]
+  line_number: number
+  product_color_display: string
+  active_sewing_plan?: { id: string | null; order_number: string | null } | null
   id: string
   schedule_product_id: string | null
   schedule_number: string
@@ -103,13 +106,15 @@ interface TubeOrderFields {
   craft_id?: string
   client_request_id: string; source_revision: string; source_kind: TubeSourceKind
   zone_id: string | null; planned_dispatch_date: string; expected_return_date: string; remark: string
-  lines: Array<{ component_identity: string; quantity: string; factory_id: string; price_unit?: OutsourcingPriceUnit; unit_price: string | null }>
+  lines: Array<{ component_identity: string; quantity: string; factory_id: string; expected_return_date?: string; price_unit?: OutsourcingPriceUnit; unit_price: string | null }>
   materials?: TubePlannedMaterialInput[]; material_source_revision?: string
 }
-export type TubeOrderInput = TubeOrderFields & TubeProductReference
+export type SewingPlanProductInput = Pick<TubeOrderFields, 'source_revision' | 'source_kind' | 'lines'> & { schedule_product_id: string }
+export type TubeOrderInput = TubeOrderFields & TubeProductReference & { products?: SewingPlanProductInput[] }
 // 已提交但结果未知的旧请求须按原内容核对，不能补价或重写五金的绑定方式。
 export type TubePendingOrderInput = Omit<TubeOrderFields, 'lines' | 'materials'> & TubeProductReference & {
-  lines: Array<{ component_identity: string; quantity: string; factory_id: string; price_unit?: OutsourcingPriceUnit; unit_price?: string | null }>
+  products?: SewingPlanProductInput[]
+  lines: Array<{ component_identity: string; quantity: string; factory_id: string; expected_return_date?: string; price_unit?: OutsourcingPriceUnit; unit_price?: string | null }>
   materials?: Array<TubePlannedMaterialInput | { bom_line_id: string; component_identity: string; quantity: string; zone_id: string }>
 }
 export interface TubeOrderResult {
@@ -135,6 +140,7 @@ export interface TubeReportOperation {
   quantity: string
 }
 export interface TubeDetailLine extends CuttingAttributes, ProcessingMaterialPair {
+  expected_return_date?: string
   transferred_quantity?: string
   received_amount?: string | null
   has_unknown_receipt_amount?: boolean
@@ -180,6 +186,9 @@ export interface TubeOrderAction {
   actor_name: string
 }
 export interface TubeOrderDetail extends TubeOrderResult {
+  sewing_group_id?: string | null
+  sewing_products?: import('./sewingPlanOperations').SewingPlanMember[]
+  group_records?: import('./sewingPlanOperations').SewingGroupRecord[]
   transferred_records?: Array<{
     id: string; order_number: string; actual_dispatch_date: string; actor_name: string
     sewing_plan_id: string; sewing_plan_number: string
@@ -189,6 +198,7 @@ export interface TubeOrderDetail extends TubeOrderResult {
   screen_print_pieces?: boolean
   internal_sewing_parts?: Array<ProcessingMaterialPair & {
     component_identity: string; part_name: string; specification: string; unit: string
+    expected_return_date?: string
     bom_quantity: string; quantity: number; unit_price: string; factory_name: string
   }>
   part_flow?: boolean; sewing_inputs?: boolean; fees_deferred?: boolean

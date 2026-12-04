@@ -54,9 +54,9 @@ def open_orders(request, today, *, for_dispatch=False):
     lines = TubeOutsourcingLine.objects.select_related('factory').only(
         'order_id', 'component_identity', 'quantity', 'snapshot', 'factory__name')
     orders = list(visible_sewing_orders(request).exclude(status='COMPLETED')
-        .select_related('product_line__production_task').prefetch_related(Prefetch('lines', queryset=lines))
+        .select_related('product_line__production_task', 'sewing_group').prefetch_related(Prefetch('lines', queryset=lines))
         .annotate(piece_inputs=F('source_snapshot__sewing_inputs')).only(
-            'order_number', 'is_plan', 'planned_dispatch_date', 'expected_return_date',
+            'order_number', 'sewing_group__order_number', 'is_plan', 'planned_dispatch_date', 'expected_return_date',
             'product_line__product_name_snapshot', 'product_line__production_task__task_number'))
     ids = [order.pk for order in orders]
     sent, received = Counter(), Counter()
@@ -115,7 +115,7 @@ def open_orders(request, today, *, for_dispatch=False):
             if 0 <= days < 7:
                 flags.add('upcoming')
         if flags:
-            yield flags, {'id': order.pk, 'order_number': order.order_number, 'is_plan': order.is_plan,
+            yield flags, {'id': order.pk, 'order_number': order.public_order_number, 'is_plan': order.is_plan,
                 'task_number': order.product_line.production_task.task_number,
                 'product_name': order.product_line.product_name_snapshot,
                 'planned_dispatch_date': order.planned_dispatch_date, 'expected_return_date': order.expected_return_date,

@@ -154,6 +154,7 @@ def create_tube_order(*, data, request, plan=None, frozen_plan_lines=None):
         lines.append(TubeOutsourcingLine(bom_line=bom_line, component_identity=entered['component_identity'],
             **processing_line_fields(bom_line=bom_line, row=row, craft=craft),
             factory=factories[entered['factory_id']], quantity=entered['quantity'], stock_quantity=stock_quantity,
+            expected_return_date=frozen.expected_return_date if frozen is not None else entered.get('expected_return_date'),
             price_unit=price_unit, unit_area_sqm=unit_area, unit_price=unit_price,
             input_identity=_json(input_identity), snapshot=_json(snapshot)))
     order = TubeOutsourcingOrder.objects.create(

@@ -49,6 +49,7 @@ export function buildTubePrintDocument(detail: TubeOrderDetail, kind: Outsourcin
   const factoryNames = [...new Set([...detail.lines, ...materials].map(row => row.factory_name).filter(Boolean))]
   const isCutting = detail.category === 'cutting' || ['PUBLIC_CUTTING', 'SEWING'].includes(detail.source_kind)
   const outputUnit = detail.output_unit || (isCutting ? '套' : '支')
+  const separateDueDate = (date?: string) => date !== detail.expected_return_date ? date : undefined
   return {
     kind, title: kind === 'spray' ? `${orderNumber}单 嗨趣休闲用品有限公司喷塑计划` : '委外加工单',
     orderNumber: value(detail.order_number), submittedBy: value(detail.created_by_name), submittedAt: createdAt,
@@ -62,7 +63,7 @@ export function buildTubePrintDocument(detail: TubeOrderDetail, kind: Outsourcin
     }],
     materials: [
       ...detail.lines.map(line => ({
-        id: line.id, orderNumber, name: value(line.part_name), unitConsumption: value(line.pieces_per_product),
+        id: line.id, orderNumber, name: value(line.part_name), expectedReturnDate: separateDueDate(line.expected_return_date), unitConsumption: value(line.pieces_per_product),
         orderQuantity: value(detail.quantity), issueQuantity: value(line.quantity), unit: detail.part_flow ? value(line.unit) : outputUnit,
         specification: value(line.specification) + (!isCutting && value(line.cutting_length_mm) !== '—' ? ` × ${value(line.cutting_length_mm)}mm` : ''),
         color: value(line.raw_color), material: value(line.material),
@@ -74,9 +75,24 @@ export function buildTubePrintDocument(detail: TubeOrderDetail, kind: Outsourcin
       })),
     ],
     sprayRows: detail.lines.map(line => ({
-      id: line.id, factoryName: value(line.factory_name), partName: value(line.part_name),
+      id: line.id, factoryName: value(line.factory_name), partName: value(line.part_name), expectedReturnDate: separateDueDate(line.expected_return_date),
       specification: value(line.tube_diameter || line.specification), cuttingLength: value(line.cutting_length_mm),
       unitConsumption: value(line.pieces_per_product), orderQuantity: value(detail.quantity), totalQuantity: value(line.quantity), sprayColor: value(line.spray_color),
     })),
   }
+}
+
+
+export function buildSewingGroupPrintDocument(representative: TubeOrderDetail, members: TubeOrderDetail[]): OutsourcingPrintDocumentData {
+  const document = buildTubePrintDocument(representative, 'processing')
+  const colors = new Map(representative.sewing_products?.map(row => [row.id, row.product_color_display]))
+  const memberDocuments = members.map(order => {
+    const color = colors.get(order.id) || order.color
+    const productLabel = [order.product_name, color].filter(Boolean).join(' · ')
+    const part = buildTubePrintDocument({ ...order, color }, 'processing')
+    part.materials = part.materials.map(row => ({ ...row, name: productLabel + ' · ' + row.name }))
+    return part
+  })
+  return { ...document, productionTaskNumber: representative.task_number, plans: memberDocuments.flatMap(item => item.plans), materials: memberDocuments.flatMap(item => item.materials),
+    factoryNames: value([...new Set(members.flatMap(item => item.lines.map(line => line.factory_name)).filter(Boolean))].join('、')) }
 }

@@ -8,7 +8,7 @@ import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import OutsourcingPrintDocument from './OutsourcingPrintDocument.vue'
 import type { UnifiedOutsourcingOrder } from '@/types/unifiedOutsourcing'
 import type { OutsourcingPrintDocumentData, OutsourcingPrintKind } from '@/types/outsourcingPrint'
-import { buildRegularPrintDocument, buildTubePrintDocument } from '@/utils/outsourcingPrint'
+import { buildRegularPrintDocument, buildSewingGroupPrintDocument, buildTubePrintDocument } from '@/utils/outsourcingPrint'
 
 const props = defineProps<{
   record: UnifiedOutsourcingOrder
@@ -80,7 +80,11 @@ async function load(): Promise<void> {
         error.value = '管材喷塑打印仅支持管材喷塑单。'
         return
       }
-      printDocument.value = buildTubePrintDocument(detail, props.kind)
+      if (detail.sewing_products?.length && props.kind === 'processing') {
+        const members = await Promise.all(detail.sewing_products.map(item =>
+          item.id === detail.id ? detail : fetchTubeOrder(item.id, props.warehouse)))
+        if (active) printDocument.value = buildSewingGroupPrintDocument(detail, members)
+      } else printDocument.value = buildTubePrintDocument(detail, props.kind)
     } else if (props.record.record_type === 'ORIGINAL' && props.record.detail_access === 'REGULAR' && props.kind === 'processing') {
       const detail = props.warehouse ? await fetchOutsourcingOrder(props.record.id, true) : await fetchOutsourcingOrder(props.record.id)
       if (!active) return

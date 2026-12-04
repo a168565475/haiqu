@@ -23,6 +23,9 @@ export function unifiedQuantityText(row: UnifiedOutsourcingOrder, field: 'sent' 
 }
 
 export function unifiedProductAttribute(row: UnifiedOutsourcingOrder, field: 'product_number' | 'item_number' | 'color_name' | 'material'): string {
+  if (field === 'color_name' && row.sewing_products?.length) {
+    return row.sewing_products.map(product => product.product_color_display || `第${product.line_number}行`).join('、')
+  }
   if (row.product_count > 1) return '多款'
   return row.product[field] || '—'
 }

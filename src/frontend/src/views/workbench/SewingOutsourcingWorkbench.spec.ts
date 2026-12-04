@@ -29,7 +29,10 @@ const order: SewingWorkbenchOrder = {
   id: 'order-1', is_plan: true, task_number: 'SC-12', order_number: 'WF-14', product_name: '扶手椅',
   planned_dispatch_date: '2026-11-20', expected_return_date: '2026-11-25', last_dispatch_date: '2026-11-22', last_receipt_date: '2026-11-23',
   factories: ['一厂'], materials: [{ name: '椅面裁片', factory_name: '一厂', target: '200', actual: '120', remaining: '80', unit: '片' }],
-  parts: [{ name: '椅面', factory_name: '一厂', target: '100', actual: '70', remaining: '30', unit: '件' }],
+  parts: [
+    { name: '椅面', factory_name: '一厂', target: '100', actual: '70', remaining: '30', unit: '件' },
+    { name: '扶手', factory_name: '二厂', target: '100', actual: '75', remaining: '25', unit: '件', expected_return_date: '2026-11-24' },
+  ],
 }
 
 const mounted: ReturnType<typeof mount>[] = []
@@ -67,6 +70,7 @@ describe('车缝外协工作台', () => {
     expect(page.get('th').text()).toBe('生产任务单号')
     expect(page.get('tbody').text()).toContain('30 件')
     expect(page.get('tbody').text()).toContain('逾期 1 天')
+    expect(page.findAll('tbody tr')[1]!.text()).toContain('2026-11-24逾期 2 天')
     expect(page.getComponent(RouterLinkStub).props('to')).toEqual({ name: 'workshop-outsourcing-tube-detail', params: { id: 'order-1' } })
   })
   it('补发读取裁片单位，点七天图的某天只查那天的外协单', async () => {

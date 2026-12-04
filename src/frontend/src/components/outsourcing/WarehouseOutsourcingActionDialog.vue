@@ -4,6 +4,7 @@ import { isAxiosError, isCancel } from 'axios'
 import { useRoute } from 'vue-router'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import TubeOutsourcingPlanDetail from './TubeOutsourcingPlanDetail.vue'
+import SewingGroupPlanDetail from './SewingGroupPlanDetail.vue'
 import OutsourcingFlowActions from './OutsourcingFlowActions.vue'
 import TubeOutsourcingDetailView from '@/views/outsourcing/TubeOutsourcingDetailView.vue'
 import TubeCoatingReceiptView from '@/views/inventory/TubeCoatingReceiptView.vue'
@@ -79,7 +80,8 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
     <template #footer><ElButton @click="close()">关闭</ElButton><ElButton v-if="!identityBlocked && allowed && error" :loading="loading" @click="load">重新读取</ElButton></template>
   </AppWindowDialog>
   <template v-else>
-    <TubeOutsourcingPlanDetail v-if="plan && order" :order="order" warehouse action-only :blocked="loading || Boolean(error)" :entry-action="action" @updated="updatedPlan" @refresh="load" @closed="close()" />
+    <SewingGroupPlanDetail v-if="plan && order?.sewing_group_id" :order="order" warehouse action-only :blocked="loading || Boolean(error)" :entry-action="action" @updated="updatedPlan" @refresh="load" @closed="close()" />
+    <TubeOutsourcingPlanDetail v-else-if="plan && order" :order="order" warehouse action-only :blocked="loading || Boolean(error)" :entry-action="action" @updated="updatedPlan" @refresh="load" @closed="close()" />
     <TubeOutsourcingDetailView v-else-if="tube && action === 'dispatch'" :order-id="record.id" :entry-action="action" action-only @updated="updated" @closed="close()" />
     <AppWindowDialog v-else-if="tube" :model-value="true" :title="title" fullscreen :width="1800" :before-close="closeReceipt" class="warehouse-outsourcing-receipt-dialog" @update:model-value="close">
       <TubeCoatingReceiptView ref="receiptView" :order-id="record.id" embedded @updated="updated" @closed="close()" />

@@ -27,6 +27,7 @@ class TubeOutsourcingOrder(TimeStampedModel):
     order_number = models.CharField(max_length=50, unique=True)
     is_plan = models.BooleanField(default=False)
     plan = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT, related_name='dispatch_batches')
+    sewing_group = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT, related_name='sewing_members')
     stock_mode = models.CharField(max_length=16, default='PUBLIC_V2')
     schedule_product = models.ForeignKey('production_scheduling.ProductionScheduleProduct', null=True, blank=True, on_delete=models.PROTECT,
                                          related_name='tube_outsourcing_orders')
@@ -59,6 +60,7 @@ class TubeOutsourcingOrder(TimeStampedModel):
             models.CheckConstraint(condition=Q(schedule_product__isnull=False) | Q(source_snapshot__contains={'screen_print_pieces': True}),
                                    name='tube_schedule_or_piece_print'),
             models.CheckConstraint(condition=Q(is_plan=False) | Q(plan__isnull=True), name='tube_plan_not_nested'),
+            models.CheckConstraint(condition=Q(sewing_group__isnull=True) | Q(is_plan=True), name='tube_sewing_group_plan'),
             models.UniqueConstraint(fields=['product_line', 'craft'], condition=Q(is_plan=True) & ~Q(status='CANCELLED'), name='tube_active_plan_unique'),
             models.CheckConstraint(condition=Q(stock_mode='PUBLIC_V2'), name='tube_order_public_mode'),
             models.CheckConstraint(condition=Q(source_kind__in=TubeSourceKind.values), name='tube_order_source_valid'),
@@ -69,6 +71,10 @@ class TubeOutsourcingOrder(TimeStampedModel):
                 | Q(source_kind__in=['RAW_PIPE', 'PUBLIC_SEMI', 'PUBLIC_CUTTING', 'PUBLIC_PIECE', 'PUBLIC_PART'], zone__isnull=False)), name='tube_order_zone_shape'),
         ]
         indexes = [models.Index(fields=['product_line', 'source_kind', 'status'], name='tube_order_quota_idx')]
+
+    @property
+    def public_order_number(self):
+        return self.sewing_group.order_number if self.sewing_group_id else self.order_number
 
     @property
     def audit_context(self):
@@ -87,6 +93,7 @@ class TubeOutsourcingLine(TimeStampedModel):
     factory = models.ForeignKey('outsourcing.OutsourcingFactory', on_delete=models.PROTECT,
                                 related_name='tube_outsourcing_lines')
     quantity = models.PositiveBigIntegerField()
+    expected_return_date = models.DateField(null=True, blank=True)
     price_unit = models.CharField(
         max_length=20,
         choices=PriceUnit.choices,

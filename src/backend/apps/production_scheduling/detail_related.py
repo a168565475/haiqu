@@ -77,7 +77,7 @@ def _amount(quantity, price, *, decimal_places=2):
 def _record(order, kind, *, identity, part_name, factory_name, unit, quantity, price, access):
     return {
         "id": f"{kind}:{identity}", "order_id": str(order.pk), "order_kind": kind,
-        "order_number": order.order_number, "craft_name": getattr(order, "craft_name_snapshot", order.craft.name),
+        "order_number": order.public_order_number if kind == "TUBE" else order.order_number, "craft_name": getattr(order, "craft_name_snapshot", order.craft.name),
         "craft_code": getattr(order, "craft_code_snapshot", "") or order.craft.outsourcing_code or "",
         "part_name": part_name, "factory_name": factory_name,
         "planned_quantity": _quantity(quantity), "quantity_unit": unit,
@@ -182,7 +182,7 @@ def _projected_records(request, orders, task_ids, product_ids):
 
 
 def _tube_records(orders, product_ids):
-    orders = list(orders.filter(product_line_id__in=product_ids, plan__isnull=True).select_related("craft").prefetch_related(
+    orders = list(orders.filter(product_line_id__in=product_ids, plan__isnull=True).select_related("craft", "sewing_group").prefetch_related(
         Prefetch("lines", queryset=TubeOutsourcingLine.objects.order_by("created_at", "id")),
         Prefetch("actions", queryset=TubeOutsourcingAction.objects.all(), to_attr="detail_actions")))
     plans = [order for order in orders if order.is_plan]

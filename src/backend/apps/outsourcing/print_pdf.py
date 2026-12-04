@@ -116,7 +116,17 @@ def _processing_story(order, *, tube):
         task = order['task_number']
         author, craft, delivery = order['created_by_name'], order['craft_name'], order['expected_return_date']
         factories = dict.fromkeys(row['factory_name'] for row in [*order['lines'], *order['materials']] if row['factory_name'])
-        plans, materials = _tube_processing_rows(order)
+        if order.get('print_products'):
+            plans, materials = [], []
+            for member in order['print_products']:
+                member_plans, member_materials = _tube_processing_rows(member)
+                plans.extend(member_plans)
+                for row in member_materials:
+                    row[1] = ' · '.join(filter(None, [member['product_name'], member['color'], row[1]]))
+                materials.extend(member_materials)
+                factories.update(dict.fromkeys(line['factory_name'] for line in member['lines'] if line['factory_name']))
+        else:
+            plans, materials = _tube_processing_rows(order)
     else:
         task = order['production_task_number']
         author, craft, delivery = order['created_by']['name'], order['craft']['name'], order['delivery_date']

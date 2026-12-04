@@ -7,6 +7,9 @@ import * as api from '@/api/tubeOutsourcing'
 import * as receipts from '@/api/tubeReceipts'
 import type { TubeMaterialRow, TubeOrderDetail, TubePlanPendingAction, TubePlanRecordCorrectionDraft, TubePlanRecordCorrectionInput, TubeSourceContext } from '@/types/tubeOutsourcing'
 import TubeOutsourcingPlanDetail from './TubeOutsourcingPlanDetail.vue'
+import SewingGroupPlanDetail from './SewingGroupPlanDetail.vue'
+import * as groupApi from '@/api/sewingPlanOperations'
+import type { SewingGroupRecord } from '@/types/sewingPlanOperations'
 import ProcessingMaterialDetails from '@/components/inventory/ProcessingMaterialDetails.vue'
 import type { MaterialSelectionSnapshot } from '@/types/materialCatalog'
 
@@ -18,6 +21,7 @@ vi.mock('@/stores/auth', async () => {
 const auth = useAuthStore()
 function resetIdentity() { Object.assign(auth, { user: { id: 7 }, initialized: true, identityReady: true, identityGeneration: 1, identityRequestGeneration: 1 }) }
 vi.mock('@/api/tubeOutsourcing', () => ({ fetchTubeOrder: vi.fn(), fetchTubeSource: vi.fn(), dispatchTubePlan: vi.fn(), receiveTubePlan: vi.fn(), correctTubePlanRecord: vi.fn(), findTubePlanRecordCorrection: vi.fn(), updateTubePlanQuantity: vi.fn() }))
+vi.mock('@/api/sewingPlanOperations', () => ({ fetchSewingGroupMaterials: vi.fn(), postSewingOperation: vi.fn() }))
 vi.mock('@/api/tubeReceipts', () => ({ fetchTubeReceiptPreview: vi.fn() }))
 vi.mock('element-plus', async original => ({ ...await original<typeof import('element-plus')>(), ElMessage: { success: vi.fn() } }))
 
@@ -64,6 +68,7 @@ function typedColumnOrder(): TubeOrderDetail {
   return value
 }
 interface ViewModel {
+  hasDispatchQuantity: boolean
   warehouseId: string
   entries: Array<{ quantity: string; zone: string; factory: string }>
   materialEntries: Array<{ id: string; quantity: string; zone: string; factory: string }>
@@ -206,7 +211,7 @@ describe('委外总单分次收发', () => {
     const value = typedColumnOrder()
     value.internal_sewing_parts = [{
       component_identity: 'internal-part', part_name: '外袋', specification: '190*63*42', unit: '套',
-      factory_name: '本厂', quantity: 1200, bom_quantity: '1200', unit_price: '1.50',
+      factory_name: '本厂', quantity: 1200, bom_quantity: '1200', unit_price: '1.50', expected_return_date: '2026-12-09',
       component_source_materials: value.lines[0]!.component_source_materials,
     }]
     const { wrapper } = await mountPage(value, false, {}, true)
@@ -220,10 +225,11 @@ describe('委外总单分次收发', () => {
     expect(headers).toEqual(external.get('.plan-parts-table').findAll('thead th').map(cell => cell.text()))
     const cells = internal.findAll('tbody td').map(cell => cell.text())
     expect(Object.fromEntries(headers.map((name, i) => [name, cells[i]]))).toMatchObject({
-      部位: '外袋', 规格: '190*63*42', 单位: '套', 计划加工厂: '本厂', BOM需求: '1200',
+      部位: '外袋', 规格: '190*63*42', 单位: '套', 计划加工厂: '本厂', 预计回货日期: '2026-12-09', BOM需求: '1200',
       目标数量: '1200', 部位单价: '1.5 元/套', 累计入库: '—', '计划金额（元）': '—', '回货金额（元）': '—',
     })
     expect(internal.text()).toContain('蓝面布')
+    expect(external.get('tbody tr').findAll('td')[headers.indexOf('预计回货日期')]!.text()).toBe(value.expected_return_date)
     expect((await mountPage(value, true, {}, true)).wrapper.text()).not.toContain('本厂车缝部位')
   })
   it('仓库从车缝直发页能看到已丝印数量，并按回货库区发出', async () => {
@@ -363,6 +369,16 @@ describe('委外总单分次收发', () => {
     expect(processorRow.text()).toContain('70 片')
     expect(printed.text()).not.toContain('普通背片')
     const inputs = [warehouseRow.getComponent({ name: 'ElInput' }), processorRow.getComponent({ name: 'ElInput' })]
+    expect(vm.hasDispatchQuantity).toBe(false)
+    const otherZone = warehouseRows[1]!.getComponent({ name: 'ElInput' })
+    otherZone.vm.$emit('update:modelValue', '3')
+    expect(vm.hasDispatchQuantity).toBe(true)
+    otherZone.vm.$emit('update:modelValue', '0')
+    expect(vm.hasDispatchQuantity).toBe(false)
+    inputs[1]!.vm.$emit('update:modelValue', '12')
+    expect(vm.hasDispatchQuantity).toBe(true)
+    inputs[1]!.vm.$emit('update:modelValue', '')
+    expect(vm.hasDispatchQuantity).toBe(false)
     inputs[0]!.vm.$emit('update:modelValue', '30')
     inputs[1]!.vm.$emit('update:modelValue', '70')
     await vm.submit()
@@ -1375,5 +1391,291 @@ describe('总单记录更正的持久请求协调', () => {
     await vm.postPending(); await vm.checkCorrection()
     expect(api.correctTubePlanRecord).not.toHaveBeenCalled(); expect(api.findTubePlanRecordCorrection).toHaveBeenCalledOnce()
     resolve(correctionResult(action.payload)); await flushPromises(); expect(localStorage.getItem(key)).toBeNull()
+  })
+})
+
+describe('同一车缝总单按产品办理', () => {
+  const colors = ['湖蓝（7716C）', '卡其（7535C）'] as const
+  async function groupPage(entryAction?: 'dispatch' | 'return', existingRecord?: SewingGroupRecord, onlySecond = false, hostCanReceive = true) {
+    const variants = colors.map((label, index) => {
+      const data = typedColumnOrder()
+      Object.assign(data, { id: 'child-' + index, product_line_id: 'product-' + index, schedule_product_id: 'schedule-' + index,
+        sewing_group_id: 'child-0', craft_name: '车缝', product_name: '空心椅', order_number: 'WF-公开', product_color_display: label,
+        group_records: existingRecord ? [existingRecord] : [] })
+      data.lines[0]!.id = 'line-' + index
+      data.inputs![0]!.component_identity = 'piece-' + index
+      data.plan_options!.per_line_sources = true
+      return data
+    })
+    if (existingRecord) {
+      variants.forEach((member, index) => {
+        member.permissions.can_correct_receive = true
+        const receipt = receivedResult('child-request-' + index).receipt_records![0]!
+        receipt.id = 'receipt-' + index
+        receipt.lines[0] = { ...receipt.lines[0]!, order_line_id:member.lines[0]!.id,component_identity:'part-'+index,part_name:'床面',unit:'套',received_quantity:String(index+5) }
+        member.receipt_records = [receipt]
+      })
+    }
+    for (const value of variants) value.sewing_products = variants.map((v,i) => ({ id:v.id, product_line_id:v.product_line_id,
+      schedule_product_id:v.schedule_product_id!, product_name:v.product_name, product_color_display:colors[i]!,
+      line_number:i+1, etag:v.etag, status:v.status,order_number:v.order_number })).filter(p => !onlySecond || p.id === 'child-1')
+    const current = variants[1]!
+    current.permissions.can_receive = hostCanReceive
+    const get = (id: string) => variants.find(item => item.id === id)!
+    vi.mocked(api.fetchTubeOrder).mockImplementation(async id => get(id))
+    vi.mocked(api.fetchTubeSource).mockImplementation(async params => {
+      const member = variants.find(v => v.schedule_product_id === params.schedule_product_id)!
+      return { ...sourceContext, source_kind:'CUTTING', schedule_product_id:member.schedule_product_id, part_flow:true, sewing_inputs:true,
+        inputs:member.inputs!.map(p => ({ ...p, max_quantity:'200', order_required:'200', stock_quantity:null, blockers:[] })) }
+    })
+    vi.mocked(receipts.fetchTubeReceiptPreview).mockImplementation(async id => ({order:get(id),etag:'v1',can_receive:true,blockers:[],
+      actor_name:'经办人',today:'2026-12-04',warehouses:[{id:'wh',name:'半成品仓'}],zones:[{id:'z',name:'车缝区',warehouse:'半成品仓',warehouse_id:'wh'}],receipt:null}))
+    vi.mocked(groupApi.fetchSewingGroupMaterials).mockResolvedValue({factories:[{id:'factory-1',name:'甲厂'}],material_rows:[
+      {material_key:'webbing',name:'织带',material_number:'FL1',specification:'20mm',unit:'米',color:'黑',material:'涤纶',blockers:[],available_stock:'8',
+        zones:[{zone_id:'z',zone_name:'辅料区',warehouse_id:'wh',warehouse_name:'辅料仓',available_quantity:'8'}]}]})
+    vi.mocked(groupApi.postSewingOperation).mockImplementation(async (id, action) => ({
+      ...get(id),etag:'v2',group_records:action.kind === 'CORRECTION' ? [] : [{
+        id:'group-voucher',record_number:'业务凭证',record_kind:action.kind,client_request_id:action.payload.client_request_id,
+        can_correct:true,business_date:'2026-12-04',remark:'',products:[],materials:[] }],
+      ...(action.kind === 'CORRECTION' ? {record_correction:{...action.payload, created_at:'',id:'correction'}} : {}),
+    }))
+    const wrap = mount(SewingGroupPlanDetail,{props:{order:current,warehouse:true,actionOnly:!!entryAction,entryAction},global:{plugins:[ElementPlus],stubs:{
+      AppWindowDialog:{props:['modelValue','title'],template:'<section v-if="modelValue" :aria-label="title"><slot/><slot name="footer"/></section>'},
+      ElInput:{props:['modelValue','disabled'],emits:['update:modelValue'],template:'<input :value="modelValue" :disabled="disabled" @input="$emit(\'update:modelValue\',$event.target.value)" />'},
+      ElDatePicker:true, ElProgress:true, TubeOutsourcingDetailTable:true, ProcessingMaterialDetails:true, ComponentSourceMaterials:true,
+    }}})
+    wrappers.push(wrap); await flushPromises()
+    function colorPicker(label: string) {
+      return wrap.get<HTMLElement>(`[role="combobox"][aria-label="${label}"]`).element.closest<HTMLElement>('.el-select')!
+    }
+    async function chooseColor(label: string, color: string, states?: string[]) {
+      const field = colorPicker(label)
+      field.querySelector<HTMLElement>('.el-select__wrapper')!.click()
+      await flushPromises()
+      const id = field.querySelector('[role="combobox"]')!.getAttribute('aria-controls')!
+      const options = [...document.getElementById(id)!.querySelectorAll<HTMLElement>('[role="option"]')]
+      const labels = colors.map(item => '空心椅 · ' + item)
+      const text = options.map(option => option.innerText?.trim() || option.textContent?.trim())
+      if (label === '材料发出产品颜色') {
+        expect(text.map(value => value?.replace(/\s*(已填写|未填写)$/, ''))).toEqual(labels)
+        if (states) expect(text.map(value => value?.match(/(已填写|未填写)$/)?.[0])).toEqual(states)
+      } else expect(text).toEqual(labels)
+      options.find(option => option.textContent?.includes(color))!.click()
+      await flushPromises()
+      const selectedText = colorPicker(label).querySelector('.el-select__selection')?.textContent?.trim()
+      if (label === '材料发出产品颜色') {
+        expect(selectedText?.replace(/\s*(已填写|未填写)$/, '')).toBe('空心椅 · ' + color)
+        if (states) expect(selectedText?.match(/(已填写|未填写)$/)?.[0]).toBe(states[colors.findIndex(item => item === color)])
+      } else expect(selectedText).toBe('空心椅 · ' + color)
+    }
+    function visibleInput(label: string) {
+      const visible = wrap.findAll<HTMLInputElement>(`input[aria-label="${label}"]`).filter(input =>
+        input.element.closest<HTMLElement>('fieldset.group-entry')?.style.display !== 'none')
+      expect(visible).toHaveLength(1)
+      return visible[0]!
+    }
+    return {wrap,variants,current,chooseColor,colorPicker,visibleInput, click:async (label:string) => {
+      await wrap.findAll('button').find(b => b.text() === label)!.trigger('click'); await flushPromises()
+    }}
+  }
+  it('用有权的非首代表提交两色裁片，整单辅料仅提交一次，不扣到产品', async () => {
+    const {wrap,click,chooseColor,colorPicker,visibleInput} = await groupPage('dispatch')
+    const quantity = '床面 / 面片本次数量'
+    const shared = '织带辅料实发数量'
+    await chooseColor('材料发出产品颜色', colors[0])
+    await visibleInput(quantity).setValue('60')
+    await visibleInput(shared).setValue('6.5')
+    await chooseColor('材料发出产品颜色', colors[1])
+    expect(visibleInput(quantity).element.value).toBe('')
+    await visibleInput(quantity).setValue('40')
+    expect(visibleInput(shared).element.value).toBe('6.5')
+    await chooseColor('材料发出产品颜色', colors[0])
+    expect(visibleInput(quantity).element.value).toBe('60')
+    expect(wrap.findAll(`input[aria-label="${shared}"]`)).toHaveLength(1)
+    await visibleInput(quantity).setValue('0.5')
+    await chooseColor('材料发出产品颜色', colors[1])
+    await click('确认材料发出')
+    expect(groupApi.postSewingOperation).not.toHaveBeenCalled()
+    expect(colorPicker('材料发出产品颜色').querySelector('.el-select__selection')?.textContent).toContain(colors[0])
+    await visibleInput(quantity).setValue('60')
+    await click('确认材料发出')
+    expect(groupApi.postSewingOperation).toHaveBeenCalledTimes(1)
+    expect(groupApi.postSewingOperation).toHaveBeenCalledWith('child-1',expect.objectContaining({kind:'DISPATCH',etag:'v1',payload:expect.objectContaining({
+      products:[{plan_id:'child-0', batches:[{source_kind:'CUTTING',zone_id:null,lines:[],inputs:[{component_identity:'piece-0',quantity:'60'}]}]},
+        {plan_id:'child-1', batches:[{source_kind:'CUTTING',zone_id:null,lines:[],inputs:[{component_identity:'piece-1',quantity:'40'}]}]}],
+      materials:[{material_key:'webbing',quantity:'6.5',factory_id:'factory-1',zone_id:'z'}],
+    })}))
+    expect(wrap.emitted('updated')).toHaveLength(1)
+  })
+  it('材料发出按各色本次数量显示填写状态，清空或重新打开后恢复未填写', async () => {
+    const {click,chooseColor,colorPicker,visibleInput} = await groupPage()
+    const label = '材料发出产品颜色'
+    const quantity = '床面 / 面片本次数量'
+    await click('材料发出')
+    await visibleInput('织带辅料实发数量').setValue('5')
+    await chooseColor(label, colors[0], ['未填写','未填写'])
+    await visibleInput(quantity).setValue('60')
+    expect(colorPicker(label).querySelector('.el-select__selection')?.textContent).toMatch(/已填写$/)
+    await chooseColor(label, colors[1], ['已填写','未填写'])
+    await visibleInput(quantity).setValue('10')
+    await chooseColor(label, colors[0], ['已填写','已填写'])
+    await visibleInput(quantity).setValue('0')
+    await chooseColor(label, colors[1], ['未填写','已填写'])
+    await visibleInput(quantity).setValue('')
+    await chooseColor(label, colors[0], ['未填写','未填写'])
+    await visibleInput(quantity).setValue('5')
+    await click('关闭'); await click('材料发出')
+    await chooseColor(label, colors[0], ['未填写','未填写'])
+    expect(groupApi.postSewingOperation).not.toHaveBeenCalled()
+  })
+  it('仅有一个可办理颜色时，材料发出静态显示当前色的填写状态', async () => {
+    const {wrap,visibleInput} = await groupPage('dispatch',undefined,true)
+    expect(wrap.find('[role="combobox"][aria-label="材料发出产品颜色"]').exists()).toBe(false)
+    expect(wrap.text()).not.toContain(colors[0])
+    expect(wrap.text()).toContain('未填写')
+    await visibleInput('床面 / 面片本次数量').setValue('3')
+    expect(wrap.text()).toContain('已填写')
+    expect(wrap.text()).not.toContain('未填写')
+  })
+  it('只回一种颜色，允许超过计划，另一产品和辅料不进收货凭证', async () => {
+    const {wrap,click,chooseColor,visibleInput} = await groupPage('return')
+    await chooseColor('入库产品颜色', colors[1])
+    await visibleInput('床面本次数量').setValue('104')
+    await chooseColor('入库产品颜色', colors[0])
+    expect(visibleInput('床面本次数量').element.value).toBe('')
+    expect(wrap.find('input[aria-label="织带辅料实发数量"]').exists()).toBe(false)
+    await click('确认入库')
+    expect(groupApi.postSewingOperation).toHaveBeenCalledWith('child-1',expect.objectContaining({kind:'RECEIPT',payload:expect.objectContaining({
+      warehouse_id:'wh',products:[{plan_id:'child-1',lines:[{order_line_id:'line-1',received_quantity:'104',zone_id:'z'}]}],
+    })}))
+  })
+  it.each([['材料发出', '材料发出产品颜色'], ['外发入库', '入库产品颜色']])('详情切到卡其再打开%s，沿用正在看的颜色', async (action, label) => {
+    const {click,chooseColor,colorPicker} = await groupPage()
+    await chooseColor('详情产品颜色', colors[1])
+    await click(action)
+    expect(colorPicker(label).querySelector('.el-select__selection')?.textContent).toContain(colors[1])
+  })
+  it('单发辅料不填裁片，错厂/库区库存没有自动分摊', async () => {
+    const {wrap,click} = await groupPage('dispatch')
+    await wrap.get('input[aria-label="织带辅料实发数量"]').setValue('10')
+    await click('确认材料发出')
+    expect(groupApi.postSewingOperation).not.toHaveBeenCalled()
+    expect(wrap.text()).toContain('请核对实发数量')
+    await wrap.get('input[aria-label="织带辅料实发数量"]').setValue('4')
+    await click('确认材料发出')
+    expect(groupApi.postSewingOperation).toHaveBeenCalledWith('child-1',expect.objectContaining({payload:expect.objectContaining({products:[],materials:[expect.objectContaining({quantity:'4'})]})}))
+  })
+  it('首单也看不到时只加载本岗位可见的第二款，查询和提交均使用它的版本', async () => {
+    const {wrap,click} = await groupPage('return',undefined,true)
+    expect(wrap.find('[role="combobox"][aria-label="入库产品颜色"]').exists()).toBe(false)
+    expect(wrap.text()).toContain('卡其')
+    expect(wrap.text()).not.toContain('湖蓝')
+    expect(api.fetchTubeOrder).not.toHaveBeenCalledWith('child-0',true)
+    expect(receipts.fetchTubeReceiptPreview).toHaveBeenCalledTimes(1)
+    await wrap.get('input[aria-label="床面本次数量"]').setValue('15')
+    await click('确认入库')
+    expect(groupApi.postSewingOperation).toHaveBeenCalledWith('child-1',expect.objectContaining({kind:'RECEIPT',planId:'child-1',etag:'v1'}))
+  })
+  it('网络超时后保留原凭证编号、产品行及 ETag，按原请求重试只回读原结果', async () => {
+    const {wrap,click,visibleInput} = await groupPage('return')
+    vi.mocked(groupApi.postSewingOperation).mockRejectedValueOnce(new Error('网络超时'))
+    await visibleInput('床面本次数量').setValue('7')
+    await click('确认入库')
+    expect(localStorage.getItem('sewing-group-operation:v1:7:child-0')).toContain('"received_quantity":"7"')
+    await click('按原请求重试')
+    const calls = vi.mocked(groupApi.postSewingOperation).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toEqual(calls[0])
+    expect(localStorage.getItem('sewing-group-operation:v1:7:child-0')).toBeNull()
+    expect(wrap.emitted('updated')).toHaveLength(1)
+  })
+  it('其他成员入库已保存时，页面代表读取失败仍可用原编号核对', async () => {
+    const {wrap,click,current} = await groupPage('return',undefined,false,false)
+    expect(wrap.find('[role="combobox"][aria-label="入库产品颜色"]').exists()).toBe(false)
+    expect(wrap.text()).not.toContain(colors[1])
+    await wrap.get('input[aria-label="床面本次数量"]').setValue('7')
+    vi.mocked(api.fetchTubeOrder).mockRejectedValueOnce(Object.assign(new AxiosError('读取失败'), {response:{status:400}}))
+    await click('确认入库')
+    const result:TubeOrderDetail = await vi.mocked(groupApi.postSewingOperation).mock.results[0]!.value
+    expect(result.id).toBe('child-0')
+    expect(localStorage.getItem('sewing-group-operation:v1:7:child-0')).toContain(result.group_records![0]!.client_request_id)
+    vi.mocked(api.fetchTubeOrder).mockImplementation(async id => id === result.id ? result : current)
+    await click('核对本次提交')
+    expect(groupApi.postSewingOperation).toHaveBeenCalledTimes(1)
+    expect(wrap.emitted('updated')?.[0]?.[0]).toEqual(current)
+    expect(localStorage.getItem('sewing-group-operation:v1:7:child-0')).toBeNull()
+  })
+  it('超时后权限收回，保留原始收货数量和请求编号', async () => {
+    const {click,visibleInput} = await groupPage('return')
+    vi.mocked(groupApi.postSewingOperation).mockRejectedValueOnce(new AxiosError('超时'))
+      .mockRejectedValueOnce(Object.assign(new AxiosError('权限变化'),{response:{status:403}}))
+    await visibleInput('床面本次数量').setValue('7')
+    await click('确认入库')
+    const request = localStorage.getItem('sewing-group-operation:v1:7:child-0')
+    expect(request).toContain('"received_quantity":"7"')
+    await click('按原请求重试')
+    expect(localStorage.getItem('sewing-group-operation:v1:7:child-0')).toBe(request)
+  })
+  it('更正按原分色入库行还原，只改湖蓝数并保持同凭证卡其的原数', async () => {
+    const record:SewingGroupRecord = { id:'action-1',record_kind:'RECEIPT',record_number:'入库组01',business_date:'2026-12-03',
+      client_request_id:'request-1',can_correct:true,remark:'',materials:[],
+      products:[{plan_id:'child-0',record_id:'receipt-0'},{plan_id:'child-1',record_id:'receipt-1'}] }
+    const {wrap,click,chooseColor} = await groupPage(undefined,record)
+    await chooseColor('详情产品颜色', colors[1])
+    expect(wrap.get('.group-member').attributes('aria-label')).toContain(colors[1])
+    await click('查看明细')
+    const receipt = wrap.get('[aria-label="部位入库凭证"]')
+    await chooseColor('凭证产品颜色', colors[0])
+    await click('更正数量或日期')
+    await receipt.get('input[aria-label*="湖蓝"][aria-label$="更正数量"]').setValue('9')
+    await chooseColor('凭证产品颜色', colors[1])
+    expect(receipt.get<HTMLInputElement>('input[aria-label*="卡其"][aria-label$="更正数量"]').element.value).toBe('6')
+    await click('保存更正')
+    expect(groupApi.postSewingOperation).toHaveBeenCalledWith('child-1',expect.objectContaining({kind:'CORRECTION',payload:expect.objectContaining({
+      record_id:'action-1',operation:'UPDATE',business_date:'2026-12-03',
+      products:[{record_id:'receipt-0',lines:[{component_identity:'part-0',quantity:'9'}]},
+        {record_id:'receipt-1',lines:[{component_identity:'part-1',quantity:'6'}]}],
+    })}))
+    expect(wrap.emitted('updated')).toHaveLength(1)
+  })
+  it('按颜色查看发出凭证，同色两批可一起查，整单辅料始终只有一份', async () => {
+    const record: SewingGroupRecord = { id:'dispatch-record',record_kind:'DISPATCH',record_number:'发料组01',business_date:'2026-12-03',
+      client_request_id:'dispatch-request',can_correct:false,remark:'',
+      products:[{plan_id:'child-0',record_id:'batch-1'},{plan_id:'child-0',record_id:'batch-2'},{plan_id:'child-1',record_id:'batch-3'}],
+      materials:[{id:'m',material_key:'m1',factory_id:'factory-1',zone_id:'zone-1',factory_name:'甲厂',zone_name:'辅料区',name:'织带',unit:'米',quantity:'3'}] }
+    const {wrap,click,variants,chooseColor} = await groupPage(undefined,record)
+    for (const member of variants) {
+      member.dispatch_records = record.products.filter(link => link.plan_id === member.id).map(link => ({
+        id:link.record_id,client_request_id:link.record_id,order_number:link.record_id,actual_dispatch_date:record.business_date,
+        created_at:'',actor_name:'经办人',source_kind:'CUTTING',zone_name:'裁片区',total_quantity:'10',
+        lines:[{component_identity:'piece',quantity:'10',factory_id:'factory-1',factory_name:'甲厂',part_name:'面片',unit:'片'}],
+      }))
+    }
+    await click('查看明细')
+    const dispatch = wrap.get('[aria-label="材料发出凭证"]')
+    const headings = () => dispatch.findAll('h3').filter(heading => heading.isVisible()).map(heading => heading.text())
+    await chooseColor('凭证产品颜色', colors[0])
+    expect(headings()).toEqual([expect.stringContaining('batch-1'), expect.stringContaining('batch-2'), '整单共用辅料'])
+    await chooseColor('凭证产品颜色', colors[1])
+    expect(headings()).toEqual([expect.stringContaining('batch-3'), '整单共用辅料'])
+  })
+  it('部分可见凭证只读，不能整次作废；完整可见的纯共料凭证可以整次作废', async () => {
+    const record:SewingGroupRecord = { id:'action-1',record_kind:'RECEIPT',record_number:'入库组01',business_date:'2026-12-03',
+      client_request_id:'request-1',can_correct:false,remark:'',materials:[],products:[{plan_id:'child-1',record_id:'receipt-1'}] }
+    const partial = await groupPage(undefined,record,true)
+    await partial.click('查看明细')
+    const receipt = partial.wrap.get('[aria-label="部位入库凭证"]')
+    expect(receipt.find('[role="combobox"][aria-label="凭证产品颜色"]').exists()).toBe(false)
+    expect(receipt.text()).toContain(colors[1])
+    expect(receipt.text()).not.toContain(colors[0])
+    expect(partial.wrap.text()).not.toContain('作废整次凭证')
+    const whole = await groupPage(undefined,{...record,record_kind:'DISPATCH',record_number:'发料组02',products:[],can_correct:true,
+      materials:[{id:'m',material_key:'m1',factory_id:'factory-1',zone_id:'zone-1',factory_name:'甲厂',zone_name:'辅料区',name:'织带',unit:'米',quantity:'3'}]})
+    whole.variants.forEach(m => m.permissions.can_correct_dispatch = true)
+    await whole.click('查看明细')
+    expect(whole.wrap.get('[aria-label="材料发出凭证"]').find('[role="combobox"][aria-label="凭证产品颜色"]').exists()).toBe(false)
+    expect(whole.wrap.text()).toContain('整单共用辅料')
+    await whole.click('作废整次凭证'); await whole.click('确认作废整次凭证')
+    expect(groupApi.postSewingOperation).toHaveBeenCalledWith('child-1',expect.objectContaining({kind:'CORRECTION',payload:expect.objectContaining({record_id:'action-1',operation:'DELETE'})}))
   })
 })

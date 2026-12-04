@@ -11,6 +11,8 @@ from apps.outsourcing.models import (
 )
 from apps.outsourcing.plan_selectors import plan_quantities
 from apps.outsourcing.source_access import STOCK_SOURCES
+from apps.outsourcing.tube_selectors import product_color_display
+from apps.outsourcing.plan_models import SewingGroupRecord
 from apps.outsourcing.tube_kinds import output_unit
 from apps.outsourcing.warehouse_access import DISPATCH_PERMISSION, RETURN_PERMISSION, warehouse_tube_orders
 from .warehouse_workbench_external_common import document, event, number, quantity
@@ -21,6 +23,22 @@ def _visible(request, key):
         return TubeOutsourcingOrder.objects.none()
     permission = DISPATCH_PERMISSION if key == 'dispatch' else RETURN_PERMISSION
     return warehouse_tube_orders(request, permission)
+
+
+def _roots(scoped, pk):
+    roots = scoped.filter(plan__isnull=True).annotate(has_members=Exists(
+        TubeOutsourcingOrder.objects.filter(sewing_group_id=OuterRef('pk'))))
+    if pk is None:
+        return roots
+    selected = roots.filter(pk=pk).values('pk', 'sewing_group_id').first()
+    if not selected:
+        return roots.none()
+    root_id = selected['sewing_group_id'] or selected['pk']
+    return roots.filter(Q(pk=root_id) | Q(sewing_group_id=root_id))
+
+
+def _product(order):
+    return ' · '.join(filter(None, (order.product_line.product_name_snapshot, product_color_display(order.product_line, order.bom))))
 
 
 def _batch_sums(model, plans):
@@ -39,21 +57,21 @@ def _dispatched_line(name, unit, required, sent, direct, factory):
 
 
 def tube_documents(request, key, pk=None):
-    roots = _visible(request, key).filter(plan__isnull=True, status__in=['PENDING_DISPATCH', 'PROCESSING'])
+    roots = _roots(_visible(request, key), pk).filter(status__in=['PENDING_DISPATCH', 'PROCESSING', 'COMPLETED'])
+    grouped = Q(has_members=True) | Q(sewing_group_id__isnull=False)
+    roots = roots.filter(~Q(status='COMPLETED') | grouped)
     if key == 'dispatch':
         # 已指定车间/加工点直发的单不计作仓库待发。裁片丝印总单由裁片选入，来源在分批发出时选。
         roots = roots.filter(
-            Q(source_kind__in=STOCK_SOURCES) | Q(is_plan=True, source_snapshot__contains={'screen_print_pieces': True}) |
+            grouped | Q(source_kind__in=STOCK_SOURCES) | Q(is_plan=True, source_snapshot__contains={'screen_print_pieces': True}) |
             Q(source_snapshot__planned_materials__0__isnull=False) |
             Exists(TubeOutsourcingMaterial.objects.filter(order_id=OuterRef('pk')))
         )
-    if pk is not None:
-        roots = roots.filter(pk=pk)
     orders = list(roots.annotate(sent_once=Exists(TubeOutsourcingAction.objects.filter(
         Q(order_id=OuterRef('pk')) | Q(order__plan_id=OuterRef('pk')), kind='DISPATCH',
         order__status__in=['PROCESSING', 'COMPLETED'])),
         finalised=Exists(TubeOutsourcingReceipt.objects.filter(order_id=OuterRef('pk'))))
-        .select_related('product_line__production_task')
+        .select_related('product_line__production_task', 'bom', 'sewing_group')
         .prefetch_related(Prefetch('lines', queryset=TubeOutsourcingLine.objects.select_related('factory')),
                           Prefetch('materials', queryset=TubeOutsourcingMaterial.objects.select_related('unit','factory'))))
     plans = [o for o in orders if o.is_plan]
@@ -68,13 +86,15 @@ def tube_documents(request, key, pk=None):
             order__status__in=['PROCESSING', 'COMPLETED'], order__actions__kind='DISPATCH').order_by()
         .values('order__plan_id', 'bom_line_id', 'factory_id').annotate(n=Sum('quantity'))
         .values_list('order__plan_id', 'bom_line_id', 'factory_id', 'n')}
+    groups = {}
     for order in orders:
+        is_group = order.has_members or order.sewing_group_id
         if key == 'returns' and (not order.sent_once or order.finalised):
             continue
         if key == 'dispatch' and not order.is_plan and order.status != 'PENDING_DISPATCH':
             continue
-        lines, factories = [], set()
-        main_stock = order.source_kind in STOCK_SOURCES or order.source_snapshot.get('screen_print_pieces')
+        lines, factories, pending_dates = [], set(), []
+        main_stock = is_group or order.source_kind in STOCK_SOURCES or order.source_snapshot.get('screen_print_pieces')
         sewing = order.is_plan and order.source_snapshot.get('sewing_inputs')
         for line in order.lines.all():
             if key == 'dispatch' and not main_stock:
@@ -106,6 +126,8 @@ def tube_documents(request, key, pk=None):
                 continue
             forwarded = int(counts.get('transferred_quantity', 0))
             target = int(counts['bom_quantity']) if sewing else max(sent - forwarded, 0)
+            if target > done:
+                pending_dates.append(line.expected_return_date or order.expected_return_date)
             if forwarded:
                 name += f'（已直交下道加工 {forwarded} {unit}）'
             lines.append({**quantity(name, unit, target, done, factory=factory),
@@ -120,11 +142,33 @@ def tube_documents(request, key, pk=None):
             for m in order.materials.all() if not order.is_plan else ():
                 factories.add(m.factory.name)
                 lines.append(quantity(m.snapshot.get('name') or '辅料', m.unit.unit_name, m.quantity, 0, factory=m.factory.name))
-        if any(Decimal(line['remaining']) > 0 for line in lines):
+        if key == 'dispatch':
+            pending_dates.append(order.planned_dispatch_date)
+        if is_group:
+            primary = order.sewing_group_id or order.pk
+            bucket = groups.setdefault(primary, {'order': order, 'products': [], 'factories': set(), 'lines': [], 'dates': []})
+            if order.pk == primary:
+                bucket['order'] = order
+            label = _product(order)
+            bucket['products'].append(label)
+            bucket['factories'].update(factories)
+            bucket['dates'].extend(pending_dates)
+            bucket['lines'].extend({**line, 'name': f"{label} · {line['name']}"} for line in lines)
+        elif any(Decimal(line['remaining']) > 0 for line in lines):
             partial = any(Decimal(line['done']) > 0 for line in lines)
             yield document(order, 'tube', key, order.product_line.production_task.task_number,
                 order.product_line.product_name_snapshot, factories,
-                order.planned_dispatch_date if key == 'dispatch' else order.expected_return_date, partial, lines)
+                min(pending_dates), partial, lines)
+    for bucket in groups.values():
+        lines, order = bucket['lines'], bucket['order']
+        if not any(Decimal(line['remaining']) > 0 for line in lines):
+            continue
+        row, lines = document(order, 'tube', key, order.product_line.production_task.task_number,
+            '、'.join(bucket['products']), bucket['factories'],
+            min(bucket['dates']),
+            any(Decimal(line['done']) > 0 for line in lines), lines)
+        row['number'] = order.public_order_number
+        yield row, lines
 
 
 def _description(lines, attr, unit):
@@ -142,12 +186,69 @@ def _description(lines, attr, unit):
     return '、'.join(descriptions)
 
 
+def _group_events(roots, key, period, maximum):
+    plans = list(roots.filter(Q(has_members=True) | Q(sewing_group_id__isnull=False))
+                 .select_related('sewing_group', 'product_line__production_task', 'bom').prefetch_related('lines'))
+    if not plans:
+        return 0, []
+    visible = {str(p.pk): p for p in plans}
+    factories = {}
+    for plan in plans:
+        factories.setdefault(plan.sewing_group_id or plan.pk, set()).update(str(line.factory_id) for line in plan.lines.all())
+    dispatch = key == 'dispatch'
+    records = SewingGroupRecord.objects.filter(order_id__in=factories, voided_at__isnull=True,
+        kind='DISPATCH' if dispatch else 'RECEIPT').select_related('order__product_line__production_task')
+    if period:
+        records = records.filter(business_date__range=period)
+    records = list(records.order_by('-business_date', '-pk'))
+    ids = [link['record_id'] for r in records for link in r.product_records if link['plan_id'] in visible]
+    if dispatch:
+        actuals = TubeOutsourcingOrder.objects.filter(pk__in=ids, source_kind__in=STOCK_SOURCES)
+        line_paths = ('inputs__factory', 'lines__factory')
+    else:
+        actuals = TubePlanReceipt.objects.filter(pk__in=ids)
+        line_paths = ('lines__order_line__factory',)
+    if maximum == 0:
+        present = {str(pk) for pk in actuals.values_list('pk', flat=True)}
+        return sum(any(link['record_id'] in present for link in record.product_records)
+                   or any(m['factory_id'] in factories[record.order_id] for m in record.shared_materials)
+                   for record in records), []
+    actuals = {str(obj.pk): obj for obj in actuals.prefetch_related(*line_paths)}
+    total, rows = 0, []
+    for record in records:
+        accessories = [m for m in record.shared_materials if m['factory_id'] in factories[record.order_id]]
+        links = [link for link in record.product_records if link['plan_id'] in visible and link['record_id'] in actuals]
+        if not links and not accessories:
+            continue
+        total += 1
+        if maximum is not None and len(rows) >= maximum:
+            continue
+        parties, details = set(), []
+        for link in links:
+            actual = actuals[link['record_id']]
+            if dispatch:
+                lines = list(actual.inputs.all() if actual.source_snapshot.get('sewing_inputs') else actual.lines.all())
+                parties.update(l.factory.name for l in lines)
+                description = _description(lines, 'quantity', output_unit(actual.source_kind))
+            else:
+                lines = [l for l in actual.lines.all() if l.received_quantity]
+                parties.update(l.order_line.factory.name for l in lines)
+                description = _description(lines, 'received_quantity', '件')
+            if description:
+                details.append(f"{_product(visible[link['plan_id']])} · {description}")
+        for m in accessories:
+            parties.add(m['factory_name'])
+            details.append(f"{m['name']} {number(m['quantity'])} {m['unit']}")
+        rows.append(event(record, 'tube', record.order.order_number, record.order.product_line.production_task.task_number,
+                          record.business_date, record.record_number, '、'.join(sorted(parties)), '、'.join(details)))
+    return total, rows
+
+
 def tube_events(request, key, period, maximum, pk):
     scoped = _visible(request, key)
-    roots = scoped.filter(plan__isnull=True)
-    if pk:
-        roots = roots.filter(pk=pk)
-    roots = roots.values('pk')
+    roots = _roots(scoped, pk)
+    group_total, group_rows = _group_events(roots, key, period, maximum)
+    roots = roots.filter(sewing_group__isnull=True, has_members=False).values('pk')
     if key == 'dispatch':
         batches = scoped.filter(Q(pk__in=roots) | Q(plan_id__in=roots)).filter(
             status__in=['PROCESSING', 'COMPLETED']).filter(Q(source_kind__in=STOCK_SOURCES) |
@@ -170,8 +271,8 @@ def tube_events(request, key, period, maximum, pk):
                 rows.append(event(a, 'tube', root.order_number, order.product_line.production_task.task_number,
                     a.actual_dispatch_date, order.order_number, '、'.join(sorted({l.factory.name for l in lines})),
                     _description(lines, 'quantity', output_unit(order.source_kind))))
-        return count, rows
-    total, rows = 0, []
+        return count + group_total, rows + group_rows
+    total, rows = group_total, group_rows
     for model in (TubePlanReceipt, TubeOutsourcingReceipt):
         qs = model.objects.filter(order_id__in=roots, lines__received_quantity__gt=0).distinct()
         if model is TubePlanReceipt:

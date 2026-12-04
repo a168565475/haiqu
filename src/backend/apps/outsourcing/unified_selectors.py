@@ -9,7 +9,8 @@ from collections import defaultdict
 from decimal import Decimal, localcontext
 
 from django.conf import settings
-from django.db.models import Case, CharField, Exists, F, OuterRef, Prefetch, Q, Value, When
+from django.db.models import Case, CharField, Exists, F, OuterRef, Prefetch, Q, Subquery, Value, When
+from django.db.models.functions import Coalesce
 from rest_framework import serializers
 
 from apps.material_issues.models import (
@@ -197,7 +198,8 @@ def _tube_candidates(request, filters, *, queryset, detail_access=None):
         unified_source=Case(When(source_kind="METAL", then=Value("TUBE_METAL")),
                             default=F("source_kind"), output_field=CharField()),
     )
-    for key in ("status", "craft_id", "product_line_id"):
+    authorized = tubes
+    for key in ("craft_id", "product_line_id"):
         if filters.get(key):
             tubes = tubes.filter(**{key: filters[key]})
     if filters.get("production_task_id"):
@@ -220,14 +222,30 @@ def _tube_candidates(request, filters, *, queryset, detail_access=None):
                                  Q(dispatch_batches__materials__factory_id=filters['factory_id'])))).distinct()
     keyword = filters.get("search", "")
     if keyword:
-        search = (Q(order_number__icontains=keyword)
+        search = (Q(sewing_group__isnull=True, order_number__icontains=keyword)
+                  | Q(sewing_group__order_number__icontains=keyword)
+                  | Q(craft__outsourcing_code='SEWING', bom__product_color_name_snapshot__icontains=keyword)
+                  | Q(craft__outsourcing_code='SEWING', bom__product_color_code_snapshot__icontains=keyword)
                   | Q(schedule_product__schedule__schedule_number__icontains=keyword)
                   | Q(product_line__production_task__task_number__icontains=keyword))
         for field in ("product_name", "product_number", "item_number", "color_name"):
             search |= Q(**{f"schedule_product__product_snapshot__{field}__icontains": keyword})
             search |= Q(schedule_product__isnull=True, **{f"product_line__{field}_snapshot__icontains": keyword})
         tubes = tubes.filter(search)
-    return tubes
+    # 先用各产品匹配筛选，再从岗位可见成员中选择一个入口，分页前每组只有一行。
+    group_key = Coalesce('sewing_group_id', 'pk')
+    matched_keys = tubes.annotate(group_key=group_key).order_by().values('group_key')
+    visible = authorized.annotate(group_key=group_key)
+    representative = visible.filter(group_key=OuterRef('group_key')).order_by(
+        F('sewing_group_id').asc(nulls_first=True), 'product_line__line_number', 'pk')
+    result = visible.filter(group_key__in=matched_keys, pk=Subquery(representative.values('pk')[:1]))
+    status = filters.get('status')
+    if status:
+        different_state = Exists(visible.filter(group_key=OuterRef('group_key')).exclude(status=OuterRef('status')))
+        if status == 'PROCESSING':
+            return result.filter(Q(status=status) | different_state)
+        return result.filter(status=status).filter(~different_state)
+    return result
 
 
 def _decimal(value):
@@ -378,7 +396,7 @@ def _tube_rows(candidates, filters):
     sources = {row["id"]: row["unified_source"] for row in candidates}
     access = {row['id']: row['unified_access'] for row in candidates}
     orders = TubeOutsourcingOrder.objects.filter(pk__in=sources).select_related(
-        "schedule_product__schedule", "product_line__production_task", "craft",
+        "schedule_product__schedule", "product_line__production_task", "craft", "sewing_group",
     ).prefetch_related(
         Prefetch("lines", queryset=TubeOutsourcingLine.objects.order_by("created_at", "id")),
         Prefetch("materials", queryset=TubeOutsourcingMaterial.objects.order_by("created_at", "id"), to_attr="list_materials"),
@@ -399,6 +417,7 @@ def _tube_rows(candidates, filters):
     for order in orders:
         order.list_lines = list(order.lines.all())
         row = _base_row(order, "TUBE", sources[order.pk], access[order.pk])
+        row['order_number'] = order.public_order_number
         from .tube_kinds import output_unit
         unit = output_unit(order.source_kind)
         lines = [line for line in order.list_lines if order.is_plan or not factory_id or str(line.factory_id) == factory_id]
@@ -488,6 +507,64 @@ def _tube_rows(candidates, filters):
     return rows
 
 
+def _grouped_tube_rows(request, candidates, filters):
+    from .sewing_groups import sewing_product_summary, visible_group_plans
+    if not candidates:
+        return {}
+    by_id = {row['id']: row for row in candidates}
+    selected = TubeOutsourcingOrder.objects.filter(pk__in=by_id).filter(
+        Q(sewing_group__isnull=False) | Exists(TubeOutsourcingOrder.objects.filter(sewing_group_id=OuterRef('pk'))))
+    groups = {root or pk: by_id[pk] for pk, root in selected.values_list('pk', 'sewing_group_id')}
+    if not groups:
+        return _tube_rows(candidates, filters)
+    members = visible_group_plans(request).filter(Q(pk__in=groups) | Q(sewing_group_id__in=groups)
+        ).select_related('bom', 'sewing_group', 'product_line').order_by('product_line__line_number', 'pk')
+    grouped = defaultdict(list)
+    for member in members:
+        root_id = member.sewing_group_id or member.pk
+        grouped[root_id].append(member)
+        by_id[member.pk] = dict(groups[root_id], id=member.pk)
+    rows = _tube_rows(list(by_id.values()), filters)
+    for root_id, products in grouped.items():
+        representative = rows[f"TUBE:{groups[root_id]['id']}"]
+        items = [rows[f'TUBE:{product.pk}'] for product in products]
+        representative.update(sewing_group_id=str(root_id), sewing_products=[sewing_product_summary(p) for p in products],
+            product_count=len(products), processing_count=sum(row['processing_count'] for row in items),
+            factory_names=sorted({name for row in items for name in row['factory_names']}))
+        representative['factory_count'] = len(representative['factory_names'])
+        amounts = [row['planned_amount'] for row in items]
+        representative['planned_amount'] = str(sum(Decimal(amount) for amount in amounts)) if all(
+            amount is not None for amount in amounts) else None
+        for field in ['dispatched_quantities', 'returned_quantities']:
+            quantities = defaultdict(Decimal)
+            for row in items:
+                for value in row[field]:
+                    quantities[value['unit']] += Decimal(value['quantity'])
+            representative[field] = _quantities(quantities)
+        states = {product.status for product in products}
+        if len(states) > 1:
+            representative.update(status='PROCESSING', status_display='加工中')
+        if any(row['receipt_state'] == 'RECORDED' for row in items):
+            representative['receipt_state'] = 'RECORDED'
+        summaries = [row['plan_summary'] for row in items]
+        targets = defaultdict(lambda: defaultdict(Decimal))
+        for summary in summaries:
+            for amount in summary['quantity_totals']:
+                for key in ('bom_quantity', 'planned_quantity', 'dispatched_quantity', 'received_quantity'):
+                    targets[amount['unit']][key] += Decimal(amount[key])
+        totals = [{'unit': unit, **{key: str(value) for key, value in values.items()}}
+                  for unit, values in sorted(targets.items())]
+        amount = totals[0] if len(totals) == 1 else {}
+        target = Decimal(amount.get('bom_quantity', 0))
+        covered = sum(Decimal(summary['bom_quantity']) * Decimal(str(summary['receipt_progress'])) for summary in summaries)
+        inputs = [{'unit': value['unit'], 'dispatched_quantity': value['quantity']} for value in representative['dispatched_quantities']]
+        representative['plan_summary'] = {'quantity_totals': totals, 'input_totals': inputs, 'dispatch_progress': None,
+            'receipt_progress': float(covered / target) if target else None,
+            'dispatched_quantity': inputs[0]['dispatched_quantity'] if len(inputs) == 1 else None,
+            **{key: amount.get(key) for key in ('bom_quantity', 'planned_quantity', 'received_quantity')}}
+    return rows
+
+
 def unified_order_rows(request, candidates, filters):
     originals = [row for row in candidates if row["record_type"] == "ORIGINAL"]
     regular_candidates = [row for row in originals if row["unified_access"] == "REGULAR"]
@@ -520,9 +597,13 @@ def unified_order_rows(request, candidates, filters):
             factory_remaining_quantity=order.handoff_pieces - order.returned_good_pieces,
         )
         all_rows[row["row_key"]] = row
-    all_rows.update(_tube_rows([row for row in candidates if row["record_type"] == "TUBE"], filters))
+    all_rows.update(_grouped_tube_rows(request, [row for row in candidates if row["record_type"] == "TUBE"], filters))
     if filters.get('warehouse_stage') == 'all':
         _warehouse_actions(request, all_rows)
+        for row in all_rows.values():
+            if row.get('sewing_products'):
+                row['warehouse_actions'] = sorted({action for member in row['sewing_products']
+                    for action in all_rows[f"TUBE:{member['id']}"]['warehouse_actions']})
     return [all_rows[f"{row['record_type']}:{row['id']}"] for row in candidates]
 
 

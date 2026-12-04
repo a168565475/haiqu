@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isAxiosError, isCancel } from 'axios'
 import { useIdentityOwnedStorage } from '@/composables/useIdentityOwnedStorage'
 import { ElMessage } from 'element-plus'
@@ -13,14 +13,15 @@ import { correctTubePlanRecord, dispatchTubePlan, fetchTubeOrder, fetchTubeSourc
 import { fetchTubeReceiptPreview } from '@/api/tubeReceipts'
 import type { TubeDetailLine, TubeOrderDetail, TubePieceSource, TubePlanDispatchBatch, TubePlanPendingAction, TubePlanRecordCorrectionDraft, TubeSourceContext, TubeSourceKind, TubeSourceRow } from '@/types/tubeOutsourcing'
 import type { TubeReceiptPreview } from '@/types/tubeReceipts'
-import { defaultOutsourcingReceiptWarehouse, isCuttingSource, isDirectSource, tubeMaterialColumn, tubeQuantityError, wholeTubeQuantity } from '@/utils/tubeOutsourcing'
+import { defaultOutsourcingReceiptWarehouse, isCuttingSource, isDirectSource, tubeMaterialColumn, tubeOrderStatusLabel, tubeQuantityError, wholeTubeQuantity } from '@/utils/tubeOutsourcing'
 import { formatOutsourcingMoney, outsourcingLineAmount, outsourcingPriceError } from '@/utils/outsourcingPrices'
 import { createClientUuid } from '@/utils/clientUuid'
 import { componentSourceColumns, materialSpecificationValue, plannedMaterialSpecification } from '@/utils/componentSourceColumns'
 import '@/styles/tubeOutsourcingDetail.scss'
 
-const props = withDefaults(defineProps<{ order: TubeOrderDetail; warehouse: boolean; entryAction?: string; blocked?: boolean; actionOnly?: boolean; readOnly?: boolean }>(), { actionOnly: false })
-const emit = defineEmits<{ updated: [order: TubeOrderDetail]; refresh: []; cancel: []; closed: [] }>()
+const props = withDefaults(defineProps<{ order: TubeOrderDetail; warehouse: boolean; entryAction?: string; blocked?: boolean; actionOnly?: boolean; readOnly?: boolean; groupMember?: boolean; groupEntry?: boolean; groupWarehouse?: string }>(), { actionOnly: false })
+const emit = defineEmits<{ updated: [order: TubeOrderDetail]; refresh: []; cancel: []; closed: []; warehouses: [rows: TubeReceiptPreview['warehouses'], preferred: string] }>()
+const EmbeddedEntry = defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() })
 const mode = ref<'' | 'DISPATCH' | 'RECEIPT'>('')
 const loading = ref(false), saving = ref(false), message = ref(''), storageError = ref(false)
 const checkingPending = ref(false)
@@ -98,6 +99,10 @@ const processorFactories = computed(() => [...new Map([...processorSources.value
 const entryRows = computed(() => processorDispatch.value
   ? entries.value.filter(row => processorSources.value.get(row.component)?.factory_id === sourceFactory.value)
   : splitPrinted.value ? entries.value.filter(row => !printedSources.value.has(row.component)) : entries.value)
+const hasDispatchQuantity = computed(() => mode.value === 'DISPATCH' && (
+  entryRows.value.some(row => Number(row.quantity) > 0)
+  || printedRows.value.some(({ row }) => Number(row.printedProcessor) > 0 || Object.values(row.printedStock).some(quantity => Number(quantity) > 0))
+))
 const unit = computed(() => partFlow.value ? props.order.output_unit || '各行单位' : cutting.value ? '套' : '支')
 const summary = computed(() => props.order.plan_summary)
 const locked = computed(() => !isCurrent() || props.order.id !== ownedOrderId || props.blocked || loading.value || checkingPending.value || saving.value || Boolean(pending.value) || storageError.value || correctionActive.value || quantityEditing.value)
@@ -152,6 +157,7 @@ const columns = computed(() => partFlow.value ? [
   { key: 'part_name', label: printPieces.value ? '裁片' : '部位', width: 160 }, { key: 'specification', label: '规格', width: 160 }, { key: 'unit', label: '单位', width: 70 },
   ...componentSourceColumns,
   { key: 'factory_name', label: '计划加工厂', width: 160 },
+  { key: 'expected_return_date', label: '预计回货日期', width: 125 },
   { key: 'bom_quantity', label: 'BOM需求', width: 120, num: true },
   { key: 'quantity', label: '目标数量', width: 120, num: true },
   ...(!props.order.sewing_inputs ? [{ key: 'dispatched_quantity', label: '累计实发', width: 120, num: true }] : []),
@@ -172,6 +178,7 @@ const columns = computed(() => partFlow.value ? [
   ...(cutting.value ? [{ key: 'fabric_color', label: '颜色', width: 90 }, { key: 'pieces_per_set', label: '每套片数', width: 90, num: true }] : []),
   ...(!cutting.value ? [{ key: 'thickness', label: '厚度 mm', width: 85 }, { key: 'spray_color', label: '喷塑颜色', width: 90 }] : []),
   { key: 'factory_name', label: '计划加工厂', width: 150 },
+  { key: 'expected_return_date', label: '预计回货日期', width: 125 },
   { key: 'bom_quantity', label: `BOM数量（${unit.value}）`, width: 120, num: true },
   { key: 'purchase_reference', label: `采购入库参考（${unit.value}）`, width: 150, num: true },
   { key: 'quantity', label: `计划数量（${unit.value}）`, width: 120, num: true },
@@ -510,7 +517,8 @@ async function open(kind: 'DISPATCH' | 'RECEIPT') {
       const defaultWarehouse = printPieces.value
         ? preview.warehouses.find(item => item.name === '裁剪布面仓')?.id
         : defaultOutsourcingReceiptWarehouse(preview.order.source_kind, preview.warehouses) ?? preview.warehouses[0]?.id
-      changeReceiptWarehouse(defaultWarehouse ?? '')
+      if (props.groupEntry) emit('warehouses', preview.warehouses, defaultWarehouse ?? '')
+      changeReceiptWarehouse(props.groupEntry ? props.groupWarehouse || defaultWarehouse || '' : defaultWarehouse ?? '')
       if (!preview.can_receive) message.value = preview.blockers.join('；') || '当前不能办理入库。'
     } catch (cause) { if (isCancel(cause)) return; if (isCurrent() && !disposed && sequence === requestSequence) message.value = errorText(cause, '入库选项读取失败。') }
     finally { if (isCurrent() && !disposed && sequence === requestSequence) loading.value = false }
@@ -850,46 +858,59 @@ function addDispatchMaterials(batches: TubePlanDispatchBatch[]) {
   return true
 }
 
-async function submit() {
-  if (!storageAvailable()) return
-  if (locked.value || !mode.value || (mode.value === 'DISPATCH' ? !canDispatch.value : !canReceive.value)) return
+function prepareEntry() {
+  if (locked.value || !mode.value || (mode.value === 'DISPATCH' ? !canDispatch.value : !canReceive.value)) {
+    return { error: '产品的收发资料尚未就绪，请重新核对。' }
+  }
   message.value = ''; quantityIssueRow.value = ''
   const positive = entryRows.value.filter(row => Number(row.quantity) > 0)
-  if (!date.value) { message.value = '请填写本次实际日期。'; return }
-  if (processorDispatch.value && !sourceFactory.value) { message.value = '请选择来源丝印厂。'; return }
   const invalid = entryRows.value.find(row => row.quantity.trim() && wholeTubeQuantity(row.quantity) === null)
-  if (invalid) { showQuantityIssue(invalid.id, '实际数量须为非负整数。'); return }
-  const batches = mode.value === 'DISPATCH' ? dispatchBatches(positive) : []
-  if (batches === null) return
-  if (!(mode.value === 'DISPATCH' ? batches.length : positive.length)) {
+  if (invalid) { showQuantityIssue(invalid.id, '实际数量须为非负整数。'); return { error: message.value } }
+  if (mode.value === 'DISPATCH') {
+    if (processorDispatch.value && !sourceFactory.value && (!props.groupEntry || positive.length)) return { error: '请选择来源丝印厂。' }
+    const batches = dispatchBatches(positive)
+    return batches ? { batches } : { error: message.value }
+  }
+  if (positive.length && (!receiptPreview.value?.can_receive || !warehouseId.value)) return { error: '请核对入库权限并选择目标仓库。' }
+  for (const row of positive) {
+    if (printPieces.value && Number(row.quantity) > processorRemaining(row.id)) return { error: row.name + '：本次回仓不能超过丝印厂待交数量 ' + number(processorRemaining(row.id)) + ' ' + entryUnit(row.id) + '。' }
+    if (!receiptZones.value.some(item => item.id === row.zone)) return { error: row.name + '：请选择入库库区。' }
+  }
+  return { lines: positive.map(row => ({ order_line_id: row.id, received_quantity: row.quantity.trim(), zone_id: row.zone })) }
+}
+defineExpose({ prepareEntry, hasDispatchQuantity })
+watch(() => props.groupWarehouse, value => {
+  if (props.groupEntry && receiptPreview.value && value !== warehouseId.value) changeReceiptWarehouse(value || '')
+})
+
+async function submit() {
+  if (props.groupEntry || !storageAvailable() || locked.value || !mode.value) return
+  if (!date.value) { message.value = '请填写本次实际日期。'; return }
+  const draft = prepareEntry()
+  if (draft.error !== undefined) { message.value = draft.error; return }
+  if (!(draft.batches?.length || draft.lines?.length)) {
     const first = tubeDispatch.value ? entries.value.find(row => dispatchRemaining(row.id) > 0) || entries.value[0] : undefined
     showQuantityIssue(first?.id, tubeDispatch.value ? '请在「本次外发」填写实际发出的支数。' : '请至少填写一个部件的实际数量。')
     return
   }
   let action: TubePlanPendingAction
-  if (mode.value === 'DISPATCH') {
-    if (!addDispatchMaterials(batches)) return
+  if (draft.batches) {
+    if (!addDispatchMaterials(draft.batches)) return
     action = { kind: 'DISPATCH', order_id: props.order.id, etag: props.order.etag, payload: {
       client_request_id: createClientUuid(), actual_dispatch_date: date.value, remark: remark.value.trim(),
-      ...(batches.length === 1 ? batches[0]! : { batches }),
+      ...(draft.batches.length === 1 ? draft.batches[0]! : { batches: draft.batches }),
     } }
   } else {
-    if (!receiptPreview.value?.can_receive || !warehouseId.value) { message.value = '请核对入库权限并选择目标仓库。'; return }
-    for (const row of positive) {
-      if (printPieces.value && Number(row.quantity) > processorRemaining(row.id)) {
-        message.value = `${row.name}：本次回仓不能超过丝印厂待交数量 ${number(processorRemaining(row.id))} ${entryUnit(row.id)}。`; return
-      }
-      if (!receiptZones.value.some(item => item.id === row.zone)) { message.value = `${row.name}：请选择入库库区。`; return }
-    }
     action = { kind: 'RECEIPT', order_id: props.order.id, etag: props.order.etag, payload: {
       client_request_id: createClientUuid(), receipt_date: date.value, warehouse_id: warehouseId.value, remark: remark.value.trim(),
-      lines: positive.map(row => ({ order_line_id: row.id, received_quantity: row.quantity.trim(), zone_id: row.zone })),
+      lines: draft.lines!,
     } }
   }
   await persistAction(action)
 }
 onMounted(async () => {
-  if (props.readOnly) return
+  if (props.groupEntry) { await open(requestedMode.value); return }
+  if (props.readOnly || props.groupMember) return
   if (!storageAvailable()) return
   try {
     const raw = owned.read(); pendingRaw = raw
@@ -950,8 +971,17 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
     <ElAlert v-if="storageError" :title="storageReason" type="warning" :closable="false" />
     <ElAlert v-if="message && !mode" :title="message" type="warning" :closable="false" />
     <section class="panel">
-      <div class="section-heading"><h2>{{ order.product_name }} · {{ order.craft_name }}</h2><div><ElButton v-if="!readOnly && !printPieces && !warehouse && order.permissions.can_edit_quantity === true" :disabled="!canEditQuantity" @click="openQuantityEditor">{{ partFlow ? '编辑计划数量与单价' : '编辑计划数量' }}</ElButton><ElButton v-if="!readOnly && !warehouse && order.permissions.can_cancel" :disabled="locked" @click="!identityBlocked && emit('cancel')">取消委外总单</ElButton><ElButton :icon="Refresh" :disabled="locked" @click="!identityBlocked && emit('refresh')">刷新</ElButton></div></div>
-      <div class="plan-context"><span>生产任务 <strong>{{ order.task_number || '—' }}</strong></span><span>外发单号 {{ order.order_number }}</span><span>计划发出 {{ order.planned_dispatch_date }}</span><span>预计回货 {{ order.expected_return_date }}</span></div>
+      <div class="section-heading">
+        <h2>{{ [order.product_name, order.craft_name].join(' · ') }}</h2>
+        <div :class="{ 'group-plan-actions': groupMember }">
+          <slot name="product-select" />
+          <ElButton v-if="!readOnly && !printPieces && !warehouse && order.permissions.can_edit_quantity === true" :disabled="!canEditQuantity" @click="openQuantityEditor">{{ partFlow ? '编辑计划数量与单价' : '编辑计划数量' }}</ElButton>
+          <slot v-if="groupMember" name="group-actions" />
+          <ElButton v-else-if="!readOnly && !warehouse && order.permissions.can_cancel" :disabled="locked" @click="!identityBlocked && emit('cancel')">取消委外总单</ElButton>
+          <ElButton :icon="Refresh" :disabled="locked" @click="!identityBlocked && emit('refresh')">刷新</ElButton>
+        </div>
+      </div>
+      <div class="plan-context"><span>生产任务 <strong>{{ order.task_number || '—' }}</strong></span><span>外发单号 {{ order.order_number }}</span><span>计划发出 {{ order.planned_dispatch_date }}</span><span>预计回货 {{ order.expected_return_date }}</span><span v-if="groupMember">产品状态 <strong>{{ tubeOrderStatusLabel(order.status, true) }}</strong></span></div>
       <div v-if="partFlow" class="plan-summary">
         <div><span>BOM需求</span><strong>{{ totalText('bom_quantity') }}</strong></div>
         <div><span>{{ printPieces ? '应印裁片' : '目标部位' }}</span><strong>{{ totalText('planned_quantity') }}</strong></div>
@@ -973,15 +1003,16 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
     <section v-if="!warehouse && order.internal_sewing_parts?.length" class="panel">
       <div class="section-heading"><h2>本厂车缝部位</h2><span class="muted">本厂单价仅作记录</span></div>
       <TubeOutsourcingDetailTable class="plan-parts-table" :columns="columns" :rows="order.internal_sewing_parts" row-key="component_identity">
+        <template #cell-expected_return_date="{ row }">{{ row.expected_return_date || order.expected_return_date }}</template>
         <template #cell-part_name="{ row }"><ProcessingMaterialDetails :materials="row">{{ row.part_name }}</ProcessingMaterialDetails></template>
         <template v-for="column in componentSourceColumns" :key="column.key" #[`cell-${column.key}`]="{ row }"><ComponentSourceMaterials :sources="row.component_source_materials" :field="column.sourceField" /></template>
         <template #cell-specification="{ row }">{{ row.specification || '—' }}</template>
         <template #cell-unit_price="{ row }">{{ formatOutsourcingMoney(row.unit_price) }} 元/{{ row.unit }}</template>
       </TubeOutsourcingDetailTable>
     </section>
-    <section class="panel"><div class="section-heading"><h2>{{ printPieces ? '丝印裁片' : order.sewing_inputs ? '委外部位' : '委外部件' }}</h2><span class="muted">按 BOM 数量计算进度，实际数量如实累计</span></div><TubeOutsourcingDetailTable class="plan-parts-table" :columns="columns" :rows="order.lines"><template #cell-purchase_reference="{ row }"><span :title="row.purchase_reference?.conversion_note">{{ quantityReferenceKnown(row) ? number(row.purchase_reference?.quantity) : '—' }}</span></template><template v-for="column in componentSourceColumns" :key="column.key" #[`cell-${column.key}`]="{ row }"><ComponentSourceMaterials :sources="row.component_source_materials" :field="column.sourceField" /></template><template #cell-part_name="{ row }"><ProcessingMaterialDetails :materials="row">{{ row.part_name }}</ProcessingMaterialDetails></template><template #cell-shape="{ row }">{{ tubeMaterialColumn(row, 'shape') }}</template><template #cell-thickness="{ row }">{{ tubeMaterialColumn(row, 'thickness') }}</template><template #cell-spray_color="{ row }">{{ tubeMaterialColumn(row, 'spray_color') }}</template><template #cell-unit_area_sqm="{ row }">{{ formatOutsourcingMoney(row.unit_area_sqm, '—') }}</template><template #cell-line_area_sqm="{ row }">{{ formatOutsourcingMoney(row.line_area_sqm, '—') }}</template><template #cell-price_unit="{ row }">{{ row.price_unit === 'SQUARE_METER' ? '按㎡' : '按支' }}</template><template #cell-unit_price="{ row }">{{ formatOutsourcingMoney(row.unit_price) }}<template v-if="partFlow"> 元/{{ row.unit }}</template><template v-else-if="!cutting"> 元/{{ row.price_unit === 'SQUARE_METER' ? '㎡' : '支' }}</template></template><template #cell-planned_amount="{ row }">{{ formatOutsourcingMoney(row.planned_amount) }}</template><template #cell-received_amount="{ row }">{{ formatOutsourcingMoney(row.received_amount) }}<small v-if="row.has_unknown_receipt_amount"> + 未知</small></template></TubeOutsourcingDetailTable><div v-if="partFlow && order.planned_materials?.length" class="planned-materials"><h3>计划附带辅料</h3><div class="tube-detail-table-wrap"><table class="tube-detail-table planned-material-table"><thead><tr><th>辅料</th><th>规格</th><th>材质</th><th>颜色</th><th>数量</th><th>单位</th><th>加工厂</th></tr></thead><tbody><tr v-for="material in order.planned_materials" :key="`${material.bom_line_id}:${material.factory_id}`"><td><ProcessingMaterialDetails :materials="{ input_material_selection_snapshot: material.material_selection_snapshot }">{{ material.name }}</ProcessingMaterialDetails></td><td>{{ plannedMaterialSpecification(material) }}</td><td>{{ material.material || material.material_selection_snapshot?.attributes?.material || '—' }}</td><td>{{ material.color || material.material_selection_snapshot?.attributes?.color || '—' }}</td><td class="num">{{ number(material.quantity) }}</td><td>{{ material.unit }}</td><td>{{ material.factory_name || '—' }}</td></tr></tbody></table></div><p class="muted">每次实际发货时填写本次数量。</p></div><p v-else-if="cutting && order.planned_materials?.length" class="muted">计划附带辅料：<template v-for="(material, index) in order.planned_materials" :key="material.bom_line_id">{{ index ? '、' : '' }}<ProcessingMaterialDetails :materials="{ input_material_selection_snapshot: material.material_selection_snapshot }">{{ material.name }}</ProcessingMaterialDetails> {{ number(material.quantity) }} {{ material.unit }}</template>；每次实际发货时填写本次数量。</p><p class="muted">{{ order.remark || '无备注' }}</p></section>
+    <section class="panel"><div class="section-heading"><h2>{{ printPieces ? '丝印裁片' : order.sewing_inputs ? '委外部位' : '委外部件' }}</h2><span class="muted">按 BOM 数量计算进度，实际数量如实累计</span></div><TubeOutsourcingDetailTable class="plan-parts-table" :columns="columns" :rows="order.lines"><template #cell-expected_return_date="{ row }">{{ row.expected_return_date || order.expected_return_date }}</template><template #cell-purchase_reference="{ row }"><span :title="row.purchase_reference?.conversion_note">{{ quantityReferenceKnown(row) ? number(row.purchase_reference?.quantity) : '—' }}</span></template><template v-for="column in componentSourceColumns" :key="column.key" #[`cell-${column.key}`]="{ row }"><ComponentSourceMaterials :sources="row.component_source_materials" :field="column.sourceField" /></template><template #cell-part_name="{ row }"><ProcessingMaterialDetails :materials="row">{{ row.part_name }}</ProcessingMaterialDetails></template><template #cell-shape="{ row }">{{ tubeMaterialColumn(row, 'shape') }}</template><template #cell-thickness="{ row }">{{ tubeMaterialColumn(row, 'thickness') }}</template><template #cell-spray_color="{ row }">{{ tubeMaterialColumn(row, 'spray_color') }}</template><template #cell-unit_area_sqm="{ row }">{{ formatOutsourcingMoney(row.unit_area_sqm, '—') }}</template><template #cell-line_area_sqm="{ row }">{{ formatOutsourcingMoney(row.line_area_sqm, '—') }}</template><template #cell-price_unit="{ row }">{{ row.price_unit === 'SQUARE_METER' ? '按㎡' : '按支' }}</template><template #cell-unit_price="{ row }">{{ formatOutsourcingMoney(row.unit_price) }}<template v-if="partFlow"> 元/{{ row.unit }}</template><template v-else-if="!cutting"> 元/{{ row.price_unit === 'SQUARE_METER' ? '㎡' : '支' }}</template></template><template #cell-planned_amount="{ row }">{{ formatOutsourcingMoney(row.planned_amount) }}</template><template #cell-received_amount="{ row }">{{ formatOutsourcingMoney(row.received_amount) }}<small v-if="row.has_unknown_receipt_amount"> + 未知</small></template></TubeOutsourcingDetailTable><div v-if="partFlow && order.planned_materials?.length" class="planned-materials"><h3>计划附带辅料</h3><div class="tube-detail-table-wrap"><table class="tube-detail-table planned-material-table"><thead><tr><th>辅料</th><th>规格</th><th>材质</th><th>颜色</th><th>数量</th><th>单位</th><th>加工厂</th></tr></thead><tbody><tr v-for="material in order.planned_materials" :key="`${material.bom_line_id}:${material.factory_id}`"><td><ProcessingMaterialDetails :materials="{ input_material_selection_snapshot: material.material_selection_snapshot }">{{ material.name }}</ProcessingMaterialDetails></td><td>{{ plannedMaterialSpecification(material) }}</td><td>{{ material.material || material.material_selection_snapshot?.attributes?.material || '—' }}</td><td>{{ material.color || material.material_selection_snapshot?.attributes?.color || '—' }}</td><td class="num">{{ number(material.quantity) }}</td><td>{{ material.unit }}</td><td>{{ material.factory_name || '—' }}</td></tr></tbody></table></div><p class="muted">每次实际发货时填写本次数量。</p></div><p v-else-if="cutting && order.planned_materials?.length" class="muted">计划附带辅料：<template v-for="(material, index) in order.planned_materials" :key="material.bom_line_id">{{ index ? '、' : '' }}<ProcessingMaterialDetails :materials="{ input_material_selection_snapshot: material.material_selection_snapshot }">{{ material.name }}</ProcessingMaterialDetails> {{ number(material.quantity) }} {{ material.unit }}</template>；每次实际发货时填写本次数量。</p><p class="muted">{{ order.remark || '无备注' }}</p></section>
     <section v-if="order.sewing_inputs" class="panel"><h2>裁片投入</h2><p class="muted">各裁片按各行单位记录，可分批发出、补发；回货按部位记录。</p><div class="tube-detail-table-wrap"><table class="tube-detail-table plan-input-table"><thead><tr><th>部位</th><th>裁片</th><th>规格</th><th v-for="column in componentSourceColumns" :key="column.key" :style="{ width: `${column.width}px` }">{{ column.label }}</th><th>单位</th><th>每部位数量</th><th>目标对应数量</th><th>累计已发数量</th></tr></thead><tbody><tr v-for="piece in order.inputs" :key="piece.component_identity"><td>{{ piece.parent_name }}</td><td><ProcessingMaterialDetails :materials="piece">{{ piece.part_name }}</ProcessingMaterialDetails></td><td>{{ piece.specification || '—' }}</td><td v-for="column in componentSourceColumns" :key="column.key"><ComponentSourceMaterials :sources="piece.component_source_materials" :field="column.sourceField" /></td><td>{{ piece.unit }}</td><td>{{ number(piece.pieces_per_part) }}</td><td>{{ number(piece.target_quantity) }}</td><td>{{ number(piece.dispatched_quantity) }}</td></tr></tbody></table></div></section>
-    <TubeOutsourcingPlanRecords ref="records" :order="order" :warehouse="warehouse" :print-tracking="readOnly" :blocked="Boolean(blocked || identityBlocked || mode || quantityEditing)"
+    <TubeOutsourcingPlanRecords v-if="!groupMember" ref="records" :order="order" :warehouse="warehouse" :print-tracking="readOnly" :blocked="Boolean(blocked || identityBlocked || mode || quantityEditing)"
       :busy="saving || checkingPending" :pending="pending?.kind === 'CORRECTION'" :write-blocked="Boolean(storageError || loading || (pending && pending.kind !== 'CORRECTION'))"
       :request-conflict="pending?.kind === 'CORRECTION' && pending.request_conflict"
       :message="correctionActive || pending?.kind === 'CORRECTION' ? message : ''" :refresh-required="correctionRefreshRequired"
@@ -1006,8 +1037,8 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
     </TubeOutsourcingDetailTable>
     <template #footer><ElButton :disabled="saving" @click="closeQuantityEditor">关闭</ElButton><ElButton v-if="quantityError || quantityRefreshRequired" :disabled="loading || saving || identityBlocked || blocked" @click="loadQuantityEditor">重新加载</ElButton><ElButton type="primary" :disabled="quantityLocked" :loading="saving" @click="saveQuantity">{{ partFlow ? '保存数量与单价' : '保存数量' }}</ElButton></template>
   </AppWindowDialog>
-  <AppWindowDialog :model-value="actionOnly || Boolean(mode)" :title="pending?.kind === 'CORRECTION' ? '收发记录更正核对' : dialogMode === 'DISPATCH' ? '材料发出' : '外发入库'" :fullscreen="pending?.kind !== 'CORRECTION'" :width="1800" class="tube-outsourcing-detail-dialog plan-action-dialog" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" @update:model-value="close">
-    <p><template v-if="dialogMode === 'RECEIPT'"><strong>生产任务单号 {{ order.task_number || '—' }}</strong> · </template><template v-else-if="tubeDispatch"><strong>生产任务单号 {{ order.task_order_number || order.task_number }}</strong> · </template>{{ order.order_number }} · {{ order.product_name }} · {{ order.craft_name }}</p>
+  <component :is="groupEntry ? EmbeddedEntry : AppWindowDialog" :model-value="actionOnly || Boolean(mode)" :title="pending?.kind === 'CORRECTION' ? '收发记录更正核对' : dialogMode === 'DISPATCH' ? '材料发出' : '外发入库'" :fullscreen="pending?.kind !== 'CORRECTION'" :width="1800" class="tube-outsourcing-detail-dialog plan-action-dialog" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" @update:model-value="close">
+    <p v-if="!groupEntry"><template v-if="dialogMode === 'RECEIPT'"><strong>生产任务单号 {{ order.task_number || '—' }}</strong> · </template><template v-else-if="tubeDispatch"><strong>生产任务单号 {{ order.task_order_number || order.task_number }}</strong> · </template>{{ order.order_number }} · {{ order.product_name }} · {{ order.craft_name }}</p>
     <ElAlert v-if="identityBlocked" title="身份尚未核验或已变化，已暂停本页操作。请核验身份后重新打开本页。" type="warning" :closable="false" />
     <ElAlert v-if="storageError" :title="storageReason" type="warning" :closable="false" />
     <ElAlert v-if="blocked" title="正在核对委外总单，请稍候。" type="info" :closable="false" />
@@ -1015,8 +1046,8 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
     <p v-if="pending?.kind === 'CORRECTION'">待核对：{{ pending.payload.record_kind === 'DISPATCH' ? '外发' : '入库' }}记录{{ pending.payload.operation === 'DELETE' ? '整次删除' : '调整' }}。请先核对原请求，再办理新的收发。</p>
     <div v-if="!mode" class="plan-action-status"><p>{{ actionUnavailable }}</p></div>
     <template v-else>
-      <div class="plan-fields">
-        <label class="form-field"><span>{{ mode === 'DISPATCH' ? '实际发出日期' : '入库日期' }}</span><ElDatePicker v-model="date" type="date" value-format="YYYY-MM-DD" :disabled="locked" :aria-label="mode === 'DISPATCH' ? '实际发出日期' : '入库日期'" /></label>
+      <div v-if="!groupEntry || (mode === 'DISPATCH' && !perLineSources)" class="plan-fields">
+        <label v-if="!groupEntry" class="form-field"><span>{{ mode === 'DISPATCH' ? '实际发出日期' : '入库日期' }}</span><ElDatePicker v-model="date" type="date" value-format="YYYY-MM-DD" :disabled="locked" :aria-label="mode === 'DISPATCH' ? '实际发出日期' : '入库日期'" /></label>
         <template v-if="mode === 'DISPATCH' && !perLineSources">
           <div v-if="tubeDispatch" class="form-field">
             <span>实际材料来源</span>
@@ -1036,7 +1067,7 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
           <label v-if="processorDispatch" class="form-field"><span>来源丝印厂</span><ElSelect v-model="sourceFactory" :disabled="locked" aria-label="来源丝印厂" placeholder="选择来源丝印厂" no-data-text="暂无待交裁片"><ElOption v-for="[id, name] in processorFactories" :key="id" :value="id" :label="name" /></ElSelect></label>
           <label v-if="!direct && (!splitPrinted || entryRows.length)" class="form-field"><span>实际来源库区</span><ElSelect v-model="zone" :disabled="locked" aria-label="实际来源库区" :placeholder="tubeDispatch ? '请选择实际取货库区' : undefined" @change="loadSource"><ElOption v-for="item in sourceZones" :key="item.id" :value="item.id" :label="`${item.warehouse_name} / ${item.name}`" /></ElSelect></label>
         </template>
-        <label v-else-if="mode === 'RECEIPT'" class="form-field"><span>入库仓库</span><ElSelect :model-value="warehouseId" :disabled="locked" aria-label="入库仓库" @update:model-value="changeReceiptWarehouse"><ElOption v-for="item in receiptPreview?.warehouses || []" :key="item.id" :value="item.id" :label="item.name" /></ElSelect></label>
+        <label v-else-if="!groupEntry && mode === 'RECEIPT'" class="form-field"><span>入库仓库</span><ElSelect :model-value="warehouseId" :disabled="locked" aria-label="入库仓库" @update:model-value="changeReceiptWarehouse"><ElOption v-for="item in receiptPreview?.warehouses || []" :key="item.id" :value="item.id" :label="item.name" /></ElSelect></label>
       </div>
       <h3 v-if="splitPrinted && entryRows.length">普通裁片</h3>
       <div v-if="partFlow && (!splitPrinted || entryRows.length)" v-loading="loading" class="tube-detail-table-wrap"><table class="tube-detail-table plan-entry-table plan-entry-table--parts">
@@ -1139,7 +1170,7 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
         </div>
       </section>
       <p v-if="!perLineSources" class="muted">{{ splitPrinted ? '入库发出与加工点发出合计不能超过本行剩余待发量。' : processorDispatch ? '按丝印厂直接交给目的车缝厂的实际数量登记。' : printPieces && mode === 'RECEIPT' ? '本次收回的裁片将标记为「已丝印」。' : printPieces && mode === 'DISPATCH' ? '可外发数量取当前来源可用量和本单剩余待发量中的较小值。' : mode === 'DISPATCH' ? '可外发多少 = 总单目标数量 - 已外发数量；本次外发不能超过可外发数量，库存来源还需满足实际库存。' : '按实际回货数量填写本次收到的部件，其余留空或填0。加工厂按总单计划显示，回货不匹配外发批次。' }}</p>
-      <template v-if="mode === 'DISPATCH' && cutting && materialEntries.length"><h3>本次附带辅料（选填）</h3><div class="tube-detail-table-wrap"><table class="tube-detail-table plan-entry-table plan-material-table" :class="{ 'plan-material-table--parts': partFlow }"><thead><tr><th>辅料</th><template v-if="partFlow"><th>规格</th><th>材质</th><th>颜色</th><th>单位</th></template><th class="num">可外发多少</th><th class="num">已外发</th><th class="num">本次数量</th><th>加工厂</th><th>来源库区</th></tr></thead><tbody><tr v-for="row in materialEntries" :key="row.id">
+      <template v-if="!groupEntry && mode === 'DISPATCH' && cutting && materialEntries.length"><h3>本次附带辅料（选填）</h3><div class="tube-detail-table-wrap"><table class="tube-detail-table plan-entry-table plan-material-table" :class="{ 'plan-material-table--parts': partFlow }"><thead><tr><th>辅料</th><template v-if="partFlow"><th>规格</th><th>材质</th><th>颜色</th><th>单位</th></template><th class="num">可外发多少</th><th class="num">已外发</th><th class="num">本次数量</th><th>加工厂</th><th>来源库区</th></tr></thead><tbody><tr v-for="row in materialEntries" :key="row.id">
         <td><ProcessingMaterialDetails :materials="{ input_material_selection_snapshot: materialSource(row.id)?.material_selection_snapshot }">{{ row.name }}</ProcessingMaterialDetails><span v-if="row.externalSupply">（外供）</span></td><template v-if="partFlow"><td>{{ materialSpecificationValue(materialSource(row.id) || {}) }}</td><td>{{ materialSource(row.id)?.material || '—' }}</td><td>{{ materialSource(row.id)?.color || '—' }}</td><td>{{ materialSource(row.id)?.unit || '—' }}</td></template>
         <td v-if="row.externalSupply" colspan="5" class="num">—</td>
         <template v-else>
@@ -1148,15 +1179,16 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
         <td><ElSelect v-model="row.zone" :disabled="locked || !row.factory" :aria-label="`${row.name}辅料库区`"><ElOption v-for="item in context?.material_rows?.find(item => item.bom_line_id === row.id)?.zones || []" :key="item.zone_id" :value="item.zone_id" :label="`${item.warehouse_name} / ${item.zone_name}（${item.available_quantity}）`" /></ElSelect></td>
         </template>
       </tr></tbody></table></div></template>
-      <label class="form-field"><span>备注（选填）</span><ElInput v-model="remark" type="textarea" :rows="2" :disabled="locked" maxlength="2000" aria-label="本次备注" /></label>
+      <label v-if="!groupEntry" class="form-field"><span>备注（选填）</span><ElInput v-model="remark" type="textarea" :rows="2" :disabled="locked" maxlength="2000" aria-label="本次备注" /></label>
     </template>
     <template #footer><ElButton :disabled="saving" @click="close">关闭</ElButton><ElButton v-if="!pending && ((message && !quantityIssueRow) || !mode)" :disabled="saving || loading || checkingPending" @click="reloadAction">重新加载</ElButton><template v-if="pending"><ElButton type="primary" :loading="saving || checkingPending" :disabled="storageError || identityBlocked || blocked || loading || checkingPending" @click="pending.kind === 'CORRECTION' ? checkCorrection() : postPending()">核对本次提交</ElButton><ElButton v-if="pending.kind === 'CORRECTION' && !pending.request_conflict" :disabled="saving || checkingPending || storageError || identityBlocked || blocked" @click="postPending">按原请求重试</ElButton></template><ElButton v-else-if="mode" type="primary" :disabled="locked || (tubeDispatch && !perLineSources && !context?.ready)" @click="submit">{{ mode === 'DISPATCH' ? '确认材料发出' : '确认入库' }}</ElButton></template>
-  </AppWindowDialog>
+  </component>
 </template>
 
 <style scoped lang="scss">
 .plan-detail { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; }
 .plan-detail > .panel { flex-shrink: 0; }
+.group-plan-actions { display: flex; flex: auto; align-items: center; justify-content: flex-end; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 8px; }
 .plan-context { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 12px 0; color: var(--erp-color-text-secondary); }
 .printed-stock { display: grid; justify-items: start; gap: 2px; }
 .print-stock-options { margin-top: 4px; justify-items: center; }
@@ -1170,8 +1202,6 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
 .plan-summary > div { display: flex; flex-direction: column; gap: 6px; }
 .plan-summary span, .plan-summary small { color: var(--erp-color-text-secondary); }
 .plan-summary strong { font-size: 22px; color: var(--erp-color-brand); }
-.plan-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 14px 0; }
-.plan-fields :deep(.el-date-editor) { width: 100%; }
 .plan-dispatch-source { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 28px; }
 .plan-quantity-issue { margin: 4px 0 0; text-align: left; color: var(--erp-color-danger); font-size: 12px; }
 .plan-entry-table [data-quantity-issue] :deep(.el-input__wrapper) { box-shadow: 0 0 0 1px var(--erp-color-danger) inset; }
@@ -1188,5 +1218,10 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
 .plan-material-table { min-width: 640px; }
 .plan-material-table--parts { min-width: 1080px; }
 .plan-action-status { min-height: 96px; padding: 16px 0; }
-@media(max-width:900px) { .plan-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }.plan-fields { grid-template-columns: 1fr; } }
+@media(max-width:900px) { .plan-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+<style>
+.plan-action-dialog .plan-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 14px 0; }
+.plan-action-dialog .plan-fields .el-date-editor { width: 100%; }
+@media(max-width:900px) { .plan-action-dialog .plan-fields { grid-template-columns: 1fr; } }
 </style>

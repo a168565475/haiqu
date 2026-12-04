@@ -1,4 +1,5 @@
 import type { TubeSourceKind, TubeSourceRow } from '@/types/tubeOutsourcing'
+import type { SewingPlanMember } from '@/types/sewingPlanOperations'
 import type { TubeReceiptPreview } from '@/types/tubeReceipts'
 import type { ProcessingMaterialPair } from '@/types/processingMaterial'
 
@@ -9,6 +10,15 @@ export function tubeMaterialColumn(row: ProcessingMaterialPair & { thickness?: s
     ? (output?.processing_stage === 'POWDER_COATING' ? output.attributes?.color : undefined) || row.spray_color
     : output?.attributes?.[key] || input?.attributes?.[key] || (key === 'thickness' ? row.thickness : undefined)
   return value == null || value === '' ? '—' : String(value)
+}
+
+const stateLabels: Record<string, string> = { PENDING_DISPATCH: '待外发', PROCESSING: '加工中', CANCELLED: '已取消', COMPLETED: '已结束' }
+export function tubeOrderStatusLabel(status: string, isPlan?: boolean) {
+  return isPlan && status === 'COMPLETED' ? '入库达标' : stateLabels[status] || '—'
+}
+
+export function sewingMemberLabel(product: SewingPlanMember) {
+  return `${product.product_name} · ${product.product_color_display || '颜色未填'}`
 }
 
 export const tubeSourceLabels: Record<TubeSourceKind, string> = {

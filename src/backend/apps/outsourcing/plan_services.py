@@ -84,7 +84,51 @@ def create_plan(*, data, request, permission=CREATE_PERMISSION):
             raise PermissionDenied('请选择对应的委外建单入口。')
         if not existing.is_plan or existing.request_payload_hash != payload_hash:
             raise Conflict('相同提交标识已用于不同委外内容。')
+        if 'products' in data:
+            for member in existing.sewing_members.all():
+                require_saved_order_access(request, member, permission)
         return existing, False
+    latest_return = max(line.get('expected_return_date', data['expected_return_date'])
+        for product in data.get('products', [data]) for line in product['lines'])
+    if 'products' in data:
+        if permission != CREATE_PERMISSION:
+            raise PermissionDenied('多产品总单仅可由车缝建单入口创建。')
+        return _create_sewing_group(data, request, payload_hash, latest_return), True
+    return _create_plan_product(data, request, permission, payload_hash, latest_return), True
+
+
+def _create_sewing_group(data, request, payload_hash, latest_return):
+    products = data['products']
+    header = {key: value for key, value in data.items() if key != 'products'}
+    entries = [{**header, **product} for product in products]
+    targets = [_plan_product(request, entry, CREATE_PERMISSION) for entry in entries]
+    if any(craft.outsourcing_code != 'SEWING' for _, _, craft in targets):
+        raise ValidationError({'craft_id': '多产品总单仅支持车缝工艺。'})
+    if len({line.production_task_id for line, _, _ in targets}) != 1:
+        raise ValidationError({'products': '多产品车缝总单只能选择同一生产任务下的产品。'})
+    for index in sorted(range(len(targets)), key=lambda i: targets[i][0].pk):
+        lock_source_product(targets[index][0].pk, entries[index]['source_kind'])
+    group = None
+    external_plan = None
+    for entry in entries:
+        if group:
+            entry['client_request_id'] = uuid4()
+        try:
+            plan = _create_plan_product(entry, request, CREATE_PERMISSION, payload_hash, latest_return, group=group, notify=False)
+        except Conflict as exc:
+            exc.api_error_code = 'SEWING_GROUP_PRODUCT_CONFLICT'
+            exc.error_meta = {'schedule_product_id': str(entry['schedule_product_id'])}
+            raise
+        group = group or plan
+        if plan.source_snapshot.get('sewing_part_assignments', {}).get('has_external', True):
+            external_plan = external_plan or plan
+    if external_plan:
+        from apps.wecom.workshop_notifications import outsourcing_created
+        outsourcing_created(external_plan, request.employee, tube=True)
+    return group
+
+
+def _create_plan_product(data, request, permission, payload_hash, latest_return, *, group=None, notify=True):
     line, product, craft = _plan_product(request, data, permission)
     lock_source_product(line.pk, data['source_kind'])
     boms = list(Bom.objects.filter(product_line=line, archived_at__isnull=True)
@@ -167,6 +211,10 @@ def create_plan(*, data, request, permission=CREATE_PERMISSION):
         price_unit = entered.get('price_unit', PriceUnit.PIECE)
         if context.get('part_flow') and price_unit != PriceUnit.PIECE:
             raise ValidationError({'lines': '部位须按各自单位填写单价，按实际回货数量计费。'})
+        # 表头展示整单最晚交期。其余沿用原统一日期的行须保留原日期。
+        line_return = entered.get('expected_return_date')
+        if line_return is None and data['expected_return_date'] != latest_return:
+            line_return = data['expected_return_date']
         if entered['factory_id'] == own_factory_id:
             required = int(Decimal(row['order_required']))
             if entered['quantity'] != required:
@@ -175,6 +223,7 @@ def create_plan(*, data, request, permission=CREATE_PERMISSION):
                 'component_identity': row['component_identity'], 'bom_line_id': row['bom_line_id'],
                 'part_name': row['part_name'], 'unit': row['unit'], 'quantity': required,
                 'factory_id': str(own_factory_id), 'factory_name': snapshot['factory_name'],
+                **({'expected_return_date': str(line_return)} if line_return else {}),
                 'unit_price': str(entered['unit_price']),
             })
             continue
@@ -187,6 +236,7 @@ def create_plan(*, data, request, permission=CREATE_PERMISSION):
         lines.append(TubeOutsourcingLine(bom_line_id=row['bom_line_id'], component_identity=entered['component_identity'],
             **processing_line_fields(bom_line=bom_line, row=row, craft=craft),
             factory_id=entered['factory_id'], quantity=entered['quantity'], price_unit=price_unit,
+            expected_return_date=line_return,
             unit_area_sqm=unit_area, unit_price=entered.get('unit_price'),
             stock_quantity=None, input_identity=_json(row['input_identity']), snapshot=_json(snapshot)))
     if context.get('sewing_inputs'):
@@ -195,10 +245,10 @@ def create_plan(*, data, request, permission=CREATE_PERMISSION):
         if internal_parts and not product.crafts.filter(removed_at__isnull=True, craft_type_snapshot='INTERNAL',
                                                        plan_category='SEWING').exists():
             raise ValidationError({'lines': '该产品未安排厂内车缝，请在生产排产中补选厂内车缝后再保存本厂部位。'})
-    order = TubeOutsourcingOrder.objects.create(is_plan=True, order_number=next_business_number('OUTSOURCING_ORDER'),
+    order = TubeOutsourcingOrder.objects.create(is_plan=True, sewing_group=group, order_number=next_business_number('OUTSOURCING_ORDER'),
         schedule_product=product, product_line=product_line, bom_id=context['bom_id'], craft=craft,
         source_kind=data['source_kind'], zone=zone, planned_dispatch_date=data['planned_dispatch_date'],
-        expected_return_date=data['expected_return_date'], remark=data.get('remark', ''),
+        expected_return_date=latest_return, remark=data.get('remark', ''),
         client_request_id=data['client_request_id'], request_payload_hash=payload_hash,
         source_revision_hash=context['source_revision'], source_snapshot=_json({**context, 'planned_materials': planned_materials}),
         created_by_employee=request.employee, updated_by_employee=request.employee)
@@ -206,17 +256,18 @@ def create_plan(*, data, request, permission=CREATE_PERMISSION):
         line.order = order
     TubeOutsourcingLine.objects.bulk_create(lines)
     write_audit_log(object_type='TUBE_OUTSOURCING_ORDER', object_id=order.pk, action='PLAN_CREATED',
-        actor_employee=request.employee, after_data={'order_number': order.order_number,
+        actor_employee=request.employee, after_data={'order_number': order.public_order_number,
             'planned_quantity': sum(line.quantity for line in lines), 'is_plan': True,
             'lines': [{'component_identity': str(line.component_identity), 'quantity': line.quantity,
+                       'expected_return_date': str(line.expected_return_date or latest_return),
                        'price_unit': line.price_unit,
                        'unit_area_sqm': str(line.unit_area_sqm) if line.unit_area_sqm is not None else None,
                        'unit_price': str(line.unit_price) if line.unit_price is not None else None} for line in lines]},
         **order.audit_context, request=request)
     from apps.wecom.workshop_notifications import outsourcing_created
-    if lines:
+    if notify and lines:
         outsourcing_created(order, request.employee, tube=True)
-    return order, True
+    return order
 
 
 def _lock_plan(order_id, request, permission):
@@ -225,10 +276,16 @@ def _lock_plan(order_id, request, permission):
         raise PreconditionRequired()
     initial = get_object_or_404(TubeOutsourcingOrder, pk=order_id, is_plan=True)
     require_saved_order_access(request, initial, permission)
-    lock_source_product(initial.product_line_id, initial.source_kind)
+    if permission == 'outsourcing.change_outsourcingorder' and (initial.sewing_group_id or initial.sewing_members.exists()):
+        from .sewing_groups import lock_sewing_group_rows
+        lock_sewing_group_rows(initial)
+    else:
+        lock_source_product(initial.product_line_id, initial.source_kind)
     order = TubeOutsourcingOrder.objects.select_for_update(of=('self',)).select_related('schedule_product__schedule', 'craft').get(pk=order_id)
     require_saved_order_access(request, order, permission)
     require_matching_etag(request, order)
+    if permission in {DISPATCH_PERMISSION, RETURN_PERMISSION} and (order.sewing_group_id or order.sewing_members.exists()):
+        raise Conflict('多产品车缝单请按合单办理收发和更正。')
     if order.status == 'CANCELLED':
         raise Conflict('已取消的委外总单不能再办理。')
     assignment = order.source_snapshot.get('sewing_part_assignments')
@@ -300,6 +357,11 @@ def update_plan_quantity(*, order_id, data, request):
     order.version += 1
     order.updated_by_employee = request.employee
     order.save(update_fields=order_fields)
+    if order.sewing_group_id or order.sewing_members.exists():
+        from django.db.models import F
+        from .sewing_groups import sewing_group_orders
+        sewing_group_orders(order).exclude(pk=order.pk).update(updated_at=order.updated_at, version=F('version') + 1,
+            updated_by_employee=request.employee)
     write_audit_log(object_type='TUBE_OUTSOURCING_ORDER', object_id=order.pk, action='PLAN_QUANTITY_UPDATED',
         actor_employee=request.employee, before_data={'lines': before},
         after_data={'lines': after, 'version': order.version},
@@ -384,6 +446,10 @@ def receive_plan(*, order_id, data, request):
         require_saved_order_access(request, existing.order, RETURN_PERMISSION)
         return existing.order, False
     order = _lock_plan(order_id, request, RETURN_PERMISSION)
+    return receive_locked_plan(order, data, request, payload_hash)
+
+
+def receive_locked_plan(order, data, request, payload_hash):
     lines = {line.pk: line for line in order.lines.select_for_update(of=('self',)).order_by('pk')}
     print_quantities = plan_quantities([order])[str(order.pk)]['lines'] if order.source_snapshot.get('screen_print_pieces') else {}
     pending = []
@@ -423,7 +489,7 @@ def receive_plan(*, order_id, data, request):
         row.stock_movement = credit_public_stock(identity=identity, zone=row.zone, quantity=row.received_quantity,
             source_type='TUBE_OUTSOURCING_RETURN', source_id=receipt.pk, source_line_id=row.pk, actor_employee=request.employee,
             production_task=order.product_line.production_task_id, product_line=order.product_line_id,
-            bom_line=row.order_line.bom_line_id, snapshot=_json({'order_id': order.pk, 'order_number': order.order_number,
+            bom_line=row.order_line.bom_line_id, snapshot=_json({'order_id': order.pk, 'order_number': order.public_order_number,
                 'receipt_number': receipt.receipt_number, 'receipt_date': receipt.receipt_date, 'is_plan': True,
                 'source_kind': order.source_kind,
                 'input_material_selection_snapshot': row.order_line.input_material_selection_snapshot,

@@ -76,6 +76,51 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks() })
 
 describe('管材外发详情与整单动作', () => {
+  it('合单展示每种颜色自己的状态和数量，取消确认列出本次取消的全部产品', async () => {
+    routing.route.meta.outsourcingWorkspace = 'workshop'
+    const members = ['湖蓝', '卡其'].map((color, i) => ({
+      ...structuredClone(base), id: 'order-' + (i + 1), status: i === 0 ? 'COMPLETED' : 'PROCESSING',
+      sewing_group_id: base.id, is_plan: true, sewing_inputs: true, part_flow: true, category: 'cutting' as const,
+      source_kind: 'CUTTING' as const, craft_name: '车缝', color, product_name: '空心椅',
+      permissions: { ...base.permissions, can_edit_quantity: true },
+      plan_summary: { bom_quantity: '20', planned_quantity: '20', dispatched_quantity: null,
+        received_quantity: String(20 - i * 10), dispatch_progress: null, receipt_progress: i === 0 ? 100 : 50,
+        quantity_totals: [{ unit: '套', bom_quantity: '20', planned_quantity: '20', dispatched_quantity: '20', received_quantity: String(20 - i * 10) }] },
+    }))
+    const sewing_products = members.map((m, i) => ({ ...m, schedule_product_id: 'schedule-' + i, line_number: i + 1, product_color_display: m.color }))
+    const orders = members.map(m => ({ ...m, sewing_products })) satisfies TubeOrderDetail[]
+    vi.mocked(api.fetchTubeOrder).mockImplementation(async id => orders.find(o => o.id === id)!)
+    const { wrapper, vm } = await mountPage()
+    expect(wrapper.get('.page-heading').text()).not.toContain('入库达标')
+    expect(wrapper.get('.page-heading').text()).not.toContain('车间裁片直发')
+    const labels = ['空心椅 · 湖蓝', '空心椅 · 卡其']
+    for (const [i, label] of labels.entries()) {
+      const selector = wrapper.get('[role="combobox"][aria-label="详情产品颜色"]')
+      const field = selector.element.closest<HTMLElement>('.el-select')!
+      const edit = wrapper.findAll('button').find(button => button.text() === '编辑计划数量与单价')!.element
+      expect(field.nextElementSibling).toBe(edit)
+      field.querySelector<HTMLElement>('.el-select__wrapper')!.click()
+      await flushPromises()
+      const list = document.getElementById(selector.attributes('aria-controls')!)!
+      const options = [...list.querySelectorAll<HTMLElement>('[role="option"]')]
+      expect(options.map(option => option.textContent?.trim())).toEqual(labels)
+      options.find(option => option.textContent?.trim() === label)!.click()
+      await flushPromises()
+      const products = wrapper.findAll('.group-member').filter(product => product.isVisible())
+      expect(products).toHaveLength(1)
+      expect(products[0]!.attributes('aria-label')).toBe(labels[i])
+      expect(products[0]!.text()).toContain(i === 0 ? '入库达标' : '加工中')
+      expect(products[0]!.get('.plan-summary').text()).toContain(i === 0 ? '累计入库20' : '累计入库10')
+    }
+    for (const order of orders) order.status = 'PENDING_DISPATCH'
+    await vm.loadDetail(); await flushPromises()
+    await wrapper.findAll('button').find(b => b.text() === '取消委外总单')!.trigger('click')
+    const cancel = wrapper.get('.d4-cancel')
+    expect(cancel.text()).toContain('湖蓝')
+    expect(cancel.text()).toContain('卡其')
+    expect(cancel.text()).not.toContain('原单数量')
+  })
+
   it('跟单丝印入口复用外发详情和表格，刷新只走跟单接口', async () => {
     routing.route.meta.outsourcingWorkspace = 'workshop'
     const printOrder = { ...base, is_plan: true, screen_print_pieces: true, part_flow: true, craft_name: '丝印', source_kind: 'CUTTING' as const }

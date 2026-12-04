@@ -167,7 +167,8 @@ def dispatch_parts(*, order, data, request, payload_hash):
             fields['print_order_line'] = origin
             fields['snapshot']['print_price'] = receipt_price_snapshot(origin)
         line = (TubeOutsourcingInput.objects.create(parent_line=target, source_kind=data['source_kind'], **fields)
-                if sewing else TubeOutsourcingLine.objects.create(unit_price=None, **fields))
+                if sewing else TubeOutsourcingLine.objects.create(unit_price=None,
+                    expected_return_date=target.expected_return_date, **fields))
         if zone:
             balance = PublicStockBalance.objects.filter(stock_kind=identity['stock_kind'], identity_key=identity['identity_key'],
                 unit_id=identity['unit_id'], zone=zone, quality='AVAILABLE').first()

@@ -111,13 +111,14 @@ def _can_view_sewing_assignment(order, request):
     return True
 
 
-def _internal_sewing_details(source_snapshot, parts):
+def _internal_sewing_details(source_snapshot, parts, default_return):
     rows = {row['component_identity']: row for row in source_snapshot.get('rows', [])}
     details = []
     for part in parts:
         row = rows.get(part['component_identity'], {})
         snapshot = {**row.get('snapshot', {}), **row}
         details.append({**part, 'specification': snapshot.get('specification') or '',
+            'expected_return_date': part.get('expected_return_date') or str(default_return),
             'component_material_selection_snapshot': snapshot.get('component_material_selection_snapshot', {}),
             'component_source_materials': frozen_component_source_materials(snapshot),
             # 本厂承接整个部位，保存时已校验计划量等于该部位的 BOM 需求。
@@ -137,7 +138,7 @@ def plan_detail_data(order, data, request):
     data['inputs'] = []
     assignment = order.source_snapshot.get('sewing_part_assignments')
     if assignment is not None and _can_view_sewing_assignment(order, request):
-        data['internal_sewing_parts'] = _internal_sewing_details(order.source_snapshot, assignment['internal'])
+        data['internal_sewing_parts'] = _internal_sewing_details(order.source_snapshot, assignment['internal'], order.expected_return_date)
     if data['sewing_inputs']:
         from .part_flow_sources import input_dispatched
         from .printed_pieces import printed_pieces_for_sewing

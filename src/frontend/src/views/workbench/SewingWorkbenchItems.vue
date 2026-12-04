@@ -28,8 +28,10 @@ watch([() => props.category, () => props.date, page, retry], async ([category, d
 }, { immediate: true })
 const orders = computed(() => rows.value.map(order => {
   const lines = sending.value ? order.materials : order.parts
-  const due = sending.value ? order.planned_dispatch_date : order.expected_return_date
-  return { order, lines: lines.length ? lines : [null], due, daysLate: (Date.parse(props.asOf) - Date.parse(due)) / 86_400_000 }
+  return { order, lines: (lines.length ? lines : [null]).map(line => {
+    const due = sending.value ? order.planned_dispatch_date : line?.expected_return_date || order.expected_return_date
+    return { line, due, daysLate: (Date.parse(props.asOf) - Date.parse(due)) / 86_400_000 }
+  }) }
 }))
 </script>
 
@@ -45,12 +47,12 @@ const orders = computed(() => rows.value.map(order => {
         <th>{{ sending ? '已发' : '已回' }}</th><th>{{ sending ? '待发' : '尚欠' }}</th>
         <th>{{ sending ? '总单最近发料日' : '总单最近回货日' }}</th>
       </tr></thead>
-        <tbody v-for="{ order, lines, due, daysLate } in orders" :key="order.id">
-          <tr v-for="(line, index) in lines" :key="index">
+        <tbody v-for="{ order, lines } in orders" :key="order.id">
+          <tr v-for="({ line, due, daysLate }, index) in lines" :key="index">
             <td v-if="index === 0" :rowspan="lines.length"><RouterLink :to="{ name: 'workshop-outsourcing-tube-detail', params: { id: order.id } }">{{ order.task_number }}</RouterLink><small>{{ order.product_name }}</small></td>
             <td v-if="index === 0" :rowspan="lines.length">{{ order.order_number }}</td>
             <td>{{ line?.factory_name || order.factories.join('、') || '待核对' }}</td><td>{{ line?.name || '待核对' }}</td>
-            <td v-if="index === 0" :rowspan="lines.length">{{ due || '待核对' }}<small v-if="daysLate > 0" class="overdue">逾期 {{ daysLate }} 天</small></td>
+            <td v-if="!sending || index === 0" :rowspan="sending ? lines.length : 1">{{ due || '待核对' }}<small v-if="daysLate > 0" class="overdue">逾期 {{ daysLate }} 天</small></td>
             <template v-if="line"><td>{{ line.target }} {{ line.unit }}</td><td>{{ line.actual }} {{ line.unit }}</td><td><b>{{ line.remaining }} {{ line.unit }}</b></td></template>
             <template v-else><td>—</td><td>—</td><td>—</td></template>
             <td v-if="index === 0" :rowspan="lines.length">{{ (sending ? order.last_dispatch_date : order.last_receipt_date) || '尚无记录' }}</td>

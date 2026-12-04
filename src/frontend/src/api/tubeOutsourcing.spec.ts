@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { apiClient } from './request'
-import { correctTubePlanRecord, dispatchTubePlan, fetchTubeOptions, fetchTubeSource, findTubePlanRecordCorrection, receiveTubePlan, updateTubePlanQuantity } from './tubeOutsourcing'
+import { fetchPrintOptions } from './cutPiecePrinting'
+import { createTubeOrder, correctTubePlanRecord, dispatchTubePlan, fetchTubeOptions, fetchTubeSource, findTubePlanRecordCorrection, receiveTubePlan, updateTubePlanQuantity } from './tubeOutsourcing'
 
 vi.mock('./request', () => ({ apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
 beforeEach(() => { vi.resetAllMocks(); vi.mocked(apiClient.get).mockResolvedValue({ data: { data: {} } }) })
@@ -18,6 +19,17 @@ it('管材选项保留原请求，裁片选项显式选择同接口类别', asyn
   expect(apiClient.get).toHaveBeenLastCalledWith('/api/v1/tube-outsourcing-orders/options/')
   await fetchTubeOptions('cutting')
   expect(apiClient.get).toHaveBeenLastCalledWith('/api/v1/tube-outsourcing-orders/options/', { params: { category: 'cutting' } })
+})
+
+it('三种建单入口明确请求可建产品，原丝印选项仍可用于回读', async () => {
+  await fetchTubeOptions(undefined, true)
+  expect(apiClient.get).toHaveBeenLastCalledWith('/api/v1/tube-outsourcing-orders/options/', { params: { for_creation: true } })
+  await fetchTubeOptions('cutting', true)
+  expect(apiClient.get).toHaveBeenLastCalledWith('/api/v1/tube-outsourcing-orders/options/', { params: { category: 'cutting', for_creation: true } })
+  await fetchPrintOptions(true)
+  expect(apiClient.get).toHaveBeenLastCalledWith('/api/v1/cut-piece-printing-orders/options/', { params: { category: 'screen_printing', for_creation: true } })
+  await fetchPrintOptions()
+  expect(apiClient.get).toHaveBeenLastCalledWith('/api/v1/cut-piece-printing-orders/options/', { params: { category: 'screen_printing' } })
 })
 
 it('裁片直发来源按工艺查询，同请求不伪造主库区', async () => {
@@ -45,4 +57,15 @@ it('记录更正使用父If-Match与原参数，按新请求编号查询独立�
   expect(apiClient.post).toHaveBeenLastCalledWith('/api/v1/tube-outsourcing-orders/plan%2F1/plan-record-correction/', payload, { timeout: 30000, headers: { 'If-Match': 'v2' } })
   await findTubePlanRecordCorrection('plan/1', 'request/1', true)
   expect(apiClient.get).toHaveBeenLastCalledWith('/api/v1/tube-outsourcing-orders/plan%2F1/plan-record-correction-by-request/request%2F1/', { timeout: 15000, params: { warehouse_stage: 'all' } })
+})
+
+it('多色建单一次发送全部产品，首个产品的本地恢复字段不会混入单头', async () => {
+  const group = (id: string) => ({ schedule_product_id: id, source_revision: 'r', source_kind: 'CUTTING' as const,
+    lines: [{ component_identity: 'part', factory_id: 'factory', quantity: '4', unit_price: '2' }] })
+  const products = [group('khaki'), group('blue')]
+  const header = { client_request_id: 'req', is_plan: true, craft_id: 'sewing', remark: '',
+    planned_dispatch_date: '2026-12-04', expected_return_date: '2026-12-09' }
+  vi.mocked(apiClient.post).mockResolvedValue({ data: { data: {} } })
+  await createTubeOrder({ ...header, ...group('khaki'), zone_id: null, products })
+  expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/api/v1/tube-outsourcing-orders/', { ...header, products }, { timeout: 30000 })
 })

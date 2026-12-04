@@ -1,5 +1,6 @@
 """D4整单实际发出与待发取消；原数量不编辑，任何失败全单回滚。"""
 from decimal import Decimal
+from uuid import uuid4
 
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import ValidationError
@@ -85,18 +86,39 @@ def confirm_tube_action(*, order_id, kind, data, request, plan_dispatch=False):
         return existing.order, existing, False
     initial = get_object_or_404(TubeOutsourcingOrder.objects.select_related('schedule_product'), pk=order_id)
     require_saved_order_access(request, initial, permission)
+    if kind == 'CANCEL' and initial.is_plan and (initial.sewing_group_id or initial.sewing_members.exists()):
+        from .sewing_groups import lock_sewing_group_rows
+        from .plan_models import SewingGroupRecord
+        members = lock_sewing_group_rows(initial)
+        host = next(member for member in members if member.pk == order_id)
+        require_matching_etag(request, host)
+        for member in members:
+            require_saved_order_access(request, member, permission)
+        if SewingGroupRecord.objects.filter(order_id=host.sewing_group_id or host.pk).exists():
+            raise Conflict('总单已发生收发，不能取消。')
+        for member in members:
+            values = data if member.pk == host.pk else {**data, 'client_request_id': uuid4()}
+            result = _apply_locked_action(member, kind, values, request, permission, payload_hash,
+                plan_dispatch=False, group_etag_checked=True)
+            if member.pk == host.pk:
+                host_result = result
+        return host_result
     # 先共同产品锁，后本单锁；与D1入库、D2保存和旧直接交接保持同一顺序。
     lock_source_product(initial.product_line_id, initial.source_kind)
     order = TubeOutsourcingOrder.objects.select_for_update(of=('self',)).select_related(
         'schedule_product', 'product_line', 'zone__warehouse', 'craft').get(pk=order_id)
     require_saved_order_access(request, order, permission)
+    return _apply_locked_action(order, kind, data, request, permission, payload_hash, plan_dispatch=plan_dispatch)
+
+
+def _apply_locked_action(order, kind, data, request, permission, payload_hash, *, plan_dispatch, group_etag_checked=False):
     if order.is_plan and kind == 'DISPATCH':
         raise Conflict('委外总单请使用分次实际外发。')
     if order.plan_id and not plan_dispatch:
         raise Conflict('实际外发记录由委外总单统一办理。')
     if order.is_plan and order.dispatch_batches.exists():
         raise Conflict('总单已经发生外发，不能取消历史记录。')
-    if not plan_dispatch:
+    if not plan_dispatch and not group_etag_checked:
         require_matching_etag(request, order)
     if order.status != 'PENDING_DISPATCH':
         raise Conflict('只有待外发原单可以发出或取消，请刷新查看当前状态。')
@@ -170,7 +192,7 @@ def confirm_tube_action(*, order_id, kind, data, request, plan_dispatch=False):
                 quality='AVAILABLE').first()
             if not balance:
                 raise Conflict('原单来源库区公共库存已不足，请刷新后重新复核。')
-            snapshot = _json({'order_number': order.order_number, 'source_kind': order.source_kind,
+            snapshot = _json({'order_number': order.public_order_number, 'source_kind': order.source_kind,
                 'actual_dispatch_date': str(data['actual_dispatch_date']), 'actor_name': request.employee.display_name,
                 'factory_id': str(line.factory_id), 'factory_name': line.snapshot.get('factory_name', ''),
                 'quantity': str(line.quantity), 'stock_quantity': str(line.stock_quantity),
@@ -204,7 +226,7 @@ def confirm_tube_action(*, order_id, kind, data, request, plan_dispatch=False):
             'material_movements': material_movements}))
     write_audit_log(object_type='TUBE_OUTSOURCING_ORDER', object_id=order.pk,
         action='DISPATCH_CONFIRMED' if kind == 'DISPATCH' else 'CANCELLED', actor_employee=request.employee,
-        before_data=before, after_data={'order_number': order.order_number, 'status': order.status,
+        before_data=before, after_data={'order_number': order.public_order_number, 'status': order.status,
             'version': order.version, 'source_kind': order.source_kind, 'action_id': str(record.pk),
             'client_request_id': str(record.client_request_id), 'actual_dispatch_date': str(record.actual_dispatch_date)
             if record.actual_dispatch_date else None, 'remark': record.remark, **record.snapshot},

@@ -101,4 +101,4 @@ def outsourcing_created(order, actor, *, tube=False):
                      product_name=order.product_line.product_name_snapshot)
         if workshop:
             facts.update(workshop_id=str(workshop.pk), workshop_name=workshop.name)
-    return _register(code, order, actor, order.order_number, order.version, **facts)
+    return _register(code, order, actor, order.public_order_number if tube else order.order_number, order.version, **facts)

@@ -10,7 +10,8 @@ defineProps<{ document: OutsourcingPrintDocumentData }>()
 
     <template v-if="document.kind === 'processing'">
       <div class="print-meta">
-        <div class="print-meta-full"><span>提交人：</span>{{ document.submittedBy }}</div>
+        <div v-if="document.productionTaskNumber"><span>生产任务单号：</span>{{ document.productionTaskNumber }}</div>
+        <div :class="{ 'print-meta-full': !document.productionTaskNumber }"><span>提交人：</span>{{ document.submittedBy }}</div>
         <div><span>提交时间：</span>{{ document.submittedAt }}</div>
         <div><span>更新时间：</span>{{ document.updatedAt }}</div>
       </div>
@@ -50,7 +51,7 @@ defineProps<{ document: OutsourcingPrintDocumentData }>()
         </thead>
         <tbody>
           <tr v-for="row in document.materials" :key="row.id" data-material-row :data-row-id="row.id">
-            <td>{{ row.orderNumber }}</td><td>{{ row.name }}</td><td>{{ row.unitConsumption }}</td><td>{{ row.orderQuantity }}</td><td>{{ row.issueQuantity }}</td><td>{{ row.unit }}</td><td>{{ row.specification }}</td>
+            <td>{{ row.orderNumber }}</td><td>{{ row.name }}<div v-if="row.expectedReturnDate">预计回货 {{ row.expectedReturnDate }}</div></td><td>{{ row.unitConsumption }}</td><td>{{ row.orderQuantity }}</td><td>{{ row.issueQuantity }}</td><td>{{ row.unit }}</td><td>{{ row.specification }}</td>
           </tr>
           <tr v-if="!document.materials.length"><td colspan="7" class="print-empty">暂无明细</td></tr>
           <tr v-if="document.materials.length" class="print-attribute-heading">
@@ -74,7 +75,7 @@ defineProps<{ document: OutsourcingPrintDocumentData }>()
         <thead><tr><th scope="col">加工厂</th><th scope="col">部件名称</th><th colspan="2" scope="colgroup">材料规格</th><th scope="col">单耗量</th><th scope="col">订单数量</th><th scope="col">总支数</th><th scope="col">喷塑颜色</th></tr></thead>
         <tbody>
           <tr v-for="row in document.sprayRows" :key="row.id" data-spray-row :data-row-id="row.id">
-            <td>{{ row.factoryName }}</td><td>{{ row.partName }}</td><td>{{ row.specification }}</td><td>{{ row.cuttingLength }}</td><td>{{ row.unitConsumption }}</td><td>{{ row.orderQuantity }}</td><td>{{ row.totalQuantity }}</td><td>{{ row.sprayColor }}</td>
+            <td>{{ row.factoryName }}</td><td>{{ row.partName }}<div v-if="row.expectedReturnDate">预计回货 {{ row.expectedReturnDate }}</div></td><td>{{ row.specification }}</td><td>{{ row.cuttingLength }}</td><td>{{ row.unitConsumption }}</td><td>{{ row.orderQuantity }}</td><td>{{ row.totalQuantity }}</td><td>{{ row.sprayColor }}</td>
           </tr>
           <tr v-if="!document.sprayRows.length"><td colspan="8" class="print-empty">暂无明细</td></tr>
           <tr class="print-spray-footer"><td>制表人：</td><td>{{ document.preparedBy }}</td><td>日期：</td><td colspan="2">{{ document.submittedAt }}</td><td colspan="3" data-warehouse-note>喷塑回来请注明单号，否则一律拒收。仓库电话：15284640047张</td></tr>

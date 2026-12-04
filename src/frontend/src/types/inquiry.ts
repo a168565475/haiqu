@@ -80,6 +80,7 @@ export interface InquiryItem {
   material: string
   quantity: string | number
   unit_code: string
+  unit_name?: string
   target_unit_price: string | number | null
   target_currency_code: string
   expected_date: string | null

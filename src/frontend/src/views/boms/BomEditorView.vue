@@ -631,7 +631,8 @@ function applyVersioned(result: { data: BomDetail; etag: string }) {
 const productConfirmItem = computed<InquiryItem>(() => ({
   product_id: bom.value?.product_master_id || null,
   product_catalog_id: bom.value?.product_catalog_id || null,
-  product_selection_snapshot: bom.value?.product_selection_snapshot || null,
+  product_selection_snapshot: bom.value?.product_selection_snapshot && Object.keys(bom.value.product_selection_snapshot).length
+    ? bom.value.product_selection_snapshot : null,
   product_category_id: bom.value?.product_category_id || null,
   product_category_name: bom.value?.product_category_snapshot || '',
   product_unit_id: bom.value?.product_unit_id || null,
@@ -641,6 +642,7 @@ const productConfirmItem = computed<InquiryItem>(() => ({
   color: bom.value?.product_color_snapshot || '',
   material: bom.value?.material_snapshot || '',
   unit_code: bom.value?.product_unit_code_snapshot || bom.value?.product_unit_name || '',
+  unit_name: bom.value?.product_unit_name || '',
   quantity: bom.value?.order_quantity || '0',
   target_unit_price: null, target_currency_code: '', expected_date: null,
   product_match_status: (bom.value?.product_catalog_id || bom.value?.product_master_id) ? 'MATCHED' : 'PENDING', notes: '',

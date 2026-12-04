@@ -86,7 +86,7 @@ const initialEntry = computed<ProductEntryDraft>(() => {
     category_name: item.product_category_name || props.categories.find(row => row.id === item.product_category_id)?.category_name || '',
     name: item.product_description, item_number: item.item_number_snapshot || '', specification: item.specification,
     product_code: item.product_code_snapshot || '', unit_id: item.product_unit_id || null,
-    unit_name: unit?.unit_name || item.unit_code, color_name: item.color || '', material: item.material || '',
+    unit_name: unit?.unit_name || (props.scene === 'bom' && item.unit_name) || item.unit_code, color_name: item.color || '', material: item.material || '',
     sources: { ...entry.sources, unit_name: item.product_unit_id ? 'selected' : 'typed' },
   }
 })

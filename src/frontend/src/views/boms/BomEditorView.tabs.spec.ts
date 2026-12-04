@@ -32,7 +32,7 @@ const record = {
 const versioned = (overrides = {}) => ({ data: { ...record, ...overrides }, etag: 'v1' })
 function open(realCatalog = false) {
   return shallowMount(BomEditorView, { attachTo: document.body, global: { plugins: [ElementPlus], renderStubDefaultSlot: true,
-    stubs: { ...(realCatalog ? { InquiryProductDialog: false, ProductCatalogSelection: false } : {}), BomProductInfoDialog: false, BomProductOverview: false, BomQuantityCompareCard: false, BomSectionSidebar: false, BomProductConfirmationDialogs: false, ElButton: false, ElInput: false, ElTableColumn: { template: '<div />' } } } })
+    stubs: { ...(realCatalog ? { InquiryProductDialog: false, ProductCatalogSelection: false, ElSelect: false, ElOption: false } : {}), BomProductInfoDialog: false, BomProductOverview: false, BomQuantityCompareCard: false, BomSectionSidebar: false, BomProductConfirmationDialogs: false, ElButton: false, ElInput: false, ElTableColumn: { template: '<div />' } } } })
 }
 beforeEach(() => {
   vi.clearAllMocks(); auth.editable = true
@@ -41,6 +41,26 @@ beforeEach(() => {
 })
 
 describe('BOM 编辑页页签与核对集成', () => {
+  it('已核对的旧 BOM 快照为空时，点击查看可读到每个产品字段', async () => {
+    vi.mocked(api.fetchBomForEdit).mockResolvedValue(versioned({
+      product_selection_snapshot: {}, product_category_snapshot: '折叠床',
+    }) as never)
+    const wrapper = open(true); await flushPromises()
+    try {
+      await wrapper.get('#bom-product-tab').trigger('click')
+      await wrapper.get('#bom-product-panel header button').trigger('click')
+      await flushPromises()
+      const dialog = wrapper.getComponent(InquiryProductDialog)
+      expect(dialog.props('modelValue')).toBe(true)
+      const picker = dialog.getComponent(ProductCatalogSelection)
+      const displayed = picker.findAll('.el-select__selected-item.el-select__placeholder').map(field => field.text())
+      expect(displayed).toEqual(['折叠床', record.product_name_snapshot, record.item_number_snapshot,
+        record.specification_snapshot, record.product_code_snapshot, record.product_unit_name,
+        record.product_color_snapshot, record.material_snapshot])
+      expect(api.confirmBomProduct).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+  })
+
   it.each([['PENDING_CONFIRMATION', '待确认'], ['VERIFIED', '已确认']])('状态 %s 显示为 %s', async (status, label) => {
     vi.mocked(api.fetchBomForEdit).mockResolvedValue(versioned({ status }) as never)
     const wrapper = open(); await flushPromises()

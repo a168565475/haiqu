@@ -17,7 +17,8 @@ import {
   updatePurchaseOrder,
 } from '@/api/purchaseOrders'
 import type { PurchaseOrderDetail, PurchaseOrderOptions } from '@/types/purchaseOrder'
-import { materialAttributeFields, materialSpecificationValue } from '@/utils/materialAttributes'
+import { purchaseMaterialColor, purchaseMaterialName, purchaseMaterialSpecification } from './purchaseMaterialDisplay'
+import { materialAttributeFields } from '@/utils/materialAttributes'
 import { isHardwareWeightLine } from './purchaseWeight'
 import PurchaseSetPriceCell from './PurchaseSetPriceCell.vue'
 import PurchaseSetPricingDialog from './PurchaseSetPricingDialog.vue'
@@ -249,10 +250,6 @@ async function loadOrder(): Promise<void> {
   }
 }
 
-function materialTitle(line: PurchaseOrderDetail['lines'][number]): string {
-  return line.part_name || line.material || line.raw_material || '未命名物料'
-}
-
 function handleLineMouseEnter(line: PurchaseOrderDetail['lines'][number]): void {
   hoveredLineId.value = line.id
 }
@@ -420,10 +417,13 @@ onBeforeUnmount(() => { orderRequestId++; optionsRequestId++ })
           <ElTableColumn type="index" label="序号" width="48" align="center" />
           <ElTableColumn label="分类" prop="section_title" min-width="106" />
           <ElTableColumn label="物料信息" min-width="208">
-            <template #default="{ row }"><div class="material-cell"><strong>{{ materialTitle(row) }}</strong></div></template>
+            <template #default="{ row }"><div class="material-cell"><strong>{{ purchaseMaterialName(row) }}</strong></div></template>
           </ElTableColumn>
           <ElTableColumn label="规格" min-width="220">
-            <template #default="{ row }"><ElTooltip placement="top" :show-after="80" :visible="hoveredLineId === row.id" :teleported="true"><template #content><div class="material-attribute-tooltip"><div v-for="field in materialAttributeFields(row)" :key="field.key"><span>{{ field.label }}</span><strong>{{ field.value }}</strong></div></div></template><span class="material-detail">{{ materialSpecificationValue(row) }}</span></ElTooltip></template>
+            <template #default="{ row }"><ElTooltip placement="top" :show-after="80" :visible="hoveredLineId === row.id" :teleported="true"><template #content><div class="material-attribute-tooltip"><div v-for="field in materialAttributeFields(row)" :key="field.key"><span>{{ field.label }}</span><strong>{{ field.value }}</strong></div></div></template><span class="material-detail">{{ purchaseMaterialSpecification(row) }}</span></ElTooltip></template>
+          </ElTableColumn>
+          <ElTableColumn label="颜色" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ purchaseMaterialColor(row, order.source_type === 'SAMPLE' ? row.color : undefined) }}</template>
           </ElTableColumn>
           <ElTableColumn label="建议采购量" min-width="180" align="right" header-align="left">
             <template #default="{ row }"><div class="quantity-cell"><strong v-if="isWeightLine(row)">{{ suggestedWeight(row) ? `${formatQuantity(suggestedWeight(row))} kg` : '待填写重量' }}</strong><strong v-else-if="row.raw_bar_length_m">{{ compactDecimal(row.suggested_purchase_meters) }} 米</strong><strong v-else>{{ formatQuantity(row.required_quantity) }}</strong><small v-if="!isWeightLine(row) && !row.raw_bar_length_m">{{ row.source_unit_text || '单位未识别' }}</small></div></template>

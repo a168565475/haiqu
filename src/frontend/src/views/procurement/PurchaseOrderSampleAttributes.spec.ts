@@ -5,6 +5,7 @@ import * as purchaseApi from '@/api/purchaseOrders'
 import * as detailApi from '@/api/purchaseOrderReadDetail'
 import PurchaseOrderConfirmView from './PurchaseOrderConfirmView.vue'
 import PurchaseOrderDetailView from './PurchaseOrderDetailView.vue'
+import { purchaseMaterialName, purchaseMaterialSpecification } from './purchaseMaterialDisplay'
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }), useRoute: () => ({ params: { id: 'order-1' }, name: 'purchase-order-detail' }) }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 'user-1', is_superuser: true }, hasPermission: () => true, moduleCan: () => true }) }))
@@ -37,8 +38,20 @@ function expectSavedAttributes(page: VueWrapper) {
   expect(attributes).toEqual(expect.arrayContaining(['规格20*20', '厚度2.0', '材质铁', '颜色蓝色']))
 }
 
+it('历史管材优先取截面尺寸，已写入规格的壁厚只显示一次', () => {
+  const tube = { section_type_snapshot: 'PROFILE', part_name_snapshot: '交叉管', specification_snapshot: 'Φ22*0.80',
+    material_snapshot: '铁-硬管', material_attributes_snapshot: { fields: [
+      { key: 'tube_shape', label: '形状', value: '上圆管' },
+      { key: 'tube_thickness', label: '壁厚', value: '0.8' },
+    ] } }
+  expect(purchaseMaterialName(tube)).toBe('交叉管 + 铁-硬管 + 上圆管')
+  expect(purchaseMaterialSpecification(tube)).toBe('Φ22*0.80')
+  tube.material_attributes_snapshot.fields.push({ key: 'tube_diameter', label: '截面尺寸', value: '25*15' })
+  expect(purchaseMaterialSpecification(tube)).toBe('25*15*0.8')
+})
+
 describe('样品采购属性浮层（组件契约）', () => {
-  it('确认页规格列只显示规格，鼠标经过物料信息显示已保存的完整属性', async () => {
+  it('确认页管材显示品名、材质、形状和带壁厚的规格，悬停可查看完整属性', async () => {
     wrapper = mount(PurchaseOrderConfirmView, { global: { plugins: [ElementPlus], stubs: { ElTooltip: tooltipStub, ElDatePicker: true } } })
     await flushPromises()
     const headers = wrapper.findAll('.el-table__header th').map(cell => cell.text())
@@ -46,7 +59,9 @@ describe('样品采购属性浮层（组件契约）', () => {
     expect(headers).not.toContain('厚度')
     const row = wrapper.get('.el-table__body tbody tr')
     const cells = row.findAll('td')
-    expect(cells[headers.indexOf('规格')]!.text()).toBe('20*20')
+    expect(cells[headers.indexOf('物料信息')]!.text()).toBe('铁管 + 铁 + 方管')
+    expect(cells[headers.indexOf('规格')]!.text()).toBe('20*20*2.0')
+    expect(cells[headers.indexOf('颜色')]!.text()).toBe('蓝色')
     expect(wrapper.find('.material-attribute-tooltip').exists()).toBe(false)
     await cells[headers.indexOf('物料信息')]!.trigger('mouseenter')
     await flushPromises()
@@ -66,7 +81,8 @@ describe('样品采购属性浮层（组件契约）', () => {
       expect(headers).toEqual(expect.arrayContaining(['规格', '材质', '颜色']))
       expect(headers).not.toContain('厚度')
       const row = table.get('tbody tr')
-      expect(row.findAll('td')[headers.indexOf('规格')]!.text()).toBe('20*20')
+      expect(row.findAll('td')[headers.indexOf('规格')]!.text()).toBe(tab === 'materials' ? '20*20*2.0' : '20*20')
+      if (tab === 'materials') expect(row.findAll('td')[headers.indexOf('颜色')]!.text()).toBe('蓝色')
       await row.trigger('mouseenter')
       expectSavedAttributes(wrapper)
       await row.trigger('mouseleave')

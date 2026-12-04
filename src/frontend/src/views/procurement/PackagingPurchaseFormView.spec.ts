@@ -156,6 +156,8 @@ it('多选任务后仍然只有一张可填表，同任务两份 BOM 一起加�
   const headings = page.get('[data-testid="packaging-material-table"]').findAll('thead th').map(cell => cell.text())
   expect(headings).not.toContain('BOM')
   expect(taskRow('two').text()).not.toContain('BOM-two')
+  expect(headings.filter(label => label === '颜色')).toHaveLength(1)
+  expect(headings).not.toContain('材质')
   const actionColumn = headings.indexOf('需求操作')
   expect(actionColumn).toBeGreaterThan(-1)
   const actionCell = taskRow('two').findAll('td')[actionColumn]!
@@ -163,7 +165,7 @@ it('多选任务后仍然只有一张可填表，同任务两份 BOM 一起加�
   expect(actionCell.text()).toBe('更多')
   expect(actionCell.get('button').attributes('aria-label')).toContain('纸箱-two')
   const cells = taskRow('two').findAll('td').map(cell => cell.text())
-  for (const [field, value] of [['材质', '瓦楞纸'], ['尺寸', '20×30'], ['颜色', '白色'], ['印刷版本', '客户版 A'], ['单位', '个']] as const) {
+  for (const [field, value] of [['物料信息', '纸箱-two + 瓦楞纸'], ['规格', '20×30'], ['颜色', '白色'], ['印刷版本', '客户版 A'], ['单位', '个']] as const) {
     expect(cells[headings.indexOf(field)]).toBe(value)
   }
   expect(page.find('[aria-label="单价计价方式"]').exists()).toBe(false)
@@ -191,8 +193,8 @@ it.each([
   vi.mocked(api.fetchPackagingPurchasePage).mockResolvedValue({ groups: [g], etag: '"page-etag"' })
   const { page } = await open('/packaging-purchases/batch?group_ids=group-one&batch_session_id=' + session)
   const table = page.get('[data-testid="packaging-material-table"]')
-  const nameColumn = table.findAll('thead th').findIndex(cell => cell.text() === '品名')
-  expect(table.findAll('tbody tr').map(row => row.findAll('td')[nameColumn]!.text())).toEqual(expected)
+  const nameColumn = table.findAll('thead th').findIndex(cell => cell.text() === '物料信息')
+  expect(table.findAll('tbody tr').map(row => row.findAll('td')[nameColumn]!.text())).toEqual(expected.map(name => name + ' + 瓦楞纸'))
 })
 
 it('统一交期填到所有可编辑明细，单行仍可调整', async () => {

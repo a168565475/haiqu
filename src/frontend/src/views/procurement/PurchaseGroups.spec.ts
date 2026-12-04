@@ -756,7 +756,7 @@ describe('采购总单手动完成', () => {
     expect(JSON.stringify(vm.group.progress)).toBe(progressBefore); expect(JSON.stringify(vm.group.batches)).toBe(batchesBefore)
     expect(wrapper!.get('.group-summary').text()).toContain('0/2 项 · 采购完成')
     expect(wrapper!.get('.group-completion-record').text()).toContain('采购员 · 2026-11-02 10:30 · 按实际需求结束')
-    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td').slice(6).map(cell => cell.text())).toEqual(['50.0001 个', '—', '50 个', '50%'])
+    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td').slice(7).map(cell => cell.text())).toEqual(['50.0001 个', '—', '50 个', '50%'])
     expect(wrapper!.get('[data-testid="purchase-group-add-batch"]').attributes('disabled')).toBe('false')
     expect(wrapper!.get('[data-testid="purchase-group-complete"]').attributes('disabled')).toBe('true')
     await vm.openCompletion(); await vm.submitCompletion()
@@ -1099,7 +1099,9 @@ describe('总单与批次页面契约', () => {
     await mountDetailWithAttributes()
     const row = wrapper!.get('[data-line-id="group-line-1"]')
     const trigger = row.get('.material-detail')
-    expect(row.findAll('td')[3]!.text()).toContain('20×20')
+    expect(row.findAll('td')[2]!.get('strong').text()).toBe('材料1 + 铁')
+    expect(trigger.text()).toBe('20×20*0.8')
+    expect(row.findAll('td')[4]!.text()).toContain('黑色')
     expect(trigger.attributes('aria-label')).toBe('查看材料属性：材料1')
     expect(trigger.attributes('tabindex')).toBe('0')
     const attributes = row.get('.material-attribute-tooltip').text()
@@ -1133,7 +1135,7 @@ describe('总单与批次页面契约', () => {
     Object.assign(line.source_snapshot, { section_type_snapshot: 'PROFILE', raw_bar_length_m: '4.29', suggested_bar_count: 234, suggested_purchase_meters: '1003.86' })
     vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'v1' })
     await mountPage(PurchaseGroupDetailView)
-    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td').slice(4, 9).map(cell => cell.text())).toEqual(['1000 米', '1716 米', '1029.6 米', '—', '686.4 米'])
+    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td').slice(5, 10).map(cell => cell.text())).toEqual(['1000 米', '1716 米', '1029.6 米', '—', '686.4 米'])
   })
   it.each([undefined, null])('总单管材根数缺失%s不影响采购米数', async missing => {
     const group = groupFixture()
@@ -1142,7 +1144,7 @@ describe('总单与批次页面契约', () => {
     Object.assign(line.source_snapshot, { section_type_snapshot: 'PROFILE', raw_bar_length_m: '6', suggested_bar_count: missing })
     vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'v1' })
     await mountPage(PurchaseGroupDetailView)
-    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td').slice(4, 9).map(cell => cell.text())).toEqual(['60 米', '60 米', '30 米', '—', '30 米'])
+    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td').slice(5, 10).map(cell => cell.text())).toEqual(['60 米', '60 米', '30 米', '—', '30 米'])
   })
   it('总单零值维持原采购单位，不显示根数参考', async () => {
     const group = groupFixture()
@@ -1152,9 +1154,9 @@ describe('总单与批次页面契约', () => {
     group.progress.lines[1]!.purchased_bar_count = '10'
     vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'v1' })
     await mountDetailWithAttributes()
-    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td').slice(4, 9).map(cell => cell.text())).toEqual(['0 米', '1 米', '1 米', '0 米', '0 米'])
+    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td').slice(5, 10).map(cell => cell.text())).toEqual(['0 米', '1 米', '1 米', '0 米', '0 米'])
     expect(wrapper!.get('[data-line-id="group-line-1"] .material-attribute-tooltip').text()).toContain('采购原长待核对')
-    expect(wrapper!.get('[data-line-id="group-line-2"]').findAll('td').slice(4, 9).map(cell => cell.text())).toEqual(['100 个', '150 个', '50.0001 个', '—', '99.9999 个'])
+    expect(wrapper!.get('[data-line-id="group-line-2"]').findAll('td').slice(5, 10).map(cell => cell.text())).toEqual(['100 个', '150 个', '50.0001 个', '—', '99.9999 个'])
   })
   it('还差数量单独成列，采购和入库各列显示后端数量', async () => {
     const group = groupFixture()
@@ -1162,10 +1164,10 @@ describe('总单与批次页面契约', () => {
     group.progress.lines[1]!.remaining_purchase_quantity = null
     vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'parent-v1' })
     await mountPage(PurchaseGroupDetailView)
-    expect(wrapper!.findAll('.progress-table th').map(cell => cell.text())).toEqual(['序号', '分类', '物料信息', '规格', 'BOM 建议量', '累计采购', '正在采购', '还差数量', '合格入库', '入库进度'])
-    expect(wrapper!.findAll('.progress-table col')).toHaveLength(10)
-    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td').slice(4).map(cell => cell.text())).toEqual(['100 个', '150 个', '12.3 个', '8.5 个', '99.9999 个', '100%'])
-    expect(wrapper!.get('[data-line-id="group-line-2"]').findAll('td')[7]!.text()).toBe('待核对 个')
+    expect(wrapper!.findAll('.progress-table th').map(cell => cell.text())).toEqual(['序号', '分类', '物料信息', '规格', '颜色', 'BOM 建议量', '累计采购', '正在采购', '还差数量', '合格入库', '入库进度'])
+    expect(wrapper!.findAll('.progress-table col')).toHaveLength(11)
+    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td').slice(5).map(cell => cell.text())).toEqual(['100 个', '150 个', '12.3 个', '8.5 个', '99.9999 个', '100%'])
+    expect(wrapper!.get('[data-line-id="group-line-2"]').findAll('td')[8]!.text()).toBe('待核对 个')
     expect(wrapper!.get('.group-summary').text()).toContain('采购中')
     expect(wrapper!.find('[data-line-id="group-line-1"] td:last-child small').exists()).toBe(false)
   })
@@ -1176,8 +1178,8 @@ describe('总单与批次页面契约', () => {
     Object.assign(group.progress.lines[1]!.source_snapshot, { section_type_snapshot: 'PROFILE', raw_bar_length_m: '6' })
     vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'parent-v1' })
     await mountPage(PurchaseGroupDetailView)
-    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td')[6]!.text()).toBe('待核对 个')
-    expect(wrapper!.get('[data-line-id="group-line-2"]').findAll('td')[6]!.text()).toBe('待核对 米')
+    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td')[7]!.text()).toBe('待核对 个')
+    expect(wrapper!.get('[data-line-id="group-line-2"]').findAll('td')[7]!.text()).toBe('待核对 米')
   })
   it('正在采购零值保留零，采购米数未知不拿根数顶替', async () => {
     const group = groupFixture()
@@ -1187,16 +1189,16 @@ describe('总单与批次页面契约', () => {
     pipe.source_snapshot.section_type_snapshot = 'PROFILE'
     vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'parent-v1' })
     const vm = await mountPage(PurchaseGroupDetailView)
-    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td')[6]!.text()).toBe('0 个')
-    expect(wrapper!.get('[data-line-id="group-line-2"]').findAll('td')[6]!.text()).toBe('0 米')
+    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td')[7]!.text()).toBe('0 个')
+    expect(wrapper!.get('[data-line-id="group-line-2"]').findAll('td')[7]!.text()).toBe('0 米')
     Object.assign(vm.group.progress.lines[1], { in_progress_quantity: null, in_progress_bar_count: '9' }); await flushPromises()
-    expect(wrapper!.get('[data-line-id="group-line-2"]').findAll('td')[6]!.text()).toBe('待核对 米')
+    expect(wrapper!.get('[data-line-id="group-line-2"]').findAll('td')[7]!.text()).toBe('待核对 米')
   })
-  it('材料空表覆盖全部十列', async () => {
+  it('材料空表覆盖全部十一列', async () => {
     const group = groupFixture(); group.progress.lines = []; group.progress.line_count = 0
     vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'parent-v1' })
     await mountPage(PurchaseGroupDetailView)
-    expect(wrapper!.get('.progress-table .empty').attributes('colspan')).toBe('10')
+    expect(wrapper!.get('.progress-table .empty').attributes('colspan')).toBe('11')
   })
   it('总单详情首卡产品字段与列表同格式，保留其他信息但不显示BOM编号', async () => {
     const group = groupFixture(); group.progress.lines[0]!.source_snapshot.product_name_snapshot = '错误的第一款产品'
@@ -1533,8 +1535,8 @@ describe('总单与批次页面契约', () => {
     Object.assign(vm.lines[0], { part_name: '螺钉', actual_purchase_quantity: '3200' })
     Object.assign(vm.lines[1], { part_name: '左铁件', actual_purchase_quantity: '1600', source_unit_text: '片' })
     await wrapper.get('[aria-label="单价计价方式"]').trigger('click')
-    await flushPromises()
-    await new DOMWrapper(document.body).get('[data-testid="purchase-pricing-by-set"]').trigger('click')
+    const bySet = await vi.waitFor(() => new DOMWrapper(document.body).get('[data-testid="purchase-pricing-by-set"]'))
+    await bySet.trigger('click')
     await flushPromises()
     const dialog = new DOMWrapper(document.querySelector('.set-form')!.closest('.el-dialog')!)
     expect(dialog.get<HTMLInputElement>('input[aria-label="采购套数"]').element.value).toBe('240')
@@ -1630,6 +1632,13 @@ describe('总单与批次页面契约', () => {
     state.route.query.batch_session_id = '7302e9cf-b54a-4dbf-a947-5078253ef045'
     state.permissions.push('access_control.generate_purchasesheets', 'procurement.view_supplierpurchasesheet')
     const original = groupFixture()
+    for (const line of original.progress.lines) Object.assign(line.source_snapshot, {
+      section_type_snapshot: 'FABRIC', section_title_snapshot: '面料类', part_name_snapshot: '布料', material_snapshot: 'PU',
+      material_attributes_snapshot: { fields: [
+        { key: 'specification', label: '规格', value: '210D' },
+        { key: 'fabric_color_name', label: '颜色', value: '深蓝' },
+      ] },
+    })
     original.batch_page = { current_batch_number: null, next_batch_number: 2, submitted_line_ids: [] }
     original.progress.lines.push({ ...original.progress.lines[0]!, id: 'other-line', line_number: 3 })
     original.progress.lines.push({ ...original.progress.lines[0]!, id: 'unpriced-line', line_number: 4 })
@@ -1661,8 +1670,9 @@ describe('总单与批次页面契约', () => {
     vm.openSupplierBatchReview('supplier-1')
     await flushPromises()
     const dialog = new DOMWrapper(document.body).get('[role="dialog"][aria-label="保存供应商采购"]')
-    expect(dialog.findAll('th').map(cell => cell.text())).toEqual(['品名', '规格', '采购数量', '单价', '采购交期'])
+    expect(dialog.findAll('th').map(cell => cell.text())).toEqual(['品名', '规格', '颜色', '采购数量', '单价', '采购交期'])
     expect(dialog.findAll('tbody tr')).toHaveLength(3)
+    expect(dialog.get('tbody tr').findAll('td').slice(0, 3).map(cell => cell.text())).toEqual(['布料 + PU', '210D', '深蓝'])
     expect(dialog.get('tbody tr input').element).toHaveProperty('value', '2')
     await vm.confirmSupplierBatch()
     expect(groupsApi.submitPurchaseSupplierBatch).toHaveBeenCalledExactlyOnceWith('group-1', expect.objectContaining({
@@ -1894,7 +1904,7 @@ describe('总单与批次页面契约', () => {
     expect(rows.map(row => row.findAllComponents({ name: 'ElButton' }).length)).toEqual([1, 1, 2, 1, 1])
     expect(vm.group.batches[0].status).toBe('PURCHASING')
     expect(wrapper!.get('.group-summary').text()).toContain('0/2 项 · 采购中')
-    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td')[6]!.text()).toBe('50.0001 个')
+    expect(wrapper!.get('[data-line-id="group-line-1"]').findAll('td')[7]!.text()).toBe('50.0001 个')
     expect(ordersApi.completePurchaseOrder).not.toHaveBeenCalled()
   })
   it('批次详情头部与新显示状态一致，但不编造完成记录', async () => {

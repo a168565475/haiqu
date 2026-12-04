@@ -8,6 +8,7 @@ import { fetchVersionedPurchaseGroup } from '@/api/purchaseGroups'
 import { useAuthStore } from '@/stores/auth'
 import { usePageTabsStore } from '@/stores/pageTabs'
 import type { PurchaseOrderReadDetail, PurchaseReadInboundLine, PurchaseReadLine } from '@/types/purchaseOrderReadDetail'
+import { purchaseMaterialColor, purchaseMaterialName, purchaseMaterialSpecification } from './purchaseMaterialDisplay'
 import { materialAttributeFields, materialSpecificationValue, type MaterialAttributeSource } from '@/utils/materialAttributes'
 import { formatMoney, formatTime, formatUnitPrice, purchaseQuantityText, quantityTotal, quantityWithUnit } from './purchaseOrderDetailDisplay'
 import { setPriceText } from './purchaseSetPricing'
@@ -63,7 +64,7 @@ const tabs = computed<{ key: Tab; label: string; count?: number }[]>(() => [
 ])
 const materialColumns: Column[] = [
   { key: 'index', label: '序号', width: 64 }, { key: 'name', label: '物料名称', width: 200 },
-  { key: 'specification', label: '规格', width: 220 },
+  { key: 'specification', label: '规格', width: 220 }, { key: 'color', label: '颜色', width: 140 },
   { key: 'purchase', label: '采购数量', width: 152, numeric: true },
   { key: 'price', label: '单价（元）', width: 132, numeric: true }, { key: 'amount', label: '金额（元）', width: 154, numeric: true },
   { key: 'received', label: '累计到货', width: 146, numeric: true }, { key: 'accepted', label: '合格入库', width: 146, numeric: true },
@@ -157,7 +158,7 @@ const rows = computed<RecordRow[]>(() => {
   if (!order.value) return []
   if (activeTab.value === 'materials') return order.value.lines.map((line, index) => ({ id: line.id, materialSource: line,
     cells: {
-    index: String(index + 1), name: line.part_name || line.raw_material || '—', specification: materialSpecificationValue(line), material: line.material || '—', color: line.color || '—', purchase: orderQuantityText(line),
+    index: String(index + 1), name: purchaseMaterialName(line, line.part_name || line.raw_material || '—'), specification: purchaseMaterialSpecification(line), material: line.material || '—', color: purchaseMaterialColor(line, order.value?.source_type === 'SAMPLE' ? line.color : undefined), purchase: orderQuantityText(line),
     price: setPriceText(line) || `${formatUnitPrice(line.unit_price)}${line.unit_price !== null && (line.raw_bar_length_m || isWeightUnit(line.source_unit_text)) ? ` ${order.value?.currency_code === 'CNY' ? '元' : order.value?.currency_code || '币种未记录'}/${isWeightUnit(line.source_unit_text) ? 'kg' : '米'}` : ''}`, amount: line.set_pricing && line.set_pricing.anchor_id !== line.purchase_group_line_id ? '—' : formatMoney(line.amount), received: receiptText(line, 'received'),
     accepted: receiptText(line, 'accepted'), returned: receiptText(line, 'return'),
   } }))

@@ -16,7 +16,8 @@ import type { PackagingPurchaseSource, PackagingRequirementInput, PurchaseBatchI
 import type { PurchaseBatchType, PurchaseOrderOptions } from '@/types/purchaseOrder'
 import { compactDecimal } from '@/utils/compactDecimal'
 import { createClientUuid } from '@/utils/clientUuid'
-import { materialAttributeTable } from '@/utils/materialAttributes'
+import { materialAttributeTable, materialAttributeText } from '@/utils/materialAttributes'
+import { purchaseMaterialName, purchaseMaterialSpecification, purchaseMaterialColor } from './purchaseMaterialDisplay'
 import PurchaseQuantitySources from './PurchaseQuantitySources.vue'
 import PackagingRequirementDialog from './PackagingRequirementDialog.vue'
 import { decimalParts, formatScaled, scaledProduct } from './purchaseAmounts'
@@ -184,7 +185,9 @@ function applyRequirement(page: { groups: PurchaseGroup[]; etag: string }) {
 }
 
 function attributesFor(rows: PackagingLine[]) {
-  return materialAttributeTable(rows.map(row => row.source.source_snapshot))
+  const table = materialAttributeTable(rows.map(row => row.source.source_snapshot))
+  const combinedLabels = ['材质', '纸质/材质', '规格', '尺寸', '长宽尺寸', '长宽高尺寸', '颜色', '色号', '色卡']
+  return { columns: table.columns.filter(label => !combinedLabels.includes(label)), cells: table.cells }
 }
 
 function positive(value: string) {
@@ -460,14 +463,21 @@ async function submitReview() {
           </label>
         </div>
       </header>
-      <ElTable :data="tableRows" row-key="purchase_group_line_id" height="100%" class="erp-table-editor purchase-lines"
+      <!-- 包材类型改变附加列时重建表格，避免数量与单价输入框被复用到同一列。 -->
+      <ElTable :key="JSON.stringify(tableAttributes.columns)" :data="tableRows" row-key="purchase_group_line_id" height="100%" class="erp-table-editor purchase-lines"
         data-testid="packaging-material-table">
         <ElTableColumn label="生产任务单号" width="124" fixed="left" show-overflow-tooltip>
           <template #default="{ row }"><strong class="primary-cell">{{ row.task_number }}</strong></template>
         </ElTableColumn>
         <ElTableColumn prop="source.source_snapshot.product_name_snapshot" label="产品" width="128" show-overflow-tooltip />
-        <ElTableColumn label="品名" width="136" show-overflow-tooltip>
-          <template #default="{ row }"><strong class="primary-cell">{{ row.material_name }}</strong></template>
+        <ElTableColumn label="物料信息" width="208">
+          <template #default="{ row }"><strong class="primary-cell" :title="materialAttributeText(row.source.source_snapshot)">{{ purchaseMaterialName(row.source.source_snapshot, row.material_name) }}</strong></template>
+        </ElTableColumn>
+        <ElTableColumn label="规格" width="168" show-overflow-tooltip>
+          <template #default="{ row }">{{ purchaseMaterialSpecification(row.source.source_snapshot) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="颜色" width="140" show-overflow-tooltip>
+          <template #default="{ row }">{{ purchaseMaterialColor(row.source.source_snapshot) }}</template>
         </ElTableColumn>
         <ElTableColumn v-for="column in tableAttributes.columns" :key="column" :label="column"
           :width="Math.max(106, column.length * 11 + 34)" show-overflow-tooltip>
@@ -576,14 +586,15 @@ async function submitReview() {
       @update:model-value="value => { if (!value && !busy && !review?.uncertain) review = null }">
       <div v-if="review.rows.length" class="packaging-form__review-frame">
         <table class="packaging-form__review">
-          <thead><tr><th scope="col">生产任务单号</th><th scope="col">品名</th>
+          <thead><tr><th scope="col">生产任务单号</th><th scope="col">物料信息</th><th scope="col">规格</th><th scope="col">颜色</th>
             <th v-for="column in reviewAttributes.columns" :key="column" scope="col">{{ column }}</th>
             <th scope="col">单位</th><th scope="col">供应商</th><th scope="col">采购数量</th>
             <th scope="col">采购单价</th><th scope="col">采购交期</th>
           </tr></thead>
           <tbody>
             <tr v-for="(row, index) in review.rows" :key="row.purchase_group_line_id">
-              <td class="packaging-form__review-value">{{ row.task_number }}</td><td>{{ row.material_name }}</td>
+              <td class="packaging-form__review-value">{{ row.task_number }}</td><td :title="materialAttributeText(row.source.source_snapshot)">{{ purchaseMaterialName(row.source.source_snapshot, row.material_name) }}</td>
+              <td>{{ purchaseMaterialSpecification(row.source.source_snapshot) }}</td><td>{{ purchaseMaterialColor(row.source.source_snapshot) }}</td>
               <td v-for="column in reviewAttributes.columns" :key="column">{{ reviewAttributes.cells[index]?.get(column) || '—' }}</td>
               <td class="packaging-form__review-value">{{ row.source.source_unit_text }}</td><td>{{ supplierNames.get(row.supplier_id!) }}</td>
               <td class="packaging-form__review-value">{{ row.actual_purchase_quantity }}</td>

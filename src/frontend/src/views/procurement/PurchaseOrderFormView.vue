@@ -41,6 +41,7 @@ import type {
   PurchaseBatchType,
   PurchaseSetPricing,
 } from '@/types/purchaseOrder'
+import { purchaseMaterialColor, purchaseMaterialName, purchaseMaterialSpecification } from './purchaseMaterialDisplay'
 import { materialAttributeFields, materialSpecificationValue } from '@/utils/materialAttributes'
 import { fixedSectionDefinitions } from '@/views/boms/bomEditorHelpers'
 import { isHardwareWeightLine, isWeightPurchaseLine as isWeightSourceLine } from './purchaseWeight'
@@ -1418,8 +1419,7 @@ function groupDraft(line: PurchaseGroupProgressLine): PurchaseLineDraft {
   const remaining = remainingForBatch(line, weightLine ? snapshot.suggested_purchase_weight_kg || line.required_quantity : line.required_quantity)
   return {
     batch_source: line,
-    material_color: materialAttributeFields(snapshot).filter(field => ['色卡', '颜色', '色号'].includes(field.label))
-      .map(field => field.value).join(' / '),
+    material_color: purchaseMaterialColor(snapshot),
     purchase_group_line_id: line.id,
     material_catalog_id: snapshot.material_catalog_id, material_selection_snapshot: snapshot.material_selection_snapshot,
     bom_id: snapshot.bom_id || undefined, bom_line_id: snapshot.bom_line_id || undefined,
@@ -1888,19 +1888,16 @@ onBeforeUnmount(() => {
           </ElTableColumn>
           <ElTableColumn prop="category" label="分类" width="106" show-overflow-tooltip />
           <ElTableColumn label="物料信息" width="208">
-            <template #default="{ row }"><div class="material-cell"><strong>{{ materialTitle(row) }}</strong></div></template>
-          </ElTableColumn>
-          <ElTableColumn v-if="isBatchMode" label="颜色" width="112" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.material_color || '—' }}</template>
+            <template #default="{ row }"><div class="material-cell"><strong>{{ purchaseMaterialName(row) }}</strong></div></template>
           </ElTableColumn>
           <ElTableColumn v-if="isSampleSource" label="材质" width="118" show-overflow-tooltip>
             <template #default="{ row }">{{ row.material || row.raw_material || '—' }}</template>
           </ElTableColumn>
           <ElTableColumn label="规格" width="220">
-            <template #default="{ row }"><ElTooltip placement="top" :show-after="80" :visible="hoveredLineKey === purchaseLineKey(row)" :teleported="true"><template #content><div class="material-attribute-tooltip"><div v-for="field in materialAttributeFields(row)" :key="field.key"><span>{{ field.label }}</span><strong>{{ field.value }}</strong></div></div></template><span class="material-detail">{{ materialSpecificationValue(row) }}</span></ElTooltip></template>
+            <template #default="{ row }"><ElTooltip placement="top" :show-after="80" :visible="hoveredLineKey === purchaseLineKey(row)" :teleported="true"><template #content><div class="material-attribute-tooltip"><div v-for="field in materialAttributeFields(row)" :key="field.key"><span>{{ field.label }}</span><strong>{{ field.value }}</strong></div></div></template><span class="material-detail">{{ purchaseMaterialSpecification(row) }}</span></ElTooltip></template>
           </ElTableColumn>
-          <ElTableColumn v-if="isSampleSource" label="颜色" width="180" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.product_color || '—' }}</template>
+          <ElTableColumn label="颜色" width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.material_color || purchaseMaterialColor(row, isSampleSource ? row.product_color : undefined) }}</template>
           </ElTableColumn>
           <ElTableColumn v-if="isSampleSource" label="需求数量" width="104">
              <template #default="{ row }"><span v-if="isWeightLine(row)">见打样需求</span><template v-else>{{ formatSuggestedQuantity(row.sample_demand_quantity) }} {{ row.sample_demand_unit || (isPipePurchaseLine(row) ? '米' : row.source_unit_text) }}</template></template>
@@ -2020,15 +2017,16 @@ onBeforeUnmount(() => {
         <span>单价留空或填 0 的物料会跳过</span>
       </div>
       <div class="supplier-review-scroll">
-        <table class="supplier-review-table">
+        <table class="supplier-review-table supplier-review-table--materials">
           <thead>
-            <tr><th v-if="isPackaging" scope="col">生产任务单号</th><th scope="col">品名</th><th scope="col">规格</th><th scope="col">采购数量</th><th scope="col">单价</th><th scope="col">采购交期</th></tr>
+            <tr><th v-if="isPackaging" scope="col">生产任务单号</th><th scope="col">品名</th><th scope="col">规格</th><th scope="col">颜色</th><th scope="col" class="supplier-review-quantity">采购数量</th><th scope="col">单价</th><th scope="col">采购交期</th></tr>
           </thead>
           <tbody>
             <tr v-for="(row, index) in supplierBatchReview.lines" :key="row.purchase_group_line_id">
               <td v-if="isPackaging">{{ packagingLineGroup.get(row.purchase_group_line_id!)?.production_task_number_snapshot }}</td>
-              <td class="supplier-review-name">{{ materialTitle(row) }}</td>
-              <td>{{ materialSpecificationValue(row) }}</td>
+              <td class="supplier-review-name">{{ purchaseMaterialName(row) }}</td>
+              <td>{{ purchaseMaterialSpecification(row) }}</td>
+              <td>{{ row.material_color || purchaseMaterialColor(row) }}</td>
               <td class="supplier-review-quantity">{{ effectivePurchaseQuantity(row) }} {{ isWeightLine(row) ? 'kg' : row.source_unit_text }}</td>
               <td>
                 <span v-if="row.set_pricing">{{ setPriceText(row) }}</span>
@@ -2258,8 +2256,11 @@ onBeforeUnmount(() => {
 .supplier-review-table th { position: sticky; top: 0; z-index: 1; background: crm.$crm-color-subtle; color: crm.$crm-text-secondary; font-weight: 600; border-bottom: 1px solid crm.$crm-border-subtle; }
 .supplier-review-table th:nth-child(1) { width: 26%; }
 .supplier-review-table th:nth-child(2) { width: 20%; }
-.supplier-review-table th:nth-child(3) { width: 13%; text-align: right; }
-.supplier-review-table th:nth-child(4) { width: 20%; }
+.supplier-review-table:not(.supplier-review-table--materials) th:nth-child(3) { width: 13%; text-align: right; }
+.supplier-review-table:not(.supplier-review-table--materials) th:nth-child(4) { width: 20%; }
+.supplier-review-table--materials { min-width: 900px; }
+.supplier-review-table--materials th:nth-last-child(2) { width: 17%; }
+.supplier-review-table--materials th:last-child { width: 18%; }
 .supplier-review-table td { overflow-wrap: anywhere; }
 .supplier-review-table tr:not(:last-child) td { border-bottom: 1px solid crm.$crm-border-subtle; }
 .supplier-review-table .supplier-review-name { font-weight: 600; }

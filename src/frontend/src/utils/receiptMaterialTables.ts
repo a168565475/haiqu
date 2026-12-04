@@ -27,7 +27,7 @@ type ReceiptMaterialLine = Parameters<typeof materialAttributeTable>[0][number] 
   category?: string; category_snapshot?: string
 }
 
-function materialCategory(line: ReceiptMaterialLine): string {
+export function materialCategory(line: ReceiptMaterialLine): string {
   const saved = line.material_selection_snapshot?.category_key
   const matchingSaved = materialCategories.find(category => category.key === saved)
   if (matchingSaved) return matchingSaved.key

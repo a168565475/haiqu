@@ -1,5 +1,4 @@
-import type { PurchaseGroup, PurchaseGroupProduct, PurchaseGroupSourceSnapshot } from '@/types/purchaseGroup'
-import { materialAttributeFields } from '@/utils/materialAttributes'
+import type { PurchaseGroup, PurchaseGroupProduct } from '@/types/purchaseGroup'
 
 export function groupProductSummary(group: PurchaseGroup) {
   const products = group.products?.length ? group.products : group.product ? [group.product] : []
@@ -12,12 +11,6 @@ export function groupProductSummary(group: PurchaseGroup) {
     material: column(product => product.material),
     quantity: column(product => product.order_quantity ? [product.order_quantity, product.order_unit].filter(Boolean).join(' ') : ''),
   }
-}
-
-export function purchaseFabricColor(snapshot: PurchaseGroupSourceSnapshot): string {
-  if (snapshot.material_selection_snapshot?.category_key !== 'FABRIC' && snapshot.section_type_snapshot !== 'FABRIC') return ''
-  return materialAttributeFields(snapshot).filter(field => ['色卡', '颜色', '色号'].includes(field.label))
-    .map(field => field.value).join(' / ')
 }
 
 export function purchaseGroupBatchCount(group: PurchaseGroup): number {

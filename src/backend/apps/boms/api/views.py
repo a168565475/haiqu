@@ -1,6 +1,6 @@
 import csv
 from datetime import datetime, time, timedelta
-from decimal import Decimal, localcontext
+from decimal import localcontext
 from uuid import UUID
 
 from django.db import transaction
@@ -47,6 +47,7 @@ from ..maintenance import CONFIGURED_FIELD_LABELS
 from ..models import Bom, BomCreationMethod, BomStatus
 from ..material_flow_calculations import MaterialFlowValueError, decimal_quantity, pipe_plan, positive_integer
 from ..material_save_plan import material_save_preview
+from ..batch_quantities import compare_batches, product_batch_breakdowns
 from ..selectors import accessible_boms, boms_with_context, pipe_material_matches, search_boms
 from ..services import (
     confirm_bom_product,
@@ -798,8 +799,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             tasks = production_tasks_with_context(task_queryset)[:100]
         product_lines = []
         for task in tasks:
-            batches = list(task.delivery_batches.all())
-            batch_quantity = sum((Decimal(batch.quantity) for batch in batches), Decimal("0"))
+            breakdowns = product_batch_breakdowns(task)
             existing_counts = {
                 item["product_line_id"]: item["count"]
                 for item in Bom.objects.filter(product_line__production_task=task, archived_at__isnull=True)
@@ -832,7 +832,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                         "order_quantity": product.quantity,
                         "unit_name": product.unit_name,
                         "source_delivery_batch_line_id": product.sales_order_delivery_batch_line_id,
-                        "batch_quantity": batch_quantity if batches else None,
+                        "batch_quantity": compare_batches(breakdowns, product.pk, product.quantity, None).total,
                         "delivery_date": task.delivery_date,
                         "planned_start_date": task.planned_start_date,
                         "planned_end_date": task.planned_end_date,

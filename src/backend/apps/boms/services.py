@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
-from django.db.models import Max, Q, Sum
+from django.db.models import Max, Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
@@ -41,6 +41,7 @@ from .models import (
     BomSectionType,
     BomStatus,
 )
+from .batch_quantities import BREAKDOWN_KEY, compare_batches, product_batch_breakdowns
 from .selectors import boms_with_context
 from .notification_events import expire_task_bom_events, register_task_boms_confirmed
 from .uploads import persist_prepared_bom_upload, prepare_bom_upload
@@ -356,13 +357,8 @@ def _display_quantity(value):
 
 def _quantity_snapshot(product_line, source_quantity):
     order_quantity = Decimal(product_line.quantity)
-    batch_quantity = product_line.production_task.delivery_batches.aggregate(total=Sum("quantity"))["total"]
-    difference = Decimal("0")
-    if batch_quantity is not None:
-        difference = Decimal(batch_quantity) - order_quantity
-    elif source_quantity is not None:
-        difference = Decimal(source_quantity) - order_quantity
-    return order_quantity, batch_quantity, difference
+    breakdowns = product_batch_breakdowns(product_line.production_task)
+    return order_quantity, compare_batches(breakdowns, product_line.pk, order_quantity, source_quantity)
 
 
 PREVIEW_LINE_LIMIT = 10
@@ -435,7 +431,7 @@ def preview_imported_bom(uploaded_file, actor_employee, product_line):
         plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name)
         identity_errors = validate_workbook_identity(plan, product_line)
         maintenance = match_maintenance_configuration(plan)
-        order_quantity, batch_quantity, quantity_difference = _quantity_snapshot(product_line, plan["source_quantity"])
+        order_quantity, comparison = _quantity_snapshot(product_line, plan["source_quantity"])
         return {
             "file_name": plan["original_name"],
             "sheet_name": plan["sheet_name"],
@@ -454,11 +450,11 @@ def preview_imported_bom(uploaded_file, actor_employee, product_line):
             "quantity": {
                 "order_quantity": order_quantity,
                 "source_quantity": plan["source_quantity"],
-                "batch_quantity": batch_quantity,
-                "difference": quantity_difference,
+                "batch_quantity": comparison.total,
+                "difference": comparison.difference,
                 "requires_confirmation": any(
                     value is not None and Decimal(value) != order_quantity
-                    for value in (plan["source_quantity"], batch_quantity)
+                    for value in (plan["source_quantity"], comparison.total)
                 ),
             },
         }
@@ -629,7 +625,7 @@ def create_bom(
                 .get(pk=product_line.pk)
             )
             version_number = _next_version(locked_product_line)
-            order_quantity, batch_quantity, quantity_difference = _quantity_snapshot(locked_product_line, source_quantity)
+            order_quantity, comparison = _quantity_snapshot(locked_product_line, source_quantity)
             if prepared is not None:
                 source_file, persisted_path = persist_prepared_bom_upload(prepared, actor_employee)
                 prepared = None
@@ -673,14 +669,17 @@ def create_bom(
                 ),
                 order_quantity=order_quantity,
                 source_quantity=source_quantity,
-                batch_quantity=batch_quantity,
-                quantity_difference=quantity_difference,
+                batch_quantity=comparison.total,
+                quantity_difference=comparison.difference,
                 quantity_difference_reason=(quantity_difference_reason or "").strip(),
                 source_file=source_file,
                 source_sheet_name=plan["sheet_name"] if plan else (source_bom.source_sheet_name if source_bom else ""),
                 source_original_name=plan["original_name"] if plan else (source_bom.source_original_name if source_bom else ""),
                 source_metadata=new_bom_source_metadata(plan["metadata"] if plan else (source_bom.source_metadata if source_bom else {})),
-                calculation_summary=plan["calculation_summary"] if plan else (source_bom.calculation_summary if source_bom else {}),
+                calculation_summary={
+                    **(plan["calculation_summary"] if plan else (source_bom.calculation_summary if source_bom else {})),
+                    BREAKDOWN_KEY: comparison.snapshot(),
+                },
                 maintenance_match_count=maintenance["matched_count"],
                 maintenance_unmatched_count=maintenance["unmatched_count"],
                 maintenance_unmatched_values=maintenance["unmatched_values"],
@@ -1180,7 +1179,7 @@ def sync_latest_boms_from_order(*, product_line_ids, actor_employee, request):
             "order_quantity": str(latest.order_quantity),
             "status": latest.status,
         }
-        order_quantity, batch_quantity, quantity_difference = _quantity_snapshot(
+        order_quantity, comparison = _quantity_snapshot(
             product_line,
             target.source_quantity,
         )
@@ -1213,8 +1212,9 @@ def sync_latest_boms_from_order(*, product_line_ids, actor_employee, request):
         for field, value in product_values.items():
             setattr(target, field, value)
         target.order_quantity = order_quantity
-        target.batch_quantity = batch_quantity
-        target.quantity_difference = quantity_difference
+        target.batch_quantity = comparison.total
+        target.quantity_difference = comparison.difference
+        target.calculation_summary = {**target.calculation_summary, BREAKDOWN_KEY: comparison.snapshot()}
         target.status = BomStatus.PENDING_CONFIRMATION
         target.updated_by_employee = actor_employee
         target.save(
@@ -1225,6 +1225,7 @@ def sync_latest_boms_from_order(*, product_line_ids, actor_employee, request):
                 "order_quantity",
                 "batch_quantity",
                 "quantity_difference",
+                "calculation_summary",
                 "status",
                 "updated_by_employee",
                 "updated_at",
@@ -1632,10 +1633,11 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
     if locked.line_count <= 0:
         raise ValidationError({"sections": "至少需要一条用料明细才能提交校验。"})
 
+    comparison = locked.batch_comparison
     quantity_mismatch = (
         locked.product_line.quantity != locked.order_quantity
         or (locked.source_quantity is not None and locked.source_quantity != locked.order_quantity)
-        or (locked.batch_quantity is not None and locked.batch_quantity != locked.order_quantity)
+        or (comparison.total is not None and comparison.total != locked.order_quantity)
     )
     reason = (quantity_confirmation_reason or locked.quantity_difference_reason or "").strip()
     if quantity_mismatch and not reason:
@@ -1643,7 +1645,7 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
         comparisons = [
             ("当前订单最新产品数量", locked.product_line.quantity),
             ("Excel 原表数量", locked.source_quantity),
-            ("生产批次合计数量", locked.batch_quantity),
+            ("生产批次合计数量", comparison.total),
         ]
         mismatch_details = []
         for label, value in comparisons:
@@ -1685,6 +1687,9 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
         locked.save(update_fields=[*values, "updated_at"])
     _writeback_confirmed_bom_product(locked_bom=locked, actor_employee=actor_employee, request=request)
     before_status = locked.status
+    locked.batch_quantity = comparison.total
+    locked.quantity_difference = comparison.difference
+    locked.calculation_summary = {**locked.calculation_summary, BREAKDOWN_KEY: comparison.snapshot()}
     locked.status = BomStatus.VERIFIED
     locked.updated_by_employee = actor_employee
     locked.confirmed_by_employee = actor_employee
@@ -1697,6 +1702,9 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
             "confirmed_by_employee",
             "confirmed_at",
             "confirmation_reason",
+            "batch_quantity",
+            "quantity_difference",
+            "calculation_summary",
             "updated_at",
         ]
     )

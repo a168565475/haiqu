@@ -41,7 +41,8 @@ function number(value: string | number | null | undefined): string {
         :disabled="!props.canVerify"
         @update:model-value="emit('update:quantityReason', $event)"
       />
-      <div v-else class="quantity-confirmed">数量一致，无需填写差异原因</div>
+      <div v-else-if="props.bom.batch_quantity_unallocated" class="quantity-status quantity-unallocated">批次未明确分到本款颜色，当前无法核对批次数量</div>
+      <div v-else class="quantity-status quantity-confirmed">数量一致，无需填写差异原因</div>
       <ElButton v-if="(props.bom.is_order_quantity_outdated || props.bom.is_order_product_outdated) && props.canSync" type="warning" plain :loading="props.syncingQuantity" @click="emit('sync')">同步订单信息</ElButton>
     </div>
   </section>
@@ -60,13 +61,15 @@ function number(value: string | number | null | undefined): string {
 .quantity-compare-grid label span { color: var(--erp-color-text-secondary); font-size: 11px; }
 .quantity-compare-grid label strong { margin-top: 8px; font-size: 18px; font-variant-numeric: tabular-nums; }
 .quantity-compare-grid label.difference strong { color: var(--erp-color-warning); }
-.quantity-compare-grid > .el-input, .quantity-confirmed { min-height: 64px; box-sizing: border-box; border: 1px solid var(--erp-color-border); }
+.quantity-compare-grid > .el-input, .quantity-status { min-height: 64px; box-sizing: border-box; border: 1px solid var(--erp-color-border); }
 .quantity-compare-grid > .el-input :deep(.el-input__wrapper) { border-radius: 0; box-shadow: none; }
-.quantity-confirmed { display: flex; align-items: center; padding: 0 14px; color: var(--erp-color-success); background: var(--erp-color-success-soft); font-size: 12px; }
+.quantity-status { display: flex; align-items: center; padding: 0 14px; font-size: 12px; }
+.quantity-confirmed { color: var(--erp-color-success); background: var(--erp-color-success-soft); }
+.quantity-unallocated { color: var(--erp-color-text-secondary); }
 .quantity-compare-grid > .el-button { height: 58px; margin-left: 10px; }
 .quantity-compare-card > header h2 { font-family: "Noto Serif SC", "Songti SC", serif; font-size: 17px; }
 .quantity-compare-grid { margin-top: 7px; }
-.quantity-compare-grid label, .quantity-compare-grid > .el-input, .quantity-confirmed { min-height: 58px; }
+.quantity-compare-grid label, .quantity-compare-grid > .el-input, .quantity-status { min-height: 58px; }
 .quantity-compare-grid label strong { margin-top: 6px; font-size: 17px; }
 
 @media (max-width: 1400px) {

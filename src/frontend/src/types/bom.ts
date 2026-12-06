@@ -213,6 +213,7 @@ export interface Bom {
   source_quantity: string | null
   batch_quantity: string | null
   batch_quantity_breakdown: string[]
+  batch_quantity_unallocated: boolean
   quantity_difference: string
   quantity_difference_reason: string
   quantity_requires_confirmation: boolean

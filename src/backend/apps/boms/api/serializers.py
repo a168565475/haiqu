@@ -2,6 +2,8 @@ import json
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
+from django.db.models import prefetch_related_objects
+from django.db.models.manager import BaseManager
 from rest_framework import serializers
 from apps.product_catalog.api.serializers import ProductSelectionSerializer
 from apps.product_catalog.selection import is_product_entry_snapshot
@@ -24,6 +26,7 @@ from apps.reference_data.models import (
 from apps.reference_data.pinyin_search import build_pinyin_search
 from apps.production_tasks.api.serializers import ProductionTaskProductInputSerializer
 
+from ..batch_quantities import BREAKDOWN_KEY
 from ..catalog_selection import fabric_specification
 from ..maintenance import CONFIGURED_FIELD_LABELS
 from ..fabric_material_sync import FABRIC_REFERENCE_FIELDS
@@ -706,6 +709,16 @@ class BomProductCategoryQuerySerializer(serializers.Serializer):
         return attrs
 
 
+class BomCollectionSerializer(serializers.ListSerializer):
+    def to_representation(self, data):
+        records = list(data.all() if isinstance(data, BaseManager) else data)
+        # 只为仍需还原旧批次口径的任务一次读齐产品，避免列表逐单查询。
+        tasks = [bom.production_task for bom in records
+                 if bom.batch_quantity is not None and BREAKDOWN_KEY not in bom.calculation_summary]
+        prefetch_related_objects(tasks, "products")
+        return super().to_representation(records)
+
+
 class BomListSerializer(serializers.ModelSerializer):
     product_catalog_id = serializers.UUIDField(read_only=True, allow_null=True)
     product_selection_snapshot = serializers.JSONField(read_only=True)
@@ -722,7 +735,12 @@ class BomListSerializer(serializers.ModelSerializer):
     creation_method_display = serializers.CharField(source="get_creation_method_display", read_only=True)
     updated_by_name = serializers.SerializerMethodField()
     section_summary = serializers.SerializerMethodField()
+    batch_quantity = serializers.DecimalField(source="batch_comparison.total", max_digits=18, decimal_places=4,
+                                             read_only=True, allow_null=True)
+    quantity_difference = serializers.DecimalField(source="batch_comparison.difference", max_digits=18,
+                                                  decimal_places=4, read_only=True)
     batch_quantity_breakdown = serializers.SerializerMethodField()
+    batch_quantity_unallocated = serializers.SerializerMethodField()
     current_order_quantity = serializers.DecimalField(
         source="product_line.quantity",
         max_digits=18,
@@ -744,6 +762,7 @@ class BomListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Bom
+        list_serializer_class = BomCollectionSerializer
         fields = [
             "product_catalog_id", "product_selection_snapshot",
             "id",
@@ -781,6 +800,7 @@ class BomListSerializer(serializers.ModelSerializer):
             "source_quantity",
             "batch_quantity",
             "batch_quantity_breakdown",
+            "batch_quantity_unallocated",
             "quantity_difference",
             "quantity_requires_confirmation",
             "status",
@@ -829,7 +849,10 @@ class BomListSerializer(serializers.ModelSerializer):
         ]
 
     def get_batch_quantity_breakdown(self, obj):
-        return [batch.quantity for batch in obj.production_task.delivery_batches.all()]
+        return obj.batch_comparison.breakdown or []
+
+    def get_batch_quantity_unallocated(self, obj) -> bool:
+        return obj.batch_comparison.breakdown is None
 
     def get_is_order_quantity_outdated(self, obj) -> bool:
         latest_active_bom_id = getattr(obj, "latest_active_bom_id", None)
@@ -879,7 +902,7 @@ class BomListSerializer(serializers.ModelSerializer):
             self.get_is_order_quantity_outdated(obj)
             or self.get_is_order_product_outdated(obj)
             or (obj.source_quantity is not None and obj.source_quantity != obj.order_quantity)
-            or (obj.batch_quantity is not None and obj.batch_quantity != obj.order_quantity)
+            or (obj.batch_comparison.total is not None and obj.batch_comparison.total != obj.order_quantity)
         )
 
 

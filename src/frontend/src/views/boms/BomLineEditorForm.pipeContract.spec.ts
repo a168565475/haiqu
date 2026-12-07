@@ -91,6 +91,29 @@ describe('BOM管材沿原根米支输入流程', () => {
     wrapper.unmount()
   })
 
+  it('同单原管随所选规格切换默认值，员工主动选自动后保留选择', async () => {
+    const line = reactive({ ...blankLine('根'), source_inventory_material_id: 'tube-stock',
+      source_raw_bar_length_m: '6.000', purchase_allowance_mode: 'AUTO' as const })
+    const wrapper = shallowMount(BomLineEditorForm, { props: {
+      displayLineImages: () => [], formatHardwareColor: String, catalogMode: true,
+      editingSection: { title: '管材类', section_type: 'PROFILE', lines: [] }, editingLineDraft: line,
+      bom: { previous_pipe_purchases: [{ identity: ['stock', 'tube-stock', '6'] }], sections: [] },
+      editingLineCalculations: null,
+    } as never, global: { plugins: [ElementPlus], renderStubDefaultSlot: true } })
+    const selector = wrapper.findAll('.drawer-field').find(field => field.find('span').text() === '采购余量')!.findComponent({ name: 'ElSelect' })
+    expect(selector.props('modelValue')).toBe('NONE')
+    line.source_raw_bar_length_m = '5.8'
+    await wrapper.vm.$nextTick()
+    expect(selector.props('modelValue')).toBe('AUTO')
+    line.source_raw_bar_length_m = '6'
+    await wrapper.vm.$nextTick()
+    expect(selector.props('modelValue')).toBe('NONE')
+    selector.vm.$emit('change', 'AUTO')
+    await wrapper.vm.$nextTick()
+    expect(selector.props('modelValue')).toBe('AUTO')
+    wrapper.unmount()
+  })
+
   it('历史行打开时保持原规则，用户选项后才切换新模式', async () => {
     const line = reactive(blankLine('根'))
     const wrapper = shallowMount(BomLineEditorForm, { props: {

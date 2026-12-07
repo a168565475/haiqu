@@ -605,6 +605,44 @@ class BomPipeMaterialMatchResponseSerializer(serializers.Serializer):
     data = BomPipeMaterialMatchResultSerializer()
 
 
+class PipeBarCountsSerializer(serializers.Serializer):
+    base_bars = serializers.IntegerField(allow_null=True)
+    allowance_bars = serializers.IntegerField(allow_null=True)
+    total_bars = serializers.IntegerField(allow_null=True)
+
+
+class PipeBarTotalsSerializer(PipeBarCountsSerializer):
+    known_total_bars = serializers.IntegerField()
+    pending_lines = serializers.IntegerField()
+
+
+class TaskPipeBomSerializer(PipeBarTotalsSerializer):
+    bom_number = serializers.CharField()
+    color = serializers.CharField(allow_blank=True)
+    part_names = serializers.ListField(child=serializers.CharField())
+
+
+class TaskPipeGroupSerializer(PipeBarTotalsSerializer):
+    id = serializers.UUIDField()
+    specification = serializers.CharField(allow_blank=True)
+    length_m = serializers.CharField(allow_blank=True)
+    identity_pending = serializers.BooleanField()
+    boms = TaskPipeBomSerializer(many=True)
+
+
+class TaskPipePreviewSerializer(serializers.Serializer):
+    task_number = serializers.CharField()
+    product_count = serializers.IntegerField()
+    draft_count = serializers.IntegerField()
+    verified_count = serializers.IntegerField()
+    totals = PipeBarTotalsSerializer()
+    groups = TaskPipeGroupSerializer(many=True)
+
+
+class TaskPipePreviewResponseSerializer(serializers.Serializer):
+    data = TaskPipePreviewSerializer()
+
+
 class BomRawMaterialGroupSerializer(serializers.Serializer):
     material_name = serializers.CharField()
     count = serializers.IntegerField()
@@ -907,6 +945,7 @@ class BomListSerializer(serializers.ModelSerializer):
 
 
 class BomDetailSerializer(BomListSerializer):
+    previous_pipe_purchases = serializers.SerializerMethodField()
     product_information = ProductInformationSerializer(source="product", read_only=True, allow_null=True)
     sections = BomSectionSerializer(many=True, read_only=True)
     copied_from_number = serializers.CharField(source="copied_from.bom_number", read_only=True, allow_null=True)
@@ -929,6 +968,7 @@ class BomDetailSerializer(BomListSerializer):
             "maintenance_unmatched_values",
             "copied_from_number",
             "configured_field_labels",
+            "previous_pipe_purchases",
             "component_structure",
             "sections",
             "production_task_id",
@@ -941,6 +981,10 @@ class BomDetailSerializer(BomListSerializer):
             "product_information_confirmed_at",
             "product_information_confirmed_by_name",
         ]
+
+    def get_previous_pipe_purchases(self, obj) -> list[dict]:
+        from ..pipe_allowance_defaults import previous_pipe_purchases
+        return list(previous_pipe_purchases(obj).values())
 
     def get_configured_field_labels(self, _obj) -> list[str]:
         return CONFIGURED_FIELD_LABELS

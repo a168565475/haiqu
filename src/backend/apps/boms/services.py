@@ -42,6 +42,7 @@ from .models import (
     BomStatus,
 )
 from .batch_quantities import BREAKDOWN_KEY, compare_batches, product_batch_breakdowns
+from .pipe_allowance_defaults import line_pipe_identity, previous_pipe_purchases, set_pipe_allowance_default
 from .selectors import boms_with_context
 from .notification_events import expire_task_bom_events, register_task_boms_confirmed
 from .uploads import persist_prepared_bom_upload, prepare_bom_upload
@@ -500,11 +501,19 @@ def _create_sections(bom, plan, *, defer_import_material_matching=False):
             ]
         )
 
+    previous_pipes = None
     for line in BomLine.objects.filter(section__bom=bom).select_related("section"):
         if defer_import_material_matching:
             line.raw_values = {**line.raw_values, "import_material_matching_deferred": True}
         if is_meter_fabric_section(line.section) and not line.unit_consumption:
             line.unit_consumption = line.purchase_consumption
+        if (line.section.section_type == BomSectionType.PROFILE and line_pipe_identity(line)
+                and not defer_import_material_matching and not line.raw_values.get("purchase_allowance_mode")
+                and line.raw_values.get("source_purchase_allowance_percent") in (None, "")
+                and not line.raw_values.get("workbook_pipe_fixed_quantity")):
+            if previous_pipes is None:
+                previous_pipes = previous_pipe_purchases(bom)
+            set_pipe_allowance_default(line, previous_pipes)
         apply_line_quantities(line, bom.order_quantity, tolerate_legacy=True, recalculate_pipe=True,
                               recalculate_tube_metrics=True)
         line.save()
@@ -512,6 +521,7 @@ def _create_sections(bom, plan, *, defer_import_material_matching=False):
 
 def _copy_sections(bom, source_bom, *, preserve_tube_formula=False):
     copied_by_source = {}
+    previous_pipes = None
     links = []
     part_links = []
     for section_data in source_bom.sections.prefetch_related("lines__images").all():
@@ -538,6 +548,12 @@ def _copy_sections(bom, source_bom, *, preserve_tube_formula=False):
             copied_by_source[source_line.pk] = copied_line
             links.append((source_line.fabric_source_line_id, copied_line))
             part_links.append((source_line.parent_part_id, copied_line))
+            if (bom.product_line_id != source_bom.product_line_id and section.section_type == BomSectionType.PROFILE
+                    and line_pipe_identity(copied_line)):
+                if previous_pipes is None:
+                    previous_pipes = previous_pipe_purchases(bom)
+                copied_line.raw_values = dict(copied_line.raw_values)
+                set_pipe_allowance_default(copied_line, previous_pipes)
             apply_line_quantities(copied_line, bom.order_quantity, tolerate_legacy=True, recalculate_pipe=True,
                                   recalculate_tube_metrics=not preserve_tube_formula)
             copied_line.save()

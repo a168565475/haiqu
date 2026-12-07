@@ -355,7 +355,8 @@ function applySource(result: PurchaseOrderSource, selectAvailable = false): void
     supplier_id: null,
     delivery_date: '',
     actual_bar_count: String(line.suggested_bar_count ?? ''),
-    actual_purchase_quantity: '',
+    actual_purchase_quantity: result.can_create && !isSampleSource.value && line.section_type === 'PROFILE'
+      ? line.suggested_purchase_weight_kg || '' : '',
     unit_price: '',
   }))
   sourceError.value = !result.can_create && !selectedBomIds.value.length

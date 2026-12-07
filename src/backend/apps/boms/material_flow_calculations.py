@@ -2,6 +2,8 @@
 
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, localcontext
 
+from .pipe_purchase_identity import default_raw_bar_length_m
+
 CUTTING_USAGE_FIELDS = ("cutting_pieces_per_set", "fabric_meters_per_piece", "cutting_sets_per_product")
 CUTTING_QUANTITY_FIELDS = ("cutting_pieces_per_set", "cutting_sets_per_product")
 PIPE_PURCHASE_ALLOWANCE_RULES = ("NONE", "PLUS_5", "PLUS_8", "PERCENT_0_5", "PERCENT_1", "CUSTOM")
@@ -158,7 +160,7 @@ def pipe_plan(*, cutting_length_mm, pieces_per_product, pieces_per_bar, order_qu
     order = positive_integer(order_quantity, "order_quantity")
     with localcontext() as context:
         context.prec = 64
-        meters = ((Decimal(length) * cuts + 50) / 1000).quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+        meters = default_raw_bar_length_m(length, cuts)
         meters = decimal_quantity(meters, "raw_bar_length_m", places=2)
         source_values = {}
         if source_raw_bar_length_m not in (None, ""):

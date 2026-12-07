@@ -7,6 +7,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Plus } from '@element-plus/icons-vue'
 
 import { deleteBom, fetchBomForEdit, fetchBomFilterOptions, fetchBoms } from '@/api/boms'
+import BomTaskPipePreviewDialog from './BomTaskPipePreviewDialog.vue'
 import searchIcon from '@/assets/crm-v2/search.svg'
 import { useAuthStore } from '@/stores/auth'
 import type { Bom, BomFilterOptions, BomQuery, BomStatus } from '@/types/bom'
@@ -25,6 +26,7 @@ const page = ref(1)
 const pageSize = ref(50)
 const total = ref(0)
 const deletingId = ref('')
+const pipePreviewBomId = ref('')
 const updatedRange = ref<[string, string] | null>(null)
 
 const filters = reactive<{ q: string; status: BomStatus | ''; product_category_id: string; product_catalog_category_id: string }>({
@@ -209,6 +211,7 @@ async function deleteRow(row: Bom) {
 
 function handleRowCommand(command: string, row: Bom) {
   if (command === 'preview') openPreview(row)
+  if (command === 'task-pipes') pipePreviewBomId.value = row.id
   if (command === 'edit') openEdit(row)
   if (command === 'delete') void deleteRow(row)
 }
@@ -287,6 +290,7 @@ onBeforeUnmount(() => { ++latestRowsRequest; ++latestOptionsRequest })
               <template #dropdown>
                 <ElDropdownMenu>
                   <ElDropdownItem command="preview">预览</ElDropdownItem>
+                  <ElDropdownItem command="task-pipes">整单管材预览</ElDropdownItem>
                   <ElDropdownItem command="edit" :disabled="!canEdit">编辑</ElDropdownItem>
                   <ElDropdownItem command="delete" :disabled="!canDelete" divided>删除</ElDropdownItem>
                 </ElDropdownMenu>
@@ -299,6 +303,7 @@ onBeforeUnmount(() => { ++latestRowsRequest; ++latestOptionsRequest })
       <footer class="list-card__footer erp-list-footer"><span>共 {{ total }} 条</span><ElPagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[20, 50, 100]" :pager-count="5" layout="sizes, prev, pager, next" :total="total" @current-change="loadRows" @size-change="search" /></footer>
     </section>
 
+    <BomTaskPipePreviewDialog v-if="pipePreviewBomId" :bom-id="pipePreviewBomId" @close="pipePreviewBomId = ''" />
   </section>
 </template>
 

@@ -19,6 +19,7 @@ import type {
   BomPipeMaterialMatches,
   BomQuery,
   BomSectionInput,
+  BomTaskPipePreview,
   BomWorkbookPreview,
   PaginatedBoms,
   PaginatedBomHardwareMaterials,
@@ -129,6 +130,13 @@ export async function fetchBom(id: string): Promise<BomDetail> {
   return data.data
 }
 
+export async function fetchBomTaskPipePreview(id: string, signal?: AbortSignal): Promise<BomTaskPipePreview> {
+  const { data } = await apiClient.get<DataResponse<BomTaskPipePreview>>(
+    `${basePath}${encodeURIComponent(id)}/task-pipe-preview/`, { signal },
+  )
+  return data.data
+}
+
 function versionedBom(response: { data: DataResponse<BomDetail>; headers: Record<string, unknown> }): VersionedBom {
   return {
     data: response.data.data,
@@ -152,7 +160,12 @@ function writableBomSections(sections: BomSectionInput[]) {
     lines: section.lines.map((line) => {
       const { images, draft_images: draftImages, draft_key: draftKey, tube_calculation_preview: tubePreview,
         hardware_weight_snapshot: hardwareSnapshot, hardware_weight_preview: hardwarePreview,
-        hardware_weight_saved: hardwareSaved, ...writableLine } = line
+        hardware_weight_saved: hardwareSaved, purchase_allowance_user_selected: allowanceSelected, ...writableLine } = line
+      if (allowanceSelected === false) {
+        delete writableLine.purchase_allowance_mode
+        delete writableLine.purchase_allowance_rule
+        delete writableLine.purchase_allowance_custom_bar_count
+      }
       void hardwareSnapshot
       void hardwarePreview
       void hardwareSaved

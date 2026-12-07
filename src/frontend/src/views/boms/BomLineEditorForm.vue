@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, toRefs } from 'vue'
+import { computed, ref, toRefs, watch } from 'vue'
+import { pipePurchaseIdentity } from './pipePurchaseIdentity'
 import { bomCatalogCategories, catalogLineSpecification } from '@/components/products/materialSelection'
 import MaterialSelectionPanel from '@/components/products/MaterialSelectionPanel.vue'
 import BomCuttingCatalogSelect from './BomCuttingCatalogSelect.vue'
@@ -94,6 +95,28 @@ const isEstimatedHardwareWeight = computed(() => {
   return line.hardware_weight_saved?.input_key === key && line.hardware_weight_snapshot?.method === 'RIVET_GEOMETRY_ESTIMATE'
 })
 const catalogSprayOptions = ref<PublicMaterialOptions>()
+const currentPipeKey = computed(() => props.editingSection?.section_type === 'PROFILE' && props.editingLineDraft
+  ? JSON.stringify(pipePurchaseIdentity(props.editingLineDraft)) : '')
+watch([() => props.editingLineDraft, currentPipeKey, () => props.bom?.previous_pipe_purchases], ([line, key, previous]) => {
+  if (!line || !key || !previous || line.purchase_allowance_user_selected || line.source_purchase_allowance_percent) return
+  const saved = line.id && props.bom?.sections.flatMap(section => section.lines).find(item => item.id === line.id)
+  if (saved && (key === JSON.stringify(pipePurchaseIdentity(saved)) || saved.raw_values?.workbook_pipe_fixed_quantity)) {
+    if (line.purchase_allowance_user_selected === false) {
+      line.purchase_allowance_mode = saved.purchase_allowance_mode || undefined
+      line.purchase_allowance_rule = saved.purchase_allowance_rule || undefined
+      line.purchase_allowance_custom_bar_count = saved.purchase_allowance_custom_bar_count
+      delete line.purchase_allowance_user_selected
+    }
+    return
+  }
+  if (!saved && line.purchase_allowance_user_selected === undefined && line.purchase_allowance_mode === 'MANUAL') return
+  if (key === 'null' && line.purchase_allowance_user_selected !== false) return
+  const repeated = previous.some(item => JSON.stringify(item.identity) === key)
+  line.purchase_allowance_user_selected = false
+  line.purchase_allowance_mode = repeated ? 'MANUAL' : 'AUTO'
+  line.purchase_allowance_rule = repeated ? 'NONE' : ''
+  line.purchase_allowance_custom_bar_count = undefined
+}, { immediate: true })
 const selectedPurchaseAllowance = computed(() => props.editingLineDraft?.purchase_allowance_mode === 'MANUAL'
   ? props.editingLineDraft.purchase_allowance_rule : props.editingLineDraft?.purchase_allowance_mode === 'AUTO' ? 'AUTO' : '')
 const automaticPurchaseAllowanceLabel = computed(() => {
@@ -104,6 +127,7 @@ const automaticPurchaseAllowanceLabel = computed(() => {
 })
 function selectPurchaseAllowance(value: PurchaseAllowanceRule | 'AUTO') {
   if (!props.editingLineDraft) return
+  props.editingLineDraft.purchase_allowance_user_selected = true
   props.editingLineDraft.purchase_allowance_mode = value === 'AUTO' ? 'AUTO' : 'MANUAL'
   props.editingLineDraft.purchase_allowance_rule = value === 'AUTO' ? '' : value
   props.editingLineDraft.purchase_allowance_custom_bar_count = value === 'CUSTOM'

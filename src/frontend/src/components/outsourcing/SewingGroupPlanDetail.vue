@@ -355,9 +355,24 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
     </section>
     <p v-else-if="!activeMember && loading" role="status">正在读取产品明细…</p>
     <template v-else-if="activeMember">
-      <section v-if="powder" class="panel"><h2>管材合计</h2><table class="tube-detail-table"><thead><tr><th>部位</th><th>规格 / 壁厚 / 下料长</th><th>喷塑颜色</th><th>加工厂</th><th>预计回货</th><th>计划支数</th><th>已发支数</th><th>已入支数</th></tr></thead>
-        <tbody><tr v-for="lines in powderSummary" :key="lines[0]!.id"><td>{{ lines[0]!.part_name }}</td><td>{{ lines[0]!.powder_specification || lines[0]!.specification }} / {{ lines[0]!.thickness }} / {{ lines[0]!.cutting_length_mm }} mm</td><td>{{ lines[0]!.spray_color }}</td><td>{{ lines[0]!.factory_name }}</td><td>{{ lines[0]!.expected_return_date }}</td><td>{{ lines.reduce((n,l) => n + Number(l.quantity),0) }}</td><td>{{ lines.reduce((n,l) => n + Number(l.dispatched_quantity || 0),0) }}</td><td>{{ lines.reduce((n,l) => n + Number(l.received_quantity || 0),0) }}</td></tr></tbody></table></section>
-      <section class="group-member" :aria-label="combinedPrint ? '丝印合单明细' : name(activeMember.id)">
+      <section v-if="powder" class="panel">
+        <div class="section-heading"><h2>管材合计</h2>
+          <ElButton v-if="!warehouse && !readOnly && order.permissions.can_cancel" :disabled="loading || posting" @click="emit('cancel')">取消委外总单</ElButton>
+        </div>
+        <div class="powder-context"><span>生产任务单号 <strong>{{ order.task_number }}</strong></span><span>外发单号 {{ order.order_number }}</span></div>
+        <div class="tube-detail-table-wrap"><table class="tube-detail-table"><thead><tr><th>部位</th><th>规格 / 壁厚 / 下料长</th><th>喷塑颜色</th><th>加工厂</th><th>预计回货</th><th>计划支数</th><th>已发支数</th><th>已入支数</th></tr></thead>
+        <tbody><tr v-for="lines in powderSummary" :key="lines[0]!.id"><td>{{ lines[0]!.part_name }}</td><td>{{ lines[0]!.powder_specification || lines[0]!.specification }} / {{ lines[0]!.thickness }} / {{ lines[0]!.cutting_length_mm }} mm</td><td>{{ lines[0]!.spray_color }}</td><td>{{ lines[0]!.factory_name }}</td><td>{{ lines[0]!.expected_return_date }}</td><td>{{ lines.reduce((n,l) => n + Number(l.quantity),0) }}</td><td>{{ lines.reduce((n,l) => n + Number(l.dispatched_quantity || 0),0) }}</td><td>{{ lines.reduce((n,l) => n + Number(l.received_quantity || 0),0) }}</td></tr></tbody></table></div>
+      </section>
+      <details v-if="powder" class="powder-members">
+        <summary>各款明细（{{ members.length }} 款）</summary>
+        <section v-for="member in members" :key="member.id" class="group-member" :aria-label="name(member.id)">
+          <TubeOutsourcingPlanDetail :order="member" :warehouse="warehouse" group-member :read-only="readOnly"
+            :blocked="Boolean(blocked || posting)" @updated="updateMember" @refresh="refresh">
+            <template #product-select><span>{{ name(member.id) }}</span></template>
+          </TubeOutsourcingPlanDetail>
+        </section>
+      </details>
+      <section v-else class="group-member" :aria-label="combinedPrint ? '丝印合单明细' : name(activeMember.id)">
         <TubeOutsourcingPlanDetail :key="activeMember.id" :order="activeMember" :warehouse="warehouse" group-member :print-members="combinedPrint ? members : undefined"
           :read-only="readOnly" :blocked="Boolean(blocked || posting)" @updated="updateMember" @refresh="refresh">
           <template #product-select>
@@ -440,6 +455,9 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
 </template>
 <style scoped>
 .sewing-group-detail { display: flex; flex-direction: column; gap: 14px; overflow: auto; min-height: 0; }
+.powder-context { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0 12px; color: var(--erp-color-text-secondary); }
+.powder-members > summary { cursor: pointer; font-weight: 600; }
+.powder-members .group-member { margin-top: 12px; }
 .sewing-group-detail > * { flex-shrink: 0; }
 .powder-total { box-sizing: border-box; max-width: 8em; width: 100%; padding: 6px 9px; border: 1px solid #b9c6d3; border-radius: 4px; }
 .print-entry-table { width: 100%; min-width: 880px; }

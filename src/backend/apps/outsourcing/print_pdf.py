@@ -6,7 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -22,6 +22,10 @@ pdfmetrics.registerFont(TTFont('OutsourcingTitle', str(FONT_DIR / 'NotoSerifSC-B
 TEXT = ParagraphStyle('OutsourcingText', fontName='OutsourcingText', fontSize=9, leading=12, wordWrap='CJK')
 CENTER = ParagraphStyle('OutsourcingCenter', parent=TEXT, alignment=TA_CENTER)
 TITLE = ParagraphStyle('OutsourcingTitle', parent=CENTER, fontName='OutsourcingTitle', fontSize=18, leading=24)
+SPRAY_COLUMNS = (66, 75, 60.75, 51.75, 53.25, 57, 62.25, 68.25)
+SPRAY_ORDER = ParagraphStyle('SprayOrder', parent=TITLE, leading=25.4)
+SPRAY_COMPANY = ParagraphStyle('SprayCompany', parent=SPRAY_ORDER, alignment=TA_LEFT)
+SPRAY_REMARK = ParagraphStyle('SprayRemark', parent=TEXT, leftIndent=3)
 CONTENT_WIDTH = A4[0] - 42 * mm
 DETAIL_WIDTHS = [15.15] * 6 + [9.1]
 SHANGHAI = ZoneInfo('Asia/Shanghai')
@@ -42,10 +46,13 @@ def _paragraph(value, style=TEXT):
     return Paragraph(escape(_text(value)).replace('\n', '<br/>'), style)
 
 
-def _table(rows, widths, *, repeat=0, commands=(), grid=True, centered=False):
-    style = CENTER if centered else TEXT
+def _cells(row, style=TEXT):
+    return [_paragraph(value, style) if value != '' else '' for value in row]
+
+
+def _table(rows, widths, *, repeat=0, commands=(), grid=True):
     table = LongTable(
-        [[_paragraph(value, style) if value != '' else '' for value in row] for row in rows],
+        [_cells(row) for row in rows],
         colWidths=[CONTENT_WIDTH * width / 100 for width in widths], repeatRows=repeat,
         hAlign='LEFT', splitInRow=1, minRowHeights=[6.5 * mm] * len(rows),
     )
@@ -195,6 +202,18 @@ def _processing_story(order, *, tube):
     return story
 
 
+def _spray_table(rows, widths, *, heights, repeat=0, commands=()):
+    table = LongTable(rows, colWidths=widths, minRowHeights=heights, repeatRows=repeat,
+                      hAlign='LEFT', splitInRow=1)
+    table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 3), ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+        ('TOPPADDING', (0, 0), (-1, -1), 0), ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        *commands,
+    ]))
+    return table
+
+
 def _spray_story(order):
     members = order.get('print_products') or [order]
     if _group_powder(order):
@@ -214,29 +233,37 @@ def _spray_story(order):
         rows = [['暂无明细', '', '', '', '', '', '', '']]
         commands.append(('SPAN', (0, 1), (-1, 1)))
     dispatch = order['actual_dispatch_date'] or order['planned_dispatch_date']
+    product_names = '、'.join(dict.fromkeys(_text(member['product_name']) for member in members))
+    title = [['', _paragraph(f"{_text(order['task_order_number'])}\n单", SPRAY_ORDER),
+              _paragraph('嗨趣休闲用品有限公司喷塑计划', SPRAY_COMPANY)]]
+    meta = [['产品名称：', product_names, '回厂时间：', order['expected_return_date']],
+            ['来厂拉货时间：', dispatch, '', '']]
+    header = _cells(['加工厂', '部件名称', '材料规格', '', '单耗量', '订单数量', '总支数'], CENTER)
+    header.append(_paragraph('喷塑颜色'))
+    footer = _cells(['制表人：', order['created_by_name'], '日期：', _timestamp(order['created_at']), '',
+                     '喷塑回来请注明单号，否则一律拒收。仓库电话：15284640047张', '', ''])
+    grid = [header, *[_cells(row, CENTER) for row in rows], footer]
+    width = sum(SPRAY_COLUMNS)
     return [
-        _paragraph(f"{_text(order['task_order_number'])}单 嗨趣休闲用品有限公司喷塑计划", TITLE),
-        Spacer(1, 9.5 * mm),
-        _table([
-            [f"产品名称：{'、'.join(dict.fromkeys(_text(member['product_name']) for member in members))}", f"回厂时间：{_text(order['expected_return_date'])}"],
-            [f"来厂拉货时间：{_text(dispatch)}", f"外发单号：{_text(order['order_number'])}"],
-            [f"生产任务单号：{_text(order['task_number'])}", ''],
-        ], [41, 59], grid=False),
-        Spacer(1, 2 * mm),
-        _table([
-            ['加工厂', '部件名称', '材料规格', '', '单耗量', '订单数量', '总支数', '喷塑颜色'],
-            *rows,
-            ['制表人：', order['created_by_name'], '日期：', _timestamp(order['created_at']), '',
-             '喷塑回来请注明单号，否则一律拒收。仓库电话：15284640047张', '', ''],
-        ], [13.3, 15.2, 12.4, 10.5, 10.8, 11.5, 12.8, 13.5], repeat=1, centered=True, commands=commands),
-        Spacer(1, 13 * mm), _paragraph(f"备注：{order['remark']}"),
+        _spray_table(title, [66, 75, width - 141], heights=[50.8]),
+        Spacer(1, 19),
+        _spray_table([_cells(row) for row in meta],
+                     [75, 126.75, 51.75, width - 253.5], heights=[18, 18]),
+        Spacer(1, 8.34),
+        _spray_table(grid, SPRAY_COLUMNS, heights=[18] * (len(grid) - 1) + [36], repeat=1,
+                     commands=[('GRID', (0, 0), (-1, -1), .5, colors.black), *commands]),
+        Spacer(1, 39), _paragraph(f"备注：{order['remark']}", SPRAY_REMARK),
     ]
 
 
 def build_outsourcing_pdf(order, *, kind, tube):
     output = BytesIO()
+    spray = kind == 'spray'
+    side = (A4[0] - sum(SPRAY_COLUMNS)) / 2 if spray else 21 * mm
+    # SimpleDocTemplate adds six points of frame padding on each side.
     document = SimpleDocTemplate(output, pagesize=A4, title=f"{order['order_number']} {PDF_LABELS[kind]}",
-        leftMargin=21 * mm - 6, rightMargin=21 * mm - 6, topMargin=28 * mm - 6, bottomMargin=20 * mm - 6)
-    document.build(_spray_story(order) if kind == 'spray' else _processing_story(order, tube=tube))
+        leftMargin=side - 6, rightMargin=side - 6, topMargin=(56.2 if spray else 28 * mm) - 6,
+        bottomMargin=(45 if spray else 20 * mm) - 6, subject=(order.get('task_number') or '') if spray else '')
+    document.build(_spray_story(order) if spray else _processing_story(order, tube=tube))
     output.seek(0)
     return output

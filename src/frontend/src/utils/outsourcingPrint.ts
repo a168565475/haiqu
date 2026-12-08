@@ -3,6 +3,12 @@ import type { OutsourcingOrderDetail } from '@/types/outsourcing'
 import type { OutsourcingPrintDocumentData, OutsourcingPrintKind } from '@/types/outsourcingPrint'
 import type { TubeOrderDetail } from '@/types/tubeOutsourcing'
 
+export const SPRAY_PLAN_TITLE = '嗨趣休闲用品有限公司喷塑计划'
+
+export function isTubeSprayOrder(order: Pick<TubeOrderDetail, 'source_kind' | 'category'>): boolean {
+  return order.category !== 'cutting' && ['RAW_PIPE', 'PUBLIC_SEMI', 'METAL'].includes(order.source_kind)
+}
+
 function value(value: string | number | null | undefined): string {
   return value == null || String(value).trim() === '' ? '—' : String(value).trim()
 }
@@ -52,7 +58,7 @@ export function buildTubePrintDocument(detail: TubeOrderDetail, kind: Outsourcin
   const outputUnit = detail.output_unit || (isCutting ? '套' : '支')
   const separateDueDate = (date?: string) => date !== detail.expected_return_date ? date : undefined
   return {
-    kind, title: kind === 'spray' ? `${orderNumber}单 嗨趣休闲用品有限公司喷塑计划` : '委外加工单',
+    kind, title: kind === 'spray' ? `${orderNumber}单 ${SPRAY_PLAN_TITLE}` : '委外加工单',
     orderNumber: value(detail.order_number), submittedBy: value(detail.created_by_name), submittedAt: createdAt,
     updatedAt: dateTime(detail.updated_at), craftName: value(detail.craft_name), factoryNames: value(factoryNames.join('、')),
     preparedBy: value(detail.created_by_name), preparedDate: createdAt.slice(0, 10), deliveryDate: value(detail.expected_return_date),

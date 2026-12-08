@@ -6,12 +6,14 @@ import { isAxiosError, isCancel } from 'axios'
 import { useIdentityOwnedStorage } from '@/composables/useIdentityOwnedStorage'
 import { canOpenPage } from '@/router/pageAccess'
 import { ElMessage } from 'element-plus'
-import { ArrowLeft, Document, Refresh } from '@element-plus/icons-vue'
+import { ArrowLeft, Document, Printer, Refresh } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import TubeOutsourcingDetailTable from '@/components/outsourcing/TubeOutsourcingDetailTable.vue'
 import TubeOutsourcingEndedResult from '@/components/outsourcing/TubeOutsourcingEndedResult.vue'
 import TubeOutsourcingPlanDetail from '@/components/outsourcing/TubeOutsourcingPlanDetail.vue'
+import OutsourcingPrintDialog from '@/components/outsourcing/OutsourcingPrintDialog.vue'
+import { isTubeSprayOrder } from '@/utils/outsourcingPrint'
 import SewingGroupPlanDetail from '@/components/outsourcing/SewingGroupPlanDetail.vue'
 import ProcessingMaterialDetails from '@/components/inventory/ProcessingMaterialDetails.vue'
 import { cancelTubeOrder, dispatchTubeOrder, fetchTubeOrder, findTubeAction } from '@/api/tubeOutsourcing'
@@ -36,6 +38,7 @@ const canOpenList = computed(() => canOpenPage(warehouseWorkspace.value ? 'wareh
 const orderId = props.orderId || (typeof route.params.id === 'string' ? route.params.id : '')
 const requestedAction = computed(() => props.entryAction ?? route.query?.action)
 const detail = ref<TubeOrderDetail | null>(null)
+const printPreview = ref(false)
 const receipt = ref<TubeReceipt | null>(null)
 const receiptPermissionEtag = ref('')
 const endedPresentation = ref(true)
@@ -77,6 +80,7 @@ const sourceLabel = computed(() => source.value ? labels[source.value] || '—' 
 const state = computed(() => detail.value?.status || '')
 const stateLabel = computed(() => tubeOrderStatusLabel(state.value, detail.value?.is_plan))
 const showDetails = computed(() => !identityBlocked.value && Boolean(detail.value) && !loading.value && !readError.value)
+const canPrintSpray = computed(() => showDetails.value && !props.printTracking && detail.value && isTubeSprayOrder(detail.value))
 const rows = computed(() => detail.value?.lines || [])
 const materialRows = computed(() => detail.value?.materials || [])
 const actorName = computed(() => auth.user?.employee?.display_name || auth.user?.display_name || auth.user?.username || '—')
@@ -392,8 +396,13 @@ onBeforeUnmount(() => { disposed = true; readSequence += 1 })
   <section v-if="!actionOnly" class="tube-outsourcing-detail-page d4-page" :class="{ 'd4-ended-page': !detail?.is_plan && (endedPresentation || state === 'COMPLETED') }">
     <header class="page-heading">
       <div class="title-row"><h1>{{ pageTitle }}</h1><span v-if="state && !detail?.sewing_group_id" class="status" :class="state === 'COMPLETED' ? 'success' : state === 'PROCESSING' ? 'info' : state === 'CANCELLED' ? 'neutral' : 'warning'">{{ stateLabel }}</span><span v-if="source && !detail?.sewing_group_id" class="status">{{ sourceLabel }}</span></div>
-      <ElButton :icon="ArrowLeft" :disabled="saving" @click="owned.isCurrent() && router.push(canOpenList ? listPath : { name: 'workshop-scheduling' })">{{ canOpenList ? '返回列表' : '返回排产' }}</ElButton>
+      <div class="title-row">
+        <ElButton v-if="canPrintSpray" :icon="Printer" aria-label="打印喷塑计划" @click="printPreview = true">打印喷塑计划</ElButton>
+        <ElButton :icon="ArrowLeft" :disabled="saving" @click="owned.isCurrent() && router.push(canOpenList ? listPath : { name: 'workshop-scheduling' })">{{ canOpenList ? '返回列表' : '返回排产' }}</ElButton>
+      </div>
     </header>
+    <OutsourcingPrintDialog v-if="printPreview && canPrintSpray && detail"
+      :record="{ id: detail.id, record_type: 'TUBE', detail_access: 'TUBE' }" kind="spray" :warehouse="warehouseWorkspace" preview-only @close="printPreview = false" />
     <ElAlert v-if="pending" type="warning" :closable="false" show-icon title="提交结果尚未确认，请核对原请求结果，避免再次发出或取消。" />
     <ElAlert v-else-if="recheckError" type="warning" :closable="false" show-icon :title="`${recheckError} 尚未发出。可刷新重核原单数量；需要改量、加工厂或库区时，取消后重新创建。`" />
     <ElAlert v-if="identityBlocked" type="warning" :closable="false" show-icon title="身份尚未核验或已变化，已暂停本页操作。请核验身份后重新打开本页。" />

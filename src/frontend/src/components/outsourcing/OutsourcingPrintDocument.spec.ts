@@ -39,7 +39,9 @@ describe('外发打印纸面模板', () => {
   it('喷塑规格跨两列，真实明细与固定仓库提示只出现在喷塑模板', () => {
     const wrapper = mount(OutsourcingPrintDocument, { props: { document: document({ kind: 'spray', title: 'HT-01单 嗨趣休闲用品有限公司喷塑计划' }) } })
     try {
-      expect(wrapper.get('h1').text()).toBe('HT-01单 嗨趣休闲用品有限公司喷塑计划')
+      expect(wrapper.get('h1').attributes('aria-label')).toBe('HT-01单 嗨趣休闲用品有限公司喷塑计划')
+      expect(wrapper.findAll('h1 .spray-order > span').map(line => line.text())).toEqual(['HT-01', '单'])
+      expect(wrapper.get('h1 .spray-company').text()).toBe('嗨趣休闲用品有限公司喷塑计划')
       const table = wrapper.get('[data-section="spray"]')
       expect(table.get('th[colspan="2"]').text()).toBe('材料规格')
       expect(table.get('[data-spray-row]').findAll('td').map(cell => cell.text())).toEqual(['加工厂甲', '扶手管', '22', '650', '2', '1000', '60', '黑色亮光'])

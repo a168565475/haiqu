@@ -7,7 +7,10 @@ const api = vi.hoisted(() => ({ tube: vi.fn(), regular: vi.fn(), tubeDocument: v
 vi.mock('@/api/tubeOutsourcing', () => ({ fetchTubeOrder: api.tube }))
 vi.mock('@/api/outsourcing', () => ({ fetchOutsourcingOrder: api.regular }))
 vi.mock('@/api/outsourcingPrint', () => ({ fetchOutsourcingPrintPdf: api.pdf }))
-vi.mock('@/utils/outsourcingPrint', () => ({ buildTubePrintDocument: api.tubeDocument, buildRegularPrintDocument: api.regularDocument }))
+vi.mock('@/utils/outsourcingPrint', async importOriginal => ({
+  ...await importOriginal<typeof import('@/utils/outsourcingPrint')>(),
+  buildTubePrintDocument: api.tubeDocument, buildRegularPrintDocument: api.regularDocument,
+}))
 const wrappers: ReturnType<typeof mount>[] = []
 const record = { id: 'tube-1', record_type: 'TUBE', source_kind: 'TUBE_METAL', detail_access: 'TUBE' } as UnifiedOutsourcingOrder
 function create(kind: 'processing' | 'spray' = 'processing', row = record, warehouse = false, previewOnly = false) {

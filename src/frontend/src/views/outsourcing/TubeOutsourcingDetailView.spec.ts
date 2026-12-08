@@ -76,6 +76,28 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks() })
 
 describe('管材外发详情与整单动作', () => {
+  it.each(['warehouse', 'workshop'])('%s 管材合单详情直接看各款并预览整单喷塑计划', async workspace => {
+    routing.route.meta.outsourcingWorkspace = workspace
+    const members = ['湖蓝', '卡其'].map((color, i) => ({
+      ...structuredClone(base), id: 'order-' + (i + 1), product_line_id: 'product-' + i,
+      is_plan: true, sewing_group_id: base.id, color, product_name: '行军床',
+      lines: base.lines.map(line => ({ ...line, id: 'pipe-' + i, powder_stock_key: 'same',
+        quantity: i ? '18' : '12', factory_name: '喷塑厂', part_name: '床边管' })),
+    }))
+    const sewing_products = members.map((m, i) => ({ ...m, schedule_product_id: 'schedule-' + i, line_number: i + 1, product_color_display: m.color }))
+    const orders = members.map(m => ({ ...m, sewing_products })) satisfies TubeOrderDetail[]
+    vi.mocked(api.fetchTubeOrder).mockImplementation(async id => orders.find(o => o.id === id)!)
+    const { wrapper } = await mountPage()
+    expect(wrapper.find('[aria-label="详情产品颜色"]').exists()).toBe(false)
+    const details = wrapper.get('details.powder-members')
+    expect(details.text()).toContain('行军床 · 湖蓝')
+    expect(details.text()).toContain('行军床 · 卡其')
+    await wrapper.get('button[aria-label="打印喷塑计划"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-section="spray"]').findAll('[data-spray-row]')).toHaveLength(1)
+    expect(wrapper.get('[data-spray-row]').findAll('td')[6]!.text()).toBe('30')
+    expect(wrapper.find('[data-testid="outsourcing-pdf-download"]').exists()).toBe(true)
+  })
   it('合单展示每种颜色自己的状态和数量，取消确认列出本次取消的全部产品', async () => {
     routing.route.meta.outsourcingWorkspace = 'workshop'
     const members = ['湖蓝', '卡其'].map((color, i) => ({
@@ -91,6 +113,7 @@ describe('管材外发详情与整单动作', () => {
     const orders = members.map(m => ({ ...m, sewing_products })) satisfies TubeOrderDetail[]
     vi.mocked(api.fetchTubeOrder).mockImplementation(async id => orders.find(o => o.id === id)!)
     const { wrapper, vm } = await mountPage()
+    expect(wrapper.find('button[aria-label="打印喷塑计划"]').exists()).toBe(false)
     expect(wrapper.get('.page-heading').text()).not.toContain('入库达标')
     expect(wrapper.get('.page-heading').text()).not.toContain('车间裁片直发')
     const labels = ['空心椅 · 湖蓝', '空心椅 · 卡其']

@@ -1,6 +1,6 @@
 """材料流程共用的纯计算；不访问数据库，不改变调用方的 Decimal 精度。"""
 
-from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, localcontext
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, localcontext
 
 from .pipe_purchase_identity import default_raw_bar_length_m
 
@@ -56,7 +56,7 @@ def default_pipe_purchase_allowance_rule(base_bar_count):
     return "PERCENT_1"
 
 
-def pipe_purchase_allowance_roots(base_bar_count, rule, *, custom_bar_count=None):
+def pipe_purchase_allowance_roots(base_bar_count, rule, *, custom_bar_count=None, rounding=ROUND_HALF_UP):
     roots = positive_integer(base_bar_count, "base_purchase_bar_count")
     if rule not in PIPE_PURCHASE_ALLOWANCE_RULES:
         raise MaterialFlowValueError("purchase_allowance_rule", "采购余量选项无效。")
@@ -72,7 +72,7 @@ def pipe_purchase_allowance_roots(base_bar_count, rule, *, custom_bar_count=None
     with localcontext() as context:
         context.prec = 64
         return positive_integer(
-            (Decimal(roots) * percent / Decimal("100")).to_integral_value(rounding=ROUND_CEILING),
+            (Decimal(roots) * percent / Decimal("100")).to_integral_value(rounding=rounding),
             "purchase_allowance_bar_count",
             allow_zero=True,
         )
@@ -139,9 +139,9 @@ def cutting_usage_plan(*, cutting_pieces_per_set=None, fabric_meters_per_piece=N
 def pipe_plan(*, cutting_length_mm, pieces_per_product, pieces_per_bar, order_quantity, calculation_version=3,
               source_purchase_allowance_percent=None, source_raw_bar_length_m=None,
               purchase_allowance_rule=None, purchase_allowance_mode=None, purchase_allowance_custom_bar_count=None):
-    if type(calculation_version) is not int or calculation_version not in (2, 3, 4):
+    if type(calculation_version) is not int or calculation_version not in (2, 3, 4, 5):
         raise MaterialFlowValueError("pipe_plan_version", "管材计算版本无效。")
-    uses_allowance = calculation_version == 4 or purchase_allowance_mode not in (None, "")
+    uses_allowance = calculation_version in (4, 5) or purchase_allowance_mode not in (None, "")
     allowance_values = {}
     if uses_allowance:
         purchase_allowance_mode = purchase_allowance_mode or "AUTO"
@@ -151,7 +151,7 @@ def pipe_plan(*, cutting_length_mm, pieces_per_product, pieces_per_bar, order_qu
             raise MaterialFlowValueError("purchase_allowance_rule", "采购余量选项无效。")
         if purchase_allowance_mode == "MANUAL" and purchase_allowance_rule not in PIPE_PURCHASE_ALLOWANCE_RULES:
             raise MaterialFlowValueError("purchase_allowance_rule", "手动采购余量必须选择有效选项。")
-        calculation_version = 4
+        calculation_version = 4 if calculation_version == 4 else 5
     elif purchase_allowance_rule not in (None, ""):
         raise MaterialFlowValueError("purchase_allowance_mode", "选择采购余量时必须同时指定模式。")
     length = positive_integer(cutting_length_mm, "cutting_length_mm")
@@ -187,6 +187,7 @@ def pipe_plan(*, cutting_length_mm, pieces_per_product, pieces_per_bar, order_qu
                               if purchase_allowance_mode == "AUTO" else purchase_allowance_rule)
             allowance_bars = pipe_purchase_allowance_roots(
                 base_bars, allowance_rule, custom_bar_count=purchase_allowance_custom_bar_count,
+                rounding=ROUND_CEILING if calculation_version == 4 else ROUND_HALF_UP,
             )
             bars = positive_integer(base_bars + allowance_bars, "suggested_bar_count")
             allowance_values = {
@@ -202,7 +203,7 @@ def pipe_plan(*, cutting_length_mm, pieces_per_product, pieces_per_bar, order_qu
     # 数量规则单独标记；结构版本不变，旧快照不新增键以保留来源版本摘要。
     return {
         "schema_version": 2,
-        **({"calculation_version": calculation_version} if calculation_version in (3, 4) else {}),
+        **({"calculation_version": calculation_version} if calculation_version in (3, 4, 5) else {}),
         **source_values,
         "cutting_length_mm": length,
         "pieces_per_product": consumption,

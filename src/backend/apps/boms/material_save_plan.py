@@ -362,7 +362,11 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
             set_pipe_allowance_default(line, previous_pipes)
         restore_automatic_metrics = old is not None and (old.raw_values or {}).get("tube_metrics_manual") is True and data.get("manual_tube_metrics") is False
         recalculate_metrics = old is None or restore_automatic_metrics or data.get("recalculate_tube_metrics", False) or tube_metric_inputs(old) != tube_metric_inputs(line)
-        apply_line_quantities(line, bom.order_quantity, recalculate_tube_metrics=recalculate_metrics,
+        changed_allowance = old is not None and old.raw_values.get("pipe_plan_version") == 4 and (
+            old.raw_values.get("purchase_allowance_mode", "AUTO") != line.raw_values.get("purchase_allowance_mode", "AUTO")
+            or (line.raw_values.get("purchase_allowance_mode") == "MANUAL"
+                and old.raw_values.get("purchase_allowance_rule") != line.raw_values.get("purchase_allowance_rule")))
+        apply_line_quantities(line, bom.order_quantity, recalculate_pipe=changed_allowance, recalculate_tube_metrics=recalculate_metrics,
                               expected_tube_formula_version=data.get("expected_tube_formula_version")
                               if data.get("recalculate_tube_metrics") else None)
         source_id = line.raw_values.get("source_inventory_material_id")

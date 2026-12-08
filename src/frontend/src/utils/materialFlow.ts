@@ -4,7 +4,7 @@ type SourcePipePurchase = Pick<BomLineInput, 'source_purchase_allowance_percent'
   purchase_allowance_mode?: string
   purchase_allowance_rule?: string
 }
-export type SavedPipePlanBasis = Pick<Partial<BomLine>, 'cutting_length_mm' | 'pieces_per_product' | 'pieces_per_bar' | 'raw_values'> & SourcePipePurchase
+export type SavedPipePlanBasis = Pick<Partial<BomLine>, 'cutting_length_mm' | 'pieces_per_product' | 'pieces_per_bar' | 'total_consumption' | 'raw_values'> & SourcePipePurchase
 
 export const purchaseAllowanceOptions: Array<{ value: PurchaseAllowanceRule; label: string }> = [
   { value: 'NONE', label: '不加余量' },
@@ -43,14 +43,14 @@ export function customPurchaseAllowanceRoots(value: SourcePipePurchase['purchase
 }
 
 /** 与后端一致的整数换算；预览不使用浮点数舍入。 */
-export function pipePlan(length: string, consumption: string, cuts: string, quantity: string, calculationVersion: 2 | 3 | 4 = 3, source: SourcePipePurchase = {}): PipePlan | null {
+export function pipePlan(length: string, consumption: string, cuts: string, quantity: string, calculationVersion: 2 | 3 | 4 | 5 = 3, source: SourcePipePurchase = {}): PipePlan | null {
   const values = [length, consumption, cuts, quantity].map((value) => value.trim())
   if (values.some((value) => !/^\d+(?:\.0+)?$/.test(value) || value.length > 30)) return null
   const [l, u, k, q] = values.map((value) => BigInt(value.split('.')[0]!)) as [bigint, bigint, bigint, bigint]
   if ([l, u, k, q].some((value) => value <= 0n || value >= 100000000000000n)) return null
   const demand = q * u
   const baseRoots = (demand + k - 1n) / k
-  const usesPurchaseAllowance = calculationVersion === 4 || Boolean(source.purchase_allowance_mode)
+  const usesPurchaseAllowance = calculationVersion >= 4 || Boolean(source.purchase_allowance_mode)
   let allowanceRule: PurchaseAllowanceRule | undefined
   let allowanceRoots = 0n
   if (usesPurchaseAllowance) {
@@ -65,8 +65,8 @@ export function pipePlan(length: string, consumption: string, cuts: string, quan
       allowanceRoots = customRoots
     } else {
       allowanceRoots = allowanceRule === 'PLUS_5' ? 5n : allowanceRule === 'PLUS_8' ? 8n
-        : allowanceRule === 'PERCENT_0_5' ? (baseRoots + 199n) / 200n
-        : allowanceRule === 'PERCENT_1' ? (baseRoots + 99n) / 100n : 0n
+        : allowanceRule === 'PERCENT_0_5' ? (baseRoots + (calculationVersion === 4 ? 199n : 100n)) / 200n
+        : allowanceRule === 'PERCENT_1' ? (baseRoots + (calculationVersion === 4 ? 99n : 50n)) / 100n : 0n
     }
   }
   let percent = calculationVersion === 2 ? 10000n : 0n
@@ -105,13 +105,22 @@ export function pipePlanForBomLine(
     purchase_allowance_custom_bar_count: line.purchase_allowance_custom_bar_count ?? savedLine?.purchase_allowance_custom_bar_count ?? savedLine?.raw_values?.purchase_allowance_custom_bar_count,
   }
   const version = Number(savedLine?.raw_values?.pipe_plan_version ?? 2)
-  const plan = pipePlan(line.length_value || '', line.unit_consumption || '', line.tube_cut_piece_count || '', quantity, version === 4 ? 4 : 3, source)
+  const plan = pipePlan(line.length_value || '', line.unit_consumption || '', line.tube_cut_piece_count || '', quantity, version === 4 || version === 5 ? 5 : 3, source)
   if (!plan || !savedLine) return plan
-  if (source.purchase_allowance_mode || version === 4) return plan
   const unchanged = savedLine.cutting_length_mm != null && savedLine.pieces_per_product != null && savedLine.pieces_per_bar != null
     && Number(line.length_value) === savedLine.cutting_length_mm
     && Number(line.unit_consumption) === savedLine.pieces_per_product
     && Number(line.tube_cut_piece_count) === savedLine.pieces_per_bar
+  if (version === 4 && unchanged) {
+    const savedMode = savedLine.purchase_allowance_mode ?? savedLine.raw_values?.purchase_allowance_mode ?? 'AUTO'
+    const savedRule = savedLine.purchase_allowance_rule ?? savedLine.raw_values?.purchase_allowance_rule
+    const sameMode = (source.purchase_allowance_mode || 'AUTO') === savedMode
+    const sameQuantity = !savedLine.total_consumption || scaledDecimal(savedLine.total_consumption, 0) === BigInt(plan.total_consumption)
+    if (sameMode && sameQuantity && (savedMode !== 'MANUAL' || source.purchase_allowance_rule === savedRule)) {
+      return pipePlan(line.length_value!, line.unit_consumption!, line.tube_cut_piece_count!, quantity, 4, source)
+    }
+  }
+  if (source.purchase_allowance_mode || version === 4 || version === 5) return plan
   if (!unchanged) return plan
   // 基准只读接口数据，不随编辑行提交；原参数不变的历史 BOM 继续按原版本显示。
   if (version !== 2 && version !== 3) return null

@@ -38,8 +38,8 @@ class PipePurchaseAllowanceCalculationTests(SimpleTestCase):
 
     def test_automatic_bucket_boundaries(self):
         for base, rule, allowance in ((1, "PLUS_5", 5), (500, "PLUS_5", 5),
-                (501, "PLUS_8", 8), (1000, "PLUS_8", 8), (1001, "PERCENT_1", 11),
-                (5000, "PERCENT_1", 50), (5001, "PERCENT_1", 51)):
+                (501, "PLUS_8", 8), (1000, "PLUS_8", 8), (1001, "PERCENT_1", 10),
+                (5000, "PERCENT_1", 50), (5001, "PERCENT_1", 50)):
             with self.subTest(base=base):
                 result = self.plan(order_quantity=base)
                 self.assertEqual((result["base_purchase_bar_count"], result["purchase_allowance_rule"],
@@ -49,7 +49,7 @@ class PipePurchaseAllowanceCalculationTests(SimpleTestCase):
     def test_manual_options_are_available_in_every_bucket(self):
         for base in (1, 501, 1001, 5001):
             for rule, extra in (("NONE", 0), ("PLUS_5", 5), ("PLUS_8", 8),
-                    ("PERCENT_0_5", (base + 199) // 200), ("PERCENT_1", (base + 99) // 100)):
+                    ("PERCENT_0_5", (base + 100) // 200), ("PERCENT_1", (base + 50) // 100)):
                 with self.subTest(base=base, rule=rule):
                     result = self.plan(order_quantity=base, purchase_allowance_mode="MANUAL", purchase_allowance_rule=rule)
                     self.assertEqual(result["suggested_bar_count"], base + extra)
@@ -58,7 +58,17 @@ class PipePurchaseAllowanceCalculationTests(SimpleTestCase):
         result = self.plan(order_quantity=1000, pieces_per_product=2, pieces_per_bar=6,
                            purchase_allowance_mode="MANUAL", purchase_allowance_rule="PERCENT_1")
         self.assertEqual((result["base_purchase_bar_count"], result["purchase_allowance_bar_count"],
-                          result["suggested_bar_count"]), (334, 4, 338))
+                          result["suggested_bar_count"]), (334, 3, 337))
+
+    def test_percentage_ties_round_up_only_for_new_calculations(self):
+        for rule, cases in (("PERCENT_1", [(49, 0), (50, 1), (51, 1), (1250, 13)]),
+                            ("PERCENT_0_5", [(99, 0), (100, 1), (101, 1), (500, 3)])):
+            for roots, expected in cases:
+                with self.subTest(rule=rule, roots=roots):
+                    result = self.plan(order_quantity=roots, purchase_allowance_mode="MANUAL", purchase_allowance_rule=rule)
+                    self.assertEqual((result["calculation_version"], result["purchase_allowance_bar_count"]), (5, expected))
+        old = self.plan(calculation_version=4, order_quantity=1001)
+        self.assertEqual((old["calculation_version"], old["purchase_allowance_bar_count"]), (4, 11))
 
     def test_explicit_new_rule_replaces_source_allowance_without_losing_source(self):
         result = self.plan(source_purchase_allowance_percent="20", purchase_allowance_mode="MANUAL",
@@ -129,6 +139,29 @@ class PipePurchaseAllowanceApiTests(TestCase):
         product.save(force_insert=True)
         return create_bom(product_line=product, creation_method="COPY" if copy_from else "BLANK",
                           source_bom=copy_from, actor_employee=self.employee)
+
+    def test_saved_percentage_reaches_procurement_and_old_bom_keeps_its_snapshot(self):
+        from ..material_flow_bom import apply_line_quantities
+        line = self.create_pipe(purchase_allowance_mode="MANUAL", purchase_allowance_rule="PERCENT_1")
+        self.assertEqual((line.raw_values["pipe_plan_version"], line.suggested_bar_count), (5, 337))
+        current = pipe_source_snapshot(line)
+        self.assertEqual(current["suggested_bar_count"], 337)
+        self.assertEqual(purchase_pipe_values(current, {"actual_purchase_quantity": current["suggested_purchase_weight_kg"]})["actual_bar_count"], 337)
+
+        line.raw_values["pipe_plan_version"] = 4
+        apply_line_quantities(line, self.bom.order_quantity)
+        line.save()
+        line.refresh_from_db()
+        old = pipe_source_snapshot(line)
+        self.assertEqual((old["suggested_bar_count"], old["calculation_version"]), (338, 4))
+        sections, row = self.row()
+        self.assertEqual(self.save(sections).status_code, 200)
+        line.refresh_from_db()
+        self.assertEqual(pipe_source_snapshot(line), old)
+        row.update(purchase_allowance_rule="PERCENT_0_5")
+        self.assertEqual(self.save(sections).status_code, 200)
+        line.refresh_from_db()
+        self.assertEqual((line.raw_values["pipe_plan_version"], pipe_source_snapshot(line)["suggested_bar_count"]), (5, 336))
 
     def test_second_color_defaults_only_repeated_stock_to_none_and_keeps_user_override(self):
         original = self.create_pipe()

@@ -149,7 +149,10 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
                 inputs_changed = any(positive_integer(value, field) != getattr(line, field)
                                      for field, value in inputs.items())
                 saved_version = (line.raw_values or {}).get("pipe_plan_version", 2)
-                version = 4 if mode or saved_version == 4 else (3 if recalculate_pipe or inputs_changed else saved_version)
+                if mode or saved_version in (4, 5):
+                    version = 4 if saved_version == 4 and not (recalculate_pipe or inputs_changed) else 5
+                else:
+                    version = 3 if recalculate_pipe or inputs_changed else saved_version
                 snapshot = pipe_plan(**inputs, order_quantity=order_quantity, calculation_version=version,
                     source_purchase_allowance_percent=(line.raw_values or {}).get("source_purchase_allowance_percent"),
                     source_raw_bar_length_m=(line.raw_values or {}).get("source_raw_bar_length_m"),
@@ -164,9 +167,9 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
             for field in ("base_purchase_bar_count", "purchase_allowance_bar_count"):
                 line.raw_values.pop(field, None)
             if snapshot:
-                if snapshot.get("calculation_version", 2) in (3, 4):
+                if snapshot.get("calculation_version", 2) in (3, 4, 5):
                     line.raw_values["pipe_plan_version"] = snapshot["calculation_version"]
-                if snapshot.get("calculation_version") == 4:
+                if snapshot.get("calculation_version") in (4, 5):
                     line.raw_values.update({field: snapshot[field] for field in (
                         "base_purchase_bar_count", "purchase_allowance_bar_count",
                         "purchase_allowance_mode", "purchase_allowance_rule",

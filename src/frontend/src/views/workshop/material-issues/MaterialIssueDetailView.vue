@@ -32,12 +32,12 @@ const previewError = ref('')
 const previewLines = ref<MaterialIssuePreviewLine[]>([])
 const previewReady = ref(false)
 const returnReason = ref('')
-const canReview = computed(() => auth.user?.is_superuser === true || auth.hasPermission('material_issues.review_materialissue'))
-const canEdit = computed(() => auth.user?.is_superuser === true || (
+const canReview = computed(() => !issue.value?.assembly_root_id && (auth.user?.is_superuser === true || auth.hasPermission('material_issues.review_materialissue')))
+const canEdit = computed(() => !issue.value?.assembly_root_id && (auth.user?.is_superuser === true || (
   auth.hasPermission('material_issues.change_materialissue')
   && Boolean(issue.value)
   && auth.user?.employee?.id === issue.value?.created_by.id
-))
+)))
 const rawLines = computed(() => issue.value?.lines.filter((item) => item.line_type === 'RAW') || [])
 const semiLines = computed(() => issue.value?.lines.filter((item) => item.line_type === 'SEMI') || [])
 const wasReturned = (line: MaterialIssueLine) => Number(line.returned_quantity) > 0
@@ -175,7 +175,14 @@ function back() {
     : issue.value?.production_task?.id ? { name: 'production-task-detail', params: { taskId: issue.value.production_task.id } }
       : { name: 'workshop-scheduling' })
 }
-function edit() { void router.push({ name: 'material-issue-edit', params: { issueId: issueId.value } }) }
+function edit() {
+  const current = issue.value, first = current?.assembly_products?.[0]
+  if (first) {
+    void router.push({ name: 'material-issue-new', query: { production_task_id: current!.production_task?.id,
+      product_line_id: first.product_line_id, schedule_product_id: first.schedule_product_id, plan_category: 'ASSEMBLY', assembly_tubes: '1' } })
+    return
+  }
+  void router.push({ name: 'material-issue-edit', params: { issueId: issueId.value } }) }
 function openMetalProcessing() {
   if (!canOpenMetalProcessing.value) return
   void router.push({ name: 'workshop-metal-processing', query: { issue_id: issueId.value } })
@@ -200,6 +207,7 @@ onMounted(load)
 
       <ElAlert v-if="loadError" :title="loadError" type="error" :closable="false"><ElButton @click="load">重新加载</ElButton></ElAlert>
       <template v-if="issue">
+        <ElButton v-if="issue.assembly_root_id" link type="primary" @click="router.push({ name: 'material-issue-detail', params: { issueId: issue.assembly_root_id } })">查看装配合并领料单</ElButton>
         <ElAlert v-if="issue.stock_quantities_unavailable" title="该单保存的库存标识与当前规则不一致，已显示原申请明细。请核对库存后再出库。" type="warning" :closable="false" />
         <section v-if="isReturned" class="return-banner">
           <strong>退回原因：{{ returnEvent?.reason || '请修改后重新提交。' }}</strong>
@@ -219,12 +227,13 @@ onMounted(load)
             <div class="field-column">
               <label><span>生产任务单号</span><b>{{ issue.production_task?.task_number || '—' }}</b></label>
               <label><span>领料单号</span><b>{{ issue.issue_number }}</b></label>
-              <label><span>产品颜色</span><b>{{ issue.product?.color || '—' }}</b></label>
+              <label v-if="!issue.assembly_products"><span>产品颜色</span><b>{{ issue.product?.color || '—' }}</b></label>
             </div>
             <div class="field-column">
-              <label><span>产品</span><b>{{ issue.product?.product_number }} · {{ issue.product?.product_name }}</b></label>
+              <label v-if="issue.assembly_products"><span>本批装配</span><b>{{ issue.assembly_products.map(p => p.label + ' ' + p.sets + ' 套').join('、') }}</b></label>
+              <label v-else><span>产品</span><b>{{ issue.product?.product_number }} · {{ issue.product?.product_name }}</b></label>
               <label><span>领料车间</span><b>{{ issue.workshop?.name || '—' }}</b></label>
-              <label><span>订单数量</span><b>{{ numberText(issue.product?.quantity) }} {{ issue.product?.unit || '' }}</b></label>
+              <label v-if="!issue.assembly_products"><span>订单数量</span><b>{{ numberText(issue.product?.quantity) }} {{ issue.product?.unit || '' }}</b></label>
               <label v-if="issue.reference_set_count != null"><span>本次参考数量</span><b>{{ issue.reference_set_count }} {{ issue.product?.unit }}</b></label>
             </div>
             <div class="field-column">
@@ -232,14 +241,16 @@ onMounted(load)
               <label><span>{{ isIssued ? '实际领料时间' : '领料时间' }}</span><b>{{ dateText(isIssued ? issue.issued_at : issue.issue_at) }}</b></label>
               <label><span>备注</span><b>{{ issue.remark || '—' }}</b></label>
             </div>
-            <div class="product-preview">
+            <div v-if="!issue.assembly_products" class="product-preview">
               <ProtectedImage :src="productImageUrl" :class="{ 'is-placeholder': !issue.product?.image_file_id }" :alt="`${issue.product?.product_name || '产品'}图片`" @error="useProductImageFallback" />
               <div><strong>{{ issue.product?.product_number || '—' }}<br />{{ issue.product?.product_name || '—' }}</strong><p>{{ issue.product?.color || '—' }}</p></div>
             </div>
           </div>
         </section>
 
-        <section class="mi-surface detail-table">
+        <section v-if="issue.assembly_tubes" class="mi-surface detail-table"><h2>装配合并领管材</h2>
+          <ElTable :data="issue.assembly_tubes" row-key="stock_item_id" border><ElTableColumn prop="name" label="管件" /><ElTableColumn prop="specification" label="规格" /><ElTableColumn prop="color" label="颜色" /><ElTableColumn prop="requested_quantity" label="本批申请（支）" /><ElTableColumn v-if="isIssued" prop="issued_quantity" label="实际出库（支）" /><ElTableColumn v-if="isIssued" prop="returned_quantity" label="已退（支）" /></ElTable></section>
+        <section v-if="!issue.assembly_products" class="mi-surface detail-table">
           <h2>原材料领料明细</h2>
           <ElTable :data="rawLines" border row-key="id" empty-text="本次没有原材料领料明细">
             <ElTableColumn type="index" label="序号" width="68" align="center" />
@@ -277,8 +288,9 @@ onMounted(load)
         </section>
 
         <section v-if="showSemiDetails" class="mi-surface detail-table">
-          <h2>外发回库半成品领料</h2>
+          <h2>{{ issue.assembly_products ? '各款用量' : '外发回库半成品领料' }}</h2>
           <ElTable :data="semiLines" border row-key="id">
+            <ElTableColumn v-if="issue.assembly_products" prop="assembly_product_label" label="产品款色" min-width="170" />
             <ElTableColumn label="半成品 / 部位" min-width="170"><template #default="{ row }"><BomAttributesTooltip :fields="attributeFields(row)" :hide-keys="tooltipKeys">{{ row.material_name }}</BomAttributesTooltip></template></ElTableColumn>
             <ElTableColumn label="材质" min-width="110"><template #default="{ row }">{{ materialValue(row) }}</template></ElTableColumn>
             <ElTableColumn label="规格" min-width="180" class-name="specification-cell"><template #default="{ row }">{{ specificationValue(row) }}</template></ElTableColumn>
@@ -358,7 +370,8 @@ onMounted(load)
     <AppWindowDialog v-model="confirmVisible" title="仓库确认出库" :width="1200" :height="650" :show-close="!acting" :close-on-click-modal="!acting" :close-on-press-escape="!acting">
       <ElAlert v-if="previewError" :title="previewError" type="error" :closable="false" />
       <p>请核对每项物料和数量。本次可领是扣除其他占用后的合格库存，BOM 剩余仅供参考；确认时重新检查库存和来源，任一明细失败均不会部分扣账。</p>
-      <ElTable class="issue-confirm-table" :data="confirmationRows" border show-overflow-tooltip max-height="420" data-testid="issue-live-preview">
+      <ElTable v-if="issue?.assembly_tubes" :data="issue.assembly_tubes" border data-testid="issue-live-preview"><ElTableColumn prop="name" label="管件" /><ElTableColumn prop="specification" label="规格" /><ElTableColumn prop="color" label="颜色" /><ElTableColumn prop="requested_quantity" label="本次合并出库（支）" /></ElTable>
+      <ElTable v-else class="issue-confirm-table" :data="confirmationRows" border show-overflow-tooltip max-height="420" data-testid="issue-live-preview">
         <ElTableColumn label="分区 / 物料部位" min-width="220"><template #default="{ row }"><BomAttributesTooltip :fields="attributeFields(row)" :hide-keys="tooltipKeys">{{ row.line_type === 'SEMI' ? '半成品' : '原材料' }} · {{ row.conversion_snapshot?.part_name || row.material_name }}</BomAttributesTooltip></template></ElTableColumn>
         <ElTableColumn label="材质" min-width="110"><template #default="{ row }">{{ materialValue(row) }}</template></ElTableColumn>
         <ElTableColumn label="规格" min-width="220"><template #default="{ row }">{{ specificationValue(row) }}</template></ElTableColumn>

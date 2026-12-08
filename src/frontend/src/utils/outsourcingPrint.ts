@@ -1,3 +1,4 @@
+import { groupPowderLines } from "./powderGroups"
 import type { OutsourcingOrderDetail } from '@/types/outsourcing'
 import type { OutsourcingPrintDocumentData, OutsourcingPrintKind } from '@/types/outsourcingPrint'
 import type { TubeOrderDetail } from '@/types/tubeOutsourcing'
@@ -94,7 +95,28 @@ export function buildSewingGroupPrintDocument(representative: TubeOrderDetail, m
     part.sprayRows = part.sprayRows.map(row => ({ ...row, partName: productLabel + ' · ' + row.partName }))
     return part
   })
-  return { ...document, productionTaskNumber: representative.task_number, plans: memberDocuments.flatMap(item => item.plans), materials: memberDocuments.flatMap(item => item.materials),
-    sprayRows: memberDocuments.flatMap(item => item.sprayRows), productName: value([...new Set(members.map(m => m.product_name))].join('、')),
+  let materials = memberDocuments.flatMap(item => item.materials)
+  let sprayRows = memberDocuments.flatMap(item => item.sprayRows)
+  if (members.some(m => m.lines.some(l => l.powder_stock_key)) && ['METAL','PUBLIC_SEMI','RAW_PIPE'].includes(representative.source_kind)) {
+    const lines = members.flatMap((member, i) => member.lines.map((line, j) => ({ member, line,
+      spray: memberDocuments[i]!.sprayRows[j]!, material: memberDocuments[i]!.materials[j]! })))
+    const grouped = groupPowderLines(lines, row => row.line)
+    materials = []; sprayRows = []
+    for (const group of grouped) {
+      const { line, spray, material } = group[0]!
+      if (!line.powder_stock_key) { materials.push(material); sprayRows.push(spray); continue }
+      const orders = new Map(group.map(r => [r.member.id, Number(r.member.quantity)]))
+      const orderQuantity = String([...orders.values()].reduce((n, v) => n + v, 0))
+      const total = String(group.reduce((n, r) => n + Number(r.line.quantity), 0))
+      const unitConsumption = group.every(r => Number(r.line.pieces_per_product) === Number(line.pieces_per_product))
+        && orders.size === group.length ? spray.unitConsumption : '—'
+      const dimensions = [line.powder_specification || line.tube_diameter || line.specification, line.thickness && '壁厚 ' + line.thickness + ' mm'].filter(Boolean).join(' / ')
+      materials.push({ ...material, name: line.part_name, orderQuantity, unitConsumption, issueQuantity: total,
+        specification: dimensions + ' / 长 ' + line.cutting_length_mm + ' mm', color: line.spray_color })
+      sprayRows.push({ ...spray, partName: line.part_name, orderQuantity, unitConsumption, totalQuantity: total, specification: dimensions })
+    }
+    members.forEach((m, i) => materials.push(...memberDocuments[i]!.materials.slice(m.lines.length)))
+  }
+  return { ...document, productionTaskNumber: representative.task_number, plans: memberDocuments.flatMap(item => item.plans), materials, sprayRows, productName: value([...new Set(members.map(m => m.product_name))].join('、')),
     factoryNames: value([...new Set(members.flatMap(item => item.lines.map(line => line.factory_name)).filter(Boolean))].join('、')) }
 }

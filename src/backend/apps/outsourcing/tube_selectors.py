@@ -184,6 +184,15 @@ def product_summary(product, *, product_line=None):
         'quantity': str(line.quantity), 'unit': line.unit.unit_name, 'color': line.color_name_snapshot}
 
 
+def powder_stock_fields(identity):
+    frozen = (identity or {}).get('identity_snapshot') or {}
+    if frozen.get('semi_kind') != 'PIPE' or frozen.get('completed_craft', {}).get('code') != 'POWDER_COATING':
+        return {}
+    fields = [frozen.get(k) for k in ('material', 'tube_shape', 'tube_diameter', 'hardness')]
+    return {'powder_stock_key': identity['identity_key'],
+            'powder_specification': ' '.join(str(v) for v in fields if v)}
+
+
 def product_color_display(line, bom=None):
     name = line.color_name_snapshot or line.customer_color_snapshot
     code = line.color_code_snapshot
@@ -369,6 +378,7 @@ def saved_order_data(order, *, created=False, request=None, action_record=None, 
         meters = snapshot.get('meters')
         component = basis['components'].get(str(line.component_identity)) if basis else None
         lines.append({'id': str(line.pk), 'component_identity': str(line.component_identity),
+            **powder_stock_fields(output_identity),
             'expected_return_date': str((line.parent_line.expected_return_date if input_batch else line.expected_return_date)
                 or default_return),
             'input_material_catalog_id': str(line.input_material_catalog_id) if getattr(line, 'input_material_catalog_id', None) else None,

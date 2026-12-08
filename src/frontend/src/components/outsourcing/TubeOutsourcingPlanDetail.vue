@@ -883,7 +883,32 @@ function prepareEntry() {
   }
   return { lines: positive.map(row => ({ order_line_id: row.id, received_quantity: row.quantity.trim(), zone_id: row.zone })) }
 }
-defineExpose({ prepareEntry, hasDispatchQuantity })
+const powderEntries = computed(() => cutting.value ? [] : entries.value.map(row => {
+  const line = props.order.lines.find(item => item.id === row.id)!
+  const dispatch = mode.value === 'DISPATCH'
+  const basis = dispatchBasis(entryContext(row), row.component) as TubeSourceRow | undefined
+  const kind = perLineSources.value ? rowSourceByKey.value.get(row.sourceKey)?.kind : source.value
+  const step = dispatch && kind === 'RAW_PIPE' ? Number(basis?.pieces_per_bar || 1) : 1
+  const remaining = dispatch ? dispatchRemaining(row.id) : Math.max(Number(line.quantity) - Number(received(row.id)), 0)
+  return {
+    line, row, remaining, step, done: Number(dispatch ? sent(row.id) : received(row.id)),
+    capacity: dispatch ? Math.min(remaining, Number(basis?.max_quantity || 0)) : Infinity,
+    pool: dispatch ? basis?.input_stock_key : null,
+    poolLimit: dispatch && basis?.pool_available != null ? Number(basis.pool_available) * step : Infinity,
+    location: dispatch ? perLineSources.value ? row.sourceKey : dispatchSourceKey(source.value, zone.value || null) : row.zone,
+    locations: dispatch ? rowSources.value.map(s => ({ id: s.key, name: s.label })) : receiptZones.value,
+    disabled: locked.value, hint: message.value,
+    async changeLocation(id: string) {
+      if (!dispatch) row.zone = id
+      else if (perLineSources.value) await changeRowSource(row, id)
+      else {
+        const selection = rowSourceByKey.value.get(id)
+        if (selection) { source.value = selection.kind; zone.value = selection.zoneId || ''; await loadSource() }
+      }
+    },
+  }
+}))
+defineExpose({ prepareEntry, hasDispatchQuantity, powderEntries })
 watch(() => props.groupWarehouse, value => {
   if (props.groupEntry && receiptPreview.value && value !== warehouseId.value) changeReceiptWarehouse(value || '')
 })

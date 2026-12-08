@@ -1,5 +1,6 @@
 from decimal import Decimal
 from types import SimpleNamespace
+from uuid import UUID
 
 from rest_framework import serializers
 
@@ -97,6 +98,29 @@ class MaterialIssueWriteSerializer(serializers.Serializer):
         return attrs
 
 
+class AssemblyProductSerializer(serializers.Serializer):
+    revision = serializers.CharField(max_length=64)
+    schedule_product_id = serializers.UUIDField()
+    sets = serializers.IntegerField(min_value=1, max_value=2147483647)
+
+
+class AssemblyTubeSerializer(serializers.Serializer):
+    client_request_id = serializers.UUIDField()
+    production_task_id = serializers.UUIDField()
+    workshop_id = serializers.UUIDField()
+    recipient_workshop_employee_id = serializers.UUIDField()
+    issue_at = serializers.DateTimeField()
+    remark = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+    products = AssemblyProductSerializer(many=True, allow_empty=False)
+    stock_keys = serializers.ListField(child=serializers.CharField(max_length=128), allow_empty=False)
+
+    def validate(self, attrs):
+        products = [p["schedule_product_id"] for p in attrs["products"]]
+        if len(set(products)) != len(products) or len(set(attrs["stock_keys"])) != len(attrs["stock_keys"]):
+            raise serializers.ValidationError("同一款或管件只能选择一次。")
+        return attrs
+
+
 class MaterialIssueReturnSerializer(serializers.Serializer):
     reason = serializers.CharField(min_length=2, max_length=1000, trim_whitespace=True)
 
@@ -107,6 +131,38 @@ class MaterialIssueConfirmSerializer(serializers.Serializer):
 
 class MaterialIssueReadSerializer(serializers.Serializer):
     def to_representation(self, issue: MaterialIssue):
+        result = self._one(issue)
+        if not issue.assembly_batch:
+            return result
+        result["line_count"] = issue.assembly_batch["tube_count"]
+        if not self.context.get("include_detail", True):
+            return result
+        from ..selectors import material_issues_with_context
+        from ..return_limits import with_returned_quantity
+        products = {p["issue_id"]: p["label"] for p in result["assembly_products"]}
+        rows = []
+        for member in [issue, *material_issues_with_context(issue.assembly_members.all())]:
+            data = result if member == issue else self._one(member)
+            if data.get("stock_quantities_unavailable"):
+                result["stock_quantities_unavailable"] = True
+            returned = dict(with_returned_quantity(member.lines.all()).values_list("id", "returned_issue_quantity")) if member.status == MaterialIssueStatus.ISSUED else {}
+            for line in data["lines"]:
+                qty = returned.get(UUID(line["id"])) or Decimal(0)
+                rows.append({**line, "assembly_product_label": products[str(member.pk)], "returned_quantity": str(qty),
+                             "net_issued_quantity": str(Decimal(line["issued_quantity"]) - qty) if line["issued_quantity"] is not None else None})
+        result["lines"] = rows
+        groups = {}
+        for row in rows:
+            key = row["conversion_snapshot"]["public_identity"]["identity_key"]
+            item = groups.setdefault(key, {"stock_item_id": key, "name": row["material_name"], "specification": row["specification"],
+                "color": row["color"], "requested_quantity": 0, "issued_quantity": 0, "returned_quantity": 0})
+            for field in ("requested_quantity", "issued_quantity", "returned_quantity"):
+                item[field] += int(Decimal(row[field] or 0))
+        result["assembly_tubes"] = list(groups.values())
+        result["reference_set_count"] = sum(p["sets"] for p in result["assembly_products"])
+        return result
+
+    def _one(self, issue):
         include_detail = self.context.get("include_detail", True)
         lines = []
         public_quantity_context = None
@@ -282,6 +338,8 @@ class MaterialIssueReadSerializer(serializers.Serializer):
             "id": str(issue.pk),
             "stock_mode": issue.stock_mode,
             "issue_number": issue.issue_number,
+            **({"assembly_products": issue.assembly_batch["products"]} if issue.assembly_batch else {}),
+            **({"assembly_root_id": str(issue.assembly_root_id)} if issue.assembly_root_id else {}),
             "status": issue.status,
             "status_display": issue.get_status_display(),
             "version": issue.version,

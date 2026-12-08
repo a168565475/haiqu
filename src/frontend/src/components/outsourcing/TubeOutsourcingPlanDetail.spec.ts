@@ -1543,12 +1543,13 @@ describe('同一车缝总单按产品办理', () => {
       dispatched_quantity:'20',received_quantity:'0',receivable_quantity:'20'})
   }
   it('喷塑合单切换成品颜色仍显示原管材发料字段和每色实际数量', async () => {
-    const { wrap, chooseColor } = await groupPage('dispatch', undefined, false, true, (member, i) => {
+    const { wrap, chooseColor, click } = await groupPage('dispatch', undefined, false, true, (member, i) => {
       Object.assign(member, { part_flow: false, sewing_inputs: false, source_kind: 'METAL', craft_name: '喷塑',
         plan_options: { ...structuredClone(order.plan_options), per_line_sources: true } })
       Object.assign(member.lines[0]!, { component_identity: 'leg-' + i, part_name: '椅腿管', material: '钢', unit: '支',
         spray_color: i ? '砂灰' : '哑黑', quantity: i ? '70' : '120', dispatched_quantity: i ? '30' : '25', received_quantity: i ? '14' : '10' })
     })
+    await click('查看或调整各款分配')
     for (const [index, color] of colors.entries()) {
       await chooseColor('材料发出产品颜色', color)
       const table = wrap.get(`fieldset[aria-label="空心椅 · ${color}"] .plan-entry-table--tube`)
@@ -1561,6 +1562,44 @@ describe('同一车缝总单按产品办理', () => {
       expect(fields.map(label => cells[headers.indexOf(label)]!.text()))
         .toEqual(index ? ['砂灰', '70', '30', '14', '40'] : ['哑黑', '120', '25', '10', '95'])
     }
+  })
+  it('合并入库等待所有款的库区读取完成后才开放合计输入', async () => {
+    const { wrap, click } = await groupPage(undefined, undefined, false, true, member => {
+      Object.assign(member, { source_kind: 'METAL', sewing_inputs: false, part_flow: false })
+      member.lines[0]!.powder_stock_key = 'same-pipe'
+    })
+    const original = vi.mocked(receipts.fetchTubeReceiptPreview).getMockImplementation()!
+    let ready!: () => void
+    const pending = new Promise<void>(resolve => { ready = resolve })
+    vi.mocked(receipts.fetchTubeReceiptPreview).mockImplementation(async (...args) => {
+      if (args[0] === 'child-1') await pending
+      return original(...args)
+    })
+    await click('外发入库')
+    const inputs = () => wrap.findAll<HTMLInputElement>('input.powder-total')
+    expect(inputs().length).toBeGreaterThan(0)
+    expect(inputs().every(i => i.element.disabled)).toBe(true)
+    ready()
+    await flushPromises()
+    expect(inputs()).toHaveLength(1)
+    expect(inputs()[0]!.element.disabled).toBe(false)
+  })
+  it.each(['dispatch', 'return'] as const)('相同喷塑管件 %s 合计填一次，仍提交两个原始 BOM 行', async action => {
+    const { wrap, click } = await groupPage(action, undefined, false, true, (member, i) => {
+      Object.assign(member, { part_flow: false, sewing_inputs: false, source_kind: 'METAL', craft_name: '喷塑',
+        plan_options: { ...structuredClone(order.plan_options), per_line_sources: true } })
+      Object.assign(member.lines[0]!, { component_identity: 'pipe-' + i, powder_stock_key: 'same-pipe', part_name: '椅腿管',
+        quantity: i ? '40' : '60', dispatched_quantity: '0', received_quantity: '0' })
+    })
+    const input = wrap.get('input.powder-total')
+    await input.setValue('5')
+    await input.trigger('change')
+    await click(action === 'dispatch' ? '确认材料发出' : '确认入库')
+    const products = ['3','2'].map((q,i) => action === 'dispatch'
+      ? {plan_id: 'child-' + i, batches: [expect.objectContaining({lines: [expect.objectContaining({component_identity:'pipe-' + i, quantity:q})]})]}
+      : {plan_id:'child-' + i, lines:[expect.objectContaining({order_line_id:'line-' + i, received_quantity:q})]})
+    expect(groupApi.postSewingOperation).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({
+      payload: expect.objectContaining({ products }) }))
   })
   it('丝印详情同表列出各色裁片和数量', async () => {
     const {wrap} = await groupPage(undefined,undefined,false,true,configurePrint)

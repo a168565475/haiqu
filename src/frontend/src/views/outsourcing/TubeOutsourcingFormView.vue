@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { allocateTubeQuantity, groupPowderLines } from "@/utils/powderGroups"
 import { compactDecimal } from '@/utils/compactDecimal'
 import { createClientUuid } from '@/utils/clientUuid'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -213,6 +214,19 @@ function applyDefaultFactory(value: string) {
   }
 }
 const lineDate = (row: Entry) => row.returnDate ?? returnDate.value
+const powderPlan = computed(() => planMode.value && !cutting && combined.value)
+const showPowderProducts = ref(false)
+const powderGroups = computed(() => groupPowderLines(editorGroups.value.flatMap(group =>
+  group.rows.map(row => ({ group, row }))), ({ group, row }) => ({
+    powder_stock_key: group.loadError || !group.context?.ready || row.blockers.length ? null : row.powder_stock_key, factory_id: row.factoryId,
+    expected_return_date: lineDate(row), price_unit: row.priceUnit, unit_price: row.unitPrice, unit_area_sqm: row.unit_area_sqm,
+  })).map(items => ({ items, first: items[0]!, total: items.reduce((n, item) => n + Number(item.row.quantity || 0), 0) })))
+type PowderPlanRow = (typeof powderGroups.value)[number]
+function changePowderTotal(line: PowderPlanRow, value: string) {
+  if (!/^\d*$/.test(value) || !Number.isSafeInteger(Number(value))) { warn('计划数量请填写整支数。'); return }
+  const counts = allocateTubeQuantity(Number(value), line.items.map(({ row }) => Number(row.order_required)))
+  line.items.forEach(({ row, group }, i) => changeQuantity(row, String(counts[i]), group.context))
+}
 function applyDefaultDate(value: string | null) {
   returnDate.value = value || ''
   for (const group of editorGroups.value) {
@@ -351,7 +365,7 @@ const factoryName = (id: string) => factories.value.find(item => item.id === id)
 const materialNumber = (value: string) => Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 4 })
 const materialZoneName = (row: MaterialEntry) => { const zone = row.zones.find(item => item.zone_id === row.zoneId); return zone ? `${zone.warehouse_name} / ${zone.zone_name}` : '—' }
 function rowDisabled(row: Entry, group: (typeof editorGroups.value)[number]) {
-  return (combined.value ? formLocked.value : locked.value) || !canCreate.value || Boolean(group.loadError) || !group.context?.ready
+  return (combined.value && !powderPlan.value ? formLocked.value : locked.value) || !canCreate.value || Boolean(group.loadError) || !group.context?.ready
     || (!planMode.value && !(wholeTubeQuantity(row.max_quantity) || 0)) || row.blockers.length > 0
 }
 function cellText(row: Entry, key: string): string {
@@ -885,7 +899,7 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
         <label v-else-if="!planMode" class="form-field" title="数量单位"><ElInput :model-value="source === 'CUTTING' ? '车间裁片 · 按行单位' : partFlow ? '车缝完成部位 · 按行单位' : cutting ? '车缝完成裁片 · 套' : '已加工短管 · 支'" aria-label="数量单位" disabled /></label>
       </div>
     </section>
-    <section class="panel workspace" v-loading="sourceLoading && !combined">
+    <section class="panel workspace" v-loading="sourceLoading && (!combined || powderPlan)">
       <div class="section-heading dispatch-detail-heading">
         <div class="dispatch-detail-title"><h2>{{ planMode ? '委外计划明细' : '外发明细' }}</h2><div v-if="!combined && !printEntry && (!cutting || materialRows.length)" class="tube-material-tabs" role="tablist" aria-label="外发材料分类"><button type="button" role="tab" :aria-selected="activeMaterial === 'tube'" aria-controls="tube-items" @click="activeMaterial = 'tube'">{{ categoryName }}</button><button v-if="materialRows.length" type="button" role="tab" :aria-selected="activeMaterial === 'hardware'" aria-controls="hardware-items" :disabled="!context?.material_rows" @click="activeMaterial = 'hardware'">{{ materialName }} {{ materialRows.length }}</button></div><span v-if="!printEntry" class="muted">{{ planMode ? '填写计划数量并选择加工厂；空白或0不纳入本单' : '' }}</span></div>
         <div class="plan-defaults">
@@ -908,7 +922,18 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
       <div v-if="hasPartProducts && !printPieces && !(sewingEntry && planMode)" class="notice">按部位填写目标，后续可分次发出、分次回货。</div>
       <div v-if="sourceHint && !combined" class="notice warning">{{ sourceHint }}</div>
       <div v-for="reason in planWarnings" :key="reason" class="notice warning">{{ reason }}</div>
-      <div v-show="combined || activeMaterial === 'tube'" id="tube-items" class="tube-table-wrap" :class="{ 'is-empty': !combined && !rows.length }"><table class="erp-table-editor tube-table" :class="{ 'single-print-piece': singlePrintPiece }" :style="{ minWidth: `${tableWidth}px` }"><colgroup><col v-for="column in columns" :key="column.key" :style="{ width: `${column.width}px` }" /></colgroup><thead><tr><th v-for="column in columns" :key="column.key" :class="{ num: column.num }">{{ column.label }}</th></tr></thead>
+      <div v-if="powderPlan" class="tube-table-wrap"><table class="erp-table-editor tube-table">
+        <thead><tr><th>部位</th><th>材质 / 规格</th><th>壁厚 mm</th><th>下料长 mm</th><th>喷塑颜色</th><th>计划支数</th><th>加工厂</th><th>预计回货日期</th><th>计价方式</th><th>单价（元）</th></tr></thead>
+        <tbody><tr v-for="g in powderGroups" :key="g.first.group.id + g.first.row.component_identity">
+          <td>{{ g.first.row.part_name }}</td><td>{{ g.first.row.powder_specification || [g.first.row.material, g.first.row.specification].join(' ') }}</td><td>{{ g.first.row.thickness }}</td><td>{{ g.first.row.cutting_length_mm }}</td><td>{{ g.first.row.spray_color }}</td>
+          <td><ElInput :model-value="g.total ? String(g.total) : ''" inputmode="numeric" :disabled="rowDisabled(g.first.row, g.first.group)" :aria-label="g.first.row.part_name + '合计支数'" @update:model-value="changePowderTotal(g,$event)" /></td>
+          <td><ElSelect :model-value="g.first.row.factoryId" :disabled="rowDisabled(g.first.row, g.first.group)" placeholder="选择加工厂" @change="(v: string) => g.items.forEach(({row,group}) => selectPartFactory(row,v,group.context))"><ElOption v-for="f in g.first.group.factories.filter(f => g.items.every(i => i.group.factories.some(o => o.id === f.id)))" :key="f.id" :value="f.id" :label="f.name" /></ElSelect></td>
+          <td><ElDatePicker :model-value="lineDate(g.first.row)" :disabled="rowDisabled(g.first.row,g.first.group)" type="date" value-format="YYYY-MM-DD" @update:model-value="(v: string) => g.items.forEach(i => i.row.returnDate = v || '')" /></td>
+          <td><ElSelect :model-value="g.first.row.priceUnit" :disabled="rowDisabled(g.first.row,g.first.group)" @change="(v: OutsourcingPriceUnit) => g.items.forEach(i => i.row.priceUnit = v)"><ElOption label="按支" value="PIECE" /><ElOption label="按㎡" value="SQUARE_METER" /></ElSelect></td>
+          <td><ElInput :model-value="g.first.row.unitPrice" inputmode="decimal" :disabled="rowDisabled(g.first.row,g.first.group)" @update:model-value="(v: string) => g.items.forEach(i => i.row.unitPrice = v)" /></td>
+        </tr></tbody></table></div>
+      <ElButton v-if="powderPlan" link @click="showPowderProducts = !showPowderProducts">{{ showPowderProducts ? '收起各款明细' : '查看或调整各款分配' }}</ElButton>
+      <div v-show="(!powderPlan || showPowderProducts || editorGroups.some(g => g.loadError)) && (combined || activeMaterial === 'tube')" id="tube-items" class="tube-table-wrap" :class="{ 'is-empty': !combined && !rows.length }"><table class="erp-table-editor tube-table" :class="{ 'single-print-piece': singlePrintPiece }" :style="{ minWidth: `${tableWidth}px` }"><colgroup><col v-for="column in columns" :key="column.key" :style="{ width: `${column.width}px` }" /></colgroup><thead><tr><th v-for="column in columns" :key="column.key" :class="{ num: column.num }">{{ column.label }}</th></tr></thead>
       <tbody v-for="group in tableGroups" :key="group.id" class="product-lines">
         <tr v-if="group.loadError">
           <td v-if="combined">{{ group.label }}</td>
@@ -985,7 +1010,9 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
   </AppWindowDialog>
   <AppWindowDialog :model-value="dialog === 'change'" @update:model-value="dialog = ''; pendingChange = null" modal-class="tube-outsourcing-dialog" title="更换来源信息" :width="700"><p>更换后将清空当前填写的{{ categoryName }}数量和加工厂，并重新核对{{ planMode ? 'BOM' : '材料及额度' }}。</p><p>更换生产任务单还需要重新选择产品。本次尚未保存，不会改变库存。</p><template #footer><ElButton @click="dialog = ''; pendingChange = null">保留当前填写</ElButton><ElButton type="primary" @click="applyChange">确认更换</ElButton></template></AppWindowDialog>
   <AppWindowDialog :model-value="dialog === 'confirm'" @update:model-value="dialog = ''" modal-class="tube-outsourcing-dialog" :title="`核对并保存${orderName}`" width="80vw" :show-close="!saving" :close-on-click-modal="!saving" :close-on-press-escape="!saving"><div class="info-grid"><div class="info-cell"><span>生产任务单</span><b>{{ task?.task_number }}</b></div><div class="info-cell"><span>产品</span><b>{{ combined ? preparedGroups.map(group => group.label).join('、') : product?.label }}</b></div><div v-if="!planMode" class="info-cell"><span>材料来源</span><b>{{ labels[source] }}</b></div></div>
-    <div v-if="combined" class="tube-table-wrap"><table class="tube-table confirm-table" :class="{ 'single-print-piece': singlePrintPiece }"><thead><tr><th>产品及颜色</th><th v-if="printEntry">所属部位</th><th>{{ printEntry ? '裁片' : '部位' }}</th><th v-if="!cutting">喷塑颜色</th><th>加工厂</th><th>预计回货日期</th><th>计划数量</th><th v-if="!cutting">喷塑面积</th><th>加工单价</th></tr></thead>
+    <div v-if="powderPlan" class="tube-table-wrap"><table class="tube-table confirm-table"><thead><tr><th>部位</th><th>规格 / 壁厚 / 下料长</th><th>喷塑颜色</th><th>加工厂</th><th>预计回货</th><th>计划支数</th><th>单价</th></tr></thead><tbody>
+      <tr v-for="g in powderGroups.filter(g => g.total > 0)" :key="g.first.group.id + g.first.row.component_identity"><td>{{ g.first.row.part_name }}</td><td>{{ g.first.row.powder_specification || g.first.row.specification }} / {{ g.first.row.thickness }} / {{ g.first.row.cutting_length_mm }} mm</td><td>{{ g.first.row.spray_color }}</td><td>{{ g.first.group.factories.find(f => f.id === g.first.row.factoryId)?.name }}</td><td>{{ lineDate(g.first.row) }}</td><td>{{ number(g.total) }}</td><td>{{ g.first.row.unitPrice }} 元/{{ g.first.row.priceUnit === 'PIECE' ? '支' : '㎡' }}</td></tr></tbody></table></div>
+    <div v-else-if="combined" class="tube-table-wrap"><table class="tube-table confirm-table" :class="{ 'single-print-piece': singlePrintPiece }"><thead><tr><th>产品及颜色</th><th v-if="printEntry">所属部位</th><th>{{ printEntry ? '裁片' : '部位' }}</th><th v-if="!cutting">喷塑颜色</th><th>加工厂</th><th>预计回货日期</th><th>计划数量</th><th v-if="!cutting">喷塑面积</th><th>加工单价</th></tr></thead>
       <tbody v-for="group in preparedGroups" :key="group.id" class="product-lines"><tr v-for="row in group.rows.filter(item => Number(item.quantity) > 0)" :key="row.component_identity">
         <td>{{ group.label }}</td><td v-if="printEntry">{{ row.parent_name || '—' }}</td><td>{{ row.part_name }}</td><td v-if="!cutting">{{ tubeMaterialColumn(row, 'spray_color') }}</td><td>{{ group.factories.find(item => item.id === row.factoryId)?.name }}</td><td>{{ lineDate(row) }}</td><td>{{ row.quantity }} {{ rowUnit(row) }}</td><td v-if="!cutting">{{ formatOutsourcingMoney(outsourcingLineArea(row.quantity, row.unit_area_sqm), '—') }} ㎡</td><td>{{ row.unitPrice }} 元/{{ row.priceUnit === 'SQUARE_METER' ? '㎡' : rowUnit(row) }}</td>
       </tr></tbody></table></div>

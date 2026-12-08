@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AssemblyTubePicker from '@/components/workshop/AssemblyTubePicker.vue'
 import ProtectedImage from '@/components/common/ProtectedImage.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
@@ -25,6 +26,7 @@ const issueId = computed(() => String(route.params.issueId || ''))
 const editing = computed(() => Boolean(issueId.value))
 const loading = ref(false)
 const saving = ref(false)
+const mergeTubes = ref(route.query.assembly_tubes === '1')
 const loadError = ref('')
 const editLoadComplete = ref(false)
 const clientRequestId = crypto.randomUUID()
@@ -441,6 +443,9 @@ onMounted(initialize)
           </div>
         </section>
 
+        <div v-if="planCategory === 'ASSEMBLY' && !editing" class="mi-surface"><ElRadioGroup v-model="mergeTubes" :disabled="saving"><ElRadioButton :value="false">按款领料</ElRadioButton><ElRadioButton :value="true">合并领管材</ElRadioButton></ElRadioGroup></div>
+        <AssemblyTubePicker v-if="mergeTubes && !editing && planCategory === 'ASSEMBLY'" :key="form.production_task_id + form.workshop_id" :task="form.production_task_id" :workshop="form.workshop_id" :issue-at="form.issue_at" :remark="form.remark" :recipient="form.recipient_workshop_employee_id" :disabled="!auth.hasPermission('material_issues.add_materialissue') || !auth.hasPermission('material_issues.submit_materialissue')" @busy="saving = $event" @saved="id => router.replace({ name: 'material-issue-detail', params: { issueId: id } })" />
+        <template v-else>
         <details v-if="blockers.length" class="requirement-warning">
           <summary><span><strong>当前车间有 {{ blockers.length }} 项材料资料需要处理</strong><small>请先核对下方资料提示<template v-if="showSemiPartition">，系统按原材料与半成品分别校验</template>。</small></span><em>查看明细</em></summary>
           <ul><li v-for="item in blockerSummary" :key="item.detail"><span>{{ item.detail }}</span><b v-if="item.count > 1">{{ item.count }} 项</b></li></ul>
@@ -467,9 +472,10 @@ onMounted(initialize)
           </template>
         </MaterialIssuePartitions>
         <section v-else class="mi-surface mi-empty empty-requirements">请先从作业计划带入生产订单与产品。</section>
+        </template>
       </div>
 
-      <footer class="form-action-footer">
+      <footer v-if="!mergeTubes || editing || planCategory !== 'ASSEMBLY'" class="form-action-footer">
         <span><b>原材料 {{ recordedRows.filter(r => r.line_type === 'RAW').length }} 项<template v-if="showSemiPartition"> · 半成品 {{ recordedRows.filter(r => r.line_type === 'SEMI').length }} 项</template></b><i></i>不同单位的物料<template v-if="showSemiPartition"> / 半成品</template>，按各自计量单位领料</span>
         <div>
           <ElButton :icon="ArrowLeft" :disabled="saving" @click="router.back()">{{ editing ? '返回详情' : '返回' }}</ElButton>

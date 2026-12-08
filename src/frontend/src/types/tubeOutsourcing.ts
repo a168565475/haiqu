@@ -47,6 +47,10 @@ export interface TubeOptions {
   source_kinds: Array<{ value: TubeSourceKind; label: string }>
 }
 export interface TubeSourceRow extends CuttingAttributes, ProcessingMaterialPair {
+  powder_stock_key?: string | null
+  powder_specification?: string
+  input_stock_key?: string | null
+  pool_available?: string | null
   parent_name?: string
   stock_zones?: Array<{ zone_id: string; available_quantity: string }>
   purchase_reference?: {
@@ -140,6 +144,8 @@ export interface TubeReportOperation {
   quantity: string
 }
 export interface TubeDetailLine extends CuttingAttributes, ProcessingMaterialPair {
+  powder_stock_key?: string | null
+  powder_specification?: string
   expected_return_date?: string
   transferred_quantity?: string
   received_amount?: string | null

@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from html import escape
 from io import BytesIO
 from pathlib import Path
@@ -116,10 +117,39 @@ def _regular_processing_rows(order):
     return plans, materials
 
 
+def _powder_print_lines(order):
+    groups = {}
+    for member in order['print_products']:
+        for row in member['lines']:
+            stock_key = row.get('powder_stock_key')
+            key = (stock_key, row['factory_id'], row.get('expected_return_date'), row.get('price_unit'),
+                   Decimal(row['unit_price']) if row.get('unit_price') else None,
+                   Decimal(row['unit_area_sqm']) if row.get('price_unit') == 'SQUARE_METER' and row.get('unit_area_sqm') else None) if stock_key else (member['id'], row['id'])
+            groups.setdefault(key, []).append((member, row))
+    for entries in groups.values():
+        member, line = entries[0]
+        products = {item['id']: Decimal(str(item['quantity'])) for item, _ in entries}
+        total = sum(int(Decimal(str(row['quantity']))) for _, row in entries)
+        consumption = {row.get('pieces_per_product') for _, row in entries}
+        part = _printed_part_name(line, order)
+        if not line.get('powder_stock_key'):
+            part = ' · '.join(filter(None, [member['product_name'], member['color'], part]))
+        dimensions = line.get('powder_specification') or line['tube_diameter'] or line['specification']
+        if line.get('thickness'):
+            dimensions = f"{dimensions} / 壁厚 {line['thickness']} mm"
+        yield line, part, dimensions, next(iter(consumption)) if len(consumption) == 1 and len(products) == len(entries) else '—', format(sum(products.values()).normalize(), 'f'), total
+
+
+def _group_powder(order):
+    return order.get('print_products') and order.get('source_kind') in {'METAL', 'PUBLIC_SEMI', 'RAW_PIPE'} and any(
+        line.get('powder_stock_key') for member in order['print_products'] for line in member['lines'])
+
+
 def _processing_story(order, *, tube):
     created = _timestamp(order['created_at'])
     order_number = order['order_number']
     if tube:
+        powder = _group_powder(order)
         task = order['task_number']
         author, craft, delivery = order['created_by_name'], order['craft_name'], order['expected_return_date']
         factories = dict.fromkeys(row['factory_name'] for row in [*order['lines'], *order['materials']] if row['factory_name'])
@@ -130,8 +160,12 @@ def _processing_story(order, *, tube):
                 plans.extend(member_plans)
                 for row in member_materials:
                     row[1] = ' · '.join(filter(None, [member['product_name'], member['color'], row[1]]))
-                materials.extend(member_materials)
+                materials.extend(member_materials[len(member['lines']):] if powder else member_materials)
                 factories.update(dict.fromkeys(line['factory_name'] for line in member['lines'] if line['factory_name']))
+            if powder:
+                materials[:0] = [[order['task_order_number'], part, consumption, quantity, total, '支',
+                    f"{dimensions} / 长 {line['cutting_length_mm']} mm", line['spray_color'], line['material']]
+                    for line, part, dimensions, consumption, quantity, total in _powder_print_lines(order)]
         else:
             plans, materials = _tube_processing_rows(order)
     else:
@@ -163,14 +197,18 @@ def _processing_story(order, *, tube):
 
 def _spray_story(order):
     members = order.get('print_products') or [order]
-    rows = []
-    for member in members:
-        for row in member['lines']:
-            part = _printed_part_name(row, member)
-            if order.get('print_products'):
-                part = ' · '.join(filter(None, [member['product_name'], member['color'], part]))
-            rows.append([row['factory_name'], part, row['tube_diameter'] or row['specification'], row['cutting_length_mm'],
-                row['pieces_per_product'], member['quantity'], row['quantity'], row['spray_color']])
+    if _group_powder(order):
+        rows = [[line['factory_name'], part, dimensions, line['cutting_length_mm'], consumption,
+                 quantity, total, line['spray_color']] for line, part, dimensions, consumption, quantity, total in _powder_print_lines(order)]
+    else:
+        rows = []
+        for member in members:
+            for row in member['lines']:
+                part = _printed_part_name(row, member)
+                if order.get('print_products'):
+                    part = ' · '.join(filter(None, [member['product_name'], member['color'], part]))
+                rows.append([row['factory_name'], part, row['tube_diameter'] or row['specification'], row['cutting_length_mm'],
+                    row['pieces_per_product'], member['quantity'], row['quantity'], row['spray_color']])
     commands = [('SPAN', (2, 0), (3, 0)), ('SPAN', (3, -1), (4, -1)), ('SPAN', (5, -1), (7, -1))]
     if not rows:
         rows = [['暂无明细', '', '', '', '', '', '', '']]

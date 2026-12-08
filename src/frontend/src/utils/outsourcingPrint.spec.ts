@@ -61,6 +61,17 @@ describe('外发打印数据', () => {
     expect(spray.sprayRows.map(row => row.partName)).toEqual(['折叠椅 · 湖蓝 · 前脚管', '折叠椅 · 卡其 · 前脚管'])
   })
 
+  it('喷塑合单打印汇总相同管，不同壁厚分别写明；各款单耗不同时保留实际总支数', () => {
+    const a = tube({ id: 'A' }), b = tube({ id: 'B' })
+    Object.assign(a.lines[0]!, { powder_stock_key: 'pipe-thin', thickness: '0.7' })
+    Object.assign(b.lines[0]!, { powder_stock_key: 'pipe-thin', thickness: '0.7', pieces_per_product: '3' })
+    b.lines.push({ ...b.lines[0]!, id: 'other', powder_stock_key: 'pipe-thick', thickness: '0.8', quantity: '17' })
+    const result = buildSewingGroupPrintDocument(a, [a,b], 'spray')
+    expect(result.sprayRows.map(r => [r.specification,r.totalQuantity,r.unitConsumption])).toEqual([
+      ['22 / 壁厚 0.7 mm','120','—'], ['22 / 壁厚 0.8 mm','17','3']])
+    expect(result.materials[0]!.issueQuantity).toBe('120')
+  })
+
   it('部位流程打印逐行使用冻结单位，不套用统一套单位', () => {
     const input = tube({ part_flow: true, source_kind: 'CUTTING', category: 'cutting', output_unit: '' })
     input.lines[0]!.unit = '个'

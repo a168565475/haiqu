@@ -5,6 +5,8 @@ import type {
   MaterialRequirementResponse, VersionedIssue,
 } from '@/types/materialIssue'
 
+import type { AssemblyTubeInput, AssemblyTubeOption } from '@/types/materialIssue'
+
 const root = '/api/v1/material-issues/'
 const versioned = (response: AxiosResponse<{ data: MaterialIssue }>): VersionedIssue => ({
   data: response.data.data, etag: String(response.headers.etag || ''),
@@ -59,4 +61,17 @@ export async function submitMaterialIssue(id: string, etag: string, onReconciled
     if (latest.data.status === 'PENDING_REVIEW' || latest.data.status === 'ISSUED') return latest
     throw submitError
   }
+}
+
+
+export async function fetchAssemblyTubes(task: string, workshop: string) {
+  const { data } = await apiClient.get<{ data: AssemblyTubeOption[] }>(root + 'assembly-tube-options/', {
+    params: { production_task_id: task, workshop_id: workshop }, timeout: 30000,
+  })
+  return data.data
+}
+
+export async function submitAssemblyTubes(payload: AssemblyTubeInput) {
+  const response = await apiClient.post<{ data: { id: string; issue_number: string; status: string } }>(root + 'assembly-tubes/', payload, { timeout: 60000 })
+  return response.data.data
 }

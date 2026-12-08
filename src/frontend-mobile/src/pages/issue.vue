@@ -10,6 +10,7 @@ import 'vant/es/field/style'
 import 'vant/es/picker-group/style'
 import 'vant/es/date-picker/style'
 import 'vant/es/time-picker/style'
+import AssemblyTubePicker from '@/components/AssemblyTubePicker.vue'
 import WorkPage from '@/components/WorkPage.vue'
 import IssueMaterialPicker from '@/components/IssueMaterialPicker.vue'
 import IssueMaterialCard from '@/components/IssueMaterialCard.vue'
@@ -29,6 +30,7 @@ const auth = useAuthStore()
 const query = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
 const loading = ref(false)
 const saving = ref(false)
+const mergeTubes = ref(query('assembly_tubes') === '1')
 const loadError = ref('')
 const actionError = ref('')
 const success = ref('')
@@ -396,7 +398,8 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
           <div v-if="returnReason" class="error-panel" role="alert"><b>仓库退回原因</b><p>{{ returnReason }}</p></div>
           <div v-if="persistedId" class="section-card muted">已有申请 {{ issue?.issue_number }}，继续操作会更新这张申请。</div>
           <div v-if="createUncertain" class="error-panel" role="alert">保存结果尚未确认，已暂时锁定本次内容。请点“核对并继续提交”重试原请求，避免重复申请。</div>
-          <section class="section-card issue-selection" aria-label="领料物料">
+          <VanButton v-if="planCategory === 'ASSEMBLY' && !persistedId" :disabled="saving" @click="mergeTubes = !mergeTubes">{{ mergeTubes ? '返回按款领料' : '合并领管材' }}</VanButton>
+          <section v-if="!mergeTubes" class="section-card issue-selection" aria-label="领料物料">
             <VanButton type="primary" size="small" aria-haspopup="dialog" :aria-expanded="showMaterialPicker"
               :disabled="!canPickMaterials" @click="showMaterialPicker = true">选择物料</VanButton>
             <VanField v-if="usesSets" class="set-count-field" :model-value="referenceSets" type="text" inputmode="numeric"
@@ -414,6 +417,8 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
               <span>领料时间</span><span class="field-value">{{ issueAt.replace('T', ' ') || '请选择' }}<VanIcon name="arrow" aria-hidden="true" /></span>
             </button>
           </section>
+          <AssemblyTubePicker v-if="mergeTubes && planCategory === 'ASSEMBLY' && !persistedId" :key="context.production_task_id + context.workshop_id" :task="context.production_task_id" :workshop="context.workshop_id" :issue-at="issueAt ? issueAt + ':00+08:00' : ''" :remark="remark" :recipient="recipientId" :disabled="!canCreate || !canSubmit" @busy="saving = $event" @saved="id => router.replace({ path: '/issue-records', query: { issue_id: id, production_task_id: context.production_task_id } })" />
+          <template v-else>
           <div v-if="blockers.length" class="error-panel" role="alert"><b>材料配置需要处理</b><p v-for="(blocker, index) in blockers" :key="index">{{ blocker.detail || '材料需求尚未解析，请在 ERP 核对。' }}</p></div>
           <p v-if="!requirements.length" class="section-card">当前产品、车间没有可申请的材料。</p>
           <IssueMaterialCard v-for="row in displayedRows" :key="row.requirement_id"
@@ -421,6 +426,7 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
             :skipped="skipped.has(row.requirement_id)" :direct="sources[row.requirement_id] === 'CUTTING_DIRECT'" :pipe-in-roots="pipeInRoots" :uses-sets="usesSets"
             @update:quantity="selected[row.requirement_id] = $event" @source="sources[row.requirement_id] = $event"
             @skip="skipMaterial(row.requirement_id)" @undo="undoSkip(row.requirement_id)" />
+          </template>
           <section class="section-card remark-card"><VanField v-model="remark" type="textarea" label="备注" placeholder="有特殊要求再填写" maxlength="2000" autosize :disabled="fieldsLocked" /></section>
           <div v-if="actionError" class="error-panel" role="alert"><p>{{ actionError }}</p><p v-if="persistedId">申请 {{ issue?.issue_number }} 已保留，未显示成功前请勿重复新建。</p>
             <template v-if="needsReload"><p>申请或库存版本已经变化，请重新读取并核对数量后再提交。</p><VanButton block @click="initialize">重新读取并核对</VanButton></template>
@@ -439,7 +445,7 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
         <VanTimePicker v-model="pickerTime" :formatter="formatPickerOption" />
       </VanPickerGroup>
     </VanPopup>
-    <template #footer>
+    <template v-if="!mergeTubes || persistedId || planCategory !== 'ASSEMBLY'" #footer>
       <div v-if="ready && !submitted" class="submit-bar"><span>已选 <b>{{ selectedRows.length }}</b> 项材料</span>
         <VanButton block type="primary" :loading="saving" :disabled="!canSubmit || (!persistedId && !canCreate) || !recipients.length || needsReload" @click="save">
           {{ createUncertain ? '核对并继续提交' : persistedId ? '继续提交此申请' : '提交领料申请' }}

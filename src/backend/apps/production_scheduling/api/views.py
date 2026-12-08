@@ -19,6 +19,7 @@ from apps.customers.selectors import accessible_customers
 from apps.boms.models import Bom, BomStatus
 from apps.files.models import BusinessFile, USABLE_FILE_SCAN_STATUSES
 from apps.procurement.selectors import purchase_orders_by_product
+from apps.production_tasks.workflow import schedulable_task_statuses
 from apps.production_tasks.models import ProductionTaskProduct, ProductionTaskStatus
 from apps.production_tasks.selectors import accessible_production_tasks, production_tasks_with_context
 from apps.sales_orders.presentation import specification_display
@@ -253,24 +254,20 @@ class ProductionScheduleViewSet(viewsets.GenericViewSet):
     @action(detail=False, methods=["get"], url_path="task-candidates")
     def task_candidates(self, request):
         latest_bom_status = Bom.objects.filter(
-            production_task_id=OuterRef("production_task_id"),
-            product_line_id=OuterRef("pk"),
-            archived_at__isnull=True,
+            production_task_id=OuterRef("production_task_id"), product_line_id=OuterRef("pk"), archived_at__isnull=True,
         ).order_by("-version_number", "-created_at", "-id").values("status")[:1]
-        ready_product_lines = ProductionTaskProduct.objects.filter(
-            production_task_id=OuterRef("pk"),
-        ).annotate(
+        products = ProductionTaskProduct.objects.filter(production_task_id=OuterRef("pk")).alias(
             latest_bom_status=Subquery(latest_bom_status),
-        ).filter(latest_bom_status=BomStatus.VERIFIED)
+        )
         queryset = production_tasks_with_context(
-            accessible_production_tasks(request).filter(status=ProductionTaskStatus.READY, archived_at__isnull=True)
+            accessible_production_tasks(request).filter(status__in=schedulable_task_statuses(), archived_at__isnull=True)
         ).prefetch_related("products__sales_order_delivery_batch_line__sales_order_line__product_image").exclude(
             production_schedules__record_status=ScheduleStatus.ACTIVE
-        ).annotate(
-            has_ready_product=Exists(ready_product_lines),
-        ).filter(
-            has_ready_product=True,
-        ).distinct().order_by("-created_at", "-id")
+        ).filter(Exists(products.filter(latest_bom_status=BomStatus.VERIFIED)))
+        if not settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED:
+            unconfirmed = products.filter(Q(latest_bom_status__isnull=True) | ~Q(latest_bom_status=BomStatus.VERIFIED))
+            queryset = queryset.filter(~Exists(unconfirmed))
+        queryset = queryset.distinct().order_by("-created_at", "-id")
         keyword = request.query_params.get("search", "").strip()
         if len(keyword) > 200:
             raise ValidationError({"search": "搜索内容不能超过 200 个字符。"})
@@ -315,15 +312,18 @@ class ProductionScheduleViewSet(viewsets.GenericViewSet):
             ).alias(has_active_schedule=Exists(ProductionSchedule.objects.filter(
                 production_task_id=OuterRef("pk"), record_status=ScheduleStatus.ACTIVE,
             ))).filter(archived_at__isnull=True).filter(
-                Q(status=ProductionTaskStatus.READY)
+                Q(status__in=schedulable_task_statuses())
                 | Q(status=ProductionTaskStatus.IN_PRODUCTION, has_active_schedule=True)
             ), pk=task_id,
         )
         existing = ProductionSchedule.objects.filter(production_task=task, record_status=ScheduleStatus.ACTIVE).first()
         from apps.access_control.workshop_scopes import filter_task_products
+        all_product_ids = {product.pk for product in task.products.all()}
         products = filter_task_products(task.products.all(), request, 'production_scheduling.view_productionschedule')
         task._prefetched_objects_cache['products'] = products
-        return Response({"data": self._task_payload(task, existing.pk if existing else None, include_products=True)})
+        return Response({"data": self._task_payload(
+            task, existing.pk if existing else None, include_products=True, all_product_ids=all_product_ids,
+        )})
 
     @action(
         detail=False,
@@ -361,7 +361,7 @@ class ProductionScheduleViewSet(viewsets.GenericViewSet):
         )
 
     @staticmethod
-    def _task_payload(task, existing_schedule_id, include_products):
+    def _task_payload(task, existing_schedule_id, include_products, all_product_ids=None):
         products = list(task.products.all())
         latest_bom_by_product = {}
         purchase_orders = []
@@ -377,14 +377,16 @@ class ProductionScheduleViewSet(viewsets.GenericViewSet):
                 for item in getattr(task, "_active_purchase_requests_for_status", [])
             }
 
-        has_verified_bom_product = any(
-            latest_bom_by_product.get(line.pk) is not None
-            and latest_bom_by_product[line.pk].status == BomStatus.VERIFIED
-            for line in products
-        )
+        verified_ids = {pk for pk, bom in latest_bom_by_product.items() if bom.status == BomStatus.VERIFIED}
         scheduling_blockers = []
-        if include_products and not has_verified_bom_product:
-            scheduling_blockers.append("至少一个产品的 BOM 必须已确认")
+        if include_products:
+            if not products:
+                scheduling_blockers.append("生产任务没有可排产的产品")
+            elif settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED:
+                if not any(line.pk in verified_ids for line in products):
+                    scheduling_blockers.append("至少一个产品的 BOM 必须已确认")
+            elif not all_product_ids.issubset(verified_ids):
+                scheduling_blockers.append("整张生产任务单所有产品的最新 BOM 必须已确认")
         selectable = existing_schedule_id is None and (not include_products or not scheduling_blockers)
         unselectable_reason = ""
         if existing_schedule_id:
@@ -448,13 +450,14 @@ class ProductionScheduleViewSet(viewsets.GenericViewSet):
                     "id": str(line.pk), "item_number": line.item_number_snapshot,
                     "product_name": line.product_name_snapshot, "specification": line.specification_snapshot,
                     "color_name": line.color_name_snapshot,
-                    "quantity": line.quantity, "unit_name": line.unit.unit_name,
+                    "quantity": line.quantity, "unit_name": line.unit_name,
                     **_task_product_display_fields(line),
                 }
                 for line in products
             ],
         }
         if include_products:
+            payload["requires_all_product_boms"] = not settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED
             payload["scheduling_ready"] = not scheduling_blockers
             payload["scheduling_blockers"] = scheduling_blockers
             payload["products"] = [
@@ -466,7 +469,7 @@ class ProductionScheduleViewSet(viewsets.GenericViewSet):
                     "item_number": line.item_number_snapshot, "product_name": line.product_name_snapshot,
                     "specification": line.specification_snapshot, "color_name": line.color_name_snapshot,
                     "color_code": line.color_code_snapshot, "quantity": line.quantity,
-                    "unit_id": str(line.unit_id), "unit_name": line.unit.unit_name,
+                    "unit_id": str(line.unit_id) if line.unit_id else None, "unit_name": line.unit_name,
                     "dimensions": {"expanded": None, "folded": None, "source": None},
                     **_task_product_display_fields(line),
                     **product_progress(line),

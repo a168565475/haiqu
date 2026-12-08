@@ -2,6 +2,7 @@
 
 import uuid
 
+from django.test import override_settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.utils import timezone
@@ -143,7 +144,7 @@ class ProcurementIndependentScheduleTests(APITestCase):
         source = self.detail()
         self.assertFalse(source["scheduling_ready"])
         self.assertFalse(source["selectable"])
-        self.assertIn("至少一个产品的 BOM 必须已确认", source["scheduling_blockers"])
+        self.assertIn("整张生产任务单所有产品的最新 BOM 必须已确认", source["scheduling_blockers"])
         response = self.client.post("/api/v1/production-schedules/", self.payload(), format="json")
         self.assertEqual(response.status_code, 409, response.data)
         self.assertIn("BOM 必须已确认", response.data["error"]["message"])
@@ -222,6 +223,7 @@ class ProcurementIndependentScheduleTests(APITestCase):
         self.assertFalse(ProductionSchedule.objects.filter(production_task=self.task).exists())
 
 
+@override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
 class ProductBomScheduleTests(APITestCase):
     setUp = schedule_fixtures.ProductionSchedulingApiTests.setUp
     detail = schedule_fixtures.ProductionSchedulingApiTests.detail

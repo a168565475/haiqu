@@ -38,7 +38,7 @@ export interface ScheduleTaskProduct {
   color_name: string
   color_code: string
   quantity: number
-  unit_id: string
+  unit_id: string | null
   unit_name: string
   image_file_id: string | null
   bom_status: 'NOT_CREATED' | 'PENDING_CONFIRMATION' | 'VERIFIED'
@@ -74,13 +74,14 @@ export interface ScheduleTaskCandidate {
   follower_names: string[]
   planned_start_date: string | null
   planned_end_date: string | null
-  status: 'READY' | 'IN_PRODUCTION'
+  status: 'PENDING_VALIDATION' | 'READY' | 'IN_PRODUCTION'
   status_display: string
   product_count: number
   selectable: boolean
   unselectable_reason: string
   existing_schedule_id: string | null
   source_revision_hash: string
+  requires_all_product_boms?: boolean
   scheduling_ready?: boolean
   scheduling_blockers?: string[]
   product_summaries: ScheduleTaskProductSummary[]

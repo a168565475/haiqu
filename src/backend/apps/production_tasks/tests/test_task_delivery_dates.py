@@ -1,6 +1,7 @@
 from datetime import timedelta
 from uuid import uuid4
 
+from django.test import override_settings
 from django.contrib.auth.models import Permission
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -37,6 +38,7 @@ class ProductionTaskDeliveryDateTests(APITestCase):
         headers.setdefault("HTTP_IF_MATCH", self.client.get(url)["ETag"])
         return self.client.patch(url, data, format="json", **headers)
 
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
     def test_legacy_products_and_bom_survive_date_patch_and_reconfirmation(self):
         task, url = self.make_task()
         product = task.products.get()

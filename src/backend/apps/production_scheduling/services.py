@@ -1,6 +1,7 @@
 import hashlib
 import json
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -10,6 +11,8 @@ from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.core.numbering import next_business_number
 from apps.boms.models import Bom, BomStatus
+from apps.production_tasks.services import validate_task_delivery_quantities
+from apps.production_tasks.workflow import schedulable_task_statuses
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct, ProductionTaskStatus
 from apps.workshop_config.models import Craft, RecordStatus
 
@@ -126,9 +129,9 @@ def _validated_source(production_task_id, items, expected_revision="", allowed_s
         ).prefetch_related("followers").get(pk=production_task_id)
     except ProductionTask.DoesNotExist as exc:
         raise ValidationError({"production_task_id": "生产任务单不存在或不可访问。"}) from exc
-    allowed_statuses = set(allowed_statuses or {ProductionTaskStatus.READY})
+    allowed_statuses = set(allowed_statuses or schedulable_task_statuses())
     if task.archived_at is not None or task.status not in allowed_statuses:
-        raise Conflict("仅当前状态为已接单（READY）且未归档的生产任务单可以排产。")
+        raise Conflict("当前生产任务状态不能排产，或任务已归档。")
     line_ids = [item["product_line_id"] for item in items]
     if len(line_ids) != len(set(line_ids)):
         raise ValidationError({"items": "同一任务产品不能重复加入排产。"})
@@ -149,18 +152,22 @@ def _validated_source(production_task_id, items, expected_revision="", allowed_s
     )
     for bom in active_boms:
         latest_bom_by_line.setdefault(bom.product_line_id, bom)
-    unverified_lines = [
-        line_id for line_id in line_ids
-        if latest_bom_by_line.get(line_id) is None
-        or latest_bom_by_line[line_id].status != BomStatus.VERIFIED
-    ]
-    if unverified_lines:
-        raise Conflict("所选产品的 BOM 必须已确认后才能排产。")
+    required_lines = line_ids if settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED else all_line_map
+    if any(pk not in latest_bom_by_line or latest_bom_by_line[pk].status != BomStatus.VERIFIED for pk in required_lines):
+        if settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED:
+            raise Conflict("所选产品的 BOM 必须已确认后才能排产。")
+        raise Conflict("整张生产任务单所有产品的最新 BOM 必须已确认后才能排产。")
+    if task.status == ProductionTaskStatus.PENDING_VALIDATION:
+        validate_task_delivery_quantities(task, all_lines)
+    for pk in line_ids:
+        if all_line_map[pk].unit_id is None:
+            raise ValidationError({"items": f"请先补全任务产品“{all_line_map[pk].product_name_snapshot}”的生产单位。"})
     current_revision = source_revision(task, all_lines)
     accepted_revisions = {current_revision}
     if task.status == ProductionTaskStatus.IN_PRODUCTION:
-        task.status = ProductionTaskStatus.READY
-        accepted_revisions.add(source_revision(task, all_lines))
+        for status in schedulable_task_statuses():
+            task.status = status
+            accepted_revisions.add(source_revision(task, all_lines))
         task.status = ProductionTaskStatus.IN_PRODUCTION
     if expected_revision and expected_revision not in accepted_revisions:
         raise Conflict("生产任务单或产品资料已变化，请刷新后重新填写。")
@@ -375,7 +382,7 @@ def update_schedule(*, schedule_id, validated_data, actor_employee, request):
         schedule.production_task_id,
         items,
         validated_data.get("source_revision_hash", ""),
-        allowed_statuses={ProductionTaskStatus.READY, ProductionTaskStatus.IN_PRODUCTION},
+        allowed_statuses={*schedulable_task_statuses(), ProductionTaskStatus.IN_PRODUCTION},
     )
     craft_map = _validated_crafts(items)
     before_state = schedule_audit_snapshot(schedule)
@@ -436,7 +443,11 @@ def void_schedule(*, schedule_id, reason, actor_employee, request):
     task = ProductionTask.objects.select_for_update().get(pk=schedule.production_task_id)
     task_status_before = task.status
     if task.status == ProductionTaskStatus.IN_PRODUCTION:
-        task.status = ProductionTaskStatus.READY
+        from apps.audit.models import AuditLog
+        previous_status = AuditLog.objects.filter(
+            object_type="PRODUCTION_TASK", object_id=task.pk, action="SCHEDULED", after_data__schedule_id=str(schedule.pk),
+        ).values_list("before_data__status", flat=True).first()
+        task.status = previous_status or ProductionTaskStatus.READY
         task.save(update_fields=["status", "updated_at"])
     write_audit_log(
         object_type="PRODUCTION_SCHEDULE", object_id=schedule.pk, action="VOIDED", actor_employee=actor_employee,

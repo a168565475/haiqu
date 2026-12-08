@@ -120,6 +120,8 @@ function applyBatch(value: BatchFillValue) {
 function validate() {
   if (!selectedTasks.value.length) return '请选择生产任务单。'
   if (!selectedRows.value.length) return '请至少勾选一个产品。'
+  const blockedTask = selectedTasks.value.find(task => task.scheduling_ready === false)
+  if (blockedTask) return blockedTask.scheduling_blockers?.join('，') || '该任务暂不可排产。'
   const emptyTask = selectedTasks.value.find(task => (
     !selectedRows.value.some(item => item.production_task_id === task.id)
   ))
@@ -190,10 +192,10 @@ onMounted(async () => {
         <label><span>生产任务单</span><div class="source-picker"><strong :title="taskNumberText">{{ taskNumberText }}</strong><ElButton v-if="!isEditing" link type="primary" @click="openTaskDialog">{{ selectedTasks.length ? '更换' : '选择任务单' }}</ElButton></div></label>
         <label><span>交货日期</span><strong>{{ deliveryDateText }}</strong></label>
         <label><span>下单日期</span><strong>{{ orderDateText }}</strong></label>
-        <label><span>PMC 参考开工</span><strong>{{ plannedStartText }}</strong></label>
+        <label><span>参考开工</span><strong>{{ plannedStartText }}</strong></label>
         <label><span>业务员</span><strong>{{ salespersonText }}</strong></label>
         <label><span>跟单员</span><strong>{{ followerText }}</strong></label>
-        <label><span>PMC 参考完工</span><strong>{{ plannedEndText }}</strong></label>
+        <label><span>参考完工</span><strong>{{ plannedEndText }}</strong></label>
       </div>
     </section>
     <section class="schedule-section detail-section">

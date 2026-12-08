@@ -5,7 +5,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.utils import timezone
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from rest_framework.test import APIClient, APITestCase
@@ -65,6 +65,7 @@ class ManualProductionCorrectionTests(APITestCase):
         self.assertEqual(task_source_snapshot(task)["customer_name"], "")
         self.assertEqual(PurchaseOrderViewSet._task_payload(task)["customer_name"], "")
 
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
     def test_manual_snapshot_product_and_plans_survive_patch_and_pmc(self):
         payload = self.payload(
             planned_start_date=timezone.localdate().isoformat(),
@@ -164,12 +165,13 @@ class ManualProductionCorrectionTests(APITestCase):
         self.assertEqual(task.products.get().product_number_snapshot, "")
 
 
+@override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
 class SalesProductionCorrectionTests(APITestCase):
     setUp = sales_fixtures.SalesOrderApiTests.setUp
     direct_payload = sales_fixtures.SalesOrderApiTests.direct_payload
     create_direct = sales_fixtures.SalesOrderApiTests.create_direct
 
-    def make_source_task(self):
+    def make_source_task(self, *, submit=True):
         sales_follower = Employee.objects.create(employee_code="SALES_FOLLOWER", display_name="销售跟单")
         from apps.organizations.models import EmployeeOrganizationAssignment, OrganizationUnit
         business, _ = OrganizationUnit.objects.get_or_create(unit_code='DEPT_BUSINESS', defaults={'unit_name': '业务部'})
@@ -198,11 +200,20 @@ class SalesProductionCorrectionTests(APITestCase):
         self.assertEqual(response.status_code, 201, response.data)
         task = ProductionTask.objects.get(pk=response.data["data"]["id"])
         self.assertEqual(list(task.followers.all()), [self.employee])
+        if not submit:
+            return task, response
         submitted = self.client.post(f"/api/v1/production-tasks/{task.pk}/submit/", {},
                                      format="json", HTTP_IF_MATCH=response["ETag"])
         self.assertEqual(submitted.status_code, 200, submitted.data)
         task.refresh_from_db()
         return task, submitted
+
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=False)
+    def test_sales_order_creates_pending_inspection_without_submission(self):
+        task, response = self.make_source_task(submit=False)
+        self.assertEqual(task.status, "PENDING_VALIDATION")
+        self.assertIsNone(task.submitted_at)
+        self.assertEqual(response.data["data"]["status_display"], "待检验")
 
     def confirm_payload(self):
         return {

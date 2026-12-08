@@ -36,6 +36,7 @@ class AuthEmployeeSummarySerializer(EmployeeSummarySerializer):
 
 
 class AuthUserSerializer(serializers.Serializer):
+    production_task_pmc_approval_enabled = serializers.BooleanField()
     id = serializers.IntegerField()
     username = serializers.CharField()
     display_name = serializers.CharField()

@@ -8,7 +8,8 @@ export function taskWriteResultNotice(error: unknown, taskNumber: string, action
   return `尚未收到${action}结果。请先在生产任务列表按 ${taskNumber} 查看状态。`
 }
 
-export function isTaskReadyForScheduling(task: Pick<ProductionTask, 'status' | 'has_confirmed_bom_product'> | null) {
+export function isTaskReadyForScheduling(task: Pick<ProductionTask, 'status' | 'bom_status' | 'has_confirmed_bom_product'> | null, pmcApproval = true) {
+  if (!pmcApproval) return (task?.status === 'PENDING_VALIDATION' || task?.status === 'READY') && task.bom_status === 'VERIFIED'
   return task?.status === 'READY' && task.has_confirmed_bom_product === true
 }
 export function productLabel(item: ProductionTaskListProduct) {

@@ -4,6 +4,17 @@ import { productLabel, productDetailRows, quantityWithUnits, localAmountTotal, i
 const product = (overrides: Partial<ProductionTaskProduct>) => ({ product_id: null, product_name: '产品', quantity: 1, unit_id: 'piece', unit_name: '件', local_total_amount: '0.10', ...overrides }) as ProductionTaskProduct
 
 describe('生产任务显示口径', () => {
+  it('待检验和已接单任务的整单 BOM 都确认才能排产', () => {
+    for (const status of ['PENDING_VALIDATION', 'READY'] as const) {
+      for (const bom_status of ['NOT_CREATED', 'PARTIAL', 'PENDING_CONFIRMATION'] as const) {
+        expect(isTaskReadyForScheduling({ status, bom_status, has_confirmed_bom_product: true }, false)).toBe(false)
+      }
+      expect(isTaskReadyForScheduling({ status, bom_status: 'VERIFIED' }, false)).toBe(true)
+    }
+    for (const status of ['DRAFT', 'IN_PRODUCTION', 'COMPLETED', 'CANCELLED'] as const) {
+      expect(isTaskReadyForScheduling({ status, bom_status: 'VERIFIED' }, false)).toBe(false)
+    }
+  })
   it('已接单且至少一个产品最新 BOM 已确认即可进入排产，汇总状态和采购进度不作门槛', () => {
     const ready = { status: 'READY', bom_status: 'VERIFIED', purchase_status: 'ORDER_COMPLETED', has_confirmed_bom_product: true } as const
     expect(isTaskReadyForScheduling(ready)).toBe(true)

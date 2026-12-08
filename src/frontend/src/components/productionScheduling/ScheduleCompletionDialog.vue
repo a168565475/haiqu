@@ -35,7 +35,7 @@ const salesResultTone = computed(() => {
   return 'success'
 })
 const statusNames: Record<string, string> = {
-  DRAFT: '草稿', PENDING_VALIDATION: '待校验', READY: '已接单', IN_PRODUCTION: '生产中',
+  DRAFT: '草稿', PENDING_VALIDATION: '待检验', READY: '已接单', IN_PRODUCTION: '生产中',
   CONFIRMED: '已确认', FULFILLING: '履约中', COMPLETED: '已完成', PAUSED: '已暂停', CANCELLED: '已取消',
 }
 function statusText(value: string | null | undefined) { return value ? statusNames[value] || value : '—' }

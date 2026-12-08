@@ -205,7 +205,7 @@ function applyBatch(value: BatchFillValue) {
 function validate() {
   if (!candidate.value) return '排产来源尚未加载完成。'
   if (candidate.value.existing_schedule_id) return '该生产任务单已经存在有效排产计划。'
-  if (!schedulingReady.value) return schedulingBlockerText.value || 'BOM 已确认且满足排产条件后才能排产。'
+  if (!schedulingReady.value) return schedulingBlockerText.value || '当前任务没有可排产的产品。'
   if (!selectedDrafts.value.length) return '请至少选择一个订单产品。'
   for (const item of selectedDrafts.value) {
     if (item.product.bom_status !== 'VERIFIED') return `${item.product.product_name}：${productBlocker(item.product)}。`
@@ -283,9 +283,9 @@ function viewExistingSchedule() {
       </ElAlert>
 
       <section class="schedule-readiness" aria-label="排产前检查">
-        <header><strong>排产前检查</strong><span>产品最新 BOM 已确认且满足任务、产品和工艺条件即可单独排产，采购进度仅供参考。</span></header>
+        <header><strong>排产前检查</strong><span>{{ candidate?.requires_all_product_boms ? '整单产品的 BOM 全部确认后，填写日期、数量和工艺即可保存。' : '产品最新 BOM 已确认且满足任务、产品和工艺条件即可单独排产，采购进度仅供参考。' }}</span></header>
         <div class="schedule-readiness__items">
-          <div><span>PMC确认</span><ElTag class="readiness-tag is-success" effect="dark">已确认</ElTag></div>
+          <div v-if="candidate && !candidate.requires_all_product_boms"><span>PMC确认</span><ElTag class="readiness-tag is-success" effect="dark">已确认</ElTag></div>
           <div><span>BOM状态</span><ElTag class="readiness-tag" :class="verifiedBomCount === drafts.length && drafts.length ? 'is-success' : 'is-warning'" effect="dark">{{ bomSummary }}</ElTag></div>
           <div><span>采购状态</span><ElTag class="readiness-tag" :class="`is-${statusTone(drafts[0]?.product.purchase_status || task?.purchase_status || 'NOT_STARTED')}`" effect="dark">{{ purchaseSummary }}</ElTag></div>
         </div>

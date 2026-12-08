@@ -505,6 +505,7 @@ class ProductionTaskViewSet(
         data = {
             "order_sources": [{"value": value, "label": label} for value, label in OrderSource.choices],
             "delivery_methods": [{"value": value, "label": label} for value, label in DeliveryMethod.choices],
+            "production_task_pmc_approval_enabled": settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED,
             "statuses": [{"value": value, "label": label} for value, label in ProductionTaskStatus.choices],
             "customers": [{"id": str(item.pk), "account_code": item.account_code, "account_name": item.account_name} for item in customers],
             "employees": [{"id": str(item.pk), "employee_code": item.employee_code, "display_name": item.display_name} for item in employees],

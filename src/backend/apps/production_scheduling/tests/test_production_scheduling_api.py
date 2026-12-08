@@ -387,7 +387,7 @@ class ProductionSchedulingApiTests(APITestCase):
         self.assertFalse(source["scheduling_ready"])
         self.assertFalse(source["selectable"])
         self.assertIn("BOM 必须已确认", source["unselectable_reason"])
-        self.assertIn("至少一个产品的 BOM 必须已确认", source["scheduling_blockers"])
+        self.assertIn("整张生产任务单所有产品的最新 BOM 必须已确认", source["scheduling_blockers"])
         response = self.client.post("/api/v1/production-schedules/", self.payload(), format="json")
 
         self.assertEqual(response.status_code, 409, response.data)

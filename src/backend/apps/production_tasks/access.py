@@ -1,4 +1,5 @@
 """生产任务页面使用的对象动作提示；实际写入仍由服务再次校验。"""
+from django.conf import settings
 from rest_framework.exceptions import PermissionDenied
 
 from apps.access_control import module_policy
@@ -31,7 +32,7 @@ def task_allowed_permissions(request, task):
                               and legacy_accessible_production_tasks(request).filter(pk=task.pk).exists())
             if not followed and not legacy_visible:
                 result.discard(code)
-    if task.status != ProductionTaskStatus.PENDING_VALIDATION:
+    if not settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED or task.status != ProductionTaskStatus.PENDING_VALIDATION:
         result.discard('production_tasks.confirm_productiontask')
     elif 'production_tasks.confirm_productiontask' in result:
         from apps.access_control.production_approval import check_production_approval

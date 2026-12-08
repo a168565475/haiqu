@@ -1,6 +1,7 @@
 from decimal import Decimal, ROUND_HALF_UP
 import re
 
+from django.conf import settings
 from django.core import signing
 from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum
@@ -29,6 +30,7 @@ from apps.sales_orders.models import (
     SalesOrderStatus,
 )
 
+from .workflow import new_task_status
 from .models import (
     ProductionDeliveryBatch,
     ProductionPriority,
@@ -1072,7 +1074,7 @@ def create_production_task(*, validated_data, files, actor_employee, request, cr
     task = _create_numbered_task(
         contract_number=contract_number,
         created_by_employee=actor_employee,
-        status=ProductionTaskStatus.DRAFT,
+        status=new_task_status(),
         **validated_data,
     )
     task.followers.set(followers)
@@ -1170,10 +1172,11 @@ def update_production_task(*, task, validated_data, files, actor_employee, reque
     if "is_repeat_order" in validated_data:
         task.order_source = "REPEAT" if task.is_repeat_order else "NEW"
     if not plan_only and original_status in {
+        ProductionTaskStatus.DRAFT,
         ProductionTaskStatus.PENDING_VALIDATION,
         ProductionTaskStatus.READY,
     }:
-        task.status = ProductionTaskStatus.DRAFT
+        task.status = new_task_status()
         task.submitted_at = None
     task.full_clean()
     task.save()
@@ -1265,21 +1268,26 @@ def delete_production_task(*, task, actor_employee, request):
         raise Conflict("任务或产品仍被下游业务引用，不能删除；请刷新并检查关联记录。") from exc
 
 
+def validate_task_delivery_quantities(task, products):
+    if not products:
+        raise ValidationError({"products": "请至少添加一个产品。"})
+    batches = list(task.delivery_batches.all())
+    if not batches:
+        return
+    total_quantity = sum(line.quantity for line in products)
+    batch_total = sum(batch.quantity for batch in batches)
+    if total_quantity != batch_total:
+        raise ValidationError({"delivery_batches": f"任务总数 {total_quantity} 与分批合计 {batch_total} 不一致，请核对分批数量。"})
+
+
 @transaction.atomic
 def submit_production_task(*, task, actor_employee, request):
     task = ProductionTask.objects.select_for_update().prefetch_related("products", "delivery_batches").get(pk=task.pk)
     if task.status not in {ProductionTaskStatus.DRAFT, ProductionTaskStatus.PENDING_VALIDATION}:
         raise Conflict("当前状态不能再次提交校验。")
-    products = list(task.products.all())
-    if not products:
-        raise ValidationError({"products": "请至少添加一个产品。"})
-    total_quantity = sum((item.quantity for item in products), Decimal("0"))
-    batches = list(task.delivery_batches.all())
-    batch_total = sum((item.quantity for item in batches), Decimal("0"))
-    if batches and total_quantity != batch_total:
-        raise ValidationError(
-            {"delivery_batches": f"任务总数 {total_quantity} 与分批合计 {batch_total} 不一致，请确认差异后再提交。"}
-        )
+    validate_task_delivery_quantities(task, list(task.products.all()))
+    if not settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED and task.status == ProductionTaskStatus.PENDING_VALIDATION:
+        return task
     before_data = _snapshot(task)
     task.status = ProductionTaskStatus.PENDING_VALIDATION
     task.submitted_at = timezone.now()
@@ -1288,7 +1296,7 @@ def submit_production_task(*, task, actor_employee, request):
         object_type="PRODUCTION_TASK",
         object_id=task.pk,
         **_audit_context(task),
-        action="SUBMITTED",
+        action="SUBMITTED" if settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED else "SUBMITTED_FOR_INSPECTION",
         actor_employee=actor_employee,
         before_data=before_data,
         after_data=_snapshot(task),
@@ -1299,6 +1307,8 @@ def submit_production_task(*, task, actor_employee, request):
 
 @transaction.atomic
 def transition_production_task(*, task, target_status, actor_employee, request):
+    if not settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED:
+        raise Conflict("当前生产任务采用直接排产流程。")
     from apps.access_control.production_approval import check_production_approval
     allowed = {
         ProductionTaskStatus.PENDING_VALIDATION: ProductionTaskStatus.READY,
@@ -1640,7 +1650,7 @@ def create_production_order_from_sales_order(*, validated_data, actor_employee, 
             item.get("packaging_method") or item["delivery_batch_line"].sales_order_line.packaging_requirements
             for item in normalized_items
         ]))),
-        status=ProductionTaskStatus.DRAFT,
+        status=new_task_status(),
         planned_start_date=validated_data.get("planned_start_date"),
         planned_end_date=validated_data.get("planned_end_date"),
         production_priority=validated_data.get("production_priority", ProductionPriority.NORMAL),
@@ -1740,6 +1750,8 @@ def create_production_order_from_sales_order(*, validated_data, actor_employee, 
 
 @transaction.atomic
 def decide_production_order_by_pmc(*, task, validated_data, actor_employee, request=None):
+    if not settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED:
+        raise Conflict("当前生产任务采用直接排产流程。")
     from apps.access_control import module_policy
     from apps.access_control.role_policy import require_task_edit_fields
     edit_fields = set(validated_data) - {'decision', 'reason'}

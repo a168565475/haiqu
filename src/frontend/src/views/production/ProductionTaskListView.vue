@@ -51,6 +51,7 @@ interface AdvancedFilters {
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const pmcApproval = computed(() => authStore.user?.production_task_pmc_approval_enabled !== false)
 const loading = ref(false)
 const exportLoading = ref(false)
 let latestRowsRequest = 0
@@ -116,14 +117,14 @@ const advancedFilterCount = computed(() => [
   advancedFilters.salesperson_id, advancedFilters.follower_id, advancedFilters.order_source,
   advancedFilters.delivery_method, deliveryRange.value.length ? 'range' : '',
 ].filter(Boolean).length)
-const statusOptions = [
+const statusOptions = computed(() => [
   { key: 'all', label: '全部' },
   { key: 'draft', label: '草稿' },
-  { key: 'pending', label: '待 PMC 确认' },
+  { key: 'pending', label: pmcApproval.value ? '待 PMC 确认' : '待检验' },
   { key: 'ready', label: '已接单' },
   { key: 'production', label: '生产中' },
   { key: 'completed', label: '已完成' },
-]
+])
 
 function apiError(error: unknown) {
   if (!(error instanceof AxiosError)) return error instanceof Error ? error.message : '请求失败，请稍后重试。'
@@ -282,7 +283,7 @@ function handleRowAction(command: string, row: ProductionTaskListItem) {
   if (command === 'edit') { if (canEditTask(row)) openTask(row, true); return }
   if (command === 'confirm') { void openPmcConfirm(row); return }
   if (command === 'schedule') {
-    if (!canSchedule.value || !isTaskReadyForScheduling(row)) return
+    if (!canSchedule.value || !isTaskReadyForScheduling(row, pmcApproval.value)) return
     scheduleTarget.value = row
     scheduleDialogVisible.value = true
     return
@@ -514,8 +515,8 @@ onBeforeUnmount(() => {
                     <ElDropdownItem command="view">查看</ElDropdownItem>
                     <ElDropdownItem v-if="canViewCost" command="cost" data-test="open-cost">成本</ElDropdownItem>
                     <ElDropdownItem v-if="canEditTask(row)" command="edit">编辑</ElDropdownItem>
-                    <ElDropdownItem v-if="row.status === 'PENDING_VALIDATION' && canTask(row, 'production_tasks.confirm_productiontask')" command="confirm">PMC 确认</ElDropdownItem>
-                    <ElDropdownItem v-if="canSchedule && isTaskReadyForScheduling(row)" command="schedule">计划排产</ElDropdownItem>
+                    <ElDropdownItem v-if="pmcApproval && row.status === 'PENDING_VALIDATION' && canTask(row, 'production_tasks.confirm_productiontask')" command="confirm">PMC 确认</ElDropdownItem>
+                    <ElDropdownItem v-if="canSchedule && isTaskReadyForScheduling(row, pmcApproval)" command="schedule">计划排产</ElDropdownItem>
                     <ElDropdownItem v-if="canChangeLifecycle(row, 'finish')" command="finish">完结生产</ElDropdownItem>
                     <ElDropdownItem v-if="canChangeLifecycle(row, 'cancel')" command="cancel" class="danger-menu-item" divided>取消订单</ElDropdownItem>
                     <ElDropdownItem v-if="canTask(row, 'production_tasks.delete_productiontask')" command="delete" :disabled="row.status !== 'CANCELLED' || !!deletingId" class="danger-menu-item">删除</ElDropdownItem>

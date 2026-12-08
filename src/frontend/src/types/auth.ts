@@ -14,6 +14,7 @@ export interface AuthUser {
   is_superuser: boolean
   employee: AuthEmployee | null
   permissions: string[]
+  production_task_pmc_approval_enabled?: boolean
   data_scope: string
   waiting_for_role?: boolean
   sales_access_enabled?: boolean

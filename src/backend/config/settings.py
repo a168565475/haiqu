@@ -17,6 +17,7 @@ def env_list(name: str, default: str = "") -> list[str]:
 
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-development-only")
+PRODUCTION_TASK_PMC_APPROVAL_ENABLED = env_bool("PRODUCTION_TASK_PMC_APPROVAL_ENABLED", False)
 DEBUG = env_bool("DJANGO_DEBUG", True)
 # 第 4 步仅独立环境开启；正式切换须等完整库存写入链验收。
 PUBLIC_STOCK_ISSUES_ENABLED = env_bool("PUBLIC_STOCK_ISSUES_ENABLED", False)

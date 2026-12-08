@@ -55,6 +55,7 @@ class ConfirmedTaskPermissionTests(ScopedActorMixin, APITestCase):
         self.task.followers.clear()
         self.assertEqual(self.client.get(self.url).status_code, 404)
 
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
     def test_confirmation_cannot_bypass_plan_field_whitelist(self):
         self.grant('production_tasks.confirm_productiontask')
         grant = self.grant('access_control.edit_productionplan')

@@ -9,6 +9,13 @@ export type BomSectionType = 'PROFILE' | 'ACCESSORY' | 'FABRIC'
 export type PurchaseAllowanceRule = 'NONE' | 'PLUS_5' | 'PLUS_8' | 'PERCENT_0_5' | 'PERCENT_1' | 'CUSTOM'
 export type PurchaseAllowanceMode = 'AUTO' | 'MANUAL'
 
+export interface TaskPipeAllowance {
+  deferred?: boolean
+  pending?: boolean
+  base_bars?: number
+  credited_bars?: number
+}
+
 export interface PipeBarCounts {
   base_bars: number | null
   allowance_bars: number | null
@@ -109,6 +116,7 @@ export interface BomLine extends HardwareWeightFields {
   suggested_bar_count?: number | null
   suggested_purchase_meters?: string | null
   suggested_purchase_weight_kg?: string | null
+  task_pipe_allowance?: TaskPipeAllowance | null
   base_purchase_bar_count?: number | null
   purchase_allowance_bar_count?: number | null
   purchase_allowance_custom_bar_count?: number | null
@@ -265,7 +273,9 @@ export interface Bom {
 }
 
 export interface BomDetail extends Bom {
-  previous_pipe_purchases?: { identity: string[]; bom_number: string; part_name: string; allowance_bars: number | null }[]
+  pipe_allowance_order?: { position: number; product_count: number }
+  previous_pipe_purchases?: { identity: string[]; bom_number: string; part_name: string; allowance_bars: number | null;
+    base_bars: number; added_bars: number; incomplete: boolean }[]
   component_structure?: { required: boolean; pending: boolean; message: string }
   source_metadata: Record<string, string>
   calculation_summary: Record<string, unknown>

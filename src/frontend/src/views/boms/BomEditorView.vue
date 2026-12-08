@@ -2146,7 +2146,13 @@ async function submitVerification() {
 }
 
 function tubeCalculations(line: BomLineInput) {
-  return calculateTubeCalculations(line, bom.value)
+  const rows = sections.value.filter(section => section.section_type === 'PROFILE').flatMap(section => section.lines)
+  if (line === editingLineDraft.value && editingSection.value) {
+    const index = rows.indexOf(editingSection.value.lines[editingLineIndex.value]!)
+    if (index < 0) rows.push(line)
+    else rows[index] = line
+  }
+  return calculateTubeCalculations(line, bom.value, rows)
 }
 
 function blankLine(defaultUnit = ''): BomLineInput {

@@ -105,6 +105,8 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
             raise ValidationError({"sections": f"{label}采购余量模式或选项无效。"})
         if mode == "MANUAL" and rule not in PIPE_PURCHASE_ALLOWANCE_RULES:
             raise ValidationError({"sections": f"{label}手动采购余量必须选择有效选项。"})
+    if require_complete and mode == "AUTO" and (raw_values.get("task_pipe_allowance") or {}).get("pending"):
+        raise ValidationError({"sections": f"{label}同种原管的基础根数未齐，请补齐后再确认整单余量。"})
     if require_complete and (line.raw_values or {}).get("import_material_matching_deferred"):
         raise ValidationError({"sections": f"{label}的导入物料尚未核对，请完成物料匹配后再确认 BOM。"})
     if apply_component_quantities(line, order_quantity, require_complete=require_complete):
@@ -157,7 +159,8 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
                     source_purchase_allowance_percent=(line.raw_values or {}).get("source_purchase_allowance_percent"),
                     source_raw_bar_length_m=(line.raw_values or {}).get("source_raw_bar_length_m"),
                     purchase_allowance_mode=mode, purchase_allowance_rule=rule,
-                    purchase_allowance_custom_bar_count=raw_values.get("purchase_allowance_custom_bar_count"))
+                    purchase_allowance_custom_bar_count=raw_values.get("purchase_allowance_custom_bar_count"),
+                    task_pipe_allowance=raw_values.get("task_pipe_allowance"))
             for field in PIPE_FIELDS:
                 setattr(line, field, snapshot[field] if snapshot else None)
             line.branch_count = str(snapshot["suggested_bar_count"]) if snapshot else ""

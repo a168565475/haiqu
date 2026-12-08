@@ -42,7 +42,8 @@ from .models import (
     BomStatus,
 )
 from .batch_quantities import BREAKDOWN_KEY, compare_batches, product_batch_breakdowns
-from .pipe_allowance_defaults import line_pipe_identity, previous_pipe_purchases, set_pipe_allowance_default
+from .pipe_allowance_defaults import (line_pipe_identity, ordered_task_products, refresh_last_pipe_draft, refresh_saved_pipe_allowances,
+                                     set_pipe_allowance_default)
 from .selectors import boms_with_context
 from .notification_events import expire_task_bom_events, register_task_boms_confirmed
 from .uploads import persist_prepared_bom_upload, prepare_bom_upload
@@ -501,7 +502,6 @@ def _create_sections(bom, plan, *, defer_import_material_matching=False):
             ]
         )
 
-    previous_pipes = None
     for line in BomLine.objects.filter(section__bom=bom).select_related("section"):
         if defer_import_material_matching:
             line.raw_values = {**line.raw_values, "import_material_matching_deferred": True}
@@ -511,9 +511,7 @@ def _create_sections(bom, plan, *, defer_import_material_matching=False):
                 and not defer_import_material_matching and not line.raw_values.get("purchase_allowance_mode")
                 and line.raw_values.get("source_purchase_allowance_percent") in (None, "")
                 and not line.raw_values.get("workbook_pipe_fixed_quantity")):
-            if previous_pipes is None:
-                previous_pipes = previous_pipe_purchases(bom)
-            set_pipe_allowance_default(line, previous_pipes)
+            set_pipe_allowance_default(line)
         apply_line_quantities(line, bom.order_quantity, tolerate_legacy=True, recalculate_pipe=True,
                               recalculate_tube_metrics=True)
         line.save()
@@ -521,7 +519,6 @@ def _create_sections(bom, plan, *, defer_import_material_matching=False):
 
 def _copy_sections(bom, source_bom, *, preserve_tube_formula=False):
     copied_by_source = {}
-    previous_pipes = None
     links = []
     part_links = []
     for section_data in source_bom.sections.prefetch_related("lines__images").all():
@@ -549,11 +546,11 @@ def _copy_sections(bom, source_bom, *, preserve_tube_formula=False):
             links.append((source_line.fabric_source_line_id, copied_line))
             part_links.append((source_line.parent_part_id, copied_line))
             if (bom.product_line_id != source_bom.product_line_id and section.section_type == BomSectionType.PROFILE
-                    and line_pipe_identity(copied_line)):
-                if previous_pipes is None:
-                    previous_pipes = previous_pipe_purchases(bom)
+                    and line_pipe_identity(copied_line) and not copied_line.raw_values.get("workbook_pipe_fixed_quantity")
+                    and (copied_line.raw_values.get("purchase_allowance_mode")
+                         or copied_line.raw_values.get("source_purchase_allowance_percent") in (None, ""))):
                 copied_line.raw_values = dict(copied_line.raw_values)
-                set_pipe_allowance_default(copied_line, previous_pipes)
+                set_pipe_allowance_default(copied_line)
             apply_line_quantities(copied_line, bom.order_quantity, tolerate_legacy=True, recalculate_pipe=True,
                                   recalculate_tube_metrics=not preserve_tube_formula)
             copied_line.save()
@@ -716,6 +713,9 @@ def create_bom(
                     section_type="PROFILE",
                     title="管材类",
                 )
+            if plan or source_bom:
+                refresh_saved_pipe_allowances(bom)
+            refresh_last_pipe_draft(bom)
             AuditLog.objects.create(
                 actor_employee=actor_employee,
                 actor_employee_code_snapshot=getattr(actor_employee, "employee_code", "") if actor_employee else "",
@@ -1149,6 +1149,8 @@ def _sync_profile_lines_to_order_quantity(bom, *, previous_order_quantity=None):
                                         calculation_version=(line.raw_values or {}).get("pipe_plan_version", 2))
             line.raw_values = {**line.raw_values, **raw}
         line.save()
+    refresh_saved_pipe_allowances(bom)
+    refresh_last_pipe_draft(bom)
 
 
 @transaction.atomic
@@ -1608,6 +1610,7 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
             "updated_at",
         ]
     )
+    refresh_last_pipe_draft(locked)
     for file_id in stale_image_file_ids:
         transaction.on_commit(lambda file_id=file_id: delete_business_file_if_unreferenced(file_id))
     refreshed = boms_with_context(Bom.objects.all(), include_lines=True).get(pk=locked.pk)
@@ -1679,6 +1682,7 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
             message = f"{message}；{detail_text}"
         raise ValidationError({"quantity_confirmation_reason": f"{message}。请填写确认原因。"})
 
+    refresh_saved_pipe_allowances(locked)
     lines = list(BomLine.objects.select_for_update(of=("self",)).filter(section__bom=locked).select_related("section").order_by("pk"))
     lock_bom_line_material_identities(lines)
     require_component_structure(locked, lines)
@@ -1761,6 +1765,7 @@ def delete_bom(*, bom, actor_employee, request):
     if PurchaseOrderLine.objects.filter(source_bom_line_id_snapshot__in=line_ids).exists():
         raise Conflict("该 BOM 已被采购明细引用，无法删除。")
 
+    previous_last = ordered_task_products(locked)[-1]
     bom_id, task_id = locked.pk, locked.production_task_id
     before = {
         "bom_number": locked.bom_number, "status": locked.status,
@@ -1778,6 +1783,7 @@ def delete_bom(*, bom, actor_employee, request):
     except ProtectedError as error:
         raise Conflict("该 BOM 或其明细已被其他业务记录引用，无法删除。") from error
 
+    refresh_last_pipe_draft(locked, previous_last=previous_last)
     write_audit_log(
         object_type="BOM", object_id=bom_id, context_type="PRODUCTION_TASK", context_id=task_id,
         action="DELETE", actor_employee=actor_employee, before_data=before,

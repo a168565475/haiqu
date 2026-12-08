@@ -223,6 +223,8 @@ class BomLineSerializer(serializers.ModelSerializer):
     def get_purchase_allowance_rule(self, obj) -> str:
         return self._raw_value(obj, "purchase_allowance_rule") if obj.section.section_type == BomSectionType.PROFILE else ""
 
+    task_pipe_allowance = serializers.JSONField(source="raw_values.task_pipe_allowance", read_only=True, default=None)
+
     def get_base_purchase_bar_count(self, obj) -> int | None:
         return (obj.raw_values or {}).get("base_purchase_bar_count") if obj.section.section_type == BomSectionType.PROFILE else None
 
@@ -469,6 +471,7 @@ class BomLineSerializer(serializers.ModelSerializer):
             "purchase_allowance_mode",
             "purchase_allowance_rule",
             "purchase_allowance_custom_bar_count",
+            "task_pipe_allowance",
             "base_purchase_bar_count",
             "purchase_allowance_bar_count",
             "source_raw_bar_length_m",
@@ -946,6 +949,7 @@ class BomListSerializer(serializers.ModelSerializer):
 
 class BomDetailSerializer(BomListSerializer):
     previous_pipe_purchases = serializers.SerializerMethodField()
+    pipe_allowance_order = serializers.SerializerMethodField()
     product_information = ProductInformationSerializer(source="product", read_only=True, allow_null=True)
     sections = BomSectionSerializer(many=True, read_only=True)
     copied_from_number = serializers.CharField(source="copied_from.bom_number", read_only=True, allow_null=True)
@@ -969,6 +973,7 @@ class BomDetailSerializer(BomListSerializer):
             "copied_from_number",
             "configured_field_labels",
             "previous_pipe_purchases",
+            "pipe_allowance_order",
             "component_structure",
             "sections",
             "production_task_id",
@@ -982,9 +987,16 @@ class BomDetailSerializer(BomListSerializer):
             "product_information_confirmed_by_name",
         ]
 
+    def to_representation(self, instance):
+        from ..pipe_allowance_defaults import order_pipe_context
+        self.pipe_order, self.prior_pipes = order_pipe_context(instance)
+        return super().to_representation(instance)
+
+    def get_pipe_allowance_order(self, obj) -> dict:
+        return self.pipe_order
+
     def get_previous_pipe_purchases(self, obj) -> list[dict]:
-        from ..pipe_allowance_defaults import previous_pipe_purchases
-        return list(previous_pipe_purchases(obj).values())
+        return list(self.prior_pipes.values())
 
     def get_configured_field_labels(self, _obj) -> list[str]:
         return CONFIGURED_FIELD_LABELS

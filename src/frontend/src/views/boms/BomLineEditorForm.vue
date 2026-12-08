@@ -97,8 +97,8 @@ const isEstimatedHardwareWeight = computed(() => {
 const catalogSprayOptions = ref<PublicMaterialOptions>()
 const currentPipeKey = computed(() => props.editingSection?.section_type === 'PROFILE' && props.editingLineDraft
   ? JSON.stringify(pipePurchaseIdentity(props.editingLineDraft)) : '')
-watch([() => props.editingLineDraft, currentPipeKey, () => props.bom?.previous_pipe_purchases], ([line, key, previous]) => {
-  if (!line || !key || !previous || line.purchase_allowance_user_selected || line.source_purchase_allowance_percent) return
+watch([() => props.editingLineDraft, currentPipeKey, () => props.bom?.previous_pipe_purchases], ([line, key]) => {
+  if (!line || !key || !props.bom || line.purchase_allowance_user_selected || line.source_purchase_allowance_percent) return
   const saved = line.id && props.bom?.sections.flatMap(section => section.lines).find(item => item.id === line.id)
   if (saved && (key === JSON.stringify(pipePurchaseIdentity(saved)) || saved.raw_values?.workbook_pipe_fixed_quantity)) {
     if (line.purchase_allowance_user_selected === false) {
@@ -111,15 +111,20 @@ watch([() => props.editingLineDraft, currentPipeKey, () => props.bom?.previous_p
   }
   if (!saved && line.purchase_allowance_user_selected === undefined && line.purchase_allowance_mode === 'MANUAL') return
   if (key === 'null' && line.purchase_allowance_user_selected !== false) return
-  const repeated = previous.some(item => JSON.stringify(item.identity) === key)
   line.purchase_allowance_user_selected = false
-  line.purchase_allowance_mode = repeated ? 'MANUAL' : 'AUTO'
-  line.purchase_allowance_rule = repeated ? 'NONE' : ''
+  line.purchase_allowance_mode = 'AUTO'
+  line.purchase_allowance_rule = ''
   line.purchase_allowance_custom_bar_count = undefined
 }, { immediate: true })
 const selectedPurchaseAllowance = computed(() => props.editingLineDraft?.purchase_allowance_mode === 'MANUAL'
   ? props.editingLineDraft.purchase_allowance_rule : props.editingLineDraft?.purchase_allowance_mode === 'AUTO' ? 'AUTO' : '')
 const automaticPurchaseAllowanceLabel = computed(() => {
+  const order = props.bom?.pipe_allowance_order
+  if (order && order.product_count > 1) {
+    if (order.position < order.product_count) return '自动（前款不加）'
+    const extra = props.editingLineCalculations?.purchase_allowance_bar_count
+    return selectedPurchaseAllowance.value === 'AUTO' && extra && /^\d+$/.test(extra) ? `自动（整单补 ${extra} 根）` : '自动（按整单补余量）'
+  }
   const baseCount = String(props.editingLineCalculations?.base_purchase_bar_count || '')
   if (!/^\d+$/.test(baseCount)) return '自动（按采购根数选择）'
   const rule = defaultPurchaseAllowanceRule(BigInt(baseCount))

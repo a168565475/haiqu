@@ -1,10 +1,5 @@
 from .models import BomLine, BomSectionType, BomStatus
-from .pipe_allowance_defaults import line_pipe_identity
-
-
-def _saved_count(value):
-    text = str(value)
-    return int(text) if text.isascii() and text.isdecimal() and len(text) <= 20 else None
+from .pipe_allowance_defaults import line_pipe_identity, saved_bar_count
 
 
 def _bar_totals(lines):
@@ -66,11 +61,12 @@ def task_pipe_preview(task):
         color = bom.product_color_name_snapshot
         if not color and not bom.product_information_confirmed_at:
             color = bom.product_line.color_name_snapshot or bom.product_line.customer_color_snapshot
+        pending = (line.raw_values.get("task_pipe_allowance") or {}).get("pending")
         groups[key]["lines"].append({
             "color": color, "bom_number": bom.bom_number, "part_name": line.part_name,
-            "base_bars": _saved_count(line.raw_values.get("base_purchase_bar_count")),
-            "allowance_bars": _saved_count(line.raw_values.get("purchase_allowance_bar_count")),
-            "total_bars": line.suggested_bar_count,
+            "base_bars": saved_bar_count(line.raw_values.get("base_purchase_bar_count")),
+            "allowance_bars": None if pending else saved_bar_count(line.raw_values.get("purchase_allowance_bar_count")),
+            "total_bars": None if pending else line.suggested_bar_count,
         })
     all_rows = []
     for group in groups.values():

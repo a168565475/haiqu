@@ -23,7 +23,7 @@ from apps.reference_data.models import (AccessoryColor, AccessoryMaterial, Acces
 from .fabric_material_sync import fabric_parameter_values, synchronize_fabric_material, _specification
 from .duplicate_lines import validate_duplicate_material_lines
 from .models import BomCreationMethod, BomLine, BomSection, BomStatus
-from .pipe_allowance_defaults import line_pipe_identity, previous_pipe_purchases, set_pipe_allowance_default
+from .pipe_allowance_defaults import apply_order_pipe_allowances, line_pipe_identity, set_pipe_allowance_default
 from .catalog_selection import apply_catalog_selection, uses_catalog
 from .pipe_material_sync import pipe_parameter_values, synchronize_pipe_material
 from .hardware_weight_bom import apply_hardware_weight
@@ -267,7 +267,6 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
             raise ValidationError({"sections": "所属部位已移除或不属于当前 BOM。"})
         line.parent_part = parent
     catalog_versions = {}
-    previous_pipes = None
     # 先规划面料，再按同次保存的来源属性规划裁片，不能用裁片自填属性判重或建档。
     for line in sorted(planned_lines.values(), key=lambda row: row.section.title.strip() == "裁剪明细"):
         data, old = inputs[line.pk]
@@ -357,9 +356,7 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
                 and line.raw_values.get("source_purchase_allowance_percent") in (None, "")
                 and not line.raw_values.get("workbook_pipe_fixed_quantity")
                 and (old is None or line_pipe_identity(line) != line_pipe_identity(old))):
-            if previous_pipes is None:
-                previous_pipes = previous_pipe_purchases(bom)
-            set_pipe_allowance_default(line, previous_pipes)
+            set_pipe_allowance_default(line)
         restore_automatic_metrics = old is not None and (old.raw_values or {}).get("tube_metrics_manual") is True and data.get("manual_tube_metrics") is False
         recalculate_metrics = old is None or restore_automatic_metrics or data.get("recalculate_tube_metrics", False) or tube_metric_inputs(old) != tube_metric_inputs(line)
         changed_allowance = old is not None and old.raw_values.get("pipe_plan_version") == 4 and (
@@ -372,6 +369,7 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
         source_id = line.raw_values.get("source_inventory_material_id")
         if source_id:
             locations.setdefault(str(source_id), []).append({"section_title": section.title, "line_number": line_number})
+    apply_order_pipe_allowances(bom, planned_lines.values())
     validate_component_parts(list(planned_lines.values()))
     validate_used_component_structure(bom, existing.values(), planned_lines.values())
     new_sources = {str(source.pk): source for source in [*sources, *pipe_sources, *fabric_sources] if source._state.adding}

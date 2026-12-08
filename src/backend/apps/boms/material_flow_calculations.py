@@ -138,7 +138,7 @@ def cutting_usage_plan(*, cutting_pieces_per_set=None, fabric_meters_per_piece=N
 
 def pipe_plan(*, cutting_length_mm, pieces_per_product, pieces_per_bar, order_quantity, calculation_version=3,
               source_purchase_allowance_percent=None, source_raw_bar_length_m=None,
-              purchase_allowance_rule=None, purchase_allowance_mode=None, purchase_allowance_custom_bar_count=None):
+              purchase_allowance_rule=None, purchase_allowance_mode=None, purchase_allowance_custom_bar_count=None, task_pipe_allowance=None):
     if type(calculation_version) is not int or calculation_version not in (2, 3, 4, 5):
         raise MaterialFlowValueError("pipe_plan_version", "管材计算版本无效。")
     uses_allowance = calculation_version in (4, 5) or purchase_allowance_mode not in (None, "")
@@ -183,12 +183,21 @@ def pipe_plan(*, cutting_length_mm, pieces_per_product, pieces_per_bar, order_qu
         elif calculation_version == 2:
             factor = 101
         if uses_allowance:
-            allowance_rule = (default_pipe_purchase_allowance_rule(base_bars)
-                              if purchase_allowance_mode == "AUTO" else purchase_allowance_rule)
+            basis = task_pipe_allowance if purchase_allowance_mode == "AUTO" else None
+            allowance_base = basis.get("base_bars", base_bars) if basis else base_bars
+            if basis and (basis.get("deferred") or basis.get("pending")):
+                allowance_rule = "NONE"
+            elif purchase_allowance_mode == "AUTO":
+                allowance_rule = default_pipe_purchase_allowance_rule(allowance_base)
+            else:
+                allowance_rule = purchase_allowance_rule
             allowance_bars = pipe_purchase_allowance_roots(
-                base_bars, allowance_rule, custom_bar_count=purchase_allowance_custom_bar_count,
-                rounding=ROUND_CEILING if calculation_version == 4 else ROUND_HALF_UP,
+                allowance_base or base_bars, allowance_rule, custom_bar_count=purchase_allowance_custom_bar_count,
+                rounding=ROUND_CEILING if calculation_version == 4 and not basis else ROUND_HALF_UP,
             )
+            if basis:
+                allowance_bars = max(0, allowance_bars - basis.get("credited_bars", 0))
+                source_values["task_pipe_allowance"] = dict(basis)
             bars = positive_integer(base_bars + allowance_bars, "suggested_bar_count")
             allowance_values = {
                 "base_purchase_bar_count": base_bars,
@@ -231,6 +240,7 @@ def pipe_plan_for_line(line, *, order_quantity=None):
         purchase_allowance_rule=(line.raw_values or {}).get("purchase_allowance_rule"),
         purchase_allowance_mode=(line.raw_values or {}).get("purchase_allowance_mode"),
         purchase_allowance_custom_bar_count=(line.raw_values or {}).get("purchase_allowance_custom_bar_count"),
+        task_pipe_allowance=(line.raw_values or {}).get("task_pipe_allowance"),
     )
 
 

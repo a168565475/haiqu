@@ -140,6 +140,103 @@ class PipePurchaseAllowanceApiTests(TestCase):
         return create_bom(product_line=product, creation_method="COPY" if copy_from else "BLANK",
                           source_bom=copy_from, actor_employee=self.employee)
 
+    def four_products(self):
+        from copy import copy
+
+        products = [self.product_line]
+        for number in (2, 3, 4):
+            product = copy(self.product_line)
+            product.pk = None
+            product.line_number = number
+            product.save(force_insert=True)
+            products.append(product)
+        return products
+
+    def test_four_products_apply_the_shared_pipe_allowance_once_on_the_last_bom(self):
+        from ..task_pipe_preview import task_pipe_preview
+
+        a, b, c, d = self.four_products()
+        lines = []
+        for position, product in enumerate((a, d, c, b), 1):
+            if product != self.product_line:
+                self.bom = create_bom(product_line=product, creation_method="BLANK", actor_employee=self.employee)
+            lines.append(self.create_pipe(unit_consumption="3", tube_cut_piece_count="10"))
+            self.assertEqual(self.get().data["data"]["pipe_allowance_order"], {"position": position, "product_count": 4})
+
+        for line, extra in zip(lines, (0, 0, 0, 12), strict=True):
+            line.refresh_from_db()
+            snapshot = pipe_source_snapshot(line)
+            self.assertEqual((snapshot["base_purchase_bar_count"], snapshot["purchase_allowance_bar_count"],
+                              snapshot["suggested_bar_count"]), (300, extra, 300 + extra))
+        totals = task_pipe_preview(self.task)["totals"]
+        self.assertEqual((totals["base_bars"], totals["allowance_bars"], totals["total_bars"]), (1200, 12, 1212))
+
+    def test_last_draft_recredits_early_edits_and_each_product_contributes_once(self):
+        from ..task_pipe_preview import task_pipe_preview
+        a, b, c, d = self.four_products()
+        first = self.bom
+        cuts = {"unit_consumption": "3", "tube_cut_piece_count": "10"}
+        self.create_pipe(**cuts, purchase_allowance_mode="MANUAL", purchase_allowance_rule="CUSTOM", purchase_allowance_custom_bar_count=3)
+        for product in (d, b, c):
+            self.bom = create_bom(product_line=product, creation_method="BLANK", actor_employee=self.employee)
+            last_line = self.create_pipe(**cuts)
+        last = self.bom
+        self.assertEqual(last_line.suggested_bar_count, 309)
+        sections, _ = self.row()
+        self.assertEqual(self.save(sections).status_code, 200)
+        prior_etag = self.get()["ETag"]
+        self.bom = create_bom(product_line=a, creation_method="COPY", source_bom=first, actor_employee=self.employee)
+        self.assertEqual(self.get().data["data"]["pipe_allowance_order"], {"position": 1, "product_count": 4})
+        sections, row = self.row()
+        row["purchase_allowance_custom_bar_count"] = 20
+        self.assertEqual(self.save(sections).status_code, 200)
+        self.bom = last
+        last_line.refresh_from_db()
+        self.assertEqual(last_line.suggested_bar_count, 300)
+        self.assertNotEqual(prior_etag, self.get()["ETag"])
+        self.assertEqual(task_pipe_preview(self.task)["totals"]["total_bars"], 1220)
+        # 确认后，其他颜色改余量不覆盖已确认的采购依据。
+        self.assertEqual(fixtures.MaterialFlowBomTests.verify(self).status_code, 200)
+        self.bom = a.boms.order_by("-version_number").first()
+        sections, row = self.row()
+        row["purchase_allowance_custom_bar_count"] = 0
+        self.assertEqual(self.save(sections).status_code, 200)
+        last_line.refresh_from_db()
+        self.assertEqual(pipe_source_snapshot(last_line)["suggested_bar_count"], 300)
+
+    def test_deleting_early_bom_moves_automatic_allowance_to_rebuilt_final_product(self):
+        second = self.next_color()
+        first = self.bom
+        self.create_pipe()
+        self.bom = second
+        previous_closing = self.create_pipe()
+        self.assertEqual(previous_closing.suggested_bar_count, 342)
+        self.bom = first
+        deleted = self.client.delete(f"/api/v1/boms/{first.pk}/", HTTP_IF_MATCH=self.get()["ETag"])
+        self.assertEqual(deleted.status_code, 204, deleted.data)
+        previous_closing.refresh_from_db()
+        self.assertEqual(previous_closing.suggested_bar_count, 334)
+        self.bom = create_bom(product_line=self.product_line, creation_method="BLANK", actor_employee=self.employee)
+        self.assertEqual(self.get().data["data"]["pipe_allowance_order"]["position"], 2)
+        self.assertEqual(self.create_pipe().suggested_bar_count, 342)
+
+    def test_multiple_parts_of_one_raw_pipe_get_one_allowance_and_no_absent_pipe_is_created(self):
+        from ..task_pipe_preview import task_pipe_preview
+        second = self.next_color()
+        original = self.bom
+        rows = [self.pipe_payload(unit_consumption="3", tube_cut_piece_count="10"),
+                self.pipe_payload(part_name="独用长料", unit_consumption="2", tube_cut_piece_count="10", source_raw_bar_length_m="5.100")]
+        response = self.save([{"section_type": "PROFILE", "title": "管材类", "lines": rows}])
+        self.assertEqual(response.status_code, 200, response.data)
+        self.bom = second
+        rows = [self.pipe_payload(part_name=name, unit_consumption="3", tube_cut_piece_count="10") for name in ("左框", "右框")]
+        response = self.save([{"section_type": "PROFILE", "title": "管材类", "lines": rows}])
+        self.assertEqual(response.status_code, 200, response.data)
+        purchases = list(BomLine.objects.filter(section__bom=second).order_by("line_number").values_list("suggested_bar_count", flat=True))
+        self.assertEqual(purchases, [308, 300])
+        self.assertEqual(BomLine.objects.filter(section__bom=original, suggested_bar_count=200).count(), 1)
+        self.assertEqual(task_pipe_preview(self.task)["totals"]["total_bars"], 1108)
+
     def test_saved_percentage_reaches_procurement_and_old_bom_keeps_its_snapshot(self):
         from ..material_flow_bom import apply_line_quantities
         line = self.create_pipe(purchase_allowance_mode="MANUAL", purchase_allowance_rule="PERCENT_1")
@@ -163,18 +260,18 @@ class PipePurchaseAllowanceApiTests(TestCase):
         line.refresh_from_db()
         self.assertEqual((line.raw_values["pipe_plan_version"], pipe_source_snapshot(line)["suggested_bar_count"]), (5, 336))
 
-    def test_second_color_defaults_only_repeated_stock_to_none_and_keeps_user_override(self):
+    def test_last_color_credits_preexisting_allowance_and_keeps_user_override(self):
         original = self.create_pipe()
         first_bom = self.bom
         self.bom = self.next_color()
         reused = self.create_pipe(part_name="另一款的座架")
-        self.assertEqual((reused.raw_values["purchase_allowance_rule"], reused.suggested_bar_count), ("NONE", 334))
+        self.assertEqual((reused.raw_values["purchase_allowance_mode"], reused.suggested_bar_count), ("AUTO", 337))
         self.assertEqual(self.get().data["data"]["previous_pipe_purchases"][0]["bom_number"], first_bom.bom_number)
         sections, row = self.row()
-        row.update(purchase_allowance_mode="AUTO", purchase_allowance_rule="")
+        row.update(purchase_allowance_mode="MANUAL", purchase_allowance_rule="NONE")
         self.assertEqual(self.save(sections).status_code, 200)
         reused.refresh_from_db()
-        self.assertEqual(reused.suggested_bar_count, 339)
+        self.assertEqual(reused.suggested_bar_count, 334)
         # 另一种长料只在这一款使用。
         new_pipe = self.create_pipe(source_raw_bar_length_m="3.100")
         self.assertEqual((new_pipe.raw_values["purchase_allowance_mode"], new_pipe.suggested_bar_count), ("AUTO", 339))
@@ -186,7 +283,7 @@ class PipePurchaseAllowanceApiTests(TestCase):
                                     purchase_allowance_custom_bar_count=12)
         other = self.next_color(copy_from=self.bom)
         repeated = BomLine.objects.get(section__bom=other)
-        self.assertEqual((repeated.suggested_bar_count, repeated.raw_values["purchase_allowance_rule"]), (334, "NONE"))
+        self.assertEqual((repeated.suggested_bar_count, repeated.raw_values["purchase_allowance_mode"]), (334, "AUTO"))
         revision = create_bom(product_line=self.product_line, creation_method="COPY", source_bom=self.bom, actor_employee=self.employee)
         self.assertEqual(BomLine.objects.get(section__bom=revision).suggested_bar_count, original.suggested_bar_count)
 
@@ -236,7 +333,7 @@ class PipePurchaseAllowanceApiTests(TestCase):
         self.client.force_authenticate(type(self.user).objects.get(pk=self.user.pk))
         first, second = self.bom, self.next_color()
         sources = []
-        for bom, shade, extra in ((first, "红", 5), (second, "蓝", 0)):
+        for bom, shade, extra in ((first, "红", 0), (second, "蓝", 8)):
             self.bom = bom
             selection = {} if extra else {"purchase_allowance_mode": "MANUAL", "purchase_allowance_rule": "NONE"}
             self.create_pipe(**selection)
@@ -247,7 +344,7 @@ class PipePurchaseAllowanceApiTests(TestCase):
                 {"quantity_confirmation_reason": "测试按颜色核对"}, format="json", HTTP_IF_MATCH=self.get()["ETag"])
             self.assertEqual(response.status_code, 200, response.data)
 
-        for bom, extra in ((first, 5), (second, 0)):
+        for bom, extra in ((first, 0), (second, 8)):
             source = PurchaseOrderApiTests.get_source(self, self.task, bom)
             self.assertEqual(source.status_code, 200, source.data)
             data = source.data["data"]
@@ -259,8 +356,8 @@ class PipePurchaseAllowanceApiTests(TestCase):
         preview = self.client.get(f"/api/v1/boms/{second.pk}/task-pipe-preview/")
         self.assertEqual(preview.status_code, 200, preview.data)
         group, = preview.data["data"]["groups"]
-        self.assertEqual((group["base_bars"], group["allowance_bars"], group["total_bars"]), (668, 5, 673))
-        self.assertEqual([(x["color"], x["allowance_bars"]) for x in group["boms"]], [("红", 5), ("蓝", 0)])
+        self.assertEqual((group["base_bars"], group["allowance_bars"], group["total_bars"]), (668, 8, 676))
+        self.assertEqual([(x["color"], x["allowance_bars"]) for x in group["boms"]], [("红", 0), ("蓝", 8)])
 
         result = self.client.post("/api/v1/purchase-groups/",
             {"production_task_id": str(self.task.pk), "sources": sources}, format="json")
@@ -270,7 +367,7 @@ class PipePurchaseAllowanceApiTests(TestCase):
         snapshot = line["source_snapshot"]
         frozen = PurchaseGroup.objects.get(pk=demand["id"]).lines.get().source_snapshot
         self.assertCountEqual([(x["product_color"], x["source_snapshot"]["calculation_snapshot"]["purchase_allowance_rule"])
-                               for x in frozen["source_contributions"]], [("红", "PLUS_5"), ("蓝", "NONE")])
+                               for x in frozen["source_contributions"]], [("红", "NONE"), ("蓝", "PLUS_8")])
         url = f"/api/v1/purchase-groups/{demand['id']}/"
         weight = snapshot["suggested_purchase_weight_kg"]
         result = self.client.post(url + "batches/", {"request_id": str(uuid4()), "batch_type": "NORMAL",
@@ -278,14 +375,14 @@ class PipePurchaseAllowanceApiTests(TestCase):
             "actual_purchase_quantity": weight}]}, format="json", HTTP_IF_MATCH=self.client.get(url)["ETag"])
         self.assertEqual(result.status_code, 201, result.data)
         saved = PurchaseOrder.objects.get(pk=result.data["data"]["id"]).lines.get()
-        self.assertEqual((saved.suggested_bar_count, saved.actual_bar_count), (673, 673))
+        self.assertEqual((saved.suggested_bar_count, saved.actual_bar_count), (676, 676))
         self.assertEqual((saved.calculation_snapshot["base_purchase_bar_count"],
-                          saved.calculation_snapshot["purchase_allowance_bar_count"]), (668, 5))
+                          saved.calculation_snapshot["purchase_allowance_bar_count"]), (668, 8))
         self.assertEqual(saved.actual_purchase_weight_kg, Decimal(weight))
-        self.assertEqual(saved.actual_purchase_meters, Decimal("3.05") * 673)
+        self.assertEqual(saved.actual_purchase_meters, Decimal("3.05") * 676)
         detail = self.client.get(f"/api/v1/purchase-orders/{saved.purchase_order_id}/")
         self.assertEqual(detail.status_code, 200, detail.data)
-        self.assertEqual(detail.data["data"]["lines"][0]["actual_bar_count"], 673)
+        self.assertEqual(detail.data["data"]["lines"][0]["actual_bar_count"], 676)
 
     def test_auto_changes_bucket_after_order_quantity_sync(self):
         line = self.create_pipe()

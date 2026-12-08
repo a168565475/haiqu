@@ -61,7 +61,12 @@ export interface ScheduleTaskProductSummary {
   image_file_id: string | null
 }
 
-export interface ScheduleTaskCandidate {
+export interface ScheduleTaskPlanDates {
+  planned_start_date: string | null
+  planned_end_date: string | null
+}
+
+export interface ScheduleTaskCandidate extends ScheduleTaskPlanDates {
   id: string
   task_number: string
   order_number: string
@@ -72,8 +77,6 @@ export interface ScheduleTaskCandidate {
   delivery_date: string
   salesperson_name: string
   follower_names: string[]
-  planned_start_date: string | null
-  planned_end_date: string | null
   status: 'PENDING_VALIDATION' | 'READY' | 'IN_PRODUCTION'
   status_display: string
   product_count: number
@@ -140,7 +143,7 @@ export interface ScheduleWriteItem {
   craft_ids: string[]
 }
 
-export interface ScheduleCreateInput {
+export interface ScheduleCreateInput extends Partial<ScheduleTaskPlanDates> {
   production_task_id: string
   source_revision_hash: string
   client_request_id: string
@@ -151,7 +154,7 @@ export interface ScheduleBatchCreateInput {
   schedules: ScheduleCreateInput[]
 }
 
-export interface ScheduleUpdateInput {
+export interface ScheduleUpdateInput extends Partial<ScheduleTaskPlanDates> {
   source_revision_hash: string
   items: ScheduleWriteItem[]
 }

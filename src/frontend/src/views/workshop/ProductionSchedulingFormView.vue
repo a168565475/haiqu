@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScheduleTaskPlanDates from '@/components/productionScheduling/ScheduleTaskPlanDates.vue'
 import ProtectedImage from '@/components/common/ProtectedImage.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { AxiosError } from 'axios'
@@ -90,8 +91,6 @@ function dateRange(values: Array<string | null | undefined>) {
 const taskNumberText = computed(() => uniqueText(selectedTasks.value.map(task => task.task_number)))
 const deliveryDateText = computed(() => dateRange(selectedTasks.value.map(task => task.delivery_date)))
 const orderDateText = computed(() => dateRange(selectedTasks.value.map(task => task.order_date)))
-const plannedStartText = computed(() => dateRange(selectedTasks.value.map(task => task.planned_start_date)))
-const plannedEndText = computed(() => dateRange(selectedTasks.value.map(task => task.planned_end_date)))
 const salespersonText = computed(() => uniqueText(selectedTasks.value.map(task => task.salesperson_name)))
 const followerText = computed(() => uniqueText(selectedTasks.value.flatMap(task => task.follower_names)))
 function craftSummary(item: Draft, type: 'INTERNAL' | 'EXTERNAL') {
@@ -147,7 +146,11 @@ async function save() {
   errorMessage.value = ''
   try {
     if (isEditing.value) {
-      const result = await updateSchedule(scheduleId.value, { source_revision_hash: selectedTask.value!.source_revision_hash, items: payloadItems(selectedTask.value!.id) }, etag.value)
+      const task = selectedTask.value!
+      const result = await updateSchedule(scheduleId.value, {
+        source_revision_hash: task.source_revision_hash, items: payloadItems(task.id),
+        planned_start_date: task.planned_start_date, planned_end_date: task.planned_end_date,
+      }, etag.value)
       ElMessage.success('排产计划已更新')
       void router.replace(`/workshop/scheduling/${result.data.id}`)
       return
@@ -155,6 +158,7 @@ async function save() {
     const result = await createSchedulesBatch({
       schedules: selectedTasks.value.map(task => ({
         production_task_id: task.id,
+        planned_start_date: task.planned_start_date, planned_end_date: task.planned_end_date,
         source_revision_hash: task.source_revision_hash,
         client_request_id: createRequestIds.value[task.id],
         items: payloadItems(task.id),
@@ -192,11 +196,12 @@ onMounted(async () => {
         <label><span>生产任务单</span><div class="source-picker"><strong :title="taskNumberText">{{ taskNumberText }}</strong><ElButton v-if="!isEditing" link type="primary" @click="openTaskDialog">{{ selectedTasks.length ? '更换' : '选择任务单' }}</ElButton></div></label>
         <label><span>交货日期</span><strong>{{ deliveryDateText }}</strong></label>
         <label><span>下单日期</span><strong>{{ orderDateText }}</strong></label>
-        <label><span>参考开工</span><strong>{{ plannedStartText }}</strong></label>
         <label><span>业务员</span><strong>{{ salespersonText }}</strong></label>
         <label><span>跟单员</span><strong>{{ followerText }}</strong></label>
-        <label><span>参考完工</span><strong>{{ plannedEndText }}</strong></label>
       </div>
+      <ScheduleTaskPlanDates v-for="task in selectedTasks" :key="task.id"
+        v-model:start="task.planned_start_date" v-model:end="task.planned_end_date"
+        :task-number="selectedTasks.length > 1 ? task.task_number : undefined" />
     </section>
     <section class="schedule-section detail-section">
       <header><div><h2>产品排产明细</h2><span>共 {{ selectedRows.length }} 项</span></div><ElButton :disabled="!selectedRows.length" @click="batchDialogVisible = true">批量填入（已选择 {{ selectedRows.length }} 项）</ElButton></header>

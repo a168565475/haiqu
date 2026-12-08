@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScheduleTaskPlanDates from './ScheduleTaskPlanDates.vue'
 import ProtectedImage from '@/components/common/ProtectedImage.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { AxiosError } from 'axios'
@@ -232,6 +233,8 @@ async function save() {
   try {
     const result = await createSchedule({
       production_task_id: candidate.value!.id,
+      planned_start_date: candidate.value!.planned_start_date,
+      planned_end_date: candidate.value!.planned_end_date,
       source_revision_hash: candidate.value!.source_revision_hash,
       client_request_id: clientRequestId.value,
       items: selectedDrafts.value.map(item => ({
@@ -289,6 +292,8 @@ function viewExistingSchedule() {
           <div><span>BOM状态</span><ElTag class="readiness-tag" :class="verifiedBomCount === drafts.length && drafts.length ? 'is-success' : 'is-warning'" effect="dark">{{ bomSummary }}</ElTag></div>
           <div><span>采购状态</span><ElTag class="readiness-tag" :class="`is-${statusTone(drafts[0]?.product.purchase_status || task?.purchase_status || 'NOT_STARTED')}`" effect="dark">{{ purchaseSummary }}</ElTag></div>
         </div>
+        <ScheduleTaskPlanDates v-if="candidate && schedulingReady && !candidate.existing_schedule_id"
+          v-model:start="candidate.planned_start_date" v-model:end="candidate.planned_end_date" />
         <p v-if="candidate && !schedulingReady" class="schedule-readiness__blocker">{{ schedulingBlockerText }}</p>
       </section>
 

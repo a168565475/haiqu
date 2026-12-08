@@ -29,7 +29,12 @@ class ScheduleProductWriteSerializer(serializers.Serializer):
         return value
 
 
-class ScheduleCreateSerializer(serializers.Serializer):
+class SchedulePlanDatesSerializer(serializers.Serializer):
+    planned_start_date = serializers.DateField(required=False, allow_null=True)
+    planned_end_date = serializers.DateField(required=False, allow_null=True)
+
+
+class ScheduleCreateSerializer(SchedulePlanDatesSerializer):
     production_task_id = serializers.UUIDField()
     source_revision_hash = serializers.CharField(min_length=64, max_length=64)
     client_request_id = serializers.UUIDField()
@@ -49,7 +54,7 @@ class ScheduleBatchCreateSerializer(serializers.Serializer):
         return value
 
 
-class ScheduleUpdateSerializer(serializers.Serializer):
+class ScheduleUpdateSerializer(SchedulePlanDatesSerializer):
     source_revision_hash = serializers.CharField(min_length=64, max_length=64)
     items = ScheduleProductWriteSerializer(many=True, allow_empty=False)
 

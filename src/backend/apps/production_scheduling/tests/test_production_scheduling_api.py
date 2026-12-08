@@ -411,6 +411,48 @@ class ProductionSchedulingApiTests(APITestCase):
         self.assertEqual(response.status_code, 201, response.data)
         self.assertTrue(ProductionSchedule.objects.filter(production_task=self.task).exists())
 
+    def test_schedule_plan_dates_save_to_task_and_snapshot_on_create_and_edit(self):
+        self.task.planned_start_date = self.task.planned_end_date = None
+        self.task.save(update_fields=["planned_start_date", "planned_end_date"])
+        payload = self.payload(planned_start_date="2026-12-10", planned_end_date="2026-12-13")
+        created = self.create_schedule(payload)
+        schedule = created.data["data"]
+        self.task.refresh_from_db()
+        self.assertEqual(str(self.task.planned_start_date), "2026-12-10")
+        self.assertEqual(schedule["source"]["planned_end_date"], "2026-12-13")
+        retry = self.client.post("/api/v1/production-schedules/", payload, format="json")
+        self.assertEqual(retry.data["data"]["id"], schedule["id"])
+        conflict = self.client.post("/api/v1/production-schedules/", {**payload, "planned_end_date": "2026-12-14"}, format="json")
+        self.assertEqual(conflict.status_code, 409)
+        url = f"/api/v1/production-schedules/{schedule['id']}/"
+        update = {"source_revision_hash": schedule["source_revision_hash"], "items": payload["items"]}
+        invalid = self.client.patch(url, {**update, "planned_end_date": "2026-12-09"}, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(invalid.status_code, 400, invalid.data)
+        self.task.refresh_from_db()
+        self.assertEqual(str(self.task.planned_end_date), "2026-12-13")
+        edited = self.client.patch(url, {**update, "planned_end_date": "2026-12-16"}, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(edited.status_code, 200, edited.data)
+        self.task.refresh_from_db()
+        self.assertEqual(str(self.task.planned_end_date), "2026-12-16")
+        detail = self.client.get(url).data["data"]
+        self.assertEqual(detail["source"]["planned_start_date"], "2026-12-10")
+        self.assertEqual(detail["source"]["planned_end_date"], "2026-12-16")
+        self.assertEqual(detail["source_revision_hash"], source_revision(self.task, [self.line]))
+        cleared = self.client.patch(url, {**update, "source_revision_hash": detail["source_revision_hash"], "planned_end_date": None},
+                                    format="json", HTTP_IF_MATCH=edited["ETag"])
+        self.assertEqual(cleared.status_code, 200, cleared.data)
+        self.task.refresh_from_db()
+        self.assertIsNone(self.task.planned_end_date)
+        self.assertEqual(str(self.task.planned_start_date), "2026-12-10")
+        self.assertIsNone(cleared.data["data"]["source"]["planned_end_date"])
+
+    def test_reversed_schedule_plan_dates_are_rejected_without_creating_a_schedule(self):
+        payload = self.payload(planned_start_date="2026-12-14", planned_end_date="2026-12-12")
+        response = self.client.post("/api/v1/production-schedules/", payload, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("planned_end_date", response.data["error"]["field_errors"])
+        self.assertFalse(ProductionSchedule.objects.filter(production_task=self.task).exists())
+
     def test_create_is_idempotent_and_blocks_second_active_schedule(self):
         payload = self.payload()
         first = self.create_schedule(payload)
@@ -494,9 +536,16 @@ class ProductionSchedulingApiTests(APITestCase):
 
     def test_batch_create_generates_one_schedule_per_task_atomically(self):
         second_task, second_line = self.create_task_with_product()
-        payload = {"schedules": [self.payload(), self.payload_for(second_task, second_line)]}
+        payload = {"schedules": [
+            self.payload(planned_start_date="2026-12-10", planned_end_date="2026-12-13"),
+            {**self.payload_for(second_task, second_line), "planned_start_date": "2026-12-17", "planned_end_date": "2026-12-21"},
+        ]}
         response = self.client.post("/api/v1/production-schedules/batch/", payload, format="json")
         self.assertEqual(response.status_code, 201, response.data)
+        self.task.refresh_from_db()
+        second_task.refresh_from_db()
+        self.assertEqual(str(self.task.planned_start_date), "2026-12-10")
+        self.assertEqual(str(second_task.planned_end_date), "2026-12-21")
         self.assertEqual(len(response.data["data"]), 2)
         self.assertEqual(
             {row["production_task_id"] for row in response.data["data"]},

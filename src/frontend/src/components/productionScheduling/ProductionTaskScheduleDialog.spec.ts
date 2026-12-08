@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import ElementPlus, { ElCheckbox, ElInputNumber, ElMessage } from 'element-plus'
+import ElementPlus, { ElCheckbox, ElDatePicker, ElInputNumber, ElMessage } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import BatchScheduleFillDialog from './BatchScheduleFillDialog.vue'
 import ProductionTaskScheduleDialog from './ProductionTaskScheduleDialog.vue'
@@ -64,6 +64,9 @@ describe('生产任务产品排产弹窗', () => {
     api.fetchTask.mockResolvedValue({ ...partial, scheduling_ready: true, scheduling_blockers: [],
       products: [product('甲', 'VERIFIED'), product('乙', 'VERIFIED')] })
     const ready = await render()
+    const datePickers = ready.get('.task-plan-dates').findAllComponents(ElDatePicker)
+    datePickers[0]!.vm.$emit('update:modelValue', '2026-11-05')
+    datePickers[1]!.vm.$emit('update:modelValue', '2026-11-12')
     ready.findComponent(BatchScheduleFillDialog).vm.$emit('apply', {
       material_inbound_date: '2026-11-06', metal_return_date: '2026-11-07',
       sewing_return_date: '2026-11-08', finished_inbound_date: '2026-11-09', external_craft_ids: ['print'],
@@ -71,6 +74,7 @@ describe('生产任务产品排产弹窗', () => {
     await flushPromises()
     await ready.findAll('button').find(button => button.text() === '保存排产')!.trigger('click')
     await flushPromises()
+    expect(api.create.mock.calls[0]?.[0]).toMatchObject({ planned_start_date: '2026-11-05', planned_end_date: '2026-11-12' })
     expect(api.create.mock.calls[0]?.[0].items).toHaveLength(2)
     expect(ready.emitted('saved')).toEqual([['schedule-1']])
   })
@@ -114,7 +118,7 @@ describe('生产任务产品排产弹窗', () => {
     await wrapper.findAll('button').find(button => button.text() === '保存排产')!.trigger('click')
     await flushPromises()
     expect(api.create).toHaveBeenCalledWith({ production_task_id: 'task-1', source_revision_hash: 'revision-1',
-      client_request_id: expect.any(String), items: [{ product_line_id: '已确认产品', planned_quantity: 10,
+      planned_start_date: null, planned_end_date: null, client_request_id: expect.any(String), items: [{ product_line_id: '已确认产品', planned_quantity: 10,
         material_inbound_date: '2026-11-06', metal_return_date: '2026-11-07', sewing_return_date: '2026-11-08',
         finished_inbound_date: '2026-11-09', craft_ids: ['metal'] }] })
   })

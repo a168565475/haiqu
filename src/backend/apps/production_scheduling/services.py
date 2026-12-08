@@ -25,6 +25,9 @@ from .models import (
 from .selectors import schedule_product_image
 
 
+PLAN_DATE_FIELDS = ("planned_start_date", "planned_end_date")
+
+
 def _json_hash(value):
     payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -95,6 +98,7 @@ def source_revision(task, product_lines):
 def schedule_audit_snapshot(schedule):
     products = schedule.products.filter(removed_at__isnull=True).order_by("line_number", "id").prefetch_related("crafts")
     return {
+        **{field: schedule.source_snapshot.get(field) for field in PLAN_DATE_FIELDS},
         "version": schedule.version,
         "record_status": schedule.record_status,
         "source_revision_hash": schedule.source_revision_hash,
@@ -186,6 +190,17 @@ def _validated_crafts(items):
     return craft_map
 
 
+def _set_task_plan_dates(task, data):
+    start = data.get("planned_start_date", task.planned_start_date)
+    end = data.get("planned_end_date", task.planned_end_date)
+    if start and end and end < start:
+        raise ValidationError({"planned_end_date": "计划完工日期不能早于计划开工日期。"})
+    changed = [field for field in PLAN_DATE_FIELDS if field in data and data[field] != getattr(task, field)]
+    for field in changed:
+        setattr(task, field, data[field])
+    return changed
+
+
 def _payload_hash(data):
     normalized = {
         "production_task_id": str(data["production_task_id"]),
@@ -198,6 +213,7 @@ def _payload_hash(data):
             for item in data["items"]
         ],
     }
+    normalized.update({field: data[field] for field in PLAN_DATE_FIELDS if field in data})
     return _json_hash(normalized)
 
 
@@ -280,6 +296,7 @@ def create_schedule(*, validated_data, actor_employee, request=None):
     craft_map = _validated_crafts(items)
     try:
         with transaction.atomic():
+            changed_dates = _set_task_plan_dates(task, validated_data)
             schedule = ProductionSchedule.objects.create(
                 schedule_number=next_business_number("PRODUCTION_SCHEDULE", timezone.localdate()),
                 production_task=task,
@@ -299,7 +316,7 @@ def create_schedule(*, validated_data, actor_employee, request=None):
                 _sync_crafts(row, set(item["craft_ids"]), craft_map, actor_employee, timezone.now())
             task_status_before = task.status
             task.status = ProductionTaskStatus.IN_PRODUCTION
-            task.save(update_fields=["status", "updated_at"])
+            task.save(update_fields=["status", "updated_at", *changed_dates])
             revision = source_revision(task, all_lines)
             ProductionScheduleProduct.objects.filter(schedule=schedule, removed_at__isnull=True).update(
                 source_revision_hash=revision, updated_at=timezone.now()
@@ -378,7 +395,7 @@ def update_schedule(*, schedule_id, validated_data, actor_employee, request):
     if schedule.record_status != ScheduleStatus.ACTIVE:
         raise Conflict("已作废排产不能编辑。")
     items = validated_data["items"]
-    task, line_map, revision, _ = _validated_source(
+    task, line_map, revision, all_lines = _validated_source(
         schedule.production_task_id,
         items,
         validated_data.get("source_revision_hash", ""),
@@ -386,6 +403,10 @@ def update_schedule(*, schedule_id, validated_data, actor_employee, request):
     )
     craft_map = _validated_crafts(items)
     before_state = schedule_audit_snapshot(schedule)
+    changed_dates = _set_task_plan_dates(task, validated_data)
+    if changed_dates:
+        task.save(update_fields=[*changed_dates, "updated_at"])
+        revision = source_revision(task, all_lines)
     original_version = schedule.version
     now = timezone.now()
     active_rows = list(schedule.products.select_for_update().filter(removed_at__isnull=True).prefetch_related("crafts"))

@@ -303,6 +303,7 @@ OUTREACH_ENVIRONMENT = os.getenv("OUTREACH_ENVIRONMENT", "development").strip().
 # 生产外发总开关，默认关闭。
 OUTREACH_SEND_ENABLED = env_bool("OUTREACH_SEND_ENABLED", False)
 OUTREACH_DEV_SMTP_HOSTS = env_list("OUTREACH_DEV_SMTP_HOSTS", "mailpit,localhost,127.0.0.1")
+OUTREACH_MAILBOX_FERNET_KEYS = env_list("OUTREACH_MAILBOX_FERNET_KEYS", "")
 # 外部服务实现：fake 为不联网的假实现，真实实现按阶段加入。
 OUTREACH_LLM_PROVIDER = os.getenv("OUTREACH_LLM_PROVIDER", "fake").strip().lower()
 OUTREACH_KB_PROVIDER = os.getenv("OUTREACH_KB_PROVIDER", "fake").strip().lower()

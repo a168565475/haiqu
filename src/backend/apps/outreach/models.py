@@ -1,1 +1,346 @@
-"""outreach 模块的数据表从 M1 起添加。"""
+"""获客线索、开发信模板、序列与草稿。
+
+自成一体（DECISIONS D7）：不依赖 ERP 的 customers / inquiries / crm 模块，只依赖员工。
+"""
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+from django.db.models import Q
+
+from apps.core.models import ArchivableModel, TimeStampedModel, country_code_validator
+
+from .normalization import normalize_company_name, normalize_domain, normalize_email
+
+# ── 线索 ──────────────────────────────────────────────
+
+
+class CompanyType(models.TextChoices):
+    UNKNOWN = "UNKNOWN", "待判断"
+    BRAND = "BRAND", "品牌商"
+    IMPORTER = "IMPORTER", "进口商"
+    DISTRIBUTOR = "DISTRIBUTOR", "分销商"
+    RETAILER = "RETAILER", "零售商"
+    ECOMMERCE = "ECOMMERCE", "电商卖家"
+    MANUFACTURER = "MANUFACTURER", "制造商"
+    OTHER = "OTHER", "其他"
+
+
+class LeadGrade(models.TextChoices):
+    A = "A", "A"
+    B = "B", "B"
+    C = "C", "C"
+    D = "D", "D"
+    E = "E", "E"
+    EXCLUDE = "EXCLUDE", "排除"
+
+
+class LeadStatus(models.TextChoices):
+    NEW = "NEW", "新线索"
+    RESEARCHING = "RESEARCHING", "调研中"
+    READY = "READY", "可开发"
+    IN_SEQUENCE = "IN_SEQUENCE", "开发中"
+    REPLIED = "REPLIED", "已回复"
+    PAUSED = "PAUSED", "暂停"
+    DISQUALIFIED = "DISQUALIFIED", "不开发"
+
+
+def source_pair_constraints(prefix: str):
+    """来源系统与外部编号要么都空、要么都填；都填时唯一（保证旧数据可重复导入）。"""
+
+    return [
+        models.CheckConstraint(
+            condition=Q(source_system="", external_id="") | (~Q(source_system="") & ~Q(external_id="")),
+            name=f"{prefix}_source_pair_consistent",
+        ),
+        models.UniqueConstraint(
+            fields=["source_system", "external_id"],
+            condition=~Q(source_system="") & ~Q(external_id=""),
+            name=f"{prefix}_external_source_uniq",
+        ),
+    ]
+
+
+class LeadCompany(ArchivableModel):
+    name = models.CharField(max_length=250)
+    normalized_name = models.CharField(max_length=250, db_index=True, editable=False)
+    website_url = models.CharField(max_length=500, blank=True)
+    website_domain = models.CharField(max_length=253, blank=True, editable=False)
+    country_code = models.CharField(max_length=2, blank=True, validators=[country_code_validator])
+    company_type = models.CharField(max_length=20, choices=CompanyType.choices, default=CompanyType.UNKNOWN)
+    product_categories = models.JSONField(default=list, blank=True)
+    grade = models.CharField(max_length=10, choices=LeadGrade.choices, blank=True)
+    grade_reason = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=LeadStatus.choices, default=LeadStatus.NEW)
+    owner_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="outreach_companies",
+    )
+    source_system = models.CharField(max_length=50, blank=True)
+    external_id = models.CharField(max_length=150, blank=True)
+    # 成交后关联 ERP 客户时再用；只存编号，不建外键（D7）。
+    erp_customer_ref = models.CharField(max_length=100, blank=True)
+    notes = models.TextField(blank=True)
+    legacy_source_data = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "outreach_lead_company"
+        ordering = ["name"]
+        constraints = [
+            *source_pair_constraints("outreach_company"),
+            models.CheckConstraint(condition=Q(company_type__in=CompanyType.values), name="outreach_company_type_valid"),
+            models.CheckConstraint(condition=Q(grade="") | Q(grade__in=LeadGrade.values), name="outreach_company_grade_valid"),
+            models.CheckConstraint(condition=Q(status__in=LeadStatus.values), name="outreach_company_status_valid"),
+            models.UniqueConstraint(
+                fields=["website_domain"],
+                condition=~Q(website_domain="") & Q(archived_at__isnull=True),
+                name="outreach_company_domain_active_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["owner_employee", "status"], name="outreach_company_owner_idx"),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.normalized_name = normalize_company_name(self.name)
+        self.website_domain = normalize_domain(self.website_url)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.name
+
+
+class EmailStatus(models.TextChoices):
+    UNVERIFIED = "UNVERIFIED", "未核验"
+    VALID = "VALID", "有效"
+    RISKY = "RISKY", "有风险"
+    INVALID = "INVALID", "无效"
+
+
+class LeadContact(ArchivableModel):
+    company = models.ForeignKey(LeadCompany, on_delete=models.PROTECT, related_name="contacts")
+    full_name = models.CharField(max_length=150, blank=True)
+    title = models.CharField(max_length=150, blank=True)
+    email = models.CharField(max_length=254, blank=True)
+    email_normalized = models.CharField(max_length=254, blank=True, db_index=True, editable=False)
+    email_status = models.CharField(max_length=20, choices=EmailStatus.choices, default=EmailStatus.UNVERIFIED)
+    phone = models.CharField(max_length=80, blank=True)
+    whatsapp = models.CharField(max_length=80, blank=True)
+    linkedin_url = models.CharField(max_length=500, blank=True)
+    is_decision_maker = models.BooleanField(default=False)
+    language_code = models.CharField(max_length=20, blank=True)
+    timezone_name = models.CharField(max_length=64, blank=True)
+    source_system = models.CharField(max_length=50, blank=True)
+    external_id = models.CharField(max_length=150, blank=True)
+    notes = models.TextField(blank=True)
+    legacy_source_data = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "outreach_lead_contact"
+        constraints = [
+            *source_pair_constraints("outreach_contact"),
+            models.CheckConstraint(condition=Q(email_status__in=EmailStatus.values), name="outreach_contact_email_status_valid"),
+            models.UniqueConstraint(
+                fields=["company", "email_normalized"],
+                condition=~Q(email_normalized="") & Q(archived_at__isnull=True),
+                name="outreach_contact_company_email_uniq",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.email_normalized = normalize_email(self.email)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.full_name or self.email
+
+
+class EvidenceSource(models.TextChoices):
+    WEBSITE = "WEBSITE", "官网"
+    SEARCH_SNIPPET = "SEARCH_SNIPPET", "搜索摘要"
+    XFINDLY = "XFINDLY", "XFindly"
+    MANUAL = "MANUAL", "人工"
+    LEGACY = "LEGACY", "旧系统"
+
+
+class Evidence(TimeStampedModel):
+    company = models.ForeignKey(LeadCompany, on_delete=models.PROTECT, related_name="evidence")
+    source_type = models.CharField(max_length=20, choices=EvidenceSource.choices)
+    url = models.CharField(max_length=1000, blank=True)
+    excerpt = models.TextField()
+    retrieved_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "outreach_evidence"
+        constraints = [
+            models.CheckConstraint(condition=Q(source_type__in=EvidenceSource.values), name="outreach_evidence_source_valid"),
+        ]
+        indexes = [models.Index(fields=["company", "-retrieved_at"], name="outreach_evidence_company_idx")]
+
+
+class NeedStatus(models.TextChoices):
+    INFERRED = "INFERRED", "推断"
+    CONFIRMED = "CONFIRMED", "已确认"
+
+
+class CompanyResearch(TimeStampedModel):
+    company = models.ForeignKey(LeadCompany, on_delete=models.PROTECT, related_name="research")
+    summary = models.JSONField(default=dict)
+    need_status = models.CharField(max_length=20, choices=NeedStatus.choices, default=NeedStatus.INFERRED)
+    evidence_ids = models.JSONField(default=list, blank=True)
+    model_name = models.CharField(max_length=100, blank=True)
+    prompt_version = models.CharField(max_length=50, blank=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "outreach_company_research"
+        constraints = [
+            models.CheckConstraint(condition=Q(need_status__in=NeedStatus.values), name="outreach_research_need_valid"),
+        ]
+        indexes = [models.Index(fields=["company", "-expires_at"], name="outreach_research_company_idx")]
+
+
+# ── 模板 ──────────────────────────────────────────────
+
+
+class TemplateSet(TimeStampedModel):
+    version = models.CharField(max_length=50, unique=True)
+    name = models.CharField(max_length=150)
+    day_offsets = models.JSONField(default=list)
+    is_active = models.BooleanField(default=False)
+    approved_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        db_table = "outreach_template_set"
+        constraints = [
+            models.UniqueConstraint(fields=["is_active"], condition=Q(is_active=True), name="outreach_template_one_active"),
+        ]
+
+    def __str__(self):
+        return self.version
+
+
+class LetterVariant(models.TextChoices):
+    STANDARD = "STANDARD", "标准版"
+    EXPLORATORY = "EXPLORATORY", "询问版"
+
+
+class TemplateLetter(TimeStampedModel):
+    template_set = models.ForeignKey(TemplateSet, on_delete=models.PROTECT, related_name="letters")
+    step_number = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(5)])
+    language_code = models.CharField(max_length=20)
+    variant = models.CharField(max_length=20, choices=LetterVariant.choices, default=LetterVariant.STANDARD)
+    subject = models.CharField(max_length=250)
+    body = models.TextField()
+    emphasis = models.JSONField(default=list, blank=True)
+    approved_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "outreach_template_letter"
+        constraints = [
+            models.CheckConstraint(condition=Q(step_number__gte=1, step_number__lte=5), name="outreach_letter_step_range"),
+            models.CheckConstraint(condition=Q(variant__in=LetterVariant.values), name="outreach_letter_variant_valid"),
+            models.UniqueConstraint(
+                fields=["template_set", "step_number", "language_code", "variant"],
+                name="outreach_letter_uniq",
+            ),
+        ]
+
+
+# ── 序列与草稿 ─────────────────────────────────────────
+
+
+class SequenceStatus(models.TextChoices):
+    DRAFTING = "DRAFTING", "生成中"
+    PENDING_REVIEW = "PENDING_REVIEW", "待审核"
+    ACTIVE = "ACTIVE", "进行中"
+    PAUSED = "PAUSED", "暂停"
+    COMPLETED = "COMPLETED", "已完成"
+    STOPPED = "STOPPED", "已停止"
+    LEGACY_ACTIVE = "LEGACY_ACTIVE", "旧系统进行中"
+
+
+# 这些状态下，同一收件邮箱只能有一条序列。
+OPEN_SEQUENCE_STATUSES = (
+    SequenceStatus.DRAFTING,
+    SequenceStatus.PENDING_REVIEW,
+    SequenceStatus.ACTIVE,
+    SequenceStatus.PAUSED,
+    SequenceStatus.LEGACY_ACTIVE,
+)
+
+
+class Sequence(TimeStampedModel):
+    contact = models.ForeignKey(LeadContact, on_delete=models.PROTECT, related_name="sequences")
+    owner_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT, related_name="outreach_sequences",
+    )
+    mailbox = models.ForeignKey("mailer.Mailbox", null=True, blank=True, on_delete=models.PROTECT, related_name="sequences")
+    template_set = models.ForeignKey(TemplateSet, null=True, blank=True, on_delete=models.PROTECT, related_name="sequences")
+    to_email = models.CharField(max_length=254)
+    language_code = models.CharField(max_length=20, blank=True)
+    status = models.CharField(max_length=20, choices=SequenceStatus.choices, default=SequenceStatus.DRAFTING)
+    stop_reason = models.CharField(max_length=250, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    source_system = models.CharField(max_length=50, blank=True)
+    external_id = models.CharField(max_length=150, blank=True)
+
+    class Meta:
+        db_table = "outreach_sequence"
+        constraints = [
+            *source_pair_constraints("outreach_sequence"),
+            models.CheckConstraint(condition=Q(status__in=SequenceStatus.values), name="outreach_sequence_status_valid"),
+            models.UniqueConstraint(
+                fields=["to_email"],
+                condition=Q(status__in=OPEN_SEQUENCE_STATUSES),
+                name="outreach_sequence_one_open_per_email",
+            ),
+        ]
+        indexes = [models.Index(fields=["owner_employee", "status"], name="outreach_sequence_owner_idx")]
+
+    def save(self, *args, **kwargs):
+        self.to_email = normalize_email(self.to_email) or self.to_email.strip().lower()
+        super().save(*args, **kwargs)
+
+
+class ReviewStatus(models.TextChoices):
+    PENDING = "PENDING", "待审核"
+    APPROVED = "APPROVED", "已通过"
+    REJECTED = "REJECTED", "已退回"
+
+
+class Draft(TimeStampedModel):
+    sequence = models.ForeignKey(Sequence, on_delete=models.PROTECT, related_name="drafts")
+    step_number = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(5)])
+    research = models.ForeignKey(CompanyResearch, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    fill_values = models.JSONField(default=dict, blank=True)
+    custom_paragraph = models.TextField(blank=True)
+    kb_refs = models.JSONField(default=list, blank=True)
+    subject = models.CharField(max_length=250)
+    body = models.TextField()
+    subject_zh = models.CharField(max_length=250, blank=True)
+    body_zh = models.TextField(blank=True)
+    scheduled_at = models.DateTimeField(null=True, blank=True)
+    review_status = models.CharField(max_length=20, choices=ReviewStatus.choices, default=ReviewStatus.PENDING)
+    reviewed_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.TextField(blank=True)
+    outbound_message = models.OneToOneField(
+        "mailer.OutboundMessage", null=True, blank=True, on_delete=models.PROTECT, related_name="draft",
+    )
+
+    class Meta:
+        db_table = "outreach_draft"
+        constraints = [
+            models.CheckConstraint(condition=Q(step_number__gte=1, step_number__lte=5), name="outreach_draft_step_range"),
+            models.CheckConstraint(condition=Q(review_status__in=ReviewStatus.values), name="outreach_draft_review_valid"),
+            models.UniqueConstraint(fields=["sequence", "step_number"], name="outreach_draft_step_uniq"),
+        ]
+        indexes = [models.Index(fields=["review_status", "scheduled_at"], name="outreach_draft_review_idx")]

@@ -343,6 +343,17 @@ def require_saved_order_access(request, order, permission=VIEW_PERMISSION):
     get_object_or_404(saved_orders_for_permission(request, permission), pk=order.pk)
 
 
+def _saved_pieces_per_product(order, line, snapshot):
+    if 'pieces_per_product' in snapshot or order.source_kind in CUTTING_SOURCES or not line.bom_line_id:
+        return snapshot.get('pieces_per_product')
+    # 旧喷塑单漏存单耗，只能使用建单以来未改动的原 BOM 明细。
+    original = line.bom_line
+    if (original.section.bom_id == order.bom_id and original.component_identity == line.component_identity
+            and original.updated_at <= order.created_at):
+        return original.pieces_per_product
+    return None
+
+
 def saved_order_data(order, *, created=False, request=None, action_record=None, include_metal_basis=True,
                      group_permission=VIEW_PERMISSION):
     include_metal_basis = include_metal_basis and not order.is_plan and not order.plan_id
@@ -374,7 +385,7 @@ def saved_order_data(order, *, created=False, request=None, action_record=None, 
         output_identity = snapshot.get('public_output_identity')
         output_snapshot = output_identity.get('identity_snapshot') if isinstance(output_identity, dict) else None
         tube_diameter = output_snapshot.get('tube_diameter') if isinstance(output_snapshot, dict) else None
-        pieces_per_product = snapshot.get('pieces_per_product')
+        pieces_per_product = _saved_pieces_per_product(order, line, snapshot)
         meters = snapshot.get('meters')
         component = basis['components'].get(str(line.component_identity)) if basis else None
         lines.append({'id': str(line.pk), 'component_identity': str(line.component_identity),
@@ -464,9 +475,9 @@ def saved_order_data(order, *, created=False, request=None, action_record=None, 
 
 
 def tube_order_queryset():
-    from django.db.models import Prefetch
-    from .models import TubeOutsourcingAction
+    from .models import TubeOutsourcingAction, TubeOutsourcingLine
     return TubeOutsourcingOrder.objects.select_related('schedule_product__schedule', 'sewing_group',
         'product_line__production_task', 'product_line__unit', 'craft', 'zone__warehouse', 'created_by_employee')\
-        .prefetch_related('lines', 'materials__order_line',
+        .prefetch_related(Prefetch('lines', queryset=TubeOutsourcingLine.objects.select_related('bom_line__section')),
+            'materials__order_line',
             Prefetch('actions', queryset=TubeOutsourcingAction.objects.select_related('actor_employee')))

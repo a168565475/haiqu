@@ -102,6 +102,9 @@ class PrintPowderGroupTests(SewingGroupFixture, APITestCase):
         children = TubeOutsourcingOrder.objects.filter(pk__in=[r['record_id'] for r in record.product_records])
         self.assertCountEqual(children.values_list('plan__product_line_id', 'lines__bom_line_id', 'lines__quantity'),
                               [(p.product_line_id, c.pk, q) for p, c, q in zip(self.colors, components, sent)])
+        if not printing:
+            self.assertCountEqual(children.values_list('lines__bom_line_id', 'lines__snapshot__pieces_per_product'),
+                                  [(component.pk, component.pieces_per_product) for component in components])
         self.assertCountEqual(PublicStockMovement.objects.filter(source_id__in=children, direction='OUT')
                               .values_list('product_line_id', 'bom_line_id', 'quantity'),
                               [(p.product_line_id, c.pk, q) for p, c, q in zip(self.colors, components, sent)])
@@ -215,7 +218,10 @@ class PrintPowderGroupTests(SewingGroupFixture, APITestCase):
         assembly, _ = Workshop.objects.get_or_create(name="装配车间", defaults={"status": "ACTIVE"})
         craft, _ = Craft.objects.get_or_create(plan_category="ASSEMBLY", defaults={
             "name": "装配合单", "craft_type": "INTERNAL", "workshop": assembly})
-        for plan in self.colors:
+        specifications = ['成品宽 63 cm', '成品宽 70 cm']
+        for plan, specification in zip(self.colors, specifications):
+            plan.product_line.specification_snapshot = specification
+            plan.product_line.save(update_fields=['specification_snapshot'])
             ProductionScheduleProductCraft.objects.get_or_create(schedule_product=plan, craft=craft,
                 defaults={"craft_type_snapshot": "INTERNAL", "craft_name_snapshot": craft.name, "plan_category": "ASSEMBLY"})
         person = production_employee(workshop=assembly, position="领料员", name="装配测试")
@@ -228,7 +234,10 @@ class PrintPowderGroupTests(SewingGroupFixture, APITestCase):
         second.save()
         components = [self.metal_bom_line, second]
         order = self.create_group(BASE, self.spray, components)
-        plan_keys = [self.get_data(BASE + m['id'] + '/')['lines'][0]['powder_stock_key'] for m in order['sewing_products']]
+        saved_lines = [self.get_data(BASE + member['id'] + '/')['lines'][0] for member in order['sewing_products']]
+        self.assertEqual([line['pieces_per_product'] for line in saved_lines],
+                         [str(component.pieces_per_product) for component in components])
+        plan_keys = [line['powder_stock_key'] for line in saved_lines]
         self.assertTrue(plan_keys[0])
         self.assertEqual(plan_keys[0], plan_keys[1])
         order = self.issue(order, components, [20, 30], printing=False)
@@ -239,6 +248,9 @@ class PrintPowderGroupTests(SewingGroupFixture, APITestCase):
         header = dict(production_task_id=str(self.task.pk), workshop_id=str(assembly.pk))
         options = self.get_data(api + 'assembly-tube-options/', header)
         self.assertEqual(len(options), 2)
+        labels = {row['schedule_product_id']: row['label'] for row in options}
+        for plan, specification in zip(self.colors, specifications):
+            self.assertIn(specification, labels[str(plan.pk)])
         sets = [2, 4]
         payload = {**header, 'client_request_id': str(uuid4()), 'recipient_workshop_employee_id': str(person.pk),
             'issue_at': timezone.now().isoformat(), 'stock_keys': [plan_keys[0]],

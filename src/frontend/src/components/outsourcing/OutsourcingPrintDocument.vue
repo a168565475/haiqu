@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { SPRAY_PLAN_TITLE } from '@/utils/outsourcingPrint'
 import type { OutsourcingPrintDocumentData } from '@/types/outsourcingPrint'
 
 defineProps<{ document: OutsourcingPrintDocumentData }>()
@@ -7,10 +6,7 @@ defineProps<{ document: OutsourcingPrintDocumentData }>()
 
 <template>
   <article class="outsourcing-print-document" :class="`outsourcing-print-document--${document.kind}`" :aria-label="document.kind === 'spray' ? '管材喷塑打印文档' : '加工单打印文档'">
-    <h1 v-if="document.kind === 'spray'" class="spray-title" :aria-label="document.title">
-      <span class="spray-order"><span>{{ document.plans[0]?.orderNumber || '—' }}</span><span>单</span></span>
-      <span class="spray-company">{{ SPRAY_PLAN_TITLE }}</span>
-    </h1>
+    <h1 v-if="document.kind === 'spray'" class="spray-title" :style="{ '--title-chars': document.title.length }" :aria-label="document.title">{{ document.title }}</h1>
     <h1 v-else>{{ document.title }}</h1>
 
     <template v-if="document.kind === 'processing'">
@@ -134,9 +130,8 @@ defineProps<{ document: OutsourcingPrintDocumentData }>()
     padding: 0;
     font-size: 9pt;
     line-height: 12pt;
-    .spray-title { display: grid; grid-template-columns: 13.35% 15.17% 1fr; align-items: center; min-height: 50.8pt; margin: 0 0 23.2pt; font-size: 18pt; line-height: 25.4pt; }
-    .spray-order { grid-column: 2; display: flex; flex-direction: column; padding: 0 3pt; }
-    .spray-company { padding: 0 3pt; text-align: left; }
+    container-type: inline-size;
+    .spray-title { display: grid; place-items: center; min-height: 50.8pt; margin: 0 0 23.2pt; font-size: min(18pt, calc(100cqi / var(--title-chars))); line-height: 25.4pt; white-space: nowrap; }
     .print-spray-meta { grid-template-columns: 40.82% 1fr; margin-bottom: 8.34pt; }
     .print-spray-meta > div { align-items: center; min-height: 18pt; padding: 0 3pt; }
     .print-spray-meta span { flex-basis: 75pt; }

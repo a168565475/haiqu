@@ -46,7 +46,8 @@ def product_tubes(plan):
                 "color", "quantity_per_set", "max_issue_quantity", "order_remaining")})
     product = plan.product_line
     return {"schedule_product_id": str(plan.pk), "product_line_id": str(product.pk),
-            "label": " · ".join(filter(None, [product.product_number_snapshot, product.product_name_snapshot, product_color_display(product)])),
+            "label": " · ".join(filter(None, [product.product_number_snapshot, product.product_name_snapshot,
+                                             product_color_display(product), product.specification_snapshot])),
             "tubes": tubes, "blockers": [b["detail"] for b in blockers],
             "revision": _payload_hash(sorted((r["requirement_id"], r["stock_item_id"], r["quantity_per_set"]) for r in tubes))}
 

@@ -6,7 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -23,8 +23,6 @@ TEXT = ParagraphStyle('OutsourcingText', fontName='OutsourcingText', fontSize=9,
 CENTER = ParagraphStyle('OutsourcingCenter', parent=TEXT, alignment=TA_CENTER)
 TITLE = ParagraphStyle('OutsourcingTitle', parent=CENTER, fontName='OutsourcingTitle', fontSize=18, leading=24)
 SPRAY_COLUMNS = (66, 75, 60.75, 51.75, 53.25, 57, 62.25, 68.25)
-SPRAY_ORDER = ParagraphStyle('SprayOrder', parent=TITLE, leading=25.4)
-SPRAY_COMPANY = ParagraphStyle('SprayCompany', parent=SPRAY_ORDER, alignment=TA_LEFT)
 SPRAY_REMARK = ParagraphStyle('SprayRemark', parent=TEXT, leftIndent=3)
 CONTENT_WIDTH = A4[0] - 42 * mm
 DETAIL_WIDTHS = [15.15] * 6 + [9.1]
@@ -234,8 +232,8 @@ def _spray_story(order):
         commands.append(('SPAN', (0, 1), (-1, 1)))
     dispatch = order['actual_dispatch_date'] or order['planned_dispatch_date']
     product_names = '、'.join(dict.fromkeys(_text(member['product_name']) for member in members))
-    title = [['', _paragraph(f"{_text(order['task_order_number'])}\n单", SPRAY_ORDER),
-              _paragraph('嗨趣休闲用品有限公司喷塑计划', SPRAY_COMPANY)]]
+    number = ' '.join(_text(order['task_order_number']).splitlines())
+    title = f'{number}单 嗨趣休闲用品有限公司喷塑计划'
     meta = [['产品名称：', product_names, '回厂时间：', order['expected_return_date']],
             ['来厂拉货时间：', dispatch, '', '']]
     header = _cells(['加工厂', '部件名称', '材料规格', '', '单耗量', '订单数量', '总支数'], CENTER)
@@ -244,8 +242,10 @@ def _spray_story(order):
                      '喷塑回来请注明单号，否则一律拒收。仓库电话：15284640047张', '', ''])
     grid = [header, *[_cells(row, CENTER) for row in rows], footer]
     width = sum(SPRAY_COLUMNS)
+    title_size = min(TITLE.fontSize, (width - 6) / pdfmetrics.stringWidth(title, TITLE.fontName, 1))
     return [
-        _spray_table(title, [66, 75, width - 141], heights=[50.8]),
+        _spray_table([[title]], [width], heights=[50.8], commands=[
+            ('FONT', (0, 0), (-1, -1), TITLE.fontName, title_size, 25.4), ('ALIGN', (0, 0), (-1, -1), 'CENTER')]),
         Spacer(1, 19),
         _spray_table([_cells(row) for row in meta],
                      [75, 126.75, 51.75, width - 253.5], heights=[18, 18]),

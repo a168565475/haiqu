@@ -136,6 +136,8 @@ def create_tube_order(*, data, request, plan=None, frozen_plan_lines=None):
             'order_required', 'pieces_per_bar', 'raw_bar_length_m')},
             **{key: row.get(key) for key in CUTTING_FIELDS},
             'factory_name': factories[entered['factory_id']].name, 'meters': meters}
+        if data['source_kind'] not in CUTTING_SOURCES:
+            snapshot.setdefault('pieces_per_product', bom_line.pieces_per_product)
         frozen = frozen_plan_lines.get(key) if frozen_plan_lines is not None else None
         if frozen_plan_lines is not None and frozen is None:
             raise Conflict('委外总单已不包含所选部件，请刷新后重试。')

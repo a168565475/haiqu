@@ -231,6 +231,8 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
             continue
         explicit_price_unit = 'price_unit' in entered
         bom_line = bom_lines[row['bom_line_id']]
+        if data['source_kind'] not in CUTTING_SOURCES:
+            snapshot['pieces_per_product'] = bom_line.pieces_per_product
         unit_area = (parse_unit_area((bom_line.raw_values or {}).get('coating_unit_area_sqm'))
                      if explicit_price_unit and data['source_kind'] not in CUTTING_SOURCES else None)
         if price_unit == PriceUnit.SQUARE_METER and unit_area is None:

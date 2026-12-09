@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { allocateTubeQuantity, groupPowderLines } from "@/utils/powderGroups"
+import { allocateTubeQuantity, groupPowderLines, powderPlanOverview } from '@/utils/powderGroups'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
 import { isAxiosError, isCancel } from 'axios'
 import { ElMessage } from 'element-plus'
@@ -59,7 +59,13 @@ const powderSourcesLoading = computed(() => powder.value && (changingPowderSourc
   const entries = editors.get(member.id)?.powderEntries
   return !entries || entries.length !== member.lines.length || entries.some(entry => entry.disabled)
 })))
-const powderSummary = computed(() => groupPowderLines(members.value.flatMap(m => m.lines), line => line))
+const powderDisplay = computed(() => powder.value && members.value.length ? { ...props.order, ...powderPlanOverview(members.value) } : undefined)
+const powderMemberDetails = ref<HTMLDetailsElement | null>(null)
+function showMemberEditors() {
+  if (!powderMemberDetails.value) return
+  powderMemberDetails.value.open = true
+  powderMemberDetails.value.scrollIntoView({ block: 'start' })
+}
 const powderMoves = computed(() => groupPowderLines(entryMembers.value.flatMap(m => editors.get(m.id)?.powderEntries || []),
   e => e.line, e => JSON.stringify([e.location, e.pool, e.step])).map(items => {
   const first = items[0]!
@@ -355,15 +361,14 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
     </section>
     <p v-else-if="!activeMember && loading" role="status">正在读取产品明细…</p>
     <template v-else-if="activeMember">
-      <section v-if="powder" class="panel">
-        <div class="section-heading"><h2>管材合计</h2>
-          <ElButton v-if="!warehouse && !readOnly && order.permissions.can_cancel" :disabled="loading || posting" @click="emit('cancel')">取消委外总单</ElButton>
-        </div>
-        <div class="powder-context"><span>生产任务单号 <strong>{{ order.task_number }}</strong></span><span>外发单号 {{ order.order_number }}</span></div>
-        <div class="tube-detail-table-wrap"><table class="tube-detail-table"><thead><tr><th>部位</th><th>规格 / 壁厚 / 下料长</th><th>喷塑颜色</th><th>加工厂</th><th>预计回货</th><th>计划支数</th><th>已发支数</th><th>已入支数</th></tr></thead>
-        <tbody><tr v-for="lines in powderSummary" :key="lines[0]!.id"><td>{{ lines[0]!.part_name }}</td><td>{{ lines[0]!.powder_specification || lines[0]!.specification }} / {{ lines[0]!.thickness }} / {{ lines[0]!.cutting_length_mm }} mm</td><td>{{ lines[0]!.spray_color }}</td><td>{{ lines[0]!.factory_name }}</td><td>{{ lines[0]!.expected_return_date }}</td><td>{{ lines.reduce((n,l) => n + Number(l.quantity),0) }}</td><td>{{ lines.reduce((n,l) => n + Number(l.dispatched_quantity || 0),0) }}</td><td>{{ lines.reduce((n,l) => n + Number(l.received_quantity || 0),0) }}</td></tr></tbody></table></div>
-      </section>
-      <details v-if="powder" class="powder-members">
+      <TubeOutsourcingPlanDetail v-if="powderDisplay" :order="powderDisplay" :status-label="powderDisplay.statusLabel" :warehouse="warehouse"
+        group-member read-only :blocked="Boolean(blocked || loading || posting)" @refresh="refresh">
+        <template #group-actions>
+          <ElButton v-if="!warehouse && !readOnly && members.some(member => member.permissions.can_edit_quantity)" :disabled="blocked || loading || posting" @click="showMemberEditors">编辑计划数量</ElButton>
+          <ElButton v-if="!warehouse && !readOnly && order.permissions.can_cancel" :disabled="blocked || loading || posting" @click="emit('cancel')">取消委外总单</ElButton>
+        </template>
+      </TubeOutsourcingPlanDetail>
+      <details v-if="powder" ref="powderMemberDetails" class="powder-members">
         <summary>各款明细（{{ members.length }} 款）</summary>
         <section v-for="member in members" :key="member.id" class="group-member" :aria-label="name(member.id)">
           <TubeOutsourcingPlanDetail :order="member" :warehouse="warehouse" group-member :read-only="readOnly"
@@ -455,7 +460,6 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
 </template>
 <style scoped>
 .sewing-group-detail { display: flex; flex-direction: column; gap: 14px; overflow: auto; min-height: 0; }
-.powder-context { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0 12px; color: var(--erp-color-text-secondary); }
 .powder-members > summary { cursor: pointer; font-weight: 600; }
 .powder-members .group-member { margin-top: 12px; }
 .sewing-group-detail > * { flex-shrink: 0; }

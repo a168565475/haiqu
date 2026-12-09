@@ -1,7 +1,8 @@
 """提示词（本项目自行撰写）。改动时同时改版本号，调用记录里会带上版本号。"""
 
 RESEARCH_VERSION = "research-1"
-FILL_VERSION = "fill-1"
+FILL_VERSION = "fill-2"
+TRANSLATE_VERSION = "translate-1"
 
 COMMON_RULES = """You work for an outdoor furniture manufacturer's export sales team.
 The EVIDENCE block contains material collected about a prospective buyer (website excerpts, notes from our sales team).
@@ -47,6 +48,7 @@ Blanks:
 - product_category: ONE product category they sell that we could supply, as a short lowercase English noun phrase that reads naturally after "you carry" (e.g. "aluminium garden lounge sets"). Must be supported by the evidence. Empty if the evidence does not show what they sell.
 - buyer_need: ONE thing that matters to them, as a short English phrase that reads naturally after "with a focus on" (e.g. "weather-resistant furniture for small balconies"). Must be supported by the evidence. Empty if not supported.
 - custom_paragraph: OPTIONAL. One or two plain sentences, written to them, referring to a specific fact from the evidence (a new collection, a recent project, their market). Empty if there is no specific fact worth mentioning.
+Also give a natural Simplified Chinese rendering of product_category, buyer_need and custom_paragraph (for our salesperson to review; it is not sent). Leave the Chinese empty when the English value is empty.
 Hard rules for every value: no prices, discounts or money amounts; no delivery time or lead time promises; no certifications or test standards; no claims like "best", "leading", "No.1"; no competitor names; no links, emails or phone numbers; English only."""
 
 FILL_SCHEMA = {
@@ -57,7 +59,24 @@ FILL_SCHEMA = {
         name: {"type": "object", "additionalProperties": False, "required": ["value", "evidence_ids"],
                "properties": {"value": {"type": "string"}, "evidence_ids": {"type": "array", "items": {"type": "string"}}}}
         for name in ("brand", "product_category", "buyer_need", "custom_paragraph")
-    } | {"notes_zh": {"type": "string", "description": "Simplified Chinese: why you chose these values, or why a blank is empty."}},
+    } | {
+        "product_category_zh": {"type": "string"},
+        "buyer_need_zh": {"type": "string"},
+        "custom_paragraph_zh": {"type": "string"},
+        "notes_zh": {"type": "string", "description": "Simplified Chinese: why you chose these values, or why a blank is empty."},
+    },
+}
+FILL_SCHEMA["required"] = FILL_SCHEMA["required"] + ["product_category_zh", "buyer_need_zh", "custom_paragraph_zh"]
+
+TRANSLATE_SYSTEM = """Translate a cold email template into natural Simplified Chinese so that a Chinese salesperson can review what it says.
+Keep every placeholder exactly as written, like {{brand}} or {{custom_paragraph}}: same spelling, same braces, same count, and keep {{custom_paragraph}} on its own line.
+Keep line breaks. Do not add or remove content."""
+
+TRANSLATE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["subject_zh", "body_zh"],
+    "properties": {"subject_zh": {"type": "string"}, "body_zh": {"type": "string"}},
 }
 
 

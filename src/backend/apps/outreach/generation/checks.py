@@ -26,6 +26,7 @@ COMPILED = [(re.compile(pattern, re.IGNORECASE), reason) for pattern, reason in 
 @dataclass
 class CheckedFill:
     values: dict[str, str]
+    values_zh: dict[str, str]  # 品类、需求、定制段落的中文（审核用，不发出去）
     evidence: dict[str, list[str]]  # 每个空引用的证据编号
     variant: str  # STANDARD / EXPLORATORY
     issues: list[str] = field(default_factory=list)  # 中文，给审核人看
@@ -99,13 +100,16 @@ def check_fill(raw: dict, evidence_items: list[EvidenceItem], *, company_name: s
         issues.append(f"品牌「{values['brand']}」在证据里找不到原文，用公司名代替。")
         values["brand"], refs["brand"] = company_name, []
 
+    values_zh = {name: (_clean(raw.get(f"{name}_zh", "")) if values[name] else "")
+                 for name in ("product_category", "buyer_need", "custom_paragraph")}
     variant = "STANDARD"
     if not values["product_category"] or not values["buyer_need"]:
         variant = "EXPLORATORY"
         issues.append("对方在卖什么或需求没有足够证据，用询问版。")
         values["product_category"], values["buyer_need"] = "", ""
+        values_zh["product_category"], values_zh["buyer_need"] = "", ""
         refs["product_category"], refs["buyer_need"] = [], []
-    return CheckedFill(values=values, evidence=refs, variant=variant, issues=issues, needs_attention=needs_attention)
+    return CheckedFill(values=values, values_zh=values_zh, evidence=refs, variant=variant, issues=issues, needs_attention=needs_attention)
 
 
 def first_name(full_name: str) -> str:

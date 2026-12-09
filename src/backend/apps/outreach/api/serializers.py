@@ -5,7 +5,7 @@ from apps.core.api.concurrency import etag_for_instance
 from apps.mailer.models import Mailbox, OutboundMessage, SendSettings, Suppression
 
 from .. import templates as template_rules
-from ..models import CompanyType, LeadCompany, LeadContact, LetterVariant, TemplateLetter, TemplateSet
+from ..models import CompanyType, Draft, LeadCompany, LeadContact, LetterVariant, Sequence, TemplateLetter, TemplateSet
 
 
 class OutreachOwnerSerializer(serializers.Serializer):
@@ -13,15 +13,31 @@ class OutreachOwnerSerializer(serializers.Serializer):
     display_name = serializers.CharField()
 
 
+class ContactSequenceSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    status = serializers.CharField()
+    status_label = serializers.CharField()
+    created_at = serializers.DateTimeField()
+
+
 class LeadContactSerializer(serializers.ModelSerializer):
     email_status_label = serializers.CharField(source="get_email_status_display", read_only=True)
+    sequence = serializers.SerializerMethodField()
 
     class Meta:
         model = LeadContact
         fields = [
             "id", "full_name", "title", "email", "email_status", "email_status_label", "phone",
-            "linkedin_url", "is_decision_maker", "language_code",
+            "linkedin_url", "is_decision_maker", "language_code", "sequence",
         ]
+
+    @extend_schema_field(ContactSequenceSerializer(allow_null=True))
+    def get_sequence(self, obj):
+        """最近一组开发信（审核页面入口）。"""
+        latest = obj.sequences.order_by("-created_at").first()
+        if latest is None:
+            return None
+        return {"id": latest.pk, "status": latest.status, "status_label": latest.get_status_display(), "created_at": latest.created_at}
 
 
 class LeadCompanyListSerializer(serializers.ModelSerializer):
@@ -391,3 +407,147 @@ class TemplateOptionsSerializer(serializers.Serializer):
 
 class TemplateOptionsResponseSerializer(serializers.Serializer):
     data = TemplateOptionsSerializer()
+
+
+# ---- 开发信序列（审核） ----
+class SequenceListSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source="contact.company.name")
+    company_id = serializers.UUIDField(source="contact.company_id")
+    contact_name = serializers.CharField(source="contact.full_name")
+    status_label = serializers.CharField(source="get_status_display")
+    owner_name = serializers.SerializerMethodField()
+    variant = serializers.SerializerMethodField()
+    needs_attention = serializers.SerializerMethodField()
+    step_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Sequence
+        fields = ["id", "company_id", "company_name", "contact_name", "to_email", "language_code", "status", "status_label",
+                  "stop_reason", "owner_name", "variant", "needs_attention", "step_count", "created_at", "started_at"]
+
+    @extend_schema_field(serializers.CharField())
+    def get_owner_name(self, obj):
+        return getattr(obj.owner_employee, "display_name", "") or ""
+
+    @extend_schema_field(serializers.ChoiceField(choices=["STANDARD", "EXPLORATORY"]))
+    def get_variant(self, obj):
+        return obj.generation.get("variant", "")
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_needs_attention(self, obj):
+        return bool(obj.generation.get("needs_attention"))
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_step_count(self, obj):
+        return len(obj.drafts.all())
+
+
+class SequenceDraftSerializer(serializers.ModelSerializer):
+    day_offset = serializers.SerializerMethodField()
+    message_status = serializers.SerializerMethodField()
+    message_status_label = serializers.SerializerMethodField()
+    message_id = serializers.UUIDField(source="outbound_message_id", allow_null=True)
+    sent_at = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Draft
+        fields = ["id", "step_number", "day_offset", "subject", "body", "subject_zh", "body_zh", "review_status",
+                  "scheduled_at", "message_id", "message_status", "message_status_label", "sent_at"]
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_day_offset(self, obj):
+        days = obj.sequence.template_set.day_offsets if obj.sequence.template_set_id else []
+        return days[obj.step_number - 1] if obj.step_number <= len(days) else 0
+
+    @extend_schema_field(serializers.CharField())
+    def get_message_status(self, obj):
+        return obj.outbound_message.status if obj.outbound_message_id else ""
+
+    @extend_schema_field(serializers.CharField())
+    def get_message_status_label(self, obj):
+        return obj.outbound_message.get_status_display() if obj.outbound_message_id else ""
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_sent_at(self, obj):
+        return obj.outbound_message.sent_at if obj.outbound_message_id else None
+
+
+class SequenceEvidenceSerializer(serializers.Serializer):
+    ref = serializers.CharField()
+    source = serializers.CharField()
+    url = serializers.CharField()
+    text = serializers.CharField()
+
+
+class SequenceDetailSerializer(SequenceListSerializer):
+    drafts = serializers.SerializerMethodField()
+    generation = serializers.JSONField()
+    research = serializers.SerializerMethodField()
+    evidence = serializers.SerializerMethodField()
+    mailbox = serializers.SerializerMethodField()
+    reply_to = serializers.SerializerMethodField()
+    template_version = serializers.CharField(source="template_set.version", allow_null=True)
+    reviewed_by_name = serializers.SerializerMethodField()
+
+    class Meta(SequenceListSerializer.Meta):
+        fields = SequenceListSerializer.Meta.fields + [
+            "drafts", "generation", "research", "evidence", "mailbox", "reply_to", "template_version",
+            "reviewed_by_name", "reviewed_at",
+        ]
+
+    @extend_schema_field(SequenceDraftSerializer(many=True))
+    def get_drafts(self, obj):
+        return SequenceDraftSerializer(sorted(obj.drafts.all(), key=lambda d: d.step_number), many=True).data
+
+    @extend_schema_field(serializers.JSONField())
+    def get_research(self, obj):
+        draft = next(iter(obj.drafts.all()), None)
+        research = draft.research if draft else None
+        if research is None:
+            return None
+        summary = research.summary
+        return {key: summary.get(key) for key in ("summary_zh", "business_type", "products", "buyer_needs", "brand", "notes_zh")} | {
+            "created_at": research.created_at, "model_name": research.model_name}
+
+    @extend_schema_field(SequenceEvidenceSerializer(many=True))
+    def get_evidence(self, obj):
+        from ..generation import evidence as evidence_mod
+
+        return [{"ref": item.ref, "source": item.source, "url": item.url, "text": item.text}
+                for item in evidence_mod.collect(obj.contact.company)]
+
+    @extend_schema_field(serializers.CharField())
+    def get_mailbox(self, obj):
+        return f"{obj.mailbox.display_name} <{obj.mailbox.email_address}>" if obj.mailbox_id else ""
+
+    @extend_schema_field(serializers.CharField())
+    def get_reply_to(self, obj):
+        return getattr(obj.owner_employee, "email", "") or ""
+
+    @extend_schema_field(serializers.CharField())
+    def get_reviewed_by_name(self, obj):
+        return getattr(obj.reviewed_by_employee, "display_name", "") or ""
+
+
+class SequenceResponseSerializer(serializers.Serializer):
+    data = SequenceDetailSerializer()
+
+
+class SequenceGenerateSerializer(serializers.Serializer):
+    contact_id = serializers.UUIDField()
+
+
+class SequenceValuesSerializer(serializers.Serializer):
+    brand = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    product_category = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    buyer_need = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    custom_paragraph = serializers.CharField(max_length=1000, required=False, allow_blank=True, trim_whitespace=False)
+    variant = serializers.ChoiceField(choices=["STANDARD", "EXPLORATORY"], required=False)
+
+
+class SequenceRegenerateSerializer(serializers.Serializer):
+    force_research = serializers.BooleanField(required=False, default=False)
+
+
+class SequenceNoteSerializer(serializers.Serializer):
+    note = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")

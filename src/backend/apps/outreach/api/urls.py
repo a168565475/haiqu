@@ -3,13 +3,14 @@ from rest_framework.routers import SimpleRouter
 
 from apps.mailer.views import unsubscribe_view
 
-from .views import AISettingsViewSet, LeadCompanyViewSet, OutboundMessageViewSet, SendSettingsViewSet, SuppressionViewSet, TemplateSetViewSet
+from .views import AISettingsViewSet, LeadCompanyViewSet, OutboundMessageViewSet, SendSettingsViewSet, SequenceViewSet, SuppressionViewSet, TemplateSetViewSet
 
 router = SimpleRouter()
 router.register("companies", LeadCompanyViewSet, basename="outreach-company")
 router.register("suppressions", SuppressionViewSet, basename="outreach-suppression")
 router.register("outbound-messages", OutboundMessageViewSet, basename="outreach-outbound")
 router.register("send-settings", SendSettingsViewSet, basename="outreach-send-settings")
+router.register("sequences", SequenceViewSet, basename="outreach-sequence")
 router.register("templates", TemplateSetViewSet, basename="outreach-template")
 router.register("ai-settings", AISettingsViewSet, basename="outreach-ai-settings")
 

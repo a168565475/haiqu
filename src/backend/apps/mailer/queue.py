@@ -19,12 +19,16 @@ from .credentials import CredentialError, decrypt_password
 from .models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 from .safety import OutboundBlocked
 from .send_window import next_window_start, recipient_timezone
+from .signals import message_finished
 from .transport.base import MailSender, OutboundEmail, SmtpEndpoint
 from .transport.registry import get_mail_sender
 
 LEASE = timedelta(minutes=5)
 RETRY_DELAYS = (timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2))
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
+
+
+FINAL_STATUSES = {OutboundStatus.SENT, OutboundStatus.BLOCKED, OutboundStatus.FAILED}
 
 
 def unsubscribe_url(message: OutboundMessage) -> str:
@@ -87,6 +91,7 @@ def _block(message: OutboundMessage, code: str, detail: str) -> None:
     message.error_code = code
     message.error_detail = detail
     message.save(update_fields=["status", "error_code", "error_detail", "updated_at"])
+    _notify_finished(message.pk, OutboundStatus.BLOCKED, code)
 
 
 def _postpone(message: OutboundMessage, until: datetime, code: str, detail: str) -> None:
@@ -173,11 +178,19 @@ def _endpoint(mailbox: Mailbox) -> SmtpEndpoint:
                         password=password, security=mailbox.smtp_security)
 
 
+def _notify_finished(message_id, status: str, error_code: str = "") -> None:
+    if status in FINAL_STATUSES:
+        transaction.on_commit(lambda: message_finished.send(
+            sender=OutboundMessage, message_id=message_id, status=status, error_code=error_code))
+
+
 def _finish(message: OutboundMessage, owner_id: UUID, now: datetime, **fields) -> None:
     # 只有仍持有租约的 worker 能写结果。
-    OutboundMessage.objects.filter(pk=message.pk, lease_owner=owner_id, status=OutboundStatus.SENDING).update(
+    updated = OutboundMessage.objects.filter(pk=message.pk, lease_owner=owner_id, status=OutboundStatus.SENDING).update(
         lease_owner=None, lease_expires_at=None, updated_at=now, **fields,
     )
+    if updated and "status" in fields:
+        _notify_finished(message.pk, fields["status"], fields.get("error_code", ""))
 
 
 def process_next(owner_id: UUID, sender: MailSender | None = None, now: datetime | None = None) -> bool:

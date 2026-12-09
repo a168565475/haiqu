@@ -5,3 +5,14 @@ class OutreachConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "apps.outreach"
     verbose_name = "获客开发信"
+
+    def ready(self):
+        from django.db.models.signals import post_save
+
+        from apps.mailer.models import Suppression
+        from apps.mailer.signals import message_finished
+
+        from . import sequences
+
+        message_finished.connect(sequences.on_message_finished, dispatch_uid="outreach_sequence_message_finished")
+        post_save.connect(sequences.on_suppression_saved, sender=Suppression, dispatch_uid="outreach_sequence_suppressed")

@@ -62,6 +62,8 @@ const SuppressionListView = () => import('@/views/outreach/SuppressionListView.v
 const OutboundMessageListView = () => import('@/views/outreach/OutboundMessageListView.vue')
 const SendSettingsView = () => import('@/views/outreach/SendSettingsView.vue')
 const AiSettingsView = () => import('@/views/outreach/AiSettingsView.vue')
+const SequenceListView = () => import('@/views/outreach/SequenceListView.vue')
+const SequenceReviewView = () => import('@/views/outreach/SequenceReviewView.vue')
 const TemplateListView = () => import('@/views/outreach/TemplateListView.vue')
 const TemplateEditorView = () => import('@/views/outreach/TemplateEditorView.vue')
 const ComplaintDetailView = () => import('@/views/complaints/ComplaintDetailView.vue')
@@ -511,6 +513,18 @@ export const router = createRouter({
       name: 'outreach-suppressions',
       component: SuppressionListView,
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-suppressions', headerTitle: '禁止发送名单', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/sequences',
+      name: 'outreach-sequences',
+      component: SequenceListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-sequences', headerTitle: '开发信审核', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/sequences/:id',
+      name: 'outreach-sequence-review',
+      component: SequenceReviewView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-sequences', headerTitle: '审核开发信', pageWidth: 'fluid' },
     },
     {
       path: '/outreach/templates',

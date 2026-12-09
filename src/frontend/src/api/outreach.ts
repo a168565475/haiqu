@@ -22,6 +22,9 @@ import type {
   AiSettingsInput,
   AiSettingsPage,
   SendSettingsPage,
+  SequenceDetail,
+  SequenceSummary,
+  SequenceValuesInput,
   Suppression,
   SuppressionInput,
   Versioned,
@@ -187,4 +190,31 @@ export function outreachDate(value?: string | null): string {
   if (!value) return '—'
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('zh-CN', { hour12: false }).replaceAll('/', '-')
+}
+
+// ---- 开发信序列（审核） ----
+const sequenceUrl = (id: string) => `${base}/sequences/${encodeURIComponent(id)}/`
+
+export async function fetchSequences(params: OutreachQuery & { status?: string }): Promise<OutreachPage<SequenceSummary>> {
+  return (await apiClient.get<OutreachPage<SequenceSummary>>(`${base}/sequences/`, { params })).data
+}
+
+export async function fetchSequence(id: string): Promise<Versioned<SequenceDetail>> {
+  return versioned(await apiClient.get<ApiDataResponse<SequenceDetail>>(sequenceUrl(id)))
+}
+
+export async function generateSequence(contactId: string): Promise<Versioned<SequenceDetail>> {
+  // 要调两次 AI，可能要一两分钟
+  return versioned(await apiClient.post<ApiDataResponse<SequenceDetail>>(`${base}/sequences/generate/`, { contact_id: contactId }, { timeout: 300000 }))
+}
+
+export async function updateSequenceValues(id: string, payload: SequenceValuesInput, etag: string): Promise<Versioned<SequenceDetail>> {
+  return versioned(await apiClient.patch<ApiDataResponse<SequenceDetail>>(`${sequenceUrl(id)}values/`, payload, { headers: { 'If-Match': etag }, timeout: 120000 }))
+}
+
+export async function sequenceAction(
+  id: string, action: 'approve' | 'discard' | 'stop' | 'regenerate', etag: string, payload: Record<string, unknown> = {},
+): Promise<Versioned<SequenceDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<SequenceDetail>>(
+    `${sequenceUrl(id)}${action}/`, payload, { headers: { 'If-Match': etag }, timeout: action === 'regenerate' ? 300000 : undefined }))
 }

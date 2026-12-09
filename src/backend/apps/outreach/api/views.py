@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from django.conf import settings
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
@@ -19,9 +19,17 @@ from apps.mailer import services as mailer_services
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services
+from .. import sequences as sequence_services
 from .. import templates as template_rules
-from ..models import CompanyType, LeadCompany, LeadGrade, LeadStatus, TemplateSet
+from ..models import CompanyType, LeadCompany, LeadContact, LeadGrade, LeadStatus, Sequence, TemplateSet
 from .serializers import (
+    SequenceDetailSerializer,
+    SequenceGenerateSerializer,
+    SequenceListSerializer,
+    SequenceNoteSerializer,
+    SequenceRegenerateSerializer,
+    SequenceResponseSerializer,
+    SequenceValuesSerializer,
     TemplateCopySerializer,
     TemplateLetterWriteSerializer,
     TemplateOptionsResponseSerializer,
@@ -467,3 +475,116 @@ class TemplateSetViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
         template_set = self._locked_target(request)
         services.deactivate_template_set(template_set=template_set)
         return self._detail(template_set.pk)
+
+
+class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """开发信审核：生成、查看、改填空、退回重写、放弃、通过（排进发送队列）、停止。
+
+    业务员只能看和审核自己的；有「查看和审核所有业务员的开发信」权限的人（主管）能看所有人的。
+    """
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "outreach.view_sequence",
+        "retrieve": "outreach.view_sequence",
+        "generate": "outreach.add_sequence",
+        "update_values": "outreach.change_sequence",
+        "regenerate": "outreach.change_sequence",
+        "approve": "outreach.change_sequence",
+        "discard": "outreach.change_sequence",
+        "stop": "outreach.change_sequence",
+    }
+    lookup_value_regex = UUID_URL_REGEX
+    queryset = Sequence.objects.none()
+    http_method_names = ["get", "post", "patch", "head", "options"]
+
+    def get_queryset(self):
+        queryset = (Sequence.objects.select_related("contact__company", "owner_employee", "mailbox", "template_set",
+                                                    "reviewed_by_employee")
+                    .prefetch_related("drafts__outbound_message", "drafts__research").order_by("-created_at"))
+        if not self.request.user.has_perm("outreach.review_all_sequences"):
+            queryset = queryset.filter(owner_employee=self.request.employee)
+        status_filter = self.request.query_params.get("status", "")
+        if self.action == "list" and status_filter:
+            queryset = queryset.filter(status__in=status_filter.split(","))
+        keyword = self.request.query_params.get("q", "").strip()
+        if self.action == "list" and keyword:
+            queryset = queryset.filter(Q(to_email__icontains=keyword) | Q(contact__company__name__icontains=keyword)
+                                       | Q(contact__full_name__icontains=keyword))
+        return queryset
+
+    def get_serializer_class(self):
+        return SequenceListSerializer if self.action == "list" else SequenceDetailSerializer
+
+    def _detail(self, pk, response_status=status.HTTP_200_OK):
+        sequence = self.get_queryset().get(pk=pk)
+        return _versioned(SequenceDetailSerializer(sequence).data, sequence, response_status)
+
+    def _target(self, request):
+        sequence = self.get_object()
+        require_matching_etag(request, sequence)
+        return sequence
+
+    @extend_schema(responses=SequenceResponseSerializer)
+    def retrieve(self, request, *args, **kwargs):
+        return self._detail(self.get_object().pk)
+
+    @extend_schema(request=SequenceGenerateSerializer, responses=SequenceResponseSerializer)
+    @action(detail=False, methods=["post"])
+    def generate(self, request):
+        serializer = SequenceGenerateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        contact = LeadContact.objects.select_related("company").filter(pk=serializer.validated_data["contact_id"]).first()
+        if contact is None:
+            raise NotFound()
+        owner = contact.company.owner_employee
+        if owner and owner != request.employee and not request.user.has_perm("outreach.review_all_sequences"):
+            raise ValidationError({"detail": ["这家公司归其他业务员负责，你不能给它生成开发信。"]})
+        sequence = sequence_services.generate_sequence(contact=contact, actor_employee=request.employee)
+        return self._detail(sequence.pk, status.HTTP_201_CREATED)
+
+    @extend_schema(request=SequenceValuesSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["patch"], url_path="values")
+    def update_values(self, request, pk=None):
+        sequence = self._target(request)
+        serializer = SequenceValuesSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        sequence_services.update_values(sequence=sequence, data=serializer.validated_data, actor_employee=request.employee)
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=SequenceRegenerateSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def regenerate(self, request, pk=None):
+        sequence = self._target(request)
+        serializer = SequenceRegenerateSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        sequence_services.regenerate(sequence=sequence, actor_employee=request.employee, **serializer.validated_data)
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=None, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        sequence = self._target(request)
+        sequence_services.approve(sequence=sequence, actor_employee=request.employee)
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=SequenceNoteSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def discard(self, request, pk=None):
+        sequence = self._target(request)
+        serializer = SequenceNoteSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        sequence_services.discard(sequence=sequence, actor_employee=request.employee, note=serializer.validated_data["note"])
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=SequenceNoteSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def stop(self, request, pk=None):
+        sequence = self._target(request)
+        serializer = SequenceNoteSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        note = serializer.validated_data["note"]
+        sequence_services.stop(sequence=sequence, reason=f"人工停止{('：' + note) if note else ''}")
+        return self._detail(sequence.pk)

@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 
 import {
-  createLeadCompany, fetchLeadCompanies, fetchLeadCompany, fetchLeadCompanyOptions, outreachDate, outreachErrorMessage,
+  createLeadCompany, fetchLeadCompanies, fetchLeadCompany, fetchLeadCompanyOptions, generateSequence, outreachDate, outreachErrorMessage,
 } from '@/api/outreach'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import { useOutreachList } from '@/composables/useOutreachList'
 import { useAuthStore } from '@/stores/auth'
-import type { LeadCompany, LeadCompanyDetail, LeadCompanyOptions } from '@/types/outreach'
+import type { LeadCompany, LeadCompanyDetail, LeadCompanyOptions, OutreachContact } from '@/types/outreach'
 
+const router = useRouter()
 const authStore = useAuthStore()
 const canView = computed(() => authStore.hasPermission('outreach.view_leadcompany'))
 const canCreate = computed(() => authStore.hasPermission('outreach.add_leadcompany'))
@@ -25,6 +27,26 @@ const detail = ref<LeadCompanyDetail | null>(null)
 const createVisible = ref(false)
 const saving = ref(false)
 const form = reactive({ name: '', website_url: '', country_code: '', company_type: '', notes: '', full_name: '', title: '', email: '' })
+
+const canGenerate = computed(() => authStore.hasPermission('outreach.add_sequence'))
+const generatingId = ref('')
+
+function openSequence(id: string) {
+  void router.push({ name: 'outreach-sequence-review', params: { id } })
+}
+
+async function generate(contact: OutreachContact) {
+  generatingId.value = contact.id
+  try {
+    const result = await generateSequence(contact.id)
+    ElMessage.success('已生成，去审核')
+    openSequence(result.data.id)
+  } catch (error) {
+    ElMessage({ type: 'error', message: outreachErrorMessage(error), duration: 8000, showClose: true })
+  } finally {
+    generatingId.value = ''
+  }
+}
 
 async function openDetail(row: LeadCompany) {
   detailVisible.value = true
@@ -118,7 +140,7 @@ onMounted(async () => {
         </footer>
       </section>
 
-      <AppWindowDialog v-model="detailVisible" :title="detail?.name || '线索公司'" :width="640">
+      <AppWindowDialog v-model="detailVisible" :title="detail?.name || '线索公司'" :width="760">
         <div v-loading="detailLoading">
           <template v-if="detail">
             <el-descriptions :column="2" border>
@@ -135,7 +157,16 @@ onMounted(async () => {
               <el-table-column label="职位" prop="title" min-width="100" />
               <el-table-column label="邮箱" prop="email" min-width="180" show-overflow-tooltip />
               <el-table-column label="邮箱状态" prop="email_status_label" width="90" />
+              <el-table-column label="开发信" min-width="150">
+                <template #default="{ row }">
+                  <el-button v-if="row.sequence" link type="primary" @click="openSequence(row.sequence.id)">{{ row.sequence.status_label }}</el-button>
+                  <el-button v-if="canGenerate && row.email && (!row.sequence || ['COMPLETED', 'STOPPED'].includes(row.sequence.status))"
+                    link type="primary" :loading="generatingId === row.id" :disabled="!!generatingId" @click="generate(row)">生成开发信</el-button>
+                  <span v-if="!row.sequence && !(canGenerate && row.email)" class="muted">—</span>
+                </template>
+              </el-table-column>
             </el-table>
+            <p v-if="generatingId" class="generating">AI 正在研究这家公司并填写开发信，大约需要半分钟到一分钟，请不要关闭…</p>
           </template>
         </div>
       </AppWindowDialog>
@@ -169,4 +200,6 @@ onMounted(async () => {
   .code-link:hover { text-decoration: underline; }
 }
 .section-title { margin: 20px 0 10px; font-size: 15px; }
+.generating { margin: 10px 0 0; font-size: 13px; color: var(--el-color-primary); }
+.muted { color: var(--erp-color-text-secondary); }
 </style>

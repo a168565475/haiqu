@@ -238,6 +238,10 @@ class TemplateLetter(TimeStampedModel):
     subject = models.CharField(max_length=250)
     body = models.TextField()
     emphasis = models.JSONField(default=list, blank=True)
+    # 中文对照（只给审核人看，不发出去）：AI 翻译一次后缓存；原文变了（source_hash 不同）就重新翻译。
+    subject_zh = models.CharField(max_length=250, blank=True)
+    body_zh = models.TextField(blank=True)
+    zh_source_hash = models.CharField(max_length=32, blank=True)
     approved_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
     )
@@ -292,9 +296,16 @@ class Sequence(TimeStampedModel):
     started_at = models.DateTimeField(null=True, blank=True)
     source_system = models.CharField(max_length=50, blank=True)
     external_id = models.CharField(max_length=150, blank=True)
+    # 生成过程：填空值、中文值、引用的证据、用标准版还是询问版、检查发现的问题、AI 说明（审核页面展示）。
+    generation = models.JSONField(default=dict, blank=True)
+    reviewed_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "outreach_sequence"
+        permissions = [("review_all_sequences", "查看和审核所有业务员的开发信")]
         constraints = [
             *source_pair_constraints("outreach_sequence"),
             models.CheckConstraint(condition=Q(status__in=SequenceStatus.values), name="outreach_sequence_status_valid"),

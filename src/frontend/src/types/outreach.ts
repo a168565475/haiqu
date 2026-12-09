@@ -16,6 +16,7 @@ export interface OutreachContact {
   linkedin_url: string
   is_decision_maker: boolean
   language_code: string
+  sequence: ContactSequence | null
 }
 
 export interface LeadCompany {
@@ -281,3 +282,96 @@ export interface TemplateLetterInput {
   subject: string
   body: string
 }
+
+// ---- 开发信序列（审核） ----
+export type SequenceStatus = 'DRAFTING' | 'PENDING_REVIEW' | 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'STOPPED' | 'LEGACY_ACTIVE'
+export type LetterVariant = 'STANDARD' | 'EXPLORATORY'
+
+export interface ContactSequence {
+  id: string
+  status: SequenceStatus
+  status_label: string
+  created_at: string
+}
+
+export interface SequenceSummary {
+  id: string
+  company_id: string
+  company_name: string
+  contact_name: string
+  to_email: string
+  language_code: string
+  status: SequenceStatus
+  status_label: string
+  stop_reason: string
+  owner_name: string
+  variant: LetterVariant | ''
+  needs_attention: boolean
+  step_count: number
+  created_at: string
+  started_at: string | null
+}
+
+export interface SequenceDraft {
+  id: string
+  step_number: number
+  day_offset: number
+  subject: string
+  body: string
+  subject_zh: string
+  body_zh: string
+  review_status: string
+  scheduled_at: string | null
+  message_id: string | null
+  message_status: string
+  message_status_label: string
+  sent_at: string | null
+}
+
+export type SequenceValueName = 'brand' | 'product_category' | 'buyer_need' | 'custom_paragraph'
+
+export interface SequenceGeneration {
+  values: Record<string, string>
+  values_zh: Record<string, string>
+  evidence_refs: Record<string, string[]>
+  variant: LetterVariant
+  issues: string[]
+  warnings: string[]
+  needs_attention: boolean
+  notes_zh: string
+  template_version: string
+  language: string
+  edited_by_reviewer: string[]
+}
+
+export interface SequenceResearch {
+  summary_zh: string
+  business_type: string
+  products: { name: string; evidence_ids: string[] }[]
+  buyer_needs: { need: string; evidence_ids: string[] }[]
+  brand: { value: string; evidence_ids: string[] } | null
+  notes_zh: string
+  created_at: string
+  model_name: string
+}
+
+export interface SequenceEvidence {
+  ref: string
+  source: string
+  url: string
+  text: string
+}
+
+export interface SequenceDetail extends SequenceSummary {
+  drafts: SequenceDraft[]
+  generation: SequenceGeneration
+  research: SequenceResearch | null
+  evidence: SequenceEvidence[]
+  mailbox: string
+  reply_to: string
+  template_version: string | null
+  reviewed_by_name: string
+  reviewed_at: string | null
+}
+
+export type SequenceValuesInput = Partial<Record<SequenceValueName, string>> & { variant?: LetterVariant }

@@ -18,7 +18,8 @@ def item(ref, text):
 def fill(brand="Nordic Patio", product="aluminium bistro sets", need="furniture for small city balconies", paragraph="", refs=("E1",)):
     entry = lambda value: {"value": value, "evidence_ids": list(refs)}
     return {"brand": entry(brand), "product_category": entry(product), "buyer_need": entry(need),
-            "custom_paragraph": entry(paragraph), "notes_zh": ""}
+            "custom_paragraph": entry(paragraph), "notes_zh": "",
+            "product_category_zh": "", "buyer_need_zh": "", "custom_paragraph_zh": ""}
 
 
 class CheckTests(SimpleTestCase):

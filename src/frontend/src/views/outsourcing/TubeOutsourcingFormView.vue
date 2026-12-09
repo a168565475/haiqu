@@ -62,6 +62,7 @@ const dialog = ref<'' | 'change' | 'removeProducts' | 'confirm'>('')
 const pendingChange = ref<{ kind: ChangeKind; value: string } | null>(null)
 const pending = ref<TubePendingOrderInput | null>(null), storageError = ref(false)
 const planMode = computed(() => !pending.value || pending.value.is_plan === true)
+const sewingPlan = computed(() => sewingEntry && planMode.value && !printPieces.value)
 const pendingScope = printEntry ? ':cut-piece-printing' : cutting ? ':cutting' : ''
 const owned = useIdentityOwnedStorage({ storage: 'local', key: uid => `tube-outsourcing-pending:v1:${uid}${pendingScope}`, legacyKeys: [`tube-outsourcing-pending:v1:unknown${pendingScope}`] })
 const identityBlocked = computed(() => !owned.isCurrent())
@@ -144,13 +145,23 @@ const factories = computed(() => productFactories(context.value))
 const internalPart = (row: Entry, sourceContext = context.value) => Boolean(row.factoryId && row.factoryId === sourceContext?.internal_sewing_factory_id)
 function selectPartFactory(row: Entry, id: string, sourceContext = context.value) {
   row.factoryId = id
-  if (internalPart(row, sourceContext)) row.quantity = row.order_required
+  if (internalPart(row, sourceContext) && row.omittedQuantity === undefined) row.quantity = row.order_required
 }
 function changeQuantity(row: Entry, value: string, sourceContext: TubeSourceContext | null) {
   const entering = !(Number(row.quantity) > 0) && Number(value) > 0
+  delete row.omittedQuantity
   row.quantity = value
   if (entering && !row.factoryId && sourceContext?.factories.some(factory => factory.id === defaultFactory.value)) {
     selectPartFactory(row, defaultFactory.value, sourceContext)
+  }
+}
+function selectSewingPart(row: Entry, selected: boolean, sourceContext: TubeSourceContext | null) {
+  if (selected) {
+    const quantity = internalPart(row, sourceContext) ? row.order_required : row.omittedQuantity ?? row.order_required
+    changeQuantity(row, quantity, sourceContext)
+  } else {
+    row.omittedQuantity = row.quantity
+    row.quantity = ''
   }
 }
 
@@ -497,7 +508,7 @@ function planRows(result: TubeSourceContext, previousRows: Entry[], storedLines?
     const stored = saved.get(row.component_identity)
     const quantity = result.screen_print_pieces ? (old?.quantity && !row.blockers.length ? row.order_required : '')
       : old?.quantity ?? (planMode.value ? row.order_required : '')
-    const entry: Entry = { ...row, quantity: stored?.quantity ?? (storedLines ? '' : quantity),
+    const entry: Entry = { ...row, quantity: stored?.quantity ?? (storedLines ? '' : quantity), omittedQuantity: old?.omittedQuantity,
       factoryId: stored?.factory_id ?? old?.factoryId ?? '', returnDate: stored?.expected_return_date ?? old?.returnDate ?? null,
       unitPrice: stored ? stored.unit_price ?? '' : old?.unitPrice ?? '',
       priceUnit: stored ? stored.price_unit || 'PIECE' : old?.priceUnit || (cutting ? 'PIECE' : 'SQUARE_METER') }
@@ -633,7 +644,7 @@ function selectProducts(value: string[]) {
   else void applyProductSelection(ids)
 }
 function rowEdited(row: Entry) {
-  return row.factoryId || row.returnDate !== null || row.unitPrice.trim() || (row.quantity.trim() && (printPieces.value || !planMode.value || row.quantity !== row.order_required))
+  return row.omittedQuantity !== undefined || row.factoryId || row.returnDate !== null || row.unitPrice.trim() || (row.quantity.trim() && (printPieces.value || !planMode.value || row.quantity !== row.order_required))
 }
 async function applyChange() {
   const change = pendingChange.value
@@ -667,7 +678,7 @@ function validateActiveProduct(): boolean {
   if (!context.value?.ready || !product.value) { warn(context.value?.blockers.join('；') || emptyMessage.value); return false }
   if (!planMode.value && !direct.value && (!warehouseId.value || !zoneId.value)) { warn('请选择来源仓库和库区。'); return false }
   for (const row of rows.value) {
-    if (printPieces.value && !row.quantity) continue
+    if ((printPieces.value && !row.quantity) || row.omittedQuantity !== undefined) continue
     const issue = planMode.value
       ? row.quantity.trim() && wholeTubeQuantity(row.quantity) === null ? `${row.part_name}：计划数量须为非负整数。` : row.blockers.join('；')
       : tubeQuantityError(row.quantity, row, source.value === 'RAW_PIPE', rowUnit(row))
@@ -692,7 +703,7 @@ function validate(): boolean {
     const label = group.product?.label || '所选产品'
     let issue = productSourceErrors.value.get(group.id)?.message || (!draft ? '正在加载计划明细' : !draft.context.ready ? draft.context.blockers.join('；') || '当前 BOM 不可用' : '')
     if (draft && !issue) {
-      if (!printEntry && !draft.rows.some(row => (wholeTubeQuantity(row.quantity) || 0) > 0)) issue = '请至少填写一个部位的计划数量'
+      if (!printEntry && !draft.rows.some(row => (wholeTubeQuantity(row.quantity) || 0) > 0 || row.omittedQuantity !== undefined)) issue = '请至少填写一个部位的计划数量'
       for (const row of draft.rows) {
         if (!row.quantity.trim()) continue
         const qty = wholeTubeQuantity(row.quantity)
@@ -705,7 +716,7 @@ function validate(): boolean {
     }
     if (issue) { warn(`${label}：${issue}`); return false }
   }
-  if (!preparedGroups.value.length) { warn('请先选择需要丝印的裁片。'); return false }
+  if (!preparedGroups.value.length) { warn(sewingPlan.value ? '请至少勾选一个车缝部位。' : '请先选择需要丝印的裁片。'); return false }
   return true
 }
 function checkDispatch() { if (!locked.value && validate()) dialog.value = 'confirm' }
@@ -1060,7 +1071,12 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
           <template v-else-if="column.key === 'unit'">{{ rowUnit(row) }}</template>
           <template v-else-if="mixedBomFormats && !group.context?.part_flow && column.sourceField">{{ legacySourceText(row, column.sourceField) }}</template>
           <ComponentSourceMaterials v-else-if="column.sourceField" :sources="row.component_source_materials" :field="column.sourceField" />
-          <template v-else-if="column.key === 'part_name'"><ProcessingMaterialDetails :materials="fabric?.materials || row" :alternatives="fabric?.rows"><span class="cell-text">{{ row.part_name }}</span></ProcessingMaterialDetails></template>
+          <template v-else-if="column.key === 'part_name'">
+            <input v-if="sewingPlan" type="checkbox" class="sewing-part-check" :aria-label="`选择${row.part_name}车缝`"
+              :checked="(fabric?.quantity ?? Number(row.quantity)) > 0" :disabled="rowDisabled(row, group) || !(fabric?.demand ?? Number(row.order_required))"
+              @change="(fabric?.members || [{ row, group }]).forEach(m => selectSewingPart(m.row, ($event.target as HTMLInputElement).checked, m.group.context))" />
+            <ProcessingMaterialDetails :materials="fabric?.materials || row" :alternatives="fabric?.rows"><span class="cell-text">{{ row.part_name }}</span></ProcessingMaterialDetails>
+          </template>
           <span v-else class="cell-text" :title="cellText(row, column.key)">{{ cellText(row, column.key) }}</span>
         </td></tr>
         <tr v-if="!group.loadError && combined && !group.rows.length"><td>{{ group.label }}</td><td :colspan="columns.length - 1" class="empty-cell">{{ !group.context ? '正在加载 BOM…' : group.context.blockers.join('；') || '暂无可外发部位' }}</td></tr>
@@ -1152,6 +1168,7 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
 </template>
 
 <style scoped>
+.sewing-part-check { margin: 0 6px 0 0; vertical-align: middle; }
 .print-piece-options { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .print-piece-options label { cursor: pointer; white-space: normal; }
 .fabric-confirm-product { display: flex; align-items: center; gap: 6px; }

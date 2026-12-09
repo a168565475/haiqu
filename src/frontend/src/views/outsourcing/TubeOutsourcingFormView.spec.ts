@@ -740,7 +740,7 @@ describe('原管材表单复用裁片模式', () => {
     task.products = colors.map((color, i) => ({
       ...task.products[0]!, id: 'p' + i, schedule_product_id: 's' + i, product_color_display: color,
       product_name: '行军床', item_number: 'XY-205', product_number: 'CP-' + i,
-      specification_display: '190×63×42', material: '钢架', quantity: String(counts[i]), line_number: i + 1,
+      specification_display: '190×63×42', material: i === 0 ? '涤纶布+钢管' : '涤纶布+管材', quantity: String(counts[i]), line_number: i + 1,
     }))
     function sourceFor(id: string): TubeSourceContext {
       const i = Number(id.slice(1))
@@ -866,6 +866,43 @@ describe('原管材表单复用裁片模式', () => {
           quantity: String(!printing && i === 1 ? 145 : count), unit_price: '0.8', factory_id: 'factory', expected_return_date: '2099-10-14' }),
       ]))
     } finally { routing.name = ''; wrapper.unmount() }
+  })
+
+  it('车缝按部位一次排除或恢复所有颜色，保存只含选中的部位', async () => {
+    const config = threeColorOptions()
+    const products = config.tasks[0]!.products.slice(0, 2)
+    config.tasks[0]!.products = products
+    vi.mocked(api.fetchTubeOptions).mockResolvedValue(config)
+    vi.mocked(api.fetchTubeSource).mockImplementation(async ({ schedule_product_id: id }) => {
+      const source = sewingContext(id!)
+      source.rows = ['床面', '外袋'].map(name => ({ ...source.rows[0]!, part_name: name,
+        component_identity: id + name, fabric_plan_part_key: name }))
+      return source
+    })
+    const { wrapper, vm } = await mountPage(true)
+    try {
+      wrapper.get('label[title="产品"]').getComponent(ElSelect).vm.$emit('update:modelValue', products.map(p => p.id))
+      await flushPromises()
+      wrapper.get('label[title="统一加工厂"]').getComponent(ElSelect).vm.$emit('update:modelValue', 'factory')
+      const check = (part: string) => wrapper.get<HTMLInputElement>(`input[aria-label="选择${part}车缝"]`)
+      expect(wrapper.findAll('#tube-items input[type="checkbox"]')).toHaveLength(2)
+      expect(check('外袋').element.checked).toBe(true)
+      await wrapper.get('input[aria-label="床面加工单价"]').setValue('0.85')
+      await check('外袋').setValue(false)
+      await check('床面').setValue(false)
+      vm.checkDispatch()
+      await flushPromises()
+      expect(wrapper.find('.confirm-table').exists()).toBe(false)
+      await check('床面').setValue(true)
+      expect(check('外袋').element.checked).toBe(false)
+      vm.checkDispatch()
+      await flushPromises()
+      expect(wrapper.findAll('.confirm-table tbody tr')).toHaveLength(1)
+      expect(wrapper.get('.confirm-table').text()).toContain('20 个')
+      await vm.save()
+      expect(vi.mocked(api.createTubeOrder).mock.calls[0]![0].products?.map(p => p.lines)).toEqual(
+        products.map(p => [expect.objectContaining({ component_identity: p.schedule_product_id + '床面', quantity: '10', unit_price: '0.85' })]))
+    } finally { wrapper.unmount() }
   })
 
   it('不同单价、日期或厂家保留原行，同一 BOM 内重复部位也不猜配', () => {

@@ -4,6 +4,7 @@ import { outsourcingLineAmount, outsourcingPriceError, sumOutsourcingAmounts } f
 
 export interface PlanEntry extends TubeSourceRow {
   quantity: string
+  omittedQuantity?: string
   factoryId: string
   returnDate: string | null
   priceUnit: OutsourcingPriceUnit
@@ -41,7 +42,7 @@ function groupKey({ row, group }: Member, defaultDate: string) {
   const { product, context } = group
   if (!row.fabric_plan_part_key || !product?.product_color_display || !context?.ready || group.loadError || row.blockers.length) return
   return JSON.stringify([row.fabric_plan_part_key, product.item_number || product.product_number, product.product_name,
-    product.specification_display || product.specification, product.material, product.unit, row.unit,
+    product.specification_display || product.specification, product.unit, row.unit,
     fabricUnitUse(row, product), context.source_kind, context.fees_deferred,
     context.internal_sewing_factory_id, group.factories.map(factory => factory.id).sort(),
     row.factoryId, row.returnDate ?? defaultDate, row.priceUnit,

@@ -5,7 +5,8 @@ const training = typeof window === 'undefined' ? undefined
 
 function resolveApiBaseUrl(): string {
   if (training) return window.location.origin
-  const configuredUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+  const configuredUrl = import.meta.env.VITE_API_BASE_URL
+    || (import.meta.env.DEV ? 'http://localhost:8000' : 'same-origin')
 
   if (configuredUrl === 'same-origin' && typeof window !== 'undefined') {
     return window.location.origin

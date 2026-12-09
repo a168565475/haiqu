@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import ScheduleTaskPlanDates from './ScheduleTaskPlanDates.vue'
+import SchedulePlanFields from './SchedulePlanFields.vue'
+import { planValidationMessage, productPlan, scheduleWriteItem } from './productPlan'
 import ProtectedImage from '@/components/common/ProtectedImage.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { AxiosError } from 'axios'
@@ -9,18 +10,12 @@ import { useRouter } from 'vue-router'
 import { createSchedule, fetchScheduleOptions, fetchTaskCandidate, scheduleProductImageUrl } from '@/api/productionScheduling'
 import productImagePlaceholder from '@/assets/productionScheduling/product-image-placeholder.png'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
-import BatchScheduleFillDialog from '@/components/productionScheduling/BatchScheduleFillDialog.vue'
 import type { ProductionTask } from '@/types/productionTask'
 import type { ScheduleCraftOption, ScheduleTaskCandidate, ScheduleTaskProduct, ScheduleWriteItem } from '@/types/productionScheduling'
 
-interface ProductDraft extends ScheduleWriteItem {
+interface ProductDraft extends Pick<ScheduleWriteItem, 'product_line_id' | 'planned_quantity'> {
   selected: boolean
   product: ScheduleTaskProduct
-}
-
-type BatchFillValue = Partial<ScheduleWriteItem> & {
-  internal_craft_ids?: string[]
-  external_craft_ids?: string[]
 }
 
 const props = defineProps<{
@@ -41,7 +36,7 @@ const candidate = ref<ScheduleTaskCandidate | null>(null)
 const crafts = ref<ScheduleCraftOption[]>([])
 const activeProductId = ref('')
 const drafts = reactive<ProductDraft[]>([])
-const batchVisible = ref(false)
+const sharedPlan = ref(productPlan())
 const clientRequestId = ref('')
 let loadRequest = 0
 
@@ -52,8 +47,6 @@ const activeDraft = computed(() => (
   || drafts[0]
   || null
 ))
-const internalCrafts = computed(() => crafts.value.filter(item => item.craft_type === 'INTERNAL'))
-const externalCrafts = computed(() => crafts.value.filter(item => item.craft_type === 'EXTERNAL'))
 const verifiedBomCount = computed(() => drafts.filter(item => item.product.bom_status === 'VERIFIED').length)
 const bomSummary = computed(() => {
   if (!drafts.length) return '未建立'
@@ -85,11 +78,6 @@ function blankDraft(product: ScheduleTaskProduct): ProductDraft {
   return {
     product_line_id: product.id,
     planned_quantity: product.quantity,
-    material_inbound_date: '',
-    metal_return_date: '',
-    sewing_return_date: '',
-    finished_inbound_date: '',
-    craft_ids: [],
     selected: product.bom_status === 'VERIFIED',
     product,
   }
@@ -103,6 +91,7 @@ async function loadDialog() {
   errorMessage.value = ''
   candidate.value = null
   drafts.splice(0)
+  sharedPlan.value = productPlan()
   activeProductId.value = ''
   clientRequestId.value = window.crypto.randomUUID()
   try {
@@ -170,37 +159,11 @@ function quantity(value: number) {
   return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 }).format(value)
 }
 
-function craftIdsByType(item: ProductDraft, type: 'INTERNAL' | 'EXTERNAL') {
-  const allowed = new Set(crafts.value.filter(craft => craft.craft_type === type).map(craft => craft.id))
-  return item.craft_ids.filter(id => allowed.has(id))
-}
-
-function updateCraftIds(item: ProductDraft, type: 'INTERNAL' | 'EXTERNAL', ids: string[]) {
-  const opposite = craftIdsByType(item, type === 'INTERNAL' ? 'EXTERNAL' : 'INTERNAL')
-  item.craft_ids = [...opposite, ...ids]
-}
-
-function craftSummary(item: ProductDraft, type: 'INTERNAL' | 'EXTERNAL') {
-  const ids = new Set(craftIdsByType(item, type))
-  return crafts.value.filter(craft => ids.has(craft.id)).map(craft => craft.name).join('、')
-}
-
 function statusTone(status: string) {
   if (status === 'VERIFIED' || status === 'ORDER_COMPLETED' || status === 'REQUEST_FULLY_ALLOCATED') return 'success'
   if (status === 'REQUEST_CANCELLED') return 'danger'
   if (status === 'NOT_CREATED' || status === 'NOT_STARTED' || status.endsWith('_DRAFT')) return 'neutral'
   return 'warning'
-}
-
-function applyBatch(value: BatchFillValue) {
-  selectedDrafts.value.forEach(item => {
-    if (value.material_inbound_date) item.material_inbound_date = value.material_inbound_date
-    if (value.metal_return_date) item.metal_return_date = value.metal_return_date
-    if (value.sewing_return_date) item.sewing_return_date = value.sewing_return_date
-    if (value.finished_inbound_date) item.finished_inbound_date = value.finished_inbound_date
-    if (value.internal_craft_ids) updateCraftIds(item, 'INTERNAL', value.internal_craft_ids)
-    if (value.external_craft_ids) updateCraftIds(item, 'EXTERNAL', value.external_craft_ids)
-  })
 }
 
 function validate() {
@@ -213,12 +176,8 @@ function validate() {
     if (!Number.isInteger(item.planned_quantity) || item.planned_quantity < 1 || item.planned_quantity > item.product.quantity) {
       return `${item.product.product_name} 的排产数量必须是 1 到 ${item.product.quantity} 的整数。`
     }
-    if (!item.material_inbound_date || !item.metal_return_date || !item.sewing_return_date || !item.finished_inbound_date) {
-      return `${item.product.product_name} 的四个计划时间均为必填。`
-    }
-    if (!item.craft_ids.length) return `${item.product.product_name} 至少选择一项厂内或厂外工艺。`
   }
-  return ''
+  return planValidationMessage(sharedPlan.value)
 }
 
 async function save() {
@@ -237,15 +196,7 @@ async function save() {
       planned_end_date: candidate.value!.planned_end_date,
       source_revision_hash: candidate.value!.source_revision_hash,
       client_request_id: clientRequestId.value,
-      items: selectedDrafts.value.map(item => ({
-        product_line_id: item.product_line_id,
-        planned_quantity: item.planned_quantity,
-        material_inbound_date: item.material_inbound_date,
-        metal_return_date: item.metal_return_date,
-        sewing_return_date: item.sewing_return_date,
-        finished_inbound_date: item.finished_inbound_date,
-        craft_ids: [...item.craft_ids],
-      })),
+      items: selectedDrafts.value.map(item => scheduleWriteItem(item, sharedPlan.value)),
     })
     ElMessage.success('排产计划已保存。')
     emit('saved', result.data.id)
@@ -292,8 +243,6 @@ function viewExistingSchedule() {
           <div><span>BOM状态</span><ElTag class="readiness-tag" :class="verifiedBomCount === drafts.length && drafts.length ? 'is-success' : 'is-warning'" effect="dark">{{ bomSummary }}</ElTag></div>
           <div><span>采购状态</span><ElTag class="readiness-tag" :class="`is-${statusTone(drafts[0]?.product.purchase_status || task?.purchase_status || 'NOT_STARTED')}`" effect="dark">{{ purchaseSummary }}</ElTag></div>
         </div>
-        <ScheduleTaskPlanDates v-if="candidate && schedulingReady && !candidate.existing_schedule_id"
-          v-model:start="candidate.planned_start_date" v-model:end="candidate.planned_end_date" />
         <p v-if="candidate && !schedulingReady" class="schedule-readiness__blocker">{{ schedulingBlockerText }}</p>
       </section>
 
@@ -335,33 +284,17 @@ function viewExistingSchedule() {
         </aside>
 
         <main v-if="activeDraft" class="schedule-editor">
+          <SchedulePlanFields v-if="schedulingReady && !candidate.existing_schedule_id"
+            v-model:start="candidate.planned_start_date" v-model:end="candidate.planned_end_date" :plan="sharedPlan"
+            :crafts="crafts" :selected-count="selectedDrafts.length" @change="Object.assign(sharedPlan, $event)" />
           <header class="schedule-editor__heading">
             <div><h2>{{ activeDraft.product.product_name }} · 排产信息</h2><span>订单数量 {{ quantity(activeDraft.product.quantity) }} {{ activeDraft.product.unit_name }}</span></div>
-            <ElButton :disabled="!selectedDrafts.length" @click="batchVisible = true">批量填入已选产品</ElButton>
           </header>
 
           <section class="schedule-editor__section quantity-section">
-            <label><span>排产数量</span><div><ElInputNumber v-model="activeDraft.planned_quantity" :disabled="activeDraft.product.bom_status !== 'VERIFIED'" :min="1" :max="activeDraft.product.quantity" :step="1" :precision="0" :controls="false" /><em>{{ activeDraft.product.unit_name }}</em></div></label>
+            <label><span>排产数量</span><div><ElInputNumber v-model="activeDraft.planned_quantity" :disabled="!activeDraft.selected || activeDraft.product.bom_status !== 'VERIFIED'" :min="1" :max="activeDraft.product.quantity" :step="1" :precision="0" :controls="false" /><em>{{ activeDraft.product.unit_name }}</em></div></label>
           </section>
 
-          <section class="schedule-editor__section">
-            <h3>计划关键时间</h3>
-            <div class="schedule-date-grid">
-              <label><span>材料入库时间</span><ElDatePicker v-model="activeDraft.material_inbound_date" :disabled="activeDraft.product.bom_status !== 'VERIFIED'" value-format="YYYY-MM-DD" placeholder="选择日期" popper-class="schedule-date-popper" /></label>
-              <label><span>金工回货时间</span><ElDatePicker v-model="activeDraft.metal_return_date" :disabled="activeDraft.product.bom_status !== 'VERIFIED'" value-format="YYYY-MM-DD" placeholder="选择日期" popper-class="schedule-date-popper" /></label>
-              <label><span>车缝回货时间</span><ElDatePicker v-model="activeDraft.sewing_return_date" :disabled="activeDraft.product.bom_status !== 'VERIFIED'" value-format="YYYY-MM-DD" placeholder="选择日期" popper-class="schedule-date-popper" /></label>
-              <label><span>成品入库时间</span><ElDatePicker v-model="activeDraft.finished_inbound_date" :disabled="activeDraft.product.bom_status !== 'VERIFIED'" value-format="YYYY-MM-DD" placeholder="选择日期" popper-class="schedule-date-popper" /></label>
-            </div>
-          </section>
-
-          <section class="schedule-editor__section">
-            <h3>工艺选择</h3>
-            <div class="schedule-craft-grid">
-              <label><span>厂内工艺</span><div class="schedule-craft-field"><ElSelect :disabled="activeDraft.product.bom_status !== 'VERIFIED'" :model-value="craftIdsByType(activeDraft, 'INTERNAL')" multiple collapse-tags :max-collapse-tags="0" placeholder="选择厂内工艺" popper-class="schedule-craft-popper" @update:model-value="(value: string[]) => updateCraftIds(activeDraft, 'INTERNAL', value)"><ElOption v-for="craft in internalCrafts" :key="craft.id" :label="craft.name" :value="craft.id" /></ElSelect><strong v-if="craftIdsByType(activeDraft, 'INTERNAL').length">{{ craftSummary(activeDraft, 'INTERNAL') }}</strong></div></label>
-              <label><span>厂外工艺</span><div class="schedule-craft-field"><ElSelect :disabled="activeDraft.product.bom_status !== 'VERIFIED'" :model-value="craftIdsByType(activeDraft, 'EXTERNAL')" multiple collapse-tags :max-collapse-tags="0" placeholder="选择厂外工艺" popper-class="schedule-craft-popper" @update:model-value="(value: string[]) => updateCraftIds(activeDraft, 'EXTERNAL', value)"><ElOption v-for="craft in externalCrafts" :key="craft.id" :label="craft.name" :value="craft.id" /></ElSelect><strong v-if="craftIdsByType(activeDraft, 'EXTERNAL').length">{{ craftSummary(activeDraft, 'EXTERNAL') }}</strong></div></label>
-            </div>
-          </section>
-          <p class="schedule-editor__tip">切换产品会保留已填写内容。</p>
         </main>
       </div>
     </div>
@@ -369,8 +302,6 @@ function viewExistingSchedule() {
     <template #footer>
       <div class="task-schedule-dialog__footer"><p>保存后任务进入生产中，不代表入库或回货。</p><div><ElButton :disabled="saving" @click="close">取消</ElButton><ElButton type="primary" :loading="saving" :disabled="loading || !candidate || !!candidate.existing_schedule_id || !schedulingReady" @click="save">保存排产</ElButton></div></div>
     </template>
-
-    <BatchScheduleFillDialog v-model="batchVisible" :crafts="crafts" :selected-count="selectedDrafts.length" @apply="applyBatch" />
   </AppWindowDialog>
 </template>
 
@@ -415,24 +346,17 @@ function viewExistingSchedule() {
 .schedule-product-row__status { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 7px; }
 .schedule-product-row__status > span:first-child { color: var(--erp-color-text-secondary); font-size: 11px; }
 .schedule-editor { display: flex; flex-direction: column; overflow: auto; padding: 0 18px; }
+.schedule-editor > .schedule-plan-fields { border-bottom: 1px solid var(--erp-color-border-subtle); }
 .schedule-editor__heading { height: 76px; flex: none; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--erp-color-border-subtle); }
 .schedule-editor__heading h2 { margin: 0; font-family: 'Noto Serif SC', serif; font-size: 22px; line-height: 30px; }
 .schedule-editor__heading span { color: var(--erp-color-text-secondary); font-size: 12px; }
 .schedule-editor :deep(.el-button), .schedule-editor :deep(.el-input__wrapper), .schedule-editor :deep(.el-select__wrapper), .schedule-editor :deep(.el-date-editor), .schedule-editor :deep(.el-input-number) { height: 32px; min-height: 32px; }
 .schedule-editor__section { flex: none; padding: 18px 0; border-bottom: 1px solid var(--erp-color-border-subtle); }
-.schedule-editor__section h3 { margin: 0 0 14px; font-family: 'Noto Serif SC', serif; font-size: 17px; }
 .quantity-section label { display: grid; grid-template-columns: 120px 240px; align-items: center; }
-.quantity-section label > span, .schedule-date-grid label > span, .schedule-craft-grid label > span { color: var(--erp-color-text-regular); font-size: 13px; }
+.quantity-section label > span { color: var(--erp-color-text-regular); font-size: 13px; }
 .quantity-section label > div { display: grid; grid-template-columns: minmax(0, 1fr) 42px; }
 .quantity-section :deep(.el-input-number) { width: 100%; }
 .quantity-section em { display: grid; place-items: center; border: 1px solid var(--erp-color-border); border-left: 0; border-radius: 0 4px 4px 0; color: var(--erp-color-text-regular); background: var(--erp-color-subtle); font-size: 12px; font-style: normal; }
-.schedule-date-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 28px; }
-.schedule-date-grid label, .schedule-craft-grid label { min-width: 0; display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; }
-.schedule-date-grid :deep(.el-date-editor), .schedule-craft-grid :deep(.el-select) { width: 100%; }
-.schedule-craft-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
-.schedule-craft-field { position: relative; min-width: 0; }
-.schedule-craft-field > strong { position: absolute; z-index: 1; top: 1px; right: 34px; bottom: 1px; left: 12px; display: flex; align-items: center; overflow: hidden; color: var(--erp-color-text-primary); background: var(--erp-color-surface); font-size: 13px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
-.schedule-editor__tip { margin: 16px 0 0; color: var(--erp-color-text-secondary); font-size: 12px; }
 .task-schedule-dialog__footer { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .task-schedule-dialog__footer p { margin: 0; color: var(--erp-color-text-secondary); font-size: 12px; }
 .task-schedule-dialog__footer > div { display: flex; gap: 10px; }

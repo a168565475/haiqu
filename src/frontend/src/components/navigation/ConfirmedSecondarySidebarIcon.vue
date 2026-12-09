@@ -129,6 +129,27 @@ const inboundIconTitles: Record<string, string> = {
       <path class="accent part" d="m14 15 2 2 3-4" style="stroke:var(--icon-accent,#c84e28)"/>
     </g>
 
+    <g v-else-if="name === 'outreach-companies'">
+      <title>线索公司</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M3 21V8l6-3v16M9 21V3h8v8"/></g>
+      <path d="M2 21h9M12 7h2m-2 3h2M5.5 11h1m-1 3h1m-1 3h1"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><circle cx="16.5" cy="16" r="3.5"/><path d="m19 18.5 2.5 2.5"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-outbound'">
+      <title>发送记录</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M21 3 3 10.5l7 2.5 2.5 7L21 3Z"/></g>
+      <path d="m10 13 4.5-4.5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28)"><path d="M3 17h4m-4 3.5h6"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-suppressions'">
+      <title>禁止发送名单</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="2.5" y="5" width="15" height="11" rx="1.5"/></g>
+      <path d="m3 6 7 5 7-5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><circle cx="17" cy="17" r="4.5"/><path d="m13.8 20.2 6.4-6.4"/></g>
+    </g>
+
     <g v-else-if="name === 'customers'">
       <title>客户列表</title>
       <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="4" y="3" width="16" height="18" rx="1.5"/></g>

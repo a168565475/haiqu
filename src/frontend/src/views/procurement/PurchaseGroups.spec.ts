@@ -936,11 +936,11 @@ describe('总单与批次页面契约', () => {
     expect(groupsApi.createPurchaseBatch).not.toHaveBeenCalled()
   })
 
-  it('新增采购批次标题旁只显示生产任务单号', async () => {
+  it('新增采购批次标题旁依次显示生产任务单号和批次类型', async () => {
     await mountPage(PurchaseOrderFormView)
     const heading = wrapper!.get('.page-heading > div:first-child')
     expect(heading.get('strong').text()).toBe('SC-1')
-    expect(heading.text()).toBe('新增采购批次SC-1')
+    expect(heading.text()).toBe('新增采购批次SC-1批次类型')
   })
   it('多 BOM 的采购批次按固定 BOM 分区排列，同品名同规格保留原行顺序', async () => {
     const group = groupFixture()
@@ -1489,7 +1489,11 @@ describe('总单与批次页面契约', () => {
     expect(vm.lines[0].required_quantity).toBe('100.0000')
     expect(wrapper.get('[data-testid="purchase-line-quantity"] input').attributes('disabled')).toBeUndefined()
     expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
-    vm.lines[0].actual_purchase_quantity = '150.1234'; vm.batchType = 'SUPPLEMENT'
+    vm.lines[0].actual_purchase_quantity = '150.1234'
+    const batchType = wrapper.get('.production-task-number + label').getComponent({ name: 'ElSelect' })
+    expect(batchType.props('modelValue')).toBe('NORMAL')
+    expect(batchType.findAllComponents({ name: 'ElOption' }).map(option => option.props('label'))).toEqual(['正常采购', '补料'])
+    batchType.vm.$emit('update:modelValue', 'SUPPLEMENT')
     await vm.createOrder('list')
     expect(groupsApi.createPurchaseBatch).toHaveBeenCalledWith('group-1', expect.objectContaining({ batch_type: 'SUPPLEMENT', lines: [expect.objectContaining({ purchase_group_line_id: 'group-line-1', actual_purchase_quantity: '150.1234' })] }), 'parent-v1')
     expect(ordersApi.fetchPurchaseOrderSource).not.toHaveBeenCalled()

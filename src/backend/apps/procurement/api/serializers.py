@@ -504,10 +504,18 @@ class PurchaseOrderCompletionSerializer(serializers.Serializer):
 
 
 class PurchaseOrderDetailSerializer(PurchaseOrderListSerializer):
+    print_files = serializers.SerializerMethodField()
+
+    def get_print_files(self, instance) -> list[dict]:
+        from ..packaging_print_files import print_file_list
+        if not instance.purchase_group_id or instance.purchase_group.purchase_scope != "PACKAGING":
+            return []
+        return print_file_list([line.pk for line in instance.lines.all()])
+
     lines = PurchaseOrderLineSerializer(many=True, read_only=True)
 
     class Meta(PurchaseOrderListSerializer.Meta):
-        fields = PurchaseOrderListSerializer.Meta.fields + ["lines"]
+        fields = PurchaseOrderListSerializer.Meta.fields + ["lines", "print_files"]
 
 
 class PurchaseSheetAssignmentSerializer(serializers.Serializer):
@@ -615,6 +623,16 @@ class PurchaseContractTemplateSerializer(serializers.ModelSerializer):
 
 
 class SupplierPurchaseSheetSerializer(serializers.ModelSerializer):
+    print_files = serializers.SerializerMethodField()
+
+    def get_print_files(self, instance) -> list[dict]:
+        from ..packaging_print_files import print_file_list
+        if not instance.purchase_order_id or not instance.purchase_order.purchase_group_id or instance.purchase_order.purchase_group.purchase_scope != "PACKAGING":
+            return []
+        source_ids = [row["source_purchase_order_line_id"] for row in instance.content_snapshot.get("lines", [])
+                      if row.get("source_purchase_order_line_id")]
+        return print_file_list(instance.purchase_order.lines.filter(pk__in=source_ids).values("pk"))
+
     purchase_order_number = serializers.SerializerMethodField()
     purchase_scope = serializers.CharField(source="purchase_order.purchase_group.purchase_scope", read_only=True, default="STANDARD")
     purchase_batch_number = serializers.IntegerField(source="purchase_order.batch_number", read_only=True, allow_null=True)
@@ -664,7 +682,7 @@ class SupplierPurchaseSheetSerializer(serializers.ModelSerializer):
             "status",
             "status_display",
             "content_snapshot",
-            "line_images",
+            "line_images", "print_files",
             "seal_image",
             "total_amount",
             "pdf_ready",

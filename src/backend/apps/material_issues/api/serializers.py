@@ -69,6 +69,7 @@ class MaterialIssueLineWriteSerializer(serializers.Serializer):
 
 
 class MaterialIssueWriteSerializer(serializers.Serializer):
+    issue_scope = serializers.ChoiceField(choices=["PRODUCT", "TASK_PACKAGING"], required=False)
     client_request_id = serializers.UUIDField(required=False)
     schedule_product_id = serializers.UUIDField(required=False)
     plan_category = serializers.CharField(required=False, max_length=20)
@@ -87,6 +88,16 @@ class MaterialIssueWriteSerializer(serializers.Serializer):
     def validate(self, attrs):
         if self.instance is None and "client_request_id" not in attrs:
             raise serializers.ValidationError({"client_request_id": "创建领料单必须提供提交标识。"})
+        scope = attrs.get("issue_scope", self.instance.issue_scope if self.instance else "PRODUCT")
+        if self.instance and scope != self.instance.issue_scope:
+            raise serializers.ValidationError({"issue_scope": "已保存的领料单不能更改领料方式。"})
+        if scope == "TASK_PACKAGING":
+            if attrs.get("product_line_id") or any(attrs.get(key) is not None for key in ("schedule_product_id", "plan_category", "reference_set_count")):
+                raise serializers.ValidationError({"issue_scope": "整单包材按生产任务和车间领取。"})
+            for field in ("production_task_id", "workshop_id"):
+                if not attrs.get(field, getattr(self.instance, field, None)):
+                    raise serializers.ValidationError({field: "请选择生产任务和车间。"})
+            return attrs
         if self.instance is None and "schedule_product_id" not in attrs:
             raise serializers.ValidationError({"schedule_product_id": "生产领料必须从作业计划发起。"})
         if self.instance is None and "plan_category" not in attrs:
@@ -184,7 +195,7 @@ class MaterialIssueReadSerializer(serializers.Serializer):
             # 在已预加载的结果上排序，避免重新查询后丢失各明细的关联缓存。
             for line in sorted(issue.lines.all(), key=lambda item: (item.line_number, item.pk)):
                 issued_snapshot = issued_snapshots.get(str(line.pk), {})
-                if issue.stock_mode == "PUBLIC_V2":
+                if issue.stock_mode == "PUBLIC_V2" or issue.issue_scope == "TASK_PACKAGING":
                     from ..public_issue_services import public_issue_quantity_context, public_line_flow_data, public_line_quantities
                     if all(field in issued_snapshot for field in QUANTITY_SNAPSHOT_FIELDS):
                         quantities = {field: issued_snapshot[field] for field in QUANTITY_SNAPSHOT_FIELDS}
@@ -210,7 +221,7 @@ class MaterialIssueReadSerializer(serializers.Serializer):
                     lines.append({
                         **flow, **quantities,
                         "id": str(line.pk), "line_number": line.line_number,
-                        "stock_mode": "PUBLIC_V2",
+                        "stock_mode": issue.stock_mode,
                         "requirement_id": str(line.semi_requirement_id or line.requirement_id),
                         "line_type": line.line_type, "section_code": line.section_code_snapshot,
                         "raw_material_id": str(line.raw_material_id) if line.raw_material_id else None,
@@ -337,6 +348,7 @@ class MaterialIssueReadSerializer(serializers.Serializer):
         return {
             "id": str(issue.pk),
             "stock_mode": issue.stock_mode,
+            "issue_scope": issue.issue_scope,
             "issue_number": issue.issue_number,
             **({"assembly_products": issue.assembly_batch["products"]} if issue.assembly_batch else {}),
             **({"assembly_root_id": str(issue.assembly_root_id)} if issue.assembly_root_id else {}),

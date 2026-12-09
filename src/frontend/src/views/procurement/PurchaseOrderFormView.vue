@@ -1694,8 +1694,17 @@ onBeforeUnmount(() => {
           
           <h1>{{ isPackaging ? (isBatchMode ? '填写包材采购' : '新建包材采购') : isBatchMode ? '新增采购批次' : isDetailStep ? '填写采购明细' : '新建采购需求' }}</h1>
           <p v-if="!isBatchMode">{{ isPackaging ? '选择本次采购涉及的生产任务 BOM' : isDetailStep ? '填写供应商、采购交期、数量和单价' : '选择订单，勾选要一起采购的产品' }}</p>
-          <strong v-else-if="group?.production_task_number_snapshot" class="production-task-number">{{ group.production_task_number_snapshot }}</strong>
-          <span v-if="isBatchMode && displayedBatchNumber && !isMultiTask">第 {{ displayedBatchNumber }} 批</span>
+          <template v-else>
+            <strong v-if="group?.production_task_number_snapshot" class="production-task-number">{{ group.production_task_number_snapshot }}</strong>
+            <label class="bulk-field bulk-field--batch-type">
+              <span>批次类型</span>
+              <ElSelect v-model="batchType" aria-label="批次类型" :disabled="saving">
+                <ElOption value="NORMAL" label="正常采购" />
+                <ElOption value="SUPPLEMENT" label="补料" />
+              </ElSelect>
+            </label>
+            <span v-if="displayedBatchNumber && !isMultiTask">第 {{ displayedBatchNumber }} 批</span>
+          </template>
         </div>
         <div class="page-action-panel">
           <div class="page-actions">
@@ -1720,11 +1729,7 @@ onBeforeUnmount(() => {
       <ElAlert v-if="isBatchMode && group?.combined_into_group_id" type="info" title="后续批次请在合并采购需求中填写。" :closable="false">
         <ElButton link @click="router.push({ name: isPackaging ? 'packaging-purchase-detail' : 'purchase-group-detail', params: { id: group.combined_into_group_id } })">打开合并采购需求</ElButton>
       </ElAlert>
-      <div v-if="isBatchMode" class="batch-type-field">
-        <span>批次类型</span><ElRadioGroup v-model="batchType" :disabled="saving" aria-label="批次类型"><ElRadio value="NORMAL">正常采购</ElRadio><ElRadio value="SUPPLEMENT">补料</ElRadio></ElRadioGroup>
-        <PurchaseGridCell><span>本批采购 {{ selectedLines.length }} / {{ lines.length }} 项材料</span></PurchaseGridCell>
-      </div>
-
+      <PurchaseGridCell v-if="isBatchMode"><p class="batch-material-count">本批采购 {{ selectedLines.length }} / {{ lines.length }} 项材料</p></PurchaseGridCell>
       <section v-if="isPackaging && !isDetailStep" v-loading="optionsLoading" class="task-card">
         <header><div><h2>采购来源</h2></div></header>
         <div class="task-selector-row">
@@ -2106,7 +2111,7 @@ onBeforeUnmount(() => {
   --el-border-radius-base: 5px;
 }
 .purchase-icon { width: 16px; height: 16px; flex: none; }
-.batch-type-field { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; margin-bottom: 14px; font-size: 13px; }
+.batch-material-count { margin: 0 0 14px; font-size: 13px; }
 .purchase-form-page :deep(.el-button > span) { display: inline-flex; align-items: center; gap: 10px; }
 .purchase-form-page :deep(.el-button) { border-radius: 5px; }
 .page-heading { flex: none; min-height: 50px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
@@ -2189,6 +2194,7 @@ onBeforeUnmount(() => {
 .detail-header-actions :deep(.el-button) { width: 92px; height: 42px; margin: 0; }
 .bulk-field { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 13px; }
 .bulk-field--category :deep(.el-select) { width: 150px; }
+.bulk-field--batch-type :deep(.el-select) { width: 108px; }
 .bulk-field--supplier :deep(.el-select) { width: 218px; }
 .bulk-field--date :deep(.el-date-editor) { width: 220px; }
 .bulk-field :deep(.el-select__wrapper), .bulk-field :deep(.el-input__wrapper) { height: 32px; min-height: 32px; border-radius: var(--erp-radius-control); }

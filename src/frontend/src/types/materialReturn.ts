@@ -9,6 +9,7 @@ export interface ReturnTask {
 }
 
 export interface ReturnSource {
+  issue_scope?: 'PRODUCT' | 'TASK_PACKAGING'
   source_id: string
   source_kind: string
   issue_line_id: string

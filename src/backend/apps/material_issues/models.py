@@ -31,7 +31,7 @@ class MaterialIssueAction(models.TextChoices):
 
 
 class OrderMaterialRequirement(TimeStampedModel):
-    measurement_kind = models.CharField(max_length=10, choices=[("OTHER", "原有单位"), ("PIPE", "管材支数"), ("CATALOG", "目录选料")], default="OTHER")
+    measurement_kind = models.CharField(max_length=10, choices=[("OTHER", "原有单位"), ("PIPE", "管材支数"), ("CATALOG", "目录选料"), ("PACKAGING", "整单包材")], default="OTHER")
     material_catalog = models.ForeignKey("material_catalog.MaterialCatalog", null=True, blank=True, on_delete=models.PROTECT, related_name="order_requirements")
     material_selection_snapshot = models.JSONField(default=dict, blank=True)
     conversion_snapshot = models.JSONField(default=dict, blank=True)
@@ -85,11 +85,14 @@ class OrderMaterialRequirement(TimeStampedModel):
                         component_identity__isnull=False, pieces_per_bar__isnull=False, pieces_per_bar__gt=0,
                         raw_bar_length_m__isnull=False, raw_bar_length_m__gt=0, raw_material__isnull=False, material_catalog__isnull=True)
                     | Q(measurement_kind="CATALOG", line_type="RAW", product_line__isnull=False,
-                        component_identity__isnull=False, raw_material__isnull=True, material_catalog__isnull=False)),
+                        component_identity__isnull=False, raw_material__isnull=True, material_catalog__isnull=False)
+                    | (Q(measurement_kind="PACKAGING", line_type="RAW", section_code="PACKAGING", product_line__isnull=True,
+                         component_identity__isnull=True) & (Q(raw_material__isnull=True, material_catalog__isnull=False)
+                         | Q(raw_material__isnull=False, material_catalog__isnull=True)))),
                 name="mat_req_pipe_shape_valid",
             ),
             models.CheckConstraint(
-                condition=Q(measurement_kind__in=["OTHER", "CATALOG"]) | (
+                condition=Q(measurement_kind__in=["OTHER", "CATALOG", "PACKAGING"]) | (
                     Q(required_quantity=Floor(F("required_quantity")), internal_issued_quantity=Floor(F("internal_issued_quantity")),
                       outsourcing_issued_quantity=Floor(F("outsourcing_issued_quantity")))),
                 name="mat_req_pipe_counts_valid",
@@ -188,6 +191,7 @@ class OrderSemiFinishedRequirement(TimeStampedModel):
 
 
 class MaterialIssue(TimeStampedModel):
+    issue_scope = models.CharField(max_length=16, choices=[("PRODUCT", "产品"), ("TASK_PACKAGING", "整单包材")], default="PRODUCT")
     assembly_root = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT,
                                       related_name="assembly_members")
     assembly_batch = models.JSONField(default=dict, blank=True)

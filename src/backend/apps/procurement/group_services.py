@@ -381,9 +381,7 @@ def create_purchase_group(*, validated_data, allowed_task_ids, actor_employee, r
                                bom_id_snapshot=bom_id, source_revision=revision, previous_group=previous)
         for product, bom_id, revision, previous in selected
     ])
-    if combined and purchase_scope == PurchaseScope.PACKAGING:
-        snapshots = [merge_purchase_snapshots([snapshot]) for snapshot in snapshots]
-    elif combined:
+    if combined:
         materials = defaultdict(list)
         for snapshot in snapshots:
             materials[purchase_merge_key(snapshot)].append(snapshot)

@@ -22,5 +22,5 @@ defineProps<{ quantities?: boolean; showSection?: boolean; showProcessing?: bool
   <ElTableColumn label="原仓库 / 库区" min-width="185" show-overflow-tooltip><template #default="{ row }">{{ row.warehouse_name }} / {{ row.zone_name }}</template></ElTableColumn>
   <ElTableColumn prop="issue_number" label="原领料单号" min-width="180" show-overflow-tooltip />
   <ElTableColumn prop="workshop_name" label="领料车间" min-width="105" show-overflow-tooltip />
-  <ElTableColumn prop="product_name" label="产品" min-width="125" show-overflow-tooltip />
+  <ElTableColumn label="领料归属" min-width="125" show-overflow-tooltip><template #default="{ row }">{{ row.issue_scope === 'TASK_PACKAGING' ? '整单包材' : row.product_name || '—' }}</template></ElTableColumn>
 </template>

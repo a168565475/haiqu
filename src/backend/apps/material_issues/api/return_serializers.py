@@ -35,6 +35,7 @@ class ReturnTaskOptionSerializer(serializers.Serializer):
 class ReturnCandidateSerializer(serializers.Serializer):
     source_id = serializers.UUIDField()
     source_kind = serializers.CharField()
+    issue_scope = serializers.CharField(default="PRODUCT")
     issue_line_id = serializers.UUIDField()
     issue_number = serializers.CharField()
     line_type = serializers.CharField()

@@ -693,3 +693,25 @@ describe('公共库存领料数量展示与实时预检', () => {
     expect(deductions.text()).not.toContain('批次')
   })
 })
+
+it('整单包材按任务和车间显示实际规格，部分申请的草稿不绑定产品或作业计划', async () => {
+  route.query = { production_task_id: 'task-1', issue_scope: 'TASK_PACKAGING' }
+  const carton = { ...semi, line_type: 'RAW', section_code: 'PACKAGING', material_name: '外箱', specification: '30 × 40',
+    requirement_id: 'actual-carton', unit: '个' }
+  api.requirements.mockResolvedValue({ items: [carton, { ...carton, requirement_id: 'other', material_name: '内袋' }], blockers: [] })
+  api.create.mockResolvedValue({ data: { id: 'pkg-draft' }, etag: 'v1' })
+  const wrapper = await formView(true)
+  expect(api.options).toHaveBeenCalledWith('task-1', 'TASK_PACKAGING')
+  expect(api.products).not.toHaveBeenCalled()
+  expect(api.requirements).toHaveBeenCalledWith('task-1', '', 'workshop-1', undefined, undefined, 'TASK_PACKAGING')
+  expect(wrapper.find('[aria-label="选择产品"]').exists()).toBe(false)
+  expect(wrapper.get('[data-testid="raw-partition"]').text()).toContain('30 × 40')
+  const inputs = wrapper.get('[data-testid="raw-partition"]').findAll('input')
+  await inputs[0]!.setValue('2')
+  await wrapper.findAll('button').find(b => b.text() === '保存草稿')!.trigger('click')
+  await flushPromises()
+  const payload = api.create.mock.calls[0]![0]
+  expect(payload).toMatchObject({ issue_scope: 'TASK_PACKAGING', production_task_id: 'task-1', workshop_id: 'workshop-1',
+    lines: [{ requirement_id: 'actual-carton', requested_quantity: '2' }] })
+  for (const key of ['product_line_id', 'schedule_product_id', 'plan_category']) expect(payload).not.toHaveProperty(key)
+})

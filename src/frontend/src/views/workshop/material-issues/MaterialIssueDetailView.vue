@@ -227,13 +227,14 @@ onMounted(load)
             <div class="field-column">
               <label><span>生产任务单号</span><b>{{ issue.production_task?.task_number || '—' }}</b></label>
               <label><span>领料单号</span><b>{{ issue.issue_number }}</b></label>
-              <label v-if="!issue.assembly_products"><span>产品颜色</span><b>{{ issue.product?.color || '—' }}</b></label>
+              <label v-if="!issue.assembly_products && issue.issue_scope !== 'TASK_PACKAGING'"><span>产品颜色</span><b>{{ issue.product?.color || '—' }}</b></label>
             </div>
             <div class="field-column">
               <label v-if="issue.assembly_products"><span>本批装配</span><b>{{ issue.assembly_products.map(p => p.label + ' ' + p.sets + ' 套').join('、') }}</b></label>
+              <label v-else-if="issue.issue_scope === 'TASK_PACKAGING'"><span>领料范围</span><b>整单包材</b></label>
               <label v-else><span>产品</span><b>{{ issue.product?.product_number }} · {{ issue.product?.product_name }}</b></label>
               <label><span>领料车间</span><b>{{ issue.workshop?.name || '—' }}</b></label>
-              <label v-if="!issue.assembly_products"><span>订单数量</span><b>{{ numberText(issue.product?.quantity) }} {{ issue.product?.unit || '' }}</b></label>
+              <label v-if="!issue.assembly_products && issue.issue_scope !== 'TASK_PACKAGING'"><span>订单数量</span><b>{{ numberText(issue.product?.quantity) }} {{ issue.product?.unit || '' }}</b></label>
               <label v-if="issue.reference_set_count != null"><span>本次参考数量</span><b>{{ issue.reference_set_count }} {{ issue.product?.unit }}</b></label>
             </div>
             <div class="field-column">
@@ -241,7 +242,7 @@ onMounted(load)
               <label><span>{{ isIssued ? '实际领料时间' : '领料时间' }}</span><b>{{ dateText(isIssued ? issue.issued_at : issue.issue_at) }}</b></label>
               <label><span>备注</span><b>{{ issue.remark || '—' }}</b></label>
             </div>
-            <div v-if="!issue.assembly_products" class="product-preview">
+            <div v-if="!issue.assembly_products && issue.issue_scope !== 'TASK_PACKAGING'" class="product-preview">
               <ProtectedImage :src="productImageUrl" :class="{ 'is-placeholder': !issue.product?.image_file_id }" :alt="`${issue.product?.product_name || '产品'}图片`" @error="useProductImageFallback" />
               <div><strong>{{ issue.product?.product_number || '—' }}<br />{{ issue.product?.product_name || '—' }}</strong><p>{{ issue.product?.color || '—' }}</p></div>
             </div>
@@ -251,7 +252,7 @@ onMounted(load)
         <section v-if="issue.assembly_tubes" class="mi-surface detail-table"><h2>装配合并领管材</h2>
           <ElTable :data="issue.assembly_tubes" row-key="stock_item_id" border><ElTableColumn prop="name" label="管件" /><ElTableColumn prop="specification" label="规格" /><ElTableColumn prop="color" label="颜色" /><ElTableColumn prop="requested_quantity" label="本批申请（支）" /><ElTableColumn v-if="isIssued" prop="issued_quantity" label="实际出库（支）" /><ElTableColumn v-if="isIssued" prop="returned_quantity" label="已退（支）" /></ElTable></section>
         <section v-if="!issue.assembly_products" class="mi-surface detail-table">
-          <h2>原材料领料明细</h2>
+          <h2>{{ issue.issue_scope === 'TASK_PACKAGING' ? '整单包材领料明细' : '原材料领料明细' }}</h2>
           <ElTable :data="rawLines" border row-key="id" empty-text="本次没有原材料领料明细">
             <ElTableColumn type="index" label="序号" width="68" align="center" />
             <ElTableColumn label="物料分类" width="120"><template #default="{ row }">{{ sectionText(row.section_code) }}</template></ElTableColumn>
@@ -274,12 +275,12 @@ onMounted(load)
               </template>
               <ElTableColumn label="累计厂内已领" min-width="120" align="center"><template #default="{ row }">{{ lineQuantity(row, row.internal_issued_quantity) }}</template></ElTableColumn>
               <ElTableColumn label="累计委外已发" min-width="120" align="center"><template #default="{ row }">{{ lineQuantity(row, row.outsourcing_issued_quantity) }}</template></ElTableColumn>
-              <ElTableColumn label="BOM剩余参考" min-width="105" align="center"><template #default="{ row }">{{ lineQuantity(row, row.order_remaining) }}</template></ElTableColumn>
+              <ElTableColumn :label="issue.issue_scope === 'TASK_PACKAGING' ? '整单剩余需求' : 'BOM剩余参考'" min-width="105" align="center"><template #default="{ row }">{{ lineQuantity(row, row.order_remaining) }}</template></ElTableColumn>
             </template>
             <template v-else>
               <ElTableColumn label="厂内已领" min-width="100" align="center"><template #default="{ row }">{{ lineQuantity(row, row.internal_issued_quantity) }}</template></ElTableColumn>
               <ElTableColumn label="委外已发" min-width="100" align="center"><template #default="{ row }">{{ lineQuantity(row, row.outsourcing_issued_quantity) }}</template></ElTableColumn>
-              <ElTableColumn v-if="isPublicIssue" label="本订单待审核" min-width="120" align="center"><template #default="{ row }">{{ lineQuantity(row, row.pending_issue_quantity) }}</template></ElTableColumn>
+              <ElTableColumn v-if="isPublicIssue || issue.issue_scope === 'TASK_PACKAGING'" label="本订单待审核" min-width="120" align="center"><template #default="{ row }">{{ lineQuantity(row, row.pending_issue_quantity) }}</template></ElTableColumn>
               <ElTableColumn label="本次可领" min-width="105" align="center"><template #default="{ row }"><span :class="{ conflict: overStock(row) }">{{ lineQuantity(row, row.max_issue_quantity) }}</span></template></ElTableColumn>
               <ElTableColumn label="公共可用库存" min-width="120" align="center"><template #default="{ row }"><span :class="{ conflict: overStock(row) }">{{ lineQuantity(row, row.available_stock) }}</span></template></ElTableColumn>
               <ElTableColumn label="本次领取" min-width="105" align="center"><template #default="{ row }"><span :class="{ conflict: overStock(row) }">{{ lineQuantity(row, row.requested_quantity) }}</span></template></ElTableColumn>
@@ -287,7 +288,7 @@ onMounted(load)
           </ElTable>
         </section>
 
-        <section v-if="showSemiDetails" class="mi-surface detail-table">
+        <section v-if="showSemiDetails && issue.issue_scope !== 'TASK_PACKAGING'" class="mi-surface detail-table">
           <h2>{{ issue.assembly_products ? '各款用量' : '外发回库半成品领料' }}</h2>
           <ElTable :data="semiLines" border row-key="id">
             <ElTableColumn v-if="issue.assembly_products" prop="assembly_product_label" label="产品款色" min-width="170" />

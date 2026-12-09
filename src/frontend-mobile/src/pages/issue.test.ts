@@ -779,3 +779,52 @@ describe('领料申请两步保存恢复', () => {
     wrapper.unmount()
   })
 })
+
+it('整单包材选择任务和车间后只提交实际规格与本次部分数量', async () => {
+  mocks.route.query = { issue_scope: 'TASK_PACKAGING' }
+  const writer = { ...draft, issue_scope: 'TASK_PACKAGING' as const, product: null }
+  vi.mocked(api.createMaterialIssue).mockResolvedValue({ data: writer, etag: 'v1' })
+  vi.mocked(api.submitMaterialIssue).mockResolvedValue({ data: { ...writer, status: 'PENDING_REVIEW' }, etag: 'v2' })
+  vi.mocked(api.fetchMaterialRequirements).mockResolvedValue({ source_revision_hash: '', blockers: [], items: [
+    { ...requirement, material_name: '外箱', specification: '30 × 40', section_code: 'PACKAGING' },
+  ] })
+  const wrapper = mount(IssuePage)
+  try {
+    await flushPromises()
+    expect(api.fetchMaterialIssueOptions).toHaveBeenCalledWith(undefined, 'TASK_PACKAGING')
+    await wrapper.get('select').setValue(ids.production_task_id)
+    await wrapper.findAll('button').find(b => b.text() === '查看可领包材')!.trigger('click')
+    await flushPromises()
+    expect(api.fetchMaterialIssueProducts).not.toHaveBeenCalled()
+    expect(api.fetchMaterialRequirements).toHaveBeenCalledWith(expect.objectContaining({ issue_scope: 'TASK_PACKAGING', workshop_id: ids.workshop_id }))
+    const picker = materialDialog()
+    expect(picker.text()).toContain('30 × 40')
+    await picker.get('input[type="checkbox"]').setValue(true)
+    await finishSelection('确认选择')
+    await wrapper.get('input[inputmode="decimal"]').setValue('2')
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    const payload = vi.mocked(api.createMaterialIssue).mock.calls[0]![0]
+    expect(payload).toMatchObject({ production_task_id: ids.production_task_id, workshop_id: ids.workshop_id, issue_scope: 'TASK_PACKAGING',
+      lines: [{ requirement_id: 'requirement', requested_quantity: '2' }] })
+    for (const key of ['product_line_id', 'schedule_product_id', 'plan_category']) expect(payload).not.toHaveProperty(key)
+    expect(api.submitMaterialIssue).toHaveBeenCalled()
+  } finally { wrapper.unmount() }
+})
+
+it('从历史记录重开整单包材草稿时还原原数量，仍按原实际规格取数', async () => {
+  mocks.route.query = { issue_id: draft.id }
+  const item = { ...requirement, section_code: 'PACKAGING', material_name: '印刷外箱' }
+  vi.mocked(api.fetchMaterialRequirements).mockResolvedValue({ source_revision_hash: 'same', items: [item], blockers: [] })
+  vi.mocked(api.fetchMaterialIssue).mockResolvedValue({ etag: 'v1', data: { ...draft, product: null, issue_scope: 'TASK_PACKAGING',
+    lines: [{ ...item, id: 'line', requested_quantity: '3', issued_quantity: null }] } })
+  const wrapper = mount(IssuePage)
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('整单包材领料')
+    expect(wrapper.text()).toContain('印刷外箱')
+    expect(wrapper.get<HTMLInputElement>('input[inputmode="decimal"]').element.value).toBe('3')
+    expect(api.fetchMaterialIssueProducts).not.toHaveBeenCalled()
+    expect(api.fetchMaterialRequirements).toHaveBeenCalledWith(expect.objectContaining({ issue_id: draft.id, issue_scope: 'TASK_PACKAGING' }))
+  } finally { wrapper.unmount() }
+})

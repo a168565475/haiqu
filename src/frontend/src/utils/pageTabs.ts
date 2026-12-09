@@ -82,10 +82,11 @@ export function createPageTab(route: PageTabRoute): PageTab | null {
   if (name === 'manager-workbench' || name === 'sales-workbench') return null
   if (!name || route.meta?.layout !== 'erp' || !route.fullPath.startsWith('/') || route.fullPath.startsWith('//')) return null
   const customerRead = customerReadRoutes.has(name) && !!identityText(route.params.customerId)
+  const tabName = name === 'packaging-purchase-create' ? 'packaging-purchase-batch' : name
   const params = sortedIdentityEntries(route.params, customerRead ? ['customerId'] : Object.keys(route.params))
   const query = sortedIdentityEntries(route.query || {}, businessQueryKeys[name] || [])
   return {
-    id: JSON.stringify([customerRead ? 'customer-read' : name, params, query]),
+    id: JSON.stringify([customerRead ? 'customer-read' : tabName, params, query]),
     title: pageTitle(route, name, customerRead),
     fullPath: route.fullPath,
     ...(name === 'home' ? { pinned: true } : {}),

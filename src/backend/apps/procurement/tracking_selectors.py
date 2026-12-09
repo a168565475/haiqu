@@ -298,14 +298,15 @@ def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_s
             contributions = line.calculation_snapshot.get('group_source_contributions', []) if isinstance(line.calculation_snapshot, dict) else []
             names = {item['product_line_id']: ' '.join(filter(None, (item['product_name'], item.get('product_color'))))
                      for item in contributions}
+            shared_products = (line.calculation_snapshot or {}).get('packaging_product_ids', [])
             row = _common(order.production_task, None if len(names) > 1 else line.product_line_id_snapshot,
-                ' / '.join(names.values()) or line.product_name_snapshot,
+                ' / '.join(names.values()) or ('整单共用' if shared_products else line.product_name_snapshot),
                 line.part_name_snapshot or line.material_snapshot or line.raw_material_snapshot, line.specification_snapshot,
                 '根' if root_receipt else line.source_unit_text, order.purchase_group_id, line.source_bom_line_id_snapshot, str(line.pk), evaluated_at)
             statuses = publications.get((order.pk, line.supplier_id), [])
             publication = '已发布' if statuses and all(value == 'PUBLISHED' for value in statuses) else '待发布' if statuses else '未生成采购表'
             row.update(purchase_scope=purchase_scope, source_reliable=not notes, verification_notes=notes, is_history=history,
-                source_product_ids=list(names) or ([str(line.product_line_id_snapshot)] if line.product_line_id_snapshot else []),
+                source_product_ids=list(names) or shared_products or ([str(line.product_line_id_snapshot)] if line.product_line_id_snapshot else []),
                 purchase_order_id=str(order.pk), purchase_order_line_id=str(line.pk), purchase_order_no=order.order_number,
                 batch_number=order.batch_number, publication_status=publication, supplier_name=line.supplier_name_snapshot,
                 material_selection_snapshot=line.material_selection_snapshot if isinstance(line.material_selection_snapshot, dict) else {},
@@ -544,7 +545,8 @@ def _combined_coverage_rows(task, group, products, boms, purchases_by_source, pr
         identity, notes = _identity(snapshot, materials)
         if unknown_task:
             notes.append('历史采购明细的产品归属无法核实')
-        if group.compatibility_issues or source.compatibility_issues or (not items and not manual_product):
+        shared_products = snapshot.get('packaging_product_ids', []) if packaging and snapshot.get('packaging_origin') == 'MANUAL' and not manual_product else []
+        if group.compatibility_issues or source.compatibility_issues or (not items and not manual_product and not shared_products):
             notes.append('冻结来源行待核对')
         if required is None or required <= 0:
             notes.append('采购需求数量待核对')
@@ -558,6 +560,14 @@ def _combined_coverage_rows(task, group, products, boms, purchases_by_source, pr
             current_bom = boms.get(product.tracking_bom_id) if product else None
             if not current_bom or current_bom.status != 'VERIFIED' or current_bom.order_quantity != product.quantity:
                 notes.append('最新BOM缺失、尚未确认或与任务产品数量不一致')
+        for product_id in shared_products:
+            pk = _uuid(product_id)
+            product = products.get(pk)
+            current_bom = boms.get(product.tracking_bom_id) if product else None
+            if not current_bom or current_bom.production_task_id != task.pk or current_bom.status != 'VERIFIED' or current_bom.order_quantity != product.quantity:
+                notes.append('整单共用包材的产品或最新BOM待核对')
+            elif product:
+                product_names[pk] = product.product_name_snapshot
         changed = False
         for item in items:
             pk = _uuid(item['product_line_id'])
@@ -673,13 +683,17 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
     purchase_lines = [line for line in purchase_lines if is_packaging_snapshot(_snapshot(line)) == packaging]
     purchase_map = defaultdict(list)
     purchases_by_source = defaultdict(list)
+    shared_sources = {source.pk for group in groups for source in group.lines.all()
+                      if packaging and source.product_line_id_snapshot is None and source.source_snapshot.get('packaging_origin') == 'MANUAL'
+                      and source.source_snapshot.get('packaging_product_ids')}
     for line in purchase_lines:
-        purchase_map[(line.purchase_order.production_task_id, line.product_line_id_snapshot)].append(line)
+        if line.purchase_group_line_id not in shared_sources:
+            purchase_map[(line.purchase_order.production_task_id, line.product_line_id_snapshot)].append(line)
         purchases_by_source[line.purchase_group_line_id].append(line)
     unresolved_product_tasks = {group.production_task_id for group in groups
         if group.pk not in combined_ids and group.product_line_id_snapshot not in product_ids_by_task[group.production_task_id]}
     unresolved_product_tasks.update(line.purchase_order.production_task_id for line in purchase_lines
-        if line.product_line_id_snapshot not in product_ids_by_task[line.purchase_order.production_task_id])
+        if line.purchase_group_line_id not in shared_sources and line.product_line_id_snapshot not in product_ids_by_task[line.purchase_order.production_task_id])
     frozen = [line.source_snapshot for group in groups for line in group.lines.all()]
     materials = _materials([*frozen, *[_snapshot(line) for line in purchase_lines]], current_lines)
     schedules = {row['product_line_id']: row for row in ProductionScheduleProduct.objects.filter(
@@ -787,8 +801,9 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
                         and line.purchase_group_line_id == frozen_line.pk)) for line in purchase_map.get((task.pk, product.pk), [])
                         if str(line.source_bom_line_id_snapshot) == source_id]
                     row_key = f'{task.pk}:{product.pk}:{source_id}'
+                shared = frozen_line and frozen_line.pk in shared_sources
                 rows.append(_coverage_material_row(task, group, bom, snapshot,
-                    product_id=product.pk, product_name=product.product_name_snapshot, source_id=source_id,
+                    product_id=None if shared else product.pk, product_name="整单共用" if shared else product.product_name_snapshot, source_id=source_id,
                     row_key=row_key, required=required, purchases=purchases,
                     materials=materials, notes=notes, changed=changed, history=history, scheduled=scheduled,
                     inbound_date=schedules[product.pk]['material_inbound_date'] if scheduled else None, evaluated_at=evaluated_at))

@@ -14,6 +14,7 @@ from django.db.models import CharField, Count, Exists, OuterRef, Prefetch, Q, Su
 from django.db.models.functions import Coalesce, NullIf
 from django.http import FileResponse
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -564,6 +565,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         "purchase_receipt_records": RECEIPT_PERMISSIONS,
         "purchase_receipt_record": RECEIPT_PERMISSIONS,
         "eligible_lines": "inventory.receive_material",
+        "print_file": "inventory.receive_material",
         "manual_material_options": "inventory.receive_material",
         "manual_receipts": "inventory.receive_material",
         "receipts.GET": "inventory.view_material_receipt",
@@ -637,7 +639,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
                 "section_type": row["raw_material__item_type"],
                 "section_title": row["raw_material__category__category_name"],
                 "category": row["raw_material__category__category_name"],
-                "material_number": row["raw_material__material_number"],
+                "material_number": "",
                 "material": row["raw_material__material"],
                 "part_name": row["raw_material__material_name"],
                 "specification": row["raw_material__specification"],
@@ -778,7 +780,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         issued = movements.filter(direction=MaterialStockDirection.OUT).aggregate(total=Sum("quantity"))["total"] or 0
         return Response({"data": {
             "stock_item_id": str(material.pk),
-            "material_number": material.material_number,
+            "material_number": "",
             "material_name": material.material_name,
             "category": material.category.category_name,
             "specification": material.specification,
@@ -1226,8 +1228,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         keyword = request.query_params.get("q", "").strip()
         if keyword:
             queryset = queryset.filter(
-                Q(material_number__icontains=keyword)
-                | Q(material_name__icontains=keyword)
+                Q(material_name__icontains=keyword)
                 | Q(specification__icontains=keyword)
                 | Q(material__icontains=keyword)
                 | Q(color_snapshot__icontains=keyword)
@@ -1237,7 +1238,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
             category__archived_at__isnull=True,
             category__status=ReferenceStatus.ACTIVE,
         ).values("category_id", "category__category_name").distinct().order_by("category__category_name")
-        items = queryset.order_by("material_number", "id")[:100]
+        items = queryset.order_by("material_name", "specification", "id")[:100]
         return Response({"data": {
             "categories": [
                 {"id": row["category_id"], "name": row["category__category_name"]}
@@ -1246,7 +1247,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
             "materials": [
                 {
                     "id": item.pk,
-                    "material_number": item.material_number,
+                    "material_number": "",
                     "category_id": item.category_id,
                     "category_name": item.category.category_name,
                     "material_name": item.material_name,
@@ -1271,6 +1272,22 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         inbound = material_inbounds(MaterialInbound.objects.filter(pk=inbound.pk)).get()
         return Response({"data": MaterialInboundSerializer(inbound).data}, status=status.HTTP_201_CREATED)
 
+    @extend_schema(parameters=[OpenApiParameter("file_id", OpenApiTypes.UUID, OpenApiParameter.PATH)],
+                   responses={(200, "application/octet-stream"): OpenApiTypes.BINARY})
+    @action(detail=False, methods=["get"], url_path=r"print-files/(?P<file_id>[0-9a-f-]{36})")
+    def print_file(self, request, file_id):
+        from apps.procurement.models import PackagingPrintAttachment
+        from apps.procurement.packaging_print_files import print_file_response
+        orders = PurchaseOrder.objects.filter(purchase_order_access(self._accessible_task_ids(request), request),
+                                             purchase_group__purchase_scope="PACKAGING", archived_at__isnull=True,
+                                             status__in=("SUBMITTED", "PURCHASING", "COMPLETED"))
+        visible = receiving_lines_in_scope(PurchaseOrderLine.objects.filter(purchase_order__in=orders),
+                                           assigned_receiving_sections(request))
+        item = PackagingPrintAttachment.objects.filter(pk=uuid_value(file_id, "file_id"), purchase_line__in=visible).first()
+        if item is None:
+            raise NotFound("收货明细附件不存在或无权访问。")
+        return print_file_response(item)
+
     @extend_schema(parameters=[ReceivingSectionQuerySerializer])
     @action(detail=False, methods=["get"], url_path="eligible-lines")
     def eligible_lines(self, request):
@@ -1278,7 +1295,9 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         if not purchase_order_id:
             raise ValidationError({"purchase_order_id": "请选择采购单。"})
         order_id = uuid_value(purchase_order_id, "purchase_order_id")
-        order = PurchaseOrder.objects.filter(purchase_order_access(self._accessible_task_ids(request), request), pk=order_id).first()
+        order = PurchaseOrder.objects.filter(
+            purchase_order_access(self._accessible_task_ids(request), request), pk=order_id,
+        ).first()
         if order is None:
             raise NotFound("采购单不存在或无权访问。")
         section_query = ReceivingSectionQuerySerializer(data=request.query_params)
@@ -1289,6 +1308,11 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
             sections = receiving_categories(sections, section)
         visible_lines = receiving_lines_in_scope(PurchaseOrderLine.objects.all(), sections)
         lines = eligible_material_lines(order_id, read_optimized=True, receiving_lines=visible_lines)
+        from apps.procurement.packaging_print_files import print_file_list
+        print_files = {}
+        if getattr(order, "purchase_group_id", None) and order.purchase_group.purchase_scope == "PACKAGING":
+            for item in print_file_list([line.pk for line, _, _mode in lines]):
+                print_files.setdefault(item["purchase_line_id"], []).append(item)
         warehouse_suggestions = material_receiving_warehouse_suggestions([line for line, _, _mode in lines])
         rows = []
         for line, remaining, receipt_mode in lines:
@@ -1310,7 +1334,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
                 line.part_name_snapshot, line.specification_snapshot, line.raw_material_snapshot,
             ]))
             rows.append({
-                "id": line.pk,
+                "id": line.pk, "print_files": print_files.get(line.pk, []),
                 "line_number": line.line_number,
                 "section_type": line.section_type_snapshot,
                 "section_title": line.section_title_snapshot,

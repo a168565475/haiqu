@@ -1018,3 +1018,12 @@ class SupplierPurchaseSheetSealImage(TimeStampedModel):
 
 
 from .tracking_models import PurchaseTrackingContent, PurchaseTrackingDigest, PurchaseTrackingIssue, PurchaseTrackingNotice, PurchaseTrackingPolicy  # noqa: E402,F401
+
+
+class PackagingPrintAttachment(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    purchase_line = models.ForeignKey(PurchaseOrderLine, on_delete=models.CASCADE, related_name="print_attachments")
+    business_file = models.OneToOneField("files.BusinessFile", on_delete=models.PROTECT, related_name="packaging_print_attachment")
+
+    class Meta:
+        ordering = ("id",)

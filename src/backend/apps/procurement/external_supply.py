@@ -10,6 +10,7 @@ from apps.core.audit import write_audit_log
 from .group_services import _save_bom_snapshot, bom_group_line_snapshot, save_bom_group_line
 from .multi_bom_sources import merge_purchase_snapshots, purchase_merge_key
 from .models import PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderStatus, PurchaseRequest, PurchaseRequestStatus, PurchaseScope
+from .packaging_issue_requirements import _previous_skip_quantities
 from .purchase_scope import is_packaging_bom_line
 from .services import _is_purchasable_bom_section, _source_line
 
@@ -58,6 +59,7 @@ class _CombinedMaterial:
 def _sync_combined_group(group, bom, choices, previous_group_id):
     rows = list(group.lines.select_for_update().order_by("line_number"))
     by_material, by_bom_line, by_component = {}, {}, {}
+    states = []
     for row in rows:
         saved = row.source_snapshot
         if saved.get("packaging_origin") == "MANUAL":
@@ -65,8 +67,11 @@ def _sync_combined_group(group, bom, choices, previous_group_id):
         active = [c["source_snapshot"] for c in saved["source_contributions"]]
         external = list(saved.get("external_source_snapshots", []))
         state = _CombinedMaterial(row, active, external)
-        key = saved["bom_line_id"] if group.purchase_scope == PurchaseScope.PACKAGING else purchase_merge_key(saved)
-        by_material[key] = state
+        key = purchase_merge_key(saved)
+        # 新增 BOM 部件须形成新的可采购量，不能进入已经人工结清或保留定量的旧行。
+        if "packaging_required_quantity" not in saved:
+            by_material.setdefault(key, state)
+        states.append(state)
         for snapshot in active + external:
             if snapshot["product_line_id_snapshot"] == str(bom.product_line_id):
                 by_bom_line[snapshot["bom_line_id"]] = (state, snapshot)
@@ -92,17 +97,19 @@ def _sync_combined_group(group, bom, choices, previous_group_id):
             snapshot = bom_group_line_snapshot(_source_line(bom, line.section, line, bom.product_line))
             if pk in previous_lines:
                 snapshot["previous_group_line_id"] = str(previous_lines[pk])
-            key = snapshot["bom_line_id"] if group.purchase_scope == PurchaseScope.PACKAGING else purchase_merge_key(snapshot)
+            key = purchase_merge_key(snapshot)
             state = by_material.get(key)
             if state is None:
                 by_material[key] = state = _CombinedMaterial()
+                states.append(state)
             state.active.append(snapshot)
         else:
             continue
         changed_ids.append(str(pk))
         state.changed = True
+    previous_skips = None
     next_number = max((row.line_number for row in rows), default=0)
-    for state in by_material.values():
+    for state in states:
         if not state.changed:
             continue
         row, active, external = state.row, state.active, state.external
@@ -114,6 +121,15 @@ def _sync_combined_group(group, bom, choices, previous_group_id):
         if row:
             if "packaging_required_quantity" in row.source_snapshot:
                 saved["packaging_required_quantity"] = row.source_snapshot["packaging_required_quantity"]
+                # 人工调整后旧规格只保留定量；跳过采购的行仍按当前自备来源领料。
+                if previous_skips is None:
+                    previous_skips = _previous_skip_quantities(group.production_task_id)
+                skipped_quantity = previous_skips.get(str(row.pk))
+                if skipped_quantity is not None:
+                    active_quantity = Decimal(saved["required_quantity"]) if active else Decimal(0)
+                    saved["packaging_issue_required_quantity"] = str(min(active_quantity, Decimal(str(skipped_quantity))))
+                elif "packaging_issue_required_quantity" in row.source_snapshot:
+                    saved["packaging_issue_required_quantity"] = row.source_snapshot["packaging_issue_required_quantity"]
             row.source_snapshot = saved
             row.required_quantity = Decimal(saved["required_quantity"])
             row.source_bom_line_id_snapshot = saved["source_bom_line_id_snapshot"]

@@ -29,6 +29,7 @@ class MaterialCatalogPackagingModelValidationTests(SimpleTestCase):
                     self.fail(f"已确认的包材型号被拒绝：{exc.detail}")
                 self.assertEqual(
                     {(value["field_key"], value["value"]) for value in plan["values"]},
-                    {("model", "2.5MM"), ("model", "10.1*7.6"), (size_field, "78*65"), ("color", "无颜色")},
+                    {("model", "2.5MM"), ("model", "10.1*7.6"), (size_field, "78*65"), ("color", "无颜色")}
+                    | ({("color", "彩盒"), ("color", "棕盒")} if template == "CARTON" else set()),
                 )
                 self.assertEqual(plan["units"], [])

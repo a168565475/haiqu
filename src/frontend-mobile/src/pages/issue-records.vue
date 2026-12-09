@@ -30,9 +30,9 @@ let generation = 0
 let active = true
 const statusLabels: Record<MaterialIssueStatus, string> = { DRAFT: '未提交', PENDING_REVIEW: '等待仓库发料', RETURNED: '仓库已退回', ISSUED: '仓库已发料' }
 const statusType = (value: MaterialIssueStatus) => ({ DRAFT: 'default', PENDING_REVIEW: 'primary', RETURNED: 'danger', ISSUED: 'success' }[value]) as 'default' | 'primary' | 'danger' | 'success'
-const scope = computed(() => Object.fromEntries(['production_task_id', 'product_line_id', 'workshop_id'].filter(key => query(key)).map(key => [key, query(key)])))
+const scope = computed(() => Object.fromEntries(['production_task_id', 'product_line_id', 'workshop_id', 'issue_scope'].filter(key => query(key)).map(key => [key, query(key)])))
 const allRecords = computed(() => !Object.keys(scope.value).length && !query('issue_id'))
-const scopeText = computed(() => Object.keys(scope.value).length === 3 ? '当前生产单、产品与车间的申请记录'
+const scopeText = computed(() => query('issue_scope') === 'TASK_PACKAGING' ? '当前生产任务和车间的整单包材申请' : Object.keys(scope.value).length === 3 ? '当前生产单、产品与车间的申请记录'
   : Object.keys(scope.value).length ? '按所选条件筛选的申请记录' : '当前账号有权限查看的申请记录')
 const canEdit = computed(() => detail.value && ['DRAFT', 'RETURNED'].includes(detail.value.status)
   && auth.hasPermission('material_issues.change_materialissue') && auth.hasPermission('material_issues.submit_materialissue'))
@@ -49,7 +49,7 @@ async function load() {
     if (query('issue_id')) {
       const result = await fetchMaterialIssue(query('issue_id'))
       if (!active || run !== generation) return
-      const actual = { production_task_id: result.data.production_task?.id, product_line_id: result.data.product?.id, workshop_id: result.data.workshop?.id }
+      const actual = { issue_scope: result.data.issue_scope || 'PRODUCT', production_task_id: result.data.production_task?.id, product_line_id: result.data.product?.id, workshop_id: result.data.workshop?.id }
       if (Object.entries(scope.value).some(([key, value]) => actual[key as keyof typeof actual] !== value && !(key === 'product_line_id' && result.data.assembly_products?.some(p => p.product_line_id === value)))) throw new Error('该领料记录与当前任务、产品或车间不一致，请返回记录列表重新选择。')
       detail.value = result.data
     } else {
@@ -95,9 +95,9 @@ onBeforeUnmount(() => { active = false; generation += 1 })
       <template v-else-if="detail">
         <section class="section-card record-overview">
           <div class="record-heading"><h2>{{ detail.production_task?.task_number || '生产任务单号未记录' }}</h2><VanTag plain :type="statusType(detail.status)">{{ statusLabels[detail.status] || detail.status_display }}</VanTag></div>
-          <h3>{{ detail.assembly_products ? '合并领管材' : detail.product?.product_name || '产品未记录' }}</h3>
+          <h3>{{ detail.issue_scope === 'TASK_PACKAGING' ? '整单包材' : detail.assembly_products ? '合并领管材' : detail.product?.product_name || '产品未记录' }}</h3>
           <p v-if="detail.assembly_products">{{ detail.assembly_products.map(p => p.label + ' ' + p.sets + ' 套').join('、') }}</p>
-          <p v-else class="muted">{{ detail.product?.product_number }} · {{ detail.product?.specification_display || detail.product?.specification || '规格未记录' }}</p>
+          <p v-else-if="detail.issue_scope !== 'TASK_PACKAGING'" class="muted">{{ detail.product?.product_number }} · {{ detail.product?.specification_display || detail.product?.specification || '规格未记录' }}</p>
           <dl class="record-fields"><dt>领料单号</dt><dd>{{ detail.issue_number }}</dd><dt>车间</dt><dd>{{ detail.workshop?.name || '未记录' }}</dd><template v-if="detail.reference_set_count != null"><dt>本次参考数量</dt><dd>{{ detail.reference_set_count }} {{ detail.product?.unit }}</dd></template><dt>领料人</dt><dd>{{ detail.recipient?.name || '未记录' }}</dd><dt>领料时间</dt><dd>{{ dateText(detail.issue_at) }}</dd><dt>申请人</dt><dd>{{ detail.created_by.name }}</dd><dt>提交时间</dt><dd>{{ dateText(detail.submitted_at) }}</dd><dt>发料时间</dt><dd>{{ dateText(detail.issued_at) }}</dd></dl>
           <p v-if="detail.remark" class="record-remark">备注：{{ detail.remark }}</p>
         </section>
@@ -110,6 +110,7 @@ onBeforeUnmount(() => { active = false; generation += 1 })
           <p v-if="line.source_kind === 'CUTTING_DIRECT'" class="muted">领取来源：裁剪直交</p>
           <h3>{{ line.assembly_product_label }} {{ line.material_name }}</h3><p class="muted">{{ [line.specification, line.color, line.completed_craft].filter(Boolean).join(' · ') || '规格未记录' }}</p>
           <div class="summary-grid line-quantities"><span>申请 <b>{{ lineQuantity(line, line.requested_quantity, true) }}</b></span><span>已发料 <b>{{ lineQuantity(line, line.issued_quantity, true) }}</b></span></div>
+          <p v-if="detail.issue_scope === 'TASK_PACKAGING' && detail.status === 'ISSUED'">已退 {{ lineQuantity(line, line.returned_quantity, true) }} · 净领 {{ lineQuantity(line, line.net_issued_quantity, true) }}</p>
           <details class="line-details"><summary>材料与数量详情</summary>
             <p v-for="attribute in materialAttributes(line)" :key="attribute.key">{{ attribute.label }}：{{ attribute.value }}</p>
             <p>需求 {{ lineQuantity(line, line.required_quantity) }} · 累计已领 {{ lineQuantity(line, line.internal_issued_quantity) }} · 已外发 {{ lineQuantity(line, line.outsourcing_issued_quantity, true) }}</p>
@@ -124,7 +125,7 @@ onBeforeUnmount(() => { active = false; generation += 1 })
         <p v-if="!records.length" class="section-card empty-records">当前筛选范围内暂无领料申请。</p>
         <button v-for="record in records" :key="record.id" type="button" class="section-card record-button" @click="openDetail(record)">
           <div class="record-heading"><b>{{ record.production_task?.task_number || '生产任务单号未记录' }}</b><VanTag plain :type="statusType(record.status)">{{ statusLabels[record.status] || record.status_display }}</VanTag></div>
-          <h3>{{ record.assembly_products ? record.assembly_products.map(p => p.label + ' ' + p.sets + ' 套').join('、') : record.product?.product_name || '产品未记录' }}</h3><p>{{ record.issue_number }} · {{ record.workshop?.name || '车间未记录' }}</p>
+          <h3>{{ record.issue_scope === 'TASK_PACKAGING' ? '整单包材' : record.assembly_products ? record.assembly_products.map(p => p.label + ' ' + p.sets + ' 套').join('、') : record.product?.product_name || '产品未记录' }}</h3><p>{{ record.issue_number }} · {{ record.workshop?.name || '车间未记录' }}</p>
           <p class="muted">领料人 {{ record.recipient?.name || '未记录' }} · {{ record.line_count }} 项材料</p><div class="record-footer"><span class="muted">{{ dateText(record.created_at) }}</span><span class="view-detail">查看申请详情</span></div>
         </button>
         <div v-if="totalPages > 1" class="pagination"><VanButton :disabled="page <= 1" @click="changePage(page - 1)">上一页</VanButton><span>{{ page }} / {{ totalPages }} · 共 {{ total }} 条</span><VanButton :disabled="page >= totalPages" @click="changePage(page + 1)">下一页</VanButton></div>

@@ -118,6 +118,7 @@ onUnmounted(() => controller?.abort())
     <div class="list-heading">
       <h2>{{ records ? '选择计划查看记录' : '生产计划' }} <span>{{ total }} 项</span></h2>
       <div class="list-actions">
+        <van-button v-if="section === 'issue' && !records && auth.hasPermission('material_issues.add_materialissue') && auth.hasPermission('material_issues.submit_materialissue')" size="small" type="primary" @click="router.push({ path: '/issue', query: { issue_scope: 'TASK_PACKAGING' } })">整单包材领料</van-button>
         <van-button class="view-switch" plain type="primary" size="small" :aria-label="viewMode === 'list' ? '切换为摘要式' : '切换为清单式'" :aria-pressed="viewMode === 'summary'" @click="viewMode = viewMode === 'list' ? 'summary' : 'list'">{{ viewMode === 'list' ? '切换摘要' : '切换清单' }}</van-button>
         <button class="action-link refresh-action" :disabled="loading" @click="load(true)"><van-icon name="replay" /> 刷新</button>
       </div>

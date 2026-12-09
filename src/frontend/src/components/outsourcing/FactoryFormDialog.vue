@@ -31,7 +31,7 @@ const form = reactive<OutsourcingFactoryInput>({
   contact_phone: '',
   address: '',
   remark: '',
-  payment_cycle: 'MONTHLY',
+  payment_cycle: '',
 })
 
 const title = computed(() => props.mode === 'create' ? '新增加工厂' : '编辑加工厂')
@@ -60,7 +60,7 @@ function reset(): void {
   form.contact_phone = factory?.contact_phone ?? ''
   form.address = factory?.address ?? ''
   form.remark = factory?.remark ?? ''
-  form.payment_cycle = 'MONTHLY'
+  form.payment_cycle = factory?.payment_cycle ?? ''
   formRef.value?.clearValidate()
 }
 
@@ -112,7 +112,7 @@ async function submit(): Promise<void> {
       </ElFormItem>
       <ElFormItem label="备注"><ElInput v-model="form.remark" maxlength="500" /></ElFormItem>
       <div class="factory-form-spacer" />
-      <ElFormItem label="付款周期"><ElSelect v-model="form.payment_cycle"><ElOption label="月结" value="MONTHLY" /></ElSelect></ElFormItem>
+      <ElFormItem label="付款周期"><ElSelect v-model="form.payment_cycle" clearable :value-on-clear="''" placeholder="可不填"><ElOption label="月结" value="MONTHLY" /></ElSelect></ElFormItem>
     </ElForm>
     <template #footer>
       <ElButton :disabled="saving" @click="updateVisible(false)">取消</ElButton>

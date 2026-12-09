@@ -22,7 +22,7 @@ export interface OutsourcingFactory {
   contact_phone: string
   address: string
   remark: string
-  payment_cycle: 'MONTHLY'
+  payment_cycle: 'MONTHLY' | ''
   payment_cycle_display: string
   status: FactoryStatus
   status_display: string
@@ -43,7 +43,7 @@ export interface OutsourcingFactoryInput {
   contact_phone: string
   address: string
   remark: string
-  payment_cycle: 'MONTHLY'
+  payment_cycle: OutsourcingFactory['payment_cycle']
 }
 
 export interface OutsourcingFactoryOption {

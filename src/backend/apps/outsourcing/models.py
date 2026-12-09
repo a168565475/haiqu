@@ -41,7 +41,7 @@ class OutsourcingFactory(TimeStampedModel):
     contact_phone = models.CharField(max_length=100)
     address = models.CharField(max_length=500)
     remark = models.TextField(blank=True)
-    payment_cycle = models.CharField(max_length=20, choices=PaymentCycle.choices, default=PaymentCycle.MONTHLY)
+    payment_cycle = models.CharField(max_length=20, choices=PaymentCycle.choices, blank=True, default="")
     status = models.CharField(max_length=20, choices=FactoryStatus.choices, default=FactoryStatus.ACTIVE)
     version = models.PositiveIntegerField(default=1)
     created_by_employee = models.ForeignKey(

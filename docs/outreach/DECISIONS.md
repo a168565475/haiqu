@@ -14,3 +14,4 @@
 | D8 | 2026-12-09 | 不引入 Celery；后台任务用管理命令 `run_outreach_worker --watch` + 数据库租约 | ERP 规则不允许改技术栈；与 codex_connection 现有写法一致 | 已确认 |
 | D9 | 2026-12-09 | 开发数据库：在现有 PostgreSQL 容器里新建独立数据库 `haiqu_outreach_dev`，用本分支全量迁移初始化；不新增容器 | 共享库 `haiqu_erp` 的迁移历史来自 Codex 的进行中分支，与本分支不一致，Django 拒绝在其上执行迁移（InconsistentMigrationHistory） | 已确认 |
 | D10 | 2026-12-09 | 主力模型供应商 | 取决于甲方预算与合规 | 待确认 |
+| D11 | 2026-12-09 | 知识库以开发负责人维护的 Obsidian 库为唯一来源（服务器上同步一份）；ERP 不建知识库表，`ai_gateway/kb` 只读该目录下的 Markdown 文件 | 不与旧 CRM 的数据库知识库并存两套；业务人员用 Obsidian 维护更方便 | 已确认 |

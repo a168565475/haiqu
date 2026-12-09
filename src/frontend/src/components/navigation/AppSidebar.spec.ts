@@ -38,7 +38,7 @@ const settingsEntries = [
 
 const secondaryIconKeys: Record<string, string[]> = {
   workbench: ['production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench'],
-  'outreach-management': ['outreach-companies', 'outreach-outbound', 'outreach-suppressions'],
+  'outreach-management': ['outreach-companies', 'outreach-outbound', 'outreach-suppressions', 'outreach-send-settings'],
   'customer-management': ['customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks', 'analytics'],
   'sample-management': ['samples', 'sample-library'],
   'product-management': ['product-catalog', 'material-catalog'],
@@ -50,7 +50,7 @@ const secondaryIconKeys: Record<string, string[]> = {
   boards: boardEntries.map(([name]) => name),
 }
 
-const routeNames = ['home', 'manager-workbench', 'sales-workbench', 'production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench', 'outreach-companies', 'outreach-outbound', 'outreach-suppressions', 'customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks',
+const routeNames = ['home', 'manager-workbench', 'sales-workbench', 'production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench', 'outreach-companies', 'outreach-outbound', 'outreach-suppressions', 'outreach-send-settings', 'customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks',
   'samples', 'sample-inventory', 'products', 'raw-materials', 'material-catalog', 'product-catalog', 'production-tasks', 'boms', 'purchase-orders', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts',
   'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'purchase-return-records', 'workshop-configuration', 'workshop-scheduling', 'workshop-metalworking-plan',
   'workshop-material-tracking', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'warehouse-outsourcing', 'material-issues', 'material-returns', 'material-returns', 'semi-receipt-records', 'wage-schemes', 'work-report-days', 'workshop-daily-report', 'finished-goods-inventory',
@@ -73,7 +73,7 @@ async function setup() {
       'workshop_config.view_workshop', 'production_scheduling.view_productionschedule',
       'material_issues.view_materialissue', 'workshop_reporting.view_wagescheme',
       'inventory.view_finishedgoodsreceipt', 'inventory.view_materialinbound', 'attendance.view_attendance',
-      'outreach.view_leadcompany', 'mailer.view_outboundmessage', 'mailer.view_suppression',
+      'outreach.view_leadcompany', 'mailer.view_outboundmessage', 'mailer.view_suppression', 'mailer.view_sendsettings',
     ] }
   const router = createRouter({ history: createMemoryHistory(), routes: routeNames.map(name => ({
     name, path: settingsEntries.find(([settingName]) => settingName === name)?.[1] || boardEntries.find(([boardName]) => boardName === name)?.[1] || `/${name}`, component: { template: '<div />' },

@@ -1,7 +1,8 @@
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from apps.mailer.models import OutboundMessage, Suppression
+from apps.core.api.concurrency import etag_for_instance
+from apps.mailer.models import Mailbox, OutboundMessage, SendSettings, Suppression
 
 from ..models import CompanyType, LeadCompany, LeadContact
 
@@ -92,3 +93,62 @@ class OutboundMessageSerializer(serializers.ModelSerializer):
             "id", "from_address", "to_address", "subject", "status", "status_label",
             "scheduled_at", "sent_at", "error_code", "created_at",
         ]
+
+
+class OutboundMessageDetailSerializer(OutboundMessageSerializer):
+    class Meta(OutboundMessageSerializer.Meta):
+        fields = OutboundMessageSerializer.Meta.fields + [
+            "from_name", "reply_to", "recipient_country", "text_body", "html_body", "attempt_count",
+            "error_detail", "message_id", "updated_at",
+        ]
+
+
+class SendSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SendSettings
+        fields = ["daily_limit", "window_start_hour", "window_end_hour", "min_gap_seconds", "max_gap_seconds",
+                  "fallback_timezone", "updated_at"]
+        read_only_fields = ["updated_at"]
+        extra_kwargs = {
+            "daily_limit": {"min_value": 1, "max_value": 5000},
+            "window_start_hour": {"min_value": 0, "max_value": 23},
+            "window_end_hour": {"min_value": 1, "max_value": 24},
+            "min_gap_seconds": {"min_value": 0, "max_value": 3600},
+            "max_gap_seconds": {"min_value": 0, "max_value": 3600},
+        }
+
+
+class MailboxSummarySerializer(serializers.ModelSerializer):
+    sent_today = serializers.IntegerField(read_only=True)
+    version = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Mailbox
+        fields = ["id", "email_address", "display_name", "smtp_host", "is_active", "daily_limit", "sent_today", "version"]
+        read_only_fields = ["id", "email_address", "display_name", "smtp_host"]
+        extra_kwargs = {"daily_limit": {"min_value": 1, "max_value": 500}}
+
+    def get_version(self, obj) -> str:
+        return etag_for_instance(obj)
+
+
+class SendTodaySerializer(serializers.Serializer):
+    sent = serializers.IntegerField()
+    limit = serializers.IntegerField()
+    remaining = serializers.IntegerField()
+
+
+class SendSettingsPageSerializer(serializers.Serializer):
+    settings = SendSettingsSerializer()
+    today = SendTodaySerializer()
+    queued = serializers.IntegerField()
+    mailboxes = MailboxSummarySerializer(many=True)
+
+
+class SendSettingsPageResponseSerializer(serializers.Serializer):
+    data = SendSettingsPageSerializer()
+
+
+class MailboxUpdateSerializer(serializers.Serializer):
+    is_active = serializers.BooleanField(required=False)
+    daily_limit = serializers.IntegerField(required=False, min_value=1, max_value=500)

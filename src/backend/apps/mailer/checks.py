@@ -19,6 +19,12 @@ def outreach_settings_check(app_configs, **kwargs):
             id="outreach.W001",
         ))
     if env == "production":
+        base = getattr(settings, "OUTREACH_PUBLIC_BASE_URL", "")
+        if not base.startswith("https://") or "localhost" in base or "127.0.0.1" in base:
+            messages.append(Warning(
+                f"生产环境 OUTREACH_PUBLIC_BASE_URL 应为 https 正式域名，当前为 {base!r}；否则收件人打不开退订链接。",
+                id="outreach.W003",
+            ))
         fake = [name for name in ("OUTREACH_LLM_PROVIDER", "OUTREACH_KB_PROVIDER", "OUTREACH_MAIL_TRANSPORT")
                 if getattr(settings, name) == "fake"]
         if fake:

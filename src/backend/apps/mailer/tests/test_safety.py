@@ -50,7 +50,9 @@ class DevelopmentSafetyTests(SimpleTestCase):
         self.assertEqual(len(inner.outbox), 1)
 
     def test_registry_always_returns_guarded_sender(self):
-        self.assertIsInstance(get_mail_sender(), GuardedSender)
+        for transport in ("fake", "smtp"):
+            with self.subTest(transport=transport), override_settings(OUTREACH_MAIL_TRANSPORT=transport):
+                self.assertIsInstance(get_mail_sender(), GuardedSender)
 
 
 @override_settings(OUTREACH_ENVIRONMENT="production", OUTREACH_DEV_SMTP_HOSTS=["mailpit"])

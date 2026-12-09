@@ -1,10 +1,16 @@
+from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
-from apps.mailer.models import OutboundMessage, OutboundStatus, Suppression, SuppressionReason
+from apps.mailer import queue as send_queue
+from apps.mailer import services as mailer_services
+from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services
 from ..models import CompanyType, LeadCompany, LeadGrade, LeadStatus
@@ -12,7 +18,13 @@ from .serializers import (
     LeadCompanyCreateSerializer,
     LeadCompanyDetailSerializer,
     LeadCompanyListSerializer,
+    MailboxSummarySerializer,
+    MailboxUpdateSerializer,
+    OutboundMessageDetailSerializer,
     OutboundMessageSerializer,
+    SendSettingsPageResponseSerializer,
+    SendSettingsPageSerializer,
+    SendSettingsSerializer,
     SuppressionCreateSerializer,
     SuppressionSerializer,
 )
@@ -98,14 +110,38 @@ class SuppressionViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, viewset
         return Response({"data": {"reasons": choices(SuppressionReason)}})
 
 
-class OutboundMessageViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+def _versioned(data, instance, response_status=status.HTTP_200_OK):
+    response = Response({"data": data}, status=response_status)
+    response["ETag"] = etag_for_instance(instance)
+    return response
+
+
+class OutboundMessageViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     permission_classes = PERMISSIONS
     action_permission_map = {
         "list": "mailer.view_outboundmessage",
+        "retrieve": "mailer.view_outboundmessage",
         "options": "mailer.view_outboundmessage",
+        "cancel": "mailer.change_outboundmessage",
     }
+    lookup_value_regex = UUID_URL_REGEX
     queryset = OutboundMessage.objects.none()
     serializer_class = OutboundMessageSerializer
+    http_method_names = ["get", "post", "head", "options"]
+
+    def retrieve(self, request, *args, **kwargs):
+        message = self.get_object()
+        return _versioned(OutboundMessageDetailSerializer(message).data, message)
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        message = self.get_object()
+        require_matching_etag(request, message)
+        try:
+            message = send_queue.cancel_message(message.pk)
+        except ValueError as exc:
+            raise ValidationError({"detail": [str(exc)]}) from None
+        return _versioned(OutboundMessageDetailSerializer(message).data, message)
 
     def get_queryset(self):
         query = self.request.query_params
@@ -114,3 +150,64 @@ class OutboundMessageViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     @action(detail=False, methods=["get"])
     def options(self, request):
         return Response({"data": {"statuses": choices(OutboundStatus)}})
+
+
+class SendSettingsViewSet(viewsets.GenericViewSet):
+    """发信设置：全系统每日上限、发送时间、间隔；今日用量；各发件地址的启用和上限。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "mailer.view_sendsettings",
+        "update_settings": "mailer.change_sendsettings",
+        "update_mailbox": "mailer.change_mailbox",
+    }
+    serializer_class = SendSettingsPageSerializer
+    queryset = SendSettings.objects.none()
+
+    def _payload(self):
+        config = SendSettings.load()
+        now = timezone.now()
+        sent = send_queue.sent_today(now)
+        mailboxes = list(Mailbox.objects.order_by("email_address"))
+        for mailbox in mailboxes:
+            mailbox.sent_today = send_queue.sent_today(now, mailbox)
+        return config, {
+            "settings": SendSettingsSerializer(config).data,
+            "today": {"sent": sent, "limit": config.daily_limit, "remaining": max(config.daily_limit - sent, 0)},
+            "queued": OutboundMessage.objects.filter(status=OutboundStatus.QUEUED).count(),
+            "mailboxes": MailboxSummarySerializer(mailboxes, many=True).data,
+        }
+
+    @extend_schema(responses=SendSettingsPageResponseSerializer)
+    def list(self, request):
+        config, data = self._payload()
+        return _versioned(data, config)
+
+    @extend_schema(request=SendSettingsSerializer, responses=SendSettingsPageResponseSerializer)
+    @action(detail=False, methods=["patch"], url_path="settings")
+    def update_settings(self, request):
+        config = SendSettings.load()
+        require_matching_etag(request, config)
+        serializer = SendSettingsSerializer(config, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        mailer_services.update_send_settings(data=serializer.validated_data)
+        config, data = self._payload()
+        return _versioned(data, config)
+
+    @extend_schema(request=MailboxUpdateSerializer, responses=SendSettingsPageResponseSerializer)
+    @action(detail=False, methods=["patch"], url_path=r"mailboxes/(?P<mailbox_id>[0-9a-fA-F-]{36})")
+    def update_mailbox(self, request, mailbox_id=None):
+        mailbox = Mailbox.objects.filter(pk=mailbox_id).first()
+        if mailbox is None:
+            raise NotFound()
+        require_matching_etag(request, mailbox)
+        serializer = MailboxUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        allowed = serializer.validated_data
+        if not allowed:
+            raise ValidationError({"detail": ["只能修改启用状态和每日上限。"]})
+        mailer_services.update_mailbox(mailbox=mailbox, data=allowed)
+        config, data = self._payload()
+        return _versioned(data, config)

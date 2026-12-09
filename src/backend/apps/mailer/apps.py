@@ -8,3 +8,7 @@ class MailerConfig(AppConfig):
 
     def ready(self):
         from . import checks  # noqa: F401  注册系统检查
+        from . import queue, worker
+
+        if "send_queue" not in worker.registered_handlers():
+            worker.register_handler("send_queue", queue.process_next)

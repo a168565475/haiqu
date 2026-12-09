@@ -24,7 +24,7 @@ def outreach_environment() -> str:
     return env
 
 
-def check_outbound_allowed(smtp_host: str) -> None:
+def check_outbound_allowed(smtp_host: str, security: str = "") -> None:
     host = (smtp_host or "").strip().lower()
     if outreach_environment() != "production":
         allowed = {item.strip().lower() for item in settings.OUTREACH_DEV_SMTP_HOSTS}
@@ -34,5 +34,7 @@ def check_outbound_allowed(smtp_host: str) -> None:
                 f"非生产环境只能发到 {sorted(allowed)}，拒绝连接 {host!r}。",
             )
         return
+    if security == "NONE":
+        raise OutboundBlocked("INSECURE_SMTP", "生产环境不允许不加密的 SMTP 连接。")
     if not settings.OUTREACH_SEND_ENABLED:
         raise OutboundBlocked("SEND_DISABLED", "生产环境外发开关 OUTREACH_SEND_ENABLED 未打开。")

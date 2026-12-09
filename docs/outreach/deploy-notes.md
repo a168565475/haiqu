@@ -15,6 +15,20 @@ OUTREACH_SEND_ENABLED=False
 
 上线后执行 `python manage.py check`，预期会看到 `outreach.W002`（生产仍在使用假实现）——这是提醒，不影响运行，等 M2/M3 配置真实服务后消失。
 
+## M2：发信通道与发送队列
+
+1. 迁移（只针对获客模块）：`python manage.py migrate mailer`（新增发信设置表；发件记录加回复地址、收件人国家、退订令牌）。
+2. 环境变量：
+   ```
+   OUTREACH_MAIL_TRANSPORT=smtp
+   OUTREACH_PUBLIC_BASE_URL=https://<ERP 正式域名>    # 退订链接的前缀，收件人必须能打开
+   OUTREACH_SEND_ENABLED=False                      # 仍保持关闭，试运行日期由开发负责人确认后再打开
+   ```
+3. 常驻 worker：在服务器 compose 中增加一个服务，镜像与 backend 相同，命令 `python manage.py run_outreach_worker --watch --interval 5`。外发开关关闭时它只会把信标记为「已拦截（SEND_DISABLED）」，不会发出去。
+4. 反向代理：`/api/v1/outreach/unsubscribe/` 必须能从公网匿名访问（收件人点退订）；其他接口照旧需要登录。
+5. 权限：新增 `mailer.view_sendsettings` / `change_sendsettings`（发信设置）、`mailer.change_outboundmessage`（取消排队中的信）、`mailer.change_mailbox`（启停发件地址），按需分配给角色。
+6. 上线后 `python manage.py check`：`OUTREACH_PUBLIC_BASE_URL` 不是 https 正式域名时会出现 `outreach.W003`。
+
 ## 后续阶段（届时补充具体内容）
 
 - **迁移只针对获客模块**：`python manage.py migrate ai_gateway`、`migrate mailer`、`migrate outreach`，不要借机执行其他模块未审核的迁移。

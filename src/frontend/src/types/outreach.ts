@@ -98,3 +98,50 @@ export interface OutreachPage<T> {
   data: T[]
   meta: PageMeta
 }
+
+export interface OutboundMessageDetail extends OutboundMessage {
+  from_name: string
+  reply_to: string
+  recipient_country: string
+  text_body: string
+  html_body: string
+  attempt_count: number
+  error_detail: string
+  message_id: string
+  updated_at: string
+}
+
+export interface Versioned<T> {
+  data: T
+  etag: string | null
+}
+
+export interface SendSettings {
+  daily_limit: number
+  window_start_hour: number
+  window_end_hour: number
+  min_gap_seconds: number
+  max_gap_seconds: number
+  fallback_timezone: string
+  updated_at: string
+}
+
+export type SendSettingsInput = Partial<Omit<SendSettings, 'updated_at'>>
+
+export interface SendingMailbox {
+  id: string
+  email_address: string
+  display_name: string
+  smtp_host: string
+  is_active: boolean
+  daily_limit: number
+  sent_today: number
+  version: string
+}
+
+export interface SendSettingsPage {
+  settings: SendSettings
+  today: { sent: number; limit: number; remaining: number }
+  queued: number
+  mailboxes: SendingMailbox[]
+}

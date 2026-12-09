@@ -1,4 +1,4 @@
-"""邮件收发接口。真实 SMTP/IMAP 实现在 M2/M4 加入，测试只用 fake。"""
+"""邮件收发接口。SMTP 发送见 smtp.py（M2），IMAP 收信在 M4 加入；测试用 fake。"""
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
@@ -12,7 +12,7 @@ class SmtpEndpoint:
     port: int
     username: str
     password: str
-    security: str  # "SSL" 或 "STARTTLS"
+    security: str  # "SSL"、"STARTTLS" 或 "NONE"（仅开发）
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,9 @@ class SendResult:
     accepted: bool
     message_id: str
     error_code: str = ""
+    # 临时错误（网络中断、对方 4xx）可以稍后重试；永久错误（5xx、认证失败）重试也没用。
+    temporary: bool = False
+    error_detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -58,5 +61,5 @@ class GuardedSender:
         self.inner = inner
 
     def send(self, endpoint: SmtpEndpoint, message: OutboundEmail) -> SendResult:
-        check_outbound_allowed(endpoint.host)
+        check_outbound_allowed(endpoint.host, endpoint.security)
         return self.inner.send(endpoint, message)

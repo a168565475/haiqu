@@ -60,6 +60,7 @@ const ComplaintListView = () => import('@/views/complaints/ComplaintListView.vue
 const LeadCompanyListView = () => import('@/views/outreach/LeadCompanyListView.vue')
 const SuppressionListView = () => import('@/views/outreach/SuppressionListView.vue')
 const OutboundMessageListView = () => import('@/views/outreach/OutboundMessageListView.vue')
+const SendSettingsView = () => import('@/views/outreach/SendSettingsView.vue')
 const ComplaintDetailView = () => import('@/views/complaints/ComplaintDetailView.vue')
 const ReferenceDataSettingsView = () => import('@/views/settings/ReferenceDataSettingsView.vue')
 const AccessManagementView = () => import('@/views/settings/AccessManagementView.vue')
@@ -507,6 +508,12 @@ export const router = createRouter({
       name: 'outreach-suppressions',
       component: SuppressionListView,
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-suppressions', headerTitle: '禁止发送名单', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/send-settings',
+      name: 'outreach-send-settings',
+      component: SendSettingsView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-send-settings', headerTitle: '发信设置', pageWidth: 'fluid' },
     },
     {
       path: '/complaints',

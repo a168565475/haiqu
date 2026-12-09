@@ -95,3 +95,80 @@ class OutreachApiTests(APITestCase):
         self.client.logout()
         self.assertEqual(self.client.get(f"{BASE}/companies/").status_code, 401)
         self.assertEqual(LeadContact.objects.count(), 0)
+
+
+class SendPagesApiTests(APITestCase):
+    def setUp(self):
+        from apps.mailer.models import Mailbox, SecurityMode
+        self.user = get_user_model().objects.create_user(username="send_api_user")
+        Employee.objects.create(user=self.user, employee_code="SEND_API", display_name="发信测试员工")
+        grant(self.user, "mailer.view_outboundmessage", "mailer.change_outboundmessage", "mailer.view_sendsettings",
+              "mailer.change_sendsettings", "mailer.change_mailbox")
+        self.client = APIClient(enforce_csrf_checks=True)
+        self.client.force_login(self.user)
+        self.client.get("/api/auth/me/")
+        token = self.client.cookies.get("csrftoken")
+        self.headers = {"HTTP_X_CSRFTOKEN": token.value} if token else {}
+        self.mailbox = Mailbox.objects.create(email_address="anna@hitree.test", display_name="Anna", username="",
+                                              smtp_host="mailpit", smtp_security=SecurityMode.NONE, is_active=True)
+
+    def queue(self, key="k1"):
+        from apps.mailer.queue import enqueue_message
+        return enqueue_message(mailbox=self.mailbox, to_address="b@example.com", subject="Hi", text_body="Hello",
+                               idempotency_key=key)
+
+    def test_detail_and_cancel_with_etag(self):
+        message = self.queue()
+        url = f"{BASE}/outbound-messages/{message.pk}/"
+        detail = self.client.get(url)
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.data["data"]["text_body"], "Hello")
+        etag = detail["ETag"]
+        self.assertEqual(self.client.post(f"{url}cancel/", **self.headers).status_code, 428)
+        self.assertEqual(self.client.post(f"{url}cancel/", HTTP_IF_MATCH='"stale"', **self.headers).status_code, 412)
+        response = self.client.post(f"{url}cancel/", HTTP_IF_MATCH=etag, **self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["data"]["status"], "CANCELLED")
+        again = self.client.post(f"{url}cancel/", HTTP_IF_MATCH=response["ETag"], **self.headers)
+        self.assertEqual(again.status_code, 400)
+
+    def test_send_settings_read_and_update(self):
+        self.queue()
+        response = self.client.get(f"{BASE}/send-settings/")
+        self.assertEqual(response.status_code, 200)
+        data = response.data["data"]
+        self.assertEqual((data["settings"]["daily_limit"], data["today"]["remaining"], data["queued"]), (200, 200, 1))
+        self.assertEqual(data["mailboxes"][0]["sent_today"], 0)
+        etag = response["ETag"]
+        url = f"{BASE}/send-settings/settings/"
+        bad = self.client.patch(url, {"window_start_hour": 18}, format="json", HTTP_IF_MATCH=etag, **self.headers)
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(self.client.patch(url, {"daily_limit": 9999}, format="json", HTTP_IF_MATCH=etag, **self.headers).status_code, 400)
+        ok = self.client.patch(url, {"daily_limit": 300}, format="json", HTTP_IF_MATCH=etag, **self.headers)
+        self.assertEqual(ok.status_code, 200, ok.data)
+        self.assertEqual(ok.data["data"]["today"]["limit"], 300)
+        stale = self.client.patch(url, {"daily_limit": 100}, format="json", HTTP_IF_MATCH=etag, **self.headers)
+        self.assertEqual(stale.status_code, 412)
+
+        mailbox = ok.data["data"]["mailboxes"][0]
+        murl = f"{BASE}/send-settings/mailboxes/{mailbox['id']}/"
+        response = self.client.patch(murl, {"is_active": False, "daily_limit": 10}, format="json",
+                                     HTTP_IF_MATCH=mailbox["version"], **self.headers)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.mailbox.refresh_from_db()
+        self.assertEqual((self.mailbox.is_active, self.mailbox.daily_limit), (False, 10))
+        self.assertEqual(self.client.patch(murl, {"is_active": True}, format="json", HTTP_IF_MATCH=mailbox["version"],
+                                           **self.headers).status_code, 412)
+
+    def test_view_only_user_cannot_change(self):
+        other = get_user_model().objects.create_user(username="send_viewer")
+        Employee.objects.create(user=other, employee_code="SEND_VIEWER", display_name="只读")
+        grant(other, "mailer.view_sendsettings", "mailer.view_outboundmessage")
+        client = APIClient()
+        client.force_login(other)
+        response = client.get(f"{BASE}/send-settings/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(client.patch(f"{BASE}/send-settings/settings/", {"daily_limit": 1}, format="json",
+                                      HTTP_IF_MATCH=response["ETag"]).status_code, 403)
+        message = self.queue()
+        self.assertEqual(client.post(f"{BASE}/outbound-messages/{message.pk}/cancel/").status_code, 403)

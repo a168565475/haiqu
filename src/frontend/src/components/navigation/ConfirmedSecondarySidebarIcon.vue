@@ -150,6 +150,13 @@ const inboundIconTitles: Record<string, string> = {
       <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><circle cx="17" cy="17" r="4.5"/><path d="m13.8 20.2 6.4-6.4"/></g>
     </g>
 
+    <g v-else-if="name === 'outreach-send-settings'">
+      <title>发信设置</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="3" y="4" width="18" height="16" rx="2"/></g>
+      <path d="M7 9h10M7 15h10"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><circle cx="10" cy="9" r="2"/><circle cx="15" cy="15" r="2"/></g>
+    </g>
+
     <g v-else-if="name === 'customers'">
       <title>客户列表</title>
       <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="4" y="3" width="16" height="18" rx="1.5"/></g>

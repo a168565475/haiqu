@@ -1,17 +1,71 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 
-import { fetchOutboundMessages, fetchOutboundStatuses, outreachDate } from '@/api/outreach'
+import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import {
+  cancelOutboundMessage, fetchOutboundMessage, fetchOutboundMessages, fetchOutboundStatuses, outreachDate, outreachErrorMessage,
+} from '@/api/outreach'
 import { useOutreachList } from '@/composables/useOutreachList'
 import { useAuthStore } from '@/stores/auth'
-import type { OutreachChoice } from '@/types/outreach'
+import type { OutboundMessage, OutboundMessageDetail, OutreachChoice } from '@/types/outreach'
 
 const authStore = useAuthStore()
 const canView = computed(() => authStore.hasPermission('mailer.view_outboundmessage'))
+const canCancel = computed(() => authStore.hasPermission('mailer.change_outboundmessage'))
 const list = useOutreachList(fetchOutboundMessages, { q: '', status: '' })
 const { rows, total, page, pageSize, loading, errorMessage, filters } = list
 const statuses = ref<OutreachChoice[]>([])
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detail = ref<OutboundMessageDetail | null>(null)
+const detailEtag = ref<string | null>(null)
+const cancelling = ref(false)
+
+const statusTone: Record<string, string> = {
+  QUEUED: 'info', SENDING: 'info', SENT: 'success', FAILED: 'danger', BLOCKED: 'warning', CANCELLED: 'neutral',
+}
+
+async function openDetail(row: OutboundMessage) {
+  detailVisible.value = true
+  detailLoading.value = true
+  detail.value = null
+  try {
+    const result = await fetchOutboundMessage(row.id)
+    detail.value = result.data
+    detailEtag.value = result.etag
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+    detailVisible.value = false
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+async function cancelCurrent() {
+  if (!detail.value || !detailEtag.value) return
+  try {
+    await ElMessageBox.confirm(`取消发给 ${detail.value.to_address} 的这封信？取消后不会再发送。`, '取消发送', {
+      confirmButtonText: '取消发送', cancelButtonText: '再想想', type: 'warning',
+    })
+  } catch {
+    return
+  }
+  cancelling.value = true
+  try {
+    const result = await cancelOutboundMessage(detail.value.id, detailEtag.value)
+    detail.value = result.data
+    detailEtag.value = result.etag
+    ElMessage.success('已取消')
+    void list.load()
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+  } finally {
+    cancelling.value = false
+  }
+}
 
 onMounted(async () => {
   if (!canView.value) return
@@ -28,7 +82,7 @@ onMounted(async () => {
     <template v-else>
       <section class="erp-list-filter">
         <header class="page-heading erp-list-heading">
-          <div><h1>发送记录</h1><p>系统发出的每一封开发信</p></div>
+          <div><h1>发送记录</h1><p>系统发出的每一封开发信，包括排队中、被拦截和发送失败的</p></div>
         </header>
         <section class="filter-panel erp-list-filters">
           <el-input v-model="filters.q" :prefix-icon="Search" clearable placeholder="搜索收件人 / 主题" @keyup.enter="list.search" />
@@ -43,18 +97,43 @@ onMounted(async () => {
         <div class="table-toolbar erp-list-toolbar"><span>共 {{ total }} 封</span><el-button class="erp-button-motion" :icon="Refresh" :loading="loading" @click="list.load">刷新</el-button></div>
         <div class="erp-list-table-frame">
           <el-table v-loading="loading" height="100%" :data="rows" row-key="id" empty-text="还没有发出过邮件">
-            <el-table-column label="收件人" min-width="220" prop="to_address" show-overflow-tooltip />
+            <el-table-column label="收件人" min-width="210" show-overflow-tooltip><template #default="{ row }"><button class="code-link" @click="openDetail(row)">{{ row.to_address }}</button></template></el-table-column>
             <el-table-column label="主题" min-width="260" prop="subject" show-overflow-tooltip />
-            <el-table-column label="发件邮箱" min-width="200" prop="from_address" show-overflow-tooltip />
-            <el-table-column label="状态" width="100" prop="status_label" />
-            <el-table-column label="发送时间" min-width="170"><template #default="{ row }">{{ outreachDate(row.sent_at) }}</template></el-table-column>
-            <el-table-column label="错误" min-width="120"><template #default="{ row }">{{ row.error_code || '—' }}</template></el-table-column>
+            <el-table-column label="发件地址" min-width="190" prop="from_address" show-overflow-tooltip />
+            <el-table-column label="状态" width="100"><template #default="{ row }"><span :class="['erp-list-tag', `erp-list-tag--${statusTone[row.status] || 'neutral'}`]">{{ row.status_label }}</span></template></el-table-column>
+            <el-table-column label="计划 / 发送时间" min-width="170"><template #default="{ row }">{{ outreachDate(row.sent_at || row.scheduled_at || row.created_at) }}</template></el-table-column>
+            <el-table-column label="原因" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.error_code || '—' }}</template></el-table-column>
+            <el-table-column label="操作" width="80" fixed="right"><template #default="{ row }"><el-button link @click="openDetail(row)">详情</el-button></template></el-table-column>
           </el-table>
         </div>
         <footer class="erp-list-footer">
           <el-pagination v-if="total" v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[20, 50, 100]" :total="total" layout="total, sizes, prev, pager, next" @change="list.load" />
         </footer>
       </section>
+
+      <AppWindowDialog v-model="detailVisible" :title="detail?.subject || '邮件详情'" :width="720">
+        <div v-loading="detailLoading">
+          <template v-if="detail">
+            <el-descriptions :column="2" border>
+              <el-descriptions-item label="状态">{{ detail.status_label }}</el-descriptions-item>
+              <el-descriptions-item label="尝试次数">{{ detail.attempt_count }}</el-descriptions-item>
+              <el-descriptions-item label="发件人">{{ detail.from_name }} &lt;{{ detail.from_address }}&gt;</el-descriptions-item>
+              <el-descriptions-item label="回复到">{{ detail.reply_to || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="收件人">{{ detail.to_address }}</el-descriptions-item>
+              <el-descriptions-item label="收件人国家">{{ detail.recipient_country || '未知（按默认时区）' }}</el-descriptions-item>
+              <el-descriptions-item label="计划时间">{{ outreachDate(detail.scheduled_at) }}</el-descriptions-item>
+              <el-descriptions-item label="发送时间">{{ outreachDate(detail.sent_at) }}</el-descriptions-item>
+              <el-descriptions-item v-if="detail.error_code" label="原因" :span="2">{{ detail.error_code }}：{{ detail.error_detail }}</el-descriptions-item>
+            </el-descriptions>
+            <h3 class="section-title">正文</h3>
+            <pre class="mail-body">{{ detail.text_body }}</pre>
+          </template>
+        </div>
+        <template #footer>
+          <el-button v-if="canCancel && detail?.status === 'QUEUED'" type="danger" plain :loading="cancelling" @click="cancelCurrent">取消发送</el-button>
+          <el-button @click="detailVisible = false">关闭</el-button>
+        </template>
+      </AppWindowDialog>
     </template>
   </section>
 </template>
@@ -65,5 +144,9 @@ onMounted(async () => {
   .filter-panel > :deep(.el-input) { width: 286px; }
   .filter-panel > :deep(.el-select) { width: 150px; }
   .table-toolbar { justify-content: space-between; font-size: 12px; }
+  .code-link { padding: 0; border: 0; color: var(--erp-table-text); background: none; cursor: pointer; font: inherit; font-weight: 600; text-align: left; }
+  .code-link:hover { text-decoration: underline; }
 }
+.section-title { margin: 20px 0 10px; font-size: 15px; }
+.mail-body { max-height: 320px; overflow: auto; margin: 0; padding: 12px; white-space: pre-wrap; word-break: break-word; font: inherit; color: var(--el-text-color-primary); font-size: 13px; background: var(--erp-table-header-background); border-radius: var(--erp-radius-control); }
 </style>

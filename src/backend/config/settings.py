@@ -307,6 +307,8 @@ OUTREACH_ENVIRONMENT = os.getenv("OUTREACH_ENVIRONMENT", "development").strip().
 OUTREACH_SEND_ENABLED = env_bool("OUTREACH_SEND_ENABLED", False)
 OUTREACH_DEV_SMTP_HOSTS = env_list("OUTREACH_DEV_SMTP_HOSTS", "mailpit,localhost,127.0.0.1")
 OUTREACH_MAILBOX_FERNET_KEYS = env_list("OUTREACH_MAILBOX_FERNET_KEYS", "")
+# 退订链接等对外地址的前缀（收件人能打开的 ERP 地址）；生产必须改成正式域名。
+OUTREACH_PUBLIC_BASE_URL = os.getenv("OUTREACH_PUBLIC_BASE_URL", "http://localhost:8080").strip()
 # 外部服务实现：fake 为不联网的假实现，真实实现按阶段加入。
 OUTREACH_LLM_PROVIDER = os.getenv("OUTREACH_LLM_PROVIDER", "fake").strip().lower()
 OUTREACH_KB_PROVIDER = os.getenv("OUTREACH_KB_PROVIDER", "fake").strip().lower()

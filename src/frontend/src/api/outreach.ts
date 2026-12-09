@@ -1,4 +1,4 @@
-import { AxiosError } from 'axios'
+import { AxiosError, type AxiosResponse } from 'axios'
 
 import { apiClient } from './request'
 import type { ApiDataResponse } from '@/types/customer'
@@ -8,11 +8,15 @@ import type {
   LeadCompanyInput,
   LeadCompanyOptions,
   OutboundMessage,
+  OutboundMessageDetail,
   OutreachChoice,
   OutreachPage,
   OutreachQuery,
+  SendSettingsInput,
+  SendSettingsPage,
   Suppression,
   SuppressionInput,
+  Versioned,
 } from '@/types/outreach'
 
 const base = '/api/v1/outreach'
@@ -53,11 +57,41 @@ export async function fetchOutboundStatuses(): Promise<OutreachChoice[]> {
   return (await apiClient.get<ApiDataResponse<{ statuses: OutreachChoice[] }>>(`${base}/outbound-messages/options/`)).data.data.statuses
 }
 
+function versioned<T>(response: AxiosResponse<ApiDataResponse<T>>): Versioned<T> {
+  return { data: response.data.data, etag: typeof response.headers.etag === 'string' ? response.headers.etag : null }
+}
+
+export async function fetchOutboundMessage(id: string): Promise<Versioned<OutboundMessageDetail>> {
+  return versioned(await apiClient.get<ApiDataResponse<OutboundMessageDetail>>(`${base}/outbound-messages/${encodeURIComponent(id)}/`))
+}
+
+export async function cancelOutboundMessage(id: string, etag: string): Promise<Versioned<OutboundMessageDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<OutboundMessageDetail>>(
+    `${base}/outbound-messages/${encodeURIComponent(id)}/cancel/`, null, { headers: { 'If-Match': etag } }))
+}
+
+export async function fetchSendSettings(): Promise<Versioned<SendSettingsPage>> {
+  return versioned(await apiClient.get<ApiDataResponse<SendSettingsPage>>(`${base}/send-settings/`))
+}
+
+export async function updateSendSettings(payload: SendSettingsInput, etag: string): Promise<Versioned<SendSettingsPage>> {
+  return versioned(await apiClient.patch<ApiDataResponse<SendSettingsPage>>(
+    `${base}/send-settings/settings/`, payload, { headers: { 'If-Match': etag } }))
+}
+
+export async function updateSendingMailbox(
+  id: string, payload: { is_active?: boolean; daily_limit?: number }, version: string,
+): Promise<Versioned<SendSettingsPage>> {
+  return versioned(await apiClient.patch<ApiDataResponse<SendSettingsPage>>(
+    `${base}/send-settings/mailboxes/${encodeURIComponent(id)}/`, payload, { headers: { 'If-Match': version } }))
+}
+
 /** 把接口错误转成一句中文提示。 */
 export function outreachErrorMessage(error: unknown): string {
   if (!(error instanceof AxiosError)) return error instanceof Error && error.message ? error.message : '请求失败，请稍后重试。'
   if (!error.response) return '网络连接异常，请检查后端服务。'
   if (error.response.status === 403) return '当前账号没有此操作的权限。'
+  if (error.response.status === 412) return '数据已被其他人修改，请刷新后重试。'
   const body = error.response.data as { detail?: string; errors?: Record<string, unknown>; error?: { message?: string; field_errors?: Record<string, unknown> } }
   const first = (value: unknown): string | undefined => {
     if (typeof value === 'string') return value

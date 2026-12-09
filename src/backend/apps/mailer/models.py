@@ -2,6 +2,8 @@
 
 mailer 是底层模块：不依赖 outreach（outreach 依赖它），避免两个模块的迁移互相依赖。
 """
+import uuid
+
 from django.db import models
 from django.db.models import Q
 
@@ -32,6 +34,8 @@ class Mailbox(TimeStampedModel):
     imap_security = models.CharField(max_length=10, choices=SecurityMode.choices, default=SecurityMode.SSL)
     imap_last_uid = models.CharField(max_length=50, blank=True)
     daily_limit = models.PositiveIntegerField(default=40)
+    # 下一封最早可发时间：同一发件地址两封信之间随机间隔，避免像机器群发。
+    next_send_at = models.DateTimeField(null=True, blank=True)
     signature_html = models.TextField(blank=True)
     is_active = models.BooleanField(default=False)
     source_system = models.CharField(max_length=50, blank=True)
@@ -69,7 +73,14 @@ class OutboundMessage(TimeStampedModel):
     idempotency_key = models.CharField(max_length=200, unique=True)
     message_id = models.CharField(max_length=300, blank=True)
     from_address = models.CharField(max_length=254)
+    from_name = models.CharField(max_length=150, blank=True)
+    # 客户回信直接到业务员真实邮箱。
+    reply_to = models.CharField(max_length=254, blank=True)
     to_address = models.CharField(max_length=254, db_index=True)
+    # 收件人所在国家（ISO 两位代码），用于按对方工作时间发送；未知时用发信设置里的默认时区。
+    recipient_country = models.CharField(max_length=2, blank=True)
+    # 一键退订链接里的令牌；不可猜测，不暴露邮件 ID。
+    unsubscribe_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     subject = models.CharField(max_length=250)
     text_body = models.TextField(blank=True)
     html_body = models.TextField(blank=True)
@@ -106,6 +117,38 @@ class OutboundMessage(TimeStampedModel):
     def save(self, *args, **kwargs):
         self.to_address = normalize_email(self.to_address) or self.to_address.strip().lower()
         super().save(*args, **kwargs)
+
+
+class SendSettings(TimeStampedModel):
+    """全系统发信设置，只有一行（用 load() 读取）。"""
+
+    singleton = models.BooleanField(default=True, unique=True, editable=False)
+    daily_limit = models.PositiveIntegerField(default=200)
+    window_start_hour = models.PositiveSmallIntegerField(default=9)
+    window_end_hour = models.PositiveSmallIntegerField(default=17)
+    min_gap_seconds = models.PositiveIntegerField(default=60)
+    max_gap_seconds = models.PositiveIntegerField(default=180)
+    fallback_timezone = models.CharField(max_length=64, default="Europe/Berlin")
+
+    class Meta:
+        db_table = "outreach_send_settings"
+        constraints = [
+            models.CheckConstraint(condition=Q(singleton=True), name="outreach_send_settings_singleton"),
+            models.CheckConstraint(condition=Q(daily_limit__lte=5000), name="outreach_send_settings_limit_cap"),
+            models.CheckConstraint(
+                condition=Q(window_start_hour__lt=models.F("window_end_hour")) & Q(window_end_hour__lte=24),
+                name="outreach_send_settings_window_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(min_gap_seconds__lte=models.F("max_gap_seconds")),
+                name="outreach_send_settings_gap_valid",
+            ),
+        ]
+
+    @classmethod
+    def load(cls) -> "SendSettings":
+        obj, _ = cls.objects.get_or_create(singleton=True)
+        return obj
 
 
 class InboundCategory(models.TextChoices):

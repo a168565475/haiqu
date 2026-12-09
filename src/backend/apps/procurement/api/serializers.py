@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from apps.core.api.fields import CalendarMonthField
 from apps.sales_orders.presentation import specification_display
 
 from ..selectors import purchase_line_products
@@ -16,6 +17,7 @@ from ..models import (
     Supplier,
     SupplierCategory,
     SupplierPaymentCycle,
+    SupplierPaymentTermMonths,
     SupplierPurchaseSheet,
     SupplierType,
 )
@@ -79,11 +81,29 @@ class DuplicateSupplierSerializer(serializers.Serializer):
     status_display = serializers.CharField()
 
 
+class SupplierPaymentTermInputSerializer(serializers.Serializer):
+    months = serializers.ChoiceField(choices=SupplierPaymentTermMonths.choices, allow_null=True)
+    effective_month = CalendarMonthField()
+    basis = serializers.CharField(max_length=255)
+
+
+class SupplierPaymentTermSerializer(SupplierPaymentTermInputSerializer):
+    id = serializers.UUIDField()
+    recorded_by_name = serializers.CharField(source="recorded_by_employee.display_name")
+    recorded_at = serializers.DateTimeField(source="created_at")
+
+
 class SupplierDetailSerializer(SupplierListSerializer):
     duplicate_suppliers = serializers.SerializerMethodField()
+    payment_term_versions = serializers.SerializerMethodField()
 
     class Meta(SupplierListSerializer.Meta):
-        fields = SupplierListSerializer.Meta.fields + ["duplicate_suppliers"]
+        fields = SupplierListSerializer.Meta.fields + ["duplicate_suppliers", "payment_term_versions"]
+
+    @extend_schema_field(SupplierPaymentTermSerializer(many=True))
+    def get_payment_term_versions(self, instance):
+        versions = instance.payment_term_versions.select_related("recorded_by_employee")
+        return SupplierPaymentTermSerializer(versions, many=True).data
 
     @extend_schema_field(DuplicateSupplierSerializer(many=True))
     def get_duplicate_suppliers(self, instance):
@@ -103,6 +123,7 @@ class SupplierDetailSerializer(SupplierListSerializer):
 
 
 class SupplierInputSerializer(serializers.ModelSerializer):
+    payment_term = SupplierPaymentTermInputSerializer(required=False)
     supplier_categories = serializers.ListField(
         child=serializers.ChoiceField(choices=SupplierCategory.choices),
         allow_empty=False,
@@ -116,10 +137,22 @@ class SupplierInputSerializer(serializers.ModelSerializer):
             "supplier_categories",
             "supplier_name",
             "payment_cycle",
+            "payment_term",
             "remark",
             "phone",
             "is_disabled",
         ]
+
+    def validate(self, data):
+        if "payment_term" in data:
+            term = data["payment_term"]
+            required = {"months", "effective_month", "basis"}
+            if required - term.keys():
+                raise serializers.ValidationError({"payment_term": "请填写账期月数、生效收货月份和条款依据。"})
+            supplier_type = data.get("supplier_type", getattr(self.instance, "supplier_type", None))
+            if supplier_type != SupplierType.MATERIAL:
+                raise serializers.ValidationError({"payment_term": "只有材料供应商可以维护账期。"})
+        return data
 
     def validate_supplier_name(self, value):
         normalized = value.strip()

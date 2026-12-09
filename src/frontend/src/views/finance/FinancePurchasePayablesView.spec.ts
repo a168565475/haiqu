@@ -20,6 +20,7 @@ const line: PurchasePayableListLine = {
   price_source: '', price_remark: '', price_confirmed_by_name: '', price_confirmed_at: null, status: 'WAITING_PRICE', status_display: '待核价',
 }
 const detail: PurchasePayable = {
+  payment_term_id: null, payment_term_months: null, due_month: null,
   id: line.payable_id, number: line.payable_number, status: line.status, supplier_name: line.supplier_name,
   purchase_order_number: line.purchase_order_number, inbound_number: line.inbound_number, inbound_date: line.inbound_date,
   amount: null, price_complete: false, tax_mode: null, freight_mode: null, blocked_reason: '尚有明细待确认价格。',

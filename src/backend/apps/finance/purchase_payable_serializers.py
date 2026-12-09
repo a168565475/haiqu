@@ -3,6 +3,7 @@ from decimal import Decimal
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.core.api.fields import CalendarMonthField
 from apps.core.api.concurrency import etag_for_instance
 from apps.inventory.models import MaterialInboundStatus
 from apps.inventory.pipe_receipt_basis import is_root_receipt
@@ -331,6 +332,8 @@ class PurchasePayableLineSerializer(serializers.ModelSerializer):
 
 
 class PurchasePayableSerializer(serializers.ModelSerializer):
+    payment_term_id = serializers.UUIDField(read_only=True, allow_null=True)
+    due_month = CalendarMonthField(read_only=True, allow_null=True)
     supplier = serializers.SerializerMethodField()
     lines = PurchasePayableLineSerializer(many=True, read_only=True)
     supplier_number = serializers.CharField(source="supplier_number_snapshot", read_only=True)
@@ -355,6 +358,7 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
     class Meta:
         model = PurchasePayable
         fields = (
+            "payment_term_id", "payment_term_months", "due_month",
             "id", "number", "material_inbound_id", "supplier", "supplier_number_snapshot",
             "supplier_name_snapshot", "purchase_order_number_snapshot", "inbound_number_snapshot",
             "currency_code_snapshot", "currency_name_snapshot", "status", "status_display", "amount",

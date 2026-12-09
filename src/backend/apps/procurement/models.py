@@ -8,6 +8,7 @@ from django.db import models
 from django.db.models import F, Q
 
 from apps.core.models import ArchivableModel, TimeStampedModel
+from apps.core.payment_terms import PaymentCycle as SupplierPaymentCycle
 
 
 supplier_number_validator = RegexValidator(
@@ -31,8 +32,9 @@ class SupplierCategory(models.TextChoices):
     FINISHED_GOODS = "FINISHED_GOODS", "成品"
 
 
-class SupplierPaymentCycle(models.TextChoices):
-    MONTHLY = "MONTHLY", "月结"
+class SupplierPaymentTermMonths(models.IntegerChoices):
+    ONE = 1, "1 个月"
+    THREE = 3, "3 个月"
 
 
 class PurchaseOrderStatus(models.TextChoices):
@@ -177,6 +179,24 @@ class PurchaseBatchType(models.TextChoices):
 class PurchaseScope(models.TextChoices):
     STANDARD = "STANDARD", "普通采购"
     PACKAGING = "PACKAGING", "包材采购"
+
+
+class SupplierPaymentTerm(TimeStampedModel):
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="payment_term_versions")
+    months = models.PositiveSmallIntegerField(choices=SupplierPaymentTermMonths.choices, null=True, blank=True)
+    effective_month = models.DateField()
+    basis = models.CharField(max_length=255)
+    recorded_by_employee = models.ForeignKey("organizations.Employee", on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        db_table = "procurement_supplier_payment_term"
+        ordering = ["-effective_month"]
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["supplier", "effective_month"], name="supplier_payment_term_month_unique"),
+            models.CheckConstraint(condition=Q(effective_month__day=1), name="supplier_payment_term_month_start"),
+            models.CheckConstraint(condition=Q(months__in=SupplierPaymentTermMonths.values), name="supplier_payment_term_months_valid"),
+        ]
 
 
 class PurchaseGroup(ArchivableModel):

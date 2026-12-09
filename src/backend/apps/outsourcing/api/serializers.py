@@ -75,6 +75,7 @@ class FactoryReadSerializer(serializers.Serializer):
             "address": instance.address,
             "remark": instance.remark,
             "payment_cycle": instance.payment_cycle,
+            "payment_term_months": PaymentCycle.months_for(instance.payment_cycle),
             "payment_cycle_display": instance.get_payment_cycle_display(),
             "status": instance.status,
             "status_display": instance.get_status_display(),

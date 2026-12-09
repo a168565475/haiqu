@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import transaction
@@ -11,7 +12,7 @@ from apps.core.audit import write_audit_log
 from apps.core.daily_numbering import next_daily_business_number
 from apps.inventory.models import MaterialInbound, MaterialInboundLine, MaterialInboundStatus
 from apps.inventory.pipe_receipt_basis import allocated_order_kg, is_root_receipt
-from apps.procurement.models import PurchaseOrder
+from apps.procurement.models import PurchaseOrder, SupplierPaymentTerm, SupplierType
 
 from .exceptions import FinanceConflict
 from .purchase_payable_models import PurchasePayable, PurchasePayableLine, PurchasePayableStatus, PurchaseSettlementBasis
@@ -64,6 +65,9 @@ def _audit_snapshot(payable):
         "set_anchor_line_id": payable.set_anchor_line_id,
         "set_snapshot": payable.set_snapshot,
         "supplier_id": str(payable.supplier_id) if payable.supplier_id else None,
+        "payment_term_id": payable.payment_term_id,
+        "payment_term_months": payable.payment_term_months,
+        "due_month": payable.due_month,
         "tax_mode": payable.tax_mode,
         "freight_mode": payable.freight_mode,
         "lines": list(payable.lines.values(
@@ -85,6 +89,14 @@ def _audit(payable, *, action, actor=None, before=None, request=None):
         context_id=payable.material_inbound_id,
         request=request,
     )
+
+
+def _term_snapshot(term, receipt_date):
+    due_month = None
+    if term and term.months is not None:
+        year, month = divmod(receipt_date.year * 12 + receipt_date.month - 1 + term.months, 12)
+        due_month = date(year, month + 1, 1)
+    return {"payment_term": term, "payment_term_months": term.months if term else None, "due_month": due_month}
 
 
 def _payable_defaults(inbound, purchase_line):
@@ -134,15 +146,24 @@ def create_payables_for_inbound(*, inbound_id, actor_employee=None, request=None
             raise FinanceConflict("SUPPLIER_REQUIRED", "采购入库明细缺少供应商，不能生成应付来源。")
         grouped.setdefault(supplier.pk, []).append(line)
 
+    receipt_month = inbound.inbound_date.replace(day=1)
+    terms = SupplierPaymentTerm.objects.filter(
+        supplier_id__in=grouped, supplier__supplier_type=SupplierType.MATERIAL, effective_month__lte=receipt_month,
+    ).order_by("supplier_id", "-effective_month").distinct("supplier_id")
+    terms_by_supplier = {term.supplier_id: term for term in terms}
     result = []
     for group_lines in grouped.values():
         purchase_line = group_lines[0].purchase_order_line
         supplier = purchase_line.supplier
+        term = terms_by_supplier.get(supplier.pk)
         payable, created = PurchasePayable.objects.select_for_update().get_or_create(
             material_inbound=inbound,
             supplier=supplier,
             set_anchor_line=None,
-            defaults=_payable_defaults(inbound, purchase_line),
+            defaults={
+                **_payable_defaults(inbound, purchase_line),
+                **_term_snapshot(term, receipt_month),
+            },
         )
         if not created and payable.status not in EDITABLE:
             result.append(payable)
@@ -325,7 +346,19 @@ def _reprice_package(payable, line, package, *, item=None, reference=None):
         short, short_reference = False, ""
     basis, quantity = _package_selection(line, package, full, short, item, signature)
     effective = package.full_inbound if full else package.last_qualified_inbound if short and quantity is not None else None
+    old_date = payable.set_snapshot.get("completed_receipt_date")
     new_date = effective.inbound_date.isoformat() if effective else None
+    tracks_terms = payable.set_snapshot.get("tracks_payment_terms", False)
+    if tracks_terms and new_date != old_date:
+        term = None
+        if effective:
+            term = SupplierPaymentTerm.objects.filter(
+                supplier_id=payable.supplier_id, supplier__supplier_type=SupplierType.MATERIAL,
+                effective_month__lte=effective.inbound_date.replace(day=1),
+            ).order_by("-effective_month").first()
+        for field, value in _term_snapshot(term, effective.inbound_date if effective else None).items():
+            setattr(payable, field, value)
+
     count = details["order_quantity"]
     line.accepted_quantity = Decimal(count) if full else ZERO
     line.settlement_basis = basis
@@ -347,7 +380,8 @@ def _reprice_package(payable, line, package, *, item=None, reference=None):
     payable.material_inbound = effective or package.first_inbound
     payable.inbound_number_snapshot = payable.material_inbound.inbound_number
     payable.set_snapshot = {
-        **details, "state": READY if effective else details["state"], "completed_receipt_date": new_date,
+        **details, **({"tracks_payment_terms": True} if tracks_terms else {}),
+        "state": READY if effective else details["state"], "completed_receipt_date": new_date,
         "settlement_month": new_date[:7] if new_date else None,
         "short_delivery_reference": short_reference if short else "",
         "full_order_received": full,
@@ -358,7 +392,7 @@ def _reprice_package(payable, line, package, *, item=None, reference=None):
 
 def _save_package_payable(payable):
     payable.save(update_fields=[
-        "material_inbound", "inbound_number_snapshot", "set_snapshot",
+        "material_inbound", "inbound_number_snapshot", "set_snapshot", "payment_term", "payment_term_months", "due_month",
         "status", "amount", "tax_mode", "freight_mode", "updated_at",
     ])
 
@@ -392,7 +426,7 @@ def refresh_package_payables(order, *, actor=None, request=None):
         _check_package_history(package)
         payable, created = PurchasePayable.objects.select_for_update().get_or_create(
             set_anchor_line=package.anchor,
-            defaults={**_payable_defaults(package.first_inbound, package.anchor),
+            defaults={**_payable_defaults(package.first_inbound, package.anchor), "set_snapshot": {"tracks_payment_terms": True},
                       "material_inbound": package.first_inbound, "supplier": package.anchor.supplier},
         )
         packages.append(payable)

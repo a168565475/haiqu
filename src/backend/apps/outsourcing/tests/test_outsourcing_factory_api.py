@@ -123,6 +123,7 @@ class OutsourcingFactoryApiTests(APITestCase):
         for payload, expected in (
             (self.payload(payment_cycle="MONTHLY"), "MONTHLY"),
             (without_cycle, "MONTHLY"),
+            (self.payload(payment_cycle="THREE_MONTHS"), "THREE_MONTHS"),
             (self.payload(payment_cycle=""), ""),
         ):
             with self.subTest(expected=expected, cycle=payload.get("payment_cycle")):

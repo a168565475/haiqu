@@ -22,7 +22,7 @@ export interface OutsourcingFactory {
   contact_phone: string
   address: string
   remark: string
-  payment_cycle: 'MONTHLY' | ''
+  payment_cycle: 'MONTHLY' | 'THREE_MONTHS' | ''
   payment_cycle_display: string
   status: FactoryStatus
   status_display: string

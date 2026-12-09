@@ -442,6 +442,8 @@ onMounted(() => { void loadList(); void loadOptions() })
           <div><dt>供应商</dt><dd>{{ supplierName(record) }}</dd></div>
           <div><dt>采购单</dt><dd>{{ purchaseOrderNumber(record) }}</dd></div>
           <div><dt>入库单</dt><dd>{{ inboundNumber(record) }}</dd></div>
+          <div><dt>付款账期</dt><dd>{{ record.payment_term_months ? record.payment_term_months + " 个月" : "—" }}</dd></div>
+          <div><dt>到期月份</dt><dd>{{ record.due_month || "—" }}</dd></div>
           <div><dt>入库日期</dt><dd>{{ formatDate(record.inbound_date) }}</dd></div>
           <div v-if="currentPackage"><dt>货款归属月份</dt><dd>{{ currentPackage.settlement_month ?? '—' }}</dd></div>
           <div><dt>应付状态</dt><dd>{{ record.status_display || statusLabel[record.status] }}</dd></div>

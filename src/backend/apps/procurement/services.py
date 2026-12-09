@@ -31,6 +31,9 @@ from .models import (
     PurchaseScope,
     Supplier,
     SupplierCategory,
+    SupplierPaymentCycle,
+    SupplierPaymentTerm,
+    SupplierType,
     SupplierPurchaseSheet,
     SupplierPurchaseSheetLineImage,
     SupplierPurchaseSheetSealImage,
@@ -62,8 +65,8 @@ def next_purchase_order_number(business_date=None):
     return next_business_number("PURCHASE_ORDER", business_date)
 
 
-def supplier_snapshot(supplier):
-    return {
+def supplier_snapshot(supplier, term=None):
+    snapshot = {
         "supplier_number": supplier.supplier_number,
         "supplier_type": supplier.supplier_type,
         "supplier_categories": list(supplier.supplier_categories),
@@ -73,10 +76,40 @@ def supplier_snapshot(supplier):
         "phone": supplier.phone,
         "is_disabled": supplier.is_disabled,
     }
+    if term is not None:
+        snapshot["payment_term"] = {
+            "id": term.pk, "months": term.months, "effective_month": term.effective_month,
+            "basis": term.basis, "recorded_by_employee_id": term.recorded_by_employee_id,
+            "recorded_at": term.created_at,
+        }
+    return snapshot
+
+
+def supplier_term_for_write(fields, supplier=None):
+    term = fields.pop("payment_term", None)
+    old_cycle = supplier.payment_cycle if supplier else ""
+    supplier_type = fields.get("supplier_type", supplier.supplier_type if supplier else None)
+    if term is not None:
+        has_later_term = supplier and supplier.payment_term_versions.filter(effective_month__gt=term["effective_month"]).exists()
+        fields["payment_cycle"] = old_cycle if has_later_term else SupplierPaymentCycle.for_months(term["months"])
+    elif supplier_type == SupplierType.MATERIAL and fields.get("payment_cycle", old_cycle) != old_cycle:
+        term = {"months": SupplierPaymentCycle.months_for(fields["payment_cycle"]),
+                "effective_month": timezone.localdate().replace(day=1), "basis": "供应商档案"}
+    return term
+
+
+def record_supplier_payment_term(supplier, actor_employee, data):
+    if data is None:
+        return None
+    if supplier.payment_term_versions.filter(effective_month=data["effective_month"]).exists():
+        raise ValidationError({"payment_term": "该生效收货月份已有账期。"})
+    return SupplierPaymentTerm.objects.create(supplier=supplier, recorded_by_employee=actor_employee, **data)
 
 
 @transaction.atomic
 def create_supplier(*, validated_data, actor_employee, request=None):
+    supplier_fields = validated_data.copy()
+    term_data = supplier_term_for_write(supplier_fields)
     submitted_by_name = getattr(actor_employee, "display_name", "") if actor_employee else ""
     supplier = Supplier(
         supplier_number=next_business_number("SUPPLIER"),
@@ -85,16 +118,17 @@ def create_supplier(*, validated_data, actor_employee, request=None):
         submitted_at=timezone.now(),
         created_by_employee=actor_employee,
         updated_by_employee=actor_employee,
-        **validated_data,
+        **supplier_fields,
     )
     supplier.full_clean()
     supplier.save()
+    term = record_supplier_payment_term(supplier, actor_employee, term_data)
     write_audit_log(
         object_type="SUPPLIER",
         object_id=supplier.pk,
         action="CREATED",
         actor_employee=actor_employee,
-        after_data=supplier_snapshot(supplier),
+        after_data=supplier_snapshot(supplier, term),
         request=request,
     )
     return supplier
@@ -107,19 +141,27 @@ def update_supplier(*, supplier_id, validated_data, actor_employee, request):
         archived_at__isnull=True,
     )
     require_matching_etag(request, supplier)
+    return apply_locked_supplier_update(supplier, validated_data, actor_employee, request)
+
+
+def apply_locked_supplier_update(supplier, validated_data, actor_employee, request=None):
+    """Apply an API-validated update while the caller holds the supplier row lock."""
     before_data = supplier_snapshot(supplier)
-    for field_name, value in validated_data.items():
+    supplier_fields = validated_data.copy()
+    term_data = supplier_term_for_write(supplier_fields, supplier)
+    for field_name, value in supplier_fields.items():
         setattr(supplier, field_name, value)
     supplier.updated_by_employee = actor_employee
     supplier.full_clean()
     supplier.save()
+    term = record_supplier_payment_term(supplier, actor_employee, term_data)
     write_audit_log(
         object_type="SUPPLIER",
         object_id=supplier.pk,
         action="UPDATED",
         actor_employee=actor_employee,
         before_data=before_data,
-        after_data=supplier_snapshot(supplier),
+        after_data=supplier_snapshot(supplier, term),
         request=request,
     )
     return supplier

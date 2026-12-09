@@ -131,6 +131,9 @@ export interface PurchasePayableLine {
 }
 
 export interface PurchasePayable {
+  payment_term_id: string | null
+  payment_term_months: number | null
+  due_month: string | null
   id: string
   number: string
   status: PurchasePayableStatus

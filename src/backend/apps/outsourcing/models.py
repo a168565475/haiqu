@@ -7,15 +7,12 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.models import TimeStampedModel, uppercase_code_validator
+from apps.core.payment_terms import PaymentCycle
 
 
 class FactoryStatus(models.TextChoices):
     ACTIVE = "ACTIVE", "启用"
     DISABLED = "DISABLED", "停用"
-
-
-class PaymentCycle(models.TextChoices):
-    MONTHLY = "MONTHLY", "月结"
 
 
 class OutsourcingOrderStatus(models.TextChoices):

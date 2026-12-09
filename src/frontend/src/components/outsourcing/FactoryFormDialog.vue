@@ -112,7 +112,7 @@ async function submit(): Promise<void> {
       </ElFormItem>
       <ElFormItem label="备注"><ElInput v-model="form.remark" maxlength="500" /></ElFormItem>
       <div class="factory-form-spacer" />
-      <ElFormItem label="付款周期"><ElSelect v-model="form.payment_cycle" clearable :value-on-clear="''" placeholder="可不填"><ElOption label="月结" value="MONTHLY" /></ElSelect></ElFormItem>
+      <ElFormItem label="付款周期"><ElSelect v-model="form.payment_cycle" clearable :value-on-clear="''" placeholder="可不填"><ElOption label="1 个月" value="MONTHLY" /><ElOption label="3 个月" value="THREE_MONTHS" /></ElSelect></ElFormItem>
     </ElForm>
     <template #footer>
       <ElButton :disabled="saving" @click="updateVisible(false)">取消</ElButton>

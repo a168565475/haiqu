@@ -8,7 +8,8 @@ from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 
 from apps.mailer.models import OutboundMessage, Suppression
-from apps.outreach.legacy_import import country_code_from, import_companies_and_contacts, run_import
+from apps.organizations.models import Employee
+from apps.outreach.legacy_import import country_code_from, import_companies_and_contacts, load_owner_map, run_import
 from apps.outreach.models import EmailStatus, LeadCompany, LeadContact, Sequence, SequenceStatus
 
 COLUMNS = [
@@ -25,8 +26,8 @@ def make_legacy_db(path: Path, rows: list[dict], queue=(), sequences=(), suppres
     conn.execute("INSERT INTO email_accounts VALUES ('primary', 'jason@cnhitree.com', 'not-read')")
     conn.execute("CREATE TABLE email_suppressions (id, email_normalized, reason, source)")
     conn.executemany("INSERT INTO email_suppressions VALUES (?, ?, ?, ?)", suppressions)
-    conn.execute("CREATE TABLE email_queue (id, prospect_id, to_email, subject, body, status, scheduled_at, sent_at, message_id, sender_key, created_at)")
-    conn.executemany("INSERT INTO email_queue VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", queue)
+    conn.execute("CREATE TABLE email_queue (id, prospect_id, to_email, subject, body, status, scheduled_at, sent_at, message_id, sender_key, created_at, owner_user_id)")
+    conn.executemany("INSERT INTO email_queue VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", queue)
     conn.execute("CREATE TABLE sequences (id, prospect_id, to_email, status, created_at)")
     conn.executemany("INSERT INTO sequences VALUES (?, ?, ?, ?, ?)", sequences)
     conn.execute("CREATE TABLE users (id INTEGER, name TEXT)")
@@ -142,11 +143,11 @@ class LegacyImportTests(TestCase):
 
 
 QUEUE = [
-    (1, 1, "info@uquip.com", "Hello", "body 1", "sent", "2026-11-25 07:00:00", "2026-11-25 07:03:20.219081", "<m1@x>", "primary", "2026-11-20"),
-    (2, 2, "INFO@uquip.com", "Hello again", "body 2", "sent", "", "2026-11-28 07:00:00", "<m2@x>", "primary", "2026-11-20"),
-    (3, 3, "anna@uquip.com", "Step 2", "body 3", "pending", "2026-12-20 14:00:00", None, "", "primary", "2026-11-20"),
-    (4, 1, "info@uquip.com", "Old", "body 4", "cancelled", None, None, "", "primary", "2026-11-20"),
-    (5, 4, "boss@ningbo-shop.cn", "Draft", "body 5", "draft", None, None, "", "primary", "2026-11-20"),
+    (1, 1, "info@uquip.com", "Hello", "body 1", "sent", "2026-11-25 07:00:00", "2026-11-25 07:03:20.219081", "<m1@x>", "primary", "2026-11-20", 2),
+    (2, 2, "INFO@uquip.com", "Hello again", "body 2", "sent", "", "2026-11-28 07:00:00", "<m2@x>", "primary", "2026-11-20", 1),
+    (3, 3, "anna@uquip.com", "Step 2", "body 3", "pending", "2026-12-20 14:00:00", None, "", "primary", "2026-11-20", 3),
+    (4, 1, "info@uquip.com", "Old", "body 4", "cancelled", None, None, "", "primary", "2026-11-20", 1),
+    (5, 4, "boss@ningbo-shop.cn", "Draft", "body 5", "draft", None, None, "", "primary", "2026-11-20", 1),
 ]
 SUPPRESSIONS = [(1, "bounced@uquip.com", "硬退信：地址永久停发", "bounce")]
 
@@ -204,3 +205,46 @@ class SendHistoryImportTests(TestCase):
         _, history = run_import(self.path)
         self.assertEqual(history.legacy_sequences_conflict, ["anna@uquip.com"])
         self.assertEqual(Sequence.objects.get(to_email="anna@uquip.com").status, SequenceStatus.ACTIVE)
+
+    def write_owner_map(self, mapping):
+        path = Path(self.tmp.name) / "owners.json"
+        path.write_text(__import__("json").dumps(mapping), encoding="utf-8")
+        return path
+
+    def test_first_sender_owns_company(self):
+        jason = Employee.objects.create(employee_code="E001", display_name="Jason")
+        betty = Employee.objects.create(employee_code="E002", display_name="Betty")
+        owner_map = load_owner_map(self.write_owner_map({"Jason": "E001", "Betty": "E002"}))
+        _, history = run_import(self.path, owner_map=owner_map)
+
+        uquip = LeadCompany.objects.get(website_domain="uquip.com")
+        # Betty 11-25 先发，Jason 11-28 后发
+        self.assertEqual(uquip.owner_employee, betty)
+        self.assertEqual(uquip.legacy_source_data["first_sender"]["name"], "Betty")
+        self.assertEqual(Sequence.objects.get(to_email="anna@uquip.com").owner_employee, betty)
+        # 没发过信的公司不分配
+        self.assertIsNone(LeadCompany.objects.get(website_domain="", archived_at__isnull=True).owner_employee)
+        self.assertEqual((history.companies_with_first_sender, history.owners_assigned), (1, 1))
+
+        # 人工改过的负责人，重导不覆盖
+        uquip.owner_employee = jason
+        uquip.save()
+        _, history = run_import(self.path, owner_map=owner_map)
+        uquip.refresh_from_db()
+        self.assertEqual(uquip.owner_employee, jason)
+        self.assertEqual(history.owner_kept, 1)
+
+    def test_without_owner_map_only_records_first_sender(self):
+        _, history = run_import(self.path)
+        uquip = LeadCompany.objects.get(website_domain="uquip.com")
+        self.assertIsNone(uquip.owner_employee)
+        self.assertEqual(uquip.legacy_source_data["first_sender"]["name"], "Betty")
+        self.assertEqual(history.unmapped_senders, set())
+
+    def test_owner_map_problems_are_reported(self):
+        Employee.objects.create(employee_code="E001", display_name="Jason")
+        with self.assertRaisesMessage(ValueError, "E999"):
+            load_owner_map(self.write_owner_map({"Jason": "E001", "Betty": "E999"}))
+        _, history = run_import(self.path, owner_map=load_owner_map(self.write_owner_map({"Jason": "E001"})))
+        self.assertEqual(history.unmapped_senders, {"Betty"})
+        self.assertIsNone(LeadCompany.objects.get(website_domain="uquip.com").owner_employee)

@@ -18,6 +18,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.mailer.models import OutboundMessage, OutboundStatus, Suppression, SuppressionReason
+from apps.organizations.models import Employee
 
 from .models import (
     OPEN_SEQUENCE_STATUSES, EmailStatus, LeadCompany, LeadContact, LeadGrade, LeadStatus, Sequence, SequenceStatus,
@@ -326,6 +327,11 @@ class SendHistoryStats:
     legacy_sequences_no_company: list = field(default_factory=list)
     contacts_created_for_sequences: int = 0
     legacy_sequences_invalid_email: int = 0
+    companies_with_first_sender: int = 0
+    owners_assigned: int = 0
+    owner_kept: int = 0
+    first_senders: Counter = field(default_factory=Counter)
+    unmapped_senders: set = field(default_factory=set)
 
     def lines(self) -> list[str]:
         return [
@@ -336,6 +342,10 @@ class SendHistoryStats:
             f"  为此补建联系人 {self.contacts_created_for_sequences}；收件栏不是有效邮箱、跳过 {self.legacy_sequences_invalid_email}",
             f"  新系统已有进行中序列、未覆盖 {len(self.legacy_sequences_conflict)}：{', '.join(self.legacy_sequences_conflict[:10])}",
             f"  找不到所属公司、未建序列 {len(self.legacy_sequences_no_company)}：{', '.join(self.legacy_sequences_no_company[:10])}",
+            f"负责人（谁先发信归谁）：有发信记录的公司 {self.companies_with_first_sender}，"
+            f"本次分配 {self.owners_assigned}，已有负责人保持不变 {self.owner_kept}",
+            "  首位发信人：" + "，".join(f"{name} {n}" for name, n in self.first_senders.most_common()),
+            f"  对应表里没有的旧业务员：{'、'.join(sorted(self.unmapped_senders)) or '无'}",
         ]
 
 
@@ -464,11 +474,64 @@ def _import_legacy_sequences(path: Path, stats: SendHistoryStats) -> None:
     stats.legacy_sequences_closed = stale.update(status=SequenceStatus.STOPPED, stop_reason="旧系统中该序列已结束")
 
 
+def load_owner_map(path: Path | None) -> dict[str, Employee]:
+    """旧业务员名 → ERP 员工。文件为 JSON：{"Jason": "员工编号", ...}。"""
+    if path is None:
+        return {}
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    employees = {e.employee_code: e for e in Employee.objects.filter(employee_code__in=list(raw.values()))}
+    missing = sorted({code for code in raw.values() if code not in employees})
+    if missing:
+        raise ValueError(f"对应表中的员工编号在 ERP 中不存在：{'、'.join(missing)}")
+    return {name.strip().lower(): employees[code] for name, code in raw.items()}
+
+
+def _assign_first_senders(path: Path, stats: SendHistoryStats, owner_map: dict[str, Employee]) -> None:
+    """负责人规则：旧系统中谁最先给这家公司发出开发信，公司就归谁。没发过信的公司不分配。"""
+    company_by_prospect = {}
+    for company in LeadCompany.objects.filter(source_system=SOURCE).only("id", "legacy_source_data"):
+        for prospect_id in company.legacy_source_data.get("prospect_ids", []):
+            company_by_prospect[prospect_id] = company.id
+    first: dict = {}
+    rows = _query(
+        path,
+        "SELECT q.prospect_id, q.sent_at, u.name AS owner_name FROM email_queue q "
+        "LEFT JOIN users u ON u.id = q.owner_user_id WHERE q.status = 'sent' ORDER BY q.sent_at, q.id",
+    )
+    for row in rows:
+        company_id = company_by_prospect.get(row["prospect_id"])
+        if company_id and company_id not in first and _clean(row["owner_name"]):
+            first[company_id] = (_clean(row["owner_name"]), _clean(row["sent_at"]))
+    stats.companies_with_first_sender = len(first)
+    for company in LeadCompany.objects.filter(id__in=list(first)):
+        name, sent_at = first[company.id]
+        stats.first_senders[name] += 1
+        company.legacy_source_data = {**company.legacy_source_data, "first_sender": {"name": name, "sent_at": sent_at}}
+        fields = ["legacy_source_data", "updated_at"]
+        employee = owner_map.get(name.lower())
+        if owner_map and employee is None:
+            stats.unmapped_senders.add(name)
+        if employee is not None:
+            if company.owner_employee_id is None:
+                company.owner_employee = employee
+                fields.append("owner_employee")
+                stats.owners_assigned += 1
+            elif company.owner_employee_id != employee.id:
+                stats.owner_kept += 1
+        company.save(update_fields=fields)
+        if company.owner_employee_id:
+            Sequence.objects.filter(
+                contact__company=company, source_system=SOURCE, owner_employee__isnull=True,
+            ).update(owner_employee_id=company.owner_employee_id)
+
+
 class DryRunRollback(Exception):
     pass
 
 
-def run_import(path: Path, *, dry_run: bool = False, include_history: bool = True) -> tuple[ImportStats, SendHistoryStats]:
+def run_import(
+    path: Path, *, dry_run: bool = False, include_history: bool = True, owner_map: dict | None = None,
+) -> tuple[ImportStats, SendHistoryStats]:
     """完整导入：公司与联系人 → 禁止发送名单 → 已发送记录 → 旧系统进行中的序列。全部在一个事务里。"""
     rows = read_prospects(path)
     stats = ImportStats(prospects=len(rows))
@@ -485,6 +548,7 @@ def run_import(path: Path, *, dry_run: bool = False, include_history: bool = Tru
                 _import_suppressions(path, history)
                 _import_sent(path, history)
                 _import_legacy_sequences(path, history)
+                _assign_first_senders(path, history, owner_map or {})
             if dry_run:
                 raise DryRunRollback
     except DryRunRollback:

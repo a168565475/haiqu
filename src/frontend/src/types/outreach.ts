@@ -1,0 +1,100 @@
+import type { PageMeta } from '@/types/customer'
+
+export interface OutreachChoice {
+  value: string
+  label: string
+}
+
+export interface OutreachContact {
+  id: string
+  full_name: string
+  title: string
+  email: string
+  email_status: string
+  email_status_label: string
+  phone: string
+  linkedin_url: string
+  is_decision_maker: boolean
+  language_code: string
+}
+
+export interface LeadCompany {
+  id: string
+  name: string
+  website_url: string
+  website_domain: string
+  country_code: string
+  company_type: string
+  company_type_label: string
+  grade: string
+  grade_label: string
+  status: string
+  status_label: string
+  owner: { id: string; display_name: string } | null
+  contact_count: number
+  created_at: string
+}
+
+export interface LeadCompanyDetail extends LeadCompany {
+  grade_reason: string
+  notes: string
+  contacts: OutreachContact[]
+  updated_at: string
+}
+
+export interface LeadCompanyInput {
+  name: string
+  website_url?: string
+  country_code?: string
+  company_type?: string
+  notes?: string
+  contact?: { full_name?: string; title?: string; email?: string }
+}
+
+export interface LeadCompanyOptions {
+  company_types: OutreachChoice[]
+  grades: OutreachChoice[]
+  statuses: OutreachChoice[]
+}
+
+export interface Suppression {
+  id: string
+  email: string
+  domain: string
+  reason: string
+  reason_label: string
+  detail: string
+  source_system: string
+  created_at: string
+}
+
+export interface SuppressionInput {
+  email?: string
+  domain?: string
+  detail?: string
+}
+
+export interface OutboundMessage {
+  id: string
+  from_address: string
+  to_address: string
+  subject: string
+  status: string
+  status_label: string
+  scheduled_at: string | null
+  sent_at: string | null
+  error_code: string
+  created_at: string
+}
+
+export interface OutreachQuery {
+  page?: number
+  page_size?: number
+  q?: string
+  [key: string]: string | number | undefined
+}
+
+export interface OutreachPage<T> {
+  data: T[]
+  meta: PageMeta
+}

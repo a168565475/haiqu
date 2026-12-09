@@ -29,6 +29,15 @@ export const sidebarMenuItems: MenuItem[] = [
     ],
   },
   {
+    key: 'outreach-management',
+    label: '获客',
+    children: [
+      { key: 'outreach-companies', label: '线索公司', to: { name: 'outreach-companies' }, permission: 'outreach.view_leadcompany' },
+      { key: 'outreach-outbound', label: '发送记录', to: { name: 'outreach-outbound' }, permission: 'mailer.view_outboundmessage' },
+      { key: 'outreach-suppressions', label: '禁止发送名单', to: { name: 'outreach-suppressions' }, permission: 'mailer.view_suppression' },
+    ],
+  },
+  {
     key: 'customer-management',
     label: '客户',
     children: [

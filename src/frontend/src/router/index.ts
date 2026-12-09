@@ -57,6 +57,9 @@ const SalesOrderDetailView = () => import('@/views/salesOrders/SalesOrderDetailV
 const TaskCenterView = () => import('@/views/tasks/TaskCenterView.vue')
 const TaskDetailView = () => import('@/views/tasks/TaskDetailView.vue')
 const ComplaintListView = () => import('@/views/complaints/ComplaintListView.vue')
+const LeadCompanyListView = () => import('@/views/outreach/LeadCompanyListView.vue')
+const SuppressionListView = () => import('@/views/outreach/SuppressionListView.vue')
+const OutboundMessageListView = () => import('@/views/outreach/OutboundMessageListView.vue')
 const ComplaintDetailView = () => import('@/views/complaints/ComplaintDetailView.vue')
 const ReferenceDataSettingsView = () => import('@/views/settings/ReferenceDataSettingsView.vue')
 const AccessManagementView = () => import('@/views/settings/AccessManagementView.vue')
@@ -486,6 +489,24 @@ export const router = createRouter({
         requiresAuth: true, layout: 'erp', activeMenu: 'customers', headerTitle: '客户转移',
         breadcrumbs: [{ label: '客户管理', to: '/customers' }, { label: '客户转移' }], pageWidth: 'fluid',
       },
+    },
+    {
+      path: '/outreach/companies',
+      name: 'outreach-companies',
+      component: LeadCompanyListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-companies', headerTitle: '线索公司', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/outbound',
+      name: 'outreach-outbound',
+      component: OutboundMessageListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-outbound', headerTitle: '发送记录', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/suppressions',
+      name: 'outreach-suppressions',
+      component: SuppressionListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-suppressions', headerTitle: '禁止发送名单', pageWidth: 'fluid' },
     },
     {
       path: '/complaints',

@@ -1,0 +1,149 @@
+import io
+import json
+import urllib.error
+from unittest.mock import patch
+
+from django.test import SimpleTestCase, TestCase, override_settings
+
+from apps.ai_gateway.llm.base import LLMError, LLMRequest
+from apps.ai_gateway.llm.openai import OpenAIClient
+from apps.ai_gateway.models import LLMCallLog
+from apps.ai_gateway.registry import LoggedLLMClient, get_llm_client
+
+SCHEMA = {
+    "type": "object",
+    "properties": {"name": {"type": "string"}, "brand": {"type": "string"}},
+    "required": ["name", "brand"],
+    "additionalProperties": False,
+}
+
+
+def request(**overrides):
+    values = {"task": "outreach.fill", "system": "sys", "user": "usr", "schema": SCHEMA, "prompt_version": "v1"}
+    values.update(overrides)
+    return LLMRequest(**values)
+
+
+def ok_body(content, finish="stop", refusal=None):
+    return {
+        "id": "chatcmpl-1", "model": "test-model-2026",
+        "choices": [{"finish_reason": finish, "message": {"content": json.dumps(content) if not isinstance(content, str) else content, "refusal": refusal}}],
+        "usage": {"prompt_tokens": 120, "completion_tokens": 30},
+    }
+
+
+class FakeHTTP:
+    """替换 urllib.request.urlopen：按顺序返回预设响应或抛出预设错误，记录发出的请求。"""
+
+    def __init__(self, *outcomes):
+        self.outcomes = list(outcomes)
+        self.requests = []
+
+    def __call__(self, req, timeout=None):
+        self.requests.append((req, timeout))
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return io.BytesIO(json.dumps(outcome).encode())
+
+
+def http_error(status, code="", message="boom"):
+    body = json.dumps({"error": {"code": code, "message": message}}).encode()
+    return urllib.error.HTTPError("https://api.openai.com/v1/chat/completions", status, "err", {}, io.BytesIO(body))
+
+
+def client(**kwargs):
+    return OpenAIClient(api_key="sk-test-not-real", model="test-model", base_url="https://api.example.test/v1",
+                        timeout=5, sleep=lambda seconds: None, **kwargs)
+
+
+class OpenAIClientTests(SimpleTestCase):
+    def test_success_sends_structured_request(self):
+        http = FakeHTTP(ok_body({"name": "Anna", "brand": "Acme"}))
+        with patch("urllib.request.urlopen", http):
+            response = client().complete_json(request())
+        self.assertEqual(response.data, {"name": "Anna", "brand": "Acme"})
+        self.assertEqual((response.model, response.input_tokens, response.output_tokens), ("test-model-2026", 120, 30))
+        req, timeout = http.requests[0]
+        self.assertEqual(req.full_url, "https://api.example.test/v1/chat/completions")
+        self.assertEqual(req.get_header("Authorization"), "Bearer sk-test-not-real")
+        self.assertEqual(timeout, 5)
+        payload = json.loads(req.data)
+        self.assertEqual(payload["model"], "test-model")
+        self.assertEqual(payload["messages"], [{"role": "system", "content": "sys"}, {"role": "user", "content": "usr"}])
+        fmt = payload["response_format"]["json_schema"]
+        self.assertEqual((fmt["name"], fmt["strict"], fmt["schema"]), ("outreach_fill", True, SCHEMA))
+
+    def test_non_strict_schema(self):
+        loose = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
+        http = FakeHTTP(ok_body({"name": "A"}))
+        with patch("urllib.request.urlopen", http):
+            client().complete_json(request(schema=loose))
+        self.assertFalse(json.loads(http.requests[0][0].data)["response_format"]["json_schema"]["strict"])
+
+    def test_temporary_errors_are_retried(self):
+        http = FakeHTTP(http_error(429, "rate_limit_exceeded"), urllib.error.URLError(TimeoutError()),
+                        ok_body({"name": "A", "brand": "B"}))
+        with patch("urllib.request.urlopen", http):
+            self.assertEqual(client().complete_json(request()).data["name"], "A")
+        self.assertEqual(len(http.requests), 3)
+
+    def test_gives_up_after_retries(self):
+        http = FakeHTTP(http_error(503), http_error(503), http_error(503))
+        with patch("urllib.request.urlopen", http), self.assertRaises(LLMError) as ctx:
+            client().complete_json(request())
+        self.assertEqual((ctx.exception.code, len(http.requests)), ("HTTP_503", 3))
+
+    def test_permanent_errors_are_not_retried(self):
+        cases = [
+            (http_error(429, "insufficient_quota"), "QUOTA_EXCEEDED"),
+            (http_error(401, "invalid_api_key"), "AUTH_FAILED"),
+            (http_error(404, "model_not_found"), "MODEL_NOT_FOUND"),
+            (http_error(400, "invalid_request_error"), "HTTP_400"),
+        ]
+        for error, code in cases:
+            http = FakeHTTP(error)
+            with self.subTest(code=code), patch("urllib.request.urlopen", http), self.assertRaises(LLMError) as ctx:
+                client().complete_json(request())
+            self.assertEqual((ctx.exception.code, len(http.requests)), (code, 1))
+            self.assertNotIn("sk-test-not-real", str(ctx.exception))
+
+    def test_bad_outputs(self):
+        cases = [
+            (ok_body({"name": "A"}), "SCHEMA_MISMATCH"),
+            (ok_body("not json"), "BAD_RESPONSE"),
+            (ok_body({"name": "A", "brand": "B"}, finish="length"), "TRUNCATED"),
+            (ok_body("", refusal="I can't help"), "REFUSED"),
+            ({"unexpected": True}, "BAD_RESPONSE"),
+        ]
+        for body, code in cases:
+            with self.subTest(code=code), patch("urllib.request.urlopen", FakeHTTP(body)), self.assertRaises(LLMError) as ctx:
+                client().complete_json(request())
+            self.assertEqual(ctx.exception.code, code)
+
+    @override_settings(OUTREACH_OPENAI_API_KEY="", OUTREACH_OPENAI_MODEL="m")
+    def test_missing_key(self):
+        with self.assertRaises(LLMError) as ctx:
+            OpenAIClient()
+        self.assertEqual(ctx.exception.code, "NOT_CONFIGURED")
+
+
+class CallLogTests(TestCase):
+    def test_logs_success_and_failure_without_prompt(self):
+        http = FakeHTTP(ok_body({"name": "A", "brand": "B"}), http_error(401))
+        logged = LoggedLLMClient(client(), "openai")
+        with patch("urllib.request.urlopen", http):
+            logged.complete_json(request(user="secret customer data"))
+            with self.assertRaises(LLMError):
+                logged.complete_json(request())
+        ok, failed = LLMCallLog.objects.order_by("created_at")
+        self.assertEqual((ok.succeeded, ok.model, ok.input_tokens, ok.output_tokens, ok.task), (True, "test-model-2026", 120, 30, "outreach.fill"))
+        self.assertEqual((failed.succeeded, failed.error_code), (False, "AUTH_FAILED"))
+        stored = json.dumps(list(LLMCallLog.objects.values()), default=str)
+        self.assertNotIn("secret customer data", stored)
+
+    @override_settings(OUTREACH_LLM_PROVIDER="openai", OUTREACH_OPENAI_API_KEY="sk-x", OUTREACH_OPENAI_MODEL="m")
+    def test_registry_returns_logged_openai(self):
+        llm = get_llm_client()
+        self.assertIsInstance(llm, LoggedLLMClient)
+        self.assertIsInstance(llm.inner, OpenAIClient)

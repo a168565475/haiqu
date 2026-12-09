@@ -29,6 +29,12 @@ OUTREACH_SEND_ENABLED=False
 5. 权限：新增 `mailer.view_sendsettings` / `change_sendsettings`（发信设置）、`mailer.change_outboundmessage`（取消排队中的信）、`mailer.change_mailbox`（启停发件地址），按需分配给角色。
 6. 上线后 `python manage.py check`：`OUTREACH_PUBLIC_BASE_URL` 不是 https 正式域名时会出现 `outreach.W003`。
 
+## M3：开发信生成（进行中，先列已知项）
+
+- 迁移：`python manage.py migrate ai_gateway`（模型调用记录表）。
+- 环境变量：`OUTREACH_LLM_PROVIDER=openai`、`OUTREACH_OPENAI_API_KEY`、`OUTREACH_OPENAI_MODEL`；可选 `OUTREACH_OPENAI_BASE_URL`（走 Azure OpenAI 或代理时改）、`OUTREACH_OPENAI_TIMEOUT`（秒，默认 60）。
+- **服务器必须能访问 OpenAI 接口**（中国大陆服务器通常不能）。由客户方在上线前解决（海外节点、代理或 Azure），上线后用 `python manage.py check_llm_connection` 验证。
+
 ## 后续阶段（届时补充具体内容）
 
 - **迁移只针对获客模块**：`python manage.py migrate ai_gateway`、`migrate mailer`、`migrate outreach`，不要借机执行其他模块未审核的迁移。

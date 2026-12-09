@@ -311,6 +311,11 @@ OUTREACH_MAILBOX_FERNET_KEYS = env_list("OUTREACH_MAILBOX_FERNET_KEYS", "")
 OUTREACH_PUBLIC_BASE_URL = os.getenv("OUTREACH_PUBLIC_BASE_URL", "http://localhost:8080").strip()
 # 外部服务实现：fake 为不联网的假实现，真实实现按阶段加入。
 OUTREACH_LLM_PROVIDER = os.getenv("OUTREACH_LLM_PROVIDER", "fake").strip().lower()
+# OpenAI（D10）。型号不写死，按账号可用的型号配置。
+OUTREACH_OPENAI_API_KEY = os.getenv("OUTREACH_OPENAI_API_KEY", "").strip()
+OUTREACH_OPENAI_MODEL = os.getenv("OUTREACH_OPENAI_MODEL", "").strip()
+OUTREACH_OPENAI_BASE_URL = os.getenv("OUTREACH_OPENAI_BASE_URL", "https://api.openai.com/v1").strip()
+OUTREACH_OPENAI_TIMEOUT = float(os.getenv("OUTREACH_OPENAI_TIMEOUT", "60"))
 OUTREACH_KB_PROVIDER = os.getenv("OUTREACH_KB_PROVIDER", "fake").strip().lower()
 OUTREACH_MAIL_TRANSPORT = os.getenv("OUTREACH_MAIL_TRANSPORT", "fake").strip().lower()
 OUTREACH_SEARCH_PROVIDER = os.getenv("OUTREACH_SEARCH_PROVIDER", "fake").strip().lower()

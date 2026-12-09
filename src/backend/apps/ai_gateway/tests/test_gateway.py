@@ -66,7 +66,7 @@ class FakeKnowledgeBaseTests(SimpleTestCase):
 
 class RegistryTests(SimpleTestCase):
     def test_default_configuration_uses_fakes(self):
-        self.assertIsInstance(get_llm_client(), FakeLLMClient)
+        self.assertIsInstance(get_llm_client().inner, FakeLLMClient)
         self.assertIsInstance(get_kb_client(), FakeKnowledgeBaseClient)
 
     @override_settings(OUTREACH_LLM_PROVIDER="deepseek")

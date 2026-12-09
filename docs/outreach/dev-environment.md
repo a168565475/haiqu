@@ -11,6 +11,7 @@
 - 页面：侧栏「获客」→ 线索公司、发送记录、禁止发送名单、发信设置。
 - 测试收件箱（M2）：Mailpit，网页 `http://127.0.0.1:8025`。本机发出的所有信都进这里，不会到真实收件人；后端只允许连 `mailpit`（`OUTREACH_DEV_SMTP_HOSTS`），连别的邮件服务器会被安全闸门拦截。
 - 试发信：`docker compose -f compose.outreach.local.yml exec outreach-backend python manage.py queue_test_messages --count 3 --country CN`（排测试信，生产环境拒绝执行），再运行 `... python manage.py run_outreach_worker`（处理一轮；加 `--watch` 常驻）。收件人在对方工作时间外会顺延，测试时国家填当时处于工作时间的（如白天填 CN）。
+- OpenAI（M3）：Key 和型号填在工作树根目录 `获客密钥.env`（git 排除，不提交，不要发到聊天里）。填好后 `docker compose -f compose.outreach.local.yml up -d outreach-backend` 让容器读到，再运行 `... exec outreach-backend python manage.py check_llm_connection`：列出账号可用型号；配置了型号会发一句不含客户资料的测试。每次模型调用的用量记在表 `outreach_llm_call_log`（不存提示词）。
 - 数据库与 Redis：复用正在运行的 `haiqu-erp-mac` 容器，不新增容器。数据库使用同一 PostgreSQL 里的独立库 `haiqu_outreach_dev`（D9），不连 `haiqu_erp`。
 - 不启动生产同步工具。
 

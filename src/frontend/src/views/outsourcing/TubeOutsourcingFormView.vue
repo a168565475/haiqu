@@ -168,41 +168,40 @@ const preparedGroups = computed(() => editorGroups.value.filter(group => group.r
 const pieceDialogOpen = ref(false)
 const pieceChanges = ref(new Map<string, boolean>())
 const printPieceChoices = computed(() => {
-  const choices = new Map<string, { key: string; name: string; parent: string; entries: { row: Entry; group: (typeof editorGroups.value)[number] }[] }>()
+  const choices = new Map<string, { key: string; name: string; parent: string; attributes: string[]; entries: { row: Entry; group: (typeof editorGroups.value)[number] }[] }>()
   for (const group of editorGroups.value) {
     for (const row of group.rows) {
       if (rowDisabled(row, group) || Number(row.order_required) <= 0) continue
       const name = row.part_name.trim(), parent = row.parent_name?.trim() || ''
-      const key = JSON.stringify([parent, name, rowUnit(row), row.fabric_plan_part_key || [
-        row.specification, row.fabric_material, row.fabric_specification,
-        row.component_source_materials?.map(s => [s.name, s.material, s.fabric_spec, s.width, s.unit]),
-        Object.entries(row.component_material_selection_snapshot?.attributes || {}).filter(([field]) => field !== 'color').sort(),
-      ]])
-      const choice = choices.get(key) ?? { key, name, parent, entries: [] }
+      const fabrics = row.component_source_materials || []
+      const attributes = [row.specification, rowUnit(row),
+        ...(['name', 'fabric_spec', 'material', 'width', 'unit'] as const).map(field => fabrics.map(source => source[field]).join(' / ')),
+        !fabrics.length && row.fabric_material, !fabrics.length && row.fabric_specification,
+        ...['size', 'model', 'process', 'specification'].map(field => row.component_material_selection_snapshot?.attributes?.[field]),
+      ].map(value => value ? String(value).trim() : '')
+      // 选择的是各 BOM 中的对应裁片，款色和各自的物料编号不参与选择。
+      const key = JSON.stringify([parent, name, attributes])
+      const choice = choices.get(key) ?? { key, name, parent, attributes, entries: [] }
       choice.entries.push({ row, group })
       choices.set(key, choice)
     }
   }
   return [...choices.values()]
 })
-const printChoiceRows = computed(() => {
-  if (!pieceDialogOpen.value) return []
-  const choices = printPieceChoices.value.map(choice => {
-    const row = choice.entries[0]!.row
-    const fabrics = row.component_source_materials || []
-    const attributes = [row.specification, ...(['name', 'fabric_spec', 'material', 'width', 'unit'] as const)
-      .map(field => fabrics.map(source => source[field]).filter(Boolean).join(' / ')), row.unit,
-      ...['size', 'model', 'process', 'specification'].map(field => row.component_material_selection_snapshot?.attributes?.[field])]
-    return { ...choice, attributes }
-  })
-  return choices.map(choice => {
-    const peers = choices.filter(other => other !== choice && other.name === choice.name && other.parent === choice.parent)
-    if (!peers.length) return { ...choice, label: choice.name }
-    const detail = choice.attributes.find((value, i) => value && peers.every(other => other.attributes[i] !== value))
-      || choice.attributes.filter((value, i) => value && peers.some(other => other.attributes[i] !== value)).join(' · ')
-      || choice.entries.map(({ group }) => group.label).join('、')
-    return { ...choice, label: [choice.name, detail].filter(Boolean).join(' · ') }
-  })
+const printChoiceParts = computed(() => {
+  const parts = new Map<string, typeof printPieceChoices.value>()
+  for (const choice of printPieceChoices.value) {
+    const siblings = parts.get(choice.parent)
+    if (siblings) siblings.push(choice)
+    else parts.set(choice.parent, [choice])
+  }
+  return Array.from(parts, ([parent, choices]) => ({ parent, choices: choices.map(choice => {
+    const peers = choices.filter(other => other !== choice && other.name === choice.name)
+    const detail = peers.length && (choice.attributes.find((v, i) => v && peers.every(other => other.attributes[i] !== v))
+      || choice.attributes.filter((v, i) => v && peers.some(other => other.attributes[i] !== v)).join(' · '))
+    return { ...choice, label: detail ? `${choice.name} · ${detail}` : choice.name,
+      bomCount: new Set(choice.entries.map(({ group }) => group.id)).size }
+  }) }))
 })
 const singlePrintPiece = computed(() => groupedPrinting.value
   && printPieceChoices.value.filter(choice => choice.entries.some(({ row }) => Number(row.quantity) > 0)).length === 1)
@@ -1089,14 +1088,19 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
     </footer>
   </section>
   <AppWindowDialog v-model="pieceDialogOpen" modal-class="tube-outsourcing-dialog" title="选择丝印裁片" :width="560">
+    <p class="print-piece-scope">已选 {{ selectedProductIds.length }} 份 BOM，同一裁片勾选一次即可。</p>
     <div class="tube-table-wrap"><table class="tube-table print-piece-table">
       <thead><tr><th>裁片</th><th>所属部位</th></tr></thead>
-      <tbody><tr v-for="choice in printChoiceRows" :key="choice.key">
-        <td><label :title="choice.label"><input type="checkbox" :aria-label="[choice.parent, choice.label].filter(Boolean).join(' · ')"
-          :checked="pieceChanges.get(choice.key) ?? choice.entries.every(({ row }) => !!row.quantity)"
-          :indeterminate="!pieceChanges.has(choice.key) && choice.entries.some(({ row }) => !!row.quantity) && choice.entries.some(({ row }) => !row.quantity)"
-          @change="pieceChanges.set(choice.key, ($event.target as HTMLInputElement).checked)" /> {{ choice.label }}</label></td>
-        <td>{{ choice.parent || '—' }}</td>
+      <tbody><tr v-for="part in printChoiceParts" :key="part.parent">
+        <td><div class="print-piece-options">
+          <label v-for="choice in part.choices" :key="choice.key"><input type="checkbox" :aria-label="[part.parent, choice.label].filter(Boolean).join(' · ')"
+            :checked="pieceChanges.get(choice.key) ?? choice.entries.every(({ row }) => !!row.quantity)"
+            :indeterminate="!pieceChanges.has(choice.key) && choice.entries.some(({ row }) => !!row.quantity) && choice.entries.some(({ row }) => !row.quantity)"
+            @change="pieceChanges.set(choice.key, ($event.target as HTMLInputElement).checked)" /> {{ choice.label }}
+            <small v-if="choice.bomCount < selectedProductIds.length" class="muted">（{{ choice.bomCount }}/{{ selectedProductIds.length }} 份 BOM）</small>
+          </label>
+        </div></td>
+        <td>{{ part.parent || '—' }}</td>
       </tr></tbody>
     </table></div>
     <template #footer><ElButton @click="pieceDialogOpen = false">取消</ElButton><ElButton type="primary" @click="applyPrintPieces">确定</ElButton></template>
@@ -1148,6 +1152,8 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
 </template>
 
 <style scoped>
+.print-piece-options { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.print-piece-options label { cursor: pointer; white-space: normal; }
 .fabric-confirm-product { display: flex; align-items: center; gap: 6px; }
 .fabric-confirm-product .cell-text { min-width: 0; }
 .fabric-confirm-product :deep(.plan-colors) { flex: none; max-width: 60%; }

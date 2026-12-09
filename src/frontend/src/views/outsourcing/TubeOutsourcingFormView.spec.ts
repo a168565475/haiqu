@@ -684,7 +684,9 @@ describe('原管材表单复用裁片模式', () => {
       const choices = wrapper.get('.print-piece-table')
       expect(choices.findAll('input')).toHaveLength(2)
       expect(choices.findAll('th').map(cell => cell.text())).toEqual(['裁片', '所属部位'])
-      expect(choices.findAll('tbody tr').map(item => item.findAll('td').map(cell => cell.text()))).toEqual([['面片', '靠背'], ['面片', '扶手']])
+      expect(choices.findAll('tbody tr').map(item => item.findAll('td')[1]!.text())).toEqual(['靠背', '扶手'])
+      expect(choices.findAll('label').map(label => label.get('input').attributes('aria-label'))).toEqual(['靠背 · 面片', '扶手 · 面片'])
+      expect(choices.findAll('tbody tr')[1]!.text()).toContain('1/2 份 BOM')
       await choices.get('input[aria-label="靠背 · 面片"]').setValue(true)
       await choose('确定')
       const details = wrapper.findAll('#tube-items tbody tr')
@@ -756,6 +758,8 @@ describe('原管材表单复用裁片模式', () => {
       return { ...sewingContext('s' + i), product_line_id: 'p' + i, quantity: String(counts[i]),
         screen_print_pieces: printing, craft_id: printing ? 'printing' : 'sewing-craft',
         rows: [{ ...(printing ? piece : parent), fabric_plan_part_key: 'same-fabric-and-part' },
+          ...(printing ? [{ ...piece, part_name: '中贴', specification: '68×23CM', component_identity: id + '-middle',
+            fabric_plan_part_key: id + '-middle-material' }] : []),
           ...(printing && i === 3 ? [{ ...piece, component_identity: id + '-wide', specification: '240×90CM',
             fabric_plan_part_key: 'wide-piece' }] : [])], inputs: printing ? [] : [piece] }
     }
@@ -799,11 +803,23 @@ describe('原管材表单复用裁片模式', () => {
       if (printing) {
         await wrapper.findAll('button').find(b => b.text() === '选择裁片')!.trigger('click')
         tableCells('.print-piece-table', ['裁片', '所属部位'])
-        const variants = wrapper.findAll('.print-piece-table tbody tr')
-        expect(variants).toHaveLength(2)
-        expect(variants[1]!.text()).toContain('240×90CM')
-        expect(variants[0]!.text()).toContain('212.5×86CM')
-        await variants[0]!.get('input[type="checkbox"]').setValue(true)
+        const picker = wrapper.get('.print-piece-table')
+        expect(wrapper.get('.print-piece-scope').text()).toContain('4 份 BOM')
+        expect(picker.findAll('tbody tr')).toHaveLength(1)
+        expect(picker.findAll('input')).toHaveLength(3)
+        for (const color of colors) expect(picker.text()).not.toContain(color)
+        expect(picker.get('input[aria-label="床面 · 布面 · 240×90CM"]').element.closest('label')!.textContent).toContain('1/4 份 BOM')
+        await picker.get('input[aria-label="床面 · 中贴"]').setValue(true)
+        await wrapper.findAll('button').find(b => b.text() === '确定')!.trigger('click')
+        const middles = wrapper.findAll('#tube-items tbody tr')
+        expect(middles).toHaveLength(4)
+        for (const [i, item] of middles.entries()) {
+          expect(item.text()).toContain('中贴')
+          expect(item.get('[aria-label^="产品颜色"]').attributes('aria-label')).toContain(colors[i] + ' ' + counts[i])
+        }
+        await wrapper.findAll('button').find(b => b.text() === '选择裁片')!.trigger('click')
+        await wrapper.get('input[aria-label="床面 · 中贴"]').setValue(false)
+        await wrapper.get('input[aria-label="床面 · 布面 · 212.5×86CM"]').setValue(true)
         await wrapper.findAll('button').find(b => b.text() === '确定')!.trigger('click')
       }
       const lines = wrapper.findAll('#tube-items tbody tr')

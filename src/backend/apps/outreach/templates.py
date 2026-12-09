@@ -1,8 +1,8 @@
 """开发信模板规则（D3）：原文固定，只能留下面这些空，写成 {{名字}}。
 
 谁来填：
-- AI：contact_name、company_name、brand、product_category、buyer_need、custom_paragraph
-- 系统：sender_name（业务员英文名）、sender_company
+- 系统（照资料原样填，不经过 AI）：contact_name、company_name、sender_name（发件地址的显示名）、sender_company
+- AI（每个值都要指向证据，程序再检查）：brand、product_category、buyer_need、custom_paragraph
 
 「询问版」（找不到对方在卖什么时用）不能出现 product_category、buyer_need。
 """
@@ -24,13 +24,13 @@ class Placeholder:
 
 
 PLACEHOLDERS = [
-    Placeholder("contact_name", "对方称呼（名，没有就用 there）", "ai", "Anna"),
-    Placeholder("company_name", "对方公司名", "ai", "Acme Garden GmbH"),
+    Placeholder("contact_name", "对方称呼（联系人的名，没有就用 there）", "system", "Anna"),
+    Placeholder("company_name", "对方公司名", "system", "Acme Garden GmbH"),
     Placeholder("brand", "对方品牌", "ai", "Acme Living"),
     Placeholder("product_category", "对方在卖的品类（必须有证据）", "ai", "aluminium garden lounge sets", True),
     Placeholder("buyer_need", "对方的需求或卖点方向（必须有证据）", "ai", "weather-resistant furniture for small balconies", True),
     Placeholder("custom_paragraph", "定制段落（可选，整段，只能放正文）", "ai", "I noticed your new balcony collection…"),
-    Placeholder("sender_name", "业务员英文名", "system", "Lily Chen"),
+    Placeholder("sender_name", "发件人名字（发件地址的显示名）", "system", "Lily Chen"),
     Placeholder("sender_company", "我方公司名", "system", "Hitree"),
 ]
 PLACEHOLDER_NAMES = {item.name for item in PLACEHOLDERS}

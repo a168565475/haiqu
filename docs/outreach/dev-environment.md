@@ -9,6 +9,7 @@
 - 跑测试时要用默认 cookie 名，否则 ERP 原有的登录测试会失败：后端加 `-e DJANGO_SESSION_COOKIE_NAME=sessionid -e DJANGO_CSRF_COOKIE_NAME=csrftoken`，前端用 `env -u VITE_CSRF_COOKIE_NAME npx vitest run`。
 - 登录：本机开发库里的开发账号 `outreach_dev`（超级管理员），密码在工作树根目录 `获客开发账号.txt`（已加入 git 排除，不提交）。
 - 页面：侧栏「获客」→ 线索公司、开发信模板、发送记录、禁止发送名单、发信设置、AI 模型设置。
+- 试跑开发信填空：`... exec outreach-backend python manage.py preview_letter_values anna@nordicpatio.example`（会真实调用 AI，花一点额度；不生成草稿、不发信）。
 - 示例开发信模板：`... exec outreach-backend python manage.py load_sample_templates --activate`（只限本机，正式环境拒绝）。
 - 前端改了代码页面没变化：Docker 里的 Vite 有时收不到文件变更，`docker compose -f compose.outreach.local.yml restart outreach-frontend` 后刷新页面。
 - 测试收件箱（M2）：Mailpit，网页 `http://127.0.0.1:8025`。本机发出的所有信都进这里，不会到真实收件人；后端只允许连 `mailpit`（`OUTREACH_DEV_SMTP_HOSTS`），连别的邮件服务器会被安全闸门拦截。

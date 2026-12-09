@@ -15,6 +15,7 @@ from apps.material_issues.models import MaterialIssue, MaterialIssueLine
 from apps.material_issues.public_issue_services import public_issue_quantity_context, _pool
 from apps.reference_data.models import ProductionUnit
 
+from .fabric_plan_groups import fabric_plan_part_key
 from .services import _json_hash
 from .tube_services import _json
 
@@ -143,6 +144,8 @@ def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
             row['max_quantity'] = row['order_required']
         except (ValidationError, ProductionUnit.DoesNotExist) as error:
             row['blockers'].append(str(getattr(error, 'detail', error)))
+        if for_plan and sewing and not row['blockers']:
+            row['fabric_plan_part_key'] = fabric_plan_part_key(parent)
     candidates = inputs if sewing else rows
     from .printed_pieces import printed_pieces_for_sewing, processor_sources
     printed = printed_pieces_for_sewing(schedule_product.product_line_id) if sewing and not for_plan else {}

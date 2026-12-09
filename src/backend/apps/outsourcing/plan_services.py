@@ -45,7 +45,7 @@ def plan_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
     elif source_kind in CUTTING_SOURCES:
         from .cutting_sources import cutting_source_context
         context = cutting_source_context(schedule_product=schedule_product, source_kind=source_kind,
-            zone=zone, craft=craft, plan_mode=True)
+            zone=zone, craft=craft, plan_mode=True, group_plan_parts=for_plan and craft.outsourcing_code == 'SEWING')
     else:
         from apps.inventory.tube_outsourcing_limits import tube_source_context
         context = tube_source_context(schedule_product=schedule_product, source_kind=source_kind, zone=zone, plan_mode=True)

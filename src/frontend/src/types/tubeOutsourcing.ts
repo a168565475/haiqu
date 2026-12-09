@@ -47,6 +47,7 @@ export interface TubeOptions {
   source_kinds: Array<{ value: TubeSourceKind; label: string }>
 }
 export interface TubeSourceRow extends CuttingAttributes, ProcessingMaterialPair {
+  fabric_plan_part_key?: string | null
   powder_stock_key?: string | null
   powder_specification?: string
   input_stock_key?: string | null

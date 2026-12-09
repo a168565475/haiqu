@@ -78,6 +78,34 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         return response.data['data']
 
+    def test_creation_groups_ignore_colors_but_keep_fabric_width_piece_usage_and_specification(self):
+        def keys():
+            part_key = self.part_context()['rows'][0]['fabric_plan_part_key']
+            printed = self.client.get('/api/v1/cut-piece-printing-orders/source-context/', {
+                'product_line_id': str(self.schedule_product.product_line_id), 'craft_id': str(self.print_craft.pk)})
+            self.assertEqual(printed.status_code, 200, printed.data)
+            piece = next(row for row in printed.data['data']['rows'] if row['bom_line_id'] == str(self.parts[0].pk))
+            return part_key, piece['fabric_plan_part_key']
+
+        original = keys()
+        self.assertTrue(all(original))
+        self.fabric.raw_values.update(fabric_color_name='黑色', fabric_color_code='BLACK')
+        self.fabric.save(update_fields=['raw_values'])
+        self.assertEqual(keys(), original)
+        self.fabric.raw_values['fabric_width'] = '1.8'
+        self.fabric.save(update_fields=['raw_values'])
+        wider = keys()
+        self.assertTrue(all(before != after for before, after in zip(original, wider)))
+        piece = self.parts[0]
+        piece.pieces_per_part += 1
+        piece.save(update_fields=['pieces_per_part'])
+        usage = keys()
+        self.assertTrue(all(before != after for before, after in zip(wider, usage)))
+        piece.specification += '加长'
+        piece.save(update_fields=['specification'])
+        self.assertTrue(all(before != after for before, after in zip(usage, keys())))
+
+
     def test_demand_category_loads_sewing_and_printing_targets_without_sources(self):
         for craft, source, sewing in ((self.external_sewing, 'CUTTING', True), (self.print_craft, 'SEWING', False)):
             with self.subTest(craft=craft.outsourcing_code):

@@ -36,6 +36,7 @@ export const sidebarMenuItems: MenuItem[] = [
       { key: 'outreach-outbound', label: '发送记录', to: { name: 'outreach-outbound' }, permission: 'mailer.view_outboundmessage' },
       { key: 'outreach-suppressions', label: '禁止发送名单', to: { name: 'outreach-suppressions' }, permission: 'mailer.view_suppression' },
       { key: 'outreach-send-settings', label: '发信设置', to: { name: 'outreach-send-settings' }, permission: 'mailer.view_sendsettings' },
+      { key: 'outreach-ai-settings', label: 'AI 模型设置', to: { name: 'outreach-ai-settings' }, permission: 'ai_gateway.view_aisettings' },
     ],
   },
   {

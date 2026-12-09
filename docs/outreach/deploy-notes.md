@@ -31,8 +31,10 @@ OUTREACH_SEND_ENABLED=False
 
 ## M3：开发信生成（进行中，先列已知项）
 
-- 迁移：`python manage.py migrate ai_gateway`（模型调用记录表）。
-- 环境变量：`OUTREACH_LLM_PROVIDER=openai`、`OUTREACH_OPENAI_API_KEY`、`OUTREACH_OPENAI_MODEL`；可选 `OUTREACH_OPENAI_BASE_URL`（走 Azure OpenAI 或代理时改）、`OUTREACH_OPENAI_TIMEOUT`（秒，默认 60）。
+- 迁移：`python manage.py migrate ai_gateway`（模型设置表、模型调用记录表）。
+- 环境变量：`OUTREACH_MAILBOX_FERNET_KEYS`（必填，用来加密页面上保存的 API Key 和邮箱密码；生成后不要改，轮换时把新密钥放在最前面、旧的保留在后面）。
+- Key 和型号由开发负责人在页面「获客 → AI 模型设置」里填，不需要写进服务器环境变量；也支持环境变量 `OUTREACH_LLM_PROVIDER=openai`、`OUTREACH_OPENAI_API_KEY`、`OUTREACH_OPENAI_MODEL`、`OUTREACH_OPENAI_BASE_URL`，页面上填了的项优先。
+- 权限：`ai_gateway.view_aisettings`（看）、`ai_gateway.change_aisettings`（改 Key、测试连接），只给开发负责人或管理员。
 - **服务器必须能访问 OpenAI 接口**（中国大陆服务器通常不能）。由客户方在上线前解决（海外节点、代理或 Azure），上线后用 `python manage.py check_llm_connection` 验证。
 
 ## 后续阶段（届时补充具体内容）

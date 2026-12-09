@@ -37,9 +37,9 @@ class OpenAIClient:
         self.timeout = timeout or settings.OUTREACH_OPENAI_TIMEOUT
         self._sleep = sleep
         if not self.api_key:
-            raise LLMError("NOT_CONFIGURED", "没有配置 OUTREACH_OPENAI_API_KEY。")
+            raise LLMError("NOT_CONFIGURED", "还没有填 API Key：请在「获客 → AI 模型设置」里粘贴 OpenAI 的 Key。")
         if not self.model_name:
-            raise LLMError("NOT_CONFIGURED", "没有配置 OUTREACH_OPENAI_MODEL。")
+            raise LLMError("NOT_CONFIGURED", "还没有选型号：请在「获客 → AI 模型设置」里选择。")
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         request = urllib.request.Request(

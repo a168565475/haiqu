@@ -152,3 +152,67 @@ class SendSettingsPageResponseSerializer(serializers.Serializer):
 class MailboxUpdateSerializer(serializers.Serializer):
     is_active = serializers.BooleanField(required=False)
     daily_limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
+
+
+# ---- AI 模型设置 ----
+class AISettingsReadSerializer(serializers.Serializer):
+    provider = serializers.CharField()
+    provider_source = serializers.ChoiceField(choices=["page", "env"])
+    api_key_set = serializers.BooleanField()
+    api_key_hint = serializers.CharField()
+    api_key_source = serializers.ChoiceField(choices=["page", "env", ""])
+    openai_model = serializers.CharField()
+    openai_base_url = serializers.CharField()
+    updated_at = serializers.DateTimeField(allow_null=True)
+    updated_by_name = serializers.CharField()
+
+
+class AIUsageSerializer(serializers.Serializer):
+    calls = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    input_tokens = serializers.IntegerField()
+    output_tokens = serializers.IntegerField()
+
+
+class AISettingsPageSerializer(serializers.Serializer):
+    settings = AISettingsReadSerializer()
+    usage_today = AIUsageSerializer()
+    usage_30d = AIUsageSerializer()
+
+
+class AISettingsPageResponseSerializer(serializers.Serializer):
+    data = AISettingsPageSerializer()
+
+
+class AISettingsUpdateSerializer(serializers.Serializer):
+    provider = serializers.ChoiceField(choices=["fake", "openai", ""], required=False)
+    openai_model = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    openai_base_url = serializers.URLField(max_length=250, required=False, allow_blank=True)
+    api_key = serializers.CharField(max_length=500, required=False, allow_blank=True, write_only=True, trim_whitespace=True)
+    clear_api_key = serializers.BooleanField(required=False)
+
+    def validate_api_key(self, value):
+        if value and (len(value) < 20 or any(ch.isspace() for ch in value)):
+            raise serializers.ValidationError("API Key 格式不对，请完整复制 OpenAI 后台给的 Key。")
+        return value
+
+    def validate_openai_base_url(self, value):
+        if value and not value.startswith("https://"):
+            raise serializers.ValidationError("接口地址必须是 https。")
+        return value
+
+
+class AIConnectionTestSerializer(serializers.Serializer):
+    ok = serializers.BooleanField()
+    models = serializers.ListField(child=serializers.CharField())
+    error_code = serializers.CharField()
+    error = serializers.CharField()
+    reply = serializers.CharField()
+    model = serializers.CharField()
+    latency_ms = serializers.IntegerField()
+    input_tokens = serializers.IntegerField()
+    output_tokens = serializers.IntegerField()
+
+
+class AIConnectionTestResponseSerializer(serializers.Serializer):
+    data = AIConnectionTestSerializer()

@@ -1,4 +1,4 @@
-"""发件邮箱密码加密。写法与 apps.wecom.credentials 一致，密钥独立：OUTREACH_MAILBOX_FERNET_KEYS。"""
+"""获客模块密钥加密（发件邮箱密码、AI 模型 API Key）。写法与 apps.wecom.credentials 一致，密钥独立：OUTREACH_MAILBOX_FERNET_KEYS。"""
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from django.conf import settings
 from django.views.decorators.debug import sensitive_variables

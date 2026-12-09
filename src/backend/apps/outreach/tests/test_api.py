@@ -172,3 +172,86 @@ class SendPagesApiTests(APITestCase):
                                       HTTP_IF_MATCH=response["ETag"]).status_code, 403)
         message = self.queue()
         self.assertEqual(client.post(f"{BASE}/outbound-messages/{message.pk}/cancel/").status_code, 403)
+
+
+TEST_FERNET = "x8hS3vYc7Kq0d2eWm4pT9bN1uZ6aL5rJ0oQyE3iVfGk="
+
+
+class AISettingsApiTests(APITestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="ai_api_user")
+        self.employee = Employee.objects.create(user=self.user, employee_code="AI_API", display_name="模型设置员工")
+        grant(self.user, "ai_gateway.view_aisettings", "ai_gateway.change_aisettings")
+        self.client = APIClient(enforce_csrf_checks=True)
+        self.client.force_login(self.user)
+        self.client.get("/api/auth/me/")
+        token = self.client.cookies.get("csrftoken")
+        self.headers = {"HTTP_X_CSRFTOKEN": token.value} if token else {}
+        self.url = "/api/v1/outreach/ai-settings/"
+
+    def patch(self, data):
+        etag = self.client.get(self.url)["ETag"]
+        return self.client.patch(f"{self.url}settings/", data, format="json", HTTP_IF_MATCH=etag, **self.headers)
+
+    def test_key_is_write_only_and_encrypted(self):
+        from apps.ai_gateway.models import AISettings
+        from apps.ai_gateway.services import current_config
+        key = "sk-proj-abcdefghijklmnopqrstuvwxyz1234"
+        with self.settings(OUTREACH_MAILBOX_FERNET_KEYS=[TEST_FERNET]):
+            response = self.patch({"provider": "openai", "api_key": key, "openai_model": "gpt-test"})
+            self.assertEqual(response.status_code, 200, response.content)
+            body = response.content.decode()
+            self.assertNotIn(key, body)
+            data = response.json()["data"]["settings"]
+            self.assertEqual((data["provider"], data["api_key_set"], data["api_key_source"], data["openai_model"]),
+                             ("openai", True, "page", "gpt-test"))
+            self.assertEqual(data["api_key_hint"], "sk-…1234")
+            self.assertEqual(data["updated_by_name"], "模型设置员工")
+            stored = AISettings.load()
+            self.assertNotIn(key, stored.openai_api_key_encrypted)
+            self.assertEqual(current_config().api_key, key)
+            # 只改型号不会清掉 Key；换 Key 立即生效；清除后退回环境变量
+            self.patch({"openai_model": "gpt-other"})
+            self.assertEqual(current_config().api_key, key)
+            self.patch({"api_key": "sk-proj-zzzzzzzzzzzzzzzzzzzzzzzz9999"})
+            self.assertEqual(current_config().api_key, "sk-proj-zzzzzzzzzzzzzzzzzzzzzzzz9999")
+            with self.settings(OUTREACH_OPENAI_API_KEY="sk-env-key-0000000000000"):
+                data = self.patch({"clear_api_key": True}).json()["data"]["settings"]
+                self.assertEqual((data["api_key_source"], data["api_key_hint"]), ("env", "服务器环境变量"))
+
+    def test_validation_and_permissions(self):
+        response = self.patch({"api_key": "short"})
+        self.assertEqual(response.status_code, 400)
+        response = self.patch({"openai_base_url": "http://insecure.example.com/v1"})
+        self.assertEqual(response.status_code, 400)
+        with self.settings(OUTREACH_MAILBOX_FERNET_KEYS=[]):
+            response = self.patch({"api_key": "sk-proj-abcdefghijklmnopqrstuvwxyz1234"})
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("加密密钥", response.content.decode())
+        other = get_user_model().objects.create_user(username="ai_viewer")
+        Employee.objects.create(user=other, employee_code="AI_VIEW", display_name="只读")
+        grant(other, "ai_gateway.view_aisettings")
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        self.assertEqual(self.client.post(f"{self.url}test/", **self.headers).status_code, 403)
+
+    def test_connection_reports_reason_without_network(self):
+        with self.settings(OUTREACH_LLM_PROVIDER="fake"):
+            data = self.client.post(f"{self.url}test/", **self.headers).json()["data"]
+        self.assertEqual((data["ok"], data["error_code"]), (False, "NOT_OPENAI"))
+
+    def test_registry_uses_page_settings(self):
+        from unittest.mock import patch
+        from apps.ai_gateway.llm.openai import OpenAIClient
+        from apps.ai_gateway.registry import get_llm_client
+        with self.settings(OUTREACH_MAILBOX_FERNET_KEYS=[TEST_FERNET], OUTREACH_LLM_PROVIDER="fake"):
+            self.patch({"provider": "openai", "api_key": "sk-proj-abcdefghijklmnopqrstuvwxyz1234", "openai_model": "gpt-test"})
+            llm = get_llm_client()
+            self.assertIsInstance(llm.inner, OpenAIClient)
+            self.assertEqual((llm.inner.model_name, llm.inner.api_key), ("gpt-test", "sk-proj-abcdefghijklmnopqrstuvwxyz1234"))
+            with patch("apps.ai_gateway.llm.openai.OpenAIClient.list_models", return_value=["gpt-test", "gpt-x"]), \
+                 patch("apps.ai_gateway.llm.openai.OpenAIClient.complete_json") as complete:
+                from apps.ai_gateway.llm.base import LLMResponse
+                complete.return_value = LLMResponse(data={"greeting": "Hello"}, model="gpt-test", input_tokens=10, output_tokens=5)
+                data = self.client.post(f"{self.url}test/", **self.headers).json()["data"]
+            self.assertEqual((data["ok"], data["reply"], data["models"]), (True, "Hello", ["gpt-test", "gpt-x"]))

@@ -157,6 +157,13 @@ const inboundIconTitles: Record<string, string> = {
       <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><circle cx="10" cy="9" r="2"/><circle cx="15" cy="15" r="2"/></g>
     </g>
 
+    <g v-else-if="name === 'outreach-ai-settings'">
+      <title>AI 模型设置</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="5" y="5" width="14" height="14" rx="2"/></g>
+      <path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><path d="m12 8.5 1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1Z"/></g>
+    </g>
+
     <g v-else-if="name === 'customers'">
       <title>客户列表</title>
       <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="4" y="3" width="16" height="18" rx="1.5"/></g>

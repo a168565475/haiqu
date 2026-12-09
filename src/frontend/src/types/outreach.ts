@@ -145,3 +145,41 @@ export interface SendSettingsPage {
   queued: number
   mailboxes: SendingMailbox[]
 }
+
+export type LlmProvider = 'openai' | 'fake'
+
+export interface AiSettings {
+  provider: LlmProvider | string
+  provider_source: 'page' | 'env'
+  api_key_set: boolean
+  api_key_hint: string
+  api_key_source: 'page' | 'env' | ''
+  openai_model: string
+  openai_base_url: string
+  updated_at: string | null
+  updated_by_name: string
+}
+
+export interface AiUsage { calls: number; failed: number; input_tokens: number; output_tokens: number }
+
+export interface AiSettingsPage { settings: AiSettings; usage_today: AiUsage; usage_30d: AiUsage }
+
+export interface AiSettingsInput {
+  provider?: LlmProvider
+  openai_model?: string
+  openai_base_url?: string
+  api_key?: string
+  clear_api_key?: boolean
+}
+
+export interface AiConnectionTest {
+  ok: boolean
+  models: string[]
+  error_code: string
+  error: string
+  reply: string
+  model: string
+  latency_ms: number
+  input_tokens: number
+  output_tokens: number
+}

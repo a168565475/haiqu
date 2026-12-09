@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 from django.core.exceptions import ImproperlyConfigured
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.ai_gateway.kb.base import KBItem
 from apps.ai_gateway.kb.fake import FakeKnowledgeBaseClient
@@ -64,7 +64,7 @@ class FakeKnowledgeBaseTests(SimpleTestCase):
         self.assertEqual(self.client.search("camping", ["pricing"]), [])
 
 
-class RegistryTests(SimpleTestCase):
+class RegistryTests(TestCase):
     def test_default_configuration_uses_fakes(self):
         self.assertIsInstance(get_llm_client().inner, FakeLLMClient)
         self.assertIsInstance(get_kb_client(), FakeKnowledgeBaseClient)

@@ -1,3 +1,7 @@
+from datetime import timedelta
+
+from django.conf import settings
+from django.db.models import Sum
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
@@ -8,13 +12,21 @@ from rest_framework.response import Response
 
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
+from apps.ai_gateway import services as ai_services
+from apps.ai_gateway.llm.base import LLMError
+from apps.ai_gateway.models import AISettings, LLMCallLog
 from apps.mailer import queue as send_queue
+from apps.mailer.credentials import CredentialError
 from apps.mailer import services as mailer_services
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services
 from ..models import CompanyType, LeadCompany, LeadGrade, LeadStatus
 from .serializers import (
+    AIConnectionTestResponseSerializer,
+    AISettingsPageResponseSerializer,
+    AISettingsPageSerializer,
+    AISettingsUpdateSerializer,
     LeadCompanyCreateSerializer,
     LeadCompanyDetailSerializer,
     LeadCompanyListSerializer,
@@ -211,3 +223,72 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
         mailer_services.update_mailbox(mailbox=mailbox, data=allowed)
         config, data = self._payload()
         return _versioned(data, config)
+
+
+class AISettingsViewSet(viewsets.GenericViewSet):
+    """AI 模型设置：供应商、API Key（只写不读，加密保存）、型号、接口地址；用量；测试连接。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "ai_gateway.view_aisettings",
+        "update_settings": "ai_gateway.change_aisettings",
+        "test_connection": "ai_gateway.change_aisettings",
+    }
+    serializer_class = AISettingsPageSerializer
+    queryset = AISettings.objects.none()
+
+    @staticmethod
+    def _usage(since):
+        rows = LLMCallLog.objects.filter(created_at__gte=since)
+        totals = rows.aggregate(i=Sum("input_tokens"), o=Sum("output_tokens"))
+        return {"calls": rows.count(), "failed": rows.filter(succeeded=False).count(),
+                "input_tokens": totals["i"] or 0, "output_tokens": totals["o"] or 0}
+
+    def _payload(self, config):
+        try:
+            resolved = ai_services.current_config(config)
+            key_set, key_source = bool(resolved.api_key), resolved.key_source
+        except LLMError:
+            resolved, key_set, key_source = None, False, ""
+        hint = config.openai_api_key_hint if key_source == "page" else ("服务器环境变量" if key_source == "env" else "")
+        employee = config.updated_by_employee
+        now = timezone.now()
+        today = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+        return {
+            "settings": {
+                "provider": resolved.provider if resolved else (config.provider or settings.OUTREACH_LLM_PROVIDER),
+                "provider_source": "page" if config.provider else "env",
+                "api_key_set": key_set, "api_key_hint": hint, "api_key_source": key_source,
+                "openai_model": resolved.model if resolved else config.openai_model,
+                "openai_base_url": resolved.base_url if resolved else config.openai_base_url,
+                "updated_at": config.updated_at if config.updated_by_employee_id else None,
+                "updated_by_name": getattr(employee, "display_name", "") or "",
+            },
+            "usage_today": self._usage(today),
+            "usage_30d": self._usage(now - timedelta(days=30)),
+        }
+
+    @extend_schema(responses=AISettingsPageResponseSerializer)
+    def list(self, request):
+        config = AISettings.load()
+        return _versioned(self._payload(config), config)
+
+    @extend_schema(request=AISettingsUpdateSerializer, responses=AISettingsPageResponseSerializer)
+    @action(detail=False, methods=["patch"], url_path="settings")
+    def update_settings(self, request):
+        config = AISettings.load()
+        require_matching_etag(request, config)
+        serializer = AISettingsUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        try:
+            config = ai_services.update_ai_settings(data=serializer.validated_data, employee=request.employee)
+        except CredentialError:
+            raise ValidationError({"api_key": ["服务器没有配置加密密钥（OUTREACH_MAILBOX_FERNET_KEYS），暂时不能保存 Key。"]}) from None
+        return _versioned(self._payload(config), config)
+
+    @extend_schema(request=None, responses=AIConnectionTestResponseSerializer)
+    @action(detail=False, methods=["post"], url_path="test")
+    def test_connection(self, request):
+        return Response({"data": ai_services.test_connection()})

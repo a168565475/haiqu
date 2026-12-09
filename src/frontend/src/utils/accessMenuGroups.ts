@@ -6,7 +6,7 @@ export const accessMenuOptions = [...sidebarMenuItems.map(({ key, label }) => ({
 const moduleMenus: Record<string, string> = {
   customers: 'customer-management', inquiries: 'customer-management', quotations: 'customer-management',
   sales_orders: 'customer-management', crm: 'customer-management', workflow: 'customer-management', preferences: 'customer-management',
-  outreach: 'outreach-management', mailer: 'outreach-management',
+  outreach: 'outreach-management', mailer: 'outreach-management', ai_gateway: 'outreach-management',
   samples: 'sample-management',
   products: 'product-management', product_catalog: 'product-management', material_catalog: 'product-management',
   production_tasks: 'production-management', boms: 'production-management',

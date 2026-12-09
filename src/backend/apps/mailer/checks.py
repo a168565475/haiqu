@@ -18,10 +18,6 @@ def outreach_settings_check(app_configs, **kwargs):
             "非生产环境打开了 OUTREACH_SEND_ENABLED；该开关在非生产环境不起作用，发信仍只允许到开发主机。",
             id="outreach.W001",
         ))
-    if getattr(settings, "OUTREACH_LLM_PROVIDER", "") == "openai":
-        missing = [name for name in ("OUTREACH_OPENAI_API_KEY", "OUTREACH_OPENAI_MODEL") if not getattr(settings, name, "")]
-        if missing:
-            messages.append(Error(f"OUTREACH_LLM_PROVIDER=openai 但没有配置 {', '.join(missing)}。", id="outreach.E002"))
     if env == "production":
         base = getattr(settings, "OUTREACH_PUBLIC_BASE_URL", "")
         if not base.startswith("https://") or "localhost" in base or "127.0.0.1" in base:

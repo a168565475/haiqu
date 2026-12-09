@@ -8,10 +8,10 @@
 - 同时登录：本机获客环境的 cookie 名是 `outreach_sessionid` / `outreach_csrftoken`（`DJANGO_SESSION_COOKIE_NAME`、`DJANGO_CSRF_COOKIE_NAME`、`VITE_CSRF_COOKIE_NAME`，只在 `compose.outreach.local.yml` 里设），和 8080 的 ERP 互不影响。ERP 默认仍是 `sessionid` / `csrftoken`。
 - 跑测试时要用默认 cookie 名，否则 ERP 原有的登录测试会失败：后端加 `-e DJANGO_SESSION_COOKIE_NAME=sessionid -e DJANGO_CSRF_COOKIE_NAME=csrftoken`，前端用 `env -u VITE_CSRF_COOKIE_NAME npx vitest run`。
 - 登录：本机开发库里的开发账号 `outreach_dev`（超级管理员），密码在工作树根目录 `获客开发账号.txt`（已加入 git 排除，不提交）。
-- 页面：侧栏「获客」→ 线索公司、发送记录、禁止发送名单、发信设置。
+- 页面：侧栏「获客」→ 线索公司、发送记录、禁止发送名单、发信设置、AI 模型设置。
 - 测试收件箱（M2）：Mailpit，网页 `http://127.0.0.1:8025`。本机发出的所有信都进这里，不会到真实收件人；后端只允许连 `mailpit`（`OUTREACH_DEV_SMTP_HOSTS`），连别的邮件服务器会被安全闸门拦截。
 - 试发信：`docker compose -f compose.outreach.local.yml exec outreach-backend python manage.py queue_test_messages --count 3 --country CN`（排测试信，生产环境拒绝执行），再运行 `... python manage.py run_outreach_worker`（处理一轮；加 `--watch` 常驻）。收件人在对方工作时间外会顺延，测试时国家填当时处于工作时间的（如白天填 CN）。
-- OpenAI（M3）：Key 和型号填在工作树根目录 `获客密钥.env`（git 排除，不提交，不要发到聊天里）。填好后 `docker compose -f compose.outreach.local.yml up -d outreach-backend` 让容器读到，再运行 `... exec outreach-backend python manage.py check_llm_connection`：列出账号可用型号；配置了型号会发一句不含客户资料的测试。每次模型调用的用量记在表 `outreach_llm_call_log`（不存提示词）。
+- OpenAI（M3）：在页面「获客 → AI 模型设置」里填 Key、选型号，点「保存并测试连接」；随时可换，立即生效。Key 用 `OUTREACH_MAILBOX_FERNET_KEYS` 加密入库，本机这个加密密钥自动生成在 `获客密钥.env`（git 排除；改了它，已保存的 Key 要重填）。命令行等价检查：`... exec outreach-backend python manage.py check_llm_connection`。每次模型调用的用量记在表 `outreach_llm_call_log`（不存提示词）。
 - 数据库与 Redis：复用正在运行的 `haiqu-erp-mac` 容器，不新增容器。数据库使用同一 PostgreSQL 里的独立库 `haiqu_outreach_dev`（D9），不连 `haiqu_erp`。
 - 不启动生产同步工具。
 

@@ -61,6 +61,7 @@ const LeadCompanyListView = () => import('@/views/outreach/LeadCompanyListView.v
 const SuppressionListView = () => import('@/views/outreach/SuppressionListView.vue')
 const OutboundMessageListView = () => import('@/views/outreach/OutboundMessageListView.vue')
 const SendSettingsView = () => import('@/views/outreach/SendSettingsView.vue')
+const AiSettingsView = () => import('@/views/outreach/AiSettingsView.vue')
 const ComplaintDetailView = () => import('@/views/complaints/ComplaintDetailView.vue')
 const ReferenceDataSettingsView = () => import('@/views/settings/ReferenceDataSettingsView.vue')
 const AccessManagementView = () => import('@/views/settings/AccessManagementView.vue')
@@ -514,6 +515,12 @@ export const router = createRouter({
       name: 'outreach-send-settings',
       component: SendSettingsView,
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-send-settings', headerTitle: '发信设置', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/ai-settings',
+      name: 'outreach-ai-settings',
+      component: AiSettingsView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-ai-settings', headerTitle: 'AI 模型设置', pageWidth: 'fluid' },
     },
     {
       path: '/complaints',

@@ -13,6 +13,9 @@ import type {
   OutreachPage,
   OutreachQuery,
   SendSettingsInput,
+  AiConnectionTest,
+  AiSettingsInput,
+  AiSettingsPage,
   SendSettingsPage,
   Suppression,
   SuppressionInput,
@@ -84,6 +87,21 @@ export async function updateSendingMailbox(
 ): Promise<Versioned<SendSettingsPage>> {
   return versioned(await apiClient.patch<ApiDataResponse<SendSettingsPage>>(
     `${base}/send-settings/mailboxes/${encodeURIComponent(id)}/`, payload, { headers: { 'If-Match': version } }))
+}
+
+export async function fetchAiSettings(): Promise<Versioned<AiSettingsPage>> {
+  return versioned(await apiClient.get<ApiDataResponse<AiSettingsPage>>(`${base}/ai-settings/`))
+}
+
+export async function updateAiSettings(payload: AiSettingsInput, etag: string): Promise<Versioned<AiSettingsPage>> {
+  return versioned(await apiClient.patch<ApiDataResponse<AiSettingsPage>>(
+    `${base}/ai-settings/settings/`, payload, { headers: { 'If-Match': etag } }))
+}
+
+export async function testAiConnection(): Promise<AiConnectionTest> {
+  // 连通测试最多要等两次 OpenAI 请求，放宽超时。
+  const response = await apiClient.post<ApiDataResponse<AiConnectionTest>>(`${base}/ai-settings/test/`, null, { timeout: 150_000 })
+  return response.data.data
 }
 
 /** 把接口错误转成一句中文提示。 */

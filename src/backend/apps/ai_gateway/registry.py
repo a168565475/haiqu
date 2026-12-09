@@ -47,12 +47,17 @@ class LoggedLLMClient:
 
 
 def get_llm_client() -> LLMClient:
-    name = settings.OUTREACH_LLM_PROVIDER
-    try:
-        provider = LLM_PROVIDERS[name]
-    except KeyError:
-        raise ImproperlyConfigured(f"OUTREACH_LLM_PROVIDER={name!r} 尚未实现。") from None
-    return LoggedLLMClient(provider(), name)
+    """按「AI 模型设置」页面（没填的项用环境变量）创建客户端，每次调用都重新读，页面改了立即生效。"""
+    from .services import current_config
+
+    config = current_config()
+    if config.provider not in LLM_PROVIDERS:
+        raise ImproperlyConfigured(f"模型供应商 {config.provider!r} 尚未实现。")
+    if config.provider == "openai":
+        inner = OpenAIClient(api_key=config.api_key, model=config.model, base_url=config.base_url)
+    else:
+        inner = LLM_PROVIDERS[config.provider]()
+    return LoggedLLMClient(inner, config.provider)
 
 
 def get_kb_client() -> KnowledgeBaseClient:

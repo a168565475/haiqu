@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-- 当前阶段：M1 任务全部完成，待验收（ERP 全量测试对比基线进行中）
+- 当前阶段：M1 待验收（验收报告见 tasks/M1.md）；开始做获客页面（ERP 前端「获客」菜单）
 - 下一步：M1 验收；M2 发送（等 B3 邮箱资料）
 - 最后更新：2026-12-09
 
@@ -21,7 +21,6 @@
 
 - [M0] 基线分支中 `apps.procurement.tests.test_workbench` 导入失败（`PurchaseGroupApiTests` 缺少 `extra_set_component`），会使并行测试运行器崩溃。属于 ERP 原有问题，转告 Codex 处理。
 - [M0] 后续如需本机端到端验证外发，加入 Mailpit 容器（M2）。
-- [M1] 切换前：旧 CRM 必须先停止自动发信，再取最新副本重跑 `import_legacy_blocklist`（可重复执行），把最后几天发过信的邮箱也拦住。
 - [M2] 外发安全闸门需检查禁止发送名单。
 - [M2] 禁止发送名单目前不能解除（后台不可改、不可删）。如果以后要重新开发某个旧客户，需要加「解除」功能（保留记录、标记解除人和原因）。
 - [清理] `SequenceStatus.LEGACY_ACTIVE` 和各表的 `legacy_source_data` 字段在 D14 后不再使用，暂留，以后改迁移时再删。

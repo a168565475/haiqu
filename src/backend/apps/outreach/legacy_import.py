@@ -11,10 +11,17 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from datetime import datetime
+from datetime import timezone as dt_timezone
+
 from django.db import transaction
 from django.utils import timezone
 
-from .models import EmailStatus, LeadCompany, LeadContact, LeadGrade, LeadStatus
+from apps.mailer.models import OutboundMessage, OutboundStatus, Suppression, SuppressionReason
+
+from .models import (
+    OPEN_SEQUENCE_STATUSES, EmailStatus, LeadCompany, LeadContact, LeadGrade, LeadStatus, Sequence, SequenceStatus,
+)
 from .normalization import normalize_company_name, normalize_domain, normalize_email
 
 SOURCE = "legacy_crm"
@@ -281,13 +288,191 @@ def _import_contacts(company: LeadCompany, rows: list[dict], stats: ImportStats)
             stats.contacts_updated += 1
 
 
+# ---------------------------------------------------------------- 退订、已发送、旧系统进行中的序列
+
+OPEN_QUEUE_STATUSES = ("pending", "draft")
+
+
+def parse_legacy_time(value):
+    """旧库时间为无时区的字符串，按 UTC 处理（旧系统服务端用 UTC 记录）。"""
+    text = _clean(value)
+    if not text:
+        return None
+    parsed = datetime.fromisoformat(text.replace("T", " "))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt_timezone.utc)
+
+
+def _query(path: Path, sql: str) -> list[dict]:
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        return [dict(row) for row in conn.execute(sql).fetchall()]
+    finally:
+        conn.close()
+
+
+@dataclass
+class SendHistoryStats:
+    suppressions_created: int = 0
+    suppressions_existing: int = 0
+    suppressions_invalid: int = 0
+    sent_created: int = 0
+    sent_existing: int = 0
+    sent_recipients: int = 0
+    legacy_sequences_created: int = 0
+    legacy_sequences_existing: int = 0
+    legacy_sequences_closed: int = 0
+    legacy_sequences_conflict: list = field(default_factory=list)
+    legacy_sequences_no_company: list = field(default_factory=list)
+    contacts_created_for_sequences: int = 0
+    legacy_sequences_invalid_email: int = 0
+
+    def lines(self) -> list[str]:
+        return [
+            f"禁止发送名单：新增 {self.suppressions_created}，已存在或旧表重复 {self.suppressions_existing}，旧表中不是邮箱（如退信通知标题）{self.suppressions_invalid}",
+            f"已发送记录：新增 {self.sent_created}，已存在 {self.sent_existing}（收件邮箱 {self.sent_recipients} 个）",
+            f"旧系统进行中的序列：新建 {self.legacy_sequences_created}，已存在 {self.legacy_sequences_existing}，"
+            f"旧系统已结束而关闭 {self.legacy_sequences_closed}",
+            f"  为此补建联系人 {self.contacts_created_for_sequences}；收件栏不是有效邮箱、跳过 {self.legacy_sequences_invalid_email}",
+            f"  新系统已有进行中序列、未覆盖 {len(self.legacy_sequences_conflict)}：{', '.join(self.legacy_sequences_conflict[:10])}",
+            f"  找不到所属公司、未建序列 {len(self.legacy_sequences_no_company)}：{', '.join(self.legacy_sequences_no_company[:10])}",
+        ]
+
+
+def _import_suppressions(path: Path, stats: SendHistoryStats) -> None:
+    for row in _query(path, "SELECT id, email_normalized, reason, source FROM email_suppressions ORDER BY id"):
+        email = normalize_email(_clean(row["email_normalized"]))
+        if not email:
+            stats.suppressions_invalid += 1
+            continue
+        if Suppression.objects.filter(email=email).exists():
+            stats.suppressions_existing += 1
+            continue
+        reason = SuppressionReason.HARD_BOUNCE if _clean(row["source"]) == "bounce" else SuppressionReason.LEGACY
+        Suppression.objects.create(
+            email=email, reason=reason, detail=_cut(f"旧系统：{_clean(row['reason'])}", 500),
+            source_system=SOURCE, external_id=f"suppression:{row['id']}",
+        )
+        stats.suppressions_created += 1
+
+
+def _import_sent(path: Path, stats: SendHistoryStats) -> None:
+    senders = {r["key"]: _clean(r["smtp_user"]) for r in _query(path, "SELECT key, smtp_user FROM email_accounts")}
+    rows = _query(
+        path,
+        "SELECT id, to_email, subject, body, scheduled_at, sent_at, message_id, sender_key "
+        "FROM email_queue WHERE status = 'sent' ORDER BY id",
+    )
+    stats.sent_recipients = len({normalize_email(_clean(r["to_email"])) for r in rows})
+    existing = set(
+        OutboundMessage.objects.filter(source_system=SOURCE).values_list("external_id", flat=True)
+    )
+    new = []
+    for row in rows:
+        external_id = f"queue:{row['id']}"
+        if external_id in existing:
+            stats.sent_existing += 1
+            continue
+        new.append(OutboundMessage(
+            idempotency_key=f"{SOURCE}:{external_id}",
+            message_id=_cut(_clean(row["message_id"]), 300),
+            from_address=senders.get(_clean(row["sender_key"]), "") or _clean(row["sender_key"]),
+            to_address=normalize_email(_clean(row["to_email"])) or _clean(row["to_email"]).lower(),
+            subject=_cut(_clean(row["subject"]), 250),
+            text_body=_clean(row["body"]),
+            status=OutboundStatus.SENT,
+            scheduled_at=parse_legacy_time(row["scheduled_at"]),
+            sent_at=parse_legacy_time(row["sent_at"]),
+            source_system=SOURCE,
+            external_id=external_id,
+        ))
+    OutboundMessage.objects.bulk_create(new, batch_size=500)
+    stats.sent_created += len(new)
+
+
+def _company_for_prospect(prospect_id) -> LeadCompany | None:
+    if prospect_id is None:
+        return None
+    return LeadCompany.objects.filter(legacy_source_data__prospect_ids__contains=[int(prospect_id)]).first()
+
+
+def _contact_for(email: str, prospect_ids: list, stats: SendHistoryStats) -> LeadContact | None:
+    contacts = LeadContact.objects.filter(email_normalized=email).select_related("company")
+    for prospect_id in prospect_ids:
+        for contact in contacts:
+            if int(prospect_id) in contact.company.legacy_source_data.get("prospect_ids", []):
+                return contact
+    if contacts:
+        return contacts[0]
+    company = next((c for c in (_company_for_prospect(pid) for pid in prospect_ids) if c), None)
+    if company is None:
+        return None
+    contact = LeadContact.objects.create(
+        company=company, email=email, source_system=SOURCE, external_id=f"queue-recipient:{email}",
+        archived_at=company.archived_at, archive_reason=company.archive_reason,
+    )
+    stats.contacts_created_for_sequences += 1
+    return contact
+
+
+def _import_legacy_sequences(path: Path, stats: SendHistoryStats) -> None:
+    rows = _query(
+        path,
+        "SELECT to_email, prospect_id, created_at FROM email_queue WHERE status IN ('pending', 'draft') "
+        "UNION ALL SELECT to_email, prospect_id, created_at FROM sequences WHERE status = 'pending'",
+    )
+    sent_first = {}
+    for row in _query(path, "SELECT to_email, MIN(sent_at) AS first_sent FROM email_queue WHERE status = 'sent' GROUP BY lower(trim(to_email))"):
+        sent_first[normalize_email(_clean(row["to_email"]))] = parse_legacy_time(row["first_sent"])
+
+    open_by_email: dict[str, list] = defaultdict(list)
+    invalid: set[str] = set()
+    for row in rows:
+        email = normalize_email(_clean(row["to_email"]))
+        if email:
+            open_by_email[email].append(row["prospect_id"])
+        else:
+            invalid.add(_clean(row["to_email"]))
+
+    stats.legacy_sequences_invalid_email = len(invalid)
+    for email, prospect_ids in sorted(open_by_email.items()):
+        external_id = f"open:{email}"
+        previous = Sequence.objects.filter(source_system=SOURCE, external_id=external_id).first()
+        if previous and previous.status == SequenceStatus.LEGACY_ACTIVE:
+            stats.legacy_sequences_existing += 1
+            continue
+        if Sequence.objects.filter(to_email=email, status__in=OPEN_SEQUENCE_STATUSES).exists():
+            stats.legacy_sequences_conflict.append(email)
+            continue
+        contact = _contact_for(email, [pid for pid in prospect_ids if pid is not None], stats)
+        if contact is None:
+            stats.legacy_sequences_no_company.append(email)
+            continue
+        sequence = previous or Sequence(source_system=SOURCE, external_id=external_id)
+        sequence.contact, sequence.to_email = contact, email
+        sequence.status = SequenceStatus.LEGACY_ACTIVE
+        sequence.stop_reason = "旧系统中仍有待发邮件，新系统不得对其发信"
+        sequence.started_at = sent_first.get(email)
+        sequence.save()
+        LeadCompany.objects.filter(pk=contact.company_id, status=LeadStatus.NEW).update(status=LeadStatus.IN_SEQUENCE)
+        stats.legacy_sequences_created += 1
+
+    # 新副本里已不再进行中的旧序列：关闭，释放该邮箱。
+    stale = Sequence.objects.filter(source_system=SOURCE, status=SequenceStatus.LEGACY_ACTIVE).exclude(
+        to_email__in=list(open_by_email)
+    )
+    stats.legacy_sequences_closed = stale.update(status=SequenceStatus.STOPPED, stop_reason="旧系统中该序列已结束")
+
+
 class DryRunRollback(Exception):
     pass
 
 
-def import_companies_and_contacts(path: Path, *, dry_run: bool = False) -> ImportStats:
+def run_import(path: Path, *, dry_run: bool = False, include_history: bool = True) -> tuple[ImportStats, SendHistoryStats]:
+    """完整导入：公司与联系人 → 禁止发送名单 → 已发送记录 → 旧系统进行中的序列。全部在一个事务里。"""
     rows = read_prospects(path)
     stats = ImportStats(prospects=len(rows))
+    history = SendHistoryStats()
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for row in rows:
         groups[company_key(row)].append(row)
@@ -296,8 +481,16 @@ def import_companies_and_contacts(path: Path, *, dry_run: bool = False) -> Impor
             for (kind, key), group in groups.items():
                 company = _import_company(group, kind, key, stats)
                 _import_contacts(company, group, stats)
+            if include_history:
+                _import_suppressions(path, history)
+                _import_sent(path, history)
+                _import_legacy_sequences(path, history)
             if dry_run:
                 raise DryRunRollback
     except DryRunRollback:
         pass
-    return stats
+    return stats, history
+
+
+def import_companies_and_contacts(path: Path, *, dry_run: bool = False) -> ImportStats:
+    return run_import(path, dry_run=dry_run, include_history=False)[0]

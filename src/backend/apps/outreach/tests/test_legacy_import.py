@@ -7,8 +7,9 @@ from pathlib import Path
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 
-from apps.outreach.legacy_import import country_code_from, import_companies_and_contacts
-from apps.outreach.models import EmailStatus, LeadCompany, LeadContact
+from apps.mailer.models import OutboundMessage, Suppression
+from apps.outreach.legacy_import import country_code_from, import_companies_and_contacts, run_import
+from apps.outreach.models import EmailStatus, LeadCompany, LeadContact, Sequence, SequenceStatus
 
 COLUMNS = [
     "id", "owner_user_id", "company", "website", "country", "contact", "title", "email", "phone", "linkedin",
@@ -17,9 +18,17 @@ COLUMNS = [
 ]
 
 
-def make_legacy_db(path: Path, rows: list[dict]):
+def make_legacy_db(path: Path, rows: list[dict], queue=(), sequences=(), suppressions=()):
     conn = sqlite3.connect(path)
     conn.execute(f"CREATE TABLE prospects ({', '.join(COLUMNS)})")
+    conn.execute("CREATE TABLE email_accounts (key TEXT, smtp_user TEXT, smtp_pass TEXT)")
+    conn.execute("INSERT INTO email_accounts VALUES ('primary', 'jason@cnhitree.com', 'not-read')")
+    conn.execute("CREATE TABLE email_suppressions (id, email_normalized, reason, source)")
+    conn.executemany("INSERT INTO email_suppressions VALUES (?, ?, ?, ?)", suppressions)
+    conn.execute("CREATE TABLE email_queue (id, prospect_id, to_email, subject, body, status, scheduled_at, sent_at, message_id, sender_key, created_at)")
+    conn.executemany("INSERT INTO email_queue VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", queue)
+    conn.execute("CREATE TABLE sequences (id, prospect_id, to_email, status, created_at)")
+    conn.executemany("INSERT INTO sequences VALUES (?, ?, ?, ?, ?)", sequences)
     conn.execute("CREATE TABLE users (id INTEGER, name TEXT)")
     conn.executemany("INSERT INTO users VALUES (?, ?)", [(1, "Jason"), (2, "Betty"), (3, "Alex")])
     for row in rows:
@@ -130,3 +139,68 @@ class LegacyImportTests(TestCase):
         call_command("import_legacy_crm", "--source", str(self.path), stdout=StringIO())
         self.assertEqual(LeadCompany.objects.count(), 3)
         self.assertEqual(hashlib.sha256(self.path.read_bytes()).hexdigest(), before)
+
+
+QUEUE = [
+    (1, 1, "info@uquip.com", "Hello", "body 1", "sent", "2026-11-25 07:00:00", "2026-11-25 07:03:20.219081", "<m1@x>", "primary", "2026-11-20"),
+    (2, 2, "INFO@uquip.com", "Hello again", "body 2", "sent", "", "2026-11-28 07:00:00", "<m2@x>", "primary", "2026-11-20"),
+    (3, 3, "anna@uquip.com", "Step 2", "body 3", "pending", "2026-12-20 14:00:00", None, "", "primary", "2026-11-20"),
+    (4, 1, "info@uquip.com", "Old", "body 4", "cancelled", None, None, "", "primary", "2026-11-20"),
+    (5, 4, "boss@ningbo-shop.cn", "Draft", "body 5", "draft", None, None, "", "primary", "2026-11-20"),
+]
+SUPPRESSIONS = [(1, "bounced@uquip.com", "硬退信：地址永久停发", "bounce")]
+
+
+class SendHistoryImportTests(TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "legacy.db"
+        make_legacy_db(self.path, ROWS, queue=QUEUE, sequences=[(1, 6, "a@gone.co.uk", "pending", "2026-11-20")], suppressions=SUPPRESSIONS)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_imports_suppressions_sent_and_locks_open_sequences(self):
+        _, history = run_import(self.path)
+        self.assertEqual(Suppression.objects.get().email, "bounced@uquip.com")
+        self.assertEqual(Suppression.objects.get().reason, "HARD_BOUNCE")
+
+        sent = OutboundMessage.objects.order_by("sent_at")
+        self.assertEqual([m.to_address for m in sent], ["info@uquip.com", "info@uquip.com"])
+        self.assertEqual(sent[0].from_address, "jason@cnhitree.com")
+        self.assertEqual(sent[0].sent_at.isoformat(), "2026-11-25T07:03:20.219081+00:00")
+        self.assertEqual(history.sent_recipients, 1)
+
+        locked = Sequence.objects.filter(status=SequenceStatus.LEGACY_ACTIVE)
+        self.assertEqual(sorted(locked.values_list("to_email", flat=True)), ["a@gone.co.uk", "anna@uquip.com", "boss@ningbo-shop.cn"])
+        anna = locked.get(to_email="anna@uquip.com")
+        self.assertEqual(anna.contact.company.website_domain, "uquip.com")
+        self.assertEqual(anna.contact.company.status, "IN_SEQUENCE")
+        # 旧系统只在发件队列里出现过的收件人，在其所属公司下补建联系人
+        boss = locked.get(to_email="boss@ningbo-shop.cn").contact
+        self.assertEqual(boss.company.contacts.count(), 2)
+        self.assertEqual(history.contacts_created_for_sequences, 1)
+
+    def test_rerun_is_idempotent_and_closes_finished_sequences(self):
+        run_import(self.path)
+        _, history = run_import(self.path)
+        self.assertEqual((history.sent_created, history.sent_existing), (0, 2))
+        self.assertEqual(history.legacy_sequences_existing, 3)
+        self.assertEqual(Suppression.objects.count(), 1)
+
+        conn = sqlite3.connect(self.path)
+        conn.execute("UPDATE email_queue SET status = 'sent', sent_at = '2026-12-20 14:00:01' WHERE id = 3")
+        conn.commit()
+        conn.close()
+        _, history = run_import(self.path)
+        self.assertEqual(history.legacy_sequences_closed, 1)
+        self.assertEqual(Sequence.objects.get(to_email="anna@uquip.com").status, SequenceStatus.STOPPED)
+        self.assertEqual(OutboundMessage.objects.count(), 3)
+
+    def test_existing_open_sequence_in_new_system_is_not_overwritten(self):
+        import_companies_and_contacts(self.path)
+        anna = LeadContact.objects.get(email_normalized="anna@uquip.com")
+        Sequence.objects.create(contact=anna, to_email="anna@uquip.com", status=SequenceStatus.ACTIVE)
+        _, history = run_import(self.path)
+        self.assertEqual(history.legacy_sequences_conflict, ["anna@uquip.com"])
+        self.assertEqual(Sequence.objects.get(to_email="anna@uquip.com").status, SequenceStatus.ACTIVE)

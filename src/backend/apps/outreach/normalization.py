@@ -5,7 +5,10 @@ from urllib.parse import urlsplit
 
 _WS = re.compile(r"\s+")
 _NAME_PUNCT = re.compile(r"[\s.,，。、;；:：'\"“”‘’()（）\[\]【】&+/\\-]+")
-_EMAIL = re.compile(r"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$")
+# 只接受 ASCII 邮箱：旧数据里有「您的账号x@y.com近期发生一次异常登录」这类把整句话写进邮箱栏的情况。
+_EMAIL = re.compile(
+    r"^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]+)$"
+)
 
 
 def _nfkc(value: str) -> str:

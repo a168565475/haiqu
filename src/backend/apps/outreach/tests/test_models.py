@@ -24,6 +24,9 @@ class NormalizationTests(SimpleTestCase):
     def test_email(self):
         self.assertEqual(normalize_email(" <Anna@Acme.COM> "), "anna@acme.com")
         self.assertEqual(normalize_email("anna at acme"), "")
+        for junk in ["您的账号jason@cnhitree.com近期发生一次异常登录", "a@b", "a@-b.com", "a@b.c", "官网电话：0571@x.com"]:
+            self.assertEqual(normalize_email(junk), "", junk)
+        self.assertEqual(normalize_email("p.kontny+eu@Frankana.DE"), "p.kontny+eu@frankana.de")
         self.assertEqual(email_domain("Anna@Acme.com"), "acme.com")
 
 

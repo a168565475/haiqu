@@ -293,7 +293,6 @@ onMounted(() => { if (canView.value) void load() })
               <el-radio value="STANDARD">标准版<span class="mark">{{ hasLetter(step, language, 'STANDARD') ? '' : '（未写）' }}</span></el-radio>
               <el-radio value="EXPLORATORY">询问版<span class="mark">{{ hasLetter(step, language, 'EXPLORATORY') ? '' : '（未写）' }}</span></el-radio>
             </el-radio-group>
-            <span class="hint">询问版：找不到对方在卖什么时发它，不能用需要证据的空</span>
           </div>
 
           <el-form label-position="top" @submit.prevent>
@@ -311,7 +310,7 @@ onMounted(() => { if (canView.value) void load() })
           </el-form>
 
           <div v-if="editable" class="chips">
-            <span class="hint">点一下插入到光标处：</span>
+            <span class="hint">插入：</span>
             <el-tooltip v-for="item in placeholders" :key="item.name" :content="`${item.label}，例：${item.example}`" placement="top">
               <el-tag class="chip" :type="item.filled_by === 'ai' ? 'primary' : 'info'" effect="plain"
                 :class="{ forbidden: variant === 'EXPLORATORY' && item.evidence_required }" @click="insertPlaceholder(item.name)">
@@ -333,7 +332,7 @@ onMounted(() => { if (canView.value) void load() })
               <el-button v-if="dirty" :disabled="busy" @click="resetEditor">撤销修改</el-button>
               <el-button type="primary" :loading="busy" :disabled="!dirty" @click="saveLetter">保存这封</el-button>
             </template>
-            <span v-else class="hint">已审定，不能修改；要改请「复制为新版本」</span>
+            <span v-else class="hint">已审定</span>
           </div>
 
           <div v-if="showPreview" class="preview">

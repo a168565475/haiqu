@@ -12,3 +12,7 @@ class MailerConfig(AppConfig):
 
         if "send_queue" not in worker.registered_handlers():
             worker.register_handler("send_queue", queue.process_next)
+        if "read_inbox" not in worker.registered_handlers():
+            from .inbound.service import process_inbox
+
+            worker.register_handler("read_inbox", process_inbox)

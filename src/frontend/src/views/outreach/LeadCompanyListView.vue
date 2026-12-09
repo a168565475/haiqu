@@ -8,6 +8,7 @@ import {
   createLeadCompany, fetchLeadCompanies, fetchLeadCompany, fetchLeadCompanyOptions, generateSequence, outreachDate, outreachErrorMessage,
 } from '@/api/outreach'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import InboundHistory from './InboundHistory.vue'
 import { useOutreachList } from '@/composables/useOutreachList'
 import { useAuthStore } from '@/stores/auth'
 import type { LeadCompany, LeadCompanyDetail, LeadCompanyOptions, OutreachContact } from '@/types/outreach'
@@ -106,7 +107,7 @@ onMounted(async () => {
     <template v-else>
       <section class="erp-list-filter">
         <header class="page-heading erp-list-heading">
-          <div><h1>线索公司</h1><p>准备开发的海外买家公司和联系人</p></div>
+          <div><h1>线索公司</h1></div>
           <el-button v-if="canCreate" class="erp-button-motion" type="primary" :icon="Plus" @click="openCreate">新建线索</el-button>
         </header>
         <section class="filter-panel erp-list-filters">
@@ -167,6 +168,8 @@ onMounted(async () => {
               </el-table-column>
             </el-table>
             <p v-if="generatingId" class="generating">AI 正在研究这家公司并填写开发信，大约需要半分钟到一分钟，请不要关闭…</p>
+            <h3 class="section-title">收到的邮件</h3>
+            <InboundHistory :company-id="detail.id" />
           </template>
         </div>
       </AppWindowDialog>
@@ -191,7 +194,6 @@ onMounted(async () => {
 <style scoped lang="scss">
 .outreach-page.erp-glass-list {
   .page-heading { justify-content: space-between; }
-  .page-heading p { margin: 0; font-size: 12px; color: var(--erp-color-text-secondary); }
   .filter-panel > :deep(.el-input) { width: 286px; }
   .filter-panel > :deep(.el-input.country) { width: 160px; }
   .filter-panel > :deep(.el-select) { width: 150px; }

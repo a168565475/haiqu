@@ -8,6 +8,7 @@ import { fetchSequence, outreachDate, outreachErrorMessage, sequenceAction, upda
 import { useAuthStore } from '@/stores/auth'
 import type { LetterVariant, SequenceDetail, SequenceValueName } from '@/types/outreach'
 import { markSentences, sequenceStatusType, valueLabels, valueLimits } from './sequenceDisplay'
+import InboundHistory from './InboundHistory.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -211,7 +212,6 @@ onMounted(() => { if (canView.value) void load() })
               <div v-if="reviewing" class="form-actions">
                 <el-button type="primary" plain :disabled="!dirty || !!busy" :loading="busy === 'save'" @click="saveValues">保存修改</el-button>
                 <el-button :disabled="!dirty || !!busy" @click="reset">撤销修改</el-button>
-                <span class="hint">原文不能改，只能改这几个空</span>
               </div>
             </el-form>
             <p v-if="generation.notes_zh" class="notes"><strong>AI 说明：</strong>{{ generation.notes_zh }}</p>
@@ -230,6 +230,11 @@ onMounted(() => { if (canView.value) void load() })
                 <dd>{{ detail.research.buyer_needs.map((item) => `${item.need}（${item.evidence_ids.join('、')}）`).join('；') }}</dd>
               </template>
             </dl>
+          </section>
+
+          <section class="erp-list-data panel">
+            <h2>收到的邮件</h2>
+            <InboundHistory :contact-id="detail.contact_id" />
           </section>
 
           <section class="erp-list-data panel">
@@ -264,7 +269,7 @@ onMounted(() => { if (canView.value) void load() })
                 <p class="subject">{{ draft.subject_zh }}</p>
                 <pre>{{ draft.body_zh }}</pre>
               </template>
-              <p v-else class="hint">这封没有中文对照（翻译没成功或模板就是中文）。</p>
+              <p v-else class="hint">没有中文对照</p>
             </article>
           </div>
         </section>

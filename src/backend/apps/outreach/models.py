@@ -358,3 +358,38 @@ class Draft(TimeStampedModel):
             models.UniqueConstraint(fields=["sequence", "step_number"], name="outreach_draft_step_uniq"),
         ]
         indexes = [models.Index(fields=["review_status", "scheduled_at"], name="outreach_draft_review_idx")]
+
+
+class ReplyLabel(models.TextChoices):
+    INTERESTED = "INTERESTED", "有兴趣"
+    QUESTION = "QUESTION", "提问 / 要资料"
+    NOT_INTERESTED = "NOT_INTERESTED", "不感兴趣"
+    UNSUBSCRIBE = "UNSUBSCRIBE", "要求退订"
+    OUT_OF_OFFICE = "OUT_OF_OFFICE", "休假 / 自动回复"
+    OTHER = "OTHER", "其他"
+
+
+class InboundLink(TimeStampedModel):
+    """收到的一封信对上的线索联系人、开发信，以及业务员有没有处理（M4）。
+
+    发信模块不知道线索和业务员，所以这层对应关系放在获客模块。
+    """
+
+    inbound = models.OneToOneField("mailer.InboundMessage", on_delete=models.CASCADE, related_name="outreach_link")
+    contact = models.ForeignKey(LeadContact, null=True, blank=True, on_delete=models.SET_NULL, related_name="inbound_links")
+    company = models.ForeignKey(LeadCompany, null=True, blank=True, on_delete=models.SET_NULL, related_name="inbound_links")
+    sequence = models.ForeignKey(Sequence, null=True, blank=True, on_delete=models.SET_NULL, related_name="inbound_links")
+    owner_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    # 需要人看的（客户回信、对不上的信）没处理前 handled_at 为空；其余自动处理的直接记为已处理。
+    handled_at = models.DateTimeField(null=True, blank=True)
+    handled_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    ai_label = models.CharField(max_length=20, choices=ReplyLabel.choices, blank=True)
+    ai_summary_zh = models.TextField(blank=True)
+
+    class Meta:
+        db_table = "outreach_inbound_link"
+        indexes = [models.Index(fields=["owner_employee", "handled_at"], name="outreach_inbound_owner_idx")]

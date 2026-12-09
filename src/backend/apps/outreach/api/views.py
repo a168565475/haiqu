@@ -16,13 +16,23 @@ from apps.ai_gateway import services as ai_services
 from apps.ai_gateway.models import AIKey, AISettings, LLMCallLog
 from apps.mailer import queue as send_queue
 from apps.mailer import services as mailer_services
+from apps.mailer.inbound import service as inbound_service
+from apps.mailer.models import InboundCategory
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services
+from .. import replies as reply_services
 from .. import sequences as sequence_services
 from .. import templates as template_rules
-from ..models import CompanyType, LeadCompany, LeadContact, LeadGrade, LeadStatus, Sequence, TemplateSet
+from ..models import CompanyType, InboundLink, LeadCompany, LeadContact, LeadGrade, LeadStatus, Sequence, TemplateSet
 from .serializers import (
+    InboundDetailSerializer,
+    InboundHandleSerializer,
+    InboundListSerializer,
+    InboundReclassifySerializer,
+    InboundResponseSerializer,
+    InboundSummarySerializer,
+    MailboxReceiveTestSerializer,
     SequenceDetailSerializer,
     SequenceGenerateSerializer,
     SequenceListSerializer,
@@ -61,6 +71,18 @@ from .serializers import (
 
 UUID_URL_REGEX = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 PERMISSIONS = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
+INBOUND_ERRORS = {
+    "AUTH_FAILED": "用户名或密码（授权码）不对",
+    "CONNECTION_FAILED": "连不上收信服务器，请检查地址和端口",
+    "TLS_FAILED": "加密连接失败，请检查加密方式和端口",
+    "SELECT_FAILED": "打不开收件箱",
+    "SEARCH_FAILED": "读取邮件列表失败",
+    "FETCH_FAILED": "读取邮件内容失败",
+    "IMAP_ERROR": "收信服务器返回错误",
+    "DEV_IMAP_HOST_NOT_ALLOWED": "开发 / 测试环境只能连本机测试收信服务器",
+    "INSECURE_IMAP": "正式环境不能用不加密的收信连接",
+    "PASSWORD_DECRYPT_FAILED": "邮箱密码解不开",
+}
 
 
 def choices(enum):
@@ -190,6 +212,7 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
         "list": "mailer.view_sendsettings",
         "update_settings": "mailer.change_sendsettings",
         "update_mailbox": "mailer.change_mailbox",
+        "test_receive": "mailer.change_mailbox",
     }
     serializer_class = SendSettingsPageSerializer
     queryset = SendSettings.objects.none()
@@ -237,10 +260,27 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
         serializer.is_valid(raise_exception=True)
         allowed = serializer.validated_data
         if not allowed:
-            raise ValidationError({"detail": ["只能修改启用状态和每日上限。"]})
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
         mailer_services.update_mailbox(mailbox=mailbox, data=allowed)
         config, data = self._payload()
         return _versioned(data, config)
+
+    @extend_schema(request=None, responses=MailboxReceiveTestSerializer)
+    @action(detail=False, methods=["post"], url_path=r"mailboxes/(?P<mailbox_id>[0-9a-fA-F-]{36})/test-receive")
+    def test_receive(self, request, mailbox_id=None):
+        """「测试收信」：马上读一次这个邮箱（和定时读信一样会处理新邮件），返回结果。"""
+        mailbox = Mailbox.objects.filter(pk=mailbox_id).first()
+        if mailbox is None:
+            raise NotFound()
+        if not mailbox.imap_host:
+            raise ValidationError({"imap_host": ["请先填收信服务器（IMAP）地址并保存。"]})
+        result = inbound_service.check_mailbox(mailbox)
+        if result.error_code:
+            message = INBOUND_ERRORS.get(result.error_code, "收信失败") + (f"：{result.error_detail}" if result.error_detail else "")
+        else:
+            message = f"连接成功，读到 {result.new_messages} 封新邮件。" if result.new_messages else "连接成功，没有新邮件。"
+        return Response({"ok": not result.error_code, "error_code": result.error_code, "message": message[:500],
+                         "new_messages": result.new_messages})
 
 
 class AISettingsViewSet(viewsets.GenericViewSet):
@@ -286,6 +326,7 @@ class AISettingsViewSet(viewsets.GenericViewSet):
                 "openai_model": resolved.model,
                 "openai_base_url": resolved.base_url,
                 "reasoning_effort": config.reasoning_effort,
+                "classify_replies": config.classify_replies,
                 "input_price_per_m": config.input_price_per_m,
                 "output_price_per_m": config.output_price_per_m,
                 "env_key_available": bool(settings.OUTREACH_OPENAI_API_KEY),
@@ -588,3 +629,94 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         note = serializer.validated_data["note"]
         sequence_services.stop(sequence=sequence, reason=f"人工停止{('：' + note) if note else ''}")
         return self._detail(sequence.pk)
+
+
+class InboundViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """收到的邮件：客户回信、自动回复、退信、退订、投诉、其他。可人工改分类、标为已处理。
+
+    业务员只看分给自己的；有「查看和审核所有业务员的开发信」权限的人（主管）看所有的，包括没对上人的。
+    """
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "outreach.view_inboundlink",
+        "retrieve": "outreach.view_inboundlink",
+        "summary": "outreach.view_inboundlink",
+        "handle": "outreach.change_inboundlink",
+        "reclassify": "outreach.change_inboundlink",
+    }
+    lookup_value_regex = UUID_URL_REGEX
+    queryset = InboundLink.objects.none()
+    http_method_names = ["get", "post", "head", "options"]
+
+    def _visible(self):
+        queryset = InboundLink.objects.select_related(
+            "inbound__mailbox", "inbound__outbound_message", "company", "contact", "owner_employee", "handled_by_employee")
+        if not self.request.user.has_perm("outreach.review_all_sequences"):
+            queryset = queryset.filter(owner_employee=self.request.employee)
+        return queryset
+
+    def get_queryset(self):
+        queryset = self._visible().order_by("-inbound__received_at")
+        if self.action != "list":
+            return queryset
+        params = self.request.query_params
+        handled = params.get("handled", "")
+        if handled in ("true", "false"):
+            queryset = queryset.filter(handled_at__isnull=handled == "false")
+        if params.get("category"):
+            queryset = queryset.filter(inbound__category__in=params["category"].split(","))
+        for name in ("contact_id", "company_id", "sequence_id"):
+            if params.get(name):
+                queryset = queryset.filter(**{name: params[name]})
+        keyword = params.get("q", "").strip()
+        if keyword:
+            queryset = queryset.filter(Q(inbound__from_address__icontains=keyword) | Q(inbound__subject__icontains=keyword)
+                                       | Q(company__name__icontains=keyword) | Q(contact__full_name__icontains=keyword))
+        return queryset
+
+    def get_serializer_class(self):
+        return InboundListSerializer if self.action == "list" else InboundDetailSerializer
+
+    def _detail(self, pk):
+        link = self._visible().get(pk=pk)
+        return _versioned(InboundDetailSerializer(link).data, link)
+
+    def _target(self, request):
+        link = self.get_object()
+        require_matching_etag(request, link)
+        return link
+
+    @extend_schema(responses=InboundResponseSerializer)
+    def retrieve(self, request, *args, **kwargs):
+        return self._detail(self.get_object().pk)
+
+    @extend_schema(responses=InboundSummarySerializer)
+    @action(detail=False, methods=["get"])
+    def summary(self, request):
+        visible = self._visible()
+        return Response({"data": {
+            "unhandled": visible.filter(handled_at__isnull=True).count(),
+            "categories": choices(InboundCategory),
+        }})
+
+    @extend_schema(request=InboundHandleSerializer, responses=InboundResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def handle(self, request, pk=None):
+        link = self._target(request)
+        serializer = InboundHandleSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        reply_services.mark_handled(link=link, employee=request.employee, handled=serializer.validated_data["handled"])
+        return self._detail(link.pk)
+
+    @extend_schema(request=InboundReclassifySerializer, responses=InboundResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def reclassify(self, request, pk=None):
+        link = self._target(request)
+        serializer = InboundReclassifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        category = serializer.validated_data["category"]
+        if category == link.inbound.category:
+            raise ValidationError({"category": ["分类没有变化。"]})
+        inbound_service.reclassify(link.inbound, category)
+        return self._detail(link.pk)

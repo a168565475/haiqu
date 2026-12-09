@@ -58,7 +58,7 @@ onMounted(async () => {
     <template v-else>
       <section class="erp-list-filter">
         <header class="page-heading erp-list-heading">
-          <div><h1>禁止发送名单</h1><p>名单里的邮箱和域名，系统一律不会发信；只能新增，不能删除</p></div>
+          <div><h1>禁止发送名单</h1></div>
           <el-button v-if="canCreate" class="erp-button-motion" type="primary" :icon="Plus" @click="openCreate">加入名单</el-button>
         </header>
         <section class="filter-panel erp-list-filters">
@@ -100,7 +100,6 @@ onMounted(async () => {
 <style scoped lang="scss">
 .outreach-page.erp-glass-list {
   .page-heading { justify-content: space-between; }
-  .page-heading p { margin: 0; font-size: 12px; color: var(--erp-color-text-secondary); }
   .filter-panel > :deep(.el-input) { width: 286px; }
   .filter-panel > :deep(.el-select) { width: 150px; }
   .table-toolbar { justify-content: space-between; font-size: 12px; }

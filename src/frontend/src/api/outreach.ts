@@ -3,6 +3,11 @@ import { AxiosError, type AxiosResponse } from 'axios'
 import { apiClient } from './request'
 import type { ApiDataResponse } from '@/types/customer'
 import type {
+  InboundMail,
+  InboundMailDetail,
+  InboundSummary,
+  MailboxReceiveTest,
+  SendingMailboxInput,
   LeadCompany,
   LeadCompanyDetail,
   LeadCompanyInput,
@@ -91,10 +96,46 @@ export async function updateSendSettings(payload: SendSettingsInput, etag: strin
 }
 
 export async function updateSendingMailbox(
-  id: string, payload: { is_active?: boolean; daily_limit?: number }, version: string,
+  id: string, payload: SendingMailboxInput, version: string,
 ): Promise<Versioned<SendSettingsPage>> {
   return versioned(await apiClient.patch<ApiDataResponse<SendSettingsPage>>(
     `${base}/send-settings/mailboxes/${encodeURIComponent(id)}/`, payload, { headers: { 'If-Match': version } }))
+}
+
+export async function testMailboxReceive(id: string): Promise<MailboxReceiveTest> {
+  const response = await apiClient.post<MailboxReceiveTest>(
+    `${base}/send-settings/mailboxes/${encodeURIComponent(id)}/test-receive/`, {}, { timeout: 60000 })
+  return response.data
+}
+
+export type InboundQuery = OutreachQuery & {
+  handled?: string
+  category?: string
+  contact_id?: string
+  company_id?: string
+  sequence_id?: string
+}
+
+export async function fetchInboundMails(params: InboundQuery): Promise<OutreachPage<InboundMail>> {
+  return (await apiClient.get<OutreachPage<InboundMail>>(`${base}/inbound/`, { params })).data
+}
+
+export async function fetchInboundSummary(): Promise<InboundSummary> {
+  return (await apiClient.get<ApiDataResponse<InboundSummary>>(`${base}/inbound/summary/`)).data.data
+}
+
+export async function fetchInboundMail(id: string): Promise<Versioned<InboundMailDetail>> {
+  return versioned(await apiClient.get<ApiDataResponse<InboundMailDetail>>(`${base}/inbound/${encodeURIComponent(id)}/`))
+}
+
+export async function handleInboundMail(id: string, handled: boolean, etag: string): Promise<Versioned<InboundMailDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<InboundMailDetail>>(
+    `${base}/inbound/${encodeURIComponent(id)}/handle/`, { handled }, { headers: { 'If-Match': etag } }))
+}
+
+export async function reclassifyInboundMail(id: string, category: string, etag: string): Promise<Versioned<InboundMailDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<InboundMailDetail>>(
+    `${base}/inbound/${encodeURIComponent(id)}/reclassify/`, { category }, { headers: { 'If-Match': etag } }))
 }
 
 export async function fetchAiSettings(): Promise<Versioned<AiSettingsPage>> {

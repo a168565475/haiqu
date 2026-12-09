@@ -63,6 +63,7 @@ const OutboundMessageListView = () => import('@/views/outreach/OutboundMessageLi
 const SendSettingsView = () => import('@/views/outreach/SendSettingsView.vue')
 const AiSettingsView = () => import('@/views/outreach/AiSettingsView.vue')
 const SequenceListView = () => import('@/views/outreach/SequenceListView.vue')
+const InboundListView = () => import('@/views/outreach/InboundListView.vue')
 const SequenceReviewView = () => import('@/views/outreach/SequenceReviewView.vue')
 const TemplateListView = () => import('@/views/outreach/TemplateListView.vue')
 const TemplateEditorView = () => import('@/views/outreach/TemplateEditorView.vue')
@@ -525,6 +526,12 @@ export const router = createRouter({
       name: 'outreach-sequence-review',
       component: SequenceReviewView,
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-sequences', headerTitle: '审核开发信', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/inbound',
+      name: 'outreach-inbound',
+      component: InboundListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-inbound', headerTitle: '收到的邮件', pageWidth: 'fluid' },
     },
     {
       path: '/outreach/templates',

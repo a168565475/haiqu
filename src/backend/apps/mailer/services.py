@@ -27,7 +27,13 @@ def update_send_settings(*, data: dict) -> SendSettings:
 @transaction.atomic
 def update_mailbox(*, mailbox: Mailbox, data: dict) -> Mailbox:
     mailbox = Mailbox.objects.select_for_update().get(pk=mailbox.pk)
+    imap_changed = any(name in data and data[name] != getattr(mailbox, name) for name in ("imap_host", "imap_port", "imap_security"))
     for field, value in data.items():
         setattr(mailbox, field, value)
+    if mailbox.imap_enabled and not mailbox.imap_host:
+        raise ValidationError({"imap_host": ["打开收信前请先填收信服务器（IMAP）地址。"]})
+    if imap_changed or data.get("imap_enabled"):
+        mailbox.imap_next_check_at = None  # 马上读一次
+        mailbox.imap_error_code = mailbox.imap_error_detail = ""
     mailbox.save()
     return mailbox

@@ -93,6 +93,8 @@ def update_ai_settings(*, data: dict, employee=None) -> AISettings:
     for name in ("provider", "openai_model", "openai_base_url", "reasoning_effort"):
         if name in data:
             setattr(config, name, (data[name] or "").strip())
+    if "classify_replies" in data:
+        config.classify_replies = bool(data["classify_replies"])
     for name in ("input_price_per_m", "output_price_per_m"):
         if name in data:
             setattr(config, name, data[name])

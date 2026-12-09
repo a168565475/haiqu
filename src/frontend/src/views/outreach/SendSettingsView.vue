@@ -3,9 +3,10 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 
-import { fetchSendSettings, outreachErrorMessage, updateSendSettings, updateSendingMailbox } from '@/api/outreach'
+import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import { fetchSendSettings, outreachDate, outreachErrorMessage, testMailboxReceive, updateSendSettings, updateSendingMailbox } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
-import type { SendingMailbox, SendSettingsPage } from '@/types/outreach'
+import type { MailboxReceiveTest, SendingMailbox, SendingMailboxInput, SendSettingsPage } from '@/types/outreach'
 
 const authStore = useAuthStore()
 const canView = computed(() => authStore.hasPermission('mailer.view_sendsettings'))
@@ -59,16 +60,71 @@ async function save() {
   }
 }
 
-async function changeMailbox(mailbox: SendingMailbox, payload: { is_active?: boolean; daily_limit?: number }) {
+async function changeMailbox(mailbox: SendingMailbox, payload: SendingMailboxInput): Promise<boolean> {
   mailboxBusy.value = mailbox.id
   try {
     apply(await updateSendingMailbox(mailbox.id, payload, mailbox.version))
     ElMessage.success('已保存')
+    return true
   } catch (error) {
     ElMessage.error(outreachErrorMessage(error))
     await load()
+    return false
   } finally {
     mailboxBusy.value = ''
+  }
+}
+
+// ── 收信（IMAP） ──
+const imapVisible = ref(false)
+const imapMailboxId = ref('')
+const imapForm = reactive<Required<Pick<SendingMailboxInput, 'imap_enabled' | 'imap_host' | 'imap_port' | 'imap_security' | 'use_for_sending'>>>({
+  imap_enabled: false, imap_host: '', imap_port: 993, imap_security: 'SSL', use_for_sending: true,
+})
+const testing = ref(false)
+const testResult = ref<MailboxReceiveTest | null>(null)
+const imapMailbox = computed(() => page.value?.mailboxes.find(item => item.id === imapMailboxId.value) || null)
+const imapDirty = computed(() => {
+  const box = imapMailbox.value
+  if (!box) return false
+  return (Object.keys(imapForm) as (keyof typeof imapForm)[]).some(key => imapForm[key] !== box[key])
+})
+
+function openImap(mailbox: SendingMailbox) {
+  imapMailboxId.value = mailbox.id
+  Object.assign(imapForm, {
+    imap_enabled: mailbox.imap_enabled, imap_host: mailbox.imap_host, imap_port: mailbox.imap_port || 993,
+    imap_security: mailbox.imap_security || 'SSL', use_for_sending: mailbox.use_for_sending,
+  })
+  testResult.value = null
+  imapVisible.value = true
+}
+
+function securityChanged(value: string) {
+  const ports: Record<string, number> = { SSL: 993, STARTTLS: 143 }
+  if (ports[value] && [993, 143].includes(imapForm.imap_port)) imapForm.imap_port = ports[value]
+}
+
+async function saveImap() {
+  const box = imapMailbox.value
+  if (!box) return
+  if (imapForm.imap_enabled && !imapForm.imap_host.trim()) { ElMessage.warning('打开收信前请先填收信服务器地址'); return }
+  if (await changeMailbox(box, { ...imapForm, imap_host: imapForm.imap_host.trim() })) testResult.value = null
+}
+
+async function testReceive() {
+  const box = imapMailbox.value
+  if (!box) return
+  if (imapDirty.value) { ElMessage.warning('请先保存设置，再测试收信'); return }
+  testing.value = true
+  testResult.value = null
+  try {
+    testResult.value = await testMailboxReceive(box.id)
+    await load()
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+  } finally {
+    testing.value = false
   }
 }
 
@@ -81,7 +137,7 @@ onMounted(() => { if (canView.value) void load() })
     <template v-else>
       <section class="erp-list-filter">
         <header class="page-heading erp-list-heading">
-          <div><h1>发信设置</h1><p>控制每天发多少封、什么时候发；保守起步，看退信情况再慢慢加量</p></div>
+          <div><h1>发信设置</h1></div>
           <el-button class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
         </header>
       </section>
@@ -106,11 +162,11 @@ onMounted(() => { if (canView.value) void load() })
             <el-form-item label="全系统每天最多"><el-input-number v-model="form.daily_limit" :min="1" :max="5000" :step="50" /><span class="unit">封</span></el-form-item>
             <el-form-item label="收件人工作时间">
               <el-input-number v-model="form.window_start_hour" :min="0" :max="23" /><span class="unit">点 到</span>
-              <el-input-number v-model="form.window_end_hour" :min="1" :max="24" /><span class="unit">点（周一到周五，按对方国家时间）</span>
+              <el-input-number v-model="form.window_end_hour" :min="1" :max="24" /><span class="unit">点</span>
             </el-form-item>
             <el-form-item label="两封信间隔">
               <el-input-number v-model="form.min_gap_seconds" :min="0" :max="3600" :step="30" /><span class="unit">到</span>
-              <el-input-number v-model="form.max_gap_seconds" :min="0" :max="3600" :step="30" /><span class="unit">秒（同一发件地址，随机）</span>
+              <el-input-number v-model="form.max_gap_seconds" :min="0" :max="3600" :step="30" /><span class="unit">秒</span>
             </el-form-item>
             <el-form-item label="国家未知时按"><el-input v-model="form.fallback_timezone" class="timezone" /><span class="unit">时区</span></el-form-item>
             <el-form-item v-if="canEdit"><el-button type="primary" :loading="saving" @click="save">保存</el-button></el-form-item>
@@ -119,7 +175,7 @@ onMounted(() => { if (canView.value) void load() })
       </div>
 
       <section class="table-card erp-list-data">
-        <div class="table-toolbar erp-list-toolbar"><span>发件地址（新增地址暂在后台管理里添加）</span></div>
+        <div class="table-toolbar erp-list-toolbar"><span>发件地址</span></div>
         <div class="erp-list-table-frame">
           <el-table :data="page?.mailboxes || []" row-key="id" empty-text="还没有发件地址">
             <el-table-column label="发件地址" min-width="220" prop="email_address" />
@@ -138,18 +194,55 @@ onMounted(() => { if (canView.value) void load() })
                   @change="(value: string | number | boolean) => changeMailbox(row, { is_active: Boolean(value) })" />
               </template>
             </el-table-column>
+            <el-table-column label="收信" min-width="230">
+              <template #default="{ row }">
+                <div class="imap-cell">
+                  <span v-if="!row.imap_enabled" class="muted">没开</span>
+                  <span v-else-if="row.imap_error_code" class="imap-error" :title="row.imap_error_detail">出错：{{ row.imap_error_code }}</span>
+                  <span v-else-if="row.imap_checked_at">正常 · {{ outreachDate(row.imap_checked_at) }}</span>
+                  <span v-else class="muted">等待第一次读信</span>
+                  <el-button v-if="canEditMailbox" link type="primary" @click="openImap(row)">设置</el-button>
+                </div>
+                <div v-if="!row.use_for_sending" class="muted">只收信，不用来发信</div>
+              </template>
+            </el-table-column>
           </el-table>
         </div>
       </section>
+      <AppWindowDialog v-model="imapVisible" :title="`收信设置：${imapMailbox?.email_address || ''}`" :width="560">
+        <el-form label-width="120px" @submit.prevent>
+          <el-form-item label="读这个邮箱"><el-switch v-model="imapForm.imap_enabled" /></el-form-item>
+          <el-form-item label="收信服务器"><el-input v-model="imapForm.imap_host" placeholder="例如 imap.exmail.qq.com" /></el-form-item>
+          <el-form-item label="加密方式">
+            <el-radio-group v-model="imapForm.imap_security" @change="(value: string | number | boolean | undefined) => securityChanged(String(value))">
+              <el-radio-button value="SSL">SSL</el-radio-button><el-radio-button value="STARTTLS">STARTTLS</el-radio-button><el-radio-button value="NONE">不加密（仅开发）</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="端口"><el-input-number v-model="imapForm.imap_port" :min="1" :max="65535" :controls="false" /></el-form-item>
+          <el-form-item label="用来发信"><el-switch v-model="imapForm.use_for_sending" /></el-form-item>
+          <el-form-item v-if="imapMailbox?.imap_checked_at || imapMailbox?.imap_error_code" label="上次读信">
+            <span>{{ outreachDate(imapMailbox?.imap_checked_at) }}</span>
+            <span v-if="imapMailbox?.imap_error_code" class="imap-error">　{{ imapMailbox?.imap_error_code }}：{{ imapMailbox?.imap_error_detail }}</span>
+          </el-form-item>
+        </el-form>
+        <el-alert v-if="testResult" :title="testResult.message" :type="testResult.ok ? 'success' : 'error'" :closable="false" show-icon />
+        <template #footer>
+          <el-button :loading="testing" :disabled="!imapMailbox?.imap_host" @click="testReceive">测试收信</el-button>
+          <el-button type="primary" :loading="mailboxBusy === imapMailboxId" :disabled="!imapDirty" @click="saveImap">保存</el-button>
+          <el-button @click="imapVisible = false">关闭</el-button>
+        </template>
+      </AppWindowDialog>
     </template>
   </section>
 </template>
 
 <style scoped lang="scss">
+.hint { margin: 0; font-size: 12px; line-height: 18px; color: var(--erp-color-text-secondary); }
+.unit { margin: 0 8px; font-size: 12px; color: var(--erp-color-text-secondary); }
+.imap-error { color: var(--el-color-danger); }
 .outreach-page.send-settings.erp-glass-list {
   overflow: auto;
   .page-heading { justify-content: space-between; }
-  .page-heading p { margin: 0; font-size: 12px; color: var(--erp-color-text-secondary); }
   .settings-grid { display: grid; flex: none; grid-template-columns: minmax(260px, 1fr) 2fr; gap: 14px; }
   .panel h2 { margin: 0 0 14px; font-size: 16px; }
   .today-numbers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
@@ -159,6 +252,9 @@ onMounted(() => { if (canView.value) void load() })
   .timezone { width: 200px; }
   .table-card { flex: none; }
   .table-toolbar { font-size: 12px; }
+  .imap-cell { display: flex; align-items: center; gap: 8px; }
+  .muted { font-size: 12px; color: var(--erp-color-text-secondary); }
+  .imap-error { color: var(--el-color-danger); }
   @media (max-width: 1100px) { .settings-grid { grid-template-columns: 1fr; } }
 }
 </style>

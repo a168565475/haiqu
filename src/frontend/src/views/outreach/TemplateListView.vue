@@ -74,7 +74,7 @@ onMounted(() => { if (canView.value) void load() })
     <template v-else>
       <section class="erp-list-filter">
         <header class="page-heading erp-list-heading">
-          <div><h1>开发信模板</h1><p>客户审定的原文，AI 只往里填空。审定后锁定；同时只启用一套</p></div>
+          <div><h1>开发信模板</h1></div>
           <div class="actions">
             <el-button class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
             <el-button v-if="canCreate" type="primary" :icon="Plus" @click="openCreate">新建版本</el-button>
@@ -115,7 +115,6 @@ onMounted(() => { if (canView.value) void load() })
           <el-form-item label="名称" required><el-input v-model="form.name" placeholder="如 五封开发信（客户审定版）" maxlength="150" /></el-form-item>
           <el-form-item label="发送日" required>
             <el-input v-model="form.days" placeholder="0, 3, 8, 14, 22" />
-            <p class="hint">每封在第几天发，用逗号隔开；第一个必须是 0，最多 5 封</p>
           </el-form-item>
           <el-form-item label="备注"><el-input v-model="form.notes" type="textarea" :rows="2" /></el-form-item>
         </el-form>
@@ -131,7 +130,6 @@ onMounted(() => { if (canView.value) void load() })
 <style scoped lang="scss">
 .outreach-page.template-list.erp-glass-list {
   .page-heading { justify-content: space-between; }
-  .page-heading p { margin: 0; font-size: 12px; color: var(--erp-color-text-secondary); }
   .actions { display: flex; gap: 8px; }
   .hint { margin: 4px 0 0; font-size: 12px; line-height: 18px; color: var(--erp-color-text-secondary); }
   :deep(.el-table__row) { cursor: pointer; }

@@ -3,10 +3,11 @@ from django.core.exceptions import ImproperlyConfigured
 
 from .base import GuardedSender, MailFetcher
 from .fake import FakeMailFetcher, FakeMailSender
+from .imap import ImapMailFetcher
 from .smtp import SmtpMailSender
 
 SENDERS = {"fake": FakeMailSender, "smtp": SmtpMailSender}
-FETCHERS = {"fake": FakeMailFetcher}  # IMAP 收信在 M4 加入
+FETCHERS = {"fake": FakeMailFetcher, "smtp": ImapMailFetcher}  # 「smtp」= 真实收发（SMTP 发、IMAP 收）
 
 
 def get_mail_sender() -> GuardedSender:

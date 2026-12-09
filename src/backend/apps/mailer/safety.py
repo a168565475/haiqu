@@ -38,3 +38,16 @@ def check_outbound_allowed(smtp_host: str, security: str = "") -> None:
         raise OutboundBlocked("INSECURE_SMTP", "生产环境不允许不加密的 SMTP 连接。")
     if not settings.OUTREACH_SEND_ENABLED:
         raise OutboundBlocked("SEND_DISABLED", "生产环境外发开关 OUTREACH_SEND_ENABLED 未打开。")
+
+
+def check_inbound_allowed(imap_host: str, security: str = "") -> None:
+    """收信闸门：非生产环境只能连本机测试 IMAP 服务器（OUTREACH_DEV_IMAP_HOSTS）；生产环境必须加密。收信只读，不需要外发开关。"""
+    host = (imap_host or "").strip().lower()
+    if outreach_environment() != "production":
+        allowed = {item.strip().lower() for item in settings.OUTREACH_DEV_IMAP_HOSTS}
+        if host not in allowed:
+            raise OutboundBlocked("DEV_IMAP_HOST_NOT_ALLOWED", f"非生产环境只能连 {sorted(allowed)} 收信，拒绝连接 {host!r}。")
+        return
+    if security == "NONE":
+        raise OutboundBlocked("INSECURE_IMAP", "生产环境不允许不加密的 IMAP 连接。")
+

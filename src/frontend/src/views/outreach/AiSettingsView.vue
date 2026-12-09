@@ -35,6 +35,7 @@ const availableModels = ref<string[]>([])
 const form = reactive({
   provider: 'openai' as LlmProvider, openai_model: '', openai_base_url: '', reasoning_effort: '',
   input_price_per_m: undefined as number | undefined, output_price_per_m: undefined as number | undefined,
+  classify_replies: false,
 })
 
 const keyDialog = reactive({ visible: false, mode: 'add' as 'add' | 'replace' | 'balance', key: null as AiKey | null, name: '', apiKey: '', balance: undefined as number | undefined, saving: false })
@@ -71,6 +72,7 @@ function apply(result: { data: AiSettingsPage; etag: string | null }) {
   form.reasoning_effort = current.reasoning_effort
   form.input_price_per_m = current.input_price_per_m ?? undefined
   form.output_price_per_m = current.output_price_per_m ?? undefined
+  form.classify_replies = current.classify_replies
 }
 
 async function load() {
@@ -94,6 +96,7 @@ function settingsDirty() {
     || form.reasoning_effort !== current.reasoning_effort
     || (form.input_price_per_m ?? null) !== current.input_price_per_m
     || (form.output_price_per_m ?? null) !== current.output_price_per_m
+    || form.classify_replies !== current.classify_replies
 }
 
 async function save(silent = false) {
@@ -107,6 +110,7 @@ async function save(silent = false) {
       reasoning_effort: form.reasoning_effort,
       input_price_per_m: form.input_price_per_m ?? null,
       output_price_per_m: form.output_price_per_m ?? null,
+      classify_replies: form.classify_replies,
     }, etag.value))
     if (!silent) ElMessage.success('已保存，立即生效')
     return true
@@ -219,7 +223,7 @@ onMounted(() => { if (canView.value) void load() })
     <template v-else>
       <section class="erp-list-filter">
         <header class="page-heading erp-list-heading">
-          <div><h1>AI 模型设置</h1><p>写开发信用的 AI。Key 加密保存、只能改不能看；改完立即生效，不用重启</p></div>
+          <div><h1>AI 模型设置</h1></div>
           <el-button class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
         </header>
       </section>
@@ -247,7 +251,6 @@ onMounted(() => { if (canView.value) void load() })
                 <el-select v-model="form.reasoning_effort" class="wide" placeholder="型号默认">
                   <el-option v-for="value in reasoningOptions" :key="value || 'default'" :label="REASONING_LABELS[value] || value" :value="value" />
                 </el-select>
-                <p class="hint">越高写得越仔细，但越慢、越贵（推理也按输出 tokens 计费）。不同型号支持的档位不同，改完点「测试连接」确认。建议先用「低」或「中」。</p>
               </el-form-item>
               <el-form-item label="单价（估算用）">
                 <div class="price-row">
@@ -255,12 +258,14 @@ onMounted(() => { if (canView.value) void load() })
                   <span>输出 $</span><el-input-number v-model="form.output_price_per_m" :min="0" :precision="4" :step="0.1" :controls="false" placeholder="0.00" />
                   <span>/ 每 100 万 tokens</span>
                 </div>
-                <p class="hint">照 OpenAI 价格页上这个型号的价格填，系统用它估算每个 Key 花了多少、还剩多少。不填就只统计 tokens。</p>
               </el-form-item>
               <el-form-item label="接口地址">
                 <el-input v-model="form.openai_base_url" :placeholder="`默认 ${DEFAULT_BASE_URL}；走代理或 Azure 时才改`" class="wide" />
               </el-form-item>
             </template>
+            <el-form-item label="AI 读客户回信（需客户书面同意）">
+              <el-switch v-model="form.classify_replies" />
+            </el-form-item>
             <el-form-item v-if="canEdit">
               <el-button type="primary" :loading="saving" :disabled="!!testing" @click="save()">保存</el-button>
               <el-button v-if="form.provider === 'openai'" :loading="testing === 'all'" :disabled="saving || (!!testing && testing !== 'all')" @click="runTest()">保存并测试连接</el-button>
@@ -272,7 +277,6 @@ onMounted(() => { if (canView.value) void load() })
             <template #default>
               <p v-if="testResult.ok">型号 {{ testResult.model }}，耗时 {{ (testResult.latency_ms / 1000).toFixed(1) }} 秒，回答：{{ testResult.reply }}</p>
               <p v-if="testResult.models.length">账号可用型号 {{ testResult.models.length }} 个，已放进「型号」下拉框。</p>
-              <p class="hint">测试只发一句 “Say hello”，不含任何客户资料。</p>
             </template>
           </el-alert>
           <p v-if="settings?.updated_by_name" class="hint">最后修改：{{ settings.updated_by_name }}，{{ dateTime(settings.updated_at) }}</p>
@@ -290,7 +294,6 @@ onMounted(() => { if (canView.value) void load() })
               <p><span>估算花费</span><strong>{{ money(item.value?.cost_usd, 4) }}</strong></p>
             </div>
           </div>
-          <p class="hint">只记次数和 tokens，不保存发给 AI 的内容。花费是按上面填的单价估算的，实际以 OpenAI 后台账单为准。</p>
         </section>
       </div>
 
@@ -360,11 +363,9 @@ onMounted(() => { if (canView.value) void load() })
           <el-form-item v-if="keyDialog.mode === 'add'" label="名称"><el-input v-model="keyDialog.name" maxlength="100" placeholder="如：主账号、备用账号" /></el-form-item>
           <el-form-item v-if="keyDialog.mode !== 'balance'" label="API Key" required>
             <el-input v-model="keyDialog.apiKey" type="password" show-password autocomplete="new-password" placeholder="粘贴 OpenAI 后台的 API Key（sk- 开头）" />
-            <p class="hint">保存后加密存储，页面上只显示开头和结尾几位。</p>
           </el-form-item>
           <el-form-item v-else label="当前余额">
             <div class="price-row"><span>$</span><el-input-number v-model="keyDialog.balance" :min="0" :precision="2" :controls="false" placeholder="0.00" /></div>
-            <p class="hint">在 OpenAI 后台 Settings → Billing 看到的剩余额度。清空后保存表示不再估算。</p>
           </el-form-item>
         </el-form>
         <template #footer>
@@ -380,7 +381,6 @@ onMounted(() => { if (canView.value) void load() })
 .outreach-page.ai-settings.erp-glass-list {
   overflow: auto;
   .page-heading { justify-content: space-between; }
-  .page-heading p { margin: 0; font-size: 12px; color: var(--erp-color-text-secondary); }
   .settings-grid { display: grid; flex: none; grid-template-columns: 2fr minmax(260px, 1fr); gap: 14px; }
   .panel h2 { margin: 0 0 14px; font-size: 16px; color: var(--el-text-color-primary); }
   .wide { width: 100%; max-width: 460px; }

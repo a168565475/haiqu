@@ -2,10 +2,10 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.core.api.concurrency import etag_for_instance
-from apps.mailer.models import Mailbox, OutboundMessage, SendSettings, Suppression
+from apps.mailer.models import InboundCategory, Mailbox, OutboundMessage, SecurityMode, SendSettings, Suppression
 
 from .. import templates as template_rules
-from ..models import CompanyType, Draft, LeadCompany, LeadContact, LetterVariant, Sequence, TemplateLetter, TemplateSet
+from ..models import CompanyType, Draft, InboundLink, LeadCompany, LeadContact, LetterVariant, Sequence, TemplateLetter, TemplateSet
 
 
 class OutreachOwnerSerializer(serializers.Serializer):
@@ -141,8 +141,11 @@ class MailboxSummarySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Mailbox
-        fields = ["id", "email_address", "display_name", "smtp_host", "is_active", "daily_limit", "sent_today", "version"]
-        read_only_fields = ["id", "email_address", "display_name", "smtp_host"]
+        fields = ["id", "email_address", "display_name", "smtp_host", "is_active", "daily_limit", "sent_today", "version",
+                  "use_for_sending", "imap_enabled", "imap_host", "imap_port", "imap_security", "imap_checked_at",
+                  "imap_error_code", "imap_error_detail"]
+        read_only_fields = ["id", "email_address", "display_name", "smtp_host", "imap_checked_at", "imap_error_code",
+                            "imap_error_detail"]
         extra_kwargs = {"daily_limit": {"min_value": 1, "max_value": 500}}
 
     def get_version(self, obj) -> str:
@@ -169,6 +172,24 @@ class SendSettingsPageResponseSerializer(serializers.Serializer):
 class MailboxUpdateSerializer(serializers.Serializer):
     is_active = serializers.BooleanField(required=False)
     daily_limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
+    use_for_sending = serializers.BooleanField(required=False)
+    imap_enabled = serializers.BooleanField(required=False)
+    imap_host = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    imap_port = serializers.IntegerField(required=False, min_value=1, max_value=65535)
+    imap_security = serializers.ChoiceField(choices=SecurityMode.choices, required=False)
+
+    def validate_imap_host(self, value):
+        value = value.strip().lower()
+        if value and not all(ch.isalnum() or ch in ".-" for ch in value):
+            raise serializers.ValidationError("服务器地址只能是域名或 IP，例如 imap.exmail.qq.com。")
+        return value
+
+
+class MailboxReceiveTestSerializer(serializers.Serializer):
+    ok = serializers.BooleanField()
+    error_code = serializers.CharField()
+    message = serializers.CharField()
+    new_messages = serializers.IntegerField()
 
 
 # ---- AI 模型设置 ----
@@ -184,6 +205,7 @@ class AISettingsReadSerializer(serializers.Serializer):
     reasoning_effort = serializers.CharField()
     input_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
     output_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
+    classify_replies = serializers.BooleanField()
     env_key_available = serializers.BooleanField()
     updated_at = serializers.DateTimeField(allow_null=True)
     updated_by_name = serializers.CharField()
@@ -236,6 +258,7 @@ class AISettingsUpdateSerializer(serializers.Serializer):
     reasoning_effort = serializers.ChoiceField(choices=REASONING_CHOICES, required=False, allow_blank=True)
     input_price_per_m = serializers.DecimalField(**PRICE_FIELD)
     output_price_per_m = serializers.DecimalField(**PRICE_FIELD)
+    classify_replies = serializers.BooleanField(required=False)
 
     def validate_openai_base_url(self, value):
         if value and not value.startswith("https://"):
@@ -414,6 +437,7 @@ class TemplateOptionsResponseSerializer(serializers.Serializer):
 class SequenceListSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source="contact.company.name")
     company_id = serializers.UUIDField(source="contact.company_id")
+    contact_id = serializers.UUIDField()
     contact_name = serializers.CharField(source="contact.full_name")
     status_label = serializers.CharField(source="get_status_display")
     owner_name = serializers.SerializerMethodField()
@@ -423,7 +447,7 @@ class SequenceListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Sequence
-        fields = ["id", "company_id", "company_name", "contact_name", "to_email", "language_code", "status", "status_label",
+        fields = ["id", "company_id", "company_name", "contact_id", "contact_name", "to_email", "language_code", "status", "status_label",
                   "stop_reason", "owner_name", "variant", "needs_attention", "step_count", "created_at", "started_at"]
 
     @extend_schema_field(serializers.CharField())
@@ -557,3 +581,94 @@ class SequenceRegenerateSerializer(serializers.Serializer):
 
 class SequenceNoteSerializer(serializers.Serializer):
     note = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+
+
+# ---- 收到的邮件（M4） ----
+class InboundListSerializer(serializers.ModelSerializer):
+    inbound_id = serializers.UUIDField(source="inbound.id")
+    mailbox_address = serializers.CharField(source="inbound.mailbox.email_address")
+    from_address = serializers.CharField(source="inbound.from_address")
+    from_name = serializers.CharField(source="inbound.from_name")
+    subject = serializers.CharField(source="inbound.subject")
+    received_at = serializers.DateTimeField(source="inbound.received_at")
+    category = serializers.CharField(source="inbound.category")
+    category_label = serializers.CharField(source="inbound.get_category_display")
+    classified_by = serializers.CharField(source="inbound.classified_by")
+    classify_reason = serializers.CharField(source="inbound.classify_reason")
+    action_taken = serializers.CharField(source="inbound.action_taken")
+    counterpart_email = serializers.CharField(source="inbound.counterpart_email")
+    company_name = serializers.SerializerMethodField()
+    contact_name = serializers.SerializerMethodField()
+    owner_name = serializers.SerializerMethodField()
+    handled = serializers.SerializerMethodField()
+    ai_label_text = serializers.CharField(source="get_ai_label_display")
+
+    class Meta:
+        model = InboundLink
+        fields = ["id", "inbound_id", "mailbox_address", "from_address", "from_name", "subject", "received_at", "category",
+                  "category_label", "classified_by", "classify_reason", "action_taken", "counterpart_email", "company_id",
+                  "company_name", "contact_id", "contact_name", "sequence_id", "owner_name", "handled", "handled_at",
+                  "ai_label", "ai_label_text", "ai_summary_zh"]
+
+    @extend_schema_field(serializers.CharField())
+    def get_company_name(self, obj):
+        return obj.company.name if obj.company_id else ""
+
+    @extend_schema_field(serializers.CharField())
+    def get_contact_name(self, obj):
+        return obj.contact.full_name if obj.contact_id else ""
+
+    @extend_schema_field(serializers.CharField())
+    def get_owner_name(self, obj):
+        return getattr(obj.owner_employee, "display_name", "") or ""
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_handled(self, obj):
+        return obj.handled_at is not None
+
+
+class InboundDetailSerializer(InboundListSerializer):
+    text_body = serializers.CharField(source="inbound.text_body")
+    to_address = serializers.CharField(source="inbound.to_address")
+    attachment_names = serializers.ListField(source="inbound.attachment_names", child=serializers.CharField())
+    bounce_status = serializers.CharField(source="inbound.bounce_status")
+    bounce_diagnostic = serializers.CharField(source="inbound.bounce_diagnostic")
+    handled_by_name = serializers.SerializerMethodField()
+    outbound_subject = serializers.SerializerMethodField()
+    outbound_sent_at = serializers.SerializerMethodField()
+
+    class Meta(InboundListSerializer.Meta):
+        fields = InboundListSerializer.Meta.fields + ["text_body", "to_address", "attachment_names", "bounce_status",
+                                                      "bounce_diagnostic", "handled_by_name", "outbound_subject",
+                                                      "outbound_sent_at"]
+
+    @extend_schema_field(serializers.CharField())
+    def get_handled_by_name(self, obj):
+        return getattr(obj.handled_by_employee, "display_name", "") or ""
+
+    @extend_schema_field(serializers.CharField())
+    def get_outbound_subject(self, obj):
+        outbound = obj.inbound.outbound_message
+        return outbound.subject if outbound else ""
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_outbound_sent_at(self, obj):
+        outbound = obj.inbound.outbound_message
+        return outbound.sent_at if outbound else None
+
+
+class InboundResponseSerializer(serializers.Serializer):
+    data = InboundDetailSerializer()
+
+
+class InboundHandleSerializer(serializers.Serializer):
+    handled = serializers.BooleanField(default=True)
+
+
+class InboundReclassifySerializer(serializers.Serializer):
+    category = serializers.ChoiceField(choices=[c for c in InboundCategory.choices if c[0] != InboundCategory.UNCLASSIFIED])
+
+
+class InboundSummarySerializer(serializers.Serializer):
+    unhandled = serializers.IntegerField()
+    categories = serializers.ListField(child=serializers.DictField())

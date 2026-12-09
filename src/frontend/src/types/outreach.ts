@@ -138,6 +138,74 @@ export interface SendingMailbox {
   daily_limit: number
   sent_today: number
   version: string
+  use_for_sending: boolean
+  imap_enabled: boolean
+  imap_host: string
+  imap_port: number
+  imap_security: 'SSL' | 'STARTTLS' | 'NONE'
+  imap_checked_at: string | null
+  imap_error_code: string
+  imap_error_detail: string
+}
+
+export interface SendingMailboxInput {
+  is_active?: boolean
+  daily_limit?: number
+  use_for_sending?: boolean
+  imap_enabled?: boolean
+  imap_host?: string
+  imap_port?: number
+  imap_security?: 'SSL' | 'STARTTLS' | 'NONE'
+}
+
+export interface MailboxReceiveTest {
+  ok: boolean
+  error_code: string
+  message: string
+  new_messages: number
+}
+
+export interface InboundMail {
+  id: string
+  inbound_id: string
+  mailbox_address: string
+  from_address: string
+  from_name: string
+  subject: string
+  received_at: string
+  category: string
+  category_label: string
+  classified_by: string
+  classify_reason: string
+  action_taken: string
+  counterpart_email: string
+  company_id: string | null
+  company_name: string
+  contact_id: string | null
+  contact_name: string
+  sequence_id: string | null
+  owner_name: string
+  handled: boolean
+  handled_at: string | null
+  ai_label: string
+  ai_label_text: string
+  ai_summary_zh: string
+}
+
+export interface InboundMailDetail extends InboundMail {
+  text_body: string
+  to_address: string
+  attachment_names: string[]
+  bounce_status: string
+  bounce_diagnostic: string
+  handled_by_name: string
+  outbound_subject: string
+  outbound_sent_at: string | null
+}
+
+export interface InboundSummary {
+  unhandled: number
+  categories: OutreachChoice[]
 }
 
 export interface SendSettingsPage {
@@ -157,6 +225,7 @@ export interface AiSettings {
   reasoning_effort: string
   input_price_per_m: number | null
   output_price_per_m: number | null
+  classify_replies: boolean
   env_key_available: boolean
   updated_at: string | null
   updated_by_name: string
@@ -199,6 +268,7 @@ export interface AiSettingsInput {
   reasoning_effort?: string
   input_price_per_m?: number | null
   output_price_per_m?: number | null
+  classify_replies?: boolean
 }
 
 export interface AiKeyInput {
@@ -300,6 +370,7 @@ export interface SequenceSummary {
   id: string
   company_id: string
   company_name: string
+  contact_id: string
   contact_name: string
   to_email: string
   language_code: string

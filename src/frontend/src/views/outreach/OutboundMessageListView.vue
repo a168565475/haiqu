@@ -82,7 +82,7 @@ onMounted(async () => {
     <template v-else>
       <section class="erp-list-filter">
         <header class="page-heading erp-list-heading">
-          <div><h1>发送记录</h1><p>系统发出的每一封开发信，包括排队中、被拦截和发送失败的</p></div>
+          <div><h1>发送记录</h1></div>
         </header>
         <section class="filter-panel erp-list-filters">
           <el-input v-model="filters.q" :prefix-icon="Search" clearable placeholder="搜索收件人 / 主题" @keyup.enter="list.search" />
@@ -140,7 +140,6 @@ onMounted(async () => {
 
 <style scoped lang="scss">
 .outreach-page.erp-glass-list {
-  .page-heading p { margin: 0; font-size: 12px; color: var(--erp-color-text-secondary); }
   .filter-panel > :deep(.el-input) { width: 286px; }
   .filter-panel > :deep(.el-select) { width: 150px; }
   .table-toolbar { justify-content: space-between; font-size: 12px; }

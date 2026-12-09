@@ -306,6 +306,12 @@ OUTREACH_ENVIRONMENT = os.getenv("OUTREACH_ENVIRONMENT", "development").strip().
 # 生产外发总开关，默认关闭。
 OUTREACH_SEND_ENABLED = env_bool("OUTREACH_SEND_ENABLED", False)
 OUTREACH_DEV_SMTP_HOSTS = env_list("OUTREACH_DEV_SMTP_HOSTS", "mailpit,localhost,127.0.0.1")
+# 收信（M4）：非生产环境只能连这些 IMAP 主机；每个邮箱多久读一次；第一次读信往回读几天。
+OUTREACH_DEV_IMAP_HOSTS = env_list("OUTREACH_DEV_IMAP_HOSTS", "imap-dev,localhost,127.0.0.1")
+OUTREACH_IMAP_INTERVAL_SECONDS = int(os.getenv("OUTREACH_IMAP_INTERVAL_SECONDS", "120"))
+OUTREACH_IMAP_FIRST_DAYS = int(os.getenv("OUTREACH_IMAP_FIRST_DAYS", "7"))
+# 本机测试收信服务器的邮件目录（drop_test_inbound 用）。
+OUTREACH_DEV_IMAP_DIR = os.getenv("OUTREACH_DEV_IMAP_DIR", "/imap-data")
 OUTREACH_MAILBOX_FERNET_KEYS = env_list("OUTREACH_MAILBOX_FERNET_KEYS", "")
 # 退订链接等对外地址的前缀（收件人能打开的 ERP 地址）；生产必须改成正式域名。
 OUTREACH_PUBLIC_BASE_URL = os.getenv("OUTREACH_PUBLIC_BASE_URL", "http://localhost:8080").strip()

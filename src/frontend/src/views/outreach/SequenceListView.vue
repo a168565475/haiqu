@@ -56,7 +56,7 @@ onMounted(() => { if (canView.value) void load() })
     <template v-else>
       <section class="erp-list-filter">
         <header class="page-heading erp-list-heading">
-          <div><h1>开发信审核</h1><p>AI 填好的开发信在这里审核；通过后按发送日自动排队发出</p></div>
+          <div><h1>开发信审核</h1></div>
           <div class="actions"><el-button class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load">刷新</el-button></div>
         </header>
         <div class="filters">
@@ -106,7 +106,6 @@ onMounted(() => { if (canView.value) void load() })
 <style scoped lang="scss">
 .outreach-page.sequence-list.erp-glass-list {
   .page-heading { justify-content: space-between; }
-  .page-heading p { margin: 0; font-size: 12px; color: var(--erp-color-text-secondary); }
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .keyword { width: 260px; }
   .muted { font-size: 12px; color: var(--erp-color-text-secondary); }

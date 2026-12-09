@@ -1,6 +1,6 @@
-"""邮件收发接口。SMTP 发送见 smtp.py（M2），IMAP 收信在 M4 加入；测试用 fake。"""
+"""邮件收发接口。SMTP 发送见 smtp.py（M2），IMAP 收信见 imap.py（M4）；测试用 fake。"""
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 from ..safety import check_outbound_allowed
@@ -50,8 +50,31 @@ class MailSender(Protocol):
     def send(self, endpoint: SmtpEndpoint, message: OutboundEmail) -> SendResult: ...
 
 
+@dataclass(frozen=True)
+class ImapEndpoint:
+    host: str
+    port: int
+    username: str
+    password: str
+    security: str
+
+
+@dataclass(frozen=True)
+class FetchResult:
+    uidvalidity: str
+    messages: list[InboundRaw]
+    last_uid: str  # 下次从它后面接着读
+    has_more: bool = False
+
+
+class FetchError(Exception):
+    def __init__(self, code: str, message: str = ""):
+        super().__init__(message or code)
+        self.code = code
+
+
 class MailFetcher(Protocol):
-    def fetch_new(self, mailbox_key: str, since_uid: str = "") -> list[InboundRaw]: ...
+    def fetch(self, endpoint: ImapEndpoint, *, uidvalidity: str, last_uid: str, since: date, limit: int = 50) -> FetchResult: ...
 
 
 class GuardedSender:

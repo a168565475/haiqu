@@ -33,6 +33,15 @@ class Mailbox(TimeStampedModel):
     imap_port = models.PositiveIntegerField(default=993)
     imap_security = models.CharField(max_length=10, choices=SecurityMode.choices, default=SecurityMode.SSL)
     imap_last_uid = models.CharField(max_length=50, blank=True)
+    # 收信（M4）：只读收件箱，不删不标已读。UIDVALIDITY 变了说明服务器重建了编号，要从头按日期读。
+    imap_enabled = models.BooleanField(default=False)
+    imap_uidvalidity = models.CharField(max_length=50, blank=True)
+    imap_checked_at = models.DateTimeField(null=True, blank=True)
+    imap_next_check_at = models.DateTimeField(null=True, blank=True)
+    imap_error_code = models.CharField(max_length=50, blank=True)
+    imap_error_detail = models.CharField(max_length=500, blank=True)
+    # 只用来收信的地址（如业务员自己的回复邮箱）不参与发信。
+    use_for_sending = models.BooleanField(default=True)
     daily_limit = models.PositiveIntegerField(default=40)
     # 下一封最早可发时间：同一发件地址两封信之间随机间隔，避免像机器群发。
     next_send_at = models.DateTimeField(null=True, blank=True)
@@ -157,18 +166,41 @@ class InboundCategory(models.TextChoices):
     AUTO_REPLY = "AUTO_REPLY", "自动回复"
     BOUNCE = "BOUNCE", "退信"
     UNSUBSCRIBE = "UNSUBSCRIBE", "退订"
+    COMPLAINT = "COMPLAINT", "投诉"
     OTHER = "OTHER", "其他"
+
+
+class ClassifiedBy(models.TextChoices):
+    RULE = "RULE", "规则"
+    AI = "AI", "AI"
+    MANUAL = "MANUAL", "人工"
 
 
 class InboundMessage(TimeStampedModel):
     mailbox = models.ForeignKey(Mailbox, on_delete=models.PROTECT, related_name="inbound_messages", null=True, blank=True)
     message_id = models.CharField(max_length=300)
     in_reply_to = models.CharField(max_length=300, blank=True)
+    references = models.TextField(blank=True)
+    imap_uid = models.CharField(max_length=50, blank=True)
     from_address = models.CharField(max_length=254, db_index=True)
+    from_name = models.CharField(max_length=200, blank=True)
+    to_address = models.CharField(max_length=500, blank=True)
     subject = models.CharField(max_length=500, blank=True)
     text_body = models.TextField(blank=True)
+    attachment_names = models.JSONField(default=list, blank=True)
     received_at = models.DateTimeField()
     category = models.CharField(max_length=20, choices=InboundCategory.choices, default=InboundCategory.UNCLASSIFIED)
+    classified_by = models.CharField(max_length=10, choices=ClassifiedBy.choices, blank=True)
+    classify_reason = models.CharField(max_length=300, blank=True)
+    # 这封信说的是哪个邮箱：客户回信 = 发件人；退信 = 投递失败的收件人。
+    counterpart_email = models.CharField(max_length=254, blank=True, db_index=True)
+    # 回信 / 退信对应我们发出的哪封信（按 In-Reply-To、References、退信里附带的原邮件头匹配）。
+    outbound_message = models.ForeignKey("OutboundMessage", null=True, blank=True, on_delete=models.SET_NULL,
+                                         related_name="inbound_messages")
+    bounce_status = models.CharField(max_length=20, blank=True)  # 如 5.1.1
+    bounce_permanent = models.BooleanField(null=True, blank=True)
+    bounce_diagnostic = models.CharField(max_length=500, blank=True)
+    action_taken = models.CharField(max_length=300, blank=True)
     source_system = models.CharField(max_length=50, blank=True)
     external_id = models.CharField(max_length=150, blank=True)
 
@@ -178,6 +210,7 @@ class InboundMessage(TimeStampedModel):
             models.CheckConstraint(condition=Q(category__in=InboundCategory.values), name="outreach_inbound_category_valid"),
             models.UniqueConstraint(fields=["mailbox", "message_id"], name="outreach_inbound_message_uniq"),
         ]
+        indexes = [models.Index(fields=["category", "received_at"], name="outreach_inbound_cat_idx")]
 
     def save(self, *args, **kwargs):
         self.from_address = normalize_email(self.from_address) or self.from_address.strip().lower()

@@ -10,9 +10,10 @@ class OutreachConfig(AppConfig):
         from django.db.models.signals import post_save
 
         from apps.mailer.models import Suppression
-        from apps.mailer.signals import message_finished
+        from apps.mailer.signals import inbound_received, message_finished
 
-        from . import sequences
+        from . import replies, sequences
 
         message_finished.connect(sequences.on_message_finished, dispatch_uid="outreach_sequence_message_finished")
+        inbound_received.connect(replies.on_inbound_received, dispatch_uid="outreach_inbound_received")
         post_save.connect(sequences.on_suppression_saved, sender=Suppression, dispatch_uid="outreach_sequence_suppressed")

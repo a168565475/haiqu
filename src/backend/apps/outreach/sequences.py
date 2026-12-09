@@ -37,7 +37,7 @@ def active_template() -> TemplateSet:
 
 def pick_mailbox(owner) -> Mailbox:
     """先用业务员自己的发件地址，没有就用公共的（没有归属人的）。"""
-    mailboxes = Mailbox.objects.filter(is_active=True)
+    mailboxes = Mailbox.objects.filter(is_active=True, use_for_sending=True)
     mailbox = (mailboxes.filter(owner_employee=owner).order_by("email_address").first() if owner else None) \
         or mailboxes.filter(owner_employee__isnull=True).order_by("email_address").first()
     if mailbox is None:

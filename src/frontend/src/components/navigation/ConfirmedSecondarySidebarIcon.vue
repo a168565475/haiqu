@@ -164,6 +164,13 @@ const inboundIconTitles: Record<string, string> = {
       <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><path d="m14 18.5 2.5 2.5 5-5"/></g>
     </g>
 
+    <g v-else-if="name === 'outreach-inbound'">
+      <title>收到的邮件</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M3 13l3-8h12l3 8v6H3Z"/></g>
+      <path d="M3 13h5l1.5 2.5h5L16 13h5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><path d="M12 3v6m-2.5-2.5L12 9l2.5-2.5"/></g>
+    </g>
+
     <g v-else-if="name === 'outreach-templates'">
       <title>开发信模板</title>
       <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M5 3h10l4 4v14H5Z"/></g>

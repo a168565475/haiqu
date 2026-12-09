@@ -5,6 +5,8 @@
 - 代码：`/Users/yuyun/Workspace/Project/erp-outreach`（ERP 仓库的 git worktree，分支 `feature/outreach`）。原 ERP 目录不受影响。
 - 后端：一个额外的 Django 进程，`http://127.0.0.1:8010`，用 ERP 现有镜像 `haiqu-erp-mac-backend:latest`。
 - 前端：ERP 的 Vue 前端，浏览器打开 `http://outreach.localhost:8090`。不要用 `127.0.0.1:8090` 或 `localhost:8090`：浏览器的登录 cookie 只按主机名区分、不分端口，会和 8080 的 ERP 互相挤掉登录，用 ERP 现有镜像 `haiqu-erp-mac-frontend:latest`，接口转到上面的 8010 后端。依赖装在独立卷 `outreach_frontend_node_modules`，锁文件变了才重装。
+- 同时登录：本机获客环境的 cookie 名是 `outreach_sessionid` / `outreach_csrftoken`（`DJANGO_SESSION_COOKIE_NAME`、`DJANGO_CSRF_COOKIE_NAME`、`VITE_CSRF_COOKIE_NAME`，只在 `compose.outreach.local.yml` 里设），和 8080 的 ERP 互不影响。ERP 默认仍是 `sessionid` / `csrftoken`。
+- 跑测试时要用默认 cookie 名，否则 ERP 原有的登录测试会失败：后端加 `-e DJANGO_SESSION_COOKIE_NAME=sessionid -e DJANGO_CSRF_COOKIE_NAME=csrftoken`，前端用 `env -u VITE_CSRF_COOKIE_NAME npx vitest run`。
 - 登录：本机开发库里的开发账号 `outreach_dev`（超级管理员），密码在工作树根目录 `获客开发账号.txt`（已加入 git 排除，不提交）。
 - 页面：侧栏「获客」→ 线索公司、发送记录、禁止发送名单。
 - 数据库与 Redis：复用正在运行的 `haiqu-erp-mac` 容器，不新增容器。数据库使用同一 PostgreSQL 里的独立库 `haiqu_outreach_dev`（D9），不连 `haiqu_erp`。

@@ -193,6 +193,9 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = (*default_headers, "if-match", "x-identity-version")
 CORS_EXPOSE_HEADERS = ["ETag", "X-Export-Count"]
 
+# 同一台电脑同时跑两套 ERP（如本机获客开发环境）时，用不同的 cookie 名避免互相挤掉登录；默认值不变。
+SESSION_COOKIE_NAME = os.getenv("DJANGO_SESSION_COOKIE_NAME", "sessionid")
+CSRF_COOKIE_NAME = os.getenv("DJANGO_CSRF_COOKIE_NAME", "csrftoken")
 CSRF_TRUSTED_ORIGINS = env_list(
     "CSRF_TRUSTED_ORIGINS",
     "http://localhost:8080,http://127.0.0.1:8080",

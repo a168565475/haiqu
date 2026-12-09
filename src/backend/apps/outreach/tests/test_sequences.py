@@ -84,12 +84,21 @@ class SequenceFlowTests(Fixture, TestCase):
         self.assertIn("Your 2027 balcony collection caught my eye.", first.body)
         self.assertNotIn("{{", "".join(d.subject + d.body for d in drafts))
         self.assertTrue(first.subject_zh.startswith("【中】"))
+        self.assertEqual(sequence.generation["emphasis"]["1"], ["Would it be useful if I sent a short selection of designs that could sit alongside your current range?"])
+        self.assertEqual(sequence.generation["emphasis"]["2"], [])
         self.assertIn("铝制小餐桌椅", first.subject_zh)
         # 模板的中文对照缓存在模板信上，第二次不再翻译
         self.assertTrue(TemplateLetter.objects.exclude(zh_source_hash="").exists())
 
         with self.assertRaises(ValidationError):  # 同一邮箱不能有两组没结束的
             self.generate()
+
+    def test_language_fallback_is_flagged(self):
+        self.contact.language_code = "de"
+        self.contact.save()
+        sequence = self.generate()
+        self.assertEqual(sequence.language_code, "en")
+        self.assertTrue(any("对方语言是 de" in w for w in sequence.generation["warnings"]))
 
     def test_exploratory_when_no_evidence(self):
         sequence = self.generate(product="rattan loungers")

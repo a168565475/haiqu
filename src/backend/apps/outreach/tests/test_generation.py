@@ -44,7 +44,7 @@ class CheckTests(SimpleTestCase):
 
     def test_banned_paragraph_is_removed_and_flagged(self):
         for text in ["We offer the best price on the market.", "We guarantee delivery within 15 days.",
-                     "Our chairs are BSCI certified.", "Visit www.hitree.com for more.", "Prices start at $25 per set."]:
+                     "Our chairs are BSCI certified.", "We focus on short lead times.", "Visit www.hitree.com for more.", "Prices start at $25 per set."]:
             with self.subTest(text=text):
                 result = check_fill(fill(paragraph=text), self.items, company_name="Nordic Patio AB")
                 self.assertEqual(result.values["custom_paragraph"], "")
@@ -64,6 +64,8 @@ class CheckTests(SimpleTestCase):
 
     def test_helpers(self):
         self.assertEqual(banned_reasons("Nice teak chairs for your balcony"), [])
+        self.assertEqual(banned_reasons("Best regards, Lily. All the best wishes."), [])
+        self.assertEqual(banned_reasons("Our best chairs"), ["用了夸大说法"])
         self.assertTrue(grounded("compact bistro sets", ["E1"], {"E1": self.items[0]}))
         self.assertFalse(grounded("outdoor furniture", ["E1"], {"E1": self.items[0]}))  # 只有泛词不算
         self.assertEqual([first_name(n) for n in ["Anna Müller", "Dr. Hans Weber", "", "123", "  Jean-Luc  Picard"]],

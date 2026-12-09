@@ -69,3 +69,8 @@ Whenever {{{{company_name}}}} has an upcoming outdoor furniture project, feel fr
 
 {SIGNATURE}"""),
 ]
+
+# 重点句（审核页面高亮）：第 1 封标准版的提问句。
+SAMPLE_EMPHASIS = {
+    (1, "STANDARD"): ["Would it be useful if I sent a short selection of designs that could sit alongside your current range?"],
+}

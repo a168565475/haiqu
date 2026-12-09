@@ -7,7 +7,7 @@ import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 import { fetchSequence, outreachDate, outreachErrorMessage, sequenceAction, updateSequenceValues } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
 import type { LetterVariant, SequenceDetail, SequenceValueName } from '@/types/outreach'
-import { sequenceStatusType, valueLabels, valueLimits } from './sequenceDisplay'
+import { markSentences, sequenceStatusType, valueLabels, valueLimits } from './sequenceDisplay'
 
 const route = useRoute()
 const router = useRouter()
@@ -35,6 +35,7 @@ const dirty = computed(() => {
   const values = generation.value?.values ?? {}
   return valueNames.some((name) => (form[name] ?? '') !== (values[name] ?? '')) || variant.value !== generation.value?.variant
 })
+const bodyPieces = computed(() => (draft.value ? markSentences(draft.value.body, draft.value.emphasis ?? []) : []))
 const evidenceByRef = computed(() => Object.fromEntries((detail.value?.evidence ?? []).map((item) => [item.ref, item])))
 
 function apply(result: { data: SequenceDetail; etag: string | null }) {
@@ -253,9 +254,9 @@ onMounted(() => { if (canView.value) void load() })
           </div>
           <div v-if="draft" class="letter-pair" :class="{ single: !showChinese }">
             <article class="mail">
-              <p class="label">发出去的（{{ detail.language_code }}）</p>
+              <p class="label">发出去的（{{ detail.language_code }}）<span v-if="draft.emphasis?.length" class="legend"><mark>黄色</mark>是模板标的重点句</span></p>
               <p class="subject">{{ draft.subject }}</p>
-              <pre>{{ draft.body }}</pre>
+              <pre><template v-for="(piece, index) in bodyPieces" :key="index"><mark v-if="piece.mark">{{ piece.text }}</mark><template v-else>{{ piece.text }}</template></template></pre>
             </article>
             <article v-if="showChinese" class="mail zh-mail">
               <p class="label">中文对照（只给你看，不会发出去）</p>
@@ -309,6 +310,8 @@ onMounted(() => { if (canView.value) void load() })
   .zh-mail { background: var(--el-fill-color-lighter); }
   .mail .label { margin: 0 0 8px; font-size: 12px; color: var(--erp-color-text-secondary); }
   .mail .subject { margin: 0 0 10px; font-weight: 600; }
+  .mail mark { padding: 0 2px; border-radius: 3px; background: var(--el-color-warning-light-7); color: inherit; }
+  .legend { margin-left: 8px; }
   .mail pre { margin: 0; padding: 0; border: 0; background: none; color: inherit; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 13px; line-height: 21px; }
   @media (max-width: 1100px) { .review-grid, .letter-pair { grid-template-columns: 1fr; } }
 }

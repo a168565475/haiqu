@@ -33,6 +33,15 @@ class LetterRuleTests(SimpleTestCase):
             with self.subTest(expected=expected):
                 self.assertTrue(any(expected in e for e in rules.check_letter(subject=subject, body=body, variant=variant)))
 
+    def test_emphasis(self):
+        body = "Hi {{contact_name}},\n\nWe make  sturdy chairs.\nThanks,\n{{sender_name}}"
+        ok = rules.check_letter(subject="Hi", body=body, variant="STANDARD", emphasis=[" We make sturdy chairs. ", "Hi {{contact_name}},"])
+        self.assertEqual(ok, [])
+        bad = rules.check_letter(subject="Hi", body=body, variant="STANDARD", emphasis=["We make cheap chairs."])
+        self.assertTrue(any("找不到" in e for e in bad))
+        self.assertTrue(rules.check_letter(subject="Hi", body=body, variant="STANDARD", emphasis=[f"s{i}" for i in range(6)]))
+        self.assertEqual(rules.clean_emphasis(["a  b", "a b", "", " "]), ["a b"])
+
     def test_warnings(self):
         warnings = rules.letter_warnings(subject="s", body="Dear [Name], hello")
         self.assertTrue(any("方括号" in w for w in warnings))

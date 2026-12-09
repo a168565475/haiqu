@@ -59,14 +59,21 @@ def _check_contact(contact: LeadContact):
         _fail("这个邮箱已经有一组没结束的开发信（待审核或进行中），不能再生成。")
 
 
-def _generation_payload(result, template_set, language) -> dict:
+def _language_warnings(contact: LeadContact, language: str) -> list[str]:
+    wanted = (contact.language_code or "").split("-")[0].lower()
+    if wanted and wanted != language:
+        return [f"对方语言是 {wanted}，模板还没有这个语言的版本，先用 {language}；模板加了 {wanted} 版后再生成就会用它。"]
+    return []
+
+
+def _generation_payload(result, template_set, language, contact) -> dict:
     return {
         "values": result.values,
         "values_zh": result.fill.values_zh,
         "evidence_refs": result.fill.evidence,
         "variant": result.fill.variant,
         "issues": result.fill.issues,
-        "warnings": result.warnings,
+        "warnings": result.warnings + _language_warnings(contact, language),
         "needs_attention": result.fill.needs_attention,
         "notes_zh": result.notes_zh,
         "research_id": str(result.research.pk),
@@ -94,10 +101,13 @@ def _write_drafts(sequence: Sequence, rendered, research=None):
 def _render(sequence: Sequence, llm: LLMClient | None):
     generation = sequence.generation
     try:
-        return render_sequence(sequence.template_set, language=sequence.language_code, variant=generation["variant"],
-                               values=generation["values"], values_zh=generation.get("values_zh"), llm=llm)
+        rendered = render_sequence(sequence.template_set, language=sequence.language_code, variant=generation["variant"],
+                                   values=generation["values"], values_zh=generation.get("values_zh"), llm=llm)
     except RenderError as exc:
         _fail(f"生成信件失败：{exc}")
+    sequence.generation = {**generation, "emphasis": {str(letter.step_number): list(letter.emphasis) for letter in rendered}}
+    sequence.save(update_fields=["generation", "updated_at"])
+    return rendered
 
 
 def generate_sequence(*, contact: LeadContact, actor_employee, llm: LLMClient | None = None) -> Sequence:
@@ -117,7 +127,7 @@ def generate_sequence(*, contact: LeadContact, actor_employee, llm: LLMClient | 
             sequence = Sequence.objects.create(
                 contact=contact, owner_employee=owner, mailbox=mailbox, template_set=template_set,
                 to_email=contact.email_normalized, language_code=language, status=SequenceStatus.PENDING_REVIEW,
-                generation=_generation_payload(result, template_set, language),
+                generation=_generation_payload(result, template_set, language, contact),
             )
             _write_drafts(sequence, _render(sequence, llm), research=result.research)
     except IntegrityError:
@@ -191,7 +201,7 @@ def regenerate(*, sequence: Sequence, actor_employee, force_research: bool = Fal
         _fail(str(exc))
     with transaction.atomic():
         sequence = _locked(sequence, SequenceStatus.PENDING_REVIEW)
-        sequence.generation = _generation_payload(result, sequence.template_set, sequence.language_code)
+        sequence.generation = _generation_payload(result, sequence.template_set, sequence.language_code, sequence.contact)
         sequence.save(update_fields=["generation", "updated_at"])
         _write_drafts(sequence, _render(sequence, llm), research=result.research)
     return sequence

@@ -123,12 +123,13 @@ def save_template_letter(*, template_set: TemplateSet, data: dict) -> TemplateLe
     steps = len(template_set.day_offsets)
     if data["step_number"] > steps:
         raise ValidationError({"step_number": [f"这套模板只有 {steps} 封。"]})
-    errors = template_rules.check_letter(subject=data["subject"], body=data["body"], variant=data["variant"])
+    emphasis = template_rules.clean_emphasis(data.get("emphasis"))
+    errors = template_rules.check_letter(subject=data["subject"], body=data["body"], variant=data["variant"], emphasis=emphasis)
     if errors:
         raise ValidationError({"body": errors})
     letter, _ = TemplateLetter.objects.update_or_create(
         template_set=template_set, step_number=data["step_number"], language_code=language, variant=data["variant"],
-        defaults={"subject": data["subject"].strip(), "body": data["body"].strip("\n")},
+        defaults={"subject": data["subject"].strip(), "body": data["body"].strip("\n"), "emphasis": emphasis},
     )
     template_set.save(update_fields=["updated_at"])
     return letter

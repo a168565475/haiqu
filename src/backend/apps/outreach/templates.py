@@ -69,7 +69,24 @@ def check_day_offsets(day_offsets) -> list[str]:
     return []
 
 
-def check_letter(*, subject: str, body: str, variant: str) -> list[str]:
+MAX_EMPHASIS = 5
+
+
+def clean_emphasis(emphasis) -> list[str]:
+    seen, result = set(), []
+    for item in emphasis or []:
+        text = " ".join(str(item).split())
+        if text and text not in seen:
+            seen.add(text)
+            result.append(text)
+    return result
+
+
+def _flat(text: str) -> str:
+    return " ".join((text or "").split())
+
+
+def check_letter(*, subject: str, body: str, variant: str, emphasis=None) -> list[str]:
     """单封信的错误（error）。"""
     errors = []
     if not (subject or "").strip():
@@ -88,6 +105,16 @@ def check_letter(*, subject: str, body: str, variant: str) -> list[str]:
         bad = sorted(set(used) & EVIDENCE_PLACEHOLDERS)
         if bad:
             errors.append(f"询问版不能用需要证据的空：{', '.join('{{' + n + '}}' for n in bad)}。")
+    emphasis = clean_emphasis(emphasis)
+    if len(emphasis) > MAX_EMPHASIS:
+        errors.append(f"重点句最多 {MAX_EMPHASIS} 句。")
+    for sentence in emphasis:
+        if len(sentence) > 300:
+            errors.append(f"重点句太长（最多 300 个字符）：{sentence[:30]}…")
+        elif sentence not in _flat(body):
+            errors.append(f"重点句在正文里找不到（要一字不差）：{sentence[:60]}")
+        elif "custom_paragraph" in placeholders_in(sentence):
+            errors.append("重点句不能包含定制段落 {{custom_paragraph}}。")
     stray = re.sub(PLACEHOLDER_RE, "", f"{subject}\n{body}")
     if "{{" in stray or "}}" in stray:
         errors.append("有没写完整的空（花括号不成对），格式是 {{名字}}。")
@@ -118,7 +145,7 @@ def check_template_set(template_set, letters=None) -> list[Issue]:
             issues.append(Issue("error", f"第 {letter.step_number} 封超出了发送间隔里的封数（{steps} 封）。", **where))
         if not LANGUAGE_RE.match(letter.language_code):
             issues.append(Issue("error", f"语言代码 {letter.language_code!r} 不对，用 en、de、fr 这样的两位小写。", **where))
-        for message in check_letter(subject=letter.subject, body=letter.body, variant=letter.variant):
+        for message in check_letter(subject=letter.subject, body=letter.body, variant=letter.variant, emphasis=letter.emphasis):
             issues.append(Issue("error", message, **where))
         for message in letter_warnings(subject=letter.subject, body=letter.body):
             issues.append(Issue("warning", message, **where))

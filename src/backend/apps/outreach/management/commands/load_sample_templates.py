@@ -5,7 +5,7 @@ from django.db import transaction
 from apps.outreach import services, templates as template_rules
 from apps.outreach.models import TemplateLetter, TemplateSet
 from apps.outreach.sample_templates import (
-    SAMPLE_DAY_OFFSETS, SAMPLE_LETTERS, SAMPLE_NAME, SAMPLE_NOTES, SAMPLE_VERSION,
+    SAMPLE_DAY_OFFSETS, SAMPLE_EMPHASIS, SAMPLE_LETTERS, SAMPLE_NAME, SAMPLE_NOTES, SAMPLE_VERSION,
 )
 
 
@@ -26,7 +26,8 @@ class Command(BaseCommand):
         if created:
             for step, variant, subject, body in SAMPLE_LETTERS:
                 TemplateLetter.objects.create(template_set=template_set, step_number=step, language_code="en",
-                                              variant=variant, subject=subject, body=body)
+                                              variant=variant, subject=subject, body=body,
+                                              emphasis=SAMPLE_EMPHASIS.get((step, variant), []))
         issues = template_rules.check_template_set(template_set)
         if template_rules.has_errors(issues):
             raise CommandError("示例模板有错误：" + "；".join(i.message for i in issues if i.level == "error"))

@@ -15,9 +15,10 @@ BANNED_PATTERNS = [
     (r"\b(price|prices|pricing|discount|cheap|cheapest|lowest cost|% off|free shipping)\b", "提到了价格或折扣"),
     (r"\b(deliver(y|ed)?|ship(ping|ped)?|lead time|turnaround)\b[^.]{0,40}\b\d+\s?(days?|weeks?)\b", "承诺了交期"),
     (r"\b(within|in)\s+\d+\s?(days?|weeks?)\b", "承诺了时间"),
+    (r"\b(short|shorter|fast|faster|quick|quicker|rapid|express)\s+(lead[- ]?times?|delivery|deliveries|shipping|turnaround)\b", "承诺了交期"),
     (r"\b(guarantee[sd]?|warrant(y|ies|ed))\b", "做了保证"),
     (r"\b(iso\s?\d{3,5}|bsci|fsc|sgs|reach|rohs|en\s?\d{3,5}|ce mark|certified|certificate|certification)\b", "提到了认证或标准"),
-    (r"\b(best|leading|no\.?\s?1|number one|world'?s|unbeatable|top[- ]rated|#1)\b", "用了夸大说法"),
+    (r"\b(best(?!\s+(regards|wishes))|leading|no\.?\s?1|number one|world'?s|unbeatable|top[- ]rated|#1)\b", "用了夸大说法"),
     (r"https?://|www\.|\b[\w.+-]+@[\w-]+\.\w+|\+?\d[\d\s-]{7,}\d", "带了链接、邮箱或电话"),
 ]
 COMPILED = [(re.compile(pattern, re.IGNORECASE), reason) for pattern, reason in BANNED_PATTERNS]

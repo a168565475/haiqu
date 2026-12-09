@@ -33,7 +33,8 @@ const placeholders = ref<TemplatePlaceholder[]>([])
 const step = ref(1)
 const language = ref('en')
 const variant = ref<LetterVariantCode>('STANDARD')
-const editor = reactive({ subject: '', body: '' })
+const editor = reactive({ subject: '', body: '', emphasis: '' })
+const emphasisLines = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean)
 const settingsForm = reactive({ name: '', days: '', notes: '' })
 const showPreview = ref(false)
 const bodyInput = ref<{ textarea?: HTMLTextAreaElement } | null>(null)
@@ -51,7 +52,8 @@ const languages = computed(() => {
 })
 const currentLetter = computed<TemplateLetter | undefined>(() => detail.value?.letters.find(letter =>
   letter.step_number === step.value && letter.language_code === language.value && letter.variant === variant.value))
-const dirty = computed(() => editor.subject !== (currentLetter.value?.subject ?? '') || editor.body !== (currentLetter.value?.body ?? ''))
+const dirty = computed(() => editor.subject !== (currentLetter.value?.subject ?? '') || editor.body !== (currentLetter.value?.body ?? '')
+  || emphasisLines(editor.emphasis).join('\n') !== (currentLetter.value?.emphasis ?? []).join('\n'))
 const errors = computed(() => detail.value?.issues.filter(issue => issue.level === 'error') || [])
 const warnings = computed(() => detail.value?.issues.filter(issue => issue.level === 'warning') || [])
 const currentIssues = computed(() => detail.value?.issues.filter(issue =>
@@ -75,6 +77,7 @@ function resetEditor() {
   saveError.value = ''
   editor.subject = currentLetter.value?.subject ?? ''
   editor.body = currentLetter.value?.body ?? ''
+  editor.emphasis = (currentLetter.value?.emphasis ?? []).join('\n')
 }
 
 function apply(result: { data: TemplateSetDetail; etag: string | null }, keepEditor = false) {
@@ -166,6 +169,7 @@ async function saveLetter() {
   try {
     apply(await saveTemplateLetter(id.value, {
       step_number: step.value, language_code: language.value, variant: variant.value, subject: editor.subject, body: editor.body,
+      emphasis: emphasisLines(editor.emphasis),
     }, etag.value!))
     ElMessage.success('已保存这封')
   } catch (error) {
@@ -299,6 +303,10 @@ onMounted(() => { if (canView.value) void load() })
             <el-form-item label="正文">
               <el-input ref="bodyInput" v-model="editor.body" :disabled="!editable" type="textarea" :autosize="{ minRows: 12, maxRows: 26 }"
                 class="body-input" @focus="lastFocus = 'body'" />
+            </el-form-item>
+            <el-form-item label="重点句（选填）">
+              <el-input v-model="editor.emphasis" :disabled="!editable" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }"
+                placeholder="每行一句，从正文里复制，要一字不差；最多 5 句。审核页面会把这些句子标黄，提醒审核人重点看" />
             </el-form-item>
           </el-form>
 

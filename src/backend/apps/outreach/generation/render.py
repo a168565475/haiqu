@@ -29,6 +29,7 @@ class RenderedLetter:
     body: str
     subject_zh: str
     body_zh: str
+    emphasis: tuple[str, ...] = ()  # 重点句（填好空后的样子，一定在正文里）
 
 
 def available_languages(template_set: TemplateSet) -> list[str]:
@@ -104,5 +105,7 @@ def render_sequence(template_set: TemplateSet, *, language: str, variant: str, v
             step_number=index, day_offset=day, variant=letter.variant, subject=subject, body=body,
             subject_zh=fill_text(letter.subject_zh, zh_values) if letter.subject_zh else "",
             body_zh=fill_text(letter.body_zh, zh_values) if letter.body_zh else "",
+            emphasis=tuple(s for s in (fill_text(e, values) for e in template_rules.clean_emphasis(letter.emphasis))
+                           if s and s in " ".join(body.split())),
         ))
     return rendered

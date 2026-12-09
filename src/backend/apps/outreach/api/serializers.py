@@ -295,7 +295,7 @@ class TemplateLetterSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = TemplateLetter
-        fields = ["id", "step_number", "language_code", "variant", "subject", "body", "placeholders", "updated_at"]
+        fields = ["id", "step_number", "language_code", "variant", "subject", "body", "emphasis", "placeholders", "updated_at"]
 
     @extend_schema_field(serializers.ListField(child=serializers.CharField()))
     def get_placeholders(self, obj):
@@ -384,6 +384,7 @@ class TemplateLetterWriteSerializer(serializers.Serializer):
     variant = serializers.ChoiceField(choices=LetterVariant.choices)
     subject = serializers.CharField(max_length=250)
     body = serializers.CharField(trim_whitespace=False)
+    emphasis = serializers.ListField(child=serializers.CharField(max_length=300), required=False, default=list, max_length=10)
 
 
 class TemplateCopySerializer(serializers.Serializer):
@@ -448,16 +449,21 @@ class SequenceDraftSerializer(serializers.ModelSerializer):
     message_status_label = serializers.SerializerMethodField()
     message_id = serializers.UUIDField(source="outbound_message_id", allow_null=True)
     sent_at = serializers.SerializerMethodField()
+    emphasis = serializers.SerializerMethodField()
 
     class Meta:
         model = Draft
-        fields = ["id", "step_number", "day_offset", "subject", "body", "subject_zh", "body_zh", "review_status",
+        fields = ["id", "step_number", "day_offset", "subject", "body", "emphasis", "subject_zh", "body_zh", "review_status",
                   "scheduled_at", "message_id", "message_status", "message_status_label", "sent_at"]
 
     @extend_schema_field(serializers.IntegerField())
     def get_day_offset(self, obj):
         days = obj.sequence.template_set.day_offsets if obj.sequence.template_set_id else []
         return days[obj.step_number - 1] if obj.step_number <= len(days) else 0
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_emphasis(self, obj):
+        return obj.sequence.generation.get("emphasis", {}).get(str(obj.step_number), [])
 
     @extend_schema_field(serializers.CharField())
     def get_message_status(self, obj):

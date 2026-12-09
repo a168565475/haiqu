@@ -247,6 +247,7 @@ export interface TemplateLetter {
   variant: LetterVariantCode
   subject: string
   body: string
+  emphasis: string[]
   placeholders: string[]
   updated_at: string
 }
@@ -281,6 +282,7 @@ export interface TemplateLetterInput {
   variant: LetterVariantCode
   subject: string
   body: string
+  emphasis: string[]
 }
 
 // ---- 开发信序列（审核） ----
@@ -318,6 +320,7 @@ export interface SequenceDraft {
   day_offset: number
   subject: string
   body: string
+  emphasis: string[]
   subject_zh: string
   body_zh: string
   review_status: string

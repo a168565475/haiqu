@@ -62,6 +62,8 @@ const SuppressionListView = () => import('@/views/outreach/SuppressionListView.v
 const OutboundMessageListView = () => import('@/views/outreach/OutboundMessageListView.vue')
 const SendSettingsView = () => import('@/views/outreach/SendSettingsView.vue')
 const AiSettingsView = () => import('@/views/outreach/AiSettingsView.vue')
+const TemplateListView = () => import('@/views/outreach/TemplateListView.vue')
+const TemplateEditorView = () => import('@/views/outreach/TemplateEditorView.vue')
 const ComplaintDetailView = () => import('@/views/complaints/ComplaintDetailView.vue')
 const ReferenceDataSettingsView = () => import('@/views/settings/ReferenceDataSettingsView.vue')
 const AccessManagementView = () => import('@/views/settings/AccessManagementView.vue')
@@ -509,6 +511,18 @@ export const router = createRouter({
       name: 'outreach-suppressions',
       component: SuppressionListView,
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-suppressions', headerTitle: '禁止发送名单', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/templates',
+      name: 'outreach-templates',
+      component: TemplateListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-templates', headerTitle: '开发信模板', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/templates/:id',
+      name: 'outreach-template-editor',
+      component: TemplateEditorView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-templates', headerTitle: '编辑开发信模板', pageWidth: 'fluid' },
     },
     {
       path: '/outreach/send-settings',

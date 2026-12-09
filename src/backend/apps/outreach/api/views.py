@@ -21,8 +21,17 @@ from apps.mailer import services as mailer_services
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services
-from ..models import CompanyType, LeadCompany, LeadGrade, LeadStatus
+from .. import templates as template_rules
+from ..models import CompanyType, LeadCompany, LeadGrade, LeadStatus, TemplateSet
 from .serializers import (
+    TemplateCopySerializer,
+    TemplateLetterWriteSerializer,
+    TemplateOptionsResponseSerializer,
+    TemplateSetDetailSerializer,
+    TemplateSetListSerializer,
+    TemplateSetResponseSerializer,
+    TemplateSetUpdateSerializer,
+    TemplateSetWriteSerializer,
     AIConnectionTestResponseSerializer,
     AISettingsPageResponseSerializer,
     AISettingsPageSerializer,
@@ -292,3 +301,117 @@ class AISettingsViewSet(viewsets.GenericViewSet):
     @action(detail=False, methods=["post"], url_path="test")
     def test_connection(self, request):
         return Response({"data": ai_services.test_connection()})
+
+
+class TemplateSetViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """开发信模板：版本列表、编辑（未审定时）、审定、启用、复制为新版本。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "outreach.view_templateset",
+        "retrieve": "outreach.view_templateset",
+        "options": "outreach.view_templateset",
+        "create": "outreach.add_templateset",
+        "partial_update": "outreach.change_templateset",
+        "save_letter": "outreach.change_templateset",
+        "delete_letter": "outreach.change_templateset",
+        "copy": "outreach.add_templateset",
+        "approve": "outreach.approve_templateset",
+        "activate": "outreach.approve_templateset",
+        "deactivate": "outreach.approve_templateset",
+    }
+    lookup_value_regex = UUID_URL_REGEX
+    queryset = TemplateSet.objects.none()
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        return (TemplateSet.objects.select_related("approved_by_employee").prefetch_related("letters")
+                .order_by("-is_active", "-created_at"))
+
+    def get_serializer_class(self):
+        return TemplateSetListSerializer if self.action == "list" else TemplateSetDetailSerializer
+
+    def _detail(self, pk, response_status=status.HTTP_200_OK):
+        template_set = self.get_queryset().get(pk=pk)
+        return _versioned(TemplateSetDetailSerializer(template_set).data, template_set, response_status)
+
+    def _locked_target(self, request):
+        template_set = self.get_object()
+        require_matching_etag(request, template_set)
+        return template_set
+
+    @extend_schema(responses=TemplateSetResponseSerializer)
+    def retrieve(self, request, *args, **kwargs):
+        return self._detail(self.get_object().pk)
+
+    @extend_schema(responses=TemplateOptionsResponseSerializer)
+    @action(detail=False, methods=["get"])
+    def options(self, request):
+        return Response({"data": {
+            "placeholders": [vars(item) for item in template_rules.PLACEHOLDERS],
+            "required_language": template_rules.REQUIRED_LANGUAGE,
+            "max_steps": template_rules.MAX_STEPS,
+        }})
+
+    @extend_schema(request=TemplateSetWriteSerializer, responses=TemplateSetResponseSerializer)
+    def create(self, request):
+        serializer = TemplateSetWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        template_set = services.create_template_set(data=serializer.validated_data)
+        return self._detail(template_set.pk, status.HTTP_201_CREATED)
+
+    @extend_schema(request=TemplateSetUpdateSerializer, responses=TemplateSetResponseSerializer)
+    def partial_update(self, request, *args, **kwargs):
+        template_set = self._locked_target(request)
+        serializer = TemplateSetUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        services.update_template_set(template_set=template_set, data=serializer.validated_data)
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=TemplateLetterWriteSerializer, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"], url_path="letters")
+    def save_letter(self, request, pk=None):
+        template_set = self._locked_target(request)
+        serializer = TemplateLetterWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        services.save_template_letter(template_set=template_set, data=serializer.validated_data)
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=None, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["delete"], url_path=r"letters/(?P<letter_id>[0-9a-fA-F-]{36})")
+    def delete_letter(self, request, pk=None, letter_id=None):
+        template_set = self._locked_target(request)
+        services.delete_template_letter(template_set=template_set, letter_id=letter_id)
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=TemplateCopySerializer, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def copy(self, request, pk=None):
+        source = self.get_object()
+        serializer = TemplateCopySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        copy = services.copy_template_set(template_set=source, **serializer.validated_data)
+        return self._detail(copy.pk, status.HTTP_201_CREATED)
+
+    @extend_schema(request=None, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        template_set = self._locked_target(request)
+        services.approve_template_set(template_set=template_set, actor_employee=request.employee)
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=None, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def activate(self, request, pk=None):
+        template_set = self._locked_target(request)
+        services.activate_template_set(template_set=template_set)
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=None, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def deactivate(self, request, pk=None):
+        template_set = self._locked_target(request)
+        services.deactivate_template_set(template_set=template_set)
+        return self._detail(template_set.pk)

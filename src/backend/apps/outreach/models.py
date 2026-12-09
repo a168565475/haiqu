@@ -211,9 +211,12 @@ class TemplateSet(TimeStampedModel):
     )
     approved_at = models.DateTimeField(null=True, blank=True)
     notes = models.TextField(blank=True)
+    # 示例模板：只用于开发测试，生产环境不能审定、不能启用。
+    is_sample = models.BooleanField(default=False)
 
     class Meta:
         db_table = "outreach_template_set"
+        permissions = [("approve_templateset", "审定和启用开发信模板")]
         constraints = [
             models.UniqueConstraint(fields=["is_active"], condition=Q(is_active=True), name="outreach_template_one_active"),
         ]

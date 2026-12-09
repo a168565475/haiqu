@@ -183,3 +183,64 @@ export interface AiConnectionTest {
   input_tokens: number
   output_tokens: number
 }
+
+export type TemplateStatus = 'DRAFT' | 'APPROVED' | 'ACTIVE'
+export type LetterVariantCode = 'STANDARD' | 'EXPLORATORY'
+
+export interface TemplateSetSummary {
+  id: string
+  version: string
+  name: string
+  day_offsets: number[]
+  is_sample: boolean
+  is_active: boolean
+  status: TemplateStatus
+  languages: string[]
+  letter_count: number
+  approved_at: string | null
+  approved_by_name: string
+  updated_at: string
+}
+
+export interface TemplateLetter {
+  id: string
+  step_number: number
+  language_code: string
+  variant: LetterVariantCode
+  subject: string
+  body: string
+  placeholders: string[]
+  updated_at: string
+}
+
+export interface TemplateIssue {
+  level: 'error' | 'warning'
+  message: string
+  step_number: number | null
+  language_code: string
+  variant: string
+}
+
+export interface TemplateSetDetail extends TemplateSetSummary {
+  notes: string
+  letters: TemplateLetter[]
+  issues: TemplateIssue[]
+}
+
+export interface TemplatePlaceholder {
+  name: string
+  label: string
+  filled_by: 'ai' | 'system'
+  example: string
+  evidence_required: boolean
+}
+
+export interface TemplateOptions { placeholders: TemplatePlaceholder[]; required_language: string; max_steps: number }
+
+export interface TemplateLetterInput {
+  step_number: number
+  language_code: string
+  variant: LetterVariantCode
+  subject: string
+  body: string
+}

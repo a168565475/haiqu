@@ -31,7 +31,9 @@ OUTREACH_SEND_ENABLED=False
 
 ## M3：开发信生成（进行中，先列已知项）
 
-- 迁移：`python manage.py migrate ai_gateway`（模型设置表、模型调用记录表）。
+- 迁移：`python manage.py migrate ai_gateway`（模型设置表、模型调用记录表）；`python manage.py migrate outreach`（模板加「示例」标记和审定权限）。
+- 权限：`outreach.view_templateset` / `add_templateset` / `change_templateset`（看、建、改模板），`outreach.approve_templateset`（审定、启用、停用，只给客户指定的审定人）。
+- 正式环境不要导入示例模板；客户审定的原文在页面「获客 → 开发信模板」录入并审定、启用。
 - 环境变量：`OUTREACH_MAILBOX_FERNET_KEYS`（必填，用来加密页面上保存的 API Key 和邮箱密码；生成后不要改，轮换时把新密钥放在最前面、旧的保留在后面）。
 - Key 和型号由开发负责人在页面「获客 → AI 模型设置」里填，不需要写进服务器环境变量；也支持环境变量 `OUTREACH_LLM_PROVIDER=openai`、`OUTREACH_OPENAI_API_KEY`、`OUTREACH_OPENAI_MODEL`、`OUTREACH_OPENAI_BASE_URL`，页面上填了的项优先。
 - 权限：`ai_gateway.view_aisettings`（看）、`ai_gateway.change_aisettings`（改 Key、测试连接），只给开发负责人或管理员。

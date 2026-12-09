@@ -14,6 +14,10 @@ import type {
   OutreachQuery,
   SendSettingsInput,
   AiConnectionTest,
+  TemplateLetterInput,
+  TemplateOptions,
+  TemplateSetDetail,
+  TemplateSetSummary,
   AiSettingsInput,
   AiSettingsPage,
   SendSettingsPage,
@@ -102,6 +106,49 @@ export async function testAiConnection(): Promise<AiConnectionTest> {
   // 连通测试最多要等两次 OpenAI 请求，放宽超时。
   const response = await apiClient.post<ApiDataResponse<AiConnectionTest>>(`${base}/ai-settings/test/`, null, { timeout: 150_000 })
   return response.data.data
+}
+
+const templateUrl = (id: string) => `${base}/templates/${encodeURIComponent(id)}/`
+
+export async function fetchTemplateSets(): Promise<OutreachPage<TemplateSetSummary>> {
+  return (await apiClient.get<OutreachPage<TemplateSetSummary>>(`${base}/templates/`, { params: { page_size: 100 } })).data
+}
+
+export async function fetchTemplateOptions(): Promise<TemplateOptions> {
+  return (await apiClient.get<ApiDataResponse<TemplateOptions>>(`${base}/templates/options/`)).data.data
+}
+
+export async function fetchTemplateSet(id: string): Promise<Versioned<TemplateSetDetail>> {
+  return versioned(await apiClient.get<ApiDataResponse<TemplateSetDetail>>(templateUrl(id)))
+}
+
+export async function createTemplateSet(payload: { version: string; name: string; day_offsets: number[]; notes?: string }): Promise<Versioned<TemplateSetDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<TemplateSetDetail>>(`${base}/templates/`, payload))
+}
+
+export async function updateTemplateSet(
+  id: string, payload: { name?: string; day_offsets?: number[]; notes?: string }, etag: string,
+): Promise<Versioned<TemplateSetDetail>> {
+  return versioned(await apiClient.patch<ApiDataResponse<TemplateSetDetail>>(templateUrl(id), payload, { headers: { 'If-Match': etag } }))
+}
+
+export async function saveTemplateLetter(id: string, payload: TemplateLetterInput, etag: string): Promise<Versioned<TemplateSetDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<TemplateSetDetail>>(`${templateUrl(id)}letters/`, payload, { headers: { 'If-Match': etag } }))
+}
+
+export async function deleteTemplateLetter(id: string, letterId: string, etag: string): Promise<Versioned<TemplateSetDetail>> {
+  return versioned(await apiClient.delete<ApiDataResponse<TemplateSetDetail>>(
+    `${templateUrl(id)}letters/${encodeURIComponent(letterId)}/`, { headers: { 'If-Match': etag } }))
+}
+
+export async function templateSetAction(
+  id: string, action: 'approve' | 'activate' | 'deactivate', etag: string,
+): Promise<Versioned<TemplateSetDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<TemplateSetDetail>>(`${templateUrl(id)}${action}/`, null, { headers: { 'If-Match': etag } }))
+}
+
+export async function copyTemplateSet(id: string, version: string): Promise<Versioned<TemplateSetDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<TemplateSetDetail>>(`${templateUrl(id)}copy/`, { version }))
 }
 
 /** 把接口错误转成一句中文提示。 */

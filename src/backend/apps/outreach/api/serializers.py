@@ -4,7 +4,8 @@ from rest_framework import serializers
 from apps.core.api.concurrency import etag_for_instance
 from apps.mailer.models import Mailbox, OutboundMessage, SendSettings, Suppression
 
-from ..models import CompanyType, LeadCompany, LeadContact
+from .. import templates as template_rules
+from ..models import CompanyType, LeadCompany, LeadContact, LetterVariant, TemplateLetter, TemplateSet
 
 
 class OutreachOwnerSerializer(serializers.Serializer):
@@ -216,3 +217,123 @@ class AIConnectionTestSerializer(serializers.Serializer):
 
 class AIConnectionTestResponseSerializer(serializers.Serializer):
     data = AIConnectionTestSerializer()
+
+
+# ---- 开发信模板 ----
+class TemplateLetterSerializer(serializers.ModelSerializer):
+    placeholders = serializers.SerializerMethodField()
+
+    class Meta:
+        model = TemplateLetter
+        fields = ["id", "step_number", "language_code", "variant", "subject", "body", "placeholders", "updated_at"]
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_placeholders(self, obj):
+        return sorted(set(template_rules.placeholders_in(obj.subject) + template_rules.placeholders_in(obj.body)))
+
+
+class TemplateIssueSerializer(serializers.Serializer):
+    level = serializers.ChoiceField(choices=["error", "warning"])
+    message = serializers.CharField()
+    step_number = serializers.IntegerField(allow_null=True)
+    language_code = serializers.CharField()
+    variant = serializers.CharField()
+
+
+def _template_status(obj):
+    if obj.is_active:
+        return "ACTIVE"
+    return "APPROVED" if obj.approved_at else "DRAFT"
+
+
+class TemplateSetListSerializer(serializers.ModelSerializer):
+    status = serializers.SerializerMethodField()
+    languages = serializers.SerializerMethodField()
+    letter_count = serializers.SerializerMethodField()
+    approved_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = TemplateSet
+        fields = ["id", "version", "name", "day_offsets", "is_sample", "is_active", "status", "languages", "letter_count",
+                  "approved_at", "approved_by_name", "updated_at"]
+
+    @extend_schema_field(serializers.ChoiceField(choices=["DRAFT", "APPROVED", "ACTIVE"]))
+    def get_status(self, obj):
+        return _template_status(obj)
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_languages(self, obj):
+        return sorted({letter.language_code for letter in obj.letters.all()})
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_letter_count(self, obj):
+        return len(obj.letters.all())
+
+    @extend_schema_field(serializers.CharField())
+    def get_approved_by_name(self, obj):
+        return getattr(obj.approved_by_employee, "display_name", "") or ""
+
+
+class TemplateSetDetailSerializer(TemplateSetListSerializer):
+    letters = serializers.SerializerMethodField()
+    issues = serializers.SerializerMethodField()
+
+    class Meta(TemplateSetListSerializer.Meta):
+        fields = TemplateSetListSerializer.Meta.fields + ["notes", "letters", "issues"]
+
+    @extend_schema_field(TemplateLetterSerializer(many=True))
+    def get_letters(self, obj):
+        letters = sorted(obj.letters.all(), key=lambda l: (l.step_number, l.language_code != "en", l.language_code, l.variant))
+        return TemplateLetterSerializer(letters, many=True).data
+
+    @extend_schema_field(TemplateIssueSerializer(many=True))
+    def get_issues(self, obj):
+        return [issue.as_dict() for issue in template_rules.check_template_set(obj, list(obj.letters.all()))]
+
+
+class TemplateSetResponseSerializer(serializers.Serializer):
+    data = TemplateSetDetailSerializer()
+
+
+class TemplateSetWriteSerializer(serializers.Serializer):
+    version = serializers.CharField(max_length=50)
+    name = serializers.CharField(max_length=150)
+    day_offsets = serializers.ListField(child=serializers.IntegerField(min_value=0), min_length=1, max_length=5)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class TemplateSetUpdateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=150, required=False)
+    day_offsets = serializers.ListField(child=serializers.IntegerField(min_value=0), min_length=1, max_length=5, required=False)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class TemplateLetterWriteSerializer(serializers.Serializer):
+    step_number = serializers.IntegerField(min_value=1, max_value=5)
+    language_code = serializers.CharField(max_length=20)
+    variant = serializers.ChoiceField(choices=LetterVariant.choices)
+    subject = serializers.CharField(max_length=250)
+    body = serializers.CharField(trim_whitespace=False)
+
+
+class TemplateCopySerializer(serializers.Serializer):
+    version = serializers.CharField(max_length=50)
+    name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+
+
+class TemplatePlaceholderSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    label = serializers.CharField()
+    filled_by = serializers.ChoiceField(choices=["ai", "system"])
+    example = serializers.CharField()
+    evidence_required = serializers.BooleanField()
+
+
+class TemplateOptionsSerializer(serializers.Serializer):
+    placeholders = TemplatePlaceholderSerializer(many=True)
+    required_language = serializers.CharField()
+    max_steps = serializers.IntegerField()
+
+
+class TemplateOptionsResponseSerializer(serializers.Serializer):
+    data = TemplateOptionsSerializer()

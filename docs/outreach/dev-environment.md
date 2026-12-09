@@ -4,7 +4,7 @@
 
 - 代码：`/Users/yuyun/Workspace/Project/erp-outreach`（ERP 仓库的 git worktree，分支 `feature/outreach`）。原 ERP 目录不受影响。
 - 后端：一个额外的 Django 进程，`http://127.0.0.1:8010`，用 ERP 现有镜像 `haiqu-erp-mac-backend:latest`。
-- 数据库与 Redis：复用正在运行的 `haiqu-erp-mac` 容器，不新增容器。
+- 数据库与 Redis：复用正在运行的 `haiqu-erp-mac` 容器，不新增容器。数据库使用同一 PostgreSQL 里的独立库 `haiqu_outreach_dev`（D9），不连 `haiqu_erp`。
 - 不启动前端、不启动生产同步工具。
 
 ## 本机 compose 文件
@@ -21,6 +21,7 @@ services:
       - ../erp/.env
     environment:
       DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
+      POSTGRES_DB: "haiqu_outreach_dev"
       POSTGRES_TEST_DB: "test_haiqu_outreach"
       OUTREACH_SEND_ENABLED: "False"
       OUTREACH_ENVIRONMENT: "development"
@@ -44,5 +45,6 @@ ERP 的 `application`、`storage` 网络是 internal（不能发布端口、不�
 
 ## 已知限制
 
-- 共享库 `haiqu_erp` 的迁移历史来自 Codex 当前分支（如 `finance.0017` 已执行而其依赖 `procurement.0037` 在本分支视角下未执行），Django 拒绝在其上执行 `migrate` / `makemigrations`（`InconsistentMigrationHistory`）。从 M1 起需要按 D9 使用独立开发数据库。
+- 共享库 `haiqu_erp` 的迁移历史来自 Codex 当前分支（如 `finance.0017` 已执行而其依赖 `procurement.0037` 在本分支视角下未执行），Django 拒绝在其上执行 `migrate` / `makemigrations`（`InconsistentMigrationHistory`）。因此按 D9 改用独立开发库 `haiqu_outreach_dev`。
+- 修改 compose 环境变量会重建容器，正在容器内运行的测试会被中断；跑长测试期间不要重启。
 - 测试会在同一 PostgreSQL 里创建测试库，务必用 `POSTGRES_TEST_DB` 指定独立名字，避免与 Codex 同时跑测试时冲突。

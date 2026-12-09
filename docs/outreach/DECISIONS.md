@@ -12,5 +12,5 @@
 | D6 | 2026-12-08 | 不复用旧 CRM 中「大宗师」Skill 和提示词原文，直至甲方确认授权 | 版权不明 | 已确认 |
 | D7 | 2026-12-09 | 获客模块自建公司/联系人/退订/发件箱等表，不依赖 ERP 的 customers、inquiries、crm、email_accounts；公司保留可选的「关联 ERP 客户」字段 | 甲方表示不使用 ERP 客户管理和询盘；避免被这些模块的改动或删除影响 | 已确认 |
 | D8 | 2026-12-09 | 不引入 Celery；后台任务用管理命令 `run_outreach_worker --watch` + 数据库租约 | ERP 规则不允许改技术栈；与 codex_connection 现有写法一致 | 已确认 |
-| D9 | 2026-12-09 | 开发数据库：在现有 PostgreSQL 容器里新建一个独立数据库（如 `haiqu_outreach_dev`），用本分支全量迁移初始化；不新增容器 | 共享库 `haiqu_erp` 的迁移历史来自 Codex 的进行中分支，与本分支不一致，Django 拒绝在其上执行迁移（InconsistentMigrationHistory） | 待确认 |
+| D9 | 2026-12-09 | 开发数据库：在现有 PostgreSQL 容器里新建独立数据库 `haiqu_outreach_dev`，用本分支全量迁移初始化；不新增容器 | 共享库 `haiqu_erp` 的迁移历史来自 Codex 的进行中分支，与本分支不一致，Django 拒绝在其上执行迁移（InconsistentMigrationHistory） | 已确认 |
 | D10 | 2026-12-09 | 主力模型供应商 | 取决于甲方预算与合规 | 待确认 |

@@ -1,0 +1,38 @@
+"""外发安全闸门：所有发信必须先经过 ``check_outbound_allowed``。
+
+规则：
+- 非生产环境（development / test）只允许连接 ``OUTREACH_DEV_SMTP_HOSTS`` 里的主机
+  （本机 Mailpit 等），与开关无关；
+- 生产环境必须显式打开 ``OUTREACH_SEND_ENABLED`` 才能发信。
+"""
+from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
+
+ENVIRONMENTS = ("development", "test", "production")
+
+
+class OutboundBlocked(Exception):
+    def __init__(self, code: str, message: str = ""):
+        super().__init__(message or code)
+        self.code = code
+
+
+def outreach_environment() -> str:
+    env = settings.OUTREACH_ENVIRONMENT
+    if env not in ENVIRONMENTS:
+        raise ImproperlyConfigured(f"OUTREACH_ENVIRONMENT 必须是 {ENVIRONMENTS} 之一，当前为 {env!r}。")
+    return env
+
+
+def check_outbound_allowed(smtp_host: str) -> None:
+    host = (smtp_host or "").strip().lower()
+    if outreach_environment() != "production":
+        allowed = {item.strip().lower() for item in settings.OUTREACH_DEV_SMTP_HOSTS}
+        if host not in allowed:
+            raise OutboundBlocked(
+                "DEV_SMTP_HOST_NOT_ALLOWED",
+                f"非生产环境只能发到 {sorted(allowed)}，拒绝连接 {host!r}。",
+            )
+        return
+    if not settings.OUTREACH_SEND_ENABLED:
+        raise OutboundBlocked("SEND_DISABLED", "生产环境外发开关 OUTREACH_SEND_ENABLED 未打开。")

@@ -76,6 +76,9 @@ INSTALLED_APPS = [
     "apps.attendance",
     "apps.finance",
     "apps.codex_connection",
+    "apps.ai_gateway",
+    "apps.mailer",
+    "apps.outreach",
 ]
 
 # 只连接专属运行服务，不向 ERP 环境导入 Codex 认证文件或代理配置。
@@ -293,3 +296,16 @@ DEV_AUTO_LOGIN_ALLOWED_HOSTS = env_list(
     "DEV_AUTO_LOGIN_ALLOWED_HOSTS",
     "localhost,127.0.0.1,[::1]",
 )
+
+# 获客开发信模块（apps.outreach / apps.mailer / apps.ai_gateway）。
+# 环境：development / test / production；非生产环境只能发信到 OUTREACH_DEV_SMTP_HOSTS。
+OUTREACH_ENVIRONMENT = os.getenv("OUTREACH_ENVIRONMENT", "development").strip().lower()
+# 生产外发总开关，默认关闭。
+OUTREACH_SEND_ENABLED = env_bool("OUTREACH_SEND_ENABLED", False)
+OUTREACH_DEV_SMTP_HOSTS = env_list("OUTREACH_DEV_SMTP_HOSTS", "mailpit,localhost,127.0.0.1")
+# 外部服务实现：fake 为不联网的假实现，真实实现按阶段加入。
+OUTREACH_LLM_PROVIDER = os.getenv("OUTREACH_LLM_PROVIDER", "fake").strip().lower()
+OUTREACH_KB_PROVIDER = os.getenv("OUTREACH_KB_PROVIDER", "fake").strip().lower()
+OUTREACH_MAIL_TRANSPORT = os.getenv("OUTREACH_MAIL_TRANSPORT", "fake").strip().lower()
+OUTREACH_SEARCH_PROVIDER = os.getenv("OUTREACH_SEARCH_PROVIDER", "fake").strip().lower()
+OUTREACH_PAGE_FETCHER = os.getenv("OUTREACH_PAGE_FETCHER", "fake").strip().lower()

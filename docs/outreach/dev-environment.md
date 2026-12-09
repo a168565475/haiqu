@@ -1,0 +1,48 @@
+# 获客模块本机开发环境
+
+## 组成
+
+- 代码：`/Users/yuyun/Workspace/Project/erp-outreach`（ERP 仓库的 git worktree，分支 `feature/outreach`）。原 ERP 目录不受影响。
+- 后端：一个额外的 Django 进程，`http://127.0.0.1:8010`，用 ERP 现有镜像 `haiqu-erp-mac-backend:latest`。
+- 数据库与 Redis：复用正在运行的 `haiqu-erp-mac` 容器，不新增容器。
+- 不启动前端、不启动生产同步工具。
+
+## 本机 compose 文件
+
+`compose.outreach.local.yml` 放在 worktree 根目录，已加入 git 本地忽略（含本机路径）：
+
+```yaml
+name: haiqu-outreach
+services:
+  outreach-backend:
+    image: haiqu-erp-mac-backend:latest
+    init: true
+    env_file:
+      - ../erp/.env
+    environment:
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
+      POSTGRES_TEST_DB: "test_haiqu_outreach"
+      OUTREACH_SEND_ENABLED: "False"
+      OUTREACH_ENVIRONMENT: "development"
+      OUTREACH_LLM_PROVIDER: "fake"
+      OUTREACH_KB_PROVIDER: "fake"
+    ports:
+      - "127.0.0.1:8010:8000"
+    volumes:
+      - type: bind
+        source: ./src/backend
+        target: /app
+    command: ["sh", "-c", "python wait_for_services.py && python manage.py runserver 0.0.0.0:8000"]
+    networks: [application, storage, outreach]
+networks:
+  outreach: {}
+  application: {external: true, name: haiqu-erp-mac_application}
+  storage: {external: true, name: haiqu-erp-mac_storage}
+```
+
+ERP 的 `application`、`storage` 网络是 internal（不能发布端口、不能出网），所以另加普通网络 `outreach`。
+
+## 已知限制
+
+- 共享库 `haiqu_erp` 的迁移历史来自 Codex 当前分支（如 `finance.0017` 已执行而其依赖 `procurement.0037` 在本分支视角下未执行），Django 拒绝在其上执行 `migrate` / `makemigrations`（`InconsistentMigrationHistory`）。从 M1 起需要按 D9 使用独立开发数据库。
+- 测试会在同一 PostgreSQL 里创建测试库，务必用 `POSTGRES_TEST_DB` 指定独立名字，避免与 Codex 同时跑测试时冲突。

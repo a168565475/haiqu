@@ -1,0 +1,23 @@
+# 获客模块部署说明（给负责部署的一方）
+
+每个阶段合并进发布分支后，随 ERP 正常发布，并额外执行下面的步骤。
+
+## M0（当前）
+
+M0 没有数据表、没有页面、没有后台任务需要常驻，**随发布上线不需要任何额外操作**，也不会改变现有功能。
+
+需要在服务器环境变量文件中显式写入（缺省值也安全，但建议写明）：
+
+```
+OUTREACH_ENVIRONMENT=production
+OUTREACH_SEND_ENABLED=False
+```
+
+上线后执行 `python manage.py check`，预期会看到 `outreach.W002`（生产仍在使用假实现）——这是提醒，不影响运行，等 M2/M3 配置真实服务后消失。
+
+## 后续阶段（届时补充具体内容）
+
+- **迁移只针对获客模块**：`python manage.py migrate ai_gateway`、`migrate mailer`、`migrate outreach`，不要借机执行其他模块未审核的迁移。
+- **常驻 worker**（M2 起）：在服务器 compose 中增加一个服务，命令 `python manage.py run_outreach_worker --watch --interval 5`，镜像与 backend 相同。
+- **环境变量**（M2/M3 起）：邮箱密码加密密钥、模型 API Key、知识库地址与 Token 等，届时列出。
+- **外发开关**：`OUTREACH_SEND_ENABLED=True` 只在甲方确认切换日期后打开。

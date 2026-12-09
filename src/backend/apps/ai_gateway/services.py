@@ -1,91 +1,219 @@
-"""模型设置：解析当前生效的配置、页面保存、连通测试。Key 明文只在内存里出现。"""
-from dataclasses import dataclass
+"""模型设置：当前生效的配置、多个 Key（按顺序用、自动切换）、页面保存、连通测试、用量与花费估算。
+
+Key 明文只在内存里出现，不写日志、不从接口返回。
+"""
+from dataclasses import dataclass, field
+from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Min, Sum
+from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
+from rest_framework.exceptions import ValidationError
 
 from apps.mailer.credentials import CredentialError, decrypt_password, encrypt_password
 
 from .llm.base import LLMError, LLMRequest
-from .models import AISettings, LLMProvider
+from .models import AIKey, AISettings, LLMCallLog, LLMProvider
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh"]
+# 这些错误说明这个 Key 本身不能用了，换下一个 Key 再试；其他错误（网络、请求格式）换 Key 也没用。
+SWITCH_KEY_ERRORS = {"QUOTA_EXCEEDED", "AUTH_FAILED", "KEY_DECRYPT_FAILED"}
+MILLION = Decimal(1_000_000)
+
+
+@dataclass(frozen=True)
+class KeyChoice:
+    key: AIKey | None  # None = 服务器环境变量里的 Key
+    secret: str = field(repr=False)
 
 
 @dataclass(frozen=True)
 class LLMConfig:
     provider: str
-    api_key: str
+    keys: list[KeyChoice]
     model: str
     base_url: str
-    key_source: str  # page / env / ""
+    reasoning_effort: str
+    input_price_per_m: Decimal | None
+    output_price_per_m: Decimal | None
+
+    @property
+    def api_key(self) -> str:
+        return self.keys[0].secret if self.keys else ""
 
 
 @sensitive_variables()
-def current_config(config: AISettings | None = None) -> LLMConfig:
-    """页面上填了的用页面的，没填的用环境变量。"""
+def _decrypt(key: AIKey) -> str:
+    try:
+        return decrypt_password(key.api_key_encrypted)
+    except CredentialError:
+        return ""
+
+
+@sensitive_variables()
+def current_config(config: AISettings | None = None, only_key: AIKey | None = None) -> LLMConfig:
+    """页面上填了的用页面的，没填的用环境变量。Key：页面上启用的按顺序；一个都没有时用环境变量里的。"""
     config = config or AISettings.load()
-    api_key, key_source = "", ""
-    if config.openai_api_key_encrypted:
-        try:
-            api_key, key_source = decrypt_password(config.openai_api_key_encrypted), "page"
-        except CredentialError as exc:
-            raise LLMError("KEY_DECRYPT_FAILED", "保存的 API Key 无法解密：服务器加密密钥变了，请在页面上重新填一次。") from exc
-    elif settings.OUTREACH_OPENAI_API_KEY:
-        api_key, key_source = settings.OUTREACH_OPENAI_API_KEY, "env"
+    if only_key is not None:
+        keys = [KeyChoice(only_key, _decrypt(only_key))]
+    else:
+        keys = [KeyChoice(key, _decrypt(key)) for key in AIKey.objects.filter(is_active=True)]
+        if not keys and settings.OUTREACH_OPENAI_API_KEY:
+            keys = [KeyChoice(None, settings.OUTREACH_OPENAI_API_KEY)]
     return LLMConfig(
         provider=config.provider or settings.OUTREACH_LLM_PROVIDER,
-        api_key=api_key,
+        keys=keys,
         model=config.openai_model or settings.OUTREACH_OPENAI_MODEL,
         base_url=config.openai_base_url or settings.OUTREACH_OPENAI_BASE_URL or DEFAULT_OPENAI_BASE_URL,
-        key_source=key_source,
+        reasoning_effort=config.reasoning_effort,
+        input_price_per_m=config.input_price_per_m,
+        output_price_per_m=config.output_price_per_m,
     )
+
+
+def estimate_cost(config: LLMConfig, input_tokens: int, output_tokens: int) -> Decimal | None:
+    if config.input_price_per_m is None or config.output_price_per_m is None:
+        return None
+    return (Decimal(input_tokens) * config.input_price_per_m + Decimal(output_tokens) * config.output_price_per_m) / MILLION
 
 
 def key_hint(api_key: str) -> str:
     return f"{api_key[:3]}…{api_key[-4:]}" if len(api_key) > 10 else "已填写"
 
 
-@sensitive_variables("api_key")
+# ── 设置 ──
+
+
 @transaction.atomic
 def update_ai_settings(*, data: dict, employee=None) -> AISettings:
     config = AISettings.objects.select_for_update().get(pk=AISettings.load().pk)
-    for field in ("provider", "openai_model", "openai_base_url"):
-        if field in data:
-            setattr(config, field, (data[field] or "").strip())
-    if data.get("clear_api_key"):
-        config.openai_api_key_encrypted, config.openai_api_key_hint = "", ""
-    api_key = (data.get("api_key") or "").strip()
-    if api_key:
-        config.openai_api_key_encrypted = encrypt_password(api_key)
-        config.openai_api_key_hint = key_hint(api_key)
+    for name in ("provider", "openai_model", "openai_base_url", "reasoning_effort"):
+        if name in data:
+            setattr(config, name, (data[name] or "").strip())
+    for name in ("input_price_per_m", "output_price_per_m"):
+        if name in data:
+            setattr(config, name, data[name])
     config.updated_by_employee = employee
     config.save()
     return config
 
 
-def test_connection(config: AISettings | None = None) -> dict:
-    """列出账号可用型号；已选型号时再发一句不含客户资料的测试。失败不抛异常，返回原因。"""
+# ── Key ──
+
+
+@sensitive_variables("api_key")
+@transaction.atomic
+def create_key(*, name: str, api_key: str, employee=None) -> AIKey:
+    api_key = api_key.strip()
+    try:
+        encrypted = encrypt_password(api_key)
+    except CredentialError:
+        raise ValidationError({"api_key": ["服务器没有配置加密密钥（OUTREACH_MAILBOX_FERNET_KEYS），暂时不能保存 Key。"]}) from None
+    last = AIKey.objects.select_for_update().order_by("-priority").first()
+    return AIKey.objects.create(
+        name=name.strip() or "Key", api_key_encrypted=encrypted, api_key_hint=key_hint(api_key),
+        priority=(last.priority + 1) if last else 0, created_by_employee=employee,
+    )
+
+
+@sensitive_variables("api_key")
+@transaction.atomic
+def update_key(*, key: AIKey, data: dict) -> AIKey:
+    key = AIKey.objects.select_for_update().get(pk=key.pk)
+    if "name" in data:
+        key.name = data["name"].strip() or key.name
+    if "is_active" in data:
+        key.is_active = data["is_active"]
+    api_key = (data.get("api_key") or "").strip()
+    if api_key:
+        try:
+            key.api_key_encrypted = encrypt_password(api_key)
+        except CredentialError:
+            raise ValidationError({"api_key": ["服务器没有配置加密密钥，暂时不能保存 Key。"]}) from None
+        key.api_key_hint = key_hint(api_key)
+        key.last_error_code, key.last_error_at = "", None
+    if "balance_usd" in data:
+        key.balance_usd = data["balance_usd"]
+        key.balance_recorded_at = timezone.now() if data["balance_usd"] is not None else None
+    if data.get("make_primary"):
+        first = AIKey.objects.select_for_update().exclude(pk=key.pk).aggregate(m=Min("priority"))["m"]
+        key.priority = (first - 1) if first is not None else 0
+    key.save()
+    return key
+
+
+@transaction.atomic
+def delete_key(*, key: AIKey) -> None:
+    AIKey.objects.select_for_update().filter(pk=key.pk).delete()
+
+
+def _mark_key(choice: KeyChoice, *, error_code: str = ""):
+    if choice.key is None:
+        return
+    now = timezone.now()
+    if error_code:
+        AIKey.objects.filter(pk=choice.key.pk).update(last_error_code=error_code[:50], last_error_at=now)
+    else:
+        AIKey.objects.filter(pk=choice.key.pk).update(last_used_at=now, last_error_code="", last_error_at=None)
+
+
+def key_usage(key: AIKey) -> dict:
+    calls = LLMCallLog.objects.filter(api_key=key)
+    totals = calls.aggregate(i=Sum("input_tokens"), o=Sum("output_tokens"), c=Sum("cost_usd"))
+    since_month = timezone.now() - timezone.timedelta(days=30)
+    result = {
+        "calls_30d": calls.filter(created_at__gte=since_month).count(),
+        "input_tokens": totals["i"] or 0,
+        "output_tokens": totals["o"] or 0,
+        "cost_usd": totals["c"],
+        "spent_since_balance": None,
+        "remaining_usd": None,
+    }
+    if key.balance_usd is not None and key.balance_recorded_at:
+        spent = calls.filter(created_at__gte=key.balance_recorded_at).aggregate(c=Sum("cost_usd"))["c"] or Decimal(0)
+        result["spent_since_balance"] = spent
+        result["remaining_usd"] = key.balance_usd - spent
+    return result
+
+
+# ── 连通测试 ──
+
+
+def test_connection(config: AISettings | None = None, only_key: AIKey | None = None) -> dict:
+    """列出可用型号；已选型号时再发一句不含客户资料的测试。失败不抛异常，返回原因。"""
     from .llm.openai import OpenAIClient
-    from .registry import LoggedLLMClient
+    from .registry import FailoverOpenAIClient
 
     result = {"ok": False, "models": [], "error_code": "", "error": "", "reply": "", "model": "",
-              "latency_ms": 0, "input_tokens": 0, "output_tokens": 0}
+              "latency_ms": 0, "input_tokens": 0, "output_tokens": 0, "key_name": ""}
     try:
-        resolved = current_config(config)
+        resolved = current_config(config, only_key)
         if resolved.provider != LLMProvider.OPENAI:
             raise LLMError("NOT_OPENAI", "当前用的不是 OpenAI，请先把「模型供应商」选成 OpenAI 并保存。")
-        client = OpenAIClient(api_key=resolved.api_key or "", model=resolved.model or "unset", base_url=resolved.base_url)
-        result["models"] = client.list_models()
+        if not resolved.keys:
+            raise LLMError("NOT_CONFIGURED", "还没有可用的 API Key：请先添加一个 Key 并启用。")
+        if not resolved.keys[0].secret:
+            raise LLMError("KEY_DECRYPT_FAILED", "这个 Key 无法解密：服务器加密密钥变了，请重新填一次。")
+        lister = OpenAIClient(api_key=resolved.keys[0].secret, model=resolved.model or "unset", base_url=resolved.base_url)
+        try:
+            result["models"] = lister.list_models()
+        except LLMError as exc:
+            if only_key is not None:
+                _mark_key(resolved.keys[0], error_code=exc.code)
+            raise
         if not resolved.model:
             raise LLMError("MODEL_NOT_SET", "Key 可用。请从下拉框选一个型号保存后再测试。")
-        response = LoggedLLMClient(client, "openai").complete_json(LLMRequest(
+        client = FailoverOpenAIClient(resolved)
+        response = client.complete_json(LLMRequest(
             task="connection_check", system="You are a connectivity test. Reply in JSON.",
-            user="Say hello in one short sentence.", prompt_version="check-1", max_tokens=200,
+            user="Say hello in one short sentence.", prompt_version="check-1", max_tokens=400,
             schema={"type": "object", "properties": {"greeting": {"type": "string"}},
                     "required": ["greeting"], "additionalProperties": False},
         ))
+        result["key_name"] = client.used_key.name if client.used_key else "服务器环境变量"
     except LLMError as exc:
         result.update(error_code=exc.code, error=str(exc))
         return result

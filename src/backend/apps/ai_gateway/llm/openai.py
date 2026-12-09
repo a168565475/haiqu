@@ -30,11 +30,12 @@ def _error_code_from_body(body: bytes) -> tuple[str, str]:
 
 class OpenAIClient:
     def __init__(self, *, api_key: str | None = None, model: str | None = None, base_url: str | None = None,
-                 timeout: float | None = None, sleep=time.sleep):
+                 timeout: float | None = None, reasoning_effort: str = "", sleep=time.sleep):
         self.api_key = api_key if api_key is not None else settings.OUTREACH_OPENAI_API_KEY
         self.model_name = model if model is not None else settings.OUTREACH_OPENAI_MODEL
         self.base_url = (base_url or settings.OUTREACH_OPENAI_BASE_URL).rstrip("/")
         self.timeout = timeout or settings.OUTREACH_OPENAI_TIMEOUT
+        self.reasoning_effort = (reasoning_effort or "").strip()
         self._sleep = sleep
         if not self.api_key:
             raise LLMError("NOT_CONFIGURED", "还没有填 API Key：请在「获客 → AI 模型设置」里粘贴 OpenAI 的 Key。")
@@ -61,6 +62,8 @@ class OpenAIClient:
                     raise LLMError("AUTH_FAILED", "OpenAI API Key 无效或已被停用。") from None
                 if exc.code == 404:
                     raise LLMError("MODEL_NOT_FOUND", f"模型 {self.model_name!r} 不存在或当前账号不能用：{message}") from None
+                if exc.code == 400 and "reasoning" in (code + message).lower():
+                    raise LLMError("REASONING_UNSUPPORTED", f"这个型号不支持当前的推理强度设置：{message}") from None
                 if exc.code not in TEMPORARY_STATUS:
                     raise LLMError(f"HTTP_{exc.code}", message or f"OpenAI 返回 {exc.code}") from None
                 last_error = LLMError(f"HTTP_{exc.code}", message or f"OpenAI 返回 {exc.code}")
@@ -99,6 +102,8 @@ class OpenAIClient:
             },
             "max_completion_tokens": request.max_tokens,
         }
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
         started = time.monotonic()
         body = self._post("/chat/completions", payload)
         latency_ms = int((time.monotonic() - started) * 1000)

@@ -151,25 +151,61 @@ export type LlmProvider = 'openai' | 'fake'
 export interface AiSettings {
   provider: LlmProvider | string
   provider_source: 'page' | 'env'
-  api_key_set: boolean
-  api_key_hint: string
-  api_key_source: 'page' | 'env' | ''
   openai_model: string
   openai_base_url: string
+  reasoning_effort: string
+  input_price_per_m: number | null
+  output_price_per_m: number | null
+  env_key_available: boolean
   updated_at: string | null
   updated_by_name: string
 }
 
-export interface AiUsage { calls: number; failed: number; input_tokens: number; output_tokens: number }
+export interface AiKey {
+  id: string
+  name: string
+  hint: string
+  is_active: boolean
+  priority: number
+  last_used_at: string | null
+  last_error_code: string
+  last_error_at: string | null
+  calls_30d: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number | null
+  balance_usd: number | null
+  balance_recorded_at: string | null
+  spent_since_balance: number | null
+  remaining_usd: number | null
+  version: string
+}
 
-export interface AiSettingsPage { settings: AiSettings; usage_today: AiUsage; usage_30d: AiUsage }
+export interface AiUsage { calls: number; failed: number; input_tokens: number; output_tokens: number; cost_usd: number | null }
+
+export interface AiSettingsPage {
+  settings: AiSettings
+  keys: AiKey[]
+  reasoning_choices: string[]
+  usage_today: AiUsage
+  usage_30d: AiUsage
+}
 
 export interface AiSettingsInput {
   provider?: LlmProvider
   openai_model?: string
   openai_base_url?: string
+  reasoning_effort?: string
+  input_price_per_m?: number | null
+  output_price_per_m?: number | null
+}
+
+export interface AiKeyInput {
+  name?: string
+  is_active?: boolean
   api_key?: string
-  clear_api_key?: boolean
+  balance_usd?: number | null
+  make_primary?: boolean
 }
 
 export interface AiConnectionTest {
@@ -179,6 +215,7 @@ export interface AiConnectionTest {
   error: string
   reply: string
   model: string
+  key_name: string
   latency_ms: number
   input_tokens: number
   output_tokens: number

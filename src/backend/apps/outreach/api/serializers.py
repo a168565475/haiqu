@@ -156,16 +156,41 @@ class MailboxUpdateSerializer(serializers.Serializer):
 
 
 # ---- AI 模型设置 ----
+REASONING_CHOICES = ["", "none", "minimal", "low", "medium", "high", "xhigh"]
+PRICE_FIELD = dict(max_digits=10, decimal_places=4, min_value=0, allow_null=True, required=False)
+
+
 class AISettingsReadSerializer(serializers.Serializer):
     provider = serializers.CharField()
     provider_source = serializers.ChoiceField(choices=["page", "env"])
-    api_key_set = serializers.BooleanField()
-    api_key_hint = serializers.CharField()
-    api_key_source = serializers.ChoiceField(choices=["page", "env", ""])
     openai_model = serializers.CharField()
     openai_base_url = serializers.CharField()
+    reasoning_effort = serializers.CharField()
+    input_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
+    output_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
+    env_key_available = serializers.BooleanField()
     updated_at = serializers.DateTimeField(allow_null=True)
     updated_by_name = serializers.CharField()
+
+
+class AIKeySerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    hint = serializers.CharField()
+    is_active = serializers.BooleanField()
+    priority = serializers.IntegerField()
+    last_used_at = serializers.DateTimeField(allow_null=True)
+    last_error_code = serializers.CharField()
+    last_error_at = serializers.DateTimeField(allow_null=True)
+    calls_30d = serializers.IntegerField()
+    input_tokens = serializers.IntegerField()
+    output_tokens = serializers.IntegerField()
+    cost_usd = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
+    balance_usd = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
+    balance_recorded_at = serializers.DateTimeField(allow_null=True)
+    spent_since_balance = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
+    remaining_usd = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
+    version = serializers.CharField()
 
 
 class AIUsageSerializer(serializers.Serializer):
@@ -173,10 +198,13 @@ class AIUsageSerializer(serializers.Serializer):
     failed = serializers.IntegerField()
     input_tokens = serializers.IntegerField()
     output_tokens = serializers.IntegerField()
+    cost_usd = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
 
 
 class AISettingsPageSerializer(serializers.Serializer):
     settings = AISettingsReadSerializer()
+    keys = AIKeySerializer(many=True)
+    reasoning_choices = serializers.ListField(child=serializers.CharField())
     usage_today = AIUsageSerializer()
     usage_30d = AIUsageSerializer()
 
@@ -189,18 +217,43 @@ class AISettingsUpdateSerializer(serializers.Serializer):
     provider = serializers.ChoiceField(choices=["fake", "openai", ""], required=False)
     openai_model = serializers.CharField(max_length=100, required=False, allow_blank=True)
     openai_base_url = serializers.URLField(max_length=250, required=False, allow_blank=True)
-    api_key = serializers.CharField(max_length=500, required=False, allow_blank=True, write_only=True, trim_whitespace=True)
-    clear_api_key = serializers.BooleanField(required=False)
-
-    def validate_api_key(self, value):
-        if value and (len(value) < 20 or any(ch.isspace() for ch in value)):
-            raise serializers.ValidationError("API Key 格式不对，请完整复制 OpenAI 后台给的 Key。")
-        return value
+    reasoning_effort = serializers.ChoiceField(choices=REASONING_CHOICES, required=False, allow_blank=True)
+    input_price_per_m = serializers.DecimalField(**PRICE_FIELD)
+    output_price_per_m = serializers.DecimalField(**PRICE_FIELD)
 
     def validate_openai_base_url(self, value):
         if value and not value.startswith("https://"):
             raise serializers.ValidationError("接口地址必须是 https。")
         return value
+
+
+def _validate_api_key(value):
+    if value and (len(value) < 20 or any(ch.isspace() for ch in value)):
+        raise serializers.ValidationError("API Key 格式不对，请完整复制 OpenAI 后台给的 Key。")
+    return value
+
+
+class AIKeyCreateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100)
+    api_key = serializers.CharField(max_length=500, write_only=True)
+
+    def validate_api_key(self, value):
+        return _validate_api_key(value)
+
+
+class AIKeyUpdateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100, required=False)
+    is_active = serializers.BooleanField(required=False)
+    api_key = serializers.CharField(max_length=500, required=False, allow_blank=True, write_only=True)
+    balance_usd = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0, allow_null=True, required=False)
+    make_primary = serializers.BooleanField(required=False)
+
+    def validate_api_key(self, value):
+        return _validate_api_key(value)
+
+
+class AIConnectionTestRequestSerializer(serializers.Serializer):
+    key_id = serializers.UUIDField(required=False, allow_null=True)
 
 
 class AIConnectionTestSerializer(serializers.Serializer):
@@ -210,6 +263,7 @@ class AIConnectionTestSerializer(serializers.Serializer):
     error = serializers.CharField()
     reply = serializers.CharField()
     model = serializers.CharField()
+    key_name = serializers.CharField()
     latency_ms = serializers.IntegerField()
     input_tokens = serializers.IntegerField()
     output_tokens = serializers.IntegerField()

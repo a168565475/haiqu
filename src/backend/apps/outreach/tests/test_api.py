@@ -189,43 +189,75 @@ class AISettingsApiTests(APITestCase):
         self.headers = {"HTTP_X_CSRFTOKEN": token.value} if token else {}
         self.url = "/api/v1/outreach/ai-settings/"
 
-    def patch(self, data):
+    def page(self):
+        return self.client.get(self.url).json()["data"]
+
+    def patch_settings(self, data):
         etag = self.client.get(self.url)["ETag"]
         return self.client.patch(f"{self.url}settings/", data, format="json", HTTP_IF_MATCH=etag, **self.headers)
 
-    def test_key_is_write_only_and_encrypted(self):
-        from apps.ai_gateway.models import AISettings
+    def add_key(self, name, key):
+        return self.client.post(f"{self.url}keys/", {"name": name, "api_key": key}, format="json", **self.headers)
+
+    def key_row(self, name):
+        return next(row for row in self.page()["keys"] if row["name"] == name)
+
+    def patch_key(self, name, data):
+        row = self.key_row(name)
+        return self.client.patch(f"{self.url}keys/{row['id']}/", data, format="json", HTTP_IF_MATCH=row["version"], **self.headers)
+
+    def test_keys_are_write_only_encrypted_and_ordered(self):
+        from apps.ai_gateway.models import AIKey
         from apps.ai_gateway.services import current_config
-        key = "sk-proj-abcdefghijklmnopqrstuvwxyz1234"
+        first, second = "sk-proj-aaaaaaaaaaaaaaaaaaaaaaaa1111", "sk-proj-bbbbbbbbbbbbbbbbbbbbbbbb2222"
         with self.settings(OUTREACH_MAILBOX_FERNET_KEYS=[TEST_FERNET]):
-            response = self.patch({"provider": "openai", "api_key": key, "openai_model": "gpt-test"})
-            self.assertEqual(response.status_code, 200, response.content)
-            body = response.content.decode()
-            self.assertNotIn(key, body)
-            data = response.json()["data"]["settings"]
-            self.assertEqual((data["provider"], data["api_key_set"], data["api_key_source"], data["openai_model"]),
-                             ("openai", True, "page", "gpt-test"))
-            self.assertEqual(data["api_key_hint"], "sk-…1234")
-            self.assertEqual(data["updated_by_name"], "模型设置员工")
-            stored = AISettings.load()
-            self.assertNotIn(key, stored.openai_api_key_encrypted)
-            self.assertEqual(current_config().api_key, key)
-            # 只改型号不会清掉 Key；换 Key 立即生效；清除后退回环境变量
-            self.patch({"openai_model": "gpt-other"})
-            self.assertEqual(current_config().api_key, key)
-            self.patch({"api_key": "sk-proj-zzzzzzzzzzzzzzzzzzzzzzzz9999"})
-            self.assertEqual(current_config().api_key, "sk-proj-zzzzzzzzzzzzzzzzzzzzzzzz9999")
-            with self.settings(OUTREACH_OPENAI_API_KEY="sk-env-key-0000000000000"):
-                data = self.patch({"clear_api_key": True}).json()["data"]["settings"]
-                self.assertEqual((data["api_key_source"], data["api_key_hint"]), ("env", "服务器环境变量"))
+            response = self.add_key("主账号", first)
+            self.assertEqual(response.status_code, 201, response.content)
+            self.add_key("备用", second)
+            body = self.client.get(self.url).content.decode()
+            self.assertNotIn(first, body)
+            self.assertNotIn(second, body)
+            self.assertFalse(AIKey.objects.filter(api_key_encrypted__contains="aaaaaaaa").exists())
+            self.assertEqual([row["hint"] for row in self.page()["keys"]], ["sk-…1111", "sk-…2222"])
+            self.assertEqual([c.secret for c in current_config().keys], [first, second])
+            # 设为首选、停用、替换、删除
+            self.patch_key("备用", {"make_primary": True})
+            self.assertEqual([row["name"] for row in self.page()["keys"]], ["备用", "主账号"])
+            self.patch_key("备用", {"is_active": False})
+            self.assertEqual([c.secret for c in current_config().keys], [first])
+            self.patch_key("主账号", {"api_key": "sk-proj-cccccccccccccccccccccccc3333"})
+            self.assertEqual(current_config().keys[0].secret, "sk-proj-cccccccccccccccccccccccc3333")
+            row = self.key_row("备用")
+            response = self.client.delete(f"{self.url}keys/{row['id']}/", HTTP_IF_MATCH=row["version"], **self.headers)
+            self.assertEqual([r["name"] for r in response.json()["data"]["keys"]], ["主账号"])
+
+    def test_settings_reasoning_and_prices(self):
+        response = self.patch_settings({"provider": "openai", "openai_model": "gpt-test", "reasoning_effort": "low",
+                                        "input_price_per_m": "1.25", "output_price_per_m": "10"})
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()["data"]["settings"]
+        self.assertEqual((data["reasoning_effort"], data["input_price_per_m"], data["updated_by_name"]), ("low", 1.25, "模型设置员工"))
+        self.assertEqual(self.patch_settings({"reasoning_effort": "turbo"}).status_code, 400)
+        self.assertEqual(self.patch_settings({"openai_base_url": "http://insecure.example.com/v1"}).status_code, 400)
+
+    def test_balance_estimate(self):
+        from decimal import Decimal
+        from apps.ai_gateway.models import AIKey, LLMCallLog
+        with self.settings(OUTREACH_MAILBOX_FERNET_KEYS=[TEST_FERNET]):
+            self.add_key("主账号", "sk-proj-aaaaaaaaaaaaaaaaaaaaaaaa1111")
+            key = AIKey.objects.get()
+            LLMCallLog.objects.create(provider="openai", task="t", succeeded=True, api_key=key, cost_usd=Decimal("0.5"))
+            self.patch_key("主账号", {"balance_usd": "20.00"})
+            LLMCallLog.objects.create(provider="openai", task="t", succeeded=True, api_key=key, cost_usd=Decimal("1.25"),
+                                      input_tokens=100, output_tokens=10)
+            row = self.key_row("主账号")
+            self.assertEqual((row["balance_usd"], row["spent_since_balance"], row["remaining_usd"], row["cost_usd"]),
+                             (20.0, 1.25, 18.75, 1.75))
 
     def test_validation_and_permissions(self):
-        response = self.patch({"api_key": "short"})
-        self.assertEqual(response.status_code, 400)
-        response = self.patch({"openai_base_url": "http://insecure.example.com/v1"})
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.add_key("x", "short").status_code, 400)
         with self.settings(OUTREACH_MAILBOX_FERNET_KEYS=[]):
-            response = self.patch({"api_key": "sk-proj-abcdefghijklmnopqrstuvwxyz1234"})
+            response = self.add_key("x", "sk-proj-abcdefghijklmnopqrstuvwxyz1234")
             self.assertEqual(response.status_code, 400)
             self.assertIn("加密密钥", response.content.decode())
         other = get_user_model().objects.create_user(username="ai_viewer")
@@ -234,24 +266,51 @@ class AISettingsApiTests(APITestCase):
         self.client.force_login(other)
         self.assertEqual(self.client.get(self.url).status_code, 200)
         self.assertEqual(self.client.post(f"{self.url}test/", **self.headers).status_code, 403)
+        self.assertEqual(self.add_key("x", "sk-proj-abcdefghijklmnopqrstuvwxyz1234").status_code, 403)
 
     def test_connection_reports_reason_without_network(self):
         with self.settings(OUTREACH_LLM_PROVIDER="fake"):
-            data = self.client.post(f"{self.url}test/", **self.headers).json()["data"]
+            data = self.client.post(f"{self.url}test/", {}, format="json", **self.headers).json()["data"]
         self.assertEqual((data["ok"], data["error_code"]), (False, "NOT_OPENAI"))
+        self.patch_settings({"provider": "openai"})
+        with self.settings(OUTREACH_OPENAI_API_KEY=""):
+            data = self.client.post(f"{self.url}test/", {}, format="json", **self.headers).json()["data"]
+        self.assertEqual(data["error_code"], "NOT_CONFIGURED")
 
-    def test_registry_uses_page_settings(self):
+    def test_failover_switches_key_on_quota_and_logs_cost(self):
         from unittest.mock import patch
-        from apps.ai_gateway.llm.openai import OpenAIClient
-        from apps.ai_gateway.registry import get_llm_client
+        from apps.ai_gateway.llm.base import LLMError, LLMRequest, LLMResponse
+        from apps.ai_gateway.models import AIKey, LLMCallLog
+        from apps.ai_gateway.registry import FailoverOpenAIClient, get_llm_client
         with self.settings(OUTREACH_MAILBOX_FERNET_KEYS=[TEST_FERNET], OUTREACH_LLM_PROVIDER="fake"):
-            self.patch({"provider": "openai", "api_key": "sk-proj-abcdefghijklmnopqrstuvwxyz1234", "openai_model": "gpt-test"})
+            self.patch_settings({"provider": "openai", "openai_model": "gpt-test", "reasoning_effort": "high",
+                                 "input_price_per_m": "2", "output_price_per_m": "8"})
+            self.add_key("A", "sk-proj-aaaaaaaaaaaaaaaaaaaaaaaa1111")
+            self.add_key("B", "sk-proj-bbbbbbbbbbbbbbbbbbbbbbbb2222")
+            seen = []
+
+            def fake_complete(client, request):
+                seen.append((client.api_key[-4:], client.reasoning_effort))
+                if client.api_key.endswith("1111"):
+                    raise LLMError("QUOTA_EXCEEDED", "额度用完")
+                return LLMResponse(data={"ok": True}, model="gpt-test", input_tokens=1_000_000, output_tokens=500_000)
+
             llm = get_llm_client()
-            self.assertIsInstance(llm.inner, OpenAIClient)
-            self.assertEqual((llm.inner.model_name, llm.inner.api_key), ("gpt-test", "sk-proj-abcdefghijklmnopqrstuvwxyz1234"))
-            with patch("apps.ai_gateway.llm.openai.OpenAIClient.list_models", return_value=["gpt-test", "gpt-x"]), \
-                 patch("apps.ai_gateway.llm.openai.OpenAIClient.complete_json") as complete:
-                from apps.ai_gateway.llm.base import LLMResponse
-                complete.return_value = LLMResponse(data={"greeting": "Hello"}, model="gpt-test", input_tokens=10, output_tokens=5)
-                data = self.client.post(f"{self.url}test/", **self.headers).json()["data"]
-            self.assertEqual((data["ok"], data["reply"], data["models"]), (True, "Hello", ["gpt-test", "gpt-x"]))
+            self.assertIsInstance(llm, FailoverOpenAIClient)
+            with patch("apps.ai_gateway.llm.openai.OpenAIClient.complete_json", fake_complete):
+                llm.complete_json(LLMRequest(task="t", system="s", user="u", schema={}, prompt_version="v"))
+            self.assertEqual(seen, [("1111", "high"), ("2222", "high")])
+            self.assertEqual(llm.used_key.name, "B")
+            self.assertEqual(AIKey.objects.get(name="A").last_error_code, "QUOTA_EXCEEDED")
+            ok = LLMCallLog.objects.get(succeeded=True)
+            self.assertEqual((ok.api_key.name, ok.cost_usd), ("B", 6))  # 1M×2 + 0.5M×8 = 6 美元
+            # 两个都不能用时报错
+            with patch("apps.ai_gateway.llm.openai.OpenAIClient.complete_json", side_effect=LLMError("AUTH_FAILED")), \
+                 self.assertRaises(LLMError) as ctx:
+                get_llm_client().complete_json(LLMRequest(task="t", system="s", user="u", schema={}, prompt_version="v"))
+            self.assertIn("所有 Key", str(ctx.exception))
+            # 网络错误不换 Key
+            with patch("apps.ai_gateway.llm.openai.OpenAIClient.complete_json", side_effect=LLMError("CONNECTION_FAILED")) as call, \
+                 self.assertRaises(LLMError):
+                get_llm_client().complete_json(LLMRequest(task="t", system="s", user="u", schema={}, prompt_version="v"))
+            self.assertEqual(call.call_count, 1)

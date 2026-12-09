@@ -15,6 +15,9 @@ class LLMCallLog(TimeStampedModel):
     input_tokens = models.PositiveIntegerField(default=0)
     output_tokens = models.PositiveIntegerField(default=0)
     latency_ms = models.PositiveIntegerField(default=0)
+    api_key = models.ForeignKey("AIKey", null=True, blank=True, on_delete=models.SET_NULL, related_name="calls")
+    # 按调用时「AI 模型设置」里填的单价估算（美元）；没填单价时为空。
+    cost_usd = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
 
     class Meta:
         db_table = "outreach_llm_call_log"
@@ -35,11 +38,13 @@ class AISettings(TimeStampedModel):
 
     singleton = models.BooleanField(default=True, unique=True, editable=False)
     provider = models.CharField(max_length=20, choices=LLMProvider.choices, blank=True)
-    # Fernet 密文（OUTREACH_MAILBOX_FERNET_KEYS），明文永不入库、永不从接口返回。
-    openai_api_key_encrypted = models.TextField(blank=True)
-    openai_api_key_hint = models.CharField(max_length=20, blank=True)
     openai_model = models.CharField(max_length=100, blank=True)
     openai_base_url = models.CharField(max_length=250, blank=True)
+    # 推理强度：空 = 用型号默认；其余原样传给 OpenAI 的 reasoning_effort。
+    reasoning_effort = models.CharField(max_length=20, blank=True)
+    # 单价（美元 / 每 100 万 tokens），只用来估算花费。
+    input_price_per_m = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
+    output_price_per_m = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
     updated_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
@@ -56,3 +61,31 @@ class AISettings(TimeStampedModel):
     def load(cls) -> "AISettings":
         obj, _ = cls.objects.get_or_create(singleton=True)
         return obj
+
+
+class AIKey(TimeStampedModel):
+    """OpenAI API Key，可以有多个：按顺序用，额度用完或 Key 失效时自动换下一个。"""
+
+    name = models.CharField(max_length=100)
+    # Fernet 密文（OUTREACH_MAILBOX_FERNET_KEYS），明文永不入库、永不从接口返回。
+    api_key_encrypted = models.TextField()
+    api_key_hint = models.CharField(max_length=20, blank=True)
+    is_active = models.BooleanField(default=True)
+    priority = models.IntegerField(default=0)
+    # 余额：OpenAI 没有用普通 Key 查余额的接口，由人从 OpenAI 后台抄录；系统按之后的调用估算剩余。
+    balance_usd = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    balance_recorded_at = models.DateTimeField(null=True, blank=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    last_error_code = models.CharField(max_length=50, blank=True)
+    last_error_at = models.DateTimeField(null=True, blank=True)
+    created_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        db_table = "outreach_ai_key"
+        ordering = ["priority", "created_at"]
+        verbose_name = "AI API Key"
+
+    def __str__(self):
+        return f"{self.name}（{self.api_key_hint}）"

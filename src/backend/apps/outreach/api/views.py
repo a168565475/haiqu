@@ -13,10 +13,8 @@ from rest_framework.response import Response
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.ai_gateway import services as ai_services
-from apps.ai_gateway.llm.base import LLMError
-from apps.ai_gateway.models import AISettings, LLMCallLog
+from apps.ai_gateway.models import AIKey, AISettings, LLMCallLog
 from apps.mailer import queue as send_queue
-from apps.mailer.credentials import CredentialError
 from apps.mailer import services as mailer_services
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
@@ -32,7 +30,10 @@ from .serializers import (
     TemplateSetResponseSerializer,
     TemplateSetUpdateSerializer,
     TemplateSetWriteSerializer,
+    AIConnectionTestRequestSerializer,
     AIConnectionTestResponseSerializer,
+    AIKeyCreateSerializer,
+    AIKeyUpdateSerializer,
     AISettingsPageResponseSerializer,
     AISettingsPageSerializer,
     AISettingsUpdateSerializer,
@@ -235,12 +236,15 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
 
 
 class AISettingsViewSet(viewsets.GenericViewSet):
-    """AI 模型设置：供应商、API Key（只写不读，加密保存）、型号、接口地址；用量；测试连接。"""
+    """AI 模型设置：供应商、型号、推理强度、单价；多个 API Key（只写不读，加密保存）及各自用量、余额估算；测试连接。"""
 
     permission_classes = PERMISSIONS
     action_permission_map = {
         "list": "ai_gateway.view_aisettings",
         "update_settings": "ai_gateway.change_aisettings",
+        "create_key": "ai_gateway.change_aisettings",
+        "update_key": "ai_gateway.change_aisettings",
+        "delete_key": "ai_gateway.change_aisettings",
         "test_connection": "ai_gateway.change_aisettings",
     }
     serializer_class = AISettingsPageSerializer
@@ -249,38 +253,57 @@ class AISettingsViewSet(viewsets.GenericViewSet):
     @staticmethod
     def _usage(since):
         rows = LLMCallLog.objects.filter(created_at__gte=since)
-        totals = rows.aggregate(i=Sum("input_tokens"), o=Sum("output_tokens"))
+        totals = rows.aggregate(i=Sum("input_tokens"), o=Sum("output_tokens"), c=Sum("cost_usd"))
         return {"calls": rows.count(), "failed": rows.filter(succeeded=False).count(),
-                "input_tokens": totals["i"] or 0, "output_tokens": totals["o"] or 0}
+                "input_tokens": totals["i"] or 0, "output_tokens": totals["o"] or 0, "cost_usd": totals["c"]}
 
     def _payload(self, config):
-        try:
-            resolved = ai_services.current_config(config)
-            key_set, key_source = bool(resolved.api_key), resolved.key_source
-        except LLMError:
-            resolved, key_set, key_source = None, False, ""
-        hint = config.openai_api_key_hint if key_source == "page" else ("服务器环境变量" if key_source == "env" else "")
+        resolved = ai_services.current_config(config)
         employee = config.updated_by_employee
         now = timezone.now()
         today = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+        keys = []
+        for key in AIKey.objects.all():
+            keys.append({
+                "id": key.pk, "name": key.name, "hint": key.api_key_hint, "is_active": key.is_active,
+                "priority": key.priority, "last_used_at": key.last_used_at, "last_error_code": key.last_error_code,
+                "last_error_at": key.last_error_at, "balance_usd": key.balance_usd,
+                "balance_recorded_at": key.balance_recorded_at, "version": etag_for_instance(key),
+                **ai_services.key_usage(key),
+            })
         return {
             "settings": {
-                "provider": resolved.provider if resolved else (config.provider or settings.OUTREACH_LLM_PROVIDER),
+                "provider": resolved.provider,
                 "provider_source": "page" if config.provider else "env",
-                "api_key_set": key_set, "api_key_hint": hint, "api_key_source": key_source,
-                "openai_model": resolved.model if resolved else config.openai_model,
-                "openai_base_url": resolved.base_url if resolved else config.openai_base_url,
+                "openai_model": resolved.model,
+                "openai_base_url": resolved.base_url,
+                "reasoning_effort": config.reasoning_effort,
+                "input_price_per_m": config.input_price_per_m,
+                "output_price_per_m": config.output_price_per_m,
+                "env_key_available": bool(settings.OUTREACH_OPENAI_API_KEY),
                 "updated_at": config.updated_at if config.updated_by_employee_id else None,
                 "updated_by_name": getattr(employee, "display_name", "") or "",
             },
+            "keys": keys,
+            "reasoning_choices": ai_services.REASONING_EFFORTS,
             "usage_today": self._usage(today),
             "usage_30d": self._usage(now - timedelta(days=30)),
         }
 
+    def _respond(self, response_status=status.HTTP_200_OK):
+        config = AISettings.load()
+        return _versioned(self._payload(config), config, response_status)
+
+    def _key(self, request, key_id):
+        key = AIKey.objects.filter(pk=key_id).first()
+        if key is None:
+            raise NotFound()
+        require_matching_etag(request, key)
+        return key
+
     @extend_schema(responses=AISettingsPageResponseSerializer)
     def list(self, request):
-        config = AISettings.load()
-        return _versioned(self._payload(config), config)
+        return self._respond()
 
     @extend_schema(request=AISettingsUpdateSerializer, responses=AISettingsPageResponseSerializer)
     @action(detail=False, methods=["patch"], url_path="settings")
@@ -291,16 +314,45 @@ class AISettingsViewSet(viewsets.GenericViewSet):
         serializer.is_valid(raise_exception=True)
         if not serializer.validated_data:
             raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
-        try:
-            config = ai_services.update_ai_settings(data=serializer.validated_data, employee=request.employee)
-        except CredentialError:
-            raise ValidationError({"api_key": ["服务器没有配置加密密钥（OUTREACH_MAILBOX_FERNET_KEYS），暂时不能保存 Key。"]}) from None
-        return _versioned(self._payload(config), config)
+        ai_services.update_ai_settings(data=serializer.validated_data, employee=request.employee)
+        return self._respond()
 
-    @extend_schema(request=None, responses=AIConnectionTestResponseSerializer)
+    @extend_schema(request=AIKeyCreateSerializer, responses=AISettingsPageResponseSerializer)
+    @action(detail=False, methods=["post"], url_path="keys")
+    def create_key(self, request):
+        serializer = AIKeyCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        ai_services.create_key(**serializer.validated_data, employee=request.employee)
+        return self._respond(status.HTTP_201_CREATED)
+
+    @extend_schema(request=AIKeyUpdateSerializer, responses=AISettingsPageResponseSerializer)
+    @action(detail=False, methods=["patch"], url_path=r"keys/(?P<key_id>[0-9a-fA-F-]{36})")
+    def update_key(self, request, key_id=None):
+        key = self._key(request, key_id)
+        serializer = AIKeyUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        ai_services.update_key(key=key, data=serializer.validated_data)
+        return self._respond()
+
+    @extend_schema(request=None, responses=AISettingsPageResponseSerializer)
+    @update_key.mapping.delete
+    def delete_key(self, request, key_id=None):
+        ai_services.delete_key(key=self._key(request, key_id))
+        return self._respond()
+
+    @extend_schema(request=AIConnectionTestRequestSerializer, responses=AIConnectionTestResponseSerializer)
     @action(detail=False, methods=["post"], url_path="test")
     def test_connection(self, request):
-        return Response({"data": ai_services.test_connection()})
+        serializer = AIConnectionTestRequestSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        key = None
+        if serializer.validated_data.get("key_id"):
+            key = AIKey.objects.filter(pk=serializer.validated_data["key_id"]).first()
+            if key is None:
+                raise NotFound()
+        return Response({"data": ai_services.test_connection(only_key=key)})
 
 
 class TemplateSetViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):

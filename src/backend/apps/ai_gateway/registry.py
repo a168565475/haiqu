@@ -19,11 +19,13 @@ KB_PROVIDERS = {"fake": FakeKnowledgeBaseClient}
 
 
 class LoggedLLMClient:
-    """包装任意模型客户端，每次调用写一条调用记录（用量、耗时、成败），不记录提示词内容。"""
+    """包装任意模型客户端，每次调用写一条调用记录（用量、耗时、成败、用的哪个 Key、估算花费），不记录提示词内容。"""
 
-    def __init__(self, inner: LLMClient, provider: str):
+    def __init__(self, inner: LLMClient, provider: str, *, api_key=None, cost=None):
         self.inner = inner
         self.provider = provider
+        self.api_key = api_key
+        self._cost = cost or (lambda input_tokens, output_tokens: None)
 
     def complete_json(self, request: LLMRequest) -> LLMResponse:
         from .models import LLMCallLog
@@ -36,14 +38,59 @@ class LoggedLLMClient:
             LLMCallLog.objects.create(
                 provider=self.provider, model=model, task=request.task, prompt_version=request.prompt_version,
                 succeeded=False, error_code=exc.code[:50], latency_ms=int((time.monotonic() - started) * 1000),
+                api_key=self.api_key,
             )
             raise
         LLMCallLog.objects.create(
             provider=self.provider, model=response.model[:100], task=request.task, prompt_version=request.prompt_version,
             succeeded=True, input_tokens=response.input_tokens, output_tokens=response.output_tokens,
             latency_ms=response.latency_ms or int((time.monotonic() - started) * 1000),
+            api_key=self.api_key, cost_usd=self._cost(response.input_tokens, response.output_tokens),
         )
         return response
+
+
+class FailoverOpenAIClient:
+    """按顺序用多个 Key：当前 Key 额度用完、失效或解密失败时换下一个，其他错误直接报出。"""
+
+    def __init__(self, config):
+        from .services import estimate_cost
+
+        if not config.keys:
+            raise LLMError("NOT_CONFIGURED", "还没有可用的 API Key：请在「获客 → AI 模型设置」里添加。")
+        self.config = config
+        self.model_name = config.model
+        self.used_key = None
+        self._cost = lambda i, o: estimate_cost(config, i, o)
+
+    def complete_json(self, request: LLMRequest) -> LLMResponse:
+        from .services import SWITCH_KEY_ERRORS, _mark_key
+
+        last_error = None
+        for choice in self.config.keys:
+            if not choice.secret:
+                _mark_key(choice, error_code="KEY_DECRYPT_FAILED")
+                last_error = LLMError("KEY_DECRYPT_FAILED", "Key 无法解密：服务器加密密钥变了，请重新填一次。")
+                continue
+            client = LoggedLLMClient(
+                OpenAIClient(api_key=choice.secret, model=self.config.model, base_url=self.config.base_url,
+                             reasoning_effort=self.config.reasoning_effort),
+                "openai", api_key=choice.key, cost=self._cost,
+            )
+            try:
+                response = client.complete_json(request)
+            except LLMError as exc:
+                if exc.code not in SWITCH_KEY_ERRORS:
+                    raise
+                _mark_key(choice, error_code=exc.code)
+                last_error = exc
+                continue
+            _mark_key(choice)
+            self.used_key = choice.key
+            return response
+        if last_error and len(self.config.keys) > 1:
+            raise LLMError(last_error.code, f"所有 Key 都不能用了（最后一个：{last_error}）")
+        raise last_error
 
 
 def get_llm_client() -> LLMClient:
@@ -54,10 +101,8 @@ def get_llm_client() -> LLMClient:
     if config.provider not in LLM_PROVIDERS:
         raise ImproperlyConfigured(f"模型供应商 {config.provider!r} 尚未实现。")
     if config.provider == "openai":
-        inner = OpenAIClient(api_key=config.api_key, model=config.model, base_url=config.base_url)
-    else:
-        inner = LLM_PROVIDERS[config.provider]()
-    return LoggedLLMClient(inner, config.provider)
+        return FailoverOpenAIClient(config)
+    return LoggedLLMClient(LLM_PROVIDERS[config.provider](), config.provider)
 
 
 def get_kb_client() -> KnowledgeBaseClient:

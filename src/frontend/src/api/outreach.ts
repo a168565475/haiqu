@@ -18,6 +18,7 @@ import type {
   TemplateOptions,
   TemplateSetDetail,
   TemplateSetSummary,
+  AiKeyInput,
   AiSettingsInput,
   AiSettingsPage,
   SendSettingsPage,
@@ -102,10 +103,25 @@ export async function updateAiSettings(payload: AiSettingsInput, etag: string): 
     `${base}/ai-settings/settings/`, payload, { headers: { 'If-Match': etag } }))
 }
 
-export async function testAiConnection(): Promise<AiConnectionTest> {
+export async function testAiConnection(keyId?: string): Promise<AiConnectionTest> {
   // 连通测试最多要等两次 OpenAI 请求，放宽超时。
-  const response = await apiClient.post<ApiDataResponse<AiConnectionTest>>(`${base}/ai-settings/test/`, null, { timeout: 150_000 })
+  const response = await apiClient.post<ApiDataResponse<AiConnectionTest>>(
+    `${base}/ai-settings/test/`, keyId ? { key_id: keyId } : {}, { timeout: 150_000 })
   return response.data.data
+}
+
+export async function createAiKey(payload: { name: string; api_key: string }): Promise<Versioned<AiSettingsPage>> {
+  return versioned(await apiClient.post<ApiDataResponse<AiSettingsPage>>(`${base}/ai-settings/keys/`, payload))
+}
+
+export async function updateAiKey(id: string, payload: AiKeyInput, version: string): Promise<Versioned<AiSettingsPage>> {
+  return versioned(await apiClient.patch<ApiDataResponse<AiSettingsPage>>(
+    `${base}/ai-settings/keys/${encodeURIComponent(id)}/`, payload, { headers: { 'If-Match': version } }))
+}
+
+export async function deleteAiKey(id: string, version: string): Promise<Versioned<AiSettingsPage>> {
+  return versioned(await apiClient.delete<ApiDataResponse<AiSettingsPage>>(
+    `${base}/ai-settings/keys/${encodeURIComponent(id)}/`, { headers: { 'If-Match': version } }))
 }
 
 const templateUrl = (id: string) => `${base}/templates/${encodeURIComponent(id)}/`

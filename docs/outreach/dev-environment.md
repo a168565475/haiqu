@@ -13,7 +13,7 @@
 - 前端改了代码页面没变化：Docker 里的 Vite 有时收不到文件变更，`docker compose -f compose.outreach.local.yml restart outreach-frontend` 后刷新页面。
 - 测试收件箱（M2）：Mailpit，网页 `http://127.0.0.1:8025`。本机发出的所有信都进这里，不会到真实收件人；后端只允许连 `mailpit`（`OUTREACH_DEV_SMTP_HOSTS`），连别的邮件服务器会被安全闸门拦截。
 - 试发信：`docker compose -f compose.outreach.local.yml exec outreach-backend python manage.py queue_test_messages --count 3 --country CN`（排测试信，生产环境拒绝执行），再运行 `... python manage.py run_outreach_worker`（处理一轮；加 `--watch` 常驻）。收件人在对方工作时间外会顺延，测试时国家填当时处于工作时间的（如白天填 CN）。
-- OpenAI（M3）：在页面「获客 → AI 模型设置」里填 Key、选型号，点「保存并测试连接」；随时可换，立即生效。Key 用 `OUTREACH_MAILBOX_FERNET_KEYS` 加密入库，本机这个加密密钥自动生成在 `获客密钥.env`（git 排除；改了它，已保存的 Key 要重填）。命令行等价检查：`... exec outreach-backend python manage.py check_llm_connection`。每次模型调用的用量记在表 `outreach_llm_call_log`（不存提示词）。
+- OpenAI（M3）：页面「获客 → AI 模型设置」里选型号、推理强度、填单价；下方「API Key」可加多个，按顺序用，额度用完或失效自动换下一个；每个 Key 可单独测试、记录余额（OpenAI 没有用 API Key 查余额的接口，余额从 OpenAI 后台抄录，系统按之后的调用估算剩余）。Key 用 `OUTREACH_MAILBOX_FERNET_KEYS` 加密入库，本机这个加密密钥在 `获客密钥.env`（git 排除；改了它，已保存的 Key 要重填）。命令行等价检查：`... exec outreach-backend python manage.py check_llm_connection`。每次调用的用量、用的哪个 Key、估算花费记在表 `outreach_llm_call_log`（不存提示词）。gpt-6.2-sol 实测支持推理强度 low / medium / high / xhigh，不支持 none / minimal。
 - 数据库与 Redis：复用正在运行的 `haiqu-erp-mac` 容器，不新增容器。数据库使用同一 PostgreSQL 里的独立库 `haiqu_outreach_dev`（D9），不连 `haiqu_erp`。
 - 不启动生产同步工具。
 

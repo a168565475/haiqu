@@ -8,7 +8,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from apps.ai_gateway.llm.base import LLMError, LLMRequest
 from apps.ai_gateway.llm.openai import OpenAIClient
 from apps.ai_gateway.models import LLMCallLog
-from apps.ai_gateway.registry import LoggedLLMClient, get_llm_client
+from apps.ai_gateway.registry import FailoverOpenAIClient, LoggedLLMClient, get_llm_client
 
 SCHEMA = {
     "type": "object",
@@ -143,7 +143,21 @@ class CallLogTests(TestCase):
         self.assertNotIn("secret customer data", stored)
 
     @override_settings(OUTREACH_LLM_PROVIDER="openai", OUTREACH_OPENAI_API_KEY="sk-x", OUTREACH_OPENAI_MODEL="m")
-    def test_registry_returns_logged_openai(self):
+    def test_registry_falls_back_to_env_key(self):
         llm = get_llm_client()
-        self.assertIsInstance(llm, LoggedLLMClient)
-        self.assertIsInstance(llm.inner, OpenAIClient)
+        self.assertIsInstance(llm, FailoverOpenAIClient)
+        self.assertEqual([(c.key, c.secret) for c in llm.config.keys], [(None, "sk-x")])
+
+    def test_reasoning_effort_sent_only_when_set(self):
+        http = FakeHTTP(ok_body({"name": "A", "brand": "B"}), ok_body({"name": "A", "brand": "B"}))
+        with patch("urllib.request.urlopen", http):
+            client().complete_json(request())
+            client(reasoning_effort="low").complete_json(request())
+        self.assertNotIn("reasoning_effort", json.loads(http.requests[0][0].data))
+        self.assertEqual(json.loads(http.requests[1][0].data)["reasoning_effort"], "low")
+
+    def test_unsupported_reasoning_effort_is_explained(self):
+        http = FakeHTTP(http_error(400, "unsupported_value", "Unsupported value: 'reasoning_effort' does not support 'none'"))
+        with patch("urllib.request.urlopen", http), self.assertRaises(LLMError) as ctx:
+            client(reasoning_effort="none").complete_json(request())
+        self.assertEqual(ctx.exception.code, "REASONING_UNSUPPORTED")

@@ -487,7 +487,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
                     "stock_item_id": str(material.pk),
                     "line_type": spec["line_type"],
                     "section_code": spec["section_code"],
-                    "material_number": material.material_number,
+                    "material_number": "",
                     "material_name": material.material_name,
                     "part_names": part_names,
                     "bom_attributes": bom_attributes,

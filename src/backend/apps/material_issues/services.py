@@ -361,7 +361,7 @@ def _replace_lines(issue, line_inputs):
                 raw_material=material,
                 unit=requirement.unit,
                 section_code_snapshot=requirement.section_code,
-                material_number_snapshot=material.material_number,
+                material_number_snapshot="",
                 material_name_snapshot=material.material_name,
                 specification_snapshot=material.specification,
                 color_snapshot=_material_color(material),

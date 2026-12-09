@@ -2,11 +2,13 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db.models import Q, Sum
+from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -18,14 +20,25 @@ from apps.mailer import queue as send_queue
 from apps.mailer import services as mailer_services
 from apps.mailer.inbound import service as inbound_service
 from apps.mailer.models import InboundCategory
+from apps.organizations.models import Employee, EmployeeStatus
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services
+from .. import generation_queue, verification
+from .. import imports as import_service
 from .. import replies as reply_services
 from .. import sequences as sequence_services
 from .. import templates as template_rules
-from ..models import CompanyType, InboundLink, LeadCompany, LeadContact, LeadGrade, LeadStatus, Sequence, TemplateSet
+from ..models import CompanyType, ImportBatch, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, Sequence, TemplateSet
 from .serializers import (
+    ImportBatchDetailSerializer,
+    ImportBatchListSerializer,
+    ImportBatchResponseSerializer,
+    ImportUpdateSerializer,
+    ImportUploadSerializer,
+    LeadBulkResultSerializer,
+    LeadBulkSerializer,
+    LeadGradeUpdateSerializer,
     InboundDetailSerializer,
     InboundHandleSerializer,
     InboundListSerializer,
@@ -96,6 +109,9 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         "retrieve": "outreach.view_leadcompany",
         "options": "outreach.view_leadcompany",
         "create": "outreach.add_leadcompany",
+        "verify": "outreach.change_leadcompany",
+        "grade": "outreach.change_leadcompany",
+        "bulk": "outreach.view_leadcompany",  # 按具体操作再查权限
     }
     lookup_value_regex = UUID_URL_REGEX
     queryset = LeadCompany.objects.none()
@@ -103,10 +119,78 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
 
     def get_queryset(self):
         query = self.request.query_params
+        owner = query.get("owner", "")
+        if owner == "me":
+            owner = str(getattr(self.request.employee, "pk", ""))
         return selectors.lead_companies(
             keyword=query.get("q", ""), grade=query.get("grade", ""),
             status=query.get("status", ""), country_code=query.get("country_code", ""),
+            verify_status=query.get("verify_status", ""), import_batch=query.get("import_batch", ""),
+            owner=owner, company_type=query.get("company_type", ""),
         )
+
+    def _company_detail(self, company):
+        company = selectors.lead_companies().get(pk=company.pk)
+        return Response({"data": LeadCompanyDetailSerializer(company).data})
+
+    @extend_schema(request=None, responses=LeadCompanyDetailSerializer)
+    @action(detail=True, methods=["post"])
+    def verify(self, request, pk=None):
+        """重新核验官网和邮箱（后台排队）。"""
+        company = self.get_object()
+        if not verification.request_verification(company_ids=[company.pk]):
+            raise ValidationError({"detail": ["这家公司正在核验，请稍后再看。"]})
+        return self._company_detail(company)
+
+    @extend_schema(request=LeadGradeUpdateSerializer, responses=LeadCompanyDetailSerializer)
+    @action(detail=True, methods=["post"])
+    def grade(self, request, pk=None):
+        """人工定分级（以后重新核验不覆盖）；grade 为空 = 交回系统按核验建议。"""
+        company = self.get_object()
+        serializer = LeadGradeUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        grade, reason = serializer.validated_data["grade"], serializer.validated_data["reason"]
+        if grade and not reason.strip():
+            raise ValidationError({"reason": ["人工定分级请写一句理由。"]})
+        verification.set_grade(company=company, grade=grade, reason=reason)
+        return self._company_detail(company)
+
+    @extend_schema(request=LeadBulkSerializer, responses=LeadBulkResultSerializer)
+    @action(detail=False, methods=["post"])
+    def bulk(self, request):
+        """批量：重新核验、改负责人、生成开发信（后台排队，生成后进「开发信审核」）。"""
+        serializer = LeadBulkSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = request.user
+        companies = list(selectors.lead_companies().filter(pk__in=data["ids"]))
+        if data["action"] in ("verify", "assign") and not user.has_perm("outreach.change_leadcompany"):
+            raise PermissionDenied("没有修改线索公司的权限。")
+        if data["action"] == "verify":
+            count = verification.request_verification(company_ids=[c.pk for c in companies])
+            return Response({"action": "verify", "count": count, "skipped": len(data["ids"]) - count,
+                             "message": f"已排队核验 {count} 家，结果几分钟内陆续出来。"})
+        if data["action"] == "assign":
+            owner = None
+            if data.get("owner_id"):
+                owner = Employee.objects.filter(pk=data["owner_id"], status=EmployeeStatus.ACTIVE).first()
+                if owner is None:
+                    raise ValidationError({"owner_id": ["找不到这个员工，或已停用。"]})
+            count = LeadCompany.objects.filter(pk__in=[c.pk for c in companies]).update(owner_employee=owner, updated_at=timezone.now())
+            name = owner.display_name if owner else "没有负责人"
+            return Response({"action": "assign", "count": count, "skipped": len(data["ids"]) - count,
+                             "message": f"已把 {count} 家改为「{name}」负责。"})
+        if not user.has_perm("outreach.add_sequence"):
+            raise PermissionDenied("没有生成开发信的权限。")
+        review_all = user.has_perm("outreach.review_all_sequences")
+        allowed = [c.pk for c in companies if review_all or not c.owner_employee_id or c.owner_employee_id == request.employee.pk]
+        contacts = generation_queue.eligible_contacts(allowed)
+        count = generation_queue.request_generation(contacts=contacts, employee=request.employee)
+        others = len(companies) - len(allowed)
+        message = f"已排队生成 {count} 组开发信，生成后在「开发信审核」里审核。"
+        if others:
+            message += f"其中 {others} 家归其他业务员负责，没有生成。"
+        return Response({"action": "generate", "count": count, "skipped": others, "message": message})
 
     def get_serializer_class(self):
         if self.action == "create":
@@ -131,7 +215,103 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             "company_types": choices(CompanyType),
             "grades": choices(LeadGrade),
             "statuses": choices(LeadStatus),
+            "verify_statuses": choices(VerifyStatus),
+            "owners": outreach_owner_options(),
         }})
+
+
+def outreach_owner_options():
+    """能当线索负责人的员工：在职、有账号、能看线索公司。"""
+    employees = Employee.objects.filter(status=EmployeeStatus.ACTIVE, user__isnull=False, user__is_active=True) \
+        .select_related("user").order_by("display_name")
+    return [{"value": str(e.pk), "label": e.display_name} for e in employees if e.user.has_perm("outreach.view_leadcompany")]
+
+
+class ImportViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """名单导入：上传 → 认列 → 预览（新增 / 重复 / 疑似重复 / 问题行）→ 确认导入。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "outreach.add_leadcompany",
+        "retrieve": "outreach.add_leadcompany",
+        "create": "outreach.add_leadcompany",
+        "partial_update": "outreach.add_leadcompany",
+        "confirm": "outreach.add_leadcompany",
+        "cancel": "outreach.add_leadcompany",
+        "template": "outreach.add_leadcompany",
+    }
+    lookup_value_regex = UUID_URL_REGEX
+    queryset = ImportBatch.objects.none()
+    http_method_names = ["get", "post", "patch", "head", "options"]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+
+    def get_queryset(self):
+        return ImportBatch.objects.select_related("uploaded_by_employee", "owner_employee").order_by("-created_at")
+
+    def get_serializer_class(self):
+        return ImportBatchListSerializer if self.action == "list" else ImportBatchDetailSerializer
+
+    def _detail(self, batch, response_status=status.HTTP_200_OK):
+        batch = self.get_queryset().get(pk=batch.pk)
+        return _versioned(ImportBatchDetailSerializer(batch).data, batch, response_status)
+
+    def _owner(self, owner_id):
+        if not owner_id:
+            return None
+        owner = Employee.objects.filter(pk=owner_id, status=EmployeeStatus.ACTIVE).first()
+        if owner is None:
+            raise ValidationError({"owner_id": ["找不到这个员工，或已停用。"]})
+        return owner
+
+    @extend_schema(responses=ImportBatchResponseSerializer)
+    def retrieve(self, request, *args, **kwargs):
+        return self._detail(self.get_object())
+
+    @extend_schema(request=ImportUploadSerializer, responses=ImportBatchResponseSerializer)
+    def create(self, request, *args, **kwargs):
+        serializer = ImportUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        upload = serializer.validated_data["file"]
+        if upload.size > import_service.MAX_BYTES:
+            raise ValidationError({"file": ["文件不能超过 5 MB。"]})
+        batch = import_service.create_batch(
+            file_name=upload.name, data=upload.read(), actor_employee=request.employee,
+            owner_employee=self._owner(serializer.validated_data.get("owner_id")))
+        return self._detail(batch, status.HTTP_201_CREATED)
+
+    @extend_schema(request=ImportUpdateSerializer, responses=ImportBatchResponseSerializer)
+    def partial_update(self, request, *args, **kwargs):
+        batch = self.get_object()
+        require_matching_etag(request, batch)
+        serializer = ImportUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        batch = import_service.update_batch(
+            batch=batch, mapping=data.get("mapping"), decisions=data.get("decisions"),
+            owner_employee=self._owner(data.get("owner_id")) if data.get("owner_id") else None)
+        return self._detail(batch)
+
+    @extend_schema(request=None, responses=ImportBatchResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def confirm(self, request, pk=None):
+        batch = self.get_object()
+        require_matching_etag(request, batch)
+        return self._detail(import_service.confirm_batch(batch=batch))
+
+    @extend_schema(request=None, responses=ImportBatchResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        batch = self.get_object()
+        require_matching_etag(request, batch)
+        return self._detail(import_service.cancel_batch(batch=batch))
+
+    @extend_schema(responses={(200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"): bytes})
+    @action(detail=False, methods=["get"])
+    def template(self, request):
+        response = HttpResponse(import_service.template_bytes(),
+                                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response["Content-Disposition"] = "attachment; filename*=UTF-8''%E5%90%8D%E5%8D%95%E5%AF%BC%E5%85%A5%E6%A8%A1%E6%9D%BF.xlsx"
+        return response
 
 
 class SuppressionViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
@@ -327,6 +507,8 @@ class AISettingsViewSet(viewsets.GenericViewSet):
                 "openai_base_url": resolved.base_url,
                 "reasoning_effort": config.reasoning_effort,
                 "classify_replies": config.classify_replies,
+                "grading_rules": config.grading_rules,
+                "default_grading_rules": verification.DEFAULT_GRADING_RULES,
                 "input_price_per_m": config.input_price_per_m,
                 "output_price_per_m": config.output_price_per_m,
                 "env_key_available": bool(settings.OUTREACH_OPENAI_API_KEY),

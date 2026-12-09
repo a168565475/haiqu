@@ -3,9 +3,10 @@ from django.core.exceptions import ImproperlyConfigured
 
 from .base import PageFetcher, SearchProvider
 from .fake import FakePageFetcher, FakeSearchProvider
+from .web import WebPageFetcher
 
 SEARCH_PROVIDERS = {"fake": FakeSearchProvider}
-PAGE_FETCHERS = {"fake": FakePageFetcher}
+PAGE_FETCHERS = {"fake": FakePageFetcher, "web": WebPageFetcher}
 
 
 def get_search_provider() -> SearchProvider:

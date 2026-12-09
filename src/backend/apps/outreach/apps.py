@@ -17,3 +17,14 @@ class OutreachConfig(AppConfig):
         message_finished.connect(sequences.on_message_finished, dispatch_uid="outreach_sequence_message_finished")
         inbound_received.connect(replies.on_inbound_received, dispatch_uid="outreach_inbound_received")
         post_save.connect(sequences.on_suppression_saved, sender=Suppression, dispatch_uid="outreach_sequence_suppressed")
+
+        from apps.mailer import worker
+
+        from . import verification
+
+        if "verify_companies" not in worker.registered_handlers():
+            worker.register_handler("verify_companies", verification.process_next)
+        if "generate_sequences" not in worker.registered_handlers():
+            from . import generation_queue
+
+            worker.register_handler("generate_sequences", generation_queue.process_next)

@@ -5,7 +5,7 @@ from apps.core.api.concurrency import etag_for_instance
 from apps.mailer.models import InboundCategory, Mailbox, OutboundMessage, SecurityMode, SendSettings, Suppression
 
 from .. import templates as template_rules
-from ..models import CompanyType, Draft, InboundLink, LeadCompany, LeadContact, LetterVariant, Sequence, TemplateLetter, TemplateSet
+from ..models import CompanyType, Draft, ImportBatch, InboundLink, LeadCompany, LeadGrade, LeadContact, LetterVariant, Sequence, TemplateLetter, TemplateSet
 
 
 class OutreachOwnerSerializer(serializers.Serializer):
@@ -28,7 +28,8 @@ class LeadContactSerializer(serializers.ModelSerializer):
         model = LeadContact
         fields = [
             "id", "full_name", "title", "email", "email_status", "email_status_label", "phone",
-            "linkedin_url", "is_decision_maker", "language_code", "sequence",
+            "linkedin_url", "is_decision_maker", "language_code", "sequence", "email_check_detail", "is_generic_email",
+            "email_checked_at", "generate_status", "generate_error",
         ]
 
     @extend_schema_field(ContactSequenceSerializer(allow_null=True))
@@ -46,20 +47,29 @@ class LeadCompanyListSerializer(serializers.ModelSerializer):
     grade_label = serializers.CharField(source="get_grade_display", read_only=True)
     owner = OutreachOwnerSerializer(source="owner_employee", allow_null=True, read_only=True)
     contact_count = serializers.IntegerField(read_only=True)
+    verify_status_label = serializers.CharField(source="get_verify_status_display", read_only=True)
+    import_file_name = serializers.SerializerMethodField()
 
     class Meta:
         model = LeadCompany
         fields = [
             "id", "name", "website_url", "website_domain", "country_code", "company_type", "company_type_label",
             "grade", "grade_label", "status", "status_label", "owner", "contact_count", "created_at",
+            "grade_source", "verify_status", "verify_status_label", "verify_error", "verified_at", "import_batch_id",
+            "import_file_name",
         ]
+
+    @extend_schema_field(serializers.CharField())
+    def get_import_file_name(self, obj):
+        return obj.import_batch.file_name if obj.import_batch_id else ""
 
 
 class LeadCompanyDetailSerializer(LeadCompanyListSerializer):
     contacts = serializers.SerializerMethodField()
 
     class Meta(LeadCompanyListSerializer.Meta):
-        fields = LeadCompanyListSerializer.Meta.fields + ["grade_reason", "notes", "contacts", "updated_at"]
+        fields = LeadCompanyListSerializer.Meta.fields + ["grade_reason", "notes", "contacts", "updated_at", "verify_result",
+                                                         "product_categories"]
 
     @extend_schema_field(LeadContactSerializer(many=True))
     def get_contacts(self, obj):
@@ -206,6 +216,8 @@ class AISettingsReadSerializer(serializers.Serializer):
     input_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
     output_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
     classify_replies = serializers.BooleanField()
+    grading_rules = serializers.CharField()
+    default_grading_rules = serializers.CharField()
     env_key_available = serializers.BooleanField()
     updated_at = serializers.DateTimeField(allow_null=True)
     updated_by_name = serializers.CharField()
@@ -259,6 +271,7 @@ class AISettingsUpdateSerializer(serializers.Serializer):
     input_price_per_m = serializers.DecimalField(**PRICE_FIELD)
     output_price_per_m = serializers.DecimalField(**PRICE_FIELD)
     classify_replies = serializers.BooleanField(required=False)
+    grading_rules = serializers.CharField(required=False, allow_blank=True, max_length=4000, trim_whitespace=True)
 
     def validate_openai_base_url(self, value):
         if value and not value.startswith("https://"):
@@ -672,3 +685,80 @@ class InboundReclassifySerializer(serializers.Serializer):
 class InboundSummarySerializer(serializers.Serializer):
     unhandled = serializers.IntegerField()
     categories = serializers.ListField(child=serializers.DictField())
+
+
+# ---- 名单导入、核验、批量（M5） ----
+class LeadGradeUpdateSerializer(serializers.Serializer):
+    grade = serializers.ChoiceField(choices=[("", "交回系统")] + list(LeadGrade.choices), allow_blank=True)
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=1000, default="")
+
+
+class LeadBulkSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=500)
+    action = serializers.ChoiceField(choices=["verify", "assign", "generate"])
+    owner_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class LeadBulkResultSerializer(serializers.Serializer):
+    action = serializers.CharField()
+    count = serializers.IntegerField()
+    skipped = serializers.IntegerField()
+    message = serializers.CharField()
+
+
+class ImportBatchListSerializer(serializers.ModelSerializer):
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    uploaded_by_name = serializers.SerializerMethodField()
+    owner_name = serializers.SerializerMethodField()
+    owner_id = serializers.UUIDField(source="owner_employee_id", read_only=True, allow_null=True)
+    counts = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ImportBatch
+        fields = ["id", "file_name", "status", "status_label", "uploaded_by_name", "owner_id", "owner_name", "counts", "result",
+                  "created_at", "imported_at"]
+
+    @extend_schema_field(serializers.CharField())
+    def get_uploaded_by_name(self, obj):
+        return getattr(obj.uploaded_by_employee, "display_name", "") or ""
+
+    @extend_schema_field(serializers.CharField())
+    def get_owner_name(self, obj):
+        return getattr(obj.owner_employee, "display_name", "") or ""
+
+    @extend_schema_field(serializers.DictField())
+    def get_counts(self, obj):
+        return obj.analysis.get("counts", {})
+
+
+class ImportBatchDetailSerializer(ImportBatchListSerializer):
+    fields_info = serializers.SerializerMethodField()
+    version = serializers.SerializerMethodField()
+
+    class Meta(ImportBatchListSerializer.Meta):
+        fields = ImportBatchListSerializer.Meta.fields + ["headers", "mapping", "decisions", "analysis", "fields_info", "version"]
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_fields_info(self, obj):
+        from ..imports import FIELDS
+
+        return [{"value": key, "label": label, "required": key == "company_name"} for key, (label, _) in FIELDS.items()]
+
+    def get_version(self, obj) -> str:
+        return etag_for_instance(obj)
+
+
+class ImportBatchResponseSerializer(serializers.Serializer):
+    data = ImportBatchDetailSerializer()
+
+
+class ImportUploadSerializer(serializers.Serializer):
+    file = serializers.FileField()
+    owner_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class ImportUpdateSerializer(serializers.Serializer):
+    mapping = serializers.DictField(child=serializers.IntegerField(allow_null=True), required=False)
+    decisions = serializers.DictField(child=serializers.CharField(allow_blank=True), required=False)
+    owner_id = serializers.UUIDField(required=False)
+

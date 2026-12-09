@@ -18,7 +18,7 @@ from .generation.checks import LIMITS, banned_reasons
 from .generation.render import RenderError, pick_language, render_sequence
 from .generation.service import GenerationError, prepare_letter_values
 from .models import (
-    OPEN_SEQUENCE_STATUSES, Draft, EmailStatus, LeadContact, ReviewStatus, Sequence, SequenceStatus, TemplateSet,
+    OPEN_SEQUENCE_STATUSES, Draft, EmailStatus, LeadContact, LeadGrade, ReviewStatus, Sequence, SequenceStatus, TemplateSet,
 )
 
 EDITABLE_VALUES = ("brand", "product_category", "buyer_need", "custom_paragraph")
@@ -48,10 +48,12 @@ def pick_mailbox(owner) -> Mailbox:
 def _check_contact(contact: LeadContact):
     if contact.archived_at:
         _fail("这个联系人已归档。")
+    if contact.company.grade == LeadGrade.EXCLUDE:
+        _fail("这家公司分级为「排除」，不能生成开发信；确实要联系请先人工改分级。")
     if not contact.email_normalized:
         _fail("这个联系人没有邮箱。")
     if contact.email_status == EmailStatus.INVALID:
-        _fail("这个联系人的邮箱已标记为无效。")
+        _fail(f"这个联系人的邮箱已标记为无效{f'（{contact.email_check_detail}）' if contact.email_check_detail else ''}。")
     blocked = send_queue.is_suppressed(contact.email_normalized)
     if blocked:
         _fail(f"{contact.email_normalized} 在禁止发送名单里（{blocked.get_reason_display()}），不能生成开发信。")

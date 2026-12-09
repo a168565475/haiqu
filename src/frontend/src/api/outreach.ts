@@ -3,6 +3,9 @@ import { AxiosError, type AxiosResponse } from 'axios'
 import { apiClient } from './request'
 import type { ApiDataResponse } from '@/types/customer'
 import type {
+  ImportBatchDetail,
+  ImportBatchSummary,
+  LeadBulkResult,
   InboundMail,
   InboundMailDetail,
   InboundSummary,
@@ -51,6 +54,56 @@ export async function fetchLeadCompanyOptions(): Promise<LeadCompanyOptions> {
 
 export async function createLeadCompany(payload: LeadCompanyInput): Promise<LeadCompanyDetail> {
   return (await apiClient.post<ApiDataResponse<LeadCompanyDetail>>(`${base}/companies/`, payload)).data.data
+}
+
+export async function verifyLeadCompany(id: string): Promise<LeadCompanyDetail> {
+  return (await apiClient.post<ApiDataResponse<LeadCompanyDetail>>(`${base}/companies/${encodeURIComponent(id)}/verify/`)).data.data
+}
+
+export async function setLeadGrade(id: string, grade: string, reason: string): Promise<LeadCompanyDetail> {
+  return (await apiClient.post<ApiDataResponse<LeadCompanyDetail>>(`${base}/companies/${encodeURIComponent(id)}/grade/`, { grade, reason })).data.data
+}
+
+export async function leadBulkAction(ids: string[], action: 'verify' | 'assign' | 'generate', ownerId?: string | null): Promise<LeadBulkResult> {
+  return (await apiClient.post<LeadBulkResult>(`${base}/companies/bulk/`, { ids, action, owner_id: ownerId ?? null })).data
+}
+
+// ---- 名单导入 ----
+const importUrl = (id: string) => `${base}/imports/${encodeURIComponent(id)}/`
+
+export async function fetchImports(params: OutreachQuery): Promise<OutreachPage<ImportBatchSummary>> {
+  return (await apiClient.get<OutreachPage<ImportBatchSummary>>(`${base}/imports/`, { params })).data
+}
+
+export async function uploadImport(file: File, ownerId?: string): Promise<Versioned<ImportBatchDetail>> {
+  const form = new FormData()
+  form.append('file', file)
+  if (ownerId) form.append('owner_id', ownerId)
+  return versioned(await apiClient.post<ApiDataResponse<ImportBatchDetail>>(`${base}/imports/`, form, { timeout: 120000 }))
+}
+
+export async function fetchImport(id: string): Promise<Versioned<ImportBatchDetail>> {
+  return versioned(await apiClient.get<ApiDataResponse<ImportBatchDetail>>(importUrl(id)))
+}
+
+export async function updateImport(
+  id: string, payload: { mapping?: Record<string, number | null>; decisions?: Record<string, string>; owner_id?: string }, etag: string,
+): Promise<Versioned<ImportBatchDetail>> {
+  return versioned(await apiClient.patch<ApiDataResponse<ImportBatchDetail>>(importUrl(id), payload, { headers: { 'If-Match': etag }, timeout: 120000 }))
+}
+
+export async function importAction(id: string, action: 'confirm' | 'cancel', etag: string): Promise<Versioned<ImportBatchDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<ImportBatchDetail>>(`${importUrl(id)}${action}/`, null, { headers: { 'If-Match': etag }, timeout: 300000 }))
+}
+
+export async function downloadImportTemplate(): Promise<void> {
+  const response = await apiClient.get<Blob>(`${base}/imports/template/`, { responseType: 'blob' })
+  const url = URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = '名单导入模板.xlsx'
+  link.click()
+  URL.revokeObjectURL(url)
 }
 
 export async function fetchSuppressions(params: OutreachQuery): Promise<OutreachPage<Suppression>> {

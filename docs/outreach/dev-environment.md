@@ -15,6 +15,7 @@
 - 测试收件箱（M2）：Mailpit，网页 `http://127.0.0.1:8025`。本机发出的所有信都进这里，不会到真实收件人；后端只允许连 `mailpit`（`OUTREACH_DEV_SMTP_HOSTS`），连别的邮件服务器会被安全闸门拦截。
 - 试发信：`docker compose -f compose.outreach.local.yml exec outreach-backend python manage.py queue_test_messages --count 3 --country CN`（排测试信，生产环境拒绝执行），再运行 `... python manage.py run_outreach_worker`（处理一轮；加 `--watch` 常驻）。收件人在对方工作时间外会顺延，测试时国家填当时处于工作时间的（如白天填 CN）。
 - OpenAI（M3）：页面「获客 → AI 模型设置」里选型号、推理强度、填单价；下方「API Key」可加多个，按顺序用，额度用完或失效自动换下一个；每个 Key 可单独测试、记录余额（OpenAI 没有用 API Key 查余额的接口，余额从 OpenAI 后台抄录，系统按之后的调用估算剩余）。Key 用 `OUTREACH_MAILBOX_FERNET_KEYS` 加密入库，本机这个加密密钥在 `获客密钥.env`（git 排除；改了它，已保存的 Key 要重填）。命令行等价检查：`... exec outreach-backend python manage.py check_llm_connection`。每次调用的用量、用的哪个 Key、估算花费记在表 `outreach_llm_call_log`（不存提示词）。gpt-6.2-sol 实测支持推理强度 low / medium / high / xhigh，不支持 none / minimal。
+- 本机假公司网站（M5）：`web-dev` 容器，网址 `http://nordic-patio.test`、`casa-giardino.test`、`urban-living.test`、`softwarehaus.test`、`blocked.test`（只在容器网络里能打开，浏览器打不开）。后端用真实网页读取（`OUTREACH_PAGE_FETCHER=web`），但开发环境只允许 `OUTREACH_DEV_WEB_HOSTS`（`*.test`）。官网核验和批量生成开发信由 worker 处理：`... exec outreach-backend python manage.py run_outreach_worker --watch`；改了后端代码要重启 worker（停掉 `docker compose exec` 不一定能停掉容器里的进程）。
 - 数据库与 Redis：复用正在运行的 `haiqu-erp-mac` 容器，不新增容器。数据库使用同一 PostgreSQL 里的独立库 `haiqu_outreach_dev`（D9），不连 `haiqu_erp`。
 - 不启动生产同步工具。
 

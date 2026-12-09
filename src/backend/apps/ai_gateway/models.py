@@ -47,6 +47,8 @@ class AISettings(TimeStampedModel):
     output_price_per_m = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
     # 客户回信交给 AI 判断意向、写中文摘要（M4）。要客户书面同意把回信内容发给模型后才能打开。
     classify_replies = models.BooleanField(default=False)
+    # 官网核验的分级标准（M5，B11）：空 = 用系统默认标准。
+    grading_rules = models.TextField(blank=True)
     updated_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )

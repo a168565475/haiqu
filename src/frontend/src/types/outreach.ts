@@ -17,6 +17,11 @@ export interface OutreachContact {
   is_decision_maker: boolean
   language_code: string
   sequence: ContactSequence | null
+  email_check_detail: string
+  is_generic_email: boolean
+  email_checked_at: string | null
+  generate_status: string
+  generate_error: string
 }
 
 export interface LeadCompany {
@@ -34,6 +39,33 @@ export interface LeadCompany {
   owner: { id: string; display_name: string } | null
   contact_count: number
   created_at: string
+  grade_source: string
+  verify_status: string
+  verify_status_label: string
+  verify_error: string
+  verified_at: string | null
+  import_batch_id: string | null
+  import_file_name: string
+}
+
+export interface VerifyPage {
+  ref: string
+  url: string
+  title: string
+  evidence_id: string
+}
+
+export interface VerifyResult {
+  method?: string
+  suggested_grade?: string
+  reason_zh?: string
+  website_matches_company?: string
+  sells_outdoor_furniture?: string
+  scale_signals?: string[]
+  evidence_ids?: string[]
+  pages?: VerifyPage[]
+  fetch_error?: string
+  fetch_error_text?: string
 }
 
 export interface LeadCompanyDetail extends LeadCompany {
@@ -41,6 +73,8 @@ export interface LeadCompanyDetail extends LeadCompany {
   notes: string
   contacts: OutreachContact[]
   updated_at: string
+  verify_result: VerifyResult
+  product_categories: string[]
 }
 
 export interface LeadCompanyInput {
@@ -56,6 +90,8 @@ export interface LeadCompanyOptions {
   company_types: OutreachChoice[]
   grades: OutreachChoice[]
   statuses: OutreachChoice[]
+  verify_statuses: OutreachChoice[]
+  owners: OutreachChoice[]
 }
 
 export interface Suppression {
@@ -226,6 +262,8 @@ export interface AiSettings {
   input_price_per_m: number | null
   output_price_per_m: number | null
   classify_replies: boolean
+  grading_rules: string
+  default_grading_rules: string
   env_key_available: boolean
   updated_at: string | null
   updated_by_name: string
@@ -269,6 +307,7 @@ export interface AiSettingsInput {
   input_price_per_m?: number | null
   output_price_per_m?: number | null
   classify_replies?: boolean
+  grading_rules?: string
 }
 
 export interface AiKeyInput {
@@ -449,3 +488,76 @@ export interface SequenceDetail extends SequenceSummary {
 }
 
 export type SequenceValuesInput = Partial<Record<SequenceValueName, string>> & { variant?: LetterVariant }
+
+// ---- 名单导入（M5） ----
+export interface ImportRow {
+  index: number
+  company_name: string
+  website: string
+  domain: string
+  country_code: string
+  contact_name: string
+  title: string
+  email: string
+  phone: string
+  notes: string
+  problems: string[]
+  warnings: string[]
+  group: number | null
+}
+
+export interface ImportGroup {
+  index: number
+  company_name: string
+  domain: string
+  country_code: string
+  row_indexes: number[]
+  match_kind: 'NEW' | 'DOMAIN' | 'SUSPECT'
+  match_company_id: string | null
+  match_company_name: string
+  decision: string
+  contacts_new: number
+  contacts_existing: number
+}
+
+export interface ImportCounts {
+  rows: number
+  problem_rows: number
+  warning_rows: number
+  new: number
+  existing: number
+  suspect: number
+  undecided: number
+  skipped: number
+  contacts_new: number
+  contacts_existing: number
+}
+
+export interface ImportBatchSummary {
+  id: string
+  file_name: string
+  status: string
+  status_label: string
+  uploaded_by_name: string
+  owner_id: string | null
+  owner_name: string
+  counts: Partial<ImportCounts>
+  result: Record<string, number>
+  created_at: string
+  imported_at: string | null
+}
+
+export interface ImportBatchDetail extends ImportBatchSummary {
+  headers: string[]
+  mapping: Record<string, number | null>
+  decisions: Record<string, string>
+  analysis: { ready: boolean; missing: string[]; rows: ImportRow[]; groups: ImportGroup[]; counts: Partial<ImportCounts> }
+  fields_info: { value: string; label: string; required: boolean }[]
+}
+
+export interface LeadBulkResult {
+  action: string
+  count: number
+  skipped: number
+  message: string
+}

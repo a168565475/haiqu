@@ -24,6 +24,19 @@ class CompanyType(models.TextChoices):
     OTHER = "OTHER", "其他"
 
 
+class VerifyStatus(models.TextChoices):
+    PENDING = "PENDING", "排队中"
+    RUNNING = "RUNNING", "核验中"
+    DONE = "DONE", "已核验"
+    FAILED = "FAILED", "核验失败"
+
+
+class GradeSource(models.TextChoices):
+    RULE = "RULE", "规则"
+    AI = "AI", "AI"
+    MANUAL = "MANUAL", "人工"
+
+
 class LeadGrade(models.TextChoices):
     A = "A", "A"
     B = "B", "B"
@@ -80,6 +93,15 @@ class LeadCompany(ArchivableModel):
     erp_customer_ref = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
     legacy_source_data = models.JSONField(default=dict, blank=True)
+    # 哪一次导入建的（M5）；页面新建的为空。
+    import_batch = models.ForeignKey("ImportBatch", null=True, blank=True, on_delete=models.SET_NULL, related_name="companies")
+    # 官网核验（M5）：读官网 → 证据 → 公司类型、品类、建议分级。人工定过的分级（grade_source=MANUAL）不被覆盖。
+    grade_source = models.CharField(max_length=10, choices=GradeSource.choices, blank=True)
+    verify_status = models.CharField(max_length=10, choices=VerifyStatus.choices, blank=True)
+    verify_requested_at = models.DateTimeField(null=True, blank=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    verify_error = models.CharField(max_length=300, blank=True)
+    verify_result = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = "outreach_lead_company"
@@ -125,6 +147,17 @@ class LeadContact(ArchivableModel):
     phone = models.CharField(max_length=80, blank=True)
     whatsapp = models.CharField(max_length=80, blank=True)
     linkedin_url = models.CharField(max_length=500, blank=True)
+    # 邮箱检查（M5）：格式、域名能否收信（MX）、一次性邮箱；info@ 这类通用邮箱单独标出，不算无效。
+    email_checked_at = models.DateTimeField(null=True, blank=True)
+    email_check_detail = models.CharField(max_length=200, blank=True)
+    is_generic_email = models.BooleanField(default=False)
+    # 批量生成开发信（M5）：后台排队生成，失败原因记在这里。
+    generate_status = models.CharField(max_length=10, choices=VerifyStatus.choices, blank=True)
+    generate_requested_at = models.DateTimeField(null=True, blank=True)
+    generate_requested_by = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    generate_error = models.CharField(max_length=300, blank=True)
     is_decision_maker = models.BooleanField(default=False)
     language_code = models.CharField(max_length=20, blank=True)
     timezone_name = models.CharField(max_length=64, blank=True)
@@ -393,3 +426,34 @@ class InboundLink(TimeStampedModel):
     class Meta:
         db_table = "outreach_inbound_link"
         indexes = [models.Index(fields=["owner_employee", "handled_at"], name="outreach_inbound_owner_idx")]
+
+
+class ImportStatus(models.TextChoices):
+    PREVIEW = "PREVIEW", "待确认"
+    IMPORTED = "IMPORTED", "已导入"
+    CANCELLED = "CANCELLED", "已取消"
+
+
+class ImportBatch(TimeStampedModel):
+    """一次名单导入（M5）：上传的表格原样存下（最多 2000 行），认列、预览、人工决定疑似重复后再导入。"""
+
+    file_name = models.CharField(max_length=255)
+    status = models.CharField(max_length=20, choices=ImportStatus.choices, default=ImportStatus.PREVIEW)
+    uploaded_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    owner_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    headers = models.JSONField(default=list)
+    rows = models.JSONField(default=list)  # [[单元格文字, ...], ...]，和 headers 对齐
+    mapping = models.JSONField(default=dict)  # 字段名 → 列号
+    decisions = models.JSONField(default=dict)  # 疑似重复的组号 → MERGE / NEW / SKIP
+    analysis = models.JSONField(default=dict)
+    result = models.JSONField(default=dict)
+    imported_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "outreach_import_batch"
+        ordering = ["-created_at"]
+

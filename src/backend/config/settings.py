@@ -328,3 +328,9 @@ OUTREACH_KB_PROVIDER = os.getenv("OUTREACH_KB_PROVIDER", "fake").strip().lower()
 OUTREACH_MAIL_TRANSPORT = os.getenv("OUTREACH_MAIL_TRANSPORT", "fake").strip().lower()
 OUTREACH_SEARCH_PROVIDER = os.getenv("OUTREACH_SEARCH_PROVIDER", "fake").strip().lower()
 OUTREACH_PAGE_FETCHER = os.getenv("OUTREACH_PAGE_FETCHER", "fake").strip().lower()
+# 读官网的闸门：非生产环境只能读这些本机测试网站（「*.test」= 所有 .test 结尾的域名）。
+OUTREACH_DEV_WEB_HOSTS = env_list("OUTREACH_DEV_WEB_HOSTS", "*.test,localhost,127.0.0.1")
+# 官网核验每分钟最多核验几家（后台排队）。
+OUTREACH_VERIFY_PER_MINUTE = int(os.getenv("OUTREACH_VERIFY_PER_MINUTE", "10"))
+# 批量生成开发信每分钟最多生成几组（每组 2 次 AI 调用）。
+OUTREACH_GENERATE_PER_MINUTE = int(os.getenv("OUTREACH_GENERATE_PER_MINUTE", "4"))

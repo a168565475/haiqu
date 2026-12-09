@@ -36,6 +36,7 @@ const form = reactive({
   provider: 'openai' as LlmProvider, openai_model: '', openai_base_url: '', reasoning_effort: '',
   input_price_per_m: undefined as number | undefined, output_price_per_m: undefined as number | undefined,
   classify_replies: false,
+  grading_rules: '',
 })
 
 const keyDialog = reactive({ visible: false, mode: 'add' as 'add' | 'replace' | 'balance', key: null as AiKey | null, name: '', apiKey: '', balance: undefined as number | undefined, saving: false })
@@ -73,6 +74,12 @@ function apply(result: { data: AiSettingsPage; etag: string | null }) {
   form.input_price_per_m = current.input_price_per_m ?? undefined
   form.output_price_per_m = current.output_price_per_m ?? undefined
   form.classify_replies = current.classify_replies
+  form.grading_rules = current.grading_rules || current.default_grading_rules
+}
+
+function storedRules() {
+  const text = form.grading_rules.trim()
+  return text === settings.value?.default_grading_rules.trim() ? '' : text
 }
 
 async function load() {
@@ -97,6 +104,7 @@ function settingsDirty() {
     || (form.input_price_per_m ?? null) !== current.input_price_per_m
     || (form.output_price_per_m ?? null) !== current.output_price_per_m
     || form.classify_replies !== current.classify_replies
+    || storedRules() !== current.grading_rules
 }
 
 async function save(silent = false) {
@@ -111,6 +119,7 @@ async function save(silent = false) {
       input_price_per_m: form.input_price_per_m ?? null,
       output_price_per_m: form.output_price_per_m ?? null,
       classify_replies: form.classify_replies,
+      grading_rules: storedRules(),
     }, etag.value))
     if (!silent) ElMessage.success('已保存，立即生效')
     return true
@@ -263,8 +272,15 @@ onMounted(() => { if (canView.value) void load() })
                 <el-input v-model="form.openai_base_url" :placeholder="`默认 ${DEFAULT_BASE_URL}；走代理或 Azure 时才改`" class="wide" />
               </el-form-item>
             </template>
-            <el-form-item label="AI 读客户回信（需客户书面同意）">
+            <el-form-item label="AI 读客户回信">
               <el-switch v-model="form.classify_replies" />
+            </el-form-item>
+            <el-form-item label="分级标准">
+              <div class="rules-box">
+                <el-input v-model="form.grading_rules" type="textarea" :rows="7" maxlength="4000" :disabled="!canEdit" />
+                <el-button v-if="canEdit && settings && form.grading_rules.trim() !== settings.default_grading_rules.trim()" link type="primary"
+                  @click="form.grading_rules = settings.default_grading_rules">恢复默认</el-button>
+              </div>
             </el-form-item>
             <el-form-item v-if="canEdit">
               <el-button type="primary" :loading="saving" :disabled="!!testing" @click="save()">保存</el-button>
@@ -402,4 +418,5 @@ onMounted(() => { if (canView.value) void load() })
   .balance strong.low { color: var(--el-color-danger); }
   @media (max-width: 1100px) { .settings-grid { grid-template-columns: 1fr; } }
 }
+.rules-box { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: min(640px, 100%); }
 </style>

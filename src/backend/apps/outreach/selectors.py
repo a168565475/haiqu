@@ -6,8 +6,10 @@ from apps.mailer.models import OutboundMessage, Suppression
 from .models import LeadCompany
 
 
-def lead_companies(*, keyword="", grade="", status="", country_code="", include_archived=False):
-    queryset = LeadCompany.objects.select_related("owner_employee").annotate(contact_count=Count("contacts"))
+def lead_companies(*, keyword="", grade="", status="", country_code="", include_archived=False, verify_status="",
+                   import_batch="", owner="", company_type=""):
+    queryset = LeadCompany.objects.select_related("owner_employee", "import_batch").annotate(
+        contact_count=Count("contacts", filter=Q(contacts__archived_at__isnull=True), distinct=True))
     if not include_archived:
         queryset = queryset.filter(archived_at__isnull=True)
     keyword = keyword.strip()
@@ -16,12 +18,24 @@ def lead_companies(*, keyword="", grade="", status="", country_code="", include_
             Q(name__icontains=keyword) | Q(website_domain__icontains=keyword)
             | Q(contacts__email_normalized__icontains=keyword.lower())
         ).distinct()
-    if grade:
-        queryset = queryset.filter(grade=grade)
+    if grade and grade != "NONE":
+        queryset = queryset.filter(grade__in=grade.split(","))
     if status:
         queryset = queryset.filter(status=status)
     if country_code:
         queryset = queryset.filter(country_code=country_code.upper())
+    if verify_status:
+        queryset = queryset.filter(verify_status__in=["" if item == "NONE" else item for item in verify_status.split(",")])
+    if import_batch:
+        queryset = queryset.filter(import_batch_id=import_batch)
+    if owner == "none":
+        queryset = queryset.filter(owner_employee__isnull=True)
+    elif owner:
+        queryset = queryset.filter(owner_employee_id=owner)
+    if company_type:
+        queryset = queryset.filter(company_type=company_type)
+    if grade == "NONE":
+        queryset = queryset.filter(grade="")
     return queryset.order_by("-created_at")
 
 

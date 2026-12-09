@@ -23,9 +23,16 @@ class FakeProviderTests(SimpleTestCase):
 
 
 class ProviderRegistryTests(SimpleTestCase):
-    def test_defaults_are_fakes(self):
+    @override_settings(OUTREACH_SEARCH_PROVIDER="fake", OUTREACH_PAGE_FETCHER="fake")
+    def test_fake_providers(self):
         self.assertIsInstance(get_search_provider(), FakeSearchProvider)
         self.assertIsInstance(get_page_fetcher(), FakePageFetcher)
+
+    @override_settings(OUTREACH_PAGE_FETCHER="web")
+    def test_web_fetcher(self):
+        from apps.outreach.providers.web import WebPageFetcher
+
+        self.assertIsInstance(get_page_fetcher(), WebPageFetcher)
 
     @override_settings(OUTREACH_SEARCH_PROVIDER="browseract")
     def test_unimplemented_provider_is_configuration_error(self):

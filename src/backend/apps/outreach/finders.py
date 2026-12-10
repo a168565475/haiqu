@@ -41,7 +41,7 @@ SNOV_POSITIONS = ["Purchasing", "Buyer", "Procurement", "Sourcing", "Category Ma
 SNOV_EMAIL_LOOKUPS = 5
 SNOV_WAIT_SECONDS = 60
 DECISION_WORDS = ("purchas", "buyer", "buying", "procure", "sourcing", "category", "owner", "founder", "ceo",
-                  "chief executive", "managing director", "president", "geschäftsführer", "inhaber", "einkauf",
+                  "chief executive", "managing director", "general manager", "president", "vendor management", "merchandis", "geschäftsführer", "inhaber", "einkauf",
                   "acheteur", "achat", "compras", "acquisti", "product manager", "head of product")
 
 

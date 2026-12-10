@@ -124,6 +124,14 @@ class FinderTests(TestCase):
         with self.assertRaises(Exception):
             finders.request_lookup(company=self.company, employee=self.employee, force=True)
 
+    def test_options_list_only_enabled_finders(self):
+        finders.set_credentials(self.hunter, {"api_key": "k"})
+        self.hunter.save()  # 填了密钥但没启用：不出现
+        self.assertEqual(self.client.get(f"{BASE}/companies/options/").data["data"]["contact_finders"], [])
+        self.ready_hunter()
+        self.assertEqual(self.client.get(f"{BASE}/companies/options/").data["data"]["contact_finders"],
+                         [{"code": "hunter", "name": "Hunter.io"}])
+
     def test_no_domain_or_no_finder(self):
         response = self.client.post(f"{BASE}/companies/{self.company.pk}/find-contacts/", {}, format="json")
         self.assertEqual(response.status_code, 400)

@@ -113,6 +113,7 @@ export interface LeadCompanyOptions {
   verify_statuses: OutreachChoice[]
   owners: OutreachChoice[]
   source_channels: OutreachChoice[]
+  contact_finders: { code: string; name: string }[]
 }
 
 export interface Suppression {

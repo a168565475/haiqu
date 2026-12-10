@@ -389,7 +389,7 @@ onMounted(async () => {
               </div>
             </template>
             <h3 class="section-title">联系人
-              <el-button v-if="canChange && detail.website_domain" size="small" @click="finderVisible = true">查联系人</el-button>
+              <el-button v-if="canChange && detail.website_domain && options?.contact_finders?.length" size="small" @click="finderVisible = true">查联系人</el-button>
             </h3>
             <el-table :data="detail.contacts" empty-text="还没有联系人" size="small">
               <el-table-column label="姓名" prop="full_name" min-width="100" />

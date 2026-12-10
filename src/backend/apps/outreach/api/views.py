@@ -272,6 +272,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             "statuses": choices(LeadStatus),
             "verify_statuses": choices(VerifyStatus),
             "owners": outreach_owner_options(),
+            "contact_finders": [{"code": c.code, "name": c.name} for c in finders.ready_finders()],
             "source_channels": [{"value": str(pk), "label": name} for pk, name in
                                 SearchChannel.objects.filter(kind__in=[ChannelKind.AUTO_SEARCH, ChannelKind.IMPORT])
                                 .values_list("pk", "name")],

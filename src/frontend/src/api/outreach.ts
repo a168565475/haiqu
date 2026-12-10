@@ -356,10 +356,11 @@ export async function updateSequenceValues(id: string, payload: SequenceValuesIn
 }
 
 export async function sequenceAction(
-  id: string, action: 'approve' | 'discard' | 'stop' | 'regenerate', etag: string, payload: Record<string, unknown> = {},
+  id: string, action: 'approve' | 'discard' | 'stop' | 'regenerate' | 'ai-check', etag: string, payload: Record<string, unknown> = {},
 ): Promise<Versioned<SequenceDetail>> {
   return versioned(await apiClient.post<ApiDataResponse<SequenceDetail>>(
-    `${sequenceUrl(id)}${action}/`, payload, { headers: { 'If-Match': etag }, timeout: action === 'regenerate' ? 300000 : undefined }))
+    `${sequenceUrl(id)}${action}/`, payload,
+    { headers: { 'If-Match': etag }, timeout: action === 'regenerate' || action === 'ai-check' ? 300000 : undefined }))
 }
 
 // ── 客户搜索（M5-T7） ──

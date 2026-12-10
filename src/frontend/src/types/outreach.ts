@@ -573,6 +573,13 @@ export interface SequenceDetail extends SequenceSummary {
   template_version: string | null
   reviewed_by_name: string
   reviewed_at: string | null
+  ai_check: SequenceAiCheck | null
+}
+
+export interface SequenceAiCheck {
+  checked_at: string
+  summary_zh: string
+  problems: { step: number; kind: string; kind_label: string; severity: 'error' | 'warn'; quote: string; problem_zh: string }[]
 }
 
 export type SequenceValuesInput = Partial<Record<SequenceValueName, string>> & { variant?: LetterVariant }

@@ -53,7 +53,7 @@ def process_next(owner_id, now=None, llm=None) -> bool:
     if contact is None:
         return False
     try:
-        sequences.generate_sequence(contact=contact, actor_employee=contact.generate_requested_by, llm=llm)
+        sequence = sequences.generate_sequence(contact=contact, actor_employee=contact.generate_requested_by, llm=llm)
     except ValidationError as exc:
         detail = exc.detail
         message = detail[0] if isinstance(detail, list) else (next(iter(detail.values()))[0] if isinstance(detail, dict) else detail)
@@ -64,5 +64,8 @@ def process_next(owner_id, now=None, llm=None) -> bool:
         LeadContact.objects.filter(pk=contact.pk).update(generate_status=VerifyStatus.FAILED, generate_error=str(exc)[:300])
         return True
     LeadContact.objects.filter(pk=contact.pk).update(generate_status=VerifyStatus.DONE, generate_error="")
+    from .letter_check import auto_check
+
+    auto_check(sequence, llm=llm)
     return True
 

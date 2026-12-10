@@ -860,6 +860,7 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         "approve": "outreach.change_sequence",
         "discard": "outreach.change_sequence",
         "stop": "outreach.change_sequence",
+        "ai_check": "outreach.change_sequence",
     }
     lookup_value_regex = UUID_URL_REGEX
     queryset = Sequence.objects.none()
@@ -945,6 +946,15 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         serializer.is_valid(raise_exception=True)
         sequence_services.discard(sequence=sequence, actor_employee=request.employee, note=serializer.validated_data["note"])
         return self._detail(sequence.pk)
+
+    @extend_schema(request=None, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"], url_path="ai-check")
+    def ai_check(self, request, pk=None):
+        """发信前 AI 检查：对着知识库查事实、对方公司、垃圾邮件风险。只提醒，不改信。"""
+        from ..letter_check import check
+
+        check(self._target(request))
+        return self._detail(pk)
 
     @extend_schema(request=SequenceNoteSerializer, responses=SequenceResponseSerializer)
     @action(detail=True, methods=["post"])

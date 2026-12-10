@@ -108,6 +108,10 @@ async function withNote(action: 'discard' | 'stop') {
   await run(action, () => sequenceAction(id.value, action, etag.value, { note }), action === 'discard' ? '已放弃' : '已停止')
 }
 
+function aiCheck() {
+  return run('check', () => sequenceAction(id.value, 'ai-check', etag.value), '检查完了')
+}
+
 function reset() {
   if (detail.value) apply({ data: detail.value, etag: etag.value })
   saveError.value = ''
@@ -255,7 +259,24 @@ onMounted(() => { if (canView.value) void load() })
             </el-radio-group>
             <span class="hint">{{ draft ? sentLabel(draft) : '' }}</span>
             <span class="spacer" />
+            <el-button v-if="reviewing" size="small" :disabled="!!busy || dirty" :loading="busy === 'check'" @click="aiCheck">
+              {{ detail.ai_check ? '重新检查' : 'AI 检查' }}
+            </el-button>
             <el-switch v-model="showChinese" active-text="中文对照" />
+          </div>
+          <div v-if="detail.ai_check" class="ai-check" :class="{ clean: !detail.ai_check.problems.length }">
+            <p class="ai-check-head">
+              <strong>AI 检查</strong>
+              <span>{{ detail.ai_check.summary_zh || (detail.ai_check.problems.length ? '' : '没发现问题') }}</span>
+              <span class="hint">{{ outreachDate(detail.ai_check.checked_at) }}</span>
+            </p>
+            <ul v-if="detail.ai_check.problems.length">
+              <li v-for="(item, index) in detail.ai_check.problems" :key="index" :class="item.severity" @click="step = item.step">
+                <span class="where">第 {{ item.step }} 封 · {{ item.kind_label }}</span>
+                <span>{{ item.problem_zh }}</span>
+                <q v-if="item.quote">{{ item.quote }}</q>
+              </li>
+            </ul>
           </div>
           <div v-if="draft" class="letter-pair" :class="{ single: !showChinese }">
             <article class="mail">
@@ -309,6 +330,15 @@ onMounted(() => { if (canView.value) void load() })
   .evidence a { font-size: 12px; word-break: break-all; }
   .letter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
   .spacer { flex: 1; }
+  .ai-check { margin-bottom: 12px; padding: 10px 12px; border-radius: 8px; font-size: 13px; line-height: 20px;
+    background: color-mix(in srgb, var(--el-color-warning) 10%, transparent); color: var(--el-text-color-primary); }
+  .ai-check.clean { background: color-mix(in srgb, var(--el-color-success) 10%, transparent); }
+  .ai-check-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 0; }
+  .ai-check ul { margin: 6px 0 0; padding: 0; list-style: none; }
+  .ai-check li { display: flex; flex-wrap: wrap; gap: 4px 8px; padding: 3px 0; cursor: pointer; }
+  .ai-check li .where { flex: none; font-weight: 600; color: var(--el-color-warning-dark-2); }
+  .ai-check li.error .where { color: var(--el-color-danger); }
+  .ai-check q { color: var(--erp-color-text-secondary); font-style: italic; }
   .letter-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .letter-pair.single { grid-template-columns: 1fr; }
   .mail { padding: 12px 14px; border-radius: 8px; background: var(--el-fill-color-light); color: var(--el-text-color-primary); }

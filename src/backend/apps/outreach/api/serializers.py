@@ -623,12 +623,19 @@ class SequenceDetailSerializer(SequenceListSerializer):
     reply_to = serializers.SerializerMethodField()
     template_version = serializers.CharField(source="template_set.version", allow_null=True)
     reviewed_by_name = serializers.SerializerMethodField()
+    ai_check = serializers.SerializerMethodField()
 
     class Meta(SequenceListSerializer.Meta):
         fields = SequenceListSerializer.Meta.fields + [
             "drafts", "generation", "research", "evidence", "mailbox", "reply_to", "template_version",
-            "reviewed_by_name", "reviewed_at",
+            "reviewed_by_name", "reviewed_at", "ai_check",
         ]
+
+    @extend_schema_field(serializers.JSONField(allow_null=True))
+    def get_ai_check(self, obj):
+        from ..letter_check import current
+
+        return current(obj)
 
     @extend_schema_field(SequenceDraftSerializer(many=True))
     def get_drafts(self, obj):

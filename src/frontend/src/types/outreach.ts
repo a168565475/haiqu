@@ -938,6 +938,8 @@ export interface FoundPerson {
   decision_maker: boolean
   source_url: string
   added: boolean
+  email_lookup?: string
+  email_missing?: boolean
 }
 
 export interface ContactLookupPage {
@@ -955,6 +957,7 @@ export interface ContactLookupPage {
   } | null
   domain: string
   finders: { code: string; name: string }[]
+  email_finder: string
   added?: number
 }
 

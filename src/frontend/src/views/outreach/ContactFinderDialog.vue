@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
-import { addFoundContacts, fetchContactLookup, findContacts, outreachDate, outreachErrorMessage } from '@/api/outreach'
+import { addFoundContacts, fetchContactLookup, findContacts, findPersonEmail, outreachDate, outreachErrorMessage } from '@/api/outreach'
 import type { ContactLookupPage, FoundPerson } from '@/types/outreach'
 
 const props = defineProps<{ companyId: string; companyName: string }>()
@@ -15,6 +15,7 @@ const loading = ref(false)
 const busy = ref(false)
 const channel = ref('')
 const selected = ref<string[]>([])
+const emailBusy = ref<number | null>(null)
 let timer: ReturnType<typeof setTimeout> | undefined
 
 const lookup = computed(() => page.value?.lookup || null)
@@ -68,6 +69,18 @@ async function find(force = false) {
   }
 }
 
+async function findEmail(index: number) {
+  if (!lookup.value) return
+  emailBusy.value = index
+  try {
+    apply(await findPersonEmail(props.companyId, lookup.value.id, index))
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+  } finally {
+    emailBusy.value = null
+  }
+}
+
 function toggle(person: FoundPerson, on: boolean) {
   selected.value = on ? [...selected.value, person.email] : selected.value.filter(email => email !== person.email)
 }
@@ -110,10 +123,10 @@ async function add() {
       <div v-else-if="running" class="running"><span class="dot" />{{ lookup?.status_label }}</div>
       <el-alert v-else-if="lookup?.status === 'FAILED'" :title="lookup.error || '查询失败'" type="error" show-icon :closable="false" />
 
-      <el-table v-if="lookup?.status === 'DONE'" :data="people" row-key="email" size="small" empty-text="没查到人">
+      <el-table v-if="lookup?.status === 'DONE'" :data="people" size="small" empty-text="没查到人">
         <el-table-column width="44">
           <template #default="{ row }">
-            <el-checkbox :model-value="row.added || selected.includes(row.email)" :disabled="row.added"
+            <el-checkbox v-if="row.email" :model-value="row.added || selected.includes(row.email)" :disabled="row.added"
               @change="(value: string | number | boolean) => toggle(row, Boolean(value))" />
           </template>
         </el-table-column>
@@ -124,11 +137,24 @@ async function add() {
             <span v-if="row.decision_maker" class="pill pill--key">关键人</span>
           </template>
         </el-table-column>
-        <el-table-column label="职位" prop="title" min-width="160" show-overflow-tooltip />
-        <el-table-column label="邮箱" prop="email" min-width="210" show-overflow-tooltip />
+        <el-table-column label="职位" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }">
+            <a v-if="row.source_url && !row.linkedin_url" :href="row.source_url" target="_blank" rel="noopener noreferrer">{{ row.title || '—' }}</a>
+            <span v-else>{{ row.title || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="邮箱" min-width="210" show-overflow-tooltip>
+          <template #default="{ row, $index }">
+            <span v-if="row.email">{{ row.email }}</span>
+            <span v-else-if="row.email_missing" class="muted">{{ row.email_lookup }} 没查到</span>
+            <el-button v-else-if="page?.email_finder" link type="primary" size="small" :loading="emailBusy === $index"
+                       :disabled="emailBusy !== null" @click="findEmail($index)">查邮箱</el-button>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="邮箱状态" width="140">
           <template #default="{ row }">
-            <span :class="['pill', `pill--${STATUS[row.email_status]?.tone || 'muted'}`]">{{ STATUS[row.email_status]?.label || row.email_status }}</span>
+            <span v-if="row.email" :class="['pill', `pill--${STATUS[row.email_status]?.tone || 'muted'}`]">{{ STATUS[row.email_status]?.label || row.email_status }}</span>
             <span v-if="row.confidence" class="muted conf">{{ row.confidence }}</span>
           </template>
         </el-table-column>

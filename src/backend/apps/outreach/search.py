@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 OPENAI_WEB = "openai_web"
 AUTOMATED = {OPENAI_WEB}  # 已经接好、系统能自己调用的渠道
 SEARCH_TASK = "outreach.search"
+PEOPLE_TASK = "outreach.find_people"  # 查联系人里的「AI 找关键人」，也算这个渠道的搜索次数
 SEARCH_VERSION = "search-1"
 STUCK_AFTER = timedelta(minutes=15)
 PAUSE_ERRORS = {"QUOTA_EXCEEDED", "AUTH_FAILED", "KEY_DECRYPT_FAILED", "NOT_CONFIGURED", "MODEL_NOT_FOUND", "SEARCH_UNSUPPORTED"}
@@ -117,7 +118,7 @@ def usage(channel: SearchChannel, now=None) -> dict:
         return {**finders.usage(channel, now), "month_cost_usd": None}
     if channel.code not in AUTOMATED:
         return {"today": 0, "month": 0, "month_cost_usd": None}
-    logs = LLMCallLog.objects.filter(task=SEARCH_TASK)
+    logs = LLMCallLog.objects.filter(task__in=[SEARCH_TASK, PEOPLE_TASK])
     month_logs = logs.filter(created_at__gte=month).aggregate(calls=Sum("search_calls"), cost=Sum("cost_usd"))
     return {
         "today": logs.filter(created_at__gte=today).aggregate(calls=Sum("search_calls"))["calls"] or 0,

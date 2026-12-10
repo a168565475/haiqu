@@ -537,6 +537,7 @@ class ContactLookup(TimeStampedModel):
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
     people = models.JSONField(default=list, blank=True)
+    by_name = models.BooleanField(default=False)  # 按名字查一个人的邮箱（只记扣的点，不当作一次查联系人）
     credits_used = models.PositiveIntegerField(default=0)
     error = models.CharField(max_length=300, blank=True)
 

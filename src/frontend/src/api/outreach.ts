@@ -84,6 +84,12 @@ export async function findContacts(companyId: string, payload: { channel?: strin
   return (await apiClient.post<ApiDataResponse<ContactLookupPage>>(`${base}/companies/${encodeURIComponent(companyId)}/find-contacts/`, payload)).data.data
 }
 
+export async function findPersonEmail(companyId: string, lookupId: string, index: number): Promise<ContactLookupPage> {
+  return (await apiClient.post<ApiDataResponse<ContactLookupPage>>(
+    `${base}/companies/${encodeURIComponent(companyId)}/contact-lookup/${encodeURIComponent(lookupId)}/find-email/`, { index },
+    { timeout: 60000 })).data.data
+}
+
 export async function addFoundContacts(companyId: string, lookupId: string, emails: string[]): Promise<ContactLookupPage> {
   return (await apiClient.post<ApiDataResponse<ContactLookupPage>>(
     `${base}/companies/${encodeURIComponent(companyId)}/contact-lookup/${encodeURIComponent(lookupId)}/add/`, { emails })).data.data

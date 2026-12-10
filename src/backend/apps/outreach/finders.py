@@ -30,6 +30,13 @@ logger = logging.getLogger(__name__)
 
 HUNTER, SNOV = "hunter", "snov"
 FINDERS = {HUNTER, SNOV}
+AI_PEOPLE = "ai"  # 查联系人时选「AI 找关键人」的代号；查询记录挂在 OpenAI 联网搜索渠道上
+
+
+def ai_channel_code() -> str:
+    from .search import OPENAI_WEB
+
+    return OPENAI_WEB
 CREDENTIAL_FIELDS = {HUNTER: ["api_key"], SNOV: ["client_id", "client_secret"]}
 REUSE_DAYS = 30
 STUCK_AFTER = timedelta(minutes=10)
@@ -153,6 +160,19 @@ class HunterFinder:
             ))
         people.sort(key=lambda p: (not p.decision_maker, -(p.confidence or 0)))
         return people, 1 if people else 0
+
+    def find_email(self, domain: str, full_name: str) -> tuple[str, str, int | None, int]:
+        """按名字查一个人的邮箱：返回 (邮箱, 状态, 可信度, 用了几点)。查到才扣 1 点。"""
+        parts = full_name.split()
+        params = {"domain": domain, "first_name": parts[0], "last_name": parts[-1]} if len(parts) >= 2 \
+            else {"domain": domain, "full_name": full_name}
+        data = self._get("email-finder", params)
+        email = normalize_email(data.get("email") or "")
+        if not email:
+            return "", "", None, 0
+        status = self.STATUS.get(((data.get("verification") or {}).get("status") or ""), EmailStatus.UNVERIFIED)
+        score = data.get("score") if isinstance(data.get("score"), int) else None
+        return email, status, score, 1
 
 
 # ── Snov.io ──
@@ -308,6 +328,24 @@ def ready_finders() -> list[SearchChannel]:
             if finder_state(c)[0] == "READY"]
 
 
+def email_finder() -> SearchChannel | None:
+    """按名字查邮箱：目前只接 Hunter.io（email-finder）。"""
+    return next((c for c in ready_finders() if c.code == HUNTER), None)
+
+
+def ai_people_channel() -> SearchChannel | None:
+    from . import search
+
+    channel = SearchChannel.objects.filter(code=search.OPENAI_WEB).first()
+    return channel if channel and search.channel_state(channel)[0] == "READY" else None
+
+
+def available() -> list[dict]:
+    """查联系人能选的方式：AI 找关键人（用 OpenAI 联网搜索，不扣 Hunter / Snov 额度）在前，再是 Hunter / Snov。"""
+    options = [{"code": AI_PEOPLE, "name": "AI 找关键人"}] if ai_people_channel() else []
+    return options + [{"code": c.code, "name": c.name} for c in ready_finders()]
+
+
 def test_finder(channel: SearchChannel, http=http_json) -> tuple[bool, str]:
     if not has_credentials(channel):
         return False, "还没填 API 密钥"
@@ -340,14 +378,15 @@ def request_lookup(*, company: LeadCompany, employee, channel_code: str = "", fo
     open_lookup = company.contact_lookups.filter(status__in=[ContactLookupStatus.QUEUED, ContactLookupStatus.RUNNING]).first()
     if open_lookup:
         return open_lookup
-    channels = ready_finders()
+    ai_channel = ai_people_channel()
+    channels = ([ai_channel] if ai_channel else []) + ready_finders()
     if channel_code:
-        channels = [c for c in channels if c.code == channel_code]
+        channels = [c for c in channels if (AI_PEOPLE if c.code == ai_channel_code() else c.code) == channel_code]
     if not channels:
         raise ValidationError({"detail": ["没有能用的查联系人渠道（Hunter.io / Snov.io 要管理员在「全球猎手 → 渠道」里填密钥并启用）。"]})
     channel = channels[0]
     if not force:
-        recent = company.contact_lookups.filter(channel=channel, domain=domain, status=ContactLookupStatus.DONE,
+        recent = company.contact_lookups.filter(channel=channel, domain=domain, status=ContactLookupStatus.DONE, by_name=False,
                                                 created_at__gte=timezone.now() - timedelta(days=REUSE_DAYS)).first()
         if recent:
             return recent
@@ -364,8 +403,21 @@ def _claim(now) -> ContactLookup | None:
     return None
 
 
-def run_lookup(lookup: ContactLookup, http=http_json, sleep=time.sleep) -> ContactLookup:
+def run_lookup(lookup: ContactLookup, http=http_json, sleep=time.sleep, llm=None) -> ContactLookup:
     channel = lookup.channel
+    if channel.code == ai_channel_code():
+        from .people_ai import find_people
+
+        try:
+            people = find_people(lookup.company, llm=llm)
+        except FinderError as exc:
+            ContactLookup.objects.filter(pk=lookup.pk).update(
+                status=ContactLookupStatus.FAILED, finished_at=timezone.now(), error=str(exc)[:300])
+            return ContactLookup.objects.get(pk=lookup.pk)
+        ContactLookup.objects.filter(pk=lookup.pk).update(
+            status=ContactLookupStatus.DONE, finished_at=timezone.now(), credits_used=0, error="",
+            people=[asdict(p) for p in people[:MAX_PEOPLE]])
+        return ContactLookup.objects.get(pk=lookup.pk)
     try:
         people, credits = finder_for(channel, http=http, sleep=sleep).find(lookup.domain)
     except FinderError as exc:
@@ -393,6 +445,41 @@ def process_next(owner_id, now=None, http=http_json, sleep=time.sleep) -> bool:
     return True
 
 
+def find_email(*, lookup: ContactLookup, index: int, http=None) -> ContactLookup:
+    """AI 找到的人没有邮箱：用 Hunter 按名字查一个，查到扣 1 点，记在这次查询上。"""
+    if lookup.status != ContactLookupStatus.DONE or not 0 <= index < len(lookup.people):
+        raise ValidationError({"detail": ["找不到这个人。"]})
+    person = dict(lookup.people[index])
+    if person.get("email"):
+        raise ValidationError({"detail": ["这个人已经有邮箱了。"]})
+    if not person.get("full_name"):
+        raise ValidationError({"detail": ["没有名字，查不了。"]})
+    channel = email_finder()
+    if channel is None:
+        raise ValidationError({"detail": ["按名字查邮箱要先在「全球猎手 → 渠道」里启用 Hunter.io。"]})
+    try:
+        email, status, score, credits = finder_for(channel, http=http or http_json).find_email(lookup.domain, person["full_name"])
+    except FinderError as exc:
+        _note_error(channel, exc)
+        raise ValidationError({"detail": [str(exc)]}) from exc
+    person["email_lookup"] = channel.name
+    if email:
+        person.update(email=email, email_status=status, confidence=score)
+    else:
+        person["email_missing"] = True
+    people = list(lookup.people)
+    people[index] = person
+    # 扣的点记到 Hunter 自己的一条查询记录上，渠道用量才对得上
+    if credits:
+        ContactLookup.objects.create(company=lookup.company, channel=channel, domain=lookup.domain,
+                                     requested_by_employee=lookup.requested_by_employee, status=ContactLookupStatus.DONE,
+                                     started_at=timezone.now(), finished_at=timezone.now(), credits_used=credits,
+                                     people=[person], by_name=True)
+    ContactLookup.objects.filter(pk=lookup.pk).update(people=people)
+    lookup.refresh_from_db()
+    return lookup
+
+
 def existing_emails(company: LeadCompany) -> set[str]:
     return set(company.contacts.filter(archived_at__isnull=True).exclude(email_normalized="")
                .values_list("email_normalized", flat=True))
@@ -405,7 +492,7 @@ def add_people(*, lookup: ContactLookup, emails: list[str]) -> int:
         raise ValidationError({"detail": ["还没查完。"]})
     wanted = {normalize_email(e) for e in emails} - {""}
     have = existing_emails(lookup.company)
-    channel_name = lookup.channel.name
+    channel_name = "AI 找关键人" if lookup.channel.code == ai_channel_code() else lookup.channel.name
     now = timezone.now()
     added = 0
     for person in lookup.people:
@@ -413,7 +500,7 @@ def add_people(*, lookup: ContactLookup, emails: list[str]) -> int:
         if email not in wanted or email in have:
             continue
         confidence = person.get("confidence")
-        detail = f"{channel_name}：" + {"VALID": "已验证能收信", "RISKY": "对方服务器全收，没法确认"}.get(
+        detail = f"{person.get('email_lookup') or channel_name}：" + {"VALID": "已验证能收信", "RISKY": "对方服务器全收，没法确认"}.get(
             person.get("email_status"), "没验证") + (f"，可信度 {confidence}" if confidence else "")
         LeadContact.objects.create(
             company=lookup.company, full_name=person.get("full_name", ""), title=person.get("title", ""), email=email,

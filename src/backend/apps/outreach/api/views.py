@@ -120,6 +120,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         "contact_lookup": "outreach.view_leadcompany",
         "find_contacts": "outreach.change_leadcompany",
         "add_found_contacts": "outreach.change_leadcompany",
+        "find_person_email": "outreach.change_leadcompany",
     }
     lookup_value_regex = UUID_URL_REGEX
     queryset = LeadCompany.objects.none()
@@ -170,13 +171,15 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         if lookup is not None:
             data = {
                 "id": str(lookup.pk), "status": lookup.status, "status_label": lookup.get_status_display(),
-                "channel": lookup.channel.name, "domain": lookup.domain, "created_at": lookup.created_at,
+                "channel": "AI 找关键人" if lookup.channel.code == finders.ai_channel_code() else lookup.channel.name,
+                "domain": lookup.domain, "created_at": lookup.created_at,
                 "finished_at": lookup.finished_at, "credits_used": lookup.credits_used, "error": lookup.error,
                 "people": [{**person, "added": person.get("email") in have} for person in lookup.people],
             }
         return Response({"data": {
             "lookup": data, "domain": company.website_domain,
-            "finders": [{"code": c.code, "name": c.name} for c in finders.ready_finders()],
+            "finders": finders.available(),
+            "email_finder": getattr(finders.email_finder(), "name", ""),
         }})
 
     @extend_schema(request=None)
@@ -184,7 +187,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
     def contact_lookup(self, request, pk=None):
         """最近一次查联系人的结果，和现在能用的查询渠道。"""
         company = self.get_object()
-        return self._lookup_payload(company, company.contact_lookups.select_related("channel").first())
+        return self._lookup_payload(company, company.contact_lookups.filter(by_name=False).select_related("channel").first())
 
     @extend_schema(request=None)
     @action(detail=True, methods=["post"], url_path="find-contacts")
@@ -210,6 +213,21 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         response = self._lookup_payload(company, lookup)
         response.data["data"]["added"] = added
         return response
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"], url_path=r"contact-lookup/(?P<lookup_id>[0-9a-fA-F-]{36})/find-email")
+    def find_person_email(self, request, pk=None, lookup_id=None):
+        """AI 找到的人：用 Hunter 按名字查邮箱（查到扣 1 点）。"""
+        company = self.get_object()
+        lookup = company.contact_lookups.select_related("channel", "company").filter(pk=lookup_id).first()
+        if lookup is None:
+            raise NotFound()
+        try:
+            index = int(request.data.get("index"))
+        except (TypeError, ValueError):
+            raise ValidationError({"index": ["请选要查的人。"]}) from None
+        lookup = finders.find_email(lookup=lookup, index=index)
+        return self._lookup_payload(company, lookup)
 
     @extend_schema(request=LeadBulkSerializer, responses=LeadBulkResultSerializer)
     @action(detail=False, methods=["post"])
@@ -273,7 +291,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             "statuses": choices(LeadStatus),
             "verify_statuses": choices(VerifyStatus),
             "owners": outreach_owner_options(),
-            "contact_finders": [{"code": c.code, "name": c.name} for c in finders.ready_finders()],
+            "contact_finders": finders.available(),
             "source_channels": [{"value": str(pk), "label": name} for pk, name in
                                 SearchChannel.objects.filter(kind__in=[ChannelKind.AUTO_SEARCH, ChannelKind.IMPORT])
                                 .values_list("pk", "name")],

@@ -113,6 +113,29 @@ class SendQueueTests(TestCase):
         self.assertEqual(next_window_start(friday_evening, BERLIN, 9, 17), datetime(2026, 12, 14, 9, 0, tzinfo=BERLIN))
         self.assertIsNone(next_window_start(WORKDAY, BERLIN, 9, 17))
 
+    def test_window_skips_recipient_holidays(self):
+        new_york = ZoneInfo("America/New_York")
+        # 德国：圣诞新年假期（12/24–1/1）整段跳过，1/1 是周五，顺延到 1/4 周一
+        self.assertEqual(next_window_start(datetime(2026, 12, 23, 18, 0, tzinfo=BERLIN), BERLIN, 9, 17, "DE"),
+                         datetime(2027, 1, 4, 9, 0, tzinfo=BERLIN))
+        # 德国复活节星期一（2027-03-29）不发，美国照常
+        easter_monday = datetime(2027, 3, 29, 10, 0, tzinfo=BERLIN)
+        self.assertEqual(next_window_start(easter_monday, BERLIN, 9, 17, "DE"), datetime(2027, 3, 30, 9, 0, tzinfo=BERLIN))
+        self.assertIsNone(next_window_start(datetime(2027, 3, 29, 10, 0, tzinfo=new_york), new_york, 9, 17, "US"))
+        # 美国感恩节和次日（2027-11-25/26）跳过
+        self.assertEqual(next_window_start(datetime(2027, 11, 25, 10, 0, tzinfo=new_york), new_york, 9, 17, "US"),
+                         datetime(2027, 11, 29, 9, 0, tzinfo=new_york))
+        # 没收录的国家只看周末
+        self.assertIsNone(next_window_start(datetime(2026, 12, 25, 10, 0, tzinfo=BERLIN), BERLIN, 9, 17, "KR"))
+
+    def test_holiday_postpones_with_reason(self):
+        message = self.queue(country="DE")
+        self.run_queue(now=datetime(2027, 5, 6, 10, 0, tzinfo=BERLIN))  # 耶稣升天节
+        message.refresh_from_db()
+        self.assertEqual((message.status, message.error_code), (OutboundStatus.QUEUED, "HOLIDAY"))
+        self.assertIn("耶稣升天节", message.error_detail)
+        self.assertEqual(message.scheduled_at, datetime(2027, 5, 7, 9, 0, tzinfo=BERLIN))
+
     def test_daily_limit_postpones_the_rest(self):
         config = SendSettings.load()
         config.daily_limit = 3

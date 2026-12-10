@@ -18,6 +18,7 @@ from django.utils import timezone
 from .credentials import CredentialError, decrypt_password
 from .models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 from .safety import OutboundBlocked
+from .holidays import holiday_name
 from .send_window import next_window_start, recipient_timezone
 from .signals import message_finished
 from .transport.base import MailSender, OutboundEmail, SmtpEndpoint
@@ -131,9 +132,11 @@ def _claim(owner_id: UUID, now: datetime) -> OutboundMessage | None | bool:
             return True
 
         tz = recipient_timezone(message.recipient_country, config.fallback_timezone)
-        window = next_window_start(now, tz, config.window_start_hour, config.window_end_hour)
+        window = next_window_start(now, tz, config.window_start_hour, config.window_end_hour, message.recipient_country)
         if window:
-            _postpone(message, window, "OUTSIDE_WINDOW", f"不在收件人工作时间（{tz.key}），顺延到对方下一个工作时间。")
+            holiday = holiday_name(now.astimezone(tz).date(), message.recipient_country)
+            reason = f"对方今天是{holiday}" if holiday else f"不在收件人工作时间（{tz.key}）"
+            _postpone(message, window, "HOLIDAY" if holiday else "OUTSIDE_WINDOW", f"{reason}，顺延到对方下一个工作时间。")
             return True
         _, tomorrow = _day_bounds(now)
         if _used_today(OutboundMessage.objects.all(), now) >= config.daily_limit:

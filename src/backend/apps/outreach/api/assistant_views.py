@@ -105,7 +105,7 @@ class AssistantViewSet(viewsets.GenericViewSet):
         except KeyError:
             raise NotFound() from None
         return Response({"data": {"id": row["id"], "title": row["title"], "group": row["group"],
-                                  "group_name": row["group_name"], "content": row["content"]}})
+                                  "group_name": row["group_name"], "content": library.clean(row["content"])}})
 
     @action(detail=False, methods=["get"])
     def websites(self, request):

@@ -44,6 +44,20 @@ def letter_kb() -> tuple[str, list[dict], list[str]]:
     return kb_pages(list(getattr(settings, "OUTREACH_KB_LETTER_PAGES", [])))
 
 
+LETTER_METHOD = "MAIL-01"
+
+
+def letter_method() -> tuple[str, list[dict]]:
+    """写开发信参考的销售方法：MAIL-01 的判断规则和常见错误。方法库读不到不影响写信。"""
+    from apps.outreach.assistant import library
+    try:
+        text = library.method_sections(LETTER_METHOD, ("判断规则", "常见错误"))
+        title = library.method(LETTER_METHOD)["title"]
+    except (library.LibraryError, KeyError, OSError):
+        return "", []
+    return text, [{"id": LETTER_METHOD, "title": f"{LETTER_METHOD} {title}"}]
+
+
 def kb_pages(titles: list[str]) -> tuple[str, list[dict], list[str]]:
     """按标题取知识库页面。返回 (正文, 引用, 提醒)；知识库读不了只提醒、不报错。"""
     if not titles:
@@ -111,8 +125,10 @@ def prepare_letter_values(contact: LeadContact, *, sender_name: str, sender_comp
     llm = llm or get_llm_client()
     research, reused = research_company(company, llm=llm, force=force_research, items=items)
     kb_text, kb_refs, kb_warnings = letter_kb()
+    method_text, method_refs = letter_method()
+    kb_refs = kb_refs + method_refs
     response = _call(llm, task="outreach.fill", system=prompts.FILL_SYSTEM,
-                     user=prompts.fill_user(company.name, research.summary, evidence_mod.as_prompt(items), kb_text),
+                     user=prompts.fill_user(company.name, research.summary, evidence_mod.as_prompt(items), kb_text, method_text),
                      schema=prompts.FILL_SCHEMA, version=prompts.FILL_VERSION, max_tokens=2000)
     checked = check_fill(response.data, items, company_name=company.name)
     warnings = list(kb_warnings)

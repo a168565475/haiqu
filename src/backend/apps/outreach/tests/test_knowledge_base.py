@@ -79,8 +79,11 @@ class GenerationUsesKnowledgeBaseTests(Fixture, TestCase):
         self.assertIn("OUR COMPANY:\n[产品与买家匹配]", fill_prompt)
         self.assertIn("折叠椅、折叠床。", fill_prompt)
         self.assertNotIn("规格尚未提供", fill_prompt)
+        self.assertIn("SALES METHOD:\n## 五、判断规则与决策门", fill_prompt)
+        self.assertNotIn("大宗师", fill_prompt)
         refs = sequence.drafts.get(step_number=1).kb_refs
-        self.assertEqual([ref["title"] for ref in refs], ["产品与买家匹配", "产品目录与型号系列"])
+        # 知识库页 + 写信参考的销售方法
+        self.assertEqual([ref["title"] for ref in refs], ["产品与买家匹配", "产品目录与型号系列", "MAIL-01 客户相关性驱动的首次邮件"])
 
     def test_missing_vault_only_warns(self):
         with override_settings(OUTREACH_KB_PROVIDER="obsidian", OUTREACH_KB_DIR="/nonexistent-kb"):

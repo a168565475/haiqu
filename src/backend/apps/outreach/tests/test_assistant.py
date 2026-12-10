@@ -94,6 +94,7 @@ class ServiceTests(TestCase):
         self.assertNotIn("考勤制度", titles)
         self.assertIn("内部价格]（仅内部", request.user)
         self.assertIn("方便寄一款对口样品", request.system)
+        self.assertNotIn("大宗师", request.user + request.system)  # 方法是我们自己的，不带培训机构署名
 
     def test_inquiry_includes_guide_and_pasted_mail(self, _kb):
         message = service.ask(employee=self.employee, scenario_id="inquiry", question="怎么回",
@@ -166,6 +167,8 @@ class ApiTests(APITestCase):
         detail = self.client.get(f"{BASE}/assistant/methods/CUST-03/")
         self.assertEqual(detail.status_code, 200)
         self.assertIn("准入", detail.data["data"]["title"])
+        self.assertNotIn("大宗师", detail.data["data"]["content"])
+        self.assertFalse(detail.data["data"]["content"].startswith("---"))
         self.assertEqual(self.client.get(f"{BASE}/assistant/methods/XXXX-99/").status_code, 404)
         self.assertEqual(len(self.client.get(f"{BASE}/assistant/websites/").data["data"]), 2)
 

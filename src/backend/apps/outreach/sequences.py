@@ -122,6 +122,8 @@ def with_signature(rendered, signature: str, values: dict) -> list:
     tail = f"{values.get('sender_name', '')}\n{values.get('sender_company', '')}"
     if not signature or not values.get("sender_name"):
         return list(rendered)
+    if "sender_name" not in signature and values["sender_name"].lower() not in signature.lower():
+        signature = "{{sender_name}}\n" + signature  # 签名里没写名字：名字放在签名上一行，落款不会只剩公司名
     signature = signature.replace("{{sender_name}}", values["sender_name"]).replace("{{ sender_name }}", values["sender_name"])
 
     def swap(text: str) -> str:

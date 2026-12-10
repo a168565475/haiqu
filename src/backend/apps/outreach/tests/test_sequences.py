@@ -66,6 +66,9 @@ class RenderTests(TestCase):
         self.assertEqual(out[0].body, "Hi Anna,\n\nBest regards,\nLily Chen | Sales\nZhejiang Hitree Leisure Products Co., Ltd")
         self.assertTrue(out[0].body_zh.endswith("此致\nLily Chen | Sales\nZhejiang Hitree Leisure Products Co., Ltd"))
         self.assertEqual(sequences.with_signature([letter], "  ", values)[0].body, letter.body)
+        # 签名里没有名字：名字保留在签名上一行
+        self.assertTrue(sequences.with_signature([letter], "Hitree", values)[0].body.endswith("Best regards,\nLily Chen\nHitree"))
+        self.assertTrue(sequences.with_signature([letter], "Lily Chen | Sales", values)[0].body.endswith("Best regards,\nLily Chen | Sales"))
 
     def test_fill_text_drops_empty_custom_paragraph_line(self):
         text = "Hi {{contact_name}},\n\n{{custom_paragraph}}\n\nThanks"

@@ -13,6 +13,8 @@ import type {
   SendingMailboxCreate,
   SendingMailboxInput,
   LeadCompany,
+  AssistantUpload,
+  ContactLookupPage,
   LeadCompanyDetail,
   LeadCompanyInput,
   LeadCompanyOptions,
@@ -72,6 +74,19 @@ export async function createLeadCompany(payload: LeadCompanyInput): Promise<Lead
 
 export async function verifyLeadCompany(id: string): Promise<LeadCompanyDetail> {
   return (await apiClient.post<ApiDataResponse<LeadCompanyDetail>>(`${base}/companies/${encodeURIComponent(id)}/verify/`)).data.data
+}
+
+export async function fetchContactLookup(companyId: string): Promise<ContactLookupPage> {
+  return (await apiClient.get<ApiDataResponse<ContactLookupPage>>(`${base}/companies/${encodeURIComponent(companyId)}/contact-lookup/`)).data.data
+}
+
+export async function findContacts(companyId: string, payload: { channel?: string; force?: boolean } = {}): Promise<ContactLookupPage> {
+  return (await apiClient.post<ApiDataResponse<ContactLookupPage>>(`${base}/companies/${encodeURIComponent(companyId)}/find-contacts/`, payload)).data.data
+}
+
+export async function addFoundContacts(companyId: string, lookupId: string, emails: string[]): Promise<ContactLookupPage> {
+  return (await apiClient.post<ApiDataResponse<ContactLookupPage>>(
+    `${base}/companies/${encodeURIComponent(companyId)}/contact-lookup/${encodeURIComponent(lookupId)}/add/`, { emails })).data.data
 }
 
 export async function setLeadGrade(id: string, grade: string, reason: string): Promise<LeadCompanyDetail> {
@@ -394,6 +409,12 @@ export async function fetchAssistantThreads(params: { company_id?: string } = {}
 
 export async function fetchAssistantThread(id: string): Promise<AssistantThreadDetail> {
   return (await apiClient.get<ApiDataResponse<AssistantThreadDetail>>(`${base}/assistant/${id}/`)).data.data
+}
+
+export async function uploadAssistantFile(file: File): Promise<AssistantUpload> {
+  const body = new FormData()
+  body.append('file', file)
+  return (await apiClient.post<ApiDataResponse<AssistantUpload>>(`${base}/assistant/files/`, body, { timeout: 120000 })).data.data
 }
 
 export async function askAssistant(payload: AssistantAsk): Promise<AssistantThreadDetail> {

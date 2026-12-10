@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.organizations.models import Employee, EmployeeStatus
 
-from .. import search
+from .. import finders, search
 from ..countries import country_code
 from ..models import (
     ChannelKind, LeadGrade, SearchCandidate, SearchChannel, SearchRun, SearchRunStatus, SearchSettings,
@@ -97,12 +97,14 @@ class SearchChannelSerializer(serializers.ModelSerializer):
     companies = serializers.IntegerField(source="company_total", read_only=True, default=0)
     companies_good = serializers.IntegerField(source="company_good", read_only=True, default=0)
     version = serializers.SerializerMethodField()
+    credential_fields = serializers.SerializerMethodField()
+    has_credentials = serializers.SerializerMethodField()
 
     class Meta:
         model = SearchChannel
         fields = ["id", "code", "name", "kind", "kind_label", "url", "is_builtin", "is_enabled", "automated", "daily_limit",
                   "monthly_limit", "price_per_1k", "paused_at", "pause_reason", "last_ok_at", "last_error", "state",
-                  "state_reason", "usage", "companies", "companies_good", "version"]
+                  "state_reason", "usage", "companies", "companies_good", "version", "credential_fields", "has_credentials"]
 
     def _state(self, obj):
         if not hasattr(obj, "_state_cache"):
@@ -111,7 +113,13 @@ class SearchChannelSerializer(serializers.ModelSerializer):
         return obj._state_cache
 
     def get_automated(self, obj) -> bool:
-        return obj.code in search.AUTOMATED
+        return obj.code in search.AUTOMATED or obj.code in finders.FINDERS
+
+    def get_credential_fields(self, obj) -> list[str]:
+        return finders.CREDENTIAL_FIELDS.get(obj.code, [])
+
+    def get_has_credentials(self, obj) -> bool:
+        return obj.code in finders.FINDERS and finders.has_credentials(obj)
 
     def get_state(self, obj) -> str:
         return self._state(obj)[0]
@@ -124,7 +132,8 @@ class SearchChannelSerializer(serializers.ModelSerializer):
         self._state(obj)
         used = obj._usage_cache
         cost = used["month_cost_usd"]
-        return {"today": used["today"], "month": used["month"], "month_cost_usd": str(cost) if cost is not None else None}
+        return {"today": used["today"], "month": used["month"], "month_cost_usd": str(cost) if cost is not None else None,
+                "month_credits": used.get("month_credits")}
 
     def get_version(self, obj) -> str:
         return etag_for_instance(obj)
@@ -138,6 +147,8 @@ class ChannelUpdateSerializer(serializers.Serializer):
     monthly_limit = serializers.IntegerField(required=False, min_value=0, max_value=1000000)
     price_per_1k = serializers.DecimalField(required=False, allow_null=True, max_digits=10, decimal_places=2, min_value=0)
     resume = serializers.BooleanField(required=False)
+    credentials = serializers.DictField(child=serializers.CharField(max_length=500, allow_blank=True, trim_whitespace=True),
+                                       required=False, write_only=True)
 
 
 class ChannelCreateSerializer(serializers.Serializer):
@@ -271,12 +282,18 @@ class SearchViewSet(viewsets.GenericViewSet):
         serializer = ChannelUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
-        if not data:
+        if not data and "credentials" not in request.data:
             raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
         if "name" in data and channel.is_builtin:
             raise ValidationError({"name": ["内置渠道不能改名。"]})
         if channel.code in search.AUTOMATED and "url" in data:
             raise ValidationError({"url": ["自动渠道的网址不能改。"]})
+        credentials = data.pop("credentials", None)
+        if credentials is not None and channel.code not in finders.FINDERS:
+            raise ValidationError({"credentials": ["这个渠道不用填密钥。"]})
+        if data.get("is_enabled") and channel.code in finders.FINDERS and credentials is None \
+                and not finders.has_credentials(channel):
+            raise ValidationError({"is_enabled": ["还不能启用：先填 API 密钥。"]})
         if data.get("is_enabled") and channel.code in search.AUTOMATED:
             ready, reason = search._ai_ready()
             if not ready:
@@ -285,6 +302,10 @@ class SearchViewSet(viewsets.GenericViewSet):
             channel = SearchChannel.objects.select_for_update().get(pk=channel.pk)
             if data.pop("resume", False):
                 channel.paused_at, channel.pause_reason = None, ""
+            if credentials is not None:
+                finders.set_credentials(channel, credentials)
+                if not data and not channel.is_enabled:
+                    channel.is_enabled = True
             for field, value in data.items():
                 setattr(channel, field, value.strip() if isinstance(value, str) else value)
             channel.save()

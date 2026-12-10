@@ -1,14 +1,15 @@
 """业务助手（M7-T1）：场景、方法库、外贸网址、对话。对话只能看自己的。"""
-from django.db.models import Max
+from django.db.models import Max, Prefetch
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
-from ..assistant import library, service
+from ..assistant import files, library, service
 from ..assistant.scenarios import GROUP_ORDER, SCENARIOS
-from ..models import AssistantMessage, AssistantThread, LeadCompany
+from ..models import AssistantFile, AssistantMessage, AssistantThread, LeadCompany
 from .views import PERMISSIONS
 
 
@@ -18,7 +19,12 @@ class AssistantMessageSerializer(serializers.ModelSerializer):
     class Meta:
         model = AssistantMessage
         fields = ["id", "question", "attachment", "use_web", "status", "status_label", "result", "methods", "kb_refs",
-                  "sources", "model_name", "cost_usd", "error", "created_at", "finished_at"]
+                  "sources", "model_name", "cost_usd", "error", "created_at", "finished_at", "files"]
+
+    files = serializers.SerializerMethodField()
+
+    def get_files(self, obj) -> list[dict]:
+        return [{"id": str(f.pk), "filename": f.filename, "size": f.size} for f in obj.files.all()]
 
 
 class AssistantThreadSerializer(serializers.ModelSerializer):
@@ -44,6 +50,7 @@ class AskSerializer(serializers.Serializer):
     attachment = serializers.CharField(max_length=service.ATTACHMENT_CHARS, required=False, allow_blank=True, trim_whitespace=False)
     company_id = serializers.UUIDField(required=False, allow_null=True)
     use_web = serializers.BooleanField(required=False, default=False)
+    file_id = serializers.UUIDField(required=False, allow_null=True)
 
 
 class AssistantViewSet(viewsets.GenericViewSet):
@@ -58,6 +65,7 @@ class AssistantViewSet(viewsets.GenericViewSet):
         "list": "outreach.view_assistantthread",
         "retrieve": "outreach.view_assistantthread",
         "create": "outreach.add_assistantthread",
+        "upload": "outreach.add_assistantthread",
         "follow_up": "outreach.add_assistantthread",
     }
     queryset = AssistantThread.objects.none()
@@ -73,7 +81,8 @@ class AssistantViewSet(viewsets.GenericViewSet):
         return thread
 
     def _detail(self, thread, code=status.HTTP_200_OK):
-        thread = AssistantThread.objects.select_related("company").prefetch_related("messages").get(pk=thread.pk)
+        thread = AssistantThread.objects.select_related("company").prefetch_related(
+            "messages", Prefetch("messages__files", queryset=AssistantFile.objects.defer("content"))).get(pk=thread.pk)
         return Response({"data": AssistantThreadDetailSerializer(thread).data}, status=code)
 
     @action(detail=False, methods=["get"])
@@ -138,7 +147,8 @@ class AssistantViewSet(viewsets.GenericViewSet):
             if company is None:
                 raise NotFound("没有这家公司。")
         message = service.ask(employee=request.employee, scenario_id=data.get("scenario", ""), question=data.get("question", ""),
-                              attachment=data.get("attachment", ""), company=company, use_web=data.get("use_web", False))
+                              attachment=data.get("attachment", ""), company=company, use_web=data.get("use_web", False),
+                              file_id=data.get("file_id"))
         return self._detail(message.thread, status.HTTP_201_CREATED)
 
     @extend_schema(request=AskSerializer)
@@ -149,5 +159,28 @@ class AssistantViewSet(viewsets.GenericViewSet):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         service.ask(employee=request.employee, scenario_id=thread.scenario, question=data.get("question", ""),
-                    attachment=data.get("attachment", ""), use_web=data.get("use_web", False), thread=thread)
+                    attachment=data.get("attachment", ""), use_web=data.get("use_web", False), thread=thread,
+                    file_id=data.get("file_id"))
         return self._detail(thread, status.HTTP_201_CREATED)
+
+    @extend_schema(request=None)
+    @action(detail=False, methods=["post"], url_path="files", parser_classes=[MultiPartParser])
+    def upload(self, request):
+        """上传文件：PDF 存下等提问时交给模型读；Word / Excel / 文本转成文字返回，放进资料框。"""
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ValidationError({"file": ["请选文件。"]})
+        if upload.size > files.MAX_BYTES:
+            raise ValidationError({"file": ["文件不能超过 10 MB。"]})
+        name, data = upload.name or "file", upload.read()
+        try:
+            if files.suffix(name) == "pdf":
+                saved = service.save_upload(employee=request.employee, filename=name, data=data)
+                return Response({"data": {"kind": "pdf", "id": str(saved.pk), "filename": saved.filename, "size": saved.size}},
+                                status=status.HTTP_201_CREATED)
+            result = files.read_text(name, data)
+        except files.FileReadError as exc:
+            raise ValidationError({"file": [str(exc)]}) from None
+        return Response({"data": {"kind": "text", "filename": name, "text": result.text, "characters": len(result.text),
+                                  "truncated": result.truncated}})
+

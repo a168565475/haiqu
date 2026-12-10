@@ -498,6 +498,8 @@ class SearchChannel(TimeStampedModel):
     last_ok_at = models.DateTimeField(null=True, blank=True)
     last_error_at = models.DateTimeField(null=True, blank=True)
     last_error = models.CharField(max_length=300, blank=True)
+    # 查联系人渠道（Hunter.io / Snov.io）的 API 密钥：JSON 加密后保存，不回显
+    api_credentials = models.TextField(blank=True)
 
     class Meta:
         db_table = "outreach_search_channel"
@@ -506,6 +508,37 @@ class SearchChannel(TimeStampedModel):
 
     def __str__(self):
         return self.name
+
+
+class ContactLookupStatus(models.TextChoices):
+    QUEUED = "QUEUED", "排队中"
+    RUNNING = "RUNNING", "查询中"
+    DONE = "DONE", "查完"
+    FAILED = "FAILED", "失败"
+
+
+class ContactLookup(TimeStampedModel):
+    """一次查联系人（Hunter.io / Snov.io 按官网域名查）。people 是查到的人，勾选后才加进联系人。"""
+
+    company = models.ForeignKey(LeadCompany, on_delete=models.CASCADE, related_name="contact_lookups")
+    channel = models.ForeignKey(SearchChannel, on_delete=models.PROTECT, related_name="contact_lookups")
+    domain = models.CharField(max_length=253)
+    requested_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    status = models.CharField(max_length=10, choices=ContactLookupStatus.choices, default=ContactLookupStatus.QUEUED)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    people = models.JSONField(default=list, blank=True)
+    credits_used = models.PositiveIntegerField(default=0)
+    error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "outreach_contact_lookup"
+        ordering = ["-created_at"]
+        constraints = [models.CheckConstraint(condition=Q(status__in=ContactLookupStatus.values),
+                                              name="outreach_contact_lookup_status_valid")]
+        indexes = [models.Index(fields=["status", "created_at"], name="outreach_lookup_status_idx")]
 
 
 class SearchSettings(TimeStampedModel):
@@ -650,3 +683,17 @@ class AssistantMessage(TimeStampedModel):
             models.CheckConstraint(condition=Q(status__in=AssistantStatus.values), name="outreach_asst_msg_status_valid"),
         ]
         indexes = [models.Index(fields=["status", "created_at"], name="outreach_asst_msg_status_idx")]
+
+
+class AssistantFile(TimeStampedModel):
+    """业务员给业务助手上传的 PDF：提问时原样交给模型读。只给上传的人用，不进知识库。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    message = models.ForeignKey(AssistantMessage, null=True, blank=True, on_delete=models.CASCADE, related_name="files")
+    filename = models.CharField(max_length=200)
+    size = models.PositiveIntegerField()
+    content = models.BinaryField()
+
+    class Meta:
+        db_table = "outreach_assistant_file"
+        ordering = ["created_at"]

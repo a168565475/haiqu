@@ -95,7 +95,10 @@ class OpenAIClient:
             "model": self.model_name,
             "messages": [
                 {"role": "system", "content": request.system},
-                {"role": "user", "content": request.user},
+                {"role": "user", "content": request.user if not request.files else [
+                    {"type": "text", "text": request.user},
+                    *({"type": "file", "file": {"filename": f.filename, "file_data": f.data_url()}} for f in request.files),
+                ]},
             ],
             "response_format": {
                 "type": "json_schema",
@@ -146,7 +149,11 @@ class OpenAIClient:
         if options.country:
             tool["user_location"] = {"type": "approximate", "country": options.country.upper()}
         payload: dict[str, Any] = {
-            "model": self.model_name, "instructions": request.system, "input": request.user, "tools": [tool],
+            "model": self.model_name, "instructions": request.system, "tools": [tool],
+            "input": request.user if not request.files else [{"role": "user", "content": [
+                {"type": "input_text", "text": request.user},
+                *({"type": "input_file", "filename": f.filename, "file_data": f.data_url()} for f in request.files),
+            ]}],
             "tool_choice": "required", "include": ["web_search_call.action.sources"],
             "max_output_tokens": request.max_tokens,
             "text": {"format": {"type": "json_schema", "name": request.task.replace(".", "_")[:64] or "result",

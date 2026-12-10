@@ -10,6 +10,20 @@ from typing import Any, Protocol
 
 
 @dataclass(frozen=True)
+class LLMFile:
+    """随问题一起交给模型读的文件（目前只有 PDF）。"""
+
+    filename: str
+    mime_type: str
+    data: bytes
+
+    def data_url(self) -> str:
+        import base64
+
+        return f"data:{self.mime_type};base64,{base64.b64encode(self.data).decode('ascii')}"
+
+
+@dataclass(frozen=True)
 class LLMRequest:
     task: str
     system: str
@@ -17,6 +31,7 @@ class LLMRequest:
     schema: dict[str, Any]
     prompt_version: str
     max_tokens: int = 4000
+    files: tuple[LLMFile, ...] = ()
 
 
 @dataclass(frozen=True)

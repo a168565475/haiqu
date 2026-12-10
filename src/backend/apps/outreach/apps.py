@@ -36,3 +36,7 @@ class OutreachConfig(AppConfig):
             from .assistant import service as assistant
 
             worker.register_handler("assistant", assistant.process_next)
+        if "find_contacts" not in worker.registered_handlers():
+            from . import finders
+
+            worker.register_handler("find_contacts", finders.process_next)

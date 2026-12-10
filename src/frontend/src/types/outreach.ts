@@ -669,10 +669,12 @@ export interface SearchChannel {
   last_error: string
   state: SearchChannelState
   state_reason: string
-  usage: { today: number; month: number; month_cost_usd: string | null }
+  usage: { today: number; month: number; month_cost_usd: string | null; month_credits?: number | null }
   companies: number
   companies_good: number
   version: string
+  credential_fields: string[]
+  has_credentials: boolean
 }
 
 export interface SearchChannelInput {
@@ -683,6 +685,7 @@ export interface SearchChannelInput {
   monthly_limit?: number
   price_per_1k?: string | null
   resume?: boolean
+  credentials?: Record<string, string>
 }
 
 export interface SearchSettings {
@@ -803,7 +806,18 @@ export interface AssistantMessage {
   error: string
   created_at: string
   finished_at: string | null
+  files: AssistantFileRef[]
 }
+
+export interface AssistantFileRef {
+  id: string
+  filename: string
+  size: number
+}
+
+export type AssistantUpload =
+  | ({ kind: 'pdf' } & AssistantFileRef)
+  | { kind: 'text'; filename: string; text: string; characters: number; truncated: boolean }
 
 export interface AssistantThread {
   id: string
@@ -826,6 +840,7 @@ export interface AssistantAsk {
   attachment?: string
   company_id?: string | null
   use_web?: boolean
+  file_id?: string | null
 }
 
 // ── 今日工作台（M7-T2） ──
@@ -887,3 +902,36 @@ export interface WorkbenchSummary {
   jobs: { verifying: number; generating: number; searching: number; assistant: number }
   assistant: { id: string; title: string; scenario: string; updated_at: string }[]
 }
+
+export interface FoundPerson {
+  full_name: string
+  title: string
+  email: string
+  email_status: 'VALID' | 'RISKY' | 'UNVERIFIED' | 'INVALID'
+  confidence: number | null
+  linkedin_url: string
+  department: string
+  seniority: string
+  decision_maker: boolean
+  source_url: string
+  added: boolean
+}
+
+export interface ContactLookupPage {
+  lookup: {
+    id: string
+    status: 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED'
+    status_label: string
+    channel: string
+    domain: string
+    created_at: string
+    finished_at: string | null
+    credits_used: number
+    error: string
+    people: FoundPerson[]
+  } | null
+  domain: string
+  finders: { code: string; name: string }[]
+  added?: number
+}
+

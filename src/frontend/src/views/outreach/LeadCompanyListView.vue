@@ -9,6 +9,7 @@ import {
   outreachErrorMessage, setLeadGrade, verifyLeadCompany,
 } from '@/api/outreach'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import ContactFinderDialog from './ContactFinderDialog.vue'
 import InboundHistory from './InboundHistory.vue'
 import LeadImportDialog from './LeadImportDialog.vue'
 import { useOutreachList } from '@/composables/useOutreachList'
@@ -31,6 +32,7 @@ const { rows, total, page, pageSize, loading, errorMessage, filters } = list
 const options = ref<LeadCompanyOptions | null>(null)
 
 const detailVisible = ref(false)
+const finderVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<LeadCompanyDetail | null>(null)
 
@@ -69,6 +71,16 @@ async function openDetail(row: Pick<LeadCompany, 'id'>) {
     detailVisible.value = false
   } finally {
     detailLoading.value = false
+  }
+}
+
+async function reloadDetail() {
+  if (!detail.value) return
+  try {
+    const fresh = await fetchLeadCompany(detail.value.id)
+    if (detail.value?.id === fresh.id) detail.value = fresh
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
   }
 }
 
@@ -376,7 +388,9 @@ onMounted(async () => {
                 </div>
               </div>
             </template>
-            <h3 class="section-title">联系人</h3>
+            <h3 class="section-title">联系人
+              <el-button v-if="canChange && detail.website_domain" size="small" @click="finderVisible = true">查联系人</el-button>
+            </h3>
             <el-table :data="detail.contacts" empty-text="还没有联系人" size="small">
               <el-table-column label="姓名" prop="full_name" min-width="100" />
               <el-table-column label="职位" prop="title" min-width="100" />
@@ -405,6 +419,9 @@ onMounted(async () => {
           </template>
         </div>
       </AppWindowDialog>
+
+      <ContactFinderDialog v-if="detail" v-model="finderVisible" :company-id="detail.id" :company-name="detail.name"
+        @added="reloadDetail" />
 
       <AppWindowDialog v-model="gradeForm.visible" title="人工定级" :width="460">
         <el-form label-width="60px" @submit.prevent>

@@ -26,7 +26,7 @@ from apps.organizations.models import Employee, EmployeeStatus
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services
-from .. import generation_queue, send_stats, verification
+from .. import finders, generation_queue, send_stats, verification
 from .. import imports as import_service
 from .. import replies as reply_services
 from .. import sequences as sequence_services
@@ -116,6 +116,9 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         "verify": "outreach.change_leadcompany",
         "grade": "outreach.change_leadcompany",
         "bulk": "outreach.view_leadcompany",  # 按具体操作再查权限
+        "contact_lookup": "outreach.view_leadcompany",
+        "find_contacts": "outreach.change_leadcompany",
+        "add_found_contacts": "outreach.change_leadcompany",
     }
     lookup_value_regex = UUID_URL_REGEX
     queryset = LeadCompany.objects.none()
@@ -159,6 +162,53 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             raise ValidationError({"reason": ["人工定分级请写一句理由。"]})
         verification.set_grade(company=company, grade=grade, reason=reason)
         return self._company_detail(company)
+
+    def _lookup_payload(self, company, lookup):
+        have = finders.existing_emails(company)
+        data = None
+        if lookup is not None:
+            data = {
+                "id": str(lookup.pk), "status": lookup.status, "status_label": lookup.get_status_display(),
+                "channel": lookup.channel.name, "domain": lookup.domain, "created_at": lookup.created_at,
+                "finished_at": lookup.finished_at, "credits_used": lookup.credits_used, "error": lookup.error,
+                "people": [{**person, "added": person.get("email") in have} for person in lookup.people],
+            }
+        return Response({"data": {
+            "lookup": data, "domain": company.website_domain,
+            "finders": [{"code": c.code, "name": c.name} for c in finders.ready_finders()],
+        }})
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["get"], url_path="contact-lookup")
+    def contact_lookup(self, request, pk=None):
+        """最近一次查联系人的结果，和现在能用的查询渠道。"""
+        company = self.get_object()
+        return self._lookup_payload(company, company.contact_lookups.select_related("channel").first())
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"], url_path="find-contacts")
+    def find_contacts(self, request, pk=None):
+        """用 Hunter.io / Snov.io 查联系人（后台排队）。30 天内查过的直接给上次结果，force=true 才重新查。"""
+        company = self.get_object()
+        lookup = finders.request_lookup(company=company, employee=request.employee,
+                                        channel_code=str(request.data.get("channel") or ""),
+                                        force=bool(request.data.get("force")))
+        return self._lookup_payload(company, lookup)
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"], url_path=r"contact-lookup/(?P<lookup_id>[0-9a-fA-F-]{36})/add")
+    def add_found_contacts(self, request, pk=None, lookup_id=None):
+        company = self.get_object()
+        lookup = company.contact_lookups.select_related("channel", "company").filter(pk=lookup_id).first()
+        if lookup is None:
+            raise NotFound()
+        emails = request.data.get("emails")
+        if not isinstance(emails, list) or not emails or len(emails) > 50:
+            raise ValidationError({"emails": ["请选要加的人。"]})
+        added = finders.add_people(lookup=lookup, emails=[str(e) for e in emails])
+        response = self._lookup_payload(company, lookup)
+        response.data["data"]["added"] = added
+        return response
 
     @extend_schema(request=LeadBulkSerializer, responses=LeadBulkResultSerializer)
     @action(detail=False, methods=["post"])

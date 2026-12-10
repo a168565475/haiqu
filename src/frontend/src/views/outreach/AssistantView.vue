@@ -2,15 +2,16 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { CopyDocument, Plus, Promotion, Search } from '@element-plus/icons-vue'
+import { Close, CopyDocument, Document, Plus, Promotion, Search } from '@element-plus/icons-vue'
 
 import {
   askAssistant, fetchAssistantMeta, fetchAssistantMethod, fetchAssistantMethods, fetchAssistantThread, fetchAssistantThreads,
   fetchAssistantWebsites, fetchInboundMail, fetchLeadCompanies, fetchLeadCompany, followUpAssistant, outreachDate, outreachErrorMessage,
+  uploadAssistantFile,
 } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
 import type {
-  AssistantMessage, AssistantMeta, AssistantMethod, AssistantMethodDetail, AssistantThread, AssistantThreadDetail, LeadCompany,
+  AssistantFileRef, AssistantMessage, AssistantMeta, AssistantMethod, AssistantMethodDetail, AssistantThread, AssistantThreadDetail, LeadCompany,
 } from '@/types/outreach'
 import { renderMarkdown } from './assistantMarkdown'
 import { splitSource } from './assistantSource'
@@ -30,8 +31,49 @@ const sending = ref(false)
 const answerList = ref<HTMLElement | null>(null)
 let timer: number | undefined
 
-const form = reactive({ scenario: 'research', question: '', attachment: '', company_id: '' as string, use_web: true, showPaste: false })
-const followForm = reactive({ question: '', attachment: '', use_web: false, showPaste: false })
+const form = reactive({ scenario: 'research', question: '', attachment: '', company_id: '' as string, use_web: true, showPaste: false, file: null as AssistantFileRef | null })
+const followForm = reactive({ question: '', attachment: '', use_web: false, showPaste: false, file: null as AssistantFileRef | null })
+
+// ── 上传文件：PDF 交给 AI 直接读；Word / Excel / 文本转成文字放进资料框 ──
+const ATTACHMENT_MAX = 12000
+const fileInput = ref<HTMLInputElement | null>(null)
+const uploading = ref<'' | 'ask' | 'follow'>('')
+let fileTarget: 'ask' | 'follow' = 'ask'
+
+function chooseFile(target: 'ask' | 'follow') {
+  fileTarget = target
+  fileInput.value?.click()
+}
+
+async function onFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (file.size > 10 * 1024 * 1024) { ElMessage.warning('文件不能超过 10 MB'); return }
+  const target = fileTarget === 'ask' ? form : followForm
+  uploading.value = fileTarget
+  try {
+    const result = await uploadAssistantFile(file)
+    if (result.kind === 'pdf') {
+      target.file = { id: result.id, filename: result.filename, size: result.size }
+      return
+    }
+    const before = target.attachment.trim()
+    const joined = `${before ? `${before}\n\n` : ''}【${result.filename}】\n${result.text}`
+    target.attachment = joined.slice(0, ATTACHMENT_MAX)
+    target.showPaste = true
+    if (result.truncated || joined.length > ATTACHMENT_MAX) ElMessage.warning(`资料最多 ${ATTACHMENT_MAX} 字，后面的没放进去`)
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+  } finally {
+    uploading.value = ''
+  }
+}
+
+function fileSize(bytes: number) {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
 const companyOptions = ref<LeadCompany[]>([])
 const companyLoading = ref(false)
 
@@ -124,7 +166,7 @@ async function searchCompanies(query: string) {
 }
 
 async function submit() {
-  if (!form.question.trim() && !form.attachment.trim() && !form.company_id) {
+  if (!form.question.trim() && !form.attachment.trim() && !form.company_id && !form.file) {
     ElMessage.warning('请写问题、粘贴资料或选一家公司')
     return
   }
@@ -132,10 +174,11 @@ async function submit() {
   try {
     const thread = await askAssistant({
       scenario: form.scenario, question: form.question, attachment: form.attachment, company_id: form.company_id || null,
-      use_web: form.use_web && !!scenario.value?.web,
+      use_web: form.use_web && !!scenario.value?.web, file_id: form.file?.id || null,
     })
     form.question = ''
     form.attachment = ''
+    form.file = null
     active.value = thread
     router.replace({ query: { thread: thread.id } })
     await loadThreads()
@@ -148,14 +191,15 @@ async function submit() {
 }
 
 async function submitFollowUp() {
-  if (!active.value || (!followForm.question.trim() && !followForm.attachment.trim())) return
+  if (!active.value || (!followForm.question.trim() && !followForm.attachment.trim() && !followForm.file)) return
   sending.value = true
   try {
     active.value = await followUpAssistant(active.value.id, {
-      question: followForm.question, attachment: followForm.attachment, use_web: followForm.use_web,
+      question: followForm.question, attachment: followForm.attachment, use_web: followForm.use_web, file_id: followForm.file?.id || null,
     })
     followForm.question = ''
     followForm.attachment = ''
+    followForm.file = null
     followForm.showPaste = false
     scrollToEnd()
     await loadThreads()
@@ -271,6 +315,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="outreach-page assistant-page">
+    <input ref="fileInput" type="file" accept=".pdf,.docx,.xlsx,.xls,.txt,.md,.csv" hidden @change="onFile" />
     <el-empty v-if="!canView" description="当前账号无权使用业务助手" :image-size="72" />
     <template v-else>
       <header class="assistant-top">
@@ -335,6 +380,9 @@ onBeforeUnmount(() => {
                 <el-button v-if="!pasteFirst" link type="primary" @click="form.showPaste = !form.showPaste">
                   {{ form.showPaste ? '收起资料' : '粘贴资料' }}
                 </el-button>
+                <el-button link type="primary" :loading="uploading === 'ask'" :disabled="!!uploading" @click="chooseFile('ask')">上传文件</el-button>
+                <span v-if="form.file" class="file-chip"><el-icon><Document /></el-icon>{{ form.file.filename }}<small>{{ fileSize(form.file.size) }}</small>
+                  <button type="button" aria-label="移除文件" @click="form.file = null"><el-icon><Close /></el-icon></button></span>
                 <el-switch v-if="scenario?.web" v-model="form.use_web" active-text="联网查" />
               </div>
               <el-button type="primary" :icon="Promotion" :loading="sending" @click="submit">提问</el-button>
@@ -361,6 +409,7 @@ onBeforeUnmount(() => {
             <article v-for="message in active.messages" :key="message.id" class="turn">
               <div class="question">
                 <p>{{ message.question }}</p>
+                <span v-for="file in message.files || []" :key="file.id" class="file-chip file-chip--sent"><el-icon><Document /></el-icon>{{ file.filename }}</span>
                 <details v-if="message.attachment" class="question-attachment">
                   <summary>资料 {{ message.attachment.length }} 字</summary>
                   <pre>{{ message.attachment }}</pre>
@@ -451,6 +500,9 @@ onBeforeUnmount(() => {
                 <el-button link type="primary" @click="followForm.showPaste = !followForm.showPaste">
                   {{ followForm.showPaste ? '收起资料' : '粘贴资料' }}
                 </el-button>
+                <el-button link type="primary" :loading="uploading === 'follow'" :disabled="!!uploading" @click="chooseFile('follow')">上传文件</el-button>
+                <span v-if="followForm.file" class="file-chip"><el-icon><Document /></el-icon>{{ followForm.file.filename }}<small>{{ fileSize(followForm.file.size) }}</small>
+                  <button type="button" aria-label="移除文件" @click="followForm.file = null"><el-icon><Close /></el-icon></button></span>
                 <el-switch v-if="activeScenario?.web" v-model="followForm.use_web" active-text="联网查" />
               </div>
               <el-button type="primary" :icon="Promotion" :loading="sending" :disabled="busy" @click="submitFollowUp">发送</el-button>
@@ -734,4 +786,11 @@ a.source { color: var(--erp-color-brand); }
   .thread-list { max-height: 200px; }
   .group-list { flex-direction: row; flex-wrap: wrap; gap: 6px; padding: 10px; button { padding: 4px 10px; border: 1px solid var(--erp-color-border-subtle); border-radius: 999px; span { margin-left: 4px; } } }
 }
+.file-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 280px; padding: 2px 6px 2px 8px; border-radius: 12px;
+  background: color-mix(in srgb, var(--erp-color-primary) 10%, transparent); color: var(--erp-color-text-primary); font-size: 12px; line-height: 20px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  small { color: var(--erp-color-text-muted); }
+  button { display: inline-flex; border: 0; padding: 2px; background: none; color: var(--erp-color-text-muted); cursor: pointer; border-radius: 50%; }
+  button:hover { color: var(--erp-color-text-primary); background: color-mix(in srgb, var(--erp-color-text-muted) 16%, transparent); } }
+.file-chip--sent { margin: 4px 6px 0 0; padding-right: 8px; }
 </style>

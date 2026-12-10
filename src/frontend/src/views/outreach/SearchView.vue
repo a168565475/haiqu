@@ -147,6 +147,9 @@ async function removeChannel(channel: SearchChannel) {
 const channelVisible = ref(false)
 const channelEditing = ref<SearchChannel | null>(null)
 const channelForm = reactive({ name: '', kind: 'IMPORT' as SearchChannelKind, url: '', daily_limit: 0, monthly_limit: 0, price_per_1k: '' })
+const credentialForm = reactive<Record<string, string>>({})
+const CREDENTIAL_LABELS: Record<string, string> = { api_key: 'API Key', client_id: 'Client ID', client_secret: 'Client Secret' }
+const isFinder = computed(() => !!channelEditing.value?.credential_fields?.length)
 
 function openChannel(channel: SearchChannel | null) {
   channelEditing.value = channel
@@ -154,6 +157,8 @@ function openChannel(channel: SearchChannel | null) {
     name: channel?.name || '', kind: channel?.kind || 'IMPORT', url: channel?.url || '', daily_limit: channel?.daily_limit || 0,
     monthly_limit: channel?.monthly_limit || 0, price_per_1k: channel?.price_per_1k ?? '',
   })
+  for (const key of Object.keys(credentialForm)) delete credentialForm[key]
+  for (const field of channel?.credential_fields || []) credentialForm[field] = ''
   channelVisible.value = true
 }
 
@@ -165,9 +170,17 @@ async function saveChannel() {
     if (result) { apply(result, dirty.value); channelVisible.value = false }
     return
   }
-  const payload: SearchChannelInput = channel.automated
-    ? { daily_limit: channelForm.daily_limit, monthly_limit: channelForm.monthly_limit, price_per_1k: channelForm.price_per_1k === '' ? null : String(channelForm.price_per_1k) }
-    : { url: channelForm.url.trim(), ...(channel.is_builtin ? {} : { name: channelForm.name.trim() }) }
+  let payload: SearchChannelInput
+  if (isFinder.value) {
+    payload = { daily_limit: channelForm.daily_limit, monthly_limit: channelForm.monthly_limit }
+    const filled = Object.fromEntries(Object.entries(credentialForm).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v))
+    if (!channel.has_credentials && Object.keys(filled).length < channel.credential_fields.length) { ElMessage.warning('请把密钥填全'); return }
+    if (Object.keys(filled).length) payload.credentials = filled
+  } else {
+    payload = channel.automated
+      ? { daily_limit: channelForm.daily_limit, monthly_limit: channelForm.monthly_limit, price_per_1k: channelForm.price_per_1k === '' ? null : String(channelForm.price_per_1k) }
+      : { url: channelForm.url.trim(), ...(channel.is_builtin ? {} : { name: channelForm.name.trim() }) }
+  }
   if (await changeChannel(channel, payload)) channelVisible.value = false
 }
 
@@ -296,14 +309,14 @@ onBeforeUnmount(() => window.clearTimeout(timer))
                 <span v-if="row.state_reason" class="state-reason">{{ row.state_reason }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="今天 / 本月搜索" width="190" align="right">
+            <el-table-column label="今天 / 本月次数" width="190" align="right">
               <template #default="{ row }">
                 <template v-if="row.automated">{{ row.usage.today }}<span class="muted"> / {{ row.daily_limit || '不限' }}</span>　{{ row.usage.month }}<span class="muted"> / {{ row.monthly_limit || '不限' }}</span></template>
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
             <el-table-column label="本月花费" width="100" align="right">
-              <template #default="{ row }">{{ row.automated ? money(row.usage.month_cost_usd) : '—' }}</template>
+              <template #default="{ row }">{{ row.credential_fields?.length ? `${row.usage.month_credits ?? 0} 点` : row.automated ? money(row.usage.month_cost_usd) : '—' }}</template>
             </el-table-column>
             <el-table-column label="来源公司 / A·B 级" width="150" align="right">
               <template #default="{ row }">{{ row.companies }}<span class="muted"> / {{ row.companies_good }}</span></template>
@@ -372,9 +385,13 @@ onBeforeUnmount(() => window.clearTimeout(timer))
             <el-form-item label="网址"><el-input v-model="channelForm.url" maxlength="500" placeholder="https://" /></el-form-item>
           </template>
           <template v-else>
-            <el-form-item label="每天最多"><el-input-number v-model="channelForm.daily_limit" :min="0" :max="100000" /><span class="unit">次搜索（0 不限）</span></el-form-item>
-            <el-form-item label="每月最多"><el-input-number v-model="channelForm.monthly_limit" :min="0" :max="1000000" /><span class="unit">次搜索（0 不限）</span></el-form-item>
-            <el-form-item label="单价"><el-input v-model="channelForm.price_per_1k" style="width: 120px" /><span class="unit">美元 / 1000 次</span></el-form-item>
+            <el-form-item v-for="field in channelEditing.credential_fields" :key="field" :label="CREDENTIAL_LABELS[field] || field">
+              <el-input v-model="credentialForm[field]" type="password" show-password autocomplete="new-password" maxlength="500"
+                :placeholder="channelEditing.has_credentials ? '已保存' : ''" />
+            </el-form-item>
+            <el-form-item label="每天最多"><el-input-number v-model="channelForm.daily_limit" :min="0" :max="100000" /><span class="unit">次{{ isFinder ? '查询' : '搜索' }}（0 不限）</span></el-form-item>
+            <el-form-item label="每月最多"><el-input-number v-model="channelForm.monthly_limit" :min="0" :max="1000000" /><span class="unit">次{{ isFinder ? '查询' : '搜索' }}（0 不限）</span></el-form-item>
+            <el-form-item v-if="!isFinder" label="单价"><el-input v-model="channelForm.price_per_1k" style="width: 120px" /><span class="unit">美元 / 1000 次</span></el-form-item>
           </template>
         </el-form>
         <template #footer>

@@ -111,6 +111,10 @@ def usage(channel: SearchChannel, now=None) -> dict:
     now = now or timezone.now()
     today = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
     month = today.replace(day=1)
+    from . import finders
+
+    if channel.code in finders.FINDERS:
+        return {**finders.usage(channel, now), "month_cost_usd": None}
     if channel.code not in AUTOMATED:
         return {"today": 0, "month": 0, "month_cost_usd": None}
     logs = LLMCallLog.objects.filter(task=SEARCH_TASK)
@@ -137,6 +141,10 @@ def _ai_ready() -> tuple[bool, str]:
 
 def channel_state(channel: SearchChannel, now=None, used: dict | None = None) -> tuple[str, str]:
     """(状态, 说明)。状态：READY / DISABLED / PAUSED / NOT_READY / LIMIT / LINK（只是链接，不自动用）。"""
+    from . import finders
+
+    if channel.code in finders.FINDERS:
+        return finders.finder_state(channel, used if used and "month_credits" in used else None)
     if channel.code not in AUTOMATED:
         return ("LINK" if channel.is_enabled else "DISABLED"), ""
     if not channel.is_enabled:
@@ -372,6 +380,10 @@ def process_next(owner_id, now=None, llm=None) -> bool:
 
 def test_channel(channel: SearchChannel, *, llm=None) -> tuple[bool, str]:
     """测试连接：真的搜一次（算一次搜索费用）。成功就解除暂停。"""
+    from . import finders
+
+    if channel.code in finders.FINDERS:
+        return finders.test_finder(channel)
     if channel.code not in AUTOMATED:
         raise ValidationError({"detail": ["这个渠道不需要测试。"]})
     ready, reason = _ai_ready()

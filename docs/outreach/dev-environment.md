@@ -66,3 +66,16 @@ ERP 的 `application`、`storage` 网络是 internal（不能发布端口、不�
 ## 知识库（D19）
 
 本机 Obsidian 库 `/Users/yuyun/Workspace/Obsidian/Company Knowledge Base` 只读挂到后端容器的 `/kb`（compose 里 `outreach-backend` 的 volumes）。写开发信时填空这一步会带上 `OUTREACH_KB_LETTER_PAGES` 里的页面（默认：产品与买家匹配、产品目录与型号系列、对外事实使用规则），草稿的 `kb_refs` 记下用了哪几页和更新日期。机密页、已过期页不读；「待确认事项」「相关页面」小节和「待确认」「冲突」提示段落不发给模型。改了库里的页面不用重启，下次生成就会读到。
+
+## 客户搜索（M5-T7，D20）
+
+「获客 → 客户搜索」页管渠道和搜索设置。自动找公司只有 `openai_web`（OpenAI 网页搜索，走「AI 模型设置」里的 OpenAI Key，模型推理强度低于 low 时搜索调用自动用 low）。搜索任务在 worker 里排队执行（处理器 `search_companies`），改了后端代码要重启 worker：
+
+```
+docker compose -f compose.outreach.local.yml exec -d outreach-backend sh -c 'python manage.py run_outreach_worker --watch --interval 3 >/tmp/worker.log 2>&1'
+```
+
+- 搜索次数和花费从 `LLMCallLog`（task=`outreach.search`，`search_calls` 字段）统计；渠道的每天 / 每月上限按这个算，到上限后新任务标「已跳过」。
+- 额度用完、Key 无效时渠道自动暂停，页面上「恢复」或「测试」成功后恢复。
+- 搜索提示词带上 `OUTREACH_KB_SEARCH_PAGES` 里的知识库页面（默认：目标客户类型）。
+- 开发环境的搜索是真的调 OpenAI（花钱），但找到的公司官网核验仍只允许读 `*.test`，所以本机搜到的真实公司核验会显示「打不开」。

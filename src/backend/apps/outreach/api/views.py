@@ -29,7 +29,7 @@ from .. import imports as import_service
 from .. import replies as reply_services
 from .. import sequences as sequence_services
 from .. import templates as template_rules
-from ..models import CompanyType, ImportBatch, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, Sequence, TemplateSet
+from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, Sequence, TemplateSet
 from .serializers import (
     ImportBatchDetailSerializer,
     ImportBatchListSerializer,
@@ -126,7 +126,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             keyword=query.get("q", ""), grade=query.get("grade", ""),
             status=query.get("status", ""), country_code=query.get("country_code", ""),
             verify_status=query.get("verify_status", ""), import_batch=query.get("import_batch", ""),
-            owner=owner, company_type=query.get("company_type", ""),
+            owner=owner, company_type=query.get("company_type", ""), source_channel=query.get("source_channel", ""),
         )
 
     def _company_detail(self, company):
@@ -217,6 +217,9 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             "statuses": choices(LeadStatus),
             "verify_statuses": choices(VerifyStatus),
             "owners": outreach_owner_options(),
+            "source_channels": [{"value": str(pk), "label": name} for pk, name in
+                                SearchChannel.objects.filter(kind__in=[ChannelKind.AUTO_SEARCH, ChannelKind.IMPORT])
+                                .values_list("pk", "name")],
         }})
 
 
@@ -286,9 +289,15 @@ class ImportViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
         serializer = ImportUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        extra = {}
+        if "source_channel_id" in data:
+            channel_id = data["source_channel_id"]
+            extra["source_channel"] = SearchChannel.objects.filter(pk=channel_id).first() if channel_id else None
+            if channel_id and extra["source_channel"] is None:
+                raise ValidationError({"source_channel_id": ["找不到这个来源。"]})
         batch = import_service.update_batch(
             batch=batch, mapping=data.get("mapping"), decisions=data.get("decisions"),
-            owner_employee=self._owner(data.get("owner_id")) if data.get("owner_id") else None)
+            owner_employee=self._owner(data.get("owner_id")) if data.get("owner_id") else None, **extra)
         return self._detail(batch)
 
     @extend_schema(request=None, responses=ImportBatchResponseSerializer)

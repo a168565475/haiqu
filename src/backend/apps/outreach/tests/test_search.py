@@ -1,0 +1,257 @@
+import json
+from datetime import timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient, APITestCase
+
+from apps.ai_gateway.llm.base import LLMError, LLMRequest
+from apps.ai_gateway.llm.fake import FakeLLMClient
+from apps.ai_gateway.llm.openai import parse_search_response
+from apps.ai_gateway.models import LLMCallLog
+from apps.ai_gateway.registry import LoggedLLMClient
+from apps.mailer.models import Suppression
+from apps.organizations.models import Employee
+from apps.outreach import imports, search
+from apps.outreach.models import (
+    LeadCompany, LeadContact, SearchChannel, SearchRun, SearchSettings, SearchTrigger, VerifyStatus,
+)
+
+from .test_api import grant
+from .test_imports import Base
+
+BASE = "/api/v1/outreach"
+
+
+def company(name, website, email="", country="DE", kind="IMPORTER"):
+    return {"name": name, "website": website, "country_code": country, "company_type": kind,
+            "products": ["camping chairs", "folding tables"], "public_email": email, "reason_zh": f"{name} 卖露营椅。"}
+
+
+def logged(fake):
+    return LoggedLLMClient(fake, "fake")
+
+
+class RuleTests(SimpleTestCase):
+    def test_exclusion_rules(self):
+        rules = ["decathlon", "argos.co.uk", "amazon"]
+        self.assertTrue(search.excluded("decathlon.de", rules))
+        self.assertTrue(search.excluded("shop.decathlon.co.uk", rules))
+        self.assertTrue(search.excluded("argos.co.uk", rules))
+        self.assertTrue(search.excluded("m.argos.co.uk", rules))
+        self.assertFalse(search.excluded("myargos.co.uk", rules))
+        self.assertFalse(search.excluded("campingshop.de", rules))
+        self.assertFalse(search.excluded("amazonas-camping.de", rules))  # 按整段名字比，不按包含
+
+    def test_reason_citations_removed(self):
+        text = "卖露营椅。 ([reimo.com](https://www.reimo.com/x?utm_source=openai)) 另见 [a](https://a.de/)。"
+        self.assertEqual(search.clean_reason(text), "卖露营椅。 另见。")
+
+    def test_parse_openai_response(self):
+        request = LLMRequest(task="outreach.search", system="", user="", schema=search.SEARCH_SCHEMA, prompt_version="x")
+        data = {"companies": [company("Gartenwelt", "https://gartenwelt.de/shop")], "notes_zh": ""}
+        body = {
+            "id": "resp_1", "status": "completed", "model": "gpt-x", "usage": {"input_tokens": 1200, "output_tokens": 300},
+            "output": [
+                {"type": "web_search_call", "action": {"type": "search", "query": "q", "sources": [{"type": "url", "url": "https://gartenwelt.de/"}]}},
+                {"type": "web_search_call", "action": {"type": "open_page", "url": "https://gartenwelt.de/about"}},
+                {"type": "web_search_call", "action": {"type": "search", "query": "q2"}},
+                {"type": "message", "content": [{"type": "output_text", "text": "```json\n" + json.dumps(data) + "\n```",
+                                                  "annotations": [{"type": "url_citation", "url": "https://other.example/x"}]}]},
+            ],
+        }
+        response = parse_search_response(body, request, model="gpt-x")
+        self.assertEqual(response.data, data)
+        self.assertEqual(response.raw["search_calls"], 2)
+        self.assertEqual(response.raw["sources"], ["https://gartenwelt.de/", "https://other.example/x"])
+        self.assertEqual((response.input_tokens, response.output_tokens), (1200, 300))
+        with self.assertRaises(LLMError) as ctx:
+            parse_search_response({"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}, request, model="m")
+        self.assertEqual(ctx.exception.code, "TRUNCATED")
+
+
+@override_settings(OUTREACH_ENVIRONMENT="development", OUTREACH_KB_PROVIDER="fake")
+class SearchFlowTests(Base, TestCase):
+    def setUp(self):
+        self.make_people()
+        self.channel = SearchChannel.objects.get(code="openai_web")
+        self.channel.is_enabled = True
+        self.channel.save()
+        self.existing = LeadCompany.objects.create(name="Campingwelt GmbH", website_url="https://campingwelt.de", country_code="DE")
+
+    def run_search(self, companies, sources=None, **run):
+        fake = FakeLLMClient({"outreach.search": {"companies": companies, "notes_zh": "德国进口商不多"}})
+        fake.search_sources = sources
+        queued = search.queue_search(market=run.get("market", "Germany"), product="camping chair", buyer_type="importer",
+                                     employee=self.employee)
+        claimed = search.claim_next(timezone.now())
+        self.assertEqual(claimed.pk, queued.pk)
+        return search.execute(claimed, llm=logged(fake)), fake
+
+    def test_candidates_checked_and_stored(self):
+        Suppression.objects.create(email="info@blocked-shop.de", reason="UNSUBSCRIBE")
+        companies = [
+            company("Gartenwelt Müller", "https://www.gartenwelt.de/products/chair-1", email="Einkauf@gartenwelt.de"),
+            company("Outdoor Profi", "outdoorprofi.de", email="sales@gmail.com"),
+            company("Blocked Shop", "blocked-shop.de", email="info@blocked-shop.de"),
+            company("Decathlon", "https://www.decathlon.de"),
+            company("Made Up GmbH", "https://made-up.de"),
+            company("Campingwelt", "https://campingwelt.de"),
+            company("No Site", ""),
+        ]
+        sources = ["https://gartenwelt.de/", "https://www.outdoorprofi.de/kontakt", "https://blocked-shop.de/",
+                   "https://decathlon.de/", "https://campingwelt.de/"]
+        run, fake = self.run_search(companies, sources)
+        self.assertEqual(run.status, "DONE")
+        self.assertEqual(run.counts, {"found": 7, "CREATED": 3, "DUPLICATE": 1, "EXCLUDED": 1, "UNSOURCED": 1, "INVALID": 1,
+                                      "contacts": 1})
+        self.assertEqual((run.search_calls, run.notes), (1, "德国进口商不多"))
+        self.assertEqual(run.cost_usd, Decimal("0.01"))  # 假模型没有 token 单价，只有搜索费 $10 / 1000 次
+        self.assertEqual(LLMCallLog.objects.get(task="outreach.search").search_calls, 1)
+        garten = LeadCompany.objects.get(website_domain="gartenwelt.de")
+        self.assertEqual((garten.website_url, garten.country_code, garten.company_type, garten.source_channel, garten.source_system),
+                         ("https://gartenwelt.de/", "DE", "IMPORTER", self.channel, "search"))
+        self.assertEqual(garten.verify_status, VerifyStatus.PENDING)  # 入库后排队核验
+        self.assertEqual(garten.contacts.get().email, "einkauf@gartenwelt.de")
+        self.assertFalse(LeadContact.objects.filter(email__icontains="gmail").exists())  # 不是对方域名的邮箱不要
+        self.assertFalse(LeadContact.objects.filter(company__website_domain="blocked-shop.de").exists())
+        dup = run.candidates.get(result="DUPLICATE")
+        self.assertEqual(dup.company, self.existing)
+        # 提示词：排除的名字、已有的网站；搜索参数：屏蔽的域名、国家
+        prompt = fake.calls[0].user
+        self.assertIn("decathlon", prompt)
+        self.assertIn("campingwelt.de", prompt)
+        self.assertIn("argos.co.uk", fake.search_options[0].blocked_domains)
+        self.assertEqual(fake.search_options[0].country, "DE")
+
+    def test_quota_error_pauses_channel(self):
+        def broke(_):
+            raise LLMError("QUOTA_EXCEEDED", "OpenAI 额度已用完")
+        search.queue_search(market="DE", product="camping chair", employee=self.employee)
+        run = search.execute(search.claim_next(timezone.now()), llm=logged(FakeLLMClient({"outreach.search": broke})))
+        self.assertEqual(run.status, "FAILED")
+        self.channel.refresh_from_db()
+        self.assertIsNotNone(self.channel.paused_at)
+        self.assertEqual(search.channel_state(self.channel)[0], "PAUSED")
+        with self.assertRaises(Exception):
+            search.queue_search(market="DE", product="camping chair", employee=self.employee)
+
+    def test_daily_limit_skips(self):
+        self.channel.daily_limit = 2
+        self.channel.save()
+        LLMCallLog.objects.create(provider="fake", task="outreach.search", succeeded=True, search_calls=2)
+        self.assertEqual(search.channel_state(self.channel), ("LIMIT", "今天的搜索次数已用完"))
+        run = SearchRun.objects.create(channel=self.channel, market="DE", product="camping chair")
+        self.assertEqual(search.execute(run, llm=logged(FakeLLMClient())).status, "SKIPPED")
+
+    def test_auto_schedule_rotates_and_respects_limits(self):
+        config = SearchSettings.load()
+        config.markets, config.products, config.buyer_types = ["DE", "GB"], ["camping chair"], ["importer"]
+        config.auto_enabled, config.auto_searches_per_day = True, 2
+        config.save()
+        first = search.schedule_auto()
+        self.assertEqual((first.market, first.product, first.trigger), ("DE", "camping chair", SearchTrigger.AUTO))
+        self.assertIsNone(search.schedule_auto())  # 前一次还没搜完
+        first.status = "DONE"
+        first.save()
+        second = search.schedule_auto()
+        self.assertEqual(second.market, "GB")
+        second.status = "DONE"
+        second.save()
+        self.assertIsNone(search.schedule_auto())  # 今天的 2 次用完，组合也都搜过
+        SearchRun.objects.update(created_at=timezone.now() - timedelta(days=40))
+        self.assertEqual(search.next_combo(config), ("DE", "camping chair", "importer"))  # 过了 30 天可以再搜
+
+    def test_import_source_channel(self):
+        xfindly = SearchChannel.objects.get(code="xfindly")
+        batch = self.batch([["Patio Pro", "patiopro.example", "US", "", "", "", "", ""]])
+        batch = imports.update_batch(batch=batch, source_channel=xfindly)
+        imports.confirm_batch(batch=batch)
+        self.assertEqual(LeadCompany.objects.get(name="Patio Pro").source_channel, xfindly)
+        with self.assertRaises(Exception):
+            imports.update_batch(batch=self.batch([["X", "", "US", "", "", "", "", ""]]), source_channel=self.channel)
+
+
+@override_settings(OUTREACH_ENVIRONMENT="development")
+class SearchApiTests(APITestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username=f"search_{uuid4().hex[:6]}")
+        self.employee = Employee.objects.create(user=self.user, employee_code=f"S{uuid4().hex[:5].upper()}", display_name="搜索员")
+        grant(self.user, "outreach.view_searchsettings", "outreach.change_searchsettings", "outreach.add_searchrun",
+              "outreach.view_leadcompany")
+        self.client = APIClient(enforce_csrf_checks=True)
+        self.client.force_login(self.user)
+        self.client.get("/api/auth/me/")
+        self.headers = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
+
+    def call(self, method, path, data=None, etag=None):
+        headers = dict(self.headers, **({"HTTP_IF_MATCH": etag} if etag else {}))
+        return getattr(self.client, method)(path, data or {}, format="json", **headers)
+
+    def test_page_settings_channels_and_runs(self):
+        page = self.client.get(f"{BASE}/search/")
+        self.assertEqual(page.status_code, 200, page.data)
+        data = page.data["data"]
+        channels = {c["code"]: c for c in data["channels"]}
+        self.assertEqual(channels["openai_web"]["state"], "DISABLED")
+        self.assertTrue(channels["openai_web"]["automated"])
+        self.assertEqual(channels["xfindly"]["state"], "LINK")
+        self.assertIn("US", data["settings"]["markets"])
+        self.assertEqual(data["next_auto"]["product"], "camping chair")
+
+        bad = self.call("patch", f"{BASE}/search/settings/", {"markets": ["Atlantis"]}, page["ETag"])
+        self.assertEqual(bad.status_code, 400)
+        ok = self.call("patch", f"{BASE}/search/settings/",
+                       {"markets": ["Deutschland", "de", "Japan"], "exclude_domains": ["https://www.Costco.com/", "ikea"],
+                        "auto_enabled": True}, page["ETag"])
+        self.assertEqual(ok.status_code, 200, ok.data)
+        self.assertEqual(ok.data["data"]["settings"]["markets"], ["DE", "JP"])
+        self.assertEqual(ok.data["data"]["settings"]["exclude_domains"], ["costco.com", "ikea"])
+        stale = self.call("patch", f"{BASE}/search/settings/", {"auto_enabled": False}, page["ETag"])
+        self.assertEqual(stale.status_code, 412)
+
+        openai = {c["code"]: c for c in ok.data["data"]["channels"]}["openai_web"]
+        no_run = self.call("post", f"{BASE}/search/runs/", {"market": "DE", "product": "camping chair"})
+        self.assertEqual(no_run.status_code, 400)  # 渠道没启用
+        enabled = self.call("patch", f"{BASE}/search/channels/{openai['id']}/", {"is_enabled": True, "daily_limit": 20},
+                            openai["version"])
+        self.assertEqual(enabled.status_code, 200, enabled.data)
+        openai = {c["code"]: c for c in enabled.data["data"]["channels"]}["openai_web"]
+        self.assertEqual((openai["state"], openai["daily_limit"]), ("READY", 20))
+        renamed = self.call("patch", f"{BASE}/search/channels/{openai['id']}/", {"name": "x"}, openai["version"])
+        self.assertEqual(renamed.status_code, 400)
+
+        run = self.call("post", f"{BASE}/search/runs/", {"market": "Germany", "product": "beach chair", "buyer_type": "importer"})
+        self.assertEqual(run.status_code, 201, run.data)
+        self.assertEqual((run.data["data"]["market"], run.data["data"]["status"]), ("DE", "QUEUED"))
+        detail = self.client.get(f"{BASE}/search/runs/{run.data['data']['id']}/")
+        self.assertEqual((detail.status_code, detail.data["data"]["candidates"]), (200, []))
+
+        created = self.call("post", f"{BASE}/search/channels/", {"name": "广交会名单", "kind": "IMPORT"})
+        self.assertEqual(created.status_code, 201, created.data)
+        custom = {c["name"]: c for c in created.data["data"]["channels"]}["广交会名单"]
+        self.assertEqual((custom["is_enabled"], custom["is_builtin"]), (True, False))
+        builtin = {c["code"]: c for c in created.data["data"]["channels"]}["xfindly"]
+        self.assertEqual(self.call("delete", f"{BASE}/search/channels/{builtin['id']}/").status_code, 400)
+        deleted = self.call("delete", f"{BASE}/search/channels/{custom['id']}/")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertNotIn("广交会名单", [c["name"] for c in deleted.data["data"]["channels"]])
+
+    def test_company_source_filter(self):
+        xfindly = SearchChannel.objects.get(code="xfindly")
+        LeadCompany.objects.create(name="From XFindly", country_code="US", source_channel=xfindly)
+        LeadCompany.objects.create(name="Other", country_code="US")
+        listed = self.client.get(f"{BASE}/companies/", {"source_channel": str(xfindly.pk)})
+        self.assertEqual(listed.status_code, 200, listed.data)
+        rows = listed.data["data"] if isinstance(listed.data.get("data"), list) else listed.data["results"]
+        self.assertEqual([(r["name"], r["source_channel_name"]) for r in rows], [("From XFindly", "XFindly")])
+
+    def test_permissions(self):
+        other = get_user_model().objects.create_user(username=f"nosearch_{uuid4().hex[:6]}")
+        Employee.objects.create(user=other, employee_code=f"N{uuid4().hex[:5].upper()}", display_name="无权")
+        client = APIClient()
+        client.force_login(other)
+        self.assertEqual(client.get(f"{BASE}/search/").status_code, 403)

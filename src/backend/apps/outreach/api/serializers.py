@@ -57,8 +57,14 @@ class LeadCompanyListSerializer(serializers.ModelSerializer):
             "id", "name", "website_url", "website_domain", "country_code", "company_type", "company_type_label",
             "grade", "grade_label", "status", "status_label", "owner", "contact_count", "created_at",
             "grade_source", "verify_status", "verify_status_label", "verify_error", "verified_at", "import_batch_id",
-            "import_file_name",
+            "import_file_name", "source_channel_name",
         ]
+
+    source_channel_name = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.CharField())
+    def get_source_channel_name(self, obj):
+        return obj.source_channel.name if obj.source_channel_id else ""
 
     @extend_schema_field(serializers.CharField())
     def get_import_file_name(self, obj):
@@ -744,7 +750,18 @@ class ImportBatchDetailSerializer(ImportBatchListSerializer):
     version = serializers.SerializerMethodField()
 
     class Meta(ImportBatchListSerializer.Meta):
-        fields = ImportBatchListSerializer.Meta.fields + ["headers", "mapping", "decisions", "analysis", "fields_info", "version"]
+        fields = ImportBatchListSerializer.Meta.fields + ["headers", "mapping", "decisions", "analysis", "fields_info", "version",
+                                                         "source_channel_id", "source_options"]
+
+    source_channel_id = serializers.UUIDField(read_only=True, allow_null=True)
+    source_options = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_source_options(self, obj):
+        from ..models import ChannelKind, SearchChannel
+
+        channels = SearchChannel.objects.filter(kind=ChannelKind.IMPORT, is_enabled=True)
+        return [{"value": str(channel.pk), "label": channel.name} for channel in channels]
 
     @extend_schema_field(serializers.ListField(child=serializers.DictField()))
     def get_fields_info(self, obj):
@@ -769,4 +786,5 @@ class ImportUpdateSerializer(serializers.Serializer):
     mapping = serializers.DictField(child=serializers.IntegerField(allow_null=True), required=False)
     decisions = serializers.DictField(child=serializers.CharField(allow_blank=True), required=False)
     owner_id = serializers.UUIDField(required=False)
+    source_channel_id = serializers.UUIDField(required=False, allow_null=True)
 

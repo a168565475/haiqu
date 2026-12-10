@@ -41,7 +41,11 @@ class GenerationResult:
 
 def letter_kb() -> tuple[str, list[dict], list[str]]:
     """写开发信时给模型看的知识库页面（OUTREACH_KB_LETTER_PAGES）。返回 (正文, 引用, 提醒)。"""
-    titles = list(getattr(settings, "OUTREACH_KB_LETTER_PAGES", []))
+    return kb_pages(list(getattr(settings, "OUTREACH_KB_LETTER_PAGES", [])))
+
+
+def kb_pages(titles: list[str]) -> tuple[str, list[dict], list[str]]:
+    """按标题取知识库页面。返回 (正文, 引用, 提醒)；知识库读不了只提醒、不报错。"""
     if not titles:
         return "", [], []
     try:

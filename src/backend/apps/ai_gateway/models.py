@@ -18,6 +18,8 @@ class LLMCallLog(TimeStampedModel):
     api_key = models.ForeignKey("AIKey", null=True, blank=True, on_delete=models.SET_NULL, related_name="calls")
     # 按调用时「AI 模型设置」里填的单价估算（美元）；没填单价时为空。
     cost_usd = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
+    # 联网搜索次数（M5-T7，按次计费）；普通调用为 0。
+    search_calls = models.PositiveIntegerField(default=0)
 
     class Meta:
         db_table = "outreach_llm_call_log"

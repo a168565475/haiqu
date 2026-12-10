@@ -5,6 +5,7 @@
 测试一律使用 ``FakeLLMClient``。
 """
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Protocol
 
 
@@ -36,8 +37,21 @@ class LLMError(Exception):
         self.code = code
 
 
+@dataclass(frozen=True)
+class WebSearchOptions:
+    """联网搜索（M5-T7）：模型先上网搜，再按 JSON Schema 输出。``raw`` 里返回 search_calls（搜索次数）和 sources（看过的网址）。"""
+
+    blocked_domains: tuple[str, ...] = ()
+    country: str = ""
+    price_per_call: Decimal | None = None  # 美元 / 次，只用来估算花费
+
+
 class LLMClient(Protocol):
     def complete_json(self, request: LLMRequest) -> LLMResponse: ...
+
+
+class WebSearchClient(Protocol):
+    def search_json(self, request: LLMRequest, options: WebSearchOptions) -> LLMResponse: ...
 
 
 def missing_required_keys(schema: dict[str, Any], data: dict[str, Any]) -> list[str]:

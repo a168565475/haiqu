@@ -7,8 +7,8 @@ from .models import LeadCompany
 
 
 def lead_companies(*, keyword="", grade="", status="", country_code="", include_archived=False, verify_status="",
-                   import_batch="", owner="", company_type=""):
-    queryset = LeadCompany.objects.select_related("owner_employee", "import_batch").annotate(
+                   import_batch="", owner="", company_type="", source_channel=""):
+    queryset = LeadCompany.objects.select_related("owner_employee", "import_batch", "source_channel").annotate(
         contact_count=Count("contacts", filter=Q(contacts__archived_at__isnull=True), distinct=True))
     if not include_archived:
         queryset = queryset.filter(archived_at__isnull=True)
@@ -28,6 +28,8 @@ def lead_companies(*, keyword="", grade="", status="", country_code="", include_
         queryset = queryset.filter(verify_status__in=["" if item == "NONE" else item for item in verify_status.split(",")])
     if import_batch:
         queryset = queryset.filter(import_batch_id=import_batch)
+    if source_channel:
+        queryset = queryset.filter(source_channel_id=source_channel)
     if owner == "none":
         queryset = queryset.filter(owner_employee__isnull=True)
     elif owner:

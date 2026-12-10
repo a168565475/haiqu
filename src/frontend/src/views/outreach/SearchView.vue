@@ -1,0 +1,423 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+
+import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import {
+  createSearchChannel, createSearchRun, deleteSearchChannel, fetchSearchPage, fetchSearchRun, outreachDate, outreachErrorMessage,
+  testSearchChannel, updateSearchChannel, updateSearchSettings,
+} from '@/api/outreach'
+import { useAuthStore } from '@/stores/auth'
+import type { SearchChannel, SearchChannelInput, SearchChannelKind, SearchPage, SearchRunDetail, SearchSettingsInput } from '@/types/outreach'
+
+const authStore = useAuthStore()
+const canView = computed(() => authStore.hasPermission('outreach.view_searchsettings'))
+const canEdit = computed(() => authStore.hasPermission('outreach.change_searchsettings'))
+const canRun = computed(() => authStore.hasPermission('outreach.add_searchrun'))
+
+const loading = ref(false)
+const errorMessage = ref('')
+const page = ref<SearchPage | null>(null)
+const etag = ref<string | null>(null)
+const busy = ref('')
+let timer: number | undefined
+
+const form = reactive<Required<Omit<SearchSettingsInput, 'owner_id'>> & { owner_id: string | null }>({
+  markets: [], products: [], buyer_types: [], exclude_domains: [], companies_per_search: 10, auto_enabled: false,
+  auto_searches_per_day: 10, repeat_after_days: 30, owner_id: null,
+})
+
+const STATE: Record<string, { label: string; type: 'success' | 'info' | 'warning' | 'danger' }> = {
+  READY: { label: '可用', type: 'success' },
+  LINK: { label: '已启用', type: 'success' },
+  DISABLED: { label: '未启用', type: 'info' },
+  PAUSED: { label: '已暂停', type: 'danger' },
+  NOT_READY: { label: '未就绪', type: 'warning' },
+  LIMIT: { label: '已到上限', type: 'warning' },
+}
+const RUN_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  QUEUED: 'info', RUNNING: 'primary', DONE: 'success', FAILED: 'danger', SKIPPED: 'warning',
+}
+const RESULT_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger'> = {
+  CREATED: 'success', DUPLICATE: 'info', EXCLUDED: 'warning', UNSOURCED: 'danger', INVALID: 'danger',
+}
+
+const searchChannel = computed(() => page.value?.channels.find(channel => channel.automated) || null)
+const linkChannels = computed(() => (page.value?.channels || []).filter(channel => !channel.automated && channel.is_enabled && channel.url))
+const running = computed(() => (page.value?.runs || []).some(run => ['QUEUED', 'RUNNING'].includes(run.status)))
+const dirty = computed(() => {
+  const saved = page.value?.settings
+  if (!saved) return false
+  return (Object.keys(form) as (keyof typeof form)[]).some(key => JSON.stringify(form[key]) !== JSON.stringify(saved[key]))
+})
+const nextAuto = computed(() => {
+  const next = page.value?.next_auto
+  return next?.market ? [next.market, next.product, next.buyer_type].filter(Boolean).join(' · ') : '—'
+})
+
+function apply(result: { data: SearchPage; etag: string | null }, keepForm = false) {
+  page.value = result.data
+  etag.value = result.etag
+  if (!keepForm) {
+    const { updated_at: _ignored, ...values } = result.data.settings
+    Object.assign(form, JSON.parse(JSON.stringify(values)))
+  }
+  schedulePoll()
+}
+
+function schedulePoll() {
+  window.clearTimeout(timer)
+  if (running.value) timer = window.setTimeout(() => void load(true), 5000)
+}
+
+async function load(quiet = false) {
+  if (!quiet) loading.value = true
+  errorMessage.value = ''
+  try {
+    apply(await fetchSearchPage(), quiet && dirty.value)
+  } catch (error) {
+    errorMessage.value = outreachErrorMessage(error)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function run<T>(key: string, task: () => Promise<T>, success = '已保存'): Promise<T | null> {
+  busy.value = key
+  try {
+    const result = await task()
+    if (success) ElMessage.success(success)
+    return result
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+    return null
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function saveSettings() {
+  if (!etag.value) return
+  const result = await run('settings', () => updateSearchSettings({ ...form }, etag.value as string))
+  if (result) apply(result)
+  else await load()
+}
+
+async function changeChannel(channel: SearchChannel, payload: SearchChannelInput) {
+  const result = await run(channel.id, () => updateSearchChannel(channel.id, payload, channel.version))
+  if (result) apply(result, dirty.value)
+  else await load(true)
+  return Boolean(result)
+}
+
+async function testChannel(channel: SearchChannel) {
+  busy.value = `test-${channel.id}`
+  try {
+    const result = await testSearchChannel(channel.id)
+    if (result.ok) ElMessage.success(result.message)
+    else ElMessage.error(result.message)
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+  } finally {
+    busy.value = ''
+    await load(true)
+  }
+}
+
+async function removeChannel(channel: SearchChannel) {
+  try {
+    await ElMessageBox.confirm(`删除「${channel.name}」？`, '删除渠道', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
+  const result = await run(channel.id, () => deleteSearchChannel(channel.id), '已删除')
+  if (result) apply(result, dirty.value)
+}
+
+// ── 渠道设置 ──
+const channelVisible = ref(false)
+const channelEditing = ref<SearchChannel | null>(null)
+const channelForm = reactive({ name: '', kind: 'IMPORT' as SearchChannelKind, url: '', daily_limit: 0, monthly_limit: 0, price_per_1k: '' })
+
+function openChannel(channel: SearchChannel | null) {
+  channelEditing.value = channel
+  Object.assign(channelForm, {
+    name: channel?.name || '', kind: channel?.kind || 'IMPORT', url: channel?.url || '', daily_limit: channel?.daily_limit || 0,
+    monthly_limit: channel?.monthly_limit || 0, price_per_1k: channel?.price_per_1k ?? '',
+  })
+  channelVisible.value = true
+}
+
+async function saveChannel() {
+  const channel = channelEditing.value
+  if (!channel) {
+    if (!channelForm.name.trim()) { ElMessage.warning('请填名称'); return }
+    const result = await run('new-channel', () => createSearchChannel({ name: channelForm.name.trim(), kind: channelForm.kind, url: channelForm.url.trim() }))
+    if (result) { apply(result, dirty.value); channelVisible.value = false }
+    return
+  }
+  const payload: SearchChannelInput = channel.automated
+    ? { daily_limit: channelForm.daily_limit, monthly_limit: channelForm.monthly_limit, price_per_1k: channelForm.price_per_1k === '' ? null : String(channelForm.price_per_1k) }
+    : { url: channelForm.url.trim(), ...(channel.is_builtin ? {} : { name: channelForm.name.trim() }) }
+  if (await changeChannel(channel, payload)) channelVisible.value = false
+}
+
+// ── 手动搜索 ──
+const searchVisible = ref(false)
+const searchForm = reactive({ market: '', product: '', buyer_type: '' })
+
+function openSearch() {
+  Object.assign(searchForm, {
+    market: page.value?.next_auto.market || form.markets[0] || '', product: page.value?.next_auto.product || form.products[0] || '',
+    buyer_type: page.value?.next_auto.buyer_type || '',
+  })
+  searchVisible.value = true
+}
+
+async function startSearch() {
+  if (!searchForm.market || !searchForm.product) { ElMessage.warning('请选市场和品类'); return }
+  const created = await run('search', () => createSearchRun({ ...searchForm }), '已开始搜索')
+  if (created) { searchVisible.value = false; await load(true) }
+}
+
+// ── 搜索结果 ──
+const detailVisible = ref(false)
+const detail = ref<SearchRunDetail | null>(null)
+
+async function openRun(id: string) {
+  detail.value = null
+  detailVisible.value = true
+  const result = await run(`run-${id}`, () => fetchSearchRun(id), '')
+  if (result) detail.value = result
+}
+
+function money(value: string | null) {
+  return value === null || value === undefined ? '—' : `$${Number(value).toFixed(2)}`
+}
+
+onMounted(() => { if (canView.value) void load() })
+onBeforeUnmount(() => window.clearTimeout(timer))
+</script>
+
+<template>
+  <section class="outreach-page search-page erp-glass-list">
+    <el-empty v-if="!canView" description="当前账号无权查看客户搜索" :image-size="72" />
+    <template v-else>
+      <section class="erp-list-filter">
+        <header class="page-heading erp-list-heading">
+          <div><h1>客户搜索</h1></div>
+          <div class="heading-actions">
+            <el-button v-if="canRun" type="primary" :icon="Search" :disabled="searchChannel?.state !== 'READY'" @click="openSearch">搜索</el-button>
+            <el-button class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
+          </div>
+        </header>
+      </section>
+
+      <el-alert v-if="errorMessage" :title="errorMessage" type="error" show-icon :closable="false"><template #default><el-button link type="primary" @click="load()">重试</el-button></template></el-alert>
+
+      <section v-loading="loading" class="table-card erp-list-data">
+        <div class="table-toolbar erp-list-toolbar">
+          <span>渠道</span>
+          <el-button v-if="canEdit" size="small" :icon="Plus" @click="openChannel(null)">添加渠道</el-button>
+        </div>
+        <div class="erp-list-table-frame">
+          <el-table :data="page?.channels || []" row-key="id">
+            <el-table-column label="渠道" min-width="170">
+              <template #default="{ row }">
+                <a v-if="row.url" :href="row.url" target="_blank" rel="noopener noreferrer">{{ row.name }}</a>
+                <span v-else>{{ row.name }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="类型" width="110" prop="kind_label" />
+            <el-table-column label="状态" min-width="170">
+              <template #default="{ row }">
+                <el-tag :type="STATE[row.state]?.type" size="small">{{ STATE[row.state]?.label || row.state }}</el-tag>
+                <span v-if="row.state_reason" class="state-reason">{{ row.state_reason }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="今天 / 本月搜索" width="150" align="right">
+              <template #default="{ row }">
+                <template v-if="row.automated">{{ row.usage.today }}<span class="muted"> / {{ row.daily_limit || '不限' }}</span>　{{ row.usage.month }}<span class="muted"> / {{ row.monthly_limit || '不限' }}</span></template>
+                <span v-else class="muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="本月花费" width="100" align="right">
+              <template #default="{ row }">{{ row.automated ? money(row.usage.month_cost_usd) : '—' }}</template>
+            </el-table-column>
+            <el-table-column label="来源公司 / A·B 级" width="140" align="right">
+              <template #default="{ row }">{{ row.companies }}<span class="muted"> / {{ row.companies_good }}</span></template>
+            </el-table-column>
+            <el-table-column label="最近成功" width="150">
+              <template #default="{ row }">
+                <span v-if="row.automated">{{ outreachDate(row.last_ok_at) }}</span>
+                <el-tooltip v-if="row.last_error" :content="row.last_error" placement="top"><span class="error-mark">出错</span></el-tooltip>
+              </template>
+            </el-table-column>
+            <el-table-column label="启用" width="80">
+              <template #default="{ row }">
+                <el-switch :model-value="row.is_enabled" :loading="busy === row.id" :disabled="!canEdit"
+                  @change="(value: string | number | boolean) => changeChannel(row, { is_enabled: Boolean(value) })" />
+              </template>
+            </el-table-column>
+            <el-table-column v-if="canEdit" label="" width="190" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openChannel(row)">设置</el-button>
+                <el-button v-if="row.automated" link type="primary" :loading="busy === `test-${row.id}`" @click="testChannel(row)">测试</el-button>
+                <el-button v-if="row.state === 'PAUSED'" link type="primary" @click="changeChannel(row, { resume: true })">恢复</el-button>
+                <el-button v-if="!row.is_builtin" link type="danger" @click="removeChannel(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div v-if="linkChannels.length" class="link-row">
+          <a v-for="channel in linkChannels" :key="channel.id" :href="channel.url" target="_blank" rel="noopener noreferrer">{{ channel.name }} ↗</a>
+        </div>
+      </section>
+
+      <section class="erp-list-data panel">
+        <h2>搜索设置</h2>
+        <el-form label-width="150px" :disabled="!canEdit" @submit.prevent>
+          <el-form-item label="市场"><el-select v-model="form.markets" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
+          <el-form-item label="品类"><el-select v-model="form.products" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
+          <el-form-item label="买家类型"><el-select v-model="form.buyer_types" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
+          <el-form-item label="排除"><el-select v-model="form.exclude_domains" multiple filterable allow-create default-first-option collapse-tags :max-collapse-tags="30" class="wide" /></el-form-item>
+          <el-form-item label="每次找几家"><el-input-number v-model="form.companies_per_search" :min="1" :max="20" /></el-form-item>
+          <el-form-item label="同一组合不重复搜"><el-input-number v-model="form.repeat_after_days" :min="1" :max="365" /><span class="unit">天内</span></el-form-item>
+          <el-form-item label="新公司负责人">
+            <el-select v-model="form.owner_id" clearable filterable placeholder="没有负责人" style="width: 220px">
+              <el-option v-for="item in page?.options.owners || []" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="自动搜索">
+            <el-switch v-model="form.auto_enabled" />
+            <span class="unit">每天</span><el-input-number v-model="form.auto_searches_per_day" :min="0" :max="200" :disabled="!form.auto_enabled || !canEdit" /><span class="unit">次</span>
+            <span class="unit">下一次：{{ nextAuto }}</span>
+          </el-form-item>
+          <el-form-item v-if="canEdit"><el-button type="primary" :loading="busy === 'settings'" :disabled="!dirty" @click="saveSettings">保存</el-button></el-form-item>
+        </el-form>
+      </section>
+
+      <section class="table-card erp-list-data">
+        <div class="table-toolbar erp-list-toolbar"><span>搜索记录</span></div>
+        <div class="erp-list-table-frame">
+          <el-table :data="page?.runs || []" row-key="id" empty-text="还没有搜索过">
+            <el-table-column label="时间" width="150"><template #default="{ row }">{{ outreachDate(row.created_at) }}</template></el-table-column>
+            <el-table-column label="方式" width="70" prop="trigger_label" />
+            <el-table-column label="市场" width="70" prop="market" />
+            <el-table-column label="品类" min-width="140" prop="product" />
+            <el-table-column label="买家类型" min-width="140" prop="buyer_type" />
+            <el-table-column label="状态" width="110">
+              <template #default="{ row }">
+                <el-tooltip v-if="row.error" :content="row.error" placement="top"><el-tag :type="RUN_TYPE[row.status]" size="small">{{ row.status_label }}</el-tag></el-tooltip>
+                <el-tag v-else :type="RUN_TYPE[row.status]" size="small">{{ row.status_label }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="找到" width="64" align="right"><template #default="{ row }">{{ row.counts.found ?? '—' }}</template></el-table-column>
+            <el-table-column label="入库" width="64" align="right"><template #default="{ row }">{{ row.counts.CREATED ?? '—' }}</template></el-table-column>
+            <el-table-column label="已有" width="64" align="right"><template #default="{ row }">{{ row.counts.DUPLICATE ?? '—' }}</template></el-table-column>
+            <el-table-column label="排除" width="64" align="right"><template #default="{ row }">{{ row.counts.EXCLUDED ?? '—' }}</template></el-table-column>
+            <el-table-column label="无来源" width="70" align="right"><template #default="{ row }">{{ row.counts.UNSOURCED ?? '—' }}</template></el-table-column>
+            <el-table-column label="邮箱" width="64" align="right"><template #default="{ row }">{{ row.counts.contacts ?? '—' }}</template></el-table-column>
+            <el-table-column label="搜索次数" width="84" align="right" prop="search_calls" />
+            <el-table-column label="花费" width="80" align="right"><template #default="{ row }">{{ money(row.cost_usd) }}</template></el-table-column>
+            <el-table-column label="发起人" width="100" prop="requested_by_name" />
+            <el-table-column label="" width="70" fixed="right">
+              <template #default="{ row }"><el-button link type="primary" :disabled="row.status !== 'DONE'" @click="openRun(row.id)">查看</el-button></template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </section>
+
+      <AppWindowDialog v-model="channelVisible" :title="channelEditing ? `渠道设置：${channelEditing.name}` : '添加渠道'" :width="520">
+        <el-form label-width="120px" @submit.prevent>
+          <template v-if="!channelEditing || !channelEditing.automated">
+            <el-form-item label="名称"><el-input v-model="channelForm.name" maxlength="100" :disabled="channelEditing?.is_builtin" /></el-form-item>
+            <el-form-item v-if="!channelEditing" label="类型">
+              <el-radio-group v-model="channelForm.kind">
+                <el-radio-button value="IMPORT">导入名单</el-radio-button><el-radio-button value="MANUAL">手动查询</el-radio-button><el-radio-button value="EMAIL_FINDER">补邮箱</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+            <el-form-item label="网址"><el-input v-model="channelForm.url" maxlength="500" placeholder="https://" /></el-form-item>
+          </template>
+          <template v-else>
+            <el-form-item label="每天最多"><el-input-number v-model="channelForm.daily_limit" :min="0" :max="100000" /><span class="unit">次搜索（0 不限）</span></el-form-item>
+            <el-form-item label="每月最多"><el-input-number v-model="channelForm.monthly_limit" :min="0" :max="1000000" /><span class="unit">次搜索（0 不限）</span></el-form-item>
+            <el-form-item label="单价"><el-input v-model="channelForm.price_per_1k" style="width: 120px" /><span class="unit">美元 / 1000 次</span></el-form-item>
+          </template>
+        </el-form>
+        <template #footer>
+          <el-button type="primary" :loading="busy === 'new-channel' || busy === channelEditing?.id" @click="saveChannel">保存</el-button>
+          <el-button @click="channelVisible = false">取消</el-button>
+        </template>
+      </AppWindowDialog>
+
+      <AppWindowDialog v-model="searchVisible" title="搜索" :width="480">
+        <el-form label-width="90px" @submit.prevent>
+          <el-form-item label="市场">
+            <el-select v-model="searchForm.market" filterable allow-create default-first-option style="width: 100%">
+              <el-option v-for="item in form.markets" :key="item" :label="item" :value="item" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="品类">
+            <el-select v-model="searchForm.product" filterable allow-create default-first-option style="width: 100%">
+              <el-option v-for="item in form.products" :key="item" :label="item" :value="item" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="买家类型">
+            <el-select v-model="searchForm.buyer_type" filterable allow-create clearable default-first-option style="width: 100%">
+              <el-option v-for="item in form.buyer_types" :key="item" :label="item" :value="item" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button type="primary" :loading="busy === 'search'" @click="startSearch">开始搜索</el-button>
+          <el-button @click="searchVisible = false">取消</el-button>
+        </template>
+      </AppWindowDialog>
+
+      <AppWindowDialog v-model="detailVisible" :title="detail ? `搜索结果：${detail.market} · ${detail.product}${detail.buyer_type ? ' · ' + detail.buyer_type : ''}` : '搜索结果'" :width="1100">
+        <div v-loading="!detail" class="detail-body">
+          <p v-if="detail?.notes" class="run-notes">{{ detail.notes }}</p>
+          <el-table :data="detail?.candidates || []" row-key="id" max-height="560" empty-text="没有找到公司">
+            <el-table-column label="公司" min-width="170">
+              <template #default="{ row }">
+                <router-link v-if="row.company_id" :to="{ name: 'outreach-companies', query: { open: row.company_id } }">{{ row.name }}</router-link>
+                <span v-else>{{ row.name }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="官网" min-width="170">
+              <template #default="{ row }"><a v-if="row.website" :href="row.website" target="_blank" rel="noopener noreferrer">{{ row.domain }}</a></template>
+            </el-table-column>
+            <el-table-column label="国家" width="60" prop="country_code" />
+            <el-table-column label="品类" min-width="160"><template #default="{ row }">{{ row.products.join('、') }}</template></el-table-column>
+            <el-table-column label="邮箱" min-width="170" prop="public_email" />
+            <el-table-column label="结果" width="80"><template #default="{ row }"><el-tag :type="RESULT_TYPE[row.result]" size="small">{{ row.result_label }}</el-tag></template></el-table-column>
+            <el-table-column label="分级" width="70" prop="company_grade" />
+            <el-table-column label="理由" min-width="240" prop="reason" show-overflow-tooltip />
+          </el-table>
+        </div>
+      </AppWindowDialog>
+    </template>
+  </section>
+</template>
+
+<style scoped lang="scss">
+.outreach-page.search-page.erp-glass-list {
+  overflow: auto;
+  .page-heading { justify-content: space-between; }
+  .heading-actions { display: flex; gap: 8px; }
+  .table-card { flex: none; }
+  .table-toolbar { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+  .panel { flex: none; }
+  .panel h2 { margin: 0 0 14px; font-size: 16px; }
+  .wide { width: min(100%, 760px); }
+  .unit { margin: 0 8px; font-size: 12px; color: var(--erp-color-text-secondary); }
+  .muted { font-size: 12px; color: var(--erp-color-text-secondary); }
+  .state-reason { margin-left: 6px; font-size: 12px; color: var(--erp-color-text-secondary); }
+  .error-mark { margin-left: 6px; font-size: 12px; color: var(--el-color-danger); cursor: default; }
+  .link-row { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 12px 2px; font-size: 13px; }
+}
+.unit { margin: 0 8px; font-size: 12px; color: var(--erp-color-text-secondary); }
+.run-notes { margin: 0 0 12px; font-size: 13px; line-height: 20px; color: var(--erp-color-text-secondary); }
+</style>

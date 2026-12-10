@@ -62,6 +62,7 @@ const SuppressionListView = () => import('@/views/outreach/SuppressionListView.v
 const OutboundMessageListView = () => import('@/views/outreach/OutboundMessageListView.vue')
 const SendSettingsView = () => import('@/views/outreach/SendSettingsView.vue')
 const AiSettingsView = () => import('@/views/outreach/AiSettingsView.vue')
+const SearchView = () => import('@/views/outreach/SearchView.vue')
 const SequenceListView = () => import('@/views/outreach/SequenceListView.vue')
 const InboundListView = () => import('@/views/outreach/InboundListView.vue')
 const SequenceReviewView = () => import('@/views/outreach/SequenceReviewView.vue')
@@ -550,6 +551,12 @@ export const router = createRouter({
       name: 'outreach-send-settings',
       component: SendSettingsView,
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-send-settings', headerTitle: '发信设置', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/search',
+      name: 'outreach-search',
+      component: SearchView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-search', headerTitle: '客户搜索', pageWidth: 'fluid' },
     },
     {
       path: '/outreach/ai-settings',

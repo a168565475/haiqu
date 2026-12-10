@@ -33,6 +33,7 @@ export const sidebarMenuItems: MenuItem[] = [
     label: '获客',
     children: [
       { key: 'outreach-companies', label: '线索公司', to: { name: 'outreach-companies' }, permission: 'outreach.view_leadcompany' },
+      { key: 'outreach-search', label: '客户搜索', to: { name: 'outreach-search' }, permission: 'outreach.view_searchsettings' },
       { key: 'outreach-sequences', label: '开发信审核', to: { name: 'outreach-sequences' }, permission: 'outreach.view_sequence' },
       { key: 'outreach-inbound', label: '收到的邮件', to: { name: 'outreach-inbound' }, permission: 'outreach.view_inboundlink' },
       { key: 'outreach-templates', label: '开发信模板', to: { name: 'outreach-templates' }, permission: 'outreach.view_templateset' },

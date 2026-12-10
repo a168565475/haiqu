@@ -84,6 +84,10 @@ function decide(group: ImportGroup, decision: string) {
   void save({ decisions: { ...batch.value?.decisions, [String(group.index)]: decision } })
 }
 
+function changeSource(value: string) {
+  void save({ source_channel_id: value || null })
+}
+
 function changeOwner(value: string) {
   if (value) void save({ owner_id: value })
 }
@@ -129,7 +133,7 @@ async function template() {
       </el-form>
 
       <template v-else>
-        <el-descriptions :column="4" border size="small">
+        <el-descriptions :column="5" border size="small">
           <el-descriptions-item label="文件">{{ batch.file_name }}</el-descriptions-item>
           <el-descriptions-item label="状态">{{ batch.status_label }}</el-descriptions-item>
           <el-descriptions-item label="负责人">
@@ -137,6 +141,12 @@ async function template() {
               <el-option v-for="item in owners" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
             <span v-else>{{ batch.owner_name || '—' }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="来源">
+            <el-select v-if="!imported" :model-value="batch.source_channel_id || ''" size="small" clearable placeholder="未指定" style="width: 130px" @change="changeSource">
+              <el-option v-for="item in batch.source_options" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
+            <span v-else>{{ batch.source_options.find(item => item.value === batch?.source_channel_id)?.label || '—' }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="行数">{{ counts.rows ?? 0 }}</el-descriptions-item>
         </el-descriptions>

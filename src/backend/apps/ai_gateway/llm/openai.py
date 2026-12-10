@@ -14,9 +14,10 @@ from typing import Any
 
 from django.conf import settings
 
-from .base import LLMError, LLMRequest, LLMResponse, missing_required_keys
+from .base import LLMError, LLMRequest, LLMResponse, WebSearchOptions, missing_required_keys
 
 RETRY_DELAYS = (1.0, 4.0)
+SEARCH_TIMEOUT = 240.0  # 联网搜索要搜好几轮、读网页，比普通调用慢得多
 TEMPORARY_STATUS = {408, 409, 429, 500, 502, 503, 504}
 
 
@@ -42,7 +43,7 @@ class OpenAIClient:
         if not self.model_name:
             raise LLMError("NOT_CONFIGURED", "还没有选型号：请在「获客 → AI 模型设置」里选择。")
 
-    def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _post(self, path: str, payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
         request = urllib.request.Request(
             f"{self.base_url}{path}", data=json.dumps(payload).encode("utf-8"), method="POST",
             headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
@@ -52,7 +53,7 @@ class OpenAIClient:
             if attempt:
                 self._sleep(RETRY_DELAYS[attempt - 1])
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
                     return json.loads(response.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 code, message = _error_code_from_body(exc.read())
@@ -131,3 +132,86 @@ class OpenAIClient:
             input_tokens=int(usage.get("prompt_tokens") or 0), output_tokens=int(usage.get("completion_tokens") or 0),
             latency_ms=latency_ms, raw={"id": body.get("id", ""), "finish_reason": choice.get("finish_reason", "")},
         )
+
+    def search_json(self, request: LLMRequest, options: WebSearchOptions) -> LLMResponse:
+        """Responses API + 联网搜索（web_search 工具），结果按 JSON Schema 输出。
+
+        搜索次数按返回的 web_search_call（动作为 search）计；看过的网址 = 搜索来源 + 引用。
+        如果这个型号不接受「必须搜索 + 结构化输出」的组合，退一步：搜索可选、从正文里解析 JSON。
+        """
+        tool: dict[str, Any] = {"type": "web_search"}
+        if options.blocked_domains:
+            tool["filters"] = {"blocked_domains": list(options.blocked_domains)[:100]}
+        if options.country:
+            tool["user_location"] = {"type": "approximate", "country": options.country.upper()}
+        payload: dict[str, Any] = {
+            "model": self.model_name, "instructions": request.system, "input": request.user, "tools": [tool],
+            "tool_choice": "required", "include": ["web_search_call.action.sources"],
+            "max_output_tokens": request.max_tokens,
+            "text": {"format": {"type": "json_schema", "name": request.task.replace(".", "_")[:64] or "result",
+                                "schema": request.schema, "strict": request.schema.get("additionalProperties") is False}},
+        }
+        if self.reasoning_effort:
+            # 联网搜索要求推理强度高于 minimal
+            payload["reasoning"] = {"effort": "low" if self.reasoning_effort in {"none", "minimal"} else self.reasoning_effort}
+        started = time.monotonic()
+        try:
+            body = self._post("/responses", payload, timeout=max(self.timeout, SEARCH_TIMEOUT))
+        except LLMError as exc:
+            if exc.code != "HTTP_400" or "reasoning" in str(exc).lower():
+                raise
+            payload.pop("text")
+            payload["tool_choice"] = "auto"
+            body = self._post("/responses", payload, timeout=max(self.timeout, SEARCH_TIMEOUT))
+        latency_ms = int((time.monotonic() - started) * 1000)
+        return parse_search_response(body, request, model=self.model_name, latency_ms=latency_ms)
+
+
+def parse_search_response(body: dict[str, Any], request: LLMRequest, *, model: str, latency_ms: int = 0) -> LLMResponse:
+    if body.get("status") == "incomplete":
+        reason = (body.get("incomplete_details") or {}).get("reason", "")
+        raise LLMError("TRUNCATED" if reason == "max_output_tokens" else "INCOMPLETE", f"搜索没有完成：{reason or '原因不明'}")
+    calls, sources, texts = 0, [], []
+    for item in body.get("output") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "web_search_call":
+            action = item.get("action") or {}
+            if action.get("type", "search") == "search":
+                calls += 1
+            for source in action.get("sources") or []:
+                url = source.get("url") if isinstance(source, dict) else None
+                if isinstance(url, str):
+                    sources.append(url)
+        elif item.get("type") == "message":
+            for part in item.get("content") or []:
+                if part.get("type") == "refusal":
+                    raise LLMError("REFUSED", "模型拒绝回答。")
+                if part.get("type") != "output_text":
+                    continue
+                texts.append(part.get("text") or "")
+                for note in part.get("annotations") or []:
+                    if note.get("type") == "url_citation" and isinstance(note.get("url"), str):
+                        sources.append(note["url"])
+    text = "".join(texts).strip()
+    if text.startswith("```"):
+        text = text.strip("`").removeprefix("json").strip()
+    try:
+        data = json.loads(text)
+    except ValueError:
+        start, end = text.find("{"), text.rfind("}")
+        try:
+            data = json.loads(text[start:end + 1]) if start >= 0 < end else None
+        except ValueError:
+            data = None
+    if not isinstance(data, dict):
+        raise LLMError("BAD_RESPONSE", "搜索结果不是 JSON 对象。")
+    missing = missing_required_keys(request.schema, data)
+    if missing:
+        raise LLMError("SCHEMA_MISMATCH", f"模型输出缺少字段：{', '.join(missing)}")
+    usage = body.get("usage") or {}
+    return LLMResponse(
+        data=data, model=body.get("model") or model, input_tokens=int(usage.get("input_tokens") or 0),
+        output_tokens=int(usage.get("output_tokens") or 0), latency_ms=latency_ms,
+        raw={"id": body.get("id", ""), "search_calls": calls, "sources": list(dict.fromkeys(sources))},
+    )

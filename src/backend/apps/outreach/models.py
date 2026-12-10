@@ -95,6 +95,8 @@ class LeadCompany(ArchivableModel):
     legacy_source_data = models.JSONField(default=dict, blank=True)
     # 哪一次导入建的（M5）；页面新建的为空。
     import_batch = models.ForeignKey("ImportBatch", null=True, blank=True, on_delete=models.SET_NULL, related_name="companies")
+    # 来源渠道（M5-T7）：自动搜索、XFindly 导出、展会名单……用来统计哪个来源效果好。
+    source_channel = models.ForeignKey("SearchChannel", null=True, blank=True, on_delete=models.SET_NULL, related_name="companies")
     # 官网核验（M5）：读官网 → 证据 → 公司类型、品类、建议分级。人工定过的分级（grade_source=MANUAL）不被覆盖。
     grade_source = models.CharField(max_length=10, choices=GradeSource.choices, blank=True)
     verify_status = models.CharField(max_length=10, choices=VerifyStatus.choices, blank=True)
@@ -452,8 +454,145 @@ class ImportBatch(TimeStampedModel):
     analysis = models.JSONField(default=dict)
     result = models.JSONField(default=dict)
     imported_at = models.DateTimeField(null=True, blank=True)
+    source_channel = models.ForeignKey("SearchChannel", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 
     class Meta:
         db_table = "outreach_import_batch"
         ordering = ["-created_at"]
 
+
+# ── 客户搜索（M5-T7）──────────────────────────────────────────
+
+
+class ChannelKind(models.TextChoices):
+    AUTO_SEARCH = "AUTO_SEARCH", "自动找公司"
+    EMAIL_FINDER = "EMAIL_FINDER", "补邮箱"
+    IMPORT = "IMPORT", "导入名单"
+    MANUAL = "MANUAL", "手动查询"
+
+
+class SearchChannel(TimeStampedModel):
+    """客户来源渠道。内置渠道（code 固定）由迁移建好；手动查询 / 导入类可以在页面上自己加。
+
+    自动渠道（目前只有 openai_web）用「AI 模型设置」里的 OpenAI Key，不另存密钥。
+    额度用完、Key 失效时自动暂停（paused_at），在页面上点「恢复」或测试通过后继续。
+    """
+
+    code = models.CharField(max_length=40, unique=True)
+    name = models.CharField(max_length=100)
+    kind = models.CharField(max_length=20, choices=ChannelKind.choices)
+    url = models.CharField(max_length=500, blank=True)
+    is_builtin = models.BooleanField(default=False)
+    is_enabled = models.BooleanField(default=False)
+    sort_order = models.PositiveSmallIntegerField(default=100)
+    # 自动渠道：每天 / 每月最多搜索几次（0 = 不限）。
+    daily_limit = models.PositiveIntegerField(default=0)
+    monthly_limit = models.PositiveIntegerField(default=0)
+    # 美元 / 每 1000 次搜索，只用来估算花费。
+    price_per_1k = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    paused_at = models.DateTimeField(null=True, blank=True)
+    pause_reason = models.CharField(max_length=300, blank=True)
+    last_ok_at = models.DateTimeField(null=True, blank=True)
+    last_error_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "outreach_search_channel"
+        ordering = ["sort_order", "name"]
+        constraints = [models.CheckConstraint(condition=Q(kind__in=ChannelKind.values), name="outreach_search_channel_kind_valid")]
+
+    def __str__(self):
+        return self.name
+
+
+class SearchSettings(TimeStampedModel):
+    """搜什么：市场 × 品类 × 买家类型，每次搜一个组合。全系统一份。"""
+
+    singleton = models.BooleanField(default=True, unique=True, editable=False)
+    markets = models.JSONField(default=list)  # 国家代码
+    products = models.JSONField(default=list)  # 英文品类词
+    buyer_types = models.JSONField(default=list)  # 英文买家类型词
+    # 排除：带点的按域名（含子域名）排除；不带点的按名字排除（decathlon = 所有 decathlon.* 网站）。
+    exclude_domains = models.JSONField(default=list)
+    companies_per_search = models.PositiveSmallIntegerField(default=10, validators=[MinValueValidator(1), MaxValueValidator(20)])
+    auto_enabled = models.BooleanField(default=False)
+    auto_searches_per_day = models.PositiveSmallIntegerField(default=10, validators=[MaxValueValidator(200)])
+    repeat_after_days = models.PositiveSmallIntegerField(default=30, validators=[MinValueValidator(1), MaxValueValidator(365)])
+    owner_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    updated_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+
+    class Meta:
+        db_table = "outreach_search_settings"
+        constraints = [models.CheckConstraint(condition=Q(singleton=True), name="outreach_search_settings_singleton")]
+
+    @classmethod
+    def load(cls) -> "SearchSettings":
+        obj, _ = cls.objects.get_or_create(singleton=True)
+        return obj
+
+
+class SearchRunStatus(models.TextChoices):
+    QUEUED = "QUEUED", "排队中"
+    RUNNING = "RUNNING", "搜索中"
+    DONE = "DONE", "完成"
+    FAILED = "FAILED", "失败"
+    SKIPPED = "SKIPPED", "没搜"
+
+
+class SearchTrigger(models.TextChoices):
+    MANUAL = "MANUAL", "手动"
+    AUTO = "AUTO", "自动"
+
+
+class SearchRun(TimeStampedModel):
+    channel = models.ForeignKey(SearchChannel, on_delete=models.PROTECT, related_name="runs")
+    status = models.CharField(max_length=10, choices=SearchRunStatus.choices, default=SearchRunStatus.QUEUED)
+    trigger = models.CharField(max_length=10, choices=SearchTrigger.choices, default=SearchTrigger.MANUAL)
+    market = models.CharField(max_length=2, validators=[country_code_validator])
+    product = models.CharField(max_length=100)
+    buyer_type = models.CharField(max_length=100, blank=True)
+    requested_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    search_calls = models.PositiveIntegerField(default=0)
+    cost_usd = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
+    counts = models.JSONField(default=dict, blank=True)
+    notes = models.TextField(blank=True)
+    error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "outreach_search_run"
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["status", "created_at"], name="outreach_search_run_status_idx")]
+
+
+class CandidateResult(models.TextChoices):
+    CREATED = "CREATED", "已入库"
+    DUPLICATE = "DUPLICATE", "已有"
+    EXCLUDED = "EXCLUDED", "排除"
+    UNSOURCED = "UNSOURCED", "无来源"
+    INVALID = "INVALID", "无官网"
+
+
+class SearchCandidate(TimeStampedModel):
+    run = models.ForeignKey(SearchRun, on_delete=models.CASCADE, related_name="candidates")
+    name = models.CharField(max_length=250)
+    website = models.CharField(max_length=500, blank=True)
+    domain = models.CharField(max_length=253, blank=True)
+    country_code = models.CharField(max_length=2, blank=True)
+    company_type = models.CharField(max_length=20, blank=True)
+    products = models.JSONField(default=list, blank=True)
+    public_email = models.CharField(max_length=254, blank=True)
+    reason = models.TextField(blank=True)
+    result = models.CharField(max_length=10, choices=CandidateResult.choices)
+    company = models.ForeignKey(LeadCompany, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        db_table = "outreach_search_candidate"
+        ordering = ["created_at"]

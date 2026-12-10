@@ -11,7 +11,7 @@ from .kb.fake import FakeKnowledgeBaseClient
 from .kb.obsidian import ObsidianKnowledgeBaseClient
 import time
 
-from .llm.base import LLMClient, LLMError, LLMRequest, LLMResponse
+from .llm.base import LLMClient, LLMError, LLMRequest, LLMResponse, WebSearchOptions
 from .llm.fake import FakeLLMClient
 from .llm.openai import OpenAIClient
 
@@ -32,12 +32,21 @@ class LoggedLLMClient:
         self._cost = cost or (lambda input_tokens, output_tokens: None)
 
     def complete_json(self, request: LLMRequest) -> LLMResponse:
+        return self._logged(request, lambda: self.inner.complete_json(request))
+
+    def search_json(self, request: LLMRequest, options: WebSearchOptions) -> LLMResponse:
+        search = getattr(self.inner, "search_json", None)
+        if search is None:
+            raise LLMError("SEARCH_UNSUPPORTED", "当前模型供应商不支持联网搜索。")
+        return self._logged(request, lambda: search(request, options), price_per_call=options.price_per_call)
+
+    def _logged(self, request: LLMRequest, call, price_per_call=None) -> LLMResponse:
         from .models import LLMCallLog
 
         started = time.monotonic()
         model = getattr(self.inner, "model_name", "")
         try:
-            response = self.inner.complete_json(request)
+            response = call()
         except LLMError as exc:
             LLMCallLog.objects.create(
                 provider=self.provider, model=model, task=request.task, prompt_version=request.prompt_version,
@@ -45,11 +54,15 @@ class LoggedLLMClient:
                 api_key=self.api_key,
             )
             raise
+        search_calls = int(response.raw.get("search_calls") or 0)
+        cost = self._cost(response.input_tokens, response.output_tokens)
+        if search_calls and price_per_call is not None:
+            cost = (cost or 0) + search_calls * price_per_call
         LLMCallLog.objects.create(
             provider=self.provider, model=response.model[:100], task=request.task, prompt_version=request.prompt_version,
             succeeded=True, input_tokens=response.input_tokens, output_tokens=response.output_tokens,
             latency_ms=response.latency_ms or int((time.monotonic() - started) * 1000),
-            api_key=self.api_key, cost_usd=self._cost(response.input_tokens, response.output_tokens),
+            api_key=self.api_key, cost_usd=cost, search_calls=search_calls,
         )
         return response
 
@@ -68,6 +81,12 @@ class FailoverOpenAIClient:
         self._cost = lambda i, o: estimate_cost(config, i, o)
 
     def complete_json(self, request: LLMRequest) -> LLMResponse:
+        return self._with_keys(lambda client: client.complete_json(request))
+
+    def search_json(self, request: LLMRequest, options: WebSearchOptions) -> LLMResponse:
+        return self._with_keys(lambda client: client.search_json(request, options))
+
+    def _with_keys(self, call) -> LLMResponse:
         from .services import SWITCH_KEY_ERRORS, _mark_key
 
         last_error = None
@@ -82,7 +101,7 @@ class FailoverOpenAIClient:
                 "openai", api_key=choice.key, cost=self._cost,
             )
             try:
-                response = client.complete_json(request)
+                response = call(client)
             except LLMError as exc:
                 if exc.code not in SWITCH_KEY_ERRORS:
                     raise

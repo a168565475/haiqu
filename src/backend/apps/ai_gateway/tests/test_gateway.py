@@ -65,6 +65,7 @@ class FakeKnowledgeBaseTests(SimpleTestCase):
 
 
 class RegistryTests(TestCase):
+    @override_settings(OUTREACH_KB_PROVIDER="fake")  # 本机 compose 接了 Obsidian，这里只测默认
     def test_default_configuration_uses_fakes(self):
         self.assertIsInstance(get_llm_client().inner, FakeLLMClient)
         self.assertIsInstance(get_kb_client(), FakeKnowledgeBaseClient)

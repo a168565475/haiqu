@@ -16,7 +16,7 @@ from rest_framework.exceptions import ValidationError
 from apps.mailer import queue as send_queue
 
 from .countries import country_code
-from .models import CompanyType, ImportBatch, ImportStatus, LeadCompany, LeadContact
+from .models import ChannelKind, CompanyType, ImportBatch, ImportStatus, LeadCompany, LeadContact
 from .normalization import normalize_domain, normalize_email
 
 MAX_ROWS = 2000
@@ -345,9 +345,16 @@ def _locked_preview(batch: ImportBatch) -> ImportBatch:
     return batch
 
 
+_UNSET = object()
+
+
 @transaction.atomic
-def update_batch(*, batch: ImportBatch, mapping=None, decisions=None, owner_employee=None) -> ImportBatch:
+def update_batch(*, batch: ImportBatch, mapping=None, decisions=None, owner_employee=None, source_channel=_UNSET) -> ImportBatch:
     batch = _locked_preview(batch)
+    if source_channel is not _UNSET:
+        if source_channel is not None and (source_channel.kind != ChannelKind.IMPORT or not source_channel.is_enabled):
+            raise ValidationError({"source_channel_id": ["只能选已启用的「导入名单」渠道。"]})
+        batch.source_channel = source_channel
     if mapping is not None:
         batch.mapping = clean_mapping(mapping, len(batch.headers))
         batch.decisions = {}
@@ -416,6 +423,7 @@ def _company_for(group, batch, rows_out, result) -> LeadCompany:
                 owner_employee=batch.owner_employee, source_system="import", external_id=f"{batch.pk}:{group['index']}",
                 import_batch=batch, notes=f"导入自 {batch.file_name}" + (f"\n{notes}" if notes else ""),
                 company_type=details["company_type"] or CompanyType.UNKNOWN, product_categories=details["products"],
+                source_channel=batch.source_channel,
             )
     except IntegrityError:
         # 预览之后有人用同一个官网新建了公司：并入那家

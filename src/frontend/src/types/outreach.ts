@@ -46,6 +46,7 @@ export interface LeadCompany {
   verified_at: string | null
   import_batch_id: string | null
   import_file_name: string
+  source_channel_name: string
 }
 
 export interface VerifyPage {
@@ -92,6 +93,7 @@ export interface LeadCompanyOptions {
   statuses: OutreachChoice[]
   verify_statuses: OutreachChoice[]
   owners: OutreachChoice[]
+  source_channels: OutreachChoice[]
 }
 
 export interface Suppression {
@@ -555,6 +557,8 @@ export interface ImportBatchDetail extends ImportBatchSummary {
   decisions: Record<string, string>
   analysis: { ready: boolean; missing: string[]; rows: ImportRow[]; groups: ImportGroup[]; counts: Partial<ImportCounts> }
   fields_info: { value: string; label: string; required: boolean }[]
+  source_channel_id: string | null
+  source_options: OutreachChoice[]
 }
 
 export interface LeadBulkResult {
@@ -562,4 +566,107 @@ export interface LeadBulkResult {
   count: number
   skipped: number
   message: string
+}
+
+// ── 客户搜索（M5-T7） ──
+
+export type SearchChannelKind = 'AUTO_SEARCH' | 'EMAIL_FINDER' | 'IMPORT' | 'MANUAL'
+export type SearchChannelState = 'READY' | 'DISABLED' | 'PAUSED' | 'NOT_READY' | 'LIMIT' | 'LINK'
+
+export interface SearchChannel {
+  id: string
+  code: string
+  name: string
+  kind: SearchChannelKind
+  kind_label: string
+  url: string
+  is_builtin: boolean
+  is_enabled: boolean
+  automated: boolean
+  daily_limit: number
+  monthly_limit: number
+  price_per_1k: string | null
+  paused_at: string | null
+  pause_reason: string
+  last_ok_at: string | null
+  last_error: string
+  state: SearchChannelState
+  state_reason: string
+  usage: { today: number; month: number; month_cost_usd: string | null }
+  companies: number
+  companies_good: number
+  version: string
+}
+
+export interface SearchChannelInput {
+  name?: string
+  url?: string
+  is_enabled?: boolean
+  daily_limit?: number
+  monthly_limit?: number
+  price_per_1k?: string | null
+  resume?: boolean
+}
+
+export interface SearchSettings {
+  markets: string[]
+  products: string[]
+  buyer_types: string[]
+  exclude_domains: string[]
+  companies_per_search: number
+  auto_enabled: boolean
+  auto_searches_per_day: number
+  repeat_after_days: number
+  owner_id: string | null
+  updated_at: string
+}
+
+export type SearchSettingsInput = Partial<Omit<SearchSettings, 'updated_at'>>
+
+export interface SearchRun {
+  id: string
+  status: 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED' | 'SKIPPED'
+  status_label: string
+  trigger: 'MANUAL' | 'AUTO'
+  trigger_label: string
+  market: string
+  product: string
+  buyer_type: string
+  requested_by_name: string
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  search_calls: number
+  cost_usd: string | null
+  counts: Partial<Record<'found' | 'CREATED' | 'DUPLICATE' | 'EXCLUDED' | 'UNSOURCED' | 'INVALID' | 'contacts', number>>
+  error: string
+  notes: string
+}
+
+export interface SearchCandidate {
+  id: string
+  name: string
+  website: string
+  domain: string
+  country_code: string
+  company_type: string
+  products: string[]
+  public_email: string
+  reason: string
+  result: 'CREATED' | 'DUPLICATE' | 'EXCLUDED' | 'UNSOURCED' | 'INVALID'
+  result_label: string
+  company_id: string | null
+  company_grade: string
+}
+
+export interface SearchRunDetail extends SearchRun {
+  candidates: SearchCandidate[]
+}
+
+export interface SearchPage {
+  settings: SearchSettings
+  channels: SearchChannel[]
+  runs: SearchRun[]
+  next_auto: { market?: string; product?: string; buyer_type?: string }
+  options: { kinds: OutreachChoice[]; owners: OutreachChoice[]; run_statuses: OutreachChoice[] }
 }

@@ -28,3 +28,7 @@ class OutreachConfig(AppConfig):
             from . import generation_queue
 
             worker.register_handler("generate_sequences", generation_queue.process_next)
+        if "search_companies" not in worker.registered_handlers():
+            from . import search
+
+            worker.register_handler("search_companies", search.process_next)

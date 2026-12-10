@@ -36,6 +36,12 @@ import type {
   Suppression,
   SuppressionInput,
   Versioned,
+  SearchChannelInput,
+  SearchChannelKind,
+  SearchPage,
+  SearchRun,
+  SearchRunDetail,
+  SearchSettingsInput,
 } from '@/types/outreach'
 
 const base = '/api/v1/outreach'
@@ -87,7 +93,7 @@ export async function fetchImport(id: string): Promise<Versioned<ImportBatchDeta
 }
 
 export async function updateImport(
-  id: string, payload: { mapping?: Record<string, number | null>; decisions?: Record<string, string>; owner_id?: string }, etag: string,
+  id: string, payload: { mapping?: Record<string, number | null>; decisions?: Record<string, string>; owner_id?: string; source_channel_id?: string | null }, etag: string,
 ): Promise<Versioned<ImportBatchDetail>> {
   return versioned(await apiClient.patch<ApiDataResponse<ImportBatchDetail>>(importUrl(id), payload, { headers: { 'If-Match': etag }, timeout: 120000 }))
 }
@@ -311,4 +317,43 @@ export async function sequenceAction(
 ): Promise<Versioned<SequenceDetail>> {
   return versioned(await apiClient.post<ApiDataResponse<SequenceDetail>>(
     `${sequenceUrl(id)}${action}/`, payload, { headers: { 'If-Match': etag }, timeout: action === 'regenerate' ? 300000 : undefined }))
+}
+
+// ── 客户搜索（M5-T7） ──
+
+export async function fetchSearchPage(): Promise<Versioned<SearchPage>> {
+  return versioned(await apiClient.get<ApiDataResponse<SearchPage>>(`${base}/search/`))
+}
+
+export async function updateSearchSettings(payload: SearchSettingsInput, etag: string): Promise<Versioned<SearchPage>> {
+  return versioned(await apiClient.patch<ApiDataResponse<SearchPage>>(`${base}/search/settings/`, payload, { headers: { 'If-Match': etag } }))
+}
+
+export async function createSearchChannel(payload: { name: string; kind: SearchChannelKind; url?: string }): Promise<Versioned<SearchPage>> {
+  return versioned(await apiClient.post<ApiDataResponse<SearchPage>>(`${base}/search/channels/`, payload))
+}
+
+export async function updateSearchChannel(id: string, payload: SearchChannelInput, version: string): Promise<Versioned<SearchPage>> {
+  return versioned(await apiClient.patch<ApiDataResponse<SearchPage>>(
+    `${base}/search/channels/${encodeURIComponent(id)}/`, payload, { headers: { 'If-Match': version } }))
+}
+
+export async function deleteSearchChannel(id: string): Promise<Versioned<SearchPage>> {
+  return versioned(await apiClient.delete<ApiDataResponse<SearchPage>>(`${base}/search/channels/${encodeURIComponent(id)}/`))
+}
+
+export async function testSearchChannel(id: string): Promise<{ ok: boolean; message: string }> {
+  const { data } = await apiClient.post<{ ok: boolean; message: string }>(
+    `${base}/search/channels/${encodeURIComponent(id)}/test/`, null, { timeout: 300000 })
+  return data
+}
+
+export async function createSearchRun(payload: { market: string; product: string; buyer_type?: string }): Promise<SearchRun> {
+  const { data } = await apiClient.post<ApiDataResponse<SearchRun>>(`${base}/search/runs/`, payload)
+  return data.data
+}
+
+export async function fetchSearchRun(id: string): Promise<SearchRunDetail> {
+  const { data } = await apiClient.get<ApiDataResponse<SearchRunDetail>>(`${base}/search/runs/${encodeURIComponent(id)}/`)
+  return data.data
 }

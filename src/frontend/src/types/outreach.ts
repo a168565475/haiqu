@@ -325,6 +325,7 @@ export interface AiSettings {
   reasoning_effort: string
   input_price_per_m: number | null
   output_price_per_m: number | null
+  cached_price_per_m: number | null
   classify_replies: boolean
   grading_rules: string
   default_grading_rules: string
@@ -355,10 +356,19 @@ export interface AiKey {
 
 export interface AiUsage { calls: number; failed: number; input_tokens: number; output_tokens: number; cost_usd: number | null }
 
+export interface AiModelOption {
+  id: string
+  name: string
+  input_price_per_m: number
+  cached_price_per_m: number
+  output_price_per_m: number
+}
+
 export interface AiSettingsPage {
   settings: AiSettings
   keys: AiKey[]
   reasoning_choices: string[]
+  models: AiModelOption[]
   usage_today: AiUsage
   usage_30d: AiUsage
 }
@@ -368,8 +378,6 @@ export interface AiSettingsInput {
   openai_model?: string
   openai_base_url?: string
   reasoning_effort?: string
-  input_price_per_m?: number | null
-  output_price_per_m?: number | null
   classify_replies?: boolean
   grading_rules?: string
 }

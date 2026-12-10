@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import override_settings
@@ -266,12 +267,18 @@ class AISettingsApiTests(APITestCase):
             self.assertEqual([r["name"] for r in response.json()["data"]["keys"]], ["主账号"])
 
     def test_settings_reasoning_and_prices(self):
-        response = self.patch_settings({"provider": "openai", "openai_model": "gpt-test", "reasoning_effort": "low",
-                                        "input_price_per_m": "1.25", "output_price_per_m": "10"})
+        response = self.patch_settings({"provider": "openai", "openai_model": "gpt-6.2-astra", "reasoning_effort": "max"})
         self.assertEqual(response.status_code, 200, response.content)
-        data = response.json()["data"]["settings"]
-        self.assertEqual((data["reasoning_effort"], data["input_price_per_m"], data["updated_by_name"]), ("low", 1.25, "模型设置员工"))
+        page = response.json()["data"]
+        data = page["settings"]
+        # 单价按型号表自动带出，不能手填
+        self.assertEqual((data["reasoning_effort"], data["input_price_per_m"], data["cached_price_per_m"], data["output_price_per_m"],
+                          data["updated_by_name"]), ("max", 8.0, 0.4, 40.0, "模型设置员工"))
+        self.assertEqual([row["id"] for row in page["models"]], ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.0-astra"])
+        self.assertEqual(page["reasoning_choices"], ["low", "medium", "high", "xhigh", "max"])
+        self.assertEqual(self.patch_settings({"openai_model": "gpt-test"}).status_code, 400)
         self.assertEqual(self.patch_settings({"reasoning_effort": "turbo"}).status_code, 400)
+        self.assertEqual(self.patch_settings({"reasoning_effort": "none"}).status_code, 400)
         self.assertEqual(self.patch_settings({"openai_base_url": "http://insecure.example.com/v1"}).status_code, 400)
 
     def test_balance_estimate(self):
@@ -317,8 +324,7 @@ class AISettingsApiTests(APITestCase):
         from apps.ai_gateway.models import AIKey, LLMCallLog
         from apps.ai_gateway.registry import FailoverOpenAIClient, get_llm_client
         with self.settings(OUTREACH_MAILBOX_FERNET_KEYS=[TEST_FERNET], OUTREACH_LLM_PROVIDER="fake"):
-            self.patch_settings({"provider": "openai", "openai_model": "gpt-test", "reasoning_effort": "high",
-                                 "input_price_per_m": "2", "output_price_per_m": "8"})
+            self.patch_settings({"provider": "openai", "openai_model": "gpt-6.2-sol", "reasoning_effort": "high"})
             self.add_key("A", "sk-proj-aaaaaaaaaaaaaaaaaaaaaaaa1111")
             self.add_key("B", "sk-proj-bbbbbbbbbbbbbbbbbbbbbbbb2222")
             seen = []
@@ -327,7 +333,8 @@ class AISettingsApiTests(APITestCase):
                 seen.append((client.api_key[-4:], client.reasoning_effort))
                 if client.api_key.endswith("1111"):
                     raise LLMError("QUOTA_EXCEEDED", "额度用完")
-                return LLMResponse(data={"ok": True}, model="gpt-test", input_tokens=1_000_000, output_tokens=500_000)
+                return LLMResponse(data={"ok": True}, model="gpt-6.2-sol", input_tokens=1_000_000, output_tokens=500_000,
+                                   cached_tokens=400_000)
 
             llm = get_llm_client()
             self.assertIsInstance(llm, FailoverOpenAIClient)
@@ -337,7 +344,8 @@ class AISettingsApiTests(APITestCase):
             self.assertEqual(llm.used_key.name, "B")
             self.assertEqual(AIKey.objects.get(name="A").last_error_code, "QUOTA_EXCEEDED")
             ok = LLMCallLog.objects.get(succeeded=True)
-            self.assertEqual((ok.api_key.name, ok.cost_usd), ("B", 6))  # 1M×2 + 0.5M×8 = 6 美元
+            # 未命中缓存 0.6M×$2 + 命中缓存 0.4M×$0.10 + 输出 0.5M×$10 = 1.2 + 0.04 + 5 = 6.24 美元
+            self.assertEqual((ok.api_key.name, ok.cost_usd, ok.cached_tokens), ("B", Decimal("6.24"), 400_000))
             # 两个都不能用时报错
             with patch("apps.ai_gateway.llm.openai.OpenAIClient.complete_json", side_effect=LLMError("AUTH_FAILED")), \
                  self.assertRaises(LLMError) as ctx:

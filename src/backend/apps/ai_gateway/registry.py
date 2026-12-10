@@ -29,7 +29,7 @@ class LoggedLLMClient:
         self.inner = inner
         self.provider = provider
         self.api_key = api_key
-        self._cost = cost or (lambda input_tokens, output_tokens: None)
+        self._cost = cost or (lambda input_tokens, output_tokens, cached_tokens=0: None)
 
     def complete_json(self, request: LLMRequest) -> LLMResponse:
         return self._logged(request, lambda: self.inner.complete_json(request))
@@ -55,12 +55,13 @@ class LoggedLLMClient:
             )
             raise
         search_calls = int(response.raw.get("search_calls") or 0)
-        cost = self._cost(response.input_tokens, response.output_tokens)
+        cost = self._cost(response.input_tokens, response.output_tokens, response.cached_tokens)
         if search_calls and price_per_call is not None:
             cost = (cost or 0) + search_calls * price_per_call
         LLMCallLog.objects.create(
             provider=self.provider, model=response.model[:100], task=request.task, prompt_version=request.prompt_version,
             succeeded=True, input_tokens=response.input_tokens, output_tokens=response.output_tokens,
+            cached_tokens=response.cached_tokens,
             latency_ms=response.latency_ms or int((time.monotonic() - started) * 1000),
             api_key=self.api_key, cost_usd=cost, search_calls=search_calls,
         )
@@ -78,7 +79,7 @@ class FailoverOpenAIClient:
         self.config = config
         self.model_name = config.model
         self.used_key = None
-        self._cost = lambda i, o: estimate_cost(config, i, o)
+        self._cost = lambda i, o, c=0: estimate_cost(config, i, o, c)
 
     def complete_json(self, request: LLMRequest) -> LLMResponse:
         return self._with_keys(lambda client: client.complete_json(request))

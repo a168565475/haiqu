@@ -14,6 +14,7 @@ class LLMCallLog(TimeStampedModel):
     error_code = models.CharField(max_length=50, blank=True)
     input_tokens = models.PositiveIntegerField(default=0)
     output_tokens = models.PositiveIntegerField(default=0)
+    cached_tokens = models.PositiveIntegerField(default=0)
     latency_ms = models.PositiveIntegerField(default=0)
     api_key = models.ForeignKey("AIKey", null=True, blank=True, on_delete=models.SET_NULL, related_name="calls")
     # 按调用时「AI 模型设置」里填的单价估算（美元）；没填单价时为空。

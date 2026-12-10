@@ -2,6 +2,7 @@ import re
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.ai_gateway import services as ai_services
 from apps.core.api.concurrency import etag_for_instance
 from apps.mailer.models import InboundCategory, Mailbox, OutboundMessage, SecurityMode, SendSettings, Suppression
 
@@ -275,8 +276,7 @@ class MailboxReceiveTestSerializer(serializers.Serializer):
 
 
 # ---- AI 模型设置 ----
-REASONING_CHOICES = ["", "none", "minimal", "low", "medium", "high", "xhigh"]
-PRICE_FIELD = dict(max_digits=10, decimal_places=4, min_value=0, allow_null=True, required=False)
+REASONING_CHOICES = ["", "low", "medium", "high", "xhigh", "max"]
 
 
 class AISettingsReadSerializer(serializers.Serializer):
@@ -287,6 +287,7 @@ class AISettingsReadSerializer(serializers.Serializer):
     reasoning_effort = serializers.CharField()
     input_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
     output_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
+    cached_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
     classify_replies = serializers.BooleanField()
     grading_rules = serializers.CharField()
     default_grading_rules = serializers.CharField()
@@ -323,10 +324,19 @@ class AIUsageSerializer(serializers.Serializer):
     cost_usd = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
 
 
+class AIModelOptionSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    name = serializers.CharField()
+    input_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4)
+    cached_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4)
+    output_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4)
+
+
 class AISettingsPageSerializer(serializers.Serializer):
     settings = AISettingsReadSerializer()
     keys = AIKeySerializer(many=True)
     reasoning_choices = serializers.ListField(child=serializers.CharField())
+    models = AIModelOptionSerializer(many=True)
     usage_today = AIUsageSerializer()
     usage_30d = AIUsageSerializer()
 
@@ -337,11 +347,9 @@ class AISettingsPageResponseSerializer(serializers.Serializer):
 
 class AISettingsUpdateSerializer(serializers.Serializer):
     provider = serializers.ChoiceField(choices=["fake", "openai", ""], required=False)
-    openai_model = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    openai_model = serializers.ChoiceField(choices=[""] + list(ai_services.MODELS), required=False, allow_blank=True)
     openai_base_url = serializers.URLField(max_length=250, required=False, allow_blank=True)
     reasoning_effort = serializers.ChoiceField(choices=REASONING_CHOICES, required=False, allow_blank=True)
-    input_price_per_m = serializers.DecimalField(**PRICE_FIELD)
-    output_price_per_m = serializers.DecimalField(**PRICE_FIELD)
     classify_replies = serializers.BooleanField(required=False)
     grading_rules = serializers.CharField(required=False, allow_blank=True, max_length=4000, trim_whitespace=True)
 

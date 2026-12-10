@@ -18,7 +18,23 @@ from .llm.base import LLMError, LLMRequest
 from .models import AIKey, AISettings, LLMCallLog, LLMProvider
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
-REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh"]
+REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+
+
+@dataclass(frozen=True)
+class ModelPrice:
+    name: str
+    input: Decimal  # 美元 / 百万 token
+    cached_input: Decimal
+    output: Decimal
+
+
+# 可选型号和 OpenAI 官方单价（美元 / 百万 token，各推理强度同价）。型号只能从这里选，花费按这张表算。
+MODELS = {
+    "gpt-6.2-astra": ModelPrice("GPT-6.2 Astra", Decimal("8"), Decimal("0.40"), Decimal("40")),
+    "gpt-6.2-sol": ModelPrice("GPT-6.2 Sol", Decimal("2"), Decimal("0.10"), Decimal("10")),
+    "gpt-6.0-astra": ModelPrice("GPT-6.0 Astra", Decimal("10"), Decimal("1.00"), Decimal("50")),
+}
 # 这些错误说明这个 Key 本身不能用了，换下一个 Key 再试；其他错误（网络、请求格式）换 Key 也没用。
 SWITCH_KEY_ERRORS = {"QUOTA_EXCEEDED", "AUTH_FAILED", "KEY_DECRYPT_FAILED"}
 MILLION = Decimal(1_000_000)
@@ -39,6 +55,7 @@ class LLMConfig:
     reasoning_effort: str
     input_price_per_m: Decimal | None
     output_price_per_m: Decimal | None
+    cached_price_per_m: Decimal | None = None
 
     @property
     def api_key(self) -> str:
@@ -63,21 +80,28 @@ def current_config(config: AISettings | None = None, only_key: AIKey | None = No
         keys = [KeyChoice(key, _decrypt(key)) for key in AIKey.objects.filter(is_active=True)]
         if not keys and settings.OUTREACH_OPENAI_API_KEY:
             keys = [KeyChoice(None, settings.OUTREACH_OPENAI_API_KEY)]
+    model = config.openai_model or settings.OUTREACH_OPENAI_MODEL
+    price = MODELS.get(model)
     return LLMConfig(
         provider=config.provider or settings.OUTREACH_LLM_PROVIDER,
         keys=keys,
-        model=config.openai_model or settings.OUTREACH_OPENAI_MODEL,
+        model=model,
         base_url=config.openai_base_url or settings.OUTREACH_OPENAI_BASE_URL or DEFAULT_OPENAI_BASE_URL,
-        reasoning_effort=config.reasoning_effort,
-        input_price_per_m=config.input_price_per_m,
-        output_price_per_m=config.output_price_per_m,
+        reasoning_effort=config.reasoning_effort if config.reasoning_effort in REASONING_EFFORTS else "",
+        input_price_per_m=price.input if price else config.input_price_per_m,
+        output_price_per_m=price.output if price else config.output_price_per_m,
+        cached_price_per_m=price.cached_input if price else None,
     )
 
 
-def estimate_cost(config: LLMConfig, input_tokens: int, output_tokens: int) -> Decimal | None:
+def estimate_cost(config: LLMConfig, input_tokens: int, output_tokens: int, cached_tokens: int = 0) -> Decimal | None:
+    """输入里命中缓存的部分按缓存价，其余按输入价；没有缓存价时全部按输入价。"""
     if config.input_price_per_m is None or config.output_price_per_m is None:
         return None
-    return (Decimal(input_tokens) * config.input_price_per_m + Decimal(output_tokens) * config.output_price_per_m) / MILLION
+    cached = min(max(cached_tokens, 0), input_tokens) if config.cached_price_per_m is not None else 0
+    total = (Decimal(input_tokens - cached) * config.input_price_per_m + Decimal(output_tokens) * config.output_price_per_m
+             + Decimal(cached) * (config.cached_price_per_m or 0))
+    return total / MILLION
 
 
 def key_hint(api_key: str) -> str:
@@ -97,9 +121,9 @@ def update_ai_settings(*, data: dict, employee=None) -> AISettings:
         config.classify_replies = bool(data["classify_replies"])
     if "grading_rules" in data:
         config.grading_rules = (data["grading_rules"] or "").strip()
-    for name in ("input_price_per_m", "output_price_per_m"):
-        if name in data:
-            setattr(config, name, data[name])
+    price = MODELS.get(config.openai_model)
+    if price:
+        config.input_price_per_m, config.output_price_per_m = price.input, price.output
     config.updated_by_employee = employee
     config.save()
     return config

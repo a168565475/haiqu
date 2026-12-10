@@ -130,6 +130,7 @@ class OpenAIClient:
         return LLMResponse(
             data=data, model=body.get("model") or self.model_name,
             input_tokens=int(usage.get("prompt_tokens") or 0), output_tokens=int(usage.get("completion_tokens") or 0),
+            cached_tokens=int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
             latency_ms=latency_ms, raw={"id": body.get("id", ""), "finish_reason": choice.get("finish_reason", "")},
         )
 
@@ -212,6 +213,7 @@ def parse_search_response(body: dict[str, Any], request: LLMRequest, *, model: s
     usage = body.get("usage") or {}
     return LLMResponse(
         data=data, model=body.get("model") or model, input_tokens=int(usage.get("input_tokens") or 0),
-        output_tokens=int(usage.get("output_tokens") or 0), latency_ms=latency_ms,
+        output_tokens=int(usage.get("output_tokens") or 0),
+        cached_tokens=int((usage.get("input_tokens_details") or {}).get("cached_tokens") or 0), latency_ms=latency_ms,
         raw={"id": body.get("id", ""), "search_calls": calls, "sources": list(dict.fromkeys(sources))},
     )

@@ -25,6 +25,7 @@ class LLMResponse:
     model: str
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_tokens: int = 0  # 输入里命中缓存的部分（已含在 input_tokens 里），按缓存价计
     latency_ms: int = 0
     raw: dict[str, Any] = field(default_factory=dict)
 

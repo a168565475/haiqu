@@ -45,6 +45,8 @@ def fill_text(text: str, values: dict[str, str]) -> str:
     def replace(match):
         return values.get(match.group(1), match.group(0))
 
+    if values.get("contact_name") == "":
+        text = re.sub(r"[ \t]*\{\{\s*contact_name\s*\}\}", "", text or "")  # 没有称呼（非英文信）：「Hallo {{contact_name}},」→「Hallo,」
     lines = []
     for line in (text or "").split("\n"):
         if CUSTOM_LINE_RE.fullmatch(line.strip()) and not values.get("custom_paragraph"):

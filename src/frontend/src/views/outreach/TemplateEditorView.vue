@@ -6,7 +6,7 @@ import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 
 import {
   copyTemplateSet, deleteTemplateLetter, fetchTemplateOptions, fetchTemplateSet, outreachErrorMessage,
-  saveTemplateLetter, templateSetAction, updateTemplateSet,
+  saveTemplateLetter, templateSetAction, translateTemplateLetter, updateTemplateSet,
 } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
 import type { LetterVariantCode, TemplateIssue, TemplateLetter, TemplatePlaceholder, TemplateSetDetail } from '@/types/outreach'
@@ -44,6 +44,11 @@ const newLanguage = ref('')
 const saveError = ref('')
 
 const editable = computed(() => !!detail.value && !detail.value.approved_at && canChange.value)
+const TRANSLATABLE = ['de', 'fr', 'es', 'it', 'pt', 'nl', 'pl', 'ru', 'ja']
+const translating = ref('')
+const englishLetter = computed<TemplateLetter | undefined>(() => detail.value?.letters.find(letter =>
+  letter.step_number === step.value && letter.language_code === 'en' && letter.variant === variant.value)
+  || detail.value?.letters.find(letter => letter.step_number === step.value && letter.language_code === 'en' && letter.variant === 'STANDARD'))
 const steps = computed(() => detail.value?.day_offsets.map((day, index) => ({ number: index + 1, day })) || [])
 const languages = computed(() => {
   const codes = new Set(['en', ...(detail.value?.letters.map(letter => letter.language_code) || [])])
@@ -179,6 +184,39 @@ async function saveLetter() {
   }
 }
 
+async function translateAll() {
+  const sources = (detail.value?.letters || []).filter(letter => letter.language_code === 'en')
+    .sort((a, b) => a.step_number - b.step_number || a.variant.localeCompare(b.variant))
+  if (!sources.length || !etag.value) return
+  const target = language.value
+  const existing = detail.value!.letters.some(letter => letter.language_code === target)
+  try {
+    await ElMessageBox.confirm(
+      `把英文的 ${sources.length} 封用 AI 翻成${languageLabel(target)}？${existing ? `已有的${languageNames[target] || target}信会被覆盖。` : ''}`,
+      'AI 翻译', { type: 'warning', confirmButtonText: '翻译', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
+  saveError.value = ''
+  busy.value = true
+  let done = 0
+  const failed: string[] = []
+  for (const source of sources) {
+    translating.value = `${done + 1}/${sources.length}`
+    try {
+      apply(await translateTemplateLetter(id.value, { language: target, step_number: source.step_number, variant: source.variant }, etag.value!), true)
+    } catch (error) {
+      failed.push(`第 ${source.step_number} 封${variantLabel[source.variant as LetterVariantCode]}：${outreachErrorMessage(error)}`)
+    }
+    done += 1
+  }
+  translating.value = ''
+  busy.value = false
+  resetEditor()
+  if (failed.length) saveError.value = failed.join('；')
+  else ElMessage.success(`已翻译 ${sources.length} 封`)
+}
+
 async function removeLetter() {
   if (!etag.value || !currentLetter.value) return
   try {
@@ -287,6 +325,8 @@ onMounted(() => { if (canView.value) void load() })
             <el-select v-if="editable" v-model="newLanguage" size="small" placeholder="+ 添加语言" filterable class="add-language" @change="addLanguage">
               <el-option v-for="code in addableLanguages" :key="code" :label="languageLabel(code)" :value="code" />
             </el-select>
+            <el-button v-if="editable && TRANSLATABLE.includes(language)" size="small" type="primary" plain :loading="!!translating"
+                       :disabled="busy && !translating" @click="translateAll">{{ translating ? `翻译中 ${translating}` : 'AI 翻译' }}</el-button>
           </div>
           <div class="letter-bar">
             <el-radio-group :model-value="variant" @change="(value: string | number | boolean | undefined) => select({ variant: value as LetterVariantCode })">
@@ -295,6 +335,7 @@ onMounted(() => { if (canView.value) void load() })
             </el-radio-group>
           </div>
 
+          <div class="letter-grid" :class="{ 'with-original': language !== 'en' && englishLetter }">
           <el-form label-position="top" @submit.prevent>
             <el-form-item label="标题">
               <el-input ref="subjectInput" v-model="editor.subject" :disabled="!editable" maxlength="250" @focus="lastFocus = 'subject'" />
@@ -308,6 +349,12 @@ onMounted(() => { if (canView.value) void load() })
                 placeholder="每行一句，从正文里复制，要一字不差；最多 6 句。审核页面会把这些句子标黄，提醒审核人重点看" />
             </el-form-item>
           </el-form>
+          <aside v-if="language !== 'en' && englishLetter" class="original">
+            <h4>英文原文</h4>
+            <p class="original-subject">{{ englishLetter.subject }}</p>
+            <pre>{{ englishLetter.body }}</pre>
+          </aside>
+          </div>
 
           <div v-if="editable" class="chips">
             <span class="hint">插入：</span>
@@ -379,6 +426,11 @@ onMounted(() => { if (canView.value) void load() })
   .settings { margin-top: 12px; }
   .hint { font-size: 12px; line-height: 18px; color: var(--erp-color-text-secondary); }
   .letter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .letter-grid.with-original { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  .original { padding: 10px 14px; border: 1px dashed var(--erp-color-border); border-radius: var(--erp-radius-control); background: var(--erp-color-subtle); }
+  .original h4 { margin: 0 0 8px; color: var(--erp-color-text-secondary); font-size: 12px; }
+  .original-subject { margin: 0 0 8px; font-weight: 600; font-size: 13px; }
+  .original pre { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 20px; white-space: pre-wrap; }
   .add-language { width: 140px; }
   .mark { color: var(--el-color-danger); }
   .body-input :deep(textarea) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 20px; }

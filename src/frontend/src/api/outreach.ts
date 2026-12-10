@@ -407,3 +407,7 @@ export async function followUpAssistant(id: string, payload: AssistantAsk): Prom
 export async function fetchWorkbench(): Promise<WorkbenchSummary> {
   return (await apiClient.get<ApiDataResponse<WorkbenchSummary>>(`${base}/workbench/`)).data.data
 }
+
+export async function translateTemplateLetter(id: string, payload: { language: string; step_number: number; variant: string }, etag: string): Promise<Versioned<TemplateSetDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<TemplateSetDetail>>(`${templateUrl(id)}translate/`, payload, { headers: { 'If-Match': etag } }))
+}

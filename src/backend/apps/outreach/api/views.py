@@ -5,7 +5,7 @@ from django.db.models import Q, Sum
 from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
-from rest_framework import mixins, status, viewsets
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -16,6 +16,7 @@ from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.ai_gateway import services as ai_services
 from apps.ai_gateway.models import AIKey, AISettings, LLMCallLog
+from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import queue as send_queue
 from apps.mailer import services as mailer_services
 from apps.mailer.inbound import service as inbound_service
@@ -30,7 +31,8 @@ from .. import imports as import_service
 from .. import replies as reply_services
 from .. import sequences as sequence_services
 from .. import templates as template_rules
-from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, Sequence, TemplateSet
+from ..generation import localize
+from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterVariant, Sequence, TemplateSet
 from .serializers import (
     ImportBatchDetailSerializer,
     ImportBatchListSerializer,
@@ -615,6 +617,12 @@ class AISettingsViewSet(viewsets.GenericViewSet):
         return Response({"data": ai_services.test_connection(only_key=key)})
 
 
+class TemplateTranslateSerializer(serializers.Serializer):
+    language = serializers.ChoiceField(choices=list(localize.LANGUAGES))
+    step_number = serializers.IntegerField(min_value=1, max_value=template_rules.MAX_STEPS)
+    variant = serializers.ChoiceField(choices=LetterVariant.values)
+
+
 class TemplateSetViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     """开发信模板：版本列表、编辑（未审定时）、审定、启用、复制为新版本。"""
 
@@ -627,6 +635,7 @@ class TemplateSetViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
         "partial_update": "outreach.change_templateset",
         "save_letter": "outreach.change_templateset",
         "delete_letter": "outreach.change_templateset",
+        "translate": "outreach.change_templateset",
         "copy": "outreach.add_templateset",
         "approve": "outreach.approve_templateset",
         "activate": "outreach.approve_templateset",
@@ -663,6 +672,7 @@ class TemplateSetViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
             "placeholders": [vars(item) for item in template_rules.PLACEHOLDERS],
             "required_language": template_rules.REQUIRED_LANGUAGE,
             "max_steps": template_rules.MAX_STEPS,
+            "translatable_languages": list(localize.LANGUAGES),
         }})
 
     @extend_schema(request=TemplateSetWriteSerializer, responses=TemplateSetResponseSerializer)
@@ -689,6 +699,28 @@ class TemplateSetViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
         serializer = TemplateLetterWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         services.save_template_letter(template_set=template_set, data=serializer.validated_data)
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=TemplateTranslateSerializer, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def translate(self, request, pk=None):
+        """把一封英文模板信用 AI 翻成别的语言，存成这套模板（未审定）里的一封；审定前要人看。"""
+        template_set = self._locked_target(request)
+        serializer = TemplateTranslateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if template_set.approved_at:
+            raise ValidationError({"detail": ["已审定的模板不能改，请先复制为新版本。"]})
+        source = template_set.letters.filter(language_code=template_rules.REQUIRED_LANGUAGE, step_number=data["step_number"],
+                                             variant=data["variant"]).first()
+        if source is None:
+            raise ValidationError({"detail": [f"第 {data['step_number']} 封没有英文原文。"]})
+        try:
+            translated = localize.translate_letter(source, data["language"], get_llm_client())
+        except localize.LocalizeError as exc:
+            raise ValidationError({"detail": [str(exc)]}) from None
+        services.save_template_letter(template_set=template_set, data={
+            "step_number": source.step_number, "language_code": data["language"], "variant": source.variant, **translated})
         return self._detail(template_set.pk)
 
     @extend_schema(request=None, responses=TemplateSetResponseSerializer)

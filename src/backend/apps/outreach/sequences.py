@@ -16,7 +16,9 @@ from apps.mailer import queue as send_queue
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus
 
 from .generation.checks import LIMITS, banned_reasons
-from .generation.render import RenderError, pick_language, render_sequence
+from . import templates as template_rules
+from .generation import localize
+from .generation.render import RenderError, render_sequence
 from .generation.service import GenerationError, prepare_letter_values
 from .models import (
     OPEN_SEQUENCE_STATUSES, Draft, EmailStatus, LeadContact, LeadGrade, ReviewStatus, Sequence, SequenceStatus, TemplateSet,
@@ -63,10 +65,24 @@ def _check_contact(contact: LeadContact):
 
 
 def _language_warnings(contact: LeadContact, language: str) -> list[str]:
-    wanted = (contact.language_code or "").split("-")[0].lower()
-    if wanted and wanted != language:
+    wanted = localize.wanted_language(contact)
+    if wanted != language:
         return [f"对方语言是 {wanted}，模板还没有这个语言的版本，先用 {language}；模板加了 {wanted} 版后再生成就会用它。"]
     return []
+
+
+def _localized(result, template_set, contact, llm) -> tuple[str, list[str]]:
+    """选语言（联系人语言 → 国家 → 英文），把 AI 填的空翻成这个语言。翻不好就退回英文，并提醒审核人。"""
+    language = localize.pick_language(template_set, contact)
+    if language == template_rules.REQUIRED_LANGUAGE:
+        return language, []
+    try:
+        values = localize.localize_values(result.values, language, template_set, llm)
+    except localize.LocalizeError as exc:
+        return template_rules.REQUIRED_LANGUAGE, [f"{exc}，这组先用英文。"]
+    result.values_en = dict(result.values)
+    result.values = values
+    return language, []
 
 
 def _generation_payload(result, template_set, language, contact) -> dict:
@@ -83,6 +99,7 @@ def _generation_payload(result, template_set, language, contact) -> dict:
         "kb_refs": result.kb_refs,
         "template_version": template_set.version,
         "language": language,
+        "values_en": getattr(result, "values_en", None) or result.values,
         "edited_by_reviewer": [],
     }
 
@@ -143,7 +160,8 @@ def generate_sequence(*, contact: LeadContact, actor_employee, llm: LLMClient | 
         result = prepare_letter_values(contact, sender_name=mailbox.display_name, llm=llm)
     except GenerationError as exc:
         _fail(str(exc))
-    language = pick_language(template_set, contact.language_code)
+    language, notes = _localized(result, template_set, contact, llm)
+    result.warnings.extend(notes)
     try:
         with transaction.atomic():
             sequence = Sequence.objects.create(
@@ -221,9 +239,13 @@ def regenerate(*, sequence: Sequence, actor_employee, force_research: bool = Fal
                                        force_research=force_research)
     except GenerationError as exc:
         _fail(str(exc))
+    language, notes = _localized(result, sequence.template_set, sequence.contact, llm)
+    result.warnings.extend(notes)
     with transaction.atomic():
         sequence = _locked(sequence, SequenceStatus.PENDING_REVIEW)
-        sequence.generation = _generation_payload(result, sequence.template_set, sequence.language_code, sequence.contact)
+        sequence.language_code = language
+        sequence.save(update_fields=["language_code", "updated_at"])
+        sequence.generation = _generation_payload(result, sequence.template_set, language, sequence.contact)
         sequence.save(update_fields=["generation", "updated_at"])
         _write_drafts(sequence, _render(sequence, llm), research=result.research)
     return sequence

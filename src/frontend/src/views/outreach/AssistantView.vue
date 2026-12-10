@@ -348,7 +348,7 @@ onBeforeUnmount(() => {
             <div>
               <h2>{{ active.title }}</h2>
               <div class="conversation-meta">
-                <el-tag size="small" effect="plain">{{ activeScenario?.title || active.scenario }}</el-tag>
+                <span class="scenario-pill">{{ activeScenario?.title || active.scenario }}</span>
                 <router-link v-if="active.company_id" :to="{ name: 'outreach-companies', query: { open: active.company_id } }">
                   {{ active.company_name }}
                 </router-link>
@@ -415,9 +415,7 @@ onBeforeUnmount(() => {
                 <section v-if="message.result.draft" class="block block--draft">
                   <div class="draft-head">
                     <h3>草稿</h3>
-                    <el-tag v-if="message.result.draft_language" size="small" type="info" effect="plain">
-                      {{ LANG[message.result.draft_language] || message.result.draft_language }}
-                    </el-tag>
+                    <span v-if="message.result.draft_language" class="scenario-pill">{{ LANG[message.result.draft_language] || message.result.draft_language }}</span>
                     <el-button size="small" :icon="CopyDocument" @click="copy(message.result.draft || '')">复制</el-button>
                   </div>
                   <pre class="draft">{{ message.result.draft }}</pre>
@@ -493,7 +491,7 @@ onBeforeUnmount(() => {
 
       <el-drawer v-model="methodOpen" size="min(760px, 92vw)" :title="methodDetail ? `${methodDetail.id} ${methodDetail.title}` : ''" destroy-on-close>
         <div v-loading="methodLoading" class="method-drawer">
-          <el-tag v-if="methodDetail" size="small" effect="plain">{{ methodDetail.group_name }}</el-tag>
+          <span v-if="methodDetail" class="scenario-pill method-group-pill">{{ methodDetail.group_name }}</span>
           <!-- eslint-disable-next-line vue/no-v-html -- renderMarkdown 先转义全部文本 -->
           <div class="markdown" v-html="methodHtml" />
         </div>
@@ -604,7 +602,7 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
   transition: border-color 160ms, box-shadow 160ms, transform 160ms;
-  em { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--erp-tag-info-background); color: var(--erp-color-info); font-size: 10px; font-style: normal; }
+  em { flex: none; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, #1971c2 12%, transparent); color: #1971c2; font-size: 10px; font-style: normal; }
   &:hover { border-color: var(--erp-color-brand); transform: translateY(-1px); }
   &.on { border-color: var(--erp-color-brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--erp-color-brand) 22%, transparent); font-weight: 600; }
 }
@@ -617,6 +615,7 @@ onBeforeUnmount(() => {
 .ask-options { display: flex; align-items: center; gap: 16px; }
 
 .conversation { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.scenario-pill { padding: 1px 9px; border-radius: 999px; background: color-mix(in srgb, var(--erp-color-brand) 12%, transparent); color: var(--erp-color-brand); font-size: 12px; }
 .conversation-head { padding: 12px 16px; h2 { margin: 0 0 6px; font-size: 16px; } }
 .conversation-meta { display: flex; align-items: center; gap: 12px; color: var(--erp-color-text-muted); font-size: 12px; a { color: var(--erp-color-brand); } }
 .messages { display: flex; flex: 1; flex-direction: column; gap: 18px; min-height: 0; overflow: auto; padding: 2px 4px 2px 2px; }
@@ -648,14 +647,15 @@ onBeforeUnmount(() => {
 .block--conclusion { padding-left: 12px; border-left: 3px solid var(--erp-color-brand); }
 .evidence {
   display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none;
-  li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 13px; line-height: 20px; }
-  li::before { content: ''; flex: none; width: 5px; height: 5px; margin-top: 7px; border-radius: 50%; background: var(--erp-color-text-muted); align-self: flex-start; }
+  li { position: relative; padding-left: 14px; font-size: 13px; line-height: 21px; }
+  li::before { content: ''; position: absolute; top: 8px; left: 2px; width: 5px; height: 5px; border-radius: 50%; background: var(--erp-color-text-muted); }
+  .source { display: inline-block; margin: 2px 6px 0 0; }
 }
 .source { padding: 0 7px; border-radius: 999px; background: var(--erp-color-subtle); color: var(--erp-color-text-secondary); font-size: 11px; text-decoration: none; }
 a.source { color: var(--erp-color-brand); }
 .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
 .block--actions, .block--missing { padding: 12px 14px; border-radius: 12px; ol, ul { margin: 0; padding-left: 18px; } li { margin: 3px 0; font-size: 13px; line-height: 20px; } }
-.block--actions { background: var(--erp-tag-success-background); }
+.block--actions { background: color-mix(in srgb, #2b8a3e 9%, transparent); }
 .block--missing { background: color-mix(in srgb, var(--el-color-warning) 12%, transparent); }
 .draft-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; h3 { margin: 0; } .el-button { margin-left: auto; } }
 .draft {
@@ -724,6 +724,7 @@ a.source { color: var(--erp-color-brand); }
   :deep(th) { background: var(--erp-table-header-background); }
   :deep(code) { padding: 0 4px; border-radius: 4px; background: var(--erp-color-subtle); }
 }
+.method-group-pill { align-self: flex-start; }
 .method-drawer { display: flex; flex-direction: column; gap: 10px; min-height: 200px; }
 
 @keyframes pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
@@ -731,5 +732,6 @@ a.source { color: var(--erp-color-brand); }
 @media (max-width: 900px) {
   .assistant-body, .methods-body { grid-template-columns: 1fr; }
   .thread-list { max-height: 200px; }
+  .group-list { flex-direction: row; flex-wrap: wrap; gap: 6px; padding: 10px; button { padding: 4px 10px; border: 1px solid var(--erp-color-border-subtle); border-radius: 999px; span { margin-left: 4px; } } }
 }
 </style>

@@ -89,6 +89,18 @@ OUTREACH_SEND_ENABLED=False
 8. **试运行中**：每天看「获客 → 发信设置」最近 14 天统计。发件地址被自动暂停时，排队的信原样保留，人工查明原因后点「恢复」继续发。
 9. **回退**：把 `OUTREACH_SEND_ENABLED` 改回 `False` 并重启 backend 和 worker，排队的信会被拦截、不会发出。
 
+## M7：业务助手、工作台、多语言、评分
+
+1. **迁移**：`migrate outreach`（0007 业务助手对话、0008 线索公司评分两列）。
+2. **权限**（在 ERP 角色里勾）：
+   - `outreach.view_assistantthread` / `add_assistantthread`：用业务助手（看自己的对话、提问）。业务员和主管都给。
+   - 今日工作台跟「线索公司」一样用 `outreach.view_leadcompany`；有 `outreach.review_all_sequences` 的人在工作台看全部人，其他人看自己的。
+   - 模板「AI 翻译」用已有的 `outreach.change_templateset`；译好的语言要有 `outreach.approve_templateset` 的人审定、启用后才会用。
+3. **worker**：业务助手的回答由 worker 后台生成（新增任务 `assistant`），worker 没在跑时页面会一直显示「排队中」。重启 worker 才会加载新任务。
+4. **资料文件**：129 项方法和全球猎手资料随代码发布（`apps/outreach/assistant/assets/`，约 2.8 MB），启动时按校验码检查，不要手改。
+5. **费用参考**（本机 gpt-6.2-sol 实测）：业务助手联网背调一次约 $0.25、80 秒左右；不联网的问题便宜很多。核验时的评分和分级是同一次调用，没有额外调用。
+6. **评分**：只对重新核验过的公司有分。上线后可以对 A / B 客户批量「重新核验」补上分数。
+
 ## 通用
 
 - **迁移只针对获客模块**：`python manage.py migrate ai_gateway`、`migrate mailer`、`migrate outreach`，不要借机执行其他模块未审核的迁移。

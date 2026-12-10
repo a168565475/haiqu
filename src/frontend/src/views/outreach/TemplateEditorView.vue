@@ -305,7 +305,7 @@ onMounted(() => { if (canView.value) void load() })
             </el-form-item>
             <el-form-item label="重点句（选填）">
               <el-input v-model="editor.emphasis" :disabled="!editable" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }"
-                placeholder="每行一句，从正文里复制，要一字不差；最多 5 句。审核页面会把这些句子标黄，提醒审核人重点看" />
+                placeholder="每行一句，从正文里复制，要一字不差；最多 6 句。审核页面会把这些句子标黄，提醒审核人重点看" />
             </el-form-item>
           </el-form>
 

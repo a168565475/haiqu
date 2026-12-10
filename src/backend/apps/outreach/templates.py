@@ -69,7 +69,7 @@ def check_day_offsets(day_offsets) -> list[str]:
     return []
 
 
-MAX_EMPHASIS = 5
+MAX_EMPHASIS = 6  # 客户原文第 2 封有 6 句
 
 
 def clean_emphasis(emphasis) -> list[str]:

@@ -19,9 +19,11 @@ def recent_counts(mailbox: Mailbox, now=None, hours: int = 24) -> dict:
     since = now - timedelta(hours=hours)
     sent = OutboundMessage.objects.filter(mailbox=mailbox, status=OutboundStatus.SENT, sent_at__gte=since).count()
     inbound = InboundMessage.objects.filter(outbound_message__mailbox=mailbox, received_at__gte=since)
-    bounced = inbound.filter(category=InboundCategory.BOUNCE, bounce_permanent=True).count()
+    rejected = OutboundMessage.objects.filter(mailbox=mailbox, status=OutboundStatus.FAILED, error_code="RECIPIENT_REJECTED",
+                                              updated_at__gte=since).count()
+    bounced = inbound.filter(category=InboundCategory.BOUNCE, bounce_permanent=True).count() + rejected
     complaints = inbound.filter(category=InboundCategory.COMPLAINT).count()
-    return {"sent": sent, "bounced": bounced, "complaints": complaints}
+    return {"sent": sent + rejected, "bounced": bounced, "complaints": complaints}  # 当场拒收的也算发过
 
 
 def pause_reason(counts: dict) -> str:

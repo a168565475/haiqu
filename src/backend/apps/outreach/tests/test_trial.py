@@ -77,3 +77,40 @@ class TrialRunTests(Fixture, TestCase):
         self.assertEqual({row["mailbox_id"] for row in rows}, {str(self.mailbox.pk)})
         totals = {key: sum(row[key] for row in rows) for key in send_stats.FIELDS}
         self.assertEqual((totals["sent"], totals["replied"], totals["interested"], totals["bounced"]), (1, 1, 1, 0))
+
+
+class RejectingSender:
+    def send(self, endpoint, message):
+        from apps.mailer.transport.base import SendResult
+        return SendResult(accepted=False, message_id="", error_code="RECIPIENT_REJECTED", temporary=False,
+                          error_detail="550 User not found")
+
+
+@override_settings(OUTREACH_ENVIRONMENT="development", OUTREACH_DEV_SMTP_HOSTS=["mailpit"],
+                   OUTREACH_PUBLIC_BASE_URL="https://erp.example.com")
+class SmtpRejectTests(Fixture, TestCase):
+    def setUp(self):
+        self.make_world()
+        from apps.mailer.models import SendSettings
+
+        config = SendSettings.load()
+        config.min_gap_seconds = config.max_gap_seconds = 0
+        config.save()
+        self.sequence = sequences.generate_sequence(contact=self.contact, actor_employee=self.employee, llm=fake_llm())
+        sequences.approve(sequence=self.sequence, actor_employee=self.employee)
+
+    @override_settings(OUTREACH_PAUSE_MIN_SENT=1)
+    def test_rejected_recipient_is_suppressed_counted_and_stops_sequence(self):
+        from apps.mailer.models import Suppression
+
+        with self.captureOnCommitCallbacks(execute=True):
+            process_next(uuid4(), sender=GuardedSender(RejectingSender()), now=WORKDAY)
+        suppression = Suppression.objects.get(email="anna@nordicpatio.example")
+        self.assertEqual((suppression.reason, suppression.source_system), ("HARD_BOUNCE", "smtp_reject"))
+        self.sequence.refresh_from_db()
+        self.assertEqual(self.sequence.status, "STOPPED")
+        self.mailbox.refresh_from_db()
+        self.assertIn("硬退信率 100%（1 / 1）", self.mailbox.pause_reason)
+        rows = send_stats.daily_stats(days=400)
+        self.assertEqual((sum(r["sent"] for r in rows), sum(r["bounced"] for r in rows)), (0, 1))
+        self.assertEqual(rows[0]["bounce_rate"], 1.0)

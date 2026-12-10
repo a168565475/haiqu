@@ -230,7 +230,21 @@ def process_next(owner_id: UUID, sender: MailSender | None = None, now: datetime
     else:
         _finish(message, owner_id, now, status=OutboundStatus.FAILED, error_code=result.error_code,
                 error_detail=f"共尝试 {message.attempt_count} 次：{result.error_detail}")
+        if result.error_code == "RECIPIENT_REJECTED" and not result.temporary:
+            _reject_recipient(message, result.error_detail, now)
     return True
+
+
+def _reject_recipient(message: OutboundMessage, detail: str, now: datetime) -> None:
+    """对方服务器当场拒收（地址不存在等 5xx）：和永久退信一样处理——加入禁止发送名单、计入退信率。"""
+    from .health import check_mailbox_health
+
+    if not Suppression.objects.filter(email=message.to_address).exists():
+        Suppression.objects.create(email=message.to_address, reason=SuppressionReason.HARD_BOUNCE,
+                                   detail=f"发信时对方服务器拒收：{detail}"[:500], source_system="smtp_reject",
+                                   external_id=str(message.pk))
+    if message.mailbox_id:
+        check_mailbox_health(message.mailbox, now)
 
 
 @transaction.atomic

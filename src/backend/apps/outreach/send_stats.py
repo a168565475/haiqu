@@ -10,7 +10,7 @@ from apps.mailer.models import InboundCategory, InboundMessage, OutboundMessage,
 
 from .models import InboundLink, ReplyLabel
 
-FIELDS = ("sent", "bounced", "unsubscribed", "replied", "interested", "complaints")
+FIELDS = ("sent", "rejected", "bounced", "unsubscribed", "replied", "interested", "complaints")
 INTERESTED = (ReplyLabel.INTERESTED, ReplyLabel.QUESTION)
 
 
@@ -28,6 +28,8 @@ def daily_stats(days: int = 14, now=None) -> list[dict]:
                 rows[(item["day"], item[mailbox_field])][key] += item["n"]
 
     add(OutboundMessage.objects.filter(status=OutboundStatus.SENT, sent_at__gte=since), "sent_at", "mailbox_id", "sent")
+    add(OutboundMessage.objects.filter(status=OutboundStatus.FAILED, error_code="RECIPIENT_REJECTED", updated_at__gte=since),
+        "updated_at", "mailbox_id", "rejected")  # 发信时当场拒收：算发过，也算硬退信
     inbound = InboundMessage.objects.filter(received_at__gte=since, outbound_message__isnull=False)
     mb = "outbound_message__mailbox_id"
     add(inbound.filter(category=InboundCategory.BOUNCE, bounce_permanent=True), "received_at", mb, "bounced")
@@ -47,9 +49,11 @@ def daily_stats(days: int = 14, now=None) -> list[dict]:
             day = timezone.localtime(tokens[str(token)], tz).date()
             if day >= start and mailbox_id:
                 rows[(day, mailbox_id)]["unsubscribed"] += 1
+    for counts in rows.values():
+        counts["bounced"] += counts["rejected"]
     result = []
     for (day, mailbox_id), counts in sorted(rows.items(), key=lambda item: (item[0][0], str(item[0][1])), reverse=True):
-        sent = counts["sent"]
+        sent = counts["sent"] + counts["rejected"]
         result.append({"date": day.isoformat(), "mailbox_id": str(mailbox_id), **counts,
                        "bounce_rate": round(counts["bounced"] / sent, 4) if sent else None,
                        "reply_rate": round(counts["replied"] / sent, 4) if sent else None})

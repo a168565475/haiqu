@@ -564,7 +564,7 @@ export const router = createRouter({
       path: '/outreach/search',
       name: 'outreach-search',
       component: SearchView,
-      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-search', headerTitle: '客户搜索', pageWidth: 'fluid' },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-search', headerTitle: '全球猎手', pageWidth: 'fluid' },
     },
     {
       path: '/outreach/assistant',

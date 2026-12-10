@@ -315,7 +315,6 @@ OUTREACH_TEST_RECIPIENTS = env_list("OUTREACH_TEST_RECIPIENTS", "")
 # 发件地址自动暂停（M6-T4）：最近 24 小时至少发了这么多封、硬退信率超过这个比例就暂停；收到投诉直接暂停。
 OUTREACH_PAUSE_MIN_SENT = int(os.getenv("OUTREACH_PAUSE_MIN_SENT", "20"))
 OUTREACH_PAUSE_BOUNCE_RATE = float(os.getenv("OUTREACH_PAUSE_BOUNCE_RATE", "0.05"))
-OUTREACH_IMAP_INTERVAL_SECONDS = int(os.getenv("OUTREACH_IMAP_INTERVAL_SECONDS", "120"))
 OUTREACH_IMAP_FIRST_DAYS = int(os.getenv("OUTREACH_IMAP_FIRST_DAYS", "7"))
 # 本机测试收信服务器的邮件目录（drop_test_inbound 用）。
 OUTREACH_DEV_IMAP_DIR = os.getenv("OUTREACH_DEV_IMAP_DIR", "/imap-data")

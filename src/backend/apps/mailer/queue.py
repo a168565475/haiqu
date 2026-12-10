@@ -6,6 +6,7 @@
 3. 发送：临时错误按 5 分钟 / 30 分钟 / 2 小时重试，再失败标记失败；永久错误直接失败。
 4. worker 在「发送中」崩溃：无法知道对方是否已收到，租约过期后标记失败（结果未知），不自动重发。
 """
+import html as html_lib
 import random
 from datetime import datetime, time, timedelta
 from uuid import UUID
@@ -35,6 +36,17 @@ FINAL_STATUSES = {OutboundStatus.SENT, OutboundStatus.BLOCKED, OutboundStatus.FA
 def unsubscribe_url(message: OutboundMessage) -> str:
     base = settings.OUTREACH_PUBLIC_BASE_URL.rstrip("/")
     return f"{base}/api/v1/outreach/unsubscribe/{message.unsubscribe_token}/"
+
+
+def open_pixel_url(message: OutboundMessage) -> str:
+    base = settings.OUTREACH_PUBLIC_BASE_URL.rstrip("/")
+    return f"{base}/api/v1/outreach/o/{message.unsubscribe_token}.gif"
+
+
+def text_to_html(text: str) -> str:
+    """纯文本信转成最简单的 HTML（只用于打开追踪），段落和换行照原样。"""
+    paragraphs = [p for p in html_lib.escape(text).split("\n\n") if p.strip()]
+    return "".join(f'<p style="margin:0 0 1em">{p.replace(chr(10), "<br>")}</p>' for p in paragraphs)
 
 
 def enqueue_message(*, mailbox: Mailbox, to_address: str, subject: str, text_body: str, html_body: str = "",
@@ -142,8 +154,9 @@ def _claim(owner_id: UUID, now: datetime) -> OutboundMessage | None | bool:
         if _used_today(OutboundMessage.objects.all(), now) >= config.daily_limit:
             _postpone(message, tomorrow, "DAILY_LIMIT", f"今天全系统已达上限 {config.daily_limit} 封，顺延到明天。")
             return True
-        if _used_today(OutboundMessage.objects.filter(mailbox=mailbox), now) >= mailbox.daily_limit:
-            _postpone(message, tomorrow, "MAILBOX_DAILY_LIMIT", f"该发件地址今天已达上限 {mailbox.daily_limit} 封，顺延到明天。")
+        mailbox_limit = min(mailbox.daily_limit, config.mailbox_daily_cap)
+        if _used_today(OutboundMessage.objects.filter(mailbox=mailbox), now) >= mailbox_limit:
+            _postpone(message, tomorrow, "MAILBOX_DAILY_LIMIT", f"该发件地址今天已达上限 {mailbox_limit} 封，顺延到明天。")
             return True
         if mailbox.next_send_at and mailbox.next_send_at > now:
             _postpone(message, mailbox.next_send_at, "SPACING", "与该发件地址上一封信间隔不足，稍后发送。")
@@ -162,11 +175,13 @@ def _claim(owner_id: UUID, now: datetime) -> OutboundMessage | None | bool:
         return message
 
 
-def build_email(message: OutboundMessage) -> OutboundEmail:
+def build_email(message: OutboundMessage, track_opens: bool = False) -> OutboundEmail:
     url = unsubscribe_url(message)
-    text = (message.text_body or "").rstrip()
-    text += f"\n\n--\nIf you would rather not hear from us again, unsubscribe here: {url}\n"
+    body = (message.text_body or "").rstrip()
+    text = body + f"\n\n--\nIf you would rather not hear from us again, unsubscribe here: {url}\n"
     html = message.html_body
+    if track_opens:
+        html = (html or text_to_html(body)) + f'<img src="{open_pixel_url(message)}" width="1" height="1" alt="" style="display:block;border:0">'
     if html:
         html += f'<p style="font-size:12px;color:#888">If you would rather not hear from us again, <a href="{url}">unsubscribe here</a>.</p>'
     headers = {"List-Unsubscribe": f"<{url}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
@@ -214,8 +229,9 @@ def process_next(owner_id: UUID, sender: MailSender | None = None, now: datetime
         OutboundMessage.objects.filter(pk=message.pk).update(message_id=message.message_id)
 
     sender = sender or get_mail_sender()
+    track = SendSettings.load().track_opens
     try:
-        result = sender.send(_endpoint(message.mailbox), build_email(message))
+        result = sender.send(_endpoint(message.mailbox), build_email(message, track_opens=track))
     except OutboundBlocked as exc:
         _finish(message, owner_id, now, status=OutboundStatus.BLOCKED, error_code=exc.code, error_detail=str(exc))
         return True
@@ -224,7 +240,7 @@ def process_next(owner_id: UUID, sender: MailSender | None = None, now: datetime
         return True
 
     if result.accepted:
-        _finish(message, owner_id, now, status=OutboundStatus.SENT, sent_at=now,
+        _finish(message, owner_id, now, status=OutboundStatus.SENT, sent_at=now, open_tracked=track,
                 message_id=result.message_id or message.message_id, error_code="", error_detail="")
     elif result.temporary and message.attempt_count < MAX_ATTEMPTS:
         delay = RETRY_DELAYS[message.attempt_count - 1]
@@ -258,6 +274,15 @@ def cancel_message(message_id) -> OutboundMessage:
     message.status = OutboundStatus.CANCELLED
     message.save(update_fields=["status", "updated_at"])
     return message
+
+
+def record_open(token, now: datetime | None = None) -> bool:
+    """追踪小图被加载：记第一次打开时间和次数。只认发出时带了追踪的信。"""
+    now = now or timezone.now()
+    rows = OutboundMessage.objects.filter(unsubscribe_token=token, open_tracked=True, status=OutboundStatus.SENT)
+    updated = rows.update(open_count=F("open_count") + 1, updated_at=now)
+    rows.filter(opened_at__isnull=True).update(opened_at=now)
+    return bool(updated)
 
 
 @transaction.atomic

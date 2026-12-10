@@ -48,7 +48,9 @@ def endpoint_for(mailbox: Mailbox) -> ImapEndpoint:
 
 def claim_next_mailbox(now) -> Mailbox | None:
     """取一个到点该读的邮箱，并把它的下次读信时间往后推（多个 worker 不会同时读同一个邮箱）。"""
-    interval = timedelta(seconds=settings.OUTREACH_IMAP_INTERVAL_SECONDS)
+    from ..models import SendSettings
+
+    interval = timedelta(minutes=SendSettings.load().imap_interval_minutes)
     due = (Mailbox.objects.filter(imap_enabled=True).exclude(imap_host="")
            .filter(Q(imap_next_check_at__isnull=True) | Q(imap_next_check_at__lte=now))
            .order_by(F("imap_next_check_at").asc(nulls_first=True)))

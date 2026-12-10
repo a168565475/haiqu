@@ -19,7 +19,12 @@ const saving = ref(false)
 const errorMessage = ref('')
 const page = ref<SendSettingsPage | null>(null)
 const etag = ref<string | null>(null)
-const form = reactive({ daily_limit: 200, window_start_hour: 9, window_end_hour: 17, min_gap_seconds: 60, max_gap_seconds: 180, fallback_timezone: 'Europe/Berlin' })
+const form = reactive({
+  daily_limit: 200, window_start_hour: 9, window_end_hour: 17, min_gap_seconds: 60, max_gap_seconds: 180, fallback_timezone: 'Europe/Berlin',
+  mailbox_daily_cap: 50, imap_interval_minutes: 2, track_opens: false,
+})
+const mailboxCap = computed(() => page.value?.settings.mailbox_daily_cap ?? 500)
+const isAdmin = computed(() => !!page.value?.is_admin)
 const mailboxBusy = ref('')
 
 const mailboxNames = computed(() => Object.fromEntries((page.value?.mailboxes || []).map(item => [item.id, item.email_address])))
@@ -226,8 +231,15 @@ onMounted(() => { if (canView.value) void load() })
 
         <section class="erp-list-data panel">
           <h2>发送规则</h2>
-          <el-form label-width="130px" :disabled="!canEdit" @submit.prevent>
+          <dl v-if="!canEdit && page" class="rule-list">
+            <div><dt>每个邮箱每天最多</dt><dd>{{ page.settings.mailbox_daily_cap }} 封</dd></div>
+            <div><dt>收件人工作时间</dt><dd>{{ page.settings.window_start_hour }}–{{ page.settings.window_end_hour }} 点</dd></div>
+            <div><dt>两封信间隔</dt><dd>{{ page.settings.min_gap_seconds }}–{{ page.settings.max_gap_seconds }} 秒</dd></div>
+            <div><dt>读新邮件</dt><dd>每 {{ page.settings.imap_interval_minutes }} 分钟</dd></div>
+          </dl>
+          <el-form v-else label-width="140px" :disabled="!canEdit" @submit.prevent>
             <el-form-item label="全系统每天最多"><el-input-number v-model="form.daily_limit" :min="1" :max="5000" :step="50" /><span class="unit">封</span></el-form-item>
+            <el-form-item label="每个邮箱每天最多"><el-input-number v-model="form.mailbox_daily_cap" :min="1" :max="500" :step="10" /><span class="unit">封</span></el-form-item>
             <el-form-item label="收件人工作时间">
               <el-input-number v-model="form.window_start_hour" :min="0" :max="23" /><span class="unit">点 到</span>
               <el-input-number v-model="form.window_end_hour" :min="1" :max="24" /><span class="unit">点</span>
@@ -237,6 +249,8 @@ onMounted(() => { if (canView.value) void load() })
               <el-input-number v-model="form.max_gap_seconds" :min="0" :max="3600" :step="30" /><span class="unit">秒</span>
             </el-form-item>
             <el-form-item label="国家未知时按"><el-input v-model="form.fallback_timezone" class="timezone" /><span class="unit">时区</span></el-form-item>
+            <el-form-item label="读新邮件"><span class="unit unit--lead">每</span><el-input-number v-model="form.imap_interval_minutes" :min="1" :max="60" /><span class="unit">分钟</span></el-form-item>
+            <el-form-item label="打开追踪"><el-switch v-model="form.track_opens" /></el-form-item>
             <el-form-item v-if="canEdit"><el-button type="primary" :loading="saving" @click="save">保存</el-button></el-form-item>
           </el-form>
         </section>
@@ -251,11 +265,12 @@ onMounted(() => { if (canView.value) void load() })
           <el-table :data="page?.mailboxes || []" row-key="id" empty-text="还没有发件地址">
             <el-table-column label="发件地址" min-width="220" prop="email_address" />
             <el-table-column label="显示名" min-width="160" prop="display_name" />
+            <el-table-column v-if="isAdmin" label="负责人" width="110"><template #default="{ row }">{{ row.owner_name || '—' }}</template></el-table-column>
             <el-table-column label="发信服务器" min-width="160" prop="smtp_host" />
             <el-table-column label="今天已发" width="100" align="right" prop="sent_today" />
             <el-table-column label="每天上限" width="170">
               <template #default="{ row }">
-                <el-input-number :model-value="row.daily_limit" :min="1" :max="500" size="small" :disabled="!canEditMailbox || mailboxBusy === row.id"
+                <el-input-number :model-value="Math.min(row.daily_limit, mailboxCap)" :min="1" :max="mailboxCap" size="small" :disabled="!canEditMailbox || mailboxBusy === row.id"
                   @change="(value: number | undefined) => value && value !== row.daily_limit && changeMailbox(row, { daily_limit: value })" />
               </template>
             </el-table-column>
@@ -396,4 +411,7 @@ onMounted(() => { if (canView.value) void load() })
   .imap-error { color: var(--el-color-danger); }
   @media (max-width: 1100px) { .settings-grid { grid-template-columns: 1fr; } }
 }
+.rule-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; margin: 0;
+  dt { color: var(--erp-color-text-secondary); font-size: 12px; } dd { margin: 2px 0 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; } }
+.unit--lead { margin-left: 0; }
 </style>

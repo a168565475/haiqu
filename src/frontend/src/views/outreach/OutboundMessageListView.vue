@@ -104,6 +104,15 @@ onMounted(async () => {
             <el-table-column label="发件地址" min-width="190" prop="from_address" show-overflow-tooltip />
             <el-table-column label="状态" width="100"><template #default="{ row }"><span :class="['erp-list-tag', `erp-list-tag--${statusTone[row.status] || 'neutral'}`]">{{ row.status_label }}</span></template></el-table-column>
             <el-table-column label="计划 / 发送时间" min-width="170"><template #default="{ row }">{{ outreachDate(row.sent_at || row.scheduled_at || row.created_at) }}</template></el-table-column>
+            <el-table-column label="打开" width="120">
+              <template #default="{ row }">
+                <el-tooltip v-if="row.opened_at" :content="`第一次 ${outreachDate(row.opened_at)}，共 ${row.open_count} 次`" placement="top">
+                  <span class="opened">已打开 {{ row.open_count }}</span>
+                </el-tooltip>
+                <span v-else-if="row.open_tracked" class="muted-cell">未打开</span>
+                <span v-else class="muted-cell">—</span>
+              </template>
+            </el-table-column>
             <el-table-column label="原因" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.error_code || '—' }}</template></el-table-column>
             <el-table-column label="操作" width="80" fixed="right"><template #default="{ row }"><el-button link @click="openDetail(row)">详情</el-button></template></el-table-column>
           </el-table>
@@ -150,4 +159,6 @@ onMounted(async () => {
 }
 .section-title { margin: 20px 0 10px; font-size: 15px; }
 .mail-body { max-height: 320px; overflow: auto; margin: 0; padding: 12px; white-space: pre-wrap; word-break: break-word; font: inherit; color: var(--el-text-color-primary); font-size: 13px; background: var(--erp-table-header-background); border-radius: var(--erp-radius-control); }
+.opened { color: #2b8a3e; font-weight: 600; }
+.muted-cell { color: var(--erp-color-text-muted); }
 </style>

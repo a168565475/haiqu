@@ -15,6 +15,8 @@ def update_send_settings(*, data: dict) -> SendSettings:
         setattr(config, field, value)
     if config.window_start_hour >= config.window_end_hour:
         raise ValidationError({"window_end_hour": ["结束时间必须晚于开始时间。"]})
+    if not 1 <= config.imap_interval_minutes <= 60:
+        raise ValidationError({"imap_interval_minutes": ["读信间隔要在 1 到 60 分钟之间。"]})
     if config.min_gap_seconds > config.max_gap_seconds:
         raise ValidationError({"max_gap_seconds": ["最大间隔不能小于最小间隔。"]})
     try:
@@ -30,6 +32,7 @@ def create_mailbox(*, data: dict, owner_employee=None) -> Mailbox:
     data = dict(data)
     password = data.pop("password")
     data["username"] = (data.get("username") or "").strip() or data["email_address"]
+    data.setdefault("daily_limit", min(40, SendSettings.load().mailbox_daily_cap))
     mailbox = Mailbox(**data, owner_employee=owner_employee, is_active=False,
                       imap_enabled=bool(data.get("imap_host")), password_ciphertext=encrypt_password(password))
     mailbox.save()
@@ -47,6 +50,9 @@ def update_mailbox(*, mailbox: Mailbox, data: dict) -> Mailbox:
         data["username"] = mailbox.email_address
     if data.pop("resume", False):
         mailbox.paused_at, mailbox.pause_reason = None, ""
+    cap = SendSettings.load().mailbox_daily_cap
+    if "daily_limit" in data and data["daily_limit"] > cap:
+        raise ValidationError({"daily_limit": [f"每个邮箱每天最多 {cap} 封（管理员设的上限）。"]})
     for field, value in data.items():
         setattr(mailbox, field, value)
     if mailbox.imap_enabled and not mailbox.imap_host:

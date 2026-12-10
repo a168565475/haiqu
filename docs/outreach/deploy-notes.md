@@ -43,7 +43,7 @@ OUTREACH_SEND_ENABLED=False
 ## M4：收信、退信、回复
 
 - 迁移：`python manage.py migrate mailer`、`migrate outreach`。
-- 环境变量：`OUTREACH_MAIL_TRANSPORT=smtp`（同时开启真实 IMAP 收信）；可选 `OUTREACH_IMAP_INTERVAL_SECONDS`（默认 120 秒读一次）、`OUTREACH_IMAP_FIRST_DAYS`（第一次只读最近几天，默认 7）。
+- 环境变量：`OUTREACH_MAIL_TRANSPORT=smtp`（同时开启真实 IMAP 收信）；读信间隔在「发信设置」里由管理员调（默认 2 分钟）；可选 `OUTREACH_IMAP_FIRST_DAYS`（第一次只读最近几天，默认 7）。
 - 每个发件邮箱在「获客 → 发信设置 → 设置」里打开收信、填 IMAP 地址。收信只读：不删信、不标已读。
 - 权限：`outreach.view_inboundlink` / `change_inboundlink`（看、处理回信），`mailer.view_suppression` / `add_suppression`（禁止发送名单）。
 
@@ -102,8 +102,12 @@ OUTREACH_SEND_ENABLED=False
 6. **评分**：只对重新核验过的公司有分。上线后可以对 A / B 客户批量「重新核验」补上分数。
 7. **迁移** `migrate ai_gateway`（0007：调用记录加「命中缓存的输入 token」，按缓存价计费）。
 8. **AI 型号**只能选 GPT-6.2 Astra / GPT-6.2 Sol / GPT-6.0 Astra，单价写在代码里（`apps/ai_gateway/services.py` 的 `MODELS`），OpenAI 调价时改这里。推理强度：低 / 中 / 高 / 很高 / 最高。
-9. **客户搜索的渠道和搜索设置**只给管理员（`outreach.change_searchsettings`），业务员只给 `view_searchsettings` + `add_searchrun`：能搜、能看记录，看不到设置。手动搜到的新公司归发起搜索的人；自动搜索的归「自动搜索的负责人」。
+9. **全球猎手（原客户搜索）的渠道和搜索设置**只给管理员（`outreach.change_searchsettings`），业务员只给 `view_searchsettings` + `add_searchrun`：能搜、能看记录，看不到设置。手动搜到的新公司归发起搜索的人；自动搜索的归「自动搜索的负责人」。
 10. **节假日**：对方国家公共假期和圣诞新年假期（12/24–1/1）不发，顺延到对方下一个工作日；收了欧美澳新日等 26 国的全国性假日（`apps/mailer/holidays.py`），其他国家只跳过周末。
+11. **迁移** `migrate mailer`（0006：每个邮箱每天上限、读信间隔、打开追踪）。
+12. **发信设置的分工**：管理员（`mailer.change_sendsettings`）定全系统上限、每个邮箱每天上限（默认 50，业务员给自己邮箱设的数不能超过它；已有邮箱超过的按上限发）、读信间隔（默认每 2 分钟，每个开了收信的邮箱各读一次）、打开追踪开关。业务员给 `view_sendsettings` + `change_mailbox`（+ 要自己加邮箱再给 `add_mailbox`）：只看得到、改得了自己的邮箱。环境变量 `OUTREACH_IMAP_INTERVAL_SECONDS` 不再使用。
+13. **打开追踪默认关**。打开后信会多一个 HTML 版本和一张 1×1 小图（`/api/v1/outreach/o/<令牌>.gif`，对外公开，和退订链接同一个域名）。这个数不准：苹果邮件会预先加载图片（没看也算打开），很多公司邮箱默认不加载图片（看了也不算）；德国等欧盟国家对追踪像素有同意要求。只当参考，不要据此自动跟进。
+14. **菜单**：「客户搜索」改名「全球猎手」；获客菜单顺序：今日工作台、全球猎手、开发信审核、发送记录、收到的邮件、业务助手，其余在后。
 
 ## 通用
 

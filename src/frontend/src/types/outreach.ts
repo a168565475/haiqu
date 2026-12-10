@@ -143,6 +143,9 @@ export interface OutboundMessage {
   sent_at: string | null
   error_code: string
   created_at: string
+  open_tracked: boolean
+  opened_at: string | null
+  open_count: number
 }
 
 export interface OutreachQuery {
@@ -181,6 +184,9 @@ export interface SendSettings {
   min_gap_seconds: number
   max_gap_seconds: number
   fallback_timezone: string
+  mailbox_daily_cap: number
+  imap_interval_minutes: number
+  track_opens: boolean
   updated_at: string
 }
 
@@ -211,6 +217,8 @@ export interface SendingMailbox {
   signature: string
   paused_at: string | null
   pause_reason: string
+  owner_name: string
+  is_mine: boolean
 }
 
 export interface SendingMailboxCreate {
@@ -299,6 +307,7 @@ export interface SendSettingsPage {
   today: { sent: number; limit: number; remaining: number }
   queued: number
   mailboxes: SendingMailbox[]
+  is_admin: boolean
   stats: SendDailyStat[]
 }
 

@@ -5,7 +5,10 @@ from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
-from .queue import unsubscribe
+from .queue import record_open, unsubscribe
+
+# 1×1 透明 GIF
+PIXEL = bytes.fromhex("47494638396101000100800000ffffff00000021f90401000000002c00000000010001000002024401003b")
 
 PAGE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
@@ -33,3 +36,13 @@ def unsubscribe_view(request, token):
     if unsubscribe(token) is None:
         return _page("Link not valid", "<p>This unsubscribe link is not valid.</p>", status=404)
     return _page("You are unsubscribed", "<p>You will not receive further emails from us. Sorry for the bother.</p>")
+
+
+@require_http_methods(["GET"])
+def open_pixel_view(request, token):
+    """打开追踪小图：对外公开、不返回任何信息，令牌无效也同样返回小图。"""
+    record_open(token)
+    response = HttpResponse(PIXEL, content_type="image/gif")
+    response["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+    response["X-Robots-Tag"] = "noindex"
+    return response

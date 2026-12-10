@@ -38,7 +38,7 @@ const settingsEntries = [
 
 const secondaryIconKeys: Record<string, string[]> = {
   workbench: ['production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench'],
-  'outreach-management': ['outreach-workbench', 'outreach-companies', 'outreach-search', 'outreach-assistant', 'outreach-sequences', 'outreach-inbound', 'outreach-templates', 'outreach-outbound', 'outreach-suppressions', 'outreach-send-settings', 'outreach-ai-settings'],
+  'outreach-management': ['outreach-workbench', 'outreach-search', 'outreach-sequences', 'outreach-outbound', 'outreach-inbound', 'outreach-assistant', 'outreach-companies', 'outreach-templates', 'outreach-suppressions', 'outreach-send-settings', 'outreach-ai-settings'],
   'customer-management': ['customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks', 'analytics'],
   'sample-management': ['samples', 'sample-library'],
   'product-management': ['product-catalog', 'material-catalog'],

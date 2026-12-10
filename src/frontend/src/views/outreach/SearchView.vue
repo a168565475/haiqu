@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
+import { Connection, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import {
@@ -22,7 +22,14 @@ const page = ref<SearchPage | null>(null)
 const etag = ref<string | null>(null)
 const busy = ref('')
 let timer: number | undefined
+const channelsOpen = ref(false)
 const settingsOpen = ref(false)
+watch(settingsOpen, open => {
+  if (!open && dirty.value && page.value) {
+    const { updated_at: _ignored, ...values } = page.value.settings
+    Object.assign(form, JSON.parse(JSON.stringify(values)))
+  }
+})
 
 const form = reactive<Required<Omit<SearchSettingsInput, 'owner_id'>> & { owner_id: string | null }>({
   markets: [], products: [], buyer_types: [], exclude_domains: [], companies_per_search: 10, auto_enabled: false,
@@ -101,7 +108,7 @@ async function run<T>(key: string, task: () => Promise<T>, success = '已保存'
 async function saveSettings() {
   if (!etag.value) return
   const result = await run('settings', () => updateSearchSettings({ ...form }, etag.value as string))
-  if (result) apply(result)
+  if (result) { apply(result); settingsOpen.value = false }
   else await load()
 }
 
@@ -203,16 +210,15 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 
 <template>
   <section class="outreach-page search-page erp-glass-list">
-    <el-empty v-if="!canView" description="当前账号无权查看客户搜索" :image-size="72" />
+    <el-empty v-if="!canView" description="当前账号无权查看全球猎手" :image-size="72" />
     <template v-else>
       <section class="erp-list-filter">
         <header class="page-heading erp-list-heading">
-          <div><h1>客户搜索</h1></div>
+          <div><h1>全球猎手</h1></div>
           <div class="heading-actions">
             <el-button v-if="canRun" type="primary" :icon="Search" :disabled="searchChannel?.state !== 'READY'" @click="openSearch">搜索</el-button>
-            <el-button v-if="canEdit" :icon="Setting" :class="['settings-toggle', { open: settingsOpen }]" @click="settingsOpen = !settingsOpen">
-              设置<el-icon class="chevron"><ArrowDown /></el-icon>
-            </el-button>
+            <el-button :icon="Setting" @click="settingsOpen = true">搜索设置</el-button>
+            <el-button v-if="canEdit" :icon="Connection" @click="channelsOpen = true">渠道</el-button>
             <el-button class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
           </div>
         </header>
@@ -237,87 +243,6 @@ onBeforeUnmount(() => window.clearTimeout(timer))
           <a v-for="channel in linkChannels" :key="channel.id" :href="channel.url" target="_blank" rel="noopener noreferrer">{{ channel.name }} ↗</a>
         </div>
       </section>
-
-      <div v-if="canEdit" v-show="settingsOpen" class="settings-area">
-      <section v-loading="loading" class="table-card erp-list-data">
-        <div class="table-toolbar erp-list-toolbar">
-          <span>渠道</span>
-          <el-button v-if="canEdit" size="small" :icon="Plus" @click="openChannel(null)">添加渠道</el-button>
-        </div>
-        <div class="erp-list-table-frame">
-          <el-table :data="page?.channels || []" row-key="id">
-            <el-table-column label="渠道" min-width="170">
-              <template #default="{ row }">
-                <a v-if="row.url" :href="row.url" target="_blank" rel="noopener noreferrer">{{ row.name }}</a>
-                <span v-else>{{ row.name }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="类型" width="110" prop="kind_label" />
-            <el-table-column label="状态" min-width="170">
-              <template #default="{ row }">
-                <el-tag :type="STATE[row.state]?.type" size="small">{{ STATE[row.state]?.label || row.state }}</el-tag>
-                <span v-if="row.state_reason" class="state-reason">{{ row.state_reason }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="今天 / 本月搜索" width="150" align="right">
-              <template #default="{ row }">
-                <template v-if="row.automated">{{ row.usage.today }}<span class="muted"> / {{ row.daily_limit || '不限' }}</span>　{{ row.usage.month }}<span class="muted"> / {{ row.monthly_limit || '不限' }}</span></template>
-                <span v-else class="muted">—</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="本月花费" width="100" align="right">
-              <template #default="{ row }">{{ row.automated ? money(row.usage.month_cost_usd) : '—' }}</template>
-            </el-table-column>
-            <el-table-column label="来源公司 / A·B 级" width="140" align="right">
-              <template #default="{ row }">{{ row.companies }}<span class="muted"> / {{ row.companies_good }}</span></template>
-            </el-table-column>
-            <el-table-column label="最近成功" width="150">
-              <template #default="{ row }">
-                <span v-if="row.automated">{{ outreachDate(row.last_ok_at) }}</span>
-                <el-tooltip v-if="row.last_error" :content="row.last_error" placement="top"><span class="error-mark">出错</span></el-tooltip>
-              </template>
-            </el-table-column>
-            <el-table-column label="启用" width="80">
-              <template #default="{ row }">
-                <el-switch :model-value="row.is_enabled" :loading="busy === row.id" :disabled="!canEdit"
-                  @change="(value: string | number | boolean) => changeChannel(row, { is_enabled: Boolean(value) })" />
-              </template>
-            </el-table-column>
-            <el-table-column v-if="canEdit" label="" width="190" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="openChannel(row)">设置</el-button>
-                <el-button v-if="row.automated" link type="primary" :loading="busy === `test-${row.id}`" @click="testChannel(row)">测试</el-button>
-                <el-button v-if="row.state === 'PAUSED'" link type="primary" @click="changeChannel(row, { resume: true })">恢复</el-button>
-                <el-button v-if="!row.is_builtin" link type="danger" @click="removeChannel(row)">删除</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </div>
-      </section>
-
-      <section class="erp-list-data panel">
-        <h2>搜索设置</h2>
-        <el-form label-width="150px" :disabled="!canEdit" @submit.prevent>
-          <el-form-item label="市场"><el-select v-model="form.markets" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
-          <el-form-item label="品类"><el-select v-model="form.products" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
-          <el-form-item label="买家类型"><el-select v-model="form.buyer_types" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
-          <el-form-item label="排除"><el-select v-model="form.exclude_domains" multiple filterable allow-create default-first-option collapse-tags :max-collapse-tags="30" class="wide" /></el-form-item>
-          <el-form-item label="每次找几家"><el-input-number v-model="form.companies_per_search" :min="1" :max="20" /></el-form-item>
-          <el-form-item label="同一组合不重复搜"><el-input-number v-model="form.repeat_after_days" :min="1" :max="365" /><span class="unit">天内</span></el-form-item>
-          <el-form-item label="自动搜索的负责人">
-            <el-select v-model="form.owner_id" clearable filterable placeholder="没有负责人" style="width: 220px">
-              <el-option v-for="item in page?.options.owners || []" :key="item.value" :label="item.label" :value="item.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="自动搜索">
-            <el-switch v-model="form.auto_enabled" />
-            <span class="unit">每天</span><el-input-number v-model="form.auto_searches_per_day" :min="0" :max="200" :disabled="!form.auto_enabled || !canEdit" /><span class="unit">次</span>
-            <span class="unit">下一次：{{ nextAuto }}</span>
-          </el-form-item>
-          <el-form-item v-if="canEdit"><el-button type="primary" :loading="busy === 'settings'" :disabled="!dirty" @click="saveSettings">保存</el-button></el-form-item>
-        </el-form>
-      </section>
-      </div>
 
       <section class="table-card erp-list-data">
         <div class="table-toolbar erp-list-toolbar"><h2>搜索记录</h2></div>
@@ -349,6 +274,91 @@ onBeforeUnmount(() => window.clearTimeout(timer))
           </el-table>
         </div>
       </section>
+
+      <AppWindowDialog v-model="channelsOpen" title="渠道" :width="1180">
+        <section class="dialog-section">
+        <div class="table-toolbar erp-list-toolbar">
+          <span />
+          <el-button v-if="canEdit" size="small" :icon="Plus" @click="openChannel(null)">添加渠道</el-button>
+        </div>
+        <div class="erp-list-table-frame">
+          <el-table :data="page?.channels || []" row-key="id">
+            <el-table-column label="渠道" min-width="170">
+              <template #default="{ row }">
+                <a v-if="row.url" :href="row.url" target="_blank" rel="noopener noreferrer">{{ row.name }}</a>
+                <span v-else>{{ row.name }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="类型" width="110" prop="kind_label" />
+            <el-table-column label="状态" min-width="170">
+              <template #default="{ row }">
+                <el-tag :type="STATE[row.state]?.type" size="small">{{ STATE[row.state]?.label || row.state }}</el-tag>
+                <span v-if="row.state_reason" class="state-reason">{{ row.state_reason }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="今天 / 本月搜索" width="190" align="right">
+              <template #default="{ row }">
+                <template v-if="row.automated">{{ row.usage.today }}<span class="muted"> / {{ row.daily_limit || '不限' }}</span>　{{ row.usage.month }}<span class="muted"> / {{ row.monthly_limit || '不限' }}</span></template>
+                <span v-else class="muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="本月花费" width="100" align="right">
+              <template #default="{ row }">{{ row.automated ? money(row.usage.month_cost_usd) : '—' }}</template>
+            </el-table-column>
+            <el-table-column label="来源公司 / A·B 级" width="150" align="right">
+              <template #default="{ row }">{{ row.companies }}<span class="muted"> / {{ row.companies_good }}</span></template>
+            </el-table-column>
+            <el-table-column label="最近成功" width="170">
+              <template #default="{ row }">
+                <span v-if="row.automated">{{ outreachDate(row.last_ok_at) }}</span>
+                <el-tooltip v-if="row.last_error" :content="row.last_error" placement="top"><span class="error-mark">出错</span></el-tooltip>
+              </template>
+            </el-table-column>
+            <el-table-column label="启用" width="80">
+              <template #default="{ row }">
+                <el-switch :model-value="row.is_enabled" :loading="busy === row.id" :disabled="!canEdit"
+                  @change="(value: string | number | boolean) => changeChannel(row, { is_enabled: Boolean(value) })" />
+              </template>
+            </el-table-column>
+            <el-table-column v-if="canEdit" label="" width="190" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openChannel(row)">设置</el-button>
+                <el-button v-if="row.automated" link type="primary" :loading="busy === `test-${row.id}`" @click="testChannel(row)">测试</el-button>
+                <el-button v-if="row.state === 'PAUSED'" link type="primary" @click="changeChannel(row, { resume: true })">恢复</el-button>
+                <el-button v-if="!row.is_builtin" link type="danger" @click="removeChannel(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+        </section>
+      </AppWindowDialog>
+
+      <AppWindowDialog v-model="settingsOpen" title="搜索设置" :width="820">
+        <section class="dialog-section">
+        <el-form label-width="150px" :disabled="!canEdit" @submit.prevent>
+          <el-form-item label="市场"><el-select v-model="form.markets" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
+          <el-form-item label="品类"><el-select v-model="form.products" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
+          <el-form-item label="买家类型"><el-select v-model="form.buyer_types" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
+          <el-form-item label="排除"><el-select v-model="form.exclude_domains" multiple filterable allow-create default-first-option collapse-tags :max-collapse-tags="30" class="wide" /></el-form-item>
+          <el-form-item label="每次找几家"><el-input-number v-model="form.companies_per_search" :min="1" :max="20" /></el-form-item>
+          <el-form-item label="同一组合不重复搜"><el-input-number v-model="form.repeat_after_days" :min="1" :max="365" /><span class="unit">天内</span></el-form-item>
+          <el-form-item label="自动搜索的负责人">
+            <el-select v-model="form.owner_id" clearable filterable placeholder="没有负责人" style="width: 220px">
+              <el-option v-for="item in page?.options.owners || []" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="自动搜索">
+            <el-switch v-model="form.auto_enabled" />
+            <span class="unit">每天</span><el-input-number v-model="form.auto_searches_per_day" :min="0" :max="200" :disabled="!form.auto_enabled || !canEdit" /><span class="unit">次</span>
+            <span class="unit">下一次：{{ nextAuto }}</span>
+          </el-form-item>
+        </el-form>
+        </section>
+        <template v-if="canEdit" #footer>
+          <el-button @click="settingsOpen = false">取消</el-button>
+          <el-button type="primary" :loading="busy === 'settings'" :disabled="!dirty" @click="saveSettings">保存</el-button>
+        </template>
+      </AppWindowDialog>
 
       <AppWindowDialog v-model="channelVisible" :title="channelEditing ? `渠道设置：${channelEditing.name}` : '添加渠道'" :width="520">
         <el-form label-width="120px" @submit.prevent>
@@ -437,9 +447,6 @@ onBeforeUnmount(() => window.clearTimeout(timer))
   .muted { font-size: 12px; color: var(--erp-color-text-secondary); }
   .state-reason { margin-left: 6px; font-size: 12px; color: var(--erp-color-text-secondary); }
   .error-mark { margin-left: 6px; font-size: 12px; color: var(--el-color-danger); cursor: default; }
-  .settings-area { display: flex; flex-direction: column; gap: 14px; }
-  .settings-toggle .chevron { margin-left: 4px; transition: transform .2s; }
-  .settings-toggle.open .chevron { transform: rotate(180deg); }
   .table-toolbar h2 { margin: 0; font-size: 16px; }
   .summary-strip.erp-list-data { display: flex; flex: none; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 12px 36px; min-height: 0; padding: 14px 18px; }
   .summary-item { display: flex; flex-direction: column; gap: 2px; }
@@ -454,4 +461,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 }
 .unit { margin: 0 8px; font-size: 12px; color: var(--erp-color-text-secondary); }
 .run-notes { margin: 0 0 12px; font-size: 13px; line-height: 20px; color: var(--erp-color-text-secondary); }
+.dialog-section { .table-toolbar { display: flex; justify-content: flex-end; margin-bottom: 8px; } .wide { width: min(100%, 600px); }
+  :deep(.el-form .el-form-item .el-select.wide .el-select__wrapper.el-select__wrapper) { height: auto !important; min-height: 32px; padding-top: 3px; padding-bottom: 3px; }
+  :deep(.el-form-item__content:has(.wide)) { height: auto; line-height: normal; } }
 </style>

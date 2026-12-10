@@ -209,6 +209,43 @@ class SendPagesApiTests(APITestCase):
         self.assertEqual(client.post(f"{BASE}/outbound-messages/{message.pk}/cancel/").status_code, 403)
 
 
+    def test_admin_caps_and_salesperson_sees_own_mailboxes(self):
+        from apps.mailer.models import Mailbox, SendSettings
+
+        url = f"{BASE}/send-settings/"
+        etag = self.client.get(url)["ETag"]
+        ok = self.client.patch(f"{url}settings/", {"mailbox_daily_cap": 30, "imap_interval_minutes": 5, "track_opens": True},
+                               format="json", HTTP_IF_MATCH=etag, **self.headers)
+        self.assertEqual(ok.status_code, 200, ok.data)
+        config = SendSettings.load()
+        self.assertEqual((config.mailbox_daily_cap, config.imap_interval_minutes, config.track_opens), (30, 5, True))
+        self.assertEqual(self.client.patch(f"{url}settings/", {"imap_interval_minutes": 0}, format="json",
+                                           HTTP_IF_MATCH=ok["ETag"], **self.headers).status_code, 400)
+
+        seller = get_user_model().objects.create_user(username="seller")
+        employee = Employee.objects.create(user=seller, employee_code="SELLER", display_name="业务员")
+        grant(seller, "mailer.view_sendsettings", "mailer.change_mailbox")
+        own = Mailbox.objects.create(email_address="seller@hitree.test", display_name="Seller", smtp_host="mailpit",
+                                     owner_employee=employee, daily_limit=20)
+        client = APIClient()
+        client.force_login(seller)
+        data = client.get(url).data["data"]
+        self.assertFalse(data["is_admin"])
+        self.assertEqual([row["email_address"] for row in data["mailboxes"]], ["seller@hitree.test"])
+        self.assertTrue(data["mailboxes"][0]["is_mine"])
+        version = data["mailboxes"][0]["version"]
+        too_many = client.patch(f"{url}mailboxes/{own.pk}/", {"daily_limit": 31}, format="json", HTTP_IF_MATCH=version)
+        self.assertEqual(too_many.status_code, 400)
+        self.assertIn("30", str(too_many.data))
+        self.assertEqual(client.patch(f"{url}mailboxes/{own.pk}/", {"daily_limit": 30}, format="json",
+                                      HTTP_IF_MATCH=version).status_code, 200)
+        # 别人的邮箱看不到也改不了
+        self.assertEqual(client.patch(f"{url}mailboxes/{self.mailbox.pk}/", {"daily_limit": 5}, format="json",
+                                      HTTP_IF_MATCH='"x"').status_code, 404)
+        # 管理员看得到全部
+        self.assertEqual(len(self.client.get(url).data["data"]["mailboxes"]), 2)
+
+
 TEST_FERNET = "x8hS3vYc7Kq0d2eWm4pT9bN1uZ6aL5rJ0oQyE3iVfGk="
 
 

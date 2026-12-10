@@ -412,19 +412,29 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
     serializer_class = SendSettingsPageSerializer
     queryset = SendSettings.objects.none()
 
+    def _is_admin(self):
+        return self.request.user.has_perm("mailer.change_sendsettings")
+
+    def _mailboxes(self):
+        """管理员看全部发件地址；业务员只看、只改自己的。"""
+        rows = Mailbox.objects.select_related("owner_employee").order_by("email_address")
+        return rows if self._is_admin() else rows.filter(owner_employee=self.request.employee)
+
     def _payload(self):
         config = SendSettings.load()
         now = timezone.now()
         sent = send_queue.sent_today(now)
-        mailboxes = list(Mailbox.objects.order_by("email_address"))
+        mailboxes = list(self._mailboxes())
         for mailbox in mailboxes:
             mailbox.sent_today = send_queue.sent_today(now, mailbox)
         return config, {
             "settings": SendSettingsSerializer(config).data,
             "today": {"sent": sent, "limit": config.daily_limit, "remaining": max(config.daily_limit - sent, 0)},
             "queued": OutboundMessage.objects.filter(status=OutboundStatus.QUEUED).count(),
-            "mailboxes": MailboxSummarySerializer(mailboxes, many=True).data,
-            "stats": send_stats.daily_stats(),
+            "mailboxes": MailboxSummarySerializer(mailboxes, many=True, context={"employee": self.request.employee}).data,
+            "is_admin": self._is_admin(),
+            "stats": [row for row in send_stats.daily_stats()
+                      if self._is_admin() or str(row.get("mailbox_id")) in {str(m.pk) for m in mailboxes}],
         }
 
     @extend_schema(responses=SendSettingsPageResponseSerializer)
@@ -460,7 +470,7 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
     @extend_schema(request=MailboxUpdateSerializer, responses=SendSettingsPageResponseSerializer)
     @action(detail=False, methods=["patch"], url_path=r"mailboxes/(?P<mailbox_id>[0-9a-fA-F-]{36})")
     def update_mailbox(self, request, mailbox_id=None):
-        mailbox = Mailbox.objects.filter(pk=mailbox_id).first()
+        mailbox = self._mailboxes().filter(pk=mailbox_id).first()
         if mailbox is None:
             raise NotFound()
         require_matching_etag(request, mailbox)
@@ -480,7 +490,7 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
     @action(detail=False, methods=["post"], url_path=r"mailboxes/(?P<mailbox_id>[0-9a-fA-F-]{36})/test-receive")
     def test_receive(self, request, mailbox_id=None):
         """「测试收信」：马上读一次这个邮箱（和定时读信一样会处理新邮件），返回结果。"""
-        mailbox = Mailbox.objects.filter(pk=mailbox_id).first()
+        mailbox = self._mailboxes().filter(pk=mailbox_id).first()
         if mailbox is None:
             raise NotFound()
         if not mailbox.imap_host:

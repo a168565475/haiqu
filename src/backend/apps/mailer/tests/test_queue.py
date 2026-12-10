@@ -128,6 +128,47 @@ class SendQueueTests(TestCase):
         # 没收录的国家只看周末
         self.assertIsNone(next_window_start(datetime(2026, 12, 25, 10, 0, tzinfo=BERLIN), BERLIN, 9, 17, "KR"))
 
+    def test_admin_cap_limits_each_mailbox(self):
+        config = SendSettings.load()
+        config.mailbox_daily_cap = 2
+        config.save()
+        messages = [self.queue(to=f"b{i}@example.com") for i in range(3)]
+        self.run_queue()
+        statuses = sorted(OutboundMessage.objects.get(pk=m.pk).status for m in messages)
+        self.assertEqual(statuses, [OutboundStatus.QUEUED, OutboundStatus.SENT, OutboundStatus.SENT])
+        self.assertEqual(OutboundMessage.objects.get(status=OutboundStatus.QUEUED).error_code, "MAILBOX_DAILY_LIMIT")
+
+    def test_open_tracking_off_by_default_and_counts_when_on(self):
+        from apps.mailer.queue import record_open
+
+        plain = OutboundMessage.objects.create(mailbox=self.mailbox, idempotency_key="plain", from_address="anna@hitree.test",
+                                               to_address="p@example.com", subject="Hi", text_body="Hello\n\nThanks")
+        self.run_queue()
+        self.assertNotIn("/o/", self.fake.outbox[-1][1].html_body)
+        plain.refresh_from_db()
+        self.assertFalse(plain.open_tracked)
+        self.assertFalse(record_open(plain.unsubscribe_token))
+
+        config = SendSettings.load()
+        config.track_opens = True
+        config.save()
+        tracked = OutboundMessage.objects.create(mailbox=self.mailbox, idempotency_key="tracked", from_address="anna@hitree.test",
+                                                 to_address="t@example.com", subject="Hi", text_body="Hello <you>\n\nThanks")
+        self.run_queue()
+        email = self.fake.outbox[-1][1]
+        self.assertIn(f"/api/v1/outreach/o/{tracked.unsubscribe_token}.gif", email.html_body)
+        self.assertIn("Hello &lt;you&gt;", email.html_body)  # 正文转 HTML 时转义
+        self.assertIn("Hello <you>", email.text_body)  # 纯文本照旧
+        response = self.client.get(f"/api/v1/outreach/o/{tracked.unsubscribe_token}.gif")
+        self.assertEqual((response.status_code, response["Content-Type"]), (200, "image/gif"))
+        self.client.get(f"/api/v1/outreach/o/{tracked.unsubscribe_token}.gif")
+        tracked.refresh_from_db()
+        self.assertTrue(tracked.open_tracked)
+        self.assertIsNotNone(tracked.opened_at)
+        self.assertEqual(tracked.open_count, 2)
+        # 无效令牌也返回小图，不暴露任何信息
+        self.assertEqual(self.client.get(f"/api/v1/outreach/o/{uuid4()}.gif").status_code, 200)
+
     def test_holiday_postpones_with_reason(self):
         message = self.queue(country="DE")
         self.run_queue(now=datetime(2027, 5, 6, 10, 0, tzinfo=BERLIN))  # 耶稣升天节

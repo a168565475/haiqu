@@ -126,7 +126,7 @@ class OutboundMessageSerializer(serializers.ModelSerializer):
         model = OutboundMessage
         fields = [
             "id", "from_address", "to_address", "subject", "status", "status_label",
-            "scheduled_at", "sent_at", "error_code", "created_at",
+            "scheduled_at", "sent_at", "error_code", "created_at", "open_tracked", "opened_at", "open_count",
         ]
 
 
@@ -142,7 +142,7 @@ class SendSettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = SendSettings
         fields = ["daily_limit", "window_start_hour", "window_end_hour", "min_gap_seconds", "max_gap_seconds",
-                  "fallback_timezone", "updated_at"]
+                  "fallback_timezone", "mailbox_daily_cap", "imap_interval_minutes", "track_opens", "updated_at"]
         read_only_fields = ["updated_at"]
         extra_kwargs = {
             "daily_limit": {"min_value": 1, "max_value": 5000},
@@ -150,11 +150,15 @@ class SendSettingsSerializer(serializers.ModelSerializer):
             "window_end_hour": {"min_value": 1, "max_value": 24},
             "min_gap_seconds": {"min_value": 0, "max_value": 3600},
             "max_gap_seconds": {"min_value": 0, "max_value": 3600},
+            "mailbox_daily_cap": {"min_value": 1, "max_value": 500},
+            "imap_interval_minutes": {"min_value": 1, "max_value": 60},
         }
 
 
 class MailboxSummarySerializer(serializers.ModelSerializer):
     sent_today = serializers.IntegerField(read_only=True)
+    owner_name = serializers.SerializerMethodField()
+    is_mine = serializers.SerializerMethodField()
     version = serializers.SerializerMethodField()
 
     class Meta:
@@ -162,7 +166,7 @@ class MailboxSummarySerializer(serializers.ModelSerializer):
         fields = ["id", "email_address", "display_name", "username", "smtp_host", "smtp_port", "smtp_security",
                   "is_active", "daily_limit", "sent_today", "version",
                   "use_for_sending", "imap_enabled", "imap_host", "imap_port", "imap_security", "imap_checked_at",
-                  "imap_error_code", "imap_error_detail", "signature", "paused_at", "pause_reason"]
+                  "imap_error_code", "imap_error_detail", "signature", "paused_at", "pause_reason", "owner_name", "is_mine"]
         read_only_fields = ["id", "email_address", "display_name", "username", "smtp_host", "smtp_port", "smtp_security",
                             "imap_checked_at", "imap_error_code",
                             "imap_error_detail", "paused_at", "pause_reason"]
@@ -170,6 +174,13 @@ class MailboxSummarySerializer(serializers.ModelSerializer):
 
     def get_version(self, obj) -> str:
         return etag_for_instance(obj)
+
+    def get_owner_name(self, obj) -> str:
+        return getattr(obj.owner_employee, "display_name", "") or ""
+
+    def get_is_mine(self, obj) -> bool:
+        employee = self.context.get("employee")
+        return bool(employee and obj.owner_employee_id == employee.pk)
 
 
 class SendTodaySerializer(serializers.Serializer):
@@ -183,6 +194,7 @@ class SendSettingsPageSerializer(serializers.Serializer):
     today = SendTodaySerializer()
     queued = serializers.IntegerField()
     mailboxes = MailboxSummarySerializer(many=True)
+    is_admin = serializers.BooleanField()
     stats = serializers.ListField(child=serializers.DictField())
 
 

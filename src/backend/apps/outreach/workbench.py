@@ -1,11 +1,11 @@
 """今日工作台（M7-T2）：业务员一打开就知道今天先做什么。主管（能审核所有人开发信）看全部，业务员看自己的。"""
 from datetime import datetime, time, timedelta
 
-from django.db.models import Count, Exists, F, OuterRef, Q, Sum
+from django.db.models import Count, Exists, F, OuterRef, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
-from apps.mailer.models import InboundCategory, InboundMessage, Mailbox, OutboundMessage, OutboundStatus
+from apps.mailer.models import InboundCategory, InboundMessage, Mailbox, OutboundMessage, OutboundStatus, SendSettings
 
 from .models import (AssistantMessage, AssistantStatus, AssistantThread, Draft, InboundLink, LeadCompany, LeadGrade,
                      ReplyLabel, ReviewStatus, SearchRun, SearchRunStatus, Sequence, SequenceStatus, VerifyStatus)
@@ -85,7 +85,8 @@ def _sending(mailboxes, sequences, now):
                                       scheduled_at__lt=end).count()
     failed_today = outbound.filter(status=OutboundStatus.FAILED, updated_at__gte=start).count()
     active = mailboxes.filter(is_active=True)
-    capacity = active.filter(paused_at__isnull=True).aggregate(total=Sum("daily_limit"))["total"] or 0
+    cap = SendSettings.load().mailbox_daily_cap
+    capacity = sum(min(limit, cap) for limit in active.filter(paused_at__isnull=True).values_list("daily_limit", flat=True))
     week_start = start - timedelta(days=6)
     days = []
     tz = timezone.get_current_timezone()
@@ -106,6 +107,7 @@ def _sending(mailboxes, sequences, now):
 
 def _mailboxes(mailboxes, now):
     start, end = _day_bounds(now)
+    cap = SendSettings.load().mailbox_daily_cap
     sent = dict(OutboundMessage.objects.filter(mailbox__in=mailboxes, status=OutboundStatus.SENT, sent_at__gte=start,
                                                sent_at__lt=end).values_list("mailbox_id").annotate(n=Count("id")))
     rows = []
@@ -119,7 +121,7 @@ def _mailboxes(mailboxes, now):
         else:
             state, note = "OK", ""
         rows.append({"id": str(box.pk), "email": box.email_address, "name": box.display_name, "state": state,
-                     "note": note[:160], "sent_today": sent.get(box.pk, 0), "daily_limit": box.daily_limit,
+                     "note": note[:160], "sent_today": sent.get(box.pk, 0), "daily_limit": min(box.daily_limit, cap),
                      "checked_at": box.imap_checked_at})
     return rows
 

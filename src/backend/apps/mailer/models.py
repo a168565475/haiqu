@@ -107,6 +107,9 @@ class OutboundMessage(TimeStampedModel):
     error_detail = models.TextField(blank=True)
     source_system = models.CharField(max_length=50, blank=True)
     external_id = models.CharField(max_length=150, blank=True)
+    open_tracked = models.BooleanField(default=False)  # 发出时带了打开追踪
+    opened_at = models.DateTimeField(null=True, blank=True)  # 第一次打开
+    open_count = models.PositiveIntegerField(default=0)
 
     class Meta:
         db_table = "outreach_outbound_message"
@@ -142,6 +145,12 @@ class SendSettings(TimeStampedModel):
     min_gap_seconds = models.PositiveIntegerField(default=60)
     max_gap_seconds = models.PositiveIntegerField(default=180)
     fallback_timezone = models.CharField(max_length=64, default="Europe/Berlin")
+    # 管理员定的上限：每个发件地址每天最多发多少（业务员给自己邮箱设的上限不能超过它）
+    mailbox_daily_cap = models.PositiveIntegerField(default=50)
+    # 每个开了收信的邮箱隔多久读一次新邮件
+    imap_interval_minutes = models.PositiveSmallIntegerField(default=2)
+    # 打开追踪：信里带一张看不见的小图，对方邮件客户端加载图片时记一次「打开」。默认关。
+    track_opens = models.BooleanField(default=False)
 
     class Meta:
         db_table = "outreach_send_settings"

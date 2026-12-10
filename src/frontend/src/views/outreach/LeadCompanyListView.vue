@@ -21,6 +21,7 @@ const authStore = useAuthStore()
 const canView = computed(() => authStore.hasPermission('outreach.view_leadcompany'))
 const canCreate = computed(() => authStore.hasPermission('outreach.add_leadcompany'))
 const canChange = computed(() => authStore.hasPermission('outreach.change_leadcompany'))
+const canAssist = computed(() => authStore.hasPermission('outreach.add_assistantthread'))
 const list = useOutreachList(fetchLeadCompanies, {
   q: '', grade: '', status: '', country_code: '', verify_status: '', owner: '', company_type: '', import_batch: '', source_channel: '',
 })
@@ -328,6 +329,8 @@ onMounted(async () => {
               <span class="title-actions">
                 <el-button v-if="canChange" size="small" :loading="verifyBusy || verifying" @click="reverify">{{ verifying ? detail.verify_status_label : '重新核验' }}</el-button>
                 <el-button v-if="canChange" size="small" :disabled="verifyBusy" @click="openGrade">人工定级</el-button>
+                <el-button v-if="canAssist" size="small" type="primary" plain
+                           @click="router.push({ name: 'outreach-assistant', query: { scenario: 'research', company: detail.id } })">AI 背调</el-button>
               </span>
             </h3>
             <el-descriptions v-if="detail.verify_status || detail.grade_reason" class="verify-desc" :column="2" border size="small">

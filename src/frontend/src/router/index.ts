@@ -63,6 +63,7 @@ const OutboundMessageListView = () => import('@/views/outreach/OutboundMessageLi
 const SendSettingsView = () => import('@/views/outreach/SendSettingsView.vue')
 const AiSettingsView = () => import('@/views/outreach/AiSettingsView.vue')
 const SearchView = () => import('@/views/outreach/SearchView.vue')
+const AssistantView = () => import('@/views/outreach/AssistantView.vue')
 const SequenceListView = () => import('@/views/outreach/SequenceListView.vue')
 const InboundListView = () => import('@/views/outreach/InboundListView.vue')
 const SequenceReviewView = () => import('@/views/outreach/SequenceReviewView.vue')
@@ -557,6 +558,12 @@ export const router = createRouter({
       name: 'outreach-search',
       component: SearchView,
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-search', headerTitle: '客户搜索', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/assistant',
+      name: 'outreach-assistant',
+      component: AssistantView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-assistant', headerTitle: '业务助手', pageWidth: 'fluid' },
     },
     {
       path: '/outreach/ai-settings',

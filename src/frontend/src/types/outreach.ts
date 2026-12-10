@@ -711,3 +711,83 @@ export interface SearchPage {
   next_auto: { market?: string; product?: string; buyer_type?: string }
   options: { kinds: OutreachChoice[]; owners: OutreachChoice[]; run_statuses: OutreachChoice[] }
 }
+
+// ── 业务助手（M7-T1） ──
+
+export type AssistantStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED'
+
+export interface AssistantScenario {
+  id: string
+  title: string
+  group: string
+  web: boolean
+  company: boolean
+}
+
+export interface AssistantMeta {
+  scenarios: AssistantScenario[]
+  scenario_groups: string[]
+  method_groups: { code: string; name: string; count: number }[]
+  method_total: number
+}
+
+export interface AssistantMethod {
+  id: string
+  title: string
+  group: string
+  group_name: string
+}
+
+export interface AssistantMethodDetail extends AssistantMethod {
+  content: string
+}
+
+export interface AssistantResult {
+  conclusion: string
+  evidence: { point: string; source: string }[]
+  missing: string[]
+  next_actions: string[]
+  draft: string
+  draft_language: string
+}
+
+export interface AssistantMessage {
+  id: string
+  question: string
+  attachment: string
+  use_web: boolean
+  status: AssistantStatus
+  status_label: string
+  result: Partial<AssistantResult>
+  methods: { id: string; title: string }[]
+  kb_refs: { id: string; title: string }[]
+  sources: string[]
+  model_name: string
+  cost_usd: string | null
+  error: string
+  created_at: string
+  finished_at: string | null
+}
+
+export interface AssistantThread {
+  id: string
+  scenario: string
+  title: string
+  company_id: string | null
+  company_name: string
+  last_status: AssistantStatus | ''
+  created_at: string
+  updated_at: string
+}
+
+export interface AssistantThreadDetail extends AssistantThread {
+  messages: AssistantMessage[]
+}
+
+export interface AssistantAsk {
+  scenario?: string
+  question?: string
+  attachment?: string
+  company_id?: string | null
+  use_web?: boolean
+}

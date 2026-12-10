@@ -43,6 +43,12 @@ import type {
   SearchRun,
   SearchRunDetail,
   SearchSettingsInput,
+  AssistantAsk,
+  AssistantMeta,
+  AssistantMethod,
+  AssistantMethodDetail,
+  AssistantThread,
+  AssistantThreadDetail,
 } from '@/types/outreach'
 
 const base = '/api/v1/outreach'
@@ -361,4 +367,38 @@ export async function createSearchRun(payload: { market: string; product: string
 export async function fetchSearchRun(id: string): Promise<SearchRunDetail> {
   const { data } = await apiClient.get<ApiDataResponse<SearchRunDetail>>(`${base}/search/runs/${encodeURIComponent(id)}/`)
   return data.data
+}
+
+// ── 业务助手 ──
+
+export async function fetchAssistantMeta(): Promise<AssistantMeta> {
+  return (await apiClient.get<ApiDataResponse<AssistantMeta>>(`${base}/assistant/meta/`)).data.data
+}
+
+export async function fetchAssistantMethods(params: { group?: string; q?: string } = {}): Promise<AssistantMethod[]> {
+  return (await apiClient.get<ApiDataResponse<AssistantMethod[]>>(`${base}/assistant/methods/`, { params })).data.data
+}
+
+export async function fetchAssistantMethod(id: string): Promise<AssistantMethodDetail> {
+  return (await apiClient.get<ApiDataResponse<AssistantMethodDetail>>(`${base}/assistant/methods/${id}/`)).data.data
+}
+
+export async function fetchAssistantWebsites(): Promise<{ title: string; content: string }[]> {
+  return (await apiClient.get<ApiDataResponse<{ title: string; content: string }[]>>(`${base}/assistant/websites/`)).data.data
+}
+
+export async function fetchAssistantThreads(params: { company_id?: string } = {}): Promise<AssistantThread[]> {
+  return (await apiClient.get<ApiDataResponse<AssistantThread[]>>(`${base}/assistant/`, { params })).data.data
+}
+
+export async function fetchAssistantThread(id: string): Promise<AssistantThreadDetail> {
+  return (await apiClient.get<ApiDataResponse<AssistantThreadDetail>>(`${base}/assistant/${id}/`)).data.data
+}
+
+export async function askAssistant(payload: AssistantAsk): Promise<AssistantThreadDetail> {
+  return (await apiClient.post<ApiDataResponse<AssistantThreadDetail>>(`${base}/assistant/`, payload)).data.data
+}
+
+export async function followUpAssistant(id: string, payload: AssistantAsk): Promise<AssistantThreadDetail> {
+  return (await apiClient.post<ApiDataResponse<AssistantThreadDetail>>(`${base}/assistant/${id}/follow_up/`, payload)).data.data
 }

@@ -596,3 +596,54 @@ class SearchCandidate(TimeStampedModel):
     class Meta:
         db_table = "outreach_search_candidate"
         ordering = ["created_at"]
+
+
+# ── 业务助手（M7-T1） ──────────────────────────────────────────────
+
+
+class AssistantThread(TimeStampedModel):
+    """一次业务助手对话：一个场景，可关联一家线索公司，按员工保存。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.PROTECT, related_name="+")
+    scenario = models.CharField(max_length=30)
+    company = models.ForeignKey(LeadCompany, null=True, blank=True, on_delete=models.SET_NULL, related_name="assistant_threads")
+    title = models.CharField(max_length=200)
+
+    class Meta:
+        db_table = "outreach_assistant_thread"
+        ordering = ["-updated_at"]
+        indexes = [models.Index(fields=["employee", "-updated_at"], name="outreach_asst_thread_emp_idx")]
+
+
+class AssistantStatus(models.TextChoices):
+    QUEUED = "QUEUED", "排队中"
+    RUNNING = "RUNNING", "思考中"
+    DONE = "DONE", "完成"
+    FAILED = "FAILED", "失败"
+
+
+class AssistantMessage(TimeStampedModel):
+    """一问一答。问题由员工写；回答由 worker 调模型写入 result（结论、依据、待补充、下一步、草稿）。"""
+
+    thread = models.ForeignKey(AssistantThread, on_delete=models.CASCADE, related_name="messages")
+    question = models.TextField()
+    attachment = models.TextField(blank=True)  # 粘贴的客户来信、资料
+    use_web = models.BooleanField(default=False)
+    status = models.CharField(max_length=10, choices=AssistantStatus.choices, default=AssistantStatus.QUEUED)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    result = models.JSONField(default=dict, blank=True)
+    methods = models.JSONField(default=list, blank=True)  # [{id, title}]
+    kb_refs = models.JSONField(default=list, blank=True)  # [{id, title}]
+    sources = models.JSONField(default=list, blank=True)  # 联网看过的网址
+    model_name = models.CharField(max_length=100, blank=True)
+    cost_usd = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
+    error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "outreach_assistant_message"
+        ordering = ["created_at"]
+        constraints = [
+            models.CheckConstraint(condition=Q(status__in=AssistantStatus.values), name="outreach_asst_msg_status_valid"),
+        ]
+        indexes = [models.Index(fields=["status", "created_at"], name="outreach_asst_msg_status_idx")]

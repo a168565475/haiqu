@@ -32,3 +32,7 @@ class OutreachConfig(AppConfig):
             from . import search
 
             worker.register_handler("search_companies", search.process_next)
+        if "assistant" not in worker.registered_handlers():
+            from .assistant import service as assistant
+
+            worker.register_handler("assistant", assistant.process_next)

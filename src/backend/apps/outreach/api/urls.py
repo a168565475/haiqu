@@ -3,6 +3,7 @@ from rest_framework.routers import SimpleRouter
 
 from apps.mailer.views import unsubscribe_view
 
+from .assistant_views import AssistantViewSet
 from .search_views import SearchViewSet
 from .views import AISettingsViewSet, ImportViewSet, InboundViewSet, LeadCompanyViewSet, OutboundMessageViewSet, SendSettingsViewSet, SequenceViewSet, SuppressionViewSet, TemplateSetViewSet
 
@@ -17,6 +18,7 @@ router.register("ai-settings", AISettingsViewSet, basename="outreach-ai-settings
 router.register("inbound", InboundViewSet, basename="outreach-inbound")
 router.register("imports", ImportViewSet, basename="outreach-import")
 router.register("search", SearchViewSet, basename="outreach-search")
+router.register("assistant", AssistantViewSet, basename="outreach-assistant")
 
 urlpatterns = [
     path("unsubscribe/<uuid:token>/", unsubscribe_view, name="outreach-unsubscribe"),

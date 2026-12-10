@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
@@ -15,6 +16,8 @@ const emit = defineEmits<{ changed: [] }>()
 
 const authStore = useAuthStore()
 const canChange = computed(() => authStore.hasPermission('outreach.change_inboundlink'))
+const canAssist = computed(() => authStore.hasPermission('outreach.add_assistantthread'))
+const router = useRouter()
 const loading = ref(false)
 const busy = ref(false)
 const detail = ref<InboundMailDetail | null>(null)
@@ -126,6 +129,7 @@ async function reclassify() {
           <el-button :disabled="!newCategory" :loading="busy" @click="reclassify">改分类</el-button>
         </div>
         <span class="spacer" />
+        <el-button v-if="canAssist && detail && props.linkId" @click="router.push({ name: 'outreach-assistant', query: { inbound: props.linkId } })">回复建议</el-button>
         <el-button v-if="canChange && detail" :type="detail.handled ? 'default' : 'primary'" :loading="busy" @click="toggleHandled">
           {{ detail.handled ? '改回待处理' : '标为处理完' }}
         </el-button>

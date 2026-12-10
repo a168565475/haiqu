@@ -143,6 +143,13 @@ const inboundIconTitles: Record<string, string> = {
       <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><circle cx="17" cy="17" r="3"/><path d="m19.2 19.2 2.3 2.3"/></g>
     </g>
 
+    <g v-else-if="name === 'outreach-assistant'">
+      <title>业务助手</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M4 4h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/></g>
+      <path d="M6 8.5h8M6 11.5h5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><path d="m19 13 .9 2.1L22 16l-2.1.9L19 19l-.9-2.1L16 16l2.1-.9Z"/></g>
+    </g>
+
     <g v-else-if="name === 'outreach-outbound'">
       <title>发送记录</title>
       <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M21 3 3 10.5l7 2.5 2.5 7L21 3Z"/></g>

@@ -791,3 +791,60 @@ export interface AssistantAsk {
   company_id?: string | null
   use_web?: boolean
 }
+
+// ── 今日工作台（M7-T2） ──
+
+export interface WorkbenchReply {
+  id: string
+  company_id: string | null
+  company_name: string
+  from_name: string
+  from_address: string
+  subject: string
+  ai_label: string
+  ai_label_text: string
+  summary: string
+  received_at: string
+}
+
+export interface WorkbenchMailbox {
+  id: string
+  email: string
+  name: string
+  state: 'OK' | 'PAUSED' | 'OFF' | 'RECEIVE_ERROR'
+  note: string
+  sent_today: number
+  daily_limit: number
+  checked_at: string | null
+}
+
+export interface WorkbenchSummary {
+  scope: 'all' | 'mine'
+  name: string
+  now: string
+  replies: { total: number; hot: number; interested: number; question: number; items: WorkbenchReply[] }
+  review: {
+    total: number
+    drafting: number
+    items: { id: string; company_name: string; contact_name: string; to_email: string; language: string; created_at: string }[]
+  }
+  leads: {
+    total: number
+    a: number
+    b: number
+    new_this_week: number
+    ungraded: number
+    items: { id: string; name: string; country_code: string; grade: string; grade_reason: string; website_domain: string }[]
+  }
+  sending: {
+    sent_today: number
+    queued_today: number
+    failed_today: number
+    capacity: number
+    active_sequences: number
+    week: { date: string; sent: number; replied: number }[]
+  }
+  mailboxes: WorkbenchMailbox[]
+  jobs: { verifying: number; generating: number; searching: number; assistant: number }
+  assistant: { id: string; title: string; scenario: string; updated_at: string }[]
+}

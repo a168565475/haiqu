@@ -48,5 +48,13 @@ export function useOutreachList<T, F extends Record<string, string>>(
     search()
   }
 
-  return { rows, total, page, pageSize, loading, errorMessage, filters, load, search, reset }
+  /** 从网址带过来的筛选（工作台点进来时用）：只认已有的筛选项。 */
+  function applyQuery(query: Record<string, unknown>) {
+    for (const key of Object.keys(filters)) {
+      const value = query[key]
+      if (typeof value === 'string') (filters as Record<string, string>)[key] = value
+    }
+  }
+
+  return { rows, total, page, pageSize, loading, errorMessage, filters, load, search, reset, applyQuery }
 }

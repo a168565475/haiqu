@@ -24,7 +24,9 @@ const canChange = computed(() => authStore.hasPermission('outreach.change_leadco
 const canAssist = computed(() => authStore.hasPermission('outreach.add_assistantthread'))
 const list = useOutreachList(fetchLeadCompanies, {
   q: '', grade: '', status: '', country_code: '', verify_status: '', owner: '', company_type: '', import_batch: '', source_channel: '',
+  developed: '',
 })
+list.applyQuery(route.query)
 const { rows, total, page, pageSize, loading, errorMessage, filters } = list
 const options = ref<LeadCompanyOptions | null>(null)
 
@@ -254,6 +256,7 @@ onMounted(async () => {
           <el-select v-model="filters.owner" clearable filterable placeholder="负责人：全部"><el-option label="我负责的" value="me" /><el-option label="没有负责人" value="none" /><el-option v-for="item in options?.owners" :key="item.value" :label="item.label" :value="item.value" /></el-select>
           <el-select v-model="filters.source_channel" clearable placeholder="来源：全部"><el-option v-for="item in options?.source_channels" :key="item.value" :label="item.label" :value="item.value" /></el-select>
           <el-input v-model="filters.country_code" class="country" clearable maxlength="2" placeholder="国家代码，如 DE" @keyup.enter="list.search" />
+          <el-tag v-if="filters.developed === 'false'" closable @close="filters.developed = ''; list.search()">未写开发信</el-tag>
           <el-tag v-if="filters.import_batch" closable @close="clearImportFilter">导入：{{ importFileName || '指定批次' }}</el-tag>
           <div class="erp-list-filter-actions"><el-button class="erp-button-motion" @click="resetFilters">重置</el-button><el-button class="erp-button-motion" type="primary" @click="list.search">查询</el-button></div>
         </section>

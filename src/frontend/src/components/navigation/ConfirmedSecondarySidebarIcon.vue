@@ -129,6 +129,13 @@ const inboundIconTitles: Record<string, string> = {
       <path class="accent part" d="m14 15 2 2 3-4" style="stroke:var(--icon-accent,#c84e28)"/>
     </g>
 
+    <g v-else-if="name === 'outreach-workbench'">
+      <title>今日工作台</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></g>
+      <rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28)"><path d="m15 7 1.5 1.5L19 6"/></g>
+    </g>
+
     <g v-else-if="name === 'outreach-companies'">
       <title>线索公司</title>
       <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M3 21V8l6-3v16M9 21V3h8v8"/></g>

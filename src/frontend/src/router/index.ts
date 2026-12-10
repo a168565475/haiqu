@@ -64,6 +64,7 @@ const SendSettingsView = () => import('@/views/outreach/SendSettingsView.vue')
 const AiSettingsView = () => import('@/views/outreach/AiSettingsView.vue')
 const SearchView = () => import('@/views/outreach/SearchView.vue')
 const AssistantView = () => import('@/views/outreach/AssistantView.vue')
+const WorkbenchView = () => import('@/views/outreach/WorkbenchView.vue')
 const SequenceListView = () => import('@/views/outreach/SequenceListView.vue')
 const InboundListView = () => import('@/views/outreach/InboundListView.vue')
 const SequenceReviewView = () => import('@/views/outreach/SequenceReviewView.vue')
@@ -498,6 +499,12 @@ export const router = createRouter({
         requiresAuth: true, layout: 'erp', activeMenu: 'customers', headerTitle: '客户转移',
         breadcrumbs: [{ label: '客户管理', to: '/customers' }, { label: '客户转移' }], pageWidth: 'fluid',
       },
+    },
+    {
+      path: '/outreach/workbench',
+      name: 'outreach-workbench',
+      component: WorkbenchView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-workbench', headerTitle: '今日工作台', pageWidth: 'fluid' },
     },
     {
       path: '/outreach/companies',

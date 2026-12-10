@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 
@@ -15,6 +16,7 @@ const authStore = useAuthStore()
 const canView = computed(() => authStore.hasPermission('mailer.view_outboundmessage'))
 const canCancel = computed(() => authStore.hasPermission('mailer.change_outboundmessage'))
 const list = useOutreachList(fetchOutboundMessages, { q: '', status: '' })
+list.applyQuery(useRoute().query)
 const { rows, total, page, pageSize, loading, errorMessage, filters } = list
 const statuses = ref<OutreachChoice[]>([])
 

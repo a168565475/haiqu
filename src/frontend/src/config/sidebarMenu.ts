@@ -32,6 +32,7 @@ export const sidebarMenuItems: MenuItem[] = [
     key: 'outreach-management',
     label: '获客',
     children: [
+      { key: 'outreach-workbench', label: '今日工作台', to: { name: 'outreach-workbench' }, permission: 'outreach.view_leadcompany' },
       { key: 'outreach-companies', label: '线索公司', to: { name: 'outreach-companies' }, permission: 'outreach.view_leadcompany' },
       { key: 'outreach-search', label: '客户搜索', to: { name: 'outreach-search' }, permission: 'outreach.view_searchsettings' },
       { key: 'outreach-assistant', label: '业务助手', to: { name: 'outreach-assistant' }, permission: 'outreach.view_assistantthread' },

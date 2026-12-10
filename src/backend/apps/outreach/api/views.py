@@ -129,6 +129,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             status=query.get("status", ""), country_code=query.get("country_code", ""),
             verify_status=query.get("verify_status", ""), import_batch=query.get("import_batch", ""),
             owner=owner, company_type=query.get("company_type", ""), source_channel=query.get("source_channel", ""),
+            developed=query.get("developed", ""),
         )
 
     def _company_detail(self, company):
@@ -876,6 +877,8 @@ class InboundViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
             queryset = queryset.filter(handled_at__isnull=handled == "false")
         if params.get("category"):
             queryset = queryset.filter(inbound__category__in=params["category"].split(","))
+        if params.get("ai_label"):
+            queryset = queryset.filter(ai_label__in=params["ai_label"].split(","))
         for name in ("contact_id", "company_id", "sequence_id"):
             if params.get(name):
                 queryset = queryset.filter(**{name: params[name]})

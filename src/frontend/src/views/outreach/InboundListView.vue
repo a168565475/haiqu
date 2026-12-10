@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { Refresh, Search } from '@element-plus/icons-vue'
 
 import { fetchInboundMails, fetchInboundSummary, outreachDate } from '@/api/outreach'
@@ -12,7 +13,9 @@ import { inboundCategoryTone } from './inboundDisplay'
 
 const authStore = useAuthStore()
 const canView = computed(() => authStore.hasPermission('outreach.view_inboundlink'))
-const list = useOutreachList(fetchInboundMails, { q: '', category: '', handled: 'false' })
+const list = useOutreachList(fetchInboundMails, { q: '', category: '', handled: 'false', ai_label: '' })
+const route = useRoute()
+list.applyQuery(route.query)
 const { rows, total, page, pageSize, loading, errorMessage, filters } = list
 const categories = ref<OutreachChoice[]>([])
 const unhandled = ref(0)
@@ -55,6 +58,7 @@ onMounted(() => { if (canView.value) reload() })
         <section class="filter-panel erp-list-filters">
           <el-input v-model="filters.q" :prefix-icon="Search" clearable placeholder="搜索发件人 / 主题 / 公司 / 联系人" @keyup.enter="list.search" />
           <el-select v-model="filters.category" clearable placeholder="分类：全部"><el-option v-for="item in categories" :key="item.value" :label="item.label" :value="item.value" /></el-select>
+          <el-tag v-if="filters.ai_label" closable @close="filters.ai_label = ''; list.search()">有兴趣 / 提问</el-tag>
           <el-select v-model="filters.handled" placeholder="处理状态">
             <el-option label="待处理" value="false" /><el-option label="已处理" value="true" /><el-option label="全部" value="all" />
           </el-select>

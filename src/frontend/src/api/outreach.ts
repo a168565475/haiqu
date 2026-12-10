@@ -49,6 +49,7 @@ import type {
   AssistantMethodDetail,
   AssistantThread,
   AssistantThreadDetail,
+  WorkbenchSummary,
 } from '@/types/outreach'
 
 const base = '/api/v1/outreach'
@@ -401,4 +402,8 @@ export async function askAssistant(payload: AssistantAsk): Promise<AssistantThre
 
 export async function followUpAssistant(id: string, payload: AssistantAsk): Promise<AssistantThreadDetail> {
   return (await apiClient.post<ApiDataResponse<AssistantThreadDetail>>(`${base}/assistant/${id}/follow_up/`, payload)).data.data
+}
+
+export async function fetchWorkbench(): Promise<WorkbenchSummary> {
+  return (await apiClient.get<ApiDataResponse<WorkbenchSummary>>(`${base}/workbench/`)).data.data
 }

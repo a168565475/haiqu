@@ -84,5 +84,5 @@ class GuardedSender:
         self.inner = inner
 
     def send(self, endpoint: SmtpEndpoint, message: OutboundEmail) -> SendResult:
-        check_outbound_allowed(endpoint.host, endpoint.security)
+        check_outbound_allowed(endpoint.host, endpoint.security, message.to_address)
         return self.inner.send(endpoint, message)

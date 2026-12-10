@@ -126,6 +126,9 @@ def _claim(owner_id: UUID, now: datetime) -> OutboundMessage | None | bool:
         if mailbox is None or not mailbox.is_active:
             _block(message, "MAILBOX_INACTIVE", "发件地址不存在或已停用。")
             return True
+        if mailbox.paused_at:
+            _postpone(message, now + timedelta(hours=1), "MAILBOX_PAUSED", f"发件地址已自动暂停：{mailbox.pause_reason}。恢复后继续发送。")
+            return True
 
         tz = recipient_timezone(message.recipient_country, config.fallback_timezone)
         window = next_window_start(now, tz, config.window_start_hour, config.window_end_hour)

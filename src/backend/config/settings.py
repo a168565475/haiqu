@@ -308,6 +308,13 @@ OUTREACH_SEND_ENABLED = env_bool("OUTREACH_SEND_ENABLED", False)
 OUTREACH_DEV_SMTP_HOSTS = env_list("OUTREACH_DEV_SMTP_HOSTS", "mailpit,localhost,127.0.0.1")
 # 收信（M4）：非生产环境只能连这些 IMAP 主机；每个邮箱多久读一次；第一次读信往回读几天。
 OUTREACH_DEV_IMAP_HOSTS = env_list("OUTREACH_DEV_IMAP_HOSTS", "imap-dev,localhost,127.0.0.1")
+# 真实邮箱测试（M6-T1）：非生产环境也可以连这些真实邮件服务器，但发信只能发给 OUTREACH_TEST_RECIPIENTS 里的地址。
+OUTREACH_DEV_REAL_SMTP_HOSTS = env_list("OUTREACH_DEV_REAL_SMTP_HOSTS", "")
+OUTREACH_DEV_REAL_IMAP_HOSTS = env_list("OUTREACH_DEV_REAL_IMAP_HOSTS", "")
+OUTREACH_TEST_RECIPIENTS = env_list("OUTREACH_TEST_RECIPIENTS", "")
+# 发件地址自动暂停（M6-T4）：最近 24 小时至少发了这么多封、硬退信率超过这个比例就暂停；收到投诉直接暂停。
+OUTREACH_PAUSE_MIN_SENT = int(os.getenv("OUTREACH_PAUSE_MIN_SENT", "20"))
+OUTREACH_PAUSE_BOUNCE_RATE = float(os.getenv("OUTREACH_PAUSE_BOUNCE_RATE", "0.05"))
 OUTREACH_IMAP_INTERVAL_SECONDS = int(os.getenv("OUTREACH_IMAP_INTERVAL_SECONDS", "120"))
 OUTREACH_IMAP_FIRST_DAYS = int(os.getenv("OUTREACH_IMAP_FIRST_DAYS", "7"))
 # 本机测试收信服务器的邮件目录（drop_test_inbound 用）。

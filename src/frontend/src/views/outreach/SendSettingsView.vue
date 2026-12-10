@@ -21,6 +21,13 @@ const etag = ref<string | null>(null)
 const form = reactive({ daily_limit: 200, window_start_hour: 9, window_end_hour: 17, min_gap_seconds: 60, max_gap_seconds: 180, fallback_timezone: 'Europe/Berlin' })
 const mailboxBusy = ref('')
 
+const mailboxNames = computed(() => Object.fromEntries((page.value?.mailboxes || []).map(item => [item.id, item.email_address])))
+const stats = computed(() => page.value?.stats || [])
+
+function percent(value: number | null) {
+  return value === null ? '—' : `${(value * 100).toFixed(1)}%`
+}
+
 const usagePercent = computed(() => {
   if (!page.value?.today.limit) return 0
   return Math.min(100, Math.round(page.value.today.sent / page.value.today.limit * 100))
@@ -191,6 +198,16 @@ onMounted(() => { if (canView.value) void load() })
                   @change="(value: number | undefined) => value && value !== row.daily_limit && changeMailbox(row, { daily_limit: value })" />
               </template>
             </el-table-column>
+            <el-table-column label="状态" min-width="150">
+              <template #default="{ row }">
+                <template v-if="row.paused_at">
+                  <el-tooltip :content="row.pause_reason" placement="top"><el-tag type="danger" size="small">已暂停</el-tag></el-tooltip>
+                  <el-button v-if="canEditMailbox" link type="primary" :loading="mailboxBusy === row.id" @click="changeMailbox(row, { resume: true })">恢复</el-button>
+                </template>
+                <el-tag v-else-if="row.is_active" type="success" size="small">正常</el-tag>
+                <span v-else class="muted">未启用</span>
+              </template>
+            </el-table-column>
             <el-table-column label="启用" width="90">
               <template #default="{ row }">
                 <el-switch :model-value="row.is_active" :loading="mailboxBusy === row.id" :disabled="!canEditMailbox"
@@ -212,6 +229,27 @@ onMounted(() => { if (canView.value) void load() })
           </el-table>
         </div>
       </section>
+      <section class="table-card erp-list-data">
+        <div class="table-toolbar erp-list-toolbar"><span>最近 14 天</span></div>
+        <div class="erp-list-table-frame">
+          <el-table :data="stats" empty-text="最近 14 天没有发信" max-height="420">
+            <el-table-column label="日期" width="110" prop="date" />
+            <el-table-column label="发件地址" min-width="200"><template #default="{ row }">{{ mailboxNames[row.mailbox_id] || '—' }}</template></el-table-column>
+            <el-table-column label="发出" width="80" align="right" prop="sent" />
+            <el-table-column label="硬退信" width="80" align="right" prop="bounced" />
+            <el-table-column label="退信率" width="90" align="right">
+              <template #default="{ row }"><span :class="{ 'imap-error': (row.bounce_rate ?? 0) > 0.05 }">{{ percent(row.bounce_rate) }}</span></template>
+            </el-table-column>
+            <el-table-column label="退订" width="70" align="right" prop="unsubscribed" />
+            <el-table-column label="回信" width="70" align="right" prop="replied" />
+            <el-table-column label="有兴趣" width="80" align="right" prop="interested" />
+            <el-table-column label="投诉" width="70" align="right">
+              <template #default="{ row }"><span :class="{ 'imap-error': row.complaints > 0 }">{{ row.complaints }}</span></template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </section>
+
       <AppWindowDialog v-model="imapVisible" :title="`邮箱设置：${imapMailbox?.email_address || ''}`" :width="560">
         <el-form label-width="120px" @submit.prevent>
           <el-form-item label="读这个邮箱"><el-switch v-model="imapForm.imap_enabled" /></el-form-item>

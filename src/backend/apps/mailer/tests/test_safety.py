@@ -37,6 +37,22 @@ class DevelopmentSafetyTests(SimpleTestCase):
         with self.assertRaises(OutboundBlocked):
             check_outbound_allowed("smtp.qiye.aliyun.com")
 
+    @override_settings(OUTREACH_DEV_REAL_SMTP_HOSTS=["smtp.qiye.aliyun.com"], OUTREACH_TEST_RECIPIENTS=["Jack.Test@Gmail.com"])
+    def test_real_host_only_to_test_recipients(self):
+        check_outbound_allowed("smtp.qiye.aliyun.com", "SSL", "jack.test@gmail.com")
+        for recipient in ["buyer@example.com", "other@gmail.com", ""]:
+            with self.subTest(recipient=recipient), self.assertRaises(OutboundBlocked) as ctx:
+                check_outbound_allowed("smtp.qiye.aliyun.com", "SSL", recipient)
+            self.assertEqual(ctx.exception.code, "TEST_RECIPIENT_NOT_ALLOWED")
+        with self.assertRaises(OutboundBlocked):
+            check_outbound_allowed("smtp.qiye.aliyun.com", "NONE", "jack.test@gmail.com")
+        with self.assertRaises(OutboundBlocked):  # 不在真实主机名单里的照样拦
+            check_outbound_allowed("smtp.gmail.com", "SSL", "jack.test@gmail.com")
+        inner = FakeMailSender()
+        with self.assertRaises(OutboundBlocked):
+            GuardedSender(inner).send(_endpoint("smtp.qiye.aliyun.com"), MESSAGE)  # MESSAGE 收件人不在白名单
+        self.assertEqual(inner.outbox, [])
+
     def test_guarded_sender_blocks_before_inner_sender_runs(self):
         inner = FakeMailSender()
         with self.assertRaises(OutboundBlocked):

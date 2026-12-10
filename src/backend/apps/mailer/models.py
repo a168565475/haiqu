@@ -48,6 +48,9 @@ class Mailbox(TimeStampedModel):
     # 纯文本签名（开发信是纯文本）。填了就替换信末「名字 + 公司」两行；可以写 {{sender_name}}。
     signature = models.TextField(blank=True)
     is_active = models.BooleanField(default=False)
+    # 退信率过高 / 收到投诉时自动暂停（M6-T4），人工恢复。
+    paused_at = models.DateTimeField(null=True, blank=True)
+    pause_reason = models.CharField(max_length=300, blank=True)
     source_system = models.CharField(max_length=50, blank=True)
     external_id = models.CharField(max_length=150, blank=True)
 

@@ -28,6 +28,8 @@ def update_send_settings(*, data: dict) -> SendSettings:
 def update_mailbox(*, mailbox: Mailbox, data: dict) -> Mailbox:
     mailbox = Mailbox.objects.select_for_update().get(pk=mailbox.pk)
     imap_changed = any(name in data and data[name] != getattr(mailbox, name) for name in ("imap_host", "imap_port", "imap_security"))
+    if data.pop("resume", False):
+        mailbox.paused_at, mailbox.pause_reason = None, ""
     for field, value in data.items():
         setattr(mailbox, field, value)
     if mailbox.imap_enabled and not mailbox.imap_host:

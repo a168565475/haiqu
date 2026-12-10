@@ -185,6 +185,8 @@ export interface SendingMailbox {
   imap_error_code: string
   imap_error_detail: string
   signature: string
+  paused_at: string | null
+  pause_reason: string
 }
 
 export interface SendingMailboxInput {
@@ -196,6 +198,7 @@ export interface SendingMailboxInput {
   imap_port?: number
   imap_security?: 'SSL' | 'STARTTLS' | 'NONE'
   signature?: string
+  resume?: boolean
 }
 
 export interface MailboxReceiveTest {
@@ -253,6 +256,20 @@ export interface SendSettingsPage {
   today: { sent: number; limit: number; remaining: number }
   queued: number
   mailboxes: SendingMailbox[]
+  stats: SendDailyStat[]
+}
+
+export interface SendDailyStat {
+  date: string
+  mailbox_id: string
+  sent: number
+  bounced: number
+  unsubscribed: number
+  replied: number
+  interested: number
+  complaints: number
+  bounce_rate: number | null
+  reply_rate: number | null
 }
 
 export type LlmProvider = 'openai' | 'fake'

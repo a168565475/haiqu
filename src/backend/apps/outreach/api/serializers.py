@@ -160,9 +160,9 @@ class MailboxSummarySerializer(serializers.ModelSerializer):
         model = Mailbox
         fields = ["id", "email_address", "display_name", "smtp_host", "is_active", "daily_limit", "sent_today", "version",
                   "use_for_sending", "imap_enabled", "imap_host", "imap_port", "imap_security", "imap_checked_at",
-                  "imap_error_code", "imap_error_detail", "signature"]
+                  "imap_error_code", "imap_error_detail", "signature", "paused_at", "pause_reason"]
         read_only_fields = ["id", "email_address", "display_name", "smtp_host", "imap_checked_at", "imap_error_code",
-                            "imap_error_detail"]
+                            "imap_error_detail", "paused_at", "pause_reason"]
         extra_kwargs = {"daily_limit": {"min_value": 1, "max_value": 500}}
 
     def get_version(self, obj) -> str:
@@ -180,6 +180,7 @@ class SendSettingsPageSerializer(serializers.Serializer):
     today = SendTodaySerializer()
     queued = serializers.IntegerField()
     mailboxes = MailboxSummarySerializer(many=True)
+    stats = serializers.ListField(child=serializers.DictField())
 
 
 class SendSettingsPageResponseSerializer(serializers.Serializer):
@@ -195,6 +196,7 @@ class MailboxUpdateSerializer(serializers.Serializer):
     imap_port = serializers.IntegerField(required=False, min_value=1, max_value=65535)
     imap_security = serializers.ChoiceField(choices=SecurityMode.choices, required=False)
     signature = serializers.CharField(required=False, allow_blank=True, max_length=2000, trim_whitespace=False)
+    resume = serializers.BooleanField(required=False)
 
     def validate_signature(self, value):
         value = "\n".join(line.rstrip() for line in value.replace("\r\n", "\n").strip().split("\n"))

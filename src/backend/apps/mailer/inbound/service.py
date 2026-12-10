@@ -183,6 +183,9 @@ def store_message(mailbox: Mailbox, raw: InboundRaw) -> InboundMessage | None:
         return None  # 另一个 worker 同时存了这封
     inbound.action_taken = apply_actions(inbound)[:300]
     inbound.save(update_fields=["action_taken", "updated_at"])
+    if outbound is not None and outbound.mailbox_id and category in (InboundCategory.BOUNCE, InboundCategory.COMPLAINT):
+        from ..health import check_mailbox_health
+        check_mailbox_health(outbound.mailbox)
     transaction.on_commit(lambda: inbound_received.send(sender=InboundMessage, inbound_id=inbound.pk))
     return inbound
 

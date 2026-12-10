@@ -24,7 +24,7 @@ from apps.organizations.models import Employee, EmployeeStatus
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services
-from .. import generation_queue, verification
+from .. import generation_queue, send_stats, verification
 from .. import imports as import_service
 from .. import replies as reply_services
 from .. import sequences as sequence_services
@@ -418,6 +418,7 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
             "today": {"sent": sent, "limit": config.daily_limit, "remaining": max(config.daily_limit - sent, 0)},
             "queued": OutboundMessage.objects.filter(status=OutboundStatus.QUEUED).count(),
             "mailboxes": MailboxSummarySerializer(mailboxes, many=True).data,
+            "stats": send_stats.daily_stats(),
         }
 
     @extend_schema(responses=SendSettingsPageResponseSerializer)

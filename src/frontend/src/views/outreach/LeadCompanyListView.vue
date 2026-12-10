@@ -22,6 +22,7 @@ const authStore = useAuthStore()
 const canView = computed(() => authStore.hasPermission('outreach.view_leadcompany'))
 const canCreate = computed(() => authStore.hasPermission('outreach.add_leadcompany'))
 const canChange = computed(() => authStore.hasPermission('outreach.change_leadcompany'))
+const canFindSimilar = computed(() => authStore.hasPermission('outreach.add_searchrun'))
 const canAssist = computed(() => authStore.hasPermission('outreach.add_assistantthread'))
 const list = useOutreachList(fetchLeadCompanies, {
   q: '', grade: '', status: '', country_code: '', verify_status: '', owner: '', company_type: '', import_batch: '', source_channel: '',
@@ -390,6 +391,7 @@ onMounted(async () => {
             </template>
             <h3 class="section-title">联系人
               <el-button v-if="canChange && detail.website_domain && options?.contact_finders?.length" size="small" @click="finderVisible = true">查联系人</el-button>
+              <el-button v-if="canFindSimilar" size="small" @click="router.push({ name: 'outreach-search', query: { similar: detail.id } })">找同类</el-button>
             </h3>
             <el-table :data="detail.contacts" empty-text="还没有联系人" size="small">
               <el-table-column label="姓名" prop="full_name" min-width="100" />

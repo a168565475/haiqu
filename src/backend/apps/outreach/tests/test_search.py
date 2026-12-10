@@ -128,6 +128,52 @@ class SearchFlowTests(Base, TestCase):
         self.assertIn("argos.co.uk", fake.search_options[0].blocked_domains)
         self.assertEqual(fake.search_options[0].country, "DE")
 
+    def test_lookalike_search(self):
+        self.existing.product_categories = ["camping chairs"]
+        self.existing.grade_reason = "德国露营用品进口商，有线上店。"
+        self.existing.save()
+        other = LeadCompany.objects.create(name="Outdoor AT", website_url="https://outdoor-at.at", country_code="AT")
+        with self.assertRaises(Exception):
+            search.queue_lookalike(seed_ids=[self.existing.pk, other.pk], employee=self.employee)  # 两国参考：要选国家
+        run = search.queue_lookalike(seed_ids=[self.existing.pk], dimensions=["products", "bogus"], employee=self.employee)
+        self.assertEqual((run.kind, run.market, run.dimensions), ("LOOKALIKE", "DE", ["products"]))
+        self.assertEqual(run.seeds[0]["domain"], "campingwelt.de")
+        fake = FakeLLMClient({"outreach.search": {"companies": [company("Campingwelt", "campingwelt.de"),
+                                                                company("Zeltland", "zeltland.de")], "notes_zh": ""}})
+        fake.search_sources = ["https://campingwelt.de/", "https://zeltland.de/"]
+        run = search.execute(search.claim_next(timezone.now()), llm=logged(fake))
+        prompt = fake.calls[0].user
+        self.assertIn("similar to these reference customers", prompt)
+        self.assertIn("Campingwelt GmbH", prompt)
+        self.assertIn("德国露营用品进口商", prompt)
+        self.assertIn("similar product range", prompt)
+        self.assertNotIn("same kind of business", prompt)
+        self.assertEqual(run.counts["CREATED"], 1)
+        self.assertEqual(run.candidates.get(domain="campingwelt.de").result, "DUPLICATE")
+        new = LeadCompany.objects.get(website_domain="zeltland.de")
+        self.assertIn("找同类：参考 Campingwelt GmbH", new.notes)
+        # 找同类不占「品类 × 市场」的轮换
+        self.assertEqual(search._recent_combos(SearchSettings.load(), timezone.now()), set())
+
+    def test_export_run(self):
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        run, _ = self.run_search([company("Gartenwelt", "gartenwelt.de", email="info@gartenwelt.de"),
+                                  company("Campingwelt", "campingwelt.de")],
+                                 ["https://gartenwelt.de/", "https://campingwelt.de/"])
+        garten = LeadCompany.objects.get(website_domain="gartenwelt.de")
+        LeadContact.objects.create(company=garten, email="anna@gartenwelt.de", full_name="Anna", title="Einkauf",
+                                   is_decision_maker=True, linkedin_url="https://linkedin.com/in/anna")
+        rows = list(load_workbook(BytesIO(search.export_run(run))).active.iter_rows(values_only=True))
+        self.assertEqual(rows[0], tuple(search.EXPORT_HEADERS))
+        self.assertEqual(rows[1][:3], ("Gartenwelt", "https://gartenwelt.de/", "DE"))
+        self.assertEqual(rows[1][9:12], ("Anna", "Einkauf", "anna@gartenwelt.de"))
+        self.assertEqual(rows[2][0], None)  # 第二个联系人：公司信息不重复
+        self.assertEqual(rows[2][11], "info@gartenwelt.de")
+        self.assertEqual((rows[3][0], rows[3][5]), ("Campingwelt", "已有"))
+
     def test_quota_error_pauses_channel(self):
         def broke(_):
             raise LLMError("QUOTA_EXCEEDED", "OpenAI 额度已用完")
@@ -249,6 +295,23 @@ class SearchApiTests(APITestCase):
         self.assertEqual(listed.status_code, 200, listed.data)
         rows = listed.data["data"] if isinstance(listed.data.get("data"), list) else listed.data["results"]
         self.assertEqual([(r["name"], r["source_channel_name"]) for r in rows], [("From XFindly", "XFindly")])
+
+    def test_lookalike_and_download_api(self):
+        channel = SearchChannel.objects.get(code="openai_web")
+        channel.is_enabled = True
+        channel.save()
+        seed = LeadCompany.objects.create(name="Seed GmbH", website_url="https://seed.de", country_code="DE")
+        page = self.client.get(f"{BASE}/search/").data["data"]
+        self.assertEqual(page["options"]["lookalike_default"], ["products", "company_type", "channel"])
+        bad = self.call("post", f"{BASE}/search/lookalike/", {"seed_ids": []})
+        self.assertEqual(bad.status_code, 400)
+        created = self.call("post", f"{BASE}/search/lookalike/", {"seed_ids": [str(seed.pk)], "market": "Austria"})
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual((created.data["data"]["kind"], created.data["data"]["market"]), ("LOOKALIKE", "AT"))
+        download = self.client.get(f"{BASE}/search/runs/{created.data['data']['id']}/download/")
+        self.assertEqual(download.status_code, 200)
+        self.assertIn("filename*=UTF-8''", download["Content-Disposition"])
+        self.assertTrue(download.content.startswith(b"PK"))
 
     def test_permissions(self):
         other = get_user_model().objects.create_user(username=f"nosearch_{uuid4().hex[:6]}")

@@ -380,6 +380,21 @@ export async function createSearchRun(payload: { market: string; product: string
   return data.data
 }
 
+export async function createLookalikeRun(payload: { seed_ids: string[]; market?: string; dimensions?: string[] }): Promise<SearchRun> {
+  const { data } = await apiClient.post<ApiDataResponse<SearchRun>>(`${base}/search/lookalike/`, payload)
+  return data.data
+}
+
+export async function downloadSearchRun(id: string, filename: string): Promise<void> {
+  const response = await apiClient.get<Blob>(`${base}/search/runs/${encodeURIComponent(id)}/download/`, { responseType: 'blob', timeout: 120000 })
+  const url = URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 export async function fetchSearchRun(id: string): Promise<SearchRunDetail> {
   const { data } = await apiClient.get<ApiDataResponse<SearchRunDetail>>(`${base}/search/runs/${encodeURIComponent(id)}/`)
   return data.data

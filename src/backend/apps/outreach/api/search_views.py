@@ -2,8 +2,11 @@
 import re
 from uuid import uuid4
 
+from urllib.parse import quote
+
 from django.db import transaction
 from django.db.models import Count, Q
+from django.http import HttpResponse
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
@@ -164,7 +167,8 @@ class SearchRunSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = SearchRun
-        fields = ["id", "status", "status_label", "trigger", "trigger_label", "market", "product", "buyer_type",
+        fields = ["id", "kind", "seeds", "dimensions", "status", "status_label", "trigger", "trigger_label", "market",
+                  "product", "buyer_type",
                   "requested_by_name", "created_at", "started_at", "finished_at", "search_calls", "cost_usd", "counts",
                   "error", "notes"]
 
@@ -198,6 +202,13 @@ class SearchRunCreateSerializer(serializers.Serializer):
     buyer_type = serializers.CharField(max_length=100, required=False, allow_blank=True)
 
 
+class LookalikeCreateSerializer(serializers.Serializer):
+    seed_ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=search.MAX_SEEDS)
+    market = serializers.CharField(max_length=60, required=False, allow_blank=True)
+    dimensions = serializers.ListField(child=serializers.ChoiceField(choices=list(search.LOOKALIKE_DIMENSIONS)),
+                                       required=False)
+
+
 class SearchViewSet(viewsets.GenericViewSet):
     """客户搜索：渠道（启用、上限、测试、暂停 / 恢复）、搜索设置、手动搜索、搜索记录。"""
 
@@ -205,6 +216,8 @@ class SearchViewSet(viewsets.GenericViewSet):
     action_permission_map = {
         "list": "outreach.view_searchsettings",
         "retrieve_run": "outreach.view_searchsettings",
+        "download_run": "outreach.view_searchsettings",
+        "create_lookalike": "outreach.add_searchrun",
         "update_settings": "outreach.change_searchsettings",
         "create_channel": "outreach.change_searchsettings",
         "update_channel": "outreach.change_searchsettings",
@@ -231,7 +244,10 @@ class SearchViewSet(viewsets.GenericViewSet):
             "runs": SearchRunSerializer(runs, many=True).data,
             "next_auto": dict(zip(["market", "product", "buyer_type"], search.next_combo(config) or ())),
             "options": {"kinds": choices(ChannelKind), "owners": outreach_owner_options(),
-                        "run_statuses": choices(SearchRunStatus)},
+                        "run_statuses": choices(SearchRunStatus),
+                        "lookalike_dimensions": [{"value": key, "label": label}
+                                                 for key, (label, _) in search.LOOKALIKE_DIMENSIONS.items()],
+                        "lookalike_default": search.DEFAULT_DIMENSIONS},
         }
         response = Response({"data": data})
         response["ETag"] = etag_for_instance(config)
@@ -332,11 +348,37 @@ class SearchViewSet(viewsets.GenericViewSet):
         serializer = SearchRunCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        if SearchRun.objects.filter(status__in=search.OPEN_STATUSES, requested_by_employee=request.employee).count() >= 5:
-            raise ValidationError({"detail": ["你已经有 5 次搜索在排队，等搜完再加。"]})
+        self._check_queue(request)
         run = search.queue_search(market=data["market"], product=data["product"], buyer_type=data.get("buyer_type", ""),
                                   employee=request.employee)
         return Response({"data": SearchRunSerializer(run).data}, status=status.HTTP_201_CREATED)
+
+    def _check_queue(self, request):
+        if SearchRun.objects.filter(status__in=search.OPEN_STATUSES, requested_by_employee=request.employee).count() >= 5:
+            raise ValidationError({"detail": ["你已经有 5 次搜索在排队，等搜完再加。"]})
+
+    @extend_schema(request=LookalikeCreateSerializer)
+    @action(detail=False, methods=["post"], url_path="lookalike")
+    def create_lookalike(self, request):
+        serializer = LookalikeCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        self._check_queue(request)
+        run = search.queue_lookalike(seed_ids=data["seed_ids"], market=data.get("market", ""),
+                                     dimensions=data.get("dimensions"), employee=request.employee)
+        return Response({"data": SearchRunSerializer(run).data}, status=status.HTTP_201_CREATED)
+
+    @extend_schema(responses={(200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"): bytes})
+    @action(detail=False, methods=["get"], url_path=r"runs/(?P<run_id>[0-9a-fA-F-]{36})/download")
+    def download_run(self, request, run_id=None):
+        run = SearchRun.objects.filter(pk=run_id).first()
+        if run is None:
+            raise NotFound()
+        response = HttpResponse(search.export_run(run),
+                                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        name = f"搜索结果 {search.run_title(run)} {run.created_at:%Y-%m-%d}.xlsx"[:150]
+        response["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(name)}"
+        return response
 
     @action(detail=False, methods=["get"], url_path=r"runs/(?P<run_id>[0-9a-fA-F-]{36})")
     def retrieve_run(self, request, run_id=None):

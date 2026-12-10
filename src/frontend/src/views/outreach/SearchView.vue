@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Connection, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
+import { Connection, CopyDocument, Download, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import {
-  createSearchChannel, createSearchRun, deleteSearchChannel, fetchSearchPage, fetchSearchRun, outreachDate, outreachErrorMessage,
-  testSearchChannel, updateSearchChannel, updateSearchSettings,
+  createLookalikeRun, createSearchChannel, createSearchRun, deleteSearchChannel, downloadSearchRun, fetchLeadCompanies, fetchLeadCompany,
+  fetchSearchPage, fetchSearchRun, outreachDate, outreachErrorMessage, testSearchChannel, updateSearchChannel, updateSearchSettings,
 } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
-import type { SearchChannel, SearchChannelInput, SearchChannelKind, SearchPage, SearchRunDetail, SearchSettingsInput } from '@/types/outreach'
+import type { SearchChannel, SearchChannelInput, SearchChannelKind, SearchPage, SearchRun, SearchRunDetail, SearchSettingsInput } from '@/types/outreach'
 
 const authStore = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 const canView = computed(() => authStore.hasPermission('outreach.view_searchsettings'))
 const canEdit = computed(() => authStore.hasPermission('outreach.change_searchsettings'))
 const canRun = computed(() => authStore.hasPermission('outreach.add_searchrun'))
@@ -202,6 +205,54 @@ async function startSearch() {
   if (created) { searchVisible.value = false; await load(true) }
 }
 
+// ── 找同类 ──
+const similarVisible = ref(false)
+const similarForm = reactive<{ seed_ids: string[]; market: string; dimensions: string[] }>({ seed_ids: [], market: '', dimensions: [] })
+const seedOptions = ref<{ id: string; name: string; country_code: string }[]>([])
+const seedLoading = ref(false)
+
+async function searchSeeds(keyword: string) {
+  seedLoading.value = true
+  try {
+    const result = await fetchLeadCompanies({ q: keyword.trim(), page_size: 20 })
+    const chosen = seedOptions.value.filter(item => similarForm.seed_ids.includes(item.id))
+    seedOptions.value = [...chosen, ...result.data.filter(item => !similarForm.seed_ids.includes(item.id))
+      .map(item => ({ id: item.id, name: item.name, country_code: item.country_code }))]
+  } catch { /* 下拉搜不到就空着 */ } finally { seedLoading.value = false }
+}
+
+function openSimilar(seed?: { id: string; name: string; country_code: string }) {
+  Object.assign(similarForm, { seed_ids: seed ? [seed.id] : [], market: '', dimensions: [...(page.value?.options.lookalike_default || [])] })
+  seedOptions.value = seed ? [seed] : []
+  similarVisible.value = true
+}
+
+async function startSimilar() {
+  if (!similarForm.seed_ids.length) { ElMessage.warning('请选参考公司'); return }
+  if (!similarForm.dimensions.length) { ElMessage.warning('请选比较哪些方面'); return }
+  const created = await run('similar', () => createLookalikeRun({ ...similarForm, market: similarForm.market || undefined }), '已开始搜索')
+  if (created) { similarVisible.value = false; await load(true) }
+}
+
+async function openSimilarFromRoute() {
+  const id = typeof route.query.similar === 'string' ? route.query.similar : ''
+  if (!id) return
+  void router.replace({ query: { ...route.query, similar: undefined } })
+  try {
+    const company = await fetchLeadCompany(id)
+    openSimilar({ id: company.id, name: company.name, country_code: company.country_code })
+  } catch (error) { ElMessage.error(outreachErrorMessage(error)) }
+}
+
+function runTitle(item: SearchRun) {
+  if (item.kind === 'LOOKALIKE') return `找同类 · ${item.market} · ${item.seeds.map(seed => seed.name).join('、')}`
+  return [item.market, item.product, item.buyer_type].filter(Boolean).join(' · ')
+}
+
+async function download(item: SearchRun) {
+  await run(`download-${item.id}`, () => downloadSearchRun(item.id, `搜索结果 ${runTitle(item).replace(/[\\/:*?"<>|]/g, '')} ${item.created_at.slice(0, 10)}.xlsx`), '')
+}
+
 // ── 搜索结果 ──
 const detailVisible = ref(false)
 const detail = ref<SearchRunDetail | null>(null)
@@ -217,7 +268,11 @@ function money(value: string | null) {
   return value === null || value === undefined ? '—' : `$${Number(value).toFixed(2)}`
 }
 
-onMounted(() => { if (canView.value) void load() })
+onMounted(async () => {
+  if (!canView.value) return
+  await load()
+  if (canRun.value) void openSimilarFromRoute()
+})
 onBeforeUnmount(() => window.clearTimeout(timer))
 </script>
 
@@ -230,6 +285,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
           <div><h1>全球猎手</h1></div>
           <div class="heading-actions">
             <el-button v-if="canRun" type="primary" :icon="Search" :disabled="searchChannel?.state !== 'READY'" @click="openSearch">搜索</el-button>
+            <el-button v-if="canRun" :icon="CopyDocument" :disabled="searchChannel?.state !== 'READY'" @click="openSimilar()">找同类</el-button>
             <el-button :icon="Setting" @click="settingsOpen = true">搜索设置</el-button>
             <el-button v-if="canEdit" :icon="Connection" @click="channelsOpen = true">渠道</el-button>
             <el-button class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
@@ -264,7 +320,9 @@ onBeforeUnmount(() => window.clearTimeout(timer))
             <el-table-column label="时间" width="150"><template #default="{ row }">{{ outreachDate(row.created_at) }}</template></el-table-column>
             <el-table-column label="方式" width="70" prop="trigger_label" />
             <el-table-column label="市场" width="70" prop="market" />
-            <el-table-column label="品类" min-width="140" prop="product" />
+            <el-table-column label="品类" min-width="140">
+              <template #default="{ row }"><template v-if="row.kind === 'LOOKALIKE'"><span class="kind-tag">找同类</span>{{ row.seeds.map((seed: { name: string }) => seed.name).join('、') }}</template><template v-else>{{ row.product }}</template></template>
+            </el-table-column>
             <el-table-column label="买家类型" min-width="140" prop="buyer_type" />
             <el-table-column label="状态" width="110">
               <template #default="{ row }">
@@ -281,8 +339,11 @@ onBeforeUnmount(() => window.clearTimeout(timer))
             <el-table-column label="搜索次数" width="84" align="right" prop="search_calls" />
             <el-table-column label="花费" width="80" align="right"><template #default="{ row }">{{ money(row.cost_usd) }}</template></el-table-column>
             <el-table-column label="发起人" width="100" prop="requested_by_name" />
-            <el-table-column label="" width="70" fixed="right">
-              <template #default="{ row }"><el-button link type="primary" :disabled="row.status !== 'DONE'" @click="openRun(row.id)">查看</el-button></template>
+            <el-table-column label="" width="110" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" :disabled="row.status !== 'DONE'" @click="openRun(row.id)">查看</el-button>
+                <el-button link type="primary" :disabled="row.status !== 'DONE'" :loading="busy === `download-${row.id}`" @click="download(row)">下载</el-button>
+              </template>
             </el-table-column>
           </el-table>
         </div>
@@ -424,7 +485,34 @@ onBeforeUnmount(() => window.clearTimeout(timer))
         </template>
       </AppWindowDialog>
 
-      <AppWindowDialog v-model="detailVisible" :title="detail ? `搜索结果：${detail.market} · ${detail.product}${detail.buyer_type ? ' · ' + detail.buyer_type : ''}` : '搜索结果'" :width="1100">
+      <AppWindowDialog v-model="similarVisible" title="找同类" :width="560">
+        <el-form label-width="90px" class="similar-form" @submit.prevent>
+          <el-form-item label="参考公司">
+            <el-select v-model="similarForm.seed_ids" multiple filterable remote :multiple-limit="5" :remote-method="searchSeeds"
+                       :loading="seedLoading" placeholder="输入公司名或官网" class="wide" style="width: 100%" @focus="!seedOptions.length && searchSeeds('')">
+              <el-option v-for="item in seedOptions" :key="item.id" :label="item.name" :value="item.id">
+                <span>{{ item.name }}</span><span class="option-country">{{ item.country_code }}</span>
+              </el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="找哪国">
+            <el-select v-model="similarForm.market" filterable allow-create clearable default-first-option placeholder="同参考公司" style="width: 100%">
+              <el-option v-for="item in form.markets" :key="item" :label="item" :value="item" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="比较方面">
+            <el-checkbox-group v-model="similarForm.dimensions">
+              <el-checkbox v-for="item in page?.options.lookalike_dimensions || []" :key="item.value" :value="item.value">{{ item.label }}</el-checkbox>
+            </el-checkbox-group>
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button type="primary" :loading="busy === 'similar'" @click="startSimilar">开始搜索</el-button>
+          <el-button @click="similarVisible = false">取消</el-button>
+        </template>
+      </AppWindowDialog>
+
+      <AppWindowDialog v-model="detailVisible" :title="detail ? `搜索结果：${runTitle(detail)}` : '搜索结果'" :width="1100">
         <div v-loading="!detail" class="detail-body">
           <p v-if="detail?.notes" class="run-notes">{{ detail.notes }}</p>
           <el-table :data="detail?.candidates || []" row-key="id" max-height="560" empty-text="没有找到公司">
@@ -445,6 +533,10 @@ onBeforeUnmount(() => window.clearTimeout(timer))
             <el-table-column label="理由" min-width="240" prop="reason" show-overflow-tooltip />
           </el-table>
         </div>
+        <template v-if="detail" #footer>
+          <el-button :icon="Download" :loading="busy === `download-${detail.id}`" @click="download(detail)">下载 Excel</el-button>
+          <el-button @click="detailVisible = false">关闭</el-button>
+        </template>
       </AppWindowDialog>
     </template>
   </section>
@@ -477,6 +569,12 @@ onBeforeUnmount(() => window.clearTimeout(timer))
     a:hover { border-color: var(--erp-color-brand); } }
 }
 .unit { margin: 0 8px; font-size: 12px; color: var(--erp-color-text-secondary); }
+.kind-tag { margin-right: 6px; padding: 1px 6px; border-radius: 4px; font-size: 12px; color: var(--erp-color-brand); background: var(--el-color-primary-light-9); }
+.option-country { float: right; margin-left: 12px; font-size: 12px; color: var(--erp-color-text-secondary); }
+.similar-form {
+  :deep(.el-form-item .el-select.wide .el-select__wrapper.el-select__wrapper) { height: auto !important; min-height: 32px; padding-top: 3px; padding-bottom: 3px; }
+  :deep(.el-form-item__content:has(.wide)) { height: auto; line-height: normal; }
+}
 .run-notes { margin: 0 0 12px; font-size: 13px; line-height: 20px; color: var(--erp-color-text-secondary); }
 .dialog-section { .table-toolbar { display: flex; justify-content: flex-end; margin-bottom: 8px; } .wide { width: min(100%, 600px); }
   :deep(.el-form .el-form-item .el-select.wide .el-select__wrapper.el-select__wrapper) { height: auto !important; min-height: 32px; padding-top: 3px; padding-bottom: 3px; }

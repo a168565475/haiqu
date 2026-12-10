@@ -704,8 +704,18 @@ export interface SearchSettings {
 
 export type SearchSettingsInput = Partial<Omit<SearchSettings, 'updated_at'>>
 
+export interface SearchRunSeed {
+  id: string
+  name: string
+  domain: string
+  country_code: string
+}
+
 export interface SearchRun {
   id: string
+  kind: 'COMBO' | 'LOOKALIKE'
+  seeds: SearchRunSeed[]
+  dimensions: string[]
   status: 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED' | 'SKIPPED'
   status_label: string
   trigger: 'MANUAL' | 'AUTO'
@@ -749,7 +759,13 @@ export interface SearchPage {
   channels: SearchChannel[]
   runs: SearchRun[]
   next_auto: { market?: string; product?: string; buyer_type?: string }
-  options: { kinds: OutreachChoice[]; owners: OutreachChoice[]; run_statuses: OutreachChoice[] }
+  options: {
+    kinds: OutreachChoice[]
+    owners: OutreachChoice[]
+    run_statuses: OutreachChoice[]
+    lookalike_dimensions: OutreachChoice[]
+    lookalike_default: string[]
+  }
 }
 
 // ── 业务助手（M7-T1） ──

@@ -27,7 +27,7 @@ from .countries import country_code
 from .generation.service import kb_pages
 from .imports import _existing_index, loose_name
 from .models import (
-    CandidateResult, CompanyType, LeadCompany, LeadContact, SearchCandidate, SearchChannel, SearchRun,
+    CandidateResult, CompanyType, LeadCompany, LeadContact, SearchCandidate, SearchChannel, SearchKind, SearchRun,
     SearchRunStatus, SearchSettings, SearchTrigger,
 )
 from .normalization import email_domain, normalize_domain, normalize_email
@@ -170,7 +170,8 @@ def search_channel() -> SearchChannel:
 
 def _recent_combos(config: SearchSettings, now) -> set[tuple[str, str, str]]:
     since = now - timedelta(days=config.repeat_after_days)
-    runs = SearchRun.objects.filter(created_at__gte=since).exclude(status__in=[SearchRunStatus.FAILED, SearchRunStatus.SKIPPED])
+    runs = SearchRun.objects.filter(created_at__gte=since, kind=SearchKind.COMBO) \
+        .exclude(status__in=[SearchRunStatus.FAILED, SearchRunStatus.SKIPPED])
     return {(run.market, run.product.lower(), run.buyer_type.lower()) for run in runs}
 
 
@@ -200,6 +201,40 @@ def queue_search(*, market: str, product: str, buyer_type: str = "", employee=No
         raise ValidationError({"detail": [f"「{channel.name}」现在不能用：{reason or '没有启用'}。"]})
     return SearchRun.objects.create(channel=channel, market=market, product=product[:100], buyer_type=buyer_type[:100],
                                     trigger=trigger, requested_by_employee=employee)
+
+
+# 找同类：按哪些方面「像」
+LOOKALIKE_DIMENSIONS = {
+    "products": ("主营产品", "sell a similar product range"),
+    "company_type": ("企业类型", "are the same kind of business (importer / distributor / brand / retailer)"),
+    "channel": ("销售渠道", "sell through similar channels (online shop, physical stores, wholesale to retailers, marketplaces)"),
+    "size": ("公司规模", "are of a similar size"),
+    "positioning": ("价位和定位", "target a similar price level and customer group"),
+}
+DEFAULT_DIMENSIONS = ["products", "company_type", "channel"]
+MAX_SEEDS = 5
+
+
+def queue_lookalike(*, seed_ids: list, market: str = "", dimensions: list | None = None, employee=None) -> SearchRun:
+    """找同类企业：拿 1–5 家已有的线索公司当参考，在指定国家找相似的公司。"""
+    seeds = list(LeadCompany.objects.filter(pk__in=seed_ids, archived_at__isnull=True))
+    if not seeds:
+        raise ValidationError({"seed_ids": ["请选参考公司。"]})
+    if len(seeds) > MAX_SEEDS:
+        raise ValidationError({"seed_ids": [f"最多选 {MAX_SEEDS} 家参考公司。"]})
+    market = country_code(market or "") or (seeds[0].country_code if len({s.country_code for s in seeds}) == 1 else "")
+    if not market:
+        raise ValidationError({"market": ["请选要在哪个国家找。"]})
+    dimensions = [d for d in (dimensions or DEFAULT_DIMENSIONS) if d in LOOKALIKE_DIMENSIONS] or DEFAULT_DIMENSIONS
+    channel = search_channel()
+    state, reason = channel_state(channel)
+    if state != "READY":
+        raise ValidationError({"detail": [f"「{channel.name}」现在不能用：{reason or '没有启用'}。"]})
+    return SearchRun.objects.create(
+        channel=channel, kind=SearchKind.LOOKALIKE, market=market, requested_by_employee=employee,
+        seeds=[{"id": str(s.pk), "name": s.name, "domain": s.website_domain, "country_code": s.country_code} for s in seeds],
+        dimensions=dimensions,
+    )
 
 
 def schedule_auto(now=None) -> SearchRun | None:
@@ -235,16 +270,51 @@ def claim_next(now) -> SearchRun | None:
 
 # ── 执行 ──
 
+def _seed_text(run: SearchRun) -> tuple[str, list[str]]:
+    """参考公司的资料（名字、官网、国家、类型、产品、核验时看到的情况）。"""
+    ids = [seed.get("id") for seed in run.seeds]
+    companies = {str(c.pk): c for c in LeadCompany.objects.filter(pk__in=ids)}
+    lines, domains = [], []
+    for number, seed in enumerate(run.seeds, 1):
+        company = companies.get(seed.get("id"))
+        domain = (company.website_domain if company else seed.get("domain")) or ""
+        if domain:
+            domains.append(domain)
+        if company is None:
+            lines.append(f"{number}. {seed.get('name')} ({domain or 'no website'})")
+            continue
+        summary = (company.grade_reason or "")[:400]
+        lines.append(
+            f"{number}. {company.name} — website: {domain or 'unknown'}; country: {company.country_code or 'unknown'}; "
+            f"type: {company.get_company_type_display()}; products: {', '.join(company.product_categories or []) or 'unknown'}"
+            + (f"; notes: {summary}" if summary else ""))
+    return "\n".join(lines), domains
+
+
 def _prompt(run: SearchRun, config: SearchSettings) -> str:
     known = list(LeadCompany.objects.filter(country_code=run.market, archived_at__isnull=True)
                  .exclude(website_domain="").values_list("website_domain", flat=True)[:80])
     names = [rule for rule in config.exclude_domains if rule and "." not in rule]
     kb_text, _, _ = kb_pages(list(getattr(settings, "OUTREACH_KB_SEARCH_PAGES", [])))
-    lines = [
-        f"Find up to {config.companies_per_search} companies in country {run.market} "
-        f"that are {run.buyer_type or 'B2B buyers'} selling {run.product} or closely related outdoor / camping / garden products.",
-        "Search in the local language of that country as well as English.",
-    ]
+    if run.kind == SearchKind.LOOKALIKE:
+        seeds, seed_domains = _seed_text(run)
+        wanted = "; ".join(LOOKALIKE_DIMENSIONS[d][1] for d in run.dimensions if d in LOOKALIKE_DIMENSIONS)
+        lines = [
+            f"Find up to {config.companies_per_search} companies in country {run.market} that are similar to these reference customers of ours:",
+            seeds,
+            f"Similar means they {wanted}.",
+            "First look at the reference companies' own websites to understand what they sell and how, then search for look-alikes "
+            "(competitors, peers, companies listed alongside them at trade fairs, in associations or on retailer lists).",
+            "Search in the local language of that country as well as English.",
+            "Do not return the reference companies themselves" + (": " + ", ".join(seed_domains) if seed_domains else "."),
+            "reason_zh: say which reference company each one resembles and why.",
+        ]
+    else:
+        lines = [
+            f"Find up to {config.companies_per_search} companies in country {run.market} "
+            f"that are {run.buyer_type or 'B2B buyers'} selling {run.product} or closely related outdoor / camping / garden products.",
+            "Search in the local language of that country as well as English.",
+        ]
     if names:
         lines.append("Do not return these brands or chains: " + ", ".join(names))
     if known:
@@ -294,7 +364,7 @@ def execute(run: SearchRun, *, llm=None, now=None) -> SearchRun:
                                             config, channel)
         run.status, run.finished_at, run.search_calls, run.counts = SearchRunStatus.DONE, timezone.now(), calls, counts
         run.cost_usd = log.cost_usd if log else None
-        run.notes = str(response.data.get("notes_zh") or "")[:2000]
+        run.notes = clean_reason(str(response.data.get("notes_zh") or ""))[:2000]
         run.save(update_fields=["status", "finished_at", "search_calls", "counts", "cost_usd", "notes", "updated_at"])
         channel.last_ok_at, channel.last_error = timezone.now(), ""
         channel.save(update_fields=["last_ok_at", "last_error", "updated_at"])
@@ -309,6 +379,65 @@ CITATION = re.compile(r"\s*\(?\[[^\]]*\]\(https?://[^)\s]*\)\)?")
 def clean_reason(text: str) -> str:
     """去掉模型在理由里加的引用链接，例如 ([reimo.com](https://...?utm_source=openai))。"""
     return " ".join(CITATION.sub("", text).split())
+
+
+EXPORT_HEADERS = ["公司", "官网", "国家", "企业类型", "主营产品", "搜索结果", "分级", "核验", "公开邮箱",
+                  "联系人", "职位", "联系人邮箱", "邮箱状态", "领英", "搜到的理由"]
+
+
+def export_run(run: SearchRun) -> bytes:
+    """搜索结果下载成 Excel：一家公司一行，有几个联系人就多几行（公司信息只写在第一行）。"""
+    import io
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "搜索结果"
+    sheet.append(EXPORT_HEADERS)
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+    candidates = run.candidates.select_related("company").order_by("created_at")
+    contacts: dict = {}
+    for contact in LeadContact.objects.filter(company_id__in=[c.company_id for c in candidates if c.company_id]) \
+            .order_by("-is_decision_maker", "created_at"):
+        contacts.setdefault(contact.company_id, []).append(contact)
+    for candidate in candidates:
+        company = candidate.company
+        base = [candidate.name, candidate.website, candidate.country_code,
+                company.get_company_type_display() if company else candidate.get_company_type_display(),
+                "、".join(candidate.products), candidate.get_result_display(),
+                company.get_grade_display() if company and company.grade else "",
+                company.get_verify_status_display() if company and company.verify_status else "",
+                candidate.public_email]
+        people = contacts.get(candidate.company_id, []) if company else []
+        if not people:
+            sheet.append(base + ["", "", "", "", "", candidate.reason])
+        for index, person in enumerate(people):
+            row = base if index == 0 else [""] * len(base)
+            sheet.append(row + [person.full_name, person.title, person.email, person.get_email_status_display(),
+                                person.linkedin_url, candidate.reason if index == 0 else ""])
+    for column, width in zip("ABCDEFGHIJKLMNO", (28, 30, 6, 10, 30, 8, 6, 8, 28, 20, 24, 30, 10, 36, 60)):
+        sheet.column_dimensions[column].width = width
+    for row in sheet.iter_rows(min_row=2, min_col=15, max_col=15):
+        row[0].alignment = Alignment(wrap_text=True, vertical="top")
+    sheet.freeze_panes = "A2"
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def run_title(run: SearchRun) -> str:
+    if run.kind == SearchKind.LOOKALIKE:
+        return f"找同类 {run.market} " + "、".join(seed.get("name", "") for seed in run.seeds)
+    return " ".join(part for part in (run.market, run.product, run.buyer_type) if part)
+
+
+def _company_note(run: SearchRun) -> str:
+    if run.kind == SearchKind.LOOKALIKE:
+        return f"找同类：参考 {'、'.join(seed.get('name', '') for seed in run.seeds)} / {run.market}"[:500]
+    return f"自动搜索：{run.product} / {run.buyer_type or '-'} / {run.market}"
 
 
 def _store_candidates(run, companies, sources, config, channel) -> tuple[dict, list]:
@@ -332,6 +461,9 @@ def _store_candidates(run, companies, sources, config, channel) -> tuple[dict, l
             candidate.result = CandidateResult.INVALID
         elif domain in seen:
             continue
+        elif domain in {seed.get("domain") for seed in run.seeds}:
+            candidate.result = CandidateResult.DUPLICATE
+            candidate.company = by_domain.get(domain)
         elif excluded(domain, config.exclude_domains):
             candidate.result = CandidateResult.EXCLUDED
         elif not _seen(domain, sources):
@@ -345,7 +477,7 @@ def _store_candidates(run, companies, sources, config, channel) -> tuple[dict, l
                 product_categories=products, owner_employee=run.requested_by_employee or config.owner_employee,
                 source_system="search",
                 external_id=f"search:{run.pk}:{domain}"[:150], source_channel=channel,
-                notes=f"自动搜索：{run.product} / {run.buyer_type or '-'} / {run.market}" + (f"\n{reason}" if reason else ""),
+                notes=_company_note(run) + (f"\n{reason}" if reason else ""),
             )
             by_domain[domain] = company
             candidate.result, candidate.company = CandidateResult.CREATED, company

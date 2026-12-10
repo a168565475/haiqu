@@ -584,12 +584,21 @@ class SearchTrigger(models.TextChoices):
     AUTO = "AUTO", "自动"
 
 
+class SearchKind(models.TextChoices):
+    COMBO = "COMBO", "按品类"
+    LOOKALIKE = "LOOKALIKE", "找同类"
+
+
 class SearchRun(TimeStampedModel):
     channel = models.ForeignKey(SearchChannel, on_delete=models.PROTECT, related_name="runs")
+    kind = models.CharField(max_length=10, choices=SearchKind.choices, default=SearchKind.COMBO)
+    # 找同类：参考的线索公司 [{id, name, domain, country_code}]，和比较的维度
+    seeds = models.JSONField(default=list, blank=True)
+    dimensions = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=10, choices=SearchRunStatus.choices, default=SearchRunStatus.QUEUED)
     trigger = models.CharField(max_length=10, choices=SearchTrigger.choices, default=SearchTrigger.MANUAL)
     market = models.CharField(max_length=2, validators=[country_code_validator])
-    product = models.CharField(max_length=100)
+    product = models.CharField(max_length=100, blank=True)
     buyer_type = models.CharField(max_length=100, blank=True)
     requested_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",

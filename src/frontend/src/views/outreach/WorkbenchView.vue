@@ -123,7 +123,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
             </span>
           </button>
 
-          <button class="glass tile tile--leads" @click="go('outreach-companies', { grade: 'A,B', developed: 'false' })">
+          <button class="glass tile tile--leads" @click="go('outreach-companies', { grade: 'A,B', developed: 'false', ordering: 'score' })">
             <span class="tile-label">A/B 客户未开发</span>
             <strong class="tile-number">{{ data.leads.total }}</strong>
             <span class="tile-foot">
@@ -177,7 +177,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
             <section class="glass panel">
               <header class="panel-head">
                 <h2>待开发的 A/B 客户</h2>
-                <el-button link type="primary" @click="go('outreach-companies', { grade: 'A,B', developed: 'false' })">全部</el-button>
+                <el-button link type="primary" @click="go('outreach-companies', { grade: 'A,B', developed: 'false', ordering: 'score' })">全部</el-button>
               </header>
               <ul v-if="data.leads.items.length" class="rows">
                 <li v-for="item in data.leads.items" :key="item.id" class="row">
@@ -185,6 +185,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
                   <div class="row-body">
                     <div class="row-title">
                       <strong>{{ item.name }}</strong>
+                      <span v-if="item.score !== null" class="pill pill--score">{{ item.score }}/{{ item.score_max }} 分</span>
                       <span class="row-time">{{ [item.country_code, item.website_domain].filter(Boolean).join(' · ') }}</span>
                     </div>
                     <p class="row-text">{{ item.grade_reason.replace(/\s*\[E\d+\]/g, '') }}</p>
@@ -334,6 +335,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
 .pill--bad { background: color-mix(in srgb, var(--el-color-danger) 14%, transparent); color: var(--el-color-danger); }
 .pill--a { background: color-mix(in srgb, #2b8a3e 15%, transparent); color: #2b8a3e; font-weight: 600; }
 .pill--b { background: color-mix(in srgb, #1971c2 13%, transparent); color: #1971c2; }
+.pill--score { background: var(--erp-color-subtle); color: var(--erp-color-text-primary); font-weight: 600; }
 
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
 .col-main, .col-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }

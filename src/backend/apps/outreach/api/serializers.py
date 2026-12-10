@@ -56,7 +56,7 @@ class LeadCompanyListSerializer(serializers.ModelSerializer):
         fields = [
             "id", "name", "website_url", "website_domain", "country_code", "company_type", "company_type_label",
             "grade", "grade_label", "status", "status_label", "owner", "contact_count", "created_at",
-            "grade_source", "verify_status", "verify_status_label", "verify_error", "verified_at", "import_batch_id",
+            "grade_source", "verify_status", "verify_status_label", "verify_error", "verified_at", "import_batch_id", "score", "score_max",
             "import_file_name", "source_channel_name",
         ]
 

@@ -24,7 +24,7 @@ const canChange = computed(() => authStore.hasPermission('outreach.change_leadco
 const canAssist = computed(() => authStore.hasPermission('outreach.add_assistantthread'))
 const list = useOutreachList(fetchLeadCompanies, {
   q: '', grade: '', status: '', country_code: '', verify_status: '', owner: '', company_type: '', import_batch: '', source_channel: '',
-  developed: '',
+  developed: '', ordering: '',
 })
 list.applyQuery(route.query)
 const { rows, total, page, pageSize, loading, errorMessage, filters } = list
@@ -256,6 +256,7 @@ onMounted(async () => {
           <el-select v-model="filters.owner" clearable filterable placeholder="负责人：全部"><el-option label="我负责的" value="me" /><el-option label="没有负责人" value="none" /><el-option v-for="item in options?.owners" :key="item.value" :label="item.label" :value="item.value" /></el-select>
           <el-select v-model="filters.source_channel" clearable placeholder="来源：全部"><el-option v-for="item in options?.source_channels" :key="item.value" :label="item.label" :value="item.value" /></el-select>
           <el-input v-model="filters.country_code" class="country" clearable maxlength="2" placeholder="国家代码，如 DE" @keyup.enter="list.search" />
+          <el-select v-model="filters.ordering" placeholder="排序：最新"><el-option label="排序：最新" value="" /><el-option label="排序：评分高到低" value="score" /></el-select>
           <el-tag v-if="filters.developed === 'false'" closable @close="filters.developed = ''; list.search()">未写开发信</el-tag>
           <el-tag v-if="filters.import_batch" closable @close="clearImportFilter">导入：{{ importFileName || '指定批次' }}</el-tag>
           <div class="erp-list-filter-actions"><el-button class="erp-button-motion" @click="resetFilters">重置</el-button><el-button class="erp-button-motion" type="primary" @click="list.search">查询</el-button></div>
@@ -288,6 +289,12 @@ onMounted(async () => {
               <template #default="{ row }">
                 <el-tag v-if="row.grade" size="small" :type="gradeTag(row.grade)">{{ row.grade_label }}</el-tag><span v-else class="muted">—</span>
                 <span v-if="row.grade_source === 'MANUAL'" class="manual">人工</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="评分" width="96" align="right">
+              <template #default="{ row }">
+                <span v-if="row.score !== null" class="score-cell"><strong>{{ row.score }}</strong><small>/{{ row.score_max }}</small></span>
+                <span v-else class="muted">—</span>
               </template>
             </el-table-column>
             <el-table-column label="核验" width="100">
@@ -354,6 +361,21 @@ onMounted(async () => {
               </el-descriptions-item>
             </el-descriptions>
             <p v-else class="muted">未核验</p>
+            <template v-if="detail.verify_result?.score">
+              <h3 class="section-title">
+                评分
+                <span class="score-head"><strong>{{ detail.verify_result.score.total }}</strong> / {{ detail.verify_result.score.assessed_max }}
+                  <el-tag v-if="detail.verify_result.score.band" size="small" effect="plain">{{ detail.verify_result.score.band }}</el-tag></span>
+              </h3>
+              <div class="score-dims">
+                <div v-for="dim in detail.verify_result.score.dims" :key="dim.key" class="score-dim" :class="{ unknown: dim.points === null }">
+                  <span class="dim-label">{{ dim.label }}</span>
+                  <span class="dim-bar"><i :style="{ width: dim.points === null ? '0%' : `${(dim.points / dim.weight) * 100}%` }" /></span>
+                  <span class="dim-points">{{ dim.points === null ? (dim.key === 'credit' ? '待补充' : '证据不足') : dim.points }}<small>/{{ dim.weight }}</small></span>
+                  <span class="dim-reason">{{ dim.reason }}<span v-for="ref in dim.evidence_ids" :key="ref" class="ref">{{ ref }}</span></span>
+                </div>
+              </div>
+            </template>
             <h3 class="section-title">联系人</h3>
             <el-table :data="detail.contacts" empty-text="还没有联系人" size="small">
               <el-table-column label="姓名" prop="full_name" min-width="100" />
@@ -450,4 +472,13 @@ onMounted(async () => {
 .page-line .ref { color: var(--erp-color-text-secondary); font-size: 12px; }
 .generic { margin-left: 4px; }
 .verify-desc :deep(.el-descriptions__label) { width: 84px; white-space: nowrap; }
+.score-cell { strong { font-size: 14px; } small { color: var(--erp-color-text-muted); } }
+.score-head { margin-left: 10px; font-size: 13px; font-weight: 400; strong { font-size: 18px; } .el-tag { margin-left: 6px; } }
+.score-dims { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.score-dim { display: grid; grid-template-columns: 120px 120px 64px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 13px; }
+.score-dim.unknown { color: var(--erp-color-text-muted); }
+.dim-bar { height: 6px; border-radius: 999px; background: var(--erp-color-subtle); overflow: hidden; i { display: block; height: 100%; border-radius: 999px; background: var(--erp-color-brand); } }
+.dim-points { text-align: right; font-weight: 600; small { color: var(--erp-color-text-muted); font-weight: 400; } }
+.score-dim.unknown .dim-points { font-weight: 400; font-size: 12px; }
+.dim-reason { color: var(--erp-color-text-secondary); font-size: 12px; line-height: 18px; .ref { margin-left: 4px; } }
 </style>

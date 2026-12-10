@@ -40,6 +40,8 @@ export interface LeadCompany {
   contact_count: number
   created_at: string
   grade_source: string
+  score: number | null
+  score_max: number | null
   verify_status: string
   verify_status_label: string
   verify_error: string
@@ -67,6 +69,23 @@ export interface VerifyResult {
   pages?: VerifyPage[]
   fetch_error?: string
   fetch_error_text?: string
+  score?: CompanyScore
+}
+
+export interface CompanyScoreDim {
+  key: string
+  label: string
+  weight: number
+  points: number | null
+  reason: string
+  evidence_ids: string[]
+}
+
+export interface CompanyScore {
+  total: number
+  assessed_max: number
+  band: string
+  dims: CompanyScoreDim[]
 }
 
 export interface LeadCompanyDetail extends LeadCompany {
@@ -834,7 +853,10 @@ export interface WorkbenchSummary {
     b: number
     new_this_week: number
     ungraded: number
-    items: { id: string; name: string; country_code: string; grade: string; grade_reason: string; website_domain: string }[]
+    items: {
+      id: string; name: string; country_code: string; grade: string; grade_reason: string; website_domain: string
+      score: number | null; score_max: number | null
+    }[]
   }
   sending: {
     sent_today: number

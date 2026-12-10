@@ -131,7 +131,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             status=query.get("status", ""), country_code=query.get("country_code", ""),
             verify_status=query.get("verify_status", ""), import_batch=query.get("import_batch", ""),
             owner=owner, company_type=query.get("company_type", ""), source_channel=query.get("source_channel", ""),
-            developed=query.get("developed", ""),
+            developed=query.get("developed", ""), ordering=query.get("ordering", ""),
         )
 
     def _company_detail(self, company):

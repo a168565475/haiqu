@@ -1,5 +1,5 @@
 """获客模块查询。"""
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, F, OuterRef, Q
 
 from apps.mailer.models import OutboundMessage, Suppression
 
@@ -7,7 +7,7 @@ from .models import LeadCompany, Sequence
 
 
 def lead_companies(*, keyword="", grade="", status="", country_code="", include_archived=False, verify_status="",
-                   import_batch="", owner="", company_type="", source_channel="", developed=""):
+                   import_batch="", owner="", company_type="", source_channel="", developed="", ordering=""):
     queryset = LeadCompany.objects.select_related("owner_employee", "import_batch", "source_channel").annotate(
         contact_count=Count("contacts", filter=Q(contacts__archived_at__isnull=True), distinct=True))
     if not include_archived:
@@ -41,6 +41,8 @@ def lead_companies(*, keyword="", grade="", status="", country_code="", include_
     if developed in ("true", "false"):
         has_sequence = Sequence.objects.filter(contact__company=OuterRef("pk"))
         queryset = queryset.filter(Exists(has_sequence)) if developed == "true" else queryset.exclude(Exists(has_sequence))
+    if ordering == "score":
+        return queryset.order_by(F("score").desc(nulls_last=True), "-created_at")
     return queryset.order_by("-created_at")
 
 

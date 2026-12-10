@@ -104,6 +104,9 @@ class LeadCompany(ArchivableModel):
     verified_at = models.DateTimeField(null=True, blank=True)
     verify_error = models.CharField(max_length=300, blank=True)
     verify_result = models.JSONField(default=dict, blank=True)
+    # 100 分评分（M7-T4）：有证据的维度得分之和、这些维度的满分之和；明细在 verify_result["score"]。
+    score = models.PositiveSmallIntegerField(null=True, blank=True)
+    score_max = models.PositiveSmallIntegerField(null=True, blank=True)
 
     class Meta:
         db_table = "outreach_lead_company"

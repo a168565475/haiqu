@@ -1,7 +1,7 @@
 """今日工作台（M7-T2）：业务员一打开就知道今天先做什么。主管（能审核所有人开发信）看全部，业务员看自己的。"""
 from datetime import datetime, time, timedelta
 
-from django.db.models import Count, Exists, OuterRef, Q, Sum
+from django.db.models import Count, Exists, F, OuterRef, Q, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
@@ -58,7 +58,7 @@ def _review(sequences):
 def _leads(companies, now):
     has_sequence = Sequence.objects.filter(contact__company=OuterRef("pk"))
     fresh = companies.filter(grade__in=[LeadGrade.A, LeadGrade.B]).exclude(Exists(has_sequence))
-    items = fresh.order_by("grade", "-verified_at", "-created_at")[:LIST_SIZE]
+    items = fresh.order_by("grade", F("score").desc(nulls_last=True), "-verified_at", "-created_at")[:LIST_SIZE]
     week = now - timedelta(days=7)
     return {
         "total": fresh.count(),
@@ -69,6 +69,7 @@ def _leads(companies, now):
         "items": [{
             "id": str(item.pk), "name": item.name, "country_code": item.country_code, "grade": item.grade,
             "grade_reason": item.grade_reason[:140], "website_domain": item.website_domain,
+            "score": item.score, "score_max": item.score_max,
         } for item in items],
     }
 

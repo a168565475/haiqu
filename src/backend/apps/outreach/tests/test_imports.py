@@ -16,7 +16,7 @@ from rest_framework.test import APIClient, APITestCase
 from apps.ai_gateway.llm.fake import FakeLLMClient
 from apps.mailer.models import Suppression
 from apps.organizations.models import Employee
-from apps.outreach import emailcheck, generation_queue, imports, verification
+from apps.outreach import emailcheck, generation_queue, imports, scoring, verification
 from apps.outreach.countries import country_code
 from apps.outreach.models import Evidence, LeadCompany, LeadContact, Sequence
 from apps.outreach.providers.base import ProviderError
@@ -265,7 +265,11 @@ SITE = {
 }
 VERDICT = {"website_matches_company": "yes", "sells_outdoor_furniture": "yes", "company_type": "RETAILER",
            "product_categories": ["bistro sets", "loungers"], "scale_signals": ["42 stores"], "suggested_grade": "A",
-           "reason_zh": "卖户外家具，42 家店 [E1]。", "evidence_ids": ["E1", "E9"]}
+           "reason_zh": "卖户外家具，42 家店 [E1]。", "evidence_ids": ["E1", "E9"],
+           "scores": {key: {"points": 0, "evidence_ids": [], "reason_zh": "官网没有相关证据"} for key in scoring.AI_KEYS}
+           | {"product_match": {"points": 18, "evidence_ids": ["E1"], "reason_zh": "卖休闲椅 [E1]"},
+              "purchase_potential": {"points": 40, "evidence_ids": ["E2"], "reason_zh": "42 家店"},
+              "margin": {"points": 7, "evidence_ids": ["E9"], "reason_zh": "引用了不存在的证据"}}}
 
 
 @override_settings(OUTREACH_ENVIRONMENT="development")
@@ -286,6 +290,20 @@ class VerificationTests(Base, TestCase):
                          ("A", "AI", "RETAILER", "DONE"))
         self.assertEqual(company.product_categories, ["bistro sets", "loungers"])
         self.assertEqual(company.verify_result["evidence_ids"], ["E1"])  # 不存在的 E9 去掉
+        score = company.verify_result["score"]
+        dims = {dim["key"]: dim["points"] for dim in score["dims"]}
+        self.assertEqual(dims["product_match"], 18)
+        self.assertEqual(dims["purchase_potential"], 15)  # 超过满分的截到 15
+        self.assertIsNone(dims["margin"])  # 证据编号不存在 → 证据不足
+        self.assertIsNone(dims["repeat"])
+        self.assertIsNone(dims["credit"])  # 官网看不出，待补充
+        self.assertIsNone(dims["decision_maker"])  # 只有通用邮箱
+        self.assertEqual(dims["strategic_market"], 5 if self.company.country_code in scoring.STRATEGIC_MARKETS else 0)
+        self.assertEqual((company.score, company.score_max), (score["total"], score["assessed_max"]))
+        self.assertEqual(score["total"], 18 + 15 + dims["strategic_market"])
+        self.assertEqual(score["assessed_max"], 20 + 15 + 5)
+        self.assertEqual(score["band"], "")  # 已评满分不到 70，不下等级
+        self.assertNotIn("ai_scores", company.verify_result)
         self.assertEqual([p["url"] for p in company.verify_result["pages"]],
                          ["https://shop.test", "https://shop.test/about-us", "https://shop.test/outdoor-furniture"])
         self.assertEqual(Evidence.objects.filter(company=company, source_type="WEBSITE").count(), 3)
@@ -426,3 +444,18 @@ class LeadApiTests(APITestCase):
         self.assertEqual(company.owner_employee, other_owner)
         filtered = self.client.get(f"{BASE}/companies/", {"owner": "me"}).data["data"]
         self.assertEqual(filtered, [])
+
+
+class ScoringTests(TestCase):
+    def test_band_and_decision_maker(self):
+        self.assertEqual(scoring.band(70, 85), "A1/A2 重点开发")
+        self.assertEqual(scoring.band(40, 85), "低优先级")
+        self.assertEqual(scoring.band(60, 60), "")
+        company = LeadCompany.objects.create(name="Score GmbH", country_code="FR")
+        LeadContact.objects.create(company=company, full_name="Marie Dupont", title="Acheteuse", email="marie@score.test")
+        result = scoring.compute(company, None, set())
+        dims = {dim["key"]: dim for dim in result["dims"]}
+        self.assertEqual(dims["decision_maker"]["points"], 5)
+        self.assertEqual(dims["strategic_market"]["points"], 0)
+        self.assertEqual((result["total"], result["assessed_max"]), (5, 10))
+        self.assertEqual(sum(item.weight for item in scoring.DIMENSIONS), 100)

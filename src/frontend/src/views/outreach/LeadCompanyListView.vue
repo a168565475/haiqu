@@ -306,7 +306,7 @@ onMounted(async () => {
             </el-table-column>
             <el-table-column label="状态" min-width="100" prop="status_label" />
             <el-table-column label="联系人" width="80" align="right" prop="contact_count" />
-            <el-table-column label="来源" min-width="100"><template #default="{ row }">{{ row.source_channel_name || '—' }}</template></el-table-column>
+            <el-table-column label="来源" min-width="130" show-overflow-tooltip><template #default="{ row }">{{ row.source_channel_name || '—' }}</template></el-table-column>
             <el-table-column label="负责人" min-width="100"><template #default="{ row }">{{ row.owner?.display_name || '—' }}</template></el-table-column>
             <el-table-column label="创建时间" min-width="170"><template #default="{ row }">{{ outreachDate(row.created_at) }}</template></el-table-column>
           </el-table>
@@ -466,7 +466,7 @@ onMounted(async () => {
 .muted { color: var(--erp-color-text-secondary); }
 .section-title { display: flex; align-items: center; justify-content: space-between; }
 .title-actions { display: flex; gap: 6px; font-weight: normal; }
-.verify-warn { color: var(--el-color-danger); }
+.verify-warn { color: #b45309; border-bottom: 1px dashed currentColor; cursor: help; }
 .pre { white-space: pre-wrap; }
 .page-line { display: flex; gap: 8px; line-height: 1.8; }
 .page-line .ref { color: var(--erp-color-text-secondary); font-size: 12px; }

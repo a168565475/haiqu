@@ -115,6 +115,7 @@ class SearchFlowTests(Base, TestCase):
         self.assertEqual((garten.website_url, garten.country_code, garten.company_type, garten.source_channel, garten.source_system),
                          ("https://gartenwelt.de/", "DE", "IMPORTER", self.channel, "search"))
         self.assertEqual(garten.verify_status, VerifyStatus.PENDING)  # 入库后排队核验
+        self.assertEqual(garten.owner_employee, self.employee)  # 手动搜索：新公司归发起人
         self.assertEqual(garten.contacts.get().email, "einkauf@gartenwelt.de")
         self.assertFalse(LeadContact.objects.filter(email__icontains="gmail").exists())  # 不是对方域名的邮箱不要
         self.assertFalse(LeadContact.objects.filter(company__website_domain="blocked-shop.de").exists())

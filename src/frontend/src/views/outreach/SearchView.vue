@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { ArrowDown, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import {
@@ -22,6 +22,7 @@ const page = ref<SearchPage | null>(null)
 const etag = ref<string | null>(null)
 const busy = ref('')
 let timer: number | undefined
+const settingsOpen = ref(false)
 
 const form = reactive<Required<Omit<SearchSettingsInput, 'owner_id'>> & { owner_id: string | null }>({
   markets: [], products: [], buyer_types: [], exclude_domains: [], companies_per_search: 10, auto_enabled: false,
@@ -209,6 +210,9 @@ onBeforeUnmount(() => window.clearTimeout(timer))
           <div><h1>客户搜索</h1></div>
           <div class="heading-actions">
             <el-button v-if="canRun" type="primary" :icon="Search" :disabled="searchChannel?.state !== 'READY'" @click="openSearch">搜索</el-button>
+            <el-button v-if="canEdit" :icon="Setting" :class="['settings-toggle', { open: settingsOpen }]" @click="settingsOpen = !settingsOpen">
+              设置<el-icon class="chevron"><ArrowDown /></el-icon>
+            </el-button>
             <el-button class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
           </div>
         </header>
@@ -216,6 +220,25 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 
       <el-alert v-if="errorMessage" :title="errorMessage" type="error" show-icon :closable="false"><template #default><el-button link type="primary" @click="load()">重试</el-button></template></el-alert>
 
+      <section v-if="page" class="summary-strip erp-list-data">
+        <div class="summary-item">
+          <span class="summary-label">自动搜索</span>
+          <strong :class="['dot', searchChannel?.state === 'READY' ? 'dot--ok' : 'dot--off']">{{ STATE[searchChannel?.state || '']?.label || '未就绪' }}</strong>
+        </div>
+        <div v-if="searchChannel" class="summary-item">
+          <span class="summary-label">今天</span>
+          <strong>{{ searchChannel.usage.today }}<small> / {{ searchChannel.daily_limit || '不限' }}</small></strong>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">下一次</span>
+          <strong>{{ form.auto_enabled ? nextAuto : '未开启' }}</strong>
+        </div>
+        <div v-if="linkChannels.length" class="summary-links">
+          <a v-for="channel in linkChannels" :key="channel.id" :href="channel.url" target="_blank" rel="noopener noreferrer">{{ channel.name }} ↗</a>
+        </div>
+      </section>
+
+      <div v-if="canEdit" v-show="settingsOpen" class="settings-area">
       <section v-loading="loading" class="table-card erp-list-data">
         <div class="table-toolbar erp-list-toolbar">
           <span>渠道</span>
@@ -270,9 +293,6 @@ onBeforeUnmount(() => window.clearTimeout(timer))
             </el-table-column>
           </el-table>
         </div>
-        <div v-if="linkChannels.length" class="link-row">
-          <a v-for="channel in linkChannels" :key="channel.id" :href="channel.url" target="_blank" rel="noopener noreferrer">{{ channel.name }} ↗</a>
-        </div>
       </section>
 
       <section class="erp-list-data panel">
@@ -284,7 +304,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
           <el-form-item label="排除"><el-select v-model="form.exclude_domains" multiple filterable allow-create default-first-option collapse-tags :max-collapse-tags="30" class="wide" /></el-form-item>
           <el-form-item label="每次找几家"><el-input-number v-model="form.companies_per_search" :min="1" :max="20" /></el-form-item>
           <el-form-item label="同一组合不重复搜"><el-input-number v-model="form.repeat_after_days" :min="1" :max="365" /><span class="unit">天内</span></el-form-item>
-          <el-form-item label="新公司负责人">
+          <el-form-item label="自动搜索的负责人">
             <el-select v-model="form.owner_id" clearable filterable placeholder="没有负责人" style="width: 220px">
               <el-option v-for="item in page?.options.owners || []" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
@@ -297,9 +317,10 @@ onBeforeUnmount(() => window.clearTimeout(timer))
           <el-form-item v-if="canEdit"><el-button type="primary" :loading="busy === 'settings'" :disabled="!dirty" @click="saveSettings">保存</el-button></el-form-item>
         </el-form>
       </section>
+      </div>
 
       <section class="table-card erp-list-data">
-        <div class="table-toolbar erp-list-toolbar"><span>搜索记录</span></div>
+        <div class="table-toolbar erp-list-toolbar"><h2>搜索记录</h2></div>
         <div class="erp-list-table-frame">
           <el-table :data="page?.runs || []" row-key="id" empty-text="还没有搜索过">
             <el-table-column label="时间" width="150"><template #default="{ row }">{{ outreachDate(row.created_at) }}</template></el-table-column>
@@ -416,7 +437,20 @@ onBeforeUnmount(() => window.clearTimeout(timer))
   .muted { font-size: 12px; color: var(--erp-color-text-secondary); }
   .state-reason { margin-left: 6px; font-size: 12px; color: var(--erp-color-text-secondary); }
   .error-mark { margin-left: 6px; font-size: 12px; color: var(--el-color-danger); cursor: default; }
-  .link-row { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 12px 2px; font-size: 13px; }
+  .settings-area { display: flex; flex-direction: column; gap: 14px; }
+  .settings-toggle .chevron { margin-left: 4px; transition: transform .2s; }
+  .settings-toggle.open .chevron { transform: rotate(180deg); }
+  .table-toolbar h2 { margin: 0; font-size: 16px; }
+  .summary-strip.erp-list-data { display: flex; flex: none; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 12px 36px; min-height: 0; padding: 14px 18px; }
+  .summary-item { display: flex; flex-direction: column; gap: 2px; }
+  .summary-label { font-size: 12px; color: var(--erp-color-text-secondary); }
+  .summary-item strong { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--el-text-color-primary); small { font-weight: 400; color: var(--erp-color-text-muted); } }
+  .dot::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; }
+  .dot--ok::before { background: #2b8a3e; }
+  .dot--off::before { background: #adb5bd; }
+  .summary-links { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto;
+    a { padding: 4px 12px; border: 1px solid var(--erp-color-border-subtle); border-radius: 999px; font-size: 13px; text-decoration: none; color: var(--erp-color-brand); }
+    a:hover { border-color: var(--erp-color-brand); } }
 }
 .unit { margin: 0 8px; font-size: 12px; color: var(--erp-color-text-secondary); }
 .run-notes { margin: 0 0 12px; font-size: 13px; line-height: 20px; color: var(--erp-color-text-secondary); }

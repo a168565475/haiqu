@@ -334,7 +334,8 @@ def _store_candidates(run, companies, sources, config, channel) -> tuple[dict, l
         else:
             company = LeadCompany.objects.create(
                 name=name, website_url=candidate.website, country_code=country, company_type=company_type,
-                product_categories=products, owner_employee=config.owner_employee, source_system="search",
+                product_categories=products, owner_employee=run.requested_by_employee or config.owner_employee,
+                source_system="search",
                 external_id=f"search:{run.pk}:{domain}"[:150], source_channel=channel,
                 notes=f"自动搜索：{run.product} / {run.buyer_type or '-'} / {run.market}" + (f"\n{reason}" if reason else ""),
             )

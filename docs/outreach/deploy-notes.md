@@ -100,6 +100,10 @@ OUTREACH_SEND_ENABLED=False
 4. **资料文件**：129 项方法和全球猎手资料随代码发布（`apps/outreach/assistant/assets/`，约 2.8 MB），启动时按校验码检查，不要手改。
 5. **费用参考**（本机 gpt-6.2-sol 实测）：业务助手联网背调一次约 $0.25、80 秒左右；不联网的问题便宜很多。核验时的评分和分级是同一次调用，没有额外调用。
 6. **评分**：只对重新核验过的公司有分。上线后可以对 A / B 客户批量「重新核验」补上分数。
+7. **迁移** `migrate ai_gateway`（0007：调用记录加「命中缓存的输入 token」，按缓存价计费）。
+8. **AI 型号**只能选 GPT-6.2 Astra / GPT-6.2 Sol / GPT-6.0 Astra，单价写在代码里（`apps/ai_gateway/services.py` 的 `MODELS`），OpenAI 调价时改这里。推理强度：低 / 中 / 高 / 很高 / 最高。
+9. **客户搜索的渠道和搜索设置**只给管理员（`outreach.change_searchsettings`），业务员只给 `view_searchsettings` + `add_searchrun`：能搜、能看记录，看不到设置。手动搜到的新公司归发起搜索的人；自动搜索的归「自动搜索的负责人」。
+10. **节假日**：对方国家公共假期和圣诞新年假期（12/24–1/1）不发，顺延到对方下一个工作日；收了欧美澳新日等 26 国的全国性假日（`apps/mailer/holidays.py`），其他国家只跳过周末。
 
 ## 通用
 

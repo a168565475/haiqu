@@ -6,7 +6,8 @@ from django.conf import settings
 from django.utils import timezone
 
 from apps.ai_gateway.llm.base import LLMClient, LLMError, LLMRequest
-from apps.ai_gateway.registry import get_llm_client
+from apps.ai_gateway.kb.base import KnowledgeBaseError
+from apps.ai_gateway.registry import get_kb_client, get_llm_client
 
 from ..models import CompanyResearch, LeadCompany, LeadContact, NeedStatus
 from . import evidence as evidence_mod
@@ -14,6 +15,7 @@ from . import prompts
 from .checks import CheckedFill, check_fill, first_name
 
 RESEARCH_TTL = timedelta(days=30)
+KB_PAGE_CHARS = 6000
 
 
 class GenerationError(Exception):
@@ -34,6 +36,22 @@ class GenerationResult:
     notes_zh: str = ""
     model_calls: int = 0
     warnings: list[str] = field(default_factory=list)
+    kb_refs: list[dict] = field(default_factory=list)
+
+
+def letter_kb() -> tuple[str, list[dict], list[str]]:
+    """写开发信时给模型看的知识库页面（OUTREACH_KB_LETTER_PAGES）。返回 (正文, 引用, 提醒)。"""
+    titles = list(getattr(settings, "OUTREACH_KB_LETTER_PAGES", []))
+    if not titles:
+        return "", [], []
+    try:
+        by_title = {item.title: item for item in get_kb_client().list_items([])}
+    except (KnowledgeBaseError, OSError) as exc:
+        return "", [], [f"知识库读不了，这次没参考知识库：{exc}"]
+    chosen = [by_title[title] for title in titles if title in by_title]
+    text = "\n\n".join(f"[{item.title}]\n{item.content[:KB_PAGE_CHARS]}" for item in chosen)
+    refs = [{"id": item.id, "title": item.title, "updated_at": item.updated_at.date().isoformat()} for item in chosen]
+    return text, refs, []
 
 
 def _call(llm: LLMClient, *, task, system, user, schema, version, max_tokens):
@@ -88,11 +106,12 @@ def prepare_letter_values(contact: LeadContact, *, sender_name: str, sender_comp
     items = evidence_mod.collect(company)
     llm = llm or get_llm_client()
     research, reused = research_company(company, llm=llm, force=force_research, items=items)
+    kb_text, kb_refs, kb_warnings = letter_kb()
     response = _call(llm, task="outreach.fill", system=prompts.FILL_SYSTEM,
-                     user=prompts.fill_user(company.name, research.summary, evidence_mod.as_prompt(items)),
+                     user=prompts.fill_user(company.name, research.summary, evidence_mod.as_prompt(items), kb_text),
                      schema=prompts.FILL_SCHEMA, version=prompts.FILL_VERSION, max_tokens=2000)
     checked = check_fill(response.data, items, company_name=company.name)
-    warnings = []
+    warnings = list(kb_warnings)
     sender_name = (sender_name or "").strip()
     if not sender_name or not sender_name.isascii():
         warnings.append("发件人名字为空或不是英文，落款会不好看；请在发件地址里填英文显示名。")
@@ -108,5 +127,5 @@ def prepare_letter_values(contact: LeadContact, *, sender_name: str, sender_comp
     return GenerationResult(
         company=company, contact=contact, research=research, research_reused=reused, evidence=items, fill=checked,
         values=values, notes_zh=str(response.data.get("notes_zh", ""))[:1000],
-        model_calls=1 if reused else 2, warnings=warnings,
+        model_calls=1 if reused else 2, warnings=warnings, kb_refs=kb_refs,
     )

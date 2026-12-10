@@ -1,3 +1,4 @@
+import re
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -153,7 +154,7 @@ class MailboxSummarySerializer(serializers.ModelSerializer):
         model = Mailbox
         fields = ["id", "email_address", "display_name", "smtp_host", "is_active", "daily_limit", "sent_today", "version",
                   "use_for_sending", "imap_enabled", "imap_host", "imap_port", "imap_security", "imap_checked_at",
-                  "imap_error_code", "imap_error_detail"]
+                  "imap_error_code", "imap_error_detail", "signature"]
         read_only_fields = ["id", "email_address", "display_name", "smtp_host", "imap_checked_at", "imap_error_code",
                             "imap_error_detail"]
         extra_kwargs = {"daily_limit": {"min_value": 1, "max_value": 500}}
@@ -187,6 +188,13 @@ class MailboxUpdateSerializer(serializers.Serializer):
     imap_host = serializers.CharField(required=False, allow_blank=True, max_length=255)
     imap_port = serializers.IntegerField(required=False, min_value=1, max_value=65535)
     imap_security = serializers.ChoiceField(choices=SecurityMode.choices, required=False)
+    signature = serializers.CharField(required=False, allow_blank=True, max_length=2000, trim_whitespace=False)
+
+    def validate_signature(self, value):
+        value = "\n".join(line.rstrip() for line in value.replace("\r\n", "\n").strip().split("\n"))
+        if set(re.findall(r"\{\{\s*(\w+)\s*\}\}", value)) - {"sender_name"} or re.search(r"\{\{(?!\s*sender_name\s*\}\})", value):
+            raise serializers.ValidationError("签名里只能用 {{sender_name}}（发件人名字）这一个空。")
+        return value
 
     def validate_imap_host(self, value):
         value = value.strip().lower()

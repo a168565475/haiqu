@@ -38,7 +38,9 @@ services:
       OUTREACH_SEND_ENABLED: "False"
       OUTREACH_ENVIRONMENT: "development"
       OUTREACH_LLM_PROVIDER: "fake"
-      OUTREACH_KB_PROVIDER: "fake"
+      OUTREACH_KB_PROVIDER: "obsidian"
+      OUTREACH_KB_DIR: "/kb"
+      OUTREACH_KB_INCLUDE_DRAFTS: "1"
     ports:
       - "127.0.0.1:8010:8000"
     volumes:
@@ -60,3 +62,7 @@ ERP 的 `application`、`storage` 网络是 internal（不能发布端口、不�
 - 共享库 `haiqu_erp` 的迁移历史来自 Codex 当前分支（如 `finance.0017` 已执行而其依赖 `procurement.0037` 在本分支视角下未执行），Django 拒绝在其上执行 `migrate` / `makemigrations`（`InconsistentMigrationHistory`）。因此按 D9 改用独立开发库 `haiqu_outreach_dev`。
 - 修改 compose 环境变量会重建容器，正在容器内运行的测试会被中断；跑长测试期间不要重启。
 - 测试会在同一 PostgreSQL 里创建测试库，务必用 `POSTGRES_TEST_DB` 指定独立名字，避免与 Codex 同时跑测试时冲突。
+
+## 知识库（D19）
+
+本机 Obsidian 库 `/Users/yuyun/Workspace/Obsidian/Company Knowledge Base` 只读挂到后端容器的 `/kb`（compose 里 `outreach-backend` 的 volumes）。写开发信时填空这一步会带上 `OUTREACH_KB_LETTER_PAGES` 里的页面（默认：产品与买家匹配、产品目录与型号系列、对外事实使用规则），草稿的 `kb_refs` 记下用了哪几页和更新日期。机密页、已过期页不读；「待确认事项」「相关页面」小节和「待确认」「冲突」提示段落不发给模型。改了库里的页面不用重启，下次生成就会读到。

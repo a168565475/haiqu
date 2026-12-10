@@ -178,6 +178,11 @@ class InboundApiTests(Fixture, APITestCase):
                                        "imap_security": "NONE"}, box["version"])
         self.assertEqual(ok.status_code, 200, ok.data)
         self.assertEqual(ok.data["data"]["mailboxes"][0]["imap_host"], "imap-dev")
+        box = ok.data["data"]["mailboxes"][0]
+        bad = self.call("patch", path, {"signature": "{{brand}}"}, box["version"])
+        self.assertEqual(bad.status_code, 400)
+        ok = self.call("patch", path, {"signature": " {{sender_name}} | Sales  \r\nHitree\n"}, box["version"])
+        self.assertEqual(ok.data["data"]["mailboxes"][0]["signature"], "{{sender_name}} | Sales\nHitree")
         with patch("apps.mailer.inbound.service.get_mail_fetcher") as get_fetcher:
             get_fetcher.return_value = FakeMailFetcher(fail={self.mailbox.email_address: "AUTH_FAILED"})
             result = self.call("post", f"{path}test-receive/")

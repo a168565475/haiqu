@@ -16,7 +16,7 @@ from rest_framework.exceptions import ValidationError
 from apps.mailer import queue as send_queue
 
 from .countries import country_code
-from .models import ImportBatch, ImportStatus, LeadCompany, LeadContact
+from .models import CompanyType, ImportBatch, ImportStatus, LeadCompany, LeadContact
 from .normalization import normalize_domain, normalize_email
 
 MAX_ROWS = 2000
@@ -33,18 +33,35 @@ FIELDS = {
     "country": ("国家", ["国家", "国家地区", "国家/地区", "地区", "country", "countryregion", "nation", "land", "pais", "país",
                         "paese", "pays", "companycountry", "hqcountry"]),
     "contact_name": ("联系人", ["联系人", "联系人姓名", "姓名", "名字", "contact", "contactname", "name", "fullname",
-                              "contactperson", "person", "ansprechpartner", "contatto", "contacto"]),
+                              "contactperson", "person", "ansprechpartner", "contatto", "contacto", "采购产品经理姓名",
+                              "采购经理姓名", "采购姓名", "产品经理姓名", "推荐联系人姓名", "推荐联系人", "关键联系人",
+                              "buyername", "buyer", "purchasingmanager"]),
     "first_name": ("名", ["名", "firstname", "givenname", "first", "vorname", "nombre"]),
     "last_name": ("姓", ["姓", "lastname", "surname", "familyname", "last", "nachname", "apellido", "cognome"]),
     "title": ("职位", ["职位", "职务", "头衔", "title", "jobtitle", "position", "role", "designation", "funktion", "cargo",
                       "ruolo"]),
     "email": ("邮箱", ["邮箱", "电子邮箱", "邮件", "邮箱地址", "email", "e-mail", "emailaddress", "mail", "workemail",
-                      "businessemail", "contactemail", "correo", "posta"]),
+                      "businessemail", "contactemail", "correo", "posta", "公开邮箱商务入口", "公开邮箱", "商务邮箱",
+                      "联系邮箱", "公司邮箱"]),
     "phone": ("电话", ["电话", "手机", "联系电话", "phone", "telephone", "tel", "mobile", "phonenumber", "telefon", "telefono",
-                      "teléfono"]),
+                      "teléfono", "公开电话", "公司电话"]),
+    "company_type": ("公司类型", ["公司类型", "客户类型", "企业类型", "类型", "companytype", "customertype", "businesstype",
+                                 "type"]),
+    "brand": ("品牌", ["品牌", "品牌名", "品牌名称", "主要品牌", "brand", "brands", "brandname", "marke", "marca", "marchio"]),
+    "products": ("主营产品", ["主营产品", "主要产品", "经营产品", "产品", "产品品类", "主营品类", "products", "product",
+                              "mainproducts", "productcategories", "categories", "produkte", "productos", "prodotti"]),
     "notes": ("备注", ["备注", "说明", "notes", "note", "remark", "remarks", "comment", "comments", "description"]),
 }
 DECISIONS = {"MERGE", "NEW", "SKIP"}
+# 公司类型：表格里的写法 → CompanyType（按顺序找关键词，先命中的算）。
+TYPE_WORDS = [
+    ("ECOMMERCE", ["电商", "亚马逊", "amazon", "ecommerce", "e-commerce", "online", "网店", "独立站", "dtc"]),
+    ("IMPORTER", ["进口", "importer", "import"]),
+    ("DISTRIBUTOR", ["分销", "批发", "经销", "代理", "distributor", "wholesale", "dealer"]),
+    ("RETAILER", ["零售", "商超", "超市", "连锁", "百货", "retail", "store", "supermarket"]),
+    ("BRAND", ["品牌", "brand"]),
+    ("MANUFACTURER", ["制造", "工厂", "生产", "manufacturer", "factory"]),
+]
 LEGAL_SUFFIXES = {
     "gmbh", "mbh", "co", "kg", "ag", "ug", "ohg", "ltd", "limited", "llc", "inc", "incorporated", "corp", "corporation",
     "company", "srl", "spa", "sa", "sas", "sarl", "sl", "slu", "bv", "nv", "ab", "oy", "oyj", "as", "asa", "aps", "plc",
@@ -166,6 +183,21 @@ def clean_mapping(mapping: dict, width: int) -> dict[str, int]:
     return cleaned
 
 
+def company_type_code(raw: str) -> str:
+    text = (raw or "").strip().casefold()
+    if not text:
+        return ""
+    for code, words in TYPE_WORDS:
+        if any(word in text for word in words):
+            return code
+    return "OTHER"
+
+
+def split_products(raw: str) -> list[str]:
+    parts = [part.strip(" .。") for part in re.split(r"[,，;；、/|\n]+", raw or "")]
+    return list(dict.fromkeys(part[:80] for part in parts if part))[:20]
+
+
 # ── 判重 ──
 
 def loose_name(name: str) -> str:
@@ -224,6 +256,8 @@ def analyze(batch: ImportBatch) -> dict:
         item = {"index": index, "company_name": name, "website": website, "domain": domain, "country_code": country,
                 "contact_name": contact[:150], "title": _value(row, mapping, "title")[:150], "email": email,
                 "phone": _value(row, mapping, "phone")[:80], "notes": _value(row, mapping, "notes"),
+                "company_type": company_type_code(_value(row, mapping, "company_type")),
+                "brand": _value(row, mapping, "brand")[:150], "products": split_products(_value(row, mapping, "products")),
                 "problems": problems, "warnings": warnings, "group": None}
         rows_out.append(item)
         if problems:
@@ -341,7 +375,18 @@ def cancel_batch(*, batch: ImportBatch) -> ImportBatch:
     return batch
 
 
+def _group_details(group, rows_out) -> dict:
+    rows = [rows_out[i] for i in group["row_indexes"]]
+    brands = list(dict.fromkeys(row["brand"] for row in rows if row.get("brand")))
+    return {
+        "company_type": next((row["company_type"] for row in rows if row.get("company_type")), ""),
+        "products": list(dict.fromkeys(p for row in rows for p in row.get("products", [])))[:20],
+        "brand_note": f"品牌：{'、'.join(brands)}" if brands else "",
+    }
+
+
 def _company_for(group, batch, rows_out, result) -> LeadCompany:
+    details = _group_details(group, rows_out)
     if group["match_kind"] == "DOMAIN" or group["decision"] == "MERGE":
         company = LeadCompany.objects.select_for_update().get(pk=group["match_company_id"])
         changed = []
@@ -351,11 +396,18 @@ def _company_for(group, batch, rows_out, result) -> LeadCompany:
         if not company.country_code and group["country_code"]:
             company.country_code = group["country_code"]
             changed.append("country_code")
+        if company.company_type == CompanyType.UNKNOWN and details["company_type"]:
+            company.company_type = details["company_type"]
+            changed.append("company_type")
+        if not company.product_categories and details["products"]:
+            company.product_categories = details["products"]
+            changed.append("product_categories")
         if changed:
             company.save()
         result["companies_merged"] += 1
         return company
-    notes = "\n".join(dict.fromkeys(rows_out[i]["notes"] for i in group["row_indexes"] if rows_out[i]["notes"]))
+    notes = "\n".join(note for note in dict.fromkeys(
+        [details["brand_note"], *(rows_out[i]["notes"] for i in group["row_indexes"])]) if note)
     website = next((rows_out[i]["website"] for i in group["row_indexes"] if rows_out[i]["domain"]), "")
     try:
         with transaction.atomic():
@@ -363,6 +415,7 @@ def _company_for(group, batch, rows_out, result) -> LeadCompany:
                 name=group["company_name"][:250], website_url=website[:500], country_code=group["country_code"],
                 owner_employee=batch.owner_employee, source_system="import", external_id=f"{batch.pk}:{group['index']}",
                 import_batch=batch, notes=f"导入自 {batch.file_name}" + (f"\n{notes}" if notes else ""),
+                company_type=details["company_type"] or CompanyType.UNKNOWN, product_categories=details["products"],
             )
     except IntegrityError:
         # 预览之后有人用同一个官网新建了公司：并入那家

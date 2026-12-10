@@ -2,6 +2,7 @@
 
 一个收件邮箱同时只能有一条未结束的序列（数据库约束）。审核只能改填空和定制段落，不能改原文。
 """
+from dataclasses import replace
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
@@ -79,6 +80,7 @@ def _generation_payload(result, template_set, language, contact) -> dict:
         "needs_attention": result.fill.needs_attention,
         "notes_zh": result.notes_zh,
         "research_id": str(result.research.pk),
+        "kb_refs": result.kb_refs,
         "template_version": template_set.version,
         "language": language,
         "edited_by_reviewer": [],
@@ -92,6 +94,7 @@ def _write_drafts(sequence: Sequence, rendered, research=None):
         draft.research = research or draft.research
         draft.fill_values = sequence.generation.get("values", {})
         draft.custom_paragraph = sequence.generation.get("values", {}).get("custom_paragraph", "")
+        draft.kb_refs = sequence.generation.get("kb_refs", [])
         draft.subject, draft.body = letter.subject, letter.body
         draft.subject_zh, draft.body_zh = letter.subject_zh, letter.body_zh
         draft.review_status = ReviewStatus.PENDING
@@ -107,9 +110,24 @@ def _render(sequence: Sequence, llm: LLMClient | None):
                                    values=generation["values"], values_zh=generation.get("values_zh"), llm=llm)
     except RenderError as exc:
         _fail(f"生成信件失败：{exc}")
+    rendered = with_signature(rendered, sequence.mailbox.signature if sequence.mailbox_id else "", generation["values"])
     sequence.generation = {**generation, "emphasis": {str(letter.step_number): list(letter.emphasis) for letter in rendered}}
     sequence.save(update_fields=["generation", "updated_at"])
     return rendered
+
+
+def with_signature(rendered, signature: str, values: dict) -> list:
+    """发件邮箱填了签名：把信末「名字 + 公司」两行换成签名（模板里落款就是这两行）。"""
+    signature = (signature or "").strip()
+    tail = f"{values.get('sender_name', '')}\n{values.get('sender_company', '')}"
+    if not signature or not values.get("sender_name"):
+        return list(rendered)
+    signature = signature.replace("{{sender_name}}", values["sender_name"]).replace("{{ sender_name }}", values["sender_name"])
+
+    def swap(text: str) -> str:
+        return text[: -len(tail)] + signature if text.endswith(tail) else text
+
+    return [replace(letter, body=swap(letter.body), body_zh=swap(letter.body_zh)) for letter in rendered]
 
 
 def generate_sequence(*, contact: LeadContact, actor_employee, llm: LLMClient | None = None) -> Sequence:

@@ -8,6 +8,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from .kb.base import KnowledgeBaseClient
 from .kb.fake import FakeKnowledgeBaseClient
+from .kb.obsidian import ObsidianKnowledgeBaseClient
 import time
 
 from .llm.base import LLMClient, LLMError, LLMRequest, LLMResponse
@@ -15,7 +16,10 @@ from .llm.fake import FakeLLMClient
 from .llm.openai import OpenAIClient
 
 LLM_PROVIDERS = {"fake": FakeLLMClient, "openai": OpenAIClient}
-KB_PROVIDERS = {"fake": FakeKnowledgeBaseClient}
+KB_PROVIDERS = {
+    "fake": FakeKnowledgeBaseClient,
+    "obsidian": lambda: ObsidianKnowledgeBaseClient(settings.OUTREACH_KB_DIR, include_drafts=settings.OUTREACH_KB_INCLUDE_DRAFTS),
+}
 
 
 class LoggedLLMClient:

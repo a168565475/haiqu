@@ -195,6 +195,26 @@ class ImportFlowTests(Base, TestCase):
         self.assertEqual(LeadCompany.objects.count(), 4)
 
     @patch("apps.outreach.verification.request_verification")
+    def test_chinese_headers_from_sales_lists(self, _):
+        headers = ["公司名称", "公司类型", "品牌", "国家/地区", "主营产品", "官网", "采购/产品经理姓名", "推荐联系人姓名",
+                   "公开邮箱/商务入口", "公开电话", "未命名列"]
+        mapping = imports.guess_mapping(headers)
+        self.assertEqual({field: headers[index] for field, index in mapping.items()}, {
+            "company_name": "公司名称", "company_type": "公司类型", "brand": "品牌", "country": "国家/地区",
+            "products": "主营产品", "website": "官网", "contact_name": "采购/产品经理姓名", "email": "公开邮箱/商务入口",
+            "phone": "公开电话"})
+        rows = [["Gartenwelt GmbH", "进口商/批发", "GardenJoy", "德国", "折叠椅、野餐桌；遮阳伞", "gartenwelt.example",
+                 "Eva Klein", "", "eva@gartenwelt.example", "+49 30 1234", ""]]
+        batch = imports.confirm_batch(batch=self.batch(rows, headers=headers))
+        company = LeadCompany.objects.get(pk=batch.result["created_ids"][0])
+        self.assertEqual((company.company_type, company.product_categories, company.country_code),
+                         ("IMPORTER", ["折叠椅", "野餐桌", "遮阳伞"], "DE"))
+        self.assertIn("品牌：GardenJoy", company.notes)
+        self.assertEqual(company.contacts.get().full_name, "Eva Klein")
+        self.assertEqual([imports.company_type_code(v) for v in ("Amazon 卖家", "连锁超市", "Brand", "外贸公司", "")],
+                         ["ECOMMERCE", "RETAILER", "BRAND", "OTHER", ""])
+
+    @patch("apps.outreach.verification.request_verification")
     def test_new_and_skip_decisions_and_cancel(self, _):
         rows = [["Casa Giardino", "", "IT", "", "", "", "", ""]]
         batch = self.batch(rows)

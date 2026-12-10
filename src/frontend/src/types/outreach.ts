@@ -182,6 +182,7 @@ export interface SendingMailbox {
   imap_checked_at: string | null
   imap_error_code: string
   imap_error_detail: string
+  signature: string
 }
 
 export interface SendingMailboxInput {
@@ -192,6 +193,7 @@ export interface SendingMailboxInput {
   imap_host?: string
   imap_port?: number
   imap_security?: 'SSL' | 'STARTTLS' | 'NONE'
+  signature?: string
 }
 
 export interface MailboxReceiveTest {

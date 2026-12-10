@@ -56,6 +56,17 @@ class Fixture:
 
 
 class RenderTests(TestCase):
+    def test_mailbox_signature_replaces_sign_off(self):
+        from apps.outreach.generation.render import RenderedLetter
+        letter = RenderedLetter(step_number=1, day_offset=0, variant="STANDARD", subject="S",
+                                body="Hi Anna,\n\nBest regards,\nLily Chen\nHitree", body_zh="你好\n\n此致\nLily Chen\nHitree",
+                                subject_zh="", emphasis=())
+        values = {"sender_name": "Lily Chen", "sender_company": "Hitree"}
+        out = sequences.with_signature([letter], "{{sender_name}} | Sales\nZhejiang Hitree Leisure Products Co., Ltd", values)
+        self.assertEqual(out[0].body, "Hi Anna,\n\nBest regards,\nLily Chen | Sales\nZhejiang Hitree Leisure Products Co., Ltd")
+        self.assertTrue(out[0].body_zh.endswith("此致\nLily Chen | Sales\nZhejiang Hitree Leisure Products Co., Ltd"))
+        self.assertEqual(sequences.with_signature([letter], "  ", values)[0].body, letter.body)
+
     def test_fill_text_drops_empty_custom_paragraph_line(self):
         text = "Hi {{contact_name}},\n\n{{custom_paragraph}}\n\nThanks"
         self.assertEqual(fill_text(text, {"contact_name": "Anna", "custom_paragraph": ""}), "Hi Anna,\n\nThanks")

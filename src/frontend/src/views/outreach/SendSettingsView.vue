@@ -78,8 +78,8 @@ async function changeMailbox(mailbox: SendingMailbox, payload: SendingMailboxInp
 // ── 收信（IMAP） ──
 const imapVisible = ref(false)
 const imapMailboxId = ref('')
-const imapForm = reactive<Required<Pick<SendingMailboxInput, 'imap_enabled' | 'imap_host' | 'imap_port' | 'imap_security' | 'use_for_sending'>>>({
-  imap_enabled: false, imap_host: '', imap_port: 993, imap_security: 'SSL', use_for_sending: true,
+const imapForm = reactive<Required<Pick<SendingMailboxInput, 'imap_enabled' | 'imap_host' | 'imap_port' | 'imap_security' | 'use_for_sending' | 'signature'>>>({
+  imap_enabled: false, imap_host: '', imap_port: 993, imap_security: 'SSL', use_for_sending: true, signature: '',
 })
 const testing = ref(false)
 const testResult = ref<MailboxReceiveTest | null>(null)
@@ -94,7 +94,7 @@ function openImap(mailbox: SendingMailbox) {
   imapMailboxId.value = mailbox.id
   Object.assign(imapForm, {
     imap_enabled: mailbox.imap_enabled, imap_host: mailbox.imap_host, imap_port: mailbox.imap_port || 993,
-    imap_security: mailbox.imap_security || 'SSL', use_for_sending: mailbox.use_for_sending,
+    imap_security: mailbox.imap_security || 'SSL', use_for_sending: mailbox.use_for_sending, signature: mailbox.signature || '',
   })
   testResult.value = null
   imapVisible.value = true
@@ -109,7 +109,10 @@ async function saveImap() {
   const box = imapMailbox.value
   if (!box) return
   if (imapForm.imap_enabled && !imapForm.imap_host.trim()) { ElMessage.warning('打开收信前请先填收信服务器地址'); return }
-  if (await changeMailbox(box, { ...imapForm, imap_host: imapForm.imap_host.trim() })) testResult.value = null
+  if (await changeMailbox(box, { ...imapForm, imap_host: imapForm.imap_host.trim() })) {
+    testResult.value = null
+    imapForm.signature = imapMailbox.value?.signature ?? imapForm.signature
+  }
 }
 
 async function testReceive() {
@@ -209,7 +212,7 @@ onMounted(() => { if (canView.value) void load() })
           </el-table>
         </div>
       </section>
-      <AppWindowDialog v-model="imapVisible" :title="`收信设置：${imapMailbox?.email_address || ''}`" :width="560">
+      <AppWindowDialog v-model="imapVisible" :title="`邮箱设置：${imapMailbox?.email_address || ''}`" :width="560">
         <el-form label-width="120px" @submit.prevent>
           <el-form-item label="读这个邮箱"><el-switch v-model="imapForm.imap_enabled" /></el-form-item>
           <el-form-item label="收信服务器"><el-input v-model="imapForm.imap_host" placeholder="例如 imap.exmail.qq.com" /></el-form-item>
@@ -220,6 +223,7 @@ onMounted(() => { if (canView.value) void load() })
           </el-form-item>
           <el-form-item label="端口"><el-input-number v-model="imapForm.imap_port" :min="1" :max="65535" :controls="false" /></el-form-item>
           <el-form-item label="用来发信"><el-switch v-model="imapForm.use_for_sending" /></el-form-item>
+          <el-form-item label="签名"><el-input v-model="imapForm.signature" type="textarea" :rows="6" maxlength="2000" /></el-form-item>
           <el-form-item v-if="imapMailbox?.imap_checked_at || imapMailbox?.imap_error_code" label="上次读信">
             <span>{{ outreachDate(imapMailbox?.imap_checked_at) }}</span>
             <span v-if="imapMailbox?.imap_error_code" class="imap-error">　{{ imapMailbox?.imap_error_code }}：{{ imapMailbox?.imap_error_detail }}</span>

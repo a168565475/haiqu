@@ -325,6 +325,10 @@ OUTREACH_OPENAI_MODEL = os.getenv("OUTREACH_OPENAI_MODEL", "").strip()
 OUTREACH_OPENAI_BASE_URL = os.getenv("OUTREACH_OPENAI_BASE_URL", "https://api.openai.com/v1").strip()
 OUTREACH_OPENAI_TIMEOUT = float(os.getenv("OUTREACH_OPENAI_TIMEOUT", "60"))
 OUTREACH_KB_PROVIDER = os.getenv("OUTREACH_KB_PROVIDER", "fake").strip().lower()
+# obsidian：知识库目录（里面有 wiki/）；草稿页是否也用（D19：本机先用）；写开发信时给模型看的页面（按标题）。
+OUTREACH_KB_DIR = os.getenv("OUTREACH_KB_DIR", "").strip()
+OUTREACH_KB_INCLUDE_DRAFTS = os.getenv("OUTREACH_KB_INCLUDE_DRAFTS", "").strip().lower() in {"1", "true", "yes"}
+OUTREACH_KB_LETTER_PAGES = env_list("OUTREACH_KB_LETTER_PAGES", "产品与买家匹配,产品目录与型号系列,对外事实使用规则")
 OUTREACH_MAIL_TRANSPORT = os.getenv("OUTREACH_MAIL_TRANSPORT", "fake").strip().lower()
 OUTREACH_SEARCH_PROVIDER = os.getenv("OUTREACH_SEARCH_PROVIDER", "fake").strip().lower()
 OUTREACH_PAGE_FETCHER = os.getenv("OUTREACH_PAGE_FETCHER", "fake").strip().lower()

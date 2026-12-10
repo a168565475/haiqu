@@ -26,7 +26,7 @@ EVIDENCE = {
 # 询问版：标准版里带证据空的句子 → 不需要证据的句子（我方补写，审定时请确认）。
 EXPLORATORY_SENTENCES = {
     "I’m reaching out because {{brand}} offers {{product_category}}.":
-        "I’m reaching out to see whether folding outdoor furniture is part of {{brand}}’s range.",
+        "I’m reaching out to see whether folding outdoor furniture is something {{brand}} carries or plans to add.",
     "For {{brand}}, one direction worth exploring is {{buyer_need}}.":
         "For {{brand}}, one direction worth exploring is a folding-furniture concept built around a specific need of your buyers.",
 }

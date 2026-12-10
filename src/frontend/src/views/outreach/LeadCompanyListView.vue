@@ -354,6 +354,7 @@ onMounted(async () => {
                 <el-button v-if="canChange" size="small" :disabled="verifyBusy" @click="openGrade">人工定级</el-button>
                 <el-button v-if="canAssist" size="small" type="primary" plain
                            @click="router.push({ name: 'outreach-assistant', query: { scenario: 'research', company: detail.id } })">AI 背调</el-button>
+                <el-button v-if="canFindSimilar" size="small" @click="router.push({ name: 'outreach-search', query: { similar: detail.id } })">找同类</el-button>
               </span>
             </h3>
             <el-descriptions v-if="detail.verify_status || detail.grade_reason" class="verify-desc" :column="2" border size="small">
@@ -391,7 +392,6 @@ onMounted(async () => {
             </template>
             <h3 class="section-title">联系人
               <el-button v-if="canChange && detail.website_domain && options?.contact_finders?.length" size="small" @click="finderVisible = true">查联系人</el-button>
-              <el-button v-if="canFindSimilar" size="small" @click="router.push({ name: 'outreach-search', query: { similar: detail.id } })">找同类</el-button>
             </h3>
             <el-table :data="detail.contacts" empty-text="还没有联系人" size="small">
               <el-table-column label="姓名" prop="full_name" min-width="100" />

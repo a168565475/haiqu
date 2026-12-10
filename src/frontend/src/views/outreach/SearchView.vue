@@ -237,7 +237,6 @@ async function startSimilar() {
 async function openSimilarFromRoute() {
   const id = typeof route.query.similar === 'string' ? route.query.similar : ''
   if (!id) return
-  void router.replace({ query: { ...route.query, similar: undefined } })
   try {
     const company = await fetchLeadCompany(id)
     openSimilar({ id: company.id, name: company.name, country_code: company.country_code })
@@ -273,6 +272,8 @@ onMounted(async () => {
   await load()
   if (canRun.value) void openSimilarFromRoute()
 })
+// 从线索公司带着 ?similar= 跳过来：弹窗关了再把参数去掉（改地址会让页面重新加载，所以不能一打开就去掉）
+watch(similarVisible, open => { if (!open && route.query.similar) void router.replace({ query: { ...route.query, similar: undefined } }) })
 onBeforeUnmount(() => window.clearTimeout(timer))
 </script>
 
@@ -318,10 +319,10 @@ onBeforeUnmount(() => window.clearTimeout(timer))
         <div class="erp-list-table-frame">
           <el-table :data="page?.runs || []" row-key="id" empty-text="还没有搜索过">
             <el-table-column label="时间" width="150"><template #default="{ row }">{{ outreachDate(row.created_at) }}</template></el-table-column>
-            <el-table-column label="方式" width="70" prop="trigger_label" />
+            <el-table-column label="方式" width="76"><template #default="{ row }">{{ row.kind === 'LOOKALIKE' ? '找同类' : row.trigger_label }}</template></el-table-column>
             <el-table-column label="市场" width="70" prop="market" />
-            <el-table-column label="品类" min-width="140">
-              <template #default="{ row }"><template v-if="row.kind === 'LOOKALIKE'"><span class="kind-tag">找同类</span>{{ row.seeds.map((seed: { name: string }) => seed.name).join('、') }}</template><template v-else>{{ row.product }}</template></template>
+            <el-table-column label="品类" min-width="140" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.kind === 'LOOKALIKE' ? row.seeds.map((seed: { name: string }) => seed.name).join('、') : row.product }}</template>
             </el-table-column>
             <el-table-column label="买家类型" min-width="140" prop="buyer_type" />
             <el-table-column label="状态" width="110">
@@ -339,10 +340,12 @@ onBeforeUnmount(() => window.clearTimeout(timer))
             <el-table-column label="搜索次数" width="84" align="right" prop="search_calls" />
             <el-table-column label="花费" width="80" align="right"><template #default="{ row }">{{ money(row.cost_usd) }}</template></el-table-column>
             <el-table-column label="发起人" width="100" prop="requested_by_name" />
-            <el-table-column label="" width="110" fixed="right">
+            <el-table-column label="" width="112" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" :disabled="row.status !== 'DONE'" @click="openRun(row.id)">查看</el-button>
-                <el-button link type="primary" :disabled="row.status !== 'DONE'" :loading="busy === `download-${row.id}`" @click="download(row)">下载</el-button>
+                <div class="row-actions">
+                  <el-button link type="primary" :disabled="row.status !== 'DONE'" @click="openRun(row.id)">查看</el-button>
+                  <el-button link type="primary" :disabled="row.status !== 'DONE'" :loading="busy === `download-${row.id}`" @click="download(row)">下载</el-button>
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -569,8 +572,8 @@ onBeforeUnmount(() => window.clearTimeout(timer))
     a:hover { border-color: var(--erp-color-brand); } }
 }
 .unit { margin: 0 8px; font-size: 12px; color: var(--erp-color-text-secondary); }
-.kind-tag { margin-right: 6px; padding: 1px 6px; border-radius: 4px; font-size: 12px; color: var(--erp-color-brand); background: var(--el-color-primary-light-9); }
-.option-country { float: right; margin-left: 12px; font-size: 12px; color: var(--erp-color-text-secondary); }
+.row-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; white-space: nowrap; .el-button + .el-button { margin-left: 0; } }
+.option-country { float: right; margin: 0 18px 0 12px; font-size: 12px; color: var(--erp-color-text-secondary); }
 .similar-form {
   :deep(.el-form-item .el-select.wide .el-select__wrapper.el-select__wrapper) { height: auto !important; min-height: 32px; padding-top: 3px; padding-bottom: 3px; }
   :deep(.el-form-item__content:has(.wide)) { height: auto; line-height: normal; }

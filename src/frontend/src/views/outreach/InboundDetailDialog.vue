@@ -4,7 +4,9 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
-import { fetchInboundMail, handleInboundMail, outreachDate, outreachErrorMessage, reclassifyInboundMail } from '@/api/outreach'
+import {
+  draftInboundReply, fetchInboundMail, handleInboundMail, outreachDate, outreachErrorMessage, reclassifyInboundMail, sendInboundReply,
+} from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
 import type { InboundMailDetail, OutreachChoice } from '@/types/outreach'
 
@@ -24,6 +26,62 @@ const detail = ref<InboundMailDetail | null>(null)
 const etag = ref<string | null>(null)
 const newCategory = ref('')
 const options = computed(() => reclassifyOptions(props.categories, detail.value?.category || ''))
+const reply = ref({ subject: '', body: '' })
+const drafting = ref(false)
+const sending = ref(false)
+const showReply = computed(() => !!detail.value && detail.value.category === 'REPLY' && (canChange.value || !!detail.value.reply_sent))
+
+function fillReply(value: InboundMailDetail) {
+  reply.value = { subject: value.reply_subject || `Re: ${value.subject}`, body: value.reply_body || '' }
+}
+
+async function draftReply() {
+  if (!detail.value) return
+  if (reply.value.body.trim() && detail.value.reply_body !== reply.value.body) {
+    try {
+      await ElMessageBox.confirm('重新写会替换掉你改过的内容。', '重新写回信', { confirmButtonText: '重新写', cancelButtonText: '取消', type: 'warning' })
+    } catch { return }
+  }
+  drafting.value = true
+  try {
+    const result = await draftInboundReply(detail.value.id)
+    detail.value = result.data
+    etag.value = result.etag
+    fillReply(result.data)
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+  } finally {
+    drafting.value = false
+  }
+}
+
+async function sendReply() {
+  if (!detail.value) return
+  if (/\[[^\]\n]{2,80}\]/.test(reply.value.body)) { ElMessage.warning('正文里还有方括号占位没有填'); return }
+  try {
+    await ElMessageBox.confirm(`用 ${detail.value.mailbox_address} 发给 ${detail.value.from_address}？发出后不能撤回。`, '发送回信',
+      { confirmButtonText: '发送', cancelButtonText: '取消', type: 'warning' })
+  } catch { return }
+  sending.value = true
+  try {
+    const result = await sendInboundReply(detail.value.id, { ...reply.value })
+    detail.value = result.data
+    etag.value = result.etag
+    ElMessage.success('已放进发送队列')
+    emit('changed')
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+  } finally {
+    sending.value = false
+  }
+}
+
+async function copyReply() {
+  try {
+    await navigator.clipboard.writeText(`${reply.value.subject}\n\n${reply.value.body}`)
+    ElMessage.success('已复制')
+  } catch { ElMessage.error('复制失败') }
+}
 
 async function load() {
   if (!props.linkId) return
@@ -34,6 +92,7 @@ async function load() {
     const result = await fetchInboundMail(props.linkId)
     detail.value = result.data
     etag.value = result.etag
+    fillReply(result.data)
   } catch (error) {
     ElMessage.error(outreachErrorMessage(error))
     visible.value = false
@@ -89,7 +148,7 @@ async function reclassify() {
 </script>
 
 <template>
-  <AppWindowDialog v-model="visible" :title="detail?.subject || '收到的邮件'" :width="760">
+  <AppWindowDialog v-model="visible" :title="detail?.subject || '收到的邮件'" :width="900">
     <div v-loading="loading" class="inbound-detail">
       <template v-if="detail">
         <el-descriptions :column="2" border>
@@ -118,6 +177,33 @@ async function reclassify() {
         </template>
         <h3 class="section-title">正文</h3>
         <pre class="mail-body">{{ detail.text_body || '（没有文字内容）' }}</pre>
+        <template v-if="showReply">
+          <h3 class="section-title reply-title">
+            回信
+            <span v-if="detail.reply_sent" :class="['erp-list-tag', detail.reply_sent.status === 'SENT' ? 'erp-list-tag--success' : detail.reply_sent.error ? 'erp-list-tag--danger' : 'erp-list-tag--info']">
+              {{ detail.reply_sent.status_label }}<template v-if="detail.reply_sent.sent_at"> · {{ outreachDate(detail.reply_sent.sent_at) }}</template>
+            </span>
+            <span class="spacer" />
+            <el-button v-if="canChange && !detail.reply_sent" size="small" :loading="drafting" @click="draftReply">{{ reply.body ? '重新写' : 'AI 写回信' }}</el-button>
+          </h3>
+          <template v-if="detail.reply_sent">
+            <p v-if="detail.reply_sent.error" class="reply-error">{{ detail.reply_sent.error }}</p>
+            <pre class="mail-body">{{ detail.reply_subject }}
+
+{{ detail.reply_body }}</pre>
+          </template>
+          <template v-else-if="reply.body || drafting">
+            <ul v-if="detail.reply_check_zh.length" class="reply-checks"><li v-for="item in detail.reply_check_zh" :key="item">{{ item }}</li></ul>
+            <el-input v-model="reply.subject" maxlength="250" />
+            <el-input v-model="reply.body" type="textarea" :autosize="{ minRows: 8, maxRows: 24 }" :disabled="drafting" />
+            <div class="reply-actions">
+              <el-button @click="copyReply">复制</el-button>
+              <el-tooltip :disabled="detail.can_reply" :content="`${detail.mailbox_address} 没有打开发信`" placement="top">
+                <span><el-button type="primary" :disabled="!detail.can_reply || !reply.body.trim()" :loading="sending" @click="sendReply">发送</el-button></span>
+              </el-tooltip>
+            </div>
+          </template>
+        </template>
       </template>
     </div>
     <template #footer>
@@ -146,6 +232,10 @@ async function reclassify() {
 .summary { margin: 0; padding: 10px 12px; font-size: 13px; background: var(--el-color-success-light-9); border-radius: var(--erp-radius-control); }
 .mail-body { max-height: 340px; overflow: auto; margin: 0; padding: 12px; white-space: pre-wrap; word-break: break-word; font: inherit; color: var(--el-text-color-primary); font-size: 13px; background: var(--erp-table-header-background); border-radius: var(--erp-radius-control); }
 .footer { display: flex; align-items: center; gap: 8px; }
+.reply-title { display: flex; align-items: center; gap: 8px; .spacer { flex: 1; } }
+.reply-checks { margin: 0; padding: 8px 12px 8px 28px; font-size: 13px; line-height: 20px; color: var(--el-color-warning-dark-2); background: var(--el-color-warning-light-9); border-radius: var(--erp-radius-control); }
+.reply-error { margin: 0; font-size: 13px; color: var(--el-color-danger); }
+.reply-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .reclassify { display: flex; gap: 8px; }
 .reclassify :deep(.el-select) { width: 160px; }
 .spacer { flex: 1; }

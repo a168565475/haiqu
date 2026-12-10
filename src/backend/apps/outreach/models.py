@@ -427,6 +427,13 @@ class InboundLink(TimeStampedModel):
     )
     ai_label = models.CharField(max_length=20, choices=ReplyLabel.choices, blank=True)
     ai_summary_zh = models.TextField(blank=True)
+    # 回信草稿：AI 按知识库和我们发的那封信写，业务员改完从 ERP 发出（发出的信记在 reply_message）。
+    reply_subject = models.CharField(max_length=250, blank=True)
+    reply_body = models.TextField(blank=True)
+    reply_check_zh = models.JSONField(default=list, blank=True)  # 发之前要核对的地方
+    reply_drafted_at = models.DateTimeField(null=True, blank=True)
+    reply_message = models.ForeignKey("mailer.OutboundMessage", null=True, blank=True, on_delete=models.SET_NULL,
+                                      related_name="+")
 
     class Meta:
         db_table = "outreach_inbound_link"

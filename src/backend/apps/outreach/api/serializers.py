@@ -741,11 +741,25 @@ class InboundDetailSerializer(InboundListSerializer):
     handled_by_name = serializers.SerializerMethodField()
     outbound_subject = serializers.SerializerMethodField()
     outbound_sent_at = serializers.SerializerMethodField()
+    reply_sent = serializers.SerializerMethodField()
+    can_reply = serializers.SerializerMethodField()
 
     class Meta(InboundListSerializer.Meta):
         fields = InboundListSerializer.Meta.fields + ["text_body", "to_address", "attachment_names", "bounce_status",
                                                       "bounce_diagnostic", "handled_by_name", "outbound_subject",
-                                                      "outbound_sent_at"]
+                                                      "outbound_sent_at", "reply_subject", "reply_body", "reply_check_zh",
+                                                      "reply_drafted_at", "reply_sent", "can_reply"]
+
+    @extend_schema_field(serializers.DictField(allow_null=True))
+    def get_reply_sent(self, obj):
+        from ..reply_drafts import reply_status
+
+        return reply_status(obj)
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_can_reply(self, obj) -> bool:
+        mailbox = obj.inbound.mailbox
+        return obj.inbound.category == "REPLY" and bool(mailbox and mailbox.is_active)
 
     @extend_schema_field(serializers.CharField())
     def get_handled_by_name(self, obj):
@@ -772,6 +786,11 @@ class InboundHandleSerializer(serializers.Serializer):
 
 class InboundReclassifySerializer(serializers.Serializer):
     category = serializers.ChoiceField(choices=[c for c in InboundCategory.choices if c[0] != InboundCategory.UNCLASSIFIED])
+
+
+class InboundReplySerializer(serializers.Serializer):
+    subject = serializers.CharField(max_length=250)
+    body = serializers.CharField(max_length=20000)
 
 
 class InboundSummarySerializer(serializers.Serializer):

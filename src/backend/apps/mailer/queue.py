@@ -51,7 +51,8 @@ def text_to_html(text: str) -> str:
 
 def enqueue_message(*, mailbox: Mailbox, to_address: str, subject: str, text_body: str, html_body: str = "",
                     idempotency_key: str, reply_to: str = "", recipient_country: str = "",
-                    scheduled_at: datetime | None = None, source_system: str = "", external_id: str = "") -> OutboundMessage:
+                    scheduled_at: datetime | None = None, source_system: str = "", external_id: str = "",
+                    is_reply: bool = False, in_reply_to: str = "", references: str = "") -> OutboundMessage:
     """排一封信。同一幂等键重复调用只会得到同一封信。"""
     message, _ = OutboundMessage.objects.get_or_create(
         idempotency_key=idempotency_key,
@@ -61,6 +62,7 @@ def enqueue_message(*, mailbox: Mailbox, to_address: str, subject: str, text_bod
             "subject": subject, "text_body": text_body, "html_body": html_body,
             "status": OutboundStatus.QUEUED, "scheduled_at": scheduled_at,
             "source_system": source_system, "external_id": external_id,
+            "is_reply": is_reply, "in_reply_to": in_reply_to[:300], "references": references,
         },
     )
     return message
@@ -143,6 +145,8 @@ def _claim(owner_id: UUID, now: datetime) -> OutboundMessage | None | bool:
             _postpone(message, now + timedelta(hours=1), "MAILBOX_PAUSED", f"发件地址已自动暂停：{mailbox.pause_reason}。恢复后继续发送。")
             return True
 
+        if message.is_reply:  # 回客户的信马上发：不等对方工作时间，不占开发信的每天上限和间隔
+            return _start_sending(message, owner_id, now)
         tz = recipient_timezone(message.recipient_country, config.fallback_timezone)
         window = next_window_start(now, tz, config.window_start_hour, config.window_end_hour, message.recipient_country)
         if window:
@@ -164,18 +168,29 @@ def _claim(owner_id: UUID, now: datetime) -> OutboundMessage | None | bool:
 
         mailbox.next_send_at = now + timedelta(seconds=random.randint(config.min_gap_seconds, config.max_gap_seconds))
         mailbox.save(update_fields=["next_send_at", "updated_at"])
-        message.status = OutboundStatus.SENDING
-        message.lease_owner = owner_id
-        message.lease_expires_at = now + LEASE
-        message.attempt_count += 1
-        message.error_code = ""
-        message.error_detail = ""
-        message.save(update_fields=["status", "lease_owner", "lease_expires_at", "attempt_count",
-                                    "error_code", "error_detail", "updated_at"])
-        return message
+        return _start_sending(message, owner_id, now)
+
+
+def _start_sending(message: OutboundMessage, owner_id: UUID, now: datetime) -> OutboundMessage:
+    message.status = OutboundStatus.SENDING
+    message.lease_owner = owner_id
+    message.lease_expires_at = now + LEASE
+    message.attempt_count += 1
+    message.error_code = ""
+    message.error_detail = ""
+    message.save(update_fields=["status", "lease_owner", "lease_expires_at", "attempt_count",
+                                "error_code", "error_detail", "updated_at"])
+    return message
 
 
 def build_email(message: OutboundMessage, track_opens: bool = False) -> OutboundEmail:
+    if message.is_reply:  # 一对一回信：原样发，带上对方来信的编号，邮件客户端会接在同一个对话里
+        headers = {"Reply-To": message.reply_to} if message.reply_to else {}
+        return OutboundEmail(
+            from_address=message.from_address, from_name=message.from_name, to_address=message.to_address,
+            subject=message.subject, text_body=message.text_body, html_body="", message_id=message.message_id,
+            headers=headers, in_reply_to=message.in_reply_to, references=tuple(message.references.split()),
+        )
     url = unsubscribe_url(message)
     body = (message.text_body or "").rstrip()
     text = body + f"\n\n--\nIf you would rather not hear from us again, unsubscribe here: {url}\n"
@@ -240,7 +255,7 @@ def process_next(owner_id: UUID, sender: MailSender | None = None, now: datetime
         return True
 
     if result.accepted:
-        _finish(message, owner_id, now, status=OutboundStatus.SENT, sent_at=now, open_tracked=track,
+        _finish(message, owner_id, now, status=OutboundStatus.SENT, sent_at=now, open_tracked=track and not message.is_reply,
                 message_id=result.message_id or message.message_id, error_code="", error_detail="")
     elif result.temporary and message.attempt_count < MAX_ATTEMPTS:
         delay = RETRY_DELAYS[message.attempt_count - 1]

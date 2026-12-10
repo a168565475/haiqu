@@ -46,6 +46,7 @@ from .serializers import (
     InboundHandleSerializer,
     InboundListSerializer,
     InboundReclassifySerializer,
+    InboundReplySerializer,
     InboundResponseSerializer,
     InboundSummarySerializer,
     MailboxReceiveTestSerializer,
@@ -951,6 +952,8 @@ class InboundViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         "summary": "outreach.view_inboundlink",
         "handle": "outreach.change_inboundlink",
         "reclassify": "outreach.change_inboundlink",
+        "draft_reply": "outreach.change_inboundlink",
+        "send_reply": "outreach.change_inboundlink",
     }
     lookup_value_regex = UUID_URL_REGEX
     queryset = InboundLink.objects.none()
@@ -958,7 +961,8 @@ class InboundViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
 
     def _visible(self):
         queryset = InboundLink.objects.select_related(
-            "inbound__mailbox", "inbound__outbound_message", "company", "contact", "owner_employee", "handled_by_employee")
+            "inbound__mailbox", "inbound__outbound_message", "company", "contact", "owner_employee", "handled_by_employee",
+            "reply_message")
         if not self.request.user.has_perm("outreach.review_all_sequences"):
             queryset = queryset.filter(owner_employee=self.request.employee)
         return queryset
@@ -1016,6 +1020,30 @@ class InboundViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         serializer = InboundHandleSerializer(data=request.data or {})
         serializer.is_valid(raise_exception=True)
         reply_services.mark_handled(link=link, employee=request.employee, handled=serializer.validated_data["handled"])
+        return self._detail(link.pk)
+
+    @extend_schema(request=None, responses=InboundResponseSerializer)
+    @action(detail=True, methods=["post"], url_path="draft-reply")
+    def draft_reply(self, request, pk=None):
+        from ..reply_drafts import ReplyDraftError, draft
+
+        link = self.get_object()
+        try:
+            draft(link)
+        except ReplyDraftError as exc:
+            raise ValidationError({"detail": [str(exc)]}) from exc
+        return self._detail(link.pk)
+
+    @extend_schema(request=InboundReplySerializer, responses=InboundResponseSerializer)
+    @action(detail=True, methods=["post"], url_path="send-reply")
+    def send_reply(self, request, pk=None):
+        from ..reply_drafts import send
+
+        link = self.get_object()
+        serializer = InboundReplySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        send(link, subject=serializer.validated_data["subject"], body=serializer.validated_data["body"],
+             employee=request.employee)
         return self._detail(link.pk)
 
     @extend_schema(request=InboundReclassifySerializer, responses=InboundResponseSerializer)

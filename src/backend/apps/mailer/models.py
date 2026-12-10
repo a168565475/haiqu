@@ -107,6 +107,10 @@ class OutboundMessage(TimeStampedModel):
     error_detail = models.TextField(blank=True)
     source_system = models.CharField(max_length=50, blank=True)
     external_id = models.CharField(max_length=150, blank=True)
+    # 回客户的信（不是开发信）：接在对方来信后面，不加退订尾巴，不等对方工作时间、不占每天上限。
+    is_reply = models.BooleanField(default=False)
+    in_reply_to = models.CharField(max_length=300, blank=True)
+    references = models.TextField(blank=True)
     open_tracked = models.BooleanField(default=False)  # 发出时带了打开追踪
     opened_at = models.DateTimeField(null=True, blank=True)  # 第一次打开
     open_count = models.PositiveIntegerField(default=0)

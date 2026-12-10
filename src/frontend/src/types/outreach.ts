@@ -296,6 +296,12 @@ export interface InboundMailDetail extends InboundMail {
   handled_by_name: string
   outbound_subject: string
   outbound_sent_at: string | null
+  reply_subject: string
+  reply_body: string
+  reply_check_zh: string[]
+  reply_drafted_at: string | null
+  reply_sent: { status: string; status_label: string; sent_at: string | null; error: string } | null
+  can_reply: boolean
 }
 
 export interface InboundSummary {

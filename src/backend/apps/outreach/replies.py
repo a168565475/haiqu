@@ -89,6 +89,11 @@ def on_inbound_received(*, inbound_id, manual=False, llm=None, **_):
                 category=InboundCategory.AUTO_REPLY, classified_by=ClassifiedBy.AI, classify_reason="AI 判断是休假 / 自动回复")
             inbound.refresh_from_db()
     _link_and_act(inbound, ai)
+    if ai and inbound.category == InboundCategory.REPLY:
+        from .reply_drafts import auto_draft
+
+        auto_draft(InboundLink.objects.select_related("inbound__mailbox", "inbound__outbound_message", "company", "contact")
+                   .get(inbound=inbound), llm=llm)
 
 
 @transaction.atomic

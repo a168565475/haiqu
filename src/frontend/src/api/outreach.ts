@@ -219,6 +219,16 @@ export async function handleInboundMail(id: string, handled: boolean, etag: stri
     `${base}/inbound/${encodeURIComponent(id)}/handle/`, { handled }, { headers: { 'If-Match': etag } }))
 }
 
+export async function draftInboundReply(id: string): Promise<Versioned<InboundMailDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<InboundMailDetail>>(
+    `${base}/inbound/${encodeURIComponent(id)}/draft-reply/`, null, { timeout: 180000 }))
+}
+
+export async function sendInboundReply(id: string, payload: { subject: string; body: string }): Promise<Versioned<InboundMailDetail>> {
+  return versioned(await apiClient.post<ApiDataResponse<InboundMailDetail>>(
+    `${base}/inbound/${encodeURIComponent(id)}/send-reply/`, payload))
+}
+
 export async function reclassifyInboundMail(id: string, category: string, etag: string): Promise<Versioned<InboundMailDetail>> {
   return versioned(await apiClient.post<ApiDataResponse<InboundMailDetail>>(
     `${base}/inbound/${encodeURIComponent(id)}/reclassify/`, { category }, { headers: { 'If-Match': etag } }))

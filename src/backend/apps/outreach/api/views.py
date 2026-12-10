@@ -19,6 +19,7 @@ from apps.ai_gateway.models import AIKey, AISettings, LLMCallLog
 from apps.mailer import queue as send_queue
 from apps.mailer import services as mailer_services
 from apps.mailer.inbound import service as inbound_service
+from apps.mailer.credentials import CredentialError
 from apps.mailer.models import InboundCategory
 from apps.organizations.models import Employee, EmployeeStatus
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
@@ -72,6 +73,7 @@ from .serializers import (
     LeadCompanyDetailSerializer,
     LeadCompanyListSerializer,
     MailboxSummarySerializer,
+    MailboxCreateSerializer,
     MailboxUpdateSerializer,
     OutboundMessageDetailSerializer,
     OutboundMessageSerializer,
@@ -401,6 +403,7 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
         "list": "mailer.view_sendsettings",
         "update_settings": "mailer.change_sendsettings",
         "update_mailbox": "mailer.change_mailbox",
+        "create_mailbox": "mailer.add_mailbox",
         "test_receive": "mailer.change_mailbox",
     }
     serializer_class = SendSettingsPageSerializer
@@ -439,6 +442,18 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
         config, data = self._payload()
         return _versioned(data, config)
 
+    @extend_schema(request=MailboxCreateSerializer, responses=SendSettingsPageResponseSerializer)
+    @action(detail=False, methods=["post"], url_path="mailboxes")
+    def create_mailbox(self, request):
+        serializer = MailboxCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            mailer_services.create_mailbox(data=serializer.validated_data, owner_employee=request.employee)
+        except CredentialError as exc:
+            raise ValidationError({"password": [f"密码没法加密保存：{exc}"]}) from exc
+        config, data = self._payload()
+        return _versioned(data, config, status.HTTP_201_CREATED)
+
     @extend_schema(request=MailboxUpdateSerializer, responses=SendSettingsPageResponseSerializer)
     @action(detail=False, methods=["patch"], url_path=r"mailboxes/(?P<mailbox_id>[0-9a-fA-F-]{36})")
     def update_mailbox(self, request, mailbox_id=None):
@@ -451,7 +466,10 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
         allowed = serializer.validated_data
         if not allowed:
             raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
-        mailer_services.update_mailbox(mailbox=mailbox, data=allowed)
+        try:
+            mailer_services.update_mailbox(mailbox=mailbox, data=allowed)
+        except CredentialError as exc:
+            raise ValidationError({"password": [f"密码没法加密保存：{exc}"]}) from exc
         config, data = self._payload()
         return _versioned(data, config)
 

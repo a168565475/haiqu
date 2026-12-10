@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
+from .credentials import encrypt_password
 from .models import Mailbox, SendSettings
 
 
@@ -25,9 +26,25 @@ def update_send_settings(*, data: dict) -> SendSettings:
 
 
 @transaction.atomic
+def create_mailbox(*, data: dict, owner_employee=None) -> Mailbox:
+    data = dict(data)
+    password = data.pop("password")
+    data["username"] = (data.get("username") or "").strip() or data["email_address"]
+    mailbox = Mailbox(**data, owner_employee=owner_employee, is_active=False,
+                      imap_enabled=bool(data.get("imap_host")), password_ciphertext=encrypt_password(password))
+    mailbox.save()
+    return mailbox
+
+
+@transaction.atomic
 def update_mailbox(*, mailbox: Mailbox, data: dict) -> Mailbox:
     mailbox = Mailbox.objects.select_for_update().get(pk=mailbox.pk)
     imap_changed = any(name in data and data[name] != getattr(mailbox, name) for name in ("imap_host", "imap_port", "imap_security"))
+    data = dict(data)
+    if "password" in data:
+        mailbox.password_ciphertext = encrypt_password(data.pop("password"))
+    if "username" in data and not data["username"].strip():
+        data["username"] = mailbox.email_address
     if data.pop("resume", False):
         mailbox.paused_at, mailbox.pause_reason = None, ""
     for field, value in data.items():

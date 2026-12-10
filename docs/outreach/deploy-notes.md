@@ -26,7 +26,7 @@ OUTREACH_SEND_ENABLED=False
    ```
 3. 常驻 worker：在服务器 compose 中增加一个服务，镜像与 backend 相同，命令 `python manage.py run_outreach_worker --watch --interval 5`。外发开关关闭时它只会把信标记为「已拦截（SEND_DISABLED）」，不会发出去。
 4. 反向代理：`/api/v1/outreach/unsubscribe/` 必须能从公网匿名访问（收件人点退订）；其他接口照旧需要登录。
-5. 权限：新增 `mailer.view_sendsettings` / `change_sendsettings`（发信设置）、`mailer.change_outboundmessage`（取消排队中的信）、`mailer.change_mailbox`（启停发件地址），按需分配给角色。
+5. 权限：新增 `mailer.view_sendsettings` / `change_sendsettings`（发信设置）、`mailer.change_outboundmessage`（取消排队中的信）、`mailer.add_mailbox`（新增发件邮箱）、`mailer.change_mailbox`（改邮箱设置和授权码、启停发件地址），按需分配给角色。
 6. 上线后 `python manage.py check`：`OUTREACH_PUBLIC_BASE_URL` 不是 https 正式域名时会出现 `outreach.W003`。
 
 ## M3：开发信生成

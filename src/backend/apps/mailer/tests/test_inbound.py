@@ -1,4 +1,5 @@
 import asyncio
+import imaplib
 import tempfile
 import threading
 from datetime import date, datetime, timedelta, timezone as dt_timezone
@@ -85,6 +86,27 @@ class DevImapServer:
 
 
 class ImapFetcherTests(SimpleTestCase):
+    def test_client_id_sent_only_when_supported(self):
+        from apps.mailer.transport.imap import CLIENT_ID, send_client_id
+
+        class Conn:
+            def __init__(self, caps, fail=False):
+                self.capabilities, self.fail, self.sent = caps, fail, []
+
+            def _simple_command(self, name, *args):
+                if self.fail:
+                    raise imaplib.IMAP4.error("BAD")
+                self.sent.append((name, *args))
+                return "OK", [b""]
+
+        netease = Conn(("IMAP4REV1", "ID", "AUTH=PLAIN"))
+        send_client_id(netease)
+        self.assertEqual(netease.sent, [("ID", CLIENT_ID)])
+        plain = Conn(("IMAP4REV1",))
+        send_client_id(plain)
+        self.assertEqual(plain.sent, [])
+        send_client_id(Conn(("ID",), fail=True))  # 报错也不影响读信
+
     def test_reads_new_mail_without_changing_it(self):
         with DevImapServer() as server:
             old = datetime.now(dt_timezone.utc) - timedelta(days=30)

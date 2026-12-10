@@ -21,6 +21,21 @@ def _connect(endpoint: ImapEndpoint) -> imaplib.IMAP4:
     return conn
 
 
+CLIENT_ID = '("name" "hitree-outreach" "version" "1.0" "vendor" "hitree")'
+imaplib.Commands.setdefault("ID", ("NONAUTH", "AUTH", "SELECTED"))
+
+
+def send_client_id(conn: imaplib.IMAP4) -> None:
+    """登录后报客户端标识（RFC 2971）。网易 163 / 126 不报就拒绝打开收件箱（报「Unsafe Login」）；
+    服务器不支持或报错都忽略，不影响其他邮箱。"""
+    if "ID" not in getattr(conn, "capabilities", ()):
+        return
+    try:
+        conn._simple_command("ID", CLIENT_ID)
+    except (imaplib.IMAP4.error, OSError):
+        pass
+
+
 def _check(typ, data, code, message):
     if typ != "OK":
         detail = b" ".join(item for item in data if isinstance(item, bytes)).decode("utf-8", "replace")[:300]
@@ -40,6 +55,7 @@ class ImapMailFetcher:
                 conn.login(endpoint.username, endpoint.password)
             except imaplib.IMAP4.error as exc:
                 raise FetchError("AUTH_FAILED", "用户名或密码（授权码）不对，或邮箱没开 IMAP。") from exc
+            send_client_id(conn)
             typ, data = conn.select("INBOX", readonly=True)
             _check(typ, data, "SELECT_FAILED", "打不开收件箱")
             current_validity = (conn.response("UIDVALIDITY")[1] or [b""])[0]

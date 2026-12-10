@@ -10,6 +10,7 @@ import type {
   InboundMailDetail,
   InboundSummary,
   MailboxReceiveTest,
+  SendingMailboxCreate,
   SendingMailboxInput,
   LeadCompany,
   LeadCompanyDetail,
@@ -159,6 +160,10 @@ export async function updateSendingMailbox(
 ): Promise<Versioned<SendSettingsPage>> {
   return versioned(await apiClient.patch<ApiDataResponse<SendSettingsPage>>(
     `${base}/send-settings/mailboxes/${encodeURIComponent(id)}/`, payload, { headers: { 'If-Match': version } }))
+}
+
+export async function createSendingMailbox(payload: SendingMailboxCreate): Promise<Versioned<SendSettingsPage>> {
+  return versioned(await apiClient.post<ApiDataResponse<SendSettingsPage>>(`${base}/send-settings/mailboxes/`, payload))
 }
 
 export async function testMailboxReceive(id: string): Promise<MailboxReceiveTest> {

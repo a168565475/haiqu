@@ -21,6 +21,7 @@ from apps.ai_gateway.registry import get_kb_client
 from apps.mailer.credentials import CredentialError, decrypt_password
 from apps.mailer.models import Mailbox, SecurityMode, Suppression
 from apps.mailer.safety import outreach_environment
+from apps.mailer.transport.imap import send_client_id
 from apps.outreach.emailcheck import _nameservers, _query, _skip_name
 from apps.outreach.models import TemplateSet
 
@@ -89,6 +90,10 @@ def imap_login(mailbox: Mailbox, password: str) -> str:
                 conn.starttls(ssl_context=ssl.create_default_context())
         try:
             conn.login(mailbox.username, password)
+            send_client_id(conn)
+            typ, data = conn.select("INBOX", readonly=True)  # 163 等邮箱登录能过、打开收件箱才报错
+            if typ != "OK":
+                return f"打不开收件箱：{b' '.join(x for x in data if isinstance(x, bytes)).decode('utf-8', 'replace')[:200]}"
         finally:
             try:
                 conn.logout()

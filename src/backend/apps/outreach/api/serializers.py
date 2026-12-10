@@ -158,10 +158,12 @@ class MailboxSummarySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Mailbox
-        fields = ["id", "email_address", "display_name", "smtp_host", "is_active", "daily_limit", "sent_today", "version",
+        fields = ["id", "email_address", "display_name", "username", "smtp_host", "smtp_port", "smtp_security",
+                  "is_active", "daily_limit", "sent_today", "version",
                   "use_for_sending", "imap_enabled", "imap_host", "imap_port", "imap_security", "imap_checked_at",
                   "imap_error_code", "imap_error_detail", "signature", "paused_at", "pause_reason"]
-        read_only_fields = ["id", "email_address", "display_name", "smtp_host", "imap_checked_at", "imap_error_code",
+        read_only_fields = ["id", "email_address", "display_name", "username", "smtp_host", "smtp_port", "smtp_security",
+                            "imap_checked_at", "imap_error_code",
                             "imap_error_detail", "paused_at", "pause_reason"]
         extra_kwargs = {"daily_limit": {"min_value": 1, "max_value": 500}}
 
@@ -187,7 +189,53 @@ class SendSettingsPageResponseSerializer(serializers.Serializer):
     data = SendSettingsPageSerializer()
 
 
+def clean_host(value: str) -> str:
+    value = value.strip().lower()
+    if value and not all(ch.isalnum() or ch in ".-" for ch in value):
+        raise serializers.ValidationError("服务器地址只能是域名或 IP，例如 smtp.163.com。")
+    return value
+
+
+class MailboxCreateSerializer(serializers.Serializer):
+    """新增发件邮箱。密码 / 授权码只写不读，加密保存。新邮箱默认不启用，测试通过后再在列表里打开。"""
+    email_address = serializers.CharField(max_length=254)
+    display_name = serializers.CharField(max_length=150)
+    username = serializers.CharField(max_length=254, required=False, allow_blank=True)
+    password = serializers.CharField(max_length=500, write_only=True, trim_whitespace=False)
+    smtp_host = serializers.CharField(max_length=253)
+    smtp_port = serializers.IntegerField(min_value=1, max_value=65535)
+    smtp_security = serializers.ChoiceField(choices=SecurityMode.choices)
+    imap_host = serializers.CharField(max_length=253, required=False, allow_blank=True)
+    imap_port = serializers.IntegerField(min_value=1, max_value=65535, required=False)
+    imap_security = serializers.ChoiceField(choices=SecurityMode.choices, required=False)
+
+    def validate_email_address(self, value):
+        from apps.mailer.models import Mailbox
+        from apps.outreach.normalization import normalize_email
+
+        email = normalize_email(value)
+        if not email:
+            raise serializers.ValidationError("邮箱地址格式不对。")
+        if Mailbox.objects.filter(email_address=email).exists():
+            raise serializers.ValidationError("这个邮箱已经加过了。")
+        return email
+
+    def validate_password(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("请填密码或授权码。")
+        return value
+
+    validate_smtp_host = staticmethod(clean_host)
+    validate_imap_host = staticmethod(clean_host)
+
+
 class MailboxUpdateSerializer(serializers.Serializer):
+    display_name = serializers.CharField(required=False, max_length=150)
+    username = serializers.CharField(required=False, allow_blank=True, max_length=254)
+    password = serializers.CharField(required=False, max_length=500, write_only=True, trim_whitespace=False)
+    smtp_host = serializers.CharField(required=False, max_length=253)
+    smtp_port = serializers.IntegerField(required=False, min_value=1, max_value=65535)
+    smtp_security = serializers.ChoiceField(choices=SecurityMode.choices, required=False)
     is_active = serializers.BooleanField(required=False)
     daily_limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
     use_for_sending = serializers.BooleanField(required=False)
@@ -205,9 +253,17 @@ class MailboxUpdateSerializer(serializers.Serializer):
         return value
 
     def validate_imap_host(self, value):
-        value = value.strip().lower()
-        if value and not all(ch.isalnum() or ch in ".-" for ch in value):
-            raise serializers.ValidationError("服务器地址只能是域名或 IP，例如 imap.exmail.qq.com。")
+        return clean_host(value)
+
+    def validate_smtp_host(self, value):
+        value = clean_host(value)
+        if not value:
+            raise serializers.ValidationError("请填发信服务器地址。")
+        return value
+
+    def validate_password(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("不改密码就不要提交这一项。")
         return value
 
 

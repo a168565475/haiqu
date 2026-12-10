@@ -167,11 +167,16 @@ export interface SendSettings {
 
 export type SendSettingsInput = Partial<Omit<SendSettings, 'updated_at'>>
 
+export type MailSecurity = 'SSL' | 'STARTTLS' | 'NONE'
+
 export interface SendingMailbox {
   id: string
   email_address: string
   display_name: string
+  username: string
   smtp_host: string
+  smtp_port: number
+  smtp_security: MailSecurity
   is_active: boolean
   daily_limit: number
   sent_today: number
@@ -189,7 +194,26 @@ export interface SendingMailbox {
   pause_reason: string
 }
 
+export interface SendingMailboxCreate {
+  email_address: string
+  display_name: string
+  username: string
+  password: string
+  smtp_host: string
+  smtp_port: number
+  smtp_security: MailSecurity
+  imap_host: string
+  imap_port: number
+  imap_security: MailSecurity
+}
+
 export interface SendingMailboxInput {
+  display_name?: string
+  username?: string
+  password?: string
+  smtp_host?: string
+  smtp_port?: number
+  smtp_security?: MailSecurity
   is_active?: boolean
   daily_limit?: number
   use_for_sending?: boolean

@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
@@ -159,6 +160,39 @@ class SendPagesApiTests(APITestCase):
         self.assertEqual((self.mailbox.is_active, self.mailbox.daily_limit), (False, 10))
         self.assertEqual(self.client.patch(murl, {"is_active": True}, format="json", HTTP_IF_MATCH=mailbox["version"],
                                            **self.headers).status_code, 412)
+
+    @override_settings(OUTREACH_MAILBOX_FERNET_KEYS=["x8hS3vYc7Kq0d2eWm4pT9bN1uZ6aL5rJ0oQyE3iVfGk="])
+    def test_add_mailbox_and_change_password(self):
+        from apps.mailer.credentials import decrypt_password
+        from apps.mailer.models import Mailbox
+
+        url = f"{BASE}/send-settings/mailboxes/"
+        payload = {"email_address": " Lily@163.com ", "display_name": "Lily", "password": "auth-code-1",
+                   "smtp_host": "SMTP.163.com", "smtp_port": 465, "smtp_security": "SSL",
+                   "imap_host": "imap.163.com", "imap_port": 993, "imap_security": "SSL"}
+        self.assertEqual(self.client.post(url, payload, format="json", **self.headers).status_code, 403)
+        grant(self.user, "mailer.add_mailbox")
+        response = self.client.post(url, payload, format="json", **self.headers)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertNotIn("auth-code-1", str(response.data))
+        box = Mailbox.objects.get(email_address="lily@163.com")
+        self.assertEqual((box.username, box.smtp_host, box.is_active, box.imap_enabled, box.owner_employee.employee_code),
+                         ("lily@163.com", "smtp.163.com", False, True, "SEND_API"))
+        self.assertEqual(decrypt_password(box.password_ciphertext), "auth-code-1")
+        again = self.client.post(url, payload, format="json", **self.headers)
+        self.assertEqual(again.status_code, 400)
+        self.assertIn("已经加过", str(again.data))
+
+        summary = next(item for item in response.data["data"]["mailboxes"] if item["id"] == str(box.pk))
+        murl = f"{url}{box.pk}/"
+        changed = self.client.patch(murl, {"password": "auth-code-2", "smtp_port": 994}, format="json",
+                                    HTTP_IF_MATCH=summary["version"], **self.headers)
+        self.assertEqual(changed.status_code, 200, changed.data)
+        box.refresh_from_db()
+        self.assertEqual((decrypt_password(box.password_ciphertext), box.smtp_port), ("auth-code-2", 994))
+        version = next(item for item in changed.data["data"]["mailboxes"] if item["id"] == str(box.pk))["version"]
+        self.assertEqual(self.client.patch(murl, {"password": "  "}, format="json", HTTP_IF_MATCH=version,
+                                           **self.headers).status_code, 400)
 
     def test_view_only_user_cannot_change(self):
         other = get_user_model().objects.create_user(username="send_viewer")

@@ -4,14 +4,15 @@ import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
-import { fetchSendSettings, outreachDate, outreachErrorMessage, testMailboxReceive, updateSendSettings, updateSendingMailbox } from '@/api/outreach'
+import { createSendingMailbox, fetchSendSettings, outreachDate, outreachErrorMessage, testMailboxReceive, updateSendSettings, updateSendingMailbox } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
-import type { MailboxReceiveTest, SendingMailbox, SendingMailboxInput, SendSettingsPage } from '@/types/outreach'
+import type { MailboxReceiveTest, MailSecurity, SendingMailbox, SendingMailboxCreate, SendingMailboxInput, SendSettingsPage } from '@/types/outreach'
 
 const authStore = useAuthStore()
 const canView = computed(() => authStore.hasPermission('mailer.view_sendsettings'))
 const canEdit = computed(() => authStore.hasPermission('mailer.change_sendsettings'))
 const canEditMailbox = computed(() => authStore.hasPermission('mailer.change_mailbox'))
+const canAddMailbox = computed(() => authStore.hasPermission('mailer.add_mailbox'))
 
 const loading = ref(false)
 const saving = ref(false)
@@ -85,21 +86,27 @@ async function changeMailbox(mailbox: SendingMailbox, payload: SendingMailboxInp
 // ── 收信（IMAP） ──
 const imapVisible = ref(false)
 const imapMailboxId = ref('')
-const imapForm = reactive<Required<Pick<SendingMailboxInput, 'imap_enabled' | 'imap_host' | 'imap_port' | 'imap_security' | 'use_for_sending' | 'signature'>>>({
+const imapForm = reactive<Required<Pick<SendingMailboxInput, 'display_name' | 'username' | 'smtp_host' | 'smtp_port' | 'smtp_security'
+  | 'imap_enabled' | 'imap_host' | 'imap_port' | 'imap_security' | 'use_for_sending' | 'signature'>>>({
+  display_name: '', username: '', smtp_host: '', smtp_port: 465, smtp_security: 'SSL',
   imap_enabled: false, imap_host: '', imap_port: 993, imap_security: 'SSL', use_for_sending: true, signature: '',
 })
+const newPassword = ref('')
 const testing = ref(false)
 const testResult = ref<MailboxReceiveTest | null>(null)
 const imapMailbox = computed(() => page.value?.mailboxes.find(item => item.id === imapMailboxId.value) || null)
 const imapDirty = computed(() => {
   const box = imapMailbox.value
   if (!box) return false
-  return (Object.keys(imapForm) as (keyof typeof imapForm)[]).some(key => imapForm[key] !== box[key])
+  return !!newPassword.value || (Object.keys(imapForm) as (keyof typeof imapForm)[]).some(key => imapForm[key] !== box[key])
 })
 
 function openImap(mailbox: SendingMailbox) {
   imapMailboxId.value = mailbox.id
+  newPassword.value = ''
   Object.assign(imapForm, {
+    display_name: mailbox.display_name, username: mailbox.username, smtp_host: mailbox.smtp_host,
+    smtp_port: mailbox.smtp_port || 465, smtp_security: mailbox.smtp_security || 'SSL',
     imap_enabled: mailbox.imap_enabled, imap_host: mailbox.imap_host, imap_port: mailbox.imap_port || 993,
     imap_security: mailbox.imap_security || 'SSL', use_for_sending: mailbox.use_for_sending, signature: mailbox.signature || '',
   })
@@ -116,7 +123,11 @@ async function saveImap() {
   const box = imapMailbox.value
   if (!box) return
   if (imapForm.imap_enabled && !imapForm.imap_host.trim()) { ElMessage.warning('打开收信前请先填收信服务器地址'); return }
-  if (await changeMailbox(box, { ...imapForm, imap_host: imapForm.imap_host.trim() })) {
+  if (!imapForm.smtp_host.trim()) { ElMessage.warning('请填发信服务器地址'); return }
+  const payload: SendingMailboxInput = { ...imapForm, imap_host: imapForm.imap_host.trim(), smtp_host: imapForm.smtp_host.trim() }
+  if (newPassword.value) payload.password = newPassword.value
+  if (await changeMailbox(box, payload)) {
+    newPassword.value = ''
     testResult.value = null
     imapForm.signature = imapMailbox.value?.signature ?? imapForm.signature
   }
@@ -135,6 +146,52 @@ async function testReceive() {
     ElMessage.error(outreachErrorMessage(error))
   } finally {
     testing.value = false
+  }
+}
+
+// ── 新增邮箱 ──
+const PRESETS: Record<string, [string, string]> = {
+  '163.com': ['smtp.163.com', 'imap.163.com'],
+  '126.com': ['smtp.126.com', 'imap.126.com'],
+  'qq.com': ['smtp.qq.com', 'imap.qq.com'],
+}
+const addVisible = ref(false)
+const adding = ref(false)
+const emptyAdd = (): SendingMailboxCreate => ({
+  email_address: '', display_name: '', username: '', password: '', smtp_host: '', smtp_port: 465, smtp_security: 'SSL',
+  imap_host: '', imap_port: 993, imap_security: 'SSL',
+})
+const addForm = reactive<SendingMailboxCreate>(emptyAdd())
+
+function openAdd() {
+  Object.assign(addForm, emptyAdd())
+  addVisible.value = true
+}
+
+function fillPreset() {
+  const domain = addForm.email_address.trim().toLowerCase().split('@')[1] || ''
+  const preset = PRESETS[domain]
+  if (!preset) return
+  if (!addForm.smtp_host) Object.assign(addForm, { smtp_host: preset[0], smtp_port: 465, smtp_security: 'SSL' as MailSecurity })
+  if (!addForm.imap_host) Object.assign(addForm, { imap_host: preset[1], imap_port: 993, imap_security: 'SSL' as MailSecurity })
+}
+
+async function submitAdd() {
+  if (!addForm.email_address.trim() || !addForm.display_name.trim() || !addForm.password || !addForm.smtp_host.trim()) {
+    ElMessage.warning('邮箱地址、发件人名字、密码或授权码、发信服务器都要填')
+    return
+  }
+  adding.value = true
+  try {
+    apply(await createSendingMailbox({ ...addForm, email_address: addForm.email_address.trim(), smtp_host: addForm.smtp_host.trim(),
+      imap_host: addForm.imap_host.trim() }))
+    addForm.password = ''
+    addVisible.value = false
+    ElMessage.success('已添加')
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+  } finally {
+    adding.value = false
   }
 }
 
@@ -185,7 +242,10 @@ onMounted(() => { if (canView.value) void load() })
       </div>
 
       <section class="table-card erp-list-data">
-        <div class="table-toolbar erp-list-toolbar"><span>发件地址</span></div>
+        <div class="table-toolbar erp-list-toolbar">
+          <span>发件地址</span>
+          <el-button v-if="canAddMailbox" type="primary" size="small" @click="openAdd">新增邮箱</el-button>
+        </div>
         <div class="erp-list-table-frame">
           <el-table :data="page?.mailboxes || []" row-key="id" empty-text="还没有发件地址">
             <el-table-column label="发件地址" min-width="220" prop="email_address" />
@@ -252,6 +312,16 @@ onMounted(() => { if (canView.value) void load() })
 
       <AppWindowDialog v-model="imapVisible" :title="`邮箱设置：${imapMailbox?.email_address || ''}`" :width="560">
         <el-form label-width="120px" @submit.prevent>
+          <el-form-item label="发件人名字"><el-input v-model="imapForm.display_name" maxlength="150" /></el-form-item>
+          <el-form-item label="登录用户名"><el-input v-model="imapForm.username" maxlength="254" /></el-form-item>
+          <el-form-item label="新密码或授权码"><el-input v-model="newPassword" type="password" show-password autocomplete="new-password" maxlength="500" /></el-form-item>
+          <el-form-item label="发信服务器">
+            <el-input v-model="imapForm.smtp_host" class="host-input" />
+            <el-input-number v-model="imapForm.smtp_port" :min="1" :max="65535" :controls="false" class="port-input" />
+            <el-select v-model="imapForm.smtp_security" class="security-select">
+              <el-option label="SSL" value="SSL" /><el-option label="STARTTLS" value="STARTTLS" /><el-option label="不加密（仅开发）" value="NONE" />
+            </el-select>
+          </el-form-item>
           <el-form-item label="读这个邮箱"><el-switch v-model="imapForm.imap_enabled" /></el-form-item>
           <el-form-item label="收信服务器"><el-input v-model="imapForm.imap_host" placeholder="例如 imap.exmail.qq.com" /></el-form-item>
           <el-form-item label="加密方式">
@@ -274,6 +344,32 @@ onMounted(() => { if (canView.value) void load() })
           <el-button @click="imapVisible = false">关闭</el-button>
         </template>
       </AppWindowDialog>
+      <AppWindowDialog v-model="addVisible" title="新增邮箱" :width="560">
+        <el-form label-width="120px" @submit.prevent>
+          <el-form-item label="邮箱地址" required><el-input v-model="addForm.email_address" maxlength="254" @blur="fillPreset" /></el-form-item>
+          <el-form-item label="发件人名字" required><el-input v-model="addForm.display_name" maxlength="150" /></el-form-item>
+          <el-form-item label="登录用户名"><el-input v-model="addForm.username" :placeholder="addForm.email_address" maxlength="254" /></el-form-item>
+          <el-form-item label="密码或授权码" required><el-input v-model="addForm.password" type="password" show-password autocomplete="new-password" maxlength="500" /></el-form-item>
+          <el-form-item label="发信服务器" required>
+            <el-input v-model="addForm.smtp_host" class="host-input" />
+            <el-input-number v-model="addForm.smtp_port" :min="1" :max="65535" :controls="false" class="port-input" />
+            <el-select v-model="addForm.smtp_security" class="security-select">
+              <el-option label="SSL" value="SSL" /><el-option label="STARTTLS" value="STARTTLS" /><el-option label="不加密（仅开发）" value="NONE" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="收信服务器">
+            <el-input v-model="addForm.imap_host" class="host-input" />
+            <el-input-number v-model="addForm.imap_port" :min="1" :max="65535" :controls="false" class="port-input" />
+            <el-select v-model="addForm.imap_security" class="security-select">
+              <el-option label="SSL" value="SSL" /><el-option label="STARTTLS" value="STARTTLS" /><el-option label="不加密（仅开发）" value="NONE" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button type="primary" :loading="adding" @click="submitAdd">添加</el-button>
+          <el-button @click="addVisible = false">取消</el-button>
+        </template>
+      </AppWindowDialog>
     </template>
   </section>
 </template>
@@ -293,7 +389,10 @@ onMounted(() => { if (canView.value) void load() })
   .unit { margin: 0 8px; font-size: 12px; color: var(--erp-color-text-secondary); }
   .timezone { width: 200px; }
   .table-card { flex: none; }
-  .table-toolbar { font-size: 12px; }
+  .table-toolbar { font-size: 12px; display: flex; align-items: center; justify-content: space-between; }
+  .host-input { width: 200px; margin-right: 8px; }
+  .port-input { width: 80px; margin-right: 8px; }
+  .security-select { width: 150px; }
   .imap-cell { display: flex; align-items: center; gap: 8px; }
   .muted { font-size: 12px; color: var(--erp-color-text-secondary); }
   .imap-error { color: var(--el-color-danger); }

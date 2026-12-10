@@ -322,7 +322,7 @@ OUTREACH_MAILBOX_FERNET_KEYS = env_list("OUTREACH_MAILBOX_FERNET_KEYS", "")
 # 退订链接等对外地址的前缀（收件人能打开的 ERP 地址）；生产必须改成正式域名。
 OUTREACH_PUBLIC_BASE_URL = os.getenv("OUTREACH_PUBLIC_BASE_URL", "http://localhost:8080").strip()
 # 开发信落款里的我方公司名。
-OUTREACH_SENDER_COMPANY = os.getenv("OUTREACH_SENDER_COMPANY", "Hitree").strip()
+OUTREACH_SENDER_COMPANY = os.getenv("OUTREACH_SENDER_COMPANY", "Zhejiang Hitree Leisure Products Co., Ltd.").strip()
 # 外部服务实现：fake 为不联网的假实现，真实实现按阶段加入。
 OUTREACH_LLM_PROVIDER = os.getenv("OUTREACH_LLM_PROVIDER", "fake").strip().lower()
 # OpenAI（D10）。型号不写死，按账号可用的型号配置。

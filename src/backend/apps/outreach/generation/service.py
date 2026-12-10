@@ -141,7 +141,7 @@ def prepare_letter_values(contact: LeadContact, *, sender_name: str, sender_comp
         "contact_name": first_name(contact.full_name),
         "company_name": company.name,
         "sender_name": sender_name,
-        "sender_company": sender_company or getattr(settings, "OUTREACH_SENDER_COMPANY", "Hitree"),
+        "sender_company": sender_company or settings.OUTREACH_SENDER_COMPANY,
         **checked.values,
     }
     return GenerationResult(

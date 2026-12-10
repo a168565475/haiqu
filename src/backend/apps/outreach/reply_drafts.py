@@ -64,7 +64,7 @@ class ReplyDraftError(Exception):
 def _sign_off(link: InboundLink) -> str:
     mailbox = link.inbound.mailbox
     name = (mailbox.display_name if mailbox else "") or ""
-    company = getattr(settings, "OUTREACH_SENDER_COMPANY", "Hitree")
+    company = settings.OUTREACH_SENDER_COMPANY
     signature = (mailbox.signature if mailbox else "").strip()
     if signature:
         signature = signature.replace("{{sender_name}}", name).replace("{{ sender_name }}", name)

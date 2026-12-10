@@ -94,7 +94,7 @@ class GenerationServiceTests(TestCase):
         self.assertEqual(result.model_calls, 2)
         self.assertEqual(result.fill.variant, "STANDARD")
         self.assertEqual(result.values, {
-            "contact_name": "Anna", "company_name": "Nordic Patio AB", "sender_name": "Lily Chen", "sender_company": "Hitree",
+            "contact_name": "Anna", "company_name": "Nordic Patio AB", "sender_name": "Lily Chen", "sender_company": "Zhejiang Hitree Leisure Products Co., Ltd.",
             "brand": "Nordic Patio", "product_category": "aluminium bistro sets",
             "buyer_need": "furniture for small city balconies", "custom_paragraph": "",
         })

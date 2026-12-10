@@ -31,7 +31,7 @@ PLACEHOLDERS = [
     Placeholder("buyer_need", "对方的需求或卖点方向（必须有证据）", "ai", "weather-resistant furniture for small balconies", True),
     Placeholder("custom_paragraph", "定制段落（可选，整段，只能放正文）", "ai", "I noticed your new balcony collection…"),
     Placeholder("sender_name", "发件人名字（发件地址的显示名）", "system", "Lily Chen"),
-    Placeholder("sender_company", "我方公司名", "system", "Hitree"),
+    Placeholder("sender_company", "我方公司名", "system", "Zhejiang Hitree Leisure Products Co., Ltd."),
 ]
 PLACEHOLDER_NAMES = {item.name for item in PLACEHOLDERS}
 EVIDENCE_PLACEHOLDERS = {item.name for item in PLACEHOLDERS if item.evidence_required}

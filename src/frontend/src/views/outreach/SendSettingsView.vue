@@ -315,21 +315,21 @@ onMounted(() => { if (canView.value) void load() })
           <el-form-item label="发件人名字"><el-input v-model="imapForm.display_name" maxlength="150" /></el-form-item>
           <el-form-item label="登录用户名"><el-input v-model="imapForm.username" maxlength="254" /></el-form-item>
           <el-form-item label="新密码或授权码"><el-input v-model="newPassword" type="password" show-password autocomplete="new-password" maxlength="500" /></el-form-item>
-          <el-form-item label="发信服务器">
-            <el-input v-model="imapForm.smtp_host" class="host-input" />
-            <el-input-number v-model="imapForm.smtp_port" :min="1" :max="65535" :controls="false" class="port-input" />
-            <el-select v-model="imapForm.smtp_security" class="security-select">
-              <el-option label="SSL" value="SSL" /><el-option label="STARTTLS" value="STARTTLS" /><el-option label="不加密（仅开发）" value="NONE" />
-            </el-select>
+          <el-form-item label="发信服务器"><el-input v-model="imapForm.smtp_host" /></el-form-item>
+          <el-form-item label="发信加密">
+            <el-radio-group v-model="imapForm.smtp_security">
+              <el-radio-button value="SSL">SSL</el-radio-button><el-radio-button value="STARTTLS">STARTTLS</el-radio-button><el-radio-button value="NONE">不加密（仅开发）</el-radio-button>
+            </el-radio-group>
           </el-form-item>
+          <el-form-item label="发信端口"><el-input-number v-model="imapForm.smtp_port" :min="1" :max="65535" :controls="false" /></el-form-item>
           <el-form-item label="读这个邮箱"><el-switch v-model="imapForm.imap_enabled" /></el-form-item>
           <el-form-item label="收信服务器"><el-input v-model="imapForm.imap_host" placeholder="例如 imap.exmail.qq.com" /></el-form-item>
-          <el-form-item label="加密方式">
+          <el-form-item label="收信加密">
             <el-radio-group v-model="imapForm.imap_security" @change="(value: string | number | boolean | undefined) => securityChanged(String(value))">
               <el-radio-button value="SSL">SSL</el-radio-button><el-radio-button value="STARTTLS">STARTTLS</el-radio-button><el-radio-button value="NONE">不加密（仅开发）</el-radio-button>
             </el-radio-group>
           </el-form-item>
-          <el-form-item label="端口"><el-input-number v-model="imapForm.imap_port" :min="1" :max="65535" :controls="false" /></el-form-item>
+          <el-form-item label="收信端口"><el-input-number v-model="imapForm.imap_port" :min="1" :max="65535" :controls="false" /></el-form-item>
           <el-form-item label="用来发信"><el-switch v-model="imapForm.use_for_sending" /></el-form-item>
           <el-form-item label="签名"><el-input v-model="imapForm.signature" type="textarea" :rows="6" maxlength="2000" /></el-form-item>
           <el-form-item v-if="imapMailbox?.imap_checked_at || imapMailbox?.imap_error_code" label="上次读信">
@@ -350,20 +350,20 @@ onMounted(() => { if (canView.value) void load() })
           <el-form-item label="发件人名字" required><el-input v-model="addForm.display_name" maxlength="150" /></el-form-item>
           <el-form-item label="登录用户名"><el-input v-model="addForm.username" :placeholder="addForm.email_address" maxlength="254" /></el-form-item>
           <el-form-item label="密码或授权码" required><el-input v-model="addForm.password" type="password" show-password autocomplete="new-password" maxlength="500" /></el-form-item>
-          <el-form-item label="发信服务器" required>
-            <el-input v-model="addForm.smtp_host" class="host-input" />
-            <el-input-number v-model="addForm.smtp_port" :min="1" :max="65535" :controls="false" class="port-input" />
-            <el-select v-model="addForm.smtp_security" class="security-select">
-              <el-option label="SSL" value="SSL" /><el-option label="STARTTLS" value="STARTTLS" /><el-option label="不加密（仅开发）" value="NONE" />
-            </el-select>
+          <el-form-item label="发信服务器" required><el-input v-model="addForm.smtp_host" /></el-form-item>
+          <el-form-item label="发信加密">
+            <el-radio-group v-model="addForm.smtp_security">
+              <el-radio-button value="SSL">SSL</el-radio-button><el-radio-button value="STARTTLS">STARTTLS</el-radio-button><el-radio-button value="NONE">不加密（仅开发）</el-radio-button>
+            </el-radio-group>
           </el-form-item>
-          <el-form-item label="收信服务器">
-            <el-input v-model="addForm.imap_host" class="host-input" />
-            <el-input-number v-model="addForm.imap_port" :min="1" :max="65535" :controls="false" class="port-input" />
-            <el-select v-model="addForm.imap_security" class="security-select">
-              <el-option label="SSL" value="SSL" /><el-option label="STARTTLS" value="STARTTLS" /><el-option label="不加密（仅开发）" value="NONE" />
-            </el-select>
+          <el-form-item label="发信端口"><el-input-number v-model="addForm.smtp_port" :min="1" :max="65535" :controls="false" /></el-form-item>
+          <el-form-item label="收信服务器"><el-input v-model="addForm.imap_host" /></el-form-item>
+          <el-form-item label="收信加密">
+            <el-radio-group v-model="addForm.imap_security">
+              <el-radio-button value="SSL">SSL</el-radio-button><el-radio-button value="STARTTLS">STARTTLS</el-radio-button><el-radio-button value="NONE">不加密（仅开发）</el-radio-button>
+            </el-radio-group>
           </el-form-item>
+          <el-form-item label="收信端口"><el-input-number v-model="addForm.imap_port" :min="1" :max="65535" :controls="false" /></el-form-item>
         </el-form>
         <template #footer>
           <el-button type="primary" :loading="adding" @click="submitAdd">添加</el-button>
@@ -390,9 +390,6 @@ onMounted(() => { if (canView.value) void load() })
   .timezone { width: 200px; }
   .table-card { flex: none; }
   .table-toolbar { font-size: 12px; display: flex; align-items: center; justify-content: space-between; }
-  .host-input { width: 200px; margin-right: 8px; }
-  .port-input { width: 80px; margin-right: 8px; }
-  .security-select { width: 150px; }
   .imap-cell { display: flex; align-items: center; gap: 8px; }
   .muted { font-size: 12px; color: var(--erp-color-text-secondary); }
   .imap-error { color: var(--el-color-danger); }

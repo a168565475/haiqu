@@ -3,6 +3,8 @@ import { AxiosError, type AxiosResponse } from 'axios'
 import { apiClient } from './request'
 import type { ApiDataResponse } from '@/types/customer'
 import type {
+  WeeklyReport,
+  WeeklyReportPage,
   ImportBatchDetail,
   ImportBatchSummary,
   LeadBulkResult,
@@ -455,6 +457,15 @@ export async function askAssistant(payload: AssistantAsk): Promise<AssistantThre
 
 export async function followUpAssistant(id: string, payload: AssistantAsk): Promise<AssistantThreadDetail> {
   return (await apiClient.post<ApiDataResponse<AssistantThreadDetail>>(`${base}/assistant/${id}/follow_up/`, payload)).data.data
+}
+
+export async function fetchWeeklyReport(week = ''): Promise<WeeklyReportPage> {
+  return (await apiClient.get<ApiDataResponse<WeeklyReportPage>>(`${base}/weekly-reports/`, { params: week ? { week } : {} })).data.data
+}
+
+export async function generateWeeklyReport(week: string): Promise<WeeklyReport | null> {
+  return (await apiClient.post<ApiDataResponse<{ report: WeeklyReport | null }>>(
+    `${base}/weekly-reports/generate/`, { week }, { timeout: 180000 })).data.data.report
 }
 
 export async function fetchWorkbench(): Promise<WorkbenchSummary> {

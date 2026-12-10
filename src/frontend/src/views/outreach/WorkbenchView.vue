@@ -3,9 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ChatDotRound, Refresh } from '@element-plus/icons-vue'
 
-import { fetchWorkbench, outreachErrorMessage } from '@/api/outreach'
+import { fetchWeeklyReport, fetchWorkbench, outreachErrorMessage } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
-import type { WorkbenchSummary } from '@/types/outreach'
+import type { WeeklyReportPage, WorkbenchSummary } from '@/types/outreach'
+import WeeklyReportDialog from './WeeklyReportDialog.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -13,6 +14,8 @@ const canView = computed(() => authStore.hasPermission('outreach.view_leadcompan
 const can = (perm: string) => authStore.hasPermission(perm)
 
 const data = ref<WorkbenchSummary | null>(null)
+const weekly = ref<WeeklyReportPage | null>(null)
+const weeklyVisible = ref(false)
 const loading = ref(false)
 const errorMessage = ref('')
 let timer: number | undefined
@@ -101,6 +104,11 @@ function weekday(date: string) {
   return ['日', '一', '二', '三', '四', '五', '六'][new Date(`${date}T00:00:00`).getDay()]
 }
 
+function searchFromReport(query: Record<string, string>) {
+  weeklyVisible.value = false
+  go('outreach-search', query)
+}
+
 function go(name: string, query: Record<string, string> = {}) {
   void router.push({ name, query })
 }
@@ -108,6 +116,7 @@ function go(name: string, query: Record<string, string> = {}) {
 onMounted(() => {
   if (!canView.value) return
   void load()
+  fetchWeeklyReport().then(result => { weekly.value = result }).catch(() => { weekly.value = null })
   timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load(true) }, 60000)
 })
 onBeforeUnmount(() => window.clearInterval(timer))
@@ -276,6 +285,19 @@ onBeforeUnmount(() => window.clearInterval(timer))
               <div v-else class="empty empty--small">没有邮箱</div>
             </section>
 
+            <section v-if="weekly?.report || weekly?.can_generate" class="glass panel">
+              <header class="panel-head">
+                <h2>每周简报</h2>
+                <el-button link type="primary" @click="weeklyVisible = true">{{ weekly.report ? '看简报' : '生成' }}</el-button>
+              </header>
+              <template v-if="weekly.report">
+                <div class="week-head"><span>{{ weekly.report.stats.week_start.slice(5).replace('-', '/') }} – {{ weekly.report.stats.week_end.slice(5).replace('-', '/') }}</span>
+                  <span>发 {{ weekly.report.stats.totals.sent }} · 回 {{ weekly.report.stats.totals.replies }} · 有兴趣 {{ weekly.report.stats.totals.hot }}</span></div>
+                <p class="weekly-text">{{ weekly.report.summary_zh }}</p>
+              </template>
+              <div v-else class="empty empty--small">还没有简报</div>
+            </section>
+
             <section v-if="busyJobs.length" class="glass panel">
               <header class="panel-head"><h2>后台进行中</h2></header>
               <ul class="jobs">
@@ -297,6 +319,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
           </aside>
         </div>
       </template>
+      <WeeklyReportDialog v-if="weekly" v-model="weeklyVisible" @search="searchFromReport" />
     </template>
   </section>
 </template>
@@ -439,4 +462,5 @@ onBeforeUnmount(() => window.clearInterval(timer))
 @media (max-width: 900px) { .tasks { grid-template-columns: 1fr; } .task { min-height: 0; } }
 @media (max-width: 640px) { .row { flex-wrap: wrap; } .row-actions { width: 100%; justify-content: flex-end; } }
 @media (prefers-reduced-motion: reduce) { .bar { transition: none; } .spin { animation: none; } }
+.weekly-text { margin: 6px 0 0; font-size: 13px; line-height: 20px; color: var(--el-text-color-primary); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 </style>

@@ -271,9 +271,18 @@ onMounted(async () => {
   if (!canView.value) return
   await load()
   if (canRun.value) void openSimilarFromRoute()
+  if (canRun.value && typeof route.query.product === 'string') {
+    // 从每周简报「去搜索」带过来：打开搜索框并填好
+    openSearch()
+    Object.assign(searchForm, { market: String(route.query.market || searchForm.market), product: route.query.product,
+      buyer_type: String(route.query.buyer_type || '') })
+  }
 })
 // 从线索公司带着 ?similar= 跳过来：弹窗关了再把参数去掉（改地址会让页面重新加载，所以不能一打开就去掉）
 watch(similarVisible, open => { if (!open && route.query.similar) void router.replace({ query: { ...route.query, similar: undefined } }) })
+watch(searchVisible, open => {
+  if (!open && route.query.product) void router.replace({ query: { ...route.query, market: undefined, product: undefined, buyer_type: undefined } })
+})
 onBeforeUnmount(() => window.clearTimeout(timer))
 </script>
 

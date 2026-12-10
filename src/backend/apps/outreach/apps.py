@@ -40,3 +40,7 @@ class OutreachConfig(AppConfig):
             from . import finders
 
             worker.register_handler("find_contacts", finders.process_next)
+        if "weekly_report" not in worker.registered_handlers():
+            from . import weekly
+
+            worker.register_handler("weekly_report", weekly.process_next)

@@ -5,7 +5,7 @@ from apps.mailer.views import open_pixel_view, unsubscribe_view
 
 from .assistant_views import AssistantViewSet
 from .search_views import SearchViewSet
-from .workbench_views import WorkbenchViewSet
+from .workbench_views import WeeklyReportViewSet, WorkbenchViewSet
 from .views import AISettingsViewSet, ImportViewSet, InboundViewSet, LeadCompanyViewSet, OutboundMessageViewSet, SendSettingsViewSet, SequenceViewSet, SuppressionViewSet, TemplateSetViewSet
 
 router = SimpleRouter()
@@ -21,6 +21,7 @@ router.register("imports", ImportViewSet, basename="outreach-import")
 router.register("search", SearchViewSet, basename="outreach-search")
 router.register("assistant", AssistantViewSet, basename="outreach-assistant")
 router.register("workbench", WorkbenchViewSet, basename="outreach-workbench")
+router.register("weekly-reports", WeeklyReportViewSet, basename="outreach-weekly-report")
 
 urlpatterns = [
     path("unsubscribe/<uuid:token>/", unsubscribe_view, name="outreach-unsubscribe"),

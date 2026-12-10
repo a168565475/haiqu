@@ -968,3 +968,27 @@ export interface ContactLookupPage {
   added?: number
 }
 
+
+// ---- 每周简报 ----
+export interface WeeklyRow { key: string; contacted: number; replies: number; hot: number; contacted_4w: number; replies_4w: number }
+export interface WeeklyStats {
+  week_start: string
+  week_end: string
+  totals: Record<'sent' | 'first' | 'followups' | 'opened' | 'open_tracked' | 'replies' | 'hot' | 'interested' | 'question'
+    | 'not_interested' | 'auto_replies' | 'bounces' | 'unsubscribes' | 'replied_by_us' | 'new_companies' | 'new_ab' | 'searches'
+    | 'pending_review' | 'unhandled_hot' | 'ai_cost_usd' | 'first_4w' | 'replies_4w', number>
+  breakdown: Record<'country' | 'company_type' | 'product' | 'source', WeeklyRow[]>
+  hot_replies: { company: string; country: string; label: string; summary_zh: string }[]
+  searched: string[]
+}
+export interface WeeklyReport {
+  week_start: string
+  stats: WeeklyStats
+  summary_zh: string
+  findings: string[]
+  next_searches: { market: string; product: string; buyer_type: string; reason_zh: string }[]
+  error: string
+  updated_at: string
+  ready: boolean
+}
+export interface WeeklyReportPage { report: WeeklyReport | null; weeks: string[]; last_week: string; can_generate: boolean }

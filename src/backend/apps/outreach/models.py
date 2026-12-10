@@ -714,3 +714,22 @@ class AssistantFile(TimeStampedModel):
     class Meta:
         db_table = "outreach_assistant_file"
         ordering = ["created_at"]
+
+
+class WeeklyReport(TimeStampedModel):
+    """每周简报：上周发了多少、谁回了、哪些市场和品类有反应，AI 写总结和下周去哪搜。全团队一份，每周一自动生成。"""
+
+    week_start = models.DateField(unique=True)  # 周一
+    stats = models.JSONField(default=dict, blank=True)
+    summary_zh = models.TextField(blank=True)
+    findings = models.JSONField(default=list, blank=True)  # ["…"]
+    next_searches = models.JSONField(default=list, blank=True)  # [{market, product, buyer_type, reason_zh}]
+    error = models.CharField(max_length=300, blank=True)
+    cost_usd = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
+    generated_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+
+    class Meta:
+        db_table = "outreach_weekly_report"
+        ordering = ["-week_start"]

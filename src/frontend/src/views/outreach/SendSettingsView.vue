@@ -141,6 +141,7 @@ async function testReceive() {
   testResult.value = null
   try {
     testResult.value = await testMailboxReceive(box.id)
+    ElMessage({ message: testResult.value.message, type: testResult.value.ok ? 'success' : 'error', duration: 6000 })
     await load()
   } catch (error) {
     ElMessage.error(outreachErrorMessage(error))

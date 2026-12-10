@@ -1,5 +1,6 @@
 """M6 试运行：发件地址自动暂停、恢复、按天统计。"""
 from datetime import timedelta
+from unittest import mock
 from uuid import uuid4
 
 from django.test import TestCase, override_settings
@@ -46,7 +47,9 @@ class TrialRunTests(Fixture, TestCase):
             self.assertIn("投诉", pause_reason({"sent": 1, "bounced": 0, "complaints": 1}))
 
     @override_settings(OUTREACH_PAUSE_MIN_SENT=1)
-    def test_bounce_pauses_mailbox_and_queue_waits_until_resumed(self):
+    # 退信率只看最近 24 小时：把「现在」固定在发信后一小时，测试不随真实日期过期
+    @mock.patch("django.utils.timezone.now", return_value=WORKDAY + timedelta(hours=1))
+    def test_bounce_pauses_mailbox_and_queue_waits_until_resumed(self, _now):
         self.receive(samples.dsn_bounce(mailbox=self.mailbox.email_address, failed="anna@nordicpatio.example",
                                         original_id=self.first.message_id))
         self.mailbox.refresh_from_db()

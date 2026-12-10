@@ -20,6 +20,7 @@ from apps.ai_gateway.llm.base import LLMClient, LLMError, LLMRequest
 from . import scoring
 from .models import CompanyType, Evidence, EvidenceSource, GradeSource, LeadCompany, LeadGrade, VerifyStatus
 from .providers.base import ProviderError
+from . import social
 from .providers.web import html_to_text, same_site_links
 
 logger = logging.getLogger(__name__)
@@ -154,16 +155,18 @@ def read_site(company: LeadCompany, fetcher, *, pause: float = 1.0) -> tuple[lis
     except ProviderError as exc:
         return [], exc.code
     title, description, text, links = html_to_text(page.text)
-    pages.append({"url": page.url, "title": title, "description": description, "text": text})
+    pages.append({"url": page.url, "title": title, "description": description, "text": text,
+                  "social": social.from_links(page.url, links)})
     for extra in _pick_links(page.url, links):
         time.sleep(pause)
         try:
             sub = fetcher.fetch(extra)
         except ProviderError:
             continue
-        sub_title, sub_description, sub_text, _ = html_to_text(sub.text)
+        sub_title, sub_description, sub_text, sub_links = html_to_text(sub.text)
         if sub_text:
-            pages.append({"url": sub.url, "title": sub_title, "description": sub_description, "text": sub_text})
+            pages.append({"url": sub.url, "title": sub_title, "description": sub_description, "text": sub_text,
+                          "social": social.from_links(sub.url, sub_links)})
     return pages, ""
 
 
@@ -278,6 +281,10 @@ def verify_company(company: LeadCompany, *, fetcher=None, llm: LLMClient | None 
     with transaction.atomic():
         company = LeadCompany.objects.select_for_update().get(pk=company.pk)
         company.verify_result = verdict
+        found = {}
+        for page in pages:
+            found = {**page.get("social", {}), **found}  # 首页的优先
+        company.social_links = social.merge(company.social_links, found, social.SOURCE_SITE)
         company.verify_status, company.verified_at = VerifyStatus.DONE, now
         company.verify_error = verdict["fetch_error_text"][:300] if fetch_error else ""
         if company.company_type == CompanyType.UNKNOWN and verdict["company_type"] != CompanyType.UNKNOWN:

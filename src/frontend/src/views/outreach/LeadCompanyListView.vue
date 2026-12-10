@@ -246,6 +246,11 @@ onMounted(async () => {
   const open = route.query.open
   if (typeof open === 'string' && open) void openDetail({ id: open })
 })
+
+const SOCIAL_NAMES: Record<string, string> = { linkedin: '领英', facebook: 'Facebook', instagram: 'Instagram' }
+function siteHref(url: string) {
+  return /^https?:\/\//i.test(url) ? url : `https://${url}`
+}
 </script>
 
 <template>
@@ -333,7 +338,16 @@ onMounted(async () => {
         <div v-loading="detailLoading">
           <template v-if="detail">
             <el-descriptions :column="2" border>
-              <el-descriptions-item label="官网" :span="2">{{ detail.website_url || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="官网" :span="2">
+                <span class="site-links">
+                  <a v-if="detail.website_url" :href="siteHref(detail.website_url)" target="_blank" rel="noopener noreferrer">{{ detail.website_url }}</a>
+                  <span v-else>—</span>
+                  <template v-for="(item, key) in detail.social_links" :key="key">
+                    <a v-if="item" :href="item.url" target="_blank" rel="noopener noreferrer" class="social">{{ SOCIAL_NAMES[key] }}</a>
+                    <el-tag v-if="item && item.source === 'AI 搜索'" size="small" type="warning" effect="plain">待核对</el-tag>
+                  </template>
+                </span>
+              </el-descriptions-item>
               <el-descriptions-item label="国家">{{ detail.country_code || '—' }}</el-descriptions-item>
               <el-descriptions-item label="类型">{{ detail.company_type_label }}</el-descriptions-item>
               <el-descriptions-item label="等级">
@@ -500,4 +514,6 @@ onMounted(async () => {
 .dim-points { text-align: right; font-weight: 600; small { color: var(--erp-color-text-muted); font-weight: 400; } }
 .score-dim.unknown .dim-points { font-weight: 400; font-size: 12px; }
 .dim-reason { color: var(--erp-color-text-secondary); font-size: 12px; line-height: 18px; .ref { margin-left: 4px; } }
+.site-links { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.site-links .social { font-weight: 500; }
 </style>

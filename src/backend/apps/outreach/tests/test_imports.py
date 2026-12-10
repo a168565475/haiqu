@@ -259,7 +259,8 @@ SITE = {
     "https://shop.test": "<title>Nordic Patio</title><p>Outdoor furniture and garden furniture. 42 stores in 6 countries.</p>"
                          "<a href='/about-us'>About us</a><a href='/outdoor-furniture'>Outdoor furniture</a>"
                          "<a href='https://other.test/x'>Partner</a>",
-    "https://shop.test/about-us": "<p>Family company since 1998, own brand.</p>",
+    "https://shop.test/about-us": "<p>Family company since 1998, own brand.</p>"
+                                  "<a href='https://www.linkedin.com/company/nordic-patio/'>LinkedIn</a>",
     "https://shop.test/outdoor-furniture": "<p>Bistro sets, loungers, parasols.</p>",
     "https://soft.test": "<title>Softwarehaus</title><p>" + "ERP software for accounting and payroll. " * 20 + "</p>",
 }
@@ -298,6 +299,8 @@ class VerificationTests(Base, TestCase):
         self.assertIsNone(dims["repeat"])
         self.assertIsNone(dims["credit"])  # 官网看不出，待补充
         self.assertIsNone(dims["decision_maker"])  # 只有通用邮箱
+        self.assertEqual(company.social_links, {"linkedin": {"url": "https://www.linkedin.com/company/nordic-patio",
+                                                             "source": "官网"}})  # 关于我们页上的领英
         self.assertEqual(dims["strategic_market"], 5 if self.company.country_code in scoring.STRATEGIC_MARKETS else 0)
         self.assertEqual((company.score, company.score_max), (score["total"], score["assessed_max"]))
         self.assertEqual(score["total"], 18 + 15 + dims["strategic_market"])

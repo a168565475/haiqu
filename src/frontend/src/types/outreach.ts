@@ -95,6 +95,7 @@ export interface LeadCompanyDetail extends LeadCompany {
   updated_at: string
   verify_result: VerifyResult
   product_categories: string[]
+  social_links: Partial<Record<'linkedin' | 'facebook' | 'instagram', { url: string; source: string }>>
 }
 
 export interface LeadCompanyInput {

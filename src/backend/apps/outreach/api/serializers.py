@@ -77,7 +77,7 @@ class LeadCompanyDetailSerializer(LeadCompanyListSerializer):
 
     class Meta(LeadCompanyListSerializer.Meta):
         fields = LeadCompanyListSerializer.Meta.fields + ["grade_reason", "notes", "contacts", "updated_at", "verify_result",
-                                                         "product_categories"]
+                                                         "product_categories", "social_links"]
 
     @extend_schema_field(LeadContactSerializer(many=True))
     def get_contacts(self, obj):

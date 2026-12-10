@@ -91,6 +91,7 @@ class LeadCompany(ArchivableModel):
     external_id = models.CharField(max_length=150, blank=True)
     # 成交后关联 ERP 客户时再用；只存编号，不建外键（D7）。
     erp_customer_ref = models.CharField(max_length=100, blank=True)
+    social_links = models.JSONField(default=dict, blank=True)  # {linkedin|facebook|instagram: {url, source}}
     notes = models.TextField(blank=True)
     legacy_source_data = models.JSONField(default=dict, blank=True)
     # 哪一次导入建的（M5）；页面新建的为空。

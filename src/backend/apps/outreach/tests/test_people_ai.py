@@ -13,7 +13,8 @@ from apps.outreach.models import ContactLookup, LeadCompany, LeadContact, Search
 from .test_api import grant
 from .test_finders import BASE, FERNET, FakeHttp
 
-AI_PEOPLE = {"notes_zh": "", "people": [
+AI_PEOPLE = {"notes_zh": "", "company_linkedin_url": "https://de.linkedin.com/company/reimo-gmbh/about/",
+             "company_facebook_url": "https://www.facebook.com/sharer.php?u=x", "people": [
     {"full_name": "Anna Schmidt", "title": "Head of Purchasing", "linkedin_url": "https://www.linkedin.com/in/annaschmidt",
      "public_email": "", "source_url": "https://reimo.com/team", "still_there": True},
     {"full_name": "Max Muster", "title": "Geschäftsführer", "linkedin_url": "", "public_email": "max@reimo.com",
@@ -55,6 +56,9 @@ class PeopleAiTests(TestCase):
         self.assertEqual((anna.email, anna.linkedin_url), ("", "https://www.linkedin.com/in/annaschmidt"))
         self.assertEqual(max_.email, "max@reimo.com")  # 官网上公开的
         self.assertEqual((eve.email, eve.linkedin_url), ("", ""))  # 不是对方域名的邮箱、不是个人领英，都不要
+        self.company.refresh_from_db()
+        self.assertEqual(self.company.social_links, {"linkedin": {"url": "https://www.linkedin.com/company/reimo-gmbh",
+                                                                  "source": "AI 搜索"}})
 
     def test_lookup_then_email_by_name(self):
         self.assertEqual(finders.available(), [{"code": "ai", "name": "AI 找关键人"}])

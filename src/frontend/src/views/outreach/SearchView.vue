@@ -515,25 +515,25 @@ onBeforeUnmount(() => window.clearTimeout(timer))
         </template>
       </AppWindowDialog>
 
-      <AppWindowDialog v-model="detailVisible" :title="detail ? `搜索结果：${runTitle(detail)}` : '搜索结果'" :width="1100">
+      <AppWindowDialog v-model="detailVisible" :title="detail ? `搜索结果：${runTitle(detail)}` : '搜索结果'" fullscreen :width="1400">
         <div v-loading="!detail" class="detail-body">
           <p v-if="detail?.notes" class="run-notes">{{ detail.notes }}</p>
-          <el-table :data="detail?.candidates || []" row-key="id" max-height="560" empty-text="没有找到公司">
-            <el-table-column label="公司" min-width="170">
+          <el-table :data="detail?.candidates || []" row-key="id" empty-text="没有找到公司" class="result-table">
+            <el-table-column label="公司" min-width="180">
               <template #default="{ row }">
                 <router-link v-if="row.company_id" :to="{ name: 'outreach-companies', query: { open: row.company_id } }">{{ row.name }}</router-link>
                 <span v-else>{{ row.name }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="官网" min-width="170">
+            <el-table-column label="官网" min-width="160">
               <template #default="{ row }"><a v-if="row.website" :href="row.website" target="_blank" rel="noopener noreferrer">{{ row.domain }}</a></template>
             </el-table-column>
             <el-table-column label="国家" width="60" prop="country_code" />
-            <el-table-column label="品类" min-width="160"><template #default="{ row }">{{ row.products.join('、') }}</template></el-table-column>
-            <el-table-column label="邮箱" min-width="170" prop="public_email" />
             <el-table-column label="结果" width="80"><template #default="{ row }"><el-tag :type="RESULT_TYPE[row.result]" size="small">{{ row.result_label }}</el-tag></template></el-table-column>
-            <el-table-column label="分级" width="70" prop="company_grade" />
-            <el-table-column label="理由" min-width="240" prop="reason" show-overflow-tooltip />
+            <el-table-column label="分级" width="60" prop="company_grade" />
+            <el-table-column label="品类" min-width="200"><template #default="{ row }">{{ row.products.join('、') }}</template></el-table-column>
+            <el-table-column label="邮箱" min-width="200" prop="public_email" />
+            <el-table-column label="理由" min-width="380" prop="reason" />
           </el-table>
         </div>
         <template v-if="detail" #footer>
@@ -578,6 +578,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
   :deep(.el-form-item .el-select.wide .el-select__wrapper.el-select__wrapper) { height: auto !important; min-height: 32px; padding-top: 3px; padding-bottom: 3px; }
   :deep(.el-form-item__content:has(.wide)) { height: auto; line-height: normal; }
 }
+.result-table { word-break: break-word; }
 .run-notes { margin: 0 0 12px; font-size: 13px; line-height: 20px; color: var(--erp-color-text-secondary); }
 .dialog-section { .table-toolbar { display: flex; justify-content: flex-end; margin-bottom: 8px; } .wide { width: min(100%, 600px); }
   :deep(.el-form .el-form-item .el-select.wide .el-select__wrapper.el-select__wrapper) { height: auto !important; min-height: 32px; padding-top: 3px; padding-bottom: 3px; }

@@ -240,6 +240,6 @@ class SequenceApiTests(Fixture, APITestCase):
         self.company.owner_employee = other
         self.company.save()
         response = self.call("post", f"{BASE}/sequences/generate/", {"contact_id": str(self.contact.pk)})
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 404)  # 别人负责的公司：看不到
         Sequence.objects.create(contact=self.contact, owner_employee=other, to_email="x@y.example", status="PENDING_REVIEW")
         self.assertEqual(self.client.get(f"{BASE}/sequences/").data["data"], [])

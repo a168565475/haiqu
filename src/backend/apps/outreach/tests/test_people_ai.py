@@ -44,6 +44,7 @@ class PeopleAiTests(TestCase):
         self.company = LeadCompany.objects.create(name="Reimo", website_url="https://www.reimo.com/", country_code="DE")
         user = get_user_model().objects.create_user(username="people")
         self.employee = Employee.objects.create(user=user, employee_code="PEOPLE", display_name="业务员")
+        LeadCompany.objects.filter(pk=self.company.pk).update(owner_employee=self.employee)
         grant(user, "outreach.view_leadcompany", "outreach.change_leadcompany")
         self.client = APIClient()
         self.client.force_login(user)

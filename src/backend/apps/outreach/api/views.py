@@ -25,7 +25,7 @@ from apps.mailer.models import InboundCategory
 from apps.organizations.models import Employee, EmployeeStatus
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
-from .. import selectors, services
+from .. import selectors, services, visibility
 from .. import finders, generation_queue, send_stats, verification
 from .. import imports as import_service
 from .. import replies as reply_services
@@ -131,16 +131,16 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         owner = query.get("owner", "")
         if owner == "me":
             owner = str(getattr(self.request.employee, "pk", ""))
-        return selectors.lead_companies(
+        return visibility.companies(selectors.lead_companies(
             keyword=query.get("q", ""), grade=query.get("grade", ""),
             status=query.get("status", ""), country_code=query.get("country_code", ""),
             verify_status=query.get("verify_status", ""), import_batch=query.get("import_batch", ""),
             owner=owner, company_type=query.get("company_type", ""), source_channel=query.get("source_channel", ""),
             developed=query.get("developed", ""), ordering=query.get("ordering", ""),
-        )
+        ), self.request)
 
     def _company_detail(self, company):
-        company = selectors.lead_companies().get(pk=company.pk)
+        company = visibility.companies(selectors.lead_companies(), self.request).get(pk=company.pk)
         return Response({"data": LeadCompanyDetailSerializer(company).data})
 
     @extend_schema(request=None, responses=LeadCompanyDetailSerializer)
@@ -237,7 +237,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         user = request.user
-        companies = list(selectors.lead_companies().filter(pk__in=data["ids"]))
+        companies = list(visibility.companies(selectors.lead_companies(), request).filter(pk__in=data["ids"]))
         if data["action"] in ("verify", "assign") and not user.has_perm("outreach.change_leadcompany"):
             raise PermissionDenied("没有修改线索公司的权限。")
         if data["action"] == "verify":
@@ -256,15 +256,10 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
                              "message": f"已把 {count} 家改为「{name}」负责。"})
         if not user.has_perm("outreach.add_sequence"):
             raise PermissionDenied("没有生成开发信的权限。")
-        review_all = user.has_perm("outreach.review_all_sequences")
-        allowed = [c.pk for c in companies if review_all or not c.owner_employee_id or c.owner_employee_id == request.employee.pk]
-        contacts = generation_queue.eligible_contacts(allowed)
+        contacts = generation_queue.eligible_contacts([c.pk for c in companies])
         count = generation_queue.request_generation(contacts=contacts, employee=request.employee)
-        others = len(companies) - len(allowed)
         message = f"已排队生成 {count} 组开发信，生成后在「开发信审核」里审核。"
-        if others:
-            message += f"其中 {others} 家归其他业务员负责，没有生成。"
-        return Response({"action": "generate", "count": count, "skipped": others, "message": message})
+        return Response({"action": "generate", "count": count, "skipped": len(data["ids"]) - len(companies), "message": message})
 
     def get_serializer_class(self):
         if self.action == "create":
@@ -324,7 +319,8 @@ class ImportViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     def get_queryset(self):
-        return ImportBatch.objects.select_related("uploaded_by_employee", "owner_employee").order_by("-created_at")
+        return visibility.import_batches(
+            ImportBatch.objects.select_related("uploaded_by_employee", "owner_employee").order_by("-created_at"), self.request)
 
     def get_serializer_class(self):
         return ImportBatchListSerializer if self.action == "list" else ImportBatchDetailSerializer
@@ -905,9 +901,8 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         contact = LeadContact.objects.select_related("company").filter(pk=serializer.validated_data["contact_id"]).first()
         if contact is None:
             raise NotFound()
-        owner = contact.company.owner_employee
-        if owner and owner != request.employee and not request.user.has_perm("outreach.review_all_sequences"):
-            raise ValidationError({"detail": ["这家公司归其他业务员负责，你不能给它生成开发信。"]})
+        if contact.company_id not in visibility.visible_company_ids(request, [contact.company_id]):
+            raise NotFound()
         sequence = sequence_services.generate_sequence(contact=contact, actor_employee=request.employee)
         return self._detail(sequence.pk, status.HTTP_201_CREATED)
 

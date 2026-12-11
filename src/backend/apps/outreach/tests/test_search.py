@@ -289,8 +289,8 @@ class SearchApiTests(APITestCase):
 
     def test_company_source_filter(self):
         xfindly = SearchChannel.objects.get(code="xfindly")
-        LeadCompany.objects.create(name="From XFindly", country_code="US", source_channel=xfindly)
-        LeadCompany.objects.create(name="Other", country_code="US")
+        LeadCompany.objects.create(name="From XFindly", country_code="US", source_channel=xfindly, owner_employee=self.employee)
+        LeadCompany.objects.create(name="Other", country_code="US", owner_employee=self.employee)
         listed = self.client.get(f"{BASE}/companies/", {"source_channel": str(xfindly.pk)})
         self.assertEqual(listed.status_code, 200, listed.data)
         rows = listed.data["data"] if isinstance(listed.data.get("data"), list) else listed.data["results"]
@@ -300,7 +300,8 @@ class SearchApiTests(APITestCase):
         channel = SearchChannel.objects.get(code="openai_web")
         channel.is_enabled = True
         channel.save()
-        seed = LeadCompany.objects.create(name="Seed GmbH", website_url="https://seed.de", country_code="DE")
+        seed = LeadCompany.objects.create(name="Seed GmbH", website_url="https://seed.de", country_code="DE",
+                                          owner_employee=self.employee)
         page = self.client.get(f"{BASE}/search/").data["data"]
         self.assertEqual(page["options"]["lookalike_default"], ["products", "company_type", "channel"])
         bad = self.call("post", f"{BASE}/search/lookalike/", {"seed_ids": []})

@@ -608,7 +608,7 @@ export interface ImportGroup {
   domain: string
   country_code: string
   row_indexes: number[]
-  match_kind: 'NEW' | 'DOMAIN' | 'SUSPECT'
+  match_kind: 'NEW' | 'DOMAIN' | 'SUSPECT' | 'TAKEN'
   match_company_id: string | null
   match_company_name: string
   decision: string

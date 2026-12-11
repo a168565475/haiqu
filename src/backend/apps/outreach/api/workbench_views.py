@@ -37,7 +37,8 @@ class WeeklyReportViewSet(viewsets.GenericViewSet):
     """每周简报：GET 最新一份（或 ?week=YYYY-MM-DD 那一周）和能看的周；POST generate 重新生成（主管）。"""
 
     permission_classes = PERMISSIONS
-    action_permission_map = {"list": "outreach.view_leadcompany", "generate": "outreach.review_all_sequences"}
+    # 简报是全公司的统计和回信，只给能看全部的人（管理员）
+    action_permission_map = {"list": "outreach.review_all_sequences", "generate": "outreach.review_all_sequences"}
     queryset = WeeklyReport.objects.none()
 
     @staticmethod

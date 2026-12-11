@@ -127,6 +127,7 @@ class Base:
         user = get_user_model().objects.create_user(username=f"imp_{uuid4().hex[:6]}")
         self.employee = Employee.objects.create(user=user, employee_code=f"IMP{uuid4().hex[:4].upper()}", display_name="导入员")
         self.user = user
+        grant(user, "outreach.review_all_sequences")  # 导入员看得到全部公司（能并入已有公司）
 
     def batch(self, rows, decisions=None, **kwargs):
         batch = imports.create_batch(file_name="list.xlsx", data=xlsx(rows, **kwargs), actor_employee=self.employee,

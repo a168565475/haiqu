@@ -66,7 +66,7 @@ class WorkbenchTests(APITestCase):
         data = self.client.get(f"{BASE}/workbench/").data["data"]
         self.assertEqual(data["scope"], "mine")
         names = {row["name"] for row in self.client.get(f"{BASE}/companies/", {"grade": "A,B", "developed": "false"}).data["data"]}
-        self.assertEqual(names, {"Mine A", "Mine B", "Other A"})
+        self.assertEqual(names, {"Mine A", "Mine B"})  # 别人的公司看不到
         rows = self.client.get(f"{BASE}/inbound/", {"ai_label": "INTERESTED,QUESTION"}).data["data"]
         self.assertEqual(len(rows), 1)  # 只看自己的
         other_user, _ = person("无权")

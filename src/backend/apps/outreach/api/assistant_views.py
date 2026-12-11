@@ -7,6 +7,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
+from .. import visibility
 from ..assistant import files, library, service
 from ..assistant.scenarios import GROUP_ORDER, SCENARIOS
 from ..models import AssistantFile, AssistantMessage, AssistantThread, LeadCompany
@@ -143,7 +144,8 @@ class AssistantViewSet(viewsets.GenericViewSet):
         data = serializer.validated_data
         company = None
         if data.get("company_id"):
-            company = LeadCompany.objects.filter(pk=data["company_id"], archived_at__isnull=True).first()
+            company = visibility.companies(LeadCompany.objects.filter(pk=data["company_id"], archived_at__isnull=True),
+                                           request).first()
             if company is None:
                 raise NotFound("没有这家公司。")
         message = service.ask(employee=request.employee, scenario_id=data.get("scenario", ""), question=data.get("question", ""),

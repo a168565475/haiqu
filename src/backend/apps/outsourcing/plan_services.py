@@ -130,7 +130,7 @@ def _create_plan_group(data, request, permission, payload_hash, latest_return):
     return group
 
 
-def _create_plan_product(data, request, permission, payload_hash, latest_return, *, group=None, notify=True):
+def _create_plan_product(data, request, permission, payload_hash, latest_return, *, group=None, notify=True, preview=False):
     line, product, craft = _plan_product(request, data, permission)
     lock_source_product(line.pk, data['source_kind'])
     boms = list(Bom.objects.filter(product_line=line, archived_at__isnull=True)
@@ -151,7 +151,7 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
         raise ValidationError({'lines': KILOGRAM_TUBE_PROCESSING_MESSAGE})
     if not context['ready']:
         raise ValidationError({'lines': '；'.join(context['blockers']) or '当前BOM部件或实物身份不完整。'})
-    if data['source_revision'] != context['source_revision']:
+    if not preview and data['source_revision'] != context['source_revision']:
         raise Conflict('BOM或加工身份已变化，请刷新后重新保存。')
     if TubeOutsourcingOrder.objects.filter(is_plan=True, product_line=product_line, craft=craft).exclude(status='CANCELLED').exists():
         raise ValidationError({'detail': '该产品与工艺已有有效委外总单，请在原总单登记发货或补料。'})
@@ -249,6 +249,8 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
         if internal_parts and not product.crafts.filter(removed_at__isnull=True, craft_type_snapshot='INTERNAL',
                                                        plan_category='SEWING').exists():
             raise ValidationError({'lines': '该产品未安排厂内车缝，请在生产排产中补选厂内车缝后再保存本厂部位。'})
+    if preview:
+        return product, craft, context['source_revision'], lines
     order = TubeOutsourcingOrder.objects.create(is_plan=True, sewing_group=group, order_number=next_business_number('OUTSOURCING_ORDER'),
         schedule_product=product, product_line=product_line, bom_id=context['bom_id'], craft=craft,
         source_kind=data['source_kind'], zone=zone, planned_dispatch_date=data['planned_dispatch_date'],
@@ -272,6 +274,13 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
     if notify and lines:
         outsourcing_created(order, request.employee, tube=True)
     return order
+
+
+@stock_write_transaction
+def preview_tube_plan(*, data, request, permission=CREATE_PERMISSION):
+    require_tube_feature()
+    latest_return = max(row.get('expected_return_date', data['expected_return_date']) for row in data['lines'])
+    return _create_plan_product(data, request, permission, None, latest_return, preview=True)
 
 
 def _lock_plan(order_id, request, permission):

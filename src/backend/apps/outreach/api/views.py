@@ -32,7 +32,7 @@ from .. import replies as reply_services
 from .. import sequences as sequence_services
 from .. import templates as template_rules
 from ..generation import localize
-from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterVariant, Sequence, TemplateSet
+from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterStage, LetterVariant, Sequence, TemplateSet
 from .serializers import (
     ImportBatchDetailSerializer,
     ImportBatchListSerializer,
@@ -136,7 +136,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             status=query.get("status", ""), country_code=query.get("country_code", ""),
             verify_status=query.get("verify_status", ""), import_batch=query.get("import_batch", ""),
             owner=owner, company_type=query.get("company_type", ""), source_channel=query.get("source_channel", ""),
-            developed=query.get("developed", ""), ordering=query.get("ordering", ""),
+            developed=query.get("developed", ""), ordering=query.get("ordering", ""), letter_stage=query.get("letter_stage", ""),
         ), self.request)
 
     def _company_detail(self, company):
@@ -256,10 +256,13 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
                              "message": f"已把 {count} 家改为「{name}」负责。"})
         if not user.has_perm("outreach.add_sequence"):
             raise PermissionDenied("没有生成开发信的权限。")
-        contacts = generation_queue.eligible_contacts([c.pk for c in companies])
+        sequence_services.active_template()  # 没有启用的模板就当场说，不排队
+        fresh = [c.pk for c in companies if c.letter_stage not in generation_queue.DONE_STAGES]
+        contacts = generation_queue.eligible_contacts(fresh)
         count = generation_queue.request_generation(contacts=contacts, employee=request.employee)
-        message = f"已排队生成 {count} 组开发信，生成后在「开发信审核」里审核。"
-        return Response({"action": "generate", "count": count, "skipped": len(data["ids"]) - len(companies), "message": message})
+        done = len(companies) - len(fresh)
+        message = f"已排队生成 {count} 组开发信，生成后在「开发信审核」里审核。" + (f"{done} 家已经生成过，没有再生成。" if done else "")
+        return Response({"action": "generate", "count": count, "skipped": len(data["ids"]) - len(fresh), "message": message})
 
     def get_serializer_class(self):
         if self.action == "create":
@@ -284,6 +287,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             "company_types": choices(CompanyType),
             "grades": choices(LeadGrade),
             "statuses": choices(LeadStatus),
+            "letter_stages": [{"value": "NONE", "label": "未生成"}, *choices(LetterStage)],
             "verify_statuses": choices(VerifyStatus),
             "owners": outreach_owner_options(),
             "contact_finders": finders.available(),

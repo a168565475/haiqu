@@ -18,7 +18,7 @@ from apps.mailer.models import Suppression
 from apps.organizations.models import Employee
 from apps.outreach import emailcheck, generation_queue, imports, scoring, verification
 from apps.outreach.countries import country_code
-from apps.outreach.models import Evidence, LeadCompany, LeadContact, Sequence
+from apps.outreach.models import Evidence, LeadCompany, LeadContact, Sequence, TemplateSet
 from apps.outreach.providers.base import ProviderError
 from apps.outreach.providers.fake import FakePageFetcher
 from apps.outreach.providers.web import check_url_allowed, html_to_text
@@ -406,6 +406,10 @@ class LeadApiTests(APITestCase):
         bad = self.post(f"{BASE}/imports/", {"file": SimpleUploadedFile("x.pdf", b"%PDF")}, format="multipart")
         self.assertEqual(bad.status_code, 400)
 
+    def stage(self, company):
+        row = next(r for r in self.client.get(f"{BASE}/companies/").data["data"] if r["id"] == str(company.pk))
+        return row["letter_stage"], row["letter_stage_label"]
+
     def test_grade_verify_bulk_and_generation_queue(self):
         company = LeadCompany.objects.create(name="Nordic Patio", website_url="https://nordic-patio.test", country_code="SE",
                                              owner_employee=self.employee)
@@ -432,14 +436,30 @@ class LeadApiTests(APITestCase):
         self.assertEqual((response.data["count"], response.data["skipped"]), (1, 1), response.data)
         contact = company.contacts.get(full_name="Anna")
         self.assertEqual(LeadContact.objects.get(pk=contact.pk).generate_status, "PENDING")
+        self.assertEqual(self.stage(company), ("GENERATING", "生成中"))
         with patch("apps.outreach.sequences.get_llm_client", return_value=fake_llm()):
             self.assertTrue(generation_queue.process_next(uuid4(), llm=fake_llm()))
         self.assertEqual(LeadContact.objects.get(pk=contact.pk).generate_status, "DONE")
         self.assertEqual(Sequence.objects.get().status, "PENDING_REVIEW")
         self.assertFalse(generation_queue.process_next(uuid4()))
-        # 已有待审核开发信的不再排队
+        self.assertEqual(self.stage(company), ("GENERATED", "已生成开发信"))
+        # 生成过的公司再选不再生成，开发信停掉了也一样
+        Sequence.objects.update(status="STOPPED")
         response = self.post(f"{BASE}/companies/bulk/", {"ids": [str(company.pk)], "action": "generate"}, format="json")
-        self.assertEqual(response.data["count"], 0)
+        self.assertEqual((response.data["count"], response.data["skipped"]), (0, 1))
+        self.assertIn("1 家已经生成过", response.data["message"])
+        self.assertEqual(self.stage(company), ("GENERATED", "已生成开发信"))
+        rows = self.client.get(f"{BASE}/companies/", {"letter_stage": "NONE"}).data["data"]
+        self.assertNotIn(str(company.pk), [r["id"] for r in rows])
+        # 没有启用的模板：当场说，不排队
+        TemplateSet.objects.update(is_active=False)
+        LeadContact.objects.create(company=excluded, email="y@excluded.test")
+        fresh = LeadCompany.objects.create(name="Fresh", owner_employee=self.employee)
+        LeadContact.objects.create(company=fresh, email="f@fresh.test")
+        response = self.post(f"{BASE}/companies/bulk/", {"ids": [str(fresh.pk)], "action": "generate"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("开发信模板", str(response.data))
+        self.assertEqual(LeadContact.objects.get(email="f@fresh.test").generate_status, "")
 
         response = self.post(f"{BASE}/companies/bulk/", {"ids": [str(company.pk)], "action": "assign",
                                                           "owner_id": str(other_owner.pk)}, format="json")
@@ -447,7 +467,7 @@ class LeadApiTests(APITestCase):
         company.refresh_from_db()
         self.assertEqual(company.owner_employee, other_owner)
         filtered = self.client.get(f"{BASE}/companies/", {"owner": "me"}).data["data"]
-        self.assertEqual(filtered, [])
+        self.assertEqual([r["name"] for r in filtered], ["Fresh"])
 
 
 class ScoringTests(TestCase):

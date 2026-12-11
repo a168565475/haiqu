@@ -49,6 +49,9 @@ export interface LeadCompany {
   import_batch_id: string | null
   import_file_name: string
   source_channel_name: string
+  letter_stage: '' | 'GENERATING' | 'FAILED' | 'GENERATED' | 'SENT' | 'REPLIED'
+  letter_stage_label: string
+  letter_error: string | null
 }
 
 export interface VerifyPage {
@@ -112,6 +115,7 @@ export interface LeadCompanyOptions {
   grades: OutreachChoice[]
   statuses: OutreachChoice[]
   verify_statuses: OutreachChoice[]
+  letter_stages: OutreachChoice[]
   owners: OutreachChoice[]
   source_channels: OutreachChoice[]
   contact_finders: { code: string; name: string }[]

@@ -56,6 +56,15 @@ class LeadStatus(models.TextChoices):
     DISQUALIFIED = "DISQUALIFIED", "不开发"
 
 
+class LetterStage(models.TextChoices):
+    """线索公司的开发信进度（按这家公司的联系人、开发信、发信、回信算出来，不存库）。"""
+    GENERATING = "GENERATING", "生成中"
+    FAILED = "FAILED", "生成失败"
+    GENERATED = "GENERATED", "已生成开发信"
+    SENT = "SENT", "已发送开发信"
+    REPLIED = "REPLIED", "已收到回复"
+
+
 def source_pair_constraints(prefix: str):
     """来源系统与外部编号要么都空、要么都填；都填时唯一（保证旧数据可重复导入）。"""
 

@@ -1,13 +1,37 @@
 """获客模块查询。"""
-from django.db.models import Count, Exists, F, OuterRef, Q
+from django.db.models import Case, CharField, Count, Exists, F, OuterRef, Q, Subquery, Value, When
 
-from apps.mailer.models import OutboundMessage, Suppression
+from apps.mailer.models import InboundCategory, OutboundMessage, OutboundStatus, Suppression
 
-from .models import LeadCompany, Sequence
+from .models import Draft, InboundLink, LeadCompany, LeadContact, LetterStage, Sequence, VerifyStatus
+
+
+def has_letter(company_ref="pk"):
+    """这家公司生成过开发信（不管后来审没审、发没发）。"""
+    return Exists(Sequence.objects.filter(contact__company=OuterRef(company_ref)))
+
+
+def with_letter_stage(queryset):
+    contacts = LeadContact.objects.filter(company=OuterRef("pk"), archived_at__isnull=True)
+    failed = contacts.filter(generate_status=VerifyStatus.FAILED)
+    return queryset.annotate(
+        letter_stage=Case(
+            When(Exists(InboundLink.objects.filter(company=OuterRef("pk"), inbound__category=InboundCategory.REPLY)),
+                 then=Value(LetterStage.REPLIED)),
+            When(Exists(Draft.objects.filter(sequence__contact__company=OuterRef("pk"), outbound_message__status=OutboundStatus.SENT)),
+                 then=Value(LetterStage.SENT)),
+            When(has_letter(), then=Value(LetterStage.GENERATED)),
+            When(Exists(contacts.filter(generate_status__in=[VerifyStatus.PENDING, VerifyStatus.RUNNING])),
+                 then=Value(LetterStage.GENERATING)),
+            When(Exists(failed), then=Value(LetterStage.FAILED)),
+            default=Value(""), output_field=CharField()),
+        letter_error=Subquery(failed.order_by("-generate_requested_at").values("generate_error")[:1]),
+    )
 
 
 def lead_companies(*, keyword="", grade="", status="", country_code="", include_archived=False, verify_status="",
-                   import_batch="", owner="", company_type="", source_channel="", developed="", ordering=""):
+                   import_batch="", owner="", company_type="", source_channel="", developed="", ordering="",
+                   letter_stage=""):
     queryset = LeadCompany.objects.select_related("owner_employee", "import_batch", "source_channel").annotate(
         contact_count=Count("contacts", filter=Q(contacts__archived_at__isnull=True), distinct=True))
     if not include_archived:
@@ -39,8 +63,12 @@ def lead_companies(*, keyword="", grade="", status="", country_code="", include_
     if grade == "NONE":
         queryset = queryset.filter(grade="")
     if developed in ("true", "false"):
-        has_sequence = Sequence.objects.filter(contact__company=OuterRef("pk"))
-        queryset = queryset.filter(Exists(has_sequence)) if developed == "true" else queryset.exclude(Exists(has_sequence))
+        queryset = queryset.filter(has_letter()) if developed == "true" else queryset.exclude(has_letter())
+    queryset = with_letter_stage(queryset)
+    if letter_stage == "NONE":
+        queryset = queryset.filter(letter_stage="")
+    elif letter_stage in LetterStage.values:
+        queryset = queryset.filter(letter_stage=letter_stage)
     if ordering == "score":
         return queryset.order_by(F("score").desc(nulls_last=True), "-created_at")
     return queryset.order_by("-created_at")

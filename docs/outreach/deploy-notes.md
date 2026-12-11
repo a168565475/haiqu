@@ -133,6 +133,8 @@ OUTREACH_SEND_ENABLED=False
 
 27. **改完代码要重启 worker**：`run_outreach_worker` 是常驻进程，上线这批功能后重启一次。
 
+28. **搬已配好的设置**：`export_outreach_config`（开发机）/ `import_outreach_config`（服务器），搬 AI 设置和 Key、渠道密钥、搜索和发信设置、发件邮箱授权码。搬家密钥一次性，两个文件分开传、用完删；全程不打印密钥。见上线清单第 10 步。
+
 ## 通用
 
 - **迁移只针对获客模块**：`python manage.py migrate ai_gateway`、`migrate mailer`、`migrate outreach`，不要借机执行其他模块未审核的迁移。

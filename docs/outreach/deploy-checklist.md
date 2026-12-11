@@ -91,7 +91,13 @@
    | 主管 | 业务员的全部 + `outreach.review_all_sequences`（看、审核所有人的开发信，重新生成每周简报）+ `mailer.add_suppression` / `mailer.change_outboundmessage` |
    | 模板审定人（甲方指定） | `outreach.view_templateset` / `add_templateset` / `change_templateset` / `approve_templateset` |
    | 管理员 / 开发负责人 | 以上全部 + `ai_gateway.view_aisettings` / `change_aisettings`、`outreach.change_searchsettings`、`mailer.change_sendsettings` |
-10. **页面里填**（管理员）：「AI 模型设置」填 OpenAI Key、选型号、点测试；「全球猎手 → 渠道」填 Hunter.io / Snov.io 密钥、点测试；「全球猎手 → 搜索设置」定市场、品类、上限。打开「AI 读客户回信」。
+10. **搬开发机上已配好的设置**（不用在页面重填）：AI 模型设置和全部 OpenAI Key、全球猎手渠道（含 Hunter / Snov 密钥）和搜索设置、发信设置、发件邮箱（含授权码）。
+    - 开发机上已导出两个文件：`outreach-config.json`（设置，密钥已用一次性搬家密钥加密）和 `outreach-transfer.key`（搬家密钥）。**两个文件分开传**到服务器，权限 600，放在 backend 容器能读到的位置（例如临时挂进去或 `docker compose cp`）。
+    - 预览：`python manage.py import_outreach_config --input <设置文件> --key-file <搬家密钥>`，逐项列出要覆盖 / 新建什么，不显示任何密钥。
+    - 邮箱负责人按员工编号对，对不上的加 `--map 邮箱=员工编号`。
+    - 确认后加 `--apply` 写入。密钥会用服务器自己的 `OUTREACH_MAILBOX_FERNET_KEYS` 重新加密，所以第 4 步要先做。
+    - 导入的邮箱发信、收信先关着；服务器上已有的邮箱不动。**导入后立刻删掉两个文件**（服务器上和传输途中的副本）。
+    - 导入后在「AI 模型设置」点一次测试。
 11. **旧 CRM 禁止发送名单**：在旧 CRM 服务器取最新数据库，`python manage.py import_legacy_blocklist --source <旧库> --dry-run` 看数字，没问题去掉 `--dry-run` 导入。
 12. **旧 CRM 发件邮箱**：在旧 CRM 服务器上，`python manage.py import_legacy_mailboxes --source <旧库> --key-file <密钥文件> --check-login` 出对照表；对不上员工的加 `--map 邮箱=员工编号`；确认后加 `--apply`。导进来的邮箱发信、收信都关着。
 13. **上线检查**：`python manage.py outreach_preflight`（只读、不发信）。这时「发信开关」「DNS」显示不通过是正常的，第二阶段再处理。

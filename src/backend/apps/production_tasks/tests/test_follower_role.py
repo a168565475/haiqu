@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.test import override_settings
 from django.contrib.auth.models import Group
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -97,6 +98,7 @@ class ProductionFollowerRoleTests(APITestCase):
         self.assertIn(str(self.employee.pk), {row['id'] for row in response.data['data']['employees']})
         self.test_full_options_use_role_instead_of_production_department()
 
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
     def test_patch_and_pmc_omit_planner_without_erasing_history(self):
         task, created = self.create_task()
         task.planner = self.employee

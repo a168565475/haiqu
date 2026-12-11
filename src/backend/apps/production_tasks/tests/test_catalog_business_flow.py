@@ -1,6 +1,7 @@
 """隔离测试库中的生产创建、PMC、BOM 核对/确认链；不以 Mock 替代持久化。"""
 from copy import deepcopy
 
+from django.test import override_settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.utils import timezone
@@ -17,6 +18,7 @@ from ..models import ProductionTask
 from . import test_production_task_api as fixtures
 
 
+@override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
 class CatalogProductionBomBusinessTests(APITestCase):
     payload = fixtures.ProductionTaskApiTests.payload
 

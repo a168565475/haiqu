@@ -55,11 +55,12 @@ const colorLines = ref<ColorProductionLine[]>([])
 const requestKey = crypto.randomUUID()
 const taskNumberSuffix = ref('')
 let latestOrderRequest = 0
-const stepItems = [
+const pmcApproval = computed(() => options.value?.production_task_pmc_approval_enabled !== false)
+const stepItems = computed(() => [
   { step: 1, title: '选择产品', description: '来源、数量与人民币价格' },
   { step: 3, title: '生产安排', description: '任务编号、人员与要求' },
-  { step: 4, title: '核对并提交', description: '保存草稿或提交 PMC' },
-]
+  { step: 4, title: '核对并提交', description: pmcApproval.value ? '保存草稿或提交 PMC' : '创建生产任务单' },
+])
 const plan = reactive({
   plannedStartDate: '',
   plannedEndDate: '',
@@ -326,7 +327,7 @@ async function save(submitToPmc: boolean) {
       production_batch_number: plan.productionBatchNumber.trim(),
     })
     createdId = created.data.id
-    if (submitToPmc) {
+    if (submitToPmc && pmcApproval.value) {
       try {
         const submitted = await submitProductionTask(created.data.id, created.etag)
         ElMessage.success(`生产任务单 ${submitted.data.task_number} 已提交 PMC。`)
@@ -334,7 +335,7 @@ async function save(submitToPmc: boolean) {
         ElMessage.warning(taskWriteResultNotice(error, created.data.task_number, '提交 PMC') ?? `生产任务单已保存为草稿，但提交 PMC 失败：${apiError(error)}`)
       }
     } else {
-      ElMessage.success(`生产任务单 ${created.data.task_number} 已保存为草稿。`)
+      ElMessage.success(`生产任务单 ${created.data.task_number} ${pmcApproval.value ? '已保存为草稿' : '已创建，状态为待检验'}。`)
     }
     await router.replace({ name: 'production-task-detail', params: { taskId: created.data.id } })
   } catch (error) {
@@ -534,7 +535,7 @@ watch(() => plan.includesTax, value => { if (!value) plan.taxRate = null })
 </script>
 <template>
   <section v-loading="loading" class="production-create-page erp-glass-form">
-    <header class="page-heading"><div><h1>新增生产任务单</h1><p>选择产品并核对本次数量、价格，再填写生产安排并提交 PMC。</p></div><span class="draft-tag">未保存</span></header>
+    <header class="page-heading"><div><h1>新增生产任务单</h1><p>{{ pmcApproval ? '选择产品并核对本次数量、价格，再填写生产安排并提交 PMC。' : '选择产品并核对本次数量、价格，填写生产要求后创建任务单。' }}</p></div><span class="draft-tag">未保存</span></header>
     <ProductionTaskImportPanel v-if="manualMode && (canImport || importActive)" ref="importPanel" :payload="manualPayload()" :applied-id="appliedImportId" :has-edits="manualProducts.length > 0 || Boolean(taskNumberSuffix)" :busy="submitting" :display-value="importDisplayValue" @apply="applyImport" @clear="clearImportForm"/>
     <div class="creation-card">
       <nav class="creation-modes" aria-label="创建方式"><button :class="{ active: !manualMode }" @click="router.push({ name: 'production-task-create', query: route.query })">从销售订单创建</button><button :class="{ active: manualMode }" @click="router.push({ name: 'production-task-manual-create', query: route.query })">手动创建</button></nav>
@@ -580,8 +581,8 @@ watch(() => plan.includesTax, value => { if (!value) plan.taxRate = null })
             <div v-if="!manualMode" v-for="line in colorLines" :key="line.key" class="requirement-row"><strong>{{ sourceLine(line)?.product_name }} · {{ sourceColorText(line) }}</strong><label><span>包装要求</span><el-input v-model="line.packagingMethod" type="textarea" :rows="2" maxlength="2000"/></label><label><span>生产要求</span><el-input v-model="line.specialRequirements" type="textarea" :rows="2" maxlength="2000"/></label></div>
             <div v-else v-for="row in manualProducts" :key="row.key" class="requirement-row"><label><span>{{ row.item.product_description }} · 生产要求</span><el-input v-model="row.item.notes" type="textarea" :rows="2" maxlength="2000"/></label><label><span>包装要求</span><el-input v-model="row.packagingMethod" type="textarea" :rows="2" maxlength="2000"/></label><!-- 暂不展示生产任务单明细，保留明细数据及保存契约。 --></div>
           </template>
-          <template v-if="activeStep === 4"><div class="section-title"><h2>核对并提交</h2><p>保存草稿后可以继续修改，提交 PMC 后进入确认流程。</p></div><dl class="review-summary"><dt>任务编号</dt><dd>HT{{ taskNumberSuffix }}</dd><dt>来源</dt><dd>{{ manualMode ? '手动创建' : `${order?.order_number} · ${selectedBatch?.batch_number}` }}</dd><dt>生产跟单员</dt><dd>{{ plan.followerIds.map(id => options?.employees.find(row => row.id === id)?.display_name).join('、') }}</dd><dt>交期</dt><dd>{{ plan.deliveryDate }}</dd><dt>税务</dt><dd>{{ plan.includesTax ? `含税 ${plan.taxRate}%` : '不含税' }}</dd><dt>订单误差</dt><dd>{{ plan.tolerance }}%</dd><dt>本次金额</dt><dd>CNY {{ money(currentAmount) }}</dd><dt>计划安排</dt><dd>{{ priorityLabel(plan.productionPriority) }} · {{ plan.plannedStartDate || '待确认' }} 至 {{ plan.plannedEndDate || '待确认' }}</dd></dl></template>
-          <footer class="form-actions"><el-button v-if="activeStep === 1" @click="router.push({ name: 'production-tasks' })">返回列表</el-button><el-button v-else :disabled="submitting" @click="activeStep = activeStep === 3 ? 1 : 3">上一步</el-button><span/><el-button v-if="activeStep < 4" type="primary" :disabled="loading || orderLoading" @click="nextStep">{{ activeStep === 1 ? '选择并继续' : '下一步' }}</el-button><template v-else><el-button :loading="submitting" @click="save(false)">保存草稿</el-button><el-button v-if="!importActive" type="primary" :loading="submitting" @click="save(true)">保存并提交 PMC</el-button></template></footer>
+          <template v-if="activeStep === 4"><div class="section-title"><h2>核对并提交</h2><p>{{ pmcApproval ? '保存草稿后可以继续修改，提交 PMC 后进入确认流程。' : '创建后进入待检验。整单产品的 BOM 都确认后，可在任务详情中计划排产。' }}</p></div><dl class="review-summary"><dt>任务编号</dt><dd>HT{{ taskNumberSuffix }}</dd><dt>来源</dt><dd>{{ manualMode ? '手动创建' : `${order?.order_number} · ${selectedBatch?.batch_number}` }}</dd><dt>生产跟单员</dt><dd>{{ plan.followerIds.map(id => options?.employees.find(row => row.id === id)?.display_name).join('、') }}</dd><dt>交期</dt><dd>{{ plan.deliveryDate }}</dd><dt>税务</dt><dd>{{ plan.includesTax ? `含税 ${plan.taxRate}%` : '不含税' }}</dd><dt>订单误差</dt><dd>{{ plan.tolerance }}%</dd><dt>本次金额</dt><dd>CNY {{ money(currentAmount) }}</dd><dt>计划安排</dt><dd>{{ priorityLabel(plan.productionPriority) }} · {{ plan.plannedStartDate || '待确认' }} 至 {{ plan.plannedEndDate || '待确认' }}</dd></dl></template>
+          <footer class="form-actions"><el-button v-if="activeStep === 1" @click="router.push({ name: 'production-tasks' })">返回列表</el-button><el-button v-else :disabled="submitting" @click="activeStep = activeStep === 3 ? 1 : 3">上一步</el-button><span/><el-button v-if="activeStep < 4" type="primary" :disabled="loading || orderLoading" @click="nextStep">{{ activeStep === 1 ? '选择并继续' : '下一步' }}</el-button><el-button v-else-if="!pmcApproval" type="primary" :loading="submitting" @click="save(false)">创建任务单</el-button><template v-else><el-button :loading="submitting" @click="save(false)">保存草稿</el-button><el-button v-if="!importActive" type="primary" :loading="submitting" @click="save(true)">保存并提交 PMC</el-button></template></footer>
         </main>
       </div>
     </div>

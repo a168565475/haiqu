@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { allocateTubeQuantity, groupPowderLines, powderPlanOverview } from '@/utils/powderGroups'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
 import { isAxiosError, isCancel } from 'axios'
 import { ElMessage } from 'element-plus'
@@ -50,6 +51,66 @@ const sharedMaterials = computed(() => isCuttingSource(props.order.source_kind) 
 const materialOptionsPending = computed(() => mode.value === 'dispatch' && sharedMaterials.value && !options.value)
 const entryMembers = computed(() => members.value.filter(m => mode.value === 'dispatch'
   ? m.permissions.can_dispatch : m.permissions.can_receive && !noPrintingPiecesToReceive(m)))
+const powder = computed(() => !isCuttingSource(props.order.source_kind))
+const productBreakdown = ref(false)
+const invalidPowderQuantities = new Map<string, string>()
+const changingPowderSource = ref(false)
+const powderSourcesLoading = computed(() => powder.value && (changingPowderSource.value || entryMembers.value.some(member => {
+  const entries = editors.get(member.id)?.powderEntries
+  return !entries || entries.length !== member.lines.length || entries.some(entry => entry.disabled)
+})))
+const powderDisplay = computed(() => powder.value && members.value.length ? { ...props.order, ...powderPlanOverview(members.value) } : undefined)
+const powderMemberDetails = ref<HTMLDetailsElement | null>(null)
+function showMemberEditors() {
+  if (!powderMemberDetails.value) return
+  powderMemberDetails.value.open = true
+  powderMemberDetails.value.scrollIntoView({ block: 'start' })
+}
+const powderMoves = computed(() => groupPowderLines(entryMembers.value.flatMap(m => editors.get(m.id)?.powderEntries || []),
+  e => e.line, e => JSON.stringify([e.location, e.pool, e.step])).map(items => {
+  const first = items[0]!
+  const sum = (read: (e: typeof first) => number) => items.reduce((n, e) => n + read(e), 0)
+  return { items, first, total: sum(e => Number(e.row.quantity)), planned: sum(e => Number(e.line.quantity)),
+    done: sum(e => e.done), remaining: sum(e => e.remaining),
+    available: Math.min(sum(e => Math.floor(e.capacity / e.step) * e.step), ...items.map(e => e.poolLimit)),
+    locations: first.locations.filter(o => items.every(e => e.locations.some(v => v.id === o.id))) }
+}))
+type PowderMove = (typeof powderMoves.value)[number]
+function setMoveTotal(group: PowderMove, value: string) {
+  operationError.value = ''
+  const total = Number(value), step = group.first.step
+  const id = group.first.line.id
+  invalidPowderQuantities.delete(id)
+  if (!/^\d*$/.test(value) || !Number.isSafeInteger(total) || total % step) {
+    operationError.value = step === 1 ? '请填写整支数。' : '当前原管每根可切 ' + step + ' 支，请按整根发出。'
+    invalidPowderQuantities.set(id, operationError.value); return
+  }
+  if (mode.value === 'dispatch' && total > group.available) {
+    operationError.value = group.first.row.name + '：本次最多可发 ' + group.available + ' 支。'
+    invalidPowderQuantities.set(id, operationError.value); return
+  }
+  const outstanding = group.items.map(e => Math.floor(e.remaining / step))
+  let counts: number[]
+  if (mode.value === 'return' && total > group.remaining) {
+    const extra = allocateTubeQuantity(total - group.remaining, group.items.map(e => Number(e.line.quantity)))
+    counts = outstanding.map((n, i) => n + extra[i]!)
+  } else {
+    const limits = group.items.map(e => Math.floor(e.capacity / step))
+    counts = allocateTubeQuantity(total / step, outstanding).map((n, i) => Math.min(n, limits[i]!))
+    const rest = total / step - counts.reduce((n, v) => n + v, 0)
+    if (rest > 0) {
+      const extra = allocateTubeQuantity(rest, limits.map((n, i) => n - counts[i]!))
+      counts = counts.map((n, i) => n + extra[i]!)
+    }
+  }
+  group.items.forEach((e, i) => { e.row.quantity = counts[i] ? String(counts[i]! * step) : '' })
+}
+async function setMoveLocation(group: PowderMove, id: string) {
+  invalidPowderQuantities.delete(group.first.line.id)
+  changingPowderSource.value = true
+  try { for (const entry of group.items) await entry.changeLocation(id) }
+  finally { changingPowderSource.value = false }
+}
 const detailProducts = computed(() => members.value.map(m => ({ id: m.id, label: name(m.id) })))
 const entryProducts = computed(() => entryMembers.value.map(m => ({
   id: m.id, label: name(m.id),
@@ -127,6 +188,8 @@ function updateMember(detail: TubeOrderDetail) {
 }
 async function open(action: 'dispatch' | 'return') {
   if (locked.value || (action === 'dispatch' ? !canDispatch.value : !canReceive.value)) return
+  productBreakdown.value = false
+  invalidPowderQuantities.clear()
   mode.value = action; operationError.value = ''; remark.value = ''; options.value = null; warehouseId.value = ''; warehouses.value = []
   entryProduct.value = entryMembers.value.some(member => member.id === detailProduct.value)
     ? detailProduct.value : entryMembers.value[0]?.id || ''
@@ -224,7 +287,9 @@ async function send(action: SewingOperation) {
   } finally { if (current()) posting.value = false }
 }
 async function submit() {
-  if (locked.value || !mode.value) return
+  if (locked.value || powderSourcesLoading.value || !mode.value) return
+  const invalid = powderMoves.value.map(g => invalidPowderQuantities.get(g.first.line.id)).find(Boolean)
+  if (invalid) { operationError.value = invalid; return }
   operationError.value = ''
   try {
     if (!date.value) throw new Error('请选择业务日期。')
@@ -233,6 +298,7 @@ async function submit() {
       const entry = editors.get(member.id)?.prepareEntry()
       if (!entry || entry.error !== undefined) {
         entryProduct.value = member.id
+        productBreakdown.value = true
         throw new Error(name(member.id) + '：' + (entry?.error || '请等待产品资料加载完成。'))
       }
       if (entry.batches?.length) productsToSend.push({plan_id:member.id,batches:entry.batches})
@@ -295,7 +361,23 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
     </section>
     <p v-else-if="!activeMember && loading" role="status">正在读取产品明细…</p>
     <template v-else-if="activeMember">
-      <section class="group-member" :aria-label="combinedPrint ? '丝印合单明细' : name(activeMember.id)">
+      <TubeOutsourcingPlanDetail v-if="powderDisplay" :order="powderDisplay" :status-label="powderDisplay.statusLabel" :warehouse="warehouse"
+        group-member read-only :blocked="Boolean(blocked || loading || posting)" @refresh="refresh">
+        <template #group-actions>
+          <ElButton v-if="!warehouse && !readOnly && members.some(member => member.permissions.can_edit_quantity)" :disabled="blocked || loading || posting" @click="showMemberEditors">编辑计划数量</ElButton>
+          <ElButton v-if="!warehouse && !readOnly && order.permissions.can_cancel" :disabled="blocked || loading || posting" @click="emit('cancel')">取消委外总单</ElButton>
+        </template>
+      </TubeOutsourcingPlanDetail>
+      <details v-if="powder" ref="powderMemberDetails" class="powder-members">
+        <summary>各款明细（{{ members.length }} 款）</summary>
+        <section v-for="member in members" :key="member.id" class="group-member" :aria-label="name(member.id)">
+          <TubeOutsourcingPlanDetail :order="member" :warehouse="warehouse" group-member :read-only="readOnly"
+            :blocked="Boolean(blocked || posting)" @updated="updateMember" @refresh="refresh">
+            <template #product-select><span>{{ name(member.id) }}</span></template>
+          </TubeOutsourcingPlanDetail>
+        </section>
+      </details>
+      <section v-else class="group-member" :aria-label="combinedPrint ? '丝印合单明细' : name(activeMember.id)">
         <TubeOutsourcingPlanDetail :key="activeMember.id" :order="activeMember" :warehouse="warehouse" group-member :print-members="combinedPrint ? members : undefined"
           :read-only="readOnly" :blocked="Boolean(blocked || posting)" @updated="updateMember" @refresh="refresh">
           <template #product-select>
@@ -341,10 +423,15 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
       <section v-if="mode && !error" v-show="!pending && !needsReload">
         <div class="plan-fields"><label class="form-field"><span>{{ mode === 'dispatch' ? '实际发出日期' : '入库日期' }}</span><ElDatePicker v-model="date" type="date" value-format="YYYY-MM-DD" :disabled="posting" aria-label="业务日期" /></label>
           <label v-if="mode === 'return'" class="form-field"><span>入库仓库</span><ElSelect v-model="warehouseId" :disabled="posting" aria-label="入库仓库"><ElOption v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id" /></ElSelect></label>
-          <div v-if="!combinedPrint" class="form-field"><span>产品颜色</span>
+          <div v-if="!combinedPrint && (!powder || productBreakdown)" class="form-field"><span>产品颜色</span>
             <SewingProductSelect v-model="entryProduct" :products="entryProducts" :disabled="posting" :label="mode === 'return' ? '入库产品颜色' : '材料发出产品颜色'" />
           </div>
         </div>
+        <div v-if="powder" v-loading="powderSourcesLoading" class="tube-detail-table-wrap"><table class="tube-detail-table"><thead><tr><th>部位</th><th>规格 / 壁厚 / 下料长</th><th>喷塑颜色</th><th>加工厂 / 预计回货</th><th>计划支数</th><th>{{ mode === 'dispatch' ? '已发' : '已入' }}</th><th>{{ mode === 'dispatch' ? '可发' : '计划待收' }}</th><th>{{ mode === 'dispatch' ? '本次发出（支）' : '本次入库（支）' }}</th><th>{{ mode === 'dispatch' ? '发料来源' : '入库库区' }}</th></tr></thead>
+          <tbody><tr v-for="g in powderMoves" :key="g.first.line.id"><td>{{ g.first.row.name }}</td><td>{{ g.first.line.powder_specification || g.first.line.specification }} / {{ g.first.line.thickness }} / {{ g.first.line.cutting_length_mm }} mm</td><td>{{ g.first.line.spray_color }}</td><td>{{ g.first.line.factory_name }} / {{ g.first.line.expected_return_date }}</td><td>{{ g.planned }}</td><td>{{ g.done }}</td><td>{{ mode === 'dispatch' ? g.available : g.remaining }}</td>
+          <td><input class="powder-total" type="text" :value="g.total ? String(g.total) : ''" inputmode="numeric" :disabled="posting || powderSourcesLoading" :aria-label="g.first.row.name + '本次合计支数'" @change="setMoveTotal(g,($event.target as HTMLInputElement).value)" /></td>
+          <td><ElSelect :model-value="g.first.location" :disabled="posting || powderSourcesLoading" placeholder="选择来源或库区" @change="setMoveLocation(g,$event)"><ElOption v-for="o in g.locations" :key="o.id" :value="o.id" :label="o.name" /></ElSelect></td></tr></tbody>
+        </table><ElButton link @click="productBreakdown = !productBreakdown">{{ productBreakdown ? '收起各款明细' : '查看或调整各款分配' }}</ElButton></div>
         <div v-if="combinedPrint" class="tube-detail-table-wrap" :inert="posting">
           <table class="tube-detail-table print-entry-table">
             <thead><tr><th>产品及颜色</th><th>裁片</th><th>规格</th><th>加工厂</th>
@@ -356,7 +443,7 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
               @updated="updateMember" @warehouses="(list,preferred) => storeWarehouses(member.id,list,preferred)" />
           </table>
         </div>
-        <fieldset v-for="member in (combinedPrint ? [] : entryMembers)" v-show="member.id === entryProduct" :key="mode + member.id"
+        <fieldset v-for="member in (combinedPrint ? [] : entryMembers)" v-show="member.id === entryProduct && (!powder || productBreakdown)" :key="mode + member.id"
           class="group-entry" :aria-label="name(member.id)" :disabled="posting" :inert="posting">
           <TubeOutsourcingPlanDetail :ref="v => setEditor(member.id,v)" :order="member" warehouse action-only group-entry :entry-action="mode" :group-warehouse="warehouseId" @updated="updateMember" @warehouses="(list,preferred) => storeWarehouses(member.id,list,preferred)" />
         </fieldset>
@@ -367,13 +454,16 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
     <template #footer><ElButton :disabled="posting" @click="close">关闭</ElButton>
       <template v-if="pending && current() && !storageFailed"><ElButton v-if="!pending.requestConflict" :loading="posting" @click="checkPending">核对本次提交</ElButton><ElButton v-if="!pending.requestConflict" :disabled="posting" @click="send(pending)">按原请求重试</ElButton></template>
       <ElButton v-else-if="needsReload || error" :disabled="posting || !current()" @click="refresh">刷新总单</ElButton>
-      <ElButton v-else-if="mode" type="primary" :loading="posting" :disabled="locked || materialOptionsPending" @click="submit">{{ mode === 'dispatch' ? '确认材料发出' : '确认入库' }}</ElButton>
+      <ElButton v-else-if="mode" type="primary" :loading="posting" :disabled="locked || powderSourcesLoading || materialOptionsPending" @click="submit">{{ mode === 'dispatch' ? '确认材料发出' : '确认入库' }}</ElButton>
     </template>
   </AppWindowDialog>
 </template>
 <style scoped>
 .sewing-group-detail { display: flex; flex-direction: column; gap: 14px; overflow: auto; min-height: 0; }
+.powder-members > summary { cursor: pointer; font-weight: 600; }
+.powder-members .group-member { margin-top: 12px; }
 .sewing-group-detail > * { flex-shrink: 0; }
+.powder-total { box-sizing: border-box; max-width: 8em; width: 100%; padding: 6px 9px; border: 1px solid #b9c6d3; border-radius: 4px; }
 .print-entry-table { width: 100%; min-width: 880px; }
 .print-entry-table th:nth-last-child(2) { width: 140px; }
 .print-entry-table th:last-child { width: 200px; }

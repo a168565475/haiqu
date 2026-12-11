@@ -50,7 +50,7 @@ interface ViewModel {
 }
 async function mountPage(renderInputs = false) {
   const wrapper = shallowMount(TubeOutsourcingFormView, { global: { plugins: [ElementPlus], stubs: renderInputs ? {
-    ElInput: false, ComponentSourceMaterials: false,
+    ElInput: false, ComponentSourceMaterials: false, ProcessingMaterialDetails: false,
     AppWindowDialog: { props: ['modelValue'], template: '<section v-if="modelValue"><slot /></section>' },
   } : {} } })
   await flushPromises()
@@ -728,6 +728,45 @@ describe('原管材表单复用裁片模式', () => {
     } finally { routing.name = ''; wrapper.unmount() }
   })
 
+  it('两款管材全部加载后才可填合计，保存时按各款需求分配一次', async () => {
+    routing.query = { schedule_product_id: 'schedule-product' }
+    vi.mocked(api.fetchTubeOptions).mockResolvedValue(threeColorOptions())
+    let loadSecond!: () => void
+    const waiting = new Promise<void>(resolve => { loadSecond = resolve })
+    vi.mocked(api.fetchTubeSource).mockImplementation(async params => {
+      if (params.schedule_product_id === 'schedule-navy') await waiting
+      return { ...structuredClone(context), source_kind: 'METAL', schedule_product_id: params.schedule_product_id!,
+        rows: [{ ...row, component_identity: params.schedule_product_id!, powder_stock_key: 'same-pipe',
+          order_required: '200', unit_area_sqm: '0.25' }] }
+    })
+    const { wrapper, vm } = await mountPage(true)
+    try {
+      const singleHeaders = wrapper.get('#tube-items').findAll('th').map(th => th.text())
+      wrapper.get('label[title="产品"]').getComponent(ElSelect).vm.$emit('update:modelValue', ['product', 'navy'])
+      await flushPromises()
+      const total = () => wrapper.get<HTMLInputElement>('input[aria-label="前腿管合计支数"]')
+      expect(total().element.disabled).toBe(true)
+      loadSecond()
+      await flushPromises()
+      expect(total().element.disabled).toBe(false)
+      expect(total().element.value).toBe('400')
+      const mergedTable = wrapper.get('.workspace .tube-table')
+      expect(mergedTable.findAll('th').map(th => th.text())).toEqual(singleHeaders)
+      const cells = () => Object.fromEntries(mergedTable.findAll('tbody tr:first-child td').map((td, i) => [singleHeaders[i], td.text()]))
+      expect(cells()).toMatchObject({ '部位': '前腿管', '材质': 'Q195', '规格': 'Φ22', '原料颜色': '原料本色',
+        '订单需求（支）': '400', '采购入库参考（支）': '6,000', '喷塑颜色': '黑色' })
+      await total().setValue('100')
+      wrapper.get('label[title="统一加工厂"]').getComponent(ElSelect).vm.$emit('update:modelValue', 'factory')
+      await wrapper.get('input[inputmode="decimal"]').setValue('2.50')
+      expect(cells()).toMatchObject({ '喷塑面积': '25㎡', '计划金额（元）': '62.5' })
+      vm.checkDispatch()
+      await flushPromises()
+      expect(wrapper.get('.confirm-table tbody').findAll('tr')).toHaveLength(1)
+      expect(wrapper.get('.confirm-table').text()).toContain('62.5')
+      await vm.save()
+      expect(vi.mocked(api.createTubeOrder).mock.calls[0]![0].products?.map(p => p.lines[0]!.quantity)).toEqual(['50', '50'])
+    } finally { wrapper.unmount() }
+  })
   it('喷塑两色同单按支与按面积分别验价，合计两色面积', async () => {
     routing.query = { schedule_product_id: 'schedule-product' }
     vi.mocked(api.fetchTubeOptions).mockResolvedValue(threeColorOptions())

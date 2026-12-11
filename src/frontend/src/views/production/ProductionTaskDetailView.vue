@@ -30,6 +30,7 @@ import { quantityWithUnits, localAmountTotal, taskWriteResultNotice } from './pr
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const pmcApproval = computed(() => authStore.user?.production_task_pmc_approval_enabled !== false)
 
 const loading = ref(true)
 const actionLoading = ref(false)
@@ -83,13 +84,15 @@ const canSubmit = computed(() => (
   canTask('production_tasks.submit_productiontask') && task.value?.status === 'DRAFT'
 ))
 const canConfirm = computed(() => (
-  canTask('production_tasks.confirm_productiontask') && task.value?.status === 'PENDING_VALIDATION'
+  pmcApproval.value && canTask('production_tasks.confirm_productiontask') && task.value?.status === 'PENDING_VALIDATION'
 ))
-const canSchedule = computed(() => (
+const hasScheduleAccess = computed(() => (
   authStore.hasPermission('production_scheduling.view_productionschedule')
   && authStore.hasPermission('production_scheduling.add_productionschedule')
-  && isTaskReadyForScheduling(task.value)
 ))
+const canSchedule = computed(() => hasScheduleAccess.value && isTaskReadyForScheduling(task.value, pmcApproval.value))
+const awaitingScheduleBoms = computed(() => hasScheduleAccess.value && !pmcApproval.value
+  && ['PENDING_VALIDATION', 'READY'].includes(task.value?.status || '') && task.value?.bom_status !== 'VERIFIED')
 const canFinish = computed(() => (
   canTask('access_control.finish_productiontask', 'production_tasks.change_productiontask') && task.value?.status === 'IN_PRODUCTION'
 ))
@@ -107,6 +110,12 @@ const standardStatusSteps: Array<{ status: ProductionTaskStatus; label: string }
   { status: 'COMPLETED', label: '已完成' },
 ]
 const statusSteps = computed<Array<{ status: ProductionTaskStatus; label: string }>>(() => {
+  if (!pmcApproval.value && task.value?.status !== 'CANCELLED') {
+    const current = task.value?.status
+    return standardStatusSteps.filter(step => !['DRAFT', 'READY'].includes(step.status) || step.status === current)
+      .map(step => step.status === 'PENDING_VALIDATION' ? { ...step, label: '待检验' }
+        : step.status === 'COMPLETED' && current === 'PAUSED' ? { status: 'PAUSED', label: '已暂停' } : step)
+  }
   if (task.value?.status === 'PAUSED') return [...standardStatusSteps.slice(0, 4), { status: 'PAUSED', label: '已暂停' }]
   if (task.value?.status === 'CANCELLED') return [{ status: 'CANCELLED', label: '已取消' }]
   return standardStatusSteps
@@ -179,7 +188,7 @@ async function loadTask() {
 async function submitTask() {
   if (!task.value || !canSubmit.value) return
   try {
-    await ElMessageBox.confirm('提交后状态将变为“待 PMC 确认”。', '提交 PMC', {
+    await ElMessageBox.confirm(pmcApproval.value ? '提交后状态将变为“待 PMC 确认”。' : '提交后进入待检验，整单产品的 BOM 都确认后可计划排产。', pmcApproval.value ? '提交 PMC' : '提交待检验', {
       type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消',
     })
   } catch {
@@ -190,9 +199,9 @@ async function submitTask() {
     const result = await submitProductionTask(task.value.id, etag.value)
     task.value = result.data
     etag.value = result.etag
-    ElMessage.success('已提交 PMC 确认。')
+    ElMessage.success(pmcApproval.value ? '已提交 PMC 确认。' : '已提交待检验。')
   } catch (error) {
-    ElMessage.error(taskWriteResultNotice(error, task.value.task_number, '提交 PMC') ?? apiError(error))
+    ElMessage.error(taskWriteResultNotice(error, task.value.task_number, pmcApproval.value ? '提交 PMC' : '提交待检验') ?? apiError(error))
   } finally {
     actionLoading.value = false
   }
@@ -390,9 +399,10 @@ onMounted(async () => {
         <div class="detail-heading__title"><h1>生产任务单</h1><strong class="task-number">{{ task.task_number }}</strong><span class="task-status" :class="`status-${task.status.toLowerCase()}`">{{ task.status_display }}</span></div>
         <div class="detail-heading__actions">
           <ElButton v-if="canEdit" @click="router.push({ name: 'production-task-edit', params: { taskId: task.id } })">编辑</ElButton><ElButton @click="goBack">返回</ElButton>
-          <ElButton v-if="canSubmit" type="primary" :loading="actionLoading" @click="submitTask">提交 PMC 确认</ElButton>
+          <ElButton v-if="canSubmit" type="primary" :loading="actionLoading" @click="submitTask">{{ pmcApproval ? '提交 PMC 确认' : '提交待检验' }}</ElButton>
           <template v-if="canConfirm"><ElButton :loading="actionLoading" @click="openPmcDialog('RETURN')">退回修改</ElButton><ElButton type="primary" :loading="actionLoading" @click="openPmcDialog('CONFIRM')">PMC 确认通过</ElButton></template>
           <ElButton v-if="canSchedule" type="primary" @click="scheduleDialogVisible = true">计划排产</ElButton>
+          <ElTooltip v-else-if="awaitingScheduleBoms" content="整张任务单的产品 BOM 全部确认后可以排产"><span><ElButton disabled>计划排产</ElButton></span></ElTooltip>
           <ElButton v-if="canStart" type="primary" :loading="actionLoading" @click="startTask">开始生产</ElButton>
           <ElButton v-if="canFinish" type="primary" :loading="actionLoading" @click="finishTask">完成生产</ElButton>
           <ElButton v-if="canPause" :loading="actionLoading" @click="changeHoldState('pause')">暂停任务</ElButton>
@@ -430,11 +440,11 @@ onMounted(async () => {
 
           <section class="handoff-card" aria-labelledby="handoff-title">
           <div class="section-heading"><h2 id="handoff-title">生产交接</h2><span>当前：{{ task.status_display }}</span></div>
-          <div class="status-steps" :class="{ 'status-steps--single': statusSteps.length === 1 }" aria-label="生产交接进度">
-            <div v-for="(step, index) in statusSteps" :key="step.status" :class="{ 'is-done': index < currentStatusIndex, 'is-current': index === currentStatusIndex }" :aria-current="index === currentStatusIndex ? 'step' : undefined"><i aria-hidden="true"><Check v-if="index < currentStatusIndex" /><template v-else>{{ index + 1 }}</template></i><span><template v-if="step.status === 'PENDING_VALIDATION'">待PMC<br>确认</template><template v-else>{{ step.label }}</template></span></div>
+          <div class="status-steps" :style="{ gridTemplateColumns: `repeat(${statusSteps.length}, minmax(0, 1fr))` }" :class="{ 'status-steps--single': statusSteps.length === 1 }" aria-label="生产交接进度">
+            <div v-for="(step, index) in statusSteps" :key="step.status" :class="{ 'is-done': index < currentStatusIndex, 'is-current': index === currentStatusIndex }" :aria-current="index === currentStatusIndex ? 'step' : undefined"><i aria-hidden="true"><Check v-if="index < currentStatusIndex" /><template v-else>{{ index + 1 }}</template></i><span><template v-if="pmcApproval && step.status === 'PENDING_VALIDATION'">待PMC<br>确认</template><template v-else>{{ step.label }}</template></span></div>
           </div>
           <div class="status-branches"><span>分支状态</span><span :class="{ 'is-active': task.status === 'PAUSED' }">已暂停</span><span :class="{ 'is-active is-cancelled': task.status === 'CANCELLED' }">已取消</span></div>
-          <dl class="side-info"><div><dt>PMC确认</dt><dd>{{ task.pmc_confirmation ? `已通过 · ${dateTime(task.pmc_confirmation.confirmed_at)}` : '尚未确认' }}</dd></div><div><dt>当前BOM</dt><dd>{{ currentBomText }}</dd></div></dl>
+          <dl class="side-info"><div v-if="pmcApproval || task.pmc_confirmation"><dt>PMC确认</dt><dd>{{ task.pmc_confirmation ? `已通过 · ${dateTime(task.pmc_confirmation.confirmed_at)}` : '尚未确认' }}</dd></div><div><dt>当前BOM</dt><dd>{{ currentBomText }}</dd></div></dl>
           <dl class="schedule-dates"><div><dt>计划开工</dt><dd>{{ task.planned_start_date || '—' }}</dd></div><div><dt>计划完工</dt><dd>{{ task.planned_end_date || '—' }}</dd></div></dl>
           </section>
         </aside>

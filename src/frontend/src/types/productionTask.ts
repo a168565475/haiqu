@@ -41,6 +41,7 @@ export interface ProductOption {
 export interface ProductionTaskDetailTemplate { key: string; type: string; category: string }
 
 export interface ProductionTaskOptions {
+  production_task_pmc_approval_enabled?: boolean
   categories?: Array<{ id: string; category_name: string }>
   recent_task_numbers?: string[]
   order_sources: ValueOption<ProductionOrderSource>[]

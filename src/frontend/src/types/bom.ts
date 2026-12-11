@@ -9,6 +9,41 @@ export type BomSectionType = 'PROFILE' | 'ACCESSORY' | 'FABRIC'
 export type PurchaseAllowanceRule = 'NONE' | 'PLUS_5' | 'PLUS_8' | 'PERCENT_0_5' | 'PERCENT_1' | 'CUSTOM'
 export type PurchaseAllowanceMode = 'AUTO' | 'MANUAL'
 
+export interface TaskPipeAllowance {
+  deferred?: boolean
+  pending?: boolean
+  base_bars?: number
+  credited_bars?: number
+}
+
+export interface PipeBarCounts {
+  base_bars: number | null
+  allowance_bars: number | null
+  total_bars: number | null
+}
+
+export interface PipeBarTotals extends PipeBarCounts {
+  known_total_bars: number
+  pending_lines: number
+}
+
+export interface TaskPipeGroup extends PipeBarTotals {
+  id: string
+  specification: string
+  length_m: string
+  identity_pending: boolean
+  boms: Array<PipeBarTotals & { bom_number: string; color: string; part_names: string[] }>
+}
+
+export interface BomTaskPipePreview {
+  task_number: string
+  product_count: number
+  draft_count: number
+  verified_count: number
+  totals: PipeBarTotals
+  groups: TaskPipeGroup[]
+}
+
 export type HardwareWeightKind = 'RIVET_GB873_STEEL' | 'PLAIN_WASHER'
 export interface HardwareWeightInput {
   kind: HardwareWeightKind
@@ -81,6 +116,7 @@ export interface BomLine extends HardwareWeightFields {
   suggested_bar_count?: number | null
   suggested_purchase_meters?: string | null
   suggested_purchase_weight_kg?: string | null
+  task_pipe_allowance?: TaskPipeAllowance | null
   base_purchase_bar_count?: number | null
   purchase_allowance_bar_count?: number | null
   purchase_allowance_custom_bar_count?: number | null
@@ -213,6 +249,7 @@ export interface Bom {
   source_quantity: string | null
   batch_quantity: string | null
   batch_quantity_breakdown: string[]
+  batch_quantity_unallocated: boolean
   quantity_difference: string
   quantity_difference_reason: string
   quantity_requires_confirmation: boolean
@@ -236,6 +273,9 @@ export interface Bom {
 }
 
 export interface BomDetail extends Bom {
+  pipe_allowance_order?: { position: number; product_count: number }
+  previous_pipe_purchases?: { identity: string[]; bom_number: string; part_name: string; allowance_bars: number | null;
+    base_bars: number; added_bars: number; incomplete: boolean }[]
   component_structure?: { required: boolean; pending: boolean; message: string }
   source_metadata: Record<string, string>
   calculation_summary: Record<string, unknown>
@@ -272,6 +312,7 @@ export interface TubeCalculationPreview {
 }
 
 export interface BomLineInput extends HardwareWeightFields {
+  purchase_allowance_user_selected?: boolean
   purchase_required?: boolean
   component_kind?: '' | 'CUT_PIECE' | 'SEWN_PART'
   parent_part_id?: string | null

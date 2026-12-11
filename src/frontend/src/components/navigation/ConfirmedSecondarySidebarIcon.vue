@@ -129,6 +129,83 @@ const inboundIconTitles: Record<string, string> = {
       <path class="accent part" d="m14 15 2 2 3-4" style="stroke:var(--icon-accent,#c84e28)"/>
     </g>
 
+    <g v-else-if="name === 'outreach-workbench'">
+      <title>今日工作台</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></g>
+      <rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28)"><path d="m15 7 1.5 1.5L19 6"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-companies'">
+      <title>线索公司</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M3 21V8l6-3v16M9 21V3h8v8"/></g>
+      <path d="M2 21h9M12 7h2m-2 3h2M5.5 11h1m-1 3h1m-1 3h1"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><circle cx="16.5" cy="16" r="3.5"/><path d="m19 18.5 2.5 2.5"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-search'">
+      <title>全球猎手</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><circle cx="10" cy="10" r="7"/></g>
+      <path d="M3 10h14M10 3c-2.5 2.5-2.5 11.5 0 14m0-14c2.5 2.5 2.5 11.5 0 14"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><circle cx="17" cy="17" r="3"/><path d="m19.2 19.2 2.3 2.3"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-assistant'">
+      <title>业务助手</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M4 4h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/></g>
+      <path d="M6 8.5h8M6 11.5h5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><path d="m19 13 .9 2.1L22 16l-2.1.9L19 19l-.9-2.1L16 16l2.1-.9Z"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-outbound'">
+      <title>发送记录</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M21 3 3 10.5l7 2.5 2.5 7L21 3Z"/></g>
+      <path d="m10 13 4.5-4.5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28)"><path d="M3 17h4m-4 3.5h6"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-suppressions'">
+      <title>禁止发送名单</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="2.5" y="5" width="15" height="11" rx="1.5"/></g>
+      <path d="m3 6 7 5 7-5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><circle cx="17" cy="17" r="4.5"/><path d="m13.8 20.2 6.4-6.4"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-send-settings'">
+      <title>发信设置</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="3" y="4" width="18" height="16" rx="2"/></g>
+      <path d="M7 9h10M7 15h10"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><circle cx="10" cy="9" r="2"/><circle cx="15" cy="15" r="2"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-sequences'">
+      <title>开发信审核</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="3" y="5" width="15" height="12" rx="2"/></g>
+      <path d="m3.5 6 7 5.5 7-5.5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><path d="m14 18.5 2.5 2.5 5-5"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-inbound'">
+      <title>收到的邮件</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M3 13l3-8h12l3 8v6H3Z"/></g>
+      <path d="M3 13h5l1.5 2.5h5L16 13h5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><path d="M12 3v6m-2.5-2.5L12 9l2.5-2.5"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-templates'">
+      <title>开发信模板</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M5 3h10l4 4v14H5Z"/></g>
+      <path d="M15 3v4h4M8 11h8M8 14h5"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><rect x="8" y="16.5" width="7" height="3" rx="1"/></g>
+    </g>
+
+    <g v-else-if="name === 'outreach-ai-settings'">
+      <title>AI 模型设置</title>
+      <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="5" y="5" width="14" height="14" rx="2"/></g>
+      <path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/>
+      <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><path d="m12 8.5 1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1Z"/></g>
+    </g>
+
     <g v-else-if="name === 'customers'">
       <title>客户列表</title>
       <g style="fill:var(--icon-muted,#e7e9e4)"><rect x="4" y="3" width="16" height="18" rx="1.5"/></g>

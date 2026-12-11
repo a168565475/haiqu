@@ -841,6 +841,7 @@ class ProductionTaskReadSerializer(serializers.ModelSerializer):
             "CREATED_FROM_SALES_ORDER": "从销售订单创建生产任务单",
             "UPDATED": "修改生产任务单",
             "SUBMITTED": "提交 PMC 确认",
+            "SUBMITTED_FOR_INSPECTION": "提交待检验",
             "RETURNED_BY_PMC": "PMC 退回",
             "CONFIRMED": "PMC 确认",
             "SCHEDULED": "完成计划排产",

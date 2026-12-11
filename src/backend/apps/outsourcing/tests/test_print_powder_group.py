@@ -102,6 +102,9 @@ class PrintPowderGroupTests(SewingGroupFixture, APITestCase):
         children = TubeOutsourcingOrder.objects.filter(pk__in=[r['record_id'] for r in record.product_records])
         self.assertCountEqual(children.values_list('plan__product_line_id', 'lines__bom_line_id', 'lines__quantity'),
                               [(p.product_line_id, c.pk, q) for p, c, q in zip(self.colors, components, sent)])
+        if not printing:
+            self.assertCountEqual(children.values_list('lines__bom_line_id', 'lines__snapshot__pieces_per_product'),
+                                  [(component.pk, component.pieces_per_product) for component in components])
         self.assertCountEqual(PublicStockMovement.objects.filter(source_id__in=children, direction='OUT')
                               .values_list('product_line_id', 'bom_line_id', 'quantity'),
                               [(p.product_line_id, c.pk, q) for p, c, q in zip(self.colors, components, sent)])
@@ -202,3 +205,92 @@ class PrintPowderGroupTests(SewingGroupFixture, APITestCase):
         sent = [30, 42]
         order = self.issue(order, components, sent, printing=False)
         self.receive_twice(order, sent, [[8, 17], [22, 25]], printing=False)
+
+    def test_shared_powder_receipt_and_partial_assembly_debit_and_return(self):
+        from django.contrib.auth.models import Permission
+        from apps.inventory.models import PublicStockBalance
+        from apps.material_issues.models import MaterialIssue, MaterialIssueLine
+        from apps.production_scheduling.models import ProductionScheduleProductCraft
+        from apps.workshop_config.models import Craft, Workshop
+        from apps.workshop_config.tests.factories import production_employee
+
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="material_issues"))
+        assembly, _ = Workshop.objects.get_or_create(name="装配车间", defaults={"status": "ACTIVE"})
+        craft, _ = Craft.objects.get_or_create(plan_category="ASSEMBLY", defaults={
+            "name": "装配合单", "craft_type": "INTERNAL", "workshop": assembly})
+        specifications = ['成品宽 63 cm', '成品宽 70 cm']
+        for plan, specification in zip(self.colors, specifications):
+            plan.product_line.specification_snapshot = specification
+            plan.product_line.save(update_fields=['specification_snapshot'])
+            ProductionScheduleProductCraft.objects.get_or_create(schedule_product=plan, craft=craft,
+                defaults={"craft_type_snapshot": "INTERNAL", "craft_name_snapshot": craft.name, "plan_category": "ASSEMBLY"})
+        person = production_employee(workshop=assembly, position="领料员", name="装配测试")
+        second = self.duplicate(self.metal_bom_line, section=self.duplicate(self.metal_bom_line.section, bom=self.second_bom),
+                                component_identity=uuid4(), pieces_per_product=3)
+        from apps.boms.material_flow_calculations import pipe_plan_for_line
+        plan = pipe_plan_for_line(second)
+        for field in ("raw_bar_length_m", "suggested_bar_count", "suggested_purchase_meters"):
+            setattr(second, field, plan[field])
+        second.save()
+        components = [self.metal_bom_line, second]
+        order = self.create_group(BASE, self.spray, components)
+        saved_lines = [self.get_data(BASE + member['id'] + '/')['lines'][0] for member in order['sewing_products']]
+        self.assertEqual([line['pieces_per_product'] for line in saved_lines],
+                         [str(component.pieces_per_product) for component in components])
+        plan_keys = [line['powder_stock_key'] for line in saved_lines]
+        self.assertTrue(plan_keys[0])
+        self.assertEqual(plan_keys[0], plan_keys[1])
+        order = self.issue(order, components, [20, 30], printing=False)
+        self.receive_twice(order, [20, 30], [[8, 12], [12, 18]], printing=False)
+        pool = PublicStockBalance.objects.get(identity_key=plan_keys[0], zone=self.semi_zone)
+        self.assertEqual(pool.quantity, 50)
+        api = '/api/v1/material-issues/'
+        header = dict(production_task_id=str(self.task.pk), workshop_id=str(assembly.pk))
+        options = self.get_data(api + 'assembly-tube-options/', header)
+        self.assertEqual(len(options), 2)
+        labels = {row['schedule_product_id']: row['label'] for row in options}
+        for plan, specification in zip(self.colors, specifications):
+            self.assertIn(specification, labels[str(plan.pk)])
+        sets = [2, 4]
+        payload = {**header, 'client_request_id': str(uuid4()), 'recipient_workshop_employee_id': str(person.pk),
+            'issue_at': timezone.now().isoformat(), 'stock_keys': [plan_keys[0]],
+            'products': [{'schedule_product_id': p['schedule_product_id'], 'revision': p['revision'], 'sets': n}
+                         for p, n in zip(options, sets)]}
+        # 两款分别有库存但合计超库存时，整批都不占用。
+        count = MaterialIssue.objects.count()
+        large = [{**p, 'sets': n} for p, n in zip(payload['products'], [20, 15])]
+        failed = self.client.post(api + 'assembly-tubes/', {**payload, 'products': large}, format='json')
+        self.assertEqual(failed.status_code, 400, failed.data)
+        self.assertEqual(MaterialIssue.objects.count(), count)
+        result = self.client.post(api + 'assembly-tubes/', payload, format='json')
+        self.assertEqual(result.status_code, 201, result.data)
+        doc = result.data['data']
+        self.assertEqual(self.client.post(api + 'assembly-tubes/', payload, format='json').data['data']['id'], doc['id'])
+        self.assertEqual(MaterialIssue.objects.count(), count + 2)
+        url = api + doc['id'] + '/'
+        detail = self.client.get(url)
+        actual = [int(component.pieces_per_product * n) for component, n in zip(components, sets)]
+        self.assertEqual(Decimal(detail.data['data']['assembly_tubes'][0]['requested_quantity']), sum(actual))
+        root = MaterialIssue.objects.get(pk=doc['id'])
+        child = root.assembly_members.get()
+        self.assertEqual(self.client.post(api + str(child.pk) + '/confirm-issue/', {'request_id': str(uuid4())},
+            format='json', HTTP_IF_MATCH=detail['ETag']).status_code, 409)
+        saved = {'request_id': str(uuid4())}
+        self.assertEqual(self.client.post(url + 'confirm-issue/', saved, format='json', HTTP_IF_MATCH='"old"').status_code, 412)
+        self.assertTrue(self.client.post(url + 'preview-issue/').data['data']['can_confirm'])
+        for attempt in range(2):
+            result = self.client.post(url + 'confirm-issue/', saved, format='json', HTTP_IF_MATCH=detail['ETag'])
+            self.assertEqual(result.status_code, 200, result.data)
+        pool.refresh_from_db()
+        self.assertEqual(pool.quantity, 50 - sum(actual))
+        self.assertCountEqual(MaterialIssueLine.objects.filter(issue__in=[root, child]).values_list(
+            'issue__product_line_id', 'issued_quantity'), [(p.product_line_id, q) for p, q in zip(self.colors, actual)])
+        returns = '/api/v1/material-returns/'
+        candidates = self.client.get(returns + 'candidates/', {'task_id': self.task.pk})
+        self.assertEqual(candidates.status_code, 200, candidates.data)
+        candidate = next(r for r in candidates.data['data'] if r['line_type'] == 'SEMI')
+        ret = self.client.post(returns, {'request_id': str(uuid4()), 'task_id': self.task.pk,
+            'lines': [{'source_id': candidate['source_id'], 'quantity': '1'}]}, format='json', HTTP_IF_MATCH=candidates['ETag'])
+        self.assertEqual(ret.status_code, 201, ret.data)
+        pool.refresh_from_db()
+        self.assertEqual(pool.quantity, 51 - sum(actual))

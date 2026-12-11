@@ -1,6 +1,6 @@
 import csv
 from datetime import datetime, time, timedelta
-from decimal import Decimal, localcontext
+from decimal import localcontext
 from uuid import UUID
 
 from django.db import transaction
@@ -47,6 +47,8 @@ from ..maintenance import CONFIGURED_FIELD_LABELS
 from ..models import Bom, BomCreationMethod, BomStatus
 from ..material_flow_calculations import MaterialFlowValueError, decimal_quantity, pipe_plan, positive_integer
 from ..material_save_plan import material_save_preview
+from ..task_pipe_preview import task_pipe_preview
+from ..batch_quantities import compare_batches, product_batch_breakdowns
 from ..selectors import accessible_boms, boms_with_context, pipe_material_matches, search_boms
 from ..services import (
     confirm_bom_product,
@@ -74,6 +76,7 @@ from .serializers import (
     BomPipeMaterialMatchQuerySerializer,
     BomPipeMaterialMatchResponseSerializer,
     BomPipeMaterialMatchResultSerializer,
+    TaskPipePreviewResponseSerializer,
     BomListSerializer,
     BomProductCategoryQuerySerializer,
     BomPreviewInputSerializer,
@@ -124,6 +127,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
     action_permission_map = {
         "list": "boms.view_bom",
         "retrieve": "boms.view_bom",
+        "task_pipe_preview": "boms.view_bom",
         "stats": "boms.view_bom",
         "export": "boms.view_bom",
         "options": "boms.view_bom",
@@ -202,6 +206,9 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         return queryset.distinct()
 
     def get_queryset(self):
+        if self.action == "task_pipe_preview":
+            return accessible_boms(self.request, permission="boms.view_bom").select_related("production_task").only(
+                "production_task__task_number")
         queryset = self._filtered_queryset()
         return boms_with_context(
             queryset.order_by(*self.ordering),
@@ -367,6 +374,11 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
 
     def retrieve(self, request, *args, **kwargs):
         return self._detail_response(self.get_object())
+
+    @extend_schema(responses=TaskPipePreviewResponseSerializer, description="按生产任务汇总各款当前 BOM 已保存的原管根数及采购余量。")
+    @action(detail=True, methods=["get"], url_path="task-pipe-preview")
+    def task_pipe_preview(self, request, pk=None):
+        return Response({"data": task_pipe_preview(self.get_object().production_task)})
 
     @extend_schema(request=BomProductConfirmationSerializer, responses=BomDetailSerializer)
     @action(detail=True, methods=["post"], url_path="confirm-product")
@@ -798,8 +810,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             tasks = production_tasks_with_context(task_queryset)[:100]
         product_lines = []
         for task in tasks:
-            batches = list(task.delivery_batches.all())
-            batch_quantity = sum((Decimal(batch.quantity) for batch in batches), Decimal("0"))
+            breakdowns = product_batch_breakdowns(task)
             existing_counts = {
                 item["product_line_id"]: item["count"]
                 for item in Bom.objects.filter(product_line__production_task=task, archived_at__isnull=True)
@@ -832,7 +843,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                         "order_quantity": product.quantity,
                         "unit_name": product.unit_name,
                         "source_delivery_batch_line_id": product.sales_order_delivery_batch_line_id,
-                        "batch_quantity": batch_quantity if batches else None,
+                        "batch_quantity": compare_batches(breakdowns, product.pk, product.quantity, None).total,
                         "delivery_date": task.delivery_date,
                         "planned_start_date": task.planned_start_date,
                         "planned_end_date": task.planned_end_date,

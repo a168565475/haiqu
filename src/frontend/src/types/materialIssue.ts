@@ -77,6 +77,7 @@ type MaterialIssueQuantityField = 'required_quantity' | 'internal_issued_quantit
 export type MaterialIssueLine = Omit<MaterialRequirement,
   'requirement_id' | 'stock_item_id' | 'bom_version' | 'validation_errors' | MaterialIssueQuantityField
 > & Record<MaterialIssueQuantityField, string | null> & {
+  assembly_product_label?: string
   id: string; line_number: number; requirement_id: string; raw_material_id: string | null
   semi_finished_balance_id?: string
   requested_quantity: string; issued_quantity: string | null
@@ -86,7 +87,20 @@ export interface MaterialIssueEvent {
   id: string; action: string; action_display: string; issue_version: number
   actor: NamedOption; reason: string; created_at: string
 }
+export interface AssemblyTubeOption {
+  schedule_product_id: string; product_line_id: string; label: string; revision: string; blockers: string[]
+  tubes: { stock_item_id: string; requirement_id: string; material_name: string; specification: string
+    color: string; quantity_per_set: string; max_issue_quantity: string; order_remaining: string }[]
+}
+export interface AssemblyTubeInput {
+  client_request_id: string; production_task_id: string; workshop_id: string; recipient_workshop_employee_id: string
+  issue_at: string; remark: string; products: { schedule_product_id: string; sets: number; revision: string }[]; stock_keys: string[]
+}
 export interface MaterialIssue {
+  assembly_products?: { issue_id: string; product_line_id: string; schedule_product_id: string; label: string; sets: number }[]
+  assembly_root_id?: string
+  assembly_tubes?: { stock_item_id: string; name: string; specification: string; color: string;
+    requested_quantity: number; issued_quantity: number; returned_quantity: number }[]
   plan_category?: string | null
   reference_set_count?: number | null
   stock_mode?: MaterialIssueStockMode

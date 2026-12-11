@@ -3,6 +3,9 @@ import axios from 'axios'
 const training = typeof window === 'undefined' ? undefined
   : (window as Window & { __HQ_TRAINING__?: { csrfCookieName: string } }).__HQ_TRAINING__
 
+/** 与后端 CSRF_COOKIE_NAME 保持一致；同机跑两套 ERP 时可通过 VITE_CSRF_COOKIE_NAME 改名。 */
+export const csrfCookieName = training?.csrfCookieName || import.meta.env.VITE_CSRF_COOKIE_NAME || 'csrftoken'
+
 function resolveApiBaseUrl(): string {
   if (training) return window.location.origin
   const configuredUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
@@ -29,7 +32,7 @@ export const apiClient = axios.create({
   timeout: 5000,
   withCredentials: true,
   withXSRFToken: true,
-  xsrfCookieName: training?.csrfCookieName || 'csrftoken',
+  xsrfCookieName: csrfCookieName,
   xsrfHeaderName: 'X-CSRFToken',
   headers: {
     Accept: 'application/json',

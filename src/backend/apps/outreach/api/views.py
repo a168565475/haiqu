@@ -1,0 +1,1087 @@
+from datetime import timedelta
+
+from django.conf import settings
+from django.db.models import Q, Sum
+from django.http import HttpResponse
+from django.utils import timezone
+from drf_spectacular.utils import extend_schema
+from rest_framework import mixins, serializers, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from apps.core.api.concurrency import etag_for_instance, require_matching_etag
+from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
+from apps.ai_gateway import services as ai_services
+from apps.ai_gateway.models import AIKey, AISettings, LLMCallLog
+from apps.ai_gateway.registry import get_llm_client
+from apps.mailer import queue as send_queue
+from apps.mailer import services as mailer_services
+from apps.mailer.inbound import service as inbound_service
+from apps.mailer.credentials import CredentialError
+from apps.mailer.models import InboundCategory
+from apps.organizations.models import Employee, EmployeeStatus
+from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
+
+from .. import selectors, services
+from .. import finders, generation_queue, send_stats, verification
+from .. import imports as import_service
+from .. import replies as reply_services
+from .. import sequences as sequence_services
+from .. import templates as template_rules
+from ..generation import localize
+from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterVariant, Sequence, TemplateSet
+from .serializers import (
+    ImportBatchDetailSerializer,
+    ImportBatchListSerializer,
+    ImportBatchResponseSerializer,
+    ImportUpdateSerializer,
+    ImportUploadSerializer,
+    LeadBulkResultSerializer,
+    LeadBulkSerializer,
+    LeadGradeUpdateSerializer,
+    InboundDetailSerializer,
+    InboundHandleSerializer,
+    InboundListSerializer,
+    InboundReclassifySerializer,
+    InboundReplySerializer,
+    InboundResponseSerializer,
+    InboundSummarySerializer,
+    MailboxReceiveTestSerializer,
+    SequenceDetailSerializer,
+    SequenceGenerateSerializer,
+    SequenceListSerializer,
+    SequenceNoteSerializer,
+    SequenceRegenerateSerializer,
+    SequenceResponseSerializer,
+    SequenceValuesSerializer,
+    TemplateCopySerializer,
+    TemplateLetterWriteSerializer,
+    TemplateOptionsResponseSerializer,
+    TemplateSetDetailSerializer,
+    TemplateSetListSerializer,
+    TemplateSetResponseSerializer,
+    TemplateSetUpdateSerializer,
+    TemplateSetWriteSerializer,
+    AIConnectionTestRequestSerializer,
+    AIConnectionTestResponseSerializer,
+    AIKeyCreateSerializer,
+    AIKeyUpdateSerializer,
+    AISettingsPageResponseSerializer,
+    AISettingsPageSerializer,
+    AISettingsUpdateSerializer,
+    LeadCompanyCreateSerializer,
+    LeadCompanyDetailSerializer,
+    LeadCompanyListSerializer,
+    MailboxSummarySerializer,
+    MailboxCreateSerializer,
+    MailboxUpdateSerializer,
+    OutboundMessageDetailSerializer,
+    OutboundMessageSerializer,
+    SendSettingsPageResponseSerializer,
+    SendSettingsPageSerializer,
+    SendSettingsSerializer,
+    SuppressionCreateSerializer,
+    SuppressionSerializer,
+)
+
+UUID_URL_REGEX = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+PERMISSIONS = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
+INBOUND_ERRORS = {
+    "AUTH_FAILED": "用户名或密码（授权码）不对",
+    "CONNECTION_FAILED": "连不上收信服务器，请检查地址和端口",
+    "TLS_FAILED": "加密连接失败，请检查加密方式和端口",
+    "SELECT_FAILED": "打不开收件箱",
+    "SEARCH_FAILED": "读取邮件列表失败",
+    "FETCH_FAILED": "读取邮件内容失败",
+    "IMAP_ERROR": "收信服务器返回错误",
+    "DEV_IMAP_HOST_NOT_ALLOWED": "开发 / 测试环境只能连本机测试收信服务器",
+    "INSECURE_IMAP": "正式环境不能用不加密的收信连接",
+    "PASSWORD_DECRYPT_FAILED": "邮箱密码解不开",
+}
+
+
+def choices(enum):
+    return [{"value": value, "label": label} for value, label in enum.choices]
+
+
+class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "outreach.view_leadcompany",
+        "retrieve": "outreach.view_leadcompany",
+        "options": "outreach.view_leadcompany",
+        "create": "outreach.add_leadcompany",
+        "verify": "outreach.change_leadcompany",
+        "grade": "outreach.change_leadcompany",
+        "bulk": "outreach.view_leadcompany",  # 按具体操作再查权限
+        "contact_lookup": "outreach.view_leadcompany",
+        "find_contacts": "outreach.change_leadcompany",
+        "add_found_contacts": "outreach.change_leadcompany",
+        "find_person_email": "outreach.change_leadcompany",
+    }
+    lookup_value_regex = UUID_URL_REGEX
+    queryset = LeadCompany.objects.none()
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        query = self.request.query_params
+        owner = query.get("owner", "")
+        if owner == "me":
+            owner = str(getattr(self.request.employee, "pk", ""))
+        return selectors.lead_companies(
+            keyword=query.get("q", ""), grade=query.get("grade", ""),
+            status=query.get("status", ""), country_code=query.get("country_code", ""),
+            verify_status=query.get("verify_status", ""), import_batch=query.get("import_batch", ""),
+            owner=owner, company_type=query.get("company_type", ""), source_channel=query.get("source_channel", ""),
+            developed=query.get("developed", ""), ordering=query.get("ordering", ""),
+        )
+
+    def _company_detail(self, company):
+        company = selectors.lead_companies().get(pk=company.pk)
+        return Response({"data": LeadCompanyDetailSerializer(company).data})
+
+    @extend_schema(request=None, responses=LeadCompanyDetailSerializer)
+    @action(detail=True, methods=["post"])
+    def verify(self, request, pk=None):
+        """重新核验官网和邮箱（后台排队）。"""
+        company = self.get_object()
+        if not verification.request_verification(company_ids=[company.pk]):
+            raise ValidationError({"detail": ["这家公司正在核验，请稍后再看。"]})
+        return self._company_detail(company)
+
+    @extend_schema(request=LeadGradeUpdateSerializer, responses=LeadCompanyDetailSerializer)
+    @action(detail=True, methods=["post"])
+    def grade(self, request, pk=None):
+        """人工定分级（以后重新核验不覆盖）；grade 为空 = 交回系统按核验建议。"""
+        company = self.get_object()
+        serializer = LeadGradeUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        grade, reason = serializer.validated_data["grade"], serializer.validated_data["reason"]
+        if grade and not reason.strip():
+            raise ValidationError({"reason": ["人工定分级请写一句理由。"]})
+        verification.set_grade(company=company, grade=grade, reason=reason)
+        return self._company_detail(company)
+
+    def _lookup_payload(self, company, lookup):
+        have = finders.existing_emails(company)
+        data = None
+        if lookup is not None:
+            data = {
+                "id": str(lookup.pk), "status": lookup.status, "status_label": lookup.get_status_display(),
+                "channel": "AI 找关键人" if lookup.channel.code == finders.ai_channel_code() else lookup.channel.name,
+                "domain": lookup.domain, "created_at": lookup.created_at,
+                "finished_at": lookup.finished_at, "credits_used": lookup.credits_used, "error": lookup.error,
+                "people": [{**person, "added": person.get("email") in have} for person in lookup.people],
+            }
+        return Response({"data": {
+            "lookup": data, "domain": company.website_domain,
+            "finders": finders.available(),
+            "email_finder": getattr(finders.email_finder(), "name", ""),
+        }})
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["get"], url_path="contact-lookup")
+    def contact_lookup(self, request, pk=None):
+        """最近一次查联系人的结果，和现在能用的查询渠道。"""
+        company = self.get_object()
+        return self._lookup_payload(company, company.contact_lookups.filter(by_name=False).select_related("channel").first())
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"], url_path="find-contacts")
+    def find_contacts(self, request, pk=None):
+        """用 Hunter.io / Snov.io 查联系人（后台排队）。30 天内查过的直接给上次结果，force=true 才重新查。"""
+        company = self.get_object()
+        lookup = finders.request_lookup(company=company, employee=request.employee,
+                                        channel_code=str(request.data.get("channel") or ""),
+                                        force=bool(request.data.get("force")))
+        return self._lookup_payload(company, lookup)
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"], url_path=r"contact-lookup/(?P<lookup_id>[0-9a-fA-F-]{36})/add")
+    def add_found_contacts(self, request, pk=None, lookup_id=None):
+        company = self.get_object()
+        lookup = company.contact_lookups.select_related("channel", "company").filter(pk=lookup_id).first()
+        if lookup is None:
+            raise NotFound()
+        emails = request.data.get("emails")
+        if not isinstance(emails, list) or not emails or len(emails) > 50:
+            raise ValidationError({"emails": ["请选要加的人。"]})
+        added = finders.add_people(lookup=lookup, emails=[str(e) for e in emails])
+        response = self._lookup_payload(company, lookup)
+        response.data["data"]["added"] = added
+        return response
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"], url_path=r"contact-lookup/(?P<lookup_id>[0-9a-fA-F-]{36})/find-email")
+    def find_person_email(self, request, pk=None, lookup_id=None):
+        """AI 找到的人：用 Hunter 按名字查邮箱（查到扣 1 点）。"""
+        company = self.get_object()
+        lookup = company.contact_lookups.select_related("channel", "company").filter(pk=lookup_id).first()
+        if lookup is None:
+            raise NotFound()
+        try:
+            index = int(request.data.get("index"))
+        except (TypeError, ValueError):
+            raise ValidationError({"index": ["请选要查的人。"]}) from None
+        lookup = finders.find_email(lookup=lookup, index=index)
+        return self._lookup_payload(company, lookup)
+
+    @extend_schema(request=LeadBulkSerializer, responses=LeadBulkResultSerializer)
+    @action(detail=False, methods=["post"])
+    def bulk(self, request):
+        """批量：重新核验、改负责人、生成开发信（后台排队，生成后进「开发信审核」）。"""
+        serializer = LeadBulkSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = request.user
+        companies = list(selectors.lead_companies().filter(pk__in=data["ids"]))
+        if data["action"] in ("verify", "assign") and not user.has_perm("outreach.change_leadcompany"):
+            raise PermissionDenied("没有修改线索公司的权限。")
+        if data["action"] == "verify":
+            count = verification.request_verification(company_ids=[c.pk for c in companies])
+            return Response({"action": "verify", "count": count, "skipped": len(data["ids"]) - count,
+                             "message": f"已排队核验 {count} 家，结果几分钟内陆续出来。"})
+        if data["action"] == "assign":
+            owner = None
+            if data.get("owner_id"):
+                owner = Employee.objects.filter(pk=data["owner_id"], status=EmployeeStatus.ACTIVE).first()
+                if owner is None:
+                    raise ValidationError({"owner_id": ["找不到这个员工，或已停用。"]})
+            count = LeadCompany.objects.filter(pk__in=[c.pk for c in companies]).update(owner_employee=owner, updated_at=timezone.now())
+            name = owner.display_name if owner else "没有负责人"
+            return Response({"action": "assign", "count": count, "skipped": len(data["ids"]) - count,
+                             "message": f"已把 {count} 家改为「{name}」负责。"})
+        if not user.has_perm("outreach.add_sequence"):
+            raise PermissionDenied("没有生成开发信的权限。")
+        review_all = user.has_perm("outreach.review_all_sequences")
+        allowed = [c.pk for c in companies if review_all or not c.owner_employee_id or c.owner_employee_id == request.employee.pk]
+        contacts = generation_queue.eligible_contacts(allowed)
+        count = generation_queue.request_generation(contacts=contacts, employee=request.employee)
+        others = len(companies) - len(allowed)
+        message = f"已排队生成 {count} 组开发信，生成后在「开发信审核」里审核。"
+        if others:
+            message += f"其中 {others} 家归其他业务员负责，没有生成。"
+        return Response({"action": "generate", "count": count, "skipped": others, "message": message})
+
+    def get_serializer_class(self):
+        if self.action == "create":
+            return LeadCompanyCreateSerializer
+        if self.action == "retrieve":
+            return LeadCompanyDetailSerializer
+        return LeadCompanyListSerializer
+
+    def retrieve(self, request, *args, **kwargs):
+        return Response({"data": LeadCompanyDetailSerializer(self.get_object()).data})
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        company = services.create_lead_company(data=serializer.validated_data, actor_employee=request.employee)
+        company = selectors.lead_companies().get(pk=company.pk)
+        return Response({"data": LeadCompanyDetailSerializer(company).data}, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["get"])
+    def options(self, request):
+        return Response({"data": {
+            "company_types": choices(CompanyType),
+            "grades": choices(LeadGrade),
+            "statuses": choices(LeadStatus),
+            "verify_statuses": choices(VerifyStatus),
+            "owners": outreach_owner_options(),
+            "contact_finders": finders.available(),
+            "source_channels": [{"value": str(pk), "label": name} for pk, name in
+                                SearchChannel.objects.filter(kind__in=[ChannelKind.AUTO_SEARCH, ChannelKind.IMPORT])
+                                .values_list("pk", "name")],
+        }})
+
+
+def outreach_owner_options():
+    """能当线索负责人的员工：在职、有账号、能看线索公司。"""
+    employees = Employee.objects.filter(status=EmployeeStatus.ACTIVE, user__isnull=False, user__is_active=True) \
+        .select_related("user").order_by("display_name")
+    return [{"value": str(e.pk), "label": e.display_name} for e in employees if e.user.has_perm("outreach.view_leadcompany")]
+
+
+class ImportViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """名单导入：上传 → 认列 → 预览（新增 / 重复 / 疑似重复 / 问题行）→ 确认导入。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "outreach.add_leadcompany",
+        "retrieve": "outreach.add_leadcompany",
+        "create": "outreach.add_leadcompany",
+        "partial_update": "outreach.add_leadcompany",
+        "confirm": "outreach.add_leadcompany",
+        "cancel": "outreach.add_leadcompany",
+        "template": "outreach.add_leadcompany",
+    }
+    lookup_value_regex = UUID_URL_REGEX
+    queryset = ImportBatch.objects.none()
+    http_method_names = ["get", "post", "patch", "head", "options"]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+
+    def get_queryset(self):
+        return ImportBatch.objects.select_related("uploaded_by_employee", "owner_employee").order_by("-created_at")
+
+    def get_serializer_class(self):
+        return ImportBatchListSerializer if self.action == "list" else ImportBatchDetailSerializer
+
+    def _detail(self, batch, response_status=status.HTTP_200_OK):
+        batch = self.get_queryset().get(pk=batch.pk)
+        return _versioned(ImportBatchDetailSerializer(batch).data, batch, response_status)
+
+    def _owner(self, owner_id):
+        if not owner_id:
+            return None
+        owner = Employee.objects.filter(pk=owner_id, status=EmployeeStatus.ACTIVE).first()
+        if owner is None:
+            raise ValidationError({"owner_id": ["找不到这个员工，或已停用。"]})
+        return owner
+
+    @extend_schema(responses=ImportBatchResponseSerializer)
+    def retrieve(self, request, *args, **kwargs):
+        return self._detail(self.get_object())
+
+    @extend_schema(request=ImportUploadSerializer, responses=ImportBatchResponseSerializer)
+    def create(self, request, *args, **kwargs):
+        serializer = ImportUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        upload = serializer.validated_data["file"]
+        if upload.size > import_service.MAX_BYTES:
+            raise ValidationError({"file": ["文件不能超过 5 MB。"]})
+        batch = import_service.create_batch(
+            file_name=upload.name, data=upload.read(), actor_employee=request.employee,
+            owner_employee=self._owner(serializer.validated_data.get("owner_id")))
+        return self._detail(batch, status.HTTP_201_CREATED)
+
+    @extend_schema(request=ImportUpdateSerializer, responses=ImportBatchResponseSerializer)
+    def partial_update(self, request, *args, **kwargs):
+        batch = self.get_object()
+        require_matching_etag(request, batch)
+        serializer = ImportUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        extra = {}
+        if "source_channel_id" in data:
+            channel_id = data["source_channel_id"]
+            extra["source_channel"] = SearchChannel.objects.filter(pk=channel_id).first() if channel_id else None
+            if channel_id and extra["source_channel"] is None:
+                raise ValidationError({"source_channel_id": ["找不到这个来源。"]})
+        batch = import_service.update_batch(
+            batch=batch, mapping=data.get("mapping"), decisions=data.get("decisions"),
+            owner_employee=self._owner(data.get("owner_id")) if data.get("owner_id") else None, **extra)
+        return self._detail(batch)
+
+    @extend_schema(request=None, responses=ImportBatchResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def confirm(self, request, pk=None):
+        batch = self.get_object()
+        require_matching_etag(request, batch)
+        return self._detail(import_service.confirm_batch(batch=batch))
+
+    @extend_schema(request=None, responses=ImportBatchResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        batch = self.get_object()
+        require_matching_etag(request, batch)
+        return self._detail(import_service.cancel_batch(batch=batch))
+
+    @extend_schema(responses={(200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"): bytes})
+    @action(detail=False, methods=["get"])
+    def template(self, request):
+        response = HttpResponse(import_service.template_bytes(),
+                                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response["Content-Disposition"] = "attachment; filename*=UTF-8''%E5%90%8D%E5%8D%95%E5%AF%BC%E5%85%A5%E6%A8%A1%E6%9D%BF.xlsx"
+        return response
+
+
+class SuppressionViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
+    """禁止发送名单：只能新增，不能修改和删除。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "mailer.view_suppression",
+        "options": "mailer.view_suppression",
+        "create": "mailer.add_suppression",
+    }
+    queryset = Suppression.objects.none()
+    serializer_class = SuppressionSerializer
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        query = self.request.query_params
+        return selectors.suppressions(keyword=query.get("q", ""), reason=query.get("reason", ""))
+
+    def create(self, request, *args, **kwargs):
+        serializer = SuppressionCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        row = services.add_suppression(**serializer.validated_data)
+        return Response({"data": SuppressionSerializer(row).data}, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["get"])
+    def options(self, request):
+        return Response({"data": {"reasons": choices(SuppressionReason)}})
+
+
+def _versioned(data, instance, response_status=status.HTTP_200_OK):
+    response = Response({"data": data}, status=response_status)
+    response["ETag"] = etag_for_instance(instance)
+    return response
+
+
+class OutboundMessageViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "mailer.view_outboundmessage",
+        "retrieve": "mailer.view_outboundmessage",
+        "options": "mailer.view_outboundmessage",
+        "cancel": "mailer.change_outboundmessage",
+    }
+    lookup_value_regex = UUID_URL_REGEX
+    queryset = OutboundMessage.objects.none()
+    serializer_class = OutboundMessageSerializer
+    http_method_names = ["get", "post", "head", "options"]
+
+    def retrieve(self, request, *args, **kwargs):
+        message = self.get_object()
+        return _versioned(OutboundMessageDetailSerializer(message).data, message)
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        message = self.get_object()
+        require_matching_etag(request, message)
+        try:
+            message = send_queue.cancel_message(message.pk)
+        except ValueError as exc:
+            raise ValidationError({"detail": [str(exc)]}) from None
+        return _versioned(OutboundMessageDetailSerializer(message).data, message)
+
+    def get_queryset(self):
+        query = self.request.query_params
+        return selectors.outbound_messages(keyword=query.get("q", ""), status=query.get("status", ""))
+
+    @action(detail=False, methods=["get"])
+    def options(self, request):
+        return Response({"data": {"statuses": choices(OutboundStatus)}})
+
+
+class SendSettingsViewSet(viewsets.GenericViewSet):
+    """发信设置：全系统每日上限、发送时间、间隔；今日用量；各发件地址的启用和上限。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "mailer.view_sendsettings",
+        "update_settings": "mailer.change_sendsettings",
+        "update_mailbox": "mailer.change_mailbox",
+        "create_mailbox": "mailer.add_mailbox",
+        "test_receive": "mailer.change_mailbox",
+    }
+    serializer_class = SendSettingsPageSerializer
+    queryset = SendSettings.objects.none()
+
+    def _is_admin(self):
+        return self.request.user.has_perm("mailer.change_sendsettings")
+
+    def _mailboxes(self):
+        """管理员看全部发件地址；业务员只看、只改自己的。"""
+        rows = Mailbox.objects.select_related("owner_employee").order_by("email_address")
+        return rows if self._is_admin() else rows.filter(owner_employee=self.request.employee)
+
+    def _payload(self):
+        config = SendSettings.load()
+        now = timezone.now()
+        sent = send_queue.sent_today(now)
+        mailboxes = list(self._mailboxes())
+        for mailbox in mailboxes:
+            mailbox.sent_today = send_queue.sent_today(now, mailbox)
+        return config, {
+            "settings": SendSettingsSerializer(config).data,
+            "today": {"sent": sent, "limit": config.daily_limit, "remaining": max(config.daily_limit - sent, 0)},
+            "queued": OutboundMessage.objects.filter(status=OutboundStatus.QUEUED).count(),
+            "mailboxes": MailboxSummarySerializer(mailboxes, many=True, context={"employee": self.request.employee}).data,
+            "is_admin": self._is_admin(),
+            "stats": [row for row in send_stats.daily_stats()
+                      if self._is_admin() or str(row.get("mailbox_id")) in {str(m.pk) for m in mailboxes}],
+        }
+
+    @extend_schema(responses=SendSettingsPageResponseSerializer)
+    def list(self, request):
+        config, data = self._payload()
+        return _versioned(data, config)
+
+    @extend_schema(request=SendSettingsSerializer, responses=SendSettingsPageResponseSerializer)
+    @action(detail=False, methods=["patch"], url_path="settings")
+    def update_settings(self, request):
+        config = SendSettings.load()
+        require_matching_etag(request, config)
+        serializer = SendSettingsSerializer(config, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        mailer_services.update_send_settings(data=serializer.validated_data)
+        config, data = self._payload()
+        return _versioned(data, config)
+
+    @extend_schema(request=MailboxCreateSerializer, responses=SendSettingsPageResponseSerializer)
+    @action(detail=False, methods=["post"], url_path="mailboxes")
+    def create_mailbox(self, request):
+        serializer = MailboxCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            mailer_services.create_mailbox(data=serializer.validated_data, owner_employee=request.employee)
+        except CredentialError as exc:
+            raise ValidationError({"password": [f"密码没法加密保存：{exc}"]}) from exc
+        config, data = self._payload()
+        return _versioned(data, config, status.HTTP_201_CREATED)
+
+    @extend_schema(request=MailboxUpdateSerializer, responses=SendSettingsPageResponseSerializer)
+    @action(detail=False, methods=["patch"], url_path=r"mailboxes/(?P<mailbox_id>[0-9a-fA-F-]{36})")
+    def update_mailbox(self, request, mailbox_id=None):
+        mailbox = self._mailboxes().filter(pk=mailbox_id).first()
+        if mailbox is None:
+            raise NotFound()
+        require_matching_etag(request, mailbox)
+        serializer = MailboxUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        allowed = serializer.validated_data
+        if not allowed:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        try:
+            mailer_services.update_mailbox(mailbox=mailbox, data=allowed)
+        except CredentialError as exc:
+            raise ValidationError({"password": [f"密码没法加密保存：{exc}"]}) from exc
+        config, data = self._payload()
+        return _versioned(data, config)
+
+    @extend_schema(request=None, responses=MailboxReceiveTestSerializer)
+    @action(detail=False, methods=["post"], url_path=r"mailboxes/(?P<mailbox_id>[0-9a-fA-F-]{36})/test-receive")
+    def test_receive(self, request, mailbox_id=None):
+        """「测试收信」：马上读一次这个邮箱（和定时读信一样会处理新邮件），返回结果。"""
+        mailbox = self._mailboxes().filter(pk=mailbox_id).first()
+        if mailbox is None:
+            raise NotFound()
+        if not mailbox.imap_host:
+            raise ValidationError({"imap_host": ["请先填收信服务器（IMAP）地址并保存。"]})
+        result = inbound_service.check_mailbox(mailbox)
+        if result.error_code:
+            message = INBOUND_ERRORS.get(result.error_code, "收信失败") + (f"：{result.error_detail}" if result.error_detail else "")
+        else:
+            message = f"连接成功，读到 {result.new_messages} 封新邮件。" if result.new_messages else "连接成功，没有新邮件。"
+        return Response({"ok": not result.error_code, "error_code": result.error_code, "message": message[:500],
+                         "new_messages": result.new_messages})
+
+
+class AISettingsViewSet(viewsets.GenericViewSet):
+    """AI 模型设置：供应商、型号、推理强度、单价；多个 API Key（只写不读，加密保存）及各自用量、余额估算；测试连接。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "ai_gateway.view_aisettings",
+        "update_settings": "ai_gateway.change_aisettings",
+        "create_key": "ai_gateway.change_aisettings",
+        "update_key": "ai_gateway.change_aisettings",
+        "delete_key": "ai_gateway.change_aisettings",
+        "test_connection": "ai_gateway.change_aisettings",
+    }
+    serializer_class = AISettingsPageSerializer
+    queryset = AISettings.objects.none()
+
+    @staticmethod
+    def _usage(since):
+        rows = LLMCallLog.objects.filter(created_at__gte=since)
+        totals = rows.aggregate(i=Sum("input_tokens"), o=Sum("output_tokens"), c=Sum("cost_usd"))
+        return {"calls": rows.count(), "failed": rows.filter(succeeded=False).count(),
+                "input_tokens": totals["i"] or 0, "output_tokens": totals["o"] or 0, "cost_usd": totals["c"]}
+
+    def _payload(self, config):
+        resolved = ai_services.current_config(config)
+        employee = config.updated_by_employee
+        now = timezone.now()
+        today = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+        keys = []
+        for key in AIKey.objects.all():
+            keys.append({
+                "id": key.pk, "name": key.name, "hint": key.api_key_hint, "is_active": key.is_active,
+                "priority": key.priority, "last_used_at": key.last_used_at, "last_error_code": key.last_error_code,
+                "last_error_at": key.last_error_at, "balance_usd": key.balance_usd,
+                "balance_recorded_at": key.balance_recorded_at, "version": etag_for_instance(key),
+                **ai_services.key_usage(key),
+            })
+        return {
+            "settings": {
+                "provider": resolved.provider,
+                "provider_source": "page" if config.provider else "env",
+                "openai_model": resolved.model,
+                "openai_base_url": resolved.base_url,
+                "reasoning_effort": config.reasoning_effort,
+                "classify_replies": config.classify_replies,
+                "grading_rules": config.grading_rules,
+                "default_grading_rules": verification.DEFAULT_GRADING_RULES,
+                "input_price_per_m": resolved.input_price_per_m,
+                "output_price_per_m": resolved.output_price_per_m,
+                "cached_price_per_m": resolved.cached_price_per_m,
+                "env_key_available": bool(settings.OUTREACH_OPENAI_API_KEY),
+                "updated_at": config.updated_at if config.updated_by_employee_id else None,
+                "updated_by_name": getattr(employee, "display_name", "") or "",
+            },
+            "keys": keys,
+            "reasoning_choices": ai_services.REASONING_EFFORTS,
+            "models": [{"id": key, "name": row.name, "input_price_per_m": row.input, "cached_price_per_m": row.cached_input,
+                        "output_price_per_m": row.output} for key, row in ai_services.MODELS.items()],
+            "usage_today": self._usage(today),
+            "usage_30d": self._usage(now - timedelta(days=30)),
+        }
+
+    def _respond(self, response_status=status.HTTP_200_OK):
+        config = AISettings.load()
+        return _versioned(self._payload(config), config, response_status)
+
+    def _key(self, request, key_id):
+        key = AIKey.objects.filter(pk=key_id).first()
+        if key is None:
+            raise NotFound()
+        require_matching_etag(request, key)
+        return key
+
+    @extend_schema(responses=AISettingsPageResponseSerializer)
+    def list(self, request):
+        return self._respond()
+
+    @extend_schema(request=AISettingsUpdateSerializer, responses=AISettingsPageResponseSerializer)
+    @action(detail=False, methods=["patch"], url_path="settings")
+    def update_settings(self, request):
+        config = AISettings.load()
+        require_matching_etag(request, config)
+        serializer = AISettingsUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        ai_services.update_ai_settings(data=serializer.validated_data, employee=request.employee)
+        return self._respond()
+
+    @extend_schema(request=AIKeyCreateSerializer, responses=AISettingsPageResponseSerializer)
+    @action(detail=False, methods=["post"], url_path="keys")
+    def create_key(self, request):
+        serializer = AIKeyCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        ai_services.create_key(**serializer.validated_data, employee=request.employee)
+        return self._respond(status.HTTP_201_CREATED)
+
+    @extend_schema(request=AIKeyUpdateSerializer, responses=AISettingsPageResponseSerializer)
+    @action(detail=False, methods=["patch"], url_path=r"keys/(?P<key_id>[0-9a-fA-F-]{36})")
+    def update_key(self, request, key_id=None):
+        key = self._key(request, key_id)
+        serializer = AIKeyUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        ai_services.update_key(key=key, data=serializer.validated_data)
+        return self._respond()
+
+    @extend_schema(request=None, responses=AISettingsPageResponseSerializer)
+    @update_key.mapping.delete
+    def delete_key(self, request, key_id=None):
+        ai_services.delete_key(key=self._key(request, key_id))
+        return self._respond()
+
+    @extend_schema(request=AIConnectionTestRequestSerializer, responses=AIConnectionTestResponseSerializer)
+    @action(detail=False, methods=["post"], url_path="test")
+    def test_connection(self, request):
+        serializer = AIConnectionTestRequestSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        key = None
+        if serializer.validated_data.get("key_id"):
+            key = AIKey.objects.filter(pk=serializer.validated_data["key_id"]).first()
+            if key is None:
+                raise NotFound()
+        return Response({"data": ai_services.test_connection(only_key=key)})
+
+
+class TemplateTranslateSerializer(serializers.Serializer):
+    language = serializers.ChoiceField(choices=list(localize.LANGUAGES))
+    step_number = serializers.IntegerField(min_value=1, max_value=template_rules.MAX_STEPS)
+    variant = serializers.ChoiceField(choices=LetterVariant.values)
+
+
+class TemplateSetViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """开发信模板：版本列表、编辑（未审定时）、审定、启用、复制为新版本。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "outreach.view_templateset",
+        "retrieve": "outreach.view_templateset",
+        "options": "outreach.view_templateset",
+        "create": "outreach.add_templateset",
+        "partial_update": "outreach.change_templateset",
+        "save_letter": "outreach.change_templateset",
+        "delete_letter": "outreach.change_templateset",
+        "translate": "outreach.change_templateset",
+        "copy": "outreach.add_templateset",
+        "approve": "outreach.approve_templateset",
+        "activate": "outreach.approve_templateset",
+        "deactivate": "outreach.approve_templateset",
+    }
+    lookup_value_regex = UUID_URL_REGEX
+    queryset = TemplateSet.objects.none()
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        return (TemplateSet.objects.select_related("approved_by_employee").prefetch_related("letters")
+                .order_by("-is_active", "-created_at"))
+
+    def get_serializer_class(self):
+        return TemplateSetListSerializer if self.action == "list" else TemplateSetDetailSerializer
+
+    def _detail(self, pk, response_status=status.HTTP_200_OK):
+        template_set = self.get_queryset().get(pk=pk)
+        return _versioned(TemplateSetDetailSerializer(template_set).data, template_set, response_status)
+
+    def _locked_target(self, request):
+        template_set = self.get_object()
+        require_matching_etag(request, template_set)
+        return template_set
+
+    @extend_schema(responses=TemplateSetResponseSerializer)
+    def retrieve(self, request, *args, **kwargs):
+        return self._detail(self.get_object().pk)
+
+    @extend_schema(responses=TemplateOptionsResponseSerializer)
+    @action(detail=False, methods=["get"])
+    def options(self, request):
+        return Response({"data": {
+            "placeholders": [vars(item) for item in template_rules.PLACEHOLDERS],
+            "required_language": template_rules.REQUIRED_LANGUAGE,
+            "max_steps": template_rules.MAX_STEPS,
+            "translatable_languages": list(localize.LANGUAGES),
+        }})
+
+    @extend_schema(request=TemplateSetWriteSerializer, responses=TemplateSetResponseSerializer)
+    def create(self, request):
+        serializer = TemplateSetWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        template_set = services.create_template_set(data=serializer.validated_data)
+        return self._detail(template_set.pk, status.HTTP_201_CREATED)
+
+    @extend_schema(request=TemplateSetUpdateSerializer, responses=TemplateSetResponseSerializer)
+    def partial_update(self, request, *args, **kwargs):
+        template_set = self._locked_target(request)
+        serializer = TemplateSetUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        services.update_template_set(template_set=template_set, data=serializer.validated_data)
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=TemplateLetterWriteSerializer, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"], url_path="letters")
+    def save_letter(self, request, pk=None):
+        template_set = self._locked_target(request)
+        serializer = TemplateLetterWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        services.save_template_letter(template_set=template_set, data=serializer.validated_data)
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=TemplateTranslateSerializer, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def translate(self, request, pk=None):
+        """把一封英文模板信用 AI 翻成别的语言，存成这套模板（未审定）里的一封；审定前要人看。"""
+        template_set = self._locked_target(request)
+        serializer = TemplateTranslateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if template_set.approved_at:
+            raise ValidationError({"detail": ["已审定的模板不能改，请先复制为新版本。"]})
+        source = template_set.letters.filter(language_code=template_rules.REQUIRED_LANGUAGE, step_number=data["step_number"],
+                                             variant=data["variant"]).first()
+        if source is None:
+            raise ValidationError({"detail": [f"第 {data['step_number']} 封没有英文原文。"]})
+        try:
+            translated = localize.translate_letter(source, data["language"], get_llm_client())
+        except localize.LocalizeError as exc:
+            raise ValidationError({"detail": [str(exc)]}) from None
+        services.save_template_letter(template_set=template_set, data={
+            "step_number": source.step_number, "language_code": data["language"], "variant": source.variant, **translated})
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=None, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["delete"], url_path=r"letters/(?P<letter_id>[0-9a-fA-F-]{36})")
+    def delete_letter(self, request, pk=None, letter_id=None):
+        template_set = self._locked_target(request)
+        services.delete_template_letter(template_set=template_set, letter_id=letter_id)
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=TemplateCopySerializer, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def copy(self, request, pk=None):
+        source = self.get_object()
+        serializer = TemplateCopySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        copy = services.copy_template_set(template_set=source, **serializer.validated_data)
+        return self._detail(copy.pk, status.HTTP_201_CREATED)
+
+    @extend_schema(request=None, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        template_set = self._locked_target(request)
+        services.approve_template_set(template_set=template_set, actor_employee=request.employee)
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=None, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def activate(self, request, pk=None):
+        template_set = self._locked_target(request)
+        services.activate_template_set(template_set=template_set)
+        return self._detail(template_set.pk)
+
+    @extend_schema(request=None, responses=TemplateSetResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def deactivate(self, request, pk=None):
+        template_set = self._locked_target(request)
+        services.deactivate_template_set(template_set=template_set)
+        return self._detail(template_set.pk)
+
+
+class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """开发信审核：生成、查看、改填空、退回重写、放弃、通过（排进发送队列）、停止。
+
+    业务员只能看和审核自己的；有「查看和审核所有业务员的开发信」权限的人（主管）能看所有人的。
+    """
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "outreach.view_sequence",
+        "retrieve": "outreach.view_sequence",
+        "generate": "outreach.add_sequence",
+        "update_values": "outreach.change_sequence",
+        "regenerate": "outreach.change_sequence",
+        "approve": "outreach.change_sequence",
+        "discard": "outreach.change_sequence",
+        "stop": "outreach.change_sequence",
+        "ai_check": "outreach.change_sequence",
+    }
+    lookup_value_regex = UUID_URL_REGEX
+    queryset = Sequence.objects.none()
+    http_method_names = ["get", "post", "patch", "head", "options"]
+
+    def get_queryset(self):
+        queryset = (Sequence.objects.select_related("contact__company", "owner_employee", "mailbox", "template_set",
+                                                    "reviewed_by_employee")
+                    .prefetch_related("drafts__outbound_message", "drafts__research").order_by("-created_at"))
+        if not self.request.user.has_perm("outreach.review_all_sequences"):
+            queryset = queryset.filter(owner_employee=self.request.employee)
+        status_filter = self.request.query_params.get("status", "")
+        if self.action == "list" and status_filter:
+            queryset = queryset.filter(status__in=status_filter.split(","))
+        keyword = self.request.query_params.get("q", "").strip()
+        if self.action == "list" and keyword:
+            queryset = queryset.filter(Q(to_email__icontains=keyword) | Q(contact__company__name__icontains=keyword)
+                                       | Q(contact__full_name__icontains=keyword))
+        return queryset
+
+    def get_serializer_class(self):
+        return SequenceListSerializer if self.action == "list" else SequenceDetailSerializer
+
+    def _detail(self, pk, response_status=status.HTTP_200_OK):
+        sequence = self.get_queryset().get(pk=pk)
+        return _versioned(SequenceDetailSerializer(sequence).data, sequence, response_status)
+
+    def _target(self, request):
+        sequence = self.get_object()
+        require_matching_etag(request, sequence)
+        return sequence
+
+    @extend_schema(responses=SequenceResponseSerializer)
+    def retrieve(self, request, *args, **kwargs):
+        return self._detail(self.get_object().pk)
+
+    @extend_schema(request=SequenceGenerateSerializer, responses=SequenceResponseSerializer)
+    @action(detail=False, methods=["post"])
+    def generate(self, request):
+        serializer = SequenceGenerateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        contact = LeadContact.objects.select_related("company").filter(pk=serializer.validated_data["contact_id"]).first()
+        if contact is None:
+            raise NotFound()
+        owner = contact.company.owner_employee
+        if owner and owner != request.employee and not request.user.has_perm("outreach.review_all_sequences"):
+            raise ValidationError({"detail": ["这家公司归其他业务员负责，你不能给它生成开发信。"]})
+        sequence = sequence_services.generate_sequence(contact=contact, actor_employee=request.employee)
+        return self._detail(sequence.pk, status.HTTP_201_CREATED)
+
+    @extend_schema(request=SequenceValuesSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["patch"], url_path="values")
+    def update_values(self, request, pk=None):
+        sequence = self._target(request)
+        serializer = SequenceValuesSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        sequence_services.update_values(sequence=sequence, data=serializer.validated_data, actor_employee=request.employee)
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=SequenceRegenerateSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def regenerate(self, request, pk=None):
+        sequence = self._target(request)
+        serializer = SequenceRegenerateSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        sequence_services.regenerate(sequence=sequence, actor_employee=request.employee, **serializer.validated_data)
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=None, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        sequence = self._target(request)
+        sequence_services.approve(sequence=sequence, actor_employee=request.employee)
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=SequenceNoteSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def discard(self, request, pk=None):
+        sequence = self._target(request)
+        serializer = SequenceNoteSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        sequence_services.discard(sequence=sequence, actor_employee=request.employee, note=serializer.validated_data["note"])
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=None, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"], url_path="ai-check")
+    def ai_check(self, request, pk=None):
+        """发信前 AI 检查：对着知识库查事实、对方公司、垃圾邮件风险。只提醒，不改信。"""
+        from ..letter_check import check
+
+        check(self._target(request))
+        return self._detail(pk)
+
+    @extend_schema(request=SequenceNoteSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def stop(self, request, pk=None):
+        sequence = self._target(request)
+        serializer = SequenceNoteSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        note = serializer.validated_data["note"]
+        sequence_services.stop(sequence=sequence, reason=f"人工停止{('：' + note) if note else ''}")
+        return self._detail(sequence.pk)
+
+
+class InboundViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """收到的邮件：客户回信、自动回复、退信、退订、投诉、其他。可人工改分类、标为已处理。
+
+    业务员只看分给自己的；有「查看和审核所有业务员的开发信」权限的人（主管）看所有的，包括没对上人的。
+    """
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "outreach.view_inboundlink",
+        "retrieve": "outreach.view_inboundlink",
+        "summary": "outreach.view_inboundlink",
+        "handle": "outreach.change_inboundlink",
+        "reclassify": "outreach.change_inboundlink",
+        "draft_reply": "outreach.change_inboundlink",
+        "send_reply": "outreach.change_inboundlink",
+    }
+    lookup_value_regex = UUID_URL_REGEX
+    queryset = InboundLink.objects.none()
+    http_method_names = ["get", "post", "head", "options"]
+
+    def _visible(self):
+        queryset = InboundLink.objects.select_related(
+            "inbound__mailbox", "inbound__outbound_message", "company", "contact", "owner_employee", "handled_by_employee",
+            "reply_message")
+        if not self.request.user.has_perm("outreach.review_all_sequences"):
+            queryset = queryset.filter(owner_employee=self.request.employee)
+        return queryset
+
+    def get_queryset(self):
+        queryset = self._visible().order_by("-inbound__received_at")
+        if self.action != "list":
+            return queryset
+        params = self.request.query_params
+        handled = params.get("handled", "")
+        if handled in ("true", "false"):
+            queryset = queryset.filter(handled_at__isnull=handled == "false")
+        if params.get("category"):
+            queryset = queryset.filter(inbound__category__in=params["category"].split(","))
+        if params.get("ai_label"):
+            queryset = queryset.filter(ai_label__in=params["ai_label"].split(","))
+        for name in ("contact_id", "company_id", "sequence_id"):
+            if params.get(name):
+                queryset = queryset.filter(**{name: params[name]})
+        keyword = params.get("q", "").strip()
+        if keyword:
+            queryset = queryset.filter(Q(inbound__from_address__icontains=keyword) | Q(inbound__subject__icontains=keyword)
+                                       | Q(company__name__icontains=keyword) | Q(contact__full_name__icontains=keyword))
+        return queryset
+
+    def get_serializer_class(self):
+        return InboundListSerializer if self.action == "list" else InboundDetailSerializer
+
+    def _detail(self, pk):
+        link = self._visible().get(pk=pk)
+        return _versioned(InboundDetailSerializer(link).data, link)
+
+    def _target(self, request):
+        link = self.get_object()
+        require_matching_etag(request, link)
+        return link
+
+    @extend_schema(responses=InboundResponseSerializer)
+    def retrieve(self, request, *args, **kwargs):
+        return self._detail(self.get_object().pk)
+
+    @extend_schema(responses=InboundSummarySerializer)
+    @action(detail=False, methods=["get"])
+    def summary(self, request):
+        visible = self._visible()
+        return Response({"data": {
+            "unhandled": visible.filter(handled_at__isnull=True).count(),
+            "categories": choices(InboundCategory),
+        }})
+
+    @extend_schema(request=InboundHandleSerializer, responses=InboundResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def handle(self, request, pk=None):
+        link = self._target(request)
+        serializer = InboundHandleSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        reply_services.mark_handled(link=link, employee=request.employee, handled=serializer.validated_data["handled"])
+        return self._detail(link.pk)
+
+    @extend_schema(request=None, responses=InboundResponseSerializer)
+    @action(detail=True, methods=["post"], url_path="draft-reply")
+    def draft_reply(self, request, pk=None):
+        from ..reply_drafts import ReplyDraftError, draft
+
+        link = self.get_object()
+        try:
+            draft(link)
+        except ReplyDraftError as exc:
+            raise ValidationError({"detail": [str(exc)]}) from exc
+        return self._detail(link.pk)
+
+    @extend_schema(request=InboundReplySerializer, responses=InboundResponseSerializer)
+    @action(detail=True, methods=["post"], url_path="send-reply")
+    def send_reply(self, request, pk=None):
+        from ..reply_drafts import send
+
+        link = self.get_object()
+        serializer = InboundReplySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        send(link, subject=serializer.validated_data["subject"], body=serializer.validated_data["body"],
+             employee=request.employee)
+        return self._detail(link.pk)
+
+    @extend_schema(request=InboundReclassifySerializer, responses=InboundResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def reclassify(self, request, pk=None):
+        link = self._target(request)
+        serializer = InboundReclassifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        category = serializer.validated_data["category"]
+        if category == link.inbound.category:
+            raise ValidationError({"category": ["分类没有变化。"]})
+        inbound_service.reclassify(link.inbound, category)
+        return self._detail(link.pk)

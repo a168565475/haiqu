@@ -16,7 +16,7 @@ from apps.core.api.permissions import HasActiveEmployee
 from apps.production_tasks.selectors import production_task_product_image
 
 from ..models import TubeOutsourcingAction, TubeOutsourcingOrder
-from ..tube_selectors import (CANCEL_PERMISSION, CREATE_PERMISSION, DISPATCH_PERMISSION, RETURN_PERMISSION, VIEW_PERMISSION,
+from ..tube_selectors import (powder_stock_fields, CANCEL_PERMISSION, CREATE_PERMISSION, DISPATCH_PERMISSION, RETURN_PERMISSION, VIEW_PERMISSION,
     product_display, product_summary, require_saved_order_access, require_tube_feature, saved_order_data, source_factories,
     source_product, source_zone, tube_options, tube_order_queryset, visible_products)
 from ..tube_services import create_tube_order
@@ -197,6 +197,12 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
                    'source_kind': data['source_kind'], 'zone_id': str(zone.pk) if zone else None,
                    'factories': [{'id': str(factory.pk), 'name': factory.name} for factory in source_factories(request, craft, permission)]}
         # 库存身份和冻结凭证仅供保存服务使用，页面按可显示字段读取。
+        if data['source_kind'] not in CUTTING_SOURCES:
+            for row in context.get('rows', []):
+                output = row.get('snapshot', {}).get('public_output_identity') or {}
+                row.update(powder_stock_fields(output))
+                row['input_stock_key'] = (row.get('input_identity') or {}).get('identity_key')
+                row['pool_available'] = row.get('snapshot', {}).get('pool_available')
         context['rows'] = [{key: value for key, value in row.items() if key not in {'input_identity', 'snapshot'}}
                            for row in context.get('rows', [])]
         context['inputs'] = [{key: value for key, value in row.items() if key not in {'input_identity', 'snapshot'}}

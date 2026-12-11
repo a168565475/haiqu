@@ -17,6 +17,7 @@ def env_list(name: str, default: str = "") -> list[str]:
 
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-development-only")
+PRODUCTION_TASK_PMC_APPROVAL_ENABLED = env_bool("PRODUCTION_TASK_PMC_APPROVAL_ENABLED", False)
 DEBUG = env_bool("DJANGO_DEBUG", True)
 # 第 4 步仅独立环境开启；正式切换须等完整库存写入链验收。
 PUBLIC_STOCK_ISSUES_ENABLED = env_bool("PUBLIC_STOCK_ISSUES_ENABLED", False)
@@ -75,6 +76,9 @@ INSTALLED_APPS = [
     "apps.attendance",
     "apps.finance",
     "apps.codex_connection",
+    "apps.ai_gateway",
+    "apps.mailer",
+    "apps.outreach",
 ]
 
 # 只连接专属运行服务，不向 ERP 环境导入 Codex 认证文件或代理配置。
@@ -189,6 +193,9 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = (*default_headers, "if-match", "x-identity-version")
 CORS_EXPOSE_HEADERS = ["ETag", "X-Export-Count"]
 
+# 同一台电脑同时跑两套 ERP（如本机获客开发环境）时，用不同的 cookie 名避免互相挤掉登录；默认值不变。
+SESSION_COOKIE_NAME = os.getenv("DJANGO_SESSION_COOKIE_NAME", "sessionid")
+CSRF_COOKIE_NAME = os.getenv("DJANGO_CSRF_COOKIE_NAME", "csrftoken")
 CSRF_TRUSTED_ORIGINS = env_list(
     "CSRF_TRUSTED_ORIGINS",
     "http://localhost:8080,http://127.0.0.1:8080",
@@ -292,3 +299,50 @@ DEV_AUTO_LOGIN_ALLOWED_HOSTS = env_list(
     "DEV_AUTO_LOGIN_ALLOWED_HOSTS",
     "localhost,127.0.0.1,[::1]",
 )
+
+# 获客开发信模块（apps.outreach / apps.mailer / apps.ai_gateway）。
+# 环境：development / test / production；非生产环境只能发信到 OUTREACH_DEV_SMTP_HOSTS。
+OUTREACH_ENVIRONMENT = os.getenv("OUTREACH_ENVIRONMENT", "development").strip().lower()
+# 生产外发总开关，默认关闭。
+OUTREACH_SEND_ENABLED = env_bool("OUTREACH_SEND_ENABLED", False)
+OUTREACH_DEV_SMTP_HOSTS = env_list("OUTREACH_DEV_SMTP_HOSTS", "mailpit,localhost,127.0.0.1")
+# 收信（M4）：非生产环境只能连这些 IMAP 主机；每个邮箱多久读一次；第一次读信往回读几天。
+OUTREACH_DEV_IMAP_HOSTS = env_list("OUTREACH_DEV_IMAP_HOSTS", "imap-dev,localhost,127.0.0.1")
+# 真实邮箱测试（M6-T1）：非生产环境也可以连这些真实邮件服务器，但发信只能发给 OUTREACH_TEST_RECIPIENTS 里的地址。
+OUTREACH_DEV_REAL_SMTP_HOSTS = env_list("OUTREACH_DEV_REAL_SMTP_HOSTS", "")
+OUTREACH_DEV_REAL_IMAP_HOSTS = env_list("OUTREACH_DEV_REAL_IMAP_HOSTS", "")
+OUTREACH_TEST_RECIPIENTS = env_list("OUTREACH_TEST_RECIPIENTS", "")
+# 发件地址自动暂停（M6-T4）：最近 24 小时至少发了这么多封、硬退信率超过这个比例就暂停；收到投诉直接暂停。
+OUTREACH_PAUSE_MIN_SENT = int(os.getenv("OUTREACH_PAUSE_MIN_SENT", "20"))
+OUTREACH_PAUSE_BOUNCE_RATE = float(os.getenv("OUTREACH_PAUSE_BOUNCE_RATE", "0.05"))
+OUTREACH_IMAP_FIRST_DAYS = int(os.getenv("OUTREACH_IMAP_FIRST_DAYS", "7"))
+# 本机测试收信服务器的邮件目录（drop_test_inbound 用）。
+OUTREACH_DEV_IMAP_DIR = os.getenv("OUTREACH_DEV_IMAP_DIR", "/imap-data")
+OUTREACH_MAILBOX_FERNET_KEYS = env_list("OUTREACH_MAILBOX_FERNET_KEYS", "")
+# 退订链接等对外地址的前缀（收件人能打开的 ERP 地址）；生产必须改成正式域名。
+OUTREACH_PUBLIC_BASE_URL = os.getenv("OUTREACH_PUBLIC_BASE_URL", "http://localhost:8080").strip()
+# 开发信落款里的我方公司名。
+OUTREACH_SENDER_COMPANY = os.getenv("OUTREACH_SENDER_COMPANY", "Zhejiang Hitree Leisure Products Co., Ltd.").strip()
+# 外部服务实现：fake 为不联网的假实现，真实实现按阶段加入。
+OUTREACH_LLM_PROVIDER = os.getenv("OUTREACH_LLM_PROVIDER", "fake").strip().lower()
+# OpenAI（D10）。型号不写死，按账号可用的型号配置。
+OUTREACH_OPENAI_API_KEY = os.getenv("OUTREACH_OPENAI_API_KEY", "").strip()
+OUTREACH_OPENAI_MODEL = os.getenv("OUTREACH_OPENAI_MODEL", "").strip()
+OUTREACH_OPENAI_BASE_URL = os.getenv("OUTREACH_OPENAI_BASE_URL", "https://api.openai.com/v1").strip()
+OUTREACH_OPENAI_TIMEOUT = float(os.getenv("OUTREACH_OPENAI_TIMEOUT", "60"))
+OUTREACH_KB_PROVIDER = os.getenv("OUTREACH_KB_PROVIDER", "fake").strip().lower()
+# obsidian：知识库目录（里面有 wiki/）；草稿页是否也用（D19：本机先用）；写开发信时给模型看的页面（按标题）。
+OUTREACH_KB_DIR = os.getenv("OUTREACH_KB_DIR", "").strip()
+OUTREACH_KB_INCLUDE_DRAFTS = os.getenv("OUTREACH_KB_INCLUDE_DRAFTS", "").strip().lower() in {"1", "true", "yes"}
+OUTREACH_KB_LETTER_PAGES = env_list("OUTREACH_KB_LETTER_PAGES", "产品与买家匹配,产品目录与型号系列,对外事实使用规则")
+# 自动找客户时给模型看的知识库页面（什么样的公司是目标客户）。
+OUTREACH_KB_SEARCH_PAGES = env_list("OUTREACH_KB_SEARCH_PAGES", "目标客户类型")
+OUTREACH_MAIL_TRANSPORT = os.getenv("OUTREACH_MAIL_TRANSPORT", "fake").strip().lower()
+OUTREACH_SEARCH_PROVIDER = os.getenv("OUTREACH_SEARCH_PROVIDER", "fake").strip().lower()
+OUTREACH_PAGE_FETCHER = os.getenv("OUTREACH_PAGE_FETCHER", "fake").strip().lower()
+# 读官网的闸门：非生产环境只能读这些本机测试网站（「*.test」= 所有 .test 结尾的域名）。
+OUTREACH_DEV_WEB_HOSTS = env_list("OUTREACH_DEV_WEB_HOSTS", "*.test,localhost,127.0.0.1")
+# 官网核验每分钟最多核验几家（后台排队）。
+OUTREACH_VERIFY_PER_MINUTE = int(os.getenv("OUTREACH_VERIFY_PER_MINUTE", "10"))
+# 批量生成开发信每分钟最多生成几组（每组 2 次 AI 调用）。
+OUTREACH_GENERATE_PER_MINUTE = int(os.getenv("OUTREACH_GENERATE_PER_MINUTE", "4"))

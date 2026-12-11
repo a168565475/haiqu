@@ -99,3 +99,24 @@ describe('管材重量显示', () => {
     }
   })
 })
+
+
+describe('多款 BOM 的管材余量预览', () => {
+  const line = { ...blankLine('根'), purchase_allowance_mode: 'AUTO' as const, source_inventory_material_id: 'steel',
+    length_value: '300', source_raw_bar_length_m: '3.050', unit_consumption: '3', tube_cut_piece_count: '10' }
+  const secondPart = { ...line, client_key: 'second', unit_consumption: '1' }
+  const bom = { status: 'PENDING_CONFIRMATION', order_quantity: '1000', sections: [],
+    pipe_allowance_order: { position: 4, product_count: 4 },
+    previous_pipe_purchases: [{ identity: ['stock', 'steel', '3.05'], base_bars: 900, added_bars: 3, incomplete: false }] } as unknown as BomDetail
+  it('最后一款补整单差额，同一款多个部位只补一次', () => {
+    expect(tubeCalculations(line, bom, [line]).purchase_allowance_bar_count).toBe('9')
+    expect(tubeCalculations(line, bom, [line, secondPart]).branch_count).toBe('310')
+    expect(tubeCalculations(secondPart, bom, [line, secondPart]).branch_count).toBe('100')
+  })
+  it('前款自动为零，已选手填仍有效', () => {
+    const early = { ...bom, pipe_allowance_order: { position: 2, product_count: 4 } }
+    expect(tubeCalculations(line, early, [line]).branch_count).toBe('300')
+    const manual = { ...line, purchase_allowance_mode: 'MANUAL' as const, purchase_allowance_rule: 'CUSTOM' as const, purchase_allowance_custom_bar_count: 3 }
+    expect(tubeCalculations(manual, early, [manual]).branch_count).toBe('303')
+  })
+})

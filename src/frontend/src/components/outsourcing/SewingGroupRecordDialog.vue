@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { groupPowderLines } from '@/utils/powderGroups'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import SewingProductSelect from './SewingProductSelect.vue'
 import { fetchTubeOrder } from '@/api/tubeOutsourcing'
@@ -50,7 +51,8 @@ const records = computed(() => props.record.products.map(link => {
   const batch = batches.value.get(link.record_id)
   const lines = sent ? sent.lines.map(line => ({
     id: line.component_identity, name: line.part_name || '—', unit: line.unit || (tube.value ? '支' : ''), quantity: line.quantity,
-    attributes: batch?.lines.find(item => item.component_identity === line.component_identity),
+    attributes: batch?.lines.find(item => item.component_identity === line.component_identity)
+      || member?.lines.find(item => item.component_identity === line.component_identity),
     factory: line.factory_name, source: (tube.value ? [tubeSourceLabels[sent.source_kind], batch?.warehouse_name, sent.zone_name]
       : [line.processor_source?.factory_name, line.processor_source?.order_number, sent.zone_name]).filter(Boolean).join(' / '),
   })) : (received?.lines || []).map(line => {
@@ -61,6 +63,8 @@ const records = computed(() => props.record.products.map(link => {
   return { id: link.record_id, planId: link.plan_id,
     label, number: sent?.order_number || received?.receipt_number, lines }
 }))
+const powderTotals = computed(() => !tube.value ? [] : groupPowderLines(records.value.flatMap<(typeof records.value)[number]['lines'][number]>(r => r.lines),
+  row => row.attributes || {}, row => row.source).map(lines => ({ ...lines[0]!, total: lines.reduce((n,l) => n + Number(l.quantity), 0) })))
 const products = computed(() => [...new Map(records.value.map(r => [r.planId, { id: r.planId, label: r.label }])).values()])
 const recordTables = computed(() => {
   if (props.order.screen_print_pieces) return records.value.length ? [records.value] : []
@@ -97,6 +101,7 @@ function confirm() {
     <ElAlert v-if="issue || props.issue" :title="issue || props.issue" type="warning" :closable="false" />
     <ElAlert v-if="editing === 'DELETE'" type="warning" title="作废后将撤销本次凭证，并恢复相应数量和库存。" :closable="false" />
     <label v-if="editing === 'UPDATE'" class="form-field"><span>业务日期</span><ElDatePicker v-model="date" type="date" value-format="YYYY-MM-DD" aria-label="调整业务日期" :disabled="busy" /></label>
+    <div v-if="tube && !editing && powderTotals.length" class="tube-detail-table-wrap"><table class="tube-detail-table"><thead><tr><th>管件</th><th>规格 / 壁厚 / 下料长</th><th>喷塑颜色</th><th>加工厂</th><th>来源 / 库区</th><th>合计支数</th></tr></thead><tbody><tr v-for="(r,i) in powderTotals" :key="i"><td>{{ r.name }}</td><td>{{ r.attributes?.powder_specification || r.attributes?.specification }} / {{ r.attributes?.thickness }} / {{ r.attributes?.cutting_length_mm }} mm</td><td>{{ r.attributes?.spray_color }}</td><td>{{ r.factory }}</td><td>{{ r.source }}</td><td>{{ r.total }}</td></tr></tbody></table></div>
     <SewingProductSelect v-if="!order.screen_print_pieces" v-model="selectedProduct" :products="products" label="凭证产品颜色" :disabled="busy" />
     <section v-for="table in recordTables" :key="table[0]!.id" :aria-label="order.screen_print_pieces ? '各色裁片明细' : table[0]!.label">
       <h3 v-if="!order.screen_print_pieces">{{ table[0]!.number || '原凭证资料不可用' }}</h3>

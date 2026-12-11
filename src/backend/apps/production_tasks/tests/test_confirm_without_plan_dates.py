@@ -12,6 +12,7 @@ from . import test_production_task_api as fixtures
 
 
 @override_settings(MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=False)
+@override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
 class ConfirmWithoutPlanDatesTests(APITestCase):
     setUp = fixtures.ProductionTaskApiTests.setUp
     payload = fixtures.ProductionTaskApiTests.payload

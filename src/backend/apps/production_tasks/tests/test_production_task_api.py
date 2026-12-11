@@ -5,6 +5,7 @@ from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 
+from django.test import override_settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -260,7 +261,8 @@ class ProductionTaskApiTests(APITestCase):
         self.assertEqual(Decimal(listed.data["data"][0]["products"][0]["local_total_amount"]), Decimal("125"))
         self.assertNotIn("currency_code", listed.data["data"][0])
         self.assertNotIn("total_amount", listed.data["data"][0])
-        self.assertEqual(stats.data["data"]["draft"], 1)
+        self.assertEqual(stats.data["data"]["draft"], 0)
+        self.assertEqual(stats.data["data"]["pending_validation"], 1)
         self.assertEqual(stats.data["data"]["ready"], 0)
         self.assertEqual(stats.data["data"]["in_production"], 0)
         self.assertEqual(stats.data["data"]["completed"], 0)
@@ -272,7 +274,8 @@ class ProductionTaskApiTests(APITestCase):
         )
         self.assertEqual(filtered_stats.status_code, 200, filtered_stats.data)
         self.assertEqual(filtered_stats.data["data"]["all"], 1)
-        self.assertEqual(filtered_stats.data["data"]["draft"], 1)
+        self.assertEqual(filtered_stats.data["data"]["draft"], 0)
+        self.assertEqual(filtered_stats.data["data"]["pending_validation"], 1)
         self.assertTrue(any(item["id"] == str(self.product.pk) for item in options.data["data"]["products"]))
         self.assertTrue(any(item["id"] == str(self.currency.pk) for item in options.data["data"]["currencies"]))
         self.assertTrue(any(item["id"] == str(self.unit.pk) for item in options.data["data"]["units"]))
@@ -283,7 +286,7 @@ class ProductionTaskApiTests(APITestCase):
             "/api/v1/production-tasks/export/",
             {"ids": [str(task.pk)]},
             format="json",
-            QUERY_STRING=f"status={ProductionTaskStatus.DRAFT}",
+            QUERY_STRING=f"status={ProductionTaskStatus.PENDING_VALIDATION}",
         )
         self.assertEqual(exported.status_code, 200)
         self.assertIn("text/csv", exported["Content-Type"])
@@ -459,6 +462,7 @@ class ProductionTaskApiTests(APITestCase):
         self.assertEqual(len(listed.data["data"]), 5)
         self.assertLessEqual(len(queries), 20, [query["sql"] for query in queries])
 
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
     def test_submit_rejects_batch_difference_without_auto_correction(self):
         payload = self.payload(
             delivery_method="SPLIT",
@@ -490,6 +494,7 @@ class ProductionTaskApiTests(APITestCase):
         self.assertIn("不一致", submitted.data["error"]["message"])
         self.assertEqual(ProductionTask.objects.get(pk=task_id).status, ProductionTaskStatus.DRAFT)
 
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
     def test_submit_requires_etag_and_moves_valid_draft_to_pending_validation(self):
         created = self.create_task()
         task_id = created.data["data"]["id"]

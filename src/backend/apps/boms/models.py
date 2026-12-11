@@ -5,8 +5,10 @@ from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q
+from django.utils.functional import cached_property
 
 from apps.core.models import ArchivableModel, TimeStampedModel, uppercase_code_validator
+from .batch_quantities import saved_batch_comparison
 
 
 class BomStatus(models.TextChoices):
@@ -27,6 +29,10 @@ class BomSectionType(models.TextChoices):
 
 
 class Bom(ArchivableModel):
+    @cached_property
+    def batch_comparison(self):
+        return saved_batch_comparison(self)
+
     product_catalog = models.ForeignKey(
         "product_catalog.ProductCatalog", null=True, blank=True, on_delete=models.PROTECT,
         related_name="boms",

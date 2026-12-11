@@ -13,6 +13,19 @@ describe('管材 BOM 换算', () => {
       base_purchase_bar_count: quantity, purchase_allowance_rule: rule, purchase_allowance_bar_count: allowance, branch_count: total,
     })
   })
+  it.each([
+    ['PERCENT_1', '49', '0'], ['PERCENT_1', '50', '1'], ['PERCENT_1', '51', '1'],
+    ['PERCENT_0_5', '99', '0'], ['PERCENT_0_5', '100', '1'], ['PERCENT_0_5', '101', '1'],
+  ])('新管材 %s 按 %s 根计算，四舍五入得 %s 根', (rule, quantity, expected) => {
+    expect(pipePlan('500', '1', '1', quantity, 5, { purchase_allowance_mode: 'MANUAL', purchase_allowance_rule: rule })?.purchase_allowance_bar_count).toBe(expected)
+  })
+  it('自动百分比先算足基础整根，旧单保持原余量，更改用量切换新算法', () => {
+    const input = { length_value: '500', unit_consumption: '2', tube_cut_piece_count: '3', purchase_allowance_mode: 'AUTO' }
+    const saved = { cutting_length_mm: 500, pieces_per_product: 2, pieces_per_bar: 3, total_consumption: '3002', raw_values: { pipe_plan_version: '4', purchase_allowance_mode: 'AUTO' } }
+    expect(pipePlanForBomLine(input, '1501')?.branch_count).toBe('1011')
+    expect(pipePlanForBomLine(input, '1501', saved)?.branch_count).toBe('1012')
+    expect(pipePlanForBomLine(input, '1502', saved)?.branch_count).toBe('1012')
+  })
   it('手动选择可跨默认档，按基础整根数计算且来源余量不重复叠加', () => {
     const source = { purchase_allowance_mode: 'MANUAL' as const, purchase_allowance_rule: 'PERCENT_0_5' as const, source_purchase_allowance_percent: '1' }
     expect(pipePlan('500', '1', '3', '3001', 4, source)).toMatchObject({

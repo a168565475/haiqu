@@ -71,9 +71,11 @@ def _register(code, obj, actor, document_no, version, **facts):
 
 
 def issue_submitted(issue, actor):
+    products = issue.assembly_batch.get("products", [])
+    product_name = f"装配合并领管材（{len(products)}款）" if products else issue.product_line.product_name_snapshot
     return _register("MATERIAL_ISSUE_SUBMITTED", issue, actor, issue.issue_number, issue.version,
         workshop_id=str(issue.workshop_id), workshop_name=issue.workshop.name,
-        product_name=issue.product_line.product_name_snapshot, status=issue.get_status_display())
+        product_name=product_name, status=issue.get_status_display())
 
 
 def scheme_changed(scheme, actor, *, submitted=False):

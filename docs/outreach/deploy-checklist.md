@@ -1,0 +1,122 @@
+# 获客模块上线清单（给负责部署的一方）
+
+按顺序做，一步做完再做下一步。每一步的详细说明见 [deploy-notes.md](deploy-notes.md)。
+服务器部署方式沿用 [deploy/server/README.md](../../deploy/server/README.md)：本地构建镜像、服务器 `docker load`、`up -d --no-build`。
+
+分两个阶段：**第一阶段上线但不发信**（搜索、核验、写信、审核、业务助手都能用，一封信都不会发出去）；**第二阶段试发**，日期由甲方确认。
+
+## 上线前要先解决的（甲方 / 部署方）
+
+| 事项 | 为什么 | 怎么确认 |
+|---|---|---|
+| 服务器能访问 OpenAI（`api.openai.com`） | 搜索、核验、写信、AI 检查、业务助手、每周简报都靠它；大陆服务器通常访问不了 | 上线后 `python manage.py check_llm_connection` |
+| 服务器能访问 `api.hunter.io`、`api.snov.io` | 查联系人 | 页面「全球猎手 → 渠道」点「测试」 |
+| 服务器能访问公网网页 | 官网核验要读客户官网 | 页面里对一家公司「重新核验」 |
+| 公司知识库（Obsidian 目录）放一份到服务器 | 写信、AI 检查、回信草稿要读 | 见第 3 步 |
+| 退订链接公网能打开 | 收件人点退订 | 外层 Nginx 放行 `/api/v1/outreach/unsubscribe/`（内层已代理整个 `/api`） |
+
+## 第一阶段：上线，不发信
+
+1. **合并代码**：`feature/outreach` 合并进 `master`，照常构建、加载镜像。
+2. **备份**：照 ERP 惯例保留数据库备份和旧镜像。
+3. **知识库**：把 Obsidian 知识库目录复制到服务器，例如 `/srv/haiqu-erp/kb`，只读给容器。以后知识库改了，重新复制一份覆盖即可（不需要重启）。
+4. **环境变量**：在 `/etc/haiqu-erp/server.env` 加：
+   ```
+   OUTREACH_ENVIRONMENT=production
+   OUTREACH_SEND_ENABLED=False
+   OUTREACH_MAIL_TRANSPORT=smtp
+   OUTREACH_PUBLIC_BASE_URL=https://erp.cnhitree.com
+   OUTREACH_MAILBOX_FERNET_KEYS=<新生成，见下>
+   OUTREACH_KB_PROVIDER=obsidian
+   OUTREACH_KB_DIR=/kb
+   OUTREACH_PAGE_FETCHER=web
+   OUTREACH_LLM_PROVIDER=openai
+   ```
+   - 生成密钥：`docker compose ... run --rm backend python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`。**生成后不要改、不要丢**：页面上存的 API Key 和邮箱授权码都用它加密，丢了就全部解不开。
+   - 不要设置 `OUTREACH_DEV_*`、`OUTREACH_TEST_RECIPIENTS`、`OUTREACH_KB_INCLUDE_DRAFTS`（只给开发机用）。
+5. **compose**：`deploy/server/compose.yml` 里
+   - `backend` 的 `volumes` 加知识库：
+     ```yaml
+       - type: bind
+         source: /srv/haiqu-erp/kb
+         target: /kb
+         read_only: true
+     ```
+   - 加一个常驻 worker（镜像、环境、挂载和 backend 一样，只是命令不同，不对外开端口）：
+     ```yaml
+     outreach-worker:
+       image: haiqu-erp-server-backend:${RELEASE_TAG:?RELEASE_TAG is required}
+       restart: unless-stopped
+       init: true
+       command: ["python", "manage.py", "run_outreach_worker", "--watch", "--interval", "5"]
+       env_file:
+         - ${ERP_ENV_FILE:-/etc/haiqu-erp/server.env}
+       environment:
+         DJANGO_SETTINGS_MODULE: config.settings_server
+         POSTGRES_HOST: postgres
+         POSTGRES_PORT: "5432"
+         REDIS_URL: redis://redis:6379/0
+         CLAMAV_HOST: clamav
+         CLAMAV_PORT: "3310"
+       volumes:
+         - type: bind
+           source: /srv/haiqu-erp/media
+           target: /app/media
+           bind:
+             create_host_path: false
+         - type: bind
+           source: /srv/haiqu-erp/kb
+           target: /kb
+           read_only: true
+       depends_on:
+         backend:
+           condition: service_healthy
+       mem_limit: 600m
+       cpus: 1.0
+       networks: [erp]
+       logging: *logging
+     ```
+6. **迁移**（只跑获客模块）：
+   ```
+   docker compose ... run --rm backend python manage.py migrate ai_gateway --noinput
+   docker compose ... run --rm backend python manage.py migrate mailer --noinput
+   docker compose ... run --rm backend python manage.py migrate outreach --noinput
+   ```
+7. **启动**：`docker compose ... up -d --no-build`，`ps` 看 `outreach-worker` 在跑。以后每次更新代码都要连 worker 一起换新镜像。
+8. **检查**：`docker compose ... run --rm backend python manage.py check`，再 `python manage.py check_llm_connection`。
+9. **权限**（ERP 角色里勾）：
+   | 角色 | 权限 |
+   |---|---|
+   | 业务员 | `outreach.view_leadcompany` / `add_leadcompany` / `change_leadcompany`；`outreach.view_sequence` / `add_sequence` / `change_sequence`；`outreach.view_inboundlink` / `change_inboundlink`；`outreach.view_assistantthread` / `add_assistantthread`；`outreach.view_searchsettings` / `add_searchrun`；`mailer.view_sendsettings` / `change_mailbox`（要自己加邮箱再给 `add_mailbox`）；`mailer.view_suppression` |
+   | 主管 | 业务员的全部 + `outreach.review_all_sequences`（看、审核所有人的开发信，重新生成每周简报）+ `mailer.add_suppression` / `mailer.change_outboundmessage` |
+   | 模板审定人（甲方指定） | `outreach.view_templateset` / `add_templateset` / `change_templateset` / `approve_templateset` |
+   | 管理员 / 开发负责人 | 以上全部 + `ai_gateway.view_aisettings` / `change_aisettings`、`outreach.change_searchsettings`、`mailer.change_sendsettings` |
+10. **页面里填**（管理员）：「AI 模型设置」填 OpenAI Key、选型号、点测试；「全球猎手 → 渠道」填 Hunter.io / Snov.io 密钥、点测试；「全球猎手 → 搜索设置」定市场、品类、上限。打开「AI 读客户回信」。
+11. **旧 CRM 禁止发送名单**：在旧 CRM 服务器取最新数据库，`python manage.py import_legacy_blocklist --source <旧库> --dry-run` 看数字，没问题去掉 `--dry-run` 导入。
+12. **旧 CRM 发件邮箱**：在旧 CRM 服务器上，`python manage.py import_legacy_mailboxes --source <旧库> --key-file <密钥文件> --check-login` 出对照表；对不上员工的加 `--map 邮箱=员工编号`；确认后加 `--apply`。导进来的邮箱发信、收信都关着。
+13. **上线检查**：`python manage.py outreach_preflight`（只读、不发信）。这时「发信开关」「DNS」显示不通过是正常的，第二阶段再处理。
+
+做到这里，业务员就可以：全球猎手找客户、核验分级、查联系人、生成开发信、审核、用业务助手、看今日工作台。**通过审核的信会排进队列，但外发开关关着，worker 会把它们标为「已拦截」，不会发出去。**
+
+## 第二阶段：试发（甲方确认日期后）
+
+14. **模板审定**：审定人在「获客 → 开发信模板」看过五封信、审定并启用（待甲方答复的两处：折叠桌是否自产、"除金工外每道工序全检"能否对外）。
+15. **发信域名 DNS**：在域名后台加 SPF、DKIM、DMARC；`python manage.py outreach_preflight --dkim-selector <选择器>` 通过。
+16. **打开邮箱**：每个要用的邮箱在「发信设置」里打开发信和收信，第一周每天上限 20。**旧 CRM 停掉这个邮箱自动发信的当天再开**，避免两边同时发。试运行开始当天再导一次禁止发送名单（第 11 步）。
+17. **打开外发**：`OUTREACH_SEND_ENABLED=True`，重启 backend 和 outreach-worker。
+18. **试运行中**：每天开工前跑一次 `outreach_preflight`；看「发信设置」最近 14 天统计。退信率高或收到投诉，邮箱会自动暂停，排队的信保留，查明原因后点「恢复」。
+19. **回退**：`OUTREACH_SEND_ENABLED=False`，重启 backend 和 outreach-worker。排队的信会被拦截，不会发出。
+
+## 费用参考（OpenAI，按本机实测）
+
+| 动作 | 大约花费 |
+|---|---|
+| 全球猎手搜索一次 | $0.10–0.50 |
+| 官网核验一家 | 几美分 |
+| 生成一组开发信（含 AI 检查） | 约 $0.05 |
+| 回信草稿 | 约 $0.015 |
+| AI 找关键人 | 约 $0.16 |
+| 每周简报 | 约 $0.01 |
+| 业务助手联网背调 | 约 $0.25 |
+
+每天、每月上限在「AI 模型设置」和「全球猎手 → 渠道」里设。

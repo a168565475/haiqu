@@ -8,10 +8,10 @@ import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import OutsourcingPrintDocument from './OutsourcingPrintDocument.vue'
 import type { UnifiedOutsourcingOrder } from '@/types/unifiedOutsourcing'
 import type { OutsourcingPrintDocumentData, OutsourcingPrintKind } from '@/types/outsourcingPrint'
-import { buildRegularPrintDocument, buildSewingGroupPrintDocument, buildTubePrintDocument } from '@/utils/outsourcingPrint'
+import { buildRegularPrintDocument, buildSewingGroupPrintDocument, buildTubePrintDocument, isTubeSprayOrder } from '@/utils/outsourcingPrint'
 
 const props = defineProps<{
-  record: UnifiedOutsourcingOrder
+  record: Pick<UnifiedOutsourcingOrder, 'id' | 'record_type' | 'detail_access'>
   kind: OutsourcingPrintKind
   warehouse?: boolean
   previewOnly?: boolean
@@ -76,7 +76,7 @@ async function load(): Promise<void> {
     if (props.record.record_type === 'TUBE') {
       const detail = props.warehouse ? await fetchTubeOrder(props.record.id, true) : await fetchTubeOrder(props.record.id)
       if (!active) return
-      if (props.kind === 'spray' && (detail.category === 'cutting' || !['RAW_PIPE', 'PUBLIC_SEMI', 'METAL'].includes(detail.source_kind))) {
+      if (props.kind === 'spray' && !isTubeSprayOrder(detail)) {
         error.value = '管材喷塑打印仅支持管材喷塑单。'
         return
       }
@@ -114,7 +114,7 @@ onDeactivated(close)
       <ElAlert :title="error" type="error" :closable="false" show-icon />
       <ElButton v-if="!printDocument" data-testid="print-retry" :disabled="loading" @click="load">重新读取</ElButton>
     </div>
-    <div v-if="printDocument" class="outsourcing-print-paper"><OutsourcingPrintDocument :document="printDocument" /></div>
+    <div v-if="printDocument" class="outsourcing-print-paper" :class="{ 'outsourcing-print-paper--spray': kind === 'spray' }"><OutsourcingPrintDocument :document="printDocument" /></div>
     <template #footer>
       <span class="outsourcing-print-hint">A4 纵向 · 每次一份</span>
       <ElButton @click="close">关闭</ElButton>
@@ -128,6 +128,7 @@ onDeactivated(close)
 .outsourcing-print-overlay {
   .app-window-dialog__body { background: #e8e8e8; overflow: auto; }
   .outsourcing-print-paper { box-sizing: border-box; width: 210mm; min-height: 297mm; margin: 0 auto; padding: 23mm 16mm 15mm; background: #fff; }
+  .outsourcing-print-paper--spray { padding: 52pt 50.5pt 45pt; }
   .outsourcing-print-error { display: grid; gap: 12px; margin-bottom: 12px; }
   .outsourcing-print-hint { margin-right: auto; font-size: 12px; color: var(--erp-color-text-secondary); }
 }
@@ -135,6 +136,7 @@ onDeactivated(close)
   html:has(.outsourcing-print-overlay .outsourcing-print-document) { height: auto !important; overflow: visible !important; background: #fff !important; }
   body:has(.outsourcing-print-overlay .outsourcing-print-document) {
     page: outsourcing-document;
+    &:has(.outsourcing-print-document--spray) { page: outsourcing-spray; }
     height: auto !important; min-height: 0 !important; overflow: visible !important; margin: 0 !important; padding: 0 !important; background: #fff !important;
     > :not(.outsourcing-print-overlay) { display: none !important; }
     .outsourcing-print-overlay, .outsourcing-print-overlay .app-window-dialog, .outsourcing-print-overlay .app-window-dialog__body, .outsourcing-print-paper {

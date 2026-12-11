@@ -118,8 +118,30 @@ describe('进行中排产编辑回填', () => {
     await flushPromises()
     expect(api.create).toHaveBeenCalledWith({ schedules: [{
       production_task_id: 'task-1', source_revision_hash: task.source_revision_hash,
-      client_request_id: expect.any(String), items: [{ ...savedItems()[0], planned_quantity: 100, craft_ids: ['metal'] }],
+      planned_start_date: '2026-10-20', planned_end_date: '2026-11-02', client_request_id: expect.any(String), items: [{ ...savedItems()[0], planned_quantity: 100, craft_ids: ['metal'] }],
     }] })
+  })
+
+  it('批量生成时每张任务使用自己填写的开工和完工日期', async () => {
+    delete api.routeParams.scheduleId
+    const first = source()
+    first.products = [product('a', 1, 10)]
+    const second = { ...source(), id: 'task-2', task_number: 'HT-002', products: [product('b', 1, 20)] }
+    const wrapper = await render()
+    wrapper.findComponent(ProductionTaskSelectDialog).vm.$emit('select', [first, second])
+    await flushPromises()
+    const groups = wrapper.findAll('.task-plan-dates')
+    expect(groups.map(group => group.attributes('aria-label'))).toEqual(['HT-001', 'HT-002'])
+    groups[1]!.findAllComponents(ElDatePicker)[0]!.vm.$emit('update:modelValue', '2026-10-25')
+    groups[1]!.findAllComponents(ElDatePicker)[1]!.vm.$emit('update:modelValue', '2026-11-04')
+    wrapper.findComponent(BatchScheduleFillDialog).vm.$emit('apply', { ...savedItems()[0], internal_craft_ids: ['metal'] })
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text().startsWith('批量生成排产'))!.trigger('click')
+    await flushPromises()
+    expect(api.create.mock.calls[0]?.[0].schedules).toMatchObject([
+      { production_task_id: 'task-1', planned_start_date: '2026-10-20', planned_end_date: '2026-11-02' },
+      { production_task_id: 'task-2', planned_start_date: '2026-10-25', planned_end_date: '2026-11-04' },
+    ])
   })
 
   it('编辑保留原计划勾选，并允许勾选后续已确认产品补排', async () => {
@@ -135,7 +157,7 @@ describe('进行中排产编辑回填', () => {
     await flushPromises()
     await wrapper.findAll('button').find(button => button.text() === '保存排产')!.trigger('click')
     await flushPromises()
-    expect(api.update).toHaveBeenCalledWith('schedule-1', { source_revision_hash: 'current-in-production-revision', items: [saved,
+    expect(api.update).toHaveBeenCalledWith('schedule-1', { source_revision_hash: 'current-in-production-revision', planned_start_date: '2026-10-20', planned_end_date: '2026-11-02', items: [saved,
       { ...saved, product_line_id: 'line-2', planned_quantity: 60 }],
     }, '"schedule-v3"')
   })
@@ -174,6 +196,7 @@ describe('进行中排产编辑回填', () => {
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
     expect(wrapper.findAllComponents(ElInputNumber).map(input => input.props('modelValue'))).toEqual([80, 30])
     expect(wrapper.findAllComponents(ElDatePicker).map(input => input.props('modelValue'))).toEqual([
+      '2026-10-20', '2026-11-02',
       '2026-10-21', '2026-10-24', '2026-10-27', '2026-11-01',
       '2026-10-22', '2026-10-25', '2026-10-28', '2026-11-02',
     ])
@@ -186,7 +209,7 @@ describe('进行中排产编辑回填', () => {
     await flushPromises()
 
     expect(api.update).toHaveBeenCalledWith('schedule-1', {
-      source_revision_hash: 'current-in-production-revision', items: savedItems(),
+      source_revision_hash: 'current-in-production-revision', planned_start_date: '2026-10-20', planned_end_date: '2026-11-02', items: savedItems(),
     }, '"schedule-v3"')
     expect(api.create).not.toHaveBeenCalled()
     expect(api.replace).toHaveBeenCalledWith('/workshop/scheduling/schedule-1')

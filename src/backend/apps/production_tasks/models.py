@@ -10,7 +10,7 @@ from apps.core.models import ArchivableModel, TimeStampedModel, uppercase_code_v
 
 class ProductionTaskStatus(models.TextChoices):
     DRAFT = "DRAFT", "草稿"
-    PENDING_VALIDATION = "PENDING_VALIDATION", "待校验"
+    PENDING_VALIDATION = "PENDING_VALIDATION", "待检验"
     READY = "READY", "已接单"
     IN_PRODUCTION = "IN_PRODUCTION", "生产中"
     PAUSED = "PAUSED", "已暂停"

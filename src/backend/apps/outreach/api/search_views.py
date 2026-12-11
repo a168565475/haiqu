@@ -1,0 +1,389 @@
+"""客户搜索（M5-T7）：搜索渠道、搜索设置、搜索记录。"""
+import re
+from uuid import uuid4
+
+from urllib.parse import quote
+
+from django.db import transaction
+from django.db.models import Count, Q
+from django.http import HttpResponse
+from drf_spectacular.utils import extend_schema, extend_schema_field
+from rest_framework import serializers, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.response import Response
+
+from apps.core.api.concurrency import etag_for_instance, require_matching_etag
+from apps.organizations.models import Employee, EmployeeStatus
+
+from .. import finders, search
+from ..countries import country_code
+from ..models import (
+    ChannelKind, LeadGrade, SearchCandidate, SearchChannel, SearchRun, SearchRunStatus, SearchSettings,
+)
+from .views import PERMISSIONS, choices, outreach_owner_options
+
+MAX_WORDS = 50
+DOMAIN_RULE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
+
+
+def _clean_words(values, field, *, max_length=100):
+    cleaned = []
+    for value in values:
+        value = " ".join(str(value).split())
+        if not value:
+            continue
+        if len(value) > max_length:
+            raise ValidationError({field: [f"「{value[:20]}…」太长了。"]})
+        if value.lower() not in {item.lower() for item in cleaned}:
+            cleaned.append(value)
+    if len(cleaned) > MAX_WORDS:
+        raise ValidationError({field: [f"最多 {MAX_WORDS} 个。"]})
+    return cleaned
+
+
+class SearchSettingsSerializer(serializers.ModelSerializer):
+    owner_id = serializers.UUIDField(source="owner_employee_id", allow_null=True, required=False)
+    markets = serializers.ListField(child=serializers.CharField(), required=False)
+    products = serializers.ListField(child=serializers.CharField(), required=False)
+    buyer_types = serializers.ListField(child=serializers.CharField(), required=False)
+    exclude_domains = serializers.ListField(child=serializers.CharField(), required=False)
+
+    class Meta:
+        model = SearchSettings
+        fields = ["markets", "products", "buyer_types", "exclude_domains", "companies_per_search", "auto_enabled",
+                  "auto_searches_per_day", "repeat_after_days", "owner_id", "updated_at"]
+        read_only_fields = ["updated_at"]
+
+    def validate_markets(self, value):
+        codes = []
+        for raw in value:
+            code = country_code(raw)
+            if not code:
+                raise ValidationError(f"国家认不出：{raw}")
+            if code not in codes:
+                codes.append(code)
+        return codes
+
+    def validate_products(self, value):
+        return _clean_words(value, "products")
+
+    def validate_buyer_types(self, value):
+        return _clean_words(value, "buyer_types")
+
+    def validate_exclude_domains(self, value):
+        rules = []
+        for raw in value:
+            rule = str(raw).strip().lower().removeprefix("https://").removeprefix("http://").removeprefix("www.").rstrip("/")
+            if not rule:
+                continue
+            if not DOMAIN_RULE.match(rule):
+                raise ValidationError(f"「{raw}」不是域名或名字（例如 decathlon 或 argos.co.uk）。")
+            if rule not in rules:
+                rules.append(rule)
+        if len(rules) > 300:
+            raise ValidationError("最多 300 条。")
+        return rules
+
+    def validate_owner_id(self, value):
+        if value and not Employee.objects.filter(pk=value, status=EmployeeStatus.ACTIVE).exists():
+            raise ValidationError("找不到这个员工，或已停用。")
+        return value
+
+
+class SearchChannelSerializer(serializers.ModelSerializer):
+    kind_label = serializers.CharField(source="get_kind_display", read_only=True)
+    automated = serializers.SerializerMethodField()
+    state = serializers.SerializerMethodField()
+    state_reason = serializers.SerializerMethodField()
+    usage = serializers.SerializerMethodField()
+    companies = serializers.IntegerField(source="company_total", read_only=True, default=0)
+    companies_good = serializers.IntegerField(source="company_good", read_only=True, default=0)
+    version = serializers.SerializerMethodField()
+    credential_fields = serializers.SerializerMethodField()
+    has_credentials = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SearchChannel
+        fields = ["id", "code", "name", "kind", "kind_label", "url", "is_builtin", "is_enabled", "automated", "daily_limit",
+                  "monthly_limit", "price_per_1k", "paused_at", "pause_reason", "last_ok_at", "last_error", "state",
+                  "state_reason", "usage", "companies", "companies_good", "version", "credential_fields", "has_credentials"]
+
+    def _state(self, obj):
+        if not hasattr(obj, "_state_cache"):
+            obj._usage_cache = search.usage(obj)
+            obj._state_cache = search.channel_state(obj, used=obj._usage_cache)
+        return obj._state_cache
+
+    def get_automated(self, obj) -> bool:
+        return obj.code in search.AUTOMATED or obj.code in finders.FINDERS
+
+    def get_credential_fields(self, obj) -> list[str]:
+        return finders.CREDENTIAL_FIELDS.get(obj.code, [])
+
+    def get_has_credentials(self, obj) -> bool:
+        return obj.code in finders.FINDERS and finders.has_credentials(obj)
+
+    def get_state(self, obj) -> str:
+        return self._state(obj)[0]
+
+    def get_state_reason(self, obj) -> str:
+        return self._state(obj)[1]
+
+    @extend_schema_field(serializers.DictField())
+    def get_usage(self, obj):
+        self._state(obj)
+        used = obj._usage_cache
+        cost = used["month_cost_usd"]
+        return {"today": used["today"], "month": used["month"], "month_cost_usd": str(cost) if cost is not None else None,
+                "month_credits": used.get("month_credits")}
+
+    def get_version(self, obj) -> str:
+        return etag_for_instance(obj)
+
+
+class ChannelUpdateSerializer(serializers.Serializer):
+    name = serializers.CharField(required=False, max_length=100)
+    url = serializers.URLField(required=False, allow_blank=True, max_length=500)
+    is_enabled = serializers.BooleanField(required=False)
+    daily_limit = serializers.IntegerField(required=False, min_value=0, max_value=100000)
+    monthly_limit = serializers.IntegerField(required=False, min_value=0, max_value=1000000)
+    price_per_1k = serializers.DecimalField(required=False, allow_null=True, max_digits=10, decimal_places=2, min_value=0)
+    resume = serializers.BooleanField(required=False)
+    credentials = serializers.DictField(child=serializers.CharField(max_length=500, allow_blank=True, trim_whitespace=True),
+                                       required=False, write_only=True)
+
+
+class ChannelCreateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100)
+    kind = serializers.ChoiceField(choices=[ChannelKind.IMPORT, ChannelKind.MANUAL, ChannelKind.EMAIL_FINDER])
+    url = serializers.URLField(required=False, allow_blank=True, max_length=500)
+
+
+class SearchRunSerializer(serializers.ModelSerializer):
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    trigger_label = serializers.CharField(source="get_trigger_display", read_only=True)
+    requested_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SearchRun
+        fields = ["id", "kind", "seeds", "dimensions", "status", "status_label", "trigger", "trigger_label", "market",
+                  "product", "buyer_type",
+                  "requested_by_name", "created_at", "started_at", "finished_at", "search_calls", "cost_usd", "counts",
+                  "error", "notes"]
+
+    def get_requested_by_name(self, obj) -> str:
+        return getattr(obj.requested_by_employee, "display_name", "") or ""
+
+
+class SearchCandidateSerializer(serializers.ModelSerializer):
+    result_label = serializers.CharField(source="get_result_display", read_only=True)
+    company_grade = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SearchCandidate
+        fields = ["id", "name", "website", "domain", "country_code", "company_type", "products", "public_email", "reason",
+                  "result", "result_label", "company_id", "company_grade"]
+
+    def get_company_grade(self, obj) -> str:
+        return obj.company.get_grade_display() if obj.company_id and obj.company.grade else ""
+
+
+class SearchRunDetailSerializer(SearchRunSerializer):
+    candidates = SearchCandidateSerializer(many=True, read_only=True)
+
+    class Meta(SearchRunSerializer.Meta):
+        fields = SearchRunSerializer.Meta.fields + ["candidates"]
+
+
+class SearchRunCreateSerializer(serializers.Serializer):
+    market = serializers.CharField(max_length=60)
+    product = serializers.CharField(max_length=100)
+    buyer_type = serializers.CharField(max_length=100, required=False, allow_blank=True)
+
+
+class LookalikeCreateSerializer(serializers.Serializer):
+    seed_ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=search.MAX_SEEDS)
+    market = serializers.CharField(max_length=60, required=False, allow_blank=True)
+    dimensions = serializers.ListField(child=serializers.ChoiceField(choices=list(search.LOOKALIKE_DIMENSIONS)),
+                                       required=False)
+
+
+class SearchViewSet(viewsets.GenericViewSet):
+    """客户搜索：渠道（启用、上限、测试、暂停 / 恢复）、搜索设置、手动搜索、搜索记录。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {
+        "list": "outreach.view_searchsettings",
+        "retrieve_run": "outreach.view_searchsettings",
+        "download_run": "outreach.view_searchsettings",
+        "create_lookalike": "outreach.add_searchrun",
+        "update_settings": "outreach.change_searchsettings",
+        "create_channel": "outreach.change_searchsettings",
+        "update_channel": "outreach.change_searchsettings",
+        "delete_channel": "outreach.change_searchsettings",
+        "test_channel": "outreach.change_searchsettings",
+        "create_run": "outreach.add_searchrun",
+    }
+    queryset = SearchSettings.objects.none()
+    serializer_class = SearchSettingsSerializer
+
+    def _channels(self):
+        return SearchChannel.objects.annotate(
+            company_total=Count("companies", filter=Q(companies__archived_at__isnull=True), distinct=True),
+            company_good=Count("companies", filter=Q(companies__archived_at__isnull=True,
+                                                     companies__grade__in=[LeadGrade.A, LeadGrade.B]), distinct=True),
+        ).order_by("sort_order", "name")
+
+    def _page(self):
+        config = SearchSettings.load()
+        runs = SearchRun.objects.select_related("requested_by_employee")[:50]
+        data = {
+            "settings": SearchSettingsSerializer(config).data,
+            "channels": SearchChannelSerializer(self._channels(), many=True).data,
+            "runs": SearchRunSerializer(runs, many=True).data,
+            "next_auto": dict(zip(["market", "product", "buyer_type"], search.next_combo(config) or ())),
+            "options": {"kinds": choices(ChannelKind), "owners": outreach_owner_options(),
+                        "run_statuses": choices(SearchRunStatus),
+                        "lookalike_dimensions": [{"value": key, "label": label}
+                                                 for key, (label, _) in search.LOOKALIKE_DIMENSIONS.items()],
+                        "lookalike_default": search.DEFAULT_DIMENSIONS},
+        }
+        response = Response({"data": data})
+        response["ETag"] = etag_for_instance(config)
+        return response
+
+    def _channel(self, channel_id):
+        channel = SearchChannel.objects.filter(pk=channel_id).first()
+        if channel is None:
+            raise NotFound()
+        return channel
+
+    def list(self, request):
+        return self._page()
+
+    @extend_schema(request=SearchSettingsSerializer)
+    @action(detail=False, methods=["patch"], url_path="settings")
+    def update_settings(self, request):
+        config = SearchSettings.load()
+        require_matching_etag(request, config)
+        serializer = SearchSettingsSerializer(config, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        serializer.save(updated_by_employee=request.employee)
+        return self._page()
+
+    @extend_schema(request=ChannelCreateSerializer)
+    @action(detail=False, methods=["post"], url_path="channels")
+    def create_channel(self, request):
+        serializer = ChannelCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if SearchChannel.objects.filter(name=data["name"].strip()).exists():
+            raise ValidationError({"name": ["已经有同名的渠道。"]})
+        SearchChannel.objects.create(code=f"custom-{uuid4().hex[:10]}", name=data["name"].strip(), kind=data["kind"],
+                                     url=data.get("url", ""), is_enabled=True, sort_order=200)
+        response = self._page()
+        response.status_code = status.HTTP_201_CREATED
+        return response
+
+    @extend_schema(request=ChannelUpdateSerializer)
+    @action(detail=False, methods=["patch", "delete"], url_path=r"channels/(?P<channel_id>[0-9a-fA-F-]{36})")
+    def update_channel(self, request, channel_id=None):
+        if request.method == "DELETE":
+            return self.delete_channel(request, channel_id)
+        channel = self._channel(channel_id)
+        require_matching_etag(request, channel)
+        serializer = ChannelUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        if not data and "credentials" not in request.data:
+            raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        if "name" in data and channel.is_builtin:
+            raise ValidationError({"name": ["内置渠道不能改名。"]})
+        if channel.code in search.AUTOMATED and "url" in data:
+            raise ValidationError({"url": ["自动渠道的网址不能改。"]})
+        credentials = data.pop("credentials", None)
+        if credentials is not None and channel.code not in finders.FINDERS:
+            raise ValidationError({"credentials": ["这个渠道不用填密钥。"]})
+        if data.get("is_enabled") and channel.code in finders.FINDERS and credentials is None \
+                and not finders.has_credentials(channel):
+            raise ValidationError({"is_enabled": ["还不能启用：先填 API 密钥。"]})
+        if data.get("is_enabled") and channel.code in search.AUTOMATED:
+            ready, reason = search._ai_ready()
+            if not ready:
+                raise ValidationError({"is_enabled": [f"还不能启用：{reason}。"]})
+        with transaction.atomic():
+            channel = SearchChannel.objects.select_for_update().get(pk=channel.pk)
+            if data.pop("resume", False):
+                channel.paused_at, channel.pause_reason = None, ""
+            if credentials is not None:
+                finders.set_credentials(channel, credentials)
+                if not data and not channel.is_enabled:
+                    channel.is_enabled = True
+            for field, value in data.items():
+                setattr(channel, field, value.strip() if isinstance(value, str) else value)
+            channel.save()
+        return self._page()
+
+    def delete_channel(self, request, channel_id=None):
+        channel = self._channel(channel_id)
+        if channel.is_builtin:
+            raise ValidationError({"detail": ["内置渠道不能删，可以停用。"]})
+        if channel.companies.exists() or channel.runs.exists():
+            raise ValidationError({"detail": ["已经有公司来自这个渠道，只能停用。"]})
+        channel.delete()
+        return self._page()
+
+    @extend_schema(request=None)
+    @action(detail=False, methods=["post"], url_path=r"channels/(?P<channel_id>[0-9a-fA-F-]{36})/test")
+    def test_channel(self, request, channel_id=None):
+        ok, message = search.test_channel(self._channel(channel_id))
+        return Response({"ok": ok, "message": message[:500]})
+
+    @extend_schema(request=SearchRunCreateSerializer)
+    @action(detail=False, methods=["post"], url_path="runs")
+    def create_run(self, request):
+        serializer = SearchRunCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        self._check_queue(request)
+        run = search.queue_search(market=data["market"], product=data["product"], buyer_type=data.get("buyer_type", ""),
+                                  employee=request.employee)
+        return Response({"data": SearchRunSerializer(run).data}, status=status.HTTP_201_CREATED)
+
+    def _check_queue(self, request):
+        if SearchRun.objects.filter(status__in=search.OPEN_STATUSES, requested_by_employee=request.employee).count() >= 5:
+            raise ValidationError({"detail": ["你已经有 5 次搜索在排队，等搜完再加。"]})
+
+    @extend_schema(request=LookalikeCreateSerializer)
+    @action(detail=False, methods=["post"], url_path="lookalike")
+    def create_lookalike(self, request):
+        serializer = LookalikeCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        self._check_queue(request)
+        run = search.queue_lookalike(seed_ids=data["seed_ids"], market=data.get("market", ""),
+                                     dimensions=data.get("dimensions"), employee=request.employee)
+        return Response({"data": SearchRunSerializer(run).data}, status=status.HTTP_201_CREATED)
+
+    @extend_schema(responses={(200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"): bytes})
+    @action(detail=False, methods=["get"], url_path=r"runs/(?P<run_id>[0-9a-fA-F-]{36})/download")
+    def download_run(self, request, run_id=None):
+        run = SearchRun.objects.filter(pk=run_id).first()
+        if run is None:
+            raise NotFound()
+        response = HttpResponse(search.export_run(run),
+                                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        name = f"搜索结果 {search.run_title(run)} {run.created_at:%Y-%m-%d}.xlsx"[:150]
+        response["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(name)}"
+        return response
+
+    @action(detail=False, methods=["get"], url_path=r"runs/(?P<run_id>[0-9a-fA-F-]{36})")
+    def retrieve_run(self, request, run_id=None):
+        run = SearchRun.objects.select_related("requested_by_employee").prefetch_related("candidates__company") \
+            .filter(pk=run_id).first()
+        if run is None:
+            raise NotFound()
+        return Response({"data": SearchRunDetailSerializer(run).data})

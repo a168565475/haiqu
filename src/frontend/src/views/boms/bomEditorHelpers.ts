@@ -5,9 +5,11 @@ import type {
   BomSection,
   BomSectionInput,
   BomSectionType,
+  TaskPipeAllowance,
 } from '@/types/bom'
 import { componentMaterialValue } from '@/utils/bomComposition'
 import { pipePlan, pipePlanForBomLine } from '@/utils/materialFlow'
+import { pipePurchaseIdentity } from './pipePurchaseIdentity'
 
 export interface FixedSectionDefinition {
   title: string
@@ -365,9 +367,35 @@ export function manualTubeMetricError(line: BomLineInput): string {
   return ''
 }
 
-export function tubeCalculations(line: BomLineInput, bom: BomDetail | null): Record<TubeCalculationKey, string> {
+function orderPipeBasis(line: BomLineInput, bom: BomDetail, rows: BomLineInput[]): TaskPipeAllowance | undefined {
+  const order = bom.pipe_allowance_order
+  const selection = line.material_selection ?? line.material_selection_snapshot
+  if (!order || order.product_count < 2 || line.purchase_allowance_mode !== 'AUTO' || line.purchase_required === false
+    || selection?.scope === 'SPRAY' || selection?.processing_state === 'PROCESSED') return undefined
+  if (order.position < order.product_count) return { deferred: true }
+  const key = JSON.stringify(pipePurchaseIdentity(line))
+  const matches = key === 'null' ? [line] : rows.filter(row => JSON.stringify(pipePurchaseIdentity(row)) === key)
+  if (matches.find(row => row.purchase_allowance_mode === 'AUTO') !== line) return { deferred: true }
+  const previous = bom.previous_pipe_purchases?.find(item => JSON.stringify(item.identity) === key)
+  let base = previous?.base_bars ?? 0
+  let credited = previous?.added_bars ?? 0
+  const quantity = String(bom.order_quantity)
+  for (const row of matches) {
+    const saved = row.id ? bom.sections.flatMap(section => section.lines).find(item => item.id === row.id) : undefined
+    const plan = pipePlanForBomLine(row, quantity, saved)
+    const roots = plan?.base_purchase_bar_count ?? pipePlan(row.length_value || '', row.unit_consumption || '', row.tube_cut_piece_count || '', quantity)?.branch_count
+    if (!plan || !roots) return { pending: true }
+    base += Number(roots)
+    if (row.purchase_allowance_mode !== 'AUTO') credited += Math.max(0, Number(plan.branch_count) - Number(roots))
+  }
+  return { base_bars: base, credited_bars: credited, pending: previous?.incomplete ?? false }
+}
+
+export function tubeCalculations(line: BomLineInput, bom: BomDetail | null, rows: BomLineInput[] = [line]): Record<TubeCalculationKey, string> {
   const savedLine = line.id ? bom?.sections.flatMap(section => section.lines).find(saved => saved.id === line.id) : undefined
-  const plan = pipePlanForBomLine(line, String(bom?.order_quantity || ''), savedLine)
+  const basis = bom && bom.status !== 'VERIFIED' && bom.pipe_allowance_order ? orderPipeBasis(line, bom, rows) ?? null : savedLine?.task_pipe_allowance
+  const plan = pipePlanForBomLine(line, String(bom?.order_quantity || ''), savedLine, basis)
+  const purchase = basis?.pending ? null : plan
   const basePlan = pipePlan(line.length_value || '', line.unit_consumption || '', line.tube_cut_piece_count || '', String(bom?.order_quantity || ''))
   const baseRoots = plan?.base_purchase_bar_count ?? basePlan?.branch_count
   const allowanceRoots = plan?.purchase_allowance_bar_count ?? (plan && baseRoots ? String(BigInt(plan.branch_count) - BigInt(baseRoots)) : undefined)
@@ -381,13 +409,13 @@ export function tubeCalculations(line: BomLineInput, bom: BomDetail | null): Rec
   const unitWeight = line.manual_tube_metrics ? line.purchase_unit_weight_kg : metrics?.purchase_unit_weight_kg ?? (unchanged && savedLine.raw_values?.tube_formula_snapshot ? savedLine.purchase_unit_weight_kg : '')
   return {
     total_consumption: plan?.total_consumption || '—', tube_cut_length_m: plan?.tube_cut_length_m || '—',
-    branch_count: plan?.branch_count || '—', suggested_purchase_meters: plan?.suggested_purchase_meters || '—',
+    branch_count: purchase?.branch_count || '—', suggested_purchase_meters: purchase?.suggested_purchase_meters || '—',
     base_purchase_bar_count: plan && baseRoots ? baseRoots : '—',
-    purchase_allowance_bar_count: allowanceRoots ?? '—',
-    purchase_allowance_rule: plan?.purchase_allowance_rule || '',
+    purchase_allowance_bar_count: basis?.pending ? '待补' : allowanceRoots ?? '—',
+    purchase_allowance_rule: purchase?.purchase_allowance_rule || '',
     long_material_unit_weight_kg: longWeight || '—',
     tube_unit_weight_kg: unitWeight || '—',
-    long_material_total_weight_kg: calculationText(plan && longWeight ? Number(plan.branch_count) * Number(longWeight) : null),
-    suggested_purchase_weight_kg: calculationText(plan && longWeight ? Number(plan.branch_count) * Number(longWeight) : null),
+    long_material_total_weight_kg: calculationText(purchase && longWeight ? Number(purchase.branch_count) * Number(longWeight) : null),
+    suggested_purchase_weight_kg: calculationText(purchase && longWeight ? Number(purchase.branch_count) * Number(longWeight) : null),
   }
 }

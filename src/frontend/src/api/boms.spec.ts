@@ -48,6 +48,20 @@ describe('BOM API', () => {
     mockedDelete.mockReset()
   })
 
+  it('未动过的管材默认值交给 ERP 保存时再核，员工主动选择的自动或不加均照传', async () => {
+    mockedPatch.mockResolvedValueOnce({ data: { data: {} }, headers: { etag: 'v2' } })
+    const lines = [false, true].map(selected => ({ ...blankLine('根'), purchase_allowance_mode: 'MANUAL' as const,
+      purchase_allowance_rule: 'NONE' as const, purchase_allowance_user_selected: selected }))
+    await saveBomDraft('bom-1', [{ title: '管材类', section_type: 'PROFILE', lines: [
+      ...lines, { ...blankLine('根'), purchase_allowance_mode: 'AUTO', purchase_allowance_user_selected: true }] }], 'v1')
+    const rows = (mockedPatch.mock.calls[0]![1] as { sections: { lines: Record<string, unknown>[] }[] }).sections[0]!.lines
+    expect(rows[0]).not.toHaveProperty('purchase_allowance_mode')
+    expect(rows[0]).not.toHaveProperty('purchase_allowance_rule')
+    expect(rows[1]).toMatchObject({ purchase_allowance_mode: 'MANUAL', purchase_allowance_rule: 'NONE' })
+    expect(rows[2]).toMatchObject({ purchase_allowance_mode: 'AUTO' })
+    for (const row of rows) expect(row).not.toHaveProperty('purchase_allowance_user_selected')
+  })
+
   it('五金预览只请求单重，保存剔除只读快照和本地状态', async () => {
     const input = { kind: 'PLAIN_WASHER' as const, material: '钢', specification: 'GB/T 97.1-2002 M6' }
     const result = { unit_material_weight_kg: '0.00102', unit_weight_g: '1.02', calculation_snapshot: { version: '1' } }

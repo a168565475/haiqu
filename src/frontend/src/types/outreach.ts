@@ -1,0 +1,995 @@
+import type { PageMeta } from '@/types/customer'
+
+export interface OutreachChoice {
+  value: string
+  label: string
+}
+
+export interface OutreachContact {
+  id: string
+  full_name: string
+  title: string
+  email: string
+  email_status: string
+  email_status_label: string
+  phone: string
+  linkedin_url: string
+  is_decision_maker: boolean
+  language_code: string
+  sequence: ContactSequence | null
+  email_check_detail: string
+  is_generic_email: boolean
+  email_checked_at: string | null
+  generate_status: string
+  generate_error: string
+}
+
+export interface LeadCompany {
+  id: string
+  name: string
+  website_url: string
+  website_domain: string
+  country_code: string
+  company_type: string
+  company_type_label: string
+  grade: string
+  grade_label: string
+  status: string
+  status_label: string
+  owner: { id: string; display_name: string } | null
+  contact_count: number
+  created_at: string
+  grade_source: string
+  score: number | null
+  score_max: number | null
+  verify_status: string
+  verify_status_label: string
+  verify_error: string
+  verified_at: string | null
+  import_batch_id: string | null
+  import_file_name: string
+  source_channel_name: string
+}
+
+export interface VerifyPage {
+  ref: string
+  url: string
+  title: string
+  evidence_id: string
+}
+
+export interface VerifyResult {
+  method?: string
+  suggested_grade?: string
+  reason_zh?: string
+  website_matches_company?: string
+  sells_outdoor_furniture?: string
+  scale_signals?: string[]
+  evidence_ids?: string[]
+  pages?: VerifyPage[]
+  fetch_error?: string
+  fetch_error_text?: string
+  score?: CompanyScore
+}
+
+export interface CompanyScoreDim {
+  key: string
+  label: string
+  weight: number
+  points: number | null
+  reason: string
+  evidence_ids: string[]
+}
+
+export interface CompanyScore {
+  total: number
+  assessed_max: number
+  band: string
+  dims: CompanyScoreDim[]
+}
+
+export interface LeadCompanyDetail extends LeadCompany {
+  grade_reason: string
+  notes: string
+  contacts: OutreachContact[]
+  updated_at: string
+  verify_result: VerifyResult
+  product_categories: string[]
+  social_links: Partial<Record<'linkedin' | 'facebook' | 'instagram', { url: string; source: string }>>
+}
+
+export interface LeadCompanyInput {
+  name: string
+  website_url?: string
+  country_code?: string
+  company_type?: string
+  notes?: string
+  contact?: { full_name?: string; title?: string; email?: string }
+}
+
+export interface LeadCompanyOptions {
+  company_types: OutreachChoice[]
+  grades: OutreachChoice[]
+  statuses: OutreachChoice[]
+  verify_statuses: OutreachChoice[]
+  owners: OutreachChoice[]
+  source_channels: OutreachChoice[]
+  contact_finders: { code: string; name: string }[]
+}
+
+export interface Suppression {
+  id: string
+  email: string
+  domain: string
+  reason: string
+  reason_label: string
+  detail: string
+  source_system: string
+  created_at: string
+}
+
+export interface SuppressionInput {
+  email?: string
+  domain?: string
+  detail?: string
+}
+
+export interface OutboundMessage {
+  id: string
+  from_address: string
+  to_address: string
+  subject: string
+  status: string
+  status_label: string
+  scheduled_at: string | null
+  sent_at: string | null
+  error_code: string
+  created_at: string
+  open_tracked: boolean
+  opened_at: string | null
+  open_count: number
+}
+
+export interface OutreachQuery {
+  page?: number
+  page_size?: number
+  q?: string
+  [key: string]: string | number | undefined
+}
+
+export interface OutreachPage<T> {
+  data: T[]
+  meta: PageMeta
+}
+
+export interface OutboundMessageDetail extends OutboundMessage {
+  from_name: string
+  reply_to: string
+  recipient_country: string
+  text_body: string
+  html_body: string
+  attempt_count: number
+  error_detail: string
+  message_id: string
+  updated_at: string
+}
+
+export interface Versioned<T> {
+  data: T
+  etag: string | null
+}
+
+export interface SendSettings {
+  daily_limit: number
+  window_start_hour: number
+  window_end_hour: number
+  min_gap_seconds: number
+  max_gap_seconds: number
+  fallback_timezone: string
+  mailbox_daily_cap: number
+  imap_interval_minutes: number
+  track_opens: boolean
+  updated_at: string
+}
+
+export type SendSettingsInput = Partial<Omit<SendSettings, 'updated_at'>>
+
+export type MailSecurity = 'SSL' | 'STARTTLS' | 'NONE'
+
+export interface SendingMailbox {
+  id: string
+  email_address: string
+  display_name: string
+  username: string
+  smtp_host: string
+  smtp_port: number
+  smtp_security: MailSecurity
+  is_active: boolean
+  daily_limit: number
+  sent_today: number
+  version: string
+  use_for_sending: boolean
+  imap_enabled: boolean
+  imap_host: string
+  imap_port: number
+  imap_security: 'SSL' | 'STARTTLS' | 'NONE'
+  imap_checked_at: string | null
+  imap_error_code: string
+  imap_error_detail: string
+  signature: string
+  paused_at: string | null
+  pause_reason: string
+  owner_name: string
+  is_mine: boolean
+}
+
+export interface SendingMailboxCreate {
+  email_address: string
+  display_name: string
+  username: string
+  password: string
+  smtp_host: string
+  smtp_port: number
+  smtp_security: MailSecurity
+  imap_host: string
+  imap_port: number
+  imap_security: MailSecurity
+}
+
+export interface SendingMailboxInput {
+  display_name?: string
+  username?: string
+  password?: string
+  smtp_host?: string
+  smtp_port?: number
+  smtp_security?: MailSecurity
+  is_active?: boolean
+  daily_limit?: number
+  use_for_sending?: boolean
+  imap_enabled?: boolean
+  imap_host?: string
+  imap_port?: number
+  imap_security?: 'SSL' | 'STARTTLS' | 'NONE'
+  signature?: string
+  resume?: boolean
+}
+
+export interface MailboxReceiveTest {
+  ok: boolean
+  error_code: string
+  message: string
+  new_messages: number
+}
+
+export interface InboundMail {
+  id: string
+  inbound_id: string
+  mailbox_address: string
+  from_address: string
+  from_name: string
+  subject: string
+  received_at: string
+  category: string
+  category_label: string
+  classified_by: string
+  classify_reason: string
+  action_taken: string
+  counterpart_email: string
+  company_id: string | null
+  company_name: string
+  contact_id: string | null
+  contact_name: string
+  sequence_id: string | null
+  owner_name: string
+  handled: boolean
+  handled_at: string | null
+  ai_label: string
+  ai_label_text: string
+  ai_summary_zh: string
+}
+
+export interface InboundMailDetail extends InboundMail {
+  text_body: string
+  to_address: string
+  attachment_names: string[]
+  bounce_status: string
+  bounce_diagnostic: string
+  handled_by_name: string
+  outbound_subject: string
+  outbound_sent_at: string | null
+  reply_subject: string
+  reply_body: string
+  reply_check_zh: string[]
+  reply_drafted_at: string | null
+  reply_sent: { status: string; status_label: string; sent_at: string | null; error: string } | null
+  can_reply: boolean
+}
+
+export interface InboundSummary {
+  unhandled: number
+  categories: OutreachChoice[]
+}
+
+export interface SendSettingsPage {
+  settings: SendSettings
+  today: { sent: number; limit: number; remaining: number }
+  queued: number
+  mailboxes: SendingMailbox[]
+  is_admin: boolean
+  stats: SendDailyStat[]
+}
+
+export interface SendDailyStat {
+  date: string
+  mailbox_id: string
+  sent: number
+  bounced: number
+  unsubscribed: number
+  replied: number
+  interested: number
+  complaints: number
+  bounce_rate: number | null
+  reply_rate: number | null
+}
+
+export type LlmProvider = 'openai' | 'fake'
+
+export interface AiSettings {
+  provider: LlmProvider | string
+  provider_source: 'page' | 'env'
+  openai_model: string
+  openai_base_url: string
+  reasoning_effort: string
+  input_price_per_m: number | null
+  output_price_per_m: number | null
+  cached_price_per_m: number | null
+  classify_replies: boolean
+  grading_rules: string
+  default_grading_rules: string
+  env_key_available: boolean
+  updated_at: string | null
+  updated_by_name: string
+}
+
+export interface AiKey {
+  id: string
+  name: string
+  hint: string
+  is_active: boolean
+  priority: number
+  last_used_at: string | null
+  last_error_code: string
+  last_error_at: string | null
+  calls_30d: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number | null
+  balance_usd: number | null
+  balance_recorded_at: string | null
+  spent_since_balance: number | null
+  remaining_usd: number | null
+  version: string
+}
+
+export interface AiUsage { calls: number; failed: number; input_tokens: number; output_tokens: number; cost_usd: number | null }
+
+export interface AiModelOption {
+  id: string
+  name: string
+  input_price_per_m: number
+  cached_price_per_m: number
+  output_price_per_m: number
+}
+
+export interface AiSettingsPage {
+  settings: AiSettings
+  keys: AiKey[]
+  reasoning_choices: string[]
+  models: AiModelOption[]
+  usage_today: AiUsage
+  usage_30d: AiUsage
+}
+
+export interface AiSettingsInput {
+  provider?: LlmProvider
+  openai_model?: string
+  openai_base_url?: string
+  reasoning_effort?: string
+  classify_replies?: boolean
+  grading_rules?: string
+}
+
+export interface AiKeyInput {
+  name?: string
+  is_active?: boolean
+  api_key?: string
+  balance_usd?: number | null
+  make_primary?: boolean
+}
+
+export interface AiConnectionTest {
+  ok: boolean
+  models: string[]
+  error_code: string
+  error: string
+  reply: string
+  model: string
+  key_name: string
+  latency_ms: number
+  input_tokens: number
+  output_tokens: number
+}
+
+export type TemplateStatus = 'DRAFT' | 'APPROVED' | 'ACTIVE'
+export type LetterVariantCode = 'STANDARD' | 'EXPLORATORY'
+
+export interface TemplateSetSummary {
+  id: string
+  version: string
+  name: string
+  day_offsets: number[]
+  is_sample: boolean
+  is_active: boolean
+  status: TemplateStatus
+  languages: string[]
+  letter_count: number
+  approved_at: string | null
+  approved_by_name: string
+  updated_at: string
+}
+
+export interface TemplateLetter {
+  id: string
+  step_number: number
+  language_code: string
+  variant: LetterVariantCode
+  subject: string
+  body: string
+  emphasis: string[]
+  placeholders: string[]
+  updated_at: string
+}
+
+export interface TemplateIssue {
+  level: 'error' | 'warning'
+  message: string
+  step_number: number | null
+  language_code: string
+  variant: string
+}
+
+export interface TemplateSetDetail extends TemplateSetSummary {
+  notes: string
+  letters: TemplateLetter[]
+  issues: TemplateIssue[]
+}
+
+export interface TemplatePlaceholder {
+  name: string
+  label: string
+  filled_by: 'ai' | 'system'
+  example: string
+  evidence_required: boolean
+}
+
+export interface TemplateOptions { placeholders: TemplatePlaceholder[]; required_language: string; max_steps: number }
+
+export interface TemplateLetterInput {
+  step_number: number
+  language_code: string
+  variant: LetterVariantCode
+  subject: string
+  body: string
+  emphasis: string[]
+}
+
+// ---- 开发信序列（审核） ----
+export type SequenceStatus = 'DRAFTING' | 'PENDING_REVIEW' | 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'STOPPED' | 'LEGACY_ACTIVE'
+export type LetterVariant = 'STANDARD' | 'EXPLORATORY'
+
+export interface ContactSequence {
+  id: string
+  status: SequenceStatus
+  status_label: string
+  created_at: string
+}
+
+export interface SequenceSummary {
+  id: string
+  company_id: string
+  company_name: string
+  contact_id: string
+  contact_name: string
+  to_email: string
+  language_code: string
+  status: SequenceStatus
+  status_label: string
+  stop_reason: string
+  owner_name: string
+  variant: LetterVariant | ''
+  needs_attention: boolean
+  step_count: number
+  created_at: string
+  started_at: string | null
+}
+
+export interface SequenceDraft {
+  id: string
+  step_number: number
+  day_offset: number
+  subject: string
+  body: string
+  emphasis: string[]
+  subject_zh: string
+  body_zh: string
+  review_status: string
+  scheduled_at: string | null
+  message_id: string | null
+  message_status: string
+  message_status_label: string
+  sent_at: string | null
+}
+
+export type SequenceValueName = 'brand' | 'product_category' | 'buyer_need' | 'custom_paragraph'
+
+export interface SequenceGeneration {
+  values: Record<string, string>
+  values_zh: Record<string, string>
+  evidence_refs: Record<string, string[]>
+  variant: LetterVariant
+  issues: string[]
+  warnings: string[]
+  needs_attention: boolean
+  notes_zh: string
+  template_version: string
+  language: string
+  edited_by_reviewer: string[]
+}
+
+export interface SequenceResearch {
+  summary_zh: string
+  business_type: string
+  products: { name: string; evidence_ids: string[] }[]
+  buyer_needs: { need: string; evidence_ids: string[] }[]
+  brand: { value: string; evidence_ids: string[] } | null
+  notes_zh: string
+  created_at: string
+  model_name: string
+}
+
+export interface SequenceEvidence {
+  ref: string
+  source: string
+  url: string
+  text: string
+}
+
+export interface SequenceDetail extends SequenceSummary {
+  drafts: SequenceDraft[]
+  generation: SequenceGeneration
+  research: SequenceResearch | null
+  evidence: SequenceEvidence[]
+  mailbox: string
+  reply_to: string
+  template_version: string | null
+  reviewed_by_name: string
+  reviewed_at: string | null
+  ai_check: SequenceAiCheck | null
+}
+
+export interface SequenceAiCheck {
+  checked_at: string
+  summary_zh: string
+  problems: { step: number; kind: string; kind_label: string; severity: 'error' | 'warn'; quote: string; problem_zh: string }[]
+}
+
+export type SequenceValuesInput = Partial<Record<SequenceValueName, string>> & { variant?: LetterVariant }
+
+// ---- 名单导入（M5） ----
+export interface ImportRow {
+  index: number
+  company_name: string
+  website: string
+  domain: string
+  country_code: string
+  contact_name: string
+  title: string
+  email: string
+  phone: string
+  notes: string
+  problems: string[]
+  warnings: string[]
+  group: number | null
+}
+
+export interface ImportGroup {
+  index: number
+  company_name: string
+  domain: string
+  country_code: string
+  row_indexes: number[]
+  match_kind: 'NEW' | 'DOMAIN' | 'SUSPECT'
+  match_company_id: string | null
+  match_company_name: string
+  decision: string
+  contacts_new: number
+  contacts_existing: number
+}
+
+export interface ImportCounts {
+  rows: number
+  problem_rows: number
+  warning_rows: number
+  new: number
+  existing: number
+  suspect: number
+  undecided: number
+  skipped: number
+  contacts_new: number
+  contacts_existing: number
+}
+
+export interface ImportBatchSummary {
+  id: string
+  file_name: string
+  status: string
+  status_label: string
+  uploaded_by_name: string
+  owner_id: string | null
+  owner_name: string
+  counts: Partial<ImportCounts>
+  result: Record<string, number>
+  created_at: string
+  imported_at: string | null
+}
+
+export interface ImportBatchDetail extends ImportBatchSummary {
+  headers: string[]
+  mapping: Record<string, number | null>
+  decisions: Record<string, string>
+  analysis: { ready: boolean; missing: string[]; rows: ImportRow[]; groups: ImportGroup[]; counts: Partial<ImportCounts> }
+  fields_info: { value: string; label: string; required: boolean }[]
+  source_channel_id: string | null
+  source_options: OutreachChoice[]
+}
+
+export interface LeadBulkResult {
+  action: string
+  count: number
+  skipped: number
+  message: string
+}
+
+// ── 客户搜索（M5-T7） ──
+
+export type SearchChannelKind = 'AUTO_SEARCH' | 'EMAIL_FINDER' | 'IMPORT' | 'MANUAL'
+export type SearchChannelState = 'READY' | 'DISABLED' | 'PAUSED' | 'NOT_READY' | 'LIMIT' | 'LINK'
+
+export interface SearchChannel {
+  id: string
+  code: string
+  name: string
+  kind: SearchChannelKind
+  kind_label: string
+  url: string
+  is_builtin: boolean
+  is_enabled: boolean
+  automated: boolean
+  daily_limit: number
+  monthly_limit: number
+  price_per_1k: string | null
+  paused_at: string | null
+  pause_reason: string
+  last_ok_at: string | null
+  last_error: string
+  state: SearchChannelState
+  state_reason: string
+  usage: { today: number; month: number; month_cost_usd: string | null; month_credits?: number | null }
+  companies: number
+  companies_good: number
+  version: string
+  credential_fields: string[]
+  has_credentials: boolean
+}
+
+export interface SearchChannelInput {
+  name?: string
+  url?: string
+  is_enabled?: boolean
+  daily_limit?: number
+  monthly_limit?: number
+  price_per_1k?: string | null
+  resume?: boolean
+  credentials?: Record<string, string>
+}
+
+export interface SearchSettings {
+  markets: string[]
+  products: string[]
+  buyer_types: string[]
+  exclude_domains: string[]
+  companies_per_search: number
+  auto_enabled: boolean
+  auto_searches_per_day: number
+  repeat_after_days: number
+  owner_id: string | null
+  updated_at: string
+}
+
+export type SearchSettingsInput = Partial<Omit<SearchSettings, 'updated_at'>>
+
+export interface SearchRunSeed {
+  id: string
+  name: string
+  domain: string
+  country_code: string
+}
+
+export interface SearchRun {
+  id: string
+  kind: 'COMBO' | 'LOOKALIKE'
+  seeds: SearchRunSeed[]
+  dimensions: string[]
+  status: 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED' | 'SKIPPED'
+  status_label: string
+  trigger: 'MANUAL' | 'AUTO'
+  trigger_label: string
+  market: string
+  product: string
+  buyer_type: string
+  requested_by_name: string
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  search_calls: number
+  cost_usd: string | null
+  counts: Partial<Record<'found' | 'CREATED' | 'DUPLICATE' | 'EXCLUDED' | 'UNSOURCED' | 'INVALID' | 'contacts', number>>
+  error: string
+  notes: string
+}
+
+export interface SearchCandidate {
+  id: string
+  name: string
+  website: string
+  domain: string
+  country_code: string
+  company_type: string
+  products: string[]
+  public_email: string
+  reason: string
+  result: 'CREATED' | 'DUPLICATE' | 'EXCLUDED' | 'UNSOURCED' | 'INVALID'
+  result_label: string
+  company_id: string | null
+  company_grade: string
+}
+
+export interface SearchRunDetail extends SearchRun {
+  candidates: SearchCandidate[]
+}
+
+export interface SearchPage {
+  settings: SearchSettings
+  channels: SearchChannel[]
+  runs: SearchRun[]
+  next_auto: { market?: string; product?: string; buyer_type?: string }
+  options: {
+    kinds: OutreachChoice[]
+    owners: OutreachChoice[]
+    run_statuses: OutreachChoice[]
+    lookalike_dimensions: OutreachChoice[]
+    lookalike_default: string[]
+  }
+}
+
+// ── 业务助手（M7-T1） ──
+
+export type AssistantStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED'
+
+export interface AssistantScenario {
+  id: string
+  title: string
+  group: string
+  web: boolean
+  company: boolean
+}
+
+export interface AssistantMeta {
+  scenarios: AssistantScenario[]
+  scenario_groups: string[]
+  method_groups: { code: string; name: string; count: number }[]
+  method_total: number
+}
+
+export interface AssistantMethod {
+  id: string
+  title: string
+  group: string
+  group_name: string
+}
+
+export interface AssistantMethodDetail extends AssistantMethod {
+  content: string
+}
+
+export interface AssistantResult {
+  conclusion: string
+  evidence: { point: string; source: string }[]
+  missing: string[]
+  next_actions: string[]
+  draft: string
+  draft_language: string
+}
+
+export interface AssistantMessage {
+  id: string
+  question: string
+  attachment: string
+  use_web: boolean
+  status: AssistantStatus
+  status_label: string
+  result: Partial<AssistantResult>
+  methods: { id: string; title: string }[]
+  kb_refs: { id: string; title: string }[]
+  sources: string[]
+  model_name: string
+  cost_usd: string | null
+  error: string
+  created_at: string
+  finished_at: string | null
+  files: AssistantFileRef[]
+}
+
+export interface AssistantFileRef {
+  id: string
+  filename: string
+  size: number
+}
+
+export type AssistantUpload =
+  | ({ kind: 'pdf' } & AssistantFileRef)
+  | { kind: 'text'; filename: string; text: string; characters: number; truncated: boolean }
+
+export interface AssistantThread {
+  id: string
+  scenario: string
+  title: string
+  company_id: string | null
+  company_name: string
+  last_status: AssistantStatus | ''
+  created_at: string
+  updated_at: string
+}
+
+export interface AssistantThreadDetail extends AssistantThread {
+  messages: AssistantMessage[]
+}
+
+export interface AssistantAsk {
+  scenario?: string
+  question?: string
+  attachment?: string
+  company_id?: string | null
+  use_web?: boolean
+  file_id?: string | null
+}
+
+// ── 今日工作台（M7-T2） ──
+
+export interface WorkbenchReply {
+  id: string
+  company_id: string | null
+  company_name: string
+  from_name: string
+  from_address: string
+  subject: string
+  ai_label: string
+  ai_label_text: string
+  summary: string
+  received_at: string
+}
+
+export interface WorkbenchMailbox {
+  id: string
+  email: string
+  name: string
+  state: 'OK' | 'PAUSED' | 'OFF' | 'RECEIVE_ERROR'
+  note: string
+  sent_today: number
+  daily_limit: number
+  checked_at: string | null
+}
+
+export interface WorkbenchSummary {
+  scope: 'all' | 'mine'
+  name: string
+  now: string
+  replies: { total: number; hot: number; interested: number; question: number; items: WorkbenchReply[] }
+  review: {
+    total: number
+    drafting: number
+    items: { id: string; company_name: string; contact_name: string; to_email: string; language: string; created_at: string }[]
+  }
+  leads: {
+    total: number
+    a: number
+    b: number
+    new_this_week: number
+    ungraded: number
+    items: {
+      id: string; name: string; country_code: string; grade: string; grade_reason: string; website_domain: string
+      score: number | null; score_max: number | null
+    }[]
+  }
+  sending: {
+    sent_today: number
+    queued_today: number
+    failed_today: number
+    capacity: number
+    active_sequences: number
+    week: { date: string; sent: number; replied: number }[]
+  }
+  mailboxes: WorkbenchMailbox[]
+  jobs: { verifying: number; generating: number; searching: number; assistant: number }
+  assistant: { id: string; title: string; scenario: string; updated_at: string }[]
+}
+
+export interface FoundPerson {
+  full_name: string
+  title: string
+  email: string
+  email_status: 'VALID' | 'RISKY' | 'UNVERIFIED' | 'INVALID'
+  confidence: number | null
+  linkedin_url: string
+  department: string
+  seniority: string
+  decision_maker: boolean
+  source_url: string
+  added: boolean
+  email_lookup?: string
+  email_missing?: boolean
+}
+
+export interface ContactLookupPage {
+  lookup: {
+    id: string
+    status: 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED'
+    status_label: string
+    channel: string
+    domain: string
+    created_at: string
+    finished_at: string | null
+    credits_used: number
+    error: string
+    people: FoundPerson[]
+  } | null
+  domain: string
+  finders: { code: string; name: string }[]
+  email_finder: string
+  added?: number
+}
+
+
+// ---- 每周简报 ----
+export interface WeeklyRow { key: string; contacted: number; replies: number; hot: number; contacted_4w: number; replies_4w: number }
+export interface WeeklyStats {
+  week_start: string
+  week_end: string
+  totals: Record<'sent' | 'first' | 'followups' | 'opened' | 'open_tracked' | 'replies' | 'hot' | 'interested' | 'question'
+    | 'not_interested' | 'auto_replies' | 'bounces' | 'unsubscribes' | 'replied_by_us' | 'new_companies' | 'new_ab' | 'searches'
+    | 'pending_review' | 'unhandled_hot' | 'ai_cost_usd' | 'first_4w' | 'replies_4w', number>
+  breakdown: Record<'country' | 'company_type' | 'product' | 'source', WeeklyRow[]>
+  hot_replies: { company: string; country: string; label: string; summary_zh: string }[]
+  searched: string[]
+}
+export interface WeeklyReport {
+  week_start: string
+  stats: WeeklyStats
+  summary_zh: string
+  findings: string[]
+  next_searches: { market: string; product: string; buyer_type: string; reason_zh: string }[]
+  error: string
+  updated_at: string
+  ready: boolean
+}
+export interface WeeklyReportPage { report: WeeklyReport | null; weeks: string[]; last_week: string; can_generate: boolean }

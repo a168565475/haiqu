@@ -13,6 +13,17 @@ const output: MaterialSelectionSnapshot = { ...input, processing_state: 'PROCESS
 const global = { stubs: { ElPopover: { template: '<div><slot name="reference" /><slot /></div>' } } }
 
 describe('加工材料详情', () => {
+  it('合并管材保留每种实际投入属性，相同的产出只显示一次', () => {
+    const pipe = { input_material_selection_snapshot: input, output_material_selection_snapshot: output }
+    const other = { ...pipe, input_material_selection_snapshot: { ...input, attributes: { ...input.attributes, color: '银色' } } }
+    const wrapper = mount(ProcessingMaterialDetails, { global, slots: { default: '床头管' },
+      props: { materials: pipe, alternatives: [pipe, other, pipe] } })
+    expect(wrapper.findAll('.material-stage strong').map(stage => stage.text())).toEqual(['投入材料：铁管', '投入材料：铁管', '产出材料：铁管'])
+    expect(wrapper.text()).toContain('颜色银色')
+    expect(wrapper.text()).toContain('颜色黑色')
+    expect(wrapper.get('.processing-material-trigger').text()).toBe('床头管')
+    wrapper.unmount()
+  })
   it('部位布料按真实来源分组，旧品名引用的独立布料属性不再显示', () => {
     const wrapper = mount(ProcessingMaterialDetails, { global, slots: { default: '床面' }, props: { materials: {
       component_material_selection_snapshot: { ...output, name: '床面', processing_stage: '', unit_name: '个',

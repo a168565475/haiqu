@@ -6,7 +6,8 @@ defineProps<{ document: OutsourcingPrintDocumentData }>()
 
 <template>
   <article class="outsourcing-print-document" :class="`outsourcing-print-document--${document.kind}`" :aria-label="document.kind === 'spray' ? '管材喷塑打印文档' : '加工单打印文档'">
-    <h1>{{ document.title }}</h1>
+    <h1 v-if="document.kind === 'spray'" class="spray-title" :style="{ '--title-chars': document.title.length }" :aria-label="document.title">{{ document.title }}</h1>
+    <h1 v-else>{{ document.title }}</h1>
 
     <template v-if="document.kind === 'processing'">
       <div class="print-meta">
@@ -71,7 +72,7 @@ defineProps<{ document: OutsourcingPrintDocumentData }>()
         <div class="print-meta-full"><span>来厂拉货时间：</span>{{ document.dispatchDate }}</div>
       </div>
       <table data-section="spray" aria-label="管材喷塑计划明细" class="print-spray-table">
-        <colgroup><col style="width: 13.3%"><col style="width: 15.2%"><col style="width: 12.4%"><col style="width: 10.5%"><col style="width: 10.8%"><col style="width: 11.5%"><col style="width: 12.8%"><col style="width: 13.5%"></colgroup>
+        <colgroup><col v-for="width in [66, 75, 60.75, 51.75, 53.25, 57, 62.25, 68.25]" :key="width" :style="{ width: width / 494.25 * 100 + '%' }"></colgroup>
         <thead><tr><th scope="col">加工厂</th><th scope="col">部件名称</th><th colspan="2" scope="colgroup">材料规格</th><th scope="col">单耗量</th><th scope="col">订单数量</th><th scope="col">总支数</th><th scope="col">喷塑颜色</th></tr></thead>
         <tbody>
           <tr v-for="row in document.sprayRows" :key="row.id" data-spray-row :data-row-id="row.id">
@@ -90,6 +91,11 @@ defineProps<{ document: OutsourcingPrintDocumentData }>()
 @page outsourcing-document {
   size: A4 portrait;
   margin: 23mm 16mm 15mm;
+}
+
+@page outsourcing-spray {
+  size: A4 portrait;
+  margin: 52pt 50.5pt 45pt;
 }
 
 .outsourcing-print-document {
@@ -119,12 +125,22 @@ defineProps<{ document: OutsourcingPrintDocumentData }>()
   .print-plan-table tbody td { height: 15mm; }
   .print-material-table [data-material-row] td { height: 10.5mm; }
   .print-empty { text-align: center; }
-  .print-spray-meta { grid-template-columns: 41% 59%; margin-bottom: 2mm; }
-  .print-spray-table th, .print-spray-table td { text-align: center; }
-  .print-spray-table .print-spray-footer td { height: 13mm; text-align: left; }
-  .print-remark { display: flex; gap: 2mm; margin: 13mm 1mm 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-
-  &--spray h1 { margin-bottom: 9.5mm; }
+  &--spray {
+    page: outsourcing-spray;
+    padding: 0;
+    font-size: 9pt;
+    line-height: 12pt;
+    container-type: inline-size;
+    .spray-title { display: grid; place-items: center; min-height: 50.8pt; margin: 0 0 23.2pt; font-size: min(18pt, calc(100cqi / var(--title-chars))); line-height: 25.4pt; white-space: nowrap; }
+    .print-spray-meta { grid-template-columns: 40.82% 1fr; margin-bottom: 8.34pt; }
+    .print-spray-meta > div { align-items: center; min-height: 18pt; padding: 0 3pt; }
+    .print-spray-meta span { flex-basis: 75pt; }
+    .print-spray-meta > div:nth-child(2) span { flex-basis: 51.75pt; }
+    .print-spray-table th, .print-spray-table td { height: 18pt; padding: 0 3pt; border: .5pt solid #000; text-align: center; }
+    .print-spray-table th:last-child { text-align: left; }
+    .print-spray-footer td { height: 36pt; text-align: left; }
+    .print-remark { margin: 38pt 3pt 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  }
 }
 
 @media print {

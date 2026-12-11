@@ -76,6 +76,51 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks() })
 
 describe('管材外发详情与整单动作', () => {
+  it.each(['warehouse', 'workshop'])('%s 管材合单详情直接看各款并预览整单喷塑计划', async workspace => {
+    routing.route.meta.outsourcingWorkspace = workspace
+    const members = ['湖蓝', '卡其'].map((color, i) => ({
+      ...structuredClone(base), id: 'order-' + (i + 1), product_line_id: 'product-' + i,
+      is_plan: true, sewing_group_id: base.id, color, product_name: '行军床',
+      total_area_sqm: i ? '4.50' : '3.00', planned_amount: i ? '4.50' : '3.00',
+      plan_summary: { bom_quantity: i ? '18' : '12', planned_quantity: i ? '18' : '12', dispatched_quantity: '15',
+        received_quantity: i ? '13' : '17', dispatch_progress: i ? 100 * 15 / 18 : 125, receipt_progress: i ? 100 * 13 / 18 : 100 },
+      lines: base.lines.map(line => ({ ...line, id: 'pipe-' + i, powder_stock_key: 'same',
+        bom_quantity: i ? '18' : '12', dispatched_quantity: '15', received_quantity: i ? '13' : '17',
+        purchase_reference: { quantity: i ? null : '10', unit: '支' as const, purchased_quantity: null, purchase_unit: '根', conversion_note: '按各款换算' },
+        unit_area_sqm: '0.25', line_area_sqm: i ? '4.50' : '3.00', planned_amount: i ? '4.50' : '3.00',
+        quantity: i ? '18' : '12', factory_name: '喷塑厂', part_name: '床边管' })),
+    }))
+    const sewing_products = members.map((m, i) => ({ ...m, schedule_product_id: 'schedule-' + i, line_number: i + 1, product_color_display: m.color }))
+    const orders = members.map(m => ({ ...m, sewing_products })) satisfies TubeOrderDetail[]
+    vi.mocked(api.fetchTubeOrder).mockImplementation(async id => orders.find(o => o.id === id)!)
+    const { wrapper } = await mountPage()
+    expect(wrapper.find('[aria-label="详情产品颜色"]').exists()).toBe(false)
+    const details = wrapper.get('details.powder-members')
+    const overview = wrapper.get('.sewing-group-detail .plan-summary')
+    expect(overview.text()).toContain('计划委外30 支')
+    expect(overview.text()).toContain('入库进度83.3333%')
+    const combinedTable = wrapper.get('.sewing-group-detail .plan-parts-table')
+    const headers = combinedTable.findAll('th').map(th => th.text())
+    expect(headers).toEqual(details.get('.plan-parts-table').findAll('th').map(th => th.text()))
+    expect(combinedTable.findAll('tbody tr')).toHaveLength(1)
+    const values = Object.fromEntries(combinedTable.findAll('td').map((td, i) => [headers[i], td.text()]))
+    expect(values).toMatchObject({ '部位': '床边管', '材质': 'Q195', '规格': 'Φ22', '厚度 mm': '0.8', '喷塑颜色': '黑色',
+      'BOM数量（支）': '30', '采购入库参考（支）': '—', '计划数量（支）': '30', '累计实发': '30', '累计入库': '30' })
+    if (workspace === 'workshop') {
+      expect(overview.text()).toContain('喷塑总面积7.5 ㎡')
+      expect(overview.text()).toContain('计划加工金额7.5 元')
+      expect(values).toMatchObject({ '单支面积（㎡）': '0.25', '计划面积（㎡）': '7.5', '计划单价': '0.25 元/支', '计划金额（元）': '7.5' })
+    } else {
+      expect(headers).not.toContain('计划金额（元）')
+    }
+    expect(details.text()).toContain('行军床 · 湖蓝')
+    expect(details.text()).toContain('行军床 · 卡其')
+    await wrapper.get('button[aria-label="打印喷塑计划"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-section="spray"]').findAll('[data-spray-row]')).toHaveLength(1)
+    expect(wrapper.get('[data-spray-row]').findAll('td')[6]!.text()).toBe('30')
+    expect(wrapper.find('[data-testid="outsourcing-pdf-download"]').exists()).toBe(true)
+  })
   it('合单展示每种颜色自己的状态和数量，取消确认列出本次取消的全部产品', async () => {
     routing.route.meta.outsourcingWorkspace = 'workshop'
     const members = ['湖蓝', '卡其'].map((color, i) => ({
@@ -91,6 +136,7 @@ describe('管材外发详情与整单动作', () => {
     const orders = members.map(m => ({ ...m, sewing_products })) satisfies TubeOrderDetail[]
     vi.mocked(api.fetchTubeOrder).mockImplementation(async id => orders.find(o => o.id === id)!)
     const { wrapper, vm } = await mountPage()
+    expect(wrapper.find('button[aria-label="打印喷塑计划"]').exists()).toBe(false)
     expect(wrapper.get('.page-heading').text()).not.toContain('入库达标')
     expect(wrapper.get('.page-heading').text()).not.toContain('车间裁片直发')
     const labels = ['空心椅 · 湖蓝', '空心椅 · 卡其']

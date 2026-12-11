@@ -188,6 +188,9 @@ class OrderSemiFinishedRequirement(TimeStampedModel):
 
 
 class MaterialIssue(TimeStampedModel):
+    assembly_root = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT,
+                                      related_name="assembly_members")
+    assembly_batch = models.JSONField(default=dict, blank=True)
     stock_mode = models.CharField(max_length=16, choices=[("LEGACY", "原流程"), ("PUBLIC_V2", "公共库存")], default="LEGACY")
     issue_number = models.CharField(max_length=50, unique=True)
     client_request_id = models.UUIDField(unique=True)

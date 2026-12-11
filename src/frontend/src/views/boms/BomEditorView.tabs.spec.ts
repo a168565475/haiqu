@@ -68,6 +68,23 @@ describe('BOM 编辑页页签与核对集成', () => {
       expect(wrapper.get('.editor-status-tag').text()).toBe(label)
     } finally { wrapper.unmount() }
   })
+  it.each([
+    { batch: '200', unallocated: false, shown: '200', message: '数量一致，无需填写差异原因' },
+    { batch: null, unallocated: true, shown: '—', message: '批次未明确分到本款颜色' },
+  ])('按本款批次数量显示 $shown 及核对结果', async ({ batch, unallocated, shown, message }) => {
+    vi.mocked(api.fetchBomForEdit).mockResolvedValue(versioned({
+      order_quantity: '200', current_order_quantity: '200', quantity_difference: '0',
+      batch_quantity: batch, batch_quantity_unallocated: unallocated, quantity_requires_confirmation: false,
+    }) as never)
+    const wrapper = open(); await flushPromises()
+    try {
+      const card = wrapper.get('.quantity-compare-card')
+      const batchLabel = card.findAll('label').find(label => label.get('span').text() === '生产批次数量')
+      expect(batchLabel?.get('strong').text()).toBe(shown)
+      expect(card.text()).toContain(message)
+      expect(card.find('input[placeholder="填写数量差异确认原因"]').exists()).toBe(false)
+    } finally { wrapper.unmount() }
+  })
   it('打印保留所有分区和当前未保存输入，不调用保存接口', async () => {
     const print = vi.spyOn(window, 'print').mockImplementation(() => {})
     const wrapper = open(); await flushPromises()

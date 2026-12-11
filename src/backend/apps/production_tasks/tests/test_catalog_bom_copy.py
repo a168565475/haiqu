@@ -1,6 +1,7 @@
 from copy import deepcopy
 from uuid import uuid4
 
+from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from apps.boms.models import Bom
@@ -9,6 +10,7 @@ from apps.production_tasks.models import ProductionTaskProduct
 from . import test_catalog_business_flow as flow_fixtures
 
 
+@override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
 class CatalogBomCopyIsolationTests(APITestCase):
     # 复用持久化业务前提，不继承已有测试，避免重复执行先前通过的链路。
     payload = flow_fixtures.CatalogProductionBomBusinessTests.payload

@@ -93,7 +93,9 @@ const followerOptions = computed(() => {
 const employeeName = (id: string) => options.value?.employees.find(item => item.id === id)?.display_name || task.value?.followers.find(item => item.id === id)?.display_name || id
 const followerSummary = (ids: string[]) => ids.map(employeeName).join('、') || '未设置'
 const sourceLocked = computed(() => Boolean(task.value?.sales_order_id || task.value?.products.some(row => row.source_delivery_batch_line_id)))
-const returnsToDraft = computed(() => !planOnly.value && ['PENDING_VALIDATION', 'READY'].includes(task.value?.status || ''))
+const returnsToInspection = computed(() => options.value?.production_task_pmc_approval_enabled === false && !planOnly.value
+  && ['DRAFT', 'READY'].includes(task.value?.status || ''))
+const returnsToDraft = computed(() => options.value?.production_task_pmc_approval_enabled !== false && !planOnly.value && ['PENDING_VALIDATION', 'READY'].includes(task.value?.status || ''))
 const originalForm = ref<Record<string, unknown>>({})
 const fieldLabels: Record<string, string> = { salesperson_id: '业务员', order_date: '下单日期', includes_tax: '含税', tax_rate: '税率', order_tolerance_percent: '订单误差', is_repeat_order: '返单', preproduction_sample_required: '产前样', delivery_method: '交货方式', planned_start_date: '计划开工', planned_end_date: '计划完工', production_priority: '优先级', production_batch_number: '生产批号' }
 const productFiles = ref<Record<string, File[]>>({})
@@ -357,8 +359,8 @@ async function save() {
   try {
     await ElMessageBox.confirm(
       planOnly.value ? '仅更新计划资料，保存后保留当前生产状态。' : bomAffectedChanges.value.length
-        ? `本次有 ${bomAffectedChanges.value.length} 项数量变更会影响关联 BOM。${returnsToDraft.value ? '保存后任务将回到草稿并重新走 PMC；' : '保存后保留当前生产状态；'}请选择的 BOM 处理方式为“${bomSyncMode.value === 'SYNC' ? '同步并生成必要的新版本' : '保留当前 BOM'}”。`
-        : returnsToDraft.value ? '保存后，待确认或已确认的任务将回到草稿，需要重新提交 PMC。' : '确认保存本次修改？保存后保留当前生产状态。',
+        ? `本次有 ${bomAffectedChanges.value.length} 项数量变更会影响关联 BOM。${returnsToDraft.value ? '保存后任务将回到草稿并重新走 PMC；' : returnsToInspection.value ? '保存后进入待检验；' : '保存后保留当前生产状态；'}请选择的 BOM 处理方式为“${bomSyncMode.value === 'SYNC' ? '同步并生成必要的新版本' : '保留当前 BOM'}”。`
+        : returnsToDraft.value ? '保存后，待确认或已确认的任务将回到草稿，需要重新提交 PMC。' : returnsToInspection.value ? '确认保存并进入待检验？' : '确认保存本次修改？保存后保留当前生产状态。',
       '确认保存修改',
       { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' },
     )
@@ -546,7 +548,7 @@ onMounted(() => { void load() })
               <div class="section-title-row"><h2>变更对照</h2><span>仅显示本次修改的字段</span></div>
               <p v-if="!changes.length" class="no-changes">尚未修改任何字段</p>
               <div v-else class="product-table-wrap"><table class="comparison-table"><thead><tr><th>字段</th><th>修改前</th><th>修改后</th></tr></thead><tbody><tr v-for="item in changes" :key="item.key"><td>{{ item.label }}</td><td>{{ item.before }}</td><td class="new-value">{{ item.after }}</td></tr></tbody></table></div>
-              <div class="impact-note"><ElIcon><WarningFilled/></ElIcon><p>{{ returnsToDraft ? '保存后任务回到草稿，需重新提交 PMC。' : '保存后保留当前生产状态。' }} 同步已确认 BOM 将生成新版本，需单独重新确认。</p></div>
+              <div class="impact-note"><ElIcon><WarningFilled/></ElIcon><p>{{ returnsToDraft ? '保存后任务回到草稿，需重新提交 PMC。' : returnsToInspection ? '保存后进入待检验。' : '保存后保留当前生产状态。' }} 同步已确认 BOM 将生成新版本，需单独重新确认。</p></div>
             </div>
           </section>
         </div>

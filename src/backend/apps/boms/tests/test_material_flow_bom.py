@@ -104,7 +104,7 @@ class MaterialFlowBomTests(TestCase):
         self.assertEqual((line.cutting_length_mm, line.suggested_bar_count, line.raw_bar_length_m, line.suggested_purchase_meters),
                          (500, 339, Decimal("3.05"), Decimal("1033.95")))
         self.assertEqual((line.branch_count, line.original_material_length, line.unit), ("339", "3.05", "根"))
-        self.assertEqual(line.raw_values["pipe_plan_version"], 4)
+        self.assertEqual(line.raw_values["pipe_plan_version"], 5)
 
     def test_readonly_quantity_preview_formula_errors_permissions_and_no_writes(self):
         endpoint = '/api/v1/boms/material-flow-preview/'

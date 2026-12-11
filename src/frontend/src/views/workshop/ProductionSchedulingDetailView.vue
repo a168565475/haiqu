@@ -139,6 +139,8 @@ watch(scheduleId, () => { void load() }, { immediate: true })
           <div><dt>排产计划号</dt><dd>{{ schedule.schedule_number }}</dd></div>
           <div><dt>创建日期</dt><dd>{{ formatDate(schedule.created_at) }}</dd></div>
           <div><dt>创建人</dt><dd>{{ schedule.created_by.name }}</dd></div>
+          <div><dt>计划开工日期</dt><dd>{{ formatDate(schedule.source.planned_start_date) }}</dd></div>
+          <div><dt>计划完工日期</dt><dd>{{ formatDate(schedule.source.planned_end_date) }}</dd></div>
           <div><dt>交货日期</dt><dd>{{ formatDate(schedule.source.delivery_date) }}</dd></div>
           <div><dt>状态</dt><dd><span class="erp-list-tag" :class="schedule.record_status === 'ACTIVE' ? 'erp-list-tag--info' : 'erp-list-tag--neutral'">{{ schedule.record_status_display }}</span></dd></div>
           <div class="detail-basic__amount"><dt>报工总价（预计）</dt><dd data-testid="schedule-estimated-total">{{ executionLoading ? '加载中…' : formatScheduleMoney(executionSummary?.totals.estimated_wage) }}</dd></div>

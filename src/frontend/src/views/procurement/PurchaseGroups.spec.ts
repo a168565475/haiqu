@@ -1888,6 +1888,19 @@ describe('总单与批次页面契约', () => {
     vm.bulkSupplierCategory = '__all__'; expect(vm.bulkSupplierOptions).toHaveLength(2)
     vm.applyBulkSupplier('hardware'); expect(vm.lines.map((line: any) => line.supplier_id)).toEqual(['hardware', 'hardware'])
   })
+  it('第二个颜色的零余量管材按来源公斤数带入采购，手工改量和清空仍生效', async () => {
+    state.route.name = 'purchase-order-create'
+    const vm = await mountPage(PurchaseOrderFormView)
+    const line = { bom_line_id: 'second', section_type: 'PROFILE', source_unit_text: 'KG',
+      suggested_bar_count: 50, raw_bar_length_m: '6', raw_bar_weight_kg: '2', suggested_purchase_weight_kg: '100.0000',
+      calculation_snapshot: { purchase_allowance_rule: 'NONE', purchase_allowance_bar_count: 0 } }
+    vm.applySource({ can_create: true, selected_bom_id: 'bom-2', bom_options: [], blockers: [], lines: [line] })
+    expect(vm.buildPayload().lines[0].actual_purchase_quantity).toBe('100.0000')
+    vm.lines[0].actual_purchase_quantity = '98'
+    expect(vm.buildPayload().lines[0].actual_purchase_quantity).toBe('98')
+    vm.lines[0].actual_purchase_quantity = ''
+    expect(vm.buildPayload().lines[0].actual_purchase_quantity).toBeNull()
+  })
   it('新生产来源创建总单后进入首批，既有总单从blocker进入', async () => {
     state.route.name = 'purchase-order-create'
     const vm = await mountPage(PurchaseOrderFormView)

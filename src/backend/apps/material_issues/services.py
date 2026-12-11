@@ -361,7 +361,7 @@ def _replace_lines(issue, line_inputs):
                 raw_material=material,
                 unit=requirement.unit,
                 section_code_snapshot=requirement.section_code,
-                material_number_snapshot=material.material_number,
+                material_number_snapshot="",
                 material_name_snapshot=material.material_name,
                 specification_snapshot=material.specification,
                 color_snapshot=_material_color(material),
@@ -680,7 +680,8 @@ def submit_issue(*, issue_id, actor_employee, request):
     issue.save()
     _record_event(issue, MaterialIssueAction.SUBMITTED, actor_employee)
     from apps.wecom.workshop_notifications import issue_submitted
-    issue_submitted(issue, actor_employee)
+    if not issue.assembly_root_id:
+        issue_submitted(issue, actor_employee)
     return issue
 
 
@@ -867,7 +868,8 @@ def _finish_issue(issue, actor_employee, request_id, request_hash, issued_line_s
     _record_event(issue, MaterialIssueAction.ISSUED, actor_employee, request_id=request_id, request_hash=request_hash,
         snapshot_extra={"issued_line_snapshots": issued_line_snapshots})
     from .notification_events import issue_issued
-    issue_issued(issue, actor_employee)
+    if not issue.assembly_root_id:
+        issue_issued(issue, actor_employee)
     return issue
 
 

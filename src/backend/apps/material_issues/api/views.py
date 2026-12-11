@@ -25,6 +25,7 @@ from apps.production_tasks.selectors import accessible_production_tasks, product
 from apps.workshop_config.models import RecordStatus, Workshop
 from apps.workshop_config.selectors import active_employees
 
+from .. import assembly_tubes
 from ..material_flow import pipe_requirement_rows, ordinary_pending_stock_quantities, ordinary_available_stock
 from ..models import MaterialIssueStatus, OrderMaterialRequirement
 from ..requirements import build_requirement_specs, issue_set_usage, product_material_usage
@@ -39,13 +40,13 @@ from ..services import (
     confirm_issue,
     create_issue,
     is_pipe_semi_balance,
-    preview_issue,
     pending_issue_quantities,
     return_issue,
     submit_issue,
     update_issue,
 )
 from .serializers import (
+    AssemblyTubeSerializer,
     MaterialIssueConfirmSerializer,
     MaterialIssueReadSerializer,
     MaterialIssueReturnSerializer,
@@ -70,6 +71,8 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         "list": "material_issues.view_materialissue",
         "retrieve": "material_issues.view_materialissue",
         "options": "material_issues.view_materialissue",
+        "assembly_options": "material_issues.view_materialissue",
+        "assembly_create": "material_issues.add_materialissue",
         "eligible_products": "material_issues.view_materialissue",
         "product_image": "material_issues.view_materialissue",
         "requirements": "material_issues.view_materialissue",
@@ -107,6 +110,11 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         product_line_id = _uuid(request.query_params.get("product_line_id"), "product_line_id")
         if product_line_id:
             queryset = queryset.filter(product_line_id=product_line_id)
+        if product_line_id or keyword:
+            matching = queryset.order_by()
+            queryset = self.get_queryset().filter(Q(pk__in=matching.values("pk"))
+                | Q(pk__in=matching.filter(assembly_root__isnull=False).values("assembly_root_id")))
+        queryset = queryset.filter(assembly_root__isnull=True)
         ordering = request.query_params.get("ordering", "-created_at")
         allowed_ordering = {"created_at", "-created_at", "issue_at", "-issue_at", "issue_number", "-issue_number"}
         if ordering not in allowed_ordering:
@@ -119,7 +127,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
     def retrieve(self, request, pk=None):
         issue = get_object_or_404(self.get_queryset(), pk=pk)
         result = MaterialIssueReadSerializer(issue).data
-        if issue.status == MaterialIssueStatus.ISSUED:
+        if issue.status == MaterialIssueStatus.ISSUED and not issue.assembly_batch:
             from ..return_limits import with_returned_quantity
             quantities = with_returned_quantity(issue.lines.all()).values_list("pk", "returned_issue_quantity")
             returned = {str(line_id): quantity for line_id, quantity in quantities if quantity}
@@ -128,6 +136,29 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
                     amount = returned[row["id"]]
                     row.update(returned_quantity=str(amount), net_issued_quantity=str(Decimal(row["issued_quantity"]) - amount))
         response = Response({"data": result})
+        response["ETag"] = etag_for_instance(issue)
+        return response
+
+    @extend_schema(responses={200: OpenApiTypes.OBJECT})
+    @action(detail=False, methods=["get"], url_path="assembly-tube-options")
+    def assembly_options(self, request):
+        from apps.access_control.workshop_scopes import require_task_workshop
+        task = get_object_or_404(accessible_production_tasks(request), pk=_uuid(request.query_params.get("production_task_id"), "production_task_id"))
+        workshop_id = _uuid(request.query_params.get("workshop_id"), "workshop_id")
+        require_task_workshop(request, "material_issues.view_materialissue", task.pk, workshop_id,
+                              legacy_global="material_issues.view_all_materialissue")
+        plans = assembly_tubes.assembly_plans(task.pk, workshop_id)
+        return Response({"data": [assembly_tubes.product_tubes(plan) for plan in plans]})
+
+    @extend_schema(request=AssemblyTubeSerializer, responses={201: OpenApiTypes.OBJECT})
+    @action(detail=False, methods=["post"], url_path="assembly-tubes")
+    def assembly_create(self, request):
+        serializer = AssemblyTubeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        get_object_or_404(accessible_production_tasks(request), pk=data["production_task_id"])
+        issue = assembly_tubes.create_batch(data, request)
+        response = Response({"data": {"id": str(issue.pk), "issue_number": issue.issue_number, "status": issue.status}}, status=201)
         response["ETag"] = etag_for_instance(issue)
         return response
 
@@ -147,6 +178,9 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
     @extend_schema(request=MaterialIssueWriteSerializer)
     def partial_update(self, request, pk=None):
         current = get_object_or_404(accessible_material_issues(request), pk=pk)
+        assembly_tubes.check_root(current)
+        if current.assembly_batch:
+            raise ValidationError("合并申请按实际款和套数计算。需要更改时，请从装配计划重新选择款和套数提交。")
         serializer = MaterialIssueWriteSerializer(instance=current, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         task_id = serializer.validated_data.get("production_task_id", current.production_task_id)
@@ -166,7 +200,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
     @action(detail=True, methods=["post"])
     def submit(self, request, pk=None):
         current = get_object_or_404(accessible_material_issues(request), pk=pk)
-        issue = submit_issue(issue_id=current.pk, actor_employee=request.employee, request=request)
+        issue = assembly_tubes.apply_action(current, submit_issue, request=request)
         issue = self.get_queryset().get(pk=issue.pk)
         response = Response({"data": MaterialIssueReadSerializer(issue).data})
         response["ETag"] = etag_for_instance(issue)
@@ -177,10 +211,8 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         current = get_object_or_404(accessible_material_issues(request), pk=pk)
         serializer = MaterialIssueReturnSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        issue = return_issue(
-            issue_id=current.pk,
+        issue = assembly_tubes.apply_action(current, return_issue,
             reason=serializer.validated_data["reason"],
-            actor_employee=request.employee,
             request=request,
         )
         issue = self.get_queryset().get(pk=issue.pk)
@@ -191,17 +223,15 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
     @action(detail=True, methods=["post"], url_path="preview-issue")
     def preview_issue(self, request, pk=None):
         issue = get_object_or_404(self.get_queryset(), pk=pk)
-        return Response({"data": preview_issue(issue)})
+        return Response({"data": assembly_tubes.batch_preview(issue)})
 
     @action(detail=True, methods=["post"], url_path="confirm-issue")
     def confirm_issue(self, request, pk=None):
         current = get_object_or_404(accessible_material_issues(request), pk=pk)
         serializer = MaterialIssueConfirmSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        issue = confirm_issue(
-            issue_id=current.pk,
+        issue = assembly_tubes.apply_action(current, confirm_issue,
             request_id=serializer.validated_data["request_id"],
-            actor_employee=request.employee,
             request=request,
         )
         issue = self.get_queryset().get(pk=issue.pk)
@@ -457,7 +487,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
                     "stock_item_id": str(material.pk),
                     "line_type": spec["line_type"],
                     "section_code": spec["section_code"],
-                    "material_number": material.material_number,
+                    "material_number": "",
                     "material_name": material.material_name,
                     "part_names": part_names,
                     "bom_attributes": bom_attributes,

@@ -5,9 +5,12 @@
 ## 1. 业务规则
 
 - 一张生产任务单同一时刻只允许一张 `ACTIVE` 有效排产；作废后可以重新排产，历史记录不删除。
-- 来源任务必须为 `READY` 且未归档，全部产品最新有效 BOM 为 `VERIFIED`，关联有效采购订单为 `COMPLETED`。生产任务列表、详情的“计划排产”入口同时检查这些条件和排产权限，服务端创建时再次校验。
-- 采购完成沿用采购模块的 `COMPLETED` 状态，不据此推断所有材料已足量入库。
+- 默认流程下，手工及从销售订单创建的任务直接进入待检验（`PENDING_VALIDATION`）。待检验或已接单（`READY`）的未归档任务，须整单所有产品的最新有效 BOM 都已确认，才可以保存排产。只勾选部分产品也适用。保存排产后任务进入生产中，作废后回到排产前的状态。
+- 启用 `PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True` 可恢复原流程。新任务从草稿提交 PMC，确认接单后，只能选择最新有效 BOM 已确认的产品排产。
+- 采购进度仅供参考：未建采购、采购草稿、采购中都不阻断排产。保存排产不代表材料已入库或实际开工。
+- 同任务后续产品通过编辑原有效排产计划加入。任务仍有产品未纳入有效排产时，禁止整单完成；已移除的排产产品仍算未排产，旧作废计划不计入覆盖。
 - 每个选中产品的排产数量为正整数，且不得超过任务产品数量。
+- 新增、批量新增及编辑排产时，每张任务可填写 `planned_start_date`（计划开工日期）和 `planned_end_date`（计划完工日期）。沿用任务已有日期，省略字段保留原值，显式传 `null` 清空该项。两项都有值时，计划完工不得早于计划开工。保存后任务和本次排产快照同时更新。
 - 材料入库、金工回货、车缝回货、成品入库四个日期全部必填。
 - 每个产品厂内、厂外工艺合计至少一项；任意一侧可以为空。
 - 创建通过 `client_request_id` 幂等；编辑、作废必须发送详情响应的 `ETag` 到 `If-Match`。
@@ -23,7 +26,7 @@
 | `GET production-schedules/{id}/` | 查询详情并返回 ETag | `view_productionschedule` |
 | `PATCH production-schedules/{id}/` | 编辑整张排产单 | `change_productionschedule` |
 | `POST production-schedules/{id}/void/` | 整单作废 | `void_productionschedule` |
-| `GET production-schedules/task-candidates/` | 查询 READY 任务候选 | `view_productionschedule` |
+| `GET production-schedules/task-candidates/` | 查询满足当前流程和 BOM 条件的排产候选 | `view_productionschedule` |
 | `GET production-schedules/task-candidates/{task_id}/` | 查询任务与全部产品来源版本 | `view_productionschedule` |
 | `GET production-schedules/task-files/{task_id}/{file_id}/` | 读取可访问任务的产品图片或其明确关联销售订单行图片，并校验归档、扫描策略和文件路径 | `view_productionschedule` |
 | `GET production-schedules/options/` | 查询工艺、计划分类和可访问客户 | `view_productionschedule` |

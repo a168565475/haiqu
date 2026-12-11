@@ -36,6 +36,7 @@ import BomPrintDocument from '@/components/boms/BomPrintDocument.vue'
 import BomLineImageManager from './BomLineImageManager.vue'
 import BomLineEditorForm from './BomLineEditorForm.vue'
 import BomMaterialSectionTables from './BomMaterialSectionTables.vue'
+import BomTaskPipePreviewDialog from './BomTaskPipePreviewDialog.vue'
 import { changeComponentKind, componentLineError, isPartChild } from '@/utils/bomComposition'
 import BomMaterialPickerDialogs from './BomMaterialPickerDialogs.vue'
 import BomProductInfoDialog from './BomProductInfoDialog.vue'
@@ -103,6 +104,7 @@ function focusEditorTab(event: KeyboardEvent) {
   tabs[next]?.focus()
 }
 const etag = ref('')
+const pipePreviewOpen = ref(false)
 const sections = ref<BomSectionInput[]>([])
 const componentStructureMessage = computed(() => {
   const structure = bom.value?.component_structure
@@ -2144,7 +2146,13 @@ async function submitVerification() {
 }
 
 function tubeCalculations(line: BomLineInput) {
-  return calculateTubeCalculations(line, bom.value)
+  const rows = sections.value.filter(section => section.section_type === 'PROFILE').flatMap(section => section.lines)
+  if (line === editingLineDraft.value && editingSection.value) {
+    const index = rows.indexOf(editingSection.value.lines[editingLineIndex.value]!)
+    if (index < 0) rows.push(line)
+    else rows[index] = line
+  }
+  return calculateTubeCalculations(line, bom.value, rows)
 }
 
 function blankLine(defaultUnit = ''): BomLineInput {
@@ -2221,6 +2229,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="heading-actions">
           <ElButton @click="printPage">预览打印</ElButton>
+          <ElButton :disabled="saving || verifying" @click="pipePreviewOpen = true">整单管材预览</ElButton>
           <ElButton v-if="canEdit" :loading="saving" :disabled="verifying" @click="persistDraft()">保存草稿</ElButton>
           <ElButton v-if="canVerify" type="primary" :loading="verifying" :disabled="saving" @click="submitVerification">确认BOM</ElButton>
         </div>
@@ -2239,6 +2248,7 @@ onBeforeUnmount(() => {
       </section>
 
       <BomProductInfoDialog v-model="productInfoVisible" :bom="bom" />
+      <BomTaskPipePreviewDialog v-if="pipePreviewOpen" :bom-id="bom.id" @close="pipePreviewOpen = false" />
 
       <div v-show="activeEditorTab === 'materials'" id="bom-material-panel" role="tabpanel" aria-labelledby="bom-material-tab">
       <div class="editor-grid">

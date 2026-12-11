@@ -1,0 +1,66 @@
+"""获客模块查询。"""
+from django.db.models import Count, Exists, F, OuterRef, Q
+
+from apps.mailer.models import OutboundMessage, Suppression
+
+from .models import LeadCompany, Sequence
+
+
+def lead_companies(*, keyword="", grade="", status="", country_code="", include_archived=False, verify_status="",
+                   import_batch="", owner="", company_type="", source_channel="", developed="", ordering=""):
+    queryset = LeadCompany.objects.select_related("owner_employee", "import_batch", "source_channel").annotate(
+        contact_count=Count("contacts", filter=Q(contacts__archived_at__isnull=True), distinct=True))
+    if not include_archived:
+        queryset = queryset.filter(archived_at__isnull=True)
+    keyword = keyword.strip()
+    if keyword:
+        queryset = queryset.filter(
+            Q(name__icontains=keyword) | Q(website_domain__icontains=keyword)
+            | Q(contacts__email_normalized__icontains=keyword.lower())
+        ).distinct()
+    if grade and grade != "NONE":
+        queryset = queryset.filter(grade__in=grade.split(","))
+    if status:
+        queryset = queryset.filter(status=status)
+    if country_code:
+        queryset = queryset.filter(country_code=country_code.upper())
+    if verify_status:
+        queryset = queryset.filter(verify_status__in=["" if item == "NONE" else item for item in verify_status.split(",")])
+    if import_batch:
+        queryset = queryset.filter(import_batch_id=import_batch)
+    if source_channel:
+        queryset = queryset.filter(source_channel_id=source_channel)
+    if owner == "none":
+        queryset = queryset.filter(owner_employee__isnull=True)
+    elif owner:
+        queryset = queryset.filter(owner_employee_id=owner)
+    if company_type:
+        queryset = queryset.filter(company_type=company_type)
+    if grade == "NONE":
+        queryset = queryset.filter(grade="")
+    if developed in ("true", "false"):
+        has_sequence = Sequence.objects.filter(contact__company=OuterRef("pk"))
+        queryset = queryset.filter(Exists(has_sequence)) if developed == "true" else queryset.exclude(Exists(has_sequence))
+    if ordering == "score":
+        return queryset.order_by(F("score").desc(nulls_last=True), "-created_at")
+    return queryset.order_by("-created_at")
+
+
+def suppressions(*, keyword="", reason=""):
+    queryset = Suppression.objects.all()
+    keyword = keyword.strip().lower()
+    if keyword:
+        queryset = queryset.filter(Q(email__icontains=keyword) | Q(domain__icontains=keyword) | Q(detail__icontains=keyword))
+    if reason:
+        queryset = queryset.filter(reason=reason)
+    return queryset.order_by("-created_at")
+
+
+def outbound_messages(*, keyword="", status=""):
+    queryset = OutboundMessage.objects.select_related("mailbox")
+    keyword = keyword.strip()
+    if keyword:
+        queryset = queryset.filter(Q(to_address__icontains=keyword.lower()) | Q(subject__icontains=keyword))
+    if status:
+        queryset = queryset.filter(status=status)
+    return queryset.order_by("-created_at")

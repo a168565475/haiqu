@@ -56,7 +56,7 @@ from .serializers import (
     SequenceNoteSerializer,
     SequenceRegenerateSerializer,
     SequenceResponseSerializer,
-    SequenceValuesSerializer,
+    LetterEditSerializer, SequenceValuesSerializer,
     TemplateCopySerializer,
     TemplateLetterWriteSerializer,
     TemplateOptionsResponseSerializer,
@@ -856,6 +856,7 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         "retrieve": "outreach.view_sequence",
         "generate": "outreach.add_sequence",
         "update_values": "outreach.change_sequence",
+        "edit_letter": "outreach.change_sequence",
         "regenerate": "outreach.change_sequence",
         "approve": "outreach.change_sequence",
         "discard": "outreach.change_sequence",
@@ -919,6 +920,16 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         if not serializer.validated_data:
             raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
         sequence_services.update_values(sequence=sequence, data=serializer.validated_data, actor_employee=request.employee)
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=LetterEditSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["patch"], url_path=r"letters/(?P<step>[1-5])")
+    def edit_letter(self, request, pk=None, step=None):
+        """审核时直接改某一封信的标题和正文。"""
+        sequence = self._target(request)
+        serializer = LetterEditSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        sequence_services.edit_letter(sequence=sequence, step_number=int(step), **serializer.validated_data)
         return self._detail(sequence.pk)
 
     @extend_schema(request=SequenceRegenerateSerializer, responses=SequenceResponseSerializer)

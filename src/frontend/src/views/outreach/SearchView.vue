@@ -190,6 +190,12 @@ async function saveChannel() {
 // ── 手动搜索 ──
 const searchVisible = ref(false)
 const searchForm = reactive({ market: '', product: '', buyer_type: '' })
+function suggest(words: string[]) {
+  return (query: string, done: (items: { value: string }[]) => void) => {
+    const q = (query || '').trim().toLowerCase()
+    done(words.filter((word) => !q || word.toLowerCase().includes(q)).map((value) => ({ value })))
+  }
+}
 
 function openSearch() {
   Object.assign(searchForm, {
@@ -200,7 +206,7 @@ function openSearch() {
 }
 
 async function startSearch() {
-  if (!searchForm.market || !searchForm.product) { ElMessage.warning('请选市场和品类'); return }
+  if (!searchForm.market || !searchForm.product) { ElMessage.warning('请填市场和品类'); return }
   const created = await run('search', () => createSearchRun({ ...searchForm }), '已开始搜索')
   if (created) { searchVisible.value = false; await load(true) }
 }
@@ -481,14 +487,10 @@ onBeforeUnmount(() => window.clearTimeout(timer))
             </el-select>
           </el-form-item>
           <el-form-item label="品类">
-            <el-select v-model="searchForm.product" filterable allow-create default-first-option style="width: 100%">
-              <el-option v-for="item in form.products" :key="item" :label="item" :value="item" />
-            </el-select>
+            <el-autocomplete v-model="searchForm.product" :fetch-suggestions="suggest(form.products)" :maxlength="100" clearable style="width: 100%" />
           </el-form-item>
           <el-form-item label="买家类型">
-            <el-select v-model="searchForm.buyer_type" filterable allow-create clearable default-first-option style="width: 100%">
-              <el-option v-for="item in form.buyer_types" :key="item" :label="item" :value="item" />
-            </el-select>
+            <el-autocomplete v-model="searchForm.buyer_type" :fetch-suggestions="suggest(form.buyer_types)" :maxlength="100" clearable style="width: 100%" />
           </el-form-item>
         </el-form>
         <template #footer>

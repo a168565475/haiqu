@@ -18,7 +18,7 @@ from apps.mailer.transport.fake import FakeMailSender
 from apps.organizations.models import Employee
 from apps.outreach import sequences
 from apps.outreach.generation.render import fill_text
-from apps.outreach.models import Evidence, EvidenceSource, LeadCompany, LeadContact, Sequence, TemplateLetter
+from apps.outreach.models import Draft, Evidence, EvidenceSource, LeadCompany, LeadContact, Sequence, TemplateLetter
 
 from .test_api import grant
 from .test_generation import RESEARCH, WEBSITE, fill
@@ -243,3 +243,41 @@ class SequenceApiTests(Fixture, APITestCase):
         self.assertEqual(response.status_code, 404)  # 别人负责的公司：看不到
         Sequence.objects.create(contact=self.contact, owner_employee=other, to_email="x@y.example", status="PENDING_REVIEW")
         self.assertEqual(self.client.get(f"{BASE}/sequences/").data["data"], [])
+
+
+@override_settings(OUTREACH_ENVIRONMENT="development")
+class LetterEditTests(Fixture, APITestCase):
+    """审核时直接改某一封信：改过的照改过的发；有禁用说法、没填的空、空着都不让存；再改填空会覆盖。"""
+    setUp = SequenceApiTests.setUp
+    call = SequenceApiTests.call
+
+    def test_edit_letter_then_approve_sends_edited_text(self):
+        with patch("apps.outreach.sequences.get_llm_client", return_value=fake_llm()):
+            response = self.call("post", f"{BASE}/sequences/generate/", {"contact_id": str(self.contact.pk)})
+            sid, etag = response.data["data"]["id"], response["ETag"]
+            url = f"{BASE}/sequences/{sid}/letters/2/"
+            bad = self.call("patch", url, {"subject": "", "body": "Hi {{brand}}"}, etag)
+            self.assertEqual(bad.status_code, 400)
+            self.assertEqual(set(bad.data["error"]["field_errors"]), {"subject", "body"})
+            body = "Hi Anna,\n\nMy own words for step two.\n\nFanny"
+            response = self.call("patch", url, {"subject": "  My own  subject ", "body": body + "\n"}, etag)
+            self.assertEqual(response.status_code, 200, response.data)
+            data = response.data["data"]
+            letter = next(d for d in data["drafts"] if d["step_number"] == 2)
+            self.assertEqual((letter["subject"], letter["body"], letter["body_zh"]), ("My own subject", body, ""))
+            self.assertEqual(data["generation"]["edited_letters"], [2])
+            response = self.call("post", f"{BASE}/sequences/{sid}/approve/", etag=response["ETag"])
+        self.assertEqual(response.status_code, 200, response.data)
+        sent = Draft.objects.get(sequence_id=sid, step_number=2).outbound_message
+        self.assertEqual(sent.subject, "My own subject")
+        self.assertTrue(sent.text_body.startswith(body))
+
+    def test_saving_values_overwrites_edited_letter(self):
+        with patch("apps.outreach.sequences.get_llm_client", return_value=fake_llm()):
+            response = self.call("post", f"{BASE}/sequences/generate/", {"contact_id": str(self.contact.pk)})
+            sid, etag = response.data["data"]["id"], response["ETag"]
+            response = self.call("patch", f"{BASE}/sequences/{sid}/letters/1/", {"subject": "Mine", "body": "Mine body"}, etag)
+            response = self.call("patch", f"{BASE}/sequences/{sid}/values/", {"brand": "NORDPATIO"}, response["ETag"])
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotIn("edited_letters", response.data["data"]["generation"])
+        self.assertNotEqual(Draft.objects.get(sequence_id=sid, step_number=1).subject, "Mine")

@@ -548,6 +548,7 @@ export interface SequenceGeneration {
   template_version: string
   language: string
   edited_by_reviewer: string[]
+  edited_letters?: number[]
 }
 
 export interface SequenceResearch {

@@ -357,6 +357,10 @@ export async function updateSequenceValues(id: string, payload: SequenceValuesIn
   return versioned(await apiClient.patch<ApiDataResponse<SequenceDetail>>(`${sequenceUrl(id)}values/`, payload, { headers: { 'If-Match': etag }, timeout: 120000 }))
 }
 
+export async function editSequenceLetter(id: string, step: number, payload: { subject: string; body: string }, etag: string): Promise<Versioned<SequenceDetail>> {
+  return versioned(await apiClient.patch<ApiDataResponse<SequenceDetail>>(`${sequenceUrl(id)}letters/${step}/`, payload, { headers: { 'If-Match': etag } }))
+}
+
 export async function sequenceAction(
   id: string, action: 'approve' | 'discard' | 'stop' | 'regenerate' | 'ai-check', etag: string, payload: Record<string, unknown> = {},
 ): Promise<Versioned<SequenceDetail>> {

@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 
-import { fetchSequence, outreachDate, outreachErrorMessage, sequenceAction, updateSequenceValues } from '@/api/outreach'
+import { editSequenceLetter, fetchSequence, outreachDate, outreachErrorMessage, sequenceAction, updateSequenceValues } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
 import type { LetterVariant, SequenceDetail, SequenceValueName } from '@/types/outreach'
 import { markSentences, sequenceStatusType, valueLabels, valueLimits } from './sequenceDisplay'
@@ -26,6 +26,8 @@ const step = ref(1)
 const showChinese = ref(true)
 const form = reactive<Record<SequenceValueName, string>>({ brand: '', product_category: '', buyer_need: '', custom_paragraph: '' })
 const variant = ref<LetterVariant>('STANDARD')
+const editing = ref(false)
+const letterForm = reactive({ subject: '', body: '' })
 
 const id = computed(() => String(route.params.id))
 const reviewing = computed(() => detail.value?.status === 'PENDING_REVIEW' && canChange.value)
@@ -73,13 +75,34 @@ async function run(name: string, task: () => Promise<{ data: SequenceDetail; eta
   }
 }
 
-function saveValues() {
+const editedLetters = computed(() => generation.value?.edited_letters ?? [])
+
+function startEdit() {
+  if (!draft.value) return
+  letterForm.subject = draft.value.subject
+  letterForm.body = draft.value.body
+  editing.value = true
+}
+
+async function saveLetter() {
+  await run('letter', () => editSequenceLetter(id.value, step.value, { ...letterForm }, etag.value), `第 ${step.value} 封已保存`)
+  if (!saveError.value) editing.value = false
+}
+
+async function saveValues() {
+  if (editedLetters.value.length) {
+    try {
+      await ElMessageBox.confirm(`第 ${editedLetters.value.join('、')} 封是你直接改过的，保存后会按新的填空重新生成，覆盖你改的内容。`,
+        '覆盖改过的信', { confirmButtonText: '保存并覆盖', cancelButtonText: '取消', type: 'warning' })
+    } catch { return }
+  }
   const payload: Record<string, string> = { variant: variant.value }
   for (const name of valueNames) payload[name] = form[name]
   return run('save', () => updateSequenceValues(id.value, payload, etag.value), '已更新，5 封信已按新的内容重新生成')
 }
 
 async function approve() {
+  if (editing.value) { saveError.value = '第 ' + step.value + ' 封还在修改，请先保存或取消。'; return }
   if (dirty.value) { saveError.value = '有修改还没保存，请先点「保存修改」或撤销修改。'; return }
   const count = detail.value?.drafts.length ?? 0
   try {
@@ -131,6 +154,7 @@ function sentLabel(item: SequenceDetail['drafts'][number]) {
   return `第 ${item.day_offset} 天发`
 }
 
+watch([id, step], () => { editing.value = false })
 watch(id, () => { void load() })
 onMounted(() => { if (canView.value) void load() })
 </script>
@@ -258,7 +282,15 @@ onMounted(() => { if (canView.value) void load() })
               <el-radio-button v-for="item in detail.drafts" :key="item.step_number" :value="item.step_number">第 {{ item.step_number }} 封</el-radio-button>
             </el-radio-group>
             <span class="hint">{{ draft ? sentLabel(draft) : '' }}</span>
+            <el-tag v-if="editedLetters.includes(step)" size="small" type="info" effect="plain">人工改过</el-tag>
             <span class="spacer" />
+            <template v-if="reviewing && draft">
+              <template v-if="editing">
+                <el-button size="small" type="primary" :loading="busy === 'letter'" :disabled="!!busy && busy !== 'letter'" @click="saveLetter">保存这封</el-button>
+                <el-button size="small" :disabled="busy === 'letter'" @click="editing = false">取消</el-button>
+              </template>
+              <el-button v-else size="small" :disabled="!!busy || dirty" @click="startEdit">修改这封</el-button>
+            </template>
             <el-button v-if="reviewing" size="small" :disabled="!!busy || dirty" :loading="busy === 'check'" @click="aiCheck">
               {{ detail.ai_check ? '重新检查' : 'AI 检查' }}
             </el-button>
@@ -278,7 +310,11 @@ onMounted(() => { if (canView.value) void load() })
               </li>
             </ul>
           </div>
-          <div v-if="draft" class="letter-pair" :class="{ single: !showChinese }">
+          <el-form v-if="draft && editing" class="letter-edit" label-position="top" @submit.prevent>
+            <el-form-item label="标题"><el-input v-model="letterForm.subject" maxlength="250" show-word-limit /></el-form-item>
+            <el-form-item label="正文"><el-input v-model="letterForm.body" type="textarea" :autosize="{ minRows: 14, maxRows: 30 }" maxlength="6000" show-word-limit /></el-form-item>
+          </el-form>
+          <div v-else-if="draft" class="letter-pair" :class="{ single: !showChinese }">
             <article class="mail">
               <p class="label">发出去的（{{ detail.language_code }}）<span v-if="draft.emphasis?.length" class="legend"><mark>黄色</mark>是模板标的重点句</span></p>
               <p class="subject">{{ draft.subject }}</p>
@@ -300,6 +336,8 @@ onMounted(() => { if (canView.value) void load() })
 </template>
 
 <style scoped lang="scss">
+.letter-edit { padding: 4px 2px; }
+.letter-edit :deep(textarea) { font-family: inherit; line-height: 1.6; }
 .outreach-page.sequence-review.erp-glass-list {
   overflow: auto;
   .page-heading { justify-content: space-between; align-items: flex-start; }

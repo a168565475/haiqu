@@ -118,6 +118,51 @@ def _write_drafts(sequence: Sequence, rendered, research=None):
         draft.save()
     for leftover in existing.values():  # 模板封数变少时多出来的草稿
         leftover.delete()
+    if sequence.generation.get("edited_letters"):  # 重新生成后，人工改的信已被覆盖
+        sequence.generation = {key: value for key, value in sequence.generation.items() if key != "edited_letters"}
+        sequence.save(update_fields=["generation", "updated_at"])
+
+
+SUBJECT_MAX, BODY_MAX = 250, 6000
+
+
+@transaction.atomic
+def edit_letter(*, sequence: Sequence, step_number: int, subject: str, body: str) -> Sequence:
+    """审核时业务员直接改某一封信的标题和正文。改过的信没有中文对照；之后再改填空或重新生成会覆盖它。"""
+    sequence = _locked(sequence, SequenceStatus.PENDING_REVIEW)
+    draft = sequence.drafts.filter(step_number=step_number).first()
+    if draft is None:
+        _fail("没有这一封信。")
+    subject = " ".join((subject or "").split())
+    body = (body or "").replace("\r\n", "\n").strip()
+    errors = {}
+    if not subject:
+        errors["subject"] = ["标题不能空着。"]
+    elif len(subject) > SUBJECT_MAX:
+        errors["subject"] = [f"太长了，最多 {SUBJECT_MAX} 个字符。"]
+    if not body:
+        errors["body"] = ["正文不能空着。"]
+    elif len(body) > BODY_MAX:
+        errors["body"] = [f"太长了，最多 {BODY_MAX} 个字符。"]
+    for name, text in (("subject", subject), ("body", body)):
+        if name in errors:
+            continue
+        if "{{" in text or "}}" in text:
+            errors[name] = ["还有没填的 {{ }} 空。"]
+            continue
+        reasons = banned_reasons(text)
+        if reasons:
+            errors[name] = [f"不能写：{'、'.join(reasons)}。"]
+    if errors:
+        raise ValidationError(errors)
+    if (subject, body) == (draft.subject, draft.body):
+        return sequence
+    draft.subject, draft.body, draft.subject_zh, draft.body_zh = subject, body, "", ""
+    draft.save(update_fields=["subject", "body", "subject_zh", "body_zh", "updated_at"])
+    edited = sorted(set(sequence.generation.get("edited_letters", [])) | {step_number})
+    sequence.generation = {**sequence.generation, "edited_letters": edited}
+    sequence.save(update_fields=["generation", "updated_at"])
+    return sequence
 
 
 def _render(sequence: Sequence, llm: LLMClient | None):

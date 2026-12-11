@@ -688,6 +688,11 @@ class SequenceGenerateSerializer(serializers.Serializer):
     contact_id = serializers.UUIDField()
 
 
+class LetterEditSerializer(serializers.Serializer):
+    subject = serializers.CharField(max_length=400, allow_blank=True, trim_whitespace=False)
+    body = serializers.CharField(max_length=8000, allow_blank=True, trim_whitespace=False)
+
+
 class SequenceValuesSerializer(serializers.Serializer):
     brand = serializers.CharField(max_length=200, required=False, allow_blank=True)
     product_category = serializers.CharField(max_length=200, required=False, allow_blank=True)

@@ -109,3 +109,24 @@ it('仓库菜单打开退料记录，能按生产任务号搜索并核对入库�
     expect(canOpenPage(name, { ...warehouse, hasPermission: code => code === 'material_issues.view_materialissue' })).toBe(false)
   }
 })
+
+it('整单包材可按实际规格部分退料，并保存对应的领料出库来源', async () => {
+  const carton: ReturnSource = { ...fabric, source_id: 'carton-large', section_code: 'PACKAGING',
+    material_name: '外箱', product_name: '整单包材', workshop_name: '装配车间', specification: '40×30×20', unit: '个' }
+  vi.mocked(api.fetchReturnSources).mockResolvedValue({ rows: [carton, { ...carton, source_id: 'carton-small', specification: '20×15×10' }], etag: 'v1' })
+  const wrapper = mount(MaterialReturnFormView, { global })
+  await flushPromises()
+  wrapper.getComponent(ElSelect).vm.$emit('change', 'task1')
+  await flushPromises()
+  await wrapper.findAll('button').find(button => button.text().includes('添加退料材料'))!.trigger('click')
+  const picker = wrapper.get('aside')
+  const matching = picker.findAll('tbody tr').find(row => row.text().includes('20×15×10'))!
+  expect(matching.text()).toContain('整单包材')
+  expect(matching.text()).toContain('装配车间')
+  await matching.trigger('click')
+  await picker.findAll('button').find(button => button.text().includes('加入本次退料'))!.trigger('click')
+  await wrapper.get('input[aria-label$="本次退料数量"]').setValue('2')
+  await wrapper.get('footer button.el-button--primary').trigger('click')
+  expect(api.registerMaterialReturn).toHaveBeenCalledWith(expect.objectContaining({ task_id: 'task1',
+    lines: [{ source_id: 'carton-small', quantity: '2' }] }), 'v1')
+})

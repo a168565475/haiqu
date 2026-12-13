@@ -5,9 +5,11 @@ import { ElMessage } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import { useAuthStore } from '@/stores/auth'
 import { fetchMaterialIssueOptions, fetchMaterialIssues } from '@/api/materialIssues'
 import type { MaterialIssue, MaterialIssueOptions, MaterialIssueStatus } from '@/types/materialIssue'
 
+const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const rows = ref<MaterialIssue[]>([])
@@ -92,13 +94,13 @@ onMounted(async () => {
     </section>
     </section>
     <section class="erp-list-data">
-    <section class="mi-toolbar erp-list-toolbar" aria-label="列表工具栏"><span>领料申请从金工、裁剪、车缝或装配作业计划发起。</span><ElButton class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load">刷新</ElButton></section>
+    <section class="mi-toolbar erp-list-toolbar" aria-label="列表工具栏"><span>按产品领料从作业计划发起。</span><ElButton v-if="auth.user?.is_superuser || auth.hasPermission('material_issues.add_materialissue')" type="primary" @click="router.push({ name: 'material-issue-new', query: { issue_scope: 'TASK_PACKAGING', production_task_id: filters.production_task_id || undefined } })">整单包材领料</ElButton><ElButton class="erp-button-motion" :icon="Refresh" :loading="loading" @click="load">刷新</ElButton></section>
     <section class="mi-table-panel erp-list-table-frame">
       <ElTable v-loading="loading" :data="rows" row-key="id" height="100%" empty-text="暂无车间领料单" @row-dblclick="open">
         <ElTableColumn label="生产任务单号" min-width="160"><template #default="{ row }"><strong>{{ row.production_task?.task_number || '—' }}</strong></template></ElTableColumn>
         <ElTableColumn prop="issue_number" label="领料单号" min-width="160" />
         <ElTableColumn label="状态" width="116"><template #default="{ row }"><span class="mi-status-tag erp-list-tag" :class="statusTone(row.status).replace('is-', 'erp-list-tag--')">{{ row.status_display }}</span></template></ElTableColumn>
-        <ElTableColumn label="产品" min-width="180"><template #default="{ row }">{{ row.assembly_products ? row.assembly_products.map((p: { label: string }) => p.label).join('、') : row.product?.product_name || '—' }}</template></ElTableColumn>
+        <ElTableColumn label="产品" min-width="180"><template #default="{ row }">{{ row.issue_scope === 'TASK_PACKAGING' ? '整单包材' : row.assembly_products ? row.assembly_products.map((p: { label: string }) => p.label).join('、') : row.product?.product_name || '—' }}</template></ElTableColumn>
         <ElTableColumn label="规格" min-width="160"><template #default="{ row }">{{ row.assembly_products ? '—' : (row.product?.specification_display ?? row.product?.specification) || '—' }}</template></ElTableColumn>
         <ElTableColumn label="颜色" min-width="110"><template #default="{ row }">{{ row.assembly_products ? '—' : row.product?.color || '—' }}</template></ElTableColumn>
         <ElTableColumn label="材质" min-width="110"><template #default="{ row }">{{ row.assembly_products ? '—' : row.product?.material || '—' }}</template></ElTableColumn>

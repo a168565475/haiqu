@@ -28,6 +28,9 @@ const loading = ref(false)
 const saving = ref(false)
 const mergeTubes = ref(route.query.assembly_tubes === '1')
 const loadError = ref('')
+const taskPackaging = ref(route.query.issue_scope === 'TASK_PACKAGING')
+const canSavePackaging = computed(() => auth.user?.is_superuser || auth.hasPermission(editing.value ? 'material_issues.change_materialissue' : 'material_issues.add_materialissue'))
+const canSubmitPackaging = computed(() => canSavePackaging.value && (auth.user?.is_superuser || auth.hasPermission('material_issues.submit_materialissue')))
 const editLoadComplete = ref(false)
 const clientRequestId = crypto.randomUUID()
 const persistedIssueId = ref('')
@@ -69,10 +72,10 @@ const planCategoryLabels: Record<string, string> = {
   METAL: '金工计划', CUTTING: '裁剪计划', SEWING: '车缝计划', ASSEMBLY: '装配计划',
 }
 const planContextActive = computed(() => !editing.value && Boolean(planWorkshopNames[planCategory.value]))
-const showSemiPartition = computed(() => editing.value || !['METAL', 'CUTTING'].includes(planCategory.value))
+const showSemiPartition = computed(() => !taskPackaging.value && (editing.value || !['METAL', 'CUTTING'].includes(planCategory.value)))
 const workshopName = computed(() => savedWorkshopName.value || options.value.workshops.find(item => item.id === form.workshop_id)?.name)
 const isAssemblyIssue = computed(() => planCategory.value === 'ASSEMBLY' || workshopName.value === '装配车间')
-const pipeInRoots = computed(() => workshopName.value === '金工车间')
+const pipeInRoots = computed(() => !taskPackaging.value && workshopName.value === '金工车间')
 
 const recipients = computed(() => options.value.recipients.filter((item) => !form.workshop_id || item.workshop_id === form.workshop_id))
 const selectedRows = computed(() => requirements.value.filter((item) => item.requirement_id in selected))
@@ -132,14 +135,18 @@ async function loadProducts(clear = true) {
   products.value = form.production_task_id ? await fetchEligibleMaterialIssueProducts(form.production_task_id) : []
 }
 function readRequirements() {
+  if (taskPackaging.value) return fetchMaterialRequirements(form.production_task_id, '', form.workshop_id, loadedIssueId.value || undefined, undefined, 'TASK_PACKAGING')
   return fetchMaterialRequirements(form.production_task_id, form.product_line_id, form.workshop_id, loadedIssueId.value || undefined, planCategory.value || undefined)
 }
 async function loadRequirements(restore?: Map<string, string>) {
   requirements.value = []; blockers.value = []
-  if (!form.production_task_id || !form.product_line_id || !form.workshop_id) return
+  const { production_task_id, workshop_id, product_line_id } = form
+  if (!form.production_task_id || (!taskPackaging.value && !form.product_line_id) || !form.workshop_id) return
   const data = await readRequirements()
+  if (production_task_id !== form.production_task_id || workshop_id !== form.workshop_id || product_line_id !== form.product_line_id) return
   requirements.value = data.items; blockers.value = data.blockers
   Object.keys(selected).forEach((key) => delete selected[key])
+  if (taskPackaging.value) for (const item of data.items) selected[item.requirement_id] = ''
   if (restore) {
     for (const item of data.items) {
       const value = restore.get(item.requirement_id)
@@ -148,17 +155,21 @@ async function loadRequirements(restore?: Map<string, string>) {
   }
 
 }
+async function changeWorkshop() {
+  if (!taskPackaging.value) return
+  try { await loadRequirements() } catch (error) { ElMessage.error(apiMessage(error, true)) }
+}
 async function changeTask(value: string) {
-  if (originalTaskId.value && originalTaskId.value !== value && selectedRows.value.length) {
+  if (originalTaskId.value && originalTaskId.value !== value && (taskPackaging.value ? recordedRows.value : selectedRows.value).length) {
     try { await ElMessageBox.confirm('切换生产订单会清空当前已选领料明细，是否继续？', '切换生产订单', { type: 'warning' }) }
     catch { form.production_task_id = originalTaskId.value; return }
   }
   originalTaskId.value = value
-  try { await loadProducts() } catch (error) { ElMessage.error(apiMessage(error, true)) }
+  try { if (taskPackaging.value) await loadRequirements(); else await loadProducts() } catch (error) { ElMessage.error(apiMessage(error, true)) }
 }
 function validate(): string {
   if (!form.production_task_id) return '请选择生产订单。'
-  if (!form.product_line_id) return '请选择订单产品。'
+  if (!taskPackaging.value && !form.product_line_id) return '请选择订单产品。'
   if (!form.workshop_id) return '请选择领料车间。'
   if (!form.recipient_workshop_employee_id) return '请选择领料人。'
   if (!form.issue_at) return '请选择领料时间。'
@@ -198,7 +209,10 @@ function payload() {
     ...(useReferenceSets.value ? { reference_set_count: referenceSets.value } : {}),
     lines: issueLines,
   }
-  if (!editing.value) {
+  if (taskPackaging.value) {
+    data.issue_scope = 'TASK_PACKAGING'
+    delete data.product_line_id
+  } else if (!editing.value) {
     data.schedule_product_id = scheduleProductId.value
     data.plan_category = planCategory.value
   }
@@ -231,6 +245,10 @@ async function confirmOrderQuantities() {
 }
 async function save(submit: boolean) {
   if (saving.value) return
+  if (taskPackaging.value && (!form.production_task_id || !form.workshop_id)) {
+    ElMessage.warning('请选择生产任务单和领料车间。')
+    return
+  }
   if (useReferenceSets.value && referenceSetInput.value && !referenceSets.value) {
     ElMessage.warning('按订单填写的数量须为 1 至 2147483647 的整数。')
     return
@@ -291,6 +309,8 @@ async function loadEdit() {
     const result = await fetchMaterialIssue(issueId.value)
     if (!['DRAFT', 'RETURNED'].includes(result.data.status)) { ElMessage.warning('当前状态不允许修改。'); await router.replace({ name: 'material-issue-detail', params: { issueId: issueId.value } }); return }
     etag.value = result.etag
+    taskPackaging.value = result.data.issue_scope === 'TASK_PACKAGING'
+    if (taskPackaging.value) options.value = await fetchMaterialIssueOptions(result.data.production_task?.id, 'TASK_PACKAGING')
     savedWorkshopName.value = result.data.workshop?.name || ''
     savedPlanCategory.value = result.data.plan_category || ''
     referenceSetInput.value = String(result.data.reference_set_count ?? '')
@@ -301,7 +321,7 @@ async function loadEdit() {
     })
     originalTaskId.value = form.production_task_id
     loadedIssueId.value = result.data.id
-    await loadProducts(false)
+    if (!taskPackaging.value) await loadProducts(false)
     await loadRequirements()
     const restored = new Map<string, string>()
     for (const line of result.data.lines) {
@@ -375,9 +395,18 @@ async function initialize() {
   loadError.value = ''
   contextError.value = ''
   try {
-    options.value = await fetchMaterialIssueOptions(String(route.query.production_task_id || ''))
+    options.value = taskPackaging.value ? await fetchMaterialIssueOptions(String(route.query.production_task_id || ''), 'TASK_PACKAGING')
+      : await fetchMaterialIssueOptions(String(route.query.production_task_id || ''))
     if (editing.value) await loadEdit()
-    else await loadPlanContext()
+    else if (taskPackaging.value) {
+      form.production_task_id = String(route.query.production_task_id || '')
+      if (options.value.workshops.length === 1) {
+        form.workshop_id = options.value.workshops[0]!.id
+        form.recipient_workshop_employee_id = recipients.value.find(person => person.id === auth.user?.employee?.id)?.id || ''
+      }
+      originalTaskId.value = form.production_task_id
+      await loadRequirements()
+    } else await loadPlanContext()
   } catch (error) {
     const message = apiMessage(error, true)
     loadError.value = message
@@ -402,7 +431,7 @@ onMounted(initialize)
       <div class="material-issue-scroll" :inert="saving">
         <header class="form-titlebar">
           <div class="form-title-copy">
-            <h1>{{ editing ? '修改车间领料单' : '新增车间领料单' }}</h1>
+            <h1>{{ taskPackaging ? '整单包材领料' : editing ? '修改车间领料单' : '新增车间领料单' }}</h1>
             <span v-if="planContextActive" class="plan-label">{{ planCategoryLabels[planCategory] }}</span>
           </div>
         </header>
@@ -411,10 +440,10 @@ onMounted(initialize)
           <h2>基本信息</h2>
           <div class="basic-row basic-row--top">
             <div class="inline-field">
-              <label>生产订单 <em>*</em></label>
-              <ElSelect v-model="form.production_task_id" aria-label="生产订单" filterable :disabled="planContextActive || editing" placeholder="选择可领料的生产订单" @change="changeTask"><ElOption v-for="item in options.production_tasks" :key="item.id" :label="`${item.task_number} · ${item.customer_name}`" :value="item.id" /></ElSelect>
+              <label>{{ taskPackaging ? '生产任务单号' : '生产订单' }} <em>*</em></label>
+              <ElSelect v-model="form.production_task_id" :aria-label="taskPackaging ? '生产任务单号' : '生产订单'" filterable :disabled="planContextActive || editing" placeholder="选择可领料的生产订单" @change="changeTask"><ElOption v-for="item in options.production_tasks" :key="item.id" :label="`${item.task_number} · ${item.customer_name}`" :value="item.id" /></ElSelect>
             </div>
-            <div class="inline-field">
+            <div v-if="!taskPackaging" class="inline-field">
               <label>选择产品 <em>*</em></label>
               <ElSelect v-model="form.product_line_id" aria-label="选择产品" filterable :disabled="planContextActive || editing || !form.production_task_id" placeholder="仅显示当前订单产品" @change="loadRequirements()"><ElOption v-for="item in products" :key="item.id" :label="`${item.product_number} · ${item.product_name}`" :value="item.id" /></ElSelect>
             </div>
@@ -430,7 +459,7 @@ onMounted(initialize)
             </div>
             <div class="inline-field inline-field--aligned">
               <label>领料车间 <em>*</em></label>
-              <ElSelect v-model="form.workshop_id" aria-label="领料车间" :disabled="planContextActive || editing" placeholder="选择车间"><ElOption v-for="item in options.workshops" :key="item.id" :label="item.name" :value="item.id" /></ElSelect>
+              <ElSelect v-model="form.workshop_id" aria-label="领料车间" :disabled="planContextActive || editing" placeholder="选择车间" @change="changeWorkshop"><ElOption v-for="item in options.workshops" :key="item.id" :label="item.name" :value="item.id" /></ElSelect>
             </div>
             <div class="inline-field inline-field--aligned">
               <label>领料时间 <em>*</em></label>
@@ -452,7 +481,8 @@ onMounted(initialize)
         </details>
 
         <MaterialIssuePartitions
-          v-if="form.product_line_id"
+          v-if="taskPackaging ? form.production_task_id && form.workshop_id : form.product_line_id"
+          :task-packaging="taskPackaging"
           :requirements="requirements"
           :selected="selected"
           :allocations="allocations"
@@ -460,7 +490,7 @@ onMounted(initialize)
           :use-reference-sets="useReferenceSets"
           :reference-sets="referenceSets"
           :show-semi-partition="showSemiPartition"
-          :show-pipe-deduction-columns="!isAssemblyIssue"
+          :show-pipe-deduction-columns="!taskPackaging && !isAssemblyIssue"
         >
           <template v-if="useReferenceSets" #order-quantity>
             <div class="reference-set-field">
@@ -471,7 +501,7 @@ onMounted(initialize)
             </div>
           </template>
         </MaterialIssuePartitions>
-        <section v-else class="mi-surface mi-empty empty-requirements">请先从作业计划带入生产订单与产品。</section>
+        <section v-else class="mi-surface mi-empty empty-requirements">{{ taskPackaging ? '请选择生产任务单和领料车间。' : '请先从作业计划带入生产订单与产品。' }}</section>
         </template>
       </div>
 
@@ -479,8 +509,8 @@ onMounted(initialize)
         <span><b>原材料 {{ recordedRows.filter(r => r.line_type === 'RAW').length }} 项<template v-if="showSemiPartition"> · 半成品 {{ recordedRows.filter(r => r.line_type === 'SEMI').length }} 项</template></b><i></i>不同单位的物料<template v-if="showSemiPartition"> / 半成品</template>，按各自计量单位领料</span>
         <div>
           <ElButton :icon="ArrowLeft" :disabled="saving" @click="router.back()">{{ editing ? '返回详情' : '返回' }}</ElButton>
-          <ElButton :loading="saving" :icon="DocumentChecked" @click="save(false)">保存草稿</ElButton>
-          <ElButton type="primary" :loading="saving" :icon="Check" @click="save(true)">{{ editing ? '重新提交审核' : '提交仓库审核' }}</ElButton>
+          <ElButton v-if="!taskPackaging || canSavePackaging" :loading="saving" :icon="DocumentChecked" @click="save(false)">保存草稿</ElButton>
+          <ElButton v-if="!taskPackaging || canSubmitPackaging" type="primary" :loading="saving" :icon="Check" @click="save(true)">{{ editing ? '重新提交审核' : '提交仓库审核' }}</ElButton>
         </div>
       </footer>
     </template>

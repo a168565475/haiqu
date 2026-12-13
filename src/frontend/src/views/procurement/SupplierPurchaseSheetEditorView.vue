@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PackagingPrintFiles from '@/views/procurement/PackagingPrintFiles.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Download, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -376,6 +377,14 @@ onBeforeUnmount(() => { previewRequest++; purchaseSheetPageStatus.value = null }
         </dl>
         <div class="published-parties"><h2>甲方信息</h2><p>{{ content.buyer.name || '—' }}</p><h2>乙方信息</h2><p>{{ content.seller.name || '—' }}</p></div>
         <div class="published-other">
+          <template v-if="packaging && sheet.print_files?.length">
+            <h2>唛头 / 印刷附件</h2>
+            <template v-for="line in content.lines" :key="line.source_purchase_order_line_id">
+              <p v-if="sheet.print_files.some(file => file.purchase_line_id === line.source_purchase_order_line_id)">{{ line.part_name }}
+                <PackagingPrintFiles :files="sheet.print_files.filter(file => file.purchase_line_id === line.source_purchase_order_line_id)" />
+              </p>
+            </template>
+          </template>
           <h2>其他信息</h2>
           <dl>
             <div><dt>甲方盖章</dt><dd>

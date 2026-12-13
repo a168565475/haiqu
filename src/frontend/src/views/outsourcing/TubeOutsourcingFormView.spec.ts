@@ -7,6 +7,7 @@ import * as api from '@/api/tubeOutsourcing'
 import * as printApi from '@/api/cutPiecePrinting'
 import type { TubeOptions, TubeOrderInput, TubePendingOrderInput, TubeOrderResult, TubeSourceContext, TubeSourceRow } from '@/types/tubeOutsourcing'
 import TubeOutsourcingFormView from './TubeOutsourcingFormView.vue'
+import { groupFabricPlanRows, type PlanEntry } from '@/utils/fabricPlanGroups'
 
 const routing = vi.hoisted(() => ({ push: vi.fn(), name: '', query: { schedule_product_id: 'schedule-product' } as Record<string, string> }))
 vi.mock('vue-router', () => ({ useRoute: () => routing, useRouter: () => routing }))
@@ -683,7 +684,9 @@ describe('原管材表单复用裁片模式', () => {
       const choices = wrapper.get('.print-piece-table')
       expect(choices.findAll('input')).toHaveLength(2)
       expect(choices.findAll('th').map(cell => cell.text())).toEqual(['裁片', '所属部位'])
-      expect(choices.findAll('tbody tr').map(item => item.text())).toEqual(['面片靠背', '面片扶手'])
+      expect(choices.findAll('tbody tr').map(item => item.findAll('td')[1]!.text())).toEqual(['靠背', '扶手'])
+      expect(choices.findAll('label').map(label => label.get('input').attributes('aria-label'))).toEqual(['靠背 · 面片', '扶手 · 面片'])
+      expect(choices.findAll('tbody tr')[1]!.text()).toContain('1/2 份 BOM')
       await choices.get('input[aria-label="靠背 · 面片"]').setValue(true)
       await choose('确定')
       const details = wrapper.findAll('#tube-items tbody tr')
@@ -726,6 +729,205 @@ describe('原管材表单复用裁片模式', () => {
         { product_line_id: 'navy', source_revision: 'navy-rev', source_kind: 'CUTTING', lines: [{ component_identity: 'navy-back', factory_id: 'factory', quantity: '12', unit_price: '0.85', expected_return_date: '2099-10-14' }] },
       ])
     } finally { routing.name = ''; wrapper.unmount() }
+  })
+
+  it.each(['丝印', '车缝'])('%s建单合并四色相同部位，核对及提交保留各色原始数量', async entry => {
+    const printing = entry === '丝印'
+    const config = cuttingOptions()
+    const task = config.tasks[0]!
+    const counts = [250, 150, 100, 100]
+    const colors = ['军绿色', '黑色', '深灰色', '目绿色']
+    task.products = colors.map((color, i) => ({
+      ...task.products[0]!, id: 'p' + i, schedule_product_id: 's' + i, product_color_display: color,
+      product_name: '行军床', item_number: 'XY-205', product_number: 'CP-' + i,
+      specification_display: '190×63×42', material: i === 0 ? '涤纶布+钢管' : '涤纶布+管材', quantity: String(counts[i]), line_number: i + 1,
+    }))
+    function sourceFor(id: string): TubeSourceContext {
+      const i = Number(id.slice(1))
+      const source = { source_bom_line_id: id + '-fabric', name: '平布', material: 'PVC',
+        color: colors[i]!, color_code: '', fabric_spec: '400×300D', width: '1.5', unit: '米' }
+      const parent: TubeSourceRow = { ...row, component_identity: id + '-part', part_name: '床面', unit: '个',
+        specification: '190×63', component_source_materials: [source, { ...source, source_bom_line_id: id + '-lining',
+          name: '里布', material: '涤纶', fabric_spec: '210D', width: '1.4', unit: '码' }],
+        component_material_selection_snapshot: { schema_version: 1, catalog_id: 'component', catalog_version: '1',
+          category_key: 'FABRIC_SEMI', template_key: 'FABRIC_SEMI', scope: 'BASE', processing_state: 'PROCESSED',
+          name: '床面', unit_name: '个', unit_id: 'unit', processing_stage: 'SEWING', display_name: '床面',
+          attributes: { model: '图12', process: '双折边' } }, order_required: String(counts[i]) }
+      const piece = { ...parent, component_identity: id + '-piece', parent_component_identity: parent.component_identity,
+        parent_name: '床面', part_name: '布面', unit: '片', pieces_per_part: 1, specification: '212.5×86CM' }
+      return { ...sewingContext('s' + i), product_line_id: 'p' + i, quantity: String(counts[i]),
+        screen_print_pieces: printing, craft_id: printing ? 'printing' : 'sewing-craft',
+        rows: [{ ...(printing ? piece : parent), fabric_plan_part_key: 'same-fabric-and-part' },
+          ...(printing ? [{ ...piece, part_name: '中贴', specification: '68×23CM', component_identity: id + '-middle',
+            fabric_plan_part_key: id + '-middle-material' }] : []),
+          ...(printing && i === 3 ? [{ ...piece, component_identity: id + '-wide', specification: '240×90CM',
+            fabric_plan_part_key: 'wide-piece' }] : [])], inputs: printing ? [] : [piece] }
+    }
+    routing.name = printing ? 'cut-piece-printing-new' : ''
+    routing.query = printing ? { product_line_id: 'p0' } : { schedule_product_id: 's0', category: 'cutting' }
+    const create = printing ? vi.spyOn(printApi, 'createPrintOrder').mockImplementation(async data => result(data)) : vi.mocked(api.createTubeOrder)
+    let finishLast!: () => void
+    const lastColor = new Promise<void>(resolve => { finishLast = resolve })
+    if (printing) {
+      vi.spyOn(printApi, 'fetchPrintOptions').mockResolvedValue(config)
+      vi.spyOn(printApi, 'fetchPrintSource').mockImplementation(async id => sourceFor(id))
+    } else {
+      vi.mocked(api.fetchTubeOptions).mockResolvedValue(config)
+      vi.mocked(api.fetchTubeSource).mockImplementation(async p => {
+        if (p.schedule_product_id === 's3') await lastColor
+        return sourceFor(p.schedule_product_id!)
+      })
+    }
+    const wrapper = mount(TubeOutsourcingFormView, { global: { plugins: [ElementPlus], stubs: {
+      AppWindowDialog: { props: ['modelValue'], template: '<section v-if="modelValue"><slot/><slot name="footer"/></section>' },
+    } } })
+    try {
+      await flushPromises()
+      const vm = wrapper.vm as unknown as ViewModel
+      vm.returnDate = '2099-10-14'
+      function tableCells(selector: string, expectedHeaders: string[]) {
+        const table = wrapper.get(selector)
+        const headers = table.findAll('thead th').map(th => th.text())
+        expect(headers).toEqual(expectedHeaders)
+        const cells = table.get('tbody tr').findAll('td')
+        expect(cells).toHaveLength(headers.length)
+        return (label: string) => cells[headers.indexOf(label)]!
+      }
+      wrapper.get('label[title="产品"]').getComponent(ElSelect).vm.$emit('update:modelValue', task.products.map(p => p.id))
+      await flushPromises()
+      if (!printing) {
+        expect(wrapper.get<HTMLInputElement>('#tube-items input[aria-label="床面加工单价"]').element.disabled).toBe(true)
+        finishLast()
+        await flushPromises()
+      }
+      if (printing) {
+        await wrapper.findAll('button').find(b => b.text() === '选择裁片')!.trigger('click')
+        tableCells('.print-piece-table', ['裁片', '所属部位'])
+        const picker = wrapper.get('.print-piece-table')
+        expect(wrapper.get('.print-piece-scope').text()).toContain('4 份 BOM')
+        expect(picker.findAll('tbody tr')).toHaveLength(1)
+        expect(picker.findAll('input')).toHaveLength(3)
+        for (const color of colors) expect(picker.text()).not.toContain(color)
+        expect(picker.get('input[aria-label="床面 · 布面 · 240×90CM"]').element.closest('label')!.textContent).toContain('1/4 份 BOM')
+        await picker.get('input[aria-label="床面 · 中贴"]').setValue(true)
+        await wrapper.findAll('button').find(b => b.text() === '确定')!.trigger('click')
+        const middles = wrapper.findAll('#tube-items tbody tr')
+        expect(middles).toHaveLength(4)
+        for (const [i, item] of middles.entries()) {
+          expect(item.text()).toContain('中贴')
+          expect(item.get('[aria-label^="产品颜色"]').attributes('aria-label')).toContain(colors[i] + ' ' + counts[i])
+        }
+        await wrapper.findAll('button').find(b => b.text() === '选择裁片')!.trigger('click')
+        await wrapper.get('input[aria-label="床面 · 中贴"]').setValue(false)
+        await wrapper.get('input[aria-label="床面 · 布面 · 212.5×86CM"]').setValue(true)
+        await wrapper.findAll('button').find(b => b.text() === '确定')!.trigger('click')
+      }
+      const lines = wrapper.findAll('#tube-items tbody tr')
+      expect(lines).toHaveLength(1)
+      const line = lines[0]!
+      const editing = tableCells('#tube-items table', ['产品', ...(printing ? ['丝印', '所属部位', '裁片'] : ['目标部位']),
+        '规格', '来源布料', '材质', '颜色', '面料规格', '单位', ...(printing ? ['订单应印数量'] : ['BOM需求', '计划回货数量']),
+        '加工厂', '预计回货日期', printing ? '丝印单价' : '部位单价', '计划金额（元）'])
+      for (const [label, values] of Object.entries({ 来源布料: ['平布', '里布'], 材质: ['PVC', '涤纶'], 面料规格: ['400×300D', '210D'] })) {
+        expect(editing(label).findAll('.component-source-value').map(item => item.text())).toEqual(values)
+      }
+      expect(editing('产品').text()).toContain('XY-205')
+      expect(editing('规格').text()).toBe(printing ? '212.5×86CM' : '190×63')
+      expect(editing('单位').text()).toBe(printing ? '片' : '个')
+      expect(line.text()).toContain('600')
+      expect(line.text()).toContain('400×300D')
+      expect(wrapper.get('.dispatch-detail-title').text()).toContain('600 把')
+      expect(wrapper.findAll('#tube-items th').filter(th => th.text().includes('颜色'))).toHaveLength(1)
+      const badge = line.get('[aria-label^="产品颜色"]')
+      expect(badge.text()).toMatch(/军绿色\s*\+3/)
+      for (const [i, color] of colors.entries()) expect(badge.attributes('aria-label')).toContain(color + ' ' + counts[i])
+      line.getComponent(ElSelect).vm.$emit('update:modelValue', 'factory')
+      await line.get('input[aria-label$="加工单价"]').setValue('0.8')
+      if (!printing) {
+        await line.get('button[aria-label="床面各色计划数量"]').trigger('click')
+        const black = document.querySelector<HTMLInputElement>('input[aria-label="黑色计划数量"]')!
+        black.value = '145'
+        black.dispatchEvent(new Event('input', { bubbles: true }))
+        await flushPromises()
+        expect(line.get('[aria-label^="产品颜色"]').attributes('aria-label')).toContain('黑色 145')
+      }
+      vm.checkDispatch()
+      await flushPromises()
+      expect(wrapper.findAll('.confirm-table tbody tr')).toHaveLength(1)
+      const confirmed = tableCells('.confirm-table', ['产品及颜色', ...(printing ? ['所属部位', '裁片'] : ['部位']),
+        '加工厂', '预计回货日期', '计划数量', '加工单价'])
+      expect(confirmed('产品及颜色').get('[aria-label^="产品颜色"]').text()).toMatch(/军绿色\s*\+3/)
+      expect(confirmed('计划数量').text()).toBe(printing ? '600 片' : '595 个')
+      expect(confirmed('加工单价').text()).toBe(printing ? '0.8 元/片' : '0.8 元/个')
+      expect(editing('计划金额（元）').text()).toBe(printing ? '480' : '476')
+      await vm.save()
+      expect(create.mock.calls[0]![0].products?.map(group => group.lines)).toEqual(counts.map((count, i) => [
+        expect.objectContaining({ component_identity: (printing ? 'p' + i + '-piece' : 's' + i + '-part'),
+          quantity: String(!printing && i === 1 ? 145 : count), unit_price: '0.8', factory_id: 'factory', expected_return_date: '2099-10-14' }),
+      ]))
+    } finally { routing.name = ''; wrapper.unmount() }
+  })
+
+  it('车缝按部位一次排除或恢复所有颜色，保存只含选中的部位', async () => {
+    const config = threeColorOptions()
+    const products = config.tasks[0]!.products.slice(0, 2)
+    config.tasks[0]!.products = products
+    vi.mocked(api.fetchTubeOptions).mockResolvedValue(config)
+    vi.mocked(api.fetchTubeSource).mockImplementation(async ({ schedule_product_id: id }) => {
+      const source = sewingContext(id!)
+      source.rows = ['床面', '外袋'].map(name => ({ ...source.rows[0]!, part_name: name,
+        component_identity: id + name, fabric_plan_part_key: name }))
+      return source
+    })
+    const { wrapper, vm } = await mountPage(true)
+    try {
+      wrapper.get('label[title="产品"]').getComponent(ElSelect).vm.$emit('update:modelValue', products.map(p => p.id))
+      await flushPromises()
+      wrapper.get('label[title="统一加工厂"]').getComponent(ElSelect).vm.$emit('update:modelValue', 'factory')
+      const check = (part: string) => wrapper.get<HTMLInputElement>(`input[aria-label="选择${part}车缝"]`)
+      expect(wrapper.findAll('#tube-items input[type="checkbox"]')).toHaveLength(2)
+      expect(check('外袋').element.checked).toBe(true)
+      await wrapper.get('input[aria-label="床面加工单价"]').setValue('0.85')
+      await check('外袋').setValue(false)
+      await check('床面').setValue(false)
+      vm.checkDispatch()
+      await flushPromises()
+      expect(wrapper.find('.confirm-table').exists()).toBe(false)
+      await check('床面').setValue(true)
+      expect(check('外袋').element.checked).toBe(false)
+      vm.checkDispatch()
+      await flushPromises()
+      expect(wrapper.findAll('.confirm-table tbody tr')).toHaveLength(1)
+      expect(wrapper.get('.confirm-table').text()).toContain('20 个')
+      await vm.save()
+      expect(vi.mocked(api.createTubeOrder).mock.calls[0]![0].products?.map(p => p.lines)).toEqual(
+        products.map(p => [expect.objectContaining({ component_identity: p.schedule_product_id + '床面', quantity: '10', unit_price: '0.85' })]))
+    } finally { wrapper.unmount() }
+  })
+
+  it('不同单价、日期或厂家保留原行，同一 BOM 内重复部位也不猜配', () => {
+    const groups = threeColorOptions().tasks[0]!.products.map(product => {
+      const context = sewingContext(product.schedule_product_id!)
+      const entry: PlanEntry = { ...context.rows[0]!, fabric_plan_part_key: 'same-part', quantity: '10',
+        factoryId: 'factory', unitPrice: '0.8', priceUnit: 'PIECE', returnDate: null }
+      return { id: product.id, product, rows: [entry], context, factories: context.factories }
+    })
+    const lengths = () => groupFabricPlanRows(groups, '2099-10-14').map(line => line.members.length)
+    expect(lengths()).toEqual([3])
+    const first = groups[0]!.rows[0]!
+    first.unitPrice = '0.80'
+    expect(lengths()).toEqual([3])
+    first.factoryId = 'own'
+    expect(lengths()).toEqual([1, 2])
+    first.factoryId = 'factory'
+    first.returnDate = '2099-10-15'
+    expect(lengths()).toEqual([1, 2])
+    first.returnDate = null
+    first.unitPrice = '1'
+    expect(lengths()).toEqual([1, 2])
+    first.unitPrice = '0.8'
+    groups[0]!.rows.push({ ...first, component_identity: 'other-component' })
+    expect(lengths()).toEqual([1, 1, 1, 1])
   })
 
   it('两款管材全部加载后才可填合计，保存时按各款需求分配一次', async () => {

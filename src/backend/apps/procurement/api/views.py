@@ -1120,7 +1120,7 @@ class SupplierPurchaseSheetViewSet(
         ):
             access |= packaging & Q(purchase_order__production_task_id__in=packaging_purchase_tasks(self.request).values("pk"))
         queryset = SupplierPurchaseSheet.objects.filter(access, archived_at__isnull=True).select_related(
-            "purchase_order",
+            "purchase_order__purchase_group",
             "purchase_order__production_task__sales_order",
             "purchase_request__production_task__sales_order",
             "supplier",

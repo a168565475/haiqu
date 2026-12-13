@@ -119,6 +119,9 @@ export function issueQuantityError(value: string, row: MaterialRequirement, pipe
   if (amount === null || amount <= 0n) {
     return pipeInRoots && isRawIssuePipe(row) ? '请填写有效的整根数。' : '请输入大于零的数量，最多四位小数。'
   }
+  if (row.section_code === 'PACKAGING' && row.conversion_snapshot?.integer_required && amount % 10000n) {
+    return '该包材按整数领用。'
+  }
   const integerSemi = row.line_type === 'SEMI' && (
     ['支', '套', '片'].includes(row.unit) || Boolean(row.component_kind) || ['SEMI_PIPE', 'SEMI_PIPE_PIECES'].includes(row.conversion_snapshot?.kind || '')
     || row.conversion_snapshot?.integer_required === true

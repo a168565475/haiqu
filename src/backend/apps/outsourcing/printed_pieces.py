@@ -14,6 +14,7 @@ from apps.inventory.part_flow_receipts import component_stock_craft
 from apps.inventory.public_stock_identity import build_semi_finished_identity
 from apps.reference_data.models import ProductionUnit
 
+from .fabric_plan_groups import fabric_plan_part_key
 from .models import TubeOutsourcingInput, TubeOutsourcingLine
 from .services import _json_hash
 from .tube_services import _json
@@ -167,6 +168,7 @@ def screen_print_context(*, product_line, source_kind, zone, craft, for_plan):
             row['blockers'].append(str(error.detail))
             continue
         if for_plan:
+            row['fabric_plan_part_key'] = fabric_plan_part_key(piece)
             row['max_quantity'] = str(quantity)
         elif source_kind == 'CUTTING':
             row['max_quantity'] = str(cut_print_direct_available(product_line.pk, piece,

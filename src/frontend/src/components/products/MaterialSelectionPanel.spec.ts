@@ -1298,7 +1298,7 @@ describe('BOM包材精简选择属性', () => {
     ['CARTON', ['material', 'layers', 'size', 'box_type', 'model', 'color', 'printing', 'unit']],
     ['BAG', ['material', 'color', 'size', 'box_type', 'model', 'thickness', 'bag_type', 'printing', 'unit']],
     ['PACKAGING_GENERAL', ['material', 'color', 'specification', 'box_type', 'model', 'unit']],
-  ] as const)('%s不展示层数、印刷和型号选项，保留纸质、箱型及历史值', async (templateKey, keys) => {
+  ] as const)('%s使用纸质与单位，新选择剔除已停用字段', async (templateKey, keys) => {
     const labels: Record<string, string> = { material: '纸质/材质', box_type: '箱子形状', model: '型号', layers: '层数', printing: '印刷版本/唛头', unit: '可用单位' }
     api.options.mockResolvedValue({ categories: [{ key: 'PACKAGING', templates: [{ key: templateKey,
       fields: keys.map(key => ({ key, label: labels[key] || key, kind: key === 'unit' ? 'unit' : 'text' })),
@@ -1307,7 +1307,7 @@ describe('BOM包材精简选择属性', () => {
       values: [{ id: 'local', scope: 'BASE', field_key: 'material', value: '新纸质', parent_id: null }] }, etag: 'v1' })
     api.publicOptions.mockResolvedValue({ category_key: 'PACKAGING', template_key: templateKey, scope: 'BASE',
       fields: [], values: [{ id: 'material', field_key: 'material', value: '新纸质' }], units: [] })
-    const hidden = Object.fromEntries(keys.filter(key => ['layers', 'printing', 'model'].includes(key)).map(key => [key, '历史原文']))
+    const hidden = Object.fromEntries(keys.filter(key => ['layers', 'box_type', 'printing', 'model'].includes(key)).map(key => [key, '历史原文']))
     const line = reactive({ ...blankLine(), material_catalog_id: 'A', material_selection: {
       catalog_version: catalog.updated_at, scope: 'BASE' as const, processing_state: 'RAW' as const, attributes: { ...hidden },
     } })
@@ -1316,10 +1316,10 @@ describe('BOM包材精简选择属性', () => {
     await flushPromises()
     await wrapper.get('.material-name-trigger').trigger('click')
     const shown = wrapper.findAll('legend').map(field => field.text())
-    expect(shown).toEqual(expect.arrayContaining(['纸质/材质', '箱子形状', '本次数量单位']))
-    expect(shown.some(label => /层数|印刷|型号/.test(label))).toBe(false)
+    expect(shown).toEqual(expect.arrayContaining(['纸质/材质', '本次数量单位']))
+    expect(shown.some(label => /层数|箱子形状|印刷|型号/.test(label))).toBe(false)
     await choose(wrapper, '新纸质')
-    expect(line.material_selection.attributes).toMatchObject({ ...hidden, material: '新纸质' })
+    expect(line.material_selection.attributes).toEqual({ ...(hidden.layers && { layers: hidden.layers }), material: '新纸质' })
     wrapper.unmount()
   })
 })
@@ -1603,7 +1603,7 @@ describe('BOM品名自动搜索', () => {
 })
 
 describe('BOM属性输入筛选', () => {
-  it.each(['catalog', 'sample'] as const)('%s普通包材面板仍保留型号且不增加属性搜索', async source => {
+  it.each(['catalog', 'sample'] as const)('%s普通包材面板只展示可选字段', async source => {
     const definitions = { categories: [{ key: 'PACKAGING', templates: [{ key: 'CARTON', fields: [
       { key: 'model', label: '型号', kind: 'text' }, { key: 'color', label: '颜色', kind: 'text' },
     ] }] }] }
@@ -1622,7 +1622,7 @@ describe('BOM属性输入筛选', () => {
     await flushPromises()
     await wrapper.findAll('.name-option')[0]!.trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('legend').map(item => item.text())).toEqual(['型号', '颜色'])
+    expect(wrapper.findAll('legend').map(item => item.text())).toEqual(['颜色'])
     expect(wrapper.find('input[type="search"]').exists()).toBe(false)
     wrapper.unmount()
   })

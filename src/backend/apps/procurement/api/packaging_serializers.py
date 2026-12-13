@@ -2,7 +2,21 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from apps.material_catalog.api.serializers import StrictSerializer
+
 from .group_serializers import PurchaseBatchCreateSerializer, PurchaseGroupBomInputSerializer
+
+
+class PackagingMaterialOptionSerializer(StrictSerializer):
+    field_key = serializers.CharField(max_length=40)
+    value = serializers.CharField(max_length=300)
+
+    def validate(self, attrs):
+        if attrs["field_key"] == "unit" and len(attrs["value"]) > 50:
+            raise serializers.ValidationError({"value": "采购单位最多允许 50 字。"})
+        if attrs["field_key"] == "material" and len(attrs["value"]) > 200:
+            raise serializers.ValidationError({"value": "材质最多允许 200 字。"})
+        return attrs
 
 
 class PackagingSourceSerializer(PurchaseGroupBomInputSerializer):
@@ -11,6 +25,13 @@ class PackagingSourceSerializer(PurchaseGroupBomInputSerializer):
     existing_purchase_group_id = serializers.UUIDField(read_only=True, allow_null=True)
     bom_number = serializers.CharField(read_only=True)
     product_name = serializers.CharField(read_only=True)
+
+
+class UnavailablePackagingProductSerializer(serializers.Serializer):
+    production_task_id = serializers.UUIDField()
+    product_name = serializers.CharField()
+    product_line_number = serializers.IntegerField()
+    reason = serializers.CharField()
 
 
 class PackagingBatchSerializer(PurchaseBatchCreateSerializer):
@@ -52,7 +73,8 @@ class PackagingPageSaveSerializer(PackagingPageQuerySerializer):
 class PackagingRequirementSerializer(PackagingPageQuerySerializer):
     operation = serializers.ChoiceField(choices=("add", "adjust", "skip", "separate"))
     group_id = serializers.UUIDField()
-    product_line_id = serializers.UUIDField()
+    product_line_id = serializers.UUIDField(required=False)
+    line_ids = serializers.ListField(child=serializers.UUIDField(), required=False, allow_empty=False, max_length=500)
     line_id = serializers.UUIDField(required=False)
     material_catalog_id = serializers.UUIDField(required=False)
     catalog_version = serializers.DateTimeField(required=False)
@@ -66,8 +88,12 @@ class PackagingRequirementSerializer(PackagingPageQuerySerializer):
         operation = attrs["operation"]
         if attrs["group_id"] not in attrs["group_ids"]:
             raise serializers.ValidationError({"group_id": "请选择本页中的采购需求。"})
-        if (operation == "add") == ("line_id" in attrs):
-            raise serializers.ValidationError({"line_id": "调整或跳过须选择原包材行，新增请直接选择归属产品。"})
+        if "line_ids" in attrs:
+            ids = attrs["line_ids"]
+            if "line_id" in attrs or len(ids) != len(set(ids)) or operation == "separate":
+                raise serializers.ValidationError({"line_ids": "请选择不重复的原需求行，展开来源时只传单行。"})
+        if (operation == "add") == bool(attrs.keys() & {"line_id", "line_ids"}):
+            raise serializers.ValidationError({"line_id": "调整或跳过须选择原包材行，新增请直接选择任务。"})
         selection_fields = {"material_catalog_id", "attributes", "unit_id", "catalog_version"}
         if operation in {"skip", "separate"}:
             if attrs.keys() & (selection_fields | {"required_quantity", "units_per_box", "keep_quantity"}):
@@ -83,6 +109,7 @@ class PackagingRequirementSerializer(PackagingPageQuerySerializer):
 
 class PackagingPageConfirmSerializer(PackagingPageQuerySerializer):
     batch = PackagingBatchSerializer(required=False)
+    publish_sheets = serializers.BooleanField(default=True)
 
 
 class PackagingPageReadSerializer(PackagingPageQuerySerializer):

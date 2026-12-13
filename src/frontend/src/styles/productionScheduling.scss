@@ -137,13 +137,8 @@ $inverse: crm.$crm-text-inverse;
   .date-col { width: 152px; }
   .internal-craft-col { width: 242px; }
   .external-craft-col { width: 228px; }
-  .el-date-editor { width: 132px; }
-  .el-select { width: 100%; }
   .el-input-number { width: 80px; }
 }
-.craft-select { position: relative; width: 100%; }
-.craft-select .el-tag { display: none; }
-.craft-select__summary { position: absolute; z-index: 2; top: 1px; right: 28px; bottom: 1px; left: 12px; display: flex; align-items: center; overflow: hidden; color: $primary; background: $surface; font-size: 13px; line-height: 30px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .entry-sequence { font-size: 13px; }
 .entry-product {
   display: grid;
@@ -167,7 +162,6 @@ $inverse: crm.$crm-text-inverse;
   .schedule-section { @include detail.surface; margin-bottom: 14px; }
   .detail-section { padding: 0 16px 16px; }
   .schedule-form-actions { @include detail.surface; flex-wrap: wrap; gap: 14px; padding: 14px 16px; }
-  .craft-select__summary { background: var(--erp-input-surface); }
 }
 
 .schedule-detail {

@@ -7,15 +7,12 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.models import TimeStampedModel, uppercase_code_validator
+from apps.core.payment_terms import PaymentCycle
 
 
 class FactoryStatus(models.TextChoices):
     ACTIVE = "ACTIVE", "启用"
     DISABLED = "DISABLED", "停用"
-
-
-class PaymentCycle(models.TextChoices):
-    MONTHLY = "MONTHLY", "月结"
 
 
 class OutsourcingOrderStatus(models.TextChoices):
@@ -41,7 +38,7 @@ class OutsourcingFactory(TimeStampedModel):
     contact_phone = models.CharField(max_length=100)
     address = models.CharField(max_length=500)
     remark = models.TextField(blank=True)
-    payment_cycle = models.CharField(max_length=20, choices=PaymentCycle.choices, default=PaymentCycle.MONTHLY)
+    payment_cycle = models.CharField(max_length=20, choices=PaymentCycle.choices, blank=True, default="")
     status = models.CharField(max_length=20, choices=FactoryStatus.choices, default=FactoryStatus.ACTIVE)
     version = models.PositiveIntegerField(default=1)
     created_by_employee = models.ForeignKey(

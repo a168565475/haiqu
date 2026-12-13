@@ -14,7 +14,7 @@ from .api.serializers import (
     SprayEnabledField,
     StrictSerializer,
 )
-from .definitions import CATEGORY_TEMPLATES, SPRAY_FIELDS, TEMPLATES
+from .definitions import packaging_box_colors, CATEGORY_TEMPLATES, SPRAY_FIELDS, TEMPLATES
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .selectors import catalog_detail
 from .services import spray_defaults_unused
@@ -119,6 +119,11 @@ def _prepare_catalog(row, catalog, units):
     for scope in default_scopes:
         value = {"scope": scope, "field_key": "color", "value": "无颜色"}
         desired_values.setdefault(_value_key(value), value)
+
+    if catalog is None:
+        for color in packaging_box_colors(row["template_key"], row["name"]):
+            value = {"scope": MaterialScope.BASE, "field_key": "color", "value": color}
+            desired_values.setdefault(_value_key(value), value)
 
     added_values = []
     for key, value in desired_values.items():

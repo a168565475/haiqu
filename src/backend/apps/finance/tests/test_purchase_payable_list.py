@@ -62,6 +62,43 @@ class PurchasePayableListTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         return response.json()
 
+    def test_december_payment_terms_freeze_on_new_payables_only(self):
+        from apps.finance.purchase_payable_services import create_payables_for_inbound
+        from apps.procurement.models import SupplierPaymentTerm
+
+        first = self.payables[0]
+        order = first.material_inbound.purchase_order
+        actor = order.created_by_employee
+        zone = self.lines[0].material_inbound_line.zone
+        suppliers = [item.supplier for item in self.payables]
+
+        def receive(seq, day, supplier):
+            inbound = MaterialInbound.objects.create(
+                inbound_number=f"TERM-{seq}", purchase_order=order, received_by_employee=actor,
+                status="CONFIRMED", inbound_date=day,
+            )
+            line = PurchaseOrderLine.objects.create(
+                purchase_order=order, line_number=seq + 30, supplier=supplier,
+                quantity_parse_status="READY", actual_purchase_quantity=1,
+            )
+            MaterialInboundLine.objects.create(inbound=inbound, purchase_order_line=line, zone=zone,
+                received_quantity=1, accepted_quantity=1, purchased_quantity_snapshot=1)
+            return create_payables_for_inbound(inbound_id=inbound.pk, actor_employee=actor)[0]
+
+        existing = receive(1, date(2026, 12, 1), suppliers[0])
+        for supplier, months in zip(suppliers, (1, 3)):
+            SupplierPaymentTerm.objects.create(supplier=supplier, months=months, effective_month=date(2026, 12, 1),
+                                               basis="结账周期表", recorded_by_employee=actor)
+        november = receive(2, date(2026, 11, 30), suppliers[0])
+        january = receive(3, date(2026, 12, 1), suppliers[0])
+        march = receive(4, date(2026, 12, 31), suppliers[1])
+        retried, = create_payables_for_inbound(inbound_id=existing.material_inbound_id, actor_employee=actor)
+        self.assertEqual(retried.pk, existing.pk)
+        for obj, months, due in ((retried, None, None), (november, None, None),
+                                  (january, 1, date(2027, 1, 1)), (march, 3, date(2027, 3, 1))):
+            obj.refresh_from_db()
+            self.assertEqual((obj.payment_term_months, obj.due_month), (months, due))
+
     def test_pagination_counts_material_lines_and_keeps_price_provenance(self):
         first = self.get_lines(page_size=1)
         second = self.get_lines(page_size=1, page=2)

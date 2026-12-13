@@ -5,7 +5,7 @@ from uuid import UUID
 
 from rest_framework.exceptions import ValidationError
 
-from .definitions import SPRAY_FIELDS, CATEGORY_TEMPLATES
+from .definitions import RETIRED_PACKAGING_FIELDS, SPRAY_FIELDS, CATEGORY_TEMPLATES
 from .colors import COLOR_FIELDS, catalog_color_metadata, color_metadata, uses_product_color_identity
 from .models import MaterialScope
 from .selectors import require_catalog_unit
@@ -18,6 +18,8 @@ def build_material_snapshot(*, catalog, scope, processing_state, attributes, uni
     if scope not in MaterialScope.values or (scope == MaterialScope.SPRAY and not catalog.spray_enabled):
         raise ValidationError({"scope": "该品名未启用所选属性组。"})
     fields = {field["key"]: MaterialScope.BASE for field in CATEGORY_TEMPLATES[catalog.category_key][catalog.template_key]["fields"] if field["kind"] != "unit"}
+    if catalog.category_key == "PACKAGING":
+        fields = {key: value for key, value in fields.items() if key not in RETIRED_PACKAGING_FIELDS}
     if scope == MaterialScope.SPRAY:
         fields.update({field["key"]: MaterialScope.SPRAY for field in SPRAY_FIELDS if field["kind"] != "unit"})
     if not isinstance(attributes, dict) or not attributes or any(key not in fields for key in attributes):

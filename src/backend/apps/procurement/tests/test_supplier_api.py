@@ -34,6 +34,23 @@ class SupplierApiTests(APITestCase):
             "is_disabled": False,
         }
 
+    def test_one_and_three_month_options_and_dated_agreement(self):
+        url = "/api/v1/suppliers/"
+        options = self.client.get(url + "options/").data["data"]["payment_cycles"]
+        self.assertEqual({item["label"] for item in options}, {"1 个月", "3 个月"})
+        payload = self.valid_payload()
+        payload["payment_cycle"] = ""
+        created = self.client.post(url, payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        detail = f"{url}{created.data['data']['id']}/"
+        response = self.client.patch(detail, {"payment_term": {
+            "months": 3, "effective_month": "2026-12", "basis": "结账周期表",
+        }}, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(response.status_code, 200, response.data)
+        data = self.client.get(detail).data["data"]
+        self.assertEqual((data["payment_cycle"], data["payment_cycle_display"]), ("THREE_MONTHS", "3 个月"))
+        self.assertEqual([(v["months"], v["effective_month"]) for v in data["payment_term_versions"]], [(3, "2026-12")])
+
     def test_options_create_list_filters_and_stats(self):
         options = self.client.get("/api/v1/suppliers/options/")
         self.assertEqual(options.status_code, 200, options.data)

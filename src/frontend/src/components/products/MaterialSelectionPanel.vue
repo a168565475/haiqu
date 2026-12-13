@@ -103,7 +103,7 @@ const fields = computed(() => {
     (!props.componentReference || COMPONENT_OWN_ATTRIBUTE_KEYS.includes(field.key)) &&
     (!(props.fixedUnit || props.componentReference) || field.key !== 'unit') && !((isDropdown.value || props.source === 'sample') && catalog.value?.category_key === 'TUBE' && field.key === 'length') &&
     !(isDropdown.value && catalog.value?.category_key === 'PACKAGING' && ['layers', 'printing'].includes(field.key)) &&
-    !(isBomDropdown.value && catalog.value?.category_key === 'PACKAGING' && field.key === 'model'),
+    !(catalog.value?.category_key === 'PACKAGING' && ['box_type', 'model', 'printing'].includes(field.key)),
   ).filter(field => props.source !== 'sample' || options(field.key).length || drafts.value[field.key] ||
     (field.key === 'section_size' && !drafts.value.shape))
   if (props.componentReference) {
@@ -327,7 +327,8 @@ function chosenValue(key: string) {
 }
 function syncLine(updateSpecification = false, color?: ReturnType<typeof colorSelection>) {
   if (!catalog.value || props.disabled) return
-  const attributes = Object.fromEntries(Object.entries(drafts.value).filter(([key, value]) => key !== 'unit' && value))
+  const attributes = Object.fromEntries(Object.entries(drafts.value).filter(([key, value]) => key !== 'unit' && value &&
+    !(catalog.value?.category_key === 'PACKAGING' && ['box_type', 'model', 'printing'].includes(key))))
   if (props.componentReference) {
     applyComponentReferenceSelection(props.line, catalog.value, attributes, updateSpecification)
     return

@@ -11,11 +11,13 @@ import type {
   PurchaseGroupInput,
   PurchaseGroupQuery,
   PackagingPurchaseSource,
+  PackagingPurchaseSourcesPage,
+  PackagingPurchaseOptions,
   PackagingRequirementInput,
   PurchaseSupplierBatchResult,
   VersionedPurchaseGroup,
 } from '@/types/purchaseGroup'
-import type { PurchaseOrderDetail, PurchaseOrderOptions, VersionedPurchaseOrder } from '@/types/purchaseOrder'
+import type { PurchaseOrderDetail, VersionedPurchaseOrder } from '@/types/purchaseOrder'
 import type { MaterialCatalog, MaterialCatalogOptions, MaterialCatalogSummary, VersionedMaterialCatalog } from '@/types/materialCatalog'
 
 const basePath = '/api/v1/purchase-groups/'
@@ -104,13 +106,16 @@ export async function confirmPurchaseBatchPage(
   ))
 }
 
-export async function fetchPackagingPurchaseSources(): Promise<PackagingPurchaseSource[]> {
-  const { data } = await apiClient.get<DataResponse<PackagingPurchaseSource[]>>(`${packagingPath}sources/`)
-  return data.data
+export async function fetchPackagingPurchaseSourcePage(): Promise<PackagingPurchaseSourcesPage> {
+  return (await apiClient.get<PackagingPurchaseSourcesPage>(`${packagingPath}sources/`)).data
 }
 
-export async function fetchPackagingPurchaseOptions(): Promise<PurchaseOrderOptions> {
-  const { data } = await apiClient.get<DataResponse<PurchaseOrderOptions>>(`${packagingPath}options/`)
+export async function fetchPackagingPurchaseSources(): Promise<PackagingPurchaseSource[]> {
+  return (await fetchPackagingPurchaseSourcePage()).data
+}
+
+export async function fetchPackagingPurchaseOptions(): Promise<PackagingPurchaseOptions> {
+  const { data } = await apiClient.get<DataResponse<PackagingPurchaseOptions>>(`${packagingPath}options/`)
   return data.data
 }
 
@@ -125,6 +130,12 @@ export async function fetchPackagingMaterialOptions(): Promise<MaterialCatalogOp
 export async function fetchPackagingMaterial(id: string): Promise<VersionedMaterialCatalog> {
   const response = await apiClient.get<DataResponse<MaterialCatalog>>(`${packagingPath}materials/${encodeURIComponent(id)}/`)
   return { data: response.data.data, etag: typeof response.headers.etag === 'string' ? response.headers.etag : '' }
+}
+
+export async function addPackagingMaterialOption(id: string, fieldKey: string, value: string, etag: string): Promise<VersionedMaterialCatalog> {
+  const response = await apiClient.post<DataResponse<MaterialCatalog>>(`${packagingPath}materials/${encodeURIComponent(id)}/options/`,
+    { field_key: fieldKey, value }, { headers: { 'If-Match': etag } })
+  return { data: response.data.data, etag: String(response.headers.etag || '') }
 }
 
 export async function writePackagingRequirement(groupIds: string[], sessionId: string, etag: string, requirement: PackagingRequirementInput) {
@@ -164,10 +175,22 @@ export async function fetchPackagingPurchasePage(groupIds: string[], sessionId: 
   return versionedPackagingPage(await apiClient.get<DataResponse<PurchaseGroup[]>>(`${packagingPath}batch-page/`, { params }))
 }
 
-export async function writePackagingPurchasePage(action: 'save' | 'confirm', groupIds: string[], sessionId: string, etag: string, batch?: PurchaseBatchInput) {
+export async function writePackagingPurchasePage(action: 'save' | 'confirm', groupIds: string[], sessionId: string, etag: string, batch?: PurchaseBatchInput, printFiles?: ReadonlyMap<string, File[]>, publishSheets = true) {
+  const payload = { group_ids: groupIds, batch_session_id: sessionId, ...(batch ? { batch } : {}),
+    ...(action === 'confirm' ? { publish_sheets: publishSheets } : {}) }
+  let body: typeof payload | FormData = payload
+  for (const row of batch?.lines ?? []) {
+    for (const file of printFiles?.get(row.purchase_group_line_id) ?? []) {
+      if (!(body instanceof FormData)) {
+        body = new FormData()
+        body.append('payload', JSON.stringify(payload))
+      }
+      body.append('print_' + row.purchase_group_line_id, file)
+    }
+  }
   return versionedPackagingPage(await apiClient.post<DataResponse<PurchaseGroup[]>>(
     `${packagingPath}${action}-page/`,
-    { group_ids: groupIds, batch_session_id: sessionId, ...(batch ? { batch } : {}) },
+    body,
     { headers: { 'If-Match': etag }, timeout: 30000 },
   ))
 }

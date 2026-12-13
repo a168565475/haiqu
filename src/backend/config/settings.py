@@ -1,4 +1,5 @@
 import os
+from datetime import time
 import json
 from pathlib import Path
 
@@ -33,6 +34,7 @@ PUBLIC_STOCK_CUTOVER_ALLOWED_TARGETS = json.loads(os.getenv("PUBLIC_STOCK_CUTOVE
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,backend")
 
 INSTALLED_APPS = [
+    "apps.assistant_api",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -82,6 +84,16 @@ INSTALLED_APPS = [
 ]
 
 # 只连接专属运行服务，不向 ERP 环境导入 Codex 认证文件或代理配置。
+ASSISTANT_DELIVERY_RISK_DAYS = int(os.getenv("ASSISTANT_DELIVERY_RISK_DAYS", "7"))
+ASSISTANT_SHOW_CUSTOMER_NAME = env_bool("ASSISTANT_SHOW_CUSTOMER_NAME")
+ASSISTANT_RATE = os.getenv("ASSISTANT_RATE", "60/min")
+ASSISTANT_BRIEF_TIMES = {
+    name: time.fromisoformat(os.environ[variable]).strftime("%H:%M") if os.getenv(variable) else None for name, variable in (
+        ("morning", "ASSISTANT_BRIEF_MORNING"), ("evening", "ASSISTANT_BRIEF_EVENING"),
+        ("unreported_after", "ASSISTANT_UNREPORTED_AFTER"),
+    )
+}
+
 CODEX_RUNTIME_SOCKET = os.getenv("CODEX_RUNTIME_SOCKET", "/run/haiqu-codex/runtime.sock")
 CODEX_RUNTIME_TIMEOUT = 5
 
@@ -119,7 +131,7 @@ LOGGING = {
             "filters": ["wecom_access", "finance_access"],
         },
     },
-    "loggers": {"django.server": {"handlers": ["django.server"], "level": "INFO", "propagate": False}},
+    "loggers": {"assistant_api.access": {"handlers": ["django.server"], "level": "INFO", "propagate": False}, "django.server": {"handlers": ["django.server"], "level": "INFO", "propagate": False}},
 }
 
 ROOT_URLCONF = "config.urls"
@@ -190,7 +202,7 @@ CORS_ALLOWED_ORIGINS = env_list(
     "http://localhost:8080,http://127.0.0.1:8080",
 )
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOW_HEADERS = (*default_headers, "if-match", "x-identity-version")
+CORS_ALLOW_HEADERS = (*default_headers, "if-match", "x-identity-version", "idempotency-key")
 CORS_EXPOSE_HEADERS = ["ETag", "X-Export-Count"]
 
 # 同一台电脑同时跑两套 ERP（如本机获客开发环境）时，用不同的 cookie 名避免互相挤掉登录；默认值不变。
@@ -283,8 +295,6 @@ FILE_VIRUS_SCAN_ENABLED = env_bool("FILE_VIRUS_SCAN_ENABLED", True)
 CONTACT_IMPORT_MAX_BYTES = int(os.getenv("CONTACT_IMPORT_MAX_BYTES", str(5 * 1024 * 1024)))
 CONTACT_IMPORT_MAX_ROWS = int(os.getenv("CONTACT_IMPORT_MAX_ROWS", "500"))
 BOM_IMPORT_MAX_BYTES = int(os.getenv("BOM_IMPORT_MAX_BYTES", str(100 * 1024 * 1024)))
-# DXF 源文件只经鉴权接口访问，不放入公开 MEDIA_ROOT。
-BOM_NESTING_ROOT = Path(os.getenv("BOM_NESTING_ROOT", str(BASE_DIR / "var" / "bom_nesting")))
 
 # 账户级邮件 SMTP 授权码加密密钥。第一个用于写入，后续密钥用于轮换期解密。
 EMAIL_ACCOUNT_FERNET_KEYS = env_list("EMAIL_ACCOUNT_FERNET_KEYS")

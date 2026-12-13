@@ -1,5 +1,6 @@
 import hashlib
 from collections import defaultdict
+from contextlib import ExitStack
 
 from django.db import transaction
 from rest_framework.exceptions import APIException, NotFound, ValidationError
@@ -10,8 +11,10 @@ from apps.core.api.exceptions import Conflict
 from apps.production_tasks.models import ProductionTask
 
 from .group_selectors import purchase_groups_with_context
+from .packaging_print_files import save_print_files
 from .group_services import _confirm_orders_with_default_sheets, create_purchase_batch, create_purchase_group
-from .models import PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderStatus, PurchaseScope
+from .models import PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderStatus, PurchaseScope, SupplierPurchaseSheet
+from .purchase_sheet_services import publish_supplier_purchase_sheets
 from .services import PURCHASABLE_TASK_STATUSES
 from .tracking_hooks import defer_supplier_tracking, refresh_tracking_after_commit
 
@@ -103,7 +106,7 @@ def _prepare_packaging_ids(sources, allowed_tasks, request):
 
 def prepare_packaging_groups(sources, allowed_tasks, request):
     group_ids = _prepare_packaging_ids(sources, allowed_tasks, request)
-    return purchase_groups_with_context(PurchaseGroup.objects.filter(pk__in=group_ids)).order_by(
+    return purchase_groups_with_context(PurchaseGroup.objects.filter(pk__in=group_ids), include_print_files=True).order_by(
         "production_task_number_snapshot", "pk",
     )
 
@@ -129,7 +132,7 @@ def get_packaging_page(allowed_groups, group_ids, batch_session_id):
         group_ids = list(session.order_by().values_list("purchase_group_id", flat=True).distinct())
         if not group_ids:
             raise NotFound("没有可继续办理的包材采购批次。")
-    groups = list(purchase_groups_with_context(allowed_groups.filter(pk__in=group_ids)).order_by(
+    groups = list(purchase_groups_with_context(allowed_groups.filter(pk__in=group_ids), include_print_files=True).order_by(
         "production_task_number_snapshot", "pk",
     ))
     if len(groups) != len(group_ids):
@@ -139,9 +142,15 @@ def get_packaging_page(allowed_groups, group_ids, batch_session_id):
     return groups
 
 
-@transaction.atomic
-@defer_supplier_tracking()
-def process_packaging_page(*, allowed_groups, allowed_task_ids, data, request, confirm):
+def process_packaging_page(*, allowed_groups, allowed_task_ids, data, request, confirm, print_files=None):
+    with ExitStack() as rollback:
+        with transaction.atomic(), defer_supplier_tracking():
+            groups = _write_packaging_page(allowed_groups, allowed_task_ids, data, request, confirm, print_files, rollback)
+        rollback.pop_all()
+        return groups
+
+
+def _write_packaging_page(allowed_groups, allowed_task_ids, data, request, confirm, print_files, rollback):
     group_ids = data["group_ids"]
     session_id = data["batch_session_id"]
     batch = data.get("batch")
@@ -184,12 +193,14 @@ def process_packaging_page(*, allowed_groups, allowed_task_ids, data, request, c
         rows = rows_by_group[group.pk]
         if rows:
             try:
-                create_purchase_batch(
+                order, created = create_purchase_batch(
                     group_id=group.pk,
                     validated_data={**batch, "lines": rows, "batch_session_id": session_id},
                     allowed_task_ids=allowed_task_ids, actor_employee=request.employee, request=request,
                     group_version_checked=True,
                 )
+                if created and print_files:
+                    save_print_files(order, print_files, request.employee, rollback)
             except APIException as error:
                 raise _with_task_number(error, group.production_task_number_snapshot)
         if confirm:
@@ -197,6 +208,14 @@ def process_packaging_page(*, allowed_groups, allowed_task_ids, data, request, c
             if pending:
                 try:
                     _confirm_orders_with_default_sheets(pending, allowed_task_ids, request.employee, request)
+                    if data["publish_sheets"]:
+                        sheet_ids = SupplierPurchaseSheet.objects.filter(
+                            purchase_order_id__in=pending, is_current=True, archived_at__isnull=True,
+                        ).values_list("pk", flat=True)
+                        publish_supplier_purchase_sheets(
+                            sheet_ids=sheet_ids, allowed_task_ids=allowed_task_ids,
+                            actor_employee=request.employee, request=request,
+                        )
                 except APIException as error:
                     raise _with_task_number(error, group.production_task_number_snapshot)
                 group.save(update_fields=["updated_at"])

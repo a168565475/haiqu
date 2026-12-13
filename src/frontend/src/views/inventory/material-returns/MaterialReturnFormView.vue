@@ -33,7 +33,7 @@ const submitted = ref<{ payload: ReturnRegistration; etag: string }>()
 const locked = computed(() => saving.value || Boolean(submitted.value))
 const availableSources = computed(() => sources.value.filter(row => (decimalUnits(row.available_quantity) ?? 0n) > 0n))
 const candidates = computed(() => availableSources.value.filter(row => row.section_code === section.value
-  && [row.material_name, row.material_number, row.part_name, row.specification, row.color, row.issue_number, row.zone_name, row.product_name]
+  && [row.material_name, row.material_number, row.part_name, row.specification, row.color, row.issue_number, row.zone_name, row.workshop_name, row.product_name]
     .join(' ').includes(keyword.value.trim())))
 const allChecked = computed(() => candidates.value.length > 0 && candidates.value.every(row => checked.value.has(row.source_id)))
 let taskQuery = 0
@@ -185,7 +185,7 @@ onMounted(() => searchTasks())
       <div class="selector-content">
       <div class="selector-filters">
         <ElSelect v-model="section" aria-label="材料分区"><ElOption v-for="(label, code) in returnSections" :key="code" :value="code" :label="label" /></ElSelect>
-        <ElInput v-model="keyword" clearable placeholder="搜索品名、规格、颜色或原领料单号" aria-label="搜索可退材料" />
+        <ElInput v-model="keyword" clearable placeholder="搜索规格、领料车间或原领料单号" aria-label="搜索可退材料" />
       </div>
       <ElTable :data="candidates" class="candidate-table" row-key="source_id" max-height="540" border empty-text="当前分区没有符合条件的可退材料"
         :row-class-name="({ row }: { row: ReturnSource }) => checked.has(row.source_id) ? 'is-picked' : ''"

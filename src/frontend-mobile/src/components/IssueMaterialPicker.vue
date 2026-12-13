@@ -4,7 +4,7 @@ import { Button as VanButton, Popup as VanPopup } from 'vant'
 import type { MaterialRequirement } from '@/types/materialIssue'
 import { issueLineQuantityText } from '@/utils/materialQuantities'
 
-const props = defineProps<{ rows: MaterialRequirement[]; selected: Record<string, string>; pipeInRoots: boolean }>()
+const props = defineProps<{ rows: MaterialRequirement[]; selected: Record<string, string>; pipeInRoots: boolean; taskPackaging?: boolean }>()
 const show = defineModel<boolean>('show', { required: true })
 const emit = defineEmits<{ confirm: [ids: Set<string>] }>()
 const picked = ref(new Set<string>())
@@ -23,8 +23,8 @@ watch(show, open => {
 <template>
   <VanPopup v-model:show="show" position="bottom" round teleport="body" safe-area-inset-bottom close-on-popstate
     class="issue-material-picker" role="dialog" aria-label="选择领料物料" aria-modal="true" @keydown.esc="show = false">
-    <header><h2>选择领料物料</h2><button type="button" @click="show = false">取消</button></header>
-    <div class="picker-tabs" role="tablist" aria-label="物料类别">
+    <header><h2>{{ taskPackaging ? '选择整单包材' : '选择领料物料' }}</h2><button type="button" @click="show = false">取消</button></header>
+    <div v-if="!taskPackaging" class="picker-tabs" role="tablist" aria-label="物料类别">
       <button v-for="(name, key) in groups" :key="key" type="button" role="tab" :aria-selected="group === key"
         @click="group = key">{{ name }}</button>
     </div>
@@ -40,7 +40,7 @@ watch(show, open => {
           <small v-if="row.direct_available_quantity != null">可直交 {{ issueLineQuantityText(row.direct_available_quantity, row, pipeInRoots, true) }}</small>
         </span>
       </label>
-      <p v-if="!rowsInGroup.length">当前没有可选的{{ groups[group] }}</p>
+      <p v-if="!rowsInGroup.length">当前没有可选的{{ taskPackaging ? '包材' : groups[group] }}</p>
     </div>
     <footer><span>已选 {{ picked.size }} 项</span><VanButton type="primary" @click="emit('confirm', picked); show = false">确认选择</VanButton></footer>
   </VanPopup>

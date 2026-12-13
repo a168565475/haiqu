@@ -64,6 +64,16 @@ def _uuid(value, field):
         raise ValidationError({field: "参数不是有效 UUID。"}) from exc
 
 
+ISSUE_SCOPE_PARAMETER = OpenApiParameter("issue_scope", str, enum=["PRODUCT", "TASK_PACKAGING"])
+
+
+def _requested_issue_scope(request):
+    scope = request.query_params.get("issue_scope")
+    if scope is not None and scope not in {"PRODUCT", "TASK_PACKAGING"}:
+        raise ValidationError({"issue_scope": "领料方式无效。"})
+    return scope
+
+
 class MaterialIssueViewSet(viewsets.GenericViewSet):
     permission_classes = [HasActiveEmployee, BusinessActionPermission]
     serializer_class = MaterialIssueReadSerializer
@@ -87,12 +97,16 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
     def get_queryset(self):
         return material_issues_with_context(accessible_material_issues(self.request))
 
+    @extend_schema(parameters=[ISSUE_SCOPE_PARAMETER])
     def list(self, request):
         queryset = self.get_queryset()
         keyword = request.query_params.get("search", "").strip()
         if len(keyword) > 200:
             raise ValidationError({"search": "搜索内容不能超过 200 个字符。"})
         queryset = search_material_issues(queryset, keyword)
+        scope = _requested_issue_scope(request)
+        if scope:
+            queryset = queryset.filter(issue_scope=scope)
         status_value = request.query_params.get("status", "").strip().upper()
         if status_value:
             if status_value not in MaterialIssueStatus.values:
@@ -239,6 +253,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         response["ETag"] = etag_for_instance(issue)
         return response
 
+    @extend_schema(parameters=[ISSUE_SCOPE_PARAMETER])
     @action(detail=False, methods=["get"])
     def options(self, request):
         from apps.access_control.resource_scopes import current_permission, resource_ids, has_legacy_permission
@@ -269,6 +284,9 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
             workshop__status=RecordStatus.ACTIVE,
             workshop__name__in=WORKSHOP_MATERIAL_SECTION_CODES,
         )).select_related("workshop").order_by("workshop__name", "display_name", "id")
+        if _requested_issue_scope(request) == "TASK_PACKAGING":
+            workshops = [row for row in workshops if "PACKAGING" in WORKSHOP_MATERIAL_SECTION_CODES[row["name"]]]
+            employees = employees.filter(workshop_id__in=[row["id"] for row in workshops])
         if ids is not None:
             workshops = [row for row in workshops if str(row['id']) in ids]
             employees = employees.filter(workshop_id__in=ids)
@@ -363,18 +381,32 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
             raise Http404("文件不存在。")
         return FileResponse(storage_path.open("rb"), content_type=image.content_type, filename=image.original_name)
 
+    @extend_schema(parameters=[ISSUE_SCOPE_PARAMETER, OpenApiParameter("production_task_id", OpenApiTypes.UUID, required=True),
+        OpenApiParameter("workshop_id", OpenApiTypes.UUID, required=True), OpenApiParameter("product_line_id", OpenApiTypes.UUID)])
     @action(detail=False, methods=["get"])
     def requirements(self, request):
         task_id = _uuid(request.query_params.get("production_task_id"), "production_task_id")
         product_line_id = _uuid(request.query_params.get("product_line_id"), "product_line_id")
         workshop_id = _uuid(request.query_params.get("workshop_id"), "workshop_id")
-        if not task_id or not product_line_id or not workshop_id:
+        task_packaging = _requested_issue_scope(request) == "TASK_PACKAGING"
+        if task_packaging and product_line_id:
+            raise ValidationError({"product_line_id": "整单包材不指定产品。"})
+        if not task_id or (not product_line_id and not task_packaging) or not workshop_id:
             raise ValidationError({"detail": "必须同时选择生产订单、产品和领料车间。"})
         from apps.access_control.resource_scopes import current_permission
         from apps.access_control.workshop_scopes import require_task_workshop, filter_task_products
         code = current_permission(request, 'material_issues.view_materialissue')
         require_task_workshop(request, code, task_id, workshop_id)
         task = get_object_or_404(accessible_production_tasks(request), pk=task_id)
+        if task_packaging:
+            from ..task_packaging import packaging_rows
+            workshop = get_object_or_404(Workshop.objects.filter(status=RecordStatus.ACTIVE), pk=workshop_id)
+            if "PACKAGING" not in (material_section_codes_for_workshop(workshop.name) or ()):
+                raise ValidationError({"workshop_id": "所选车间不可领取包材。"})
+            issue_id = _uuid(request.query_params.get("issue_id"), "issue_id")
+            current = get_object_or_404(accessible_material_issues(request), pk=issue_id, issue_scope="TASK_PACKAGING",
+                                        production_task=task, workshop=workshop) if issue_id else None
+            return Response({"data": packaging_rows(task, workshop, current)})
         if not task.products.filter(pk=product_line_id).exists():
             raise ValidationError({"product_line_id": "所选产品不属于该生产订单。"})
         product = get_object_or_404(filter_task_products(task.products.all(), request, code), pk=product_line_id)
@@ -382,7 +414,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         from apps.inventory.public_stock_mode import public_issues_enabled
         public_stock = public_issues_enabled()
         exclude_issue_id = None
-        saved_raw_requirements = set()
+        saved_raw_requirements = {}
         issue_id = _uuid(request.query_params.get("issue_id"), "issue_id")
         if issue_id:
             current_issue = get_object_or_404(accessible_material_issues(request), pk=issue_id)
@@ -394,9 +426,9 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
                 raise ValidationError({"issue_id": "领料单与所选订单、产品或车间不一致。"})
             public_stock = current_issue.stock_mode == "PUBLIC_V2"
             exclude_issue_id = current_issue.pk
-            saved_raw_requirements = {str(pk) for pk in current_issue.lines.filter(
+            saved_raw_requirements = {str(pk): section for pk, section in current_issue.lines.filter(
                 line_type="RAW", requirement_id__isnull=False,
-            ).values_list("requirement_id", flat=True)}
+            ).values_list("requirement_id", "section_code_snapshot")}
             allowed_section_codes = material_section_codes_for_issue(current_issue)
             from ..scopes import issue_plan_category
             plan_category = issue_plan_category(current_issue)
@@ -405,6 +437,8 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
             allowed_section_codes = material_section_codes_for_workshop(workshop.name, plan_category)
         if allowed_section_codes is None:
             raise ValidationError({"plan_category": "作业计划类型与领料车间不一致或暂未开放生产领料。"})
+        if "PACKAGING" not in saved_raw_requirements.values():
+            allowed_section_codes = allowed_section_codes - {"PACKAGING"}
         if not issue_id and plan_category == 'SEWING':
             from apps.outsourcing.sewing_assignments import sewing_part_scope
             if sewing_part_scope(product_line_id=product_line_id) == {}:
@@ -453,6 +487,8 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         public_pending = ordinary_pending_stock_quantities(stock_material_ids, exclude_issue_id=exclude_issue_id)
         rows = []
         for spec in specs:
+            if spec["section_code"] == "PACKAGING" and str(spec["id"]) not in saved_raw_requirements:
+                continue
             if spec["section_code"] not in allowed_section_codes:
                 continue
             order_contributions = spec["contributions"]
@@ -524,6 +560,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
             exclude_issue_id=exclude_issue_id, use_set_count=use_set_count)
         blockers.extend(item for item in catalog_blockers if item["section_code"] in allowed_section_codes)
         catalog_rows = [row for row in catalog_rows if row["section_code"] in allowed_section_codes and is_visible_bom_source(row)
+            and (row["section_code"] != "PACKAGING" or row["requirement_id"] in saved_raw_requirements)
             and raw_line_allowed_for_plan(_uuid(row['conversion_snapshot']['bom_line_id'], 'bom_line_id'),
                 row['section_code'], source_plan_category, cutting_sources)]
         if public_stock:

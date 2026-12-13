@@ -9,6 +9,7 @@ from ..group_selectors import (
     purchase_batch_display_status, purchase_group_batch_numbers, purchase_group_completion_summary,
     purchase_group_deletion_summary, purchase_group_progress,
 )
+from ..packaging_print_files import print_file_list
 from ..models import PurchaseBatchType, PurchaseGroup, PurchaseOrderStatus
 from .serializers import PurchaseOrderUpdateLineSerializer
 
@@ -123,6 +124,7 @@ class PurchaseBatchPageConfirmSerializer(serializers.Serializer):
 
 class PurchaseGroupProgressLineSerializer(serializers.Serializer):
     id = serializers.UUIDField()
+    packaging_material_key = serializers.CharField(read_only=True, required=False)
     can_separate_packaging = serializers.BooleanField(read_only=True, required=False)
     line_number = serializers.IntegerField()
     source_bom_line_id_snapshot = serializers.UUIDField(allow_null=True)
@@ -147,12 +149,19 @@ class PurchaseGroupProgressLineSerializer(serializers.Serializer):
         result = super().to_representation(instance)
         snapshot = result["source_snapshot"]
         if snapshot.get("source_contributions"):
+            contributions = []
+            for row in snapshot["source_contributions"]:
+                source = {key: value for key, value in row.items() if key != "source_snapshot"}
+                saved = row.get("source_snapshot") or {}
+                size = saved.get("units_per_box")
+                if size is None and saved.get("source_quantity_field") == "units_per_box":
+                    size = saved.get("source_quantity_text")
+                if size:
+                    source["units_per_box"] = size
+                contributions.append(source)
             result["source_snapshot"] = {
                 **{key: value for key, value in snapshot.items() if key != "external_source_snapshots"},
-                "source_contributions": [
-                    {key: value for key, value in row.items() if key != "source_snapshot"}
-                    for row in snapshot["source_contributions"]
-                ],
+                "source_contributions": contributions,
             }
         return result
 
@@ -165,7 +174,31 @@ class PurchaseGroupProgressSerializer(serializers.Serializer):
     external_supply_line_ids = serializers.ListField(child=serializers.UUIDField(), read_only=True)
 
 
+class PackagingPrintFileSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    purchase_line_id = serializers.UUIDField()
+    purchase_group_line_id = serializers.UUIDField()
+    original_name = serializers.CharField()
+    content_type = serializers.CharField()
+
+
 class PurchaseBatchSummarySerializer(serializers.Serializer):
+    print_files = serializers.SerializerMethodField()
+
+    @extend_schema_field(PackagingPrintFileSerializer(many=True))
+    def get_print_files(self, instance):
+        group = getattr(instance, "purchase_group", None)
+        if not group or group.purchase_scope != "PACKAGING":
+            return []
+        lines = list(instance.lines.all())
+        if all(hasattr(line, "packaging_print_files") for line in lines):
+            files = [{"id": file.pk, "original_name": file.business_file.original_name, "content_type": file.business_file.content_type,
+                      "purchase_line_id": line.pk, "purchase_group_line_id": line.purchase_group_line_id}
+                     for line in lines for file in line.packaging_print_files]
+        else:
+            files = print_file_list([line.pk for line in lines])
+        return PackagingPrintFileSerializer(files, many=True).data
+
     id = serializers.UUIDField()
     batch_session_id = serializers.UUIDField(read_only=True, allow_null=True)
     order_number = serializers.CharField()

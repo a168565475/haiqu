@@ -11,6 +11,7 @@ const props = withDefaults(defineProps<{
   requirements: MaterialRequirement[]
   selected: Record<string, string>
   allocations: Record<string, MaterialIssueBatch[]>
+  taskPackaging?: boolean
   showSemiPartition?: boolean
   showPipeDeductionColumns?: boolean
   pipeInRoots?: boolean
@@ -142,13 +143,13 @@ function remainder(row: MaterialRequirement) {
   <div class="issue-partitions" @keydown.down="focusNextQuantity">
     <section class="mi-surface partition" data-testid="raw-partition">
       <header>
-        <div><h2>原材料领料</h2><span v-if="pipeInRoots && pipeRows.length">管材按整根领取</span><span v-else-if="showPipeDeduction">管材按支申请，按整根扣库</span></div>
+        <div><h2>{{ taskPackaging ? '整单包材明细' : '原材料领料' }}</h2><span v-if="pipeInRoots && pipeRows.length">管材按整根领取</span><span v-else-if="showPipeDeduction">管材按支申请，按整根扣库</span></div>
         <div class="raw-actions">
-          <ElButton @click="open('RAW')">＋ 添加原材料</ElButton>
+          <ElButton @click="open('RAW')">{{ taskPackaging ? '＋ 选择包材' : '＋ 添加原材料' }}</ElButton>
           <slot name="order-quantity" />
         </div>
       </header>
-      <ElTable class="erp-table-editor scroll-actions-table" :data="raw" border empty-text="请选择本产品、本车间的原材料" row-key="requirement_id">
+      <ElTable class="erp-table-editor scroll-actions-table" :data="raw" border :empty-text="taskPackaging ? '当前任务和车间暂无可领包材' : '请选择本产品、本车间的原材料'"  row-key="requirement_id">
          <ElTableColumn label="品名" min-width="150" show-overflow-tooltip><template #default="{ row }"><BomAttributesTooltip :fields="attributeFields(row)" :hide-keys="tooltipKeys">{{ row.material_name }}</BomAttributesTooltip></template></ElTableColumn>
          <ElTableColumn label="部位" min-width="130" show-overflow-tooltip><template #default="{ row }"><BomAttributesTooltip :fields="attributeFields(row)" :hide-keys="tooltipKeys">{{ partNames(row) }}</BomAttributesTooltip></template></ElTableColumn>
          <ElTableColumn label="材质" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ materialValue(row) }}</template></ElTableColumn>
@@ -194,7 +195,7 @@ function remainder(row: MaterialRequirement) {
         <ElTableColumn label="操作" width="72" fixed="right"><template #default="{ row }"><ElButton link type="danger" @click="remove(row)">移除</ElButton></template></ElTableColumn>
       </ElTable>
     </section>
-    <AppWindowDialog v-model="visible" :title="picker === 'RAW' ? '添加原材料' : '添加裁片或部位半成品'" :width="1680">
+    <AppWindowDialog v-model="visible" :title="taskPackaging ? '选择整单包材' : picker === 'RAW' ? '添加原材料' : '添加裁片或部位半成品'" :width="1680">
       <div class="selector-content">
         <div class="selector-filters">
           <ElInput v-model="search" clearable placeholder="搜索物料、部位、规格或颜色" aria-label="搜索可领材料" />

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PackagingPrintFiles from '@/views/procurement/PackagingPrintFiles.vue'
 import { hardwareReferenceCount } from '@/views/procurement/purchaseWeight'
 import { compactDecimal } from '@/utils/compactDecimal'
 import { pipeMeters, pipeRootError, pipeRootsFromMeters, pipeRootsFromWeight } from '@/utils/pipeQuantities'
@@ -482,7 +483,7 @@ onBeforeUnmount(() => { disposed = true; linesRequest += 1 })
             </tr></thead>
             <tbody><tr v-for="({ row, number, attributes }) in table.rows" :key="row.line.id" :data-row-id="row.line.id" @mouseenter="isSample && (hoveredRowId = row.line.id)" @mouseleave="hoveredRowId = ''">
               <td><ElCheckbox v-model="row.included" :aria-label="`勾选第 ${number} 项`" :disabled="locked || isSample" /></td><td>{{ number }}</td>
-              <td class="material-cell"><strong>{{ materialTitle(row.line) }}</strong></td>
+              <td class="material-cell"><strong>{{ materialTitle(row.line) }}</strong><PackagingPrintFiles v-if="row.line.print_files?.length" receiving :files="row.line.print_files" /></td>
               <td v-if="isSample" class="specification-cell"><ElTooltip placement="top" :show-after="80" :visible="hoveredRowId === row.line.id && hoveredSupplierRowId !== row.line.id && !focusedWeightConversion" :teleported="true"><template #content><div class="material-attribute-tooltip"><div v-for="field in materialAttributeFields(row.line)" :key="field.key"><span>{{ field.label }}</span><strong>{{ field.value }}</strong></div></div></template><span>{{ materialSpecificationValue(row.line) }}</span></ElTooltip></td>
               <ElTooltip :content="row.line.supplier_name" placement="top" :show-after="150" :disabled="!row.line.supplier_name || !!focusedWeightConversion" :teleported="true">
                 <td class="supplier-cell" @mouseenter="hoveredSupplierRowId = row.line.id" @mouseleave="hoveredSupplierRowId = ''">{{ row.line.supplier_name || '—' }}</td>

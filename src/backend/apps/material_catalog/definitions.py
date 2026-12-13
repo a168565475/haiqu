@@ -78,3 +78,16 @@ fabric_templates.extend([TEMPLATES["COTTON"], {
     **mesh, "label": "网布", "fields": [*mesh["fields"][:-1], field("width", "门幅"), mesh["fields"][-1]],
 }])
 CATEGORY_TEMPLATES = {item["key"]: {row["key"]: row for row in item["templates"]} for item in CATEGORIES}
+
+
+RETIRED_PACKAGING_FIELDS = {"box_type", "model", "printing"}
+
+
+def packaging_box_colors(template_key, name):
+    if template_key == "CARTON":
+        return ("彩盒", "棕盒")
+    if template_key != "PACKAGING_GENERAL" or any(word in name for word in ("不干胶", "贴", "箱唛", "胶带", "标签")):
+        return ()
+    if name.endswith(("箱", "盒")) or any(word in name for word in ("外箱", "纸箱", "展示盒", "彩盒", "邮购盒")):
+        return ("彩盒", "棕盒")
+    return ()

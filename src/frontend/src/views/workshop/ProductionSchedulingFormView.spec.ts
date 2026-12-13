@@ -4,7 +4,6 @@ import ElementPlus, { ElCheckbox, ElDatePicker, ElInputNumber, ElMessage, ElSele
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ProductionSchedulingFormView from './ProductionSchedulingFormView.vue'
 import ProductionTaskSelectDialog from '@/components/productionScheduling/ProductionTaskSelectDialog.vue'
-import BatchScheduleFillDialog from '@/components/productionScheduling/BatchScheduleFillDialog.vue'
 import type { ScheduleOptions, ScheduleTaskCandidate, ScheduleTaskProduct, ScheduleWriteItem } from '@/types/productionScheduling'
 
 const api = vi.hoisted(() => ({
@@ -87,7 +86,8 @@ afterEach(() => {
 describe('进行中排产编辑回填', () => {
   async function render() {
     const wrapper = mount(ProductionSchedulingFormView, {
-      global: { plugins: [ElementPlus, createPinia()], stubs: { ProductionTaskSelectDialog: true, BatchScheduleFillDialog: true, AppWindowDialog: true } },
+      global: { plugins: [ElementPlus, createPinia()], stubs: { ProductionTaskSelectDialog: true,
+        AppWindowDialog: { props: ['modelValue'], template: '<div v-if="modelValue" role="dialog"><slot /><slot name="footer" /></div>' } } },
     })
     wrappers.push(wrapper)
     await flushPromises()
@@ -112,7 +112,11 @@ describe('进行中排产编辑回填', () => {
     expect(wrapper.text()).toContain('未建立 BOM，暂不可排产')
     expect(wrapper.findAllComponents(ElInputNumber).map(input => input.props('disabled'))).toEqual([false, true, true])
 
-    wrapper.findComponent(BatchScheduleFillDialog).vm.$emit('apply', { ...savedItems()[0], internal_craft_ids: ['metal'] })
+    const plan = savedItems()[0]!
+    const dateInputs = wrapper.get('[aria-label="排产日期"]').findAllComponents(ElDatePicker)
+    ;[plan.material_inbound_date, plan.metal_return_date, plan.sewing_return_date, plan.finished_inbound_date]
+      .forEach((date, index) => dateInputs[index + 2]!.vm.$emit('update:modelValue', date))
+    wrapper.get('[aria-label="排产工艺"]').findComponent(ElSelect).vm.$emit('update:modelValue', ['metal'])
     await flushPromises()
     await wrapper.findAll('button').find(button => button.text().startsWith('批量生成排产'))!.trigger('click')
     await flushPromises()
@@ -125,22 +129,33 @@ describe('进行中排产编辑回填', () => {
   it('批量生成时每张任务使用自己填写的开工和完工日期', async () => {
     delete api.routeParams.scheduleId
     const first = source()
-    first.products = [product('a', 1, 10)]
+    first.products = [product('a', 1, 10), product('c', 3, 17)]
     const second = { ...source(), id: 'task-2', task_number: 'HT-002', products: [product('b', 1, 20)] }
     const wrapper = await render()
     wrapper.findComponent(ProductionTaskSelectDialog).vm.$emit('select', [first, second])
     await flushPromises()
-    const groups = wrapper.findAll('.task-plan-dates')
+    const groups = wrapper.findAll('.basic-section .schedule-plan-fields')
     expect(groups.map(group => group.attributes('aria-label'))).toEqual(['HT-001', 'HT-002'])
     groups[1]!.findAllComponents(ElDatePicker)[0]!.vm.$emit('update:modelValue', '2026-10-25')
     groups[1]!.findAllComponents(ElDatePicker)[1]!.vm.$emit('update:modelValue', '2026-11-04')
-    wrapper.findComponent(BatchScheduleFillDialog).vm.$emit('apply', { ...savedItems()[0], internal_craft_ids: ['metal'] })
+    await wrapper.findAll('button').find(button => button.text().startsWith('批量填入'))!.trigger('click')
+    const batch = wrapper.get('[role="dialog"]')
+    const dates = batch.findAllComponents(ElDatePicker)
+    ;['2026-10-21', '2026-10-24', '2026-10-27', '2026-11-01'].forEach((date, index) => dates[index + 2]!.vm.$emit('update:modelValue', date))
+    batch.findAllComponents(ElSelect)[0]!.vm.$emit('update:modelValue', ['metal'])
+    await batch.findAll('button').find(button => button.text() === '确认选择')!.trigger('click')
+    await flushPromises()
+    groups[1]!.findAllComponents(ElDatePicker)[4]!.vm.$emit('update:modelValue', '2026-10-29')
+    groups[1]!.findAllComponents(ElSelect)[1]!.vm.$emit('update:modelValue', ['print'])
     await flushPromises()
     await wrapper.findAll('button').find(button => button.text().startsWith('批量生成排产'))!.trigger('click')
     await flushPromises()
     expect(api.create.mock.calls[0]?.[0].schedules).toMatchObject([
-      { production_task_id: 'task-1', planned_start_date: '2026-10-20', planned_end_date: '2026-11-02' },
-      { production_task_id: 'task-2', planned_start_date: '2026-10-25', planned_end_date: '2026-11-04' },
+      { production_task_id: 'task-1', planned_start_date: '2026-10-20', planned_end_date: '2026-11-02',
+        items: [{ product_line_id: 'a', planned_quantity: 10, sewing_return_date: '2026-10-27', craft_ids: ['metal'] },
+          { product_line_id: 'c', planned_quantity: 17, sewing_return_date: '2026-10-27', craft_ids: ['metal'] }] },
+      { production_task_id: 'task-2', planned_start_date: '2026-10-25', planned_end_date: '2026-11-04',
+        items: [{ product_line_id: 'b', sewing_return_date: '2026-10-29', craft_ids: ['metal', 'print'] }] },
     ])
   })
 
@@ -153,7 +168,6 @@ describe('进行中排产编辑回填', () => {
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
     expect(wrapper.findAllComponents(ElCheckbox).map(choice => choice.props('modelValue'))).toEqual([true, false])
     await wrapper.findAll('input[type="checkbox"]')[1]!.setValue(true)
-    wrapper.findComponent(BatchScheduleFillDialog).vm.$emit('apply', { ...saved, internal_craft_ids: ['metal'], external_craft_ids: ['print'] })
     await flushPromises()
     await wrapper.findAll('button').find(button => button.text() === '保存排产')!.trigger('click')
     await flushPromises()
@@ -181,29 +195,23 @@ describe('进行中排产编辑回填', () => {
   })
 
   it('按产品行回填数量、四个日期和内外工艺，并使用当前来源版本及原ETag保存', async () => {
-    const wrapper = mount(ProductionSchedulingFormView, {
-      global: {
-        plugins: [ElementPlus, createPinia()],
-        stubs: { ProductionTaskSelectDialog: true, BatchScheduleFillDialog: true, AppWindowDialog: true },
-      },
-    })
-    wrappers.push(wrapper)
-    await flushPromises()
+    const wrapper = await render()
 
     expect(api.fetchSchedule).toHaveBeenCalledWith('schedule-1')
     expect(api.fetchTask).toHaveBeenCalledWith('task-1')
     expect(wrapper.get('h1').text()).toBe('编辑排产')
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
     expect(wrapper.findAllComponents(ElInputNumber).map(input => input.props('modelValue'))).toEqual([80, 30])
-    expect(wrapper.findAllComponents(ElDatePicker).map(input => input.props('modelValue'))).toEqual([
-      '2026-10-20', '2026-11-02',
-      '2026-10-21', '2026-10-24', '2026-10-27', '2026-11-01',
-      '2026-10-22', '2026-10-25', '2026-10-28', '2026-11-02',
+    const dates = wrapper.findAllComponents(ElDatePicker)
+    expect(dates).toHaveLength(6)
+    expect(dates.slice(0, 2).map(input => input.props('modelValue'))).toEqual(['2026-10-20', '2026-11-02'])
+    expect(dates.slice(2).map(input => input.props('placeholder'))).toEqual(Array(4).fill('各产品不同'))
+    expect(wrapper.findAllComponents(ElSelect)[0]!.props('modelValue')).toEqual(['metal'])
+    expect(wrapper.findAllComponents(ElSelect)[1]!.props('placeholder')).toBe('各产品不同')
+    expect(wrapper.findAll('tbody tr').map(row => row.findAll('td').slice(-6).map(cell => cell.text()))).toEqual([
+      ['2026-10-21', '2026-10-24', '2026-10-27', '2026-11-01', '管材加工', '丝印'],
+      ['2026-10-22', '2026-10-25', '2026-10-28', '2026-11-02', '管材加工', '—'],
     ])
-    expect(wrapper.findAllComponents(ElSelect).map(select => select.props('modelValue'))).toEqual([
-      ['metal'], ['print'], ['metal'], [],
-    ])
-    expect(wrapper.findAll('.craft-select__summary').map(summary => summary.text())).toEqual(['管材加工', '丝印', '管材加工'])
 
     await wrapper.findAll('button').find(button => button.text() === '保存排产')!.trigger('click')
     await flushPromises()
@@ -213,5 +221,16 @@ describe('进行中排产编辑回填', () => {
     }, '"schedule-v3"')
     expect(api.create).not.toHaveBeenCalled()
     expect(api.replace).toHaveBeenCalledWith('/workshop/scheduling/schedule-1')
+  })
+
+  it('旧单修改一个日期、清空厂外工艺，只把所改字段同步到勾选产品', async () => {
+    const wrapper = await render()
+    wrapper.findAllComponents(ElDatePicker)[2]!.vm.$emit('update:modelValue', '2026-10-23')
+    await wrapper.get('button[aria-label="统一清空厂外工艺"]').trigger('click')
+    await wrapper.findAll('button').find(button => button.text() === '保存排产')!.trigger('click')
+    await flushPromises()
+    expect(api.update.mock.calls[0]?.[1].items).toEqual(savedItems().map(item => ({
+      ...item, material_inbound_date: '2026-10-23', craft_ids: ['metal'],
+    })))
   })
 })

@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.db.models import F
+from django.db.models import F, Q
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired
@@ -33,8 +33,8 @@ def return_candidates_etag(task_id, rows):
 
 
 def _lock_return_scope(sources):
-    product_ids = {s.line.issue.product_line_id for s in sources}
-    issues = MaterialIssue.objects.filter(product_line_id__in=product_ids)
+    product_ids = {s.line.issue.product_line_id for s in sources if s.line.issue.product_line_id}
+    issues = MaterialIssue.objects.filter(Q(product_line_id__in=product_ids) | Q(pk__in=[s.line.issue_id for s in sources]))
     issue_ids = list(issues.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
     # 跨产品时也要先拿齐领料、加工、排产锁，再进入共用的任务锁。
     list(MetalProcessingSource.objects.filter(issue_line__issue_id__in=issue_ids).order_by("pk")

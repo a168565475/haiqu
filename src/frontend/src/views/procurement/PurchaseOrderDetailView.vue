@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PackagingPrintFiles from '@/views/procurement/PackagingPrintFiles.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElTooltip } from 'element-plus'
@@ -309,6 +310,13 @@ onBeforeUnmount(() => { disposed = true; requestVersion++ })
             <tfoot v-if="activeTab === 'materials' && rows.length"><tr><td v-for="column in columns" :key="column.key" :class="{ numeric: column.numeric }" :title="['purchase', 'received', 'accepted', 'returned'].includes(column.key) && totals[column.key] === '—' ? '不同单位或缺少数量时不合计' : undefined"><span class="cell-text">{{ totals[column.key] || '—' }}</span></td></tr></tfoot>
           </table>
         </div>
+      </div>
+      <div v-if="packaging && activeTab === 'materials' && order.print_files?.length">
+        <template v-for="line in order.lines" :key="line.id">
+          <p v-if="order.print_files.some(file => file.purchase_line_id === line.id)">第 {{ line.line_number }} 项 · {{ line.part_name }} · 唛头 / 印刷附件
+            <PackagingPrintFiles :files="order.print_files.filter(file => file.purchase_line_id === line.id)" />
+          </p>
+        </template>
       </div>
       <footer v-if="activeTab !== 'completion'" class="completion-note"><div><strong>完成备注：</strong><span>{{ order.completion_remark || '—' }}</span></div><div><strong>完成人：</strong><span>{{ order.completed_by_name || '—' }}</span><span>{{ formatTime(order.completed_at) }}</span></div></footer>
       </section>

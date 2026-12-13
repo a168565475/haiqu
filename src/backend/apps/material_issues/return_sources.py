@@ -61,7 +61,9 @@ class ReturnSource:
             "part_name": line.material_name_snapshot if line.line_type == "SEMI" else conversion.get("part_name", ""),
             "processing_status": conversion.get("completed_craft", legacy_semi.completed_craft.name if legacy_semi else ""),
             "warehouse_name": zone.warehouse.warehouse_name, "zone_name": zone.zone_name,
-            "workshop_name": line.issue.workshop.name, "product_name": line.issue.product_line.product_name_snapshot,
+            "workshop_name": line.issue.workshop.name,
+            "product_name": "整单包材" if line.issue.issue_scope == "TASK_PACKAGING" else line.issue.product_line.product_name_snapshot,
+            "issue_scope": line.issue.issue_scope,
             "issued_quantity": str(movement.quantity), "returned_quantity": str(returned),
             "available_quantity": str(max(Decimal(0), available)), "integer_required": whole, "limit_reason": reason,
         }

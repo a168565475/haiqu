@@ -57,9 +57,10 @@ class ActualPackagingTests(APITestCase):
         if size:
             selection = {"material_catalog_id": str(self.catalog.pk), "catalog_version": self.catalog.updated_at.isoformat(),
                          "attributes": {"size": size}, "unit_id": str(self.unit.pk)}
+        product = fields.pop("product_line_id", str(self.product_line.pk))
         response = self.client.post(self.url + "requirements/", {
             "group_ids": [self.group_id], "batch_session_id": self.session, "group_id": self.group_id,
-            "product_line_id": str(self.product_line.pk), "operation": operation, **selection, **fields,
+            **({"product_line_id": product} if product else {}), "operation": operation, **selection, **fields,
         }, HTTP_IF_MATCH=self.etag, format="json")
         self.assertEqual(response.status_code, expect, response.data)
         if expect == 200:
@@ -116,6 +117,73 @@ class ActualPackagingTests(APITestCase):
                           for r in tracked if r["source_reliable"]}, {"40×30×20": (80, 0), "45×30×20": (20, 0)})
         self.assertFalse(BomLine.objects.filter(section__bom=self.bom).exists())
 
+    def test_shared_boxes_round_per_product_and_explicit_quantity_is_stored_once(self):
+        second = self.make_product_line(self.task, line_number=2, quantity=1)
+        self.make_bom(second, empty=True)
+        self.prepare_group()
+        original, = self.change("add", product_line_id=None, size="40×30×20", units_per_box=2000)
+        self.assertEqual(Decimal(original["required_quantity"]), 2)
+        self.assertIsNone(original["product_line_id_snapshot"])
+        ordered, = self.confirm((original, 1))
+        self.assertIsNone(ordered.product_line_id_snapshot)
+        self.change("adjust", product_line_id=None, size="45×30×20", line_id=original["id"], units_per_box=10, expect=400)
+        rows = self.change("adjust", product_line_id=None, size="45×30×20", line_id=original["id"], required_quantity=5)
+        quantities = {r["source_snapshot"]["specification_snapshot"]: Decimal(r["required_quantity"]) for r in rows}
+        self.assertEqual(quantities, {"40×30×20": 1, "45×30×20": 5})
+        tracked = coverage_rows(task_ids=[self.task.pk], purchase_scope="PACKAGING")
+        self.assertTrue(all(r["source_reliable"] for r in tracked), tracked)
+        self.assertEqual({r["specification"]: Decimal(r["remaining_quantity"]) for r in tracked}, {"40×30×20": 0, "45×30×20": 5})
+
+    def test_bom_quantities_are_rounded_for_each_product_before_merging(self):
+        second = self.make_product_line(self.task, line_number=2, quantity=5)
+        second_bom, _ = self.make_bom(second, empty=True)
+        for bom in (self.bom, second_bom):
+            section = bom.sections.create(line_number=2, section_type=BomSectionType.ACCESSORY, title="包材类")
+            section.lines.create(line_number=1, part_name="相同纸箱", category="包材", unit=self.unit.unit_name,
+                                 raw_values={"units_per_box": "2000", "source_inventory_material_id": str(self.inventory_material.pk)})
+        line, = self.prepare_group()
+        self.assertEqual(Decimal(line["required_quantity"]), 2)
+        self.assertEqual([Decimal(r["required_quantity"]) for r in line["source_snapshot"]["source_contributions"]], [1, 1])
+        self.assertIsNotNone(line["packaging_material_key"])
+        self.assertEqual({r["units_per_box"] for r in line["source_snapshot"]["source_contributions"]}, {"2000"})
+
+    def test_two_existing_groups_share_one_task_entry_and_adjust_atomically(self):
+        self.prepare_group()
+        first_group = self.group_id
+        first, = self.change("add", size="40×30×20", required_quantity=2)
+        self.confirm((first, 1))
+        second = self.make_product_line(self.task, line_number=2, quantity=5)
+        self.make_bom(second, empty=True)
+        suggestions = self.client.get(self.url + "sources/").data["data"]
+        page = self.client.post(self.url + "prepare/", {"batch_session_id": self.session, "sources": suggestions}, format="json")
+        self.assertEqual(page.status_code, 200, page.data)
+        group_ids = [g["id"] for g in page.data["data"]]
+        self.assertEqual(len(group_ids), 2)
+        second_group = next(g for g in group_ids if g != first_group)
+
+        def change(group_id, operation, size, etag, **fields):
+            response = self.client.post(self.url + "requirements/", {
+                "group_ids": group_ids, "batch_session_id": self.session, "group_id": group_id, "operation": operation,
+                "material_catalog_id": str(self.catalog.pk), "catalog_version": self.catalog.updated_at.isoformat(),
+                "attributes": {"size": size}, "unit_id": str(self.unit.pk), **fields,
+            }, HTTP_IF_MATCH=etag, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            return response
+
+        added = change(second_group, "add", "40×30×20", page["ETag"], required_quantity=3)
+        source_lines = [r for g in added.data["data"] for r in g["progress"]["lines"]]
+        self.assertEqual(len(source_lines), 2)
+        self.assertEqual(len({r["packaging_material_key"] for r in source_lines}), 1)
+        revised = change(first_group, "adjust", "45×30×20", added["ETag"], required_quantity=4, keep_quantity=2,
+                         line_ids=[r["id"] for r in source_lines])
+        rows = [r for g in revised.data["data"] for r in g["progress"]["lines"]]
+        remaining = [r for r in rows if Decimal(r["remaining_purchase_quantity"])]
+        self.assertEqual(len(remaining), 2)
+        self.assertTrue(all(r["product_line_id_snapshot"] is None for r in remaining))
+        self.assertEqual({r["source_snapshot"]["specification_snapshot"]: Decimal(r["remaining_purchase_quantity"])
+                          for r in remaining}, {"40×30×20": 2, "45×30×20": 4})
+        self.assertEqual(sum(Decimal(r["planned_purchase_quantity"]) for r in rows), 1)
+
     def test_two_sizes_remain_distinct_on_one_supplier_sheet(self):
         self.prepare_group()
         original, = self.change("add", size="40×30×20", units_per_box=10)
@@ -131,6 +199,41 @@ class ActualPackagingTests(APITestCase):
         rows = first.purchase_order.supplier_purchase_sheets.get().content_snapshot["lines"]
         self.assertEqual([row["specification"] for row in rows], ["40×30×20", "45×30×20"])
 
+    def test_saved_packaging_material_keeps_old_model_shape_and_printing(self):
+        from apps.material_catalog.saved_selection import validate_saved_material
+
+        saved = build_material_snapshot(catalog=self.catalog, scope="BASE", processing_state="RAW",
+            attributes={"size": "40×30×20"}, required_fields=["size"], unit_id=self.unit.pk)
+        saved["attributes"] = {"box_type": "半盖", "model": "A-12", "printing": "客户版 A"}
+        self.assertEqual(validate_saved_material(saved), saved)
+
+    def test_packaging_worker_adds_only_current_packaging_options(self):
+        path = self.url + f"materials/{self.catalog.pk}/"
+        original = self.client.get(path)["ETag"]
+        templates = self.client.get(self.url + "material-options/").data["data"]["categories"][0]["templates"]
+        for template in templates:
+            self.assertFalse({field["key"] for field in template["fields"]} & {"box_type", "model", "printing"})
+
+        def add(key, value, etag):
+            return self.client.post(path + "options/", {"field_key": key, "value": value}, format="json", HTTP_IF_MATCH=etag)
+        value = add("material", "瓦楞纸", original)
+        self.assertEqual(value.status_code, 200, value.data)
+        self.assertEqual(add("unit", "摞", original).status_code, 412)
+        unit = add("unit", "摞", value["ETag"])
+        self.assertEqual(unit.status_code, 200, unit.data)
+        self.assertTrue(self.catalog.allowed_units.filter(unit__unit_name="摞", unit__catalog_owner=self.catalog).exists())
+        for key in ("printing", "model", "box_type", "other"):
+            self.assertEqual(add(key, "新值", unit["ETag"]).status_code, 400)
+        other = MaterialCatalog.objects.create(category_key="HARDWARE", template_key="HARDWARE", name="五金")
+        self.assertEqual(self.client.post(self.url + f"materials/{other.pk}/options/",
+            {"field_key": "color", "value": "黑"}, format="json", HTTP_IF_MATCH=unit["ETag"]).status_code, 404)
+        self.assertFalse(other.attribute_values.exists())
+        unprivileged = get_user_model().objects.create_user(username="no_packaging_option_grant")
+        Employee.objects.create(user=unprivileged, employee_code="NO-PKG-GRANT", display_name="无包材权限")
+        self.client.force_authenticate(unprivileged)
+        self.assertEqual(add("color", "绿", unit["ETag"]).status_code, 403)
+        self.assertFalse(self.catalog.attribute_values.filter(value="绿").exists())
+
     def test_scoped_catalog_carton_quantity_and_skipped_rows(self):
         self.prepare_group()
         other = MaterialCatalog.objects.create(category_key="HARDWARE", template_key="HARDWARE", name="其他类别")
@@ -144,13 +247,15 @@ class ActualPackagingTests(APITestCase):
         self.assertEqual(self.client.get("/api/v1/material-catalog/").status_code, 403)
         self.catalog.attribute_values.create(scope="BASE", field_key="printing", value="/")
         self.change("add", size="/", units_per_box=8, expect=400)
-        original, = self.change("add", size="40×30×20", units_per_box=8,
-                                attributes={"size": "40×30×20", "printing": "/"})
+        self.change("add", size="40×30×20", units_per_box=8, expect=400,
+                    attributes={"size": "40×30×20", "printing": "/"})
+        original, = self.change("add", size="40×30×20", units_per_box=8)
         self.assertEqual(Decimal(original["required_quantity"]), 125)
         self.change("adjust", size="未维护的尺寸", line_id=original["id"], required_quantity=20, expect=400)
         self.change("add", size="45×30×20", product_line_id=str(uuid4()), required_quantity=10, expect=400)
         changed, = self.change("skip", line_id=original["id"])
         self.assertEqual(Decimal(changed["remaining_purchase_quantity"]), 0)
+        self.assertEqual(Decimal(changed["source_snapshot"]["packaging_issue_required_quantity"]), 125)
         self.assertEqual(coverage_rows(task_ids=[self.task.pk], purchase_scope="PACKAGING"), [])
 
     def test_adjust_uses_the_selected_bom_lines_saved_size_without_adding_catalog_options(self):

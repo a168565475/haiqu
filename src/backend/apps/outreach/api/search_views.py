@@ -13,13 +13,15 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 
+from apps.ai_gateway.registry import get_llm_client
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.organizations.models import Employee, EmployeeStatus
 
-from .. import finders, search, search_options, visibility
+from .. import finders, search, search_options, search_terms, visibility
 from ..countries import country_code, country_options
 from ..models import (
-    ChannelKind, LeadGrade, SearchCandidate, SearchChannel, SearchRun, SearchRunStatus, SearchSettings,
+    ChannelKind, LeadGrade, LocalSearchTerm, SearchCandidate, SearchChannel, SearchRun, SearchRunStatus, SearchSettings,
+    SearchTermSource,
 )
 from .views import PERMISSIONS, choices, outreach_owner_options
 
@@ -169,7 +171,7 @@ class SearchRunSerializer(serializers.ModelSerializer):
     class Meta:
         model = SearchRun
         fields = ["id", "kind", "seeds", "dimensions", "status", "status_label", "trigger", "trigger_label", "market",
-                  "product", "buyer_type", "target_count",
+                  "product", "buyer_type", "target_count", "search_terms",
                   "requested_by_name", "created_at", "started_at", "finished_at", "search_calls", "cost_usd", "counts",
                   "error", "notes"]
 
@@ -212,6 +214,15 @@ class SearchRunCreateSerializer(serializers.Serializer):
     count = serializers.IntegerField(required=False, min_value=1, max_value=30)
 
 
+class TermsQuerySerializer(serializers.Serializer):
+    language = serializers.ChoiceField(choices=list(search_terms.LANGUAGES))
+
+
+class TermUpdateSerializer(TermsQuerySerializer):
+    english = serializers.CharField(max_length=100)
+    terms = serializers.ListField(child=serializers.CharField(max_length=search_terms.MAX_TERM_LENGTH), max_length=5)
+
+
 class LookalikeCreateSerializer(serializers.Serializer):
     seed_ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=search.MAX_SEEDS)
     market = serializers.CharField(max_length=60, required=False, allow_blank=True)
@@ -234,6 +245,9 @@ class SearchViewSet(viewsets.GenericViewSet):
         "delete_channel": "outreach.change_searchsettings",
         "test_channel": "outreach.change_searchsettings",
         "create_run": "outreach.add_searchrun",
+        "terms": "outreach.view_searchsettings",
+        "update_term": "outreach.change_searchsettings",
+        "fill_terms": "outreach.change_searchsettings",
     }
     queryset = SearchSettings.objects.none()
     serializer_class = SearchSettingsSerializer
@@ -354,6 +368,60 @@ class SearchViewSet(viewsets.GenericViewSet):
     def test_channel(self, request, channel_id=None):
         ok, message = search.test_channel(self._channel(channel_id))
         return Response({"ok": ok, "message": message[:500]})
+
+    # ── 搜索词对照表 ──
+
+    def _terms(self, language):
+        """搜索设置里的品类、买家类型（按设置顺序），再加上对照表里另外存过的词。"""
+        config = SearchSettings.load()
+        words = search_terms.split_words(", ".join(config.products + config.buyer_types))
+        known = {search_terms.key(word) for word in words}
+        words += [row.english for row in LocalSearchTerm.objects.filter(language=language).exclude(english_key__in=known)]
+        labels = dict(SearchTermSource.choices) | {"KB": "知识库"}
+        rows = [{"english": word, "terms": terms, "source": source, "source_label": labels.get(source, "")}
+                for word, (terms, source) in search_terms.lookup(language, words).items()]
+        return Response({"data": {"language": language, "languages": search_terms.language_options(), "rows": rows}})
+
+    @extend_schema(parameters=[TermsQuerySerializer])
+    @action(detail=False, methods=["get"], url_path="terms")
+    def terms(self, request):
+        query = TermsQuerySerializer(data={"language": request.query_params.get("language") or "de"})
+        query.is_valid(raise_exception=True)
+        return self._terms(query.validated_data["language"])
+
+    @extend_schema(request=TermUpdateSerializer)
+    @action(detail=False, methods=["patch"], url_path="terms/word")
+    def update_term(self, request):
+        """人工改一个词的当地说法（改过的 AI 不再覆盖；清空 = 这个词只用英文搜）。"""
+        serializer = TermUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        english = " ".join(data["english"].split())
+        if not english:
+            raise ValidationError({"english": ["请填英文词。"]})
+        LocalSearchTerm.objects.update_or_create(
+            language=data["language"], english_key=english.lower(),
+            defaults={"english": english, "terms": search_terms.clean_terms(data["terms"]), "source": SearchTermSource.MANUAL,
+                      "updated_by_employee": request.employee})
+        return self._terms(data["language"])
+
+    @extend_schema(request=TermsQuerySerializer)
+    @action(detail=False, methods=["post"], url_path="terms/fill")
+    def fill_terms(self, request):
+        """让 AI 把搜索设置里还没有当地说法的词一次翻好（已有的不动）。"""
+        serializer = TermsQuerySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        language = serializer.validated_data["language"]
+        config = SearchSettings.load()
+        words = search_terms.split_words(", ".join(config.products + config.buyer_types))
+        missing = [word for word, (_terms, source) in search_terms.lookup(language, words).items() if not source]
+        if missing:
+            try:
+                llm = get_llm_client()
+            except Exception as exc:  # noqa: BLE001
+                raise ValidationError({"detail": [f"现在连不上 AI：{exc}"]}) from exc
+            search_terms.ensure(language, missing, llm, employee=request.employee)
+        return self._terms(language)
 
     @extend_schema(request=SearchRunCreateSerializer)
     @action(detail=False, methods=["post"], url_path="runs")

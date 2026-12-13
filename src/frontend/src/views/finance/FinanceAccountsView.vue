@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -264,7 +265,7 @@ onBeforeUnmount(() => {
               <el-table-column prop="currency_code" label="币种" width="90"/>
               <el-table-column label="操作" width="100" fixed="right" align="center"><template #default="{row}">
                 <el-dropdown :ref="(el: unknown) => { if (el) rowMenus.set(row.id, el as DropdownInstance); else rowMenus.delete(row.id) }" trigger="click" placement="bottom-end" popper-class="finance-account-popper" @command="command($event,row)" @visible-change="menuVisibility($event,row.id)">
-                  <el-button link :disabled="!!busyRow" :data-account-menu="row.id" @keydown.esc.stop.prevent="closeMenu(row.id)">更多<svg viewBox="0 0 12 12" aria-hidden="true" class="more-arrow"><path d="m3 4 3 3 3-3"/></svg></el-button>
+                  <ActionSelectButton :disabled="!!busyRow" :data-account-menu="row.id" @keydown.esc.stop.prevent="closeMenu(row.id)" />
                   <template #dropdown><el-dropdown-menu @keydown.esc.stop.prevent="closeMenu(row.id)">
                     <el-dropdown-item command="detail">详情</el-dropdown-item>
                     <el-dropdown-item v-if="can('change')" command="edit">编辑</el-dropdown-item>
@@ -309,7 +310,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
-.more-arrow { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; margin-left: 4px; }
+
 .finance-accounts .erp-list-filters label:first-child .el-input { width: 250px; }
 .finance-accounts .erp-list-filters .el-select { width: 140px; }
 .finance-accounts .erp-list-filters > label { white-space: nowrap; }

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onMounted, ref, watch } from 'vue'
-import { VideoPlay, Download, MoreFilled } from '@element-plus/icons-vue'
+import { VideoPlay, Download } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import type { TableInstance } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
@@ -251,7 +252,7 @@ onMounted(() => {
         <ElTableColumn label="更新时间" width="152"><template #default="{ row }">{{ updatedTime(row.updated_at) }}</template></ElTableColumn>
         <ElTableColumn label="操作" width="72" fixed="right" align="center"><template #default="{ row }">
           <ElDropdown :persistent="false" trigger="click" placement="bottom-end" :disabled="busy || loading" @command="handleRowAction($event, row)">
-            <ElButton link class="row-more-button" :icon="MoreFilled" :disabled="busy || loading" :aria-label="row.sheet_number + '的更多操作'" />
+            <ActionSelectButton :disabled="busy || loading" :aria-label="row.sheet_number + ' 选择操作'" />
             <template #dropdown><ElDropdownMenu>
               <ElDropdownItem command="edit">{{ row.status === 'DRAFT' ? '编辑' : '查看' }}</ElDropdownItem>
               <ElDropdownItem command="xlsx">下载 Excel</ElDropdownItem>

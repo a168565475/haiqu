@@ -48,7 +48,7 @@ describe('普通外发单列表删除入口', () => {
     api.fetch.mockResolvedValue({ data: { id: row.id, direct_handoff: false, can_delete: false, can_revoke_dispatched: true }, etag: '"fresh"' })
     api.revoke.mockResolvedValue({ data: { id: row.id, status: 'CANCELLED' }, etag: '"new"' })
     vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: ' 误发退料 ', action: 'confirm' } as never)
-    await wrapper.find('[aria-label="WW-001 更多操作"]').trigger('click')
+    await wrapper.find('[aria-label="WW-001 选择操作"]').trigger('click')
     await flushPromises()
     await vi.waitFor(() => expect([...document.querySelectorAll('.el-dropdown-menu__item')].some(item => item.textContent?.includes('撤销并退料'))).toBe(true))
     const revokeItem = [...document.querySelectorAll('.el-dropdown-menu__item')].find(item => item.textContent?.includes('撤销并退料'))
@@ -72,7 +72,7 @@ describe('普通外发单列表删除入口', () => {
 
   it('直接交接单的操作列显示查看详情并可进入详情', async () => {
     const wrapper = await createView({ ...row, direct_handoff: true, can_revoke_dispatched: false })
-    await wrapper.find('[aria-label="WW-001 更多操作"]').trigger('click')
+    await wrapper.find('[aria-label="WW-001 选择操作"]').trigger('click')
     await flushPromises()
     await vi.waitFor(() => expect(document.querySelectorAll('.el-dropdown-menu__item')).toHaveLength(3))
     const menuItems = [...document.querySelectorAll('.el-dropdown-menu__item')]
@@ -116,7 +116,7 @@ describe('统一外发列表及来源入口', () => {
     const printing = { ...row, record_type: 'TUBE', is_plan: true, warehouse_actions: ['dispatch', 'return'],
       plan_summary: { receivable_quantity: '0', receipt_progress: 0, dispatch_progress: 0 } }
     const wrapper = await createView(printing)
-    await wrapper.get('[aria-label="WW-001 更多操作"]').trigger('click')
+    await wrapper.get('[aria-label="WW-001 选择操作"]').trigger('click')
     await vi.waitFor(() => expect(document.querySelector('.el-dropdown-menu')?.textContent).toContain('材料发出'))
     expect(document.querySelector('.el-dropdown-menu')?.textContent).not.toContain('外发入库')
     await (wrapper.vm as any).openWarehouseAction(printing, 'return')
@@ -137,7 +137,7 @@ describe('统一外发列表及来源入口', () => {
     expect(api.options).toHaveBeenCalledWith(true)
     const buttons = wrapper.findAll('.el-table__body-wrapper button')
     expect(buttons.some(button => ['发料', '入库', '详情'].includes(button.text()))).toBe(false)
-    await wrapper.get('[aria-label="WW-001 更多操作"]').trigger('click')
+    await wrapper.get('[aria-label="WW-001 选择操作"]').trigger('click')
     await vi.waitFor(() => expect([...document.querySelectorAll('.el-dropdown-menu__item')].some(item => item.textContent?.trim() === '外发入库')).toBe(true))
     const menuItems = [...document.querySelectorAll('.el-dropdown-menu__item')]
     expect(menuItems.filter(item => item.textContent?.trim() === '查看详情')).toHaveLength(1)
@@ -150,13 +150,13 @@ describe('统一外发列表及来源入口', () => {
     expect(wrapper.find('.outsourcing-planned-amount').exists()).toBe(false)
   })
 
-  it.each(['material_issues.create_metalprocessingoriginalhandoff', 'material_issues.confirm_metalprocessingexternalhandoff'])('仅%s权限也能从仓库更多菜单办理外发', async permission => {
+  it.each(['material_issues.create_metalprocessingoriginalhandoff', 'material_issues.confirm_metalprocessingexternalhandoff'])('仅%s权限也能从仓库选择菜单办理外发', async permission => {
     route.meta = { outsourcingWorkspace: 'warehouse' }
     permissions.superuser = false
     permissions.values = [permission]
     const wrapper = await createView({ ...row, record_type: 'REWORK', detail_access: 'METAL', warehouse_actions: ['dispatch'], can_revoke_dispatched: false } as typeof row)
     expect(api.list).toHaveBeenCalledOnce()
-    await wrapper.get('[aria-label="WW-001 更多操作"]').trigger('click')
+    await wrapper.get('[aria-label="WW-001 选择操作"]').trigger('click')
     await vi.waitFor(() => expect([...document.querySelectorAll('.el-dropdown-menu__item')].some(item => item.textContent?.trim() === '材料发出')).toBe(true))
     document.querySelectorAll('.el-dropdown-menu__item').forEach(item => {
       if (item.textContent?.trim() === '材料发出') item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -196,11 +196,11 @@ describe('统一外发列表及来源入口', () => {
     expect(api.push).toHaveBeenLastCalledWith({ name: 'cut-piece-printing-new' })
   })
 
-  it('管材单通过更多菜单分别打印，打开指定模板不触发行跳转', async () => {
+  it('管材单通过选择菜单分别打印，打开指定模板不触发行跳转', async () => {
     const wrapper = await createView({ ...row, record_type: 'TUBE', source_kind: 'TUBE_METAL', detail_access: 'TUBE' })
     const vm = wrapper.vm as any
     expect(wrapper.find('[aria-label="WW-001 加工单打印"]').exists()).toBe(false)
-    await wrapper.get('[aria-label="WW-001 更多操作"]').trigger('click')
+    await wrapper.get('[aria-label="WW-001 选择操作"]').trigger('click')
     await vi.waitFor(() => expect(document.querySelector('[aria-label="WW-001 加工单打印"]')).not.toBeNull())
     document.querySelector('[aria-label="WW-001 加工单打印"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await flushPromises()
@@ -209,7 +209,7 @@ describe('统一外发列表及来源入口', () => {
     expect(api.push).not.toHaveBeenCalled()
     vm.printRequest = null
     await flushPromises()
-    await wrapper.get('[aria-label="WW-001 更多操作"]').trigger('click')
+    await wrapper.get('[aria-label="WW-001 选择操作"]').trigger('click')
     await vi.waitFor(() => expect(document.querySelector('[aria-label="WW-001 管材喷塑打印"]')).not.toBeNull())
     document.querySelector('[aria-label="WW-001 管材喷塑打印"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await flushPromises()
@@ -219,7 +219,7 @@ describe('统一外发列表及来源入口', () => {
 
   it('下载菜单只打开对应模板的预览', async () => {
     const wrapper = await createView({ ...row, record_type: 'TUBE', source_kind: 'TUBE_METAL', detail_access: 'TUBE' })
-    await wrapper.get('[aria-label="WW-001 更多操作"]').trigger('click')
+    await wrapper.get('[aria-label="WW-001 选择操作"]').trigger('click')
     const menuItem = '[aria-label="WW-001 下载喷塑 PDF"]'
     await vi.waitFor(() => expect(document.querySelector(menuItem)).not.toBeNull())
     document.querySelector(menuItem)!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -230,7 +230,7 @@ describe('统一外发列表及来源入口', () => {
 
   it('裁片和普通单只提供加工单打印，金工投影和重加工不调用不相容接口', async () => {
     const wrapper = await createView({ ...row, record_type: 'TUBE', source_kind: 'SEWING', detail_access: 'TUBE', craft: { name: '丝印' } })
-    await wrapper.get('[aria-label="WW-001 更多操作"]').trigger('click')
+    await wrapper.get('[aria-label="WW-001 选择操作"]').trigger('click')
     await vi.waitFor(() => expect(document.querySelector('[aria-label="WW-001 加工单打印"]')).not.toBeNull())
     expect(document.querySelector('[aria-label="WW-001 管材喷塑打印"]')).toBeNull()
     expect(document.querySelector('[aria-label="WW-001 下载喷塑 PDF"]')).toBeNull()

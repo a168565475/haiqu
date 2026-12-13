@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { AxiosError } from 'axios'
@@ -492,9 +493,7 @@ onBeforeUnmount(() => { latestRowsRequest += 1 })
             <ElTableColumn label="操作" width="80" fixed="right" align="center">
               <template #default="{ row }">
                 <ElDropdown :persistent="false" trigger="click" placement="bottom-end" @command="handleRowAction($event, row)">
-                  <ElButton class="row-action-button" text :aria-label="`打开 ${row.account_name} 的操作菜单`">
-                    <span class="row-action-dots" aria-hidden="true"><i /><i /><i /></span>
-                  </ElButton>
+                  <ActionSelectButton :aria-label="`选择 ${row.account_name} 的操作`" />
                   <template #dropdown>
                     <ElDropdownMenu>
                       <ElDropdownItem command="detail">详情</ElDropdownItem>
@@ -693,34 +692,9 @@ onBeforeUnmount(() => { latestRowsRequest += 1 })
   color: var(--erp-table-text);
 }
 
-.row-action-button {
-  min-width: 32px;
-  width: 32px;
-  height: 32px;
-  padding: 0 !important;
-  border: 0 !important;
-  color: var(--erp-table-text) !important;
-  background: transparent !important;
-  font-size: 0 !important;
-}
 
-.customer-list-page .erp-list-table-frame :deep(.el-button.row-action-button) {
-  box-shadow: none;
-}
 
-.row-action-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
 
-.row-action-dots i {
-  display: block;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: currentColor;
-}
 
 .empty-state,
 .data-state {

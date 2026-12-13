@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import ElDialog from '@/components/common/AppWindowDialog.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -507,9 +508,7 @@ onBeforeUnmount(() => {
           <template #default="{ row }">
             <div class="row-actions">
               <ElDropdown :persistent="false" trigger="click" placement="bottom-end" @command="handleRowAction($event, row)">
-                <button class="row-action-trigger" type="button" :aria-label="`打开生产任务 ${row.task_number} 操作菜单`">
-                  <span class="row-action-dots" aria-hidden="true"><i /><i /><i /></span>
-                </button>
+                <ActionSelectButton :aria-label="`选择生产任务 ${row.task_number} 的操作`" />
                 <template #dropdown>
                   <ElDropdownMenu>
                     <ElDropdownItem command="view">查看</ElDropdownItem>
@@ -563,15 +562,11 @@ onBeforeUnmount(() => {
 .page-heading__title > span { color: var(--erp-color-text-secondary); font-size: 13px; }
 .list-filters .search-filter { width: min(100%, 250px); flex: none; }
 .list-filters > :deep(.el-select) { width: 142px; flex: none; }
-.product-list-summary:focus-visible, .row-action-trigger:focus-visible { outline: 2px solid var(--erp-color-focus); outline-offset: 2px; }
+.product-list-summary:focus-visible { outline: 2px solid var(--erp-color-focus); outline-offset: 2px; }
 .product-attribute { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-button { max-width: 100%; overflow: hidden; padding: 0; border: 0; color: var(--erp-table-text); background: transparent; font: inherit; font-weight: 500; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .link-button:hover { text-decoration: underline; }
 .row-actions { display: flex; justify-content: center; align-items: center; }
-.row-action-trigger { display: grid; width: 32px; height: 32px; place-items: center; padding: 0; border: 0; border-radius: var(--erp-radius-control); color: var(--erp-table-text); background: transparent; cursor: pointer; }
-.row-action-trigger:hover { background: var(--erp-table-hover); }
-.row-action-dots { display: inline-flex; align-items: center; gap: 3px; }
-.row-action-dots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
 .lifecycle-dialog__summary { margin-bottom: 18px; color: var(--erp-color-text-regular); font-size: 14px; }
 .lifecycle-dialog__summary strong { color: var(--erp-color-text-primary); }
 .finish-quantities { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

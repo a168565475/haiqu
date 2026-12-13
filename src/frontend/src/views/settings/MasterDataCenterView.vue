@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import ElDialog from '@/components/common/AppWindowDialog.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
@@ -825,7 +826,7 @@ onBeforeUnmount(() => {
                     <span class="master-row-actions">
                     <el-button link :icon="Edit" @click="openEdit(row)">{{ isExchangeRate ? '更正' : '编辑' }}</el-button>
                     <el-dropdown v-if="!isExchangeRate" trigger="click">
-                      <el-button link>更多</el-button>
+                      <ActionSelectButton />
                       <template #dropdown>
                         <el-dropdown-menu>
                           <el-dropdown-item @click="changeStatus(row)">{{ row.status === 'ACTIVE' ? '停用' : '启用' }}</el-dropdown-item>

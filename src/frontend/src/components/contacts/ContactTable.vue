@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import type { ContactListItem } from '@/types/contact'
@@ -155,7 +156,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateViewport))
           <button type="button" @click="emit('view', row)">查看</button>
           <button v-if="canChange && row.status !== 'LEFT'" type="button" @click="emit('edit', row)">编辑</button>
           <ElDropdown :persistent="false" trigger="click" @command="handleMore($event, row)">
-            <button class="more-trigger" type="button" aria-label="更多联系人操作">···</button>
+            <ActionSelectButton aria-label="选择联系人操作" />
             <template #dropdown>
               <ElDropdownMenu>
                 <ElDropdownItem command="history">任职历史</ElDropdownItem>
@@ -167,7 +168,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateViewport))
         </div>
         <div v-else class="row-actions">
           <ElDropdown :persistent="false" trigger="click" @command="handleMore($event, row)">
-            <ElButton :class="{ 'erp-button-motion': props.glass }">更多</ElButton>
+            <ActionSelectButton />
             <template #dropdown>
               <ElDropdownMenu>
                 <ElDropdownItem command="view">查看</ElDropdownItem>
@@ -208,8 +209,6 @@ small { display: block; margin-top: 2px; color: var(--erp-table-text); font-size
 .method-lines span:last-child { color: var(--erp-table-text); font-size: 10px; }
 .interaction-line { display: block; color: var(--erp-table-text); font-size: 11px; }
 .row-actions { display: flex; align-items: center; }
-.row-actions :deep(.el-button) { width: 64px; height: 28px; margin: 0; padding: 0; border-color: var(--erp-table-border); border-radius: 8px; color: var(--erp-table-text); background: var(--erp-table-background); font-size: 12px; }
-.row-actions :deep(.el-button:hover) { border-color: var(--erp-table-border); color: var(--erp-table-text); background: var(--erp-table-background); }
 
 &.contact-table--v2 {
   min-width: 1634px;
@@ -322,8 +321,7 @@ small { display: block; margin-top: 2px; color: var(--erp-table-text); font-size
   white-space: nowrap;
 }
 
-.row-actions--v2 > button,
-.row-actions--v2 .more-trigger {
+.row-actions--v2 > button {
   height: 28px;
   padding: 0;
   border: 0;
@@ -334,15 +332,7 @@ small { display: block; margin-top: 2px; color: var(--erp-table-text); font-size
   cursor: pointer;
 }
 
-.row-actions--v2 .more-trigger {
-  width: 22px;
-  color: token.$crm-text-secondary;
-  font-size: 14px;
-  letter-spacing: -2px;
-}
-
-.row-actions--v2 > button:hover,
-.row-actions--v2 .more-trigger:hover {
+.row-actions--v2 > button:hover {
   color: token.$crm-primary-hover;
 }
 }

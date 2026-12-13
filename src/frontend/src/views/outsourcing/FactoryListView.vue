@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { AxiosError } from 'axios'
-import { MoreFilled, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 
@@ -239,7 +240,7 @@ onMounted(() => {
         <ElTableColumn prop="remark" label="备注" min-width="180"><template #default="{ row }"><span class="factory-remark">{{ row.remark || '—' }}</span></template></ElTableColumn>
         <ElTableColumn prop="payment_cycle_display" label="付款周期" width="110" />
         <ElTableColumn label="更新时间" width="180"><template #default="{ row }">{{ formatDate(row.updated_at) }}</template></ElTableColumn>
-        <ElTableColumn label="操作" width="94" fixed="right"><template #default="{ row }"><div class="factory-actions" @click.stop><ElDropdown trigger="click" @visible-change="toggleActionMenu"><ElButton text :icon="MoreFilled" aria-label="加工厂操作" /><template #dropdown><ElDropdownMenu><ElDropdownItem @click="openDetail(row)">查看详情</ElDropdownItem><ElDropdownItem v-if="canChange" @click="openEdit(row)">编辑</ElDropdownItem><ElDropdownItem v-if="canDisable && row.status === 'ACTIVE'" divided @click="openDisable(row)">停用</ElDropdownItem></ElDropdownMenu></template></ElDropdown></div></template></ElTableColumn>
+        <ElTableColumn label="操作" width="94" fixed="right"><template #default="{ row }"><div class="factory-actions" @click.stop><ElDropdown trigger="click" @visible-change="toggleActionMenu"><ActionSelectButton aria-label="选择加工厂操作" /><template #dropdown><ElDropdownMenu><ElDropdownItem @click="openDetail(row)">查看详情</ElDropdownItem><ElDropdownItem v-if="canChange" @click="openEdit(row)">编辑</ElDropdownItem><ElDropdownItem v-if="canDisable && row.status === 'ACTIVE'" divided @click="openDisable(row)">停用</ElDropdownItem></ElDropdownMenu></template></ElDropdown></div></template></ElTableColumn>
       </ElTable>
       <ElTooltip virtual-triggering :virtual-ref="hoveredCell" :visible="remarkVisible" :content="hoveredRemark" effect="light" placement="top-start" popper-class="factory-remark-tooltip" />
     </div>

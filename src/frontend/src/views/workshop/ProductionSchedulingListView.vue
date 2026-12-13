@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import ProtectedImage from '@/components/common/ProtectedImage.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onMounted, ref } from 'vue'
@@ -232,7 +233,7 @@ onMounted(() => { void load() })
         <ElTableColumn label="总工价" width="110" align="right"><template #default="{ row }">{{ listMoney(row.list_amounts?.estimated_wage) }}</template></ElTableColumn>
         <ElTableColumn label="报工总额" width="110" align="right"><template #default="{ row }">{{ listMoney(row.list_amounts?.reported_amount) }}</template></ElTableColumn>
         <ElTableColumn label="工厂跟单员" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.factory_follower_names?.join('、') || '—' }}</template></ElTableColumn>
-        <ElTableColumn label="操作" width="80" fixed="right"><template #default="{ row }"><ElDropdown trigger="click" placement="bottom-end" @command="handleRowAction($event, row)"><ElButton link type="primary" :loading="preparingId === row.id">更多</ElButton><template #dropdown><ElDropdownMenu><ElDropdownItem command="view">查看</ElDropdownItem><ElDropdownItem command="complete" :disabled="!progressReady(row) || Boolean(preparingId) || completionSubmitting" :title="completionDisabledReason(row)">完成订单</ElDropdownItem></ElDropdownMenu></template></ElDropdown></template></ElTableColumn>
+        <ElTableColumn label="操作" width="80" fixed="right"><template #default="{ row }"><ElDropdown trigger="click" placement="bottom-end" @command="handleRowAction($event, row)"><ActionSelectButton :loading="preparingId === row.id" /><template #dropdown><ElDropdownMenu><ElDropdownItem command="view">查看</ElDropdownItem><ElDropdownItem command="complete" :disabled="!progressReady(row) || Boolean(preparingId) || completionSubmitting" :title="completionDisabledReason(row)">完成订单</ElDropdownItem></ElDropdownMenu></template></ElDropdown></template></ElTableColumn>
       </ElTable>
     </div>
     <footer class="schedule-pagination erp-list-footer"><span>共 {{ total }} 条</span><ElPagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[20, 50, 100]" :total="total" layout="sizes, prev, pager, next" @current-change="load" @size-change="page = 1; load()" /></footer>

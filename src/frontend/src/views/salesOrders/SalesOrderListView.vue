@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { MoreFilled, Plus, Search } from '@element-plus/icons-vue'
+import { Plus, Search } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 
@@ -150,7 +151,7 @@ onMounted(async () => {
         <el-table-column label="操作" width="100" fixed="right" align="center">
           <template #default="{ row }">
             <el-dropdown :persistent="false" trigger="click">
-              <el-button class="more-action" text :icon="MoreFilled" aria-label="打开订单操作" />
+              <ActionSelectButton aria-label="选择订单操作" />
               <template #dropdown><el-dropdown-menu><el-dropdown-item @click="openOrder(row)">查看详情</el-dropdown-item><el-dropdown-item v-if="row.status === 'DRAFT' && (!authStore.user?.sales_access_enabled || authStore.canFor('sales_orders.change_salesorder', row))" @click="editOrder(row)">编辑草稿</el-dropdown-item></el-dropdown-menu></template>
             </el-dropdown>
           </template>
@@ -236,6 +237,5 @@ onMounted(async () => {
   }
 }
 
-.more-action { width: 48px; color: var(--erp-table-text); }
 .pagination-total { color: var(--erp-color-text-secondary); font-size: 12px; white-space: nowrap; }
 </style>

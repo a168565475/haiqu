@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onMounted, ref } from 'vue'
-import { MoreFilled, Search } from '@element-plus/icons-vue'
+import { Search } from '@element-plus/icons-vue'
 
 import { fetchProcurementInboundOrders } from '@/api/inventory'
 import { useRouter } from 'vue-router'
@@ -181,7 +182,7 @@ onMounted(() => { if (canView.value) void loadRows() })
           <ElTableColumn label="操作" width="72" fixed="right" align="center"><template #default="{ row }">
             <span class="more-action" @click.stop>
               <ElDropdown :persistent="false" trigger="click" placement="bottom-end">
-                <ElButton link class="row-more-button" :icon="MoreFilled" :aria-label="`${row.order_number}的更多操作`" />
+                <ActionSelectButton :aria-label="`${row.order_number} 选择操作`" />
                 <template #dropdown><ElDropdownMenu>
                   <ElDropdownItem @click="openDetails(row)">查看详情</ElDropdownItem>
                   <template v-if="canOpenReceiving(row)">
@@ -210,7 +211,6 @@ onMounted(() => { if (canView.value) void loadRows() })
 .receipt-progress > span { text-align: right; font-variant-numeric: tabular-nums; }
 .muted { color: var(--erp-table-text); font-size: 12px; }
 .more-action { display: inline-flex; align-items: center; justify-content: center; }
-.row-more-button { width: 36px; height: 32px; margin: 0; color: var(--erp-table-text); }
 .purchase-table :deep(.el-table__row) { cursor: pointer; }
 .status-badge { min-width: 88px; }
 .return-note { display: block; color: var(--erp-color-text-secondary); }

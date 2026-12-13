@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { AxiosError } from 'axios'
-import { MoreFilled, Plus } from '@element-plus/icons-vue'
+import { Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { createQuotationDraft, deleteQuotation, exportQuotations, fetchQuotation, fetchQuotationCreationOptions, fetchQuotationOptions, fetchQuotations } from '@/api/quotations'
@@ -313,7 +314,7 @@ onMounted(async () => {
         <ElTableColumn label="有效期" width="156"><template #default="{ row }">{{ row.current_version?.valid_until || '未填写' }}</template></ElTableColumn>
         <ElTableColumn label="报价金额" width="180" align="right"><template #default="{ row }"><b>{{ formatAmount(row) }}</b></template></ElTableColumn>
         <ElTableColumn label="状态" width="126"><template #default="{ row }"><span class="quotation-status" :class="statusClass(row.display_status)">{{ row.display_status_label }}</span></template></ElTableColumn>
-        <ElTableColumn label="操作" width="120" align="center" fixed="right"><template #default="{ row }"><ElDropdown :persistent="false" trigger="click"><button class="row-more" aria-label="报价操作"><ElIcon><MoreFilled /></ElIcon></button><template #dropdown><ElDropdownMenu><ElDropdownItem @click="openPreview(row)">预览报价</ElDropdownItem><ElDropdownItem :disabled="!row.allowed_actions.edit" @click="openDetail(row)">编辑报价</ElDropdownItem><ElDropdownItem @click="openVersions(row)">版本记录</ElDropdownItem><ElDropdownItem v-if="canDelete && authStore.canFor('quotations.delete_quotation', row)" divided @click="deleteQuotationRow(row)">永久删除</ElDropdownItem></ElDropdownMenu></template></ElDropdown></template></ElTableColumn>
+        <ElTableColumn label="操作" width="120" align="center" fixed="right"><template #default="{ row }"><ElDropdown :persistent="false" trigger="click"><ActionSelectButton aria-label="选择报价操作" /><template #dropdown><ElDropdownMenu><ElDropdownItem @click="openPreview(row)">预览报价</ElDropdownItem><ElDropdownItem :disabled="!row.allowed_actions.edit" @click="openDetail(row)">编辑报价</ElDropdownItem><ElDropdownItem @click="openVersions(row)">版本记录</ElDropdownItem><ElDropdownItem v-if="canDelete && authStore.canFor('quotations.delete_quotation', row)" divided @click="deleteQuotationRow(row)">永久删除</ElDropdownItem></ElDropdownMenu></template></ElDropdown></template></ElTableColumn>
         <template #empty>
           <ElEmpty :description="errorMessage ? '报价列表加载失败' : '暂无报价'" :image-size="72">
             <ElButton v-if="!errorMessage && canCreate" type="primary" @click="openCreate">新建报价</ElButton>
@@ -351,7 +352,7 @@ onMounted(async () => {
   margin: 0; padding: 0; border: 0; color: inherit; background: transparent; cursor: pointer;
 }
 .quotation-search-button img { width: 16px; height: 16px; }
-.quotation-search-button:focus-visible, .quotation-link:focus-visible, .row-more:focus-visible {
+.quotation-search-button:focus-visible, .quotation-link:focus-visible {
   outline: 2px solid var(--erp-color-focus); outline-offset: 2px;
 }
 .quotation-more-content { display: flex; align-items: center; gap: 10px; }
@@ -380,12 +381,6 @@ onMounted(async () => {
 .status--expired, .status--rejected, .status--withdrawn {
   color: var(--erp-tag-danger-text); background: var(--erp-tag-danger-background); border-color: var(--erp-tag-danger-border);
 }
-.row-more {
-  width: 32px; height: 32px; display: inline-grid; place-items: center; padding: 0; border: 0;
-  border-radius: var(--erp-radius-control); color: var(--erp-table-text); background: transparent; cursor: pointer;
-}
-.row-more:hover { background: var(--erp-table-selected); }
-.row-more .el-icon { font-size: 17px; }
 
 .quotation-create-form { margin-top: 24px; }
 .quotation-create-form :deep(.el-select), .quotation-create-form :deep(.el-date-editor) { width: 100%; }

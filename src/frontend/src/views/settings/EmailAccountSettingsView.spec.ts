@@ -35,7 +35,7 @@ describe('EmailAccountSettingsView', () => {
     expect(wrapper.text()).toContain('业务工作邮箱')
     expect(wrapper.text()).toContain('sales@example.test')
     expect(wrapper.text()).toContain('默认')
-    expect(wrapper.text()).toContain('更多')
+    expect(wrapper.text()).toContain('选择')
   })
 
   it('明确提示授权码会加密保存', async () => {

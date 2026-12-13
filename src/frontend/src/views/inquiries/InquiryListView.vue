@@ -1,10 +1,10 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { AxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, ArrowRight, Plus } from '@element-plus/icons-vue'
-import { More } from '@icon-park/vue-next'
 import { assignInquiry, deleteInquiry, exportInquiries, fetchInquiryDeletionPreview, fetchInquiryBoard, fetchInquiryOptions, fetchInquiries, markInquiryInvalid, setInquiryPriority } from '@/api/inquiries'
 import { useOptions } from '@/composables/useOptions'
 import { useAuthStore } from '@/stores/auth'
@@ -331,7 +331,7 @@ onBeforeUnmount(() => { disposed = true; requestVersion++ })
             <template v-else-if="column.key === 'status'"><StatusTag :label="row.display_stage_label || row.status_display || '—'" :tone="statusTone(row.status)" /></template>
             <template v-else-if="column.key === 'reminder'"><StatusTag v-if="row.sla_summary.state !== 'NONE'" :label="slaPresentation(row.sla_summary).reminder" :tone="slaPresentation(row.sla_summary).tone" /><span v-else class="missing-value">—</span></template>
         </template></el-table-column>
-        <el-table-column label="操作" width="100" align="center" fixed="right"><template #default="{ row }"><el-dropdown :persistent="false" popper-class="inquiry-v4-select" v-if="hasRowActions(row)" trigger="click" @command="(command: string) => rowCommand(command, row)"><button class="row-more" :aria-label="`${row.inquiry_number} 更多操作`" :disabled="loading || acting"><More theme="filled" :size="24" /></button><template #dropdown><el-dropdown-menu><el-dropdown-item @click="routeTo('inquiry-detail', row.id)">查看询盘</el-dropdown-item><el-dropdown-item v-if="canChange && row.allowed_actions.set_priority" command="priority">设置优先级</el-dropdown-item><el-dropdown-item v-if="canAssign && row.allowed_actions.assign" command="assign">分配负责人</el-dropdown-item><el-dropdown-item v-if="row.allowed_actions.create_quotation" command="quote">创建报价</el-dropdown-item><el-dropdown-item v-if="canMarkInvalid && row.allowed_actions.mark_invalid" command="mark_invalid">标记无效</el-dropdown-item><el-dropdown-item v-if="canDelete && auth.canFor('inquiries.delete_inquiry', row)" command="delete" divided>永久删除</el-dropdown-item></el-dropdown-menu></template></el-dropdown><button v-else class="view-link" @click="routeTo('inquiry-detail', row.id)">查看</button></template></el-table-column>
+        <el-table-column label="操作" width="100" align="center" fixed="right"><template #default="{ row }"><el-dropdown :persistent="false" popper-class="inquiry-v4-select" v-if="hasRowActions(row)" trigger="click" @command="(command: string) => rowCommand(command, row)"><ActionSelectButton :aria-label="`${row.inquiry_number} 选择操作`" :disabled="loading || acting" /><template #dropdown><el-dropdown-menu><el-dropdown-item @click="routeTo('inquiry-detail', row.id)">查看询盘</el-dropdown-item><el-dropdown-item v-if="canChange && row.allowed_actions.set_priority" command="priority">设置优先级</el-dropdown-item><el-dropdown-item v-if="canAssign && row.allowed_actions.assign" command="assign">分配负责人</el-dropdown-item><el-dropdown-item v-if="row.allowed_actions.create_quotation" command="quote">创建报价</el-dropdown-item><el-dropdown-item v-if="canMarkInvalid && row.allowed_actions.mark_invalid" command="mark_invalid">标记无效</el-dropdown-item><el-dropdown-item v-if="canDelete && auth.canFor('inquiries.delete_inquiry', row)" command="delete" divided>永久删除</el-dropdown-item></el-dropdown-menu></template></el-dropdown><button v-else class="view-link" @click="routeTo('inquiry-detail', row.id)">查看</button></template></el-table-column>
         <template #empty><div class="table-empty" role="status"><template v-if="errorMessage"><p>{{ errorMessage }}</p><el-button @click="load">重新加载</el-button></template><template v-else-if="!loading"><p>暂无符合条件的询盘</p><el-button @click="resetFilters">清除筛选</el-button></template></div></template>
       </el-table>
       </div>
@@ -383,7 +383,6 @@ button:focus-visible { outline: 2px solid var(--erp-color-focus); outline-offset
 .handling-cell { display: inline-flex; flex-direction: column; max-width: 100%; line-height: 16px; small { font-size: 11px; line-height: 14px; overflow: hidden; text-overflow: ellipsis; } }
 .missing-value, .unassigned { color: var(--erp-table-text); }
 .sla-warning { color: var(--erp-color-warning); } .sla-danger { color: var(--erp-color-danger); } .sla-success { color: var(--erp-color-success); }
-.row-more { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--erp-radius-control); color: var(--erp-table-text); background: transparent; cursor: pointer; &:hover { background: var(--erp-table-hover); } }
 .view-link { border: 0; background: transparent; color: var(--erp-table-text); cursor: pointer; }
 .table-empty { line-height: 24px; p { margin-bottom: 16px; } }
 .board { display: flex; gap: 16px; flex: 1; min-height: 0; overflow: auto; padding-bottom: 10px;

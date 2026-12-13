@@ -135,7 +135,7 @@ describe('ReferenceDataSettingsView', () => {
     expect(link.classes()).toContain('page-heading__link')
   })
 
-  it('字典行操作统一收进不带三点图标的更多菜单', async () => {
+  it('字典行操作统一收进不带三点图标的选择菜单', async () => {
     fixtures.granted.add('reference_data.change_dictionarytype')
     const wrapper = mount(ReferenceDataSettingsView, {
       attachTo: document.body,
@@ -145,7 +145,7 @@ describe('ReferenceDataSettingsView', () => {
     await flushPromises()
 
     const moreButton = wrapper.get('[data-testid="dictionary-row-more"]')
-    expect(moreButton.text()).toBe('更多')
+    expect(moreButton.text()).toBe('选择')
     expect(moreButton.find('.el-icon').exists()).toBe(false)
     expect(wrapper.findAll('.dictionary-operation-column button').some(button => button.text() === '编辑')).toBe(false)
 

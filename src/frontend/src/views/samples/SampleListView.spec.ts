@@ -259,7 +259,7 @@ describe('打样列表筛选和操作边界', () => {
   })
 })
 
-it('新版生产阶段查看进入详情，更多保留固定用料入口', async () => {
+it('新版生产阶段查看进入详情，选择菜单保留固定用料入口', async () => {
   const data = result('NEW-PRODUCTION')
   api.rows.mockResolvedValue({ ...data, data: [{ ...data.data[0], status: 'PRODUCTION_PENDING', application_actions: { is_application: true } }] })
   const wrapper = render()

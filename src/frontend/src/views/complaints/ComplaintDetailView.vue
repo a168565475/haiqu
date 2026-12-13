@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { MoreFilled, Picture } from '@element-plus/icons-vue'
+import { Picture } from '@element-plus/icons-vue'
 
 import ComplaintEditDialog from '@/components/complaints/ComplaintEditDialog.vue'
 import ComplaintImagePreview from '@/components/complaints/ComplaintImagePreview.vue'
@@ -137,7 +138,7 @@ onMounted(async () => {
     <template v-else-if="complaint">
       <header class="detail-heading">
         <div><h1>{{ complaint.title }}</h1><p><span class="solid-tag" :class="`severity-${complaint.severity.item_code.toLowerCase()}`">{{ complaint.severity.display_name }}</span><span class="solid-tag status-tag">{{ complaint.status_label }}</span><strong :class="{ overdue: complaint.sla_status === 'OVERDUE' }">{{ slaText }}</strong></p></div>
-        <div class="heading-actions"><el-button v-if="canProcess && !terminal" type="primary" :disabled="nextStatus === 'CLOSED' && !canClose" @click="openProgress()">{{ primaryActionText }}</el-button><el-dropdown v-if="canEdit || (canProcess && !terminal)" trigger="click"><el-button>更多 <el-icon><MoreFilled /></el-icon></el-button><template #dropdown><el-dropdown-menu><el-dropdown-item v-if="canEdit" @click="editVisible = true">编辑客诉 / 转交负责人</el-dropdown-item><el-dropdown-item v-if="canProcess && !terminal" @click="openProgress(complaint.status)">仅补充进展</el-dropdown-item><el-dropdown-item v-if="canProcess && !terminal" divided @click="openCancel">取消客诉</el-dropdown-item></el-dropdown-menu></template></el-dropdown></div>
+        <div class="heading-actions"><el-button v-if="canProcess && !terminal" type="primary" :disabled="nextStatus === 'CLOSED' && !canClose" @click="openProgress()">{{ primaryActionText }}</el-button><el-dropdown v-if="canEdit || (canProcess && !terminal)" trigger="click"><ActionSelectButton /><template #dropdown><el-dropdown-menu><el-dropdown-item v-if="canEdit" @click="editVisible = true">编辑客诉 / 转交负责人</el-dropdown-item><el-dropdown-item v-if="canProcess && !terminal" @click="openProgress(complaint.status)">仅补充进展</el-dropdown-item><el-dropdown-item v-if="canProcess && !terminal" divided @click="openCancel">取消客诉</el-dropdown-item></el-dropdown-menu></template></el-dropdown></div>
       </header>
 
       <el-alert v-if="conflictMessage" class="error" :title="conflictMessage" type="warning" :closable="false" show-icon><template #default><el-button link type="primary" @click="load">刷新到最新版本</el-button></template></el-alert>

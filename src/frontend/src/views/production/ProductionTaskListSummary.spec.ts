@@ -56,7 +56,7 @@ async function render(row = summary()) {
 }
 
 async function chooseAction(label: string) {
-  const trigger = view!.get('[aria-label="打开生产任务 HT-SUMMARY 操作菜单"]')
+  const trigger = view!.get('[aria-label="选择生产任务 HT-SUMMARY 的操作"]')
   await trigger.trigger('click')
   await flushPromises()
   let item: HTMLElement | undefined

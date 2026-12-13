@@ -65,7 +65,7 @@ async function createView() {
 function dialog(wrapper: ReturnType<typeof mount>) { return wrapper.findComponent({ name: 'ScheduleCompletionDialog' }) }
 function completionItem(wrapper: ReturnType<typeof mount>) { return wrapper.findAllComponents({ name: 'ElDropdownItem' }).find(item => item.props('command') === 'complete')! }
 async function openCompletion(wrapper: ReturnType<typeof mount>) {
-  await wrapper.findAll('button').find(button => button.text() === '更多')!.trigger('click')
+  await wrapper.findAll('button').find(button => button.text() === '选择')!.trigger('click')
   await completionItem(wrapper).get('li[role="menuitem"]').trigger('click')
   await flushPromises()
 }
@@ -144,7 +144,7 @@ describe('计划排产列表展示', () => {
     expect(row.text()).toContain('2026-10-20')
     expect(row.text()).toContain('2026-11-06')
     expect(row.text()).not.toContain('2026-10-21')
-    expect(row.text()).toContain('更多')
+    expect(row.text()).toContain('选择')
   })
   it('总进度直接显示接口值，四环节按金工、裁剪、车缝、装配顺序展示', async () => {
     api.schedules.mockResolvedValue({ data: [schedule({ products: [product()] })], meta: { total: 1 } })
@@ -217,7 +217,7 @@ describe('计划排产列表展示', () => {
   })
 })
 describe('排产完成预览与提交编排', () => {
-  it('更多中查看仍跳转详情，完成读取真实预览但不提交', async () => {
+  it('选择菜单中查看仍跳转详情，完成读取真实预览但不提交', async () => {
     const wrapper = await createView()
     await wrapper.findAllComponents({ name: 'ElDropdownItem' }).find(item => item.props('command') === 'view')!.get('li[role="menuitem"]').trigger('click')
     expect(api.push).toHaveBeenCalledWith('/workshop/scheduling/schedule-1')

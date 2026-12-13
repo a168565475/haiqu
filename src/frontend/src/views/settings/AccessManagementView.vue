@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type LocationQuery } from 'vue-router'
 import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessage, ElSelect, ElOption, ElPagination } from 'element-plus'
@@ -461,7 +462,7 @@ onBeforeUnmount(()=>{loadRequest++;form.password='';window.removeEventListener('
                 <td :title="employee.employee_code">{{ employee.employee_code }}</td><td class="employee-account" :title="employee.username||'未开通'">{{ employee.username||'未开通' }}</td>
                 <td class="scroll-actions-cell">
                   <ElDropdown trigger="click" :persistent="false">
-                    <button class="text-button" :aria-label="`${employee.employee_code} 更多操作`">更多 ▾</button>
+                    <ActionSelectButton :aria-label="`${employee.employee_code} 选择操作`" />
                     <template #dropdown><ElDropdownMenu>
                       <ElDropdownItem v-if="canManageOrganization" @click="open('employeeName',employee)">修改姓名</ElDropdownItem>
                       <ElDropdownItem :disabled="!canManageOrganization || employee.status!=='ACTIVE'" @click="departmentEmployee=employee">部门管理</ElDropdownItem>

@@ -124,13 +124,13 @@ describe('供应商采购表只提供Excel导出', () => {
       expect(api.batchPublishSupplierPurchaseSheets).not.toHaveBeenCalled()
     } finally { wrapper.unmount() }
   })
-  it('列表使用更多菜单，保留编辑、查看、Excel和批量下载入口', async () => {
+  it('列表使用选择菜单，保留编辑、查看、Excel和批量下载入口', async () => {
     const wrapper = await renderList()
     try {
       expect(wrapper.get('[data-testid="sheet-batch-download"]').text()).toBe('批量下载Excel')
-      const actions = wrapper.findAll('.row-more-button')
+      const actions = wrapper.findAll('.action-select-button')
       expect(actions).toHaveLength(2)
-      expect(actions[0]!.attributes('aria-label')).toBe('CGDD-1的更多操作')
+      expect(actions[0]!.attributes('aria-label')).toBe('CGDD-1 选择操作')
       expect(wrapper.findAll('th').map(cell => cell.text())).toEqual(expect.arrayContaining(['更新人', '更新时间']))
       expect(wrapper.text()).not.toContain('V1')
       expect(wrapper.text()).not.toContain('历史未关联')

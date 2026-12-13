@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { nextTick } from 'vue'
 import type { DropdownInstance } from 'element-plus'
 import type { FinanceSubject } from '@/types/financeSubjects'
@@ -29,7 +30,7 @@ async function visibility(visible: boolean, row: FinanceSubject) {
     <el-table-column v-if="tree" label="下级" width="100"><template #default="{row}"><el-button v-if="row.level<3" link @click="emit('action','expand',row)">{{row.child_count}} 项 · 展开</el-button><span v-else>末级</span></template></el-table-column>
     <el-table-column label="操作" width="100" fixed="right" align="center"><template #default="{row}">
       <el-dropdown :ref="(el: unknown)=>{if(el)menus.set(row.id,el as DropdownInstance);else menus.delete(row.id)}" trigger="click" placement="bottom-end" popper-class="finance-subject-popper" @command="(action: string)=>pending={action,row}" @visible-change="visibility($event,row)">
-        <el-button link :disabled="busy" :data-subject-menu="row.id" @keydown.esc.stop.prevent="closeMenu(row.id)">更多<svg viewBox="0 0 12 12" aria-hidden="true" class="more-arrow"><path d="m3 4 3 3 3-3"/></svg></el-button>
+        <ActionSelectButton :disabled="busy" :data-subject-menu="row.id" @keydown.esc.stop.prevent="closeMenu(row.id)" />
         <template #dropdown><el-dropdown-menu @keydown.esc.stop.prevent="closeMenu(row.id)">
           <el-dropdown-item command="detail">详情</el-dropdown-item>
           <el-dropdown-item v-if="canChange" command="edit">编辑</el-dropdown-item>
@@ -43,5 +44,5 @@ async function visibility(visible: boolean, row: FinanceSubject) {
 </template>
 
 <style scoped lang="scss">
-.more-arrow { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; margin-left: 4px; }
+
 </style>

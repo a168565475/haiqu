@@ -39,6 +39,7 @@ function mountRecords(readOnly = false) {
       plugins: [ElementPlus],
       renderStubDefaultSlot: true,
       stubs: {
+        ActionSelectButton: false,
         ElDropdown: { template: '<div><slot/><slot name="dropdown"/></div>' },
         AppWindowDialog: { props: ['modelValue'], template: '<section v-if="modelValue" role="dialog"><slot/><slot name="footer"/></section>' },
       },
@@ -77,7 +78,7 @@ it('车间入库显示原提交人，隐藏标注的列、头部附加项和底�
     expect(wrapper.get('header').text()).toBe('车间入库')
     expect(wrapper.find('footer').exists()).toBe(false)
     expect(wrapper.find('.receipt-page-controls').exists()).toBe(false)
-    expect(wrapper.get('tbody .scroll-actions-cell').text()).toContain('更多')
+    expect(wrapper.get('tbody .scroll-actions-cell').text()).toContain('选择')
   } finally { wrapper.unmount() }
 })
 

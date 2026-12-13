@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -623,9 +624,7 @@ async function submitReview() {
           <template #default="{ row }">
             <ElDropdown trigger="click" placement="bottom-end" :persistent="false" :disabled="!canEditRow(row)"
               @command="openRequirement($event.operation, $event.members)">
-              <ElButton link type="primary" :disabled="!canEditRow(row)" :aria-label="`${row.task_number} ${row.material_name}的更多操作`">
-                更多<ElIcon><ArrowDown /></ElIcon>
-              </ElButton>
+              <ActionSelectButton :disabled="!canEditRow(row)" :aria-label="`${row.task_number} ${row.material_name} 选择操作`" />
               <template #dropdown><ElDropdownMenu>
                 <template v-for="task in row.tasks" :key="task.id">
                   <ElDropdownItem :command="{ operation: 'adjust', members: task.members }">{{ row.tasks.length > 1 ? task.number + ' · ' : '' }}调整包材</ElDropdownItem>

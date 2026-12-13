@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -286,7 +287,7 @@ onBeforeUnmount(() => { ++latestRowsRequest; ++latestOptionsRequest })
         <ElTableColumn label="操作" width="72" align="center" fixed="right" class-name="operation-column">
           <template #default="scope">
             <ElDropdown :persistent="false" trigger="click" @command="(command: string) => handleRowCommand(command, scope.row)">
-              <ElButton link :loading="deletingId === scope.row.id" :aria-label="`${scope.row.bom_number} 更多操作`">更多</ElButton>
+              <ActionSelectButton :loading="deletingId === scope.row.id" :aria-label="`${scope.row.bom_number} 选择操作`" />
               <template #dropdown>
                 <ElDropdownMenu>
                   <ElDropdownItem command="preview">预览</ElDropdownItem>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { CopyDocument, Delete, MoreFilled, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { CopyDocument, Delete, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
@@ -622,7 +623,7 @@ onMounted(() => { void reloadAll() })
           <ElTableColumn label="是否为主管" width="130"><template #default="{ row }"><ElTag :type="row.is_supervisor ? 'success' : 'info'" effect="dark">{{ row.is_supervisor ? '是' : '否' }}</ElTag></template></ElTableColumn>
           <ElTableColumn label="车间任职" width="110"><template #default="{ row }"><ElTag :type="!row.workshop ? 'info' : row.status === 'ACTIVE' ? 'success' : 'warning'" effect="dark">{{ !row.workshop ? '未安排' : row.status === 'ACTIVE' ? '任职中' : '已离岗' }}</ElTag></template></ElTableColumn>
           <ElTableColumn label="更新时间" min-width="180"><template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template></ElTableColumn>
-          <ElTableColumn v-if="canChange" label="操作" width="80" fixed="right"><template #default="{ row }"><ElDropdown v-if="canChangeRow(row)" trigger="click" @command="handleRowAction($event, row)"><ElButton text circle :icon="MoreFilled" aria-label="更多操作" class="row-action-trigger" /><template #dropdown><ElDropdownMenu><ElDropdownItem command="edit">编辑</ElDropdownItem><ElDropdownItem command="toggle" :disabled="!row.workshop">{{ row.status === 'ACTIVE' ? '结束车间任职' : '恢复车间任职' }}</ElDropdownItem><ElDropdownItem command="delete" divided :disabled="saving || !row.workshop">清除安排</ElDropdownItem></ElDropdownMenu></template></ElDropdown></template></ElTableColumn>
+          <ElTableColumn v-if="canChange" label="操作" width="80" fixed="right"><template #default="{ row }"><ElDropdown v-if="canChangeRow(row)" trigger="click" @command="handleRowAction($event, row)"><ActionSelectButton aria-label="选择操作" /><template #dropdown><ElDropdownMenu><ElDropdownItem command="edit">编辑</ElDropdownItem><ElDropdownItem command="toggle" :disabled="!row.workshop">{{ row.status === 'ACTIVE' ? '结束车间任职' : '恢复车间任职' }}</ElDropdownItem><ElDropdownItem command="delete" divided :disabled="saving || !row.workshop">清除安排</ElDropdownItem></ElDropdownMenu></template></ElDropdown></template></ElTableColumn>
           <template #empty><ElEmpty description="暂无生产部员工" /></template>
         </ElTable>
 
@@ -635,7 +636,7 @@ onMounted(() => { void reloadAll() })
           <ElTableColumn label="状态" width="100"><template #default="{ row }"><ElTag :type="row.status === 'ACTIVE' ? 'success' : 'info'" effect="dark">{{ row.status_display }}</ElTag></template></ElTableColumn>
           <ElTableColumn prop="operation_count" label="工序数" width="110" />
           <ElTableColumn label="更新时间" min-width="180"><template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template></ElTableColumn>
-          <ElTableColumn v-if="canChange" label="操作" width="80" fixed="right"><template #default="{ row }"><ElDropdown trigger="click" @command="handleRowAction($event, row)"><ElButton text circle :icon="MoreFilled" aria-label="更多操作" class="row-action-trigger" /><template #dropdown><ElDropdownMenu><ElDropdownItem command="edit">编辑</ElDropdownItem><ElDropdownItem command="toggle">{{ row.status === 'ACTIVE' ? '停用' : '启用' }}</ElDropdownItem></ElDropdownMenu></template></ElDropdown></template></ElTableColumn>
+          <ElTableColumn v-if="canChange" label="操作" width="80" fixed="right"><template #default="{ row }"><ElDropdown trigger="click" @command="handleRowAction($event, row)"><ActionSelectButton aria-label="选择操作" /><template #dropdown><ElDropdownMenu><ElDropdownItem command="edit">编辑</ElDropdownItem><ElDropdownItem command="toggle">{{ row.status === 'ACTIVE' ? '停用' : '启用' }}</ElDropdownItem></ElDropdownMenu></template></ElDropdown></template></ElTableColumn>
           <template #empty><ElEmpty description="暂无工艺资料" /></template>
         </ElTable>
 
@@ -677,7 +678,7 @@ onMounted(() => { void reloadAll() })
           <ElTableColumn prop="name" label="工序名称" min-width="210" show-overflow-tooltip />
           <ElTableColumn label="状态" width="90"><template #default="{ row }"><ElTag :type="row.status === 'ACTIVE' ? 'success' : 'info'" effect="dark">{{ row.status_display }}</ElTag></template></ElTableColumn>
           <ElTableColumn label="更新时间" min-width="180"><template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template></ElTableColumn>
-          <ElTableColumn v-if="canChange" label="操作" width="80" fixed="right"><template #default="{ row }"><ElDropdown trigger="click" @command="handleRowAction($event, row)"><ElButton text circle :icon="MoreFilled" aria-label="更多操作" class="row-action-trigger" /><template #dropdown><ElDropdownMenu><ElDropdownItem command="edit">编辑</ElDropdownItem><ElDropdownItem command="toggle">{{ row.status === 'ACTIVE' ? '停用' : '启用' }}</ElDropdownItem></ElDropdownMenu></template></ElDropdown></template></ElTableColumn>
+          <ElTableColumn v-if="canChange" label="操作" width="80" fixed="right"><template #default="{ row }"><ElDropdown trigger="click" @command="handleRowAction($event, row)"><ActionSelectButton aria-label="选择操作" /><template #dropdown><ElDropdownMenu><ElDropdownItem command="edit">编辑</ElDropdownItem><ElDropdownItem command="toggle">{{ row.status === 'ACTIVE' ? '停用' : '启用' }}</ElDropdownItem></ElDropdownMenu></template></ElDropdown></template></ElTableColumn>
           <template #empty><ElEmpty :description="operationCrafts.length ? '暂无工序资料' : '暂无厂内工艺'" /></template>
         </ElTable>
         </div>
@@ -949,7 +950,6 @@ onMounted(() => { void reloadAll() })
 .table-card :deep(.el-tag--success) { background: var(--erp-tag-success-background); }
 .table-card :deep(.el-tag--warning) { background: var(--erp-tag-warning-background); }
 .table-card :deep(.el-tag--info) { background: var(--erp-tag-neutral-background); }
-.row-action-trigger { width: 32px !important; padding: 0 !important; color: token.$crm-text-secondary; }
 .pagination-bar { box-sizing: border-box; display: flex; height: 48px; flex: none; align-items: center; justify-content: space-between; padding: 8px 12px 8px 16px; border-top: 1px solid token.$crm-border-default; color: token.$crm-text-secondary; font-size: 12px; }
 .pagination-bar :deep(.el-pagination) { height: 32px; margin: 0; }
 .pagination-bar :deep(.el-pagination button), .pagination-bar :deep(.el-pager li), .pagination-bar :deep(.el-select__wrapper) { min-height: 32px; }

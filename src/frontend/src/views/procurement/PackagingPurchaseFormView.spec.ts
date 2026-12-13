@@ -238,7 +238,7 @@ it('多选任务后仍然只有一张可填表，同任务两份 BOM 一起加�
   expect(actionColumn).toBeGreaterThan(-1)
   const actionCell = taskRow('two').findAll('td')[actionColumn]!
   expect(actionCell.classes()).not.toContain('el-table-fixed-column--right')
-  expect(actionCell.text()).toBe('更多')
+  expect(actionCell.text()).toBe('选择')
   expect(actionCell.get('button').attributes('aria-label')).toContain('纸箱-two')
   const cells = taskRow('two').findAll('td').map(cell => cell.text())
   for (const [field, value] of [['物料信息', '纸箱-two + 瓦楞纸'], ['规格', '20×30'], ['颜色', '白色'], ['印刷版本', '客户版 A'], ['单位', '个']] as const) {
@@ -338,7 +338,7 @@ function button(page: VueWrapper, label: string) {
   return page.findAll('button').find(button => button.text() === label)!
 }
 async function rowMenu(page: VueWrapper, task = 'one') {
-  const trigger = page.get(`button[aria-label="HT-${task} 纸箱-${task}的更多操作"]`)
+  const trigger = page.get(`button[aria-label="HT-${task} 纸箱-${task} 选择操作"]`)
   await trigger.trigger('click')
   const menuSelector = `[role="menu"][aria-labelledby="${trigger.attributes('id')}"]`
   await vi.waitFor(() => expect(document.querySelector(menuSelector)).not.toBeNull())
@@ -615,7 +615,7 @@ it('单个任务历史多行按来源余量依次分配四位小数，跨任务�
   ])
 })
 
-it('合并显示保留已经分别填写的价格，更多操作只交付所选任务的全部来源行', async () => {
+it('合并显示保留已经分别填写的价格，选择操作只交付所选任务的全部来源行', async () => {
   const groups = [group('one'), group('two')]
   const old = groups[0]!.progress.lines[0]!
   groups[0]!.progress.lines.push({ ...old, id: 'historic', line_number: 2 })
@@ -631,7 +631,7 @@ it('合并显示保留已经分别填写的价格，更多操作只交付所选�
   await flushPromises()
   expect(table.findAll('tbody tr')).toHaveLength(1)
   expect(table.get('input[aria-label="采购单价"]').attributes('placeholder')).toBe('已分别填写')
-  const trigger = table.get('button[aria-label*="更多操作"]')
+  const trigger = table.get('button[aria-label*="选择操作"]')
   await trigger.trigger('click')
   const menu = '[role="menu"][aria-labelledby="' + trigger.attributes('id') + '"]'
   await vi.waitFor(() => expect(document.querySelector(menu)).not.toBeNull())

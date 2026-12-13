@@ -1,8 +1,24 @@
+from hashlib import sha256
+
 from django.db.models import Q
 from django.db.models.functions import Lower, Now
 
 from apps.organizations.models import EmployeeOrganizationAssignment
-from .models import WeComBinding
+from apps.core.api.concurrency import etag_for_instance
+from .models import WeComBinding, WeComJournalDay
+from .selectors import config_etag
+
+
+def saved_day(config, date):
+    return WeComJournalDay.objects.filter(
+        corp_id=config.corp_id, agent_id=config.agent_id, report_date=date,
+    ).first()
+
+
+def day_etag(config, date, day):
+    version = etag_for_instance(day) if day else "missing"
+    key = f"{config.corp_id}:{config.agent_id}:{config_etag(config)}:{date.isoformat()}:{version}"
+    return f'"{sha256(key.encode()).hexdigest()}"'
 
 
 def member_directory(corp_id, user_ids):

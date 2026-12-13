@@ -13,6 +13,17 @@ export interface JournalPage {
   next_cursor: number | null
 }
 
+export interface JournalDay {
+  data: WorkJournal[]
+  saved_at: string | null
+}
+
+export interface SavedJournalDay {
+  data: WorkJournal[]
+  saved_at: string
+  etag: string
+}
+
 export interface JournalCycle {
   start: number
   end: number

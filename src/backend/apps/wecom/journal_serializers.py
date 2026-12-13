@@ -49,6 +49,11 @@ class JournalPage(serializers.Serializer):
     next_cursor = serializers.IntegerField(allow_null=True)
 
 
+class JournalDayResponse(serializers.Serializer):
+    data = JournalSerializer(many=True)
+    saved_at = serializers.DateTimeField(allow_null=True)
+
+
 class JournalCycleSerializer(serializers.Serializer):
     start = serializers.IntegerField()
     end = serializers.IntegerField()

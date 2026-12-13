@@ -2,9 +2,9 @@
 import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { ArrowLeft, ArrowRight, DataAnalysis, Document, Refresh, Search, Warning } from '@element-plus/icons-vue'
 import { ElButton, ElDatePicker, ElIcon, ElInput, ElOption, ElSelect } from 'element-plus'
-import { getWorkJournals, journalError } from '@/api/workJournals'
+import { getJournalDay, journalError } from '@/api/workJournals'
 import { useAuthStore } from '@/stores/auth'
-import type { WorkJournal } from '@/types/workJournals'
+import type { SavedJournalDay, WorkJournal } from '@/types/workJournals'
 import { shanghaiDate, shanghaiDateTime, shanghaiTime } from '@/views/attendance/attendancePresentation'
 import JournalStatisticsDialog from './JournalStatisticsDialog.vue'
 
@@ -23,7 +23,8 @@ const date = ref(yesterday.value)
 const department = ref('')
 const template = ref('')
 const keyword = ref('')
-const journals = shallowRef<WorkJournal[]>([])
+const saved = shallowRef<SavedJournalDay>()
+const journals = computed(() => saved.value?.data ?? [])
 const selectedId = ref('')
 const list = ref<HTMLElement>()
 const paper = ref<HTMLElement>()
@@ -80,7 +81,7 @@ function choose(position: number, focus = false) {
 }
 
 function clearRecords() {
-  journals.value = []
+  saved.value = undefined
   selectedId.value = ''
   reading.value = statistics.value = false
 }
@@ -90,7 +91,7 @@ function accessLost(error: ReturnType<typeof journalError>) {
   failure.value = error
 }
 
-watch([date, permitted, active, revision], async ([day, allow, shown], previous, onCleanup) => {
+watch([date, permitted, active, revision], async ([day, allow, shown, attempt], previous, onCleanup) => {
   const changed = day !== previous[0]
   if (changed || !allow || !shown) clearRecords()
   if (!allow || !shown) return
@@ -99,9 +100,10 @@ watch([date, permitted, active, revision], async ([day, allow, shown], previous,
   failure.value = undefined
   loading.value = true
   try {
-    const rows = await getWorkJournals(day, request.signal)
+    const version = attempt !== previous[3] ? saved.value?.etag : undefined
+    const result = await getJournalDay(day, request.signal, version)
     if (request.signal.aborted) return
-    journals.value = rows
+    saved.value = result
     if (!departments.value.includes(department.value)) department.value = ''
     if (!templates.value.some(([id]) => id === template.value)) template.value = ''
   } catch (error) {
@@ -135,8 +137,11 @@ onActivated(() => { today.value = shanghaiDate(); active.value = true })
       <header>
         <h1>工作日志</h1>
         <span class="source">企业微信</span>
+        <time v-if="saved" class="saved-at" :datetime="saved.saved_at" title="点击刷新，从企业微信更新当天日志">
+          上次保存 {{ shanghaiDateTime(saved.saved_at).slice(0, 16) }}
+        </time>
         <div v-if="!denied" class="actions">
-          <ElButton :icon="Refresh" aria-label="刷新" title="刷新" :loading="loading" @click="revision++">刷新</ElButton>
+          <ElButton :icon="Refresh" aria-label="刷新" title="从企业微信刷新当天日志" :loading="loading" @click="revision++">刷新</ElButton>
           <ElButton v-if="templates.length" type="primary" :icon="DataAnalysis" :disabled="loading" @click="statistics = true">提交统计</ElButton>
         </div>
       </header>
@@ -166,8 +171,13 @@ onActivated(() => { today.value = shanghaiDate(); active.value = true })
         </div>
       </div>
     </section>
+    <div v-if="failure && saved" class="stale" role="alert">
+      <ElIcon><Warning /></ElIcon>
+      <span><strong>刷新失败，仍显示上次保存的记录。</strong>{{ failure.message }}</span>
+      <ElButton size="small" @click="revision++">重新读取</ElButton>
+    </div>
     <section v-if="denied || !journals.length || !current" class="journal-state erp-list-surface" :aria-busy="loading">
-      <template v-if="denied || failure">
+      <template v-if="denied || (failure && !saved)">
         <ElIcon><Warning /></ElIcon>
         <h2 role="alert">{{ denied ? '当前账号无权查看工作日志' : '工作日志读取失败' }}</h2>
         <p>{{ failure?.message || '请联系管理员核对工作日志查看权限。' }}</p>
@@ -180,13 +190,12 @@ onActivated(() => { today.value = shanghaiDate(); active.value = true })
       <template v-else>
         <ElIcon><Document /></ElIcon>
         <h2>{{ journals.length ? '没有匹配的日志' : '当天暂无提交记录' }}</h2>
-        <p>{{ journals.length ? '试试其他姓名、内容或筛选条件。' : '可以切换日期，查看其他时间的工作日志。' }}</p>
+        <p>{{ journals.length ? '试试其他姓名、内容或筛选条件。' : '如有新提交，点击刷新从企业微信更新。' }}</p>
         <ElButton v-if="journals.length" @click="resetFilters">清除筛选</ElButton>
         <ElButton v-else @click="date = shiftDay(date, -1)">查看前一天</ElButton>
       </template>
     </section>
     <template v-else>
-      <div v-if="failure" class="stale" role="alert">{{ failure.message }} 当前显示上次读取的记录。<ElButton link @click="revision++">重新读取</ElButton></div>
       <div class="journal-body" :aria-busy="loading">
         <aside class="journal-index erp-list-surface">
           <header><h2>提交记录</h2><span>{{ visible.length }} 篇</span></header>
@@ -258,6 +267,7 @@ header { gap: 12px; }
   font-size: 12px;
   line-height: 22px;
 }
+.saved-at { color: var(--erp-color-text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .actions, nav, .record-meta time { margin-left: auto; }
 .journals .el-button + .el-button { margin-left: 0; }
 .day-control { gap: 4px; }
@@ -329,7 +339,18 @@ nav span { margin-right: 6px; }
 .journal-state .el-icon { font-size: 32px; color: var(--erp-color-brand); }
 .journal-state h2 { font-size: 14px; font-weight: 600; }
 .journal-state p { color: var(--erp-color-text-secondary); line-height: 20px; }
-.stale { color: var(--erp-color-danger); }
+.stale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: var(--erp-radius-control);
+  color: var(--erp-color-text-regular);
+  background: var(--erp-color-warning-soft);
+  line-height: 20px;
+}
+.stale .el-icon { flex: none; color: var(--erp-color-warning); font-size: 16px; }
+.stale .el-button { flex: none; margin-left: auto; }
 .refresh-mask { position: absolute; inset: 0; display: grid; place-content: center; border-radius: var(--erp-glass-radius); background: color-mix(in srgb, var(--erp-color-surface) 82%, transparent); }
 @container (max-width: 1100px) {
   .erp-list-filters .department { width: 134px; }
@@ -353,7 +374,7 @@ nav span { margin-right: 6px; }
   .journal-head.erp-list-filter { padding: 10px 12px 12px; }
   .journal-head header { gap: 8px; }
   .journals .journal-head h1 { font-size: 24px !important; line-height: 34px !important; }
-  .source { display: none; }
+  .source, .saved-at { display: none; }
   .erp-list-filters :is(.department, .template) { flex: 1 1 118px; }
   .search-group { flex: 1 1 240px; max-width: 316px; }
   .erp-list-filters .keyword { flex: 1; }

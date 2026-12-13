@@ -1,6 +1,8 @@
-"""企业微信汇报。只查询提交日和模板周期，原始响应不写库。"""
+"""读取企业微信汇报，原始响应不写库。"""
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time
+from html import unescape
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
@@ -34,32 +36,82 @@ def member_id(member):
 
 
 class JournalText(HTMLParser):
-    """特殊的「汇报」模板只提供富文本。浏览器仅接收纯文本。"""
+    """企微普通文本控件也可能返回富文本。只提取可见内容，保留段落。"""
+    blocks = {"div", "p", "li", "tr", "section", "article", "blockquote", "pre", "hr",
+              "h1", "h2", "h3", "h4", "h5", "h6"}
+    hidden = {"script", "style", "head", "template"}
+
     def __init__(self):
         super().__init__()
         self.parts = []
+        self.depth = 0
+
+    def break_line(self):
+        if self.parts and not self.parts[-1].endswith("\n"):
+            self.parts.append("\n")
 
     def handle_starttag(self, tag, attrs):
-        if tag == "br":
+        if tag in self.hidden:
+            self.depth += 1
+        if self.depth:
+            return
+        if tag in self.blocks:
+            self.break_line()
+        elif tag == "br":
             self.parts.append("\n")
+        elif tag == "img":
+            self.parts.append("【图片请在企业微信查看】")
+        elif tag in ("td", "th") and self.parts and not self.parts[-1].endswith("\n"):
+            self.parts.append("　")
 
     def handle_endtag(self, tag):
-        if tag in ("p", "div", "li", "tr"):
-            self.parts.append("\n")
+        if tag in self.hidden and self.depth:
+            self.depth -= 1
+        elif not self.depth and tag in self.blocks:
+            self.break_line()
 
     def handle_data(self, data):
+        if self.depth or (not data.strip() and "\n" in data and self.parts and self.parts[-1].endswith("\n")):
+            return
         self.parts.append(data)
+
+
+HTML_TAG = re.compile(r"</?(?:div|br|p|span|li|ul|ol|b|i|u|s|em|strong|a|font|img|table|tr|td|th|"
+                      r"section|article|blockquote|pre|hr|h[1-6]|script|style|head|template|html|body|"
+                      r"del|ins|mark|small|strike|sub|sup|code)(?=[\s/>])", re.I)
+
+
+def journal_text(value):
+    if not isinstance(value, str):
+        raise invalid_source()
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    if not HTML_TAG.search(text):
+        # 有些模板把整段 HTML 做了实体转义。普通型号和大小比较符保持为文字。
+        text = unescape(text) if "&" in text and ";" in text else text
+        if not HTML_TAG.search(text):
+            return text.replace("\xa0", " ")
+    parser = JournalText()
+    try:
+        parser.feed(text)
+        parser.close()
+    except (ValueError, AssertionError):
+        raise invalid_source() from None
+    plain = "".join(parser.parts).replace("\xa0", " ")
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+\n", "\n", plain)).strip()
 
 
 def label(values):
     texts = objects(values)
-    return next((item["text"] for item in texts if item.get("lang") == "zh_CN" and item.get("text")),
-                texts[0].get("text", "") if texts else "")
+    value = next((item["text"] for item in texts if item.get("lang") == "zh_CN" and item.get("text")),
+                 texts[0].get("text", "") if texts else "")
+    return journal_text(value)
 
 
 def field_value(control, value):
-    if control in ("Text", "Textarea", "Number", "Money"):
-        return value.get({"Number": "new_number", "Money": "new_money"}.get(control, "text"), "")
+    if control in ("Text", "Textarea"):
+        return journal_text(value.get("text", ""))
+    if control in ("Number", "Money"):
+        return value.get("new_number" if control == "Number" else "new_money", "")
     if control == "Selector":
         options = objects(value.get("selector", {}).get("options", []))
         return "、".join(label(item.get("value", [])) for item in options)
@@ -108,12 +160,7 @@ def fields(contents):
 
 def content(info):
     if info.get("sys_journal_data"):
-        if not isinstance(info["sys_journal_data"], str):
-            raise invalid_source()
-        parser = JournalText()
-        parser.feed(info["sys_journal_data"])
-        parser.close()
-        return [{"title": "汇报内容", "text": "".join(parser.parts).strip()}]
+        return [{"title": "汇报内容", "text": journal_text(info["sys_journal_data"]).strip()}]
     form = info.get("apply_data")
     if not isinstance(form, dict):
         raise invalid_source()

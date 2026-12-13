@@ -29,6 +29,22 @@ class WeComConfig(TimeStampedModel):
         ]
 
 
+class WeComJournalDay(TimeStampedModel):
+    """同一企业、同一应用、同一提交日只保留最近一次完整读取的展示内容。"""
+
+    corp_id = models.CharField(max_length=100)
+    agent_id = models.CharField(max_length=30)
+    report_date = models.DateField()
+    records = models.JSONField(default=list)
+
+    class Meta:
+        db_table = "wecom_journal_day"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=("corp_id", "agent_id", "report_date"), name="wecom_journal_day_unique"),
+        ]
+
+
 class WeComBinding(TimeStampedModel):
     corp_id = models.CharField(max_length=100)
     user_id = models.CharField(max_length=64)

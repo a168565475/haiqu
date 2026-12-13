@@ -16,14 +16,14 @@ from rest_framework.response import Response
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.organizations.models import Employee, EmployeeStatus
 
-from .. import finders, search, visibility
-from ..countries import country_code
+from .. import finders, search, search_options, visibility
+from ..countries import country_code, country_options
 from ..models import (
     ChannelKind, LeadGrade, SearchCandidate, SearchChannel, SearchRun, SearchRunStatus, SearchSettings,
 )
 from .views import PERMISSIONS, choices, outreach_owner_options
 
-MAX_WORDS = 50
+MAX_WORDS = 100
 DOMAIN_RULE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
 
 
@@ -51,7 +51,8 @@ class SearchSettingsSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = SearchSettings
-        fields = ["markets", "products", "buyer_types", "exclude_domains", "companies_per_search", "auto_enabled",
+        fields = ["markets", "products", "buyer_types", "exclude_domains", "companies_per_search", "max_markets_per_search",
+                  "auto_enabled",
                   "auto_searches_per_day", "repeat_after_days", "owner_id", "updated_at"]
         read_only_fields = ["updated_at"]
 
@@ -168,7 +169,7 @@ class SearchRunSerializer(serializers.ModelSerializer):
     class Meta:
         model = SearchRun
         fields = ["id", "kind", "seeds", "dimensions", "status", "status_label", "trigger", "trigger_label", "market",
-                  "product", "buyer_type",
+                  "product", "buyer_type", "target_count",
                   "requested_by_name", "created_at", "started_at", "finished_at", "search_calls", "cost_usd", "counts",
                   "error", "notes"]
 
@@ -205,9 +206,10 @@ class SearchRunDetailSerializer(SearchRunSerializer):
 
 
 class SearchRunCreateSerializer(serializers.Serializer):
-    market = serializers.CharField(max_length=60)
-    product = serializers.CharField(max_length=100)
-    buyer_type = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    markets = serializers.ListField(child=serializers.CharField(max_length=60), min_length=1, max_length=20)
+    products = serializers.ListField(child=serializers.CharField(max_length=100), min_length=1, max_length=MAX_WORDS)
+    buyer_types = serializers.ListField(child=serializers.CharField(max_length=100), required=False, max_length=MAX_WORDS)
+    count = serializers.IntegerField(required=False, min_value=1, max_value=30)
 
 
 class LookalikeCreateSerializer(serializers.Serializer):
@@ -255,7 +257,10 @@ class SearchViewSet(viewsets.GenericViewSet):
                         "run_statuses": choices(SearchRunStatus),
                         "lookalike_dimensions": [{"value": key, "label": label}
                                                  for key, (label, _) in search.LOOKALIKE_DIMENSIONS.items()],
-                        "lookalike_default": search.DEFAULT_DIMENSIONS},
+                        "lookalike_default": search.DEFAULT_DIMENSIONS,
+                        "countries": country_options(),
+                        "products": search_options.options(search_options.PRODUCTS),
+                        "buyer_types": search_options.options(search_options.BUYER_TYPES)},
         }
         response = Response({"data": data})
         response["ETag"] = etag_for_instance(config)
@@ -353,17 +358,21 @@ class SearchViewSet(viewsets.GenericViewSet):
     @extend_schema(request=SearchRunCreateSerializer)
     @action(detail=False, methods=["post"], url_path="runs")
     def create_run(self, request):
+        """每选一个国家排一次搜索；返回排上的几次。"""
         serializer = SearchRunCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        self._check_queue(request)
-        run = search.queue_search(market=data["market"], product=data["product"], buyer_type=data.get("buyer_type", ""),
-                                  employee=request.employee)
-        return Response({"data": SearchRunSerializer(run).data}, status=status.HTTP_201_CREATED)
+        self._check_queue(request, adding=len({country_code(m) or m for m in data["markets"]}))
+        runs = search.queue_searches(markets=data["markets"], products=data["products"], buyer_types=data.get("buyer_types", []),
+                                     count=data.get("count"), employee=request.employee)
+        return Response({"data": SearchRunSerializer(runs, many=True).data}, status=status.HTTP_201_CREATED)
 
-    def _check_queue(self, request):
-        if SearchRun.objects.filter(status__in=search.OPEN_STATUSES, requested_by_employee=request.employee).count() >= 5:
-            raise ValidationError({"detail": ["你已经有 5 次搜索在排队，等搜完再加。"]})
+    QUEUE_LIMIT = 20
+
+    def _check_queue(self, request, adding=1):
+        waiting = SearchRun.objects.filter(status__in=search.OPEN_STATUSES, requested_by_employee=request.employee).count()
+        if waiting + adding > self.QUEUE_LIMIT:
+            raise ValidationError({"detail": [f"你已经有 {waiting} 次搜索在排队，最多 {self.QUEUE_LIMIT} 次，等搜完再加。"]})
 
     @extend_schema(request=LookalikeCreateSerializer)
     @action(detail=False, methods=["post"], url_path="lookalike")

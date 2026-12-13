@@ -261,7 +261,7 @@ class SearchApiTests(APITestCase):
         self.assertEqual(stale.status_code, 412)
 
         openai = {c["code"]: c for c in ok.data["data"]["channels"]}["openai_web"]
-        no_run = self.call("post", f"{BASE}/search/runs/", {"market": "DE", "product": "camping chair"})
+        no_run = self.call("post", f"{BASE}/search/runs/", {"markets": ["DE"], "products": ["camping chair"]})
         self.assertEqual(no_run.status_code, 400)  # 渠道没启用
         enabled = self.call("patch", f"{BASE}/search/channels/{openai['id']}/", {"is_enabled": True, "daily_limit": 20},
                             openai["version"])
@@ -271,10 +271,10 @@ class SearchApiTests(APITestCase):
         renamed = self.call("patch", f"{BASE}/search/channels/{openai['id']}/", {"name": "x"}, openai["version"])
         self.assertEqual(renamed.status_code, 400)
 
-        run = self.call("post", f"{BASE}/search/runs/", {"market": "Germany", "product": "beach chair", "buyer_type": "importer"})
+        run = self.call("post", f"{BASE}/search/runs/", {"markets": ["Germany"], "products": ["beach chair"], "buyer_types": ["importer"]})
         self.assertEqual(run.status_code, 201, run.data)
-        self.assertEqual((run.data["data"]["market"], run.data["data"]["status"]), ("DE", "QUEUED"))
-        detail = self.client.get(f"{BASE}/search/runs/{run.data['data']['id']}/")
+        self.assertEqual((run.data["data"][0]["market"], run.data["data"][0]["status"]), ("DE", "QUEUED"))
+        detail = self.client.get(f"{BASE}/search/runs/{run.data['data'][0]['id']}/")
         self.assertEqual((detail.status_code, detail.data["data"]["candidates"]), (200, []))
 
         created = self.call("post", f"{BASE}/search/channels/", {"name": "广交会名单", "kind": "IMPORT"})
@@ -320,3 +320,58 @@ class SearchApiTests(APITestCase):
         client = APIClient()
         client.force_login(other)
         self.assertEqual(client.get(f"{BASE}/search/").status_code, 403)
+
+
+@override_settings(OUTREACH_ENVIRONMENT="development")
+class MultiSelectSearchTests(APITestCase):
+    """搜索可以多选国家、品类、买家类型，填找几家；每个国家搜一次；下拉选项中英文。"""
+
+    def setUp(self):
+        user = get_user_model().objects.create_user(username=f"multi_{uuid4().hex[:6]}")
+        self.employee = Employee.objects.create(user=user, employee_code=f"M{uuid4().hex[:5].upper()}", display_name="业务")
+        grant(user, "outreach.view_searchsettings", "outreach.add_searchrun")
+        self.client.force_login(user)
+        SearchChannel.objects.filter(code="openai_web").update(is_enabled=True)
+        config = SearchSettings.load()
+        config.companies_per_search, config.max_markets_per_search = 15, 3
+        config.save()
+
+    def post(self, payload):
+        return self.client.post(f"{BASE}/search/runs/", payload, format="json")
+
+    def test_one_run_per_country_with_count(self):
+        response = self.post({"markets": ["Germany", "JP", "德国"], "products": ["camping chair", "Beach chair", "camping chair"],
+                              "buyer_types": ["importer", "outdoor brand"], "count": 12})
+        self.assertEqual(response.status_code, 201, response.data)
+        rows = response.data["data"]
+        self.assertEqual([row["market"] for row in rows], ["DE", "JP"])
+        self.assertEqual({(row["product"], row["buyer_type"], row["target_count"]) for row in rows},
+                         {("camping chair, Beach chair", "importer, outdoor brand", 12)})
+        run = SearchRun.objects.get(pk=rows[0]["id"])
+        prompt = search._prompt(run, SearchSettings.load())
+        self.assertIn("Find up to 12 companies in country DE", prompt)
+        self.assertIn("any of these kinds of buyer (importer, outdoor brand) selling camping chair, Beach chair", prompt)
+
+    def test_limits(self):
+        too_many = self.post({"markets": ["DE", "FR", "IT", "ES"], "products": ["tent"]})
+        self.assertEqual(too_many.status_code, 400)
+        self.assertIn("最多选 3 个国家", str(too_many.data))
+        over = self.post({"markets": ["DE"], "products": ["tent"], "count": 16})
+        self.assertEqual(over.status_code, 400)
+        self.assertIn("最多找 15 家", str(over.data))
+        default = self.post({"markets": ["DE"], "products": ["tent"]})
+        run = SearchRun.objects.get(pk=default.data["data"][0]["id"])
+        self.assertIn("Find up to 15 companies", search._prompt(run, SearchSettings.load()))
+        self.assertEqual(self.post({"markets": ["Narnia"], "products": ["tent"]}).status_code, 400)
+
+    def test_options_are_bilingual(self):
+        options = self.client.get(f"{BASE}/search/").data["data"]["options"]
+        countries = {item["value"]: item for item in options["countries"]}
+        self.assertEqual((countries["DE"]["en"], countries["DE"]["zh"]), ("Germany", "德国"))
+        self.assertGreater(len(countries), 100)
+        products = {item["value"]: item["zh"] for item in options["products"]}
+        for word in ("camping chair", "beach chair", "folding chair", "camping bed", "folding bed", "folding table", "tent",
+                     "gazebo", "garden umbrella", "folding wagon"):
+            self.assertIn(word, products)
+        self.assertEqual(products["camping cot"], "行军床")
+        self.assertIn("importer", {item["value"] for item in options["buyer_types"]})

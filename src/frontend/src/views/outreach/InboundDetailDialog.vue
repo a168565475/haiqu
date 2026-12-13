@@ -159,7 +159,7 @@ async function reclassify() {
           <el-descriptions-item label="收到时间">{{ outreachDate(detail.received_at) }}</el-descriptions-item>
           <el-descriptions-item label="发件人">{{ detail.from_name }} &lt;{{ detail.from_address }}&gt;</el-descriptions-item>
           <el-descriptions-item label="收件邮箱">{{ detail.mailbox_address }}</el-descriptions-item>
-          <el-descriptions-item label="线索公司">{{ detail.company_name || '对不上' }}</el-descriptions-item>
+          <el-descriptions-item label="客户">{{ detail.company_name || '对不上' }}</el-descriptions-item>
           <el-descriptions-item label="联系人">{{ detail.contact_name || '对不上' }}<span v-if="detail.counterpart_email" class="muted">（{{ detail.counterpart_email }}）</span></el-descriptions-item>
           <el-descriptions-item label="回的是哪封" :span="2">
             <template v-if="detail.outbound_subject">{{ detail.outbound_subject }}<span class="muted">（{{ outreachDate(detail.outbound_sent_at) }} 发出）</span></template>

@@ -574,7 +574,10 @@ class SearchSettings(TimeStampedModel):
     buyer_types = models.JSONField(default=list)  # 英文买家类型词
     # 排除：带点的按域名（含子域名）排除；不带点的按名字排除（decathlon = 所有 decathlon.* 网站）。
     exclude_domains = models.JSONField(default=list)
-    companies_per_search = models.PositiveSmallIntegerField(default=10, validators=[MinValueValidator(1), MaxValueValidator(20)])
+    # 每次（每个国家）最多找几家：业务员搜索时填的数量不能超过它；自动搜索就按它找
+    companies_per_search = models.PositiveSmallIntegerField(default=10, validators=[MinValueValidator(1), MaxValueValidator(30)])
+    # 业务员一次最多选几个国家（每个国家单独搜一次，按次收费）
+    max_markets_per_search = models.PositiveSmallIntegerField(default=5, validators=[MinValueValidator(1), MaxValueValidator(20)])
     auto_enabled = models.BooleanField(default=False)
     auto_searches_per_day = models.PositiveSmallIntegerField(default=10, validators=[MaxValueValidator(200)])
     repeat_after_days = models.PositiveSmallIntegerField(default=30, validators=[MinValueValidator(1), MaxValueValidator(365)])
@@ -622,8 +625,9 @@ class SearchRun(TimeStampedModel):
     status = models.CharField(max_length=10, choices=SearchRunStatus.choices, default=SearchRunStatus.QUEUED)
     trigger = models.CharField(max_length=10, choices=SearchTrigger.choices, default=SearchTrigger.MANUAL)
     market = models.CharField(max_length=2, validators=[country_code_validator])
-    product = models.CharField(max_length=100, blank=True)
-    buyer_type = models.CharField(max_length=100, blank=True)
+    product = models.CharField(max_length=500, blank=True)  # 多选时用「, 」连起来
+    buyer_type = models.CharField(max_length=500, blank=True)
+    target_count = models.PositiveSmallIntegerField(null=True, blank=True)  # 业务员填的「找几家」；空 = 按搜索设置
     requested_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
     )

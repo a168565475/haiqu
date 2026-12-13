@@ -1,7 +1,7 @@
 """获客模块在 ERP 角色设置页开放的权限。"""
 
 RESOURCES = {
-    'outreach.leadcompany': ('线索公司', ('view', 'add', 'change')),
+    'outreach.leadcompany': ('获客客户', ('view', 'add', 'change')),
     'outreach.sequence': ('开发信', ('view', 'add', 'change')),
     'outreach.inboundlink': ('客户回信', ('view', 'change')),
     'outreach.assistantthread': ('业务助手对话', ('view', 'add')),

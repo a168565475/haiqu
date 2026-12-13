@@ -46,6 +46,7 @@ import type {
   SearchPage,
   SearchRun,
   SearchRunDetail,
+  SearchRunInput,
   SearchSettingsInput,
   AssistantAsk,
   AssistantMeta,
@@ -398,8 +399,8 @@ export async function testSearchChannel(id: string): Promise<{ ok: boolean; mess
   return data
 }
 
-export async function createSearchRun(payload: { market: string; product: string; buyer_type?: string }): Promise<SearchRun> {
-  const { data } = await apiClient.post<ApiDataResponse<SearchRun>>(`${base}/search/runs/`, payload)
+export async function createSearchRun(payload: SearchRunInput): Promise<SearchRun[]> {
+  const { data } = await apiClient.post<ApiDataResponse<SearchRun[]>>(`${base}/search/runs/`, payload)
   return data.data
 }
 

@@ -516,7 +516,7 @@ export const router = createRouter({
       path: '/outreach/companies',
       name: 'outreach-companies',
       component: LeadCompanyListView,
-      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-companies', headerTitle: '线索公司', pageWidth: 'fluid' },
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-companies', headerTitle: '客户', pageWidth: 'fluid' },
     },
     {
       path: '/outreach/outbound',

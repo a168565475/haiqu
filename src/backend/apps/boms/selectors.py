@@ -153,5 +153,17 @@ def pipe_material_matches(**parameters):
         item_type="MATERIAL", category__item_type="MATERIAL", category__category_name="管材",
         category__status="ACTIVE", category__archived_at__isnull=True, archived_at__isnull=True,
         unit__unit_name="根", unit__status="ACTIVE", unit__archived_at__isnull=True,
-    ).select_related("category", "unit", "color").order_by("material_number", "id")
+    ).select_related("category", "unit", "color").order_by("material_name", "pk")
     return match_pipe_material_candidates(materials, **parameters)
+
+
+def select_matching_raw_material(candidates, selected_id, label):
+    if selected_id:
+        for material in candidates:
+            if str(material.pk) == str(selected_id):
+                return material
+    if len(candidates) > 1:
+        from rest_framework.exceptions import ValidationError
+
+        raise ValidationError({"sections": f"{label}匹配到多条原料档案，请选择具体档案后再保存。"})
+    return candidates[0] if candidates else None

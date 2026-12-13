@@ -1,4 +1,7 @@
 import type { PageMeta } from './referenceData'
+import type { MaterialAttributeSnapshot } from './purchaseOrder'
+import type { MaterialSelectionSnapshot } from './materialCatalog'
+import type { MaterialStockRecordSection } from './materialStockRecords'
 
 export type PurchasePayableStatus = 'WAITING_PRICE' | 'WAITING_FINANCE_CONFIRM' | 'WAITING_PAYMENT' | 'VOID'
 export type PayableSettlementChoice = 'ORDER' | 'ACCEPTED' | 'AGREED'
@@ -148,6 +151,9 @@ export interface PurchasePayable {
   inbound_number?: string
   inbound_number_snapshot?: string
   inbound_date?: string
+  payment_term_id: string | null
+  payment_term_months: number | null
+  due_month: string | null
   currency_code?: string | null
   currency_code_snapshot?: string | null
   amount: string | null
@@ -179,12 +185,48 @@ export interface PurchasePayableQuery {
   page_size: number
 }
 
+export interface PurchasePayableLineQuery extends Omit<PurchasePayableQuery, 'status'> {
+  status?: PurchasePayableStatus | 'WAITING_REVIEW'
+  payable_id?: string
+  material_section?: MaterialStockRecordSection
+}
+
 export interface PurchasePayablePage {
   data: PurchasePayable[]
   meta: PageMeta
 }
 
+export interface PayablePurchaseMaterial {
+  part_name_snapshot?: string
+  material_snapshot?: string
+  specification_snapshot?: string
+  section_type_snapshot?: string
+  section_title_snapshot?: string
+  category_snapshot?: string
+  material_attributes_snapshot?: MaterialAttributeSnapshot
+  material_selection_snapshot?: MaterialSelectionSnapshot | Record<string, never>
+}
+
+export interface PayableListPackageComponent extends PayablePackageComponent {
+  purchase_material: PayablePurchaseMaterial | null
+}
+
 export interface PurchasePayableListLine extends PurchasePayableLine {
+  purchase_material?: PayablePurchaseMaterial
+  package_summary: {
+    name: string
+    anchor_component_id: string
+    order_quantity: string | null
+    reference_unit_price: string | null
+    reference_amount: string | null
+    components: PayableListPackageComponent[]
+    full_components?: PayableListPackageComponent[]
+    legacy_pricing?: {
+      state: PayablePackage['state']
+      has_difference: boolean
+      can_close_short: boolean
+    }
+  } | null
   payable_id: string
   payable_number: string
   supplier_id: string | null
@@ -202,10 +244,12 @@ export interface PurchasePayableListLine extends PurchasePayableLine {
 export interface PurchasePayableLinePage {
   data: PurchasePayableListLine[]
   meta: PageMeta
+  status_counts?: Record<PurchasePayableStatus, number>
 }
 
 export interface PurchasePayableFilterOptions {
   suppliers: Array<{ id: string; name: string; number: string }>
+  material_sections: Array<{ key: MaterialStockRecordSection; label: string }>
 }
 
 export interface PurchasePayablePricingInput {
@@ -220,7 +264,13 @@ export interface PurchasePayablePricingInput {
     price_source?: string
     price_confirmed_by_name?: string
     price_remark?: string
+    tax_mode?: string | null
+    freight_mode?: string | null
     settlement_basis?: PayableSettlementChoice | null
     selection_quantity?: string | null
   }>
+}
+
+export interface LegacyPackagePricingInput extends PurchasePayablePricingInput {
+  package_anchor_id: string
 }

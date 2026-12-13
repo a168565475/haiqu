@@ -5,6 +5,9 @@ export const glassListRouteNames = [
   'finance-subjects',
   'finance-statements',
   'finance-purchase-payables',
+  'finance-outsource-payables',
+  'finance-supplier-ledger',
+  'finance-supplier-payments',
   'finance-receipts',
   'inquiries', 'quotations', 'sales-orders', 'tasks',
   'contacts', 'complaints', 'samples', 'sample-inventory', 'sample-outbound', 'sample-loans',
@@ -15,5 +18,5 @@ export const glassListRouteNames = [
   'material-issues', 'wage-schemes', 'work-report-days', 'finished-goods-inventory', 'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-inventory', 'material-receipt-records', 'material-outbound-records', 'material-inbound-details', 'material-inbound-records', 'semi-receipt-records',
   'workshop-semi-receipt-records', 'workshop-finished-receipt-records',
   'consumable-management',
-  'email-account-settings', 'number-rules', 'master-data-center', 'reference-data-settings', 'production-data', 'employee-list', 'wecom-attendance',
+  'email-account-settings', 'number-rules', 'master-data-center', 'reference-data-settings', 'production-data', 'employee-list', 'wecom-attendance', 'work-journals',
 ] as const

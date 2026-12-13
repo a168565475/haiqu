@@ -6,6 +6,12 @@ const ordinary = { requirement_id: 'one', stock_item_id: 'stock', material_name:
 const pipe = { ...ordinary, unit: '支', conversion_snapshot: { kind: 'PIPE', pieces_per_bar: 6, raw_bar_length_m: '3.05' }, max_issue_quantity: '99999999999999' } as MaterialRequirement
 
 describe('手机领料数量和分配', () => {
+  it('包材按实际单位领用，整件规格不允许小数，计长规格可部分领取', () => {
+    const item = { ...ordinary, section_code: 'PACKAGING', unit: '个', conversion_snapshot: { kind: 'PACKAGING', integer_required: true } }
+    expect(quantityError('1.5', item)).toContain('整数')
+    expect(quantityError('2', item)).toBe('')
+    expect(quantityError('1.5', { ...item, unit: '米', conversion_snapshot: { kind: 'PACKAGING', integer_required: false } })).toBe('')
+  })
   it('目录铆钉从结构化属性取尺寸，材质、颜色和同名表面处理各只出现一次', () => {
     const row = { ...ordinary, material_name: '铆钉', color: '镀蓝白锌', specification: '镀蓝白锌 / 碳钢 / 个 / 4*35',
       material_selection_snapshot: { schema_version: 1, attributes: {

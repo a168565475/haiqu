@@ -28,6 +28,8 @@ REQUIRED_HEADERS = {
 TYPE_MAP = {label: value for value, label in SupplierType.choices}
 CATEGORY_MAP = {label: value for value, label in SupplierCategory.choices}
 PAYMENT_CYCLE_MAP = {label: value for value, label in SupplierPaymentCycle.choices}
+PAYMENT_CYCLE_MAP.update({"月结": SupplierPaymentCycle.MONTHLY, "1个月": SupplierPaymentCycle.MONTHLY,
+                          "3个月": SupplierPaymentCycle.THREE_MONTHS})
 DISABLED_MAP = {"": False, "正常": False, "否": False, "禁用": True, "是": True}
 
 

@@ -149,7 +149,7 @@ def _material_color(material):
 
 def _event_snapshot(issue):
     return {
-        "issue_number": issue.issue_number,
+        "issue_number": issue.issue_number, "issue_scope": issue.issue_scope,
         "status": issue.status,
         "version": issue.version,
         "production_task_id": str(issue.production_task_id) if issue.production_task_id else None,
@@ -244,7 +244,10 @@ def _validate_relations(issue, *, require_complete=False, lock_employee=False):
     if issue.production_task_id:
         if issue.production_task.archived_at is not None or issue.production_task.status not in ELIGIBLE_TASK_STATUSES:
             raise ValidationError({"production_task_id": "生产订单当前不可领料。"})
-    if require_complete and not issue.product_line_id:
+    if issue.issue_scope == "TASK_PACKAGING" and (issue.product_line_id or not issue.workshop_id or
+            "PACKAGING" not in (material_section_codes_for_issue(issue) or ())):
+        raise ValidationError({"workshop_id": "整单包材须选择可领取包材的车间。"})
+    if require_complete and not issue.product_line_id and issue.issue_scope != "TASK_PACKAGING":
         raise ValidationError({"product_line_id": "提交前必须选择产品。"})
     if issue.product_line_id and issue.product_line.production_task_id != issue.production_task_id:
         raise ValidationError({"product_line_id": "所选产品不属于该生产订单。"})
@@ -291,10 +294,10 @@ def _apply_header(issue, data):
             setattr(issue, field, data[field])
 
 
-def _replace_lines(issue, line_inputs):
-    if issue.stock_mode == "PUBLIC_V2":
+def _replace_lines(issue, line_inputs, *, saved_packaging=frozenset()):
+    if issue.stock_mode == "PUBLIC_V2" or issue.issue_scope == "TASK_PACKAGING":
         from .public_issue_services import replace_public_issue_lines
-        return replace_public_issue_lines(issue, line_inputs)
+        return replace_public_issue_lines(issue, line_inputs, saved_packaging=saved_packaging)
     if any(item.get('source_kind') == 'CUTTING_DIRECT' for item in line_inputs):
         raise ValidationError({'lines': '裁剪车间直交仅适用于新裁片公共流转。'})
     issue.lines.all().delete()
@@ -332,6 +335,8 @@ def _replace_lines(issue, line_inputs):
         if requirement is None and semi_balance is None:
             raise ValidationError({"lines": f"第 {index} 行需求不存在或已失效。"})
         section_code = requirement.section_code if requirement else "SEMI"
+        if section_code == "PACKAGING" and requirement.pk not in saved_packaging:
+            raise ValidationError({"lines": "新增包材请从整单包材领料入口办理。"})
         if section_code not in allowed_section_codes:
             raise ValidationError({"lines": f"第 {index} 行材料不属于所选车间的可领范围。"})
         identity = requirement.pk if requirement else semi_balance.pk
@@ -427,9 +432,10 @@ def create_issue(*, validated_data, actor_employee, request=None):
             raise MaterialIssueConflict("同一提交标识不能用于不同的领料单内容。")
         return existing
     line_inputs = validated_data.pop("lines", [])
-    schedule_product_id = validated_data.pop("schedule_product_id")
-    plan_category = validated_data.pop("plan_category")
-    plan_source = _validate_plan_source(
+    scope = validated_data.get("issue_scope", "PRODUCT")
+    schedule_product_id = validated_data.pop("schedule_product_id", None)
+    plan_category = validated_data.pop("plan_category", None)
+    plan_source = None if scope == "TASK_PACKAGING" else _validate_plan_source(
         schedule_product_id=schedule_product_id,
         plan_category=plan_category,
         production_task_id=validated_data.get("production_task_id"),
@@ -439,7 +445,7 @@ def create_issue(*, validated_data, actor_employee, request=None):
     try:
         with transaction.atomic():
             issue = MaterialIssue(
-                issue_number=_issue_number(),
+                issue_scope=scope, issue_number=_issue_number(),
                 stock_mode="PUBLIC_V2" if public_issues_enabled() else "LEGACY",
                 client_request_id=validated_data.pop("client_request_id"),
                 request_payload_hash=payload_hash,
@@ -499,13 +505,14 @@ def update_issue(*, issue_id, validated_data, actor_employee, request):
     issue.updated_by_employee = actor_employee
     issue.save()
     if line_inputs is not None:
-        _replace_lines(issue, line_inputs)
+        saved_packaging = set(issue.lines.filter(section_code_snapshot="PACKAGING").values_list("requirement_id", flat=True))
+        _replace_lines(issue, line_inputs, saved_packaging=saved_packaging)
     _record_event(issue, MaterialIssueAction.UPDATED, actor_employee, header_changes=validated_data)
     return issue
 
 
 def _validate_issue_quantities(issue, *, require_stock=True, include_pending=True):
-    if issue.stock_mode == "PUBLIC_V2":
+    if issue.stock_mode == "PUBLIC_V2" or issue.issue_scope == "TASK_PACKAGING":
         from .public_issue_services import validate_public_issue
         return validate_public_issue(issue, include_pending=include_pending)["lines"]
     lines = list(issue.lines.select_related(
@@ -513,6 +520,8 @@ def _validate_issue_quantities(issue, *, require_stock=True, include_pending=Tru
     ).order_by("line_number", "id"))
     if not lines:
         raise ValidationError({"lines": "提交前至少选择一项领料明细。"})
+    from .task_packaging import validate_product_packaging_quota
+    validate_product_packaging_quota(issue, lines)
     pending_stock = legacy_pending_stock(lines, exclude_issue_id=issue.pk) if include_pending else {
         "ordinary": {}, "pipe": {}, "semi": {}}
     errors = validate_pipe_lines(lines, pending=pending_stock["pipe"])
@@ -604,7 +613,7 @@ def _validate_saved_plan(issue):
 
 
 def _sync_issue_sources(issue):
-    if issue.stock_mode == "PUBLIC_V2":
+    if issue.stock_mode == "PUBLIC_V2" or issue.issue_scope == "TASK_PACKAGING":
         from .public_issue_services import sync_public_issue_sources
         return sync_public_issue_sources(issue)
     raw_lines = list(issue.lines.filter(line_type="RAW").select_related("requirement"))
@@ -665,7 +674,7 @@ def submit_issue(*, issue_id, actor_employee, request):
             code="SOURCE_CHANGED",
             meta={"retryable": True},
         )
-    if issue.stock_mode == "PUBLIC_V2":
+    if issue.stock_mode == "PUBLIC_V2" or issue.issue_scope == "TASK_PACKAGING":
         from .public_issue_services import validate_public_issue
         validate_public_issue(issue, include_pending=True, lock=True)
     else:
@@ -737,7 +746,8 @@ def confirm_issue(*, issue_id, request_id, actor_employee, request):
     require_document_stock_mode(issue, allow_issue_trial=True)
     _validate_saved_plan(issue)
     issue.production_task = ProductionTask.objects.select_for_update().get(pk=issue.production_task_id)
-    issue.product_line = ProductionTaskProduct.objects.select_for_update().get(pk=issue.product_line_id)
+    if issue.product_line_id:
+        issue.product_line = ProductionTaskProduct.objects.select_for_update().get(pk=issue.product_line_id)
     issue.workshop = Workshop.objects.select_for_update().get(pk=issue.workshop_id)
     issue.recipient_workshop_employee = Employee.objects.select_for_update().get(
         pk=issue.recipient_workshop_employee_id
@@ -764,7 +774,7 @@ def confirm_issue(*, issue_id, request_id, actor_employee, request):
             code="SOURCE_CHANGED",
             meta={"retryable": True},
         )
-    if issue.stock_mode == "PUBLIC_V2":
+    if issue.stock_mode == "PUBLIC_V2" or issue.issue_scope == "TASK_PACKAGING":
         from .public_issue_services import confirm_public_issue
         issued_line_snapshots = confirm_public_issue(issue, actor_employee)
         return _finish_issue(issue, actor_employee, request_id, request_hash, issued_line_snapshots)
@@ -897,7 +907,7 @@ def _debit_ordinary_line(issue, line, actor_employee):
 
 def preview_issue(issue):
     """与提交共用只读校验，不能在预览时同步额度或创建库存。"""
-    if issue.stock_mode == "PUBLIC_V2":
+    if issue.stock_mode == "PUBLIC_V2" or issue.issue_scope == "TASK_PACKAGING":
         from .public_issue_services import preview_public_issue
         return preview_public_issue(issue)
     rows = list(issue.lines.select_related("requirement", "raw_material", "unit", "semi_finished_balance").order_by("line_number", "id"))

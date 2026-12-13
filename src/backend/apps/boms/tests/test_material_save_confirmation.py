@@ -149,7 +149,7 @@ class MaterialSaveConfirmationTests(TestCase):
         category = ProductCategory.objects.filter(category_name=category_name, item_type="MATERIAL").first()
         if category_name == "半成品":
             category = ProductCategory.objects.filter(item_type="SEMI_FINISHED", status="ACTIVE", archived_at__isnull=True).first()
-        return {"material_number": "CONFIRM-NEW-001", "item_type": category.item_type,
+        return {"item_type": category.item_type,
                 "category": str(category.pk), "material_name": "测试新增物料", "specification": "40*60",
                 "unit": str(self.root_unit.pk), "color": None, "material": "待确认材质",
                 "warehouse_number": "CK003", "warehouse_name": "原料管材仓", **changes}
@@ -158,8 +158,7 @@ class MaterialSaveConfirmationTests(TestCase):
         for title, category_name in (("五金件", "五金"), ("塑料件类", "塑料件"), ("包材类", "包材"), ("裁剪明细", "半成品")):
             with self.subTest(title=title):
                 body, etag = self.body()
-                row = {"part_name": "暂存", "pending_raw_material": self.pending(category_name,
-                    material_number="CONFIRM-" + str(len(title)) + category_name),
+                row = {"part_name": "暂存", "pending_raw_material": self.pending(category_name),
                     "unit_consumption": "1", "units_per_box": "1"}
                 if title != "包材类":
                     row.pop("units_per_box")
@@ -227,7 +226,7 @@ class MaterialSaveConfirmationTests(TestCase):
         body, etag = self.body()
         hardware = next(section for section in body["sections"] if section["title"] == "五金件")
         before = self.snapshot()
-        for patch in ({"material_number": ""}, {"specification": ""}, {"warehouse_name": "不存在的仓库"}):
+        for patch in ({"material_name": ""}, {"specification": ""}, {"warehouse_name": "不存在的仓库"}):
             hardware["lines"] = [{"part_name": "暂存", "pending_raw_material": self.pending("五金", **patch)}]
             response = self.preview(body, etag)
             self.assertEqual(response.status_code, 400, response.data)
@@ -238,13 +237,14 @@ class MaterialSaveConfirmationTests(TestCase):
         self.assertEqual(self.preview(body, etag).status_code, 400)
         self.assertEqual(self.snapshot(), before)
 
-    def test_pending_matching_inventory_reused_instead_of_duplicate_number_error(self):
+    def test_pending_matching_inventory_reuses_the_existing_id(self):
         seed = self.material("CONFIRM-EXISTING", "五金", self.root_unit)
+        seed.warehouse_number, seed.warehouse_name = "CK003", "原料管材仓"
         seed.material_name, seed.material, seed.specification = "测试新增物料", "待确认材质", "40*60"
         seed.save()
         body, etag = self.body()
         next(section for section in body["sections"] if section["title"] == "五金件")["lines"] = [
-            {"part_name": "暂存", "pending_raw_material": self.pending("五金", material_number=seed.material_number)}]
+            {"part_name": "暂存", "pending_raw_material": self.pending("五金")}]
         before = RawMaterialInformation.objects.count()
         preview = self.preview(body, etag)
         self.assertEqual(preview.status_code, 200, preview.data)
@@ -252,6 +252,26 @@ class MaterialSaveConfirmationTests(TestCase):
         self.assertEqual(self.commit(body, etag).status_code, 200)
         self.assertEqual(RawMaterialInformation.objects.count(), before)
         self.assertEqual(BomLine.objects.get(section__bom=self.bom).raw_values["source_inventory_material_id"], str(seed.pk))
+
+    def test_pending_matching_multiple_raw_materials_requires_an_explicit_choice(self):
+        for original_name in ("首条", "次条"):
+            source = self.material(original_name, "五金", self.root_unit)
+            source.material_name, source.specification, source.material = "测试新增物料", "40*60", "待确认材质"
+            source.warehouse_number, source.warehouse_name = "CK003", "原料管材仓"
+            source.save()
+        before = self.snapshot()
+        body, etag = self.body()
+        section = next(row for row in body["sections"] if row["title"] == "五金件")
+        section["lines"] = [{"part_name": "暂存", "pending_raw_material": self.pending("五金")}]
+        result = self.preview(body, etag)
+        self.assertEqual(result.status_code, 400, result.data)
+        self.assertIn("匹配到多条原料档案", str(result.data))
+        self.assertEqual(self.snapshot(), before)
+        section["lines"] = [{"part_name": "已选择", "source_inventory_material_id": str(source.pk)}]
+        result = self.commit(body, etag)
+        self.assertEqual(result.status_code, 200, result.data)
+        line = BomLine.objects.get(section__bom=self.bom)
+        self.assertEqual(line.raw_values["source_inventory_material_id"], str(source.pk))
 
     def test_preview_requires_etag_and_uses_session_csrf_protection(self):
         from rest_framework.test import APIClient
@@ -270,26 +290,102 @@ class MaterialSaveConfirmationTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self.snapshot(), before)
 
-    def test_pending_reuse_displays_actual_archive_number_instead_of_proposed_number(self):
+    def test_pending_material_reuses_equivalent_pipe_and_fabric_dimensions(self):
+        for category, title, unit, archived, entered, different in (
+            ("管材", "管材类", self.root_unit, {"length": "6210"}, {"length": "6210mm"}, {"length": "6200mm"}),
+            ("面料", "面料类", self.meter_unit, {"width": "1.50"}, {"width": "1.5"}, {"width": "1.6"}),
+        ):
+            with self.subTest(category=category):
+                source = self.material("确认同规格-" + category, category, unit)
+                source.warehouse_number, source.warehouse_name = "CK003", "原料管材仓"
+                for key, value in archived.items():
+                    setattr(source, key, value)
+                source.save()
+                body, etag = self.body()
+                pending = self.pending(category, material_name=source.material_name, specification=source.specification,
+                                       material=source.material, unit=str(unit.pk), **entered)
+                section = next(row for row in body["sections"] if row["title"] == title)
+                section["lines"] = [{"part_name": source.material_name, "pending_raw_material": pending, "unit_consumption": "1"}]
+                same = self.preview(body, etag)
+                self.assertEqual(same.status_code, 200, same.data)
+                self.assertEqual(same.data["data"]["new_materials"], [])
+                pending.update(different)
+                other = self.preview(body, etag)
+                self.assertEqual(other.status_code, 200, other.data)
+                self.assertEqual(len(other.data["data"]["new_materials"]), 1)
+
+    def test_pending_reuse_links_the_archive_by_id_without_an_inventory_number(self):
         source = self.material("CONFIRM-REAL-CODE", "五金", self.root_unit)
+        source.warehouse_number, source.warehouse_name = "CK003", "原料管材仓"
         source.material_name, source.specification, source.material = "测试新增物料  ", "40*60", ""
         source.save()
         body, etag = self.body()
         next(section for section in body["sections"] if section["title"] == "五金件")["lines"] = [
-            {"part_name": "暂存", "pending_raw_material": self.pending("五金", material_number="CONFIRM-UNUSED", material="")},
+            {"part_name": "暂存", "pending_raw_material": self.pending("五金", material="")},
         ]
         response = self.commit(body, etag)
         self.assertEqual(response.status_code, 200, response.data)
         line = BomLine.objects.get(section__bom=self.bom)
-        self.assertEqual((line.raw_material, line.raw_values["hardware_material_number"]),
-                         ("CONFIRM-REAL-CODE", "CONFIRM-REAL-CODE"))
+        self.assertEqual(line.raw_material, "")
+        self.assertFalse(line.raw_values.get("hardware_material_number"))
+        self.assertEqual(line.raw_values["source_inventory_material_id"], str(source.pk))
+
+    def test_pending_weight_is_previewed_persisted_and_checked_when_reusing_the_archive(self):
+        body, etag = self.body()
+        section = next(item for item in body["sections"] if item["title"] == "五金件")
+        pending = self.pending("五金", weight_kg="0.00773000")
+        section["lines"] = [{"part_name": "铆钉", "pending_raw_material": pending}]
+        preview = self.preview(body, etag)
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["data"]["new_materials"][0]["weight_kg"], "0.00773000")
+        saved = self.commit({**body, "confirmation_token": preview.data["data"]["confirmation_token"]}, etag)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        line = BomLine.objects.get(section__bom=self.bom)
+        source = RawMaterialInformation.objects.get(pk=line.raw_values["source_inventory_material_id"])
+        self.assertEqual(source.weight_kg, "0.00773000")
+        body, etag = self.body()
+        section = next(item for item in body["sections"] if item["title"] == "五金件")
+        section["lines"] = [{"id": str(line.pk), "part_name": "铆钉", "pending_raw_material": pending}]
+        pending["weight_kg"] = "0.00773"
+        reused = self.preview(body, etag)
+        self.assertEqual(reused.status_code, 200, reused.data)
+        self.assertEqual(reused.data["data"]["new_materials"], [])
+        pending["weight_kg"] = "0.008"
+        conflict = self.preview(body, etag)
+        self.assertEqual(conflict.status_code, 400, conflict.data)
+        self.assertIn("单重", str(conflict.data))
+        source.refresh_from_db()
+        self.assertEqual(source.weight_kg, "0.00773000")
+
+    def test_duplicate_cutting_archives_require_an_explicit_id(self):
+        pending = self.pending("半成品", material_name="同名椅面", material="")
+        archives = []
+        for _ in range(2):
+            archives.append(RawMaterialInformation.objects.create(
+                item_type="SEMI_FINISHED", category_id=pending["category"], unit_id=pending["unit"],
+                specification=pending["specification"], material_name=pending["material_name"],
+                warehouse_number=pending["warehouse_number"], warehouse_name=pending["warehouse_name"],
+            ))
+        body, etag = self.body()
+        section = next(item for item in body["sections"] if item["title"] == "裁剪明细")
+        section["lines"] = [{"part_name": "同名椅面", "pending_raw_material": pending}]
+        preview = self.preview(body, etag)
+        self.assertEqual(preview.status_code, 400, preview.data)
+        self.assertIn("多条原料档案", str(preview.data))
+        section["lines"] = [{"part_name": "同名椅面", "source_cutting_material_id": str(archives[1].pk)}]
+        saved = self.commit(body, etag)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        line = BomLine.objects.get(section__bom=self.bom)
+        self.assertEqual(line.raw_values["source_cutting_material_id"], str(archives[1].pk))
+        self.assertFalse(line.raw_values.get("cutting_material_number"))
 
     def test_pending_hardware_reuse_keeps_kg_flow_unit_and_requires_positive_piece_weight(self):
         source = self.material("CONFIRM-KG", "五金", self.root_unit)
+        source.warehouse_number, source.warehouse_name = "CK003", "原料管材仓"
         source.material_name, source.specification, source.material, source.flow_unit = "测试新增物料", "40*60", "待确认材质", "KG"
         source.save()
         body, etag = self.body()
-        row = {"part_name": "暂存", "pending_raw_material": self.pending("五金", material_number="CONFIRM-UNUSED")}
+        row = {"part_name": "暂存", "pending_raw_material": self.pending("五金")}
         next(section for section in body["sections"] if section["title"] == "五金件")["lines"] = [row]
         before = self.snapshot()
         self.assertEqual(self.preview(body, etag).status_code, 400)
@@ -332,7 +428,7 @@ class MaterialSaveConfirmationTests(TestCase):
         from apps.procurement.services import _bom_source_details
         from apps.products.material_identity import resolve_bom_line_raw_material
         auxiliary = self.auxiliary()
-        previous = RawMaterialInformation.objects.get(material_number="CONFIRM-AUX-SEED")
+        previous = RawMaterialInformation.objects.get(material_name="CONFIRM-AUX-SEED")
         previous.material_name, previous.specification = "确认用织带", "25mm"
         previous.material, previous.color_snapshot = "/", "黑色"
         previous.save()
@@ -416,7 +512,7 @@ class FabricMaterialSaveConfirmationTests(TestCase):
             self.payload(client_key=key), self.payload(part_name="21"),
         ]
         category = ProductCategory.objects.filter(item_type="SEMI_FINISHED", status="ACTIVE", archived_at__isnull=True).first()
-        raw = {"material_number": "CONFIRM-CUTTING", "item_type": "SEMI_FINISHED", "category": str(category.pk),
+        raw = {"item_type": "SEMI_FINISHED", "category": str(category.pk),
                "material_name": "座布", "specification": "40*60", "material": "/", "unit": str(self.root_unit.pk),
                "warehouse_number": "CK001", "warehouse_name": "原料布面仓"}
         next(section for section in body["sections"] if section["title"] == "裁剪明细")["lines"] = [
@@ -445,3 +541,49 @@ class FabricMaterialSaveConfirmationTests(TestCase):
         self.assertEqual((cutting.cutting_pieces_per_set, cutting.cutting_sets_per_product), (2, 1))
         self.assertIsNone(cutting.fabric_meters_per_piece)
         self.assertIsNone(cutting.fabric_meters_per_set)
+
+    def test_inventory_specifications_are_frozen_until_requested_refresh(self):
+        self.fabric.width = "1.5"
+        self.fabric.gram_weight_gsm = 180
+        self.fabric.save()
+        body, etag = self.body()
+        fabric = next(section for section in body["sections"] if section["title"] == "面料类")
+        fabric["lines"] = [{"part_name": "测试面料", "source_inventory_material_id": str(self.fabric.pk), "unit_consumption": "1"}]
+        saved = self.commit(body, etag)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        line = BomLine.objects.get(section__bom=self.bom, section__title="面料类")
+        expected = {"width": "1.5", "gram_weight_gsm": "180.000"}
+        self.assertEqual(line.raw_values["inventory_specification_attributes"], expected)
+        self.fabric.width, self.fabric.gram_weight_gsm = "1.8", 210
+        self.fabric.save()
+        section_ids = {row["title"]: row["id"] for row in saved.data["data"]["sections"]}
+        for section in body["sections"]:
+            section["id"] = section_ids[section["title"]]
+        fabric["lines"][0]["id"] = str(line.pk)
+        unchanged = self.commit(body, saved["ETag"])
+        self.assertEqual(unchanged.status_code, 200, unchanged.data)
+        self.assertEqual(next(s for s in self.get().data["data"]["sections"] if s["title"] == "面料类")
+                         ["lines"][0]["inventory_specification_attributes"], expected)
+        fabric["lines"][0]["refresh_inventory_specification"] = True
+        previewed = self.preview(body, unchanged["ETag"])
+        self.assertEqual(previewed.status_code, 200, previewed.data)
+        line.refresh_from_db()
+        self.assertEqual(line.raw_values["inventory_specification_attributes"], expected)
+        refreshed = self.commit(body, unchanged["ETag"])
+        self.assertEqual(refreshed.status_code, 200, refreshed.data)
+        line.refresh_from_db()
+        self.assertEqual(line.raw_values["inventory_specification_attributes"], {"width": "1.8", "gram_weight_gsm": "210.000"})
+
+        # 模拟上线前已选同一档案、尚未存规格快照的草稿。
+        del line.raw_values["inventory_specification_attributes"]
+        line.save(update_fields=["raw_values"])
+        del fabric["lines"][0]["refresh_inventory_specification"]
+        read_only = self.get()
+        self.assertEqual(next(s for s in read_only.data["data"]["sections"] if s["title"] == "面料类")
+                         ["lines"][0]["inventory_specification_attributes"], {})
+        line.refresh_from_db()
+        self.assertNotIn("inventory_specification_attributes", line.raw_values)
+        migrated = self.commit(body, read_only["ETag"])
+        self.assertEqual(migrated.status_code, 200, migrated.data)
+        line.refresh_from_db()
+        self.assertEqual(line.raw_values["inventory_specification_attributes"], {"width": "1.8", "gram_weight_gsm": "210.000"})

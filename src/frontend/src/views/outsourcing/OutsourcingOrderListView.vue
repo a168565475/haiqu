@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { formatOutsourcingMoney } from '@/utils/outsourcingPrices'
 import { computed, ref, watch } from 'vue'
 import { AxiosError } from 'axios'
-import { MoreFilled, Refresh } from '@element-plus/icons-vue'
+import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -273,7 +274,7 @@ watch([canViewOrders, warehouseWorkspace], () => {
           <template #default="{ row }">
             <div class="row-actions" @click.stop>
               <ElDropdown :persistent="false" trigger="click" placement="bottom-end" @command="(command: string) => handleRowCommand(command, row)">
-                <ElButton link class="row-more-button" :icon="MoreFilled" :aria-label="`${row.order_number} 更多操作`" />
+                <ActionSelectButton :aria-label="`${row.order_number} 选择操作`" />
                 <template #dropdown>
                   <ElDropdownMenu>
                     <ElDropdownItem command="detail">查看详情</ElDropdownItem>
@@ -304,5 +305,4 @@ watch([canViewOrders, warehouseWorkspace], () => {
 <style scoped lang="scss">
 .row-actions { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .row-actions > .el-button + .el-button { margin-left: 0; }
-.row-more-button { color: var(--erp-table-text); width: 36px; height: 32px; }
 </style>

@@ -33,9 +33,12 @@ class ProcessingFixture(MaterialFlowFixture):
         # 原委外夹具的铆钉没有库存身份；金工领料必须先补齐同车间 BOM 映射。
         hardware_category, _ = ProductCategory.objects.get_or_create(category_name="五金", defaults={"item_type": "MATERIAL"})
         hardware_unit, _ = ProductionUnit.objects.get_or_create(unit_name="个", defaults={"unit_code": "METAL-EACH"})
-        hardware = RawMaterialInformation.objects.create(material_number="METAL-TEST-RIVET", item_type="MATERIAL",
+        hardware = RawMaterialInformation.objects.create(item_type="MATERIAL",
             category=hardware_category, material_name="铆钉", specification="M6", unit=hardware_unit)
-        f.hardware.raw_values = {"source_inventory_material_id": str(hardware.pk)}
+        f.hardware.raw_values = {
+            **f.hardware.raw_values, "source_inventory_material_id": str(hardware.pk),
+            "hardware_weight_mode": "MANUAL", "unit_material_weight_kg": "0.002",
+        }
         f.hardware.save()
         self.workshop, _ = Workshop.objects.get_or_create(name="金工车间", defaults={"status": "ACTIVE"})
         self.recipient = production_employee(workshop=self.workshop, name="金工领料测试", position="领料员",

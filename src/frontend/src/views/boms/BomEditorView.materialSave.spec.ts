@@ -360,7 +360,7 @@ describe('整份 BOM 原料自动保存', () => {
     const dialog = page.findAllComponents(HardwareRawMaterialCreateDialog).find(item => title === '五金件' ? item.props('categoryName') === '五金' : item.props('testId') === testId)!
     const stage = dialog.props('stageMaterial')
     expect(stage).toBeTypeOf('function')
-    const payload: RawMaterialInput = { material_number: 'PENDING-001', item_type: itemType, category: 'category-id', material_name: '待新增资料', specification: '规格', unit: 'piece', color: null, material: '材质', is_packaging_auxiliary: false, box_shape: '', notes: '', warehouse_number: 'W1', warehouse_name: '原料仓' }
+    const payload: RawMaterialInput = { item_type: itemType, category: 'category-id', material_name: '待新增资料', specification: '规格', unit: 'piece', color: null, material: '材质', is_packaging_auxiliary: false, box_shape: '', notes: '', warehouse_number: 'W1', warehouse_name: '原料仓' }
     await stage!(payload, { category_name: category, unit_name: '个', unit_code: 'PCS', color_name: '' })
     vm[confirm]()
     const line = vm.sections[vm.activeSectionIndex]!.lines[0]!

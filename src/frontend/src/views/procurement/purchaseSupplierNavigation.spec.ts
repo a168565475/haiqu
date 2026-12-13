@@ -4,6 +4,7 @@ import ElementPlus, { ElSelect } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AppSidebar from '@/components/navigation/AppSidebar.vue'
+import { canOpenPage } from '@/router/pageAccess'
 import { useAuthStore } from '@/stores/auth'
 import PurchaseOrderListView from './PurchaseOrderListView.vue'
 
@@ -34,7 +35,8 @@ const mounted: Array<{ unmount: () => void }> = []
 
 function mountNavigation(permissions: string[], superuser = false) {
   const pinia = createPinia()
-  useAuthStore(pinia).user = {
+  const auth = useAuthStore(pinia)
+  auth.user = {
     id: 1, username: 'navigation-test', display_name: '导航测试',
     is_superuser: superuser, employee: null, permissions, data_scope: 'ALL',
   }
@@ -48,10 +50,10 @@ function mountNavigation(permissions: string[], superuser = false) {
     },
   })
   mounted.push(sidebar, page)
-  return { sidebar, page }
+  return { auth, sidebar, page }
 }
 
-describe('采购订单中的供应商入口与权限边界', () => {
+describe('采购菜单下的供应商入口', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.list.mockResolvedValue({ data: [], meta: { total: 0, total_pages: 0 } })
@@ -70,9 +72,11 @@ describe('采购订单中的供应商入口与权限边界', () => {
     { label: '无查看权限', permissions: [], superuser: false, purchase: false, supplier: false },
     { label: '管理员', permissions: [], superuser: true, purchase: true, supplier: true },
   ])('$label：入口可见性和采购请求各自遵循权限', async ({ permissions, superuser, purchase, supplier }) => {
-    const { sidebar, page } = mountNavigation(permissions, superuser)
+    const { auth, sidebar, page } = mountNavigation(permissions, superuser)
     await flushPromises()
 
+    expect(canOpenPage('suppliers', auth)).toBe(supplier)
+    expect(canOpenPage('purchase-orders', auth)).toBe(purchase)
     const procurementGroup = sidebar.find('[data-menu-key="procurement-management"]')
     expect(procurementGroup.exists()).toBe(purchase || supplier)
     if (purchase || supplier) {
@@ -80,24 +84,28 @@ describe('采购订单中的供应商入口与权限边界', () => {
       expect(procurementGroup.attributes('aria-expanded')).toBe('true')
     }
 
-    expect(sidebar.text()).not.toContain('供应商')
+    expect(sidebar.find('.app-sidebar__menu > li > [data-menu-key="suppliers"]').exists()).toBe(false)
+    expect(sidebar.find('[data-flyout-menu-key="procurement-management"] [data-menu-key="suppliers"]').exists()).toBe(supplier)
     const purchaseLink = sidebar.findAllComponents(RouterLinkStub)
       .find((link) => {
         const target = link.props('to')
         return typeof target === 'object' && target?.name === 'purchase-orders'
       })
-    expect(Boolean(purchaseLink)).toBe(purchase || supplier)
-    expect(page.find('[data-testid="purchase-suppliers-entry"]').exists()).toBe(supplier)
+    expect(Boolean(purchaseLink)).toBe(purchase)
+    expect(page.find('[data-testid="purchase-suppliers-entry"]').exists()).toBe(false)
     expect(page.text().includes('无权查看采购订单')).toBe(!purchase)
     expect(mocks.list).toHaveBeenCalledTimes(purchase ? 1 : 0)
     expect(mocks.options).toHaveBeenCalledTimes(purchase ? 1 : 0)
   })
 
-  it('仅有供应商权限时，可以从页头进入完整供应商路由', async () => {
-    const { page } = mountNavigation(['procurement.view_supplier'])
-    await page.get('[data-testid="purchase-suppliers-entry"]').trigger('click')
-
-    expect(mocks.push).toHaveBeenCalledWith({ name: 'suppliers' })
+  it('仅有供应商权限时，从采购子菜单进入档案', async () => {
+    const { sidebar } = mountNavigation(['procurement.view_supplier'])
+    await flushPromises()
+    await sidebar.get('[data-menu-key="procurement-management"]').trigger('click')
+    const link = sidebar.findAllComponents(RouterLinkStub)
+      .find(item => item.attributes('data-menu-key') === 'suppliers')
+    expect(link?.props('to')).toEqual({ name: 'suppliers' })
+    expect(link?.attributes('aria-expanded')).toBeUndefined()
     expect(mocks.list).not.toHaveBeenCalled()
     expect(mocks.remove).not.toHaveBeenCalled()
   })

@@ -644,6 +644,8 @@ def confirm_return(
                 snapshot=movement.snapshot,
             )
 
+    from .quality_sources import record_regular_quality
+    record_regular_quality(return_record)
     order.status = OutsourcingOrderStatus.PARTIAL_RETURN
     order.updated_by_employee = actor_employee
     order.version += 1

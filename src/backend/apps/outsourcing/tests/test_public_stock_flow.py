@@ -287,7 +287,7 @@ class PublicOutsourcingFlowTests(PublicOutsourcingFixture, APITestCase):
     def test_hardware_keeps_original_unit_and_shared_balance(self):
         unit, _ = ProductionUnit.objects.get_or_create(unit_name="个", defaults={"unit_code": "S5COUNT"})
         category, _ = ProductCategory.objects.get_or_create(category_name="五金", defaults={"item_type": "MATERIAL"})
-        raw = RawMaterialInformation.objects.create(material_number="S5RIVET", item_type="MATERIAL", category=category,
+        raw = RawMaterialInformation.objects.create(item_type="MATERIAL", category=category,
             material_name="公共铆钉", specification="M6", unit=unit)
         self.f.hardware.raw_values["source_inventory_material_id"] = str(raw.pk)
         self.f.hardware.save()

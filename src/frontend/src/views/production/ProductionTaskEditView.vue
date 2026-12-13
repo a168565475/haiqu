@@ -66,6 +66,7 @@ function syncProductExpansion(id: string, event: Event) {
     : expandedProductIds.value.filter(value => value !== id)
 }
 const form = reactive({
+  task_number: '',
   salesperson_id: '', order_date: '', includes_tax: false, tax_rate: null as 3 | 5 | 7 | null,
   order_tolerance_percent: '0', is_repeat_order: false, preproduction_sample_required: false,
   delivery_method: 'SINGLE' as 'SINGLE' | 'SPLIT',
@@ -93,11 +94,11 @@ const followerOptions = computed(() => {
 const employeeName = (id: string) => options.value?.employees.find(item => item.id === id)?.display_name || task.value?.followers.find(item => item.id === id)?.display_name || id
 const followerSummary = (ids: string[]) => ids.map(employeeName).join('、') || '未设置'
 const sourceLocked = computed(() => Boolean(task.value?.sales_order_id || task.value?.products.some(row => row.source_delivery_batch_line_id)))
-const returnsToInspection = computed(() => options.value?.production_task_pmc_approval_enabled === false && !planOnly.value
+const returnsToInspection = computed(() => options.value?.production_task_pmc_approval_enabled === false && !planOnly.value && !numberOnly.value
   && ['DRAFT', 'READY'].includes(task.value?.status || ''))
-const returnsToDraft = computed(() => options.value?.production_task_pmc_approval_enabled !== false && !planOnly.value && ['PENDING_VALIDATION', 'READY'].includes(task.value?.status || ''))
+const returnsToDraft = computed(() => options.value?.production_task_pmc_approval_enabled !== false && !planOnly.value && !numberOnly.value && ['PENDING_VALIDATION', 'READY'].includes(task.value?.status || ''))
 const originalForm = ref<Record<string, unknown>>({})
-const fieldLabels: Record<string, string> = { salesperson_id: '业务员', order_date: '下单日期', includes_tax: '含税', tax_rate: '税率', order_tolerance_percent: '订单误差', is_repeat_order: '返单', preproduction_sample_required: '产前样', delivery_method: '交货方式', planned_start_date: '计划开工', planned_end_date: '计划完工', production_priority: '优先级', production_batch_number: '生产批号' }
+const fieldLabels: Record<string, string> = { task_number: '生产任务单号', salesperson_id: '业务员', order_date: '下单日期', includes_tax: '含税', tax_rate: '税率', order_tolerance_percent: '订单误差', is_repeat_order: '返单', preproduction_sample_required: '产前样', delivery_method: '交货方式', planned_start_date: '计划开工', planned_end_date: '计划完工', production_priority: '优先级', production_batch_number: '生产批号' }
 const productFiles = ref<Record<string, File[]>>({})
 const detailFiles = ref<Record<string, File | null>>({})
 const productPreviews = ref<Record<string, string>>({})
@@ -251,6 +252,7 @@ const changes = computed(() => {
 })
 
 const dirty = computed(() => changes.value.length > 0)
+const numberOnly = computed(() => changes.value.length === 1 && changes.value[0]?.key === 'task_number')
 const bomAffectedChanges = computed(() => changes.value.filter((item) => item.bomImpact))
 
 function apiError(error: unknown) {
@@ -317,6 +319,7 @@ function buildPatch(): ProductionTaskPatchInput {
 function validate() {
   if (isTerminal.value) return '已完成或已取消的任务不能编辑。'
   if (!canSave.value) return '当前任务不可编辑。'
+  if (numberOnly.value) return ''
   if (!form.follower_ids.length) return '请选择至少一名跟单员。'
   if (planOnly.value) {
     if (Boolean(form.planned_start_date) !== Boolean(form.planned_end_date)) return '请同时填写计划开工和计划完工。'
@@ -407,6 +410,7 @@ async function load() {
     Object.assign(form, { salesperson_id: result.data.salesperson?.id || '', order_date: result.data.order_date, includes_tax: result.data.includes_tax ?? false, tax_rate: result.data.tax_rate ?? null, order_tolerance_percent: result.data.order_tolerance_percent || '0', is_repeat_order: result.data.is_repeat_order ?? false, preproduction_sample_required: result.data.preproduction_sample_required ?? false, delivery_method: result.data.delivery_method, planned_start_date: result.data.planned_start_date || '', planned_end_date: result.data.planned_end_date || '', production_priority: result.data.production_priority || 'NORMAL', production_batch_number: result.data.production_batch_number || '' })
     etag.value = result.etag
     options.value = optionData
+    form.task_number = result.data.task_number
     form.delivery_date = result.data.delivery_date
     form.follower_ids = result.data.followers.map((item) => item.id)
     originalRequirementsHtml.value = result.data.special_requirements_html || ''
@@ -471,7 +475,7 @@ onMounted(() => { void load() })
           <section class="basic-section">
             <h2 class="side-title">任务资料</h2>
             <div class="info-grid">
-              <label class="info-wide readonly-field"><span>生产任务单号</span><ElInput :model-value="task.task_number" readonly aria-label="生产任务单号" /></label>
+              <label class="info-wide"><span>生产任务单号</span><ElInput v-model="form.task_number" :disabled="!canEditField('task_number')" maxlength="50" aria-label="生产任务单号" /></label>
               <label class="info-wide readonly-field"><span>来源订单</span><ElInput :model-value="task.source_sales_order_number || '手动创建（未关联销售订单）'" readonly aria-label="来源订单" /></label>
               <label><span>业务员 <i>*</i></span><ElSelect v-model="form.salesperson_id" aria-label="业务员" filterable :disabled="(sourceLocked || isTerminal) || !canEditField('salesperson_id')"><ElOption v-for="employee in options?.salespeople || []" :key="employee.id" :label="employee.display_name" :value="employee.id" /></ElSelect></label>
               <label><span>跟单员 <i>*</i></span><ElSelect v-model="form.follower_ids" aria-label="跟单员" multiple filterable collapse-tags collapse-tags-tooltip :disabled="(isTerminal) || !canEditField('follower_ids')"><ElOption v-for="employee in followerOptions" :key="employee.id" :label="employee.display_name" :value="employee.id" /></ElSelect></label>

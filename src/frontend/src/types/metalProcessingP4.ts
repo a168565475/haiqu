@@ -1,3 +1,4 @@
+import type { OutsourcingQualityStatus } from './outsourcingQuality'
 import type { OutsourcingOptions, OutsourcingOrder } from './outsourcing'
 
 export interface P4UnsprayedReturn {
@@ -98,6 +99,7 @@ export interface P4OriginalGoodReturnContext {
   post_closure?: boolean
   closure?: P4OriginalOrderClosure | null
   good_returns: Array<{
+    quality_status?: OutsourcingQualityStatus
     id: string
     return_number: string
     good_pieces: number
@@ -216,7 +218,7 @@ export interface P4ExternalOrder {
   etag: string
   can_handoff?: boolean
   handoff: { id: string; handoff_pieces: number; handoff_date: string } | null
-  good_returns: Array<{ id: string; return_number: string; good_pieces: number; zone_id: string; return_date: string; post_closure: boolean; remark: string }>
+  good_returns: Array<{ quality_status?: OutsourcingQualityStatus; id: string; return_number: string; good_pieces: number; zone_id: string; return_date: string; post_closure: boolean; remark: string }>
   closure: { id: string; remark: string; quantity_snapshot: Record<string, unknown>; created_at: string } | null
   allocation_context?: {
     rework_completed_pieces: number

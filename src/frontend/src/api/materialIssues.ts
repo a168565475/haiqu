@@ -25,16 +25,16 @@ export async function fetchMaterialIssues(params: Record<string, unknown>) {
   const { data } = await apiClient.get<PaginatedMaterialIssues>(root, { params })
   return data
 }
-export async function fetchMaterialIssueOptions(includeTaskId?: string) {
-  const { data } = await apiClient.get<DataResponse<MaterialIssueOptions>>(`${root}options/`, { params: { include_task_id: includeTaskId || undefined }, timeout: 15000 })
+export async function fetchMaterialIssueOptions(includeTaskId?: string, issueScope?: 'TASK_PACKAGING') {
+  const { data } = await apiClient.get<DataResponse<MaterialIssueOptions>>(`${root}options/`, { params: { include_task_id: includeTaskId || undefined, ...(issueScope ? { issue_scope: issueScope } : {}) }, timeout: 15000 })
   return data.data
 }
 export async function fetchEligibleMaterialIssueProducts(productionTaskId: string) {
   const { data } = await apiClient.get<DataResponse<MaterialIssueProduct[]>>(`${root}eligible-products/`, { params: { production_task_id: productionTaskId } })
   return data.data
 }
-export async function fetchMaterialRequirements(productionTaskId: string, productLineId: string, workshopId: string, issueId?: string, planCategory?: string) {
-  const { data } = await apiClient.get<DataResponse<MaterialRequirementResponse>>(`${root}requirements/`, { params: { production_task_id: productionTaskId, product_line_id: productLineId, workshop_id: workshopId, ...(issueId ? { issue_id: issueId } : {}), ...(planCategory ? { plan_category: planCategory } : {}) }, timeout: 15000 })
+export async function fetchMaterialRequirements(productionTaskId: string, productLineId: string, workshopId: string, issueId?: string, planCategory?: string, issueScope?: 'TASK_PACKAGING') {
+  const { data } = await apiClient.get<DataResponse<MaterialRequirementResponse>>(`${root}requirements/`, { params: { production_task_id: productionTaskId, ...(issueScope ? { issue_scope: issueScope } : { product_line_id: productLineId }), workshop_id: workshopId, ...(issueId ? { issue_id: issueId } : {}), ...(planCategory ? { plan_category: planCategory } : {}) }, timeout: 15000 })
   return data.data
 }
 export async function fetchMaterialIssue(id: string) { return versioned(await apiClient.get<DataResponse<MaterialIssue>>(`${root}${id}/`, { timeout: detailTimeout })) }

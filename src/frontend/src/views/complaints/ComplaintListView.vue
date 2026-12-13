@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -257,7 +258,7 @@ onMounted(async () => {
           <el-table-column v-if="visibleColumns.owner" label="负责人" min-width="116"><template #default="{ row }">{{ row.owner.display_name }}</template></el-table-column>
           <el-table-column v-if="visibleColumns.sla" label="SLA" min-width="188"><template #default="{ row }"><span :class="{ overdue: row.sla_status === 'OVERDUE' }">{{ slaText(row) }}</span></template></el-table-column>
           <el-table-column v-if="visibleColumns.updated" label="最近更新" min-width="170"><template #default="{ row }">{{ complaintDate(row.updated_at) }}</template></el-table-column>
-          <el-table-column label="操作" width="142" fixed="right"><template #default="{ row }"><el-button link @click="openDetail(row)">查看</el-button><el-dropdown v-if="canEdit || canProcess" trigger="click"><el-button link>更多</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item v-if="canEdit" @click="openDetail(row, 'edit')">编辑客诉信息</el-dropdown-item><el-dropdown-item v-if="canProcess && !['CLOSED', 'CANCELLED'].includes(row.status)" @click="openDetail(row, 'progress')">更新处理进展</el-dropdown-item></el-dropdown-menu></template></el-dropdown></template></el-table-column>
+          <el-table-column label="操作" width="142" fixed="right"><template #default="{ row }"><el-button link @click="openDetail(row)">查看</el-button><el-dropdown v-if="canEdit || canProcess" trigger="click"><ActionSelectButton /><template #dropdown><el-dropdown-menu><el-dropdown-item v-if="canEdit" @click="openDetail(row, 'edit')">编辑客诉信息</el-dropdown-item><el-dropdown-item v-if="canProcess && !['CLOSED', 'CANCELLED'].includes(row.status)" @click="openDetail(row, 'progress')">更新处理进展</el-dropdown-item></el-dropdown-menu></template></el-dropdown></template></el-table-column>
         </el-table>
         </div>
         <footer class="erp-list-footer">

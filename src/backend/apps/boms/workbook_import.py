@@ -507,6 +507,12 @@ def validate_workbook_identity(plan: dict[str, Any], product_line) -> list[str]:
     actual_code = normalized_identifier(metadata.get("product_code"))
     if expected_code and actual_code != expected_code:
         errors.append("产品编号与所选生产任务产品不一致。")
-    if not expected_code and metadata.get("product_name", "").strip() != product_line.product_name_snapshot.strip():
-        errors.append("产品名称与所选生产任务产品不一致。")
     return errors
+
+
+def workbook_product_name_warning(plan, product_line) -> str:
+    source_name = plan["metadata"]["product_name"].strip()
+    task_name = product_line.product_name_snapshot.strip()
+    if source_name == task_name:
+        return ""
+    return f"原表产品名称“{source_name}”与所选任务产品“{task_name}”不同，请在产品核对时确认。"

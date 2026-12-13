@@ -82,7 +82,7 @@ class CatalogProductionBomBusinessTests(APITestCase):
         self.assertEqual(bom.product_catalog_id, line.product_catalog_id)
         self.assertEqual(bom.product_selection_snapshot, line.product_selection_snapshot)
         # 当前验证只改成品身份；用现有五金原料规则准备最小用料前提，不涉及导入文件。
-        material = RawMaterialInformation.objects.create(material_number='CAT-FLOW-ACCESSORY', material_name='贯通测试配件',
+        material = RawMaterialInformation.objects.create(material_name='贯通测试配件',
             item_type='MATERIAL', category=ProductCategory.objects.get(category_name='五金', item_type='MATERIAL'),
             unit=ProductionUnit.objects.get(unit_name='PCS'))
         section = BomSection.objects.create(bom=bom, line_number=2, section_type='ACCESSORY', title='五金件')

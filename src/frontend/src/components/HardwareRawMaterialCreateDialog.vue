@@ -13,7 +13,6 @@ import type {
 
 interface HardwareRawMaterialFormState {
   category: string
-  material_number: string
   material_name: string
   specification: string
   unit: string
@@ -56,7 +55,6 @@ const emptyOptions = (): RawMaterialOptions => ({
 
 const emptyForm = (): HardwareRawMaterialFormState => ({
   category: '',
-  material_number: '',
   material_name: '',
   specification: '',
   unit: '',
@@ -90,7 +88,6 @@ function requiredText(message: string) {
 
 const rules: FormRules<HardwareRawMaterialFormState> = {
   category: [{ required: true, message: '请选择类别', trigger: 'change' }],
-  material_number: [{ validator: requiredText('请输入品号'), trigger: 'blur' }],
   material_name: [{ validator: requiredText('请输入品名'), trigger: 'blur' }],
   specification: [{ validator: (_rule, value, callback) => {
     if (props.requireCuttingSpecification) {
@@ -202,7 +199,6 @@ async function submit(): Promise<void> {
   }
 
   const payload: RawMaterialInput = {
-    material_number: form.material_number.trim(),
     item_type: props.itemType || 'MATERIAL',
     category: selectedCategoryId,
     material_name: form.material_name.trim(),
@@ -333,9 +329,6 @@ watch(
               :value="item.id"
             />
           </el-select>
-        </el-form-item>
-        <el-form-item label="品号" prop="material_number" required>
-          <el-input v-model="form.material_number" :aria-label="`${subjectLabel || categoryName || '原料'}品号`" maxlength="100" placeholder="请输入唯一品号" />
         </el-form-item>
         <el-form-item label="品名" prop="material_name" required>
           <el-input v-model="form.material_name" :aria-label="`${subjectLabel || categoryName || '原料'}品名`" maxlength="200" placeholder="请输入品名" />

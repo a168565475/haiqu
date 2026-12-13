@@ -265,7 +265,7 @@ class PurchaseOrderApiTests(APITestCase):
         if template_code == "FABRIC":
             unit, _ = ProductionUnit.objects.get_or_create(unit_name="米", catalog_owner=None, defaults={"unit_code": "QA-DISPLAY-M"})
             fabric = RawMaterialInformation.objects.create(
-                material_number=f"DISPLAY-{suffix}", item_type="MATERIAL", material_name="测试布", unit=unit,
+                item_type="MATERIAL", material_name="测试布", unit=unit,
                 category=self.inventory_material.category, specification="600D", warehouse_number="QA", warehouse_name="面料仓",
             )
             _, line = self.make_bom(product_line, section_type=BomSectionType.FABRIC, unit="米", total_purchase_quantity="12")

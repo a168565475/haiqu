@@ -71,6 +71,38 @@ class MaterialCatalogApiTests(APITestCase):
         self.assertEqual({row["key"] for row in response.data["data"]["spray_fields"]}, {"color", "length", "unit"})
         self.assertEqual(response.data["data"]["units"], [])
 
+    def test_packaging_box_defaults_preserve_input_colors_and_exclude_labels(self):
+        for template, name, is_box in (
+            ("CARTON", "11号半盖", True), ("PACKAGING_GENERAL", "外箱/12号", True),
+            ("PACKAGING_GENERAL", "彩色展示盒", True), ("PACKAGING_GENERAL", "邮购盒（两个装）", True),
+            ("PACKAGING_GENERAL", "11号-半盖（外箱）", True), ("PACKAGING_GENERAL", "彩盒", True),
+            ("PACKAGING_GENERAL", "外箱不干胶", False), ("PACKAGING_GENERAL", "箱唛贴纸", False),
+            ("PACKAGING_GENERAL", "外箱胶带", False), ("BAG", "外箱袋", False),
+        ):
+            with self.subTest(name=name):
+                response = self.create_catalog(category_key="PACKAGING", template_key=template, name=name,
+                    values=[{"id": str(uuid4()), "scope": "BASE", "field_key": "color", "value": "白", "parent_id": None}])
+                colors = [row["value"] for row in response.data["data"]["values"] if row["field_key"] == "color"]
+                self.assertCountEqual(colors, ["白", "彩盒", "棕盒"] if is_box else ["白"])
+
+    def test_existing_box_colors_backfill_is_idempotent(self):
+        from importlib import import_module
+        from django.db import connection
+
+        backfill = import_module("apps.material_catalog.migrations.0008_packaging_box_colors").add_box_colors
+        Catalog = apps.get_model("material_catalog", "MaterialCatalog")
+        targets = [Catalog.objects.create(category_key="PACKAGING", template_key=template, name=name)
+                   for template, name in (("CARTON", "12号"), ("PACKAGING_GENERAL", "外箱-12号全盖"),
+                                          ("PACKAGING_GENERAL", "外箱箱唛牛皮纸不干胶"))]
+        for catalog in targets:
+            catalog.attribute_values.create(scope="BASE", field_key="color", value="白")
+        with connection.schema_editor(atomic=False) as editor:
+            backfill(apps, editor)
+            backfill(apps, editor)
+        for catalog in targets:
+            expected = ["白"] if catalog == targets[-1] else ["白", "彩盒", "棕盒"]
+            self.assertCountEqual(catalog.attribute_values.values_list("value", flat=True), expected)
+
     def test_creation_trims_name_adds_no_color_and_preserves_legacy_materials(self):
         before = list(RawMaterialInformation.objects.order_by("id").values_list("id", "updated_at"))
         response = self.create_catalog(name="  铁管  ")

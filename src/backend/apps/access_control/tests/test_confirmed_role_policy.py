@@ -90,6 +90,8 @@ class ConfirmedRolePolicyTests(ScopedActorMixin, APITestCase):
         self.assertNotIn('boms.view_bom', codes('PURCHASING'))
         self.assertNotIn('production_tasks.change_productiontask', codes('PMC'))
         self.assertIn('access_control.sync_bomquantity', codes('TECHNICAL'))
+        self.assertIn('production_tasks.delete_productiontask', codes('TECHNICAL'))
+        self.assertIn('boms.delete_bom', codes('TECHNICAL'))
         self.assertIn('access_control.sync_bomquantity', codes('FACTORY_MANAGER'))
         self.assertIn('material_issues.view_metalprocessingsource', codes('FACTORY_MANAGER'))
         self.assertNotIn('material_issues.view_metalprocessingsource', codes('WAREHOUSE_KEEPER'))

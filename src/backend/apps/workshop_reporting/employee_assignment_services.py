@@ -117,7 +117,7 @@ def sync_report_assignments(request, schedule_product, scheme, changes):
 
 
 @transaction.atomic
-def adjust_employee_assignments(request, *, category, changes):
+def adjust_employee_assignments(request, *, category, changes, preview=False):
     from .employee_assignment_selectors import assignment_choices, assignments_for_category
 
     match = request.headers.get("If-Match")
@@ -155,6 +155,8 @@ def adjust_employee_assignments(request, *, category, changes):
             raise ValidationError({"changes": "含已完成、不可用或不属于本车间当前可派工计划的工序，请刷新。"})
         if any(_pair(item) not in existing for item in change["remove"]):
             raise ValidationError({"remove": "所选员工未分配该工序。"})
+        if preview:
+            continue
         for item in change["remove"]:
             existing[_pair(item)].delete()
         for item in change["add"]:

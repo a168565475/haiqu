@@ -34,7 +34,7 @@ class MaterialIssueFlowTests(MaterialFlowFixture, APITestCase):
         hardware_category, _ = ProductCategory.objects.get_or_create(
             category_name="五金", defaults={"item_type": "MATERIAL"})
         self.raw_hardware = RawMaterialInformation.objects.create(
-            material_number="S7-HARDWARE", item_type="MATERIAL", category=hardware_category,
+            item_type="MATERIAL", category=hardware_category,
             material_name="S7 测试铆钉", specification="M6", unit=hardware_unit)
         f.hardware.raw_values = {"source_inventory_material_id": str(self.raw_hardware.pk)}
         f.hardware.save(update_fields=["raw_values", "updated_at"])
@@ -454,7 +454,7 @@ class MaterialIssueFlowTests(MaterialFlowFixture, APITestCase):
     def test_mixed_issue_semi_shortage_rolls_back_pipe_and_quota(self):
         # 装配范围会校验全部辅料来源；建立包边带档案，不绕过来源完整性检查。
         category, _ = ProductCategory.objects.get_or_create(category_name='辅料', defaults={'item_type': 'MATERIAL'})
-        auxiliary = RawMaterialInformation.objects.create(material_number='S7-AUXILIARY', item_type='MATERIAL',
+        auxiliary = RawMaterialInformation.objects.create(item_type='MATERIAL',
             category=category, material_name='包边带', specification='25mm', unit=self.f.material_unit)
         self.f.auxiliary.raw_values = {**self.f.auxiliary.raw_values, 'source_inventory_material_id': str(auxiliary.pk)}
         self.f.auxiliary.save(update_fields=['raw_values', 'updated_at'])

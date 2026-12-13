@@ -61,9 +61,7 @@ class FabricDataApiTests(APITestCase):
         )
         self.assertEqual(created.status_code, 201, created.data)
         self.assertEqual(str(created.data["data"]["inventory_raw_material"]), str(inventory_material.pk))
-        self.assertEqual(
-            created.data["data"]["inventory_material_number"], inventory_material.material_number
-        )
+        self.assertNotIn("inventory_material_number", created.data["data"])
         material_id = created.data["data"]["id"]
 
         duplicate = self.client.post(

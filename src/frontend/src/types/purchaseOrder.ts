@@ -50,6 +50,7 @@ export interface PurchaseOrderProductionTaskOption {
   product_count: number
   remaining_product_count?: number
   combinable_product_count?: number
+  unstarted_purchase_groups?: { id: string; group_number: string }[]
   delivery_date: string
   status: string
   status_display: string
@@ -336,7 +337,16 @@ export interface PurchaseOrderListItem {
   updated_at: string
 }
 
+export interface PackagingPrintFile {
+  id: string
+  purchase_line_id: string
+  purchase_group_line_id: string
+  original_name: string
+  content_type: string
+}
+
 export interface PurchaseOrderDetail extends PurchaseOrderListItem {
+  print_files?: PackagingPrintFile[]
   lines: Array<PurchaseOrderSourceLine & PurchaseOrderLineInput & {
     id: string
     purchase_group_line_id?: string | null
@@ -479,6 +489,7 @@ export interface SupplierPurchaseSheetContent {
 }
 
 export interface SupplierPurchaseSheet {
+  print_files?: PackagingPrintFile[]
   id: string
   series_id: string
   purchase_order_id: string | null

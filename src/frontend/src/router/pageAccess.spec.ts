@@ -16,6 +16,15 @@ function followedReader(permissions: string[]): PageAccessReader {
 }
 
 describe('岗位菜单与独立页面权限', () => {
+  it('工作日志独立授权，不能由考勤、企微管理或报工获取', () => {
+    const menu = sidebarMenuItems.find(item => item.key === 'employee-management')!.children!
+      .find(item => item.key === 'work-journals')!
+    for (const permissions of [[], ['attendance.view_attendance', 'access_control.manage_wecom', 'workshop_reporting.view_workreport']]) {
+      expect(canOpenMenu(menu, reader(permissions))).toBe(false)
+      expect(canOpenPage('work-journals', reader(permissions))).toBe(false)
+    }
+    expect(canOpenPage('work-journals', reader(['wecom.view_workjournal']))).toBe(true)
+  })
   it('仓管按任职进入工作台，仅持有库存查看权的其他岗位不开放', () => {
     const auth = followedReader(['inventory.view_materialinbound'])
     expect(canOpenPage('warehouse-workbench', auth)).toBe(false)
@@ -81,6 +90,14 @@ describe('岗位菜单与独立页面权限', () => {
     expect(canOpenMenu(item, auth)).toBe(true)
     expect(canOpenPage('material-transfers', auth)).toBe(true)
   })
+  it.each(['outsourcing.view_outsourcingqualityreceipt', 'outsourcing.confirm_outsourcingqualityreceipt'])(
+    '外发检验权限 %s 可单独进入品质检验，无法进入采购入库', permission => {
+      const auth = reader([permission])
+      expect(canOpenPage('purchase-receipt-records', auth)).toBe(true)
+      expect(canOpenPage('purchase-inbounds', auth)).toBe(false)
+      expect(canOpenPage('purchase-receipt-records', followedReader([permission]))).toBe(false)
+    },
+  )
   it('采购保留自己的退货记录，但不显示仓库菜单或进入仓库退货页', () => {
     const auth = reader([
       'procurement.view_purchaseorder', 'procurement.add_purchaseorder', 'procurement.submit_purchaseorder',

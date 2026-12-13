@@ -193,13 +193,12 @@ function openEdit(row: Supplier): void {
 onMounted(() => {
   if (canView.value) void reloadAll()
 })
-function backToOrders(): void { void router.push({ name: 'purchase-orders' }) }
 onBeforeUnmount(() => { disposed = true; requestId++; optionsVersion++; statsVersion++ })
 </script>
 
 <template>
   <section class="supplier-page erp-glass-list" data-testid="supplier-list-page">
-    <div v-if="!canView" class="state-page"><h1>无权查看供应商</h1><p>请联系管理员开通“供应商查看”权限后重试。</p><ElButton :icon="ArrowLeft" @click="backToOrders">返回</ElButton></div>
+    <div v-if="!canView" class="state-page"><h1>无权查看供应商</h1><p>请联系管理员开通“供应商查看”权限后重试。</p><ElButton :icon="ArrowLeft" @click="router.push({ name: 'home' })">返回首页</ElButton></div>
     <template v-else>
     <section v-glass-spotlight class="erp-list-filter">
       <header class="page-heading erp-list-heading">
@@ -222,7 +221,7 @@ onBeforeUnmount(() => { disposed = true; requestId++; optionsVersion++; statsVer
 
       <div v-if="loadError" class="load-error" role="alert">{{ loadError }}</div>
       <div class="table-card erp-list-data">
-      <div class="table-heading erp-list-toolbar"><ElButton class="back-button erp-button-motion" :icon="ArrowLeft" @click="backToOrders">返回</ElButton><ElButton v-if="canAdd" type="primary" :icon="Plus" class="create-button erp-button-motion" @click="openCreate">新建供应商</ElButton><h2>供应商列表</h2><ElButton class="erp-button-motion" :icon="Refresh" :loading="loading || optionsLoading || statsLoading" @click="reloadAll">刷新</ElButton></div>
+      <div class="table-heading erp-list-toolbar"><ElButton v-if="canAdd" type="primary" :icon="Plus" class="create-button erp-button-motion" @click="openCreate">新建供应商</ElButton><h2>供应商列表</h2><ElButton class="erp-button-motion" :icon="Refresh" :loading="loading || optionsLoading || statsLoading" @click="reloadAll">刷新</ElButton></div>
       <div class="erp-list-table-frame">
         <div v-loading="loading" class="supplier-table-scroll erp-list-table-scroll" :aria-busy="loading" tabindex="0" aria-label="供应商列表表格">
           <table class="supplier-table erp-list-native-table">
@@ -252,7 +251,6 @@ onBeforeUnmount(() => { disposed = true; requestId++; optionsVersion++; statsVer
 <style scoped lang="scss">
 .page-heading { flex-wrap: wrap; }
 .total-count { color: var(--erp-color-text-secondary); white-space: nowrap; font-size: 12px; }
-.back-button { width: 90px; }
 .create-button { width: 140px; }
 .filters-row > .el-input { width: min(300px, 100%); flex: 1 1 250px; }
 .filters-row > .el-select { width: 160px; flex: 1 1 120px; }

@@ -24,7 +24,7 @@ it('从列表打开整单管材，展开查看各款已保存的余量，重新�
   preview.mockResolvedValue(saved)
   const wrapper = mount(BomListView, { attachTo: document.body, global: { plugins: [ElementPlus] } })
   async function open() {
-    await wrapper.get('button[aria-label="BOM-A 更多操作"]').trigger('click')
+    await wrapper.get('button[aria-label="BOM-A 选择操作"]').trigger('click')
     const entry = await vi.waitFor(() => {
       const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent?.includes('整单管材预览'))
       expect(item).toBeTruthy()

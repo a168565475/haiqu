@@ -126,7 +126,7 @@ def schedule_audit_snapshot(schedule):
     }
 
 
-def _validated_source(production_task_id, items, expected_revision="", allowed_statuses=None):
+def _validated_source(production_task_id, items, expected_revision="", allowed_statuses=None, *, all_boms=False):
     try:
         task = ProductionTask.objects.select_for_update(of=("self",)).select_related(
             "customer_account", "salesperson", "sales_order"
@@ -156,7 +156,7 @@ def _validated_source(production_task_id, items, expected_revision="", allowed_s
     )
     for bom in active_boms:
         latest_bom_by_line.setdefault(bom.product_line_id, bom)
-    required_lines = line_ids if settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED else all_line_map
+    required_lines = all_line_map if all_boms or not settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED else line_ids
     if any(pk not in latest_bom_by_line or latest_bom_by_line[pk].status != BomStatus.VERIFIED for pk in required_lines):
         if settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED:
             raise Conflict("所选产品的 BOM 必须已确认后才能排产。")
@@ -443,7 +443,7 @@ def update_schedule(*, schedule_id, validated_data, actor_employee, request):
 
 
 @transaction.atomic
-def void_schedule(*, schedule_id, reason, actor_employee, request):
+def void_schedule(*, schedule_id, reason, actor_employee, request, preview=False):
     schedule = ProductionSchedule.objects.select_for_update().get(pk=schedule_id)
     from apps.access_control.workshop_scopes import require_schedule_write
     require_schedule_write(request, 'production_scheduling.void_productionschedule', set(), schedule)
@@ -460,7 +460,6 @@ def void_schedule(*, schedule_id, reason, actor_employee, request):
     schedule.updated_by_employee = actor_employee
     schedule.updated_at = now
     schedule.full_clean()
-    schedule.save()
     task = ProductionTask.objects.select_for_update().get(pk=schedule.production_task_id)
     task_status_before = task.status
     if task.status == ProductionTaskStatus.IN_PRODUCTION:
@@ -469,6 +468,10 @@ def void_schedule(*, schedule_id, reason, actor_employee, request):
             object_type="PRODUCTION_TASK", object_id=task.pk, action="SCHEDULED", after_data__schedule_id=str(schedule.pk),
         ).values_list("before_data__status", flat=True).first()
         task.status = previous_status or ProductionTaskStatus.READY
+    if preview:
+        return schedule, task.status
+    schedule.save()
+    if task.status != task_status_before:
         task.save(update_fields=["status", "updated_at"])
     write_audit_log(
         object_type="PRODUCTION_SCHEDULE", object_id=schedule.pk, action="VOIDED", actor_employee=actor_employee,

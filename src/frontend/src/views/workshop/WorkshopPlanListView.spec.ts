@@ -45,7 +45,7 @@ async function createPlan(status: string | undefined) {
   } })
   wrappers.push(wrapper)
   await flushPromises()
-  await wrapper.findAll('button').find(button => button.text().includes('更多'))!.trigger('click')
+  await wrapper.findAll('button').find(button => button.text() === '选择')!.trigger('click')
   await flushPromises()
   return wrapper
 }

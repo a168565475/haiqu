@@ -62,11 +62,23 @@ const inboundIconTitles: Record<string, string> = {
       <path d="M8 7h8m-8 4h8" class="finance-statement-lines"/>
       <path d="m8 15 2 2 5-4" class="accent part finance-statement-lines" style="stroke:var(--icon-accent,var(--erp-menu-accent))"/>
     </g>
-    <g v-else-if="name === 'finance-purchase-payables'">
-      <title>采购应付</title>
+    <g v-else-if="name === 'finance-purchase-payables' || name === 'finance-outsource-payables'">
+      <title>{{ name === 'finance-purchase-payables' ? '采购应付' : '外发应付' }}</title>
       <path d="M5 3h10l4 4v14H5V3Z" class="finance-payable-body" style="fill:var(--icon-muted,var(--erp-menu-icon-muted))"/>
       <path d="M15 3v5h4M8 7h3" class="finance-payable-lines"/>
       <path d="m9 11 3 3 3-3m-3 3v5m-3-5h6m-6 3h6" class="accent part finance-payable-lines" style="stroke:var(--icon-accent,var(--erp-menu-accent))"/>
+    </g>
+    <g v-else-if="name === 'finance-supplier-ledger'">
+      <title>供应商往来明细</title>
+      <rect x="3" y="4" width="18" height="16" rx="2" style="fill:var(--icon-muted,var(--erp-menu-icon-muted))"/>
+      <path d="M3 9h18M9 9v11M9 14h12"/>
+      <path d="M12 7h5" class="accent part" style="stroke:var(--icon-accent,var(--erp-menu-accent))"/>
+    </g>
+    <g v-else-if="name === 'finance-supplier-payments'">
+      <title>供应商付款</title>
+      <rect x="3" y="4" width="18" height="16" rx="2" style="fill:var(--icon-muted,var(--erp-menu-icon-muted))"/>
+      <path d="M3 9h18M6 6.5h3"/>
+      <path d="M7 15h10m-3-3 3 3-3 3" class="accent part" style="stroke:var(--icon-accent,var(--erp-menu-accent))"/>
     </g>
     <g v-else-if="name === 'finance-receipts'">
       <title>收款确认单</title>
@@ -86,6 +98,13 @@ const inboundIconTitles: Record<string, string> = {
       <rect x="3" y="5" width="18" height="16" rx="2" style="fill:var(--icon-muted,#e7e9e4)" />
       <path d="M7 3v4m10-4v4M3 10h18" />
       <path class="accent part" d="m8 15 3 3 5-5" style="stroke:var(--icon-accent,#c84e28)" />
+    </g>
+
+    <g v-else-if="name === 'work-journals'">
+      <title>工作日志</title>
+      <rect x="4" y="3" width="16" height="18" rx="2" style="fill:var(--icon-muted,var(--erp-menu-icon-muted))" />
+      <path d="M8 3v18M2.5 8h3m-3 8h3" />
+      <path class="accent part" d="M11 8h6m-6 4h6m-6 4h4" style="stroke:var(--icon-accent,var(--erp-menu-accent))" />
     </g>
 
     <g v-else-if="name === 'manager-workbench'">
@@ -311,6 +330,13 @@ const inboundIconTitles: Record<string, string> = {
       <g style="fill:var(--icon-muted,#e7e9e4)"><path d="m8 4 4-2 4 2v4l-4 2-4-2Z"/><circle cx="4" cy="19" r="2.5"/><circle cx="20" cy="19" r="2.5"/></g>
       <path d="m8 4 4 2 4-2M12 6v4"/>
       <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-accent,#c84e28)"><circle cx="12" cy="19" r="2.5"/></g>
+    </g>
+
+    <g v-else-if="name === 'suppliers'">
+      <title>供应商</title>
+      <path d="M4 10h16v11H4Z" style="fill:var(--icon-muted,#e7e9e4)" />
+      <path d="m3 10 2-6h14l2 6H3Z" class="accent part" style="stroke:var(--icon-accent,var(--erp-menu-accent))" />
+      <path d="M7 21v-7h5v7m3-7h2" />
     </g>
 
     <g v-else-if="name === 'packaging-purchases'">

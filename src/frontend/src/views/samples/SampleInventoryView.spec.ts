@@ -143,8 +143,8 @@ describe('SampleInventoryView', () => {
       params: { receiptId: 'receipt-1' },
     })
 
-    expect(wrapper.findAll('.el-table__body-wrapper .el-table__row').at(0)?.findAll('td').at(-1)?.text()).toBe('更多')
-    await wrapper.findAll('button').find(item => item.text() === '更多')!.trigger('click')
+    expect(wrapper.findAll('.el-table__body-wrapper .el-table__row').at(0)?.findAll('td').at(-1)?.text()).toBe('选择')
+    await wrapper.findAll('button').find(item => item.text() === '选择')!.trigger('click')
     await flushPromises()
     const menuItems = wrapper.findAllComponents({ name: 'ElDropdownItem' })
     expect(menuItems.map(item => item.text())).toEqual(['查看', '删除'])
@@ -159,7 +159,7 @@ describe('SampleInventoryView', () => {
     const wrapper = await render()
     expect(wrapper.findAll('.heading-actions button').every(item => item.attributes('disabled') !== undefined)).toBe(true)
     expect(wrapper.find('.inventory-tabs').exists()).toBe(false)
-    await wrapper.findAll('button').find(item => item.text() === '更多')!.trigger('click')
+    await wrapper.findAll('button').find(item => item.text() === '选择')!.trigger('click')
     await flushPromises()
     expect(wrapper.findAllComponents({ name: 'ElDropdownItem' }).map(item => item.text())).toEqual(['查看'])
     expect(wrapper.findComponent({ name: 'SampleInventoryReceiptDialog' }).exists()).toBe(false)
@@ -222,7 +222,7 @@ describe('SampleInventoryView', () => {
     let cancel!: (reason: string) => void
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockImplementation(() => new Promise((_, reject) => { cancel = reject }))
     const wrapper = await render(['samples.delete_sampleinventoryreceipt'])
-    await wrapper.findAll('button').find(item => item.text() === '更多')!.trigger('click')
+    await wrapper.findAll('button').find(item => item.text() === '选择')!.trigger('click')
     await flushPromises()
     const button = wrapper.findAllComponents({ name: 'ElDropdownItem' }).find(item => item.text() === '删除')!
     await button.get('[role="menuitem"]').trigger('click'); await button.get('[role="menuitem"]').trigger('click')

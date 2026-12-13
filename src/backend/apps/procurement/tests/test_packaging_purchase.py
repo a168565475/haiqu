@@ -1,8 +1,12 @@
 from datetime import timedelta
 from decimal import Decimal
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from django.contrib.auth.models import Group, Permission
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
@@ -10,14 +14,15 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from apps.access_control.models import RoleActionGrant
+from apps.audit.models import AuditLog
 from apps.boms.models import BomLine, BomSection, BomSectionType, BomStatus
 from apps.material_catalog.models import MaterialCatalog
 from apps.organizations.models import EmployeeRoleAssignment, RoleProfile
 
 from ..external_supply import sync_external_supply
-from ..multi_bom_sources import merge_purchase_snapshots
 from ..tracking_selectors import coverage_rows
 from ..models import PurchaseGroup, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, Supplier, SupplierCategory, SupplierPurchaseSheet
+from ..purchase_sheet_services import active_purchase_sheet_template_versions, recommended_purchase_sheet_template
 from . import test_purchase_order_api as fixtures
 
 
@@ -165,6 +170,9 @@ class PackagingPurchaseTests(APITestCase):
         second_bom.order_quantity = 999
         second_bom.save()
         self.assertEqual([row["bom_id"] for row in sources()], [str(old_bom.pk)])
+        unavailable = self.client.get(PACKAGING + "sources/").data["unavailable_products"]
+        self.assertTrue(any(item["product_line_number"] == 2 and str(item["production_task_id"]) == str(task.pk)
+                            and "数量" in item["reason"] for item in unavailable))
         second_bom.order_quantity = second.quantity
         second_bom.save()
         self.assertEqual({row["bom_id"] for row in sources()}, {str(old_bom.pk), str(second_bom.pk)})
@@ -174,7 +182,7 @@ class PackagingPurchaseTests(APITestCase):
         self.assertIn(first["id"], [row["id"] for row in groups])
         self.assertEqual(prepare(), groups)
 
-    def test_multi_product_group_keeps_equal_packaging_materials_separately_attributable(self):
+    def test_multi_product_group_sums_individual_cartons_and_retains_sources_on_external_supply(self):
         self.grant_packaging()
         task = self.tasks[0]
         second = self.make_product_line(task, line_number=2, quantity=800)
@@ -188,22 +196,26 @@ class PackagingPurchaseTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         group, = response.data["data"]
         cartons = [line for line in group["progress"]["lines"] if line["source_snapshot"]["part_name_snapshot"] == "纸箱"]
-        self.assertEqual({row["product_line_id_snapshot"] for row in cartons},
-                         {str(item.pk) for item in task.products.all()})
-        original, = [row for row in cartons if row["product_line_id_snapshot"] != str(second.pk)]
-        line = BomLine.objects.select_related("section__bom").get(pk=original["source_bom_line_id_snapshot"])
+        original, = cartons
+        contributions = original["source_snapshot"]["source_contributions"]
+        self.assertEqual({r["product_line_id"] for r in contributions}, {str(item.pk) for item in task.products.all()})
+        self.assertEqual(Decimal(original["required_quantity"]), sum(Decimal(r["required_quantity"]) for r in contributions))
+        self.assertTrue(original["packaging_material_key"])
+        first = next(r for r in contributions if r["product_line_id"] != str(second.pk))
+        line = BomLine.objects.select_related("section__bom").get(pk=first["bom_line_id"])
         line.raw_values = {**line.raw_values, "purchase_required": False}
         line.save()
         sync_external_supply(line.section.bom, [line], actor_employee=self.employee, request=None)
         updated = self.client.get(PACKAGING + group["id"] + "/").data["data"]["progress"]
-        self.assertEqual(updated["external_supply_line_ids"], [original["id"]])
+        self.assertNotIn(original["id"], updated["external_supply_line_ids"])
+        second_carton = next(row for row in updated["lines"] if row["id"] == original["id"])
+        self.assertEqual(Decimal(second_carton["required_quantity"]), second.quantity)
 
         catalog = MaterialCatalog.objects.create(category_key="PACKAGING", template_key="CARTON", name="分产品实际纸箱")
         catalog.attribute_values.create(scope="BASE", field_key="size", value="45x35x20")
         catalog.allowed_units.create(scope="BASE", unit=self.inventory_material.unit)
         query = {"group_ids": [group["id"]], "batch_session_id": str(uuid4())}
         page = self.client.get(PACKAGING + "batch-page/", query)
-        second_carton, = [row for row in cartons if row["product_line_id_snapshot"] == str(second.pk)]
         changed = self.client.post(PACKAGING + "requirements/", {
             **query, "group_id": group["id"], "product_line_id": str(second.pk), "line_id": second_carton["id"],
             "operation": "adjust", "keep_quantity": "20", "material_catalog_id": str(catalog.pk),
@@ -238,15 +250,7 @@ class PackagingPurchaseTests(APITestCase):
         page = self.client.post(PACKAGING + "prepare/", {"sources": sources, "batch_session_id": str(uuid4())}, format="json")
         self.assertEqual(page.status_code, 200, page.data)
         group = PurchaseGroup.objects.get(pk=page.data["data"][0]["id"])
-        legacy = {}
-        for name in ["纸箱", "塑料袋"]:
-            first, second = list(group.lines.filter(source_snapshot__part_name_snapshot=name).order_by("line_number"))
-            original = [line.source_snapshot["source_contributions"][0]["source_snapshot"] for line in (first, second)]
-            first.source_snapshot = merge_purchase_snapshots(original)
-            first.required_quantity = first.source_snapshot["required_quantity"]
-            second.delete()
-            first.save()
-            legacy[name] = first
+        legacy = {name: group.lines.get(source_snapshot__part_name_snapshot=name) for name in ("纸箱", "塑料袋")}
         query = {"group_ids": [str(group.pk)], "batch_session_id": str(uuid4())}
         page = self.client.get(PACKAGING + "batch-page/", query)
         saved = self.client.post(PACKAGING + "save-page/", {**query, "batch": {
@@ -275,6 +279,106 @@ class PackagingPurchaseTests(APITestCase):
         row = next(r for r in closed.data["data"][0]["progress"]["lines"] if r["id"] == str(carton.pk))
         self.assertEqual((row["planned_purchase_quantity"], row["remaining_purchase_quantity"]), ("1.0000", "0.0000"))
 
+    @override_settings(FILE_VIRUS_SCAN_ENABLED=False)
+    def test_print_attachments_follow_actual_lines_and_rollback_with_purchase(self):
+        from apps.files.models import BusinessFile
+        from ..models import PackagingPrintAttachment
+
+        media = Path(self.enterContext(TemporaryDirectory(prefix="packaging-print-test-")))
+        self.enterContext(override_settings(MEDIA_ROOT=media))
+        self.grant_packaging()
+        group = self.prepare()[0]
+        query = {"group_ids": [group["id"]], "batch_session_id": str(uuid4())}
+        page = self.client.get(PACKAGING + "batch-page/", query)
+        line_id = group["progress"]["lines"][0]["id"]
+        row = {"purchase_group_line_id": line_id, "actual_purchase_quantity": "3", "unit_price": "1",
+               "supplier_id": str(self.supplier.pk), "delivery_date": timezone.localdate().isoformat()}
+        batch = {"batch_type": "NORMAL", "request_id": str(uuid4()), "currency_id": str(self.cny.pk), "lines": [row]}
+
+        def save(pdf):
+            return self.client.post(PACKAGING + "save-page/", {
+                "payload": json.dumps({**query, "batch": batch}),
+                "print_" + line_id: [SimpleUploadedFile("mark.png", b"\x89PNG\r\n\x1a\n sample"),
+                                     SimpleUploadedFile("print.pdf", pdf)],
+            }, format="multipart", HTTP_IF_MATCH=page["ETag"])
+
+        self.assertEqual(save(b"wrong signature").status_code, 400)
+        self.assertFalse(PackagingPrintAttachment.objects.exists())
+        self.assertFalse(BusinessFile.objects.filter(storage_key__startswith="procurement/packaging-print/").exists())
+        self.assertFalse(any(path.is_file() for path in media.rglob("*")))
+        self.assertFalse(PurchaseOrder.objects.filter(batch_session_id=query["batch_session_id"]).exists())
+        saved = save(b"%PDF-1.5 sample")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual(save(b"%PDF-1.5 sample").status_code, 200)
+        self.assertEqual(save(b"%PDF-1.5 changed").status_code, 409)
+        self.assertEqual(PackagingPrintAttachment.objects.count(), 2)
+        files_on_disk = {path.relative_to(media).as_posix() for path in media.rglob("*") if path.is_file()}
+        self.assertSetEqual(files_on_disk, set(PackagingPrintAttachment.objects.values_list("business_file__storage_key", flat=True)))
+        actual = PurchaseOrderLine.objects.get(purchase_order__batch_session_id=query["batch_session_id"])
+        resumed = self.client.get(PACKAGING + "batch-page/", query).data["data"][0]
+        files = resumed["batches"][0]["print_files"]
+        self.assertEqual({f["purchase_line_id"] for f in files}, {str(actual.pk)})
+        self.assertEqual({f["original_name"] for f in files}, {"mark.png", "print.pdf"})
+        url = PACKAGING + "print-files/" + files[0]["id"] + "/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(b"".join(response.streaming_content))
+        confirmed = self.client.post(PACKAGING + "confirm-page/", query, format="json", HTTP_IF_MATCH=saved["ETag"])
+        self.assertEqual(confirmed.status_code, 200, confirmed.data)
+        self.assertEqual(confirmed.data["data"][0]["batches"][0]["print_files"], files)
+        sheets = self.client.get("/api/v1/supplier-purchase-sheets/", {
+            "purchase_scope": "PACKAGING", "batch_session_id": query["batch_session_id"],
+        })
+        self.assertEqual(sheets.status_code, 200, sheets.data)
+        self.assertEqual(sheets.json()["data"][0]["print_files"], files)
+        warehouse_url = "/api/v1/material-inventory/print-files/" + files[0]["id"] + "/"
+        self.assertEqual(self.client.get(warehouse_url).status_code, 403)
+        actual.purchase_order.production_task.followers.remove(self.employee)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    @override_settings(FILE_VIRUS_SCAN_ENABLED=False)
+    def test_attachment_failure_across_lines_and_deletion_release_only_owned_files(self):
+        from apps.files.models import BusinessFile
+        from ..models import PackagingPrintAttachment
+
+        media = Path(self.enterContext(TemporaryDirectory(prefix="packaging-print-test-")))
+        self.enterContext(override_settings(MEDIA_ROOT=media))
+        self.grant_packaging()
+        group = self.prepare()[0]
+        query = {"group_ids": [group["id"]], "batch_session_id": str(uuid4())}
+        page = self.client.get(PACKAGING + "batch-page/", query)
+        first, second = [line["id"] for line in group["progress"]["lines"]][:2]
+        batch = {"batch_type": "NORMAL", "request_id": str(uuid4()), "currency_id": str(self.cny.pk),
+            "lines": [{"purchase_group_line_id": pk, "actual_purchase_quantity": "2", "unit_price": "1",
+                "supplier_id": str(self.supplier.pk), "delivery_date": timezone.localdate().isoformat()} for pk in (first, second)]}
+
+        def save(pdf):
+            return self.client.post(PACKAGING + "save-page/", {
+                "payload": json.dumps({**query, "batch": batch}),
+                "print_" + first: SimpleUploadedFile("mark.png", b"\x89PNG\r\n\x1a\n sample"),
+                "print_" + second: SimpleUploadedFile("design.pdf", pdf),
+            }, format="multipart", HTTP_IF_MATCH=page["ETag"])
+
+        (media / "existing.pdf").write_bytes(b"%PDF existing")
+        existing = BusinessFile.objects.create(storage_key="existing.pdf", original_name="existing.pdf", size_bytes=13,
+            content_type="application/pdf", scan_status="CLEAN")
+        self.assertEqual(save(b"invalid second file").status_code, 400)
+        self.assertFalse(PurchaseOrder.objects.filter(batch_session_id=query["batch_session_id"]).exists())
+        self.assertEqual([p.name for p in media.rglob("*") if p.is_file()], ["existing.pdf"])
+        saved = save(b"%PDF-1.4 shared")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        shared, owned = [PackagingPrintAttachment.objects.select_related("business_file", "purchase_line").get(
+            purchase_line__purchase_group_line_id=pk) for pk in (first, second)]
+        BomLine.objects.first().images.create(position=1, business_file=shared.business_file)
+        with self.captureOnCommitCallbacks(execute=True):
+            PurchaseOrderLine.objects.filter(pk__in=[owned.purchase_line_id, shared.purchase_line_id]).delete()
+        self.assertFalse(PackagingPrintAttachment.objects.exists())
+        self.assertFalse(BusinessFile.objects.filter(pk=owned.business_file_id).exists())
+        self.assertFalse((media / owned.business_file.storage_key).exists())
+        for file in (shared.business_file, existing):
+            self.assertTrue(BusinessFile.objects.filter(pk=file.pk).exists())
+            self.assertTrue((media / file.storage_key).is_file())
+
     def test_cross_task_drafts_resume_and_confirm_atomically(self):
         self.grant_packaging()
         groups = self.prepare()
@@ -293,6 +397,9 @@ class PackagingPurchaseTests(APITestCase):
                                  HTTP_IF_MATCH=page["ETag"])
         self.assertEqual(saved.status_code, 200, saved.data)
         self.assertEqual(PurchaseOrder.objects.filter(status=PurchaseOrderStatus.DRAFT).count(), 2)
+        options = self.client.get(PACKAGING + "options/").data["data"]
+        self.assertEqual(options["unstarted_purchase_groups"], [])
+        self.assertEqual({row["id"] for row in options["partially_filled_purchase_groups"]}, set(query["group_ids"]))
         self.assertFalse(SupplierPurchaseSheet.objects.exists())
         resumed = self.client.get(PACKAGING + "batch-page/", query)
         self.assertEqual(resumed["ETag"], saved["ETag"])
@@ -314,17 +421,64 @@ class PackagingPurchaseTests(APITestCase):
         last_lines.update(delivery_date=delivery_date)
         confirmed = self.client.post(PACKAGING + "confirm-page/", query, format="json", HTTP_IF_MATCH=resumed["ETag"])
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
-        self.assertEqual(PurchaseOrder.objects.filter(status=PurchaseOrderStatus.SUBMITTED).count(), 2)
+        self.assertEqual(PurchaseOrder.objects.filter(status=PurchaseOrderStatus.PURCHASING).count(), 2)
         for group, quantity in zip(groups, [500, 800]):
             order = PurchaseOrder.objects.get(purchase_group_id=group["id"])
             self.assertEqual(order.lines.get().actual_purchase_quantity, quantity)
-            self.assertEqual(order.supplier_purchase_sheets.count(), 1)
+            sheet = order.supplier_purchase_sheets.get()
+            self.assertEqual(sheet.status, "PUBLISHED")
+            self.assertEqual(sheet.published_by_employee_id, self.employee.pk)
+            self.assertIsNotNone(sheet.published_at)
+        replay = self.client.post(PACKAGING + "confirm-page/", query, format="json", HTTP_IF_MATCH=resumed["ETag"])
+        self.assertEqual(replay.status_code, 200, replay.data)
+        self.assertEqual(AuditLog.objects.filter(object_type="SUPPLIER_PURCHASE_SHEET", action="PUBLISHED").count(), 2)
         sheets = self.client.get("/api/v1/supplier-purchase-sheets/", {
             "purchase_scope": "PACKAGING", "batch_session_id": query["batch_session_id"],
         })
         self.assertEqual(sheets.status_code, 200, sheets.data)
         self.assertEqual(len(sheets.data["data"]), 2)
         self.assertTrue(all(row["purchase_scope"] == "PACKAGING" for row in sheets.data["data"]))
+
+    def test_publish_failure_rolls_back_and_manual_contract_can_be_published_later(self):
+        self.grant_packaging()
+        group = self.prepare()[0]
+        query = {"group_ids": [group["id"]], "batch_session_id": str(uuid4())}
+        page = self.client.get(PACKAGING + "batch-page/", query)
+        line = {"purchase_group_line_id": group["progress"]["lines"][0]["id"], "actual_purchase_quantity": "1",
+                "unit_price": "2", "supplier_id": str(self.supplier.pk), "delivery_date": timezone.localdate().isoformat()}
+        batch = {"batch_type": "NORMAL", "request_id": str(uuid4()), "currency_id": str(self.cny.pk), "lines": [line]}
+        payload = {**query, "batch": batch}
+        versions = active_purchase_sheet_template_versions()
+        template = recommended_purchase_sheet_template(versions, self.supplier.supplier_categories) or versions[0]
+        original = template.content_config
+        template.content_config = {**original, "buyer": {"name": ""}}
+        template.save(update_fields=["content_config"])
+        failed = self.client.post(PACKAGING + "confirm-page/", payload, format="json", HTTP_IF_MATCH=page["ETag"])
+        self.assertEqual(failed.status_code, 400, failed.data)
+        self.assertIn("甲方", str(failed.data))
+        self.assertFalse(PurchaseOrder.objects.filter(batch_session_id=query["batch_session_id"]).exists())
+        self.assertFalse(SupplierPurchaseSheet.objects.exists())
+
+        template.content_config = original
+        template.save(update_fields=["content_config"])
+        manual = self.client.post(PACKAGING + "confirm-page/", {**payload, "publish_sheets": False},
+                                  format="json", HTTP_IF_MATCH=page["ETag"])
+        self.assertEqual(manual.status_code, 200, manual.data)
+        order = PurchaseOrder.objects.get(batch_session_id=query["batch_session_id"])
+        sheet = order.supplier_purchase_sheets.get()
+        self.assertEqual(order.status, PurchaseOrderStatus.SUBMITTED)
+        self.assertEqual(sheet.status, "DRAFT")
+        retry = self.client.post(PACKAGING + "confirm-page/", payload, format="json", HTTP_IF_MATCH=page["ETag"])
+        self.assertEqual(retry.status_code, 200, retry.data)
+        sheet.refresh_from_db()
+        self.assertEqual(sheet.status, "DRAFT")
+        published = self.client.post("/api/v1/supplier-purchase-sheets/batch-publish/?purchase_scope=PACKAGING",
+                                     {"ids": [str(sheet.pk)]}, format="json")
+        self.assertEqual(published.status_code, 200, published.data)
+        order.refresh_from_db()
+        sheet.refresh_from_db()
+        self.assertEqual(sheet.status, "PUBLISHED")
+        self.assertEqual(order.status, PurchaseOrderStatus.PURCHASING)
 
     def test_packaging_supplier_options_and_writes_exclude_other_categories(self):
         other = Supplier.objects.create(

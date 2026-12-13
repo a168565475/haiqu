@@ -33,6 +33,7 @@ const permissionMenus: Record<string, string> = {
   'access_control.confirm_purchasereturn': 'procurement-management',
   'access_control.complete_purchasereturn': 'procurement-management',
   'access_control.manage_accounts': 'employee-management',
+  'wecom.view_workjournal': 'employee-management',
 }
 
 export function permissionMenu(entry: CatalogEntry): string {

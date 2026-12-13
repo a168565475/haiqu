@@ -809,7 +809,7 @@ onBeforeUnmount(() => {
               <el-table-column label="库存原料" min-width="320" show-overflow-tooltip>
                 <template #default="scope">
                   <span v-if="scope.row.inventory_raw_material">
-                    {{ scope.row.inventory_material_number }}｜{{ scope.row.inventory_material_name }}（{{ scope.row.inventory_material_unit }}）
+                    {{ scope.row.inventory_material_name }}（{{ scope.row.inventory_material_unit }}）
                   </span>
                   <span v-else class="mapping-missing">未关联，领料时将阻断</span>
                 </template>
@@ -835,7 +835,7 @@ onBeforeUnmount(() => {
               <el-table-column label="库存原料" min-width="320" show-overflow-tooltip>
                 <template #default="scope">
                   <span v-if="scope.row.inventory_raw_material">
-                    {{ scope.row.inventory_material_number }}｜{{ scope.row.inventory_material_name }}（{{ scope.row.inventory_material_unit }}）
+                    {{ scope.row.inventory_material_name }}（{{ scope.row.inventory_material_unit }}）
                   </span>
                   <span v-else class="mapping-missing">未关联，领料时将阻断</span>
                 </template>
@@ -957,7 +957,7 @@ onBeforeUnmount(() => {
                 <el-option
                   v-for="item in inventoryRawMaterials"
                   :key="item.id"
-                  :label="`${item.material_number}｜${item.material_name}｜${item.specification}（${item.unit_name}）`"
+                  :label="`${item.material_name}｜${item.specification}（${item.unit_name}）`"
                   :value="item.id"
                 />
               </el-select>
@@ -1014,7 +1014,7 @@ onBeforeUnmount(() => {
                 <el-option
                   v-for="item in inventoryRawMaterials"
                   :key="item.id"
-                  :label="`${item.material_number}｜${item.material_name}｜${item.specification}（${item.unit_name}）`"
+                  :label="`${item.material_name}｜${item.specification}（${item.unit_name}）`"
                   :value="item.id"
                 />
               </el-select>

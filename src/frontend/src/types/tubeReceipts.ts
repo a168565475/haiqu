@@ -1,3 +1,4 @@
+import type { OutsourcingQualityStatus } from './outsourcingQuality'
 import type { CuttingAttributes, TubeOrderDetail, TubeSourceKind } from './tubeOutsourcing'
 
 export interface TubeReceiptCandidate {
@@ -18,6 +19,7 @@ export interface TubeReceiptLine extends CuttingAttributes {
 }
 export interface TubeReceipt {
   category?: 'tube' | 'cutting'; output_unit?: '支' | '套'; craft_id?: string; craft_name?: string
+  quality_status?: OutsourcingQualityStatus
   id: string; receipt_number: string; order_id: string; order_number: string; status: 'COMPLETED'
   source_kind: TubeSourceKind; source_label: string; client_request_id: string
   receipt_date: string; warehouse_id: string | null; warehouse_name: string; confirmed_at: string

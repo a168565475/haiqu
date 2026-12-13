@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { DropdownInstance } from 'element-plus'
@@ -123,7 +124,7 @@ defineExpose({ confirmLeave })
         <el-table-column prop="cash_amount" label="实际到账（元）" min-width="190" align="right"/><el-table-column prop="settled_amount" label="本单核销（元）" min-width="190" align="right"/><el-table-column prop="discount_amount" label="折让（元）" min-width="190" align="right"/>
         <el-table-column label="状态" width="90"><template #default="{ row }">{{ row.status === 'ACTIVE' ? '有效' : '已作废' }}</template></el-table-column>
         <el-table-column label="收款人" min-width="160"><template #default="{ row }">{{ row.operator.name || '—' }}</template></el-table-column>
-        <el-table-column label="操作" width="100"><template #default="{ row }"><el-dropdown :ref="(el: unknown) => { if (el) menus.set(row.id, el as DropdownInstance); else menus.delete(row.id) }" trigger="click" popper-class="finance-receipt-popper" @command="command($event, row)" @visible-change="menuVisibility($event, row.id)"><el-button link :data-history-menu="row.id" :disabled="!!deleting" @keydown.esc.stop.prevent="closeMenu(row.id)">更多<svg viewBox="0 0 12 12" aria-hidden="true" class="more-arrow"><path d="m3 4 3 3 3-3"/></svg></el-button><template #dropdown><el-dropdown-menu @keydown.esc.stop.prevent="closeMenu(row.id)"><el-dropdown-item command="detail">详情</el-dropdown-item><el-dropdown-item v-if="can('delete') && row.status === 'VOID'" command="delete" divided :disabled="!row.can_delete || !!deleting" :title="row.delete_block_reason || ''"><span class="danger-action">彻底删除</span></el-dropdown-item></el-dropdown-menu></template></el-dropdown></template></el-table-column>
+        <el-table-column label="操作" width="100"><template #default="{ row }"><el-dropdown :ref="(el: unknown) => { if (el) menus.set(row.id, el as DropdownInstance); else menus.delete(row.id) }" trigger="click" popper-class="finance-receipt-popper" @command="command($event, row)" @visible-change="menuVisibility($event, row.id)"><ActionSelectButton :data-history-menu="row.id" :disabled="!!deleting" @keydown.esc.stop.prevent="closeMenu(row.id)" /><template #dropdown><el-dropdown-menu @keydown.esc.stop.prevent="closeMenu(row.id)"><el-dropdown-item command="detail">详情</el-dropdown-item><el-dropdown-item v-if="can('delete') && row.status === 'VOID'" command="delete" divided :disabled="!row.can_delete || !!deleting" :title="row.delete_block_reason || ''"><span class="danger-action">彻底删除</span></el-dropdown-item></el-dropdown-menu></template></el-dropdown></template></el-table-column>
         <template #empty>{{ loading ? '正在读取收款历史…' : error ? '收款历史尚未成功加载' : '尚无收款记录' }}</template>
       </el-table></div></div>
       <div class="history-footer"><span>含有效及作废记录；作废记录不计入当前余额。</span><el-pagination v-if="total > 20" v-model:current-page="page" :total="total" :page-size="20" layout="prev, pager, next" @current-change="load"/></div>
@@ -136,6 +137,6 @@ defineExpose({ confirmLeave })
   </AppWindowDialog>
 </template>
 <style scoped lang="scss">
-.more-arrow{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.5;margin-left:4px}.danger-action{color:var(--el-color-danger)}
+.danger-action{color:var(--el-color-danger)}
 .statement-receipts{border-top:1px solid var(--erp-color-border);padding-top:20px;min-width:0}.history-heading,.history-actions,.history-footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.history-heading{justify-content:space-between;margin-bottom:12px}.history-heading h3{margin:0;font-size:15px;line-height:22px}.history-actions .el-button+.el-button{margin-left:0}.history-footer{justify-content:space-between;margin-top:12px;font-size:12px;line-height:20px;color:var(--erp-color-text-secondary)}.statement-receipts .erp-list-table-frame{flex:none}.history-detail{min-height:100px}.statement-receipts :deep(.cell){font-variant-numeric:tabular-nums}
 </style>

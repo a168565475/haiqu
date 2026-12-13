@@ -3,7 +3,6 @@ import type { PageMeta } from './referenceData'
 export type RawMaterialItemType = 'MATERIAL' | 'SEMI_FINISHED'
 export type RawMaterialBoxShape = 'HALF_COVER' | 'FULL_COVER' | 'LID_AND_BASE' | 'DISPLAY_BOX' | 'OTHER'
 export type RawMaterialOrderingField =
-  | 'material_number'
   | 'item_type'
   | 'category_name'
   | 'material_name'
@@ -18,7 +17,6 @@ export type RawMaterialOrdering = RawMaterialOrderingField | `-${RawMaterialOrde
 
 export interface RawMaterialInformation {
   id: string
-  material_number: string
   item_type: RawMaterialItemType
   item_type_label: string
   category: string
@@ -54,7 +52,6 @@ export interface RawMaterialInformation {
 }
 
 export interface RawMaterialInput {
-  material_number: string
   item_type: RawMaterialItemType
   category: string
   material_name: string

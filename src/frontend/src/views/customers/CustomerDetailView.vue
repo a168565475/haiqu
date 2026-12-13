@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { AxiosError } from 'axios'
@@ -1129,7 +1130,7 @@ onBeforeUnmount(() => {
             <ElButton class="erp-button-motion" :disabled="!canTask" @click="taskCreateVisible = true">新建任务</ElButton>
             <ElButton class="erp-button-motion" :disabled="!canChange" @click="openCustomerEdit">编辑客户</ElButton>
             <ElDropdown trigger="click" @command="handleHeaderMore">
-              <ElButton class="customer-overview-more erp-button-motion">更多&nbsp;⌄</ElButton>
+              <ActionSelectButton />
               <template #dropdown>
                 <ElDropdownMenu>
                   <ElDropdownItem v-if="canChange" command="edit">编辑资料</ElDropdownItem>
@@ -1170,7 +1171,7 @@ onBeforeUnmount(() => {
             <ElButton @click="openNewInquiry">新建询盘</ElButton>
             <ElButton v-if="canTask" class="customer-task-header-button" @click="taskCreateVisible = true">新建任务</ElButton>
             <ElDropdown trigger="click" @command="handleHeaderMore">
-              <ElButton>更多</ElButton>
+              <ActionSelectButton />
               <template #dropdown>
                 <ElDropdownMenu>
                   <ElDropdownItem v-if="canChange" command="edit">编辑资料</ElDropdownItem>

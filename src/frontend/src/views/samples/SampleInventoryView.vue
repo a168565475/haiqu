@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AxiosError } from 'axios'
@@ -314,7 +315,7 @@ onMounted(() => {
         <ElTableColumn label="操作" width="110" align="center" fixed="right">
           <template #default="{ row }">
             <ElDropdown trigger="click">
-              <ElButton link :disabled="deletingReceiptIds.has(row.receipt_id)">更多</ElButton>
+              <ActionSelectButton :disabled="deletingReceiptIds.has(row.receipt_id)" />
               <template #dropdown>
                 <ElDropdownMenu>
                   <ElDropdownItem :disabled="deletingReceiptIds.has(row.receipt_id)" @click="openReceiptDetail(row.receipt_id)">查看</ElDropdownItem>

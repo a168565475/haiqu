@@ -33,7 +33,7 @@ const submitted = ref<{ payload: ReturnRegistration; etag: string }>()
 const locked = computed(() => saving.value || Boolean(submitted.value))
 const availableSources = computed(() => sources.value.filter(row => (decimalUnits(row.available_quantity) ?? 0n) > 0n))
 const candidates = computed(() => availableSources.value.filter(row => row.section_code === section.value
-  && [row.material_name, row.material_number, row.part_name, row.specification, row.color, row.issue_number, row.zone_name, row.product_name]
+  && [row.material_name, row.material_number, row.part_name, row.specification, row.color, row.issue_number, row.zone_name, row.workshop_name, row.product_name]
     .join(' ').includes(keyword.value.trim())))
 const allChecked = computed(() => candidates.value.length > 0 && candidates.value.every(row => checked.value.has(row.source_id)))
 let taskQuery = 0
@@ -166,7 +166,7 @@ onMounted(() => searchTasks())
       <header class="mi-section-title"><h2>退料明细</h2><ElButton :disabled="!taskId || !etag || locked" @click="openPicker">＋ 添加退料材料</ElButton></header>
       <div @keydown.down="focusTableInputBelow">
         <ElTable :data="lines" class="erp-table-editor" row-key="source_id" border :empty-text="taskId ? '请选择本次退料的材料或半成品' : '请先选择生产任务单'">
-          <ReturnSourceColumns quantities show-section :show-processing="lines.some(line => line.line_type === 'SEMI')" />
+          <ReturnSourceColumns :has-number="lines.some(line => line.material_number)" quantities show-section :show-processing="lines.some(line => line.line_type === 'SEMI')" />
           <ElTableColumn label="本次退料数量" width="138" fixed="right" align="center"><template #default="{ row }">
             <ElInput v-model="row.quantity" class="quantity-input" :inputmode="row.integer_required ? 'numeric' : 'decimal'" :disabled="locked" :aria-label="`${row.material_name}本次退料数量`" />
           </template></ElTableColumn>
@@ -185,7 +185,7 @@ onMounted(() => searchTasks())
       <div class="selector-content">
       <div class="selector-filters">
         <ElSelect v-model="section" aria-label="材料分区"><ElOption v-for="(label, code) in returnSections" :key="code" :value="code" :label="label" /></ElSelect>
-        <ElInput v-model="keyword" clearable placeholder="搜索品名、规格、颜色或原领料单号" aria-label="搜索可退材料" />
+        <ElInput v-model="keyword" clearable placeholder="搜索规格、领料车间或原领料单号" aria-label="搜索可退材料" />
       </div>
       <ElTable :data="candidates" class="candidate-table" row-key="source_id" max-height="540" border empty-text="当前分区没有符合条件的可退材料"
         :row-class-name="({ row }: { row: ReturnSource }) => checked.has(row.source_id) ? 'is-picked' : ''"
@@ -194,7 +194,7 @@ onMounted(() => searchTasks())
           <template #header><ElCheckbox :model-value="allChecked" aria-label="全选当前分区材料" @change="(value: boolean | string | number) => candidates.forEach(row => select(row, Boolean(value)))" @click.stop /></template>
           <template #default="{ row }"><ElCheckbox :model-value="checked.has(row.source_id)" :aria-label="`选择${row.material_name}`" @change="(value: boolean | string | number) => select(row, Boolean(value))" @click.stop /></template>
         </ElTableColumn>
-        <ReturnSourceColumns quantities :show-processing="section === 'SEMI'" />
+        <ReturnSourceColumns :has-number="candidates.some(row => row.material_number)" quantities :show-processing="section === 'SEMI'" />
       </ElTable>
       </div>
       <template #footer><span>已选 {{ checked.size }} 项</span><ElButton type="primary" @click="completeSelection">加入本次退料</ElButton></template>

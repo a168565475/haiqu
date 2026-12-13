@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -238,7 +239,7 @@ onBeforeUnmount(() => { rowsRequest++; optionsRequest++ })
         <ElTableColumn label="当前环节" width="128"><template #default="{ row }"><SampleStatusTag :status="row.status" :label="row.status_display" /></template></ElTableColumn>
         <ElTableColumn label="材料情况" width="160"><template #default="{ row }"><SampleStatusTag v-if="row.material_summary" :status="row.material_summary.status" :label="row.material_summary.label" /><span v-else class="muted">—</span></template></ElTableColumn>
         <ElTableColumn label="操作" width="72" align="center" fixed="right"><template #default="{ row }"><div class="row-actions">
-          <ElDropdown :persistent="false" trigger="click"><ElButton link>更多</ElButton><template #dropdown><ElDropdownMenu>
+          <ElDropdown :persistent="false" trigger="click"><ActionSelectButton /><template #dropdown><ElDropdownMenu>
             <ElDropdownItem :disabled="!canEditRow(row) || mutationPending" @click="openEdit(row.id)">编辑</ElDropdownItem>
             <ElDropdownItem @click="openDetail(row.id)">查看</ElDropdownItem>
             <ElDropdownItem v-if="row.application_actions?.can_resubmit" :disabled="mutationPending" @click="resubmitApplication(row)">补充并重提</ElDropdownItem>

@@ -58,13 +58,25 @@ class PurchasePayableQuantityReviewTests(PayablePricing, APITestCase):
         }
         self.purchase_line.save(update_fields=["actual_purchase_quantity", "amount", "material_attributes_snapshot"])
 
-    def test_matching_quantity_auto_prices_and_confirms(self):
+    def test_matching_quantity_confirms_without_tax_or_freight_terms(self):
         receipt = self.receive(quantity="1100", expected="1100")
         self.assertEqual(receipt.status_code, 201, receipt.data)
         self.assertEqual(self.confirm_quality(receipt).status_code, 200)
         url, detail = self.detail(receipt)
-        final = self.confirm(url, self.price(url, detail))
+        line = detail.data["data"]["lines"][0]
+        priced = self.client.patch(url + "pricing/", {
+            "lines": [{"line_id": line["line_id"], "unit_price": "2", "price_unit_text": line["accepted_unit"]}],
+        }, format="json", HTTP_HOST="localhost", HTTP_IF_MATCH=detail["ETag"])
+        self.assertEqual(priced.status_code, 200, priced.data)
+        self.assertEqual(priced.data["data"]["status"], "WAITING_FINANCE_CONFIRM")
+        self.assertIsNone(priced.data["data"]["blocked_reason"])
+        self.assertIsNone(priced.data["data"]["lines"][0]["blocked_reason"])
+
+        final = self.confirm(url, priced)
+        self.assertEqual(final["status"], "WAITING_PAYMENT")
         self.assertEqual(final["amount"], "2200.00")
+        self.assertIsNone(final["tax_mode"])
+        self.assertIsNone(final["freight_mode"])
         self.assertEqual(final["lines"][0]["quantity_review"]["settlement_basis"], "MATCHED")
 
     def test_overreceipt_options_save_agreement_without_changing_warehouse_and_search_by_task(self):

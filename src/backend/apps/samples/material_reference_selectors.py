@@ -39,11 +39,11 @@ def material_candidates(category, keyword, name=''):
         item_type='MATERIAL', category__item_type='MATERIAL', category__category_name=categories[category],
         category__status='ACTIVE', category__archived_at__isnull=True, archived_at__isnull=True,
         unit__status='ACTIVE', unit__archived_at__isnull=True,
-    ).select_related('unit', 'color').order_by('material_number', 'id')
+    ).select_related('unit', 'color').order_by('material_name', 'specification', 'id')
     if category == 'tube':
         queryset = queryset.filter(unit__unit_name='根')
     if keyword:
-        queryset = queryset.filter(Q(material_number__icontains=keyword) | Q(material_name__icontains=keyword) | Q(specification__icontains=keyword) | Q(material__icontains=keyword) | Q(color__color_name__icontains=keyword) | Q(color_snapshot__icontains=keyword))
+        queryset = queryset.filter(Q(material_name__icontains=keyword) | Q(specification__icontains=keyword) | Q(material__icontains=keyword) | Q(color__color_name__icontains=keyword) | Q(color_snapshot__icontains=keyword))
     if name:
         queryset = queryset.filter(material_name=name)
     return queryset

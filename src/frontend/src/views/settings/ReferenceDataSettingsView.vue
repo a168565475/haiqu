@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import ElDialog from '@/components/common/AppWindowDialog.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -743,7 +744,7 @@ onMounted(loadPage)
                     trigger="click"
                     placement="bottom-end"
                   >
-                    <el-button link data-testid="dictionary-row-more">更多</el-button>
+                    <ActionSelectButton data-testid="dictionary-row-more" />
                     <template #dropdown>
                       <el-dropdown-menu>
                         <el-dropdown-item v-if="can(permissions.changeType)" @click="openTypeEditor(row)">编辑</el-dropdown-item>

@@ -161,7 +161,6 @@ def _context(product, *, exclude_order_id=None, source_kind='RAW_PIPE', plan_mod
         if row['blockers']:
             continue
         row['unit'] = raw.unit.unit_name
-        row['material_number'] = row['material_number'] or raw.material_number
         raws[str(raw.pk)] = raw
         items.append(SimpleNamespace(pk=line.pk, bom_material_line_id=line.pk, allocation=allocation,
             conversion_snapshot={'schema_version': 2, 'kind': 'OTHER', 'raw_material_id': str(raw.pk)},

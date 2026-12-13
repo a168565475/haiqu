@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { receiptQualitySuffix } from '@/utils/unifiedOutsourcingDisplay'
 import { formatOutsourcingMoney } from '@/utils/outsourcingPrices'
 import { defaultOutsourcingReceiptWarehouse, isCuttingSource, tubeMaterialColumn, tubeSourceLabels } from '@/utils/tubeOutsourcing'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -355,7 +356,7 @@ onBeforeUnmount(() => { disposed = true; previewSequence += 1 })
       <div class="panel d3-context"><div class="info-grid"><div v-for="[label, value] in info" :key="label" class="info-cell"><span>{{ label }}</span><strong :title="String(value || '—')">{{ value || '—' }}</strong></div></div></div>
       <ElAlert v-if="pending" title="提交结果尚未确认，请核对本次原请求结果，避免重复入库或结束。当前填写内容已锁定。" type="warning" :closable="false" show-icon />
       <div id="d3-receipt-result" class="panel workspace d3-workspace">
-        <div class="section-heading d3-section-heading"><div><h2>{{ isEnded ? '整单回货结果' : '整单实际回货' }}</h2><span class="muted">{{ isEnded ? `${receivedStage} · 本单已登记结束` : '按实物逐部位填写 · 空白或0按未回货登记' }}</span></div><ElButton v-if="!isEnded" :icon="Refresh" :disabled="formLocked" @click="loadPreview(true)">刷新原单</ElButton></div>
+        <div class="section-heading d3-section-heading"><div><h2>{{ isEnded ? '整单回货结果' : '整单实际回货' }}</h2><span class="muted">{{ isEnded ? `${receivedStage} · 本单已登记结束${receiptQualitySuffix(receipt?.quality_status)}` : '按实物逐部位填写 · 空白或0按未回货登记' }}</span></div><ElButton v-if="!isEnded" :icon="Refresh" :disabled="formLocked" @click="loadPreview(true)">刷新原单</ElButton></div>
         <div v-if="preview?.blockers.length && !isEnded" class="notice warning">{{ preview.blockers.join('；') }}</div>
         <div class="field-grid d3-receipt-fields">
           <label class="form-field required"><span>收货日期</span><ElDatePicker v-model="receiptDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" popper-class="schedule-date-popper tube-coating-date-popper" placeholder="选择日期" aria-label="收货日期" :disabled="!canEdit" /></label>

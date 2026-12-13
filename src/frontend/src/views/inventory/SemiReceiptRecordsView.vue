@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import ProcessingMaterialDetails from '@/components/inventory/ProcessingMaterialDetails.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, ref, watch } from 'vue'
@@ -217,7 +218,7 @@ watch(() => [direction.value, route.query.product_line_id], () => { visible.valu
                     <button v-if="row.status === 'PENDING' && canConfirm" class="receipt-link receipt-confirm-link" :disabled="Boolean(confirming || deleting)" data-testid="confirm-semi-receipt" @click="confirm(row)">{{ confirming === row.id ? '确认中…' : '确认入库' }}</button>
                   </template>
                   <ElDropdown v-else trigger="click" placement="bottom-end" :persistent="false">
-                    <ElButton link type="primary" :loading="confirming === row.id || deleting === row.id">更多</ElButton>
+                    <ActionSelectButton :loading="confirming === row.id || deleting === row.id" />
                     <template #dropdown>
                       <ElDropdownMenu>
                         <ElDropdownItem data-testid="view-semi-receipt" @click="open(row)">查看</ElDropdownItem>

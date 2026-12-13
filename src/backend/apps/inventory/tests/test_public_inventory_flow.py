@@ -307,7 +307,7 @@ class PublicInventoryFlowTests(APITestCase):
 
     def test_ordinary_material_keeps_decimal_shared_balance(self):
         category = ProductCategory.objects.filter(item_type="MATERIAL", status="ACTIVE", archived_at__isnull=True).exclude(category_name="管材").first()
-        material = RawMaterialInformation.objects.create(material_number="PUBFLOWOTHER", material_name="测试辅料",
+        material = RawMaterialInformation.objects.create(material_name="测试辅料",
             category=category, unit=self.product.unit, item_type="MATERIAL")
         payload = {"client_request_id": str(uuid.uuid4()), "inbound_date": timezone.localdate().isoformat(), "remark": "额外辅料",
                    "items": [{"raw_material_id": str(material.pk), "zone_id": self.zone_id, "received_quantity": "2.5000"}]}

@@ -51,6 +51,9 @@ ACTION_OVERRIDES = {
         'movements': 'inventory.view_consumable',
         'inbound': 'inventory.add_consumablemovement', 'outbound': 'inventory.add_consumablemovement',
     },
+    'SupplierLedgerViewSet': dict.fromkeys(('list', 'entries', 'suppliers'), 'finance.view_supplierledger'),
+    'SupplierPaymentViewSet': {},
+    'SupplierPaymentApplicationViewSet': {},
     'SampleMaterialSourceViewSet': {
         action: 'samples.edit_sample_materials'
         for action in ('list', 'retrieve', 'options_list', 'public_options', 'crafts', 'metadata')
@@ -77,6 +80,13 @@ ACTION_OVERRIDES = {
         'list': 'finance.view_purchasepayable', 'retrieve': 'finance.view_purchasepayable',
         'pricing': 'finance.change_purchasepayable',
         'confirm': 'finance.confirm_purchasepayable', 'void': 'finance.void_purchasepayable',
+    },
+    'HistoricalPayableViewSet': {'list': 'finance.view_purchasepayable', 'factories': 'finance.view_outsourcepayable'},
+    'OutsourcePayableViewSet': {
+        'list': 'finance.view_outsourcepayable', 'retrieve': 'finance.view_outsourcepayable',
+        'pricing': 'finance.change_outsourcepayable', 'factory_options': 'finance.change_outsourcepayable',
+        'manual_review': 'finance.change_outsourcepayable',
+        'confirm': 'finance.confirm_outsourcepayable',
     },
     'FinanceSourceTaskViewSet': {
         action: ['finance.view_receivablestatement', 'finance.add_receivablestatement',

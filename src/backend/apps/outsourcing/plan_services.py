@@ -45,7 +45,7 @@ def plan_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
     elif source_kind in CUTTING_SOURCES:
         from .cutting_sources import cutting_source_context
         context = cutting_source_context(schedule_product=schedule_product, source_kind=source_kind,
-            zone=zone, craft=craft, plan_mode=True)
+            zone=zone, craft=craft, plan_mode=True, group_plan_parts=for_plan and craft.outsourcing_code == 'SEWING')
     else:
         from apps.inventory.tube_outsourcing_limits import tube_source_context
         context = tube_source_context(schedule_product=schedule_product, source_kind=source_kind, zone=zone, plan_mode=True)
@@ -130,7 +130,7 @@ def _create_plan_group(data, request, permission, payload_hash, latest_return):
     return group
 
 
-def _create_plan_product(data, request, permission, payload_hash, latest_return, *, group=None, notify=True):
+def _create_plan_product(data, request, permission, payload_hash, latest_return, *, group=None, notify=True, preview=False):
     line, product, craft = _plan_product(request, data, permission)
     lock_source_product(line.pk, data['source_kind'])
     boms = list(Bom.objects.filter(product_line=line, archived_at__isnull=True)
@@ -151,7 +151,7 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
         raise ValidationError({'lines': KILOGRAM_TUBE_PROCESSING_MESSAGE})
     if not context['ready']:
         raise ValidationError({'lines': '；'.join(context['blockers']) or '当前BOM部件或实物身份不完整。'})
-    if data['source_revision'] != context['source_revision']:
+    if not preview and data['source_revision'] != context['source_revision']:
         raise Conflict('BOM或加工身份已变化，请刷新后重新保存。')
     if TubeOutsourcingOrder.objects.filter(is_plan=True, product_line=product_line, craft=craft).exclude(status='CANCELLED').exists():
         raise ValidationError({'detail': '该产品与工艺已有有效委外总单，请在原总单登记发货或补料。'})
@@ -249,6 +249,8 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
         if internal_parts and not product.crafts.filter(removed_at__isnull=True, craft_type_snapshot='INTERNAL',
                                                        plan_category='SEWING').exists():
             raise ValidationError({'lines': '该产品未安排厂内车缝，请在生产排产中补选厂内车缝后再保存本厂部位。'})
+    if preview:
+        return product, craft, context['source_revision'], lines
     order = TubeOutsourcingOrder.objects.create(is_plan=True, sewing_group=group, order_number=next_business_number('OUTSOURCING_ORDER'),
         schedule_product=product, product_line=product_line, bom_id=context['bom_id'], craft=craft,
         source_kind=data['source_kind'], zone=zone, planned_dispatch_date=data['planned_dispatch_date'],
@@ -272,6 +274,13 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
     if notify and lines:
         outsourcing_created(order, request.employee, tube=True)
     return order
+
+
+@stock_write_transaction
+def preview_tube_plan(*, data, request, permission=CREATE_PERMISSION):
+    require_tube_feature()
+    latest_return = max(row.get('expected_return_date', data['expected_return_date']) for row in data['lines'])
+    return _create_plan_product(data, request, permission, None, latest_return, preview=True)
 
 
 def _lock_plan(order_id, request, permission):
@@ -310,7 +319,7 @@ def _update_plan(order, request):
 
 
 @stock_write_transaction
-def update_plan_quantity(*, order_id, data, request):
+def update_plan_quantity(*, order_id, data, request, preview=False):
     order = _lock_plan(order_id, request, 'outsourcing.change_outsourcingorder')
     lines = list(order.lines.select_for_update(of=('self',)).order_by('pk'))
     entered = {str(row['order_line_id']): row for row in data['lines']}
@@ -346,6 +355,8 @@ def update_plan_quantity(*, order_id, data, request):
                        'unit_price': str(line.unit_price) if line.unit_price is not None else None})
         after.append({'order_line_id': key, 'quantity': quantity,
                       'unit_price': str(price) if price is not None else None})
+    if preview:
+        return order
     for line in changed:
         line.quantity = entered[str(line.pk)]['quantity']
         fields = ['quantity', 'updated_at']
@@ -374,7 +385,7 @@ def update_plan_quantity(*, order_id, data, request):
 
 
 @stock_write_transaction
-def dispatch_plan(*, order_id, data, request):
+def dispatch_plan(*, order_id, data, request, preview=False):
     if not request.headers.get('If-Match'):
         raise PreconditionRequired()
     lock_request('plan-dispatch', data['client_request_id'])
@@ -388,17 +399,21 @@ def dispatch_plan(*, order_id, data, request):
     order = _lock_plan(order_id, request, DISPATCH_PERMISSION)
     for index, batch in enumerate(data.get('batches', [data])):
         # 首批保留整次请求编号，重试时从首批确认整笔事务。
-        _dispatch_plan_batch(order, {
+        details = _dispatch_plan_batch(order, {
             **batch, 'client_request_id': uuid4() if index else data['client_request_id'],
             'actual_dispatch_date': data['actual_dispatch_date'], 'remark': data.get('remark', ''),
-        }, request, payload_hash)
+        }, request, payload_hash, preview=preview)
+        if preview:
+            return details
     return order, True
 
 
-def _dispatch_plan_batch(order, data, request, payload_hash):
+def _dispatch_plan_batch(order, data, request, payload_hash, *, preview=False):
     if source_category(order.source_kind) != source_category(data['source_kind']):
         raise ValidationError({'source_kind': '实际发货来源与总单加工类别不一致。'})
     if order.source_snapshot.get('part_flow'):
+        if preview:
+            raise ValidationError('此预览仅支持管材总单。')
         from .part_flow_services import dispatch_parts
         dispatch_parts(order=order, data=data, request=request, payload_hash=payload_hash)
         return
@@ -418,6 +433,18 @@ def _dispatch_plan_batch(order, data, request, payload_hash):
     batch_data = {**data, 'is_plan': False, 'schedule_product_id': order.schedule_product_id,
         'craft_id': order.craft_id, 'source_revision': '', 'planned_dispatch_date': data['actual_dispatch_date'],
         'expected_return_date': max(order.expected_return_date, data['actual_dispatch_date'])}
+    if preview:
+        lines, context = create_tube_order(data=batch_data, request=request, plan=order, frozen_plan_lines=expected, preview=True)
+        for line in lines:
+            target = expected[str(line.component_identity)]
+            if _json_hash(line.snapshot.get('public_output_identity')) != _json_hash(target.snapshot.get('public_output_identity')):
+                raise Conflict('实际发货的加工产物与总单冻结身份不一致，请核对BOM。')
+        limits = {row['component_identity']: row['max_quantity'] for row in context['rows']}
+        return {'source_version': context['source_revision'], 'lines': [
+            {'component_identity': str(line.component_identity), 'part': line.snapshot['part_name'],
+             'factory': line.snapshot['factory_name'], 'quantity': line.quantity,
+             'stock_quantity': line.stock_quantity, 'meters': line.snapshot['meters'],
+             'maximum': limits[str(line.component_identity)]} for line in lines]}
     batch, _ = create_tube_order(data=batch_data, request=request, plan=order, frozen_plan_lines=expected)
     planned_materials = {row['bom_line_id']: row for row in order.source_snapshot.get('planned_materials', [])}
     for material in batch.materials.all():
@@ -438,7 +465,7 @@ def _dispatch_plan_batch(order, data, request, payload_hash):
 
 
 @stock_write_transaction
-def receive_plan(*, order_id, data, request):
+def receive_plan(*, order_id, data, request, preview=False):
     if not request.headers.get('If-Match'):
         raise PreconditionRequired()
     lock_request('plan-receipt', data['client_request_id'])
@@ -450,10 +477,10 @@ def receive_plan(*, order_id, data, request):
         require_saved_order_access(request, existing.order, RETURN_PERMISSION)
         return existing.order, False
     order = _lock_plan(order_id, request, RETURN_PERMISSION)
-    return receive_locked_plan(order, data, request, payload_hash)
+    return receive_locked_plan(order, data, request, payload_hash, preview=preview)
 
 
-def receive_locked_plan(order, data, request, payload_hash):
+def receive_locked_plan(order, data, request, payload_hash, *, preview=False):
     lines = {line.pk: line for line in order.lines.select_for_update(of=('self',)).order_by('pk')}
     print_quantities = plan_quantities([order])[str(order.pk)]['lines'] if order.source_snapshot.get('screen_print_pieces') else {}
     pending = []
@@ -470,7 +497,9 @@ def receive_locked_plan(order, data, request, payload_hash):
         identity = validate_public_identity(line.snapshot['public_output_identity'])
         if identity['identity_snapshot']['completed_craft']['id'] != str(order.craft_id):
             raise Conflict('总单冻结加工身份不匹配。')
-        snapshot = dict(line.snapshot)
+        snapshot = {**line.snapshot, 'price_unit': line.price_unit,
+                    'unit_area_sqm': str(line.unit_area_sqm) if line.unit_area_sqm is not None else None,
+                    'unit_price': str(line.unit_price) if line.unit_price is not None else None}
         if order.source_snapshot.get('part_flow'):
             from .part_flow_prices import receipt_price_snapshot
             snapshot.update(receipt_price_snapshot(line))
@@ -485,6 +514,8 @@ def receive_locked_plan(order, data, request, payload_hash):
         if zone.warehouse_id != data['warehouse_id'] or zone.status != 'ACTIVE' or zone.warehouse.status != 'ACTIVE' or zone.warehouse.warehouse_type != 'SEMI_FINISHED':
             raise ValidationError({'warehouse_id': '入库库区必须属于所选的有效半成品仓。'})
         row.zone = zone
+    if preview:
+        return order, False
     receipt = TubePlanReceipt.objects.create(order=order, receipt_number=next_business_number('TUBE_OUTSOURCING_RECEIPT'),
         client_request_id=data['client_request_id'], request_payload_hash=payload_hash, receipt_date=data['receipt_date'],
         warehouse_id=data['warehouse_id'], actor_employee=request.employee, remark=data.get('remark', ''))
@@ -502,6 +533,8 @@ def receive_locked_plan(order, data, request, payload_hash):
                 'spray_color': row.order_line.snapshot.get('spray_color', ''),
                 'quantity': row.received_quantity, 'public_identity': identity, 'remark': receipt.remark}))
         row.save(force_insert=True)
+    from .quality_sources import record_tube_quality
+    record_tube_quality(receipt, [row for row, _, _ in pending])
     previous_status = order.status
     _update_plan(order, request)
     write_audit_log(object_type='TUBE_OUTSOURCING_ORDER', object_id=order.pk, action='PLAN_RECEIVED',

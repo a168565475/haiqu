@@ -993,9 +993,14 @@ def _create_numbered_task(**values):
     task_number = values.get("task_number", "")
     if not isinstance(task_number, str) or len(task_number) > 50 or re.fullmatch(r"HT[0-9]+(?:-[0-9]+)*", task_number) is None:
         raise ValidationError({"task_number": "生产任务单号必须为 HT 加数字，可用连字符连接数字。"})
+    return _save_numbered_task(ProductionTask(**values), force_insert=True)
+
+
+def _save_numbered_task(task, **kwargs):
     try:
         with transaction.atomic():
-            return ProductionTask.objects.create(**values)
+            task.save(**kwargs)
+            return task
     except IntegrityError as exc:
         constraint = getattr(getattr(exc.__cause__, "diag", None), "constraint_name", "")
         if constraint in {"production_task_task_number_key", "prod_task_active_number_uniq"}:
@@ -1101,6 +1106,13 @@ def update_production_task(*, task, validated_data, files, actor_employee, reque
     original_status = task.status
     if original_status in {ProductionTaskStatus.COMPLETED, ProductionTaskStatus.CANCELLED}:
         raise Conflict("已完成或已取消的生产订单属于历史记录，不能再修改。")
+    if validated_data.keys() == {"task_number"}:
+        if task.task_number == validated_data["task_number"]:
+            return task
+        before_data = _snapshot(task)
+        task.task_number = validated_data["task_number"]
+        _save_numbered_task(task, update_fields=["task_number", "updated_at"])
+        return _record_task_update(task, before_data, actor_employee, request)
     if task.sales_order_id:
         if set(validated_data) & {"salesperson", "order_date", "preproduction_sample_required"}:
             raise ValidationError("销售来源任务的业务员、下单日期和产前样要求不可修改。")
@@ -1178,8 +1190,9 @@ def update_production_task(*, task, validated_data, files, actor_employee, reque
     }:
         task.status = new_task_status()
         task.submitted_at = None
-    task.full_clean()
-    task.save()
+    # 编辑单号由接口查重，不能用旧的大写编码规则重新校验自定义单号。
+    task.full_clean(exclude=["task_number"])
+    _save_numbered_task(task)
     if "delivery_date" in validated_data:
         _sync_sales_delivery_date(task=task, actor_employee=actor_employee, request=request)
     for batch, delivery_date in date_changes:
@@ -1208,6 +1221,10 @@ def update_production_task(*, task, validated_data, files, actor_employee, reque
     if products is not None:
         from apps.boms.notification_events import expire_task_bom_events
         expire_task_bom_events(task.pk)
+    return _record_task_update(task, before_data, actor_employee, request)
+
+
+def _record_task_update(task, before_data, actor_employee, request):
     write_audit_log(
         object_type="PRODUCTION_TASK",
         object_id=task.pk,
@@ -1224,33 +1241,33 @@ def update_production_task(*, task, validated_data, files, actor_employee, reque
 @transaction.atomic
 def delete_production_task(*, task, actor_employee, request):
     from apps.boms.models import Bom
-    from .selectors import archived_bom_business_blocker, external_business_blocker
+    from apps.boms.services import delete_locked_boms
+    from .selectors import external_business_blocker
 
-    task = ProductionTask.objects.select_for_update().get(pk=task.pk)
+    try:
+        task = ProductionTask.objects.select_for_update().get(pk=task.pk)
+    except ProductionTask.DoesNotExist as exc:
+        raise Conflict("生产任务单已删除，请刷新列表。") from exc
     require_matching_etag(request, task)
-    if task.status != ProductionTaskStatus.CANCELLED:
-        raise Conflict("只有已取消且没有下游业务记录的生产任务单可以删除。")
+    if task.production_schedules.exists():
+        raise Conflict("该任务已有排产记录，不能删除生产任务单。")
     if task.actual_quantity or task.actual_good_quantity:
         raise Conflict("任务已有实际生产数量，不能删除。")
     runs = list(task.run_batches.select_for_update().all())
-    if any(batch.actual_quantity or batch.good_quantity or batch.started_at or batch.completed_at
-           or batch.status not in {ProductionRunBatchStatus.PLANNED, ProductionRunBatchStatus.CANCELLED}
-           for batch in runs):
+    if any(batch.actual_quantity or batch.good_quantity or batch.started_at or batch.completed_at for batch in runs):
         raise Conflict("生产批已有开工或实际生产记录，不能删除。")
     products = list(task.products.select_for_update().prefetch_related("images", "details"))
-    archived_bom_ids = list(Bom.objects.select_for_update().filter(
-        Q(production_task=task) | Q(product_line__in=products),
-        archived_at__isnull=False,
-    ).values_list("pk", flat=True))
+    boms = list(Bom.objects.select_for_update().filter(production_task=task).order_by("pk"))
+    product_ids = {product.pk for product in products}
+    if any(bom.product_line_id not in product_ids for bom in boms):
+        raise Conflict("任务的 BOM 关联了其他任务的产品，不能删除。")
+    bom_ids = [bom.pk for bom in boms]
     for record in [task, *products, *runs, *task.delivery_batches.all()]:
-        blocker = external_business_blocker(record, retained_bom_ids=archived_bom_ids)
+        blocker = external_business_blocker(record, deleting_bom_ids=bom_ids)
         if blocker:
             raise Conflict(blocker)
-    blocker = archived_bom_business_blocker(archived_bom_ids) if archived_bom_ids else ""
-    if blocker:
-        raise Conflict(blocker)
-    if archived_bom_ids:
-        raise Conflict("任务仍关联历史归档 BOM，不能删除生产任务。")
+    if boms:
+        delete_locked_boms(task=task, boms=boms, actor_employee=actor_employee, request=request)
     before_data = {"task_number": task.task_number, "status": task.status, "product_count": len(products)}
     write_audit_log(object_type="PRODUCTION_TASK", object_id=task.pk, **_audit_context(task),
                     action="DELETED", actor_employee=actor_employee, before_data=before_data,
@@ -1281,7 +1298,7 @@ def validate_task_delivery_quantities(task, products):
 
 
 @transaction.atomic
-def submit_production_task(*, task, actor_employee, request):
+def submit_production_task(*, task, actor_employee, request, preview=False):
     task = ProductionTask.objects.select_for_update().prefetch_related("products", "delivery_batches").get(pk=task.pk)
     if task.status not in {ProductionTaskStatus.DRAFT, ProductionTaskStatus.PENDING_VALIDATION}:
         raise Conflict("当前状态不能再次提交校验。")
@@ -1291,6 +1308,8 @@ def submit_production_task(*, task, actor_employee, request):
     before_data = _snapshot(task)
     task.status = ProductionTaskStatus.PENDING_VALIDATION
     task.submitted_at = timezone.now()
+    if preview:
+        return task
     task.save(update_fields=["status", "submitted_at", "updated_at"])
     write_audit_log(
         object_type="PRODUCTION_TASK",
@@ -1352,7 +1371,7 @@ def _register_task_confirmed(task, actor_employee):
 
 
 @transaction.atomic
-def set_production_task_paused(*, task, paused, reason, actor_employee, request):
+def set_production_task_paused(*, task, paused, reason, actor_employee, request, preview=False):
     from apps.access_control import module_policy
     from apps.audit.models import AuditLog
 
@@ -1380,6 +1399,8 @@ def set_production_task_paused(*, task, paused, reason, actor_employee, request)
     before = _snapshot(task)
     task.status = target_status
     task.status_reason = normalized_reason
+    if preview:
+        return task
     task.save(update_fields=['status', 'status_reason', 'updated_at'])
     write_audit_log(object_type='PRODUCTION_TASK', object_id=task.pk, **_audit_context(task),
         action='PAUSED' if paused else 'RESUMED', actor_employee=actor_employee,
@@ -1396,7 +1417,7 @@ def require_all_task_products_scheduled(task):
 
 
 @transaction.atomic
-def close_production_task(*, task, target_status, reason, actor_employee, request):
+def close_production_task(*, task, target_status, reason, actor_employee, request, preview=False):
     if target_status not in {ProductionTaskStatus.CANCELLED, ProductionTaskStatus.COMPLETED}:
         raise ValidationError({"status": "目标状态不正确。"})
 
@@ -1414,6 +1435,8 @@ def close_production_task(*, task, target_status, reason, actor_employee, reques
     before_data = _snapshot(task)
     task.status = target_status
     task.status_reason = normalized_reason
+    if preview:
+        return task
     task.save(update_fields=["status", "status_reason", "updated_at"])
     write_audit_log(
         object_type="PRODUCTION_TASK",
@@ -1749,7 +1772,7 @@ def create_production_order_from_sales_order(*, validated_data, actor_employee, 
 
 
 @transaction.atomic
-def decide_production_order_by_pmc(*, task, validated_data, actor_employee, request=None):
+def decide_production_order_by_pmc(*, task, validated_data, actor_employee, request=None, preview=False):
     if not settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED:
         raise Conflict("当前生产任务采用直接排产流程。")
     from apps.access_control import module_policy
@@ -1799,7 +1822,9 @@ def decide_production_order_by_pmc(*, task, validated_data, actor_employee, requ
         task.status = ProductionTaskStatus.READY
         task.status_reason = ""
         action = "CONFIRMED"
-    task.full_clean()
+    task.full_clean(exclude=["task_number"])
+    if preview:
+        return task
     task.save()
     if validated_data["decision"] == "CONFIRM":
         task.followers.set(followers)
@@ -1820,8 +1845,20 @@ def decide_production_order_by_pmc(*, task, validated_data, actor_employee, requ
     return task
 
 
+def start_waiver(task, waiver_reason):
+    normalized_waiver = str(waiver_reason or "").strip()
+    if task.sales_order_id and task.sales_order.deposit_required:
+        deposit_confirmed = task.sales_order.collaboration_events.filter(
+            event_type=CollaborationEventType.DEPOSIT,
+            status=CollaborationEventStatus.COMPLETED,
+        ).exists()
+        if not deposit_confirmed and not normalized_waiver:
+            raise ValidationError({"start_waiver_reason": "订金尚未登记到账，必须填写允许先生产原因。"})
+    return normalized_waiver
+
+
 @transaction.atomic
-def start_production_order(*, task, waiver_reason, actor_employee, request=None):
+def start_production_order(*, task, waiver_reason, actor_employee, request=None, preview=False):
     task = ProductionTask.objects.select_for_update().get(pk=task.pk)
     require_matching_etag(request, task)
     if task.status != ProductionTaskStatus.READY:
@@ -1850,14 +1887,7 @@ def start_production_order(*, task, waiver_reason, actor_employee, request=None)
     if missing_bom:
         raise ValidationError({"bom": f"当前订单 BOM 尚未确认：{'、'.join(missing_bom)}。"})
 
-    normalized_waiver = str(waiver_reason or "").strip()
-    if task.sales_order_id and task.sales_order.deposit_required:
-        deposit_confirmed = task.sales_order.collaboration_events.filter(
-            event_type=CollaborationEventType.DEPOSIT,
-            status=CollaborationEventStatus.COMPLETED,
-        ).exists()
-        if not deposit_confirmed and not normalized_waiver:
-            raise ValidationError({"start_waiver_reason": "订金尚未登记到账，必须填写允许先生产原因。"})
+    normalized_waiver = start_waiver(task, waiver_reason)
     before = _snapshot(task)
     now = timezone.now()
     task.status = ProductionTaskStatus.IN_PRODUCTION
@@ -1867,6 +1897,8 @@ def start_production_order(*, task, waiver_reason, actor_employee, request=None)
         task.start_waiver_reason = normalized_waiver
         task.start_waiver_by_employee = actor_employee
         task.start_waiver_at = now
+    if preview:
+        return task
     task.save()
     task.run_batches.filter(status=ProductionRunBatchStatus.PLANNED).update(
         status=ProductionRunBatchStatus.IN_PROGRESS,
@@ -1887,13 +1919,15 @@ def start_production_order(*, task, waiver_reason, actor_employee, request=None)
 
 
 @transaction.atomic
-def complete_production_order(*, task, validated_data, actor_employee, request=None):
+def complete_production_order(*, task, validated_data, actor_employee, request=None, preview=False):
     task = ProductionTask.objects.select_for_update().prefetch_related("products", "run_batches").get(pk=task.pk)
     require_matching_etag(request, task)
     if task.status != ProductionTaskStatus.IN_PRODUCTION:
         raise Conflict("只有生产中的订单可以完结。")
     require_all_task_products_scheduled(task)
     submitted_batches = validated_data.get("run_batches")
+    if preview and submitted_batches is not None:
+        raise ValidationError({"run_batches": "预览仅支持按已有生产批次完结。"})
     if submitted_batches is not None:
         submitted_numbers = [item["batch_number"] for item in submitted_batches]
         if len(submitted_numbers) != len(set(submitted_numbers)):
@@ -1933,6 +1967,8 @@ def complete_production_order(*, task, validated_data, actor_employee, request=N
     task.status_reason = reason
     task.status = ProductionTaskStatus.COMPLETED
     task.completed_at = timezone.now()
+    if preview:
+        return task
     task.save()
     write_audit_log(
         object_type="PRODUCTION_TASK",

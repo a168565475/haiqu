@@ -12,9 +12,9 @@ const versioned = (response: AxiosResponse<{ data: MaterialIssue }>): VersionedI
   data: response.data.data, etag: String(response.headers.etag || ''),
 })
 
-export async function fetchMaterialIssueOptions(taskId?: string) {
+export async function fetchMaterialIssueOptions(taskId?: string, issueScope?: 'TASK_PACKAGING') {
   const response = await apiClient.get<{ data: MaterialIssueOptions }>(`${root}options/`, {
-    params: { include_task_id: taskId || undefined }, timeout: 15000,
+    params: { include_task_id: taskId || undefined, ...(issueScope ? { issue_scope: issueScope } : {}) }, timeout: 15000,
   })
   return response.data.data
 }
@@ -25,7 +25,7 @@ export async function fetchMaterialIssueProducts(taskId: string) {
   return response.data.data
 }
 export async function fetchMaterialRequirements(params: {
-  production_task_id: string; product_line_id: string; workshop_id: string; issue_id?: string; plan_category?: string
+  production_task_id: string; product_line_id?: string; issue_scope?: 'TASK_PACKAGING'; workshop_id: string; issue_id?: string; plan_category?: string
 }) {
   const response = await apiClient.get<{ data: MaterialRequirementResponse }>(`${root}requirements/`, { params, timeout: 15000 })
   return response.data.data

@@ -428,9 +428,6 @@ class FabricMaterialSerializer(InventoryMaterialMappingGuardMixin, serializers.M
         required=False,
         allow_null=True,
     )
-    inventory_material_number = serializers.CharField(
-        source="inventory_raw_material.material_number", read_only=True, allow_null=True
-    )
     inventory_material_name = serializers.CharField(
         source="inventory_raw_material.material_name", read_only=True, allow_null=True
     )
@@ -441,12 +438,12 @@ class FabricMaterialSerializer(InventoryMaterialMappingGuardMixin, serializers.M
     class Meta:
         model = FabricMaterial
         fields = [
-            "id", "material_name", "inventory_raw_material", "inventory_material_number",
+            "id", "material_name", "inventory_raw_material",
             "inventory_material_name", "inventory_material_unit", "status", "sort_order", "description",
             "created_at", "updated_at", "archived_at",
         ]
         read_only_fields = [
-            "id", "inventory_material_number", "inventory_material_name", "inventory_material_unit",
+            "id", "inventory_material_name", "inventory_material_unit",
             "created_at", "updated_at", "archived_at",
         ]
 
@@ -615,9 +612,6 @@ class AccessoryMaterialSerializer(InventoryMaterialMappingGuardMixin, serializer
         required=False,
         allow_null=True,
     )
-    inventory_material_number = serializers.CharField(
-        source="inventory_raw_material.material_number", read_only=True, allow_null=True
-    )
     inventory_material_name = serializers.CharField(
         source="inventory_raw_material.material_name", read_only=True, allow_null=True
     )
@@ -628,12 +622,12 @@ class AccessoryMaterialSerializer(InventoryMaterialMappingGuardMixin, serializer
     class Meta:
         model = AccessoryMaterial
         fields = [
-            "id", "material_name", "inventory_raw_material", "inventory_material_number",
+            "id", "material_name", "inventory_raw_material",
             "inventory_material_name", "inventory_material_unit", "status", "sort_order", "description",
             "created_at", "updated_at", "archived_at",
         ]
         read_only_fields = [
-            "id", "inventory_material_number", "inventory_material_name", "inventory_material_unit",
+            "id", "inventory_material_name", "inventory_material_unit",
             "created_at", "updated_at", "archived_at",
         ]
 

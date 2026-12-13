@@ -1,4 +1,4 @@
-import type { MaterialAttributeSnapshot, PurchaseBatchType, PurchaseOrderStatus, PurchaseSetPricing } from './purchaseOrder'
+import type { MaterialAttributeSnapshot, PurchaseBatchType, PurchaseOrderOptions, PurchaseOrderStatus, PurchaseSetPricing } from './purchaseOrder'
 import type { PageMeta } from './referenceData'
 
 export type PurchaseGroupStatus = 'PENDING' | 'PURCHASING' | 'COMPLETED' | 'UNKNOWN'
@@ -13,9 +13,22 @@ export interface PackagingPurchaseSource {
   source_revision: string
 }
 
+export interface PackagingPurchaseSourcesPage {
+  data: PackagingPurchaseSource[]
+  unavailable_products: { production_task_id: string; product_name: string; product_line_number: number; reason: string }[]
+}
+
+export interface PackagingTaskGroup { id: string; production_task_id: string; task_number: string }
+
+export interface PackagingPurchaseOptions extends PurchaseOrderOptions {
+  unstarted_purchase_groups?: PackagingTaskGroup[]
+  partially_filled_purchase_groups?: PackagingTaskGroup[]
+}
+
 export interface PackagingRequirementInput {
   group_id: string
-  product_line_id: string
+  product_line_id?: string
+  line_ids?: string[]
   operation: 'add' | 'adjust' | 'skip' | 'separate'
   line_id?: string
   material_catalog_id?: string
@@ -30,6 +43,8 @@ export interface PackagingRequirementInput {
 export interface PurchaseGroupSourceSnapshot {
   packaging_origin?: string
   packaging_replaces_line_id?: string
+  packaging_product_quantities?: string[]
+  packaging_required_quantity?: string
   packaging_product_quantity?: string | null
   units_per_box?: string | null
   source_contributions?: {
@@ -38,6 +53,7 @@ export interface PurchaseGroupSourceSnapshot {
     product_line_id: string
     product_name: string
     product_color: string
+    units_per_box?: string | null
     required_quantity: string
     source_unit_text: string
   }[]
@@ -74,6 +90,7 @@ export interface PurchaseGroupSourceSnapshot {
 }
 
 export interface PurchaseGroupProgressLine {
+  packaging_material_key?: string | null
   can_separate_packaging?: boolean
   id: string
   line_number: number
@@ -107,6 +124,7 @@ export interface PurchaseGroupProgress {
 }
 
 export interface PurchaseBatchSummary {
+  print_files?: import('./purchaseOrder').PackagingPrintFile[]
   id: string
   batch_session_id?: string | null
   order_number: string

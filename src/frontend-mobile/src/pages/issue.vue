@@ -36,6 +36,8 @@ const actionError = ref('')
 const success = ref('')
 const ready = ref(false)
 const issue = ref<MaterialIssue | null>(null)
+const taskPackaging = computed(() => issue.value ? issue.value.issue_scope === 'TASK_PACKAGING' : query('issue_scope') === 'TASK_PACKAGING')
+const choosingPackaging = computed(() => taskPackaging.value && !query('issue_id') && (!query('production_task_id') || !query('workshop_id')))
 const persistedId = ref('')
 const etag = ref('')
 const options = ref<MaterialIssueOptions>({ production_tasks: [], workshops: [], recipients: [] })
@@ -80,7 +82,7 @@ const taskNumber = computed(() => issue.value?.production_task?.task_number
   || options.value.production_tasks.find(item => item.id === context.production_task_id)?.task_number || '')
 const workshopName = computed(() => issue.value?.workshop?.name
   || options.value.workshops.find(item => item.id === context.workshop_id)?.name || '')
-const pipeInRoots = computed(() => workshopName.value === '金工车间')
+const pipeInRoots = computed(() => !taskPackaging.value && workshopName.value === '金工车间')
 const planCategory = computed(() => issue.value ? issue.value.plan_category || '' : query('plan_category'))
 const usesSets = computed(() => ['SEWING', 'ASSEMBLY'].includes(planCategory.value))
 const setCountError = computed(() => referenceSets.value && !validSetCount(referenceSets.value) ? '请输入 1 至 2147483647 的整数。' : '')
@@ -150,7 +152,7 @@ function formatPickerOption(type: string, option: PickerOption) {
 }
 const rowError = (row: MaterialRequirement) => selectedQuantityError(selected[row.requirement_id] || '', row, requirements.value, selected, sources, pipeInRoots.value, usesSets.value, true)
 const hasRawBlocker = computed(() => blockers.value.some(item => item.section_code !== 'SEMI'))
-const recordQuery = () => ({ ...route.query, ...context, ...(persistedId.value ? { issue_id: persistedId.value } : {}) })
+const recordQuery = () => ({ ...route.query, ...issueContext(), ...(persistedId.value ? { issue_id: persistedId.value } : {}) })
 function openRecords() { void router.push({ path: '/issue-records', query: recordQuery() }) }
 function openRecipient() {
   if (fieldsLocked.value || !recipients.value.length) return
@@ -165,6 +167,13 @@ function confirmRecipient({ selectedValues }: PickerConfirmEventParams) {
   showRecipient.value = false
 }
 
+function issueContext() {
+  if (taskPackaging.value) return { production_task_id: context.production_task_id, workshop_id: context.workshop_id, issue_scope: 'TASK_PACKAGING' as const }
+  return { ...context }
+}
+function openPackagingMaterials() {
+  void router.replace({ path: '/issue', query: { ...issueContext() } })
+}
 function writePayload(): IssueWritePayload {
   if (!recipientId.value || !recipients.value.some(item => item.id === recipientId.value)) throw new Error('请选择当前车间有效的领料人。')
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(issueAt.value)) throw new Error('请填写领料时间。')
@@ -178,11 +187,11 @@ function writePayload(): IssueWritePayload {
   if (hasRawBlocker.value && requirements.value.some(row => row.line_type === 'RAW' && !omittedQuantity(selected[row.requirement_id]))) {
     throw new Error('当前原材料需求存在未解析项，请先在 ERP 处理提示；可用半成品仍可单独申请。')
   }
-  return { ...context, recipient_workshop_employee_id: recipientId.value, issue_at: `${issueAt.value}:00+08:00`, remark: remark.value,
+  return { ...issueContext(), recipient_workshop_employee_id: recipientId.value, issue_at: `${issueAt.value}:00+08:00`, remark: remark.value,
     ...(usesSets.value ? { reference_set_count: referenceSets.value ? Number(referenceSets.value) : null } : {}), lines }
 }
 function readRequirements() {
-  return fetchMaterialRequirements({ ...context, issue_id: persistedId.value || undefined, plan_category: query('plan_category') || undefined })
+  return fetchMaterialRequirements({ ...issueContext(), issue_id: persistedId.value || undefined, plan_category: query('plan_category') || undefined })
 }
 async function checkedPayload(run: number) {
   const latest = await readRequirements()
@@ -238,8 +247,8 @@ async function initialize() {
       if (!active || run !== generation) return
       remember(result)
       originalIssue = result.data
-      if (!result.data.production_task || !result.data.product || !result.data.workshop) throw new Error('原申请缺少生产单、产品或车间，请在 ERP 核对。')
-      Object.assign(context, { production_task_id: result.data.production_task.id, product_line_id: result.data.product.id, workshop_id: result.data.workshop.id })
+      if (!result.data.production_task || (!taskPackaging.value && !result.data.product) || !result.data.workshop) throw new Error('原申请缺少生产单、产品或车间，请在 ERP 核对。')
+      Object.assign(context, { production_task_id: result.data.production_task.id, product_line_id: result.data.product?.id || '', workshop_id: result.data.workshop.id })
       for (const key of ['production_task_id', 'product_line_id', 'workshop_id'] as const) {
         if (query(key) && query(key) !== context[key]) throw new Error('领料单与当前生产单、产品或车间不一致，请返回列表重新进入。')
       }
@@ -249,6 +258,16 @@ async function initialize() {
       remark.value = result.data.remark
       referenceSets.value = String(result.data.reference_set_count ?? '')
       if (submitted.value) return
+    } else if (taskPackaging.value) {
+      Object.assign(context, { production_task_id: query('production_task_id'), product_line_id: '', workshop_id: query('workshop_id') })
+      recipientId.value = ''; issueAt.value = currentDateTime(); remark.value = ''
+      if (choosingPackaging.value) {
+        const choices = await fetchMaterialIssueOptions(undefined, 'TASK_PACKAGING')
+        if (!active || run !== generation) return
+        options.value = choices
+        if (choices.workshops.length === 1) context.workshop_id = choices.workshops[0]!.id
+        return
+      }
     } else {
       const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
       const keys = ['production_task_id', 'product_line_id', 'workshop_id', 'schedule_product_id']
@@ -259,13 +278,14 @@ async function initialize() {
       recipientId.value = ''; issueAt.value = currentDateTime(); remark.value = ''
     }
     const [loadedOptions, products, data] = await Promise.all([
-      fetchMaterialIssueOptions(context.production_task_id), fetchMaterialIssueProducts(context.production_task_id),
+      taskPackaging.value ? fetchMaterialIssueOptions(context.production_task_id, 'TASK_PACKAGING') : fetchMaterialIssueOptions(context.production_task_id),
+      taskPackaging.value ? Promise.resolve([]) : fetchMaterialIssueProducts(context.production_task_id),
       readRequirements(),
     ])
     if (!active || run !== generation) return
     options.value = loadedOptions
     product.value = product.value || products.find(item => item.id === context.product_line_id) || null
-    if (!product.value || !loadedOptions.workshops.some(item => item.id === context.workshop_id)) throw new Error('产品或车间已不可用，请返回任务列表刷新。')
+    if ((!taskPackaging.value && !product.value) || !loadedOptions.workshops.some(item => item.id === context.workshop_id)) throw new Error('产品或车间已不可用，请返回任务列表刷新。')
     if (!id && !loadedOptions.production_tasks.some(item => item.id === context.production_task_id)) throw new Error('生产单当前不可领料，请返回任务列表刷新。')
     requirements.value = data.items; blockers.value = data.blockers
     if (originalIssue) {
@@ -279,7 +299,7 @@ async function initialize() {
     }
     if (originalIssue) {
       // 旧数量可能已超出现有库存，仍须允许加载并调低，不能在这里执行提交校验。
-      savedContent = JSON.stringify({ ...context, recipient_workshop_employee_id: recipientId.value, issue_at: `${issueAt.value}:00+08:00`, remark: remark.value,
+      savedContent = JSON.stringify({ ...issueContext(), recipient_workshop_employee_id: recipientId.value, issue_at: `${issueAt.value}:00+08:00`, remark: remark.value,
         ...(usesSets.value ? { reference_set_count: originalIssue.reference_set_count ?? null } : {}),
         lines: originalIssue.lines.map(line => ({ requirement_id: line.requirement_id, requested_quantity: quantityText(line.requested_quantity),
           ...(line.source_kind === 'CUTTING_DIRECT' ? { source_kind: line.source_kind } : {}) })) })
@@ -302,7 +322,7 @@ async function save() {
     if (!payload) return
     if (!persistedId.value) {
       if (!canCreate.value) throw new Error('当前账号没有新建领料申请权限。')
-      createAttempt.value ||= { ...payload, schedule_product_id: query('schedule_product_id'), plan_category: query('plan_category'), client_request_id: requestId }
+      createAttempt.value ||= { ...payload, ...(taskPackaging.value ? {} : { schedule_product_id: query('schedule_product_id'), plan_category: query('plan_category') }), client_request_id: requestId }
       let created: VersionedIssue
       try { created = await createMaterialIssue(createAttempt.value) }
       catch (error) {
@@ -313,9 +333,8 @@ async function save() {
       }
       if (!active || run !== generation) return
       remember(created)
-      savedContent = JSON.stringify({ production_task_id: payload.production_task_id, product_line_id: payload.product_line_id, workshop_id: payload.workshop_id,
-        recipient_workshop_employee_id: payload.recipient_workshop_employee_id, issue_at: payload.issue_at, remark: payload.remark,
-        ...(payload.reference_set_count !== undefined ? { reference_set_count: payload.reference_set_count } : {}), lines: payload.lines })
+      const { client_request_id, schedule_product_id, plan_category, ...savedPayload } = payload
+      savedContent = JSON.stringify(savedPayload)
       createAttempt.value = null; createUncertain.value = false
       await keepDraftRoute()
     } else if (JSON.stringify(payload) !== savedContent) {
@@ -376,8 +395,17 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
     <div class="page-stack issue-page">
       <div v-if="loading" class="section-card loading-panel"><VanLoading vertical>正在读取领料材料</VanLoading></div>
       <div v-else-if="loadError" class="error-panel" role="alert"><p>{{ loadError }}</p><VanButton block @click="initialize">重新加载</VanButton></div>
+      <section v-else-if="choosingPackaging" class="section-card packaging-choice">
+        <h2>整单包材领料</h2>
+        <label>生产任务单<select v-model="context.production_task_id"><option value="">选择生产任务单</option><option v-for="task in options.production_tasks" :key="task.id" :value="task.id">{{ task.task_number }}</option></select></label>
+        <label>领料车间<select v-model="context.workshop_id"><option value="">选择车间</option><option v-for="workshop in options.workshops" :key="workshop.id" :value="workshop.id">{{ workshop.name }}</option></select></label>
+        <VanButton type="primary" block :disabled="!context.production_task_id || !context.workshop_id || !canCreate || !canSubmit" @click="openPackagingMaterials">查看可领包材</VanButton>
+      </section>
       <template v-else>
-        <details :key="context.product_line_id" class="section-card product-card">
+        <section v-if="taskPackaging" class="section-card"><h2>整单包材领料</h2><p>{{ taskNumber }} · {{ workshopName }}</p>
+          <button type="button" class="action-link" @click="openRecords">查看领料记录</button>
+        </section>
+        <details v-else :key="context.product_line_id" class="section-card product-card">
           <summary class="product-summary">
             <span class="product-brief"><strong>{{ product?.product_name || '生产产品' }}</strong><span>{{ workshopName }}</span></span>
             <span class="product-toggle">产品详情<VanIcon name="arrow-down" aria-hidden="true" /></span>
@@ -420,7 +448,7 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
           <AssemblyTubePicker v-if="mergeTubes && planCategory === 'ASSEMBLY' && !persistedId" :key="context.production_task_id + context.workshop_id" :task="context.production_task_id" :workshop="context.workshop_id" :issue-at="issueAt ? issueAt + ':00+08:00' : ''" :remark="remark" :recipient="recipientId" :disabled="!canCreate || !canSubmit" @busy="saving = $event" @saved="id => router.replace({ path: '/issue-records', query: { issue_id: id, production_task_id: context.production_task_id } })" />
           <template v-else>
           <div v-if="blockers.length" class="error-panel" role="alert"><b>材料配置需要处理</b><p v-for="(blocker, index) in blockers" :key="index">{{ blocker.detail || '材料需求尚未解析，请在 ERP 核对。' }}</p></div>
-          <p v-if="!requirements.length" class="section-card">当前产品、车间没有可申请的材料。</p>
+          <p v-if="!requirements.length" class="section-card">{{ taskPackaging ? '当前任务和车间没有可申请的包材。' : '当前产品、车间没有可申请的材料。' }}</p>
           <IssueMaterialCard v-for="row in displayedRows" :key="row.requirement_id"
             :row="row" :quantity="selected[row.requirement_id] || ''" :error="rowError(row)" :disabled="!canPickMaterials"
             :skipped="skipped.has(row.requirement_id)" :direct="sources[row.requirement_id] === 'CUTTING_DIRECT'" :pipe-in-roots="pipeInRoots" :uses-sets="usesSets"
@@ -435,7 +463,7 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
         </template>
       </template>
     </div>
-    <IssueMaterialPicker v-model:show="showMaterialPicker" :rows="requirements" :selected="selected" :pipe-in-roots="pipeInRoots" @confirm="confirmMaterials" />
+    <IssueMaterialPicker :task-packaging="taskPackaging" v-model:show="showMaterialPicker" :rows="requirements" :selected="selected" :pipe-in-roots="pipeInRoots" @confirm="confirmMaterials" />
     <VanPopup v-model:show="showRecipient" position="bottom" round teleport="body" class="issue-picker-popup" close-on-popstate>
       <VanPicker v-model="pickerRecipient" title="选择领料人" :columns="recipientColumns" :visible-option-num="Math.min(5, recipients.length || 1)" @confirm="confirmRecipient" @cancel="showRecipient = false" />
     </VanPopup>
@@ -456,6 +484,10 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
 </template>
 
 <style scoped>
+.packaging-choice { display: grid; gap: 16px; }
+.packaging-choice label { display: grid; gap: 6px; }
+.packaging-choice select { width: 100%; min-height: 44px; padding: 6px; font: inherit; }
+
 .issue-work-page :deep(.van-nav-bar) { --van-nav-bar-height: 48px; }
 .issue-work-page :deep(.work-header .van-nav-bar__title) { margin-right: 16px; }
 .issue-work-page :deep(.work-heading) { display: flex; align-items: baseline; gap: 10px; }

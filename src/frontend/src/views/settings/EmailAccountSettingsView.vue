@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import ElDialog from '@/components/common/AppWindowDialog.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -485,7 +486,7 @@ onMounted(loadAccounts)
         <el-table-column label="操作" width="92" fixed="right">
           <template #default="{ row }">
             <el-dropdown trigger="click" @command="(command: string) => handleAccountAction(command, row)">
-              <el-button size="small">更多</el-button>
+              <ActionSelectButton />
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="test" :icon="Message">测试发送</el-dropdown-item>

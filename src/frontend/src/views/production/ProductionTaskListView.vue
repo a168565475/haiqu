@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import ElDialog from '@/components/common/AppWindowDialog.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -299,16 +300,16 @@ function handleRowAction(command: string, row: ProductionTaskListItem) {
   lifecycleDialogVisible.value = true
 }
 async function deleteTask(row: ProductionTaskListItem) {
-  if (!canTask(row, 'production_tasks.delete_productiontask') || row.status !== 'CANCELLED' || deletingId.value) return
+  if (!canTask(row, 'production_tasks.delete_productiontask') || deletingId.value) return
   deletingId.value = row.id
   try {
     const current = await fetchProductionTask(row.id)
     if (!canTask(current.data, 'production_tasks.delete_productiontask')) { ElMessage.warning('当前任务没有删除权限。'); return }
-    if (current.data.status !== 'CANCELLED') { ElMessage.warning('任务状态已变化，请刷新后重试。'); return }
     if (!current.etag) { ElMessage.error('未取得任务版本，请刷新后重试。'); return }
-    await ElMessageBox.confirm(`确定删除任务单 ${row.task_number}？删除后不可恢复。存在 BOM、排产、采购等下游记录时将无法删除。`, '删除生产任务单', { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' })
+    await ElMessageBox.confirm(`确定永久删除生产任务单 ${current.data.task_number} 及其全部 BOM 和明细？删除后不可恢复。已有排产记录的任务不能删除。`, '删除生产任务单', { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' })
     await deleteProductionTask(row.id, current.etag)
     ElMessage.success('生产任务单已删除。')
+    if (rows.value.length === 1 && page.value > 1) page.value -= 1
     await loadRows()
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
@@ -507,9 +508,7 @@ onBeforeUnmount(() => {
           <template #default="{ row }">
             <div class="row-actions">
               <ElDropdown :persistent="false" trigger="click" placement="bottom-end" @command="handleRowAction($event, row)">
-                <button class="row-action-trigger" type="button" :aria-label="`打开生产任务 ${row.task_number} 操作菜单`">
-                  <span class="row-action-dots" aria-hidden="true"><i /><i /><i /></span>
-                </button>
+                <ActionSelectButton :aria-label="`选择生产任务 ${row.task_number} 的操作`" />
                 <template #dropdown>
                   <ElDropdownMenu>
                     <ElDropdownItem command="view">查看</ElDropdownItem>
@@ -519,7 +518,7 @@ onBeforeUnmount(() => {
                     <ElDropdownItem v-if="canSchedule && isTaskReadyForScheduling(row, pmcApproval)" command="schedule">计划排产</ElDropdownItem>
                     <ElDropdownItem v-if="canChangeLifecycle(row, 'finish')" command="finish">完结生产</ElDropdownItem>
                     <ElDropdownItem v-if="canChangeLifecycle(row, 'cancel')" command="cancel" class="danger-menu-item" divided>取消订单</ElDropdownItem>
-                    <ElDropdownItem v-if="canTask(row, 'production_tasks.delete_productiontask')" command="delete" :disabled="row.status !== 'CANCELLED' || !!deletingId" class="danger-menu-item">删除</ElDropdownItem>
+                    <ElDropdownItem v-if="canTask(row, 'production_tasks.delete_productiontask')" command="delete" :disabled="!!deletingId" class="danger-menu-item">删除</ElDropdownItem>
                   </ElDropdownMenu>
                 </template>
               </ElDropdown>
@@ -563,15 +562,11 @@ onBeforeUnmount(() => {
 .page-heading__title > span { color: var(--erp-color-text-secondary); font-size: 13px; }
 .list-filters .search-filter { width: min(100%, 250px); flex: none; }
 .list-filters > :deep(.el-select) { width: 142px; flex: none; }
-.product-list-summary:focus-visible, .row-action-trigger:focus-visible { outline: 2px solid var(--erp-color-focus); outline-offset: 2px; }
+.product-list-summary:focus-visible { outline: 2px solid var(--erp-color-focus); outline-offset: 2px; }
 .product-attribute { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-button { max-width: 100%; overflow: hidden; padding: 0; border: 0; color: var(--erp-table-text); background: transparent; font: inherit; font-weight: 500; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .link-button:hover { text-decoration: underline; }
 .row-actions { display: flex; justify-content: center; align-items: center; }
-.row-action-trigger { display: grid; width: 32px; height: 32px; place-items: center; padding: 0; border: 0; border-radius: var(--erp-radius-control); color: var(--erp-table-text); background: transparent; cursor: pointer; }
-.row-action-trigger:hover { background: var(--erp-table-hover); }
-.row-action-dots { display: inline-flex; align-items: center; gap: 3px; }
-.row-action-dots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
 .lifecycle-dialog__summary { margin-bottom: 18px; color: var(--erp-color-text-regular); font-size: 14px; }
 .lifecycle-dialog__summary strong { color: var(--erp-color-text-primary); }
 .finish-quantities { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

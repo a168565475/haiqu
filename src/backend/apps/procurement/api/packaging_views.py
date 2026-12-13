@@ -1,19 +1,23 @@
 from django.db import transaction
+from django.db.models import Exists, OuterRef
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework.decorators import action
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
 from apps.core.api.concurrency import etag_for_instance
-from apps.material_catalog import selectors as material_selectors
+from apps.material_catalog import selectors as material_selectors, services as material_services
 from apps.material_catalog.api.serializers import (
     CatalogDetailResponseSerializer, CatalogOptionsResponseSerializer, CatalogSummarySerializer,
 )
-from apps.material_catalog.definitions import CATEGORIES
+from apps.material_catalog.definitions import CATEGORY_TEMPLATES, RETIRED_PACKAGING_FIELDS
 
 from apps.boms.models import Bom, BomStatus
 
-from ..models import PurchaseScope, SupplierCategory
+from ..group_selectors import purchase_group_progress, purchase_groups_with_context, unstarted_purchase_groups
+from ..packaging_print_files import bind_print_files, packaging_payload, print_file_response
+from ..models import PackagingPrintAttachment, PurchaseGroup, PurchaseOrder, PurchaseScope, SupplierCategory
 from ..packaging_requirements import change_packaging_requirement
 from ..packaging_purchase import (
     get_packaging_page, packaging_page_etag, prepare_packaging_groups, prepare_packaging_page, process_packaging_page,
@@ -24,22 +28,34 @@ from ..services import PURCHASABLE_TASK_STATUSES, evaluate_purchase_source
 from .group_serializers import PurchaseGroupSerializer
 from .group_views import PurchaseGroupRecordViewSet
 from .packaging_serializers import (
-    PackagingPageConfirmSerializer, PackagingPageReadSerializer, PackagingPageSaveSerializer,
-    PackagingPrepareSerializer, PackagingRequirementSerializer, PackagingSourceSerializer,
+    PackagingMaterialOptionSerializer, PackagingPageConfirmSerializer, PackagingPageReadSerializer, PackagingPageSaveSerializer,
+    PackagingPrepareSerializer, PackagingRequirementSerializer, PackagingSourceSerializer, UnavailablePackagingProductSerializer,
 )
 from .views import purchase_form_options
 
 
 PACKAGING_ACTIONS = dict.fromkeys((
     "list", "retrieve", "filter_options", "complete", "destroy",
-    "materials", "material_options", "material_detail",
-    "sources", "options", "prepare", "batch_page", "save_page", "confirm_page", "requirements",
+    "materials", "material_options", "material_detail", "add_material_option",
+    "print_file", "sources", "options", "prepare", "batch_page", "save_page", "confirm_page", "requirements",
 ), PACKAGING_PERMISSION)
 
 group_response = inline_serializer(
     name="PackagingPurchaseGroupsResponse", fields={"data": PurchaseGroupSerializer(many=True)},
 )
 if_match = OpenApiParameter("If-Match", str, OpenApiParameter.HEADER, required=True)
+
+
+def packaging_write_request(serializer):
+    return {
+        "application/json": serializer,
+        "multipart/form-data": {
+            "type": "object", "required": ["payload"],
+            "properties": {"payload": {"type": "string", "description": "本次采购的完整 JSON 请求。"}},
+            "additionalProperties": {"type": "array", "items": {"type": "string", "format": "binary"}},
+            "description": "按 print_<purchase_group_line_id> 提交该行的附件，同一字段可重复。",
+        },
+    }
 
 
 class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
@@ -65,7 +81,10 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
     @action(detail=False, methods=["get"], url_path="material-options")
     def material_options(self, request):
         return Response({"data": {
-            "categories": [category for category in CATEGORIES if category["key"] == "PACKAGING"],
+            "categories": [{"key": "PACKAGING", "label": "包材", "templates": [
+                {**template, "fields": [field for field in template["fields"] if field["key"] not in RETIRED_PACKAGING_FIELDS]}
+                for template in CATEGORY_TEMPLATES["PACKAGING"].values()
+            ]}],
             "spray_fields": [], "units": [], "warehouses": [],
         }})
 
@@ -78,8 +97,30 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
             response["ETag"] = etag_for_instance(catalog)
             return response
 
+    @extend_schema(request=PackagingMaterialOptionSerializer, responses=CatalogDetailResponseSerializer, parameters=[if_match])
+    @action(detail=False, methods=["post"], url_path=r"materials/(?P<material_id>[0-9a-f-]{36})/options")
+    @transaction.atomic
+    def add_material_option(self, request, material_id):
+        from rest_framework.exceptions import ValidationError
+
+        catalog = get_object_or_404(material_selectors.catalog_list(category="PACKAGING").select_for_update(), pk=material_id)
+        serializer = PackagingMaterialOptionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        key, value = serializer.validated_data["field_key"], serializer.validated_data["value"]
+        if key in RETIRED_PACKAGING_FIELDS:
+            raise ValidationError({"field_key": "该包材属性已停止选用。"})
+        if key == "unit":
+            data = {"scope": "BASE", "unit_name": value}
+            detail, etag = material_services.add_unit(catalog_id=catalog.pk, data=data, request=request)
+        else:
+            data = {"scope": "BASE", "field_key": key, "value": value}
+            detail, etag = material_services.add_value(catalog_id=catalog.pk, data=data, request=request)
+        return Response({"data": detail}, headers={"ETag": etag})
+
     @extend_schema(responses=inline_serializer(
-        name="PackagingPurchaseSourcesResponse", fields={"data": PackagingSourceSerializer(many=True)},
+        name="PackagingPurchaseSourcesResponse", fields={
+            "data": PackagingSourceSerializer(many=True), "unavailable_products": UnavailablePackagingProductSerializer(many=True),
+        },
     ))
     @action(detail=False, methods=["get"])
     def sources(self, request):
@@ -88,9 +129,15 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
             self._tasks().filter(status__in=PURCHASABLE_TASK_STATUSES, pk__in=candidates).order_by("-updated_at", "pk"),
         )
         rows = []
+        unavailable = []
         for task in tasks:
             for option in evaluate_purchase_source(task, purchase_scope=PurchaseScope.PACKAGING)["bom_options"]:
-                if any(item["code"] in {"BOM_NOT_VERIFIED", "BOM_QUANTITY_STALE"} for item in option["blockers"]):
+                blockers = [item for item in option["blockers"] if item["code"] != "PURCHASE_GROUP_EXISTS"]
+                if blockers:
+                    unavailable.append({
+                        "production_task_id": task.pk, "product_name": option["product_name"],
+                        "product_line_number": option["product_line_number"], "reason": blockers[0]["message"],
+                    })
                     continue
                 revision = option.get("combine_source_revision") or option.get("source_revision")
                 if revision or option.get("existing_purchase_group_id"):
@@ -102,13 +149,32 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
                     if option["bom_id"] and revision:
                         rows.append({**option, "source_revision": revision,
                                      "production_task_id": task.pk, "task_number": task.task_number})
-        return Response({"data": PackagingSourceSerializer(rows, many=True).data})
+        return Response({"data": PackagingSourceSerializer(rows, many=True).data, "unavailable_products": unavailable})
 
     @action(detail=False, methods=["get"])
     def options(self, request):
         options = purchase_form_options()
         options["suppliers"] = [
             supplier for supplier in options["suppliers"] if SupplierCategory.PACKAGING in supplier["supplier_categories"]
+        ]
+        groups = unstarted_purchase_groups(self.purchase_scope).filter(
+            production_task_id__in=self._task_ids(),
+        ).values_list("id", "production_task_id", "production_task_number_snapshot")
+        options["unstarted_purchase_groups"] = [
+            {"id": str(group_id), "production_task_id": str(task_id), "task_number": task_number}
+            for group_id, task_id, task_number in groups
+        ]
+        started = PurchaseGroup.objects.filter(
+            Exists(PurchaseOrder.objects.filter(purchase_group_id=OuterRef("pk"), archived_at__isnull=True)),
+            production_task_id__in=self._task_ids(), production_task__status__in=PURCHASABLE_TASK_STATUSES,
+            purchase_scope=self.purchase_scope, archived_at__isnull=True, manual_completed_at__isnull=True,
+            combined_into_sources__isnull=True, compatibility_issues=[],
+        )
+        options["partially_filled_purchase_groups"] = [
+            {"id": str(group.pk), "production_task_id": str(group.production_task_id),
+             "task_number": group.production_task_number_snapshot}
+            for group in purchase_groups_with_context(started)
+            if any((row["remaining_purchase_quantity"] or 0) > 0 for row in purchase_group_progress(group)["lines"])
         ]
         return Response({"data": options})
 
@@ -136,7 +202,7 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
             serializer.validated_data,
         )
 
-    @extend_schema(request=PackagingPageSaveSerializer, parameters=[if_match], responses=group_response)
+    @extend_schema(request=packaging_write_request(PackagingPageSaveSerializer), parameters=[if_match], responses=group_response)
     @action(detail=False, methods=["post"], url_path="save-page")
     def save_page(self, request):
         return self._write_page(PackagingPageSaveSerializer, confirm=False)
@@ -151,19 +217,31 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
         )
         return self._page_response(groups, serializer.validated_data)
 
-    @extend_schema(request=PackagingPageConfirmSerializer, parameters=[if_match], responses=group_response)
+    @extend_schema(request=packaging_write_request(PackagingPageConfirmSerializer), parameters=[if_match], responses=group_response)
     @action(detail=False, methods=["post"], url_path="confirm-page")
     def confirm_page(self, request):
         return self._write_page(PackagingPageConfirmSerializer, confirm=True)
 
     def _write_page(self, serializer_class, *, confirm):
-        serializer = serializer_class(data=self.request.data)
+        serializer = serializer_class(data=packaging_payload(self.request))
         serializer.is_valid(raise_exception=True)
         groups = process_packaging_page(
             allowed_groups=self._accessible_groups(), allowed_task_ids=self._task_ids(),
             data=serializer.validated_data, request=self.request, confirm=confirm,
+            print_files=bind_print_files(self.request.FILES, serializer.validated_data),
         )
         return self._page_response(groups, serializer.validated_data)
+
+    @extend_schema(parameters=[OpenApiParameter("file_id", OpenApiTypes.UUID, OpenApiParameter.PATH)],
+                   responses={(200, "application/octet-stream"): OpenApiTypes.BINARY})
+    @action(detail=False, methods=["get"], url_path=r"print-files/(?P<file_id>[0-9a-f-]{36})")
+    def print_file(self, request, file_id):
+        item = get_object_or_404(
+            PackagingPrintAttachment, pk=file_id,
+            purchase_line__purchase_order__archived_at__isnull=True,
+            purchase_line__purchase_order__purchase_group__in=self._accessible_groups(),
+        )
+        return print_file_response(item)
 
     @staticmethod
     def _page_response(groups, data):

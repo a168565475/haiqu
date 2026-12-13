@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -188,7 +189,7 @@ async function deleteRow(row: Bom) {
   if (!canDelete.value || deletingId.value) return
   try {
     await ElMessageBox.confirm(
-      `确定永久删除“${row.bom_number}”及其明细吗？删除后无法恢复。`,
+      `确定永久删除“${row.bom_number}”及其明细吗？生产任务单将保留。已排产不能删除，删除后无法恢复。`,
       '确认删除 BOM',
       { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
     )
@@ -286,7 +287,7 @@ onBeforeUnmount(() => { ++latestRowsRequest; ++latestOptionsRequest })
         <ElTableColumn label="操作" width="72" align="center" fixed="right" class-name="operation-column">
           <template #default="scope">
             <ElDropdown :persistent="false" trigger="click" @command="(command: string) => handleRowCommand(command, scope.row)">
-              <ElButton link :loading="deletingId === scope.row.id" :aria-label="`${scope.row.bom_number} 更多操作`">更多</ElButton>
+              <ActionSelectButton :loading="deletingId === scope.row.id" :aria-label="`${scope.row.bom_number} 选择操作`" />
               <template #dropdown>
                 <ElDropdownMenu>
                   <ElDropdownItem command="preview">预览</ElDropdownItem>

@@ -10,7 +10,7 @@ from rest_framework.exceptions import ValidationError
 from apps.core.audit import write_audit_log
 from apps.inventory.models import Warehouse
 
-from .definitions import CATEGORY_TEMPLATES, SPRAY_FIELDS, TEMPLATES
+from .definitions import packaging_box_colors, CATEGORY_TEMPLATES, SPRAY_FIELDS, TEMPLATES
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .selectors import catalog_detail
 from .services import (_finish_change, _locked_catalog, _restore, catalog_value_fields, delete_unused_private_units,
@@ -208,6 +208,10 @@ def create_catalog(*, data, request):
                 draft["values"].append({
                     "id": uuid4(), "scope": scope, "field_key": "color", "value": "无颜色", "parent_id": None,
                 })
+    existing_colors = {row["value"] for row in draft["values"] if row["scope"] == "BASE" and row["field_key"] == "color"}
+    for color in packaging_box_colors(catalog.template_key, catalog.name):
+        if color not in existing_colors:
+            draft["values"].append({"id": uuid4(), "scope": "BASE", "field_key": "color", "value": color, "parent_id": None})
     try:
         with transaction.atomic():
             _validate_settings(catalog, draft)

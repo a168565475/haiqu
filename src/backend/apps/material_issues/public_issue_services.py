@@ -132,7 +132,7 @@ def _balances(identities):
 def public_ordinary_pending_quantities(raw_material_ids, *, exclude_issue_id=None):
     """普通原料继续共用原余额，预占量应统计所有订单的新旧待审单。"""
     rows = MaterialIssueLine.objects.filter(issue__status="PENDING_REVIEW", line_type="RAW",
-        requirement__measurement_kind="OTHER", raw_material_id__in=raw_material_ids)
+        requirement__measurement_kind__in=["OTHER", "PACKAGING"], raw_material_id__in=raw_material_ids)
     if exclude_issue_id:
         rows = rows.exclude(issue_id=exclude_issue_id)
     return {(row["raw_material_id"], row["unit_id"]): row["total"] for row in rows.values(
@@ -191,7 +191,7 @@ def public_issue_quantity_context(issue, *, exclude_issue_id=None, lines=None, e
     stock_pending = defaultdict(Decimal)
     if identities:
         rows = pending_rows.filter(
-            issue__stock_mode=PUBLIC_MODE,
+            Q(issue__stock_mode=PUBLIC_MODE) | Q(issue__issue_scope="TASK_PACKAGING"),
             conversion_snapshot__public_identity__identity_key__in=[identity["identity_key"] for identity in identities.values()],
         ).exclude(conversion_snapshot__contains={'source_kind': 'CUTTING_DIRECT'}).only(
             "conversion_snapshot", "requested_quantity", "raw_material_id", "unit_id")
@@ -233,7 +233,11 @@ def public_issue_quantity_context(issue, *, exclude_issue_id=None, lines=None, e
     semi_component_allowances = _semi_component_allowances(
         list(all_semi_requirements.values()), semi_pending,
     )
-    return {"lines": lines, "identities": identities, "stock": stock, "balances": by_pool,
+    task_packaging_usage = {}
+    if issue.issue_scope == "TASK_PACKAGING":
+        from .task_packaging import task_usage
+        task_packaging_usage = task_usage(issue.production_task_id, exclude_issue_id)
+    return {"task_packaging_usage": task_packaging_usage, "lines": lines, "identities": identities, "stock": stock, "balances": by_pool,
             "pending_stock": stock_pending, "pending_raw": raw_pending, "pending_semi": semi_pending,
             "all_semi_requirements": all_semi_requirements,
             "semi_component_allowances": semi_component_allowances,
@@ -286,6 +290,11 @@ def public_line_quantities(line, *, exclude_issue_id=None, context=None, limit_t
         issued_quantity = requirement.internal_issued_quantity
         pending_quantity = pending
     pool = _pool(line)
+    if line.issue.issue_scope == "TASK_PACKAGING":
+        usage = context["task_packaging_usage"][pool]
+        issued_quantity, pending_quantity, external = usage.issued, usage.pending, usage.outsourced
+        remaining = max(required_quantity - usage.occupied, Decimal(0))
+        limit_to_order = True
     available = _issue_quantity(line, context["stock"][pool])
     public_pending = _issue_quantity(line, context["pending_stock"][pool])
     free = max(available - public_pending, Decimal(0))
@@ -332,7 +341,7 @@ def public_pipe_requirement_rows(task_id, product_id, *, exclude_issue_id=None):
         spec, raw = by_id[line.requirement_id], line.raw_material
         rows.append({"requirement_id": str(line.requirement_id), "stock_item_id": str(raw.pk),
             "line_type": "RAW", "section_code": "PROFILE", "stock_mode": PUBLIC_MODE,
-            "material_number": raw.material_number, "material_name": raw.material_name,
+            "material_number": "", "material_name": raw.material_name,
             "specification": raw.specification, "part_names": [spec["line"].part_name] if spec["line"].part_name else [],
              "bom_attributes": bom_attribute_fields(spec["line"]),
             "color": raw.color.color_name if raw.color_id else raw.color_snapshot, "unit": "支",
@@ -343,11 +352,14 @@ def public_pipe_requirement_rows(task_id, product_id, *, exclude_issue_id=None):
     return rows, blockers
 
 
-def replace_public_issue_lines(issue, inputs):
+def replace_public_issue_lines(issue, inputs, *, saved_packaging=frozenset()):
     from .services import _material_color
     issue.lines.all().delete()
     if not inputs:
         return
+    if issue.issue_scope == "TASK_PACKAGING":
+        from .task_packaging import replace_packaging_lines
+        return replace_packaging_lines(issue, inputs)
     if not issue.production_task_id or not issue.product_line_id or not issue.workshop_id:
         _fail("LINE_SCOPE_INVALID", "添加领料明细前请选择订单、产品和车间。")
     ProductionTask.objects.select_for_update().get(pk=issue.production_task_id)
@@ -372,6 +384,8 @@ def replace_public_issue_lines(issue, inputs):
         if raw is None and semi is None:
             _fail("SOURCE_CHANGED", f"第 {index} 行需求不存在或已失效。")
         section = "SEMI" if semi else raw.section_code
+        if section == "PACKAGING" and raw.pk not in saved_packaging:
+            _fail("TASK_PACKAGING_REQUIRED", "新增包材请从整单包材领料入口办理。")
         if section not in allowed:
             _fail("WORKSHOP_MATERIAL_SCOPE_INVALID", f"第 {index} 行不属于所选车间。")
         if raw:
@@ -439,7 +453,7 @@ def replace_public_issue_lines(issue, inputs):
                 ))
                 snapshot["public_bom_snapshot"] = _frozen_requirement_bom(raw)
             values = dict(line_type="RAW", requirement=raw, raw_material=material, unit=raw.unit,
-                material_number_snapshot=material.material_number, material_name_snapshot=material.material_name,
+                material_number_snapshot="", material_name_snapshot=material.material_name,
                 specification_snapshot=material.specification, color_snapshot=_material_color(material),
                 unit_snapshot=raw.unit.unit_name, conversion_snapshot=snapshot)
         created.append(MaterialIssueLine(issue=issue, line_number=index, requested_quantity=quantity,
@@ -452,6 +466,9 @@ def replace_public_issue_lines(issue, inputs):
 
 def sync_public_issue_sources(issue):
     from .services import MaterialIssueConflict
+    if issue.issue_scope == "TASK_PACKAGING":
+        from .task_packaging import verify_packaging_sources
+        return verify_packaging_sources(issue, lock=True)
     ProductionTask.objects.select_for_update().get(pk=issue.production_task_id)
     ProductionTaskProduct.objects.select_for_update().get(pk=issue.product_line_id)
     lines = _lines(issue)
@@ -518,7 +535,8 @@ def validate_public_issue(issue, *, include_pending=True, lock=False):
         _fail("LINES_REQUIRED", "提交前至少选择一项领料明细。")
     if lock:
         ProductionTask.objects.select_for_update().get(pk=issue.production_task_id)
-        ProductionTaskProduct.objects.select_for_update().get(pk=issue.product_line_id)
+        if issue.product_line_id:
+            ProductionTaskProduct.objects.select_for_update().get(pk=issue.product_line_id)
         list(OrderMaterialRequirement.objects.select_for_update().filter(
             pk__in=[line.requirement_id for line in lines if line.requirement_id]).order_by("id"))
         list(OrderSemiFinishedRequirement.objects.select_for_update().filter(
@@ -536,6 +554,9 @@ def validate_public_issue(issue, *, include_pending=True, lock=False):
                 cursor.execute("SELECT pg_advisory_xact_lock(%s)", [value])
         _lock_public_issue_stock(issue, [line for line in lines if not _cutting_direct(line)])
         lines = _lines(issue)
+    if issue.issue_scope != "TASK_PACKAGING":
+        from .task_packaging import validate_product_packaging_quota
+        validate_product_packaging_quota(issue, lines)
     context = public_issue_quantity_context(issue, exclude_issue_id=issue.pk, lines=lines)
     if not include_pending:
         # 草稿可以忽略其他待审领料，但已保存外发单的真实预留不能被此参数释放。
@@ -552,7 +573,7 @@ def validate_public_issue(issue, *, include_pending=True, lock=False):
         if line.section_code_snapshot not in allowed:
             errors.append({"line_id": str(line.pk), "code": "WORKSHOP_MATERIAL_SCOPE_INVALID", "detail": "材料不属于所选车间。"})
             continue
-        if line.requirement_id:
+        if line.requirement_id and issue.issue_scope != "TASK_PACKAGING":
             from .scopes import raw_requirement_allowed_for_issue
             if not raw_requirement_allowed_for_issue(issue, requirement):
                 errors.append({'line_id': str(line.pk), 'code': 'WORKSHOP_MATERIAL_SCOPE_INVALID',
@@ -560,7 +581,9 @@ def validate_public_issue(issue, *, include_pending=True, lock=False):
                 continue
         if (requirement.production_task_id != issue.production_task_id
                 or (line.semi_requirement_id and requirement.product_line_id != issue.product_line_id)
-                or (line.requirement_id and not requirement.contributions.filter(is_current=True, product_line_id=issue.product_line_id).exists())):
+                or (issue.issue_scope == "TASK_PACKAGING" and requirement.measurement_kind != "PACKAGING")
+                or (issue.issue_scope != "TASK_PACKAGING" and line.requirement_id and not requirement.contributions.filter(
+                    is_current=True, product_line_id=issue.product_line_id).exists())):
             errors.append({"line_id": str(line.pk), "code": "LINE_SCOPE_INVALID", "detail": "订单需求与当前领料订单不一致。"})
             continue
         if (not line.requested_quantity.is_finite() or line.requested_quantity <= 0
@@ -568,6 +591,11 @@ def validate_public_issue(issue, *, include_pending=True, lock=False):
                     and line.requested_quantity != line.requested_quantity.to_integral_value())):
             errors.append({"line_id": str(line.pk), "code": "INTEGER_REQUIRED", "detail": "公共管材或半成品数量必须是正整数。"})
             continue
+        if issue.issue_scope == "TASK_PACKAGING":
+            amounts = public_line_quantities(line, context=context)
+            if line.requested_quantity > Decimal(amounts["order_remaining"]):
+                errors.append({"line_id": str(line.pk), "code": "ORDER_QUANTITY_EXCEEDED", "detail": "超过整单包材可领量，已扣除净领用及待审占用。"})
+                continue
         if _cutting_direct(line):
             _validate_direct_source(issue, line.semi_requirement if line.semi_requirement_id else None)
             component = str(line.semi_requirement.component_identity)
@@ -619,7 +647,7 @@ def confirm_public_issue(issue, actor_employee):
                     snapshot={"warehouse_zone": f"{balance.zone.warehouse.warehouse_name} / {balance.zone.zone_name}",
                               "stock_unit": balance.unit.unit_name, "identity_key": identity["identity_key"]},
                 )
-                bom_line_id = line.semi_requirement.bom_line_id if line.semi_requirement_id else line.conversion_snapshot["bom_line_id"]
+                bom_line_id = line.semi_requirement.bom_line_id if line.semi_requirement_id else line.conversion_snapshot.get("bom_line_id")
                 movement = debit_public_stock(
                     balance_id=balance.pk, quantity=taken, source_type="MATERIAL_ISSUE", source_id=issue.pk,
                     source_line_id=allocation.pk, actor_employee=actor_employee, production_task=issue.production_task_id,
@@ -655,6 +683,8 @@ def confirm_public_issue(issue, actor_employee):
         else:
             _debit_ordinary_line(issue, line, actor_employee)
             context["stock"][pool] -= line.requested_quantity
+        if issue.issue_scope == "TASK_PACKAGING":
+            context["task_packaging_usage"][pool].issued += line.requested_quantity
         line.issued_quantity = line.requested_quantity
         if line.material_catalog_id:
             line.conversion_snapshot["physical_issued_quantity"] = str(_stock_quantity(line))
@@ -710,7 +740,15 @@ def preview_public_issue(issue):
         context = public_issue_quantity_context(issue, exclude_issue_id=issue.pk)
     if issue.status != "PENDING_REVIEW":
         errors.append({"code": "INVALID_STATE", "detail": "只有待审核领料单可以确认出库。"})
-    if any(line.requirement_id for line in context["lines"]):
+    if issue.issue_scope == "TASK_PACKAGING":
+        from .task_packaging import verify_packaging_sources
+        from .services import MaterialIssueConflict
+        try:
+            blockers, _ = verify_packaging_sources(issue, lock=False)
+            errors.extend(blockers)
+        except MaterialIssueConflict as exc:
+            errors.append({"code": "SOURCE_CHANGED", "detail": str(exc.detail)})
+    elif any(line.requirement_id for line in context["lines"]):
         _, _, blockers, revision = build_requirement_specs(issue.production_task_id)
         errors.extend(filter_blockers_for_scope([row for row in blockers if row["code"] != "PIPE_SERVICE_REQUIRED"],
             product_line_id=issue.product_line_id, section_codes=material_section_codes_for_issue(issue) or ()))

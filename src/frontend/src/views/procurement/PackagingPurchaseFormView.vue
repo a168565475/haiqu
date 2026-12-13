@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -8,31 +9,23 @@ import refreshIcon from '@/assets/procurement/create-refresh.svg'
 import rightIcon from '@/assets/procurement/create-right.svg'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import {
-  fetchPackagingPurchaseOptions, fetchPackagingPurchasePage, fetchPackagingPurchaseSources,
-  preparePackagingPurchasePage, writePackagingPurchasePage, writePackagingRequirement,
+  fetchPackagingPurchaseOptions, fetchPackagingPurchasePage, fetchPackagingPurchaseSourcePage,
+  preparePackagingPurchasePage, writePackagingPurchasePage,
 } from '@/api/purchaseGroups'
 import { useAuthStore } from '@/stores/auth'
-import type { PackagingPurchaseSource, PackagingRequirementInput, PurchaseBatchInput, PurchaseGroup, PurchaseGroupProgressLine } from '@/types/purchaseGroup'
-import type { PurchaseBatchType, PurchaseOrderOptions } from '@/types/purchaseOrder'
+import type { PackagingPurchaseOptions, PackagingPurchaseSource, PackagingPurchaseSourcesPage, PackagingRequirementInput, PurchaseBatchInput, PurchaseGroup, PurchaseGroupProgressLine } from '@/types/purchaseGroup'
+import type { PurchaseBatchType } from '@/types/purchaseOrder'
 import { compactDecimal } from '@/utils/compactDecimal'
 import { createClientUuid } from '@/utils/clientUuid'
 import { materialAttributeTable, materialAttributeText } from '@/utils/materialAttributes'
 import { purchaseMaterialName, purchaseMaterialSpecification, purchaseMaterialColor } from './purchaseMaterialDisplay'
+import { canFillFirstPurchaseBatch } from './purchaseGroupDisplay'
 import PurchaseQuantitySources from './PurchaseQuantitySources.vue'
+import PackagingPrintFiles from './PackagingPrintFiles.vue'
 import PackagingRequirementDialog from './PackagingRequirementDialog.vue'
 import { decimalParts, formatScaled, scaledProduct } from './purchaseAmounts'
 
-interface PackagingLine {
-  purchase_group_line_id: string
-  group_id: string
-  task_number: string
-  source: PurchaseGroupProgressLine
-  material_name: string
-  supplier_id: string | null
-  delivery_date: string
-  actual_purchase_quantity: string
-  unit_price: string
-}
+import { allocateTaskQuantity, combinedSource, groupPackagingRows, sumQuantities, type PackagingLine } from './packagingPurchaseRows'
 
 interface PurchaseReview {
   action: 'save' | 'confirm'
@@ -41,6 +34,7 @@ interface PurchaseReview {
   etag: string
   error: string
   uncertain: boolean
+  publishSheets: boolean
 }
 
 const route = useRoute()
@@ -49,7 +43,20 @@ const auth = useAuthStore()
 const canPurchase = computed(() => auth.user?.is_superuser || auth.hasPermission('procurement.manage_packagingpurchase'))
 const groups = ref<PurchaseGroup[]>([])
 const sources = ref<PackagingPurchaseSource[]>([])
-const options = ref<PurchaseOrderOptions | null>(null)
+const unavailableProducts = ref<PackagingPurchaseSourcesPage['unavailable_products']>([])
+const options = ref<PackagingPurchaseOptions | null>(null)
+const printFiles = reactive(new Map<string, File[]>())
+function selectedPrintFiles(members: PackagingLine[]) {
+  return [...new Set(members.flatMap(member => printFiles.get(member.purchase_group_line_id) ?? []))]
+}
+function changePrintFiles(members: PackagingLine[], files: File[]) {
+  const previous = new Set(selectedPrintFiles(members))
+  const added = files.filter(file => !previous.has(file))
+  for (const member of members) {
+    const kept = (printFiles.get(member.purchase_group_line_id) ?? []).filter(file => files.includes(file))
+    printFiles.set(member.purchase_group_line_id, [...kept, ...added])
+  }
+}
 const inputs = reactive(new Map<string, PackagingLine>())
 const sessionId = ref('')
 const etag = ref('')
@@ -58,7 +65,7 @@ const busy = ref(false)
 const pendingTaskIds = ref<string[] | null>(null)
 const error = ref('')
 const review = ref<PurchaseReview | null>(null)
-const requirement = ref<{ operation: Exclude<PackagingRequirementInput['operation'], 'separate'>; group?: PurchaseGroup; line?: PurchaseGroupProgressLine } | null>(null)
+const requirement = ref<{ operation: Exclude<PackagingRequirementInput['operation'], 'separate'>; group?: PurchaseGroup; line?: PurchaseGroupProgressLine; lines?: PurchaseGroupProgressLine[] } | null>(null)
 let requestVersion = 0
 
 const sourcesByTask = computed(() => {
@@ -71,8 +78,12 @@ const sourcesByTask = computed(() => {
   }
   return tasks
 })
+const openGroups = computed(() => [
+  ...(options.value?.unstarted_purchase_groups ?? []), ...(options.value?.partially_filled_purchase_groups ?? []),
+])
 const taskOptions = computed(() => {
   const tasks = new Map([...sourcesByTask.value].map(([id, list]) => [id, list[0]!.task_number]))
+  for (const group of openGroups.value) tasks.set(group.production_task_id, group.task_number)
   for (const group of groups.value) tasks.set(group.production_task_id, group.production_task_number_snapshot)
   return [...tasks].map(([id, number]) => ({ id, number }))
 })
@@ -112,12 +123,13 @@ function availableLines(group: PurchaseGroup) {
   return visible
 }
 
-const tableRows = computed(() => groups.value.flatMap(group => availableLines(group).map(line => inputs.get(line.id)!)))
+const sourceRows = computed(() => groups.value.flatMap(group => availableLines(group).map(line => inputs.get(line.id)!)))
 const blockedGroups = computed(() => groups.value.filter(group =>
   group.combined_into_group_id || group.manual_completed_at || group.progress.status === 'UNKNOWN'))
 const blockedGroupIds = computed(() => new Set(blockedGroups.value.map(group => group.id)))
 const requirementGroups = computed(() => groups.value.filter(group => !blockedGroupIds.value.has(group.id)))
-const editableRows = computed(() => tableRows.value.filter(row => !blockedGroupIds.value.has(row.group_id)))
+const tableRows = computed(() => groupPackagingRows(sourceRows.value, blockedGroupIds.value))
+const editableRows = computed(() => sourceRows.value.filter(row => !blockedGroupIds.value.has(row.group_id)))
 const tableAttributes = computed(() => attributesFor(tableRows.value))
 const reviewAttributes = computed(() => attributesFor(review.value?.rows ?? []))
 const commonSupplier = computed(() => {
@@ -141,49 +153,43 @@ function canEditRow(row: PackagingLine) {
   return canEdit.value && !blockedGroupIds.value.has(row.group_id)
 }
 
-function multipleProducts(line: PurchaseGroupProgressLine) {
-  return new Set(line.source_snapshot.source_contributions?.map(item => item.product_line_id)).size > 1
-}
-
-function openRequirement(operation: Exclude<PackagingRequirementInput['operation'], 'separate'>, row?: PackagingLine) {
-  requirement.value = { operation, line: row?.source, group: row && groups.value.find(group => group.id === row.group_id) }
-}
-
-function handleRequirementAction(action: 'adjust' | 'skip' | 'separate', row: PackagingLine) {
-  if (!canEditRow(row)) return
-  if (action === 'separate') return separateProducts(row)
-  openRequirement(action, row)
-}
-
-async function separateProducts(row: PackagingLine) {
-  const productId = row.source.product_line_id_snapshot || row.source.source_snapshot.source_contributions?.[0]?.product_line_id
-  if (!productId || !row.source.can_separate_packaging) return
-  busy.value = true
-  error.value = ''
-  try {
-    const page = await writePackagingRequirement(groupIds.value, sessionId.value, etag.value, {
-      operation: 'separate', group_id: row.group_id, product_line_id: productId, line_id: row.source.id,
-    })
-    mergePage(page, [row.source.id])
-    ElMessage.success('已按产品展开，可分别调整包材。')
-  } catch (cause) { error.value = errorMessage(cause, '按产品展开失败，请刷新后重试。') }
-  finally { busy.value = false }
+function openRequirement(operation: 'add' | 'adjust' | 'skip', members?: PackagingLine[]) {
+  requirement.value = { operation, ...(members && {
+    group: groups.value.find(group => group.id === members[0]!.group_id),
+    line: combinedSource(members), lines: members.map(row => row.source),
+  }) }
 }
 
 function applyRequirement(page: { groups: PurchaseGroup[]; etag: string }) {
-  const changed = requirement.value?.line?.id
-  const row = changed && inputs.get(changed)
-  const oldRemaining = row ? compactDecimal(row.source.remaining_purchase_quantity, '') : ''
   mergePage(page)
-  if (row) {
-    const remaining = compactDecimal(row.source.remaining_purchase_quantity, '')
-    if (row.actual_purchase_quantity === oldRemaining || Number(row.actual_purchase_quantity) > Number(remaining)) {
-      row.actual_purchase_quantity = remaining
-    }
-  }
-  requirement.value = null
   ElMessage.success('包材需求已更新。')
 }
+
+type CommercialField = 'unit_price' | 'delivery_date' | 'supplier_id'
+function commonValue(members: PackagingLine[], field: CommercialField) {
+  const first = members[0]![field]
+  return members.every(row => row[field] === first) ? first : undefined
+}
+
+function updateTerms(members: PackagingLine[], field: CommercialField, value: string | null) {
+  for (const row of members) {
+    if (field === 'supplier_id') row.supplier_id = value
+    else row[field] = value ?? ''
+  }
+}
+
+const quantityDrafts = reactive(new Map<string, { value: string; error: string }>())
+const quantityKey = (rows: PackagingLine[]) => rows.map(row => row.purchase_group_line_id).join(',')
+function taskQuantity(rows: PackagingLine[]) {
+  if (rows.length === 1) return rows[0]!.actual_purchase_quantity
+  return quantityDrafts.get(quantityKey(rows))?.value ?? sumQuantities(rows.map(row => row.actual_purchase_quantity || '0')) ?? ''
+}
+function setTaskQuantity(rows: PackagingLine[], value: string) {
+  const issue = allocateTaskQuantity(rows, value)
+  if (rows.length > 1) quantityDrafts.set(quantityKey(rows), { value, error: issue })
+}
+const quantityError = computed(() => tableRows.value.flatMap(row => row.tasks.map(task =>
+  quantityDrafts.get(quantityKey(task.members))?.error)).find(Boolean))
 
 function attributesFor(rows: PackagingLine[]) {
   const table = materialAttributeTable(rows.map(row => row.source.source_snapshot))
@@ -197,7 +203,13 @@ function positive(value: string) {
 
 const readyRows = computed(() => editableRows.value.filter(row =>
   positive(row.actual_purchase_quantity) && positive(row.unit_price)))
-const completeLineCount = computed(() => readyRows.value.filter(row => row.supplier_id && row.delivery_date).length)
+const pricedMaterials = computed(() => {
+  const ready = new Set(readyRows.value)
+  return tableRows.value.filter(row => row.members.some(member => ready.has(member)))
+})
+const completeLineCount = computed(() => pricedMaterials.value.filter(row =>
+  row.members.every(member => !positive(member.actual_purchase_quantity) ||
+    (member.supplier_id && member.delivery_date && positive(member.unit_price)))).length)
 const supplierCount = computed(() => new Set(readyRows.value.flatMap(row => row.supplier_id ? [row.supplier_id] : [])).size)
 const totalAmount = computed(() => {
   const amounts = [
@@ -221,15 +233,33 @@ function errorMessage(cause: unknown, fallback: string) {
 }
 
 function mergePage(page: { groups: PurchaseGroup[]; etag: string }, submitted: string[] = []) {
+  const unstarted = new Map(options.value?.unstarted_purchase_groups?.map(group => [group.id, group]))
+  const partial = new Map(options.value?.partially_filled_purchase_groups?.map(group => [group.id, group]))
   for (const group of page.groups) {
+    const option = { id: group.id, production_task_id: group.production_task_id, task_number: group.production_task_number_snapshot }
+    unstarted.delete(group.id)
+    partial.delete(group.id)
+    if (canFillFirstPurchaseBatch(group, true)) unstarted.set(group.id, option)
+    else if (group.batches.length && !group.manual_completed_at && !group.combined_into_group_id
+      && group.progress.status !== 'UNKNOWN' && availableLines(group).some(line => positive(line.remaining_purchase_quantity ?? ''))) {
+      partial.set(group.id, option)
+    }
     for (const source of availableLines(group)) {
       const previous = inputs.get(source.id)
       if (previous && !submitted.includes(source.id)) {
+        const oldRemaining = compactDecimal(previous.source.remaining_purchase_quantity, '')
+        const remaining = compactDecimal(source.remaining_purchase_quantity, '')
+        const entered = scaledProduct(previous.actual_purchase_quantity, '1')
+        const limit = scaledProduct(remaining, '1')
+        if (remaining !== oldRemaining && (previous.actual_purchase_quantity === oldRemaining ||
+          (entered !== null && limit !== null && entered > limit))) {
+          previous.actual_purchase_quantity = remaining
+        }
         previous.source = source
       } else {
         const snapshot = source.source_snapshot
         inputs.set(source.id, {
-          purchase_group_line_id: source.id, group_id: group.id, task_number: group.production_task_number_snapshot,
+          purchase_group_line_id: source.id, group_id: group.id, task_id: group.production_task_id, task_number: group.production_task_number_snapshot,
           source, material_name: snapshot.part_name_snapshot || snapshot.material_snapshot || snapshot.raw_material_snapshot,
           supplier_id: previous?.supplier_id ?? null, delivery_date: previous?.delivery_date ?? '',
           actual_purchase_quantity: compactDecimal(source.remaining_purchase_quantity, ''), unit_price: '',
@@ -237,6 +267,11 @@ function mergePage(page: { groups: PurchaseGroup[]; etag: string }, submitted: s
       }
     }
   }
+  if (options.value) {
+    options.value.unstarted_purchase_groups = [...unstarted.values()]
+    options.value.partially_filled_purchase_groups = [...partial.values()]
+  }
+  quantityDrafts.clear()
   groups.value = page.groups
   etag.value = page.etag
 }
@@ -252,6 +287,7 @@ async function loadPage(preserveInputs = false) {
   if (!preserveInputs) {
     groups.value = []
     inputs.clear()
+    printFiles.clear()
     etag.value = ''
     batchType.value = 'NORMAL'
     review.value = null
@@ -260,14 +296,15 @@ async function loadPage(preserveInputs = false) {
   error.value = ''
   busy.value = true
   try {
-    const [nextSources, nextOptions, page] = await Promise.all([
-      fetchPackagingPurchaseSources(),
+    const [sourcePage, nextOptions, page] = await Promise.all([
+      fetchPackagingPurchaseSourcePage(),
       fetchPackagingPurchaseOptions(),
       requestedGroups.length || (route.name === 'packaging-purchase-batch' && existingSession)
         ? fetchPackagingPurchasePage(requestedGroups, sessionId.value) : null,
     ])
     if (version !== requestVersion) return
-    sources.value = nextSources
+    sources.value = sourcePage.data
+    unavailableProducts.value = sourcePage.unavailable_products
     options.value = nextOptions
     if (page) {
       mergePage(page)
@@ -278,7 +315,7 @@ async function loadPage(preserveInputs = false) {
       }
     }
     if (fromNotice && !page) {
-      const existingGroupIds = [...new Set(nextSources.flatMap(source =>
+      const existingGroupIds = [...new Set(sourcePage.data.flatMap(source =>
         source.production_task_id === fromNotice && source.existing_purchase_group_id ? [source.existing_purchase_group_id] : []))]
       if (existingGroupIds.length || sourcesByTask.value.has(fromNotice)) {
         busy.value = false
@@ -298,9 +335,15 @@ async function changeTasks(next: string[], noticeGroupIds: string[] = []) {
     ElMessage.warning('已保存供应商草稿的任务需保留在本批。')
     return
   }
-  const keptGroupIds = [...noticeGroupIds, ...groups.value.filter(group => next.includes(group.production_task_id)).map(group => group.id)]
-  const sourcesToPrepare = next.filter(id => !selectedTasks.value.includes(id))
-    .flatMap(id => sourcesByTask.value.get(id) ?? [])
+  const addedTasks = new Set(next.filter(id => !selectedTasks.value.includes(id)))
+  const existingTaskGroups = sources.value.flatMap(source =>
+    addedTasks.has(source.production_task_id) && source.existing_purchase_group_id ? [source.existing_purchase_group_id] : [])
+  const keptGroupIds = [...new Set([
+    ...noticeGroupIds, ...existingTaskGroups,
+    ...groups.value.filter(group => next.includes(group.production_task_id)).map(group => group.id),
+    ...openGroups.value.filter(group => addedTasks.has(group.production_task_id)).map(group => group.id),
+  ])]
+  const sourcesToPrepare = [...addedTasks].flatMap(id => sourcesByTask.value.get(id) ?? [])
   const version = ++requestVersion
   error.value = ''
   busy.value = true
@@ -319,9 +362,10 @@ async function changeTasks(next: string[], noticeGroupIds: string[] = []) {
     }
     mergePage(page)
     await router.replace({
-      name: page.groups.length ? route.name : 'packaging-purchase-create',
+      name: page.groups.length ? 'packaging-purchase-batch' : 'packaging-purchase-create',
       query: page.groups.length ? { group_ids: groupIds.value, batch_session_id: sessionId.value } : {},
     })
+    if (sourcesToPrepare.length) ElMessage.success('包材采购需求已就绪。')
   } catch (cause) {
     if (version === requestVersion) error.value = errorMessage(cause, '加载所选任务的包材明细失败。')
   } finally {
@@ -347,13 +391,13 @@ function bulkDelivery(deliveryDate: string | null) {
   for (const row of editableRows.value) row.delivery_date = deliveryDate ?? ''
 }
 
-function amountText(row: PackagingLine) {
-  const amount = scaledProduct(row.actual_purchase_quantity, row.unit_price)
-  return amount === null ? '—' : formatScaled(amount)
+function amountText(row: { members: PackagingLine[] }) {
+  const amounts = row.members.map(member => scaledProduct(member.actual_purchase_quantity, member.unit_price))
+  return amounts.every(value => value === null) ? '—' : formatScaled(amounts.reduce<bigint>((sum, value) => sum + (value ?? 0n), 0n))
 }
 
 function openReview(action: 'save' | 'confirm', supplierId?: string) {
-  if (!canEdit.value) return
+  if (!canEdit.value || quantityError.value) return
   const rows = supplierId ? readyRows.value.filter(row => row.supplier_id === supplierId) : readyRows.value
   const incomplete = rows.find(row => !row.supplier_id || !row.delivery_date)
   if (incomplete) {
@@ -367,7 +411,7 @@ function openReview(action: 'save' | 'confirm', supplierId?: string) {
   }
   error.value = ''
   review.value = {
-    action, rows, etag: etag.value, error: '', uncertain: false,
+    action, rows, etag: etag.value, error: '', uncertain: false, publishSheets: action === 'confirm',
     ...(rows.length ? { batch: {
       request_id: createClientUuid(), currency_id: currencyId.value!, batch_type: batchType.value,
       lines: rows.map(row => ({
@@ -392,13 +436,21 @@ async function submitReview() {
   busy.value = true
   submission.error = ''
   try {
-    const page = await writePackagingPurchasePage(submission.action, groupIds.value, sessionId.value, submission.etag, submission.batch)
+    const page = await writePackagingPurchasePage(submission.action, groupIds.value, sessionId.value, submission.etag,
+      submission.batch, printFiles, submission.publishSheets)
     if (review.value !== submission) return
+    for (const row of submission.rows) printFiles.delete(row.purchase_group_line_id)
     mergePage(page, submission.rows.map(row => row.purchase_group_line_id))
     review.value = null
     if (submission.action === 'confirm') {
-      ElMessage.success('本批包材采购已确认。')
-      showSupplierSheets()
+      const needsPublication = page.groups.some(group => group.batches.some(batch =>
+        batch.batch_session_id === sessionId.value && batch.status === 'SUBMITTED'))
+      if (needsPublication || !submission.publishSheets) {
+        ElMessage.success('本批包材采购已确认。')
+        showSupplierSheets()
+      } else {
+        ElMessage.success('本批供应商采购表已发布。')
+      }
     } else {
       ElMessage.success('供应商草稿已保存。')
     }
@@ -428,14 +480,11 @@ async function submitReview() {
       </div>
     </header>
 
-    <div class="batch-type-field">
-      <span>批次类型</span>
-      <ElRadioGroup v-model="batchType" aria-label="采购批次类型" :disabled="!canEdit">
-        <ElRadio value="NORMAL">正常采购</ElRadio>
-        <ElRadio value="SUPPLEMENT">补料</ElRadio>
-      </ElRadioGroup>
-    </div>
     <ElAlert v-if="error" type="error" :title="error" :closable="false" show-icon />
+    <ElAlert v-for="item in unavailableProducts.filter(product => selectedTasks.includes(product.production_task_id))"
+      :key="item.production_task_id + ':' + item.product_line_number" type="warning" :closable="false" show-icon
+      :title="(taskOptions.find(task => task.id === item.production_task_id)?.number || '') + ' 第 ' + item.product_line_number +
+        ' 款 ' + item.product_name + ' 未带入本次 BOM。' + item.reason" />
     <ElAlert v-for="group in blockedGroups" :key="group.id" type="warning" :closable="false" show-icon
       :title="group.production_task_number_snapshot + ' · ' + (group.combined_into_group_id
         ? '采购需求已合并' : group.manual_completed_at ? '包材采购已完成' : '包材采购来源待核对')">
@@ -458,6 +507,13 @@ async function submitReview() {
                 :disabled="lockedTasks.has(task.id)" />
             </ElSelect>
           </label>
+          <label class="bulk-field bulk-field--batch-type">
+            <span>批次类型</span>
+            <ElSelect v-model="batchType" aria-label="采购批次类型" :disabled="!canEdit">
+              <ElOption value="NORMAL" label="正常采购" />
+              <ElOption value="SUPPLEMENT" label="补料" />
+            </ElSelect>
+          </label>
           <label class="bulk-field bulk-field--supplier">
             <span>统一供应商</span>
             <ElSelect :model-value="commonSupplier" filterable clearable :value-on-clear="null" placeholder="选择包材供应商"
@@ -473,6 +529,17 @@ async function submitReview() {
         </div>
       </header>
       <!-- 包材类型改变附加列时重建表格，避免数量与单价输入框被复用到同一列。 -->
+      <template v-for="group in groups" :key="group.id">
+        <div v-for="batch in group.batches.filter(item => item.batch_session_id === sessionId && item.print_files?.length)" :key="batch.id">
+          <template v-for="line in group.progress.lines" :key="line.id">
+            <div v-if="batch.print_files?.some(file => file.purchase_group_line_id === line.id)">
+              {{ group.production_task_number_snapshot }} · {{ batch.order_number }} · 第 {{ line.line_number }} 项
+              {{ purchaseMaterialName(line.source_snapshot, line.source_snapshot.part_name_snapshot) }}
+              <PackagingPrintFiles :files="batch.print_files.filter(file => file.purchase_group_line_id === line.id)" />
+            </div>
+          </template>
+        </div>
+      </template>
       <ElTable :key="JSON.stringify(tableAttributes.columns)" :data="tableRows" row-key="purchase_group_line_id" height="100%" class="erp-table-editor purchase-lines"
         data-testid="packaging-material-table">
         <ElTableColumn label="生产任务单号" width="124" fixed="left" show-overflow-tooltip>
@@ -506,28 +573,48 @@ async function submitReview() {
         </ElTableColumn>
         <ElTableColumn label="供应商" width="178">
           <template #default="{ row }">
-            <ElSelect v-model="row.supplier_id" class="line-field" filterable clearable :value-on-clear="null" aria-label="供应商"
-              placeholder="选择包材供应商" :disabled="!canEditRow(row)">
+            <ElSelect :model-value="commonValue(row.members, 'supplier_id')" @update:model-value="updateTerms(row.members, 'supplier_id', $event)" class="line-field" filterable clearable :value-on-clear="null" aria-label="供应商"
+              :placeholder="commonValue(row.members, 'supplier_id') === undefined ? '已分别填写' : '选择包材供应商'" :disabled="!canEditRow(row)">
               <ElOption v-for="supplier in supplierChoices" :key="supplier.id" :label="supplier.supplier_name" :value="supplier.id" />
             </ElSelect>
           </template>
         </ElTableColumn>
+        <ElTableColumn label="唛头 / 印刷附件" width="180">
+          <template #default="{ row }">
+            <div v-for="task in row.tasks" :key="task.id" class="task-print">
+              <span v-if="row.tasks.length > 1">{{ task.number }}</span>
+              <PackagingPrintFiles :editable="canEditRow(row)" :selected="selectedPrintFiles(task.members)"
+                @change="files => changePrintFiles(task.members, files)" />
+            </div>
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="采购交期" width="148">
           <template #default="{ row }">
-            <ElDatePicker v-model="row.delivery_date" class="line-field" type="date" value-format="YYYY-MM-DD" aria-label="采购交期"
-              placeholder="选择交期" :disabled="!canEditRow(row)" />
+            <ElDatePicker :model-value="commonValue(row.members, 'delivery_date') || ''" @update:model-value="updateTerms(row.members, 'delivery_date', $event)" class="line-field" type="date" value-format="YYYY-MM-DD" aria-label="采购交期"
+              :placeholder="commonValue(row.members, 'delivery_date') === undefined ? '已分别填写' : '选择交期'" :disabled="!canEditRow(row)" />
           </template>
         </ElTableColumn>
         <ElTableColumn label="实际采购数量" width="124">
           <template #default="{ row }">
-            <ElInput v-model="row.actual_purchase_quantity" class="line-field" inputmode="decimal" maxlength="24"
+            <ElInput v-if="row.tasks.length === 1" :model-value="taskQuantity(row.members)" @update:model-value="setTaskQuantity(row.members, $event)" class="line-field" inputmode="decimal" maxlength="24"
               aria-label="实际采购数量" placeholder="本批采购数量" :disabled="!canEditRow(row)" />
+            <div v-else class="task-purchase-quantity">
+              <ElInput :model-value="sumQuantities(row.members.map((member: PackagingLine) => member.actual_purchase_quantity || '0')) || ''"
+                readonly aria-label="实际采购数量" />
+              <ElPopover trigger="click" :width="290" placement="bottom">
+                <template #reference><ElButton link type="primary" :disabled="!canEditRow(row)">按任务分批</ElButton></template>
+                <label v-for="task in row.tasks" :key="task.id" class="task-quantity">{{ task.number }}
+                  <ElInput :model-value="taskQuantity(task.members)" :aria-label="task.number + ' 本批采购数量'" inputmode="decimal" maxlength="24"
+                    @update:model-value="setTaskQuantity(task.members, $event)" />
+                </label>
+              </ElPopover>
+            </div>
           </template>
         </ElTableColumn>
         <ElTableColumn label="采购单价" width="112">
           <template #default="{ row }">
-            <ElInput v-model="row.unit_price" class="line-field line-field--price" inputmode="decimal" maxlength="24"
-              aria-label="采购单价" placeholder="请输入" :disabled="!canEditRow(row)" />
+            <ElInput :model-value="commonValue(row.members, 'unit_price') || ''" @update:model-value="updateTerms(row.members, 'unit_price', $event)" class="line-field line-field--price" inputmode="decimal" maxlength="24"
+              aria-label="采购单价" :placeholder="commonValue(row.members, 'unit_price') === undefined ? '已分别填写' : '请输入'" :disabled="!canEditRow(row)" />
           </template>
         </ElTableColumn>
         <ElTableColumn label="采购金额（元）" min-width="124">
@@ -536,17 +623,12 @@ async function submitReview() {
         <ElTableColumn label="需求操作" width="96" align="center">
           <template #default="{ row }">
             <ElDropdown trigger="click" placement="bottom-end" :persistent="false" :disabled="!canEditRow(row)"
-              @command="handleRequirementAction($event, row)">
-              <ElButton link type="primary" :disabled="!canEditRow(row)" :aria-label="`${row.task_number} ${row.material_name}的更多操作`">
-                更多<ElIcon><ArrowDown /></ElIcon>
-              </ElButton>
+              @command="openRequirement($event.operation, $event.members)">
+              <ActionSelectButton :disabled="!canEditRow(row)" :aria-label="`${row.task_number} ${row.material_name} 选择操作`" />
               <template #dropdown><ElDropdownMenu>
-                <ElDropdownItem v-if="row.source.can_separate_packaging" command="separate">按产品展开</ElDropdownItem>
-                <ElDropdownItem v-else-if="multipleProducts(row.source)" command="skip"
-                  title="该历史行合并了多个产品，已下单的数量无法分摊。可结束整行余量，再按产品新增实际包材。">剩余全部无需采购</ElDropdownItem>
-                <template v-else>
-                  <ElDropdownItem command="adjust">调整包材</ElDropdownItem>
-                  <ElDropdownItem command="skip">无需采购</ElDropdownItem>
+                <template v-for="task in row.tasks" :key="task.id">
+                  <ElDropdownItem :command="{ operation: 'adjust', members: task.members }">{{ row.tasks.length > 1 ? task.number + ' · ' : '' }}调整包材</ElDropdownItem>
+                  <ElDropdownItem :command="{ operation: 'skip', members: task.members }">{{ row.tasks.length > 1 ? task.number + ' · ' : '' }}无需采购</ElDropdownItem>
                 </template>
               </ElDropdownMenu></template>
             </ElDropdown>
@@ -555,6 +637,7 @@ async function submitReview() {
         <template #empty><div class="detail-empty"><strong>{{ emptyTableText }}</strong></div></template>
       </ElTable>
       <footer>
+        <span v-if="quantityError" role="alert" class="packaging-form__error">{{ quantityError }}</span>
         <span>已完整填写 {{ completeLineCount }} 项</span>
         <span v-if="savedDrafts.length">已保存 {{ savedDrafts.length }} 张供应商草稿</span>
       </footer>
@@ -562,7 +645,7 @@ async function submitReview() {
 
     <section class="summary-card">
       <div class="summary-counts">
-        <span>采购明细 <strong>{{ readyRows.length }}</strong> 项</span>
+        <span>采购明细 <strong>{{ pricedMaterials.length }}</strong> 项</span>
         <span>·</span>
         <span>已选供应商 <strong>{{ supplierCount }}</strong> 家</span>
       </div>
@@ -570,8 +653,8 @@ async function submitReview() {
         <div class="summary-total"><span>采购总金额</span><strong>{{ totalAmount }}</strong></div>
         <ElButton v-if="confirmed" type="primary" @click="showSupplierSheets">查看本批供应商采购表</ElButton>
         <template v-else>
-          <ElDropdown trigger="click" placement="top-end" :disabled="!canEdit || !draftSuppliers.length" @command="openReview('save', $event)">
-            <ElButton plain type="primary" :disabled="!canEdit || !draftSuppliers.length">
+          <ElDropdown trigger="click" placement="top-end" :disabled="!canEdit || !!quantityError || !draftSuppliers.length" @command="openReview('save', $event)">
+            <ElButton plain type="primary" :disabled="!canEdit || !!quantityError || !draftSuppliers.length">
               按供应商保存草稿<ElIcon><ArrowDown /></ElIcon>
             </ElButton>
             <template #dropdown>
@@ -580,14 +663,14 @@ async function submitReview() {
               </ElDropdownMenu>
             </template>
           </ElDropdown>
-          <ElButton type="primary" :disabled="!canEdit || (!savedDrafts.length && !readyRows.length)" @click="openReview('confirm')">
+          <ElButton type="primary" :disabled="!canEdit || !!quantityError || (!savedDrafts.length && !readyRows.length)" @click="openReview('confirm')">
             统一确认采购<img class="purchase-icon" :src="rightIcon" alt="" />
           </ElButton>
         </template>
       </div>
     </section>
 
-    <PackagingRequirementDialog v-if="requirement" v-bind="requirement" :groups="requirementGroups"
+    <PackagingRequirementDialog v-if="requirement" v-bind="requirement" :groups="requirementGroups" :source-groups="groups"
       :page-group-ids="groupIds" :session-id="sessionId" :etag="etag" @close="requirement = null" @saved="applyRequirement" />
     <AppWindowDialog v-if="review" :model-value="true" :title="review.action === 'save' ? '保存供应商采购草稿' : '统一确认包材采购'"
       :width="1480" :min-width="288" :auto-max-height-ratio="0.9" :minimizable="false" :show-close="!busy && !review.uncertain"
@@ -618,8 +701,10 @@ async function submitReview() {
       </ul>
       <p v-if="review.error" class="packaging-form__error" role="alert">{{ review.error }}</p>
       <template #footer>
+        <ElCheckbox v-if="review.action === 'confirm'" v-model="review.publishSheets" class="publish-choice"
+          :disabled="busy || review.uncertain">确认后直接发布采购表</ElCheckbox>
         <ElButton :disabled="busy || review.uncertain" @click="review = null">返回修改</ElButton>
-        <ElButton type="primary" :loading="busy" @click="submitReview">{{ review.action === 'save' ? '保存草稿' : '确认采购' }}</ElButton>
+        <ElButton type="primary" :loading="busy" @click="submitReview">{{ review.action === 'save' ? '保存草稿' : review.publishSheets ? '确认并发布' : '确认采购' }}</ElButton>
       </template>
     </AppWindowDialog>
   </section>
@@ -653,7 +738,6 @@ async function submitReview() {
 .page-heading h1 { margin: 0; font: 700 38px/50px crm.$crm-font-display; letter-spacing: -1px; }
 .page-actions { display: flex; gap: 18px; }
 .page-actions :deep(.el-button) { width: 128px; margin: 0; }
-.batch-type-field { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; margin-bottom: 14px; font-size: 13px; }
 
 .detail-card, .summary-card { @include detail.surface; }
 .detail-card { flex: 1; min-height: 220px; display: flex; flex-direction: column; overflow: hidden; margin-bottom: 14px; }
@@ -667,6 +751,8 @@ async function submitReview() {
 .detail-header-actions { margin-left: auto; flex-wrap: wrap; gap: 10px; }
 .bulk-field { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 13px; }
 .bulk-field--task :deep(.el-select) { width: min(330px, 66vw); }
+.bulk-field--batch-type :deep(.el-select) { width: 108px; }
+.publish-choice { margin-right: auto; }
 .bulk-field--supplier :deep(.el-select) { width: 218px; }
 .bulk-field--date :deep(.el-date-editor) { width: 220px; }
 .detail-card > footer {
@@ -674,6 +760,9 @@ async function submitReview() {
   gap: 20px; padding: 0 18px; color: crm.$crm-text-secondary; font-size: 13px; border-top: 1px solid crm.$crm-border-subtle;
 }
 .detail-empty { min-height: 200px; display: grid; place-content: center; padding: 24px; }
+.task-quantity { display: grid; grid-template-columns: 1fr 110px; gap: 8px; align-items: center; margin: 5px 0; }
+.task-purchase-quantity, .task-print { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 4px 0; }
+.task-print { white-space: normal; overflow-wrap: anywhere; }
 .detail-empty strong { font-size: 18px; color: crm.$crm-text-primary; }
 
 .purchase-lines { flex: 1 1 0; width: 100%; min-height: 0; }

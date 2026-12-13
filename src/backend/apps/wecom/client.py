@@ -127,6 +127,30 @@ class WeComClient:
     @sensitive_variables()
     def _request(self, endpoint, params):
         request = Request(self.API_BASE_URL + endpoint + "?" + urlencode(params), headers={"Accept": "application/json"})
+        return self._read_response(request)
+
+    @sensitive_variables()
+    def _post_json(self, endpoint, token, payload):
+        request = Request(
+            self.API_BASE_URL + endpoint + "?" + urlencode({"access_token": token}),
+            data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+            headers={"Accept": "application/json", "Content-Type": "application/json"},
+            method="POST",
+        )
+        return self._read_response(request)
+
+    @sensitive_variables()
+    def _post_read(self, endpoint, payload):
+        # 仅查询可在凭据明确失效时重试。打卡等写入仍直接调用 _post_json。
+        token = self._access_token()
+        result = self._post_json(endpoint, token, payload)
+        if result["errcode"] in (40014, 42001):
+            token = self._access_token(rejected_token=token)
+            result = self._post_json(endpoint, token, payload)
+        return result
+
+    @sensitive_variables()
+    def _read_response(self, request):
         try:
             with self.opener.open(request, timeout=self.TIMEOUT_SECONDS) as response:
                 if response.status != 200:

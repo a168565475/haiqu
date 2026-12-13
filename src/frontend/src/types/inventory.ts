@@ -185,6 +185,7 @@ export interface ManualMaterialOptions {
   materials: ManualMaterialOption[]
 }
 export interface EligibleMaterialLine {
+  print_files?: import('./purchaseOrder').PackagingPrintFile[]
   receipt_quantity_mode?: 'ROOTS' | null
   measurement_kind?: string; piece_unit?: string; quantity_unit?: string; unit_weight_kg?: string | null
   suggested_warehouse_id?: string | null

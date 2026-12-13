@@ -112,7 +112,7 @@ def _usage(product_line_id, *, exclude_tube_order_id=None, exclude_receipt_id=No
     return usage
 
 
-def metal_component_limits(product_line, *, as_of=None, exclude_tube_order_id=None, exclude_receipt_id=None):
+def metal_component_limits(product_line, *, as_of=None, exclude_tube_order_id=None, exclude_receipt_id=None, proposed_scheme=None):
     """当前适用方案的稳定工序累计量。返回依据缺失原因，不按名称猜部位。"""
     if not isinstance(product_line, ProductionTaskProduct):
         product_line = ProductionTaskProduct.objects.get(pk=product_line)
@@ -126,6 +126,8 @@ def metal_component_limits(product_line, *, as_of=None, exclude_tube_order_id=No
     for line in bom_lines:
         components[str(line.component_identity)].append(line)
     approved_schemes = list(_metal_schemes(product_line.pk).filter(status='APPROVED').order_by('pk'))
+    if proposed_scheme is not None:
+        approved_schemes.append(proposed_scheme)
     schemes = [scheme for scheme in approved_schemes if scheme.effective_from <= as_of
                and (scheme.effective_to is None or scheme.effective_to >= as_of)]
     scheme_lines = list(WageSchemeLine.objects.filter(scheme__in=schemes, status='ACTIVE')
@@ -257,10 +259,13 @@ def metal_component_limits(product_line, *, as_of=None, exclude_tube_order_id=No
     return dict(product_line_id=str(product_line.pk), as_of=str(as_of), revision=revision, components=result)
 
 
-def _basis_dates(product_line_id):
+def _basis_dates(product_line_id, proposed_scheme=None):
     today = timezone.localdate()
     dates = {today}
-    for start, end in _metal_schemes(product_line_id).filter(status='APPROVED').values_list('effective_from', 'effective_to'):
+    periods = list(_metal_schemes(product_line_id).filter(status='APPROVED').values_list('effective_from', 'effective_to'))
+    if proposed_scheme is not None:
+        periods.append((proposed_scheme.effective_from, proposed_scheme.effective_to))
+    for start, end in periods:
         if start and start > today:
             dates.add(start)
         # 有明确截止但无后续版本时也不能静默失去已处理数量的报工依据。
@@ -269,7 +274,7 @@ def _basis_dates(product_line_id):
     return sorted(dates)
 
 
-def assert_tube_reports_cover_usage(product_line_id):
+def assert_tube_reports_cover_usage(product_line_id, *, proposed_scheme=None):
     """事务内变更后核验当前及已批准未来版本，失败令改删/审批整体回滚。"""
     usage = _usage(product_line_id)
     protected = {}
@@ -283,8 +288,8 @@ def assert_tube_reports_cover_usage(product_line_id):
             protected[key] = quantity
     if not protected:
         return
-    for as_of in _basis_dates(product_line_id):
-        context = metal_component_limits(product_line_id, as_of=as_of)
+    for as_of in _basis_dates(product_line_id, proposed_scheme):
+        context = metal_component_limits(product_line_id, as_of=as_of, proposed_scheme=proposed_scheme)
         for key, used in protected.items():
             row = context['components'].get(key)
             if not row or not row['basis_ready']:

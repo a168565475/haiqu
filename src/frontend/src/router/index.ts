@@ -170,6 +170,12 @@ export const router = createRouter({
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'attendance', headerTitle: '行政 / 考勤管理', breadcrumbs: [{ label: '行政' }, { label: '考勤管理' }], pageWidth: 'fluid' },
     },
     {
+      path: '/work-journals',
+      name: 'work-journals',
+      component: () => import('@/views/journals/WorkJournalView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'work-journals', headerTitle: '行政 / 工作日志', breadcrumbs: [{ label: '行政' }, { label: '工作日志' }], pageWidth: 'fluid' },
+    },
+    {
       path: '/boards/production-line',
       name: 'production-line-board',
       component: () => import('@/views/boards/ProductionLineBoardView.vue'),
@@ -2131,9 +2137,9 @@ export const router = createRouter({
       meta: {
         requiresAuth: true,
         layout: 'erp',
-        activeMenu: 'purchase-orders',
-        headerTitle: '采购管理 / 采购订单 / 供应商管理',
-        breadcrumbs: [{ label: '采购管理' }, { label: '采购需求', to: '/purchase-orders' }, { label: '供应商管理' }],
+        activeMenu: 'suppliers',
+        headerTitle: '采购管理 / 供应商',
+        breadcrumbs: [{ label: '采购管理' }, { label: '供应商' }],
         pageWidth: 'fluid',
         flushPage: true,
       },
@@ -2145,8 +2151,8 @@ export const router = createRouter({
       meta: {
         requiresAuth: true,
         layout: 'erp',
-        activeMenu: 'purchase-orders',
-        headerTitle: '采购管理 / 供应商',
+        activeMenu: 'suppliers',
+        headerTitle: '采购管理 / 供应商 / 新建供应商',
         breadcrumbs: [{ label: '采购管理' }, { label: '供应商', to: '/suppliers' }, { label: '新建供应商' }],
         pageWidth: 'fluid',
         flushPage: true,
@@ -2159,8 +2165,8 @@ export const router = createRouter({
       meta: {
         requiresAuth: true,
         layout: 'erp',
-        activeMenu: 'purchase-orders',
-        headerTitle: '采购管理 / 供应商',
+        activeMenu: 'suppliers',
+        headerTitle: '采购管理 / 供应商 / 编辑供应商',
         breadcrumbs: [{ label: '采购管理' }, { label: '供应商', to: '/suppliers' }, { label: '编辑供应商' }],
         pageWidth: 'fluid',
         flushPage: true,
@@ -2290,6 +2296,33 @@ export const router = createRouter({
       meta: {
         requiresAuth: true, layout: 'erp', activeMenu: 'finance-purchase-payables', headerTitle: '财务管理',
         breadcrumbs: [{ label: '财务管理' }, { label: '采购应付' }], pageWidth: 'fluid',
+      },
+    },
+    {
+      path: '/finance/outsource-payables',
+      name: 'finance-outsource-payables',
+      component: () => import('@/views/finance/FinanceOutsourcePayablesView.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'finance-outsource-payables', headerTitle: '财务管理',
+        breadcrumbs: [{ label: '财务管理' }, { label: '外发应付' }], pageWidth: 'fluid',
+      },
+    },
+    {
+      path: '/finance/supplier-ledger',
+      name: 'finance-supplier-ledger',
+      component: () => import('@/views/finance/FinanceSupplierLedgerView.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'finance-supplier-ledger', headerTitle: '财务管理',
+        breadcrumbs: [{ label: '财务管理' }, { label: '供应商往来明细' }], pageWidth: 'fluid',
+      },
+    },
+    {
+      path: '/finance/supplier-payments',
+      name: 'finance-supplier-payments',
+      component: () => import('@/views/finance/FinanceSupplierPaymentsView.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'finance-supplier-payments', headerTitle: '财务管理',
+        breadcrumbs: [{ label: '财务管理' }, { label: '供应商付款' }], pageWidth: 'fluid',
       },
     },
     {

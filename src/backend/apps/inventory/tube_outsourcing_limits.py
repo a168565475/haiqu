@@ -324,7 +324,7 @@ def tube_plan_has_parts(schedule_product):
 
 
 def prepare_tube_source(*, schedule_product, source_kind, zone, requested, expected_revision,
-                        exclude_order_id=None, require_revision=True, additional_stock_lines=(), plan_mode=False):
+                        exclude_order_id=None, require_revision=True, additional_stock_lines=(), plan_mode=False, preview=False):
     if not connection.in_atomic_block:
         raise RuntimeError('外发预留必须在同一数据库事务内保存。')
     product = lock_tube_product_scope(schedule_product.product_line_id)
@@ -334,7 +334,7 @@ def prepare_tube_source(*, schedule_product, source_kind, zone, requested, expec
     list(OrderMaterialRequirement.objects.filter(product_line=product).order_by('pk').select_for_update(of=('self',)))
     context, issue, stock_lines = _build_context(schedule_product=schedule_product, source_kind=source_kind,
                                                zone=zone, exclude_order_id=exclude_order_id, plan_mode=plan_mode)
-    if source_kind == 'RAW_PIPE' and isinstance(requested, dict):
+    if not preview and source_kind == 'RAW_PIPE' and isinstance(requested, dict):
         from apps.material_issues.pipe_requirements import sync_pipe_requirement
         selected = {str(key) for key in requested}
         for row in context['rows']:

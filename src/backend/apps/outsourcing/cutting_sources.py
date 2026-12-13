@@ -21,6 +21,7 @@ from apps.production_scheduling.models import ProductionScheduleProduct
 from apps.reference_data.models import ProductionUnit
 from apps.workshop_config.models import Craft
 
+from .fabric_plan_groups import fabric_plan_part_key
 from .models import TubeOutsourcingLine, OutsourcingProcessingItem
 from .services import _json_hash
 from .tube_kinds import CUTTING_CRAFT_CODES, CUTTING_SOURCES, lock_source_product, display_operations
@@ -30,7 +31,8 @@ def _json(value):
     return json.loads(json.dumps(value, cls=DjangoJSONEncoder))
 
 
-def _build_context(*, schedule_product, source_kind, craft, zone=None, exclude_order_id=None, plan_mode=False):
+def _build_context(*, schedule_product, source_kind, craft, zone=None, exclude_order_id=None, plan_mode=False,
+                   group_plan_parts=False):
     from apps.inventory.sewing_processing_services import sewing_component_limits
     # 锁等待期间订单或计划可能已变更，不沿用调用方预先加载的关联对象。
     schedule_product = ProductionScheduleProduct.objects.select_related('product_line', 'schedule').get(pk=schedule_product.pk)
@@ -80,6 +82,8 @@ def _build_context(*, schedule_product, source_kind, craft, zone=None, exclude_o
             input_identity = build_semi_finished_identity(bom_line=line, completed_craft=sewing, unit=unit)
             output_identity = build_semi_finished_identity(bom_line=line, completed_craft=craft, unit=unit)
             attributes = input_identity['identity_snapshot']
+            if group_plan_parts:
+                row['fabric_plan_part_key'] = fabric_plan_part_key(line)
             total_allocated = allocated.get(key, 0)
             # 历史冲突包含当前待发单；只有本次可用量扣减时才排除本单预留。
             if total_allocated > required and not plan_mode:

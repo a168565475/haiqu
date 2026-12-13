@@ -4,12 +4,20 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.core.api.concurrency import etag_for_instance
+from apps.core.api.fields import CalendarMonthField
 from apps.inventory.models import MaterialInboundStatus
 from apps.inventory.pipe_receipt_basis import is_root_receipt
+from apps.inventory.purchase_receiving_sections import MATERIAL_SECTIONS, OTHER_SECTION, RECEIVING_SELECTIONS
+from apps.procurement.models import PurchaseOrderLine
 from .purchase_payable_models import PurchasePayable, PurchasePayableLine, PurchasePayableStatus, PurchaseSettlementBasis
-from .purchase_payable_packages import NEEDS_REVIEW, package_purchase_line, payable_status_display, snapshot_color
+from .purchase_payable_packages import NEEDS_REVIEW, legacy_package_line, package_purchase_line, payable_status_display, snapshot_color
 from .purchase_payable_quantities import receipt_quantity, receipt_unit
 from .purchase_payable_services import line_amount, settlement_selection
+
+
+PURCHASE_PAYABLE_SECTIONS = {
+    **MATERIAL_SECTIONS, "PLASTIC": "塑料件", "FABRIC": "布面", OTHER_SECTION: RECEIVING_SELECTIONS[OTHER_SECTION],
+}
 
 
 class PurchasePayableQuerySerializer(serializers.Serializer):
@@ -28,6 +36,12 @@ class PurchasePayableQuerySerializer(serializers.Serializer):
         if start and end and start > end:
             raise serializers.ValidationError({"inbound_date_to": "入库日期范围的结束日期不能早于开始日期。"})
         return attrs
+
+
+class PurchasePayableLineQuerySerializer(PurchasePayableQuerySerializer):
+    status = serializers.ChoiceField(choices=[*PurchasePayableStatus.choices, ("WAITING_REVIEW", "待核对")], required=False)
+    payable_id = serializers.UUIDField(required=False)
+    material_section = serializers.ChoiceField(choices=PURCHASE_PAYABLE_SECTIONS, required=False)
 
 
 class PurchasePayablePriceLineSerializer(serializers.Serializer):
@@ -61,10 +75,13 @@ class PurchasePayablePricingSerializer(serializers.Serializer):
     freight_mode = serializers.CharField(max_length=50, required=False, allow_null=True, allow_blank=True)
     short_delivery_reference = serializers.CharField(max_length=500, required=False, allow_blank=True)
     sync_packages = serializers.BooleanField(required=False)
+    package_anchor_id = serializers.UUIDField(required=False)
 
     def validate(self, attrs):
         if bool(attrs.get("sync_packages")) == bool(attrs["lines"]):
             raise serializers.ValidationError({"lines": "请选择归并历史套餐，或提供核价明细。"})
+        if attrs.get("package_anchor_id") and len(attrs["lines"]) != 1:
+            raise serializers.ValidationError({"lines": "一套只接受一条核定套价。"})
         return attrs
 
     def validate_lines(self, lines):
@@ -266,9 +283,7 @@ class PurchasePayableLineSerializer(serializers.ModelSerializer):
         return PurchasePayablePackageSerializer(snapshot).data
 
     def get_legacy_package(self, obj) -> bool:
-        return (not obj.payable.set_anchor_line_id
-                and obj.payable.status in (PurchasePayableStatus.WAITING_PRICE, PurchasePayableStatus.WAITING_FINANCE_CONFIRM)
-                and package_purchase_line(obj.purchase_order_line))
+        return legacy_package_line(obj)
 
     @extend_schema_field(PurchasePayableReceiptSourceSerializer(many=True))
     def get_receipt_sources(self, obj):
@@ -315,18 +330,16 @@ class PurchasePayableLineSerializer(serializers.ModelSerializer):
             return {"received": line.received_bar_count, "returned": line.return_bar_count}
         return None
 
-    def get_price_confirmed_by(self, obj):
+    def get_price_confirmed_by(self, obj) -> dict[str, str] | None:
         if not obj.price_confirmed_by_name:
             return None
         return {"name": obj.price_confirmed_by_name}
 
-    def get_blocked_reason(self, obj):
+    def get_blocked_reason(self, obj) -> str | None:
         if obj.accepted_quantity == 0:
             return None
         if obj.unit_price is None:
             return "待确认价格。"
-        if obj.tax_mode is None or obj.freight_mode is None:
-            return "含税和运费口径待确认。"
         return None
 
 
@@ -340,6 +353,8 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
     inbound_id = serializers.UUIDField(source="material_inbound_id", read_only=True)
     inbound_number = serializers.CharField(source="inbound_number_snapshot", read_only=True)
     inbound_date = serializers.DateField(source="material_inbound.inbound_date", read_only=True)
+    payment_term_id = serializers.UUIDField(read_only=True, allow_null=True)
+    due_month = CalendarMonthField(read_only=True, allow_null=True)
     currency_code = serializers.CharField(source="currency_code_snapshot", read_only=True)
     amount = serializers.SerializerMethodField()
     status_display = serializers.SerializerMethodField()
@@ -360,20 +375,21 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
             "currency_code_snapshot", "currency_name_snapshot", "status", "status_display", "amount",
             "supplier_number", "supplier_name", "purchase_order_id", "purchase_order_number", "inbound_id",
             "inbound_number", "inbound_date", "currency_code", "price_complete", "blocked_reason",
+            "payment_term_id", "payment_term_months", "due_month",
             "tax_mode", "freight_mode",
             "confirmed_by_employee_id", "confirmed_at", "voided_by_employee_id", "voided_at",
             "confirmed_by", "void_reason", "created_at", "updated_at", "etag", "can_price", "can_confirm",
             "can_void", "can_sync_packages", "lines",
         )
 
-    def get_supplier(self, obj):
+    def get_supplier(self, obj) -> dict[str, str] | None:
         return {"id": str(obj.supplier_id), "number": obj.supplier_number_snapshot,
                 "name": obj.supplier_name_snapshot} if obj.supplier_id else None
 
     def get_status_display(self, obj) -> str:
         return payable_status_display(obj)
 
-    def get_etag(self, obj):
+    def get_etag(self, obj) -> str:
         return etag_for_instance(obj)
 
     def get_can_price(self, obj) -> bool:
@@ -386,23 +402,23 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
                 and obj.status in {PurchasePayableStatus.WAITING_PRICE, PurchasePayableStatus.WAITING_FINANCE_CONFIRM}
                 and any(package_purchase_line(row.purchase_order_line) for row in obj.lines.all()))
 
-    def get_can_confirm(self, obj):
+    def get_can_confirm(self, obj) -> bool:
         return (obj.status == PurchasePayableStatus.WAITING_FINANCE_CONFIRM
                 and obj.material_inbound.status == MaterialInboundStatus.CONFIRMED
                 and not self.get_can_sync_packages(obj)
                 and (not obj.set_anchor_line_id or bool(obj.set_snapshot["completed_receipt_date"]))
                 and self.get_price_complete(obj))
 
-    def get_can_void(self, obj):
+    def get_can_void(self, obj) -> bool:
         return obj.status in {PurchasePayableStatus.WAITING_PRICE, PurchasePayableStatus.WAITING_FINANCE_CONFIRM}
 
-    def get_confirmed_by(self, obj):
+    def get_confirmed_by(self, obj) -> dict[str, str] | None:
         employee = getattr(obj, "confirmed_by_employee", None)
         if employee is None:
             return None
         return {"id": str(employee.pk), "code": employee.employee_code, "name": employee.display_name}
 
-    def get_price_complete(self, obj):
+    def get_price_complete(self, obj) -> bool:
         return self.get_amount(obj) is not None and obj.status != PurchasePayableStatus.VOID
 
     def get_amount(self, obj) -> str | None:
@@ -414,7 +430,7 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
             return None
         return str(sum(Decimal(amount) for amount in amounts))
 
-    def get_blocked_reason(self, obj):
+    def get_blocked_reason(self, obj) -> str | None:
         if obj.set_anchor_line_id and obj.status == PurchasePayableStatus.WAITING_PRICE:
             return None
         if self.get_can_price(obj) and obj.material_inbound.status == MaterialInboundStatus.PENDING_QUALITY:
@@ -423,14 +439,12 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
             if any((review := review_for_line(self.context, line)) and not review.values["quantity_known"]
                    for line in obj.lines.all() if line.accepted_quantity > 0):
                 return "本批原应收量待核实"
-        if obj.status == PurchasePayableStatus.WAITING_FINANCE_CONFIRM:
-            if not (obj.tax_mode or "").strip() or not (obj.freight_mode or "").strip():
-                return "含税和运费口径待确认。"
         return None
 
 
 class PurchasePayableResponseSerializer(serializers.Serializer):
     data = PurchasePayableSerializer()
+    source_etag = serializers.CharField(required=False)
 
 
 class PurchasePayablePageMetaSerializer(serializers.Serializer):
@@ -445,6 +459,36 @@ class PurchasePayablePageSerializer(serializers.Serializer):
     meta = PurchasePayablePageMetaSerializer()
 
 
+class PayablePurchaseMaterialSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PurchaseOrderLine
+        fields = (
+            "part_name_snapshot", "material_snapshot", "specification_snapshot", "section_type_snapshot",
+            "section_title_snapshot", "category_snapshot", "material_attributes_snapshot", "material_selection_snapshot",
+        )
+
+
+class PayableListPackageComponentSerializer(PackageComponentSerializer):
+    purchase_material = PayablePurchaseMaterialSerializer(allow_null=True)
+
+
+class LegacyPackagePricingSerializer(serializers.Serializer):
+    state = serializers.CharField()
+    has_difference = serializers.BooleanField()
+    can_close_short = serializers.BooleanField()
+
+
+class PurchasePayablePackageSummarySerializer(serializers.Serializer):
+    name = serializers.CharField()
+    anchor_component_id = serializers.UUIDField()
+    order_quantity = serializers.CharField(allow_null=True)
+    reference_unit_price = serializers.CharField(allow_null=True)
+    reference_amount = serializers.DecimalField(max_digits=22, decimal_places=2, allow_null=True)
+    components = PayableListPackageComponentSerializer(many=True)
+    full_components = PayableListPackageComponentSerializer(many=True, required=False)
+    legacy_pricing = LegacyPackagePricingSerializer(required=False)
+
+
 class PurchasePayableListLineSerializer(PurchasePayableLineSerializer):
     payable_id = serializers.UUIDField(read_only=True)
     payable_number = serializers.CharField(source="payable.number", read_only=True)
@@ -452,19 +496,71 @@ class PurchasePayableListLineSerializer(PurchasePayableLineSerializer):
     inbound_date = serializers.DateField(source="payable.material_inbound.inbound_date", read_only=True)
     status = serializers.CharField(source="payable.status", read_only=True)
     status_display = serializers.SerializerMethodField()
+    package_summary = serializers.SerializerMethodField()
+    purchase_material = PayablePurchaseMaterialSerializer(source="purchase_order_line", read_only=True)
 
     class Meta(PurchasePayableLineSerializer.Meta):
         fields = PurchasePayableLineSerializer.Meta.fields + (
-            "payable_id", "payable_number", "supplier_id", "inbound_date", "status", "status_display",
+            "payable_id", "payable_number", "supplier_id", "inbound_date", "status", "status_display", "package_summary", "purchase_material",
         )
 
+    @extend_schema_field(PurchasePayablePackageSummarySerializer(allow_null=True))
+    def get_package_summary(self, obj):
+        legacy_pricing = None
+        if obj.payable.set_anchor_line_id:
+            data = obj.payable.set_snapshot
+            name = obj.part_name_snapshot
+            anchor_id = obj.payable.set_anchor_line_id
+            amount = obj.reference_amount
+        elif legacy_package_line(obj):
+            package = self.context["legacy_packages"].get(obj.purchase_order_line_id)
+            data = package.data if package else {}
+            anchor = package.anchor if package else obj.purchase_order_line
+            name = f"{anchor.part_name_snapshot or anchor.material_snapshot}套餐"
+            anchor_id = anchor.pk
+            amount = None
+            if data.get("state") not in (None, NEEDS_REVIEW):
+                amount = line_amount(data["order_quantity"], data["reference_unit_price"])
+            else:
+                data = {**data, "order_quantity": None, "reference_unit_price": None}
+            if package:
+                protected = not self.context["confirmed_package_members"].isdisjoint(package.member_ids)
+                legacy_pricing = {
+                    "state": NEEDS_REVIEW if protected else data["state"],
+                    "has_difference": data["has_difference"],
+                    "can_close_short": data["can_close_short"] and not protected,
+                }
+        else:
+            return None
+        materials = self.context["package_component_materials"]
+        section_ids = self.context.get("section_component_ids")
+        components = [{**component, "purchase_material": materials.get(component["id"])}
+                      for component in data.get("components", [])]
+        summary = {
+            "name": name,
+            "anchor_component_id": anchor_id,
+            "order_quantity": data.get("order_quantity"),
+            "reference_unit_price": data.get("reference_unit_price"),
+            "reference_amount": amount,
+            "components": components if section_ids is None else [component for component in components if component["id"] in section_ids],
+        }
+        if section_ids is not None:
+            summary["full_components"] = components
+        if legacy_pricing is not None:
+            summary["legacy_pricing"] = legacy_pricing
+        return PurchasePayablePackageSummarySerializer(summary).data
+
     def get_status_display(self, obj) -> str:
-        return "待归并" if self.get_legacy_package(obj) else payable_status_display(obj.payable)
+        if legacy_package_line(obj):
+            package = self.context["legacy_packages"].get(obj.purchase_order_line_id)
+            return "待归并" if package and package.data["state"] != NEEDS_REVIEW else "待核实"
+        return payable_status_display(obj.payable)
 
 
 class PurchasePayableLinePageSerializer(serializers.Serializer):
     data = PurchasePayableListLineSerializer(many=True)
     meta = PurchasePayablePageMetaSerializer()
+    status_counts = serializers.DictField(child=serializers.IntegerField(min_value=0))
 
 
 class PurchasePayableSupplierSerializer(serializers.Serializer):
@@ -473,8 +569,14 @@ class PurchasePayableSupplierSerializer(serializers.Serializer):
     number = serializers.CharField()
 
 
+class PurchasePayableSectionSerializer(serializers.Serializer):
+    key = serializers.ChoiceField(choices=PURCHASE_PAYABLE_SECTIONS)
+    label = serializers.CharField()
+
+
 class PurchasePayableFilterOptionsSerializer(serializers.Serializer):
     suppliers = PurchasePayableSupplierSerializer(many=True)
+    material_sections = PurchasePayableSectionSerializer(many=True)
 
 
 class PurchasePayableFilterOptionsResponseSerializer(serializers.Serializer):

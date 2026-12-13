@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema, inline_serializer
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -23,7 +23,7 @@ from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.customers.selectors import accessible_customers
 from apps.files.models import BusinessFile, USABLE_FILE_SCAN_STATUSES
-from apps.organizations.selectors import active_department_employees, active_role_employees, employee_filter_choices
+from apps.organizations.selectors import active_role_employees, employee_filter_choices
 from apps.organizations.models import Employee, EmployeeStatus
 from apps.product_catalog.models import ProductCatalog
 from apps.products.models import ProductInformation, ProductStatus
@@ -39,7 +39,10 @@ from ..models import (
     ProductionTaskFollower,
     ProductionTaskStatus,
 )
-from ..selectors import accessible_production_tasks, production_sales_order_sources, production_tasks_with_context
+from ..selectors import (
+    accessible_production_tasks, production_sales_order_sources,
+    production_task_salespeople, production_tasks_with_context,
+)
 from ..services import (
     close_production_task,
     complete_production_order,
@@ -224,7 +227,9 @@ class ProductionTaskViewSet(
     def get_serializer_class(self):
         if self.action == "list":
             return ProductionTaskListSerializer
-        if self.action in {"create", "partial_update"}:
+        if self.action == "partial_update":
+            return ProductionTaskPatchSerializer
+        if self.action == "create":
             return ProductionTaskWriteSerializer
         return ProductionTaskReadSerializer
 
@@ -418,13 +423,16 @@ class ProductionTaskViewSet(
             filename=business_file.original_name,
         )
 
-    @extend_schema(responses={204: None}, description="永久删除已取消、未实际生产且无下游引用的任务。历史归档 BOM 仍关联任务时返回冲突。必须提供 If-Match。")
+    @extend_schema(responses={204: None}, description="永久删除未排产的任务及其全部 BOM，不限制任务状态。已有排产、实际生产或其他业务引用时返回冲突。必须提供 If-Match。")
     def destroy(self, request, *args, **kwargs):
         task = self.get_object()
         require_matching_etag(request, task)
         delete_production_task(task=task, actor_employee=request.employee, request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @extend_schema(responses=inline_serializer(
+        name="ProductionTaskUpdateResponse", fields={"data": ProductionTaskReadSerializer()},
+    ))
     def partial_update(self, request, *args, **kwargs):
         current = self.get_object()
         require_matching_etag(request, current)
@@ -461,7 +469,7 @@ class ProductionTaskViewSet(
             visible = self._filtered_queryset()
             if scope == "filters":
                 salespeople = employee_filter_choices(
-                    active_department_employees("DEPT_BUSINESS"), visible.values("salesperson_id"),
+                    production_task_salespeople(), visible.values("salesperson_id"),
                 ).values("id", "display_name")
                 return Response({"data": {"salespeople": [
                     {"id": str(item["id"]), "display_name": item["display_name"]} for item in salespeople
@@ -494,7 +502,7 @@ class ProductionTaskViewSet(
 
         customers = self._customer_references().filter(archived_at__isnull=True).order_by("account_name", "account_code")[:500]
         employees = active_role_employees("MERCHANDISER").order_by("employee_code")
-        salespeople = active_department_employees("DEPT_BUSINESS").order_by("employee_code")
+        salespeople = production_task_salespeople().order_by("employee_code")
         products = ProductInformation.objects.filter(status=ProductStatus.ACTIVE, archived_at__isnull=True).select_related(
             "unit", "product_item"
         ).filter(category__item_type=ProductItemType.FINISHED, category__status=ReferenceStatus.ACTIVE,

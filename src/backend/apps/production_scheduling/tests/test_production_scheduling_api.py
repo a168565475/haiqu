@@ -464,6 +464,19 @@ class ProductionSchedulingApiTests(APITestCase):
         self.assertEqual(duplicate.status_code, 409, duplicate.data)
         self.assertEqual(ProductionSchedule.objects.filter(record_status=ScheduleStatus.ACTIVE).count(), 1)
 
+    def test_schedule_blocks_task_and_bom_deletion(self):
+        self.user.user_permissions.add(*Permission.objects.filter(
+            codename__in=["delete_productiontask", "view_productiontask", "delete_bom", "view_bom"]
+        ))
+        self.create_schedule()
+        for path, obj in (("production-tasks", self.task), ("boms", self.bom)):
+            obj.refresh_from_db()
+            response = self.client.delete(f"/api/v1/{path}/{obj.pk}/", HTTP_IF_MATCH=etag_for_instance(obj))
+            self.assertEqual(response.status_code, 409, response.data)
+            self.assertIn("排产", str(response.data))
+            obj.refresh_from_db()
+        self.assertTrue(ProductionSchedule.objects.filter(production_task=self.task).exists())
+
     def test_candidates_hide_tasks_with_active_schedule(self):
         self.create_schedule()
         candidates = self.client.get("/api/v1/production-schedules/task-candidates/")

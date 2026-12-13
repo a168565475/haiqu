@@ -45,7 +45,9 @@ def _stock_amount(source_kind, quantity, row):
 
 
 @stock_write_transaction
-def create_tube_order(*, data, request, plan=None, frozen_plan_lines=None):
+def create_tube_order(*, data, request, plan=None, frozen_plan_lines=None, preview=False):
+    if preview and (plan is None or data.get('is_plan') or data['source_kind'] not in ('RAW_PIPE', 'PUBLIC_SEMI', 'METAL')):
+        raise ValidationError('此预览仅适用于管材总单的一批实际发货。')
     if data.get('is_plan'):
         from .plan_services import create_plan
         return create_plan(data=data, request=request)
@@ -74,7 +76,7 @@ def create_tube_order(*, data, request, plan=None, frozen_plan_lines=None):
     material_stock_lines = lock_material_sources(product, entered_materials, source_kind=data['source_kind'])
     from apps.inventory.tube_outsourcing_limits import prepare_tube_source
     prepare = prepare_tube_source
-    craft_args = {}
+    craft_args = {"preview": True} if preview else {}
     if data['source_kind'] in CUTTING_SOURCES:
         from .cutting_sources import prepare_cutting_source
         prepare, craft_args = prepare_cutting_source, {'craft': craft}
@@ -159,6 +161,8 @@ def create_tube_order(*, data, request, plan=None, frozen_plan_lines=None):
             expected_return_date=frozen.expected_return_date if frozen is not None else entered.get('expected_return_date'),
             price_unit=price_unit, unit_area_sqm=unit_area, unit_price=unit_price,
             input_identity=_json(input_identity), snapshot=_json(snapshot)))
+    if preview:
+        return lines, context
     order = TubeOutsourcingOrder.objects.create(
         plan=plan,
         order_number=next_business_number('OUTSOURCING_ORDER'),

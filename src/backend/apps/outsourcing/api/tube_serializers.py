@@ -460,6 +460,7 @@ class TubeReceiptResultLineSerializer(serializers.Serializer):
 
 class TubeReceiptResultSerializer(serializers.Serializer):
     id = serializers.UUIDField()
+    quality_status = serializers.ChoiceField(choices=['PENDING', 'CHECKED'], required=False)
     receipt_number = serializers.CharField()
     order_id = serializers.UUIDField()
     order_number = serializers.CharField()

@@ -68,3 +68,13 @@ from .statement_models import ReceivableStatement, ReceivableStatementLine  # no
 from .receipt_models import FinanceReceiptUpload, Receipt, ReceiptAccountLine, ReceiptAttachment  # noqa: E402,F401
 from .allocation_models import DepositAllocation  # noqa: E402,F401
 from .purchase_payable_models import PurchasePayable, PurchasePayableLine, PurchasePayableStatus  # noqa: E402,F401
+from .supplier_settlement_models import (  # noqa: E402,F401
+    SupplierAllocation, SupplierAllocationOrigin, SupplierOffset, SupplierPayment, SupplierPaymentFactory,
+)
+from .supplier_payment_application_models import (  # noqa: E402,F401
+    FactoryPaymentApplicationParty, OutsourcePaymentApplicationSource, SupplierPaymentApplication, SupplierPaymentApplicationLine,
+)
+from .manual_payable_models import ManualPayable, ManualPayableCoverage, ManualPayableLine  # noqa: E402,F401
+from .historical_payable_models import HistoricalPurchasePayableLine  # noqa: E402,F401
+from .outsource_payable_models import OutsourcePayable, OutsourceCoverageClaim  # noqa: E402,F401
+from .outsource_manual_models import OutsourceManualMatch  # noqa: E402,F401

@@ -171,7 +171,7 @@ def group_page_payload(rows, task_keys, authorized):
     return [group_payload(grouped[pk], authorized) for _, pk in task_keys if pk in grouped]
 
 
-def submit_group(request, rows, confirm_plan_completion):
+def submit_group(request, rows, confirm_plan_completion, *, preview=False):
     buckets = defaultdict(list)
     for row in rows:
         if row.quantity:
@@ -185,9 +185,11 @@ def submit_group(request, rows, confirm_plan_completion):
                 "confirm_plan_completion": confirm_plan_completion,
                 "lines": [{"scheme_line_id": line, "workshop_employee_id": employee, "production_line": production_line,
                            "quantity": Decimal(quantity)} for (line, employee, production_line), quantity in quantities.items()]}
-        report = create_work_report(data=data, actor=request.employee, request=request)
+        report = create_work_report(data=data, actor=request.employee, request=request, preview=preview)
         for row in members:
             row.report = report
+    if preview:
+        return
     confirmed_at = timezone.now()
     for row in rows:
         row.confirmed_at = row.updated_at = confirmed_at
@@ -199,7 +201,7 @@ def submit_group(request, rows, confirm_plan_completion):
 
 
 @transaction.atomic
-def confirm_punch_group(request, task_id, date, row_ids, confirm_plan_completion, *, legacy=False):
+def confirm_punch_group(request, task_id, date, row_ids, confirm_plan_completion, *, legacy=False, preview=False):
     scoped = visible_pending(request).filter(work_date=date, **{TASK_ID: task_id})
     if not pending_schema_ready(migration="0021_pending_group_reports"):
         raise DatabaseMigrationRequired("请先启用按生产任务合并报工所需的数据库迁移。")
@@ -228,10 +230,10 @@ def confirm_punch_group(request, task_id, date, row_ids, confirm_plan_completion
             if legacy:
                 raise Conflict("该任务有多条待提交明细，请刷新后按生产任务整单核实。")
             raise PreconditionFailed("该任务的待核明细已有变化，请刷新后确认。")
-        submit_group(request, selected, confirm_plan_completion)
+        submit_group(request, selected, confirm_plan_completion, preview=preview)
     return pending_payload(selected[0], authorized) if legacy else group_payload(selected, authorized)
 
 
-def confirm_punch_row(request, pk, confirm_plan_completion):
+def confirm_punch_row(request, pk, confirm_plan_completion, *, preview=False):
     row = get_object_or_404(visible_pending(request).annotate(task_id=F(TASK_ID)), pk=pk)
-    return confirm_punch_group(request, row.task_id, row.work_date, [pk], confirm_plan_completion, legacy=True)
+    return confirm_punch_group(request, row.task_id, row.work_date, [pk], confirm_plan_completion, legacy=True, preview=preview)

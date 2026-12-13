@@ -82,15 +82,19 @@ services:
     init: true
     env_file:
       - ${ERP_ENV_FILE:-/etc/haiqu-erp/server.env}
-    environment:
+    environment: &backend-environment
       DJANGO_SETTINGS_MODULE: config.settings_server
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       REDIS_URL: redis://redis:6379/0
       CLAMAV_HOST: clamav
       CLAMAV_PORT: "3310"
+      HTTP_PROXY: http://outreach-proxy:18080
+      HTTPS_PROXY: http://outreach-proxy:18080
+      NO_PROXY: localhost,127.0.0.1,::1,postgres,redis,clamav,backend,web,notification-worker,outreach-worker,erp.cnhitree.com,.cnhitree.com,.weixin.qq.com,.work.weixin.qq.com
     volumes:
-      - type: bind
+      - &backend-media
+        type: bind
         source: /srv/haiqu-erp/media
         target: /app/media
         bind:
@@ -98,6 +102,13 @@ services:
       - type: bind
         source: /srv/haiqu-erp/staticfiles
         target: /app/staticfiles
+        bind:
+          create_host_path: false
+      - &outreach-kb
+        type: bind
+        source: /srv/haiqu-erp/kb
+        target: /kb
+        read_only: true
         bind:
           create_host_path: false
     depends_on:
@@ -115,7 +126,26 @@ services:
       start_period: 60s
     mem_limit: 800m
     cpus: 1.0
-    networks: [erp]
+    networks: [erp, outreach-egress]
+    logging: *logging
+
+  outreach-worker:
+    image: haiqu-erp-server-backend:${RELEASE_TAG:?RELEASE_TAG is required}
+    restart: unless-stopped
+    init: true
+    command: ["python", "manage.py", "run_outreach_worker", "--watch", "--interval", "5"]
+    env_file:
+      - ${ERP_ENV_FILE:-/etc/haiqu-erp/server.env}
+    environment: *backend-environment
+    volumes:
+      - *backend-media
+      - *outreach-kb
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 600m
+    cpus: 1.0
+    networks: [erp, outreach-egress]
     logging: *logging
 
   web:
@@ -149,3 +179,6 @@ services:
 networks:
   erp:
     driver: bridge
+  outreach-egress:
+    external: true
+    name: haiqu-erp-outreach-egress

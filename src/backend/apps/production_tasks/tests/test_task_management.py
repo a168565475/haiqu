@@ -3,6 +3,7 @@ import json
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, override_settings
@@ -18,13 +19,14 @@ from . import test_order_corrections as correction_fixtures
 
 
 class ProductionTaskPatchContractTests(SimpleTestCase):
-    def test_patch_accepts_creation_business_fields_without_identity(self):
+    def test_patch_accepts_task_number_but_not_source_order_number(self):
         from ..api.serializers import ProductionTaskPatchSerializer
         fields = ProductionTaskPatchSerializer().fields
         for name in ('includes_tax', 'tax_rate', 'planner_id', 'order_date', 'salesperson_id',
                      'preproduction_sample_required', 'production_priority', 'production_batch_number'):
             self.assertIn(name, fields)
-        self.assertNotIn('task_number', fields)
+        self.assertIn('task_number', fields)
+        self.assertNotIn('order_number', fields)
 
     def test_work_reports_convert_operation_counts_to_product_quantity(self):
         from ..services import _reported_quantity_lower_bound
@@ -50,11 +52,72 @@ class ProductionTaskManagementTests(APITestCase):
         headers.setdefault('HTTP_IF_MATCH', self.client.get(url)['ETag'])
         return self.client.delete(url, **headers)
 
-    def test_delete_requires_cancelled_and_etag_then_preserves_audit(self):
+    def test_rename_only_preserves_ready_task_with_incomplete_plan(self):
         task, url = self.task()
-        self.assertEqual(self.delete(task, url).status_code, 409)
-        task.status = ProductionTaskStatus.CANCELLED
+        task.status = ProductionTaskStatus.READY
+        task.planned_start_date = task.order_date
         task.save()
+        task.followers.clear()
+        read = self.client.get(url)
+        self.assertIn('task_number', read.data['data']['allowed_update_fields'])
+        number = '返单 abc/02'
+        response = self.client.patch(url, {'payload': json.dumps({'task_number': number})},
+                                     format='multipart', HTTP_IF_MATCH=read['ETag'])
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotEqual(response['ETag'], read['ETag'])
+        self.assertEqual(self.client.get(url).data['data']['task_number'], number)
+        audit = AuditLog.objects.get(object_id=task.pk, action='UPDATED')
+        self.assertEqual(audit.before_data['task_number'], task.task_number)
+        self.assertEqual(audit.after_data['task_number'], number)
+        task.refresh_from_db()
+        self.assertEqual(task.task_number, number)
+        self.assertEqual(task.status, ProductionTaskStatus.READY)
+        self.assertEqual(task.planned_start_date, task.order_date)
+        self.assertIsNone(task.planned_end_date)
+        self.assertEqual(task.order_number, 'ORDER-001')
+        self.assertFalse(task.followers.exists())
+
+    def test_rename_excludes_self_and_rejects_other_active_task_number(self):
+        task, url = self.task()
+        other, _ = self.task()
+        same = self.client.patch(url, {'task_number': task.task_number}, format='json',
+                                 HTTP_IF_MATCH=self.client.get(url)['ETag'])
+        self.assertEqual(same.status_code, 200, same.data)
+        duplicate = self.client.patch(url, {'task_number': other.task_number}, format='json',
+                                      HTTP_IF_MATCH=same['ETag'])
+        self.assertEqual(duplicate.status_code, 400, duplicate.data)
+        self.assertIn('已存在', duplicate.data['error']['field_errors']['task_number'][0])
+        original = task.task_number
+        task.refresh_from_db()
+        self.assertEqual(task.task_number, original)
+        self.assertEqual(self.client.get(url)['ETag'], same['ETag'])
+
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
+    def test_custom_number_can_be_saved_with_other_fields_then_edited_and_confirmed(self):
+        task, url = self.task()
+        response = self.client.patch(url, {'task_number': '订单-a/1', 'production_priority': 'HIGH'},
+                                     format='json', HTTP_IF_MATCH=self.client.get(url)['ETag'])
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['data']['production_priority'], 'HIGH')
+        edited = self.client.patch(url, {'special_requirements_html': '保留编号'}, format='json',
+                                   HTTP_IF_MATCH=response['ETag'])
+        self.assertEqual(edited.status_code, 200, edited.data)
+        submitted = self.client.post(url + 'submit/', {}, format='json', HTTP_IF_MATCH=edited['ETag'])
+        self.assertEqual(submitted.status_code, 200, submitted.data)
+        approver = get_user_model().objects.create_user(username='task-number-approver')
+        approver.user_permissions.set(Permission.objects.filter(content_type__app_label='production_tasks',
+            codename__in=['view_productiontask', 'change_productiontask', 'confirm_productiontask']))
+        self.follower.user = approver
+        self.follower.save(update_fields=['user'])
+        self.client.force_authenticate(approver)
+        confirmed = self.client.post(url + 'pmc-decision/', {
+            'decision': 'CONFIRM', 'follower_ids': [str(self.follower.pk)],
+        }, format='json', HTTP_IF_MATCH=submitted['ETag'])
+        self.assertEqual(confirmed.status_code, 200, confirmed.data)
+        self.assertEqual(confirmed.data['data']['task_number'], '订单-a/1')
+
+    def test_delete_requires_etag_and_preserves_audit(self):
+        task, url = self.task()
         self.assertEqual(self.client.delete(url).status_code, 428)
         self.assertEqual(self.delete(task, url, HTTP_IF_MATCH='"old"').status_code, 412)
         image = BusinessFile.objects.create(original_name='shared.png', storage_key='unit/shared.png',
@@ -67,11 +130,11 @@ class ProductionTaskManagementTests(APITestCase):
         self.assertEqual(response.status_code, 204, getattr(response, 'data', None))
         self.assertFalse(ProductionTask.objects.filter(pk=task.pk).exists())
         audit = AuditLog.objects.get(object_id=task.pk, action='DELETED')
-        self.assertEqual(audit.before_data, {'task_number': task.task_number, 'status': 'CANCELLED', 'product_count': 1})
+        self.assertEqual(audit.before_data, {'task_number': task.task_number, 'status': task.status, 'product_count': 1})
         self.assertFalse(BusinessFile.objects.filter(pk=image.pk).exists())
         self.assertTrue(AuditLog.objects.filter(object_id=task.pk, action='CREATED').exists())
 
-    def test_delete_permission_and_downstream_protection(self):
+    def test_task_delete_permission_includes_owned_bom(self):
         task, url = self.task()
         task.status = ProductionTaskStatus.CANCELLED
         task.save()
@@ -85,9 +148,10 @@ class ProductionTaskManagementTests(APITestCase):
         Bom.objects.create(bom_number='DELETE-PROTECT', production_task=task,
                            product_line=task.products.get(), creation_method=BomCreationMethod.BLANK,
                            order_quantity=10, created_by_employee=self.employee)
-        self.assertEqual(self.delete(task, url).status_code, 409)
-        self.assertTrue(ProductionTask.objects.filter(pk=task.pk).exists())
-        self.assertFalse(AuditLog.objects.filter(object_id=task.pk, action='DELETED').exists())
+        self.assertEqual(self.delete(task, url).status_code, 204)
+        self.assertFalse(ProductionTask.objects.filter(pk=task.pk).exists())
+        self.assertFalse(Bom.objects.filter(bom_number='DELETE-PROTECT').exists())
+        self.assertTrue(AuditLog.objects.filter(object_id=task.pk, action='DELETED').exists())
 
     def test_delete_unstarted_run_but_protect_actual_run(self):
         task, url = self.task()
@@ -279,14 +343,20 @@ class ProductionTaskSalesManagementTests(APITestCase):
         self.assertEqual(response.status_code, 400, response.data)
         self.assertEqual(task.products.get().material_snapshot, line.material_snapshot)
 
-    def test_source_identity_and_salesperson_are_immutable(self):
+    def test_sales_task_number_edit_keeps_source_and_salesperson_locked(self):
         task, created = self.make_source_task()
         url = f'/api/v1/production-tasks/{task.pk}/'
-        for data in ({'task_number': 'HT123'}, {'salesperson_id': str(self.employee.pk)},
+        for data in ({'salesperson_id': str(self.employee.pk)},
                      {'order_date': task.order_date.isoformat()}, {'sales_order_id': str(task.sales_order_id)},
                      {'preproduction_sample_required': True}):
             response = self.client.patch(url, data, format='json', HTTP_IF_MATCH=created['ETag'])
             self.assertEqual(response.status_code, 400, response.data)
+        response = self.client.patch(url, {'task_number': 'sales-123'}, format='json', HTTP_IF_MATCH=created['ETag'])
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['data']['task_number'], 'sales-123')
+        self.assertEqual(response.data['data']['sales_order_id'], str(task.sales_order_id))
+        self.assertEqual(response.data['data']['order_number'], task.order_number)
+        self.assertEqual(response.data['data']['status'], task.status)
 
     def test_same_source_rows_are_checked_as_one_nominal_allocation(self):
         task, created = self.make_source_task()

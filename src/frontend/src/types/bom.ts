@@ -465,7 +465,6 @@ export interface PaginatedBoms { data: Bom[]; meta: PageMeta }
 
 export interface BomHardwareMaterial {
   id: string
-  material_number: string
   item_type: string
   item_type_display: string
   category_name: string
@@ -520,7 +519,6 @@ export interface PaginatedBomHardwareMaterials {
 
 export interface BomPlasticMaterial {
   id: string
-  material_number: string
   item_type: string
   item_type_display: string
   category_name: string

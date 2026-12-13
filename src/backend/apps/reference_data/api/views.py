@@ -608,7 +608,7 @@ class FabricMaterialViewSet(ManagedReferenceViewSet):
     queryset = FabricMaterial.objects.select_related("inventory_raw_material", "inventory_raw_material__unit")
     serializer_class = FabricMaterialSerializer
     search_fields = (
-        "material_name", "inventory_raw_material__material_number", "inventory_raw_material__material_name",
+        "material_name", "inventory_raw_material__material_name",
     )
     object_type = "FABRIC_MATERIAL"
 
@@ -767,7 +767,7 @@ class AccessoryMaterialViewSet(ManagedReferenceViewSet):
     queryset = AccessoryMaterial.objects.select_related("inventory_raw_material", "inventory_raw_material__unit")
     serializer_class = AccessoryMaterialSerializer
     search_fields = (
-        "material_name", "inventory_raw_material__material_number", "inventory_raw_material__material_name",
+        "material_name", "inventory_raw_material__material_name",
     )
     object_type = "ACCESSORY_MATERIAL"
 

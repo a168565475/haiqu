@@ -196,6 +196,9 @@ def dispatch_parts(*, order, data, request, payload_hash):
         snapshot={'quantity': sum(quantity for _, _, quantity, _ in pending), 'source_revision': context['source_revision'],
             'movements': movements, 'material_movements': material_movements})
     from .plan_services import _update_plan
+    if from_processor:
+        from apps.finance.outsource_payable_sources import sync_direct_payables
+        sync_direct_payables(action, request)
     for origin_order in {line.order_id: line.order for line in origins.values()}.values():
         _update_plan(origin_order, request)
     _update_plan(order, request)

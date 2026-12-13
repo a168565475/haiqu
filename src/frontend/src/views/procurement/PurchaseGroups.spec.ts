@@ -278,6 +278,29 @@ it('局域网 HTTP 创建包材需求后仍能进入填写页', async () => {
 })
 
 describe('同一生产任务合并采购', () => {
+  it('来源里可选择零批次的原需求并直达填写', async () => {
+    state.route.name = 'purchase-order-create'
+    vi.mocked(ordersApi.fetchPurchaseOrderOptions).mockResolvedValue({ ...options(), production_tasks: [{
+      id: 'task-1', task_number: 'SC-1', can_create: false, remaining_product_count: 0,
+      unstarted_purchase_groups: [{ id: 'group-1', group_number: 'CGZD-1' }],
+    }] } as never)
+    vi.mocked(ordersApi.fetchPurchaseOrderSource).mockResolvedValue({
+      can_create: false, production_task: { id: 'task-1', products: [] }, bom_options: [], blockers: [], preview_lines: [],
+    } as never)
+    wrapper = mount(PurchaseOrderFormView, { global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.visibleSourceOptions.map((task: { id: string }) => task.id)).toEqual(['task-1'])
+    await vm.handleTaskSelection('task-1')
+    await flushPromises()
+    const action = wrapper!.get('[data-testid="purchase-source-fill-existing"]')
+    expect(action.text()).toContain('CGZD-1')
+    await action.trigger('click')
+    expect(state.push).toHaveBeenCalledExactlyOnceWith({ name: 'purchase-batch-create', params: { groupId: 'group-1' } })
+    expect(groupsApi.createPurchaseGroup).not.toHaveBeenCalled()
+    expect(groupsApi.createPurchaseBatch).not.toHaveBeenCalled()
+  })
+
   async function openProducts() {
     state.route.name = 'purchase-order-create'
     vi.mocked(ordersApi.fetchPurchaseOrderOptions).mockResolvedValue({ ...options(), production_tasks: [
@@ -337,10 +360,12 @@ describe('同一生产任务合并采购', () => {
     expect(groupsApi.fetchPurchaseGroups).not.toHaveBeenCalled()
     expect(state.push).toHaveBeenCalledWith({ name: 'purchase-batch-create', params: { groupId: 'group-1' } })
   })
-  it.each(['ECONNABORTED', 'ERR_NETWORK'])('%s 后仅查当前任务，勾选的两个 BOM 同属一张需求才进入', async code => {
+  it.each([['ECONNABORTED', false], ['ERR_NETWORK', false], ['ERR_NETWORK', true]] as const)(
+    '%s 后按选中 BOM 找回原需求，已有批次 %s 决定去填写还是查看', async (code, hasBatch) => {
     const vm = await openProducts()
     const group = groupFixture()
     group.source_bom_id_snapshot = null
+    if (hasBatch) group.batches = completableGroup().batches
     group.progress.lines[0]!.source_snapshot.source_contributions = ['b0', 'b1'].map(bom_id =>
       ({ bom_id, bom_line_id: bom_id, product_line_id: bom_id, product_name: '', product_color: '', required_quantity: '1', source_unit_text: '个' }))
     vi.mocked(groupsApi.fetchPurchaseGroups).mockResolvedValueOnce({ data: [group], meta: { total_pages: 1 } } as never)
@@ -348,7 +373,9 @@ describe('同一生产任务合并采购', () => {
     const info = vi.spyOn(ElMessage, 'success')
     await vm.goToDetails()
     expect(groupsApi.fetchPurchaseGroups).toHaveBeenCalledWith(expect.objectContaining({ production_task_id: 'task-1' }))
-    expect(state.push).toHaveBeenCalledWith({ name: 'purchase-group-detail', params: { id: group.id } })
+    expect(state.push).toHaveBeenCalledWith(hasBatch
+      ? { name: 'purchase-group-detail', params: { id: group.id } }
+      : { name: 'purchase-batch-create', params: { groupId: group.id } })
     expect(info).toHaveBeenCalledWith(expect.stringContaining(group.group_number))
     expect(groupsApi.createPurchaseGroup).toHaveBeenCalledTimes(1)
   })
@@ -660,9 +687,23 @@ describe('采购需求列表操作按钮', () => {
     await vi.waitFor(() => expect(body.find('[data-testid="group-view"]').exists()).toBe(true))
     return body
   }
+  it.each([false, true])('有采购权限时可从选择菜单填写原需求，包材 %s', async packaging => {
+    const list = await openList([])
+    expect(list.find('[data-testid="purchase-group-fill"]').exists()).toBe(false)
+    await list.setProps({ canAdd: true, packaging })
+    expect(list.get('.group-actions').findAll('button').map(button => button.text())).toEqual(['选择'])
+    const body = await openMore(list)
+    await body.get('[data-testid="purchase-group-fill"]').trigger('click')
+    expect(state.push).toHaveBeenCalledExactlyOnceWith(packaging
+      ? { name: 'packaging-purchase-batch', query: { group_ids: ['group-1'] } }
+      : { name: 'purchase-batch-create', params: { groupId: 'group-1' } })
+    expect(groupsApi.createPurchaseGroup).not.toHaveBeenCalled()
+    expect(groupsApi.createPurchaseBatch).not.toHaveBeenCalled()
+  })
   it('每行只显示更多，展开可查看采购需求或直达采购表格', async () => {
     const list = await openList([draft, confirmed])
-    expect(list.get('.group-actions').findAll('button').map(button => button.text())).toEqual(['更多'])
+    await list.setProps({ canAdd: true })
+    expect(list.get('.group-actions').findAll('button').map(button => button.text())).toEqual(['选择'])
     const body = await openMore(list)
     expect(body.findAll('[role="menuitem"]').map(item => item.text())).toEqual(['查看', '采购表格', '删除'])
     await body.get('[data-testid="group-view"]').trigger('click')
@@ -873,6 +914,7 @@ describe('采购总单手动完成', () => {
     expect(wrapper!.getComponent({ name: 'ElProgress' }).props('status')).toBe('')
     const cells = wrapper!.findAll('.group-table tbody tr:first-child td')
     expect(cells[9]!.text()).toBe('0 / 2 项达标'); expect(cells[11]!.text()).toBe('采购完成')
+    expect(cells[11]!.get('.erp-list-tag').classes()).toContain('erp-list-tag--success')
   })
   it('手动完成后来源UNKNOWN仍警告且禁新增，列表进度仍待核对', async () => {
     const group = manuallyCompletedGroup(); group.progress.status = 'UNKNOWN'; group.progress.lines[0]!.progress_percent = null
@@ -936,11 +978,11 @@ describe('总单与批次页面契约', () => {
     expect(groupsApi.createPurchaseBatch).not.toHaveBeenCalled()
   })
 
-  it('新增采购批次标题旁只显示生产任务单号', async () => {
+  it('新增采购批次标题旁依次显示生产任务单号和批次类型', async () => {
     await mountPage(PurchaseOrderFormView)
     const heading = wrapper!.get('.page-heading > div:first-child')
     expect(heading.get('strong').text()).toBe('SC-1')
-    expect(heading.text()).toBe('新增采购批次SC-1')
+    expect(heading.text()).toBe('新增采购批次SC-1批次类型')
   })
   it('多 BOM 的采购批次按固定 BOM 分区排列，同品名同规格保留原行顺序', async () => {
     const group = groupFixture()
@@ -1257,11 +1299,11 @@ describe('总单与批次页面契约', () => {
     await mountPage(PurchaseGroupDetailView)
     expect(wrapper!.findAll('.group-summary dd')[6]!.text()).toBe('9007199254740993.1234 套')
   })
-  it('总单列表的更多菜单仍可进入原总单详情', async () => {
+  it('总单列表的选择菜单仍可进入原总单详情', async () => {
     wrapper = mount(PurchaseGroupList, { attachTo: document.body, props: { canAdd: false }, global: { plugins: [ElementPlus] } })
     await flushPromises()
     const button = wrapper.get('.group-table tbody tr:first-child td:last-child button')
-    expect(button.text()).toBe('更多')
+    expect(button.text()).toBe('选择')
     await button.trigger('click')
     const body = new DOMWrapper(document.body)
     await vi.waitFor(() => expect(body.find('[data-testid="group-view"]').exists()).toBe(true))
@@ -1291,10 +1333,18 @@ describe('总单与批次页面契约', () => {
     const cells = wrapper!.findAll('.group-table tbody tr:first-child td')
     expect(cells).toHaveLength(13)
     expect(cells.slice(0, 12).map(cell => cell.text())).toEqual(['SC-1', 'CGZD-1', '订单产品', '180×80', '色卡A / 深蓝 / B12', '铝合金', '240.0000 套', '2026-11-20', '99.9%', '0 / 2 项达标', '0', '采购中'])
+    expect(cells[11]!.get('.erp-list-tag').classes()).toContain('erp-list-tag--brand')
     expect(cells[0]!.get('strong').text()).toBe('SC-1')
     expect(cells[1]!.find('strong').exists()).toBe(false)
     expect(wrapper!.find('.group-table small').exists()).toBe(false)
     for (const hidden of ['XS-1', '测试客户', 'BOM-1', '错误的第一款产品', '材料规格', '材料材质', '材料颜色']) expect(wrapper!.get('.group-table').text()).not.toContain(hidden)
+  })
+  it('包材采购列表沿用采购需求的状态标签', async () => {
+    wrapper = mount(PurchaseGroupList, { props: { canAdd: false, packaging: true }, global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    const tag = wrapper.get('.group-table tbody .erp-list-tag')
+    expect(tag.text()).toBe('采购中')
+    expect(tag.classes()).toContain('erp-list-tag--brand')
   })
   it('多款产品时只展示第一款和其余款数，悬停可看每款产品及订单量', async () => {
     const group = groupFixture()
@@ -1489,7 +1539,11 @@ describe('总单与批次页面契约', () => {
     expect(vm.lines[0].required_quantity).toBe('100.0000')
     expect(wrapper.get('[data-testid="purchase-line-quantity"] input').attributes('disabled')).toBeUndefined()
     expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
-    vm.lines[0].actual_purchase_quantity = '150.1234'; vm.batchType = 'SUPPLEMENT'
+    vm.lines[0].actual_purchase_quantity = '150.1234'
+    const batchType = wrapper.get('.production-task-number + label').getComponent({ name: 'ElSelect' })
+    expect(batchType.props('modelValue')).toBe('NORMAL')
+    expect(batchType.findAllComponents({ name: 'ElOption' }).map(option => option.props('label'))).toEqual(['正常采购', '补料'])
+    batchType.vm.$emit('update:modelValue', 'SUPPLEMENT')
     await vm.createOrder('list')
     expect(groupsApi.createPurchaseBatch).toHaveBeenCalledWith('group-1', expect.objectContaining({ batch_type: 'SUPPLEMENT', lines: [expect.objectContaining({ purchase_group_line_id: 'group-line-1', actual_purchase_quantity: '150.1234' })] }), 'parent-v1')
     expect(ordersApi.fetchPurchaseOrderSource).not.toHaveBeenCalled()
@@ -1925,7 +1979,7 @@ describe('总单与批次页面契约', () => {
     expect(wrapper!.find('[aria-label="采购订单清单"]').exists()).toBe(true)
     state.route.query = {}; await flushPromises()
     expect(wrapper!.findComponent(PurchaseGroupList).exists()).toBe(true)
-    expect(wrapper!.find('.page-heading__actions [data-testid="purchase-suppliers-entry"]').exists()).toBe(true)
+    expect(wrapper!.find('.page-heading__actions [data-testid="purchase-suppliers-entry"]').exists()).toBe(false)
     const route = { name: 'purchase-orders', path: '/purchase-orders', fullPath: '/purchase-orders?view=groups', params: {}, query: { view: 'groups' }, meta: { layout: 'erp' } }
     expect(createPageTab(route)!.id).toBe(createPageTab({ ...route, fullPath: '/purchase-orders?view=orders', query: { view: 'orders' } })!.id)
   })
@@ -1943,7 +1997,7 @@ describe('总单与批次页面契约', () => {
     state.permissions = ['procurement.view_supplier']
     await mountPage(PurchaseOrderListView)
     expect(wrapper!.find('[data-testid="purchase-tracking-entry"]').exists()).toBe(false)
-    expect(wrapper!.find('[data-testid="purchase-suppliers-entry"]').exists()).toBe(true)
+    expect(wrapper!.find('[data-testid="purchase-suppliers-entry"]').exists()).toBe(false)
   })
   it('删除已关联批次先读取子单ETag', async () => {
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)

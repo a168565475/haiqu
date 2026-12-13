@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { MoreFilled, Plus, Search, Filter } from '@element-plus/icons-vue'
-import BuildingOne from '@icon-park/vue-next/es/icons/BuildingOne'
+import { Plus, Search, Filter } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -35,7 +35,6 @@ const authStore = useAuthStore()
 const isSuperuser = computed(() => authStore.user?.is_superuser === true)
 const can = (permission: string) => isSuperuser.value || authStore.hasPermission(permission)
 const canView = computed(() => can(packaging.value ? 'procurement.manage_packagingpurchase' : 'procurement.view_purchaseorder'))
-const canViewSuppliers = computed(() => can('procurement.view_supplier'))
 const canAdd = computed(() => can(packaging.value ? 'procurement.manage_packagingpurchase' : 'procurement.add_purchaseorder'))
 const canEdit = computed(() => authStore.moduleCan('procurement.change_purchaseorder', 'procurement.add_purchaseorder'))
 const canComplete = computed(() => authStore.moduleCan('access_control.complete_purchaseorder', 'procurement.submit_purchaseorder'))
@@ -226,10 +225,6 @@ function openCreate(): void {
   if (canAdd.value) void router.push({ name: 'purchase-order-create' })
 }
 
-function openSuppliers(): void {
-  if (canViewSuppliers.value) void router.push({ name: 'suppliers' })
-}
-
 function openConfirm(row: PurchaseOrderListItem): void {
   void router.push({ name: 'purchase-order-confirm', params: { id: row.id } })
 }
@@ -393,12 +388,8 @@ onBeforeUnmount(() => { disposed = true; requestId++; optionsRequestId++; comple
       <div v-if="packaging && canView" class="page-heading__actions">
         <ElButton @click="router.push({ name: 'purchase-return-records', query: { purchase_scope: 'PACKAGING', from: 'orders' } })">包材退货</ElButton>
       </div>
-      <div v-else-if="!packaging && ((canView && showingGroups) || (canViewSuppliers && !canView))" class="page-heading__actions">
-        <ElButton v-if="canView && showingGroups" data-testid="purchase-tracking-entry" @click="router.push({ name: 'purchase-tracking' })">采购跟踪</ElButton>
-        <ElButton v-if="canViewSuppliers" class="supplier-button" data-testid="purchase-suppliers-entry" @click="openSuppliers">
-          <BuildingOne theme="outline" size="18" :stroke-width="3" aria-hidden="true" />
-          <span>供应商管理</span>
-        </ElButton>
+      <div v-else-if="!packaging && canView && showingGroups" class="page-heading__actions">
+        <ElButton data-testid="purchase-tracking-entry" @click="router.push({ name: 'purchase-tracking' })">采购跟踪</ElButton>
       </div>
     </header>
 
@@ -445,12 +436,8 @@ onBeforeUnmount(() => { disposed = true; requestId++; optionsRequestId++; comple
       </ElAlert>
 
       <section class="list-card erp-list-data" aria-label="采购订单清单">
-          <div class="purchase-list-actions erp-list-toolbar">
-            <ElButton v-if="canViewSuppliers" class="supplier-button erp-button-motion" data-testid="purchase-suppliers-entry" @click="openSuppliers">
-              <BuildingOne theme="outline" size="18" :stroke-width="3" aria-hidden="true" />
-              <span>供应商管理</span>
-            </ElButton>
-            <ElButton v-if="canAdd" type="primary" :icon="Plus" class="create-button erp-button-motion" @click="openCreate">新建采购订单</ElButton>
+          <div v-if="canAdd" class="purchase-list-actions erp-list-toolbar">
+            <ElButton type="primary" :icon="Plus" class="create-button erp-button-motion" @click="openCreate">新建采购订单</ElButton>
           </div>
         <div class="erp-list-table-frame">
         <ElTable v-loading="loading" :data="rows" row-key="id" class="purchase-table" height="100%">
@@ -508,7 +495,7 @@ onBeforeUnmount(() => { disposed = true; requestId++; optionsRequestId++; comple
             <template #default="{ row }">
               <div class="row-actions">
                 <ElDropdown v-if="hasRowAction(row)" :persistent="false" trigger="click" placement="bottom-end" @command="handleRowAction($event, row)">
-                  <ElButton link class="row-more-button" :icon="MoreFilled" :aria-label="`${row.order_number}的更多操作`" :loading="deletingId === row.id || completingId === row.id" />
+                  <ActionSelectButton :aria-label="`${row.order_number} 选择操作`" :loading="deletingId === row.id || completingId === row.id" />
                   <template #dropdown>
                     <ElDropdownMenu>
                       <ElDropdownItem v-if="returnActionLabel(row)" command="returns">{{ returnActionLabel(row) }}</ElDropdownItem>
@@ -551,8 +538,6 @@ onBeforeUnmount(() => { disposed = true; requestId++; optionsRequestId++; comple
 .page-heading__count { color: var(--erp-color-text-secondary); white-space: nowrap; font-size: 12px; }
 .page-heading__actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .create-button { width: 164px; }
-.supplier-button { width: 144px; }
-.supplier-button :deep(> span) { display: flex; align-items: center; gap: 8px; }
 .keyword-filter { width: min(250px, 100%); flex: none; }
 .supplier-filter { width: 180px; flex: none; }
 .status-filter { width: 160px; flex: none; }
@@ -573,7 +558,6 @@ onBeforeUnmount(() => { disposed = true; requestId++; optionsRequestId++; comple
 .purchase-source-tag { width: 72px; }
 .inbound-summary { max-width: 100%; }
 .row-actions { display: flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
-.row-more-button { color: var(--erp-table-text); width: 36px; height: 32px; }
 .muted { color: var(--erp-table-text); }
 .empty-state { display: flex; min-height: 300px; flex-direction: column; align-items: center; justify-content: center; color: var(--erp-color-text-secondary); }
 .empty-state strong { font-size: 18px; color: var(--erp-color-text-primary); }

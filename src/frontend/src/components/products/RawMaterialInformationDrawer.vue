@@ -20,7 +20,6 @@ import type {
 } from '@/types/rawMaterial'
 
 interface RawMaterialFormState {
-  material_number: string
   item_type: RawMaterialItemType | ''
   category: string
   material_name: string
@@ -75,7 +74,7 @@ let initialSnapshot = ''
 
 function emptyForm(): RawMaterialFormState {
   return {
-    material_number: '', item_type: '', category: '', material_name: '', specification: '',
+    item_type: '', category: '', material_name: '', specification: '',
     unit: '', color: '', material: '', is_packaging_auxiliary: false, box_shape: '', notes: '', warehouse_key: '',
   }
 }
@@ -127,7 +126,6 @@ const isPackagingCategory = computed(() => {
 })
 
 const rules: FormRules<RawMaterialFormState> = {
-  material_number: [{ required: true, message: '请输入品号', trigger: 'blur' }],
   item_type: [{ required: true, message: '请选择类型', trigger: 'change' }],
   category: [{ required: true, message: '请选择类别', trigger: 'change' }],
   material_name: [{ required: true, message: '请输入品名', trigger: 'blur' }],
@@ -171,7 +169,6 @@ function assignMaterial(material: RawMaterialInformation, etag: string): void {
   legacyColorLabel.value = material.has_legacy_color ? material.color_name : ''
   currentEtag.value = etag
   Object.assign(form, {
-    material_number: material.material_number,
     item_type: material.item_type,
     category: material.category,
     material_name: material.material_name,
@@ -259,7 +256,6 @@ async function save(): Promise<void> {
   if (saving.value) return
 
   const payload: RawMaterialInput = {
-    material_number: form.material_number.trim(),
     item_type: form.item_type,
     category: form.category,
     material_name: form.material_name.trim(),
@@ -474,9 +470,6 @@ defineExpose({ hasUnsavedChanges: isDirty, confirmDiscard, canLeave })
           <section class="form-section">
             <h3>基本识别</h3>
             <div class="form-grid">
-              <ElFormItem label="品号" prop="material_number" required :error="fieldError('material_number')">
-                <ElInput v-model="form.material_number" maxlength="100" placeholder="请输入唯一品号" />
-              </ElFormItem>
               <ElFormItem label="类型" prop="item_type" required :error="fieldError('item_type')">
                 <ElSelect v-model="form.item_type" placeholder="请选择类型">
                   <ElOption v-for="item in options.item_types" :key="item.value" :label="item.label" :value="item.value" />

@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="1114" viewBox="0 0 1040 1114" role="img" aria-labelledby="title desc" lang="zh-CN">
+<title id="title">包材采购与整单领退料流程</title>
+<desc id="desc">从多选任务、按单合计同规格需求、填写采购明细，到默认发布或先做合同，再到收货、整单领料和退料。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L8 5L1 9" fill="none" stroke="#466b70" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<style>text{font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#173d45}.h{font-size:36px;font-weight:700}.t{font-size:22px;font-weight:650}.b{font-size:16px;fill:#3e5d65}.cap{font-size:14px;font-weight:650;fill:#276766}.soft{font-size:14px;fill:#506b72}.line{fill:none;stroke:#466b70;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow)}</style>
+<rect width="1040" height="1114" fill="#f7f9f8"/>
+<path d="M36 94H1004" stroke="#b7c9c7"/>
+<text x="38" y="55" class="h">包材采购与整单领退料流程</text>
+<text x="40" y="80" class="b">同一张生产任务单内按规格合计，多张任务单可以在同一页办理。</text>
+<text x="40" y="122" class="cap">采购跟单</text>
+<rect x="40" y="138" width="565" height="76" rx="12" fill="#fff" stroke="#b6cbc9" stroke-width="1.5"/>
+<text x="60" y="169" class="t">选择生产任务单</text>
+<text x="60" y="194" class="b">可多选任务单，批次类型选择「正常采购」或「补料」。</text>
+<path d="M320 214V239" class="line"/>
+<rect x="40" y="242" width="565" height="86" rx="12" fill="#fff" stroke="#b6cbc9" stroke-width="1.5"/>
+<text x="60" y="273" class="t">核对包材需求</text>
+<text x="60" y="298" class="b">系统带入任务单内全部产品，先计算每款的用量，</text>
+<text x="60" y="321" class="b">再把本单内相同规格、相同单位的需求量加在一起。</text>
+<path d="M320 328V387" class="line"/>
+<rect x="643" y="240" width="357" height="128" rx="12" fill="#f0f5f5" stroke="#b6cbc9" stroke-width="1.5"/>
+<text x="663" y="271" class="t">需要新增包材时</text>
+<text x="663" y="296" class="b">在「新增包材」里选属性或输入新值保存。</text>
+<text x="663" y="319" class="b">多单点「保存并新增下一个」逐单填写，</text>
+<text x="663" y="342" class="b">保存的包材留在对应任务的采购明细。</text>
+<path d="M605 285H639" class="line" stroke-dasharray="5 5"/>
+<path d="M821 368V429H609" class="line" stroke-dasharray="5 5"/>
+<rect x="40" y="390" width="565" height="91" rx="12" fill="#fff" stroke="#b6cbc9" stroke-width="1.5"/>
+<text x="60" y="421" class="t">填写采购明细</text>
+<text x="60" y="446" class="b">填写供应商、交期、采购数量和单价。</text>
+<text x="60" y="469" class="b">唛头或印刷图片上传到对应的采购明细行。</text>
+<path d="M320 481V508" class="line"/>
+<rect x="40" y="511" width="565" height="73" rx="12" fill="#e1f0eb" stroke="#8cbbae" stroke-width="1.5"/>
+<text x="60" y="542" class="t">统一确认采购</text>
+<text x="60" y="567" class="b">系统默认勾选「确认后直接发布采购表」。</text>
+<path d="M320 584V630" class="line"/>
+<text x="334" y="613" class="cap">默认</text>
+<rect x="40" y="633" width="565" height="72" rx="12" fill="#e1f0eb" stroke="#8cbbae" stroke-width="1.5"/>
+<text x="60" y="664" class="t">确认并发布</text>
+<text x="60" y="689" class="b">本批供应商采购表发布，采购单进入「采购中」。</text>
+<path d="M605 549H639" class="line" stroke-dasharray="5 5"/>
+<rect x="643" y="502" width="357" height="107" rx="12" fill="#faf2e6" stroke="#dac19a" stroke-width="1.5"/>
+<text x="663" y="533" class="t">需要先做合同时</text>
+<text x="663" y="558" class="b">取消勾选，点「确认采购」。</text>
+<text x="663" y="581" class="b">打开供应商采购表，编辑合同后手动发布。</text>
+<path d="M821 609V669H609" class="line" stroke-dasharray="5 5"/>
+<path d="M320 705V755" class="line"/>
+<text x="40" y="744" class="cap">仓库收货</text>
+<rect x="40" y="758" width="565" height="72" rx="12" fill="#fff" stroke="#b6cbc9" stroke-width="1.5"/>
+<text x="60" y="789" class="t">包材到货入库</text>
+<text x="60" y="814" class="b">仓管按生产任务单找到包材采购记录，登记实收数量。</text>
+<path d="M320 830V886" class="line"/>
+<text x="40" y="868" class="cap">车间领料 · 仓库审核</text>
+<rect x="40" y="889" width="565" height="76" rx="12" fill="#fff" stroke="#b6cbc9" stroke-width="1.5"/>
+<text x="60" y="920" class="t">整单包材领料</text>
+<text x="60" y="945" class="b">选任务单和车间，填本次领料量，提交仓库审核发料。</text>
+<path d="M320 965V1015" class="line" stroke-dasharray="5 5"/>
+<text x="334" y="995" class="cap">有余料时</text>
+<rect x="40" y="1018" width="565" height="72" rx="12" fill="#fff" stroke="#b6cbc9" stroke-width="1.5"/>
+<text x="60" y="1049" class="t">退料入库</text>
+<text x="60" y="1074" class="b">仓管选择原领料记录，填实际退回数量，点「确认退料入库」。</text>
+</svg>

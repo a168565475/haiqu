@@ -65,7 +65,7 @@ describe('ContactTable', () => {
     expect(wrapper.text()).not.toContain('z***@example.com')
   })
 
-  it('取消左侧固定列，且所有操作统一收进更多菜单', async () => {
+  it('取消左侧固定列，且所有操作统一收进选择菜单', async () => {
     const wrapper = mount(ContactTable, {
       props: {
         rows: [row], loading: false, showCustomer: false, canChange: true, canLeave: true,
@@ -80,7 +80,7 @@ describe('ContactTable', () => {
     expect(tableColumns[0].props('fixed')).toBe(false)
     expect(tableColumns[1].props('fixed')).toBe(false)
     expect(wrapper.findAllComponents({ name: 'ElDropdown' })).toHaveLength(1)
-    expect(wrapper.text()).toContain('更多')
+    expect(wrapper.text()).toContain('选择')
     expect(wrapper.text()).not.toContain('查看')
     expect(wrapper.text()).not.toContain('编辑')
   })
@@ -114,6 +114,6 @@ describe('ContactTable', () => {
     expect(wrapper.text()).toContain('关键联系人')
     expect(wrapper.text()).toContain('查看')
     expect(wrapper.text()).toContain('编辑')
-    expect(wrapper.find('.more-trigger').attributes('aria-label')).toBe('更多联系人操作')
+    expect(wrapper.find('.action-select-button').attributes('aria-label')).toBe('选择联系人操作')
   })
 })

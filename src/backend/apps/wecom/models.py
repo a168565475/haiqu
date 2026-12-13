@@ -22,9 +22,46 @@ class WeComConfig(TimeStampedModel):
 
     class Meta:
         db_table = "wecom_config"
+        permissions = [("view_workjournal", "查看工作日志（企微应用可见的全部汇报）")]
         constraints = [
             models.CheckConstraint(condition=Q(singleton=1), name="wecom_config_singleton"),
             models.CheckConstraint(condition=Q(last_check_status__in=["NOT_CHECKED", "SUCCESS", "FAILED"]), name="wecom_check_status_valid"),
+        ]
+
+
+class WeComJournalPolicy(TimeStampedModel):
+    """各企微应用独立配置允许读取的日报模板、周期起点及统计策略。"""
+
+    corp_id = models.CharField(max_length=100)
+    agent_id = models.CharField(max_length=30)
+    templates = models.JSONField(default=list)
+
+    class Meta:
+        db_table = "wecom_journal_policy"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=("corp_id", "agent_id"), name="wecom_journal_policy_unique"),
+        ]
+
+
+class WeComJournalDay(TimeStampedModel):
+    """网页的提交日和 Muse 的日报所属日使用各自独立的完整快照。"""
+
+    SUBMISSION = "submission"
+    REPORT = "report"
+    kind = models.CharField(max_length=12, default=SUBMISSION, db_default=SUBMISSION)
+    corp_id = models.CharField(max_length=100)
+    agent_id = models.CharField(max_length=30)
+    report_date = models.DateField()
+    records = models.JSONField(default=list)
+    summary = models.JSONField(null=True)
+
+    class Meta:
+        db_table = "wecom_journal_day"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=("corp_id", "agent_id", "report_date", "kind"),
+                                    name="wecom_journal_day_kind_unique"),
         ]
 
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { receiptQualitySuffix } from '@/utils/unifiedOutsourcingDisplay'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { isAxiosError, isCancel } from 'axios'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
@@ -278,6 +279,7 @@ onBeforeUnmount(reset)
       <section class="panel plan-receipt-records">
         <div class="section-heading"><h2>实际入库记录 · {{ order.receipt_records?.length || 0 }} 次</h2><slot name="receipt-action" /></div>
         <TubeOutsourcingDetailTable :columns="receiptColumns" :rows="order.receipt_records || []" empty="尚未登记入库">
+          <template #cell-receipt_number="{ row }">{{ row.receipt_number }}{{ receiptQualitySuffix(row.quality_status) }}</template>
           <template #cell-warehouse_name="{ value }">{{ value || '—' }}</template>
           <template #cell-total_received_quantity="{ value, row }">{{ order.part_flow ? quantitiesText(row.lines) : number(value) }}</template>
           <template #cell-received_amount="{ value, row }">{{ formatOutsourcingMoney(value, '未知') }}<small v-if="row.has_unknown_receipt_amount"> + 未知</small></template>
@@ -332,7 +334,7 @@ onBeforeUnmount(reset)
         <template #cell-planned_amount="{ value }">{{ formatOutsourcingMoney(value, '—') }}</template>
       </TubeOutsourcingDetailTable>
       <p v-if="order.part_flow && !warehouse" class="muted">发出记录只记录实物交接，加工费按部位实际回货数量计算。</p><h2 class="record-subheading">本次外发辅料</h2>
-      <TubeOutsourcingDetailTable class="dispatch-record-materials" :columns="materialColumns" :rows="batch.materials || []" empty="本次未外发辅料">
+      <TubeOutsourcingDetailTable class="dispatch-record-materials" :columns="batch.materials?.some(row => row.material_number) ? materialColumns : materialColumns.filter(column => column.key !== 'material_number')" :rows="batch.materials || []" empty="本次未外发辅料">
         <template #cell-name="{ row }"><ProcessingMaterialDetails :materials="{ input_material_selection_snapshot: row.material_selection_snapshot }">{{ row.name }}</ProcessingMaterialDetails></template><template #cell-specification="{ row }">{{ materialSpecificationValue(row) }}</template>
         <template #cell-quantity="{ value }">{{ number(value) }}</template>
       </TubeOutsourcingDetailTable>
@@ -340,7 +342,7 @@ onBeforeUnmount(reset)
     </template>
     <template v-else-if="mode === 'receipt' && receiptRecord">
       <div class="record-info">
-        <span>入库单号：<strong>{{ receiptRecord.receipt_number }}</strong></span><span>入库日期：{{ receiptRecord.receipt_date || '—' }}</span><span>入库仓库：{{ receiptRecord.warehouse_name || '—' }}</span>
+        <span>入库单号：<strong>{{ receiptRecord.receipt_number }}{{ receiptQualitySuffix(receiptRecord.quality_status) }}</strong></span><span>入库日期：{{ receiptRecord.receipt_date || '—' }}</span><span>入库仓库：{{ receiptRecord.warehouse_name || '—' }}</span>
         <span>入库数量：<strong>{{ order.part_flow ? quantitiesText(receiptRecord.lines) : `${number(receiptRecord.total_received_quantity)} ${detailUnit}` }}</strong></span><span>经办人：{{ receiptRecord.actor_name || '—' }}</span><span>登记时间：{{ dateTime(receiptRecord.created_at) }}</span>
       </div>
       <TubeOutsourcingDetailTable class="receipt-record-lines" :columns="detailColumns" :rows="receiptLines" empty="此入库记录没有保存部件明细">

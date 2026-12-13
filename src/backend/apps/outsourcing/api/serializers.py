@@ -3,7 +3,8 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from ..models import OutsourcingFactory, OutsourcingOrder
+from ..models import OutsourcingFactory, OutsourcingOrder, PaymentCycle
+from ..quality_sources import attach_quality_statuses
 
 
 def _dispatched_revocation_blocker(order):
@@ -45,7 +46,7 @@ class FactoryWriteSerializer(serializers.Serializer):
     contact_phone = serializers.CharField(max_length=100, trim_whitespace=True)
     address = serializers.CharField(max_length=500, trim_whitespace=True)
     remark = serializers.CharField(allow_blank=True, required=False, default="", trim_whitespace=True)
-    payment_cycle = serializers.ChoiceField(choices=[("MONTHLY", "月结")], default="MONTHLY")
+    payment_cycle = serializers.ChoiceField(choices=PaymentCycle.choices, allow_blank=True, required=False)
 
     def validate_craft_ids(self, value):
         if len(value) != len(set(value)):
@@ -75,6 +76,7 @@ class FactoryReadSerializer(serializers.Serializer):
             "address": instance.address,
             "remark": instance.remark,
             "payment_cycle": instance.payment_cycle,
+            "payment_term_months": PaymentCycle.months_for(instance.payment_cycle),
             "payment_cycle_display": instance.get_payment_cycle_display(),
             "status": instance.status,
             "status_display": instance.get_status_display(),
@@ -572,7 +574,7 @@ class OutsourcingOrderDetailSerializer(serializers.Serializer):
                 if dispatch
                 else None
             ),
-            "returns": returns,
+            "returns": attach_quality_statuses(returns, 'REGULAR', 'METAL_ORIGINAL') if request else returns,
             "completed_at": instance.completed_at,
             "can_return_raw": bool(not direct_handoff and request and instance.status in {"PROCESSING", "PARTIAL_RETURN"} and can_order(request, "outsourcing.return_raw_outsourcingorder", instance)),
             "can_reconcile": bool(not direct_handoff and request and instance.status in {"PROCESSING", "PARTIAL_RETURN"} and can_order(request, "outsourcing.reconcile_outsourcingorder", instance)),

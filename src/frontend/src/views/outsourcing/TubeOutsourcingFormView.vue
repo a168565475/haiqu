@@ -11,16 +11,17 @@ import { useRoute, useRouter } from 'vue-router'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import ProcessingMaterialDetails from '@/components/inventory/ProcessingMaterialDetails.vue'
 import ComponentSourceMaterials from '@/components/outsourcing/ComponentSourceMaterials.vue'
+import FabricPlanColors from '@/components/outsourcing/FabricPlanColors.vue'
+import { groupFabricPlanRows, type PlanEntry as Entry } from '@/utils/fabricPlanGroups'
 import { componentSourceColumns, materialSpecificationValue, type ComponentSourceField } from '@/utils/componentSourceColumns'
 import { createTubeOrder, fetchTubeOptions, fetchTubeSource, findTubeOrder } from '@/api/tubeOutsourcing'
 import { createPrintOrder, fetchPrintOptions, fetchPrintSource, findPrintOrder } from '@/api/cutPiecePrinting'
 import { useAuthStore } from '@/stores/auth'
-import type { OutsourcingPriceUnit, TubeMaterialRow, TubeOptions, TubeOrderInput, TubePendingOrderInput, TubeOrderResult, TubeSourceContext, TubeSourceKind, TubeSourceRow } from '@/types/tubeOutsourcing'
+import type { OutsourcingPriceUnit, TubeMaterialRow, TubeOptions, TubeOrderInput, TubePendingOrderInput, TubeOrderResult, TubeProduct, TubeSourceContext, TubeSourceKind, TubeSourceRow } from '@/types/tubeOutsourcing'
 import { isCuttingSource, isDirectSource, tubeSourceLabels, tubeMeters, tubeQuantityError, tubeRoots, wholeTubeQuantity, tubeMaterialColumn } from '@/utils/tubeOutsourcing'
 import { formatOutsourcingMoney, outsourcingLineAmount, outsourcingLineArea, outsourcingPriceError, sumOutsourcingAmounts, sumOutsourcingAreas } from '@/utils/outsourcingPrices'
 import '@/styles/tubeOutsourcing.scss'
 
-interface Entry extends TubeSourceRow { quantity: string; factoryId: string; returnDate: string | null; priceUnit: OutsourcingPriceUnit; unitPrice: string }
 interface MaterialEntry extends TubeMaterialRow { quantity: string; factoryId: string; zoneId: string }
 interface Column { key: string; label: string; width: number; num?: boolean; sourceField?: ComponentSourceField; legacyOnly?: boolean }
 interface ProductSourceError { message: string; retryable: boolean }
@@ -61,6 +62,7 @@ const dialog = ref<'' | 'change' | 'removeProducts' | 'confirm'>('')
 const pendingChange = ref<{ kind: ChangeKind; value: string } | null>(null)
 const pending = ref<TubePendingOrderInput | null>(null), storageError = ref(false)
 const planMode = computed(() => !pending.value || pending.value.is_plan === true)
+const sewingPlan = computed(() => sewingEntry && planMode.value && !printPieces.value)
 const pendingScope = printEntry ? ':cut-piece-printing' : cutting ? ':cutting' : ''
 const owned = useIdentityOwnedStorage({ storage: 'local', key: uid => `tube-outsourcing-pending:v1:${uid}${pendingScope}`, legacyKeys: [`tube-outsourcing-pending:v1:unknown${pendingScope}`] })
 const identityBlocked = computed(() => !owned.isCurrent())
@@ -143,13 +145,23 @@ const factories = computed(() => productFactories(context.value))
 const internalPart = (row: Entry, sourceContext = context.value) => Boolean(row.factoryId && row.factoryId === sourceContext?.internal_sewing_factory_id)
 function selectPartFactory(row: Entry, id: string, sourceContext = context.value) {
   row.factoryId = id
-  if (internalPart(row, sourceContext)) row.quantity = row.order_required
+  if (internalPart(row, sourceContext) && row.omittedQuantity === undefined) row.quantity = row.order_required
 }
 function changeQuantity(row: Entry, value: string, sourceContext: TubeSourceContext | null) {
   const entering = !(Number(row.quantity) > 0) && Number(value) > 0
+  delete row.omittedQuantity
   row.quantity = value
   if (entering && !row.factoryId && sourceContext?.factories.some(factory => factory.id === defaultFactory.value)) {
     selectPartFactory(row, defaultFactory.value, sourceContext)
+  }
+}
+function selectSewingPart(row: Entry, selected: boolean, sourceContext: TubeSourceContext | null) {
+  if (selected) {
+    const quantity = internalPart(row, sourceContext) ? row.order_required : row.omittedQuantity ?? row.order_required
+    changeQuantity(row, quantity, sourceContext)
+  } else {
+    row.omittedQuantity = row.quantity
+    row.quantity = ''
   }
 }
 
@@ -158,7 +170,7 @@ const editorGroups = computed(() => {
     id: productId.value, product: product.value, draft: { context: context.value, rows: rows.value },
   }]
   return groups.map(group => ({
-    id: group.id, label: group.product?.label || '', context: group.draft?.context ?? null, rows: group.draft?.rows || [],
+    id: group.id, product: group.product, label: group.product?.label || '', context: group.draft?.context ?? null, rows: group.draft?.rows || [],
     factories: productFactories(group.draft?.context ?? null), loadError: productSourceErrors.value.get(group.id),
   }))
 })
@@ -167,21 +179,51 @@ const preparedGroups = computed(() => editorGroups.value.filter(group => group.r
 const pieceDialogOpen = ref(false)
 const pieceChanges = ref(new Map<string, boolean>())
 const printPieceChoices = computed(() => {
-  const choices = new Map<string, { key: string; name: string; parent: string; entries: { row: Entry; group: (typeof editorGroups.value)[number] }[] }>()
+  const choices = new Map<string, { key: string; name: string; parent: string; attributes: string[]; entries: { row: Entry; group: (typeof editorGroups.value)[number] }[] }>()
   for (const group of editorGroups.value) {
     for (const row of group.rows) {
       if (rowDisabled(row, group) || Number(row.order_required) <= 0) continue
       const name = row.part_name.trim(), parent = row.parent_name?.trim() || ''
-      const key = JSON.stringify([parent, name])
-      const choice = choices.get(key) ?? { key, name, parent, entries: [] }
+      const fabrics = row.component_source_materials || []
+      const attributes = [row.specification, rowUnit(row),
+        ...(['name', 'fabric_spec', 'material', 'width', 'unit'] as const).map(field => fabrics.map(source => source[field]).join(' / ')),
+        !fabrics.length && row.fabric_material, !fabrics.length && row.fabric_specification,
+        ...['size', 'model', 'process', 'specification'].map(field => row.component_material_selection_snapshot?.attributes?.[field]),
+      ].map(value => value ? String(value).trim() : '')
+      // 选择的是各 BOM 中的对应裁片，款色和各自的物料编号不参与选择。
+      const key = JSON.stringify([parent, name, attributes])
+      const choice = choices.get(key) ?? { key, name, parent, attributes, entries: [] }
       choice.entries.push({ row, group })
       choices.set(key, choice)
     }
   }
   return [...choices.values()]
 })
+const printChoiceParts = computed(() => {
+  const parts = new Map<string, typeof printPieceChoices.value>()
+  for (const choice of printPieceChoices.value) {
+    const siblings = parts.get(choice.parent)
+    if (siblings) siblings.push(choice)
+    else parts.set(choice.parent, [choice])
+  }
+  return Array.from(parts, ([parent, choices]) => ({ parent, choices: choices.map(choice => {
+    const peers = choices.filter(other => other !== choice && other.name === choice.name)
+    const detail = peers.length && (choice.attributes.find((v, i) => v && peers.every(other => other.attributes[i] !== v))
+      || choice.attributes.filter((v, i) => v && peers.some(other => other.attributes[i] !== v)).join(' · '))
+    return { ...choice, label: detail ? `${choice.name} · ${detail}` : choice.name,
+      bomCount: new Set(choice.entries.map(({ group }) => group.id)).size }
+  }) }))
+})
 const singlePrintPiece = computed(() => groupedPrinting.value
   && printPieceChoices.value.filter(choice => choice.entries.some(({ row }) => Number(row.quantity) > 0)).length === 1)
+function focusNextPrice(event: KeyboardEvent) {
+  if (event.isComposing || !(event.target instanceof HTMLInputElement)) return
+  event.preventDefault()
+  const prices = Array.from(event.target.closest('table')!.querySelectorAll<HTMLInputElement>('.line-price input:not(:disabled)'))
+  const next = prices[prices.indexOf(event.target) + 1]
+  next?.focus()
+  next?.select()
+}
 function openPieceDialog() {
   pieceChanges.value.clear()
   pieceDialogOpen.value = true
@@ -199,6 +241,26 @@ function applyPrintPieces() {
 const tableGroups = computed(() => groupedPrinting.value ? editorGroups.value.map(group => ({
   ...group, rows: group.rows.filter(row => Number(row.quantity) > 0),
 })).filter(group => group.rows.length || group.loadError) : editorGroups.value)
+const fabricPlan = computed(() => cutting && combined.value && planMode.value &&
+  editorGroups.value.some(group => group.rows.some(row => row.fabric_plan_part_key)))
+const selectedProductQuantity = computed(() => {
+  const totals = new Map<string, number>()
+  for (const { product } of productGroups.value) {
+    if (product) totals.set(product.unit, (totals.get(product.unit) || 0) + Number(product.quantity))
+  }
+  return [...totals].map(([unit, count]) => `${count.toLocaleString('zh-CN')} ${unit}`).join('、')
+})
+function tableLines(groups: typeof tableGroups.value) {
+  const merged = fabricPlan.value ? groupFabricPlanRows(groups, returnDate.value) : []
+  const firstRows = new Map(merged.map(line => [line.row, line]))
+  return groups.map(group => ({ ...group, lines: group.rows
+    .filter(row => !fabricPlan.value || firstRows.has(row)).map(row => ({ row, fabric: firstRows.get(row) })) }))
+    .filter(group => group.lines.length || !group.rows.length || group.loadError)
+}
+const visibleGroups = computed(() => tableLines(tableGroups.value))
+const confirmGroups = computed(() => dialog.value === 'confirm' && combined.value && !powderPlan.value
+  ? tableLines(preparedGroups.value.map(group => ({ ...group, rows: group.rows.filter(row => Number(row.quantity) > 0) })))
+  : [])
 const commonFactories = computed(() => {
   const groups = editorGroups.value.filter(group => group.context?.ready)
   return (groups[0]?.factories || []).filter(factory => groups.every(group => group.factories.some(item => item.id === factory.id)))
@@ -351,7 +413,7 @@ const columns = computed<Column[]>(() => {
     const legacy = sourceColumns(false).filter(column => !partKeys.has(column.key)).map(column => ({ ...column, legacyOnly: true }))
     base.splice(base.findIndex(column => column.key === 'quantity'), 0, ...legacy)
   }
-  return [{ key: 'product_label', label: '产品及颜色', width: 210 }, ...base]
+  return [{ key: 'product_label', label: fabricPlan.value ? '产品' : '产品及颜色', width: 210 }, ...base]
 })
 const tableWidth = computed(() => columns.value.reduce((sum, column) => sum + column.width, 0))
 const powderColumns = computed(() => columns.value.filter(column => column.key !== 'product_label'))
@@ -374,7 +436,7 @@ const factoryName = (id: string) => factories.value.find(item => item.id === id)
 const materialNumber = (value: string) => Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 4 })
 const materialZoneName = (row: MaterialEntry) => { const zone = row.zones.find(item => item.zone_id === row.zoneId); return zone ? `${zone.warehouse_name} / ${zone.zone_name}` : '—' }
 function rowDisabled(row: Entry, group: (typeof editorGroups.value)[number]) {
-  return (combined.value && !powderPlan.value ? formLocked.value : locked.value) || !canCreate.value || Boolean(group.loadError) || !group.context?.ready
+  return (combined.value && !powderPlan.value && !fabricPlan.value ? formLocked.value : locked.value) || !canCreate.value || Boolean(group.loadError) || !group.context?.ready
     || (!planMode.value && !(wholeTubeQuantity(row.max_quantity) || 0)) || row.blockers.length > 0
 }
 function cellText(row: Entry, key: string): string {
@@ -382,6 +444,12 @@ function cellText(row: Entry, key: string): string {
   if (key === 'raw_bar_length_m') return row.raw_bar_length_m === null ? '—' : compactDecimal(Number(row.raw_bar_length_m).toFixed(2))
   if (['order_required', 'stock_quantity', 'pieces_per_bar'].includes(key)) return number(row[key as keyof Entry])
   return String(row[key as keyof Entry] ?? '—')
+}
+function legacySourceText(row: Entry, field: ComponentSourceField) {
+  return ({ material: row.fabric_material, color: row.fabric_color, fabric_spec: row.fabric_specification } as Partial<Record<ComponentSourceField, string>>)[field] || '—'
+}
+function fabricProductLabel(product?: TubeProduct) {
+  return [product?.product_name, product?.item_number || product?.product_number].filter(Boolean).join(' · ')
 }
 function powderCellText(group: PowderPlanRow, key: string) {
   const { row, group: product } = group.first
@@ -448,7 +516,7 @@ function planRows(result: TubeSourceContext, previousRows: Entry[], storedLines?
     const stored = saved.get(row.component_identity)
     const quantity = result.screen_print_pieces ? (old?.quantity && !row.blockers.length ? row.order_required : '')
       : old?.quantity ?? (planMode.value ? row.order_required : '')
-    const entry: Entry = { ...row, quantity: stored?.quantity ?? (storedLines ? '' : quantity),
+    const entry: Entry = { ...row, quantity: stored?.quantity ?? (storedLines ? '' : quantity), omittedQuantity: old?.omittedQuantity,
       factoryId: stored?.factory_id ?? old?.factoryId ?? '', returnDate: stored?.expected_return_date ?? old?.returnDate ?? null,
       unitPrice: stored ? stored.unit_price ?? '' : old?.unitPrice ?? '',
       priceUnit: stored ? stored.price_unit || 'PIECE' : old?.priceUnit || (cutting ? 'PIECE' : 'SQUARE_METER') }
@@ -584,7 +652,7 @@ function selectProducts(value: string[]) {
   else void applyProductSelection(ids)
 }
 function rowEdited(row: Entry) {
-  return row.factoryId || row.returnDate !== null || row.unitPrice.trim() || (row.quantity.trim() && (printPieces.value || !planMode.value || row.quantity !== row.order_required))
+  return row.omittedQuantity !== undefined || row.factoryId || row.returnDate !== null || row.unitPrice.trim() || (row.quantity.trim() && (printPieces.value || !planMode.value || row.quantity !== row.order_required))
 }
 async function applyChange() {
   const change = pendingChange.value
@@ -618,7 +686,7 @@ function validateActiveProduct(): boolean {
   if (!context.value?.ready || !product.value) { warn(context.value?.blockers.join('；') || emptyMessage.value); return false }
   if (!planMode.value && !direct.value && (!warehouseId.value || !zoneId.value)) { warn('请选择来源仓库和库区。'); return false }
   for (const row of rows.value) {
-    if (printPieces.value && !row.quantity) continue
+    if ((printPieces.value && !row.quantity) || row.omittedQuantity !== undefined) continue
     const issue = planMode.value
       ? row.quantity.trim() && wholeTubeQuantity(row.quantity) === null ? `${row.part_name}：计划数量须为非负整数。` : row.blockers.join('；')
       : tubeQuantityError(row.quantity, row, source.value === 'RAW_PIPE', rowUnit(row))
@@ -643,7 +711,7 @@ function validate(): boolean {
     const label = group.product?.label || '所选产品'
     let issue = productSourceErrors.value.get(group.id)?.message || (!draft ? '正在加载计划明细' : !draft.context.ready ? draft.context.blockers.join('；') || '当前 BOM 不可用' : '')
     if (draft && !issue) {
-      if (!printEntry && !draft.rows.some(row => (wholeTubeQuantity(row.quantity) || 0) > 0)) issue = '请至少填写一个部位的计划数量'
+      if (!printEntry && !draft.rows.some(row => (wholeTubeQuantity(row.quantity) || 0) > 0 || row.omittedQuantity !== undefined)) issue = '请至少填写一个部位的计划数量'
       for (const row of draft.rows) {
         if (!row.quantity.trim()) continue
         const qty = wholeTubeQuantity(row.quantity)
@@ -656,7 +724,7 @@ function validate(): boolean {
     }
     if (issue) { warn(`${label}：${issue}`); return false }
   }
-  if (!preparedGroups.value.length) { warn('请先选择需要丝印的裁片。'); return false }
+  if (!preparedGroups.value.length) { warn(sewingPlan.value ? '请至少勾选一个车缝部位。' : '请先选择需要丝印的裁片。'); return false }
   return true
 }
 function checkDispatch() { if (!locked.value && validate()) dialog.value = 'confirm' }
@@ -924,9 +992,9 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
         <label v-else-if="!planMode" class="form-field" title="数量单位"><ElInput :model-value="source === 'CUTTING' ? '车间裁片 · 按行单位' : partFlow ? '车缝完成部位 · 按行单位' : cutting ? '车缝完成裁片 · 套' : '已加工短管 · 支'" aria-label="数量单位" disabled /></label>
       </div>
     </section>
-    <section class="panel workspace" v-loading="sourceLoading && (!combined || powderPlan)">
+    <section class="panel workspace" v-loading="sourceLoading && (!combined || powderPlan || fabricPlan)">
       <div class="section-heading dispatch-detail-heading">
-        <div class="dispatch-detail-title"><h2>{{ planMode ? '委外计划明细' : '外发明细' }}</h2><div v-if="!combined && !printEntry && (!cutting || materialRows.length)" class="tube-material-tabs" role="tablist" aria-label="外发材料分类"><button type="button" role="tab" :aria-selected="activeMaterial === 'tube'" aria-controls="tube-items" @click="activeMaterial = 'tube'">{{ categoryName }}</button><button v-if="materialRows.length" type="button" role="tab" :aria-selected="activeMaterial === 'hardware'" aria-controls="hardware-items" :disabled="!context?.material_rows" @click="activeMaterial = 'hardware'">{{ materialName }} {{ materialRows.length }}</button></div><span v-if="!printEntry" class="muted">{{ planMode ? '填写计划数量并选择加工厂；空白或0不纳入本单' : '' }}</span></div>
+        <div class="dispatch-detail-title"><h2>{{ planMode ? '委外计划明细' : '外发明细' }}</h2><span v-if="fabricPlan" class="muted">所选成品 {{ selectedProductQuantity }}</span><div v-if="!combined && !printEntry && (!cutting || materialRows.length)" class="tube-material-tabs" role="tablist" aria-label="外发材料分类"><button type="button" role="tab" :aria-selected="activeMaterial === 'tube'" aria-controls="tube-items" @click="activeMaterial = 'tube'">{{ categoryName }}</button><button v-if="materialRows.length" type="button" role="tab" :aria-selected="activeMaterial === 'hardware'" aria-controls="hardware-items" :disabled="!context?.material_rows" @click="activeMaterial = 'hardware'">{{ materialName }} {{ materialRows.length }}</button></div><span v-if="!printEntry" class="muted">{{ planMode ? '填写计划数量并选择加工厂；空白或0不纳入本单' : '' }}</span></div>
         <div class="plan-defaults">
           <template v-if="planMode">
             <label class="form-field" title="统一加工厂"><span>统一加工厂</span>
@@ -957,7 +1025,7 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
             <ElSelect v-else-if="column.key === 'factory'" :model-value="g.first.row.factoryId" :disabled="rowDisabled(g.first.row, g.first.group)" :aria-label="g.first.row.part_name + '合计加工厂'" filterable clearable placeholder="选择加工厂" @update:model-value="(v: string) => g.items.forEach(({row,group}) => selectPartFactory(row,v,group.context))"><ElOption v-for="f in g.first.group.factories.filter(f => g.items.every(i => i.group.factories.some(o => o.id === f.id)))" :key="f.id" :value="f.id" :label="f.name" /></ElSelect>
             <ElDatePicker v-else-if="column.key === 'return_date'" :model-value="lineDate(g.first.row)" :disabled="rowDisabled(g.first.row,g.first.group)" :aria-label="g.first.row.part_name + '合计预计回货日期'" type="date" value-format="YYYY-MM-DD" @update:model-value="(v: string) => g.items.forEach(i => i.row.returnDate = v || '')" />
             <ElSelect v-else-if="column.key === 'price_unit'" :model-value="g.first.row.priceUnit" :disabled="rowDisabled(g.first.row,g.first.group)" :aria-label="g.first.row.part_name + '合计计价方式'" @update:model-value="(v: OutsourcingPriceUnit) => g.items.forEach(i => i.row.priceUnit = v)"><ElOption label="按㎡" value="SQUARE_METER" /><ElOption label="按支" value="PIECE" /></ElSelect>
-            <ElInput v-else-if="column.key === 'unit_price'" :model-value="g.first.row.unitPrice" inputmode="decimal" :disabled="rowDisabled(g.first.row,g.first.group)" :aria-label="g.first.row.part_name + '合计加工单价'" placeholder="填写单价" @update:model-value="(v: string) => g.items.forEach(i => i.row.unitPrice = v)"><template #suffix>元/{{ g.first.row.priceUnit === 'SQUARE_METER' ? '㎡' : '支' }}</template></ElInput>
+            <ElInput v-else-if="column.key === 'unit_price'" class="line-price" @keydown.enter="focusNextPrice" :model-value="g.first.row.unitPrice" inputmode="decimal" :disabled="rowDisabled(g.first.row,g.first.group)" :aria-label="g.first.row.part_name + '合计加工单价'" placeholder="填写单价" @update:model-value="(v: string) => g.items.forEach(i => i.row.unitPrice = v)"><template #suffix>元/{{ g.first.row.priceUnit === 'SQUARE_METER' ? '㎡' : '支' }}</template></ElInput>
             <b v-else-if="column.key === 'max_quantity'" :class="Number(g.first.row.max_quantity) ? 'brand' : 'muted'">{{ powderCellText(g, column.key) }}</b>
             <span v-else-if="column.key === 'purchase_reference'" class="purchase-reference" :title="g.purchase?.conversion_note || '暂无采购入库参考数据'"><b>{{ powderCellText(g, column.key) }}</b></span>
             <span v-else class="cell-text" :title="powderCellText(g, column.key)">{{ powderCellText(g, column.key) }}</span>
@@ -965,7 +1033,7 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
         </tr></tbody></table></div>
       <ElButton v-if="powderPlan" link @click="showPowderProducts = !showPowderProducts">{{ showPowderProducts ? '收起各款明细' : '查看或调整各款分配' }}</ElButton>
       <div v-show="(!powderPlan || showPowderProducts || editorGroups.some(g => g.loadError)) && (combined || activeMaterial === 'tube')" id="tube-items" class="tube-table-wrap" :class="{ 'is-empty': !combined && !rows.length }"><table class="erp-table-editor tube-table" :class="{ 'single-print-piece': singlePrintPiece }" :style="{ minWidth: `${tableWidth}px` }"><colgroup><col v-for="column in columns" :key="column.key" :style="{ width: `${column.width}px` }" /></colgroup><thead><tr><th v-for="column in columns" :key="column.key" :class="{ num: column.num }">{{ column.label }}</th></tr></thead>
-      <tbody v-for="group in tableGroups" :key="group.id" class="product-lines">
+      <tbody v-for="group in visibleGroups" :key="group.id" class="product-lines">
         <tr v-if="group.loadError">
           <td v-if="combined">{{ group.label }}</td>
           <td :colspan="combined ? columns.length - 1 : columns.length">
@@ -974,28 +1042,49 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
               @click="productPicker ? loadPlanProduct(group.id) : loadSource()">重新加载</ElButton>
           </td>
         </tr>
-        <tr v-for="row in group.rows" :key="row.component_identity"><td v-for="column in columns" :key="column.key" :class="{ num: column.num }" :title="column.key === 'max_quantity' && row.blockers.length ? row.blockers.join('；') : undefined">
-          <span v-if="column.key === 'product_label'" class="plan-product-label" :title="group.label">{{ group.label }}</span>
+        <tr v-for="{ row, fabric } in group.lines" :key="row.component_identity"><td v-for="column in columns" :key="column.key" :class="{ num: column.num }" :title="column.key === 'max_quantity' && row.blockers.length ? row.blockers.join('；') : undefined">
+          <span v-if="column.key === 'product_label'" class="plan-product-label" :title="fabric ? fabricProductLabel(group.product) : group.label">{{ fabric ? fabricProductLabel(group.product) : group.label }}</span>
+          <FabricPlanColors v-else-if="fabric && (column.key === 'source_color' || column.key === 'fabric_color')" :colors="fabric.colors" label="产品颜色" :unit="rowUnit(row)" />
+          <template v-else-if="fabric && column.key === 'order_required'">{{ number(fabric.demand) }}</template>
           <template v-else-if="column.legacyOnly && group.context?.part_flow">—</template>
-          <input v-else-if="column.key === 'select_piece'" type="checkbox" :checked="!!row.quantity" :disabled="rowDisabled(row, group) || Number(row.order_required) <= 0" :aria-label="`选择${row.part_name}丝印`" @change="selectPrintPiece(row, ($event.target as HTMLInputElement).checked)" />
+          <input v-else-if="column.key === 'select_piece'" type="checkbox" :checked="!!row.quantity" :disabled="rowDisabled(row, group) || Number(row.order_required) <= 0" :aria-label="`选择${row.part_name}丝印`" @change="(fabric?.members || [{ row, group }]).forEach(m => selectPrintPiece(m.row, ($event.target as HTMLInputElement).checked, m.group.factories))" />
+          <ElPopover v-else-if="fabric && fabric.members.length > 1 && column.key === 'quantity'" trigger="click" placement="bottom" :width="285">
+            <template #reference><ElButton link :disabled="rowDisabled(row, group) || internalPart(row, group.context)" :aria-label="row.part_name + '各色计划数量'">{{ number(fabric.quantity) }} {{ rowUnit(row) }}</ElButton></template>
+            <div class="fabric-plan-quantities"><label v-for="m in fabric.members" :key="m.group.id">
+              <span>{{ m.group.product?.product_color_display }}</span><ElInput :model-value="m.row.quantity" inputmode="numeric"
+                :aria-label="m.group.product?.product_color_display + '计划数量'" :disabled="rowDisabled(row, group) || internalPart(row, group.context)"
+                @update:model-value="changeQuantity(m.row, $event, m.group.context)"><template #suffix>{{ rowUnit(m.row) }}</template></ElInput>
+            </label></div>
+          </ElPopover>
           <ElInput v-else-if="column.key === 'quantity'" :model-value="row.quantity" @update:model-value="changeQuantity(row, $event, group.context)" :aria-label="`${row.part_name}外发${rowUnit(row)}数`" inputmode="numeric" :disabled="rowDisabled(row, group) || internalPart(row, group.context)" :placeholder="planMode || Number(row.max_quantity) ? '0' : '暂无可发'"><template #suffix>{{ rowUnit(row) }}</template></ElInput>
-          <ElSelect v-else-if="column.key === 'factory'" :model-value="row.factoryId" @update:model-value="selectPartFactory(row, $event, group.context)" :aria-label="`${row.part_name}加工厂`" :disabled="rowDisabled(row, group) || (printPieces && !row.quantity)" filterable clearable placeholder="选择加工厂" no-data-text="该工艺暂无加工厂，请先添加加工厂并关联该工艺"><ElOption v-for="factory in group.factories" :key="factory.id" :label="factory.name" :value="factory.id" /></ElSelect>
-          <ElDatePicker v-else-if="column.key === 'return_date'" :model-value="printPieces && !row.quantity ? '' : lineDate(row)" @update:model-value="row.returnDate = $event || ''"
+          <ElSelect v-else-if="column.key === 'factory'" :model-value="row.factoryId" @update:model-value="(v: string) => (fabric?.members || [{ row, group }]).forEach(m => selectPartFactory(m.row, v, m.group.context))" :aria-label="`${row.part_name}加工厂`" :disabled="rowDisabled(row, group) || (printPieces && !row.quantity)" filterable clearable placeholder="选择加工厂" no-data-text="该工艺暂无加工厂，请先添加加工厂并关联该工艺"><ElOption v-for="factory in group.factories" :key="factory.id" :label="factory.name" :value="factory.id" /></ElSelect>
+          <ElDatePicker v-else-if="column.key === 'return_date'" :model-value="printPieces && !row.quantity ? '' : lineDate(row)" @update:model-value="(v: string | null) => (fabric?.rows || [row]).forEach(item => item.returnDate = v || '')"
             :aria-label="row.part_name + '预计回货日期'" :disabled="rowDisabled(row, group) || (printPieces && !row.quantity)" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" placeholder="选择日期" />
           <template v-else-if="column.key === 'unit_area_sqm'">{{ formatOutsourcingMoney(outsourcingLineArea(row.quantity, row.unit_area_sqm), '—') }}㎡</template>
           <ElSelect v-else-if="column.key === 'price_unit'" v-model="row.priceUnit" :aria-label="`${row.part_name}计价方式`" :disabled="rowDisabled(row, group)"><ElOption label="按㎡" value="SQUARE_METER" /><ElOption label="按支" value="PIECE" /></ElSelect>
-          <ElInput v-else-if="column.key === 'unit_price'" v-model="row.unitPrice" :aria-label="`${row.part_name}加工单价`" :disabled="rowDisabled(row, group) || (printPieces && !row.quantity)" inputmode="decimal" placeholder="填写单价"><template #suffix>元/{{ row.priceUnit === 'SQUARE_METER' ? '㎡' : rowUnit(row) }}</template></ElInput>
+          <ElInput v-else-if="column.key === 'unit_price'" class="line-price" @keydown.enter="focusNextPrice" :model-value="row.unitPrice" @update:model-value="(v: string) => (fabric?.rows || [row]).forEach(item => item.unitPrice = v)" :aria-label="`${row.part_name}加工单价`" :disabled="rowDisabled(row, group) || (printPieces && !row.quantity)" inputmode="decimal" placeholder="填写单价"><template #suffix>元/{{ row.priceUnit === 'SQUARE_METER' ? '㎡' : rowUnit(row) }}</template></ElInput>
+          <template v-else-if="fabric && column.key === 'planned_amount'">{{ fabric.quantity && !internalPart(row, group.context) ? formatOutsourcingMoney(fabric.amount) : '—' }}</template>
           <template v-else-if="column.key === 'planned_amount'">{{ row.quantity.trim() && !internalPart(row, group.context) ? formatOutsourcingMoney(outsourcingLineAmount(row.quantity, row.unitPrice, row.priceUnit, row.unit_area_sqm)) : '—' }}</template>
+          <b v-else-if="fabric && column.key === 'max_quantity'" class="brand">{{ number(sumPowderCounts(fabric.rows.map(item => item.max_quantity))) }}</b>
           <b v-else-if="column.key === 'max_quantity'" :class="Number(row.max_quantity) ? 'brand' : 'muted'">{{ number(row.max_quantity) }}</b>
+          <span v-else-if="fabric && fabric.members.length > 1 && column.key === 'purchase_reference'" class="purchase-reference"
+            :title="fabric.members.map(m => m.group.product?.product_color_display + ' · ' + (m.row.purchase_reference?.conversion_note || '暂无采购入库参考数据')).join('\n')">
+            <b>{{ number(sumPowderCounts(fabric.rows.map(item => item.purchase_reference?.unit === '套' ? item.purchase_reference.quantity : null))) }}</b>
+          </span>
           <span v-else-if="column.key === 'purchase_reference'" class="purchase-reference" :title="row.purchase_reference?.conversion_note || '暂无采购入库参考数据'">
             <b>{{ number(row.purchase_reference?.quantity) }}</b>
           </span>
           <b v-else-if="column.key === 'roots'" :class="tubeRoots(row.quantity, row.pieces_per_bar) === null ? 'brand' : ''">{{ rootsText(row) }}</b>
           <template v-else-if="column.key === 'meters'">{{ metersText(row) }}</template>
           <template v-else-if="column.key === 'unit'">{{ rowUnit(row) }}</template>
-          <template v-else-if="mixedBomFormats && !group.context?.part_flow && column.sourceField">{{ column.sourceField === 'material' ? row.fabric_material || '—' : column.sourceField === 'color' ? row.fabric_color || '—' : '—' }}</template>
+          <template v-else-if="mixedBomFormats && !group.context?.part_flow && column.sourceField">{{ legacySourceText(row, column.sourceField) }}</template>
           <ComponentSourceMaterials v-else-if="column.sourceField" :sources="row.component_source_materials" :field="column.sourceField" />
-          <template v-else-if="column.key === 'part_name'"><ProcessingMaterialDetails :materials="row"><span class="cell-text">{{ row.part_name }}</span></ProcessingMaterialDetails></template>
+          <template v-else-if="column.key === 'part_name'">
+            <input v-if="sewingPlan" type="checkbox" class="sewing-part-check" :aria-label="`选择${row.part_name}车缝`"
+              :checked="(fabric?.quantity ?? Number(row.quantity)) > 0" :disabled="rowDisabled(row, group) || !(fabric?.demand ?? Number(row.order_required))"
+              @change="(fabric?.members || [{ row, group }]).forEach(m => selectSewingPart(m.row, ($event.target as HTMLInputElement).checked, m.group.context))" />
+            <ProcessingMaterialDetails :materials="fabric?.materials || row" :alternatives="fabric?.rows"><span class="cell-text">{{ row.part_name }}</span></ProcessingMaterialDetails>
+          </template>
           <span v-else class="cell-text" :title="cellText(row, column.key)">{{ cellText(row, column.key) }}</span>
         </td></tr>
         <tr v-if="!group.loadError && combined && !group.rows.length"><td>{{ group.label }}</td><td :colspan="columns.length - 1" class="empty-cell">{{ !group.context ? '正在加载 BOM…' : group.context.blockers.join('；') || '暂无可外发部位' }}</td></tr>
@@ -1023,14 +1112,19 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
     </footer>
   </section>
   <AppWindowDialog v-model="pieceDialogOpen" modal-class="tube-outsourcing-dialog" title="选择丝印裁片" :width="560">
+    <p class="print-piece-scope">已选 {{ selectedProductIds.length }} 份 BOM，同一裁片勾选一次即可。</p>
     <div class="tube-table-wrap"><table class="tube-table print-piece-table">
       <thead><tr><th>裁片</th><th>所属部位</th></tr></thead>
-      <tbody><tr v-for="choice in printPieceChoices" :key="choice.key">
-        <td><label><input type="checkbox" :aria-label="[choice.parent, choice.name].filter(Boolean).join(' · ')"
-          :checked="pieceChanges.get(choice.key) ?? choice.entries.every(({ row }) => !!row.quantity)"
-          :indeterminate="!pieceChanges.has(choice.key) && choice.entries.some(({ row }) => !!row.quantity) && choice.entries.some(({ row }) => !row.quantity)"
-          @change="pieceChanges.set(choice.key, ($event.target as HTMLInputElement).checked)" /> {{ choice.name }}</label></td>
-        <td>{{ choice.parent || '—' }}</td>
+      <tbody><tr v-for="part in printChoiceParts" :key="part.parent">
+        <td><div class="print-piece-options">
+          <label v-for="choice in part.choices" :key="choice.key"><input type="checkbox" :aria-label="[part.parent, choice.label].filter(Boolean).join(' · ')"
+            :checked="pieceChanges.get(choice.key) ?? choice.entries.every(({ row }) => !!row.quantity)"
+            :indeterminate="!pieceChanges.has(choice.key) && choice.entries.some(({ row }) => !!row.quantity) && choice.entries.some(({ row }) => !row.quantity)"
+            @change="pieceChanges.set(choice.key, ($event.target as HTMLInputElement).checked)" /> {{ choice.label }}
+            <small v-if="choice.bomCount < selectedProductIds.length" class="muted">（{{ choice.bomCount }}/{{ selectedProductIds.length }} 份 BOM）</small>
+          </label>
+        </div></td>
+        <td>{{ part.parent || '—' }}</td>
       </tr></tbody>
     </table></div>
     <template #footer><ElButton @click="pieceDialogOpen = false">取消</ElButton><ElButton type="primary" @click="applyPrintPieces">确定</ElButton></template>
@@ -1051,8 +1145,16 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
         </td>
       </tr></tbody></table></div>
     <div v-else-if="combined" class="tube-table-wrap"><table class="tube-table confirm-table" :class="{ 'single-print-piece': singlePrintPiece }"><thead><tr><th>产品及颜色</th><th v-if="printEntry">所属部位</th><th>{{ printEntry ? '裁片' : '部位' }}</th><th v-if="!cutting">喷塑颜色</th><th>加工厂</th><th>预计回货日期</th><th>计划数量</th><th v-if="!cutting">喷塑面积</th><th>加工单价</th></tr></thead>
-      <tbody v-for="group in preparedGroups" :key="group.id" class="product-lines"><tr v-for="row in group.rows.filter(item => Number(item.quantity) > 0)" :key="row.component_identity">
-        <td>{{ group.label }}</td><td v-if="printEntry">{{ row.parent_name || '—' }}</td><td>{{ row.part_name }}</td><td v-if="!cutting">{{ tubeMaterialColumn(row, 'spray_color') }}</td><td>{{ group.factories.find(item => item.id === row.factoryId)?.name }}</td><td>{{ lineDate(row) }}</td><td>{{ row.quantity }} {{ rowUnit(row) }}</td><td v-if="!cutting">{{ formatOutsourcingMoney(outsourcingLineArea(row.quantity, row.unit_area_sqm), '—') }} ㎡</td><td>{{ row.unitPrice }} 元/{{ row.priceUnit === 'SQUARE_METER' ? '㎡' : rowUnit(row) }}</td>
+      <tbody v-for="group in confirmGroups" :key="group.id" class="product-lines"><tr v-for="{ row, fabric } in group.lines" :key="row.component_identity">
+        <td><div v-if="fabric" class="fabric-confirm-product">
+          <span class="cell-text" :title="fabricProductLabel(group.product)">{{ fabricProductLabel(group.product) }}</span>
+          <FabricPlanColors :colors="fabric.colors" label="产品颜色" :unit="rowUnit(row)" />
+        </div><template v-else>{{ group.label }}</template></td>
+        <td v-if="printEntry">{{ row.parent_name || '—' }}</td>
+        <td><ProcessingMaterialDetails v-if="fabric" :materials="fabric.materials" :alternatives="fabric.rows">{{ row.part_name }}</ProcessingMaterialDetails><template v-else>{{ row.part_name }}</template></td>
+        <td v-if="!cutting">{{ tubeMaterialColumn(row, 'spray_color') }}</td>
+        <td>{{ group.factories.find(item => item.id === row.factoryId)?.name }}</td><td>{{ lineDate(row) }}</td><td>{{ fabric ? number(fabric.quantity) : row.quantity }} {{ rowUnit(row) }}</td>
+        <td v-if="!cutting">{{ formatOutsourcingMoney(outsourcingLineArea(row.quantity, row.unit_area_sqm), '—') }} ㎡</td><td>{{ row.unitPrice }} 元/{{ row.priceUnit === 'SQUARE_METER' ? '㎡' : rowUnit(row) }}</td>
       </tr></tbody></table></div>
     <div v-else class="tube-table-wrap"><table v-if="partFlow" class="tube-table confirm-table" :style="{ minWidth: `${partConfirmWidth}px` }">
       <colgroup><col v-for="column in partConfirmColumns" :key="column.key" :style="{ width: `${column.width}px` }" /></colgroup>
@@ -1072,3 +1174,14 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
     <p v-else>本次 {{ entered.length }} {{ printPieces ? '种裁片' : '个部位' }}、{{ factoryCount }} 家加工厂，共 <b>{{ totalText }}</b><template v-if="!cutting">，喷塑总面积 <b>{{ formatOutsourcingMoney(totalArea, '—') }} ㎡</b></template>。<template v-if="feesDeferred">加工费暂缓。</template><template v-else>计划加工金额 <b>{{ formatOutsourcingMoney(plannedAmount) }} 元</b>。</template><template v-if="!printPieces">每个部位只对应一家加工厂。</template><template v-if="partFlow">加工费按实际回货数量计算。</template></p><div class="notice">{{ planMode ? '保存后建立委外总单，计划量不等于实际发出数量。' : '保存后预留上述数量，实物尚未发出；请在外发单详情确认发出。' }}<br />{{ planMode ? '后续可分次外发、独立分次入库，回货不选择外发批次。' : '本单所有部位、所有厂家须统一一次登记回货并结束。' }}</div><template #footer><ElButton :disabled="saving" @click="dialog = ''">返回检查</ElButton><ElButton type="primary" :loading="saving" @click="save">{{ pending ? '核对本次提交' : '确认保存' }}</ElButton></template>
   </AppWindowDialog>
 </template>
+
+<style scoped>
+.sewing-part-check { margin: 0 6px 0 0; vertical-align: middle; }
+.print-piece-options { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.print-piece-options label { cursor: pointer; white-space: normal; }
+.fabric-confirm-product { display: flex; align-items: center; gap: 6px; }
+.fabric-confirm-product .cell-text { min-width: 0; }
+.fabric-confirm-product :deep(.plan-colors) { flex: none; max-width: 60%; }
+.fabric-plan-quantities { display: grid; gap: 8px; }
+.fabric-plan-quantities label { display: grid; grid-template-columns: 1fr 100px; align-items: center; gap: 10px; }
+</style>

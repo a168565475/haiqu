@@ -6,6 +6,7 @@ from django.contrib.auth.models import Group, Permission
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient, APITestCase
 
 from apps.organizations.models import (
@@ -13,8 +14,11 @@ from apps.organizations.models import (
 )
 from apps.product_catalog.models import ProductCatalog, ProductCatalogCategory, ProductCatalogName
 from apps.products.models import ProductInformation
-from apps.reference_data.models import Currency, ProductCategory, ProductItem, ProductionUnit
+from apps.reference_data.models import (
+    Currency, DictionaryType, ProductCategory, ProductItem, ProductionUnit, ReferenceDictionary,
+)
 
+from ..api.serializers import ProductionTaskPatchSerializer, ProductionTaskWriteSerializer
 from ..models import ProductionTask, ProductionTaskProduct
 
 
@@ -121,6 +125,33 @@ class ProductionTaskFilterOptionsTests(APITestCase):
         employee_query = next(item["sql"] for item in queries if "DEPT_BUSINESS" in item["sql"])
         self.assertRegex(employee_query.split(' FROM "employee"', 1)[0],
                          r'^SELECT "employee"\."id"(?: AS "id")?, "employee"\."display_name"(?: AS "display_name")?$')
+
+    def test_additional_salesperson_matches_employee_code_and_active_configuration(self):
+        kind = DictionaryType.objects.create(
+            code="PRODUCTION_TASK_ADDITIONAL_SALES", chinese_name="生产任务兼任业务员", group_code="PRODUCTION",
+        )
+        member = Employee.objects.create(employee_code="MANAGER-ONE", display_name="同名员工")
+        other = Employee.objects.create(employee_code="MANAGER-TWO", display_name=member.display_name)
+        entry = ReferenceDictionary.objects.create(
+            dictionary_type=kind, item_code=member.employee_code, display_name="原显示名",
+        )
+        for scope in ("full", "filters"):
+            ids = {row["id"] for row in self.options(scope)["salespeople"]}
+            self.assertIn(str(member.pk), ids)
+            self.assertNotIn(str(other.pk), ids)
+        for serializer in (ProductionTaskWriteSerializer, ProductionTaskPatchSerializer):
+            field = serializer().fields["salesperson_id"]
+            self.assertEqual(field.run_validation(str(member.pk)), member)
+            with self.assertRaises(ValidationError):
+                field.run_validation(str(other.pk))
+        for record in (entry, kind, member):
+            record.status = "INACTIVE"
+            record.save(update_fields=["status"])
+            self.assertNotIn(str(member.pk), {item["id"] for item in self.options("full")["salespeople"]})
+            with self.assertRaises(ValidationError):
+                ProductionTaskWriteSerializer().fields["salesperson_id"].run_validation(str(member.pk))
+            record.status = "ACTIVE"
+            record.save(update_fields=["status"])
 
     def test_advanced_scope_only_returns_required_choices_and_columns(self):
         with CaptureQueriesContext(connection) as queries:

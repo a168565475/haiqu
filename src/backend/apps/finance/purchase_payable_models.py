@@ -35,6 +35,10 @@ class PurchasePayable(TimeStampedModel):
     )
     supplier_number_snapshot = models.CharField(max_length=8, blank=True)
     supplier_name_snapshot = models.CharField(max_length=255, blank=True)
+    payment_term = models.ForeignKey("procurement.SupplierPaymentTerm", null=True, blank=True,
+                                     on_delete=models.PROTECT, related_name="+")
+    payment_term_months = models.PositiveSmallIntegerField(null=True, blank=True)
+    due_month = models.DateField(null=True, blank=True, db_index=True)
     purchase_order_number_snapshot = models.CharField(max_length=50, blank=True)
     inbound_number_snapshot = models.CharField(max_length=50, blank=True)
     currency_code_snapshot = models.CharField(max_length=3, blank=True)
@@ -63,6 +67,7 @@ class PurchasePayable(TimeStampedModel):
         permissions = [
             ("confirm_purchasepayable", "确认采购应付"),
             ("void_purchasepayable", "作废采购应付"),
+            ("view_supplierledger", "查看供应商往来明细"),
         ]
         constraints = [
             models.UniqueConstraint(fields=["material_inbound", "supplier"], condition=Q(set_anchor_line__isnull=True),

@@ -43,6 +43,7 @@ export type MaterialIssueLine = Omit<MaterialRequirement, 'stock_item_id' | 'val
   & Record<MaterialIssueQuantityField, string | null> & {
   assembly_product_label?: string
   id: string; requested_quantity: string; issued_quantity: string | null
+  returned_quantity?: string; net_issued_quantity?: string
   bar_count?: string; meters?: string
   public_stock_allocations?: {
     id: string; warehouse_zone: string; stock_quantity: string; stock_unit: string; meter_quantity: string | null
@@ -58,6 +59,7 @@ export interface AssemblyTubeInput {
   issue_at: string; remark: string; products: { schedule_product_id: string; sets: number; revision: string }[]; stock_keys: string[]
 }
 export interface MaterialIssue {
+  issue_scope?: 'PRODUCT' | 'TASK_PACKAGING'
   assembly_products?: { issue_id: string; product_line_id: string; schedule_product_id: string; label: string; sets: number }[]
   assembly_root_id?: string
   assembly_tubes?: { stock_item_id: string; name: string; specification: string; color: string;
@@ -79,7 +81,8 @@ export interface MaterialRequirementResponse {
 }
 export interface IssueWriteLine { requirement_id: string; requested_quantity: string; source_kind?: MaterialIssueSourceKind }
 export interface IssueWritePayload {
-  production_task_id: string; product_line_id: string; workshop_id: string
+  issue_scope?: 'TASK_PACKAGING'
+  production_task_id: string; product_line_id?: string; workshop_id: string
   recipient_workshop_employee_id: string; issue_at: string; remark: string; lines: IssueWriteLine[]
   schedule_product_id?: string; plan_category?: string; client_request_id?: string
   reference_set_count?: number | null

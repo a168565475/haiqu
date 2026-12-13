@@ -5,6 +5,12 @@ import type { MaterialRequirement } from '@/types/materialIssue'
 const pipe = { line_type: 'RAW', unit: '支', max_issue_quantity: '99999999999999',
   conversion_snapshot: { kind: 'PIPE', pieces_per_bar: 6, raw_bar_length_m: '3.05' } } as MaterialRequirement
 describe('生产领料计量', () => {
+  it('包材按实际单位领用，整件规格不允许小数，计长规格可部分领取', () => {
+    const item = { ...pipe, section_code: 'PACKAGING', unit: '个', conversion_snapshot: { kind: 'PACKAGING', integer_required: true } }
+    expect(issueQuantityError('1.5', item)).toContain('整数')
+    expect(issueQuantityError('2', item)).toBe('')
+    expect(issueQuantityError('1.5', { ...item, unit: '米', conversion_snapshot: { kind: 'PACKAGING', integer_required: false } })).toBe('')
+  })
   it('按单套净用量精确计算，包装按各自装量向上取整，缺少用量留给人工填写', () => {
     expect(issueSetQuantity({ quantity_per_set: '1.2345' }, 400)).toBe('493.8')
     expect(issueSetQuantity({ quantity_per_set: '0.123456' }, 400)).toBe('49.3824')

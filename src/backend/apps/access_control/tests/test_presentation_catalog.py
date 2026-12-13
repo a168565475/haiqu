@@ -46,6 +46,21 @@ class PresentationCatalogTests(SimpleTestCase):
                 self.assertEqual(result['action_name'], action_name)
                 self.assertEqual(result['label'], f'{resource_name} · {action_name}')
 
+    def test_outreach_permissions_are_selectable_for_account_managers(self):
+        permissions = declared_permissions()
+        examples = {
+            'outreach.view_leadcompany': '线索公司',
+            'outreach.review_all_sequences': '开发信',
+            'outreach.approve_templateset': '开发信模板',
+            'mailer.change_mailbox': '发件邮箱',
+            'ai_gateway.change_aisettings': 'AI 模型设置',
+        }
+        self.assertTrue(examples.keys() <= set(PERMISSION_CODES))
+        for code, resource in examples.items():
+            for perm in (None, permissions[code]):
+                with self.subTest(code=code, migrated=bool(perm)):
+                    self.assertEqual(presentation(code, perm, 'outreach')['resource_name'], resource)
+
     def test_existing_specific_chinese_permission_names_are_preserved(self):
         content_type = ContentType(app_label='access_control', model='roleactiongrant')
         for codename, _model, _resource_name, _action_name in PRODUCTION_OPERATIONS[:3]:
@@ -84,7 +99,8 @@ class PresentationCatalogTests(SimpleTestCase):
             permissions.pop(f'access_control.{codename}')
         user = get_user_model()(pk=1, username='catalog-unit-admin', is_active=True, is_superuser=True)
         employee = Employee(user=user, employee_code='CATALOG-UNIT', display_name='权限目录单元测试', status='ACTIVE')
-        with patch('apps.access_control.catalog.permission_map', return_value=permissions), \
+        with patch('apps.organizations.selectors.primary_department_code', return_value=None), \
+                patch('apps.access_control.catalog.permission_map', return_value=permissions), \
                 patch('apps.access_control.catalog.scopes_for', return_value=('MODULE',)), \
                 patch('apps.access_control.selectors.Employee.objects.filter') as employees, \
                 patch('apps.access_control.selectors.current_assignments', return_value=EmployeeRoleAssignment.objects.none()), \

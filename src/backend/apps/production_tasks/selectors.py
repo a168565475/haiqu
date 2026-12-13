@@ -4,8 +4,24 @@ from django.db.models import Case, CharField, Exists, F, OuterRef, Prefetch, Q, 
 
 from apps.customers.selectors import accessible_customers
 from apps.files.models import USABLE_FILE_SCAN_STATUSES
+from apps.organizations.models import Employee
+from apps.organizations.selectors import active_department_employees
+from apps.reference_data.models import ReferenceDictionary
 
 from .models import ProductionTask, ProductionTaskProduct, ProductionTaskStatus
+
+
+def production_task_salespeople():
+    # 兼任名单以员工编号匹配，允许保留原部门、角色与权限。
+    additional_codes = ReferenceDictionary.objects.filter(
+        dictionary_type__code="PRODUCTION_TASK_ADDITIONAL_SALES",
+        dictionary_type__status="ACTIVE", dictionary_type__archived_at__isnull=True,
+        status="ACTIVE", archived_at__isnull=True,
+    ).values("item_code")
+    additional = Employee.objects.filter(
+        employee_code__in=additional_codes, status="ACTIVE", archived_at__isnull=True,
+    )
+    return active_department_employees("DEPT_BUSINESS") | additional
 
 
 def unscheduled_task_products(task):
@@ -56,18 +72,21 @@ def external_business_relations(model):
             and not relation.many_to_many]
 
 
-def external_business_blocker(instance, *, retained_bom_ids=()):
+def external_business_blocker(instance, *, deleting_bom_ids=()):
     for relation in external_business_relations(type(instance)):
         related = relation.related_model._base_manager.filter(**{relation.field.name: instance.pk})
+        # 导入记录保留原始快照，saved_task 按模型定义在删除时置空。
+        if relation.related_model._meta.label_lower == "production_task_imports.productiontaskimport" and relation.field.name == "saved_task":
+            continue
         if relation.related_model._meta.label_lower == "boms.bom":
-            related = related.exclude(pk__in=retained_bom_ids)
+            related = related.exclude(pk__in=deleting_bom_ids)
         if related.exists():
             return business_relation_message(relation)
     return ""
 
 
-def archived_bom_business_blocker(bom_ids):
-    """检查历史 BOM 的下游引用，删除受阻时向用户指出具体业务来源。"""
+def bom_business_blocker(bom_ids):
+    """检查待删除 BOM 的下游引用，删除受阻时向用户指出具体业务来源。"""
     from apps.boms.models import Bom, BomLine, BomSection
 
     records = {
@@ -78,9 +97,9 @@ def archived_bom_business_blocker(bom_ids):
     for model, record_ids in records.items():
         for relation in external_business_relations(model):
             related_model = relation.related_model
-            # BOM 自身的分组和图片随历史记录保留，不属于下游业务。
+            # BOM 自身的分组和图片随 BOM 删除，不属于下游业务。
             if related_model._meta.app_label == "boms" and relation.field.name not in {
-                "copied_from", "fabric_source_line",
+                "copied_from", "fabric_source_line", "parent_part",
             }:
                 continue
             related = related_model._base_manager.filter(**{f"{relation.field.name}__in": record_ids})

@@ -23,3 +23,8 @@ export function groupProductSummary(group: PurchaseGroup) {
 export function purchaseGroupBatchCount(group: PurchaseGroup): number {
   return new Set(group.batches.map(batch => batch.batch_number)).size
 }
+
+export function canFillFirstPurchaseBatch(group: PurchaseGroup, packaging = false): boolean {
+  if (group.batches.length || group.combined_into_group_id || group.manual_completed_at || group.progress.status === 'UNKNOWN') return false
+  return packaging || (group.progress.line_count > 0 && (group.display_status ?? group.progress.status) !== 'COMPLETED')
+}

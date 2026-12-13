@@ -61,7 +61,7 @@ class PurchaseGroupRecordViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixi
             queryset = queryset.filter(production_task_id=task_id)
         if self.action in {"submit_supplier_batch", "confirm_batch_page"}:
             return queryset.only("id")
-        return purchase_groups_with_context(queryset)
+        return purchase_groups_with_context(queryset, include_print_files=self.purchase_scope == PurchaseScope.PACKAGING)
 
     @extend_schema(responses=inline_serializer(
         name="PurchaseGroupFilterOptionsResponse", fields={"data": PurchaseGroupFilterOptionsSerializer()},

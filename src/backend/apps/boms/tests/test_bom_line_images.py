@@ -982,8 +982,8 @@ class BomLineImageApiTests(APITestCase):
                 "section_type": "FABRIC",
                 "title": "裁剪明细",
                 "lines": [
-                    {"id": self.cutting_line.pk, "part_name": "椅面"},
-                    {"id": self.second_cutting_line.pk, "part_name": "外袋"},
+                    {"id": self.cutting_line.pk, "part_name": "椅面", "specification": "40×60 cm"},
+                    {"id": self.second_cutting_line.pk, "part_name": "外袋", "specification": "35×20 cm"},
                 ],
             },
         ]
@@ -998,7 +998,7 @@ class BomLineImageApiTests(APITestCase):
         self.assertEqual(saved.status_code, 200, saved.data)
         moved_line = BomLine.objects.select_related("section").get(pk=original_line_id)
         self.assertEqual(moved_line.section.title, "塑料件类")
-        self.assertEqual(moved_line.raw_values["plastic_material_number"], "PL-001")
+        self.assertEqual(moved_line.raw_values["plastic_material_number"], "PL-OLD")
         self.assertTrue(moved_line.images.filter(pk=line_image.pk).exists())
         self.assertEqual(self.bom.sections.count(), 7)
 

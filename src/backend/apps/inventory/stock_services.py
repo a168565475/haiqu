@@ -204,7 +204,7 @@ def credit_confirmed_inbound_line(*, line, actor_employee, on_receipt=False):
         production_task=production_task,
         snapshot={
             "inbound_number": line.inbound.inbound_number,
-            "material_number": material.material_number,
+            "material_number": "",
             "material_name": material.material_name,
             "unit": unit.unit_name,
             "zone": zone.zone_name,
@@ -613,12 +613,13 @@ def debit_semi_finished_stock(
             raise InventoryStockValidationError("相同半成品出库来源已使用不同内容记账。", code="IDEMPOTENCY_CONFLICT")
         return existing
     balance = SemiFinishedStockBalance.objects.select_for_update().get(pk=balance_id)
-    if balance.quality != MaterialStockQuality.AVAILABLE:
+    release_defective = source_type == "OUTSOURCING_QUALITY_TRANSFER" and balance.quality == MaterialStockQuality.DEFECTIVE
+    if balance.quality != MaterialStockQuality.AVAILABLE and not release_defective:
         raise InventoryStockValidationError("只有合格半成品可以领用。", code="QUALITY_NOT_AVAILABLE")
     if (
         balance.zone.status != "ACTIVE"
         or balance.zone.warehouse.status != "ACTIVE"
-        or balance.zone.warehouse.warehouse_type != WarehouseType.SEMI_FINISHED
+        or balance.zone.warehouse.warehouse_type != (WarehouseType.DEFECTIVE if release_defective else WarehouseType.SEMI_FINISHED)
     ):
         raise InventoryStockValidationError("半成品所在库区已停用或类型不正确。", code="WAREHOUSE_SCOPE_INVALID")
     if balance.quantity < quantity:

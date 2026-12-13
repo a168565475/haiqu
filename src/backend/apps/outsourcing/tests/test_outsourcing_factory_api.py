@@ -110,6 +110,30 @@ class OutsourcingFactoryApiTests(APITestCase):
         self.assertEqual(disabled.data["data"]["status"], FactoryStatus.DISABLED)
         self.assertEqual(OutsourcingFactory.objects.get(pk=factory_id).version, 3)
 
+    def test_payment_cycle_is_optional_and_can_be_cleared(self):
+        url = "/api/v1/outsourcing-factories/"
+        without_cycle = self.payload()
+        del without_cycle["payment_cycle"]
+        created = self.client.post(url, without_cycle, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(created.data["data"]["payment_cycle"], "")
+        factory_id = created.data["data"]["id"]
+        detail_url = f"{url}{factory_id}/"
+        previous = created
+        for payload, expected in (
+            (self.payload(payment_cycle="MONTHLY"), "MONTHLY"),
+            (without_cycle, "MONTHLY"),
+            (self.payload(payment_cycle="THREE_MONTHS"), "THREE_MONTHS"),
+            (self.payload(payment_cycle=""), ""),
+        ):
+            with self.subTest(expected=expected, cycle=payload.get("payment_cycle")):
+                previous = self.client.patch(
+                    detail_url, payload, format="json", HTTP_IF_MATCH=previous["ETag"]
+                )
+                self.assertEqual(previous.status_code, 200, previous.data)
+                self.assertEqual(self.client.get(detail_url).data["data"]["payment_cycle"], expected)
+                self.assertEqual(OutsourcingFactory.objects.get(pk=factory_id).payment_cycle, expected)
+
     def test_invalid_craft_and_embroidery_are_rejected(self):
         inactive = Craft.objects.create(
             craft_type=CraftType.EXTERNAL,

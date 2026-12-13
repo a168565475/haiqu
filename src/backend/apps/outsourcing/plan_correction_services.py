@@ -244,6 +244,9 @@ def _dispatch(order, correction, data, request):
     batch.version += 1
     batch.updated_by_employee = request.employee
     batch.save(update_fields=['status', 'version', 'updated_by_employee', 'updated_at'])
+    if processor:
+        from apps.finance.outsource_payable_sources import sync_direct_payables
+        sync_direct_payables(action, request)
     for origin in origins:
         _update_plan(origin, request)
     correction.after_data.update(status=batch.status, lines=[{'id': str(line.pk),
@@ -259,6 +262,9 @@ def _receipt(order, correction, data, request):
     lines = list(receipt.lines.select_for_update(of=('self',)).select_related('order_line',
         'stock_movement__balance__zone__warehouse', 'stock_movement__balance__unit').order_by('pk'))
     entered = _quantities(data, [line.order_line.component_identity for line in lines])
+    from .quality_sources import correct_plan_quality
+    correct_plan_quality(receipt, {line.pk: entered[str(line.order_line.component_identity)] for line in lines},
+                         data.get('business_date', receipt.receipt_date), void=data['operation'] == 'DELETE', request=request)
     history = list(order.record_corrections.filter(record_kind='RECEIPT', record_id=receipt.pk))
     before = {'number': receipt.receipt_number, 'business_date': str(receipt.receipt_date),
         'remark': receipt.remark, 'voided_at': None, 'lines': [{'id': str(line.pk),

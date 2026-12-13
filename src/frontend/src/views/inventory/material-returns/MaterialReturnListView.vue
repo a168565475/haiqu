@@ -82,7 +82,7 @@ watch([page, pageSize], load, { immediate: true })
       <template v-if="detail">
         <div class="record-summary"><span>生产任务单号　<b>{{ detail.task_number }}</b></span><span>退料单号　{{ detail.return_number }}</span><span>登记人　{{ detail.actor_name }}</span></div>
         <ElTable :data="detail.lines" row-key="source_id" border>
-          <ReturnSourceColumns show-section :show-processing="detail.lines.some(line => line.line_type === 'SEMI')" />
+          <ReturnSourceColumns :has-number="detail.lines.some(line => line.material_number)" show-section :show-processing="detail.lines.some(line => line.line_type === 'SEMI')" />
           <ElTableColumn label="退料数量" width="108" align="right" fixed="right"><template #default="{ row }">{{ compactDecimal(row.quantity) }}</template></ElTableColumn>
         </ElTable>
       </template>

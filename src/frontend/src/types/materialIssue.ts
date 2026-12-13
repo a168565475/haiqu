@@ -97,6 +97,7 @@ export interface AssemblyTubeInput {
   issue_at: string; remark: string; products: { schedule_product_id: string; sets: number; revision: string }[]; stock_keys: string[]
 }
 export interface MaterialIssue {
+  issue_scope?: 'PRODUCT' | 'TASK_PACKAGING'
   assembly_products?: { issue_id: string; product_line_id: string; schedule_product_id: string; label: string; sets: number }[]
   assembly_root_id?: string
   assembly_tubes?: { stock_item_id: string; name: string; specification: string; color: string;

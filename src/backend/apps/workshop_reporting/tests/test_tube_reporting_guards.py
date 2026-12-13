@@ -52,7 +52,7 @@ class TubeReportingGuardTests(APITestCase):
         """旧来源未办理接续豁免，其实际交接及预留仍需真实报工支持。"""
         category = ProductCategory.objects.create(category_name='管材保护原料', item_type='MATERIAL')
         material = RawMaterialInformation.objects.create(
-            material_number='TUBE-GUARD-RAW', item_type='MATERIAL', category=category,
+            item_type='MATERIAL', category=category,
             material_name='铁管', material='铁', specification='20*1.0*500', unit=self.piece_unit,
             warehouse_number='TUBE-GUARD-WH', warehouse_name='测试原料仓',
         )
@@ -71,7 +71,7 @@ class TubeReportingGuardTests(APITestCase):
         )
         line = MaterialIssueLine.objects.create(
             issue=issue, line_number=1, requirement=requirement, line_type='RAW', raw_material=material,
-            unit=self.piece_unit, section_code_snapshot='PROFILE', material_number_snapshot=material.material_number,
+            unit=self.piece_unit, section_code_snapshot='PROFILE', material_number_snapshot="OLD-MATERIAL-NUMBER",
             material_name_snapshot=material.material_name, unit_snapshot='支', requested_quantity=200,
             issued_quantity=200,
         )

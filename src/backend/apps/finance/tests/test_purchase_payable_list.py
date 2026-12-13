@@ -45,7 +45,8 @@ class PurchasePayableListTests(APITestCase):
             cls.payables.append(payable)
             for row, material in enumerate(("管材", "铆钉")):
                 purchase_line = PurchaseOrderLine.objects.create(purchase_order=order, line_number=index * 2 + row + 1,
-                    quantity_parse_status="READY")
+                    section_type_snapshot="ACCESSORY" if row else "PROFILE",
+                    section_title_snapshot="五金件" if row else "管材类", quantity_parse_status="READY")
                 inbound_line = MaterialInboundLine.objects.create(inbound=inbound, purchase_order_line=purchase_line,
                     zone=zone, received_quantity=100, return_quantity=5, accepted_quantity=95,
                     received_weight_kg=100, return_weight_kg=5, accepted_weight_kg=95, purchased_quantity_snapshot=100)
@@ -61,6 +62,43 @@ class PurchasePayableListTests(APITestCase):
         response = self.client.get(ROOT + "lines/", params, HTTP_HOST="localhost")
         self.assertEqual(response.status_code, 200, response.data)
         return response.json()
+
+    def test_december_payment_terms_freeze_on_new_payables_only(self):
+        from apps.finance.purchase_payable_services import create_payables_for_inbound
+        from apps.procurement.models import SupplierPaymentTerm
+
+        first = self.payables[0]
+        order = first.material_inbound.purchase_order
+        actor = order.created_by_employee
+        zone = self.lines[0].material_inbound_line.zone
+        suppliers = [item.supplier for item in self.payables]
+
+        def receive(seq, day, supplier):
+            inbound = MaterialInbound.objects.create(
+                inbound_number=f"TERM-{seq}", purchase_order=order, received_by_employee=actor,
+                status="CONFIRMED", inbound_date=day,
+            )
+            line = PurchaseOrderLine.objects.create(
+                purchase_order=order, line_number=seq + 30, supplier=supplier,
+                quantity_parse_status="READY", actual_purchase_quantity=1,
+            )
+            MaterialInboundLine.objects.create(inbound=inbound, purchase_order_line=line, zone=zone,
+                received_quantity=1, accepted_quantity=1, purchased_quantity_snapshot=1)
+            return create_payables_for_inbound(inbound_id=inbound.pk, actor_employee=actor)[0]
+
+        existing = receive(1, date(2026, 12, 1), suppliers[0])
+        for supplier, months in zip(suppliers, (1, 3)):
+            SupplierPaymentTerm.objects.create(supplier=supplier, months=months, effective_month=date(2026, 12, 1),
+                                               basis="结账周期表", recorded_by_employee=actor)
+        november = receive(2, date(2026, 11, 30), suppliers[0])
+        january = receive(3, date(2026, 12, 1), suppliers[0])
+        march = receive(4, date(2026, 12, 31), suppliers[1])
+        retried, = create_payables_for_inbound(inbound_id=existing.material_inbound_id, actor_employee=actor)
+        self.assertEqual(retried.pk, existing.pk)
+        for obj, months, due in ((retried, None, None), (november, None, None),
+                                  (january, 1, date(2027, 1, 1)), (march, 3, date(2027, 3, 1))):
+            obj.refresh_from_db()
+            self.assertEqual((obj.payment_term_months, obj.due_month), (months, due))
 
     def test_pagination_counts_material_lines_and_keeps_price_provenance(self):
         first = self.get_lines(page_size=1)
@@ -94,11 +132,37 @@ class PurchasePayableListTests(APITestCase):
         response = self.client.get(ROOT + "lines/", {"inbound_date_from": "2026-12-01", "inbound_date_to": "2026-11-01"}, HTTP_HOST="localhost")
         self.assertEqual(response.status_code, 400)
 
+    def test_review_filter_and_badges_count_filtered_lines_across_pages(self):
+        self.payables[1].status = "WAITING_PAYMENT"
+        self.payables[1].save(update_fields=["status"])
+
+        pending = self.get_lines(status="WAITING_REVIEW", material_section="HARDWARE", page_size=1)
+        self.assertEqual(pending["meta"]["total"], 1)
+        self.assertEqual(pending["data"][0]["payable_id"], str(self.payables[0].pk))
+        self.assertEqual(pending["status_counts"], {
+            "WAITING_PRICE": 1, "WAITING_FINANCE_CONFIRM": 0, "WAITING_PAYMENT": 1, "VOID": 0,
+        })
+        self.assertEqual(self.get_lines(payable_id=str(self.payables[1].pk))["meta"]["total"], 2)
+
+        self.payables[1].status = "WAITING_FINANCE_CONFIRM"
+        self.payables[1].save(update_fields=["status"])
+        self.assertEqual(self.get_lines(status="WAITING_REVIEW")["meta"]["total"], 4)
+
+    def test_material_section_is_applied_before_pagination_and_combines_with_search(self):
+        for page in (1, 2):
+            result = self.get_lines(material_section="HARDWARE", page_size=1, page=page)
+            self.assertEqual(result["meta"]["total"], 2)
+            self.assertEqual([row["part_name"] for row in result["data"]], ["铆钉"])
+        self.assertEqual(self.get_lines(material_section="TUBE", q="铆钉")["meta"]["total"], 0)
+        invalid = self.client.get(ROOT + "lines/", {"material_section": "A"}, HTTP_HOST="localhost")
+        self.assertEqual(invalid.status_code, 400)
+
     def test_supplier_options_cover_all_pages_without_duplicates(self):
         response = self.client.get(ROOT + "filter-options/", HTTP_HOST="localhost")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertCountEqual([item["id"] for item in response.json()["data"]["suppliers"]],
             [str(item.supplier_id) for item in self.payables])
+        self.assertIn({"key": "PLASTIC", "label": "塑料件"}, response.json()["data"]["material_sections"])
 
     def test_read_actions_require_finance_permission(self):
         self.user.user_permissions.clear()

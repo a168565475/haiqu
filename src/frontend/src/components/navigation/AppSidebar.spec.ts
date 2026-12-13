@@ -43,20 +43,20 @@ const secondaryIconKeys: Record<string, string[]> = {
   'sample-management': ['samples', 'sample-library'],
   'product-management': ['product-catalog', 'material-catalog'],
   'production-management': ['production-tasks', 'boms'],
-  'procurement-management': ['purchase-orders', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts', 'purchase-return-records'],
+  'procurement-management': ['purchase-orders', 'suppliers', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts', 'purchase-return-records'],
   'workshop-management': ['workshop-scheduling', 'workshop-internal-plan', 'workshop-material-tracking', 'workshop-configuration', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'work-report-days', 'workshop-daily-report', 'wage-schemes', 'workshop-semi-receipt-records', 'workshop-finished-receipt-records'],
   'warehouse-management': ['finished-goods-inventory', 'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-inventory', 'material-receipt-records', 'material-outbound-records', 'material-transfers', 'consumable-management', 'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'material-issues', 'material-returns', 'semi-receipt-records', 'warehouse-outsourcing'],
-  'employee-management': ['employee-list', 'attendance'],
+  'employee-management': ['employee-list', 'attendance', 'work-journals'],
   boards: boardEntries.map(([name]) => name),
 }
 
-const routeNames = ['home', 'manager-workbench', 'sales-workbench', 'production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench', 'outreach-workbench', 'outreach-companies', 'outreach-search', 'outreach-assistant', 'outreach-sequences', 'outreach-inbound', 'outreach-templates', 'outreach-outbound', 'outreach-suppressions', 'outreach-send-settings', 'outreach-ai-settings', 'customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks',
+const routeNames = ['home', 'suppliers', 'manager-workbench', 'sales-workbench', 'production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench', 'outreach-workbench', 'outreach-companies', 'outreach-search', 'outreach-assistant', 'outreach-sequences', 'outreach-inbound', 'outreach-templates', 'outreach-outbound', 'outreach-suppressions', 'outreach-send-settings', 'outreach-ai-settings', 'customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks',
   'samples', 'sample-inventory', 'products', 'raw-materials', 'material-catalog', 'product-catalog', 'production-tasks', 'boms', 'purchase-orders', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts',
   'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'purchase-return-records', 'workshop-configuration', 'workshop-scheduling', 'workshop-metalworking-plan',
   'workshop-material-tracking', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'warehouse-outsourcing', 'material-issues', 'material-returns', 'material-returns', 'semi-receipt-records', 'wage-schemes', 'work-report-days', 'workshop-daily-report', 'finished-goods-inventory',
   'workshop-semi-receipt-records', 'workshop-finished-receipt-records',
   'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-receipt-records', 'material-outbound-records',
-  'material-inventory', 'material-transfers', 'consumable-management', 'material-inbound-records', 'material-inbound-details', 'employee-list', 'wecom-attendance', 'finance-accounts', 'finance-subjects', 'finance-statements', 'finance-purchase-payables', 'finance-receipts', ...settingsEntries.map(([name]) => name),
+  'material-inventory', 'material-transfers', 'consumable-management', 'material-inbound-records', 'material-inbound-details', 'employee-list', 'wecom-attendance', 'work-journals', 'finance-accounts', 'finance-subjects', 'finance-statements', 'finance-purchase-payables', 'finance-receipts', 'finance-outsource-payables', 'finance-supplier-ledger', 'finance-supplier-payments', ...settingsEntries.map(([name]) => name),
   ...boardEntries.map(([name]) => name)]
 let wrapper: VueWrapper
 
@@ -131,14 +131,24 @@ describe('全局悬停侧栏', () => {
     }
   })
 
-  it('普通浮层标题复用主菜单图标，车间和仓库直接显示分组', async () => {
+  it('普通浮层标题复用主菜单图标，车间、仓库和财务直接显示分组', async () => {
     await setup()
-    for (const key of sidebarIconKeys.slice(0, 11)) {
-      const entry = wrapper.get(`[data-menu-key="${key}"]`)
+    for (const entry of wrapper.findAll('button.app-sidebar__menu-item')) {
+      const key = entry.attributes('data-menu-key')
       await entry.trigger('mouseenter')
       await advance(100)
       expect(panel().attributes('data-flyout-menu-key')).toBe(key)
       const heading = panel().find('.app-sidebar__flyout-heading')
+      if (key === 'finance-management') {
+        expect(heading.exists()).toBe(false)
+        expect(panel().classes()).toContain('app-sidebar__flyout--grouped')
+        expect(sectionLabels()).toEqual([
+          ['基础资料', ['公司账户信息', '会计科目']],
+          ['应收与收款', ['应收对账单', '收款确认']],
+          ['应付与付款', ['采购应付', '外发应付', '供应商往来明细', '供应商付款']],
+        ])
+        continue
+      }
       if (key === 'workshop-management' || key === 'warehouse-management') {
         expect(heading.exists()).toBe(false)
         expect(panel().findAll('.app-sidebar__section-heading')).toHaveLength(4)
@@ -624,17 +634,17 @@ describe('全局悬停侧栏', () => {
     expect(router.currentRoute.value.name).toBe('workshop-metalworking-plan')
   })
 
-  it('仅有供应商权限仍可选择采购二级进入原有采购页', async () => {
+  it('仅有供应商查看权时，采购下只显示供应商', async () => {
     const { auth, router } = await setup()
     auth.user = { ...auth.user!, username: 'supplier-reader', is_superuser: false,
       permissions: ['procurement.view_supplier'] }
     await nextTick()
     await group('procurement').trigger('click')
-    expect(group('procurement').attributes('aria-expanded')).toBe('true')
-    await panel().get('[data-menu-key="purchase-orders"]').trigger('click')
+    expect(panel().findAll('[data-menu-key]').map(item => item.attributes('data-menu-key'))).toEqual(['suppliers'])
+    await panel().get('[data-menu-key="suppliers"]').trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.name).toBe('purchase-orders')
-    expect(group('procurement').attributes('aria-expanded')).toBe('false')
+    expect(router.currentRoute.value.name).toBe('suppliers')
+    expect(group('procurement').classes()).toContain('is-active')
   })
 
   it.each([
@@ -813,6 +823,7 @@ describe('员工考勤入口兼容', () => {
   it.each([
     ['/employees', 'employee-list', 'employee-list', '员工管理'],
     ['/attendance/wecom', 'wecom-attendance', 'attendance', '考勤管理'],
+    ['/work-journals', 'work-journals', 'work-journals', '工作日志'],
     ['/settings/wecom', 'wecom-settings', 'settings', '企业微信管理'],
   ])('%s 仍可解析并生成独立业务页签', (path, name, activeMenu, title) => {
     const resolved = applicationRouter.resolve(path)

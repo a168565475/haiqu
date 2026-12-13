@@ -1,3 +1,5 @@
+import hashlib
+import json
 from decimal import Decimal, localcontext
 
 from django.db.models import Exists, IntegerField, Max, OuterRef, Prefetch, Q
@@ -10,7 +12,7 @@ from apps.inventory.pipe_receipt_basis import allocated_order_kg, is_root_receip
 from apps.production_tasks.models import ProductionTaskProduct
 
 from .catalog_materials import is_weight_purchase, purchase_catalog_selection
-from .multi_bom_sources import matches_combined_source
+from .multi_bom_sources import matches_combined_source, purchase_merge_key
 from .purchase_scope import is_packaging_snapshot
 from .tracking_rules import decimal_value, root_count_value
 from .models import (
@@ -19,7 +21,29 @@ from .models import (
 )
 
 
-def purchase_groups_with_context(queryset=None):
+def unstarted_purchase_groups(purchase_scope):
+    live_batches = PurchaseOrder.objects.filter(purchase_group_id=OuterRef("pk"), archived_at__isnull=True)
+    groups = PurchaseGroup.objects.filter(
+        ~Exists(live_batches), archived_at__isnull=True, purchase_scope=purchase_scope,
+        manual_completed_at__isnull=True, combined_into_sources__isnull=True, compatibility_issues=[],
+    )
+    lines = PurchaseGroupLine.objects.filter(purchase_group_id=OuterRef("pk"))
+    if purchase_scope == PurchaseScope.PACKAGING:
+        # 有来源的空包材需求也可进入填写页新增实际包材。
+        sources = PurchaseGroupBomSource.objects.filter(purchase_group_id=OuterRef("pk"))
+        return groups.filter(Exists(sources) | Exists(lines), ~Exists(lines.exclude(compatibility_issues=[])))
+
+    # 旧需求快照可能没有 purchase_required，只有明确为 false 的材料才跳过采购。
+    purchase_lines = lines.filter(
+        Q(source_snapshot__purchase_required__isnull=True) | ~Q(source_snapshot__purchase_required=False),
+    )
+    return groups.filter(
+        Exists(purchase_lines),
+        ~Exists(purchase_lines.exclude(required_quantity__gt=0, compatibility_issues=[])),
+    )
+
+
+def purchase_groups_with_context(queryset=None, *, include_print_files=False):
     queryset = PurchaseGroup.objects.all() if queryset is None else queryset
     # 删除资格必须包括已归档批次，不能由页面进度或可见批次数推断。
     all_batches = PurchaseOrder.objects.filter(purchase_group_id=OuterRef("pk"))
@@ -43,6 +67,11 @@ def purchase_groups_with_context(queryset=None):
         "material_inbound_lines",
         queryset=MaterialInboundLine.objects.select_related("inbound", "purchase_return_line__return_order"),
     ))
+    if include_print_files:
+        from .models import PackagingPrintAttachment
+        display_lines = display_lines.prefetch_related(Prefetch(
+            "print_attachments", queryset=PackagingPrintAttachment.objects.select_related("business_file"), to_attr="packaging_print_files",
+        ))
     products = ProductionTaskProduct.objects.select_related("unit").only(
         "id", "production_task_id", "product_name_snapshot", "specification_snapshot", "material_snapshot",
         "color_card_snapshot", "color_name_snapshot", "color_code_snapshot", "quantity", "unit_id", "unit__unit_name",
@@ -315,6 +344,14 @@ def purchase_group_progress(group):
             "progress_percent": percent, "is_satisfied": not issues and done >= target,
             "compatibility_issues": sorted(set(issues)),
         })
+        if (group.purchase_scope == PurchaseScope.PACKAGING and not issues and not group.compatibility_issues
+                and (snapshot.get("material_catalog_id") or (snapshot.get("material_attributes_snapshot") or {}).get("fields"))):
+            try:
+                key = purchase_merge_key(snapshot)
+            except (ValidationError, KeyError, TypeError):
+                key = None  # 历史来源缺少身份时，继续独立展示该行。
+            if key is not None:
+                lines[-1]["packaging_material_key"] = hashlib.sha256(json.dumps(key, default=str).encode()).hexdigest()
         if (group.purchase_scope == PurchaseScope.PACKAGING and not issues
                 and len({row["product_line_id"] for row in snapshot.get("source_contributions", [])}) > 1
                 and not snapshot.get("external_source_snapshots") and not adjusted

@@ -230,13 +230,16 @@ def lock_public_stock_locations(zone_ids):
     return {row.pk: row for row in zones}
 
 
-def _validate_location(*, zone_id, identity, quality):
+def _validate_location(*, zone_id, identity, quality, source_type=None):
     if quality not in MaterialStockQuality.values:
         _invalid("库存品质无效。", "QUALITY_INVALID")
     zone = lock_public_stock_locations([zone_id])[zone_id]
     if zone.status != RecordStatus.ACTIVE or zone.warehouse.status != RecordStatus.ACTIVE:
         _invalid("库区或仓库不存在或已停用。", "ZONE_UNAVAILABLE")
-    if not warehouse_accepts_public_stock(zone.warehouse, identity):
+    quality_transfer = (source_type == "OUTSOURCING_QUALITY_TRANSFER" and quality == MaterialStockQuality.DEFECTIVE
+                        and identity["stock_kind"] in {"SEMI", "CATALOG_SEMI"}
+                        and zone.warehouse.warehouse_type == WarehouseType.DEFECTIVE)
+    if not quality_transfer and not warehouse_accepts_public_stock(zone.warehouse, identity):
         _invalid("原材料管材须存放材料仓，半成品须存放半成品仓。", "WAREHOUSE_SCOPE_INVALID")
     return zone
 
@@ -393,7 +396,7 @@ def credit_public_stock(*, identity, zone, quantity, source_type, source_id, sou
     validate_combined_output(source=source, identity=identity, quantity=quantity, quality=quality)
     if identity["stock_kind"] == "RAW_PIPE":
         _validate_pipe_material(raw_material_id=identity["raw_material_id"], unit_id=identity["unit_id"])
-    _validate_location(zone_id=zone_id, identity=identity, quality=quality)
+    _validate_location(zone_id=zone_id, identity=identity, quality=quality, source_type=source_type)
     catalog_id = identity["identity_snapshot"]["material_selection_snapshot"]["catalog_id"] if identity["stock_kind"] in CATALOG_STOCK_KINDS else None
     _validate_unit_and_quantity(unit_id=identity["unit_id"], catalog_id=catalog_id, stock_kind=identity["stock_kind"], quantity=quantity,
                                 expected_unit_name=identity["identity_snapshot"]["unit_name"])
@@ -425,13 +428,13 @@ def debit_public_stock(*, balance_id, quantity, source_type, source_id, source_l
         _invalid("公共库存记录不存在。", "STOCK_NOT_FOUND")
     if hint["stock_kind"] == "RAW_PIPE":
         _validate_pipe_material(raw_material_id=hint["raw_material_id"], unit_id=hint["unit_id"])
-    _validate_location(zone_id=hint["zone_id"], identity=hint, quality=hint["quality"])
+    _validate_location(zone_id=hint["zone_id"], identity=hint, quality=hint["quality"], source_type=source_type)
     balance = PublicStockBalance.objects.select_for_update(of=("self",)).filter(pk=balance_id).order_by("id").first()
     if balance is None:
         _invalid("公共库存记录不存在。", "STOCK_NOT_FOUND")
     if any(getattr(balance, name) != value for name, value in hint.items()):
         _invalid("公共库存所在库区或实物身份已变化，请刷新后重试。", "STOCK_LOCATION_CHANGED")
-    if balance.quality != MaterialStockQuality.AVAILABLE:
+    if balance.quality != MaterialStockQuality.AVAILABLE and source_type != "OUTSOURCING_QUALITY_TRANSFER":
         _invalid("只有合格库存可以领用。", "QUALITY_UNAVAILABLE")
     _validate_unit_and_quantity(unit_id=balance.unit_id, catalog_id=balance.material_catalog_id, stock_kind=balance.stock_kind, quantity=quantity,
                                 expected_unit_name=balance.identity_snapshot["unit_name"])

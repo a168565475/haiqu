@@ -3,12 +3,14 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from itertools import groupby
 
+from django.db.models import F, Q
+
 from apps.inventory.models import MaterialInbound, MaterialInboundLine, MaterialInboundStatus
 from apps.procurement.models import PurchaseOrderLine, PurchaseOrderStatus
 from apps.procurement.purchase_sheet_line_display import COLOR_KEYS
 from apps.procurement.set_pricing import line_set_pricing
 
-from .purchase_payable_models import PurchasePayableStatus
+from .purchase_payable_models import PurchasePayableLine, PurchasePayableStatus
 from .purchase_payable_quantities import ReceiptBatch, ZERO
 
 
@@ -31,6 +33,24 @@ def payable_status_display(payable):
 
 def package_purchase_line(line):
     return bool(line_set_pricing(line) or (line.calculation_snapshot or {}).get("set_pricing_review"))
+
+
+def legacy_package_line(line):
+    return (not line.payable.set_anchor_line_id
+            and line.payable.status in (PurchasePayableStatus.WAITING_PRICE, PurchasePayableStatus.WAITING_FINANCE_CONFIRM)
+            and package_purchase_line(line.purchase_order_line))
+
+
+def legacy_package_sources(member_ids):
+    return PurchasePayableLine.objects.filter(
+        purchase_order_line_id__in=member_ids, payable__set_anchor_line__isnull=True, batch_detail=False,
+    )
+
+
+def confirmed_package_sources(member_ids):
+    return legacy_package_sources(member_ids).filter(
+        Q(payable__confirmed_at__isnull=False) | Q(payable__status=PurchasePayableStatus.WAITING_PAYMENT),
+    )
 
 
 def snapshot_color(material_attributes, material_selection):
@@ -142,10 +162,30 @@ class PackageReceipts:
 
 
 def purchase_package_receipts(order):
-    members = [line for line in order.lines.select_related("supplier").order_by("line_number", "pk")
-               if package_purchase_line(line)]
-    if not members:
+    return purchase_package_receipts_for_orders([order])
+
+
+def purchase_package_receipts_for_orders(orders):
+    if not orders:
         return []
+    members_by_order = defaultdict(list)
+    candidates = PurchaseOrderLine.objects.filter(purchase_order__in=orders).filter(
+        Q(calculation_snapshot__has_key="set_pricing") | Q(calculation_snapshot__has_key="set_pricing_review"),
+    ).select_related("supplier").order_by("line_number", "pk")
+    for line in candidates:
+        if package_purchase_line(line):
+            members_by_order[line.purchase_order_id].append(line)
+    by_member = defaultdict(list)
+    receipts = MaterialInboundLine.objects.filter(
+        purchase_order_line_id__in=[line.pk for members in members_by_order.values() for line in members],
+        inbound__purchase_order_id=F("purchase_order_line__purchase_order_id"),
+    ).select_related("inbound").order_by("inbound__inbound_date", "inbound__created_at", "inbound_id", "pk")
+    for receipt in receipts:
+        by_member[receipt.purchase_order_line_id].append(receipt)
+    return [package for order in orders for package in _package_receipts(order, members_by_order[order.pk], by_member)]
+
+
+def _package_receipts(order, members, by_member):
     grouped = defaultdict(list)
     suppliers = defaultdict(set)
     for member in members:
@@ -154,13 +194,6 @@ def purchase_package_receipts(order):
         key = key if isinstance(key, str) and key else str(member.pk)
         grouped[(member.supplier_id, key)].append(member)
         suppliers[key].add(member.supplier_id)
-    by_member = defaultdict(list)
-    receipts = MaterialInboundLine.objects.filter(
-        purchase_order_line_id__in=[member.pk for member in members], inbound__purchase_order=order,
-    ).select_related("inbound").order_by("inbound__inbound_date", "inbound__created_at", "inbound_id", "pk")
-    for receipt in receipts:
-        by_member[receipt.purchase_order_line_id].append(receipt)
-
     summaries = []
     for (_, key), group in grouped.items():
         sources = [source for member in group for source in by_member[member.pk]]

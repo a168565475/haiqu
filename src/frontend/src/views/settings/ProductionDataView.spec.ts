@@ -28,7 +28,7 @@ const fixtures = vi.hoisted(() => {
   }
   const fabricMaterial = {
     id: 'fabric-material-1', material_name: '加密尼龙', status: 'ACTIVE', sort_order: 1,
-    inventory_raw_material: null, inventory_material_number: null, inventory_material_name: null,
+    inventory_raw_material: null, inventory_material_name: null,
     inventory_material_unit: null,
     description: '', created_at: '2026-08-31T00:00:00Z', updated_at: '2026-08-31T00:00:00Z', archived_at: null,
   }
@@ -80,7 +80,7 @@ const fixtures = vi.hoisted(() => {
   }
   const accessoryMaterial = {
     id: 'accessory-material-1', material_name: '橡胶', status: 'ACTIVE', sort_order: 1,
-    inventory_raw_material: null, inventory_material_number: null, inventory_material_name: null,
+    inventory_raw_material: null, inventory_material_name: null,
     inventory_material_unit: null,
     description: '', created_at: '2026-08-31T00:00:00Z', updated_at: '2026-08-31T00:00:00Z', archived_at: null,
   }
@@ -105,6 +105,8 @@ const apiMocks = vi.hoisted(() => ({
   fetchAllProductCategories: vi.fn(),
   fetchAllAccessoryProductNames: vi.fn(),
   fetchAllInventoryRawMaterials: vi.fn(),
+  fetchMaterialCatalogs: vi.fn(),
+  fetchMaterialCatalog: vi.fn(),
 }))
 
 vi.mock('@/api/productionData', () => ({
@@ -118,6 +120,22 @@ vi.mock('@/api/productionData', () => ({
   changeProductionDataStatus: vi.fn(),
   uploadProductColorImage: vi.fn(),
   clearProductColorImage: vi.fn(),
+}))
+
+vi.mock('@/api/materialCatalog', async original => ({
+  ...await original<object>(),
+  fetchPublicMaterialFields: async () => ({
+    categories: [{ key: 'TUBE', templates: [{ key: 'TUBE', fields: [
+      { key: 'section_size', label: '规格', source: 'tube-shape-dimensions' },
+    ] }] }],
+    spray_fields: [],
+  }),
+  fetchMaterialCatalogOptions: async () => ({
+    categories: [{ key: 'TUBE', label: '管材', templates: [] }, { key: 'AUXILIARY', label: '辅料', templates: [] }],
+    warehouses: [], units: [], spray_fields: [],
+  }),
+  fetchMaterialCatalogs: apiMocks.fetchMaterialCatalogs,
+  fetchMaterialCatalog: apiMocks.fetchMaterialCatalog,
 }))
 
 vi.mock('@/api/rawMaterials', () => ({
@@ -153,9 +171,19 @@ describe('ProductionDataView', () => {
     })
     apiMocks.fetchAllProductCategories.mockReset().mockResolvedValue([fixtures.category])
     apiMocks.fetchAllAccessoryProductNames.mockReset().mockResolvedValue([fixtures.accessoryProductName])
+    const catalogs = [
+      { id: fixtures.tubeProductName.id, category_key: 'TUBE', name: fixtures.tubeProductName.product_name },
+      { id: fixtures.accessoryProductName.id, category_key: 'AUXILIARY', name: fixtures.accessoryProductName.product_name },
+    ]
+    apiMocks.fetchMaterialCatalogs.mockReset().mockImplementation(async ({ category }) => ({
+      data: catalogs.filter(row => row.category_key === category), meta: { total_pages: 1 },
+    }))
+    apiMocks.fetchMaterialCatalog.mockReset().mockImplementation(async (id: string) => ({
+      data: { ...catalogs.find(row => row.id === id), values: [], units: [] }, etag: '"current"',
+    }))
     apiMocks.fetchAllInventoryRawMaterials.mockReset().mockResolvedValue([
       {
-        id: 'raw-material-1', material_number: 'RM-001', material_name: '库存牛津布',
+        id: 'raw-material-1', material_name: '库存牛津布',
         specification: '600D', unit_name: '米',
       },
     ])
@@ -177,18 +205,24 @@ describe('ProductionDataView', () => {
         'accessory-product-names': [fixtures.accessoryProductName],
         'accessory-specifications': [fixtures.accessorySpecification],
         'accessory-colors': [fixtures.accessoryColor],
-        'accessory-materials': [fixtures.accessoryMaterial],
+        'accessory-materials': [{
+          ...fixtures.accessoryMaterial, inventory_raw_material: 'raw-material-1',
+          inventory_material_name: '库存牛津布', inventory_material_unit: '米',
+        }],
       }
       return Promise.resolve({ data: rows[resource], meta: { total: rows[resource].length, page: 1, page_size: 50, total_pages: 1 } })
     })
   })
 
-  it('显示四个一级维护分类并在生产维护中切换颜色设置项', async () => {
+  it('显示八个一级维护分类并在通用维护中切换普通颜色设置项', async () => {
     const wrapper = mount(ProductionDataView, { attachTo: document.body, global: { plugins: [createPinia(), ElementPlus] } })
     await flushPromises()
     await flushPromises()
 
     expect(wrapper.text()).toContain('生产维护')
+    expect(wrapper.findAll('.metric-card span').map(button => button.text())).toEqual([
+      '通用维护', '面料维护', '管材维护', '辅料维护', '五金维护', '塑料维护', '包材维护', '裁片维护',
+    ])
     expect(wrapper.text()).toContain('面料维护')
     expect(wrapper.text()).toContain('辅料维护')
     expect(wrapper.text()).toContain('管材维护')
@@ -197,7 +231,7 @@ describe('ProductionDataView', () => {
     expect(wrapper.text()).toContain('324')
     expect(wrapper.findComponent({ name: 'ElTable' }).props('height')).toBe('100%')
 
-    const colorButton = wrapper.findAll('button').find((button) => button.text().includes('颜色维护'))
+    const colorButton = wrapper.findAll('button').find((button) => button.text().includes('普通颜色'))
     expect(colorButton).toBeTruthy()
     await colorButton!.trigger('click')
     await flushPromises()
@@ -220,13 +254,13 @@ describe('ProductionDataView', () => {
   it('嵌入配置窗口时要求先处理生产资料编辑，取消后允许关闭', async () => {
     const wrapper = mount(ProductionDataView, { global: { plugins: [createPinia(), ElementPlus], stubs: { teleport: true, ElSelect: true, ElOption: true } } })
     await flushPromises()
-    expect(wrapper.vm.canClose()).toBe(true)
+    expect(await wrapper.vm.canClose()).toBe(true)
     await wrapper.findAll('button').find(button => button.text() === '新增产品类别')!.trigger('click')
     await flushPromises()
-    expect(wrapper.vm.canClose()).toBe(false)
+    expect(await wrapper.vm.canClose()).toBe(false)
     expect(wrapper.findComponent(AppWindowDialog).props('modelValue')).toBe(true)
     await wrapper.findAll('button').find(button => button.text() === '取消')!.trigger('click')
-    expect(wrapper.vm.canClose()).toBe(true)
+    expect(await wrapper.vm.canClose()).toBe(true)
     wrapper.unmount()
   })
 
@@ -256,10 +290,13 @@ describe('ProductionDataView', () => {
     await flushPromises()
     expect(apiMocks.fetchAllInventoryRawMaterials).toHaveBeenCalled()
     expect(document.body.textContent).toContain('库存原料')
+    const option = wrapper.findAllComponents({ name: 'ElOption' }).find(row => row.props('value') === 'raw-material-1')
+    expect(option?.props('label')).toBe('库存牛津布｜600D（米）')
     wrapper.unmount()
   })
 
-  it('管材维护显示七个设置项并读取原始导入数据', async () => {
+  it('管材维护按品名目录读取数据，喷塑颜色从通用维护读取', async () => {
+    fixtures.granted.add('material_catalog.view_materialcatalog')
     const wrapper = mount(ProductionDataView, { global: { plugins: [createPinia(), ElementPlus] } })
     await flushPromises()
 
@@ -272,16 +309,21 @@ describe('ProductionDataView', () => {
     const categoryPanelText = wrapper.find('.category-panel').text()
     expect(categoryPanelText).toContain('品名维护')
     expect(categoryPanelText).toContain('厚度维护')
-    expect(categoryPanelText).toContain('直径维护')
+    expect(categoryPanelText).toContain('规格')
+    expect(categoryPanelText).toContain('形状规格对应')
     expect(categoryPanelText).toContain('材质维护')
     expect(categoryPanelText).toContain('形状维护')
-    expect(categoryPanelText).toContain('喷塑颜色')
-    expect(categoryPanelText).toContain('79')
-    expect(wrapper.text()).toContain('上下短脚管')
+    expect(categoryPanelText).not.toContain('喷塑颜色')
+    expect(wrapper.get('button[data-catalog-id="tube-product-name-1"]').text()).toBe('上下短脚管')
+    expect(apiMocks.fetchMaterialCatalogs).toHaveBeenLastCalledWith({ category: 'TUBE', q: '', page: 1, page_size: 50 })
+    await wrapper.findAll('.category-panel button').find(button => button.text().startsWith('规格'))!.trigger('click')
+    await flushPromises()
     expect(apiMocks.fetchProductionDataList).toHaveBeenLastCalledWith(
-      'tube-product-names',
-      expect.objectContaining({ page: 1, page_size: 50 }),
+      'tube-diameters', expect.objectContaining({ page: 1, page_size: 50 }),
     )
+    expect(wrapper.text()).toContain('25*15')
+    await wrapper.findAll('.metric-card').find(button => button.text().includes('通用维护'))!.trigger('click')
+    await flushPromises()
 
     const colorButton = wrapper.findAll('.category-panel button').find((button) => button.text().includes('喷塑颜色'))
     expect(colorButton).toBeTruthy()
@@ -295,6 +337,7 @@ describe('ProductionDataView', () => {
   })
 
   it('辅料维护显示四个设置项且规格颜色使用品名关联', async () => {
+    fixtures.granted.add('material_catalog.view_materialcatalog')
     const wrapper = mount(ProductionDataView, { global: { plugins: [createPinia(), ElementPlus] } })
     await flushPromises()
 
@@ -308,7 +351,9 @@ describe('ProductionDataView', () => {
     expect(categoryPanelText).toContain('规格维护')
     expect(categoryPanelText).toContain('颜色维护')
     expect(categoryPanelText).toContain('材质维护')
-    expect(categoryPanelText).toContain('148')
+    expect(accessoryButton!.text()).toContain('4 个设置项')
+    expect(apiMocks.fetchMaterialCatalogs).toHaveBeenLastCalledWith({ category: 'AUXILIARY', q: '', page: 1, page_size: 50 })
+    expect(wrapper.get('button[data-catalog-id="accessory-name-1"]').text()).toBe('半元靠背海棉')
     expect(wrapper.text()).toContain('半元靠背海棉')
 
     const specificationButton = wrapper.findAll('.category-panel button').find((button) => button.text().includes('规格维护'))
@@ -328,6 +373,11 @@ describe('ProductionDataView', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('白色')
     expect(wrapper.text()).toContain('半元靠背海棉')
+
+    await wrapper.findAll('.category-panel button').find(button => button.text().includes('材质维护'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('库存牛津布（米）')
+    expect(wrapper.text()).not.toContain('｜库存牛津布')
   })
 
   it('只有面料材质查看权限时默认进入面料维护', async () => {

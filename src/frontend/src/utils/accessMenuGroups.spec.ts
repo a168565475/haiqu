@@ -14,6 +14,11 @@ describe('权限编辑器跟随侧栏菜单', () => {
     expect(accessMenuOptions).toEqual([...sidebarMenuItems.map(menu => ({ key: menu.key, label: menu.label })), settingsMenu])
     expect(accessMenuOptions.map(menu => menu.label)).toEqual(['工作台', '获客', '客户', '样品', '产品', '生产', '采购', '车间', '仓库', '财务', '行政', '看板', '配置'])
   })
+  it('供应商档案及采购表归采购，供应商往来归财务', () => {
+    expect(permissionMenu(entry('procurement', 'supplier'))).toBe('procurement-management')
+    expect(permissionMenu(entry('procurement', 'supplierpurchasesheet'))).toBe('procurement-management')
+    expect(permissionMenu(entry('finance', 'supplierledger'))).toBe('finance-management')
+  })
   it('生产订单和 BOM 合并到生产，排产、委外与报工归车间', () => {
     for (const module of ['production_tasks', 'boms']) expect(permissionMenu(entry(module, 'item'))).toBe('production-management')
     for (const module of ['production_scheduling', 'material_issues', 'outsourcing', 'workshop_config', 'workshop_reporting']) {
@@ -72,6 +77,7 @@ describe('权限编辑器跟随侧栏菜单', () => {
     expect(permissionMenu(entry('access_control', 'manage_accounts', 'access_control.manage_accounts'))).toBe('employee-management')
     expect(permissionMenu(entry('organizations', 'organizationunit'))).toBe('employee-management')
     expect(permissionMenu(entry('attendance', 'attendancemonth'))).toBe('employee-management')
+    expect(permissionMenu(entry('wecom', 'workjournal'))).toBe('employee-management')
     expect(permissionMenu(entry('access_control', 'manage_access'))).toBe('settings')
     expect(permissionMenu(entry('workflow', 'slapolicy'))).toBe('settings')
     expect(permissionMenu(entry('workflow', 'businesstask'))).toBe('customer-management')

@@ -29,9 +29,9 @@ async function createView() {
 }
 
 describe('加工厂列表操作与备注', () => {
-  it('点击更多展开菜单，不触发整行跳转；编辑读取原资料', async () => {
+  it('点击选择展开菜单，不触发整行跳转；编辑读取原资料', async () => {
     const wrapper = await createView()
-    await wrapper.get('button[aria-label="加工厂操作"]').trigger('click')
+    await wrapper.get('button[aria-label="选择加工厂操作"]').trigger('click')
     await flushPromises()
     expect(api.push).not.toHaveBeenCalled()
     const edit = Array.from(document.querySelectorAll<HTMLElement>('.el-dropdown-menu__item')).find(item => item.textContent?.trim() === '编辑')
@@ -59,7 +59,7 @@ describe('加工厂列表操作与备注', () => {
   it('无维护权限时菜单不提供编辑和停用', async () => {
     access.allowed = false
     const wrapper = await createView()
-    await wrapper.get('button[aria-label="加工厂操作"]').trigger('click')
+    await wrapper.get('button[aria-label="选择加工厂操作"]').trigger('click')
     await flushPromises()
     const items = Array.from(document.querySelectorAll('.el-dropdown-menu__item')).map(item => item.textContent?.trim())
     expect(items).toEqual(['查看详情'])

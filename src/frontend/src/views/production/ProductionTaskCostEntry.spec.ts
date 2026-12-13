@@ -61,7 +61,7 @@ async function render() {
 }
 
 async function openRowMenu(view: ReturnType<typeof mount>, index: number) {
-  const trigger = view.get(`[aria-label="打开生产任务 SC-${index + 1} 操作菜单"]`)
+  const trigger = view.get(`[aria-label="选择生产任务 SC-${index + 1} 的操作"]`)
   await trigger.trigger('click')
   await flushPromises()
   // Element Plus 将真实菜单传送到 body，按触发器关联 ID 查找当前行。
@@ -94,7 +94,7 @@ describe('生产任务列表成本入口', () => {
   it('真实表格通过每行操作菜单进入成本，点击后才挂载对应订单面板', async () => {
     const view = await render()
     expect(view.findAll('[data-test="open-cost"]')).toHaveLength(0)
-    expect(view.findAll('.row-action-trigger')).toHaveLength(2)
+    expect(view.findAll('.action-select-button')).toHaveLength(2)
     expect(view.find('[data-test="cost-panel"]').exists()).toBe(false)
     expect(state.panelLoads).not.toHaveBeenCalled()
     await openCost(view, 0)

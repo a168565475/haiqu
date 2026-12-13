@@ -388,7 +388,7 @@ def _line_counting_basis(*, craft, item, bom_options, order_quantity):
     }
 
 
-def _work_item_for_line(*, product_line, workshop, craft_map, item, basis):
+def _work_item_for_line(*, product_line, workshop, craft_map, item, basis, preview=False):
     try:
         craft = craft_map[item["craft_id"]]
         operation = Operation.objects.select_related("reporting_unit").get(pk=item["operation_id"], status=RecordStatus.ACTIVE)
@@ -431,10 +431,16 @@ def _work_item_for_line(*, product_line, workshop, craft_map, item, basis):
             if work_item.display_name != display_name:
                 work_item.display_name = display_name
                 changed_fields.append("display_name")
-            if changed_fields:
+            if changed_fields and not preview:
                 work_item.save(update_fields=[*changed_fields, "updated_at"])
         elif work_item.display_name != display_name:
             raise ValidationError({"lines": "变更方案不能改变原工作项的名称/部位。"})
+        return work_item, craft, operation
+    if preview:
+        work_item = WorkItem.objects.filter(product_line=product_line, workshop=workshop, identity_key=identity_key).first()
+        if work_item is None:
+            work_item = WorkItem(product_line=product_line, workshop=workshop, craft=craft, operation=operation,
+                                 identity_key=identity_key, display_name=display_name, unit=operation.reporting_unit)
         return work_item, craft, operation
     work_item, _ = WorkItem.objects.get_or_create(
         product_line=product_line, workshop=workshop, identity_key=identity_key,
@@ -447,13 +453,14 @@ def _work_item_for_line(*, product_line, workshop, craft_map, item, basis):
     return work_item, craft, operation
 
 
-def _replace_scheme_lines(scheme, items, crafts):
+def _replace_scheme_lines(scheme, items, crafts, *, preview=False):
     if scheme_was_used(scheme):
         raise Conflict("已有报工引用的方案不能修改明细，请发起变更版本。")
     require_wage_line_storage(grouped=any("bom_line_ids" in item for item in items))
-    if scheme.lines.filter(counting_mode=WorkCountingMode.GROUP).exists():
-        WageSchemeLineCuttingGroup.objects.filter(line__scheme=scheme).delete()
-    scheme.lines.all().delete()
+    if not preview:
+        if scheme.lines.filter(counting_mode=WorkCountingMode.GROUP).exists():
+            WageSchemeLineCuttingGroup.objects.filter(line__scheme=scheme).delete()
+        scheme.lines.all().delete()
     craft_map = {item.pk: item for item in crafts}
     is_metal_scope = _is_metal_craft_scope(crafts)
     sewing_product_id = scheme.schedule_product_id if crafts[0].plan_category == PlanCategory.SEWING else None
@@ -477,13 +484,14 @@ def _replace_scheme_lines(scheme, items, crafts):
         )
         work_item, craft, operation = _work_item_for_line(
             product_line=scheme.product_line, workshop=scheme.workshop, craft_map=craft_map,
-            item=item, basis=basis,
+            item=item, basis=basis, preview=preview,
         )
         if not is_metal_scope and operation.product_name != scheme.operation_product_name_snapshot:
             raise ValidationError({"lines": f"工序 {operation.name} 不属于当前选择的工价方案。"})
-        if work_item.pk in seen:
+        item_key = work_item.identity_key if work_item._state.adding else work_item.pk
+        if item_key in seen:
             raise ValidationError({"lines": "同一方案不能重复添加同一工作项。"})
-        seen.add(work_item.pk)
+        seen.add(item_key)
         line = WageSchemeLine(
             scheme=scheme, work_item=work_item, line_number=index,
             display_name_snapshot=basis["display_name"],
@@ -520,12 +528,14 @@ def _replace_scheme_lines(scheme, items, crafts):
         created.append(line)
         if basis["cutting_components"]:
             cutting_groups.append(WageSchemeLineCuttingGroup(line=line, components=basis["cutting_components"]))
+    if preview:
+        return created
     WageSchemeLine.objects.bulk_create(created)
     if cutting_groups:
         WageSchemeLineCuttingGroup.objects.bulk_create(cutting_groups)
 
 
-def _refresh_scheme_required_quantities(scheme):
+def _refresh_scheme_required_quantities(scheme, *, preview=False):
     sewing_product_id = None
     if scheme.scope_craft.plan_category == PlanCategory.SEWING:
         sewing_product_id = scheme.schedule_product_id
@@ -582,6 +592,8 @@ def _refresh_scheme_required_quantities(scheme):
         line.bom_pieces_per_part_snapshot = (
             basis["bom_option"]["pieces_per_part"] if basis["bom_option"] else None
         )
+    if preview:
+        return
     if lines:
         WageSchemeLine.objects.bulk_update(lines, [
             "display_name_snapshot", "order_quantity_snapshot", "required_quantity_snapshot",
@@ -593,7 +605,7 @@ def _refresh_scheme_required_quantities(scheme):
 
 
 @transaction.atomic
-def create_scheme(*, data, actor, parent_scheme=None, request=None):
+def create_scheme(*, data, actor, parent_scheme=None, request=None, preview=False):
     if request is not None:
         require_workshop(request, "workshop_reporting.change_wagescheme" if parent_scheme else "workshop_reporting.add_wagescheme", data["workshop_id"])
     craft_ids = list(dict.fromkeys(data.pop("craft_ids")))
@@ -634,16 +646,19 @@ def create_scheme(*, data, actor, parent_scheme=None, request=None):
             )
         ):
             raise ValidationError({"history_source_scheme_id": "历史方案必须已批准，且车间、工艺和工序品名与当前方案完全一致。"})
-    scheme = WageScheme.objects.create(
-        scheme_number=next_business_number("WAGE_SCHEME"), product_line=product_line, workshop=workshop,
-            parent_scheme=parent_scheme, version=parent_scheme.version + 1 if parent_scheme else 1,
-            scope_craft=scope_craft,
+    scheme = WageScheme(
+        scheme_number="" if preview else next_business_number("WAGE_SCHEME"), product_line=product_line, workshop=workshop,
+        parent_scheme=parent_scheme, version=parent_scheme.version + 1 if parent_scheme else 1,
+        scope_craft=scope_craft,
         schedule_product=schedule_product, product_name_snapshot=product_line.product_name_snapshot,
         product_number_snapshot=product_line.product_number_snapshot,
         product_specification_snapshot=product_line.specification_snapshot, remark=data.get("remark", ""),
         operation_product_name_snapshot=operation_product_name,
         history_source_scheme_id=history_source_id, created_by_employee=actor, updated_by_employee=actor,
     )
+    if preview:
+        return scheme, _replace_scheme_lines(scheme, lines, crafts, preview=True)
+    scheme.save(force_insert=True)
     WageSchemeCraft.objects.bulk_create([WageSchemeCraft(scheme=scheme, craft=item) for item in crafts])
     _replace_scheme_lines(scheme, lines, crafts)
     _event(scheme, WageSchemeAction.CREATED, actor)
@@ -735,7 +750,7 @@ def create_change_scheme(*, source_scheme_id, data, actor, request):
 
 
 @transaction.atomic
-def submit_scheme(*, scheme_id, actor, request, comment=""):
+def submit_scheme(*, scheme_id, actor, request, comment="", preview=False):
     scheme_scope = WageScheme.objects.get(pk=scheme_id)
     _lock_tube_scheme_scope(scheme_scope)
     _lock_sewing_scheme_scope(scheme_scope)
@@ -744,7 +759,7 @@ def submit_scheme(*, scheme_id, actor, request, comment=""):
     require_matching_etag(request, scheme)
     if scheme.status not in EDITABLE_SCHEME_STATUSES:
         raise Conflict("只有草稿或退回方案可以送审。")
-    _refresh_scheme_required_quantities(scheme)
+    _refresh_scheme_required_quantities(scheme, preview=preview)
     lines = list(scheme.lines.select_related("work_item__operation").all())
     if not lines:
         raise ValidationError({"lines": "送审前至少需要一条工价明细。"})
@@ -754,6 +769,8 @@ def submit_scheme(*, scheme_id, actor, request, comment=""):
     scheme.status = WageSchemeStatus.PENDING_APPROVAL
     scheme.revision += 1
     scheme.updated_by_employee = actor
+    if preview:
+        return scheme
     scheme.save()
     _event(scheme, WageSchemeAction.SUBMITTED, actor, comment)
     from apps.wecom.workshop_notifications import scheme_changed
@@ -782,7 +799,7 @@ def withdraw_scheme(*, scheme_id, actor, request):
 
 
 @transaction.atomic
-def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_to=None, comment=""):
+def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_to=None, comment="", preview=False):
     scheme_scope = WageScheme.objects.only("product_line_id", "scope_craft_id").get(pk=scheme_id)
     tube_scope = _lock_tube_scheme_scope(scheme_scope)
     sewing_scope = _lock_sewing_scheme_scope(scheme_scope)
@@ -797,7 +814,7 @@ def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_
     require_matching_etag(request, scheme)
     if scheme.status != WageSchemeStatus.PENDING_APPROVAL:
         raise Conflict("只有待审批方案可以批准。")
-    _refresh_scheme_required_quantities(scheme)
+    _refresh_scheme_required_quantities(scheme, preview=preview)
     effective_from = effective_from or timezone.localdate()
     approved_versions = list(WageScheme.objects.select_for_update().filter(
         product_line=scheme.product_line, workshop=scheme.workshop, scope_craft=scheme.scope_craft,
@@ -809,6 +826,9 @@ def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_
             raise Conflict("该订单产品和车间已有批准方案，请从最新批准版发起变更。")
         if latest.pk != scheme.parent_scheme_id:
             raise Conflict("变更方案不再基于最新批准版本，请重新发起。")
+        if preview:
+            scheme.status = WageSchemeStatus.APPROVED
+            return scheme
         same_or_earlier_effective_date = effective_from <= latest.effective_from
         if same_or_earlier_effective_date:
             latest.status = WageSchemeStatus.SUPERSEDED
@@ -837,6 +857,14 @@ def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_
     scheme.approved_at = timezone.now()
     scheme.revision += 1
     scheme.updated_by_employee = actor
+    if preview:
+        if tube_scope:
+            from apps.inventory.tube_processing_services import assert_tube_reports_cover_usage
+            assert_tube_reports_cover_usage(scheme.product_line_id, proposed_scheme=scheme)
+        if sewing_scope:
+            from apps.inventory.sewing_processing_services import assert_sewing_reports_cover_usage
+            assert_sewing_reports_cover_usage(scheme.product_line_id, proposed_scheme=scheme)
+        return scheme
     scheme.save()
     _event(scheme, WageSchemeAction.APPROVED, actor, comment)
     if tube_scope:
@@ -1096,7 +1124,7 @@ def _locked_schedule_product(schedule_product_id):
 
 
 @transaction.atomic
-def create_work_report(*, data, actor, request=None):
+def create_work_report(*, data, actor, request=None, preview=False):
     if request is not None:
         requested_workshop = WageScheme.objects.get(pk=data["scheme_id"]).workshop_id
         require_workshop(request, "workshop_reporting.add_workreport", requested_workshop)
@@ -1120,6 +1148,8 @@ def create_work_report(*, data, actor, request=None):
     scheme, built, total, plan_will_complete = _validated_work_report_lines(
         schedule_product=schedule_product, requested_scheme=requested_scheme, data=data
     )
+    if preview:
+        return None
     if data.get("assignment_changes"):
         from .employee_assignment_services import sync_report_assignments
         sync_report_assignments(request, schedule_product, scheme, data["assignment_changes"])

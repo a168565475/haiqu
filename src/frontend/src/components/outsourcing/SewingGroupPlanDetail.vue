@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { receiptQualitySuffix } from '@/utils/unifiedOutsourcingDisplay'
 import { allocateTubeQuantity, groupPowderLines, powderPlanOverview } from '@/utils/powderGroups'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
 import { isAxiosError, isCancel } from 'axios'
@@ -330,7 +331,13 @@ function correct(payload: SewingGroupCorrection) {
   if (handler) void send({kind:'CORRECTION',planId:handler.id,etag:handler.etag,payload})
 }
 function openRecord(record: SewingGroupRecord) { if (current()) { selected.value = record; operationError.value = '' } }
-function labelProducts(record: SewingGroupRecord) { return [...new Set(record.products.map(p => name(p.plan_id)))].join('、') || '仅共用辅料' }
+const receiptStatuses = computed(() => new Map(members.value.flatMap(member =>
+  (member.receipt_records || []).map(row => [row.id, row.quality_status] as const))))
+function labelProducts(record: SewingGroupRecord) {
+  const labels = record.products.map(product => name(product.plan_id) + receiptQualitySuffix(
+    record.record_kind === 'RECEIPT' ? receiptStatuses.value.get(product.record_id) : undefined))
+  return [...new Set(labels)].join('、') || '仅共用辅料'
+}
 watch(() => props.order, async () => {
   if (await loadMembers() && props.actionOnly && !pending.value && !mode.value && !needsReload.value &&
     (props.entryAction === 'dispatch' || props.entryAction === 'return')) await open(props.entryAction)

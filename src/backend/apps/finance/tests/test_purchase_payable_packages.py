@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -9,12 +9,16 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.inventory.models import MaterialInboundLine
+from apps.procurement.models import PurchaseOrderLine
 from apps.procurement.tests import test_purchase_groups as procurement
 
 from ..purchase_payable_models import PurchasePayable, PurchasePayableLine, PurchasePayableStatus
 
 
 ROOT = "/api/v1/finance/purchase-payables/"
+LEDGER = "/api/v1/finance/supplier-ledger/"
+APPLICATIONS = "/api/v1/finance/supplier-payment-applications/eligible-payables/"
+DUE = "/api/v1/finance/supplier-payments/due-payable-details/"
 
 
 class PackageFixture:
@@ -23,30 +27,16 @@ class PackageFixture:
     make_bom = procurement.PurchaseGroupApiTests.make_bom
     get_source = procurement.PurchaseGroupApiTests.get_source
     detail = procurement.PurchaseGroupApiTests.detail
+    extra_set_component = procurement.PurchaseGroupApiTests.extra_set_component
     batch_payload = procurement.PurchaseGroupApiTests.batch_payload
 
     def setUp(self):
         procurement.PurchaseGroupApiTests.setUp(self)
         self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="finance", codename__in=[
-            "view_purchasepayable", "change_purchasepayable", "confirm_purchasepayable",
+            "view_purchasepayable", "change_purchasepayable", "confirm_purchasepayable", "view_supplierledger",
+            "view_supplierpayment", "add_supplierpaymentapplication",
         ]))
         self.client.force_authenticate(type(self.user).objects.get(pk=self.user.pk))
-
-    def extra_set_component(self, name):
-        from apps.boms.models import BomLine
-        from apps.procurement.group_services import save_bom_group_line
-        from apps.procurement.models import PurchaseGroup
-        from apps.procurement.services import _source_line
-
-        line = BomLine.objects.get(pk=self.bom_line.pk)
-        line.pk = uuid4()
-        line.part_name = name
-        line.line_number = line.section.lines.count() + 1
-        line.save(force_insert=True)
-        group = PurchaseGroup.objects.get(pk=self.group_id)
-        source = _source_line(self.bom, line.section, line, self.product_line)
-        save_bom_group_line(group, group.lines.count() + 1, source)
-        return str(group.lines.get(source_bom_line_id_snapshot=line.pk).pk)
 
     def make_package(self, *, ordinary=False):
         child = self.extra_set_component("套餐部件")
@@ -74,6 +64,12 @@ class PackageFixture:
             url = f"/api/v1/supplier-purchase-sheets/{sheet['id']}/"
             published = self.client.post(url + "publish/", {}, format="json", HTTP_IF_MATCH=self.client.get(url)["ETag"])
             self.assertEqual(published.status_code, 200, published.data)
+        supplier_url = f"/api/v1/suppliers/{self.supplier.pk}/"
+        term = self.client.patch(supplier_url, {"payment_term": {
+            "months": 1, "effective_month": "2026-10", "basis": "隔离采购账期条款",
+        }}, format="json", HTTP_IF_MATCH=self.client.get(supplier_url)["ETag"])
+        self.assertEqual(term.status_code, 200, term.data)
+
     def receive_package(self, day, items):
         remaining = self.client.get("/api/v1/material-inventory/eligible-lines/", {"purchase_order_id": self.order["id"]})
         self.assertEqual(remaining.status_code, 200, remaining.data)
@@ -137,6 +133,9 @@ class PurchasePayablePackageTests(PackageFixture, APITestCase):
         self.assertIsNone(saved.data["data"]["amount"])
         self.assertEqual(self.confirm_payable(set_url, saved).status_code, 409)
         early_id = saved.data["data"]["id"]
+        self.assertEqual([row["amount"] for row in self.rows(LEDGER + "entries/", month="2026-10", supplier_id=self.supplier.pk)
+                          if row["payable_id"] == early_id], [None])
+        self.assertEqual(self.rows(APPLICATIONS, supplier_id=self.supplier.pk), [])
         ordinary_url, ordinary = self.open_payable(set_line=False)
         ordinary = self.confirm_payable(ordinary_url, self.price(ordinary_url, ordinary, "2"))
         self.assertEqual(ordinary.status_code, 200, ordinary.data)
@@ -160,8 +159,44 @@ class PurchasePayablePackageTests(PackageFixture, APITestCase):
             confirmed = self.confirm_payable(url, priced)
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         invoice = confirmed.data["data"]
-        self.assertEqual((invoice["amount"], invoice["inbound_date"], invoice["lines"][0]["package"]["settlement_month"]), ("1100.00", "2026-11-05", "2026-11"))
+        self.assertEqual((invoice["amount"], invoice["inbound_date"], invoice["due_month"]), ("1100.00", "2026-11-05", "2026-12"))
         self.assertTrue(invoice["confirmed_at"].startswith("2026-12-04"))
+        package_row, = self.rows(ROOT + "lines/", q="套餐部件")
+        self.assertEqual((package_row["payable_id"], package_row["amount"], package_row["status_display"]),
+                         (invoice["id"], "1100.00", "待付款"))
+        self.assertEqual(package_row["package_summary"]["reference_amount"], "1100.00")
+        self.assertEqual(len(package_row["package_summary"]["components"]), 2)
+        PurchaseOrderLine.objects.filter(pk=self.order["lines"][1]["id"]).update(section_title_snapshot="辅料类")
+        filtered_row, = self.rows(ROOT + "lines/", q=self.task.task_number, material_section="AUXILIARY")
+        self.assertEqual(filtered_row["payable_id"], invoice["id"])
+        self.assertEqual([part["name"] for part in filtered_row["package_summary"]["components"]], ["套餐部件"])
+        self.assertEqual(
+            [part["id"] for part in filtered_row["package_summary"]["full_components"]],
+            [part["id"] for part in package_row["package_summary"]["components"]],
+        )
+        self.assertEqual(filtered_row["package_summary"]["anchor_component_id"], package_row["package_summary"]["anchor_component_id"])
+        october = self.rows(LEDGER + "entries/", month="2026-10", supplier_id=self.supplier.pk)
+        november = self.rows(LEDGER + "entries/", month="2026-11", supplier_id=self.supplier.pk)
+        self.assertNotIn(invoice["id"], [entry["payable_id"] for entry in october])
+        self.assertEqual([(entry["payable_id"], entry["amount"]) for entry in november], [(invoice["id"], "1100.00")])
+        selected = self.rows(APPLICATIONS, supplier_id=self.supplier.pk, due_through_month="2026-12")
+        self.assertEqual([(month["month"], row["requestable_amount"]) for month in selected
+                          for row in month["payables"] if row["id"] == invoice["id"]], [("2026-11", "1100.00")])
+        for month in ("2026-10", "2026-11"):
+            self.assertNotIn(invoice["id"], [row["id"] for row in self.rows(DUE, month=month, supplier_id=self.supplier.pk)])
+        self.assertEqual([row["confirmed_amount"] for row in self.rows(DUE, month="2026-12", supplier_id=self.supplier.pk)
+                          if row["id"] == invoice["id"]], ["1100.00"])
+        with patch("apps.finance.supplier_payment_application_serializers.timezone", wraps=timezone) as clock:
+            clock.localdate.return_value = date(2026, 12, 4)
+            application = self.client.post("/api/v1/finance/supplier-payment-applications/", {
+                "supplier_id": str(self.supplier.pk), "applied_on": "2026-12-04", "payee": "隔离供应商",
+                "lines": [{"payable_id": invoice["id"], "amount": "1100.00"}],
+            }, format="json", HTTP_IDEMPOTENCY_KEY=str(uuid4()))
+        self.assertEqual(application.status_code, 201, application.data)
+        payment_line = application.data["data"]["lines"][0]
+        self.assertEqual((payment_line["payable_id"], payment_line["month"], payment_line["confirmed_amount"]),
+                         (invoice["id"], "2026-11", "1100.00"))
+
     def test_short_delivery_requires_procurement_completion_and_supplier_reference(self):
         self.make_package()
         first, _ = self.receive_package("2026-10-27", [(0, "1100")])
@@ -194,7 +229,7 @@ class PurchasePayablePackageTests(PackageFixture, APITestCase):
         url, pending = self.open_payable()
         row = pending.data["data"]["lines"][0]
         self.assertEqual(row["package"]["state"], "WAITING_COMPONENTS")
-        self.assertIsNone(pending.data["data"]["lines"][0]["package"]["settlement_month"])
+        self.assertIsNone(pending.data["data"]["due_month"])
         self.assertIn("100.0000", [source["missing_quantity"] for source in row["package"]["components"]])
         self.assertEqual(self.confirm_payable(url, self.price(url, pending)).status_code, 409)
 
@@ -228,7 +263,89 @@ class PurchasePayablePackageTests(PackageFixture, APITestCase):
         self.assertNotEqual(grouped.data["data"]["id"], original.data["data"]["id"])
         self.assertEqual(grouped.data["data"]["lines"][0]["package"]["state"], "WAITING_COMPONENTS")
         self.assertTrue(legacy.lines.get().batch_detail)
-        self.assertIsNone(grouped.data["data"]["amount"])
+        self.assertEqual(self.rows(APPLICATIONS, supplier_id=self.supplier.pk), [])
+
+    def test_prices_only_the_selected_legacy_package_and_confirms_it_once(self):
+        legacy = self.legacy_package_payable(confirmed=False)
+        with patch("apps.finance.purchase_payable_services.refresh_package_payables", return_value=[]):
+            second, _ = self.receive_package("2026-11-05", [(1, "2220")])
+            self.inspect_package(second)
+
+        row, = self.rows(ROOT + "lines/", q=self.task.task_number)
+        summary = row["package_summary"]
+        self.assertEqual(summary["legacy_pricing"], {
+            "state": "READY", "has_difference": True, "can_close_short": False,
+        })
+        self.assertFalse(PurchasePayable.objects.filter(set_anchor_line__isnull=False).exists())
+
+        url = f"{ROOT}{legacy.pk}/"
+        source = self.client.get(url)
+        payload = {
+            "package_anchor_id": summary["anchor_component_id"],
+            "lines": [{"line_id": row["line_id"], "unit_price": "1.25", "price_unit_text": "套",
+                       "settlement_basis": "ORDER", "selection_quantity": "1100"}],
+        }
+        wrong_anchor = self.client.patch(url + "pricing/", {
+            **payload, "package_anchor_id": self.order["lines"][1]["id"],
+        }, format="json", HTTP_IF_MATCH=source["ETag"])
+        self.assertEqual(wrong_anchor.status_code, 409, wrong_anchor.data)
+        self.assertFalse(legacy.lines.get().batch_detail)
+
+        saved = self.client.patch(url + "pricing/", payload, format="json", HTTP_IF_MATCH=source["ETag"])
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertNotEqual(saved.data["source_etag"], source["ETag"])
+        grouped = saved.data["data"]
+        self.assertNotEqual(grouped["id"], str(legacy.pk))
+        self.assertEqual((grouped["status"], grouped["amount"]), ("WAITING_FINANCE_CONFIRM", "1375.00"))
+        self.assertEqual(grouped["lines"][0]["quantity_review"]["settlement_basis"], "ORDER")
+        self.assertTrue(legacy.lines.get().batch_detail)
+        late_retry = self.client.patch(url + "pricing/", payload, format="json", HTTP_IF_MATCH=source["ETag"])
+        self.assertEqual(late_retry.status_code, 412, late_retry.data)
+
+        confirmed = self.confirm_payable(f"{ROOT}{grouped['id']}/", saved)
+        self.assertEqual(confirmed.status_code, 200, confirmed.data)
+        self.assertEqual(confirmed.data["data"]["status"], "WAITING_PAYMENT")
+        self.assertEqual(PurchasePayable.objects.filter(status=PurchasePayableStatus.WAITING_PAYMENT).count(), 1)
+
+    def test_legacy_package_list_groups_before_pagination_and_finds_unreceived_component(self):
+        legacy = self.legacy_package_payable(confirmed=False)
+        rows = self.rows(ROOT + "lines/", q="套餐部件")
+        self.assertEqual([row["payable_id"] for row in rows], [str(legacy.pk)])
+        with patch("apps.finance.purchase_payable_services.refresh_package_payables", return_value=[]):
+            second, _ = self.receive_package("2026-10-28", [(1, "1000")])
+            self.inspect_package(second)
+        receipt = MaterialInboundLine.objects.get(pk=second["lines"][0]["id"])
+        other = PurchasePayable.objects.create(number="AP-LEGACY-SECOND", material_inbound=receipt.inbound,
+                                               supplier=self.supplier, currency_code_snapshot="CNY")
+        PurchasePayableLine.objects.create(
+            payable=other, material_inbound_line=receipt, purchase_order_line=receipt.purchase_order_line,
+            source_unit_text_snapshot=receipt.source_unit_text_snapshot, accepted_quantity=receipt.accepted_quantity,
+        )
+
+        for query in (self.task.task_number, "套餐部件"):
+            response = self.client.get(ROOT + "lines/", {"q": query, "page_size": 1})
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data["meta"]["total"], 1)
+            row, = response.data["data"]
+            self.assertEqual(row["status_display"], "待归并")
+            self.assertIsNone(row["amount"])
+            summary = row["package_summary"]
+            self.assertEqual((summary["order_quantity"], summary["reference_unit_price"], summary["reference_amount"]),
+                             ("1100", "1.0000", "1100.00"))
+            self.assertEqual(len(summary["components"]), 2)
+            self.assertEqual(summary["anchor_component_id"], str(self.order["lines"][0]["id"]))
+            component = next(part for part in summary["components"] if part["name"] == "套餐部件")
+            self.assertEqual(component["purchase_material"]["part_name_snapshot"], "套餐部件")
+            self.assertEqual(component["batches"][0]["inbound_number"], second["inbound_number"])
+
+        self.assertFalse(PurchasePayable.objects.filter(set_anchor_line__isnull=False).exists())
+        self.assertIsNone(legacy.lines.get().unit_price)
+        PurchaseOrderLine.objects.filter(pk=self.order["lines"][1]["id"]).update(section_title_snapshot="辅料类")
+        filtered_row, = self.rows(ROOT + "lines/", q=self.task.task_number, material_section="AUXILIARY")
+        self.assertEqual(filtered_row["status_display"], "待归并")
+        self.assertEqual([part["name"] for part in filtered_row["package_summary"]["components"]], ["套餐部件"])
+        self.assertEqual(len(filtered_row["package_summary"]["full_components"]), 2)
+        self.assertEqual(self.rows(ROOT + "lines/", material_section="PACKAGING"), [])
 
     def test_existing_confirmed_source_prevents_new_package_charge(self):
         legacy = self.legacy_package_payable(confirmed=True)
@@ -241,4 +358,6 @@ class PurchasePayablePackageTests(PackageFixture, APITestCase):
         self.assertFalse(package.data["data"]["can_price"])
         self.assertTrue(package.data["data"]["lines"][0]["package"]["historical_payable"])
         self.assertEqual(package.data["data"]["lines"][0]["package"]["state"], "NEEDS_REVIEW")
-        self.assertIsNone(package.data["data"]["amount"])
+        available = self.rows(APPLICATIONS, supplier_id=self.supplier.pk)
+        self.assertEqual([(row["id"], row["requestable_amount"]) for month in available for row in month["payables"]],
+                         [(old["id"], "100.00")])

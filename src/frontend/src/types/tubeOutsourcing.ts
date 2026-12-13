@@ -1,3 +1,4 @@
+import type { OutsourcingQualityStatus } from './outsourcingQuality'
 import type { ProcessingMaterialPair } from './processingMaterial'
 import type { MaterialSelectionSnapshot } from './materialCatalog'
 
@@ -296,6 +297,7 @@ export interface TubePlanDispatchRecord {
   materials?: TubeMaterialDetail[]
 }
 export interface TubePlanReceiptRecord {
+  quality_status?: OutsourcingQualityStatus
   received_amount?: string | null
   has_unknown_receipt_amount?: boolean
   id: string; client_request_id: string; receipt_number: string; receipt_date: string

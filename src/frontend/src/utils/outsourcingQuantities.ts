@@ -8,7 +8,12 @@ export function decimalUnits(value: unknown): bigint | null {
   return BigInt(whole) * 10000n + BigInt(fraction.padEnd(4, '0'))
 }
 
-function decimalText(value: bigint): string {
+export function isPositivePieceCount(value: string): boolean {
+  const units = decimalUnits(value)
+  return units !== null && units > 0n && units % 10000n === 0n
+}
+
+export function decimalText(value: bigint): string {
   return `${value / 10000n}.${String(value % 10000n).padStart(4, '0')}`
 }
 

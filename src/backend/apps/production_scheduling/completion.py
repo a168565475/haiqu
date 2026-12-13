@@ -146,7 +146,7 @@ def _sync_sales_order(*, task, sales_etag, request, reason):
 
 
 @transaction.atomic
-def complete_schedule(*, schedule_id, validated_data, request):
+def complete_schedule(*, schedule_id, validated_data, request, preview=False):
     current = _authorized_schedule(request, schedule_id)
 
     # 排产编辑、报工和成品入库也先锁排产/任务，锁后重新计算，避免提交旧进度。
@@ -169,6 +169,8 @@ def complete_schedule(*, schedule_id, validated_data, request):
     if set(progress) != required or any(progress[key].get("percentage") != 100 for key in required):
         raise Conflict({"detail": "四项进度全部达到100%后才能完成订单。", "progress": progress})
 
+    if preview:
+        return schedule, {"progress": progress, "production_task_status": ProductionTaskStatus.COMPLETED}
     before_task_status = task.status
     task = close_production_task(
         task=task, target_status=ProductionTaskStatus.COMPLETED, reason=validated_data["reason"],

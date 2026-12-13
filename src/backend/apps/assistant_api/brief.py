@@ -23,6 +23,7 @@ from apps.procurement.models import PurchaseScope
 from apps.procurement.tracking_permissions import VIEW_PERMISSION, accessible_tracking_task_ids, accessible_packaging_tracking_task_ids
 from apps.procurement.purchase_scope import PACKAGING_PERMISSION
 from apps.procurement.tracking_selectors import arrival_rows
+from apps.production_scheduling.selectors import accessible_production_schedules, schedules_with_context
 from apps.production_tasks.dashboard import LIMIT, active_plans, source_context, source_permissions
 from apps.production_tasks.selectors import accessible_production_tasks
 from apps.samples.selectors import accessible_sample_requests
@@ -55,26 +56,35 @@ def delivery_targets(tasks, end):
             yield task, batch.delivery_date, batch.line_number, batch.quantity, cumulative, products
 
 
-def task_summary(request, today, permissions, sources):
+def task_summary(request, today, permissions, sources, *, days=None, with_bottlenecks=False):
     tomorrow = today + timedelta(days=1)
     with source_context(request, sources['tasks']):
-        tasks = accessible_production_tasks(request, TASK).filter(archived_at=None).exclude(status__in=['COMPLETED', 'CANCELLED'])
+        visible_tasks = accessible_production_tasks(request, TASK).filter(archived_at=None)
+        tasks = visible_tasks.exclude(status__in=['COMPLETED', 'CANCELLED'])
     plans = None
     planned = finished = None
     if permissions['schedules']:
         with source_context(request, sources['schedules']):
-            plans = active_plans(request).filter(schedule__production_task__in=tasks)
-            planned = quantities(active_plans(request).filter(finished_inbound_date=today), 'unit_name_snapshot', 'planned_quantity')
+            visible_plans = active_plans(request).filter(schedule__production_task__in=visible_tasks)
+            scope = resource_ids(request, 'production_scheduling.view_productionschedule', 'WORKSHOP', include_legacy=False)
+            if scope is not None:
+                schedules = accessible_production_schedules(request).filter(record_status='ACTIVE', production_task__in=visible_tasks)
+                product_ids = [product.pk for schedule in schedules_with_context(schedules, request)
+                               for product in schedule.active_products]
+                visible_plans = visible_plans.filter(pk__in=product_ids)
+            plans = visible_plans.filter(schedule__production_task__in=tasks)
+            planned = quantities(visible_plans.filter(finished_inbound_date=today), 'unit_name_snapshot', 'planned_quantity')
     receipts = None
     if permissions['receipts']:
         with source_context(request, sources['receipts']):
-            receipts = record_queryset(request).filter(source_type='PRODUCTION_ORDER', status='CONFIRMED')
+            receipts = record_queryset(request).filter(source_type='PRODUCTION_ORDER', status='CONFIRMED',
+                production_task_product__production_task__in=visible_tasks)
             finished = quantities(receipts.filter(business_date=today), 'unit__unit_name', 'received_quantity')
     overview = {'in_production': tasks.filter(status='IN_PRODUCTION').count(),
         'planned_by_unit': planned, 'completed_by_unit': finished, 'completion_percent_by_unit': None}
     if planned is not None and finished is not None:
         overview['completion_percent_by_unit'] = {u: round(100 * finished.get(u, 0) / q, 1) for u, q in planned.items() if q}
-    end = today + timedelta(days=settings.ASSISTANT_DELIVERY_RISK_DAYS)
+    end = today + timedelta(days=settings.ASSISTANT_DELIVERY_RISK_DAYS if days is None else days)
     risks, overdue, due_today, tomorrow_due = [], set(), set(), set()
     counts = {}
     if receipts is not None:
@@ -113,6 +123,14 @@ def task_summary(request, today, permissions, sources):
                 'href': f'/production-tasks/{task.pk}'}
             if settings.ASSISTANT_SHOW_CUSTOMER_NAME and task.customer_account_id:
                 item['customer_name'] = task.customer_account.short_name or task.customer_account.account_name
+            if with_bottlenecks:
+                item['bottlenecks'] = []
+                if plans is not None and scheduled < required:
+                    item['bottlenecks'].append({'stage': '排产', 'missing': required - scheduled,
+                                                'unit': unit, 'basis': '截至交期的可见排产量不足'})
+                if due <= today:
+                    item['bottlenecks'].append({'stage': '成品入库', 'missing': required - done,
+                                                'unit': unit, 'basis': '截至今日的已确认成品入库量不足'})
             risks.append(item)
     risks.sort(key=lambda row: (row['delivery_date'], row['task_number'], row['batch'] or 0))
     overview['due_today'] = len(due_today)
@@ -123,7 +141,7 @@ def task_summary(request, today, permissions, sources):
         planned_start_date=tomorrow).order_by('task_number').values_list('task_number', flat=True))}, sorted(notes)
 
 
-def material_shortages(request, source, notes, expected_by_line):
+def material_shortages(request, source, notes, expected_by_line, *, limit=LIMIT):
     code = 'material_issues.view_materialissue'
     if not has_permission(request, code) or resource_ids(request, code, 'WORKSHOP') is not None:
         raise PermissionDenied('整单缺料汇总需要整单领料数据范围。')
@@ -151,7 +169,7 @@ def material_shortages(request, source, notes, expected_by_line):
                              'requirement_id': str(key), 'expected_arrival_dates': sorted({
                                  day for pk in bom_lines for day in expected_by_line.get((str(task.pk), str(pk)), [])}) or None})
     return {'total_lines': len(gaps), 'affected_tasks': len({r['task_number'] for r in gaps}),
-            'items': gaps[:LIMIT], 'truncated': len(gaps) > LIMIT}
+            'items': gaps[:limit], 'truncated': limit is not None and len(gaps) > limit}
 
 
 def arrivals(request, today, expected_by_line):
@@ -182,9 +200,10 @@ def arrivals(request, today, expected_by_line):
     return result
 
 
-def outsourced(request, today):
+def outsourced(request, today, *, classify=False):
     result = {'outside': 0, 'overdue': 0, 'due_today': 0, 'partial': 0}
     candidates = []
+    due_groups = {}
     for index, orders in enumerate(unified_order_sources(request, {})):
         orders = orders.filter(status__in=['PROCESSING', 'PARTIAL_RETURN'])
         if index == 2:
@@ -197,8 +216,14 @@ def outsourced(request, today):
         if index == 0:
             orders = orders.filter(unified_access='REGULAR')
         field = 'delivery_date' if index == 0 else 'expected_return_date'
-        result['overdue'] += orders.filter(**{field+'__lt': today}).distinct().count()
-        result['due_today'] += orders.filter(**{field: today}).distinct().count()
+        for group, lookup in [('overdue', field+'__lt'), ('due_today', field)]:
+            matches = orders.filter(**{lookup: today})
+            if classify:
+                ids = {(kind, str(pk)) for kind, pk in matches.values_list('record_type', 'pk')}
+                due_groups.update(dict.fromkeys(ids, group))
+                result[group] += len(ids)
+            else:
+                result[group] += matches.distinct().count()
     factories, crafts = defaultdict(int), defaultdict(int)
     result['orders'] = []
     for row in unified_order_rows(request, candidates, {}):
@@ -209,10 +234,12 @@ def outsourced(request, today):
             'status': row['status_display'], 'due': row['delivery_date'], 'factories': row['factory_names'],
             'craft': row['craft']['name'], 'color': row['product'].get('color_name') if row['product_count'] == 1 else None,
             'dispatched': row['dispatched_quantities'], 'returned': row['returned_quantities']})
+        if classify:
+            result['orders'][-1]['due_group'] = due_groups.get((row['record_type'], str(row['id'])))
     return {**result, 'by_factory': dict(factories), 'by_craft': dict(crafts)}
 
 
-def workforce(request, today, permissions, notes):
+def workforce(request, today, permissions, notes, *, include_people=False):
     data = {}
     reported = None
     allowed = allowed_workshop_ids(request, for_work_reports=True, permission=REPORT)
@@ -230,6 +257,8 @@ def workforce(request, today, permissions, notes):
     month = today.strftime('%Y-%m')
     corp_id, period = attendance.period_for(month)
     data.update(present=None, late=None, absent=None, present_without_report=None, reported_with_zero_punches=None)
+    if include_people:
+        data['present_employees'] = None
     if not period or not period.active_run_id:
         notes.append('人员与报工：本月尚无已同步的考勤快照。')
         return data
@@ -261,6 +290,8 @@ def workforce(request, today, permissions, notes):
     data.update(present=len(present), late=len(late), absent=len(absent),
         present_without_report=sorted(names[pk] for pk in present - reported) if reported is not None else None,
         reported_with_zero_punches=sorted(names[pk] for pk in (zero - present) & reported) if reported is not None else None)
+    if include_people and response['data']:
+        data['present_employees'] = [{'id': pk, 'name': names[pk]} for pk in sorted(present, key=lambda pk: (names[pk], pk))]
     cutoff = settings.ASSISTANT_BRIEF_TIMES['unreported_after']
     if cutoff:
         data['report_cutoff_reached'] = timezone.localtime().time() >= time.fromisoformat(cutoff)

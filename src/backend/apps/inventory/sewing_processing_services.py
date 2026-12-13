@@ -78,7 +78,7 @@ def _whole(value, label):
     return int(number)
 
 
-def sewing_component_limits(product_line, *, as_of=None, exclude_tube_order_id=None):
+def sewing_component_limits(product_line, *, as_of=None, exclude_tube_order_id=None, proposed_scheme=None):
     if not isinstance(product_line, ProductionTaskProduct):
         product_line = ProductionTaskProduct.objects.get(pk=product_line)
     as_of = as_of or timezone.localdate()
@@ -99,6 +99,8 @@ def sewing_component_limits(product_line, *, as_of=None, exclude_tube_order_id=N
     for line in component_lines:
         components[str(line.component_identity)].append(line)
     approved = list(_sewing_schemes(product_line.pk).filter(status='APPROVED').order_by('pk'))
+    if proposed_scheme is not None:
+        approved.append(proposed_scheme)
     schemes = [scheme for scheme in approved if scheme.effective_from and scheme.effective_from <= as_of
                and (scheme.effective_to is None or scheme.effective_to >= as_of)]
     active = list(WageSchemeLine.objects.filter(scheme__in=schemes, status='ACTIVE')
@@ -199,9 +201,12 @@ def sewing_component_limits(product_line, *, as_of=None, exclude_tube_order_id=N
     return dict(product_line_id=str(product_line.pk), as_of=str(as_of), revision=revision, components=result)
 
 
-def _basis_dates(product_line_id):
+def _basis_dates(product_line_id, proposed_scheme=None):
     today, dates = timezone.localdate(), {timezone.localdate()}
-    for start, end in _sewing_schemes(product_line_id).filter(status='APPROVED').values_list('effective_from', 'effective_to'):
+    periods = list(_sewing_schemes(product_line_id).filter(status='APPROVED').values_list('effective_from', 'effective_to'))
+    if proposed_scheme is not None:
+        periods.append((proposed_scheme.effective_from, proposed_scheme.effective_to))
+    for start, end in periods:
         if start and start > today:
             dates.add(start)
         if end and today <= end < date.max:
@@ -209,13 +214,13 @@ def _basis_dates(product_line_id):
     return sorted(dates)
 
 
-def assert_sewing_reports_cover_usage(product_line_id):
+def assert_sewing_reports_cover_usage(product_line_id, *, proposed_scheme=None):
     """仅已有直发或预留时保护总占用，不给旧车缝入库新增报工前置条件。"""
     protected = {key: row['received'] + row['dispatched'] + row['reserved'] - row['plan_dispatched']
                  for key, row in sewing_output_usage(product_line_id).items()
                  if row['dispatched'] > row['plan_dispatched'] or row['reserved']}
-    for as_of in _basis_dates(product_line_id) if protected else []:
-        context = sewing_component_limits(product_line_id, as_of=as_of)
+    for as_of in _basis_dates(product_line_id, proposed_scheme) if protected else []:
+        context = sewing_component_limits(product_line_id, as_of=as_of, proposed_scheme=proposed_scheme)
         for key, used in protected.items():
             row = context['components'].get(key)
             if not row or not row['basis_ready'] or row['allowance']['reported_minimum'] < used:

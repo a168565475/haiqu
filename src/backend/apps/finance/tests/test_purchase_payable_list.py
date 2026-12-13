@@ -45,7 +45,8 @@ class PurchasePayableListTests(APITestCase):
             cls.payables.append(payable)
             for row, material in enumerate(("管材", "铆钉")):
                 purchase_line = PurchaseOrderLine.objects.create(purchase_order=order, line_number=index * 2 + row + 1,
-                    quantity_parse_status="READY")
+                    section_type_snapshot="ACCESSORY" if row else "PROFILE",
+                    section_title_snapshot="五金件" if row else "管材类", quantity_parse_status="READY")
                 inbound_line = MaterialInboundLine.objects.create(inbound=inbound, purchase_order_line=purchase_line,
                     zone=zone, received_quantity=100, return_quantity=5, accepted_quantity=95,
                     received_weight_kg=100, return_weight_kg=5, accepted_weight_kg=95, purchased_quantity_snapshot=100)
@@ -131,11 +132,37 @@ class PurchasePayableListTests(APITestCase):
         response = self.client.get(ROOT + "lines/", {"inbound_date_from": "2026-12-01", "inbound_date_to": "2026-11-01"}, HTTP_HOST="localhost")
         self.assertEqual(response.status_code, 400)
 
+    def test_review_filter_and_badges_count_filtered_lines_across_pages(self):
+        self.payables[1].status = "WAITING_PAYMENT"
+        self.payables[1].save(update_fields=["status"])
+
+        pending = self.get_lines(status="WAITING_REVIEW", material_section="HARDWARE", page_size=1)
+        self.assertEqual(pending["meta"]["total"], 1)
+        self.assertEqual(pending["data"][0]["payable_id"], str(self.payables[0].pk))
+        self.assertEqual(pending["status_counts"], {
+            "WAITING_PRICE": 1, "WAITING_FINANCE_CONFIRM": 0, "WAITING_PAYMENT": 1, "VOID": 0,
+        })
+        self.assertEqual(self.get_lines(payable_id=str(self.payables[1].pk))["meta"]["total"], 2)
+
+        self.payables[1].status = "WAITING_FINANCE_CONFIRM"
+        self.payables[1].save(update_fields=["status"])
+        self.assertEqual(self.get_lines(status="WAITING_REVIEW")["meta"]["total"], 4)
+
+    def test_material_section_is_applied_before_pagination_and_combines_with_search(self):
+        for page in (1, 2):
+            result = self.get_lines(material_section="HARDWARE", page_size=1, page=page)
+            self.assertEqual(result["meta"]["total"], 2)
+            self.assertEqual([row["part_name"] for row in result["data"]], ["铆钉"])
+        self.assertEqual(self.get_lines(material_section="TUBE", q="铆钉")["meta"]["total"], 0)
+        invalid = self.client.get(ROOT + "lines/", {"material_section": "A"}, HTTP_HOST="localhost")
+        self.assertEqual(invalid.status_code, 400)
+
     def test_supplier_options_cover_all_pages_without_duplicates(self):
         response = self.client.get(ROOT + "filter-options/", HTTP_HOST="localhost")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertCountEqual([item["id"] for item in response.json()["data"]["suppliers"]],
             [str(item.supplier_id) for item in self.payables])
+        self.assertIn({"key": "PLASTIC", "label": "塑料件"}, response.json()["data"]["material_sections"])
 
     def test_read_actions_require_finance_permission(self):
         self.user.user_permissions.clear()

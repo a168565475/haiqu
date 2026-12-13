@@ -210,6 +210,9 @@ def plan_detail_data(order, data, request):
                 'component_source_materials': frozen_component_source_materials(line.snapshot),
                 **(receipt_price_data(line) if data['part_flow'] else {}),
                 'received_quantity': str(line.received_quantity), 'zone_id': str(line.zone_id), 'zone_name': line.zone.zone_name} for line in receipt_lines]})
+    if request is not None:
+        from .quality_sources import attach_quality_statuses
+        attach_quality_statuses(data['receipt_records'], 'PLAN')
     if data['part_flow']:
         data['plan_summary'].update(receipt_amount_summary(all_receipt_lines))
         for line in data['lines']:

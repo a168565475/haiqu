@@ -106,6 +106,33 @@ class PurchaseGroupApiTests(APITestCase):
             self.assertEqual(result.status_code, 200, result.data)
         return response
 
+    def extra_set_component(self, name, *, tape=False):
+        from apps.material_catalog.models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog
+        from apps.material_catalog.snapshots import build_material_snapshot
+        from ..group_services import save_bom_group_line
+        from ..services import _source_line
+
+        if tape:
+            catalog = MaterialCatalog.objects.create(category_key="AUXILIARY", template_key="TAPE", name=name)
+            unit, _ = ProductionUnit.objects.get_or_create(unit_name="米", catalog_owner=None, defaults={"unit_code": "QA-M"})
+            MaterialAllowedUnit.objects.create(catalog=catalog, scope="BASE", unit=unit)
+            MaterialAttributeValue.objects.create(catalog=catalog, scope="BASE", field_key="width", value="20")
+            selected = build_material_snapshot(catalog=catalog, scope="BASE", processing_state="RAW",
+                attributes={"width": "20"}, unit_id=unit.pk, required_fields=["width"])
+            section = self.bom.sections.create(line_number=2, section_type=BomSectionType.FABRIC, title="辅料类")
+            line = section.lines.create(line_number=1, part_name=name, material_catalog=catalog,
+                material_selection_snapshot=selected, unit="米", total_purchase_quantity="1600")
+        else:
+            line = BomLine.objects.get(pk=self.bom_line.pk)
+            line.pk = uuid4()
+            line.part_name = name
+            line.line_number = line.section.lines.count() + 1
+            line.save(force_insert=True)
+        group = PurchaseGroup.objects.get(pk=self.group_id)
+        source = _source_line(self.bom, line.section, line, self.product_line)
+        save_bom_group_line(group, group.lines.count() + 1, source)
+        return str(group.lines.get(source_bom_line_id_snapshot=line.pk).pk)
+
     def test_empty_group_and_idempotent_create_keep_snapshot(self):
         data = self.detail().data["data"]
         self.assertEqual(data["progress"]["status"], "PENDING")

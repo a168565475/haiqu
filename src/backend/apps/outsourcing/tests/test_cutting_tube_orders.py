@@ -27,10 +27,7 @@ from ..models import (OutsourcingFactoryCraft, OutsourcingOrder, OutsourcingOrde
 BASE = '/api/v1/tube-outsourcing-orders/'
 
 
-@override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True,
-    PUBLIC_STOCK_ISSUES_ENABLED=True, MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False,
-    ACCESS_RESOURCE_SCOPES_ENABLED=False)
-class CuttingTubeOrdersTests(sewing_fixture.SewingProcessingFixture, TestCase):
+class CuttingTubeFixture(sewing_fixture.SewingProcessingFixture):
     def setUp(self):
         super().setUp()
         self.client = APIClient()
@@ -84,6 +81,41 @@ class CuttingTubeOrdersTests(sewing_fixture.SewingProcessingFixture, TestCase):
             actor_employee=self.employee, production_task=self.task, product_line=self.product_line,
             bom_line=self.parts[0]).balance
 
+
+class CuttingFinalReceiptFixture(CuttingTubeFixture):
+    def setUp(self):
+        super().setUp()
+        self.report()
+
+    def dispatched(self, source='SEWING', quantity='20'):
+        if source == 'PUBLIC_CUTTING':
+            self.stock(int(quantity))
+        order = self.create(self.payload(source, quantity)).data['data']
+        return self.act(order, 'dispatch').data['data']
+
+    def receipt_payload(self, order, quantity='18', reason='少回2套'):
+        return {'client_request_id': str(uuid.uuid4()), 'receipt_date': str(timezone.localdate()),
+            'warehouse_id': str(self.semi_zone.warehouse_id) if quantity not in ('', '0', None) else None,
+            'lines': [{'order_line_id': row['id'], 'received_quantity': quantity,
+                'shortage_reason': reason, 'zone_id': str(self.semi_zone.pk)} for row in order['lines']]}
+
+    def receive_final(self, order, payload=None, *, expected=201, client=None, etag=None):
+        response = (client or self.client).post(BASE + f"{order['id']}/confirm-receipt/",
+            payload or self.receipt_payload(order), format='json', HTTP_HOST='localhost',
+            HTTP_IF_MATCH=etag if etag is not None else order['etag'])
+        self.assertEqual(response.status_code, expected, response.data)
+        return response
+
+    def preview(self, order, *, client=None, expected=200):
+        response = (client or self.client).get(BASE + f"{order['id']}/receipt-preview/", HTTP_HOST='localhost')
+        self.assertEqual(response.status_code, expected, response.data)
+        return response.data['data'] if expected == 200 else response
+
+
+@override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True,
+    PUBLIC_STOCK_ISSUES_ENABLED=True, MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False,
+    ACCESS_RESOURCE_SCOPES_ENABLED=False)
+class CuttingTubeOrdersTests(CuttingTubeFixture, TestCase):
     @override_settings(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True,
                        SALES_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
     def test_warehouse_dispatch_permission_reads_and_confirms_both_cutting_sources(self):
@@ -110,7 +142,8 @@ class CuttingTubeOrdersTests(sewing_fixture.SewingProcessingFixture, TestCase):
         response = self.client.get(BASE + 'options/', {'category': 'cutting'})
         self.assertEqual(response.status_code, 200, response.data)
         data = response.data['data']
-        self.assertEqual({row['value'] for row in data['source_kinds']}, {'SEWING', 'PUBLIC_CUTTING'})
+        self.assertEqual({row['value'] for row in data['source_kinds']},
+                         {'CUTTING', 'PUBLIC_PIECE', 'PUBLIC_PART', 'SEWING', 'PUBLIC_CUTTING'})
         self.assertEqual({row['outsourcing_code'] for row in data['crafts']},
                          {'SCREEN_PRINTING', 'EMBROIDERY', 'CUTTING', 'SEWING'})
         self.assertEqual(self.client.get(BASE + 'source-context/', {'schedule_product_id': str(self.schedule_product.pk),

@@ -2,7 +2,8 @@
 from collections import defaultdict
 from decimal import Decimal
 
-from django.db.models import Sum
+from django.db.models import DecimalField, OuterRef, Subquery, Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -77,14 +78,21 @@ def printed_pieces_for_sewing(product_line_id):
     if not lines:
         return {}
     from .models import TubePlanReceiptLine
+    from .quality_models import OutsourcingQualityLine
+    from .quality_schema import quality_schema_ready
+    quantity = 'received_quantity'
+    if quality_schema_ready():
+        checked = OutsourcingQualityLine.objects.filter(receipt__source_kind='PLAN', receipt__status='CHECKED',
+            receipt__source_id=OuterRef('receipt_id'), source_line_id=OuterRef('pk')).order_by()
+        quantity = Coalesce(Subquery(checked.values('accepted_quantity')[:1]), 'received_quantity', output_field=DecimalField())
     received = dict(TubePlanReceiptLine.objects.filter(order_line_id__in=[line['pk'] for line in lines],
-        receipt__voided_at__isnull=True).values('order_line_id').annotate(total=Sum('received_quantity'))
+        receipt__voided_at__isnull=True).values('order_line_id').annotate(total=Sum(quantity))
         .values_list('order_line_id', 'total'))
     sent = dict(TubeOutsourcingInput.objects.filter(order__product_line_id=product_line_id,
         order__status__in=['PROCESSING', 'COMPLETED'], source_kind='PUBLIC_PIECE', snapshot__screen_print_required=True)
         .values('component_identity').annotate(total=Sum('quantity')).values_list('component_identity', 'total'))
     return {str(line['component_identity']): (
-        line['snapshot']['public_output_identity'], max(received.get(line['pk'], 0) - sent.get(line['component_identity'], 0), 0)
+        line['snapshot']['public_output_identity'], max(int(received.get(line['pk'], 0)) - sent.get(line['component_identity'], 0), 0)
     ) for line in lines}
 
 

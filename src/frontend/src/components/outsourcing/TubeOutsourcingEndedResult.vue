@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { receiptQualitySuffix } from '@/utils/unifiedOutsourcingDisplay'
 import { compactDecimal } from '@/utils/compactDecimal'
 import { computed, ref } from 'vue'
 import { Document, Refresh } from '@element-plus/icons-vue'
@@ -31,12 +32,14 @@ const info = computed<[string, string | null | undefined][]>(() => [
   ['产品名称', props.order.product_name], ['品号', props.order.product_number], ['货号', props.order.item_number],
   [cutting.value ? '外发工艺' : '订单颜色', cutting.value ? props.order.craft_name : props.order.color], ['建单日期', dateText(props.order.created_at)], ['建单人', props.order.created_by_name],
 ])
+const receiptNumber = computed(() => props.receipt
+  ? props.receipt.receipt_number + receiptQualitySuffix(props.receipt.quality_status) : undefined)
 const meta = computed<[string, string | null | undefined][]>(() => [
   ['实际发出日', props.order.actual_dispatch_date], ['发出经办人', props.order.dispatched_by_name], ['发出来源位置', sourcePosition.value], ['入库状态', receivedAny.value === null ? '待核对' : receivedAny.value ? receivedStage.value : '未新增库存'],
-  ['收货日期', props.receipt?.receipt_date], ['入库经办人', props.receipt?.actor_name], ['入库仓库', warehouse.value], ['入库凭证号', props.receipt?.receipt_number],
+  ['收货日期', props.receipt?.receipt_date], ['入库经办人', props.receipt?.actor_name], ['入库仓库', warehouse.value], ['入库凭证号', receiptNumber.value],
 ])
 const receiptInfo = computed<[string, string | null | undefined][]>(() => [
-  ['入库凭证号', props.receipt?.receipt_number], ['外发单号', props.receipt?.order_number], ['生产任务单', props.order.task_number], ['材料来源', sourceLabels[props.order.source_kind]],
+  ['入库凭证号', receiptNumber.value], ['外发单号', props.receipt?.order_number], ['生产任务单', props.order.task_number], ['材料来源', sourceLabels[props.order.source_kind]],
   ['收货日期', props.receipt?.receipt_date], ['确认时间', dateTime(props.receipt?.confirmed_at)], ['入库经办人', props.receipt?.actor_name], ['入库仓库', receivedAny.value ? warehouse.value : '无实收，无需仓库'],
 ])
 const columns = computed(() => {

@@ -275,7 +275,7 @@ def submit_application(*, data, uploaded_file, request, sample_id=None):
 
 
 @transaction.atomic
-def review_application(*, sample_id, data, request):
+def review_application(*, sample_id, data, request, preview=False):
     sample = SampleRequest.objects.select_for_update().get(pk=sample_id)
     actor = getattr(request, 'employee', None)
     if not actor or not request.user.has_perm('samples.review_sample_application'):
@@ -286,6 +286,8 @@ def review_application(*, sample_id, data, request):
     before = model_snapshot(sample, SAMPLE_FIELDS)
     sample.status = SampleRequestStatus.PENDING_COMPLETION if data['decision'] == 'approve' else SampleRequestStatus.APPLICATION_RETURNED
     sample.director_note = data['note'].strip()
+    if preview:
+        return sample
     sample.save(update_fields=['status', 'director_note', 'updated_at'])
     _write_sample_records(sample_request=sample, action='DIRECTOR_APPROVED' if data['decision'] == 'approve' else 'DIRECTOR_RETURNED', actor_employee=actor, request=request, before_data=before, note=sample.director_note)
     return sample

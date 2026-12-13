@@ -37,7 +37,7 @@ def scope_kind(code):
         return 'WORKSHOP'
     if code.startswith('workshop_reporting.') and '.view_all_' not in code:
         return 'WORKSHOP'
-    if code.startswith('outsourcing.') and 'outsourcingorder' in code:
+    if code.startswith('outsourcing.') and ('outsourcingorder' in code or code.endswith('_outsourcingqualityreceipt')):
         return 'CRAFT'
     if code.startswith('material_issues.') and 'metalprocessing' in code and code not in {
         'material_issues.register_metalprocessingcompletion',

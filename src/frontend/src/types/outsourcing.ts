@@ -1,3 +1,4 @@
+import type { OutsourcingQualityStatus } from './outsourcingQuality'
 import type { PageMeta } from './referenceData'
 
 export type FactoryStatus = 'ACTIVE' | 'DISABLED'
@@ -278,6 +279,7 @@ export interface OutsourcingOrderDetail {
     }>
   }
   returns: Array<{
+    quality_status?: OutsourcingQualityStatus
     id: string
     return_number: string
     factory_id: string | null

@@ -56,7 +56,7 @@ const routeNames = ['home', 'suppliers', 'manager-workbench', 'sales-workbench',
   'workshop-material-tracking', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'warehouse-outsourcing', 'material-issues', 'material-returns', 'material-returns', 'semi-receipt-records', 'wage-schemes', 'work-report-days', 'workshop-daily-report', 'finished-goods-inventory',
   'workshop-semi-receipt-records', 'workshop-finished-receipt-records',
   'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-receipt-records', 'material-outbound-records',
-  'material-inventory', 'material-transfers', 'consumable-management', 'material-inbound-records', 'material-inbound-details', 'employee-list', 'wecom-attendance', 'work-journals', 'finance-accounts', 'finance-subjects', 'finance-statements', 'finance-purchase-payables', 'finance-receipts', ...settingsEntries.map(([name]) => name),
+  'material-inventory', 'material-transfers', 'consumable-management', 'material-inbound-records', 'material-inbound-details', 'employee-list', 'wecom-attendance', 'work-journals', 'finance-accounts', 'finance-subjects', 'finance-statements', 'finance-purchase-payables', 'finance-receipts', 'finance-outsource-payables', 'finance-supplier-ledger', 'finance-supplier-payments', ...settingsEntries.map(([name]) => name),
   ...boardEntries.map(([name]) => name)]
 let wrapper: VueWrapper
 
@@ -131,14 +131,24 @@ describe('全局悬停侧栏', () => {
     }
   })
 
-  it('普通浮层标题复用主菜单图标，车间和仓库直接显示分组', async () => {
+  it('普通浮层标题复用主菜单图标，车间、仓库和财务直接显示分组', async () => {
     await setup()
-    for (const key of sidebarIconKeys.slice(0, 11)) {
-      const entry = wrapper.get(`[data-menu-key="${key}"]`)
+    for (const entry of wrapper.findAll('button.app-sidebar__menu-item')) {
+      const key = entry.attributes('data-menu-key')
       await entry.trigger('mouseenter')
       await advance(100)
       expect(panel().attributes('data-flyout-menu-key')).toBe(key)
       const heading = panel().find('.app-sidebar__flyout-heading')
+      if (key === 'finance-management') {
+        expect(heading.exists()).toBe(false)
+        expect(panel().classes()).toContain('app-sidebar__flyout--grouped')
+        expect(sectionLabels()).toEqual([
+          ['基础资料', ['公司账户信息', '会计科目']],
+          ['应收与收款', ['应收对账单', '收款确认']],
+          ['应付与付款', ['采购应付', '外发应付', '供应商往来明细', '供应商付款']],
+        ])
+        continue
+      }
       if (key === 'workshop-management' || key === 'warehouse-management') {
         expect(heading.exists()).toBe(false)
         expect(panel().findAll('.app-sidebar__section-heading')).toHaveLength(4)

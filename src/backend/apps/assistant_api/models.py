@@ -52,3 +52,23 @@ class AssistantToken(models.Model):
             'issued_at': timezone.now(), 'can_act': can_act,
         })
         return secret
+
+
+class SampleFollowUp(models.Model):
+    sample = models.OneToOneField('samples.SampleRequest', on_delete=models.CASCADE, related_name='muse_follow_up')
+    source_updated_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=0)
+    assignee = models.ForeignKey('organizations.Employee', null=True, on_delete=models.SET_NULL, related_name='+')
+    acknowledged_by = models.ForeignKey('organizations.Employee', null=True, on_delete=models.SET_NULL, related_name='+')
+    acknowledged_at = models.DateTimeField(null=True)
+    remind_at = models.DateTimeField(null=True)
+
+
+class ActionReceipt(models.Model):
+    actor = models.ForeignKey('organizations.Employee', on_delete=models.CASCADE)
+    key = models.CharField(max_length=128)
+    confirmation_hash = models.CharField(max_length=64)
+    receipt = models.JSONField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['actor', 'key'], name='muse_actor_action_key_unique')]

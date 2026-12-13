@@ -1,7 +1,7 @@
 export interface MenuItem {
   key: string
   label: string
-  to?: { name: string }
+  to?: { name: string; query?: Record<string, string> }
   openInNewTab?: boolean
   permission?: string
   anyPermissions?: string[]
@@ -13,6 +13,11 @@ export interface MenuItem {
 
 function menuSection(section: string, items: MenuItem[]): MenuItem[] {
   return items.map(item => ({ ...item, section }))
+}
+
+export const qualitySourcePermissions = {
+  PURCHASE: ['inventory.receive_material', 'inventory.quality_confirm_material', 'inventory.view_material_receipt'],
+  OUTSOURCING: ['outsourcing.view_outsourcingqualityreceipt', 'outsourcing.confirm_outsourcingqualityreceipt'],
 }
 
 export const sidebarMenuItems: MenuItem[] = [
@@ -140,7 +145,7 @@ export const sidebarMenuItems: MenuItem[] = [
       ]),
       ...menuSection('采购收货', [
         { key: 'purchase-inbounds', label: '采购入库', to: { name: 'purchase-inbounds' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material'] },
-        { key: 'purchase-receipt-records', label: '品质检验', to: { name: 'purchase-receipt-records' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material', 'inventory.view_material_receipt'] },
+        { key: 'purchase-receipt-records', label: '品质检验', to: { name: 'purchase-receipt-records' }, anyPermissions: [...qualitySourcePermissions.PURCHASE, ...qualitySourcePermissions.OUTSOURCING] },
         { key: 'purchase-returns', label: '退货明细', to: { name: 'purchase-returns' }, anyPermissions: ['inventory.receive_material', 'inventory.quality_confirm_material'] },
       ]),
       ...menuSection('车间与委外', [
@@ -155,11 +160,20 @@ export const sidebarMenuItems: MenuItem[] = [
     key: 'finance-management',
     label: '财务',
     children: [
-      { key: 'finance-accounts', label: '公司账户信息', to: { name: 'finance-accounts' }, permission: 'finance.view_financeaccount' },
-      { key: 'finance-subjects', label: '会计科目', to: { name: 'finance-subjects' }, permission: 'finance.view_accountingsubject' },
-      { key: 'finance-statements', label: '应收对账单', to: { name: 'finance-statements' }, permission: 'finance.view_receivablestatement' },
-      { key: 'finance-purchase-payables', label: '采购应付', to: { name: 'finance-purchase-payables' }, permission: 'finance.view_purchasepayable' },
-      { key: 'finance-receipts', label: '收款确认', to: { name: 'finance-receipts' }, permission: 'finance.view_receipt' },
+      ...menuSection('基础资料', [
+        { key: 'finance-accounts', label: '公司账户信息', to: { name: 'finance-accounts' }, permission: 'finance.view_financeaccount' },
+        { key: 'finance-subjects', label: '会计科目', to: { name: 'finance-subjects' }, permission: 'finance.view_accountingsubject' },
+      ]),
+      ...menuSection('应收与收款', [
+        { key: 'finance-statements', label: '应收对账单', to: { name: 'finance-statements' }, permission: 'finance.view_receivablestatement' },
+        { key: 'finance-receipts', label: '收款确认', to: { name: 'finance-receipts' }, permission: 'finance.view_receipt' },
+      ]),
+      ...menuSection('应付与付款', [
+        { key: 'finance-purchase-payables', label: '采购应付', to: { name: 'finance-purchase-payables' }, permission: 'finance.view_purchasepayable' },
+        { key: 'finance-outsource-payables', label: '外发应付', to: { name: 'finance-outsource-payables' }, permission: 'finance.view_outsourcepayable' },
+        { key: 'finance-supplier-ledger', label: '供应商往来明细', to: { name: 'finance-supplier-ledger', query: { view: 'monthly' } }, permission: 'finance.view_supplierledger' },
+        { key: 'finance-supplier-payments', label: '供应商付款', to: { name: 'finance-supplier-payments' }, permission: 'finance.view_supplierpayment' },
+      ]),
     ],
   },
   {

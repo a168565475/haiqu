@@ -498,6 +498,8 @@ def confirm_original_good_return(*, request, handoff_id, request_id, good_pieces
     OutsourcingReturnLine.objects.create(id=line_id, return_record=record, allocation_id=context["allocation_id"],
         returned_quantity=good_pieces, quality=MaterialStockQuality.AVAILABLE, **stock_link,
         snapshot=movement.snapshot)
+    from apps.outsourcing.quality_sources import record_regular_quality
+    record_regular_quality(record, kind='METAL_ORIGINAL')
     from .original_order_services import update_original_return_status
     update_original_return_status(order)
     _bump_original_order(order, actor, request, "DIRECT_GOOD_RETURN_CONFIRMED", before, notification_quantity=good_pieces)
@@ -1108,6 +1110,8 @@ def confirm_external_good_return(*, request, order_id, request_id, good_pieces, 
         )
         record.snapshot = {**record.snapshot, "semi_finished_balance_id": str(movement.balance_id)}
     record.save(update_fields=["snapshot", "public_stock_movement", "updated_at"])
+    from apps.outsourcing.quality_sources import record_rework_quality
+    record_rework_quality(record, product_line, line)
     order.returned_good_pieces += good_pieces
     if order.returned_good_pieces == order.handoff_pieces:
         order.status = MetalProcessingExternalOrderStatus.COMPLETED

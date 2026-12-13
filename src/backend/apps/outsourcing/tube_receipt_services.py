@@ -103,7 +103,8 @@ def confirm_tube_final_receipt(*, order_id, data, request):
             _fail(f'“{line.snapshot.get("part_name", "部位")}”少回{line.quantity - quantity}{output_unit(order.source_kind)}，必须填写差额原因。')
         row = TubeOutsourcingReceiptLine(order_line=line, dispatched_quantity=line.quantity,
             received_quantity=quantity, shortage_quantity=max(line.quantity - quantity, 0),
-            shortage_reason=reason, snapshot=_json({**line.snapshot,
+            shortage_reason=reason, snapshot=_json({**line.snapshot, 'price_unit': line.price_unit,
+                'unit_area_sqm': line.unit_area_sqm,
                 'unit_price': str(line.unit_price) if line.unit_price is not None else None}))
         require_saved_processing_materials(line)
         identity = validate_public_identity(line.snapshot['public_output_identity'])
@@ -154,6 +155,8 @@ def confirm_tube_final_receipt(*, order_id, data, request):
                     'shortage_reason': row.shortage_reason, 'public_identity': identity, 'remark': header.remark,
                     'factory_id': str(row.order_line.factory_id), 'factory_name': row.snapshot.get('factory_name', '')}))
         row.save(force_insert=True)
+    from .quality_sources import record_tube_quality
+    record_tube_quality(header, [row for row, _, _ in positive])
     # 完成状态仍使用原实发数量占订单/首次产出额度，缺额不会变成可补登记额度。
     order.status = 'COMPLETED'
     order.version += 1

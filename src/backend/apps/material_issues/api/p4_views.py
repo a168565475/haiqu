@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.outsourcing.selectors import accessible_outsourcing_orders
 from apps.outsourcing.models import OutsourcingOrder
+from apps.outsourcing.quality_sources import attach_quality_statuses
 from apps.outsourcing.warehouse_access import (
     ORIGINAL_HANDOFF_PERMISSION, REWORK_HANDOFF_PERMISSION, REWORK_RETURN_PERMISSION,
     RETURN_PERMISSION, WarehouseActionReadPermission,
@@ -73,6 +74,8 @@ class MetalProcessingOriginalHandoffViewSet(viewsets.GenericViewSet):
         else:
             lines = processing_lines(request)
         line = get_object_or_404(lines, pk=handoff.source.issue_line_id)
+        good_context = original_good_return_context(handoff, request)
+        attach_quality_statuses(good_context['good_returns'], 'REGULAR', 'METAL_ORIGINAL')
         return Response({"data": {
             "id": str(handoff.pk), "source_id": str(handoff.source_id),
             "original_order_id": str(handoff.original_order_id), "original_order_number": handoff.original_order.order_number,
@@ -82,7 +85,7 @@ class MetalProcessingOriginalHandoffViewSet(viewsets.GenericViewSet):
             "factory_id": str(handoff.factory_id), "factory_name": handoff.factory.name,
             "handoff_pieces": handoff.handoff_pieces, "handoff_date": handoff.handoff_date.isoformat(),
             **_handoff_return_state(handoff),
-            "good_return_context": original_good_return_context(handoff, request),
+            "good_return_context": good_context,
             "unsprayed_returns": [
                 unsprayed_return_result(row) | {
                     "completed_rework_pieces": sum(rework.completed_pieces for rework in row.reworks.all()),
@@ -256,6 +259,7 @@ class MetalProcessingExternalOrderViewSet(viewsets.GenericViewSet):
         queryset = self.get_queryset().select_related("source__issue_line__issue__production_task")
         order = get_object_or_404(queryset, pk=pk)
         result = _order_result(order, request)
+        attach_quality_statuses(result['good_returns'], 'METAL_REWORK')
         task = order.source.issue_line.issue.production_task
         result["production_task_number"] = task.task_number if task else ""
         return Response({"data": result})

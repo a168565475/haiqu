@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { receiptQualitySuffix } from '@/utils/unifiedOutsourcingDisplay'
 import { computed, ref, watch } from 'vue'
 import { groupPowderLines } from '@/utils/powderGroups'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
@@ -61,7 +62,7 @@ const records = computed(() => props.record.products.map(link => {
       attributes: { ...saved, ...line }, factory: saved?.factory_name || '—', source: [received?.warehouse_name, line.zone_name].filter(Boolean).join(' / ') }
   })
   return { id: link.record_id, planId: link.plan_id,
-    label, number: sent?.order_number || received?.receipt_number, lines }
+    label, number: sent?.order_number || received?.receipt_number, qualityStatus: received?.quality_status, lines }
 }))
 const powderTotals = computed(() => !tube.value ? [] : groupPowderLines(records.value.flatMap<(typeof records.value)[number]['lines'][number]>(r => r.lines),
   row => row.attributes || {}, row => row.source).map(lines => ({ ...lines[0]!, total: lines.reduce((n,l) => n + Number(l.quantity), 0) })))
@@ -104,7 +105,7 @@ function confirm() {
     <div v-if="tube && !editing && powderTotals.length" class="tube-detail-table-wrap"><table class="tube-detail-table"><thead><tr><th>管件</th><th>规格 / 壁厚 / 下料长</th><th>喷塑颜色</th><th>加工厂</th><th>来源 / 库区</th><th>合计支数</th></tr></thead><tbody><tr v-for="(r,i) in powderTotals" :key="i"><td>{{ r.name }}</td><td>{{ r.attributes?.powder_specification || r.attributes?.specification }} / {{ r.attributes?.thickness }} / {{ r.attributes?.cutting_length_mm }} mm</td><td>{{ r.attributes?.spray_color }}</td><td>{{ r.factory }}</td><td>{{ r.source }}</td><td>{{ r.total }}</td></tr></tbody></table></div>
     <SewingProductSelect v-if="!order.screen_print_pieces" v-model="selectedProduct" :products="products" label="凭证产品颜色" :disabled="busy" />
     <section v-for="table in recordTables" :key="table[0]!.id" :aria-label="order.screen_print_pieces ? '各色裁片明细' : table[0]!.label">
-      <h3 v-if="!order.screen_print_pieces">{{ table[0]!.number || '原凭证资料不可用' }}</h3>
+      <h3 v-if="!order.screen_print_pieces">{{ table[0]!.number || '原凭证资料不可用' }}{{ receiptQualitySuffix(table[0]!.qualityStatus) }}</h3>
       <template v-if="tube && dispatch && !batches.has(table[0]!.id)">
         <p v-if="batchErrors.has(table[0]!.id)" role="alert">管件明细读取失败：{{ batchErrors.get(table[0]!.id) }} <ElButton link @click="retry++">重新读取</ElButton></p>
         <p v-else role="status">正在读取原批次管件明细…</p>
@@ -120,7 +121,7 @@ function confirm() {
         <tbody v-for="r in table" :key="r.id">
           <tr v-if="order.screen_print_pieces && !r.lines.length"><td>{{ r.label }}</td><td colspan="5">原凭证资料不可用</td></tr>
           <tr v-for="l in r.lines" :key="l.id">
-            <template v-if="order.screen_print_pieces"><td>{{ r.label }}</td><td>{{ r.number || '—' }}</td></template>
+            <template v-if="order.screen_print_pieces"><td>{{ r.label }}</td><td>{{ r.number || '—' }}{{ receiptQualitySuffix(r.qualityStatus) }}</td></template>
             <td>{{ l.name }}</td>
             <template v-if="tube"><td>{{ l.attributes?.material || '—' }}</td><td>{{ l.attributes?.specification || '—' }}</td>
               <td>{{ tubeMaterialColumn(l.attributes || {}, 'shape') }}</td><td>{{ tubeMaterialColumn(l.attributes || {}, 'thickness') }}</td>

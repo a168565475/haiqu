@@ -87,6 +87,10 @@ INSTALLED_APPS = [
 ASSISTANT_DELIVERY_RISK_DAYS = int(os.getenv("ASSISTANT_DELIVERY_RISK_DAYS", "7"))
 ASSISTANT_SHOW_CUSTOMER_NAME = env_bool("ASSISTANT_SHOW_CUSTOMER_NAME")
 ASSISTANT_RATE = os.getenv("ASSISTANT_RATE", "60/min")
+# 厂长二、三期操作须显式开启，不影响原有的一期权限。
+ASSISTANT_FACTORY_WRITE_OPERATIONS = frozenset(
+    name.strip() for name in os.getenv("ASSISTANT_FACTORY_WRITE_OPERATIONS", "").split(",") if name.strip()
+)
 ASSISTANT_BRIEF_TIMES = {
     name: time.fromisoformat(os.environ[variable]).strftime("%H:%M") if os.getenv(variable) else None for name, variable in (
         ("morning", "ASSISTANT_BRIEF_MORNING"), ("evening", "ASSISTANT_BRIEF_EVENING"),

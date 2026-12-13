@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { receiptQualitySuffix } from '@/utils/unifiedOutsourcingDisplay'
 import ProtectedImage from '@/components/common/ProtectedImage.vue'
 import { compactDecimal } from '@/utils/compactDecimal'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -409,7 +410,7 @@ watch(() => [route.params.orderId, route.query?.view, warehouseWorkspace.value],
         <section class="detail-card order-record-card">
           <div class="detail-card-heading"><h2>回货记录</h2></div>
           <ElTable :data="returnRecordRows" border :empty-text="detail.status === 'CANCELLED' ? '外发单已作废，无加工厂回货记录' : '尚无加工厂回货记录'">
-            <ElTableColumn prop="return_number" label="回货单号" min-width="167" />
+            <ElTableColumn prop="return_number" label="回货单号" min-width="167"><template #default="{ row }">{{ row.return_number }}{{ receiptQualitySuffix(row.quality_status) }}</template></ElTableColumn>
             <ElTableColumn prop="factory_name" label="加工厂" min-width="132" />
             <ElTableColumn prop="return_date" label="回货日期" width="138" />
             <ElTableColumn label="部位" min-width="150"><template #default="{ row }"><BomAttributesTooltip :fields="row.bom_attributes" :hide-keys="tooltipKeys">{{ row.component || '—' }}</BomAttributesTooltip></template></ElTableColumn>

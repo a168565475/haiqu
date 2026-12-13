@@ -4,6 +4,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from ..models import OutsourcingFactory, OutsourcingOrder, PaymentCycle
+from ..quality_sources import attach_quality_statuses
 
 
 def _dispatched_revocation_blocker(order):
@@ -573,7 +574,7 @@ class OutsourcingOrderDetailSerializer(serializers.Serializer):
                 if dispatch
                 else None
             ),
-            "returns": returns,
+            "returns": attach_quality_statuses(returns, 'REGULAR', 'METAL_ORIGINAL') if request else returns,
             "completed_at": instance.completed_at,
             "can_return_raw": bool(not direct_handoff and request and instance.status in {"PROCESSING", "PARTIAL_RETURN"} and can_order(request, "outsourcing.return_raw_outsourcingorder", instance)),
             "can_reconcile": bool(not direct_handoff and request and instance.status in {"PROCESSING", "PARTIAL_RETURN"} and can_order(request, "outsourcing.reconcile_outsourcingorder", instance)),

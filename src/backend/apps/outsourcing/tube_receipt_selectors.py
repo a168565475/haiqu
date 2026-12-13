@@ -11,6 +11,7 @@ from apps.inventory.models import PublicStockMovement, WarehouseZone
 from apps.inventory.public_stock_identity import validate_public_identity
 
 from .models import TubeOutsourcingAction, TubeOutsourcingReceipt
+from .quality_sources import quality_statuses
 from .tube_prices import line_price_data, planned_amount
 from .tube_kinds import CUTTING_SOURCES, CUTTING_CRAFT_CODES, CUTTING_FIELDS, DIRECT_SOURCES, output_unit, source_category
 from .tube_selectors import (RETURN_PERMISSION, SOURCE_LABELS, VIEW_PERMISSION, product_summary,
@@ -119,7 +120,9 @@ def receipt_data(receipt, *, created=False):
             'shortage_reason': row.shortage_reason, 'zone_id': str(row.zone_id) if row.zone_id else None,
             'zone_name': saved.get('zone_name', ''),
             'stock_movement_id': str(row.stock_movement_id) if row.stock_movement_id else None})
+    quality = quality_statuses('TUBE', [receipt.pk]).get(str(receipt.pk))
     return {'id': str(receipt.pk), 'receipt_number': receipt.receipt_number, 'order_id': str(receipt.order_id),
+        **({'quality_status': quality} if quality else {}),
         'order_number': header.get('order_number', receipt.order.order_number), 'status': 'COMPLETED',
         'source_kind': receipt.order.source_kind, 'source_label': SOURCE_LABELS[receipt.order.source_kind],
         'category': source_category(receipt.order.source_kind), 'output_unit': output_unit(receipt.order.source_kind),

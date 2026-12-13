@@ -35,7 +35,10 @@ class ProcessingFixture(MaterialFlowFixture):
         hardware_unit, _ = ProductionUnit.objects.get_or_create(unit_name="个", defaults={"unit_code": "METAL-EACH"})
         hardware = RawMaterialInformation.objects.create(item_type="MATERIAL",
             category=hardware_category, material_name="铆钉", specification="M6", unit=hardware_unit)
-        f.hardware.raw_values = {"source_inventory_material_id": str(hardware.pk)}
+        f.hardware.raw_values = {
+            **f.hardware.raw_values, "source_inventory_material_id": str(hardware.pk),
+            "hardware_weight_mode": "MANUAL", "unit_material_weight_kg": "0.002",
+        }
         f.hardware.save()
         self.workshop, _ = Workshop.objects.get_or_create(name="金工车间", defaults={"status": "ACTIVE"})
         self.recipient = production_employee(workshop=self.workshop, name="金工领料测试", position="领料员",

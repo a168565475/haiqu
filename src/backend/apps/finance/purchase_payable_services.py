@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import get_object_or_404
 
-from apps.core.api.concurrency import require_matching_etag
+from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.audit import write_audit_log
 from apps.core.daily_numbering import next_daily_business_number
 from apps.inventory.models import MaterialInbound, MaterialInboundLine, MaterialInboundStatus
@@ -15,8 +15,11 @@ from apps.inventory.pipe_receipt_basis import allocated_order_kg, is_root_receip
 from apps.procurement.models import PurchaseOrder, SupplierPaymentTerm, SupplierType
 
 from .exceptions import FinanceConflict
+from .manual_payable_matching import assert_warehouse_can_confirm
 from .purchase_payable_models import PurchasePayable, PurchasePayableLine, PurchasePayableStatus, PurchaseSettlementBasis
-from .purchase_payable_packages import NEEDS_REVIEW, READY, package_purchase_line, purchase_package_receipts
+from .purchase_payable_packages import (
+    NEEDS_REVIEW, READY, confirmed_package_sources, legacy_package_sources, package_purchase_line, purchase_package_receipts,
+)
 from .purchase_payable_quantities import ZERO, quantity_reviews, supports_quantity_review
 
 
@@ -392,8 +395,8 @@ def _reprice_package(payable, line, package, *, item=None, reference=None):
 
 def _save_package_payable(payable):
     payable.save(update_fields=[
-        "material_inbound", "inbound_number_snapshot", "set_snapshot", "payment_term", "payment_term_months", "due_month",
-        "status", "amount", "tax_mode", "freight_mode", "updated_at",
+        "material_inbound", "inbound_number_snapshot", "set_snapshot", "payment_term", "payment_term_months",
+        "due_month", "status", "amount", "tax_mode", "freight_mode", "updated_at",
     ])
 
 
@@ -404,55 +407,48 @@ def _legacy_package_lines(payable):
     )
 
 
-def _package_history(package):
-    return PurchasePayableLine.objects.filter(
-        purchase_order_line_id__in=package.member_ids, payable__set_anchor_line__isnull=True, batch_detail=False,
-    )
-
-
 def _check_package_history(package):
-    if _package_history(package).filter(
-        Q(payable__confirmed_at__isnull=False) | Q(payable__status=PurchasePayableStatus.WAITING_PAYMENT),
-    ).exists():
+    if confirmed_package_sources(package.member_ids).exists():
         package.full_inbound = None
         package.data.update(state=NEEDS_REVIEW, can_close_short=False, purchase_completion=None, historical_payable=True)
 
 
 def refresh_package_payables(order, *, actor=None, request=None):
-    packages = []
-    for package in purchase_package_receipts(order):
-        if not package.anchor.supplier_id:
-            continue
-        _check_package_history(package)
-        payable, created = PurchasePayable.objects.select_for_update().get_or_create(
-            set_anchor_line=package.anchor,
-            defaults={**_payable_defaults(package.first_inbound, package.anchor), "set_snapshot": {"tracks_payment_terms": True},
-                      "material_inbound": package.first_inbound, "supplier": package.anchor.supplier},
-        )
-        packages.append(payable)
-        if payable.status not in EDITABLE:
-            continue
-        if created:
-            PurchasePayableLine.objects.create(
-                payable=payable, purchase_order_line=package.anchor, accepted_quantity=ZERO,
-                part_name_snapshot=f"{package.anchor.part_name_snapshot or package.anchor.material_snapshot}套餐"[:300],
-                source_unit_text_snapshot="套", currency_code_snapshot=payable.currency_code_snapshot,
-            )
-        before = _audit_snapshot(payable)
-        _reprice_package(payable, payable.lines.get(), package)
-        if created or before["set_snapshot"] != payable.set_snapshot or before["amount"] != payable.amount:
-            _save_package_payable(payable)
-            _audit(payable, action="CREATE" if created else "PACKAGE_SOURCE_UPDATED", actor=actor, before=before, request=request)
+    return [_refresh_package_payable(package, actor=actor, request=request)
+            for package in purchase_package_receipts(order) if package.anchor.supplier_id]
 
-        legacy_headers = _package_history(package).filter(payable__status__in=EDITABLE).values("payable_id")
-        for legacy in PurchasePayable.objects.select_for_update().filter(pk__in=legacy_headers).order_by("id"):
-            old = _audit_snapshot(legacy)
-            _package_history(package).filter(payable=legacy).update(batch_detail=True)
-            remaining = [line for line in _batch_pricing_lines(legacy) if line.accepted_quantity > ZERO]
-            _update_payable_amount(legacy, remaining)
-            legacy.save(update_fields=["status", "amount", "updated_at"])
-            _audit(legacy, action="PACKAGE_SOURCE_GROUPED", actor=actor, before=old, request=request)
-    return packages
+
+def _refresh_package_payable(package, *, actor, request):
+    _check_package_history(package)
+    payable, created = PurchasePayable.objects.select_for_update().get_or_create(
+        set_anchor_line=package.anchor,
+        defaults={**_payable_defaults(package.first_inbound, package.anchor), "set_snapshot": {"tracks_payment_terms": True},
+                  "material_inbound": package.first_inbound, "supplier": package.anchor.supplier},
+    )
+    if payable.status not in EDITABLE:
+        return payable
+    if created:
+        PurchasePayableLine.objects.create(
+            payable=payable, purchase_order_line=package.anchor, accepted_quantity=ZERO,
+            part_name_snapshot=f"{package.anchor.part_name_snapshot or package.anchor.material_snapshot}套餐"[:300],
+            source_unit_text_snapshot="套", currency_code_snapshot=payable.currency_code_snapshot,
+        )
+    before = _audit_snapshot(payable)
+    _reprice_package(payable, payable.lines.get(), package)
+    if created or before["set_snapshot"] != payable.set_snapshot or before["amount"] != payable.amount:
+        _save_package_payable(payable)
+        _audit(payable, action="CREATE" if created else "PACKAGE_SOURCE_UPDATED", actor=actor, before=before, request=request)
+
+    sources = legacy_package_sources(package.member_ids)
+    legacy_headers = sources.filter(payable__status__in=EDITABLE).values("payable_id")
+    for legacy in PurchasePayable.objects.select_for_update().filter(pk__in=legacy_headers).order_by("id"):
+        old = _audit_snapshot(legacy)
+        sources.filter(payable=legacy).update(batch_detail=True)
+        remaining = [line for line in _batch_pricing_lines(legacy) if line.accepted_quantity > ZERO]
+        _update_payable_amount(legacy, remaining)
+        legacy.save(update_fields=["status", "amount", "updated_at"])
+        _audit(legacy, action="PACKAGE_SOURCE_GROUPED", actor=actor, before=old, request=request)
+    return payable
 
 
 def _lock_payable(payable_id):
@@ -508,12 +504,17 @@ def reconcile_receipt_payables(*, inbound, actor_employee, request):
         _audit(payable, action="QUALITY_RECONCILED", actor=actor_employee, before=before, request=request)
 
 
-@transaction.atomic
-def update_payable_pricing(request, payable_id, data):
+def _editable_payable(request, payable_id):
     payable = _lock_payable(payable_id)
     require_matching_etag(request, payable)
     if payable.status not in {PurchasePayableStatus.WAITING_PRICE, PurchasePayableStatus.WAITING_FINANCE_CONFIRM}:
         raise FinanceConflict("PAYABLE_NOT_EDITABLE", "当前应付状态不能修改价格。")
+    return payable
+
+
+@transaction.atomic
+def update_payable_pricing(request, payable_id, data):
+    payable = _editable_payable(request, payable_id)
     if data.get("sync_packages"):
         legacy_ids = {str(pk) for pk in _legacy_package_lines(payable).values_list("purchase_order_line_id", flat=True)}
         if not legacy_ids or payable.set_anchor_line_id:
@@ -571,8 +572,32 @@ def _set_line_price(line, item, employee):
     line.price_confirmed_at = timezone.now()
 
 
-def _update_package_pricing(payable, data, request):
-    package = _package_source(payable.material_inbound.purchase_order, payable)
+@transaction.atomic
+def price_legacy_package(request, payable_id, data):
+    payable = _editable_payable(request, payable_id)
+    item, = data["lines"]
+    anchor = data["package_anchor_id"]
+    package = next((candidate for candidate in purchase_package_receipts(payable.material_inbound.purchase_order)
+                    if candidate.anchor.pk == anchor and candidate.anchor.supplier_id == payable.supplier_id), None)
+    if not package or not _legacy_package_lines(payable).filter(
+        pk=item.get("id") or item.get("line_id"), purchase_order_line_id__in=package.member_ids,
+    ).exists():
+        raise FinanceConflict("PACKAGE_SOURCE_NOT_FOUND", "所选明细已变更，请刷新后重新核对套餐。")
+    _check_package_history(package)
+    if package.data["state"] == NEEDS_REVIEW:
+        raise FinanceConflict("PACKAGE_SOURCE_NOT_FOUND", "原采购套餐待核实，暂不能录价。")
+    if PurchasePayable.objects.filter(set_anchor_line_id=anchor).exists():
+        raise FinanceConflict("PACKAGE_ALREADY_GROUPED", "已生成整套应付，请刷新后在整套应付上核价。")
+    grouped = _refresh_package_payable(package, actor=request.employee, request=request)
+    price = {key: value for key, value in item.items() if key != "id"}
+    price["line_id"] = grouped.lines.get().pk
+    priced = _update_package_pricing(grouped, {**data, "lines": [price]}, request, package=package)
+    payable.refresh_from_db(fields=["updated_at"])
+    return priced, etag_for_instance(payable)
+
+
+def _update_package_pricing(payable, data, request, *, package=None):
+    package = package or _package_source(payable.material_inbound.purchase_order, payable)
     _check_package_history(package)
     if package.data["state"] == NEEDS_REVIEW:
         raise FinanceConflict("PACKAGE_SOURCE_NOT_FOUND", "原采购套餐待核实。")
@@ -600,8 +625,6 @@ def confirm_payable(request, payable_id):
         raise FinanceConflict("INBOUND_QUALITY_PENDING", "本批入库仍待质检，完成品质确认后才能确认应付。")
     if payable.status != PurchasePayableStatus.WAITING_FINANCE_CONFIRM:
         raise FinanceConflict("PAYABLE_NOT_READY", "应付单尚未完成核价，不能确认。")
-    if not (payable.tax_mode or "").strip() or not (payable.freight_mode or "").strip():
-        raise FinanceConflict("TAX_FREIGHT_REQUIRED", "请先确认含税和运费口径。")
     before = _audit_snapshot(payable)
     if payable.set_anchor_line_id:
         package = _package_source(payable.material_inbound.purchase_order, payable)
@@ -623,6 +646,7 @@ def confirm_payable(request, payable_id):
             raise FinanceConflict("SETTLEMENT_QUANTITY_REQUIRED", "请刷新并核对本批结算数量。")
     if not billable or any(line.unit_price is None or line.amount is None for line in billable):
         raise FinanceConflict("PRICE_REQUIRED", "请先完成全部明细核价。")
+    assert_warehouse_can_confirm(payable)
     payable.amount = sum((line.amount for line in billable), Decimal("0.00"))
     payable.status = PurchasePayableStatus.WAITING_PAYMENT
     payable.confirmed_by_employee = request.employee

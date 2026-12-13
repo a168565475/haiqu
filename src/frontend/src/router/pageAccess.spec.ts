@@ -90,6 +90,14 @@ describe('岗位菜单与独立页面权限', () => {
     expect(canOpenMenu(item, auth)).toBe(true)
     expect(canOpenPage('material-transfers', auth)).toBe(true)
   })
+  it.each(['outsourcing.view_outsourcingqualityreceipt', 'outsourcing.confirm_outsourcingqualityreceipt'])(
+    '外发检验权限 %s 可单独进入品质检验，无法进入采购入库', permission => {
+      const auth = reader([permission])
+      expect(canOpenPage('purchase-receipt-records', auth)).toBe(true)
+      expect(canOpenPage('purchase-inbounds', auth)).toBe(false)
+      expect(canOpenPage('purchase-receipt-records', followedReader([permission]))).toBe(false)
+    },
+  )
   it('采购保留自己的退货记录，但不显示仓库菜单或进入仓库退货页', () => {
     const auth = reader([
       'procurement.view_purchaseorder', 'procurement.add_purchaseorder', 'procurement.submit_purchaseorder',

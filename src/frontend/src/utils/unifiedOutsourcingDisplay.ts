@@ -1,4 +1,11 @@
+import type { OutsourcingQualityStatus } from '@/types/outsourcingQuality'
 import type { OutsourcingQuantitySummary, UnifiedOutsourcingOrder } from '@/types/unifiedOutsourcing'
+
+export function receiptQualitySuffix(status?: OutsourcingQualityStatus): string {
+  if (status === 'PENDING') return ' · 待检'
+  if (status === 'CHECKED') return ' · 已检验'
+  return ''
+}
 
 function quantityText(amounts: OutsourcingQuantitySummary[] | undefined): string {
   if (!amounts?.length) return '—'

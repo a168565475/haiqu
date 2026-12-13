@@ -5,15 +5,15 @@ export function decimalParts(value: string): { digits: bigint; scale: number } |
   return { digits: BigInt(`${matched[1] || '0'}${fraction}`), scale: fraction.length }
 }
 
-export function scaledProduct(quantity: string, price: string): bigint | null {
+export function scaledProduct(quantity: string, price: string, scale = 4): bigint | null {
   const left = decimalParts(quantity)
   const right = decimalParts(price)
   if (!left || !right) return null
   const raw = left.digits * right.digits
   const rawScale = left.scale + right.scale
-  if (rawScale === 4) return raw
-  if (rawScale < 4) return raw * 10n ** BigInt(4 - rawScale)
-  const divisor = 10n ** BigInt(rawScale - 4)
+  if (rawScale === scale) return raw
+  if (rawScale < scale) return raw * 10n ** BigInt(scale - rawScale)
+  const divisor = 10n ** BigInt(rawScale - scale)
   return (raw + divisor / 2n) / divisor
 }
 

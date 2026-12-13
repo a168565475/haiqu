@@ -62,11 +62,23 @@ const inboundIconTitles: Record<string, string> = {
       <path d="M8 7h8m-8 4h8" class="finance-statement-lines"/>
       <path d="m8 15 2 2 5-4" class="accent part finance-statement-lines" style="stroke:var(--icon-accent,var(--erp-menu-accent))"/>
     </g>
-    <g v-else-if="name === 'finance-purchase-payables'">
-      <title>采购应付</title>
+    <g v-else-if="name === 'finance-purchase-payables' || name === 'finance-outsource-payables'">
+      <title>{{ name === 'finance-purchase-payables' ? '采购应付' : '外发应付' }}</title>
       <path d="M5 3h10l4 4v14H5V3Z" class="finance-payable-body" style="fill:var(--icon-muted,var(--erp-menu-icon-muted))"/>
       <path d="M15 3v5h4M8 7h3" class="finance-payable-lines"/>
       <path d="m9 11 3 3 3-3m-3 3v5m-3-5h6m-6 3h6" class="accent part finance-payable-lines" style="stroke:var(--icon-accent,var(--erp-menu-accent))"/>
+    </g>
+    <g v-else-if="name === 'finance-supplier-ledger'">
+      <title>供应商往来明细</title>
+      <rect x="3" y="4" width="18" height="16" rx="2" style="fill:var(--icon-muted,var(--erp-menu-icon-muted))"/>
+      <path d="M3 9h18M9 9v11M9 14h12"/>
+      <path d="M12 7h5" class="accent part" style="stroke:var(--icon-accent,var(--erp-menu-accent))"/>
+    </g>
+    <g v-else-if="name === 'finance-supplier-payments'">
+      <title>供应商付款</title>
+      <rect x="3" y="4" width="18" height="16" rx="2" style="fill:var(--icon-muted,var(--erp-menu-icon-muted))"/>
+      <path d="M3 9h18M6 6.5h3"/>
+      <path d="M7 15h10m-3-3 3 3-3 3" class="accent part" style="stroke:var(--icon-accent,var(--erp-menu-accent))"/>
     </g>
     <g v-else-if="name === 'finance-receipts'">
       <title>收款确认单</title>

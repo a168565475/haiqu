@@ -2299,6 +2299,33 @@ export const router = createRouter({
       },
     },
     {
+      path: '/finance/outsource-payables',
+      name: 'finance-outsource-payables',
+      component: () => import('@/views/finance/FinanceOutsourcePayablesView.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'finance-outsource-payables', headerTitle: '财务管理',
+        breadcrumbs: [{ label: '财务管理' }, { label: '外发应付' }], pageWidth: 'fluid',
+      },
+    },
+    {
+      path: '/finance/supplier-ledger',
+      name: 'finance-supplier-ledger',
+      component: () => import('@/views/finance/FinanceSupplierLedgerView.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'finance-supplier-ledger', headerTitle: '财务管理',
+        breadcrumbs: [{ label: '财务管理' }, { label: '供应商往来明细' }], pageWidth: 'fluid',
+      },
+    },
+    {
+      path: '/finance/supplier-payments',
+      name: 'finance-supplier-payments',
+      component: () => import('@/views/finance/FinanceSupplierPaymentsView.vue'),
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'finance-supplier-payments', headerTitle: '财务管理',
+        breadcrumbs: [{ label: '财务管理' }, { label: '供应商付款' }], pageWidth: 'fluid',
+      },
+    },
+    {
       path: '/finance/receipts',
       name: 'finance-receipts',
       component: () => import('@/views/finance/FinanceReceiptsView.vue'),

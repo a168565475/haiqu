@@ -67,6 +67,7 @@ class PurchasePayable(TimeStampedModel):
         permissions = [
             ("confirm_purchasepayable", "确认采购应付"),
             ("void_purchasepayable", "作废采购应付"),
+            ("view_supplierledger", "查看供应商往来明细"),
         ]
         constraints = [
             models.UniqueConstraint(fields=["material_inbound", "supplier"], condition=Q(set_anchor_line__isnull=True),

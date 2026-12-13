@@ -6,10 +6,17 @@ from rest_framework.response import Response
 
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
+from .manual_payable_matching import ReconciliationResponseSerializer, reconciliation_rows
 from .purchase_payable_models import PurchasePayable
+from .purchase_payable_packages import confirmed_package_sources, legacy_package_line, purchase_package_receipts_for_orders
 from .purchase_payable_quantities import quantity_reviews
-from .purchase_payable_selectors import purchase_payables, purchase_payable_lines, purchase_payable_suppliers
+from .purchase_payable_selectors import (
+    package_component_purchase_lines, purchase_payables, purchase_payable_lines,
+    purchase_payable_status_counts, purchase_payable_suppliers,
+)
 from .purchase_payable_serializers import (
+    PURCHASE_PAYABLE_SECTIONS,
+    PurchasePayableLineQuerySerializer,
     PurchasePayablePageSerializer,
     PurchasePayablePricingSerializer,
     PurchasePayableQuerySerializer,
@@ -30,6 +37,7 @@ class PurchasePayableViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, v
     action_permission_map = {
         "list": "finance.view_purchasepayable",
         "retrieve": "finance.view_purchasepayable",
+        "reconciliation": "finance.view_purchasepayable",
         "lines": "finance.view_purchasepayable",
         "filter_options": "finance.view_purchasepayable",
         "pricing": "finance.change_purchasepayable",
@@ -59,23 +67,47 @@ class PurchasePayableViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, v
         context = {"quantity_reviews": quantity_reviews([line for payable in page for line in payable.lines.all()])}
         return self.get_paginated_response(PurchasePayableSerializer(page, many=True, context=context).data)
 
-    @extend_schema(parameters=[PurchasePayableQuerySerializer], responses=PurchasePayableLinePageSerializer)
+    @extend_schema(parameters=[PurchasePayableLineQuerySerializer], responses=PurchasePayableLinePageSerializer)
     @action(detail=False, methods=["get"])
     def lines(self, request):
-        query = PurchasePayableQuerySerializer(data=request.query_params)
+        query = PurchasePayableLineQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         page = self.paginate_queryset(purchase_payable_lines(query.validated_data))
-        context = {"quantity_reviews": quantity_reviews(page)}
-        return self.get_paginated_response(PurchasePayableListLineSerializer(page, many=True, context=context).data)
+        section = query.validated_data.get("material_section")
+        orders = {line.payable.material_inbound.purchase_order_id: line.payable.material_inbound.purchase_order
+                  for line in page if legacy_package_line(line) and line.payable.material_inbound.purchase_order_id}
+        packages = purchase_package_receipts_for_orders(list(orders.values()))
+        members = {member_id for package in packages for member_id in package.member_ids}
+        package_snapshots = [line.payable.set_snapshot for line in page if line.payable.set_anchor_line_id]
+        package_snapshots.extend(package.data for package in packages)
+        context = {
+            "quantity_reviews": quantity_reviews(page),
+            "legacy_packages": {member_id: package for package in packages for member_id in package.member_ids},
+            "confirmed_package_members": set(confirmed_package_sources(members).values_list("purchase_order_line_id", flat=True)),
+            "package_component_materials": package_component_purchase_lines(package_snapshots),
+            "section_component_ids": set(package_component_purchase_lines(package_snapshots, section)) if section else None,
+        }
+        response = self.get_paginated_response(PurchasePayableListLineSerializer(page, many=True, context=context).data)
+        response.data["status_counts"] = purchase_payable_status_counts(query.validated_data)
+        return response
 
     @extend_schema(responses=PurchasePayableFilterOptionsResponseSerializer)
     @action(detail=False, methods=["get"], url_path="filter-options")
     def filter_options(self, request):
-        return Response({"data": {"suppliers": purchase_payable_suppliers()}})
+        return Response({"data": {
+            "suppliers": purchase_payable_suppliers(),
+            "material_sections": [{"key": key, "label": label} for key, label in PURCHASE_PAYABLE_SECTIONS.items()],
+        }})
 
     @extend_schema(responses=PurchasePayableResponseSerializer)
     def retrieve(self, request, *args, **kwargs):
         return self.payable_response(self.get_object())
+
+    @extend_schema(responses=ReconciliationResponseSerializer)
+    @action(detail=True, methods=["get"])
+    def reconciliation(self, request, pk=None):
+        payable = self.get_object()
+        return Response({"data": reconciliation_rows(warehouse_id=payable.pk)}, headers={"ETag": etag_for_instance(payable)})
 
     @extend_schema(
         request=PurchasePayablePricingSerializer,
@@ -86,6 +118,11 @@ class PurchasePayableViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, v
     def pricing(self, request, pk=None):
         serializer = PurchasePayablePricingSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        if serializer.validated_data.get("package_anchor_id"):
+            payable, source_etag = purchase_payable_services.price_legacy_package(request, pk, serializer.validated_data)
+            response = self.payable_response(payable)
+            response.data["source_etag"] = source_etag
+            return response
         payable = purchase_payable_services.update_payable_pricing(request, pk, serializer.validated_data)
         return self.payable_response(payable)
 

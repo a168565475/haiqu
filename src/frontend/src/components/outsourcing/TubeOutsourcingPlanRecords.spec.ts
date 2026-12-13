@@ -130,6 +130,17 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks() })
 
 describe('委外总单历史收发表格', () => {
+  it('本次入库显示实际检验状态，历史凭证保持原单号', async () => {
+    const order = structuredClone(plan)
+    order.receipt_records![0]!.quality_status = 'PENDING'
+    const wrapper = await mountRecords(order)
+    const rows = records(wrapper, '.plan-receipt-records')
+    expect(rows.map(row => row['入库单号'])).toEqual(['RK-001 · 待检', 'RK-002'])
+    order.receipt_records![0]!.quality_status = 'CHECKED'
+    vi.mocked(api.fetchTubeOrder).mockResolvedValueOnce(order)
+    await openReceipt(wrapper)
+    expect(wrapper.get('[aria-label="入库记录明细"]').text()).toContain('RK-001 · 已检验')
+  })
   it('裁片历史批次按冻结行单位分组展示，不把件和片合为片', async () => {
     const value = structuredClone(plan)
     Object.assign(value, { part_flow: true, sewing_inputs: true, source_kind: 'CUTTING' })

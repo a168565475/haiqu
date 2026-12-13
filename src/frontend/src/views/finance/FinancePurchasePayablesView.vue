@@ -1,34 +1,54 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, h, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import type { TableInstance } from 'element-plus'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import HistoricalPayablesPanel from './HistoricalPayablesPanel.vue'
+import ManualPayablesPanel from './ManualPayablesPanel.vue'
+import PayableReconciliation from './PayableReconciliation.vue'
 import { useAuthStore } from '@/stores/auth'
+import { materialAttributeFields } from '@/utils/materialAttributes'
+import { scaledProduct } from '@/views/procurement/purchaseAmounts'
+import { purchaseMaterialName, purchaseMaterialSpecification } from '@/views/procurement/purchaseMaterialDisplay'
+import { displayCents } from './statementAmounts'
 import {
   confirmPurchasePayable,
   fetchPurchasePayable,
   fetchPurchasePayableLines,
   fetchPurchasePayableFilterOptions,
+  priceLegacyPurchasePackage,
   updatePurchasePayablePricing,
-  voidPurchasePayable,
 } from '@/api/financePurchasePayables'
 import type {
+  LegacyPackagePricingInput,
   PurchasePayable,
   PurchasePayableLine,
   PurchasePayablePricingInput,
-  PurchasePayableQuery,
+  PurchasePayableLineQuery,
   PurchasePayableStatus,
   PurchasePayableListLine,
   PurchasePayableFilterOptions,
-  PayablePackageComponent,
+  PayableListPackageComponent,
+  PayableQuantityReview,
   PayableSettlementChoice,
 } from '@/types/financePurchasePayables'
 
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const can = (action: 'view' | 'change' | 'confirm' | 'void') => auth.user?.is_superuser === true || auth.hasPermission(`finance.${action}_purchasepayable`)
+const sources = { warehouse: '仓库收货', historical: '历史货款', manual: '手录记录' } as const
+const source = ref<keyof typeof sources>('warehouse')
+const manualPanel = ref<InstanceType<typeof ManualPayablesPanel>>()
+watch(() => [route.query.source, route.query.manual_id, route.query.payable_id] as const, ([requested, manualId, payableId]) => {
+  if (typeof payableId === 'string') source.value = 'warehouse'
+  else if (typeof manualId === 'string' || requested === 'manual') source.value = 'manual'
+  else source.value = requested === 'historical' ? 'historical' : 'warehouse'
+}, { immediate: true })
+const warehouseMode = computed(() => source.value === 'warehouse')
+const reconciliationId = ref('')
+const can = (action: 'view' | 'add' | 'change' | 'confirm') => auth.user?.is_superuser === true || auth.hasPermission(`finance.${action}_purchasepayable`)
 const rows = ref<PurchasePayableListLine[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -36,45 +56,29 @@ const loading = ref(false)
 const loaded = ref(false)
 const listError = ref('')
 const search = ref('')
-const status = ref<PurchasePayableStatus | ''>('')
+const status = ref<PurchasePayableStatus>('WAITING_PRICE')
+const statusCounts = ref<Partial<Record<PurchasePayableStatus, number>>>({})
 const supplier = ref('')
 const dates = ref<[string, string] | null>(null)
 const suppliers = ref<PurchasePayableFilterOptions['suppliers']>([])
+const materialSections = ref<PurchasePayableFilterOptions['material_sections']>([])
+const materialSection = ref<PurchasePayableLineQuery['material_section']>()
 const optionsError = ref('')
-const applied = reactive<Omit<PurchasePayableQuery, 'page' | 'page_size'>>({})
-const filtered = computed(() => !!(applied.q || applied.status || applied.supplier_id || applied.inbound_date_from || applied.inbound_date_to))
-const dialog = ref(false)
-const detailLoading = ref(false)
-const record = ref<PurchasePayable>()
-const detailError = ref('')
-const saving = ref(false)
-const voidReason = ref('')
-const voiding = ref(false)
-const form = reactive<PurchasePayablePricingInput>({ tax_mode: '', freight_mode: '', lines: [] })
-
-const statusLabel: Record<PurchasePayableStatus, string> = {
-  WAITING_PRICE: '待核价',
+const applied = reactive<Omit<PurchasePayableLineQuery, 'page' | 'page_size' | 'material_section' | 'status'>>({})
+const filtered = computed(() => !!(materialSection.value || applied.q || applied.supplier_id
+  || applied.inbound_date_from || applied.inbound_date_to))
+const statusLabels: Record<PurchasePayableStatus, string> = {
+  WAITING_PRICE: '待核对',
   WAITING_FINANCE_CONFIRM: '待财务确认',
   WAITING_PAYMENT: '待付款',
   VOID: '已作废',
 }
+const statusTabs = Object.keys(statusLabels) as PurchasePayableStatus[]
 
-const detailTitle = computed(() => record.value ? `采购应付 ${record.value.number}` : '采购应付详情')
-const currentPackage = computed(() => record.value?.lines[0]?.package)
-const canEditPrice = computed(() => !!record.value?.can_price && can('change'))
-const canSyncPackages = computed(() => !!record.value?.can_sync_packages && can('change'))
-const canConfirm = computed(() => !!record.value?.can_confirm && can('confirm'))
-const pricingDirty = computed(() => !!record.value && canEditPrice.value
-  && JSON.stringify(form) !== JSON.stringify(pricingForm(record.value)))
 function hasSettlementQuantity(line: PurchasePayableLine) {
   if (line.package) return Number(line.package.order_quantity) > 0
   return Number(line.quantity_review ? line.quantity_review.accepted_option : line.settlement_quantity) > 0
 }
-const canVoid = computed(() => !!record.value && !['WAITING_PAYMENT', 'VOID'].includes(record.value.status) && can('void'))
-const supplierName = (item: PurchasePayable) => item.supplier_name || item.supplier_name_snapshot || item.supplier?.name || item.supplier_number || item.supplier_number_snapshot || '—'
-const purchaseOrderNumber = (item: PurchasePayable) => item.purchase_order_number || item.purchase_order_number_snapshot || '—'
-const inboundNumber = (item: PurchasePayable) => item.inbound_number || item.inbound_number_snapshot || '—'
-const currencyCode = (item: PurchasePayable) => item.currency_code || item.currency_code_snapshot
 const lineMaterial = (line: PurchasePayable['lines'][number]) => line.part_name || line.part_name_snapshot || line.material || line.material_snapshot || '—'
 const lineSpecification = (line: PurchasePayable['lines'][number]) => line.specification || line.specification_snapshot || '—'
 const lineUnit = (line: PurchasePayable['lines'][number]) => line.accepted_unit || line.source_unit_text_snapshot || line.price_unit_text || '—'
@@ -84,9 +88,380 @@ const numberText = (value: string | null | undefined) => value == null
   ? '—'
   : value.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
 const quantityText = (value: string | null | undefined, unit: string | null | undefined) => value == null ? '—' : `${numberText(value)} ${unitText(unit)}`
-const selectedQuantity = (line: PurchasePayableLine) => line.quantity_review ? line.quantity_review.selection_quantity : line.settlement_quantity
 const priceUnit = (line: PurchasePayableLine) => line.price_unit_text || line.price_unit || line.source_unit_text_snapshot || line.accepted_unit
+const receivedQuantity = (line: PurchasePayableLine) => line.quantity_review ? line.quantity_review.received_quantity : line.received_quantity
+const receivingUnit = (line: PurchasePayableLine) => line.quantity_review ? line.quantity_review.receipt_unit : lineUnit(line)
 const basisLabel = { MATCHED: '数量一致', ORDER: '按订单', ACCEPTED: '按合格实收', AGREED: '按双方约定' }
+
+function rowsForPayableLine(row: PurchasePayableListLine, fullPackage = false) {
+  const summary = row.package_summary
+  const members = fullPackage ? summary?.full_components ?? summary?.components : summary?.components
+  const components = members?.length ? members : [null]
+  return components.map(component => {
+    const material = component
+      ? component.purchase_material ?? { part_name: component.name, specification: component.specification, color: component.color }
+      : row.purchase_material ?? { part_name: lineMaterial(row), specification: lineSpecification(row), material: row.material }
+    return {
+      ...row,
+      component,
+      listKey: component ? `${row.line_id}:${component.id}` : row.line_id,
+      showsPackagePrice: !component || component.id === summary?.anchor_component_id,
+      displayName: !component && summary ? summary.name : purchaseMaterialName(material, component?.name || lineMaterial(row)),
+      displaySpecification: purchaseMaterialSpecification(material),
+      displayColor: (component ? component.color : row.color) || '—',
+      specificationAttributes: materialAttributeFields(material),
+    }
+  })
+}
+const tableRows = computed(() => rows.value.flatMap(row => rowsForPayableLine(row)))
+type PayableTableRow = ReturnType<typeof rowsForPayableLine>[number]
+type SelectionRow = PayableTableRow & { pricingRowSpan: number }
+const listTable = ref<TableInstance>()
+const multiSelect = ref(false)
+const selectedRows = ref<PayableTableRow[]>([])
+const selectionDialog = ref(false)
+const openedRows = ref<SelectionRow[]>([])
+type PricingLine = PurchasePayablePricingInput['lines'][number]
+type PricingFields = PricingLine & Pick<PurchasePayablePricingInput, 'short_delivery_reference'>
+type PricingDraft = PricingFields & { defaultUnitPrice: string }
+type SelectionAmount = { cents: bigint; currency: string; reference: boolean }
+const selectionRecords = ref<Record<string, PurchasePayable>>({})
+const selectionDrafts = ref<Record<string, PricingDraft>>({})
+const selectionErrors = ref<string[]>([])
+const selectionLoading = ref(false)
+const selectionSaving = ref(false)
+let selectionRequest: AbortController | undefined
+const selectionRows = computed(() => openedRows.value.map((row, index) => {
+  const pricingLine = row.legacy_package ? undefined : selectionRecords.value[row.payable_id]?.lines.find(line => line.line_id === row.line_id)
+  return {
+    ...row, pricingLine, inputNumber: index + 1, displayedAmount: selectionAmount(row, pricingLine ?? row),
+    settlementOptions: settlementOptions(row, pricingLine), draft: selectionDrafts.value[row.listKey],
+  }
+}))
+const selectionSupplierGroups = computed(() => {
+  const groups = new Map<string, { name: string; rows: typeof selectionRows.value }>()
+  for (const row of selectionRows.value) {
+    const name = row.supplier_name || '未指定供应商'
+    const key = row.supplier_id ? `id:${row.supplier_id}` : `name:${name}`
+    const group = groups.get(key)
+    if (group) group.rows.push(row)
+    else groups.set(key, { name, rows: [row] })
+  }
+  return [...groups].map(([key, group]) => ({
+    key, ...group, ...supplierTotals(group.rows.filter(row => row.pricingRowSpan).map(row => row.displayedAmount)),
+  }))
+})
+const selectionDocuments = computed(() => Object.values(selectionRecords.value).filter(payable =>
+  openedRows.value.some(row => row.payable_id === payable.id && !row.legacy_package)
+  && ((can('change') && payable.can_price) || (can('confirm') && payable.status === 'WAITING_FINANCE_CONFIRM')),
+))
+const selectionNeedsReview = computed(() => selectionRows.value.some(row =>
+  row.draft && (row.legacy_package || selectionRecords.value[row.payable_id]?.status === 'WAITING_PRICE'),
+))
+const selectionHasChanges = computed(() => selectionDocuments.value.some(payable =>
+  payable.can_price && selectionDocumentDirty(payable),
+) || selectionRows.value.some(row => row.legacy_package && row.draft && hasLegacyPriceChanges(row.draft)))
+const selectionAwaitingConfirmation = computed(() => selectionDocuments.value.filter(payable =>
+  can('confirm') && payable.status === 'WAITING_FINANCE_CONFIRM' && !payable.can_sync_packages,
+))
+const confirmableSelection = computed(() => selectionAwaitingConfirmation.value.filter(payable =>
+  payable.can_confirm && !selectionDocumentDirty(payable),
+))
+
+function cancelMultiSelect() {
+  if (!multiSelect.value) return
+  listTable.value?.clearSelection()
+  multiSelect.value = false
+}
+
+function togglePayableRowSelection(row: PayableTableRow) {
+  if (multiSelect.value && !loading.value) listTable.value?.toggleRowSelection(row)
+}
+
+function groupSelection(rows: PayableTableRow[]): SelectionRow[] {
+  const groups = new Map<string, PayableTableRow[]>()
+  rows.sort((first, second) => first.supplier_name.localeCompare(second.supplier_name, 'zh-CN'))
+  for (const row of rows) {
+    const anchor = row.package_summary?.anchor_component_id
+    const key = anchor ? `${row.legacy_package ? 'legacy' : 'package'}:${anchor}` : row.listKey
+    if (!groups.has(key)) groups.set(key, anchor ? rowsForPayableLine(row, true) : [row])
+  }
+  return [...groups.values()].flatMap(group => group.map((row, index) => ({
+    ...row, pricingRowSpan: index === 0 ? group.length : 0,
+  })))
+}
+
+function editableLegacyPackage(row: SelectionRow) {
+  const summary = row.package_summary
+  return row.legacy_package && summary?.order_quantity && summary.legacy_pricing
+    && summary.legacy_pricing.state !== 'NEEDS_REVIEW'
+}
+
+function spanSelectionPricing({ row, column }: { row: SelectionRow; column: { property?: string } }): [number, number] | undefined {
+  if (!['settlement_basis', 'reference_unit_price', 'amount', 'unit_price'].includes(column.property ?? '')) return
+  return row.pricingRowSpan ? [row.pricingRowSpan, 1] : [0, 0]
+}
+
+function handleMultiSelect() {
+  if (!multiSelect.value) {
+    multiSelect.value = true
+    return
+  }
+  if (!selectedRows.value.length) return
+  const selectedKeys = new Set(selectedRows.value.map(row => row.listKey))
+  const chosen = tableRows.value.filter(row => selectedKeys.has(row.listKey))
+  cancelMultiSelect()
+  void openSelection(chosen)
+}
+
+async function openSelection(chosen: PayableTableRow[], payableId?: string) {
+  selectionRequest?.abort()
+  const request = new AbortController()
+  selectionRequest = request
+  openedRows.value = groupSelection(chosen)
+  selectionRecords.value = {}
+  selectionDrafts.value = {}
+  selectionErrors.value = []
+  selectionDialog.value = true
+  selectionLoading.value = true
+  try {
+    if (payableId) {
+      const query = { payable_id: payableId, page: 1, page_size: 100 }
+      const first = await fetchPurchasePayableLines(query, request.signal)
+      const lines = [...first.data]
+      for (let page = 2; page <= first.meta.total_pages; page += 1) {
+        lines.push(...(await fetchPurchasePayableLines({ ...query, page }, request.signal)).data)
+      }
+      if (request.signal.aborted) return
+      openedRows.value = groupSelection(lines.flatMap(row => rowsForPayableLine(row)))
+    }
+    if (!(can('change') || can('confirm'))) return
+    const payables = new Map(openedRows.value.filter(row => !row.legacy_package || editableLegacyPackage(row))
+      .map(row => [row.payable_id, row.payable_number]))
+    const entries = [...payables.entries()]
+    const results = await Promise.allSettled(entries.map(([id]) => fetchPurchasePayable(id, request.signal)))
+    if (request.signal.aborted) return
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') applySelectionRecord(result.value)
+      else selectionErrors.value.push(`${entries[index]![1]} 加载失败：${message(result.reason)}`)
+    })
+  } catch (error) {
+    if (!request.signal.aborted) selectionErrors.value.push(message(error))
+  } finally {
+    if (selectionRequest === request) {
+      selectionRequest = undefined
+      selectionLoading.value = false
+    }
+  }
+}
+
+function applySelectionRecord(payable: PurchasePayable) {
+  selectionRecords.value[payable.id] = payable
+  for (const row of openedRows.value.filter(item => item.payable_id === payable.id && item.pricingRowSpan)) {
+    if (row.legacy_package) {
+      if (can('change') && payable.can_sync_packages && editableLegacyPackage(row)) {
+        selectionDrafts.value[row.listKey] ??= pricingDraft({ line_id: row.line_id, unit_price: '', price_unit_text: '套' },
+          selectionReferenceUnitPrice(row, row))
+      }
+      continue
+    }
+    const line = payable.lines.find(item => item.line_id === row.line_id)
+    if (can('change') && payable.can_price && line && hasSettlementQuantity(line) && priceUnit(line)) {
+      selectionDrafts.value[row.listKey] = pricingDraft(pricingLine(line), selectionReferenceUnitPrice(row, line))
+    } else {
+      delete selectionDrafts.value[row.listKey]
+    }
+  }
+}
+
+function applyLegacyPackagePrice(source: PurchasePayable, anchor: string, payable: PurchasePayable, sourceEtag: string) {
+  source.etag = sourceEtag
+  const line = payable.lines[0]!
+  openedRows.value = openedRows.value.map(row => row.legacy_package && row.payable_id === source.id
+    && row.package_summary?.anchor_component_id === anchor
+    ? { ...row, legacy_package: false, payable_id: payable.id, payable_number: payable.number, status: payable.status,
+        line_id: line.line_id, package: line.package, amount: line.amount, unit_price: line.unit_price }
+    : row)
+  applySelectionRecord(payable)
+}
+
+function beforeCloseSelection(done: () => void) {
+  if (!selectionSaving.value) done()
+}
+
+const pricingDecimal = /^(?:\d{1,14}(?:\.\d{0,4})?|\.\d{1,4})$/
+
+function isPositivePrice(price: string) {
+  return pricingDecimal.test(price) && Number(price) > 0
+}
+
+function pricingDraft(fields: PricingFields, reference: string | null | undefined): PricingDraft {
+  const referencePrice = reference ?? ''
+  const defaultUnitPrice = numberText(fields.unit_price || (isPositivePrice(referencePrice) ? referencePrice : ''))
+  return { ...fields, unit_price: defaultUnitPrice, defaultUnitPrice }
+}
+
+function draftUnitPrice(draft: PricingDraft) {
+  return draft.unit_price.trim() || draft.defaultUnitPrice
+}
+
+function pricingChanged(draft: PricingDraft, previous: PricingFields) {
+  return numberText(draftUnitPrice(draft)) !== numberText(previous.unit_price)
+    || draft.settlement_basis !== previous.settlement_basis
+    || numberText(draft.selection_quantity?.trim()) !== numberText(previous.selection_quantity)
+    || draft.short_delivery_reference?.trim() !== previous.short_delivery_reference?.trim()
+}
+
+function hasLegacyPriceChanges(draft: PricingDraft) {
+  return !!(draftUnitPrice(draft) || draft.settlement_basis || draft.short_delivery_reference?.trim())
+}
+
+function validPrice(price: string, name: string) {
+  if (isPositivePrice(price)) return true
+  ElMessage.warning(`${name}：请输入大于零且最多四位小数的核定单价。`)
+  return false
+}
+
+async function saveSelection() {
+  if (selectionLoading.value || selectionSaving.value || !selectionHasChanges.value) return
+  const byPayable = new Map<string, PricingLine[]>()
+  const shortReferences = new Map<string, string>()
+  const legacyPackages: Array<{ row: SelectionRow; payload: LegacyPackagePricingInput }> = []
+  for (const row of selectionRows.value) {
+    const line = row.pricingLine
+    const draft = row.draft
+    if (!draft) continue
+    const price = draftUnitPrice(draft)
+    const quantity = draft.selection_quantity?.trim()
+    if (row.legacy_package && row.package_summary && hasLegacyPriceChanges(draft)) {
+      if (!validPrice(price, row.package_summary.name)) return
+      if (draft.settlement_basis && (!quantity || !/^\d+$/.test(quantity))) {
+        ElMessage.warning(`${row.package_summary.name}：请填写整数套数。`)
+        return
+      }
+      legacyPackages.push({ row, payload: {
+        package_anchor_id: row.package_summary.anchor_component_id,
+        short_delivery_reference: draft.short_delivery_reference?.trim() || undefined,
+        lines: [{ line_id: draft.line_id, unit_price: price, price_unit_text: '套',
+          ...(draft.settlement_basis ? { settlement_basis: draft.settlement_basis, selection_quantity: quantity } : {}) }],
+      } })
+      continue
+    }
+    if (!line) continue
+    const previous = pricingLine(line)
+    const basisChanged = draft.settlement_basis !== previous.settlement_basis
+      || numberText(quantity) !== numberText(previous.selection_quantity)
+    if (!pricingChanged(draft, previous)) continue
+    if (!validPrice(price, row.displayName)) return
+    if (basisChanged && draft.settlement_basis && (!quantity || !pricingDecimal.test(quantity))) {
+      ElMessage.warning(`${row.displayName}：请填写结算数量。`)
+      return
+    }
+    const input = {
+      line_id: draft.line_id, unit_price: price, price_unit_text: draft.price_unit_text,
+      price_source: draft.price_source, price_remark: draft.price_remark,
+      tax_mode: line.tax_mode, freight_mode: line.freight_mode,
+      ...(basisChanged && draft.settlement_basis ? { settlement_basis: draft.settlement_basis, selection_quantity: quantity } : {}),
+    }
+    byPayable.set(row.payable_id, [...(byPayable.get(row.payable_id) ?? []), input])
+    if (draft.short_delivery_reference !== undefined) shortReferences.set(row.payable_id, draft.short_delivery_reference.trim())
+  }
+  if (!byPayable.size && !legacyPackages.length) return
+
+  selectionSaving.value = true
+  selectionErrors.value = []
+  const saved = new Set<string>()
+  try {
+    for (const { row, payload } of legacyPackages) {
+      const source = selectionRecords.value[row.payable_id]!
+      try {
+        const result = await priceLegacyPurchasePackage(source.id, payload, source.etag)
+        applyLegacyPackagePrice(source, payload.package_anchor_id, result.data, result.source_etag)
+        saved.add(result.data.id)
+      } catch (error) {
+        selectionErrors.value.push(`${row.package_summary?.name} 保存失败：${message(error)}`)
+      }
+    }
+    for (const [id, lines] of byPayable) {
+      const payable = selectionRecords.value[id]!
+      try {
+        applySelectionRecord(await updatePurchasePayablePricing(id, {
+          lines, tax_mode: payable.tax_mode, freight_mode: payable.freight_mode,
+          short_delivery_reference: shortReferences.get(id),
+        }, payable.etag))
+        saved.add(id)
+      } catch (error) {
+        selectionErrors.value.push(`${payable.number} 保存失败：${message(error)}`)
+      }
+    }
+    if (!selectionErrors.value.length) {
+      const incomplete = [...saved].filter(id => selectionRecords.value[id]?.status === 'WAITING_PRICE').length
+      if (incomplete) ElMessage.warning(`核对已保存，还有 ${incomplete} 张应付单的价格或结算量待核对。`)
+      else ElMessage.success('核对已保存，待财务确认。')
+    } else if (saved.size) {
+      ElMessage.warning(`已保存 ${saved.size} 张应付单，请检查未保存的明细。`)
+    }
+    if (saved.size) await loadList()
+  } finally {
+    selectionSaving.value = false
+  }
+}
+
+function selectionDocumentDirty(payable: PurchasePayable) {
+  return selectionRows.value.some(row => row.payable_id === payable.id
+    && row.draft && row.pricingLine && pricingChanged(row.draft, pricingLine(row.pricingLine)))
+}
+
+function confirmationSupplierList(payables: PurchasePayable[]) {
+  const groups = new Map<string, { name: string; amounts: (SelectionAmount | null)[] }>()
+  for (const payable of payables) {
+    const name = payable.supplier_name || payable.supplier_name_snapshot || '未指定供应商'
+    const key = payable.supplier ? `id:${payable.supplier.id}` : `name:${name}`
+    const group = groups.get(key) ?? { name, amounts: [] }
+    const currency = payable.currency_code || payable.currency_code_snapshot || ''
+    const cents = scaledProduct(payable.amount ?? '', '1', 2)
+    group.amounts.push(cents === null ? null : { cents, currency, reference: false })
+    groups.set(key, group)
+  }
+  const suppliers = [...groups.values()].sort((first, second) => first.name.localeCompare(second.name, 'zh-CN'))
+  return h('ul', { class: 'purchase-payable-confirm-suppliers' }, suppliers.map(group => {
+    const { totals, pending } = supplierTotals(group.amounts)
+    const amounts = totals.map(({ cents, currency }) => formatAmount(displayCents(cents), currency))
+    if (pending) amounts.push(totals.length ? '部分金额待确认' : '金额待确认')
+    return h('li', `${group.name}　${amounts.join(' / ')}`)
+  }))
+}
+
+async function confirmSelection() {
+  if (selectionLoading.value || selectionSaving.value) return
+  const payables = confirmableSelection.value
+  if (!payables.length) return
+  try {
+    await ElMessageBox.confirm(confirmationSupplierList(payables), '确认采购应付', { type: 'warning' })
+  } catch {
+    return
+  }
+  if (selectionSaving.value || !selectionDialog.value) return
+  selectionSaving.value = true
+  selectionErrors.value = []
+  let confirmed = 0
+  try {
+    for (const payable of payables) {
+      try {
+        applySelectionRecord(await confirmPurchasePayable(payable.id, payable.etag))
+        confirmed += 1
+      } catch (error) {
+        selectionErrors.value.push(`${payable.number} 确认失败：${message(error)}`)
+      }
+    }
+    if (confirmed) {
+      ElMessage.success(`已确认 ${confirmed} 张应付单。`)
+      await loadList()
+    }
+  } finally {
+    selectionSaving.value = false
+  }
+}
 
 function basisText(row: PurchasePayableLine) {
   const review = row.quantity_review
@@ -98,103 +473,154 @@ function basisText(row: PurchasePayableLine) {
     : review.selection_required ? '待选择' : '—'
 }
 
-function changeBasis(index: number, row: PurchasePayableLine, basis: PayableSettlementChoice) {
-  const line = form.lines[index]!
-  const review = row.quantity_review!
-  line.selection_quantity = basis === 'ORDER' ? review.order_limit : basis === 'ACCEPTED' ? review.accepted_option : ''
+function selectionBasisText(row: SelectionRow, line?: PurchasePayableLine) {
+  if (!row.legacy_package) return basisText(line ?? row)
+  const pricing = row.package_summary?.legacy_pricing
+  if (pricing?.state === 'READY') {
+    return pricing.has_difference ? '待选择' : `按订单 ${quantityText(row.package_summary?.order_quantity, '套')}`
+  }
+  if (pricing?.can_close_short) return '待选择'
+  if (pricing?.state === 'WAITING_QUALITY') return '待质检'
+  if (pricing?.state === 'WAITING_COMPONENTS') return '待齐套'
+  return '待核实'
 }
 
-type DisplayColumn = {
-  label: string
-  width: number
-  value: (row: PurchasePayableLine) => string | null | undefined
-  align?: 'right'
+function settlementOptions(row: SelectionRow, line?: PurchasePayableLine) {
+  if (row.legacy_package) {
+    const pricing = row.package_summary?.legacy_pricing
+    if (!pricing || !(pricing.can_close_short || (pricing.state === 'READY' && pricing.has_difference))) return
+    return {
+      order_limit: row.package_summary?.order_quantity ?? null, accepted_option: null, receipt_unit: '套',
+      canChooseOrder: pricing.state === 'READY', canChooseAccepted: false, needsReference: pricing.can_close_short,
+    }
+  }
+  const review = line?.quantity_review
+  const bundle = line?.package
+  if (!review?.selection_required || !review.quantity_known || (bundle && !bundle.full_order_received && !bundle.can_close_short)) return
+  return { ...review, canChooseOrder: !bundle || bundle.full_order_received, canChooseAccepted: !bundle, needsReference: !!bundle?.can_close_short }
 }
 
-const materialColumns: DisplayColumn[] = [
-  { label: '生产任务单号', width: 134, value: row => row.production_task_number },
-  { label: '物料或套餐名称', width: 164, value: lineMaterial },
-  { label: '规格', width: 144, value: lineSpecification },
-  { label: '材质', width: 92, value: row => row.material || row.material_snapshot },
-  { label: '颜色', width: 100, value: row => row.color },
-]
+function basisQuantity(review: Pick<PayableQuantityReview, 'order_limit' | 'accepted_option'>, basis: PayableSettlementChoice) {
+  if (basis === 'ORDER') return review.order_limit
+  return basis === 'ACCEPTED' ? review.accepted_option : ''
+}
 
-const quantityColumns: DisplayColumn[] = [
-  { label: '订单数量', width: 102, align: 'right', value: row => numberText(row.quantity_review?.order_quantity) },
-  { label: '实收数量', width: 102, align: 'right', value: row => numberText(row.quantity_review ? row.quantity_review.received_quantity : row.received_quantity) },
-  { label: '退货数量', width: 102, align: 'right', value: row => numberText(row.quantity_review ? row.quantity_review.return_quantity : row.return_quantity) },
-  { label: '合格数量', width: 102, align: 'right', value: row => numberText(row.quantity_review
-    ? row.quantity_review.accepted_quantity
-    : unitText(lineUnit(row)) === 'KG' ? row.accepted_weight_kg ?? row.accepted_quantity : row.accepted_quantity) },
-  { label: '收货单位', width: 98, value: row => unitText(row.quantity_review ? row.quantity_review.receipt_unit : lineUnit(row)) },
-  { label: '收货差额', width: 102, align: 'right', value: row => {
-    const value = row.quantity_review?.difference_quantity
-    return Number(value) > 0 ? `+${numberText(value)}` : numberText(value)
-  } },
-]
-
-const batchColumns: DisplayColumn[] = [
-  { label: '本批原应收', width: 116, align: 'right', value: row => numberText(row.quantity_review?.expected_quantity) },
-  { label: '前批已结', width: 102, align: 'right', value: row => numberText(row.quantity_review?.previously_settled_quantity) },
-  { label: '本批按订单可结', width: 136, align: 'right', value: row => numberText(row.quantity_review?.order_limit) },
-]
-
-const sourceColumns: DisplayColumn[] = [
-  { label: '采购单号', width: 158, value: row => row.purchase_order_number },
-  { label: '入库单号', width: 164, value: row => row.inbound_number },
-]
-
-const packageQuantityColumns = [
-  { label: '订单数量', field: 'order_quantity' },
-  { label: '实收数量', field: 'received_quantity' },
+const listQuantityColumns = [
   { label: '退货数量', field: 'return_quantity' },
   { label: '合格数量', field: 'accepted_quantity' },
-  { label: '欠收数量', field: 'missing_quantity' },
 ] as const
-
-function componentReceiptRows(components: PayablePackageComponent[]) {
-  return components.flatMap(component => [
-    { ...component, inbound_number: '', inbound_date: '' },
-    ...component.batches.map(batch => ({
-      ...component, ...batch, id: `${component.id}-${batch.inbound_id}`, order_quantity: null, missing_quantity: null,
-    })),
-  ])
-}
-
-const columns = (lines: PurchasePayableLine[]) => [
-  ...materialColumns, ...quantityColumns,
-  ...(lines.some(row => row.quantity_review?.multiple_batches) ? batchColumns : []),
-]
-const listColumns = computed(() => columns(rows.value))
-const detailColumns = computed(() => columns(record.value?.lines ?? []))
-const inKilograms = (lines: PurchasePayableLine[]) => lines.some(row => row.quantity_review?.by_roots || row.receipt_bar_counts)
+const containsPackages = computed(() => rows.value.some(row => row.package_summary))
 
 function message(error: unknown) {
   if (axios.isAxiosError(error)) return error.response?.data?.error?.message || '请求未完成，请重试。'
   return error instanceof Error ? error.message : '请求失败，请重试。'
 }
 
-function formatDate(value: string | null | undefined) {
-  if (!value) return '—'
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
-}
-
 function formatAmount(value: string | null | undefined, currency: string | null | undefined) {
   if (value === null || value === undefined || value === '') return '待确认'
-  return `${value}${currency ? ` ${currency}` : ''}`
+  const displayed = value.replace(/(\.\d{2}\d*?)0+$/, '$1')
+  return `${displayed}${currency === 'CNY' ? ' 元' : currency ? ` ${currency}` : ''}`
+}
+
+function formatPackageAmount(value: string | null, row: PurchasePayableListLine, perSet = false) {
+  if (value === null) return '待核实'
+  const [integer = '', fraction] = (perSet ? numberText(value) : value).split('.')
+  const amount = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? `.${fraction}` : '')
+  return `${formatAmount(amount, lineCurrency(row))}${perSet ? '/套' : ''}`
+}
+
+function listReferencePrice(row: PayableTableRow) {
+  const summary = row.package_summary
+  if (!summary) return formatAmount(row.reference_unit_price, lineCurrency(row))
+  if (summary.reference_unit_price === null) return '待核实'
+  if (!row.showsPackagePrice) return '已含套价'
+  const price = formatPackageAmount(summary.reference_unit_price, row, true)
+  return summary.order_quantity === null ? price : `${quantityText(summary.order_quantity, '套')} × ${price}`
+}
+
+function listPayableAmount(row: PayableTableRow) {
+  if (!row.package_summary) return formatAmount(row.amount, lineCurrency(row))
+  if (!row.showsPackagePrice) return '—'
+  if (row.legacy_package || row.status === 'WAITING_PRICE') return '待核价'
+  if (row.status === 'WAITING_FINANCE_CONFIRM') return '待确认'
+  return formatPackageAmount(row.amount, row)
+}
+
+function formatUnitPrice(value: string | null | undefined, line: PurchasePayableLine, unit = priceUnit(line)) {
+  if (value == null || value === '') return '待核价'
+  return `${formatAmount(value, lineCurrency(line))}${unit ? `/${unitText(unit)}` : ''}`
+}
+
+function selectionReferenceUnitPrice(row: SelectionRow, line: PurchasePayableLine) {
+  return row.package_summary ? row.package_summary.reference_unit_price : line.reference_unit_price
+}
+
+function selectionReferencePrice(row: SelectionRow, line: PurchasePayableLine) {
+  return formatUnitPrice(selectionReferenceUnitPrice(row, line), line, row.package_summary ? '套' : undefined)
+}
+
+function selectionAmount(row: SelectionRow, line: PurchasePayableLine): SelectionAmount | null {
+  const currency = lineCurrency(line) ?? ''
+  if (!row.legacy_package && line.amount !== null) {
+    const cents = scaledProduct(line.amount, '1', 2)
+    return cents === null ? null : { cents, currency, reference: false }
+  }
+  const referencePrice = selectionReferenceUnitPrice(row, line)
+  const cents = !row.legacy_package && (!row.package_summary || line.package?.state === 'READY')
+    ? scaledProduct(line.settlement_quantity ?? '', line.unit_price ?? referencePrice ?? '', 2)
+    : null
+  const referenceTotal = cents ?? scaledProduct(row.package_summary?.reference_amount ?? '', '1', 2)
+  return referenceTotal === null ? null : { cents: referenceTotal, currency, reference: true }
+}
+
+function selectionTotal(row: SelectionRow, line: PurchasePayableLine, amount: SelectionAmount | null) {
+  if (amount) return `${formatAmount(displayCents(amount.cents), amount.currency)}${amount.reference ? '（参考）' : ''}`
+  if (row.legacy_package) return row.status_display === '待核实' ? '待核实' : statusLabels[row.status]
+  const referencePrice = selectionReferenceUnitPrice(row, line)
+  return line.unit_price == null && referencePrice == null ? '待核价' : '待定结算数量'
+}
+
+function supplierTotals(amounts: (SelectionAmount | null)[]) {
+  const totals = new Map<string, SelectionAmount>()
+  let pending = 0
+  for (const amount of amounts) {
+    if (!amount) {
+      pending += 1
+      continue
+    }
+    const prior = totals.get(amount.currency)
+    totals.set(amount.currency, { ...amount, cents: amount.cents + (prior?.cents ?? 0n),
+      reference: amount.reference || !!prior?.reference })
+  }
+  return { totals: [...totals.values()], pending }
+}
+
+function listQuantityText(row: PayableTableRow, field: 'order_quantity' | 'received_quantity' | 'return_quantity' | 'accepted_quantity') {
+  if (row.component) return quantityText(row.component[field], row.component.unit)
+  const unit = receivingUnit(row)
+  if (field === 'received_quantity') return quantityText(receivedQuantity(row), unit)
+  if (field === 'return_quantity' || field === 'accepted_quantity') {
+    if (row.quantity_review) return quantityText(row.quantity_review[field], unit)
+    const weight = field === 'return_quantity' ? row.return_weight_kg : row.accepted_weight_kg
+    return quantityText(unitText(unit) === 'KG' ? weight ?? row[field] : row[field], unit)
+  }
+  if (row.package_summary) return quantityText(row.package_summary.order_quantity, '套')
+  return quantityText(row.quantity_review?.order_quantity, unit)
+}
+
+function packageBatchDates(component: PayableListPackageComponent) {
+  return [...new Set(component.batches.map(batch => batch.inbound_date))].join(' / ') || '—'
 }
 
 function applyFilter(reset = false) {
   if (reset) {
     search.value = ''
-    status.value = ''
+    status.value = 'WAITING_PRICE'
     supplier.value = ''
     dates.value = null
+    materialSection.value = undefined
   }
   applied.q = search.value.trim()
-  applied.status = status.value || undefined
   applied.supplier_id = supplier.value || undefined
   applied.inbound_date_from = dates.value?.[0]
   applied.inbound_date_to = dates.value?.[1]
@@ -202,24 +628,43 @@ function applyFilter(reset = false) {
   void loadList()
 }
 
+function selectStatus(value: PurchasePayableStatus) {
+  if (status.value === value) return
+  status.value = value
+  page.value = 1
+  void loadList()
+}
+
+function selectMaterialSection(section?: PurchasePayableLineQuery['material_section']) {
+  if (section === materialSection.value) return
+  materialSection.value = section
+  page.value = 1
+  void loadList()
+}
+
 async function loadList() {
   if (!can('view')) return
+  if (multiSelect.value) listTable.value?.clearSelection()
   loading.value = true
   listError.value = ''
-  const query: PurchasePayableQuery = {
+  const query: PurchasePayableLineQuery = {
     ...applied,
+    status: status.value,
+    ...(materialSection.value ? { material_section: materialSection.value } : {}),
     page: page.value,
     page_size: 20,
   }
   try {
     const result = await fetchPurchasePayableLines(query)
     rows.value = result.data
+    statusCounts.value = result.status_counts ?? {}
     total.value = result.meta.total
     page.value = result.meta.page
     loaded.value = true
   } catch (error) {
     listError.value = message(error)
     rows.value = []
+    statusCounts.value = {}
     loaded.value = false
   } finally {
     loading.value = false
@@ -230,339 +675,276 @@ async function loadOptions() {
   if (!can('view')) return
   optionsError.value = ''
   try {
-    suppliers.value = (await fetchPurchasePayableFilterOptions()).suppliers
+    const options = await fetchPurchasePayableFilterOptions()
+    suppliers.value = options.suppliers
+    materialSections.value = options.material_sections
   } catch (error) {
     optionsError.value = message(error)
   }
 }
 
-async function openDetail(id: string) {
-  dialog.value = true
-  detailLoading.value = true
-  detailError.value = ''
-  record.value = undefined
-  form.tax_mode = ''
-  form.freight_mode = ''
-  form.lines = []
-  try {
-    loadPricingForm(await fetchPurchasePayable(id))
-  } catch (error) {
-    detailError.value = message(error)
-  } finally {
-    detailLoading.value = false
-  }
-}
-
-function pricingForm(result: PurchasePayable): PurchasePayablePricingInput {
-  const lines = result.lines.map(line => {
-    const review = line.quantity_review
-    const basis = review?.settlement_basis
-    return {
-      line_id: line.line_id,
-      unit_price: line.unit_price ?? '',
-      price_unit_text: priceUnit(line) || '',
-      price_source: line.price_source || '',
-      price_remark: line.price_remark || line.price_confirmation_remark || '',
-      ...(review?.selection_required && basis && basis !== 'MATCHED'
-        ? { settlement_basis: basis, selection_quantity: review.selection_quantity }
-        : {}),
-    }
-  })
+function pricingLine(line: PurchasePayableLine): PricingFields {
+  const review = line.quantity_review
+  const basis = review?.settlement_basis
   return {
-    tax_mode: result.tax_mode || '', freight_mode: result.freight_mode || '', lines,
-    short_delivery_reference: result.lines[0]?.package?.can_close_short
-      ? result.lines[0].package.short_delivery_reference : undefined,
+    line_id: line.line_id,
+    unit_price: line.unit_price ?? '',
+    price_unit_text: priceUnit(line) || '',
+    price_source: line.price_source || '',
+    price_remark: line.price_remark || line.price_confirmation_remark || '',
+    ...(line.package?.can_close_short ? { short_delivery_reference: line.package.short_delivery_reference } : {}),
+    ...(review?.selection_required && basis && basis !== 'MATCHED'
+      ? { settlement_basis: basis, selection_quantity: review.selection_quantity }
+      : {}),
   }
 }
 
-function loadPricingForm(result: PurchasePayable) {
-  record.value = result
-  Object.assign(form, pricingForm(result))
-}
-
-async function onPricingError(error: unknown, payableId: string) {
-  ElMessage.error(message(error))
-  if (axios.isAxiosError(error) && (error.response?.status === 412
-    || ['QUANTITY_OPTIONS_CHANGED', 'SETTLEMENT_QUANTITY_REQUIRED', 'PACKAGE_SOURCE_NOT_FOUND'].includes(error.response?.data?.error?.code))) {
-    await openDetail(payableId)
-  }
-}
-
-async function savePricing() {
-  const payable = record.value
-  if (!payable || !canEditPrice.value || saving.value) return
-  const lines = form.lines.filter((_, index) => hasSettlementQuantity(payable.lines[index]!))
-    .map(({ settlement_basis, selection_quantity, ...price }) => settlement_basis && selection_quantity?.trim()
-      ? { ...price, settlement_basis, selection_quantity: selection_quantity.trim() }
-      : settlement_basis ? { ...price, settlement_basis: null } : price)
-  if (!lines.length || lines.some(line => !line.unit_price || Number(line.unit_price) <= 0 || !line.price_unit_text)) {
-    ElMessage.warning('请填写大于零的单价和计价单位。')
-    return
-  }
-  saving.value = true
-  try {
-    const { tax_mode, freight_mode, short_delivery_reference } = form
-    loadPricingForm(await updatePurchasePayablePricing(payable.id, {
-      tax_mode, freight_mode, lines,
-      ...(short_delivery_reference !== undefined ? { short_delivery_reference } : {}),
-    }, payable.etag))
-    ElMessage.success('价格已保存。')
-    await loadList()
-  } catch (error) {
-    await onPricingError(error, payable.id)
-  } finally {
-    saving.value = false
-  }
-}
-
-async function syncPackages() {
-  const payable = record.value
-  if (!payable || !canSyncPackages.value || saving.value) return
-  saving.value = true
-  try {
-    loadPricingForm(await updatePurchasePayablePricing(payable.id, { lines: [], sync_packages: true }, payable.etag))
-    ElMessage.success('套餐已归并。')
-    await loadList()
-  } catch (error) {
-    await onPricingError(error, payable.id)
-  } finally {
-    saving.value = false
-  }
-}
-
-async function confirmPayable() {
-  const payable = record.value
-  if (!payable || !canConfirm.value || saving.value || pricingDirty.value) return
-  if (!payable.tax_mode?.trim() || !payable.freight_mode?.trim()) {
-    ElMessage.warning('含税和运费口径尚未确认，暂不能确认正式应付。')
-    return
-  }
-  try {
-    await ElMessageBox.confirm('确认后将进入待付款状态，是否继续？', '确认采购应付', { type: 'warning' })
-  } catch {
-    return
-  }
-  saving.value = true
-  try {
-    loadPricingForm(await confirmPurchasePayable(payable.id, payable.etag))
-    ElMessage.success('采购应付已确认。')
-    await loadList()
-  } catch (error) {
-    await onPricingError(error, payable.id)
-  } finally {
-    saving.value = false
-  }
-}
-
-async function voidPayable() {
-  if (!record.value || !canVoid.value || voiding.value) return
-  let reason = ''
-  try {
-    const result = await ElMessageBox.prompt('请输入作废原因', '作废采购应付', { inputValue: voidReason.value, inputValidator: value => !!value?.trim() || '请填写作废原因' })
-    reason = result.value.trim()
-  } catch {
-    return
-  }
-  if (!reason) return
-  voiding.value = true
-  try {
-    record.value = await voidPurchasePayable(record.value.id, reason, record.value.etag)
-    ElMessage.success('采购应付已作废。')
-    await loadList()
-  } catch (error) {
-    ElMessage.error(message(error))
-  } finally {
-    voiding.value = false
-  }
-}
-
-watch(() => [route.name, route.query.payable_id, can('view')] as const, ([name, id, allowed]) => {
-  if (name === 'finance-purchase-payables' && typeof id === 'string' && allowed) void openDetail(id)
+watch(() => [route.name, route.query.payable_id, warehouseMode.value && can('view')] as const, ([name, id, allowed]) => {
+  if (name === 'finance-purchase-payables' && typeof id === 'string' && allowed) void openSelection([], id)
 }, { immediate: true })
-watch(dialog, visible => {
-  if (!visible && route.name === 'finance-purchase-payables' && route.query.payable_id) {
-    void router.replace({ query: { ...route.query, payable_id: undefined } })
+watch(selectionDialog, visible => {
+  if (!visible) {
+    selectionRequest?.abort()
+    selectionRequest = undefined
+    selectionLoading.value = false
+    if (route.name === 'finance-purchase-payables' && route.query.payable_id) {
+      void router.replace({ query: { ...route.query, payable_id: undefined } })
+    }
   }
 })
-onMounted(() => { void loadList(); void loadOptions() })
+watch(() => warehouseMode.value && can('view'), enabled => {
+  if (enabled) { void loadList(); void loadOptions() }
+}, { immediate: true })
+const reconciliationDocuments = computed(() => [...new Map(openedRows.value
+  .filter(row => !row.legacy_package)
+  .map(row => [row.payable_id, row.payable_number])).entries()])
 </script>
 
 <template>
-  <section class="finance-purchase-payables erp-glass-list">
+  <section class="finance-purchase-payables erp-glass-list" @keydown.esc="cancelMultiSelect">
     <el-alert v-if="!can('view')" title="没有采购应付查看权限，请联系授权管理员。" type="warning" :closable="false" />
     <template v-else>
       <div class="erp-list-filter">
-        <div class="erp-list-heading">
-          <div class="erp-list-title-row"><h1>采购应付</h1><span class="erp-list-count">{{ loaded ? `${total} 条明细` : '尚未加载' }}</span></div>
+        <div class="erp-list-heading payable-page-heading">
+          <div class="erp-list-title-row"><h1>采购应付</h1><span v-if="warehouseMode" class="erp-list-count">{{ loaded ? `${total} 条计价明细` : '尚未加载' }}</span></div>
+          <nav class="erp-list-tabs payable-source-tabs" aria-label="采购应付来源">
+            <button v-for="(label, key) in sources" :key="key" type="button" :class="{active: source === key}"
+              :aria-pressed="source === key" @click="source = key">{{ label }}</button>
+          </nav>
+          <el-button v-if="can('add')" type="primary" @click="manualPanel?.begin()">财务手录</el-button>
         </div>
-        <div class="erp-list-filters">
+        <div v-if="warehouseMode" class="erp-list-filters">
           <el-input v-model="search" aria-label="搜索采购应付" placeholder="生产任务单号 / 物料 / 单号" clearable :disabled="loading" @keyup.enter="applyFilter()" />
           <label>供应商<el-select v-model="supplier" aria-label="供应商" placeholder="全部供应商" clearable filterable :disabled="loading || !!optionsError"><el-option v-for="item in suppliers" :key="item.id" :value="item.id" :label="item.name || item.number" /></el-select></label>
           <label class="date-filter">入库日期<el-date-picker v-model="dates" aria-label="入库日期范围" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" :disabled="loading" /></label>
-          <label>状态<el-select v-model="status" aria-label="应付状态" placeholder="全部状态" clearable :disabled="loading"><el-option v-for="(label, key) in statusLabel" :key="key" :label="label" :value="key" /></el-select></label>
+          <div class="payable-status-filter" role="group" aria-label="应付状态">
+            <el-button v-for="tab in statusTabs" :key="tab" size="small" :type="status === tab ? 'primary' : 'default'"
+              :aria-pressed="status === tab" :disabled="loading" @click="selectStatus(tab)">
+              {{ statusLabels[tab] }}<span class="payable-status-count">{{ statusCounts[tab] ?? 0 }}</span>
+            </el-button>
+          </div>
           <div class="erp-list-filter-actions"><el-button :disabled="loading" @click="applyFilter(true)">重置</el-button><el-button type="primary" :disabled="loading" @click="applyFilter()">应用筛选</el-button></div>
         </div>
-        <el-alert v-if="optionsError" :title="`供应商选项加载失败：${optionsError}`" type="error" :closable="false"><el-button link @click="loadOptions">重试</el-button></el-alert>
+        <el-alert v-if="warehouseMode && optionsError" :title="`供应商选项加载失败：${optionsError}`" type="error" :closable="false"><el-button link @click="loadOptions">重试</el-button></el-alert>
       </div>
-      <div class="erp-list-data">
-        <div class="erp-list-toolbar"><el-button :loading="loading" @click="loadList">刷新</el-button></div>
+      <HistoricalPayablesPanel v-if="source === 'historical'" />
+      <ManualPayablesPanel ref="manualPanel" :show-list="source === 'manual'" />
+      <div v-if="warehouseMode" class="erp-list-data">
+        <div class="erp-list-toolbar">
+          <nav class="erp-list-tabs" aria-label="材料分区">
+            <button type="button" :class="{ active: !materialSection }" :aria-pressed="!materialSection"
+              :disabled="loading" @click="selectMaterialSection()">全部</button>
+            <button v-for="section in materialSections" :key="section.key" type="button"
+              :class="{ active: materialSection === section.key }" :aria-pressed="materialSection === section.key"
+              :disabled="loading" @click="selectMaterialSection(section.key)">{{ section.label }}</button>
+          </nav>
+          <el-button :type="multiSelect ? 'primary' : 'default'" :disabled="loading"
+            :aria-disabled="multiSelect && !selectedRows.length" :class="{ 'is-disabled': multiSelect && !selectedRows.length }"
+            @click="handleMultiSelect">{{ multiSelect ? '打开' : '多选' }}</el-button>
+          <el-button :loading="loading" @click="loadList">刷新</el-button>
+        </div>
         <el-alert v-if="listError" type="error" :closable="false" :title="listError"><el-button link @click="loadList">重试</el-button></el-alert>
-        <div v-loading="loading" class="erp-list-table-frame" :aria-busy="loading">
-          <el-table :data="rows" row-key="line_id" height="100%">
-            <el-table-column v-for="column in listColumns" :key="column.label" :label="column.label" :width="column.width" :align="column.align" show-overflow-tooltip>
-              <template #default="{ row }">{{ column.value(row) || '—' }}</template>
+        <div v-loading="loading" class="erp-list-table-frame" :class="{ 'is-multi-select': multiSelect }" :aria-busy="loading">
+          <el-table ref="listTable" :data="tableRows" row-key="listKey" height="100%"
+            @row-click="togglePayableRowSelection" @selection-change="selectedRows = $event">
+            <el-table-column type="selection" :width="multiSelect ? 44 : 1" align="center" class-name="payable-selection-column" />
+            <el-table-column prop="production_task_number" label="生产任务单号" width="134" show-overflow-tooltip />
+            <el-table-column label="入库日期" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.component ? packageBatchDates(row.component) : row.inbound_date }}</template></el-table-column>
+            <el-table-column prop="displayName" label="物料信息" width="184" show-overflow-tooltip />
+            <el-table-column label="规格" width="220">
+              <template #default="{ row }">
+                <el-tooltip placement="top" :show-after="80" :disabled="!row.specificationAttributes.length">
+                  <template #content>
+                    <div v-for="field in row.specificationAttributes" :key="field.key">{{ field.label }}　{{ field.value }}</div>
+                  </template>
+                  <span class="purchase-specification" tabindex="0">{{ row.displaySpecification }}</span>
+                </el-tooltip>
+              </template>
             </el-table-column>
-            <el-table-column label="结算依据" width="190" show-overflow-tooltip><template #default="{ row }">{{ basisText(row) }}</template></el-table-column>
-            <el-table-column label="本次结算数量" width="118" align="right"><template #default="{ row }">{{ numberText(selectedQuantity(row)) }}</template></el-table-column>
-            <el-table-column v-if="inKilograms(rows)" label="结算公斤" width="104" align="right"><template #default="{ row }">{{ row.quantity_review?.by_roots || row.receipt_bar_counts ? numberText(row.settlement_quantity) : '—' }}</template></el-table-column>
-            <el-table-column label="计价单位" width="100"><template #default="{ row }">{{ unitText(priceUnit(row)) }}</template></el-table-column>
-            <el-table-column label="采购参考单价" width="136" align="right" show-overflow-tooltip><template #default="{ row }">{{ formatAmount(row.reference_unit_price, lineCurrency(row)) }}</template></el-table-column>
-            <el-table-column label="核定单价" width="124" align="right" show-overflow-tooltip><template #default="{ row }">{{ formatAmount(row.unit_price, lineCurrency(row)) }}</template></el-table-column>
-            <el-table-column label="应付金额" width="126" align="right" show-overflow-tooltip><template #default="{ row }">{{ formatAmount(row.amount, lineCurrency(row)) }}</template></el-table-column>
-            <el-table-column label="应付状态" width="132"><template #default="{ row }"><el-tag :type="row.status === 'VOID' ? 'info' : row.status === 'WAITING_PAYMENT' ? 'success' : 'warning'">{{ row.status_display }}</el-tag></template></el-table-column>
+            <el-table-column prop="displayColor" label="颜色" width="100" show-overflow-tooltip />
+            <el-table-column label="订单数量" width="116" align="right" show-overflow-tooltip><template #default="{ row }">{{ listQuantityText(row, 'order_quantity') }}</template></el-table-column>
+            <el-table-column label="实收数量" width="116" align="right" show-overflow-tooltip><template #default="{ row }">{{ listQuantityText(row, 'received_quantity') }}</template></el-table-column>
+            <el-table-column v-for="column in listQuantityColumns" :key="column.field" :label="column.label" width="102" align="right" show-overflow-tooltip>
+              <template #default="{ row }">{{ listQuantityText(row, column.field) }}</template>
+            </el-table-column>
+            <el-table-column label="采购参考单价" :width="containsPackages ? 170 : 124" align="right" show-overflow-tooltip><template #default="{ row }">{{ listReferencePrice(row) }}</template></el-table-column>
+            <el-table-column label="应付金额" width="114" align="right" show-overflow-tooltip><template #default="{ row }">{{ listPayableAmount(row) }}</template></el-table-column>
+            <el-table-column label="应付状态" width="108"><template #default="{ row }"><el-tag :type="row.status === 'VOID' ? 'info' : row.status === 'WAITING_PAYMENT' ? 'success' : 'warning'">{{ statusLabels[row.status as PurchasePayableStatus] }}</el-tag></template></el-table-column>
             <el-table-column prop="supplier_name" label="供应商" width="150" show-overflow-tooltip />
-            <el-table-column prop="inbound_date" label="入库日期" width="110" />
             <el-table-column v-if="rows.some(row => row.package)" label="货款归属月份" width="124"><template #default="{ row }">{{ row.package?.settlement_month ?? '—' }}</template></el-table-column>
-            <el-table-column v-for="column in sourceColumns" :key="column.label" :label="column.label" :width="column.width" show-overflow-tooltip>
-              <template #default="{ row }">{{ column.value(row) || '—' }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="96" fixed="right" align="center"><template #default="{ row }"><el-button link type="primary" @click="openDetail(row.payable_id)">{{ can('change') && ['WAITING_PRICE', 'WAITING_FINANCE_CONFIRM'].includes(row.status) ? '核价详情' : '详情' }}</el-button></template></el-table-column>
             <template #empty><span v-if="loading">正在加载采购应付…</span><span v-else-if="listError">采购应付尚未成功加载</span><div v-else-if="filtered">没有匹配的采购应付明细 <el-button link @click="applyFilter(true)">清除筛选</el-button></div><span v-else>暂无采购应付明细</span></template>
           </el-table>
         </div>
-        <div class="erp-list-footer"><span v-if="loaded">共 {{ total }} 条</span><el-pagination v-if="loaded" v-model:current-page="page" :page-size="20" :total="total" :disabled="loading" layout="prev, pager, next" @current-change="loadList" /></div>
+        <div class="erp-list-footer"><span v-if="loaded">共 {{ total }} 条计价明细</span><el-pagination v-if="loaded" v-model:current-page="page" :page-size="20" :total="total" :disabled="loading" layout="prev, pager, next" @current-change="loadList" /></div>
       </div>
     </template>
   </section>
-  <AppWindowDialog v-model="dialog" :title="detailTitle" :width="1440" :min-width="280" :minimizable="false">
-    <div v-loading="detailLoading" class="payable-detail">
-      <el-alert v-if="detailError" type="error" :closable="false" :title="detailError" />
-      <template v-if="record">
-        <dl class="document-facts">
-          <div><dt>供应商</dt><dd>{{ supplierName(record) }}</dd></div>
-          <div><dt>采购单</dt><dd>{{ purchaseOrderNumber(record) }}</dd></div>
-          <div><dt>入库单</dt><dd>{{ inboundNumber(record) }}</dd></div>
-          <div><dt>付款账期</dt><dd>{{ record.payment_term_months ? record.payment_term_months + " 个月" : "—" }}</dd></div>
-          <div><dt>到期月份</dt><dd>{{ record.due_month || "—" }}</dd></div>
-          <div><dt>入库日期</dt><dd>{{ formatDate(record.inbound_date) }}</dd></div>
-          <div v-if="currentPackage"><dt>货款归属月份</dt><dd>{{ currentPackage.settlement_month ?? '—' }}</dd></div>
-          <div><dt>应付状态</dt><dd>{{ record.status_display || statusLabel[record.status] }}</dd></div>
-          <div><dt>整单应付金额</dt><dd>{{ formatAmount(record.amount, currencyCode(record)) }}</dd></div>
-          <div><dt>财务确认人</dt><dd>{{ record.confirmed_by?.name || '待确认' }}</dd></div>
-          <div><dt>财务确认时间</dt><dd>{{ formatDate(record.confirmed_at) }}</dd></div>
-        </dl>
-        <el-alert v-if="record.status === 'VOID'" :title="`作废原因：${record.void_reason}`" type="warning" :closable="false" />
-        <el-alert v-else-if="record.blocked_reason" :title="record.blocked_reason" type="info" :closable="false" />
-        <div class="detail-section"><h2>核价明细</h2></div>
-        <el-table :data="record.lines" row-key="line_id" class="pricing-table">
-          <el-table-column type="expand" width="48">
-            <template #default="{ row, $index }">
-              <el-table v-if="row.package" :data="componentReceiptRows(row.package.components)" row-key="id" class="batch-receipt-table package-components-table">
-                <el-table-column prop="name" label="部件" width="150" show-overflow-tooltip />
-                <el-table-column prop="specification" label="规格" width="144" show-overflow-tooltip />
-                <el-table-column prop="color" label="颜色" width="85" show-overflow-tooltip />
-                <el-table-column prop="inbound_number" label="入库单号" width="164" show-overflow-tooltip />
-                <el-table-column prop="inbound_date" label="入库日期" width="110" />
-                <el-table-column v-for="column in packageQuantityColumns" :key="column.field" :label="column.label" width="98" align="right">
-                  <template #default="{ row: source }">{{ numberText(source[column.field]) }}</template>
-                </el-table-column>
-                <el-table-column label="收货单位" width="100"><template #default="{ row: source }">{{ unitText(source.unit) }}</template></el-table-column>
-              </el-table>
-              <el-table v-else-if="row.receipt_sources.length > 1" :data="row.receipt_sources" row-key="id" class="batch-receipt-table">
-                <el-table-column prop="zone" label="库区" width="124" show-overflow-tooltip />
-                <el-table-column label="库位" width="124" show-overflow-tooltip><template #default="{ row: source }">{{ source.location || '—' }}</template></el-table-column>
-                <el-table-column label="实收数量" width="100" align="right"><template #default="{ row: source }">{{ numberText(source.received_quantity) }}</template></el-table-column>
-                <el-table-column label="退货数量" width="100" align="right"><template #default="{ row: source }">{{ numberText(source.return_quantity) }}</template></el-table-column>
-                <el-table-column label="合格数量" width="100" align="right"><template #default="{ row: source }">{{ numberText(source.accepted_quantity) }}</template></el-table-column>
-                <el-table-column label="收货单位" width="100"><template #default="{ row: source }">{{ unitText(source.unit) }}</template></el-table-column>
-              </el-table>
-              <dl class="document-facts line-facts">
-                <template v-if="!row.quantity_review">
-                  <div><dt>收货数量</dt><dd>{{ row.receipt_bar_counts ? row.receipt_bar_counts.received + ' 根' : quantityText(row.received_quantity, lineUnit(row)) }}</dd></div>
-                  <div><dt>退货数量</dt><dd>{{ row.receipt_bar_counts ? row.receipt_bar_counts.returned + ' 根' : quantityText(row.return_quantity, lineUnit(row)) }}</dd></div>
-                  <div><dt>结算数量</dt><dd>{{ quantityText(row.settlement_quantity, lineUnit(row)) }}</dd></div>
-                </template>
-                <div><dt>核价人</dt><dd>{{ row.price_confirmed_by_name || '待确认' }}</dd></div>
-                <div><dt>核价时间</dt><dd>{{ formatDate(row.price_confirmed_at) }}</dd></div>
-                <div><dt>价格来源</dt><dd><el-input v-if="canEditPrice && hasSettlementQuantity(row)" v-model="form.lines[$index].price_source" aria-label="价格来源" maxlength="100" :disabled="saving" /><span v-else>{{ row.price_source || '—' }}</span></dd></div>
-                <div class="price-remark"><dt>核价备注</dt><dd><el-input v-if="canEditPrice && hasSettlementQuantity(row)" v-model="form.lines[$index].price_remark" aria-label="核价备注" maxlength="2000" :disabled="saving" /><span v-else>{{ row.price_remark || '—' }}</span></dd></div>
-              </dl>
+  <AppWindowDialog v-model="selectionDialog" title="所选采购应付明细" fullscreen edge-to-edge :minimizable="false"
+    :before-close="beforeCloseSelection">
+    <div v-loading="selectionLoading" class="payable-detail">
+      <el-alert v-if="selectionErrors.length" type="error" :closable="false" :title="selectionErrors.join('；')" />
+      <div v-if="reconciliationDocuments.length" class="reconciliation-documents">
+        <el-button v-for="[id, number] in reconciliationDocuments" :key="id" link type="primary"
+          :disabled="selectionSaving" @click="reconciliationId = id">核对财务手录 · {{ number }}</el-button>
+      </div>
+      <section v-for="group in selectionSupplierGroups" :key="group.key" class="selection-supplier" :aria-label="group.name">
+        <h3>{{ group.name }}</h3>
+        <el-table :data="group.rows" row-key="listKey" :span-method="spanSelectionPricing" class="pricing-table selection-preview-table">
+          <el-table-column prop="production_task_number" label="生产任务单号" width="120" show-overflow-tooltip />
+          <el-table-column label="入库日期" width="102" show-overflow-tooltip><template #default="{ row }">{{ row.component ? packageBatchDates(row.component) : row.inbound_date }}</template></el-table-column>
+          <el-table-column prop="displayName" label="物料信息" min-width="146" show-overflow-tooltip />
+          <el-table-column prop="displaySpecification" label="规格" min-width="166" show-overflow-tooltip />
+          <el-table-column prop="displayColor" label="颜色" width="80" show-overflow-tooltip />
+          <el-table-column label="实收数量" width="98" align="right" show-overflow-tooltip><template #default="{ row }">{{ listQuantityText(row, 'received_quantity') }}</template></el-table-column>
+          <el-table-column v-for="column in listQuantityColumns" :key="column.field" :label="column.label" width="90" align="right" show-overflow-tooltip>
+            <template #default="{ row }">{{ listQuantityText(row, column.field) }}</template>
+          </el-table-column>
+          <el-table-column label="账期" width="86"><template #default="{ row }">{{ selectionRecords[row.payable_id]?.payment_term_months ? selectionRecords[row.payable_id].payment_term_months + " 个月" : "—" }}</template></el-table-column>
+          <el-table-column label="到期月份" width="100"><template #default="{ row }">{{ selectionRecords[row.payable_id]?.due_month || "—" }}</template></el-table-column>
+          <el-table-column label="应付状态" width="90" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span :title="selectionRecords[row.payable_id]?.blocked_reason ?? undefined">
+                {{ statusLabels[(selectionRecords[row.payable_id]?.status ?? row.status) as PurchasePayableStatus] }}
+              </span>
             </template>
           </el-table-column>
-          <el-table-column v-for="column in detailColumns" :key="column.label" :label="column.label" :width="column.width" :align="column.align" show-overflow-tooltip>
-            <template #default="{ row }">{{ column.value(row) || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="结算依据" width="190">
-            <template #default="{ row, $index }">
-              <el-select v-if="canEditPrice && row.quantity_review?.selection_required" v-model="form.lines[$index].settlement_basis"
-                class="erp-table-editor" :aria-label="`第${$index + 1}行结算依据`" placeholder="待选择" :disabled="saving" @change="changeBasis($index, row, $event)">
-                <el-option v-if="!row.package || row.package.full_order_received" value="ORDER" :label="`按订单 ${quantityText(row.quantity_review.order_limit, row.quantity_review.receipt_unit)}`" />
-                <el-option v-if="!row.package" value="ACCEPTED" :label="`按合格实收 ${quantityText(row.quantity_review.accepted_option, row.quantity_review.receipt_unit)}`" />
-                <el-option value="AGREED" label="按双方约定" />
-              </el-select>
-              <span v-else>{{ basisText(row) }}</span>
+          <el-table-column prop="settlement_basis" label="结算依据" width="168">
+            <template #default="{ row }">
+              <div v-if="row.draft && row.settlementOptions" class="selection-basis">
+                <el-select v-model="row.draft.settlement_basis" :aria-label="`第${row.inputNumber}行结算依据`" placeholder="待选择"
+                  size="small" :disabled="selectionSaving" @change="row.draft.selection_quantity = basisQuantity(row.settlementOptions, $event)">
+                  <el-option v-if="row.settlementOptions.canChooseOrder" value="ORDER"
+                    :label="`按订单 ${quantityText(row.settlementOptions.order_limit, row.settlementOptions.receipt_unit)}`" />
+                  <el-option v-if="row.settlementOptions.canChooseAccepted" value="ACCEPTED"
+                    :label="`按合格实收 ${quantityText(row.settlementOptions.accepted_option, row.settlementOptions.receipt_unit)}`" />
+                  <el-option value="AGREED" label="按双方约定" />
+                </el-select>
+                <el-input v-if="row.draft.settlement_basis === 'AGREED'" v-model="row.draft.selection_quantity" size="small"
+                  inputmode="decimal" :aria-label="`第${row.inputNumber}行本次结算数量`" placeholder="结算数量" :disabled="selectionSaving">
+                  <template #suffix>{{ unitText(row.settlementOptions.receipt_unit) }}</template>
+                </el-input>
+                <el-input v-if="row.settlementOptions.needsReference && row.draft.settlement_basis === 'AGREED'"
+                  v-model="row.draft.short_delivery_reference" size="small" maxlength="500" placeholder="供应商终交依据"
+                  :aria-label="`第${row.inputNumber}行供应商终交依据`" :disabled="selectionSaving" />
+              </div>
+              <span v-else>{{ selectionBasisText(row, row.pricingLine) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="本次结算数量" width="118" align="right">
-            <template #default="{ row, $index }">
-              <el-input v-if="canEditPrice && form.lines[$index].settlement_basis === 'AGREED'"
-                v-model="form.lines[$index].selection_quantity" class="erp-table-editor" inputmode="decimal"
-                :aria-label="`第${$index + 1}行本次结算数量`" :disabled="saving" />
-              <span v-else>{{ numberText(canEditPrice ? form.lines[$index].selection_quantity ?? selectedQuantity(row) : selectedQuantity(row)) }}</span>
-            </template>
+          <el-table-column prop="reference_unit_price" label="采购参考单价" width="124" align="right" show-overflow-tooltip>
+            <template #default="{ row }">{{ selectionReferencePrice(row, row.pricingLine ?? row) }}</template>
           </el-table-column>
-          <el-table-column v-if="inKilograms(record.lines)" label="结算公斤" width="104" align="right"><template #default="{ row }">{{ row.quantity_review?.by_roots || row.receipt_bar_counts ? numberText(row.settlement_quantity) : '—' }}</template></el-table-column>
-          <el-table-column label="计价单位" width="100"><template #default="{ row }">{{ unitText(priceUnit(row)) }}</template></el-table-column>
-          <el-table-column label="采购参考单价" width="136" align="right" show-overflow-tooltip><template #default="{ row }">{{ formatAmount(row.reference_unit_price, lineCurrency(row)) }}</template></el-table-column>
-          <el-table-column label="核定单价" width="124" align="right"><template #default="{ row, $index }"><el-input v-if="canEditPrice && hasSettlementQuantity(row)" v-model="form.lines[$index].unit_price" class="erp-table-editor" :aria-label="`第${$index + 1}行核定单价`" inputmode="decimal" placeholder="待确认" :disabled="saving" /><span v-else>{{ formatAmount(row.unit_price, lineCurrency(row)) }}</span></template></el-table-column>
-          <el-table-column label="应付金额" width="126" align="right" show-overflow-tooltip><template #default="{ row }">{{ formatAmount(row.amount, lineCurrency(row)) }}</template></el-table-column>
-          <el-table-column label="应付状态" width="132"><template #default>{{ record.status_display || statusLabel[record.status] }}</template></el-table-column>
-          <el-table-column v-for="column in sourceColumns" :key="column.label" :label="column.label" :width="column.width" show-overflow-tooltip>
-            <template #default="{ row }">{{ column.value(row) || '—' }}</template>
+          <el-table-column prop="amount" label="总价" width="132" align="right" show-overflow-tooltip>
+            <template #default="{ row }">{{ selectionTotal(row, row.pricingLine ?? row, row.displayedAmount) }}</template>
+          </el-table-column>
+          <el-table-column prop="unit_price" label="核定单价" width="138" fixed="right">
+            <template #default="{ row }">
+              <el-input v-if="row.draft" v-model="row.draft.unit_price" size="small" inputmode="decimal"
+                :aria-label="`第${row.inputNumber}行核定单价`" :disabled="selectionSaving"
+                :placeholder="row.draft.defaultUnitPrice ? `默认 ${row.draft.defaultUnitPrice}` : '请输入单价'">
+                <template #suffix>/{{ unitText(row.draft.price_unit_text) }}</template>
+              </el-input>
+              <span v-else>{{ row.legacy_package ? '—' : formatUnitPrice((row.pricingLine ?? row).unit_price, row.pricingLine ?? row) }}</span>
+            </template>
           </el-table-column>
         </el-table>
-        <el-form label-position="top" class="settlement-terms">
-          <el-form-item label="含税口径"><el-input v-if="canEditPrice" v-model="form.tax_mode" aria-label="含税口径" placeholder="待确认" maxlength="50" :disabled="saving" /><span v-else>{{ record.tax_mode || '待确认' }}</span></el-form-item>
-          <el-form-item label="运费口径"><el-input v-if="canEditPrice" v-model="form.freight_mode" aria-label="运费口径" placeholder="待确认" maxlength="50" :disabled="saving" /><span v-else>{{ record.freight_mode || '待确认' }}</span></el-form-item>
-          <template v-if="currentPackage?.can_close_short">
-            <el-form-item label="供应商终交依据"><el-input v-if="canEditPrice" v-model="form.short_delivery_reference" aria-label="供应商终交依据" maxlength="500" :disabled="saving" /><span v-else>{{ currentPackage.short_delivery_reference || '—' }}</span></el-form-item>
-            <el-form-item v-if="currentPackage.purchase_completion" label="采购完成人">{{ currentPackage.purchase_completion.confirmed_by }}</el-form-item>
-            <el-form-item v-if="currentPackage.purchase_completion" label="采购完成时间">{{ formatDate(currentPackage.purchase_completion.confirmed_at) }}</el-form-item>
+        <div class="selection-supplier-total">
+          <template v-if="group.totals.length">
+            <span>{{ group.pending ? '已知金额合计' : '合计金额' }}</span>
+            <strong v-for="amount in group.totals" :key="amount.currency">
+              {{ formatAmount(displayCents(amount.cents), amount.currency) }}{{ amount.reference ? '（含参考）' : '' }}
+            </strong>
+            <span v-if="group.pending" class="selection-pending-amount">{{ group.pending }} 项金额待定</span>
           </template>
-        </el-form>
-      </template>
+          <span v-else>合计金额待定</span>
+        </div>
+      </section>
+      <el-empty v-if="!selectionLoading && !selectionSupplierGroups.length && !selectionErrors.length" description="暂无采购应付明细" />
     </div>
     <template #footer>
-      <el-button :disabled="saving || voiding" @click="dialog = false">关闭</el-button>
-      <el-button v-if="canVoid" type="danger" plain :loading="voiding" :disabled="saving" @click="voidPayable">作废</el-button>
-      <el-button v-if="canSyncPackages" type="primary" :loading="saving" :disabled="voiding" @click="syncPackages">归并套餐</el-button>
-      <el-button v-if="canEditPrice" type="primary" :loading="saving" :disabled="voiding" @click="savePricing">保存价格</el-button>
-      <el-button v-if="canConfirm" type="success" :loading="saving" :disabled="voiding || pricingDirty" @click="confirmPayable">确认应付</el-button>
+      <el-button v-if="selectionNeedsReview || selectionHasChanges" :type="selectionAwaitingConfirmation.length ? 'default' : 'primary'"
+        :disabled="selectionLoading || selectionSaving || !selectionHasChanges" @click="saveSelection">
+        {{ selectionNeedsReview ? '核对完成' : '保存修改' }}
+      </el-button>
+      <el-button v-if="selectionAwaitingConfirmation.length" type="primary"
+        :disabled="selectionLoading || selectionSaving || !confirmableSelection.length" @click="confirmSelection">确认应付</el-button>
+      <el-button v-if="!selectionNeedsReview && !selectionHasChanges && !selectionAwaitingConfirmation.length"
+        :disabled="selectionSaving" @click="selectionDialog = false">关闭</el-button>
     </template>
+  </AppWindowDialog>
+  <AppWindowDialog :model-value="!!reconciliationId" title="核对财务手录" :width="980"
+    @update:model-value="v => { if (!v) reconciliationId = '' }">
+    <PayableReconciliation v-if="reconciliationId" :id="reconciliationId" source="warehouse" />
   </AppWindowDialog>
 </template>
 
 <style scoped lang="scss">
+:global(.purchase-payable-confirm-suppliers) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 45vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+:global(.purchase-payable-confirm-suppliers li + li) { margin-top: 6px; }
 .finance-purchase-payables { --erp-list-row-height: 34px; }
+.finance-purchase-payables .payable-page-heading { flex-wrap: wrap; height: auto; gap: 8px 16px; }
+.finance-purchase-payables .payable-page-heading:only-child { margin-bottom: 0; }
+.payable-source-tabs + .el-button { margin-left: auto; }
 .finance-purchase-payables .erp-list-heading h1 { font: 700 34px/44px 'Noto Serif SC Variable', 'Noto Serif SC', serif !important; }
 .finance-purchase-payables .erp-list-table-frame :deep(th.el-table__cell) { height: 44px !important; }
 .finance-purchase-payables .erp-list-table-frame :deep(th.el-table__cell),
 .finance-purchase-payables .erp-list-table-frame :deep(td.el-table__cell) { border-right: 0; }
 .finance-purchase-payables .erp-list-table-frame :deep(.cell) { white-space: nowrap; }
+.erp-list-table-frame:not(.is-multi-select) :deep(.payable-selection-column) { visibility: hidden; }
+.erp-list-table-frame:not(.is-multi-select) :deep(.payable-selection-column .cell) { display: none; }
+.erp-list-table-frame.is-multi-select :deep(.el-table__row) { cursor: pointer; }
+.purchase-specification { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .finance-purchase-payables .erp-list-filters { flex-wrap: nowrap; white-space: nowrap; overflow-x: auto; }
 .finance-purchase-payables .erp-list-filters > .el-input { width: 250px; min-width: 170px; }
 .finance-purchase-payables .erp-list-filters > label { flex: none; }
 .finance-purchase-payables .erp-list-filters .el-select { width: 160px; }
 .finance-purchase-payables .date-filter :deep(.el-date-editor) { width: 260px; flex: none; }
-.finance-purchase-payables .erp-list-toolbar { justify-content: flex-end; flex-wrap: nowrap; }
+.payable-status-filter { display: flex; flex: none; gap: 6px; }
+.payable-status-filter .el-button + .el-button { margin-left: 0; }
+.payable-status-count { margin-left: 5px; padding: 1px 5px; border-radius: 8px; background: color-mix(in srgb, currentColor 13%, transparent); }
+.finance-purchase-payables .erp-list-toolbar { justify-content: space-between; flex-wrap: nowrap; }
+.finance-purchase-payables .erp-list-tabs { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; }
+.finance-purchase-payables .erp-list-tabs > button { flex: none; white-space: nowrap; }
 .payable-detail { display: grid; gap: 16px; min-width: 0; color: var(--erp-color-text-primary); }
-.document-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 0; }
-.document-facts dt { margin-bottom: 4px; font-size: 12px; color: var(--erp-color-text-secondary); }
-.document-facts dd { margin: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.line-facts { padding: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.price-remark { grid-column: 1 / -1; }
-.detail-section { display: flex; align-items: center; }
-.detail-section h2 { margin: 0; font-size: 15px; }
+.selection-supplier { display: grid; gap: 6px; min-width: 0; }
+.selection-supplier h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.selection-supplier-total {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--erp-table-border);
+  font-size: 13px;
+}
+.selection-pending-amount { color: var(--erp-color-text-secondary); }
 .pricing-table {
   min-width: 0;
   width: 100%;
@@ -576,13 +958,9 @@ onMounted(() => { void loadList(); void loadOptions() })
 .pricing-table :deep(th.el-table__cell) { height: 44px; padding-block: 0; }
 .pricing-table :deep(td.el-table__cell) { height: 34px; padding-block: 0; }
 .pricing-table :deep(.cell) { padding-inline: 16px; font-size: 12px; line-height: 18px; white-space: nowrap; }
-.pricing-table :deep(.erp-table-editor) { display: flex; }
-.pricing-table :deep(.el-table__expanded-cell) { padding: 12px 16px; }
-.batch-receipt-table, .line-facts { width: 100%; max-width: calc(100cqw - 32px); }
-.settlement-terms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.settlement-terms .el-form-item { margin-bottom: 0; }
+.selection-preview-table :deep(.cell) { padding-inline: 10px; }
+.selection-basis { display: grid; gap: 4px; padding-block: 4px; }
 @media (max-width: 760px) {
-  .document-facts, .line-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .finance-purchase-payables .erp-list-filters > label { max-width: 100%; }
 }
 </style>

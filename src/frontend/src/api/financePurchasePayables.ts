@@ -1,9 +1,11 @@
 import { apiClient } from './request'
 import type {
+  LegacyPackagePricingInput,
   PurchasePayable,
   PurchasePayablePage,
   PurchasePayablePricingInput,
   PurchasePayableQuery,
+  PurchasePayableLineQuery,
   PurchasePayableLinePage,
   PurchasePayableFilterOptions,
 } from '@/types/financePurchasePayables'
@@ -14,8 +16,8 @@ export async function fetchPurchasePayables(query: PurchasePayableQuery, signal?
   return (await apiClient.get<PurchasePayablePage>(root, { params: query, signal })).data
 }
 
-export async function fetchPurchasePayableLines(query: PurchasePayableQuery): Promise<PurchasePayableLinePage> {
-  return (await apiClient.get<PurchasePayableLinePage>(`${root}lines/`, { params: query })).data
+export async function fetchPurchasePayableLines(query: PurchasePayableLineQuery, signal?: AbortSignal): Promise<PurchasePayableLinePage> {
+  return (await apiClient.get<PurchasePayableLinePage>(`${root}lines/`, { params: query, signal })).data
 }
 
 export async function fetchPurchasePayableFilterOptions(): Promise<PurchasePayableFilterOptions> {
@@ -28,6 +30,12 @@ export async function fetchPurchasePayable(id: string, signal?: AbortSignal): Pr
 
 export async function updatePurchasePayablePricing(id: string, input: PurchasePayablePricingInput, etag: string): Promise<PurchasePayable> {
   return (await apiClient.patch<{ data: PurchasePayable }>(`${root}${id}/pricing/`, input, { headers: { 'If-Match': etag } })).data.data
+}
+
+export async function priceLegacyPurchasePackage(id: string, input: LegacyPackagePricingInput, etag: string) {
+  return (await apiClient.patch<{ data: PurchasePayable, source_etag: string }>(`${root}${id}/pricing/`, input, {
+    headers: { 'If-Match': etag },
+  })).data
 }
 
 export async function confirmPurchasePayable(id: string, etag: string): Promise<PurchasePayable> {

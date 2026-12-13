@@ -36,6 +36,12 @@ defineProps<{ name: string }>()
       <path class="icon-warm" d="M4 38c0-8.5 5.8-13 13-13s13 4.5 13 13Z" />
     </g>
 
+    <g v-else-if="name === 'outreach-management'">
+      <rect class="icon-muted" x="5" y="12" width="30" height="24" rx="3" />
+      <path class="icon-muted" d="m6 14 14 11 14-11" />
+      <path class="icon-accent-stroke" d="M30 30h14m-5-5 5 5-5 5" />
+    </g>
+
     <g v-else-if="name === 'sample-management'">
       <path class="icon-muted" d="m38 11 7 3.5c1 .5 1.2 1.5.7 2.5L35.5 42c-.5 1-1.5 1.4-2.5.9l-3-1.4" />
       <rect class="icon-muted" x="20" y="5" width="14" height="33" rx="2.5" transform="rotate(2 27 21.5)" />

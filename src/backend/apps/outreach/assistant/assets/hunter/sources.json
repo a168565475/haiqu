@@ -1,0 +1,137 @@
+[
+ {
+  "id": "global-hunter",
+  "title": "全球猎手插件规则",
+  "group": "global",
+  "file": "global-hunter.md",
+  "source": "C:\\Users\\User\\.codex\\plugins\\cache\\created-by-me-remote\\gpt-28ed37e529cd86f3b589db85afc8a91e\\0.2.1+bundle.96c53beb85b69bc6fbbbeb11928338cd\\skills\\instructions\\SKILL.md",
+  "sha256": "1cf39b0f69887d4ed5aedb0887d31a7af400105530f9d128622d022d3ecaea74",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-buyer-deep-research",
+  "title": "buyer-deep-research",
+  "group": "system",
+  "file": "local-buyer-deep-research.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\buyer-deep-research\\SKILL.md",
+  "sha256": "72defec7c9f7bf67530b7777b1f06a428c129ec40329ac448e3b6e700b6b5895",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-competitor-intelligence-analysis",
+  "title": "competitor-intelligence-analysis",
+  "group": "system",
+  "file": "local-competitor-intelligence-analysis.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\competitor-intelligence-analysis\\SKILL.md",
+  "sha256": "6dbd0b73f7dc46771b736ee5e3bbce527214e2da2b6070c4f7ab23dc78a03675",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-cross-border-content-creator",
+  "title": "cross-border-content-creator",
+  "group": "system",
+  "file": "local-cross-border-content-creator.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\cross-border-content-creator\\SKILL.md",
+  "sha256": "eab57d58e31f55d7349ffd68a1eacfea60658792dd2a1188cee9a829a7de6182",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-customer-crm-sorter",
+  "title": "customer-crm-sorter",
+  "group": "system",
+  "file": "local-customer-crm-sorter.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\customer-crm-sorter\\SKILL.md",
+  "sha256": "3f96ec7d09301c9499b5107b1e87cae8f21bac1637b421bc4d9ea79d7984122a",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-email-message-assistant",
+  "title": "email-message-assistant",
+  "group": "system",
+  "file": "local-email-message-assistant.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\email-message-assistant\\SKILL.md",
+  "sha256": "5c108466d025bb951703e6931c8ca116b27e3bc5437fc4bb4337d58876fb70a9",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-foreign-trade-compliance-checker",
+  "title": "foreign-trade-compliance-checker",
+  "group": "system",
+  "file": "local-foreign-trade-compliance-checker.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\foreign-trade-compliance-checker\\SKILL.md",
+  "sha256": "0908f0b4c519ee44a1d6cb26319c4abc94ef7e278854c3b4f8fbba0eb4999b2e",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-overseas-video-script-assistant",
+  "title": "overseas-video-script-assistant",
+  "group": "system",
+  "file": "local-overseas-video-script-assistant.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\overseas-video-script-assistant\\SKILL.md",
+  "sha256": "a154cf916ffc65452f9f536512e88485c5cc86dc243e311497336a2385efe629",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-product-selling-point-polisher",
+  "title": "product-selling-point-polisher",
+  "group": "system",
+  "file": "local-product-selling-point-polisher.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\product-selling-point-polisher\\SKILL.md",
+  "sha256": "4b5b9852954d1aba1eec7f21b2797b8812cfe69d90e99a27c662df5dea989d2f",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-quotation-proposal-generator",
+  "title": "quotation-proposal-generator",
+  "group": "system",
+  "file": "local-quotation-proposal-generator.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\quotation-proposal-generator\\SKILL.md",
+  "sha256": "c6c176bdd439c4b8d324a25b960f89dddb11a2ab7d77ff82e4da8bc7347ce3fa",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-sales-knowledge-base-builder",
+  "title": "sales-knowledge-base-builder",
+  "group": "system",
+  "file": "local-sales-knowledge-base-builder.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\sales-knowledge-base-builder\\SKILL.md",
+  "sha256": "aa8e1321e946715e586224ba35e3f51eb8c97744aa3b8b44e24b77481ef037a5",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-social-media-operation-planner",
+  "title": "social-media-operation-planner",
+  "group": "system",
+  "file": "local-social-media-operation-planner.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\social-media-operation-planner\\SKILL.md",
+  "sha256": "b756c5c08a9e77db2f611c700a15d49c00bbadce98fa70fd48056f0572c04e71",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "local-target-lead-screening",
+  "title": "target-lead-screening",
+  "group": "system",
+  "file": "local-target-lead-screening.md",
+  "source": "D:\\嗨趣Codex系统\\.codex\\skills\\target-lead-screening\\SKILL.md",
+  "sha256": "fa727ff5fbefd3d8acdaedfabef5491b14bd9d21362a1d91348c35d5cab2739b",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "websites",
+  "title": "外贸高效工作网址导航",
+  "group": "system",
+  "file": "websites.md",
+  "source": "D:\\嗨趣Codex系统\\public\\外贸高效工作网址导航.md",
+  "sha256": "1650da32e176dec96c09db45048c9652bcb25e156866fa006c64029b99db6b92",
+  "migrated_at": "2026-10-23"
+ },
+ {
+  "id": "regional",
+  "title": "区域客户开发平台补充",
+  "group": "system",
+  "file": "regional.md",
+  "source": "D:\\嗨趣Codex系统\\public\\区域客户开发平台补充.md",
+  "sha256": "12edee42d21866004719c658e8ef7b2e2c37149edc694b41ec51575b50a3e5f7",
+  "migrated_at": "2026-10-23"
+ }
+]

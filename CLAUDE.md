@@ -1,0 +1,47 @@
+# CLAUDE.md —— 获客模块开发规则
+
+本仓库是 haiqu ERP。**项目通用规则以根目录 `AGENTS.md` 为准**（分层、迁移、权限、Session/CSRF、不改技术栈、不改 AGENTS.md 等），本文件只补充获客模块的规则。两者冲突时先停下来问。
+
+## 1. 范围（北极星）
+
+获客模块只做四件事，按顺序：
+1. 管理获客线索：公司、联系人、证据、退订名单；
+2. 用「甲方审定的五封模板 + AI 填空」生成开发信草稿；
+3. 人工审核后安全发送（不重发、不发给退订/退信地址、遵守频率和时间窗口）；
+4. 处理回复和退信。
+
+不做（除非 `docs/outreach/DECISIONS.md` 有新决策）：询盘、报价、样品、订单、财务、社媒；不接入旧 CRM 的 129 份 Skill；不让 AI 自由撰写整封邮件；不使用 Codex CLI、浏览器插件或个人账号作为生产链路。
+
+## 2. 代码边界
+
+- 只在 `apps/outreach`、`apps/mailer`、`apps/ai_gateway` 内开发。
+- **不依赖、不修改** ERP 的 `customers`、`inquiries`、`crm`、`email_accounts` 等模块（甲方不打算使用客户管理和询盘）。只依赖 `organizations`（员工）、`auth`、`access_control`、`audit`、`core`。
+- 共用文件只做最小改动并在提交说明里列出：`config/settings.py`、`config/urls.py`、前端路由与菜单、`.env.example`。
+- 不引入 Celery；后台任务用 `python manage.py run_outreach_worker --watch`（数据库租约模式）。
+- 所有外部调用经过适配器：`ai_gateway/llm`、`ai_gateway/kb`、`mailer/transport`、`outreach/providers`；测试只用 fake。
+
+## 3. 安全红线
+
+- 非生产环境只能连接 `OUTREACH_DEV_SMTP_HOSTS`（Mailpit 等）；生产必须 `OUTREACH_ENVIRONMENT=production` 且 `OUTREACH_SEND_ENABLED=True` 才能外发。发送器一律从 `mailer.transport.registry.get_mail_sender()` 获取。
+- 发送前必须检查退订名单；发送必须幂等。
+- 不把密钥、邮箱密码、客户真实数据写进代码、测试、日志或提交记录。
+- 不对共享开发库执行全量 `migrate`（共享库里有其他分支的迁移状态）。
+
+## 4. 工作流程
+
+开始：读 `docs/outreach/PROGRESS.md`、当前阶段任务卡、`DECISIONS.md`，复述本次任务编号和要改的文件。
+结束：跑获客模块测试 → 更新 PROGRESS.md 与任务卡勾选 → 新的设计选择记入 DECISIONS.md（待确认）→ 以 `[M?-T?] 说明` 提交。
+一次只做一个任务编号；任务卡之外的想法记入 PROGRESS.md 待办池。
+
+## 5. 常用命令
+
+```sh
+# 启动获客开发后端（端口 8010，复用正在运行的 haiqu-erp-mac 数据库与 Redis）
+DOCKER_CONTEXT=desktop-linux docker compose -f compose.outreach.local.yml up -d
+# 获客模块测试（独立测试库名）
+DOCKER_CONTEXT=desktop-linux docker compose -f compose.outreach.local.yml exec -T \
+  -e POSTGRES_TEST_DB=test_haiqu_outreach_m0 outreach-backend \
+  python manage.py test apps.ai_gateway apps.mailer apps.outreach --noinput
+```
+
+`compose.outreach.local.yml` 是本机文件（已加入 git 本地忽略），内容见 `docs/outreach/dev-environment.md`。

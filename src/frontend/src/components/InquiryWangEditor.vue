@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { csrfCookieName } from '@/api/request'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { IDomEditor } from '@wangeditor/editor'
@@ -31,7 +32,7 @@ const valueHtml = ref(props.modelValue || '')
 const mode = 'default'
 
 function csrfToken() {
-  const token = document.cookie.split('; ').find((item) => item.startsWith('csrftoken='))?.split('=')[1]
+  const token = document.cookie.split('; ').find((item) => item.startsWith(`${csrfCookieName}=`))?.split('=')[1]
   return token ? decodeURIComponent(token) : ''
 }
 

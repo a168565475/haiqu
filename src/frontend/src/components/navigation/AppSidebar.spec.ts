@@ -17,7 +17,7 @@ const boardEntries = [
 ] as const
 
 const sidebarIconKeys = [
-  'workbench', 'customer-management', 'sample-management', 'product-management',
+  'workbench', 'outreach-management', 'customer-management', 'sample-management', 'product-management',
   'production-management', 'procurement-management', 'workshop-management', 'warehouse-management',
   'finance-management', 'employee-management', 'boards', 'settings',
 ] as const
@@ -38,6 +38,7 @@ const settingsEntries = [
 
 const secondaryIconKeys: Record<string, string[]> = {
   workbench: ['production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench'],
+  'outreach-management': ['outreach-workbench', 'outreach-search', 'outreach-sequences', 'outreach-outbound', 'outreach-inbound', 'outreach-assistant', 'outreach-companies', 'outreach-templates', 'outreach-suppressions', 'outreach-send-settings', 'outreach-ai-settings'],
   'customer-management': ['customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks', 'analytics'],
   'sample-management': ['samples', 'sample-library'],
   'product-management': ['product-catalog', 'material-catalog'],
@@ -49,7 +50,7 @@ const secondaryIconKeys: Record<string, string[]> = {
   boards: boardEntries.map(([name]) => name),
 }
 
-const routeNames = ['home', 'manager-workbench', 'sales-workbench', 'production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench', 'customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks',
+const routeNames = ['home', 'manager-workbench', 'sales-workbench', 'production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench', 'outreach-workbench', 'outreach-companies', 'outreach-search', 'outreach-assistant', 'outreach-sequences', 'outreach-inbound', 'outreach-templates', 'outreach-outbound', 'outreach-suppressions', 'outreach-send-settings', 'outreach-ai-settings', 'customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks',
   'samples', 'sample-inventory', 'products', 'raw-materials', 'material-catalog', 'product-catalog', 'production-tasks', 'boms', 'purchase-orders', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts',
   'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'purchase-return-records', 'workshop-configuration', 'workshop-scheduling', 'workshop-metalworking-plan',
   'workshop-material-tracking', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'warehouse-outsourcing', 'material-issues', 'material-returns', 'material-returns', 'semi-receipt-records', 'wage-schemes', 'work-report-days', 'workshop-daily-report', 'finished-goods-inventory',
@@ -72,6 +73,7 @@ async function setup() {
       'workshop_config.view_workshop', 'production_scheduling.view_productionschedule',
       'material_issues.view_materialissue', 'workshop_reporting.view_wagescheme',
       'inventory.view_finishedgoodsreceipt', 'inventory.view_materialinbound', 'attendance.view_attendance',
+      'outreach.view_leadcompany', 'outreach.view_templateset', 'mailer.view_outboundmessage', 'mailer.view_suppression', 'mailer.view_sendsettings', 'ai_gateway.view_aisettings',
     ] }
   const router = createRouter({ history: createMemoryHistory(), routes: routeNames.map(name => ({
     name, path: settingsEntries.find(([settingName]) => settingName === name)?.[1] || boardEntries.find(([boardName]) => boardName === name)?.[1] || `/${name}`, component: { template: '<div />' },
@@ -131,7 +133,7 @@ describe('全局悬停侧栏', () => {
 
   it('普通浮层标题复用主菜单图标，车间和仓库直接显示分组', async () => {
     await setup()
-    for (const key of sidebarIconKeys.slice(0, 10)) {
+    for (const key of sidebarIconKeys.slice(0, 11)) {
       const entry = wrapper.get(`[data-menu-key="${key}"]`)
       await entry.trigger('mouseenter')
       await advance(100)
@@ -658,7 +660,7 @@ describe('全局悬停侧栏', () => {
     await setup()
     expect(panel().exists()).toBe(false)
     expect(wrapper.findAll('.app-sidebar__menu-label').map(item => item.text())).toEqual(
-      ['工作台', '客户', '样品', '产品', '生产', '采购', '车间', '仓库', '财务', '行政', '看板', '配置'],
+      ['工作台', '获客', '客户', '样品', '产品', '生产', '采购', '车间', '仓库', '财务', '行政', '看板', '配置'],
     )
     expect(group('workshop').classes()).toContain('is-active')
   })

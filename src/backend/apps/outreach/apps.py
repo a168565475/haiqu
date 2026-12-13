@@ -1,0 +1,46 @@
+from django.apps import AppConfig
+
+
+class OutreachConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "apps.outreach"
+    verbose_name = "获客开发信"
+
+    def ready(self):
+        from django.db.models.signals import post_save
+
+        from apps.mailer.models import Suppression
+        from apps.mailer.signals import inbound_received, message_finished
+
+        from . import replies, sequences
+
+        message_finished.connect(sequences.on_message_finished, dispatch_uid="outreach_sequence_message_finished")
+        inbound_received.connect(replies.on_inbound_received, dispatch_uid="outreach_inbound_received")
+        post_save.connect(sequences.on_suppression_saved, sender=Suppression, dispatch_uid="outreach_sequence_suppressed")
+
+        from apps.mailer import worker
+
+        from . import verification
+
+        if "verify_companies" not in worker.registered_handlers():
+            worker.register_handler("verify_companies", verification.process_next)
+        if "generate_sequences" not in worker.registered_handlers():
+            from . import generation_queue
+
+            worker.register_handler("generate_sequences", generation_queue.process_next)
+        if "search_companies" not in worker.registered_handlers():
+            from . import search
+
+            worker.register_handler("search_companies", search.process_next)
+        if "assistant" not in worker.registered_handlers():
+            from .assistant import service as assistant
+
+            worker.register_handler("assistant", assistant.process_next)
+        if "find_contacts" not in worker.registered_handlers():
+            from . import finders
+
+            worker.register_handler("find_contacts", finders.process_next)
+        if "weekly_report" not in worker.registered_handlers():
+            from . import weekly
+
+            worker.register_handler("weekly_report", weekly.process_next)

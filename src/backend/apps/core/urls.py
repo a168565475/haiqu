@@ -26,6 +26,7 @@ urlpatterns = [
     path("v1/codex-connection/", include("apps.codex_connection.urls")),
     path("v1/", include("apps.production_task_imports.urls")),
     path("v1/attendance/", include("apps.attendance.urls")),
+    path("v1/outreach/", include("apps.outreach.api.urls")),
     path("v1/workshop-reporting/", include("apps.workshop_reporting.api.urls")),
 ]
 

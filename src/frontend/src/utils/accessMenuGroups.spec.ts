@@ -12,7 +12,7 @@ const entry = (module: string, resource: string, code = `${module}.view_${resour
 describe('权限编辑器跟随侧栏菜单', () => {
   it('一级名称及顺序共用菜单定义，包括底部配置入口', () => {
     expect(accessMenuOptions).toEqual([...sidebarMenuItems.map(menu => ({ key: menu.key, label: menu.label })), settingsMenu])
-    expect(accessMenuOptions.map(menu => menu.label)).toEqual(['工作台', '客户', '样品', '产品', '生产', '采购', '车间', '仓库', '财务', '行政', '看板', '配置'])
+    expect(accessMenuOptions.map(menu => menu.label)).toEqual(['工作台', '获客', '客户', '样品', '产品', '生产', '采购', '车间', '仓库', '财务', '行政', '看板', '配置'])
   })
   it('生产订单和 BOM 合并到生产，排产、委外与报工归车间', () => {
     for (const module of ['production_tasks', 'boms']) expect(permissionMenu(entry(module, 'item'))).toBe('production-management')

@@ -57,6 +57,19 @@ const SalesOrderDetailView = () => import('@/views/salesOrders/SalesOrderDetailV
 const TaskCenterView = () => import('@/views/tasks/TaskCenterView.vue')
 const TaskDetailView = () => import('@/views/tasks/TaskDetailView.vue')
 const ComplaintListView = () => import('@/views/complaints/ComplaintListView.vue')
+const LeadCompanyListView = () => import('@/views/outreach/LeadCompanyListView.vue')
+const SuppressionListView = () => import('@/views/outreach/SuppressionListView.vue')
+const OutboundMessageListView = () => import('@/views/outreach/OutboundMessageListView.vue')
+const SendSettingsView = () => import('@/views/outreach/SendSettingsView.vue')
+const AiSettingsView = () => import('@/views/outreach/AiSettingsView.vue')
+const SearchView = () => import('@/views/outreach/SearchView.vue')
+const AssistantView = () => import('@/views/outreach/AssistantView.vue')
+const WorkbenchView = () => import('@/views/outreach/WorkbenchView.vue')
+const SequenceListView = () => import('@/views/outreach/SequenceListView.vue')
+const InboundListView = () => import('@/views/outreach/InboundListView.vue')
+const SequenceReviewView = () => import('@/views/outreach/SequenceReviewView.vue')
+const TemplateListView = () => import('@/views/outreach/TemplateListView.vue')
+const TemplateEditorView = () => import('@/views/outreach/TemplateEditorView.vue')
 const ComplaintDetailView = () => import('@/views/complaints/ComplaintDetailView.vue')
 const ReferenceDataSettingsView = () => import('@/views/settings/ReferenceDataSettingsView.vue')
 const AccessManagementView = () => import('@/views/settings/AccessManagementView.vue')
@@ -486,6 +499,84 @@ export const router = createRouter({
         requiresAuth: true, layout: 'erp', activeMenu: 'customers', headerTitle: '客户转移',
         breadcrumbs: [{ label: '客户管理', to: '/customers' }, { label: '客户转移' }], pageWidth: 'fluid',
       },
+    },
+    {
+      path: '/outreach/workbench',
+      name: 'outreach-workbench',
+      component: WorkbenchView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-workbench', headerTitle: '今日工作台', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/companies',
+      name: 'outreach-companies',
+      component: LeadCompanyListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-companies', headerTitle: '线索公司', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/outbound',
+      name: 'outreach-outbound',
+      component: OutboundMessageListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-outbound', headerTitle: '发送记录', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/suppressions',
+      name: 'outreach-suppressions',
+      component: SuppressionListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-suppressions', headerTitle: '禁止发送名单', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/sequences',
+      name: 'outreach-sequences',
+      component: SequenceListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-sequences', headerTitle: '开发信审核', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/sequences/:id',
+      name: 'outreach-sequence-review',
+      component: SequenceReviewView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-sequences', headerTitle: '审核开发信', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/inbound',
+      name: 'outreach-inbound',
+      component: InboundListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-inbound', headerTitle: '收到的邮件', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/templates',
+      name: 'outreach-templates',
+      component: TemplateListView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-templates', headerTitle: '开发信模板', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/templates/:id',
+      name: 'outreach-template-editor',
+      component: TemplateEditorView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-templates', headerTitle: '编辑开发信模板', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/send-settings',
+      name: 'outreach-send-settings',
+      component: SendSettingsView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-send-settings', headerTitle: '发信设置', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/search',
+      name: 'outreach-search',
+      component: SearchView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-search', headerTitle: '全球猎手', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/assistant',
+      name: 'outreach-assistant',
+      component: AssistantView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-assistant', headerTitle: '业务助手', pageWidth: 'fluid' },
+    },
+    {
+      path: '/outreach/ai-settings',
+      name: 'outreach-ai-settings',
+      component: AiSettingsView,
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-ai-settings', headerTitle: 'AI 模型设置', pageWidth: 'fluid' },
     },
     {
       path: '/complaints',

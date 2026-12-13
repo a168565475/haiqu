@@ -3,7 +3,7 @@ from django.db.models import Case, CharField, Count, Exists, F, OuterRef, Q, Sub
 
 from apps.mailer.models import InboundCategory, OutboundMessage, OutboundStatus, Suppression
 
-from .models import Draft, InboundLink, LeadCompany, LeadContact, LetterStage, Sequence, VerifyStatus
+from .models import Draft, EmailStatus, InboundLink, LeadCompany, LeadContact, LetterStage, Sequence, VerifyStatus
 
 
 def has_letter(company_ref="pk"):
@@ -24,6 +24,8 @@ def with_letter_stage(queryset):
             When(Exists(contacts.filter(generate_status__in=[VerifyStatus.PENDING, VerifyStatus.RUNNING])),
                  then=Value(LetterStage.GENERATING)),
             When(Exists(failed), then=Value(LetterStage.FAILED)),
+            When(~Exists(contacts.exclude(email_normalized="").exclude(email_status=EmailStatus.INVALID)),
+                 then=Value(LetterStage.NO_EMAIL)),
             default=Value(""), output_field=CharField()),
         letter_error=Subquery(failed.order_by("-generate_requested_at").values("generate_error")[:1]),
     )

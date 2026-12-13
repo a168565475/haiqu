@@ -261,7 +261,11 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         contacts = generation_queue.eligible_contacts(fresh)
         count = generation_queue.request_generation(contacts=contacts, employee=request.employee)
         done = len(companies) - len(fresh)
-        message = f"已排队生成 {count} 组开发信，生成后在「开发信审核」里审核。" + (f"{done} 家已经生成过，没有再生成。" if done else "")
+        no_email, blocked = generation_queue.skipped_reasons(fresh, contacts)
+        message = f"已排队生成 {count} 组开发信" + ("，生成后在「开发信审核」里审核。" if count else "。") \
+            + (f"{done} 家已经生成过，没有再生成。" if done else "") \
+            + (f"{no_email} 家没有邮箱，先补联系人邮箱。" if no_email else "") \
+            + (f"{blocked} 家的邮箱这次不能发（退订、已有进行中的开发信或排除级）。" if blocked else "")
         return Response({"action": "generate", "count": count, "skipped": len(data["ids"]) - len(fresh), "message": message})
 
     def get_serializer_class(self):

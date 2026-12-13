@@ -63,6 +63,7 @@ class LetterStage(models.TextChoices):
     GENERATED = "GENERATED", "已生成开发信"
     SENT = "SENT", "已发送开发信"
     REPLIED = "REPLIED", "已收到回复"
+    NO_EMAIL = "NO_EMAIL", "没有邮箱"
 
 
 def source_pair_constraints(prefix: str):

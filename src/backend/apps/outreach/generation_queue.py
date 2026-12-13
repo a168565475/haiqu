@@ -18,6 +18,15 @@ STUCK_AFTER = timedelta(minutes=10)
 DONE_STAGES = (LetterStage.GENERATED, LetterStage.SENT, LetterStage.REPLIED)
 
 
+def skipped_reasons(company_ids, contacts) -> tuple[int, int]:
+    """没排上队的公司：（没有能用的邮箱的家数，有邮箱但这次不能发的家数——无效、退订、已有进行中的开发信、排除级）。"""
+    queued = {contact.company_id for contact in contacts}
+    rest = [pk for pk in company_ids if pk not in queued]
+    with_email = set(LeadContact.objects.filter(company_id__in=rest, archived_at__isnull=True).exclude(email_normalized="")
+                     .exclude(email_status=EmailStatus.INVALID).values_list("company_id", flat=True))
+    return len(rest) - len(with_email), len(with_email)
+
+
 def eligible_contacts(company_ids):
     """有邮箱、邮箱没判无效、不在禁止发送名单、没有进行中或待审核开发信的联系人。"""
     open_emails = Sequence.objects.filter(status__in=sequences.OPEN_SEQUENCE_STATUSES).values("to_email")

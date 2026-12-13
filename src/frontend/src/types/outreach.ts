@@ -52,6 +52,7 @@ export interface LeadCompany {
   letter_stage: '' | 'GENERATING' | 'FAILED' | 'GENERATED' | 'SENT' | 'REPLIED'
   letter_stage_label: string
   letter_error: string | null
+  contact_form_url: string
 }
 
 export interface VerifyPage {

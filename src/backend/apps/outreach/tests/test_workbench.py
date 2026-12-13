@@ -84,6 +84,8 @@ class LetterStageTests(APITestCase):
         self.client.force_login(user)
         company = LeadCompany.objects.create(name="Stage GmbH", owner_employee=me)
         LeadCompany.objects.create(name="Untouched", owner_employee=me)
+        ready = LeadCompany.objects.create(name="Ready", owner_employee=me)
+        LeadContact.objects.create(company=ready, email="hi@ready.test")
         contact = LeadContact.objects.create(company=company, email="a@stage.test", generate_status="FAILED",
                                              generate_error="还没有启用的开发信模板")
 
@@ -92,7 +94,8 @@ class LetterStageTests(APITestCase):
             return {r["name"]: (r["letter_stage"], r["letter_stage_label"], r["letter_error"]) for r in rows}
 
         self.assertEqual(stage()["Stage GmbH"], ("FAILED", "生成失败", "还没有启用的开发信模板"))
-        self.assertEqual(stage()["Untouched"][:2], ("", ""))
+        self.assertEqual(stage()["Untouched"][:2], ("NO_EMAIL", "没有邮箱"))
+        self.assertEqual(stage()["Ready"][:2], ("", ""))
         sequence = Sequence.objects.create(contact=contact, owner_employee=me, to_email=contact.email,
                                            status=SequenceStatus.PENDING_REVIEW)
         self.assertEqual(stage()["Stage GmbH"][:2], ("GENERATED", "已生成开发信"))
@@ -108,4 +111,5 @@ class LetterStageTests(APITestCase):
         InboundLink.objects.create(inbound=mail, owner_employee=me, company=company)
         self.assertEqual(stage()["Stage GmbH"][:2], ("REPLIED", "已收到回复"))
         self.assertEqual(list(stage(letter_stage="REPLIED")), ["Stage GmbH"])
-        self.assertEqual(list(stage(letter_stage="NONE")), ["Untouched"])
+        self.assertEqual(list(stage(letter_stage="NONE")), ["Ready"])
+        self.assertEqual(list(stage(letter_stage="NO_EMAIL")), ["Untouched"])

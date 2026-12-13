@@ -1,16 +1,24 @@
 # 总经理 Muse 工作日报
 
-在自己的 Muse 中打开「HiTree 工作日报」连接器。如 ERP 提示登录，请用本人账号或企业微信登录。核对授权页上显示的姓名，点「允许」回到 Muse。点「取消」不会签发凭据。全程不需要领取、复制或发送 Token。
+在自己的 Muse 中用管理员私发的接入说明发起连接。授权页只显示绑定人姓名、用途和读取范围。核对姓名后点「允许」回到 Muse，无需登录 ERP，也不用领取或输入 Token。标有「测试」的链接只供指定管理员本人验证。
+
+## 在 ERP 后台生成链接
+
+1. 指定管理员用本人账号进入[管理后台的 Muse 工作日报授权](https://erp.cnhitree.com/admin/assistant_api/musejournalbinding/)。不能通过切换身份操作。
+2. 选择「测试」或「正式」对应的员工，点「生成一次性授权链接」。目标人选由服务器预先核定。后台不接受自行填写员工编号、用户或权限。
+3. 点「复制 Muse 接入说明」，只私发给对应人。链接等同于一次授权资格，持有人无需再登录核身。关闭结果页或 3 分钟后无法再次复制，已复制的链接仍按生成时间起算 24 小时有效。
+4. 点「取消」不消耗链接，可以在有效期内从 Muse 重试。确认页面超过 15 分钟时，需从 Muse 重新打开。点「允许」时链接立即失效，即使后续换证中断也不能再用。成功换证后连接不受链接的 24 小时有效期影响。
+5. 管理页可查看当前绑定、连接状态并吊销。重新生成会立即作废旧链接、已打开的确认页、待换授权码和原有 Muse 连接。测试通过后再为正式人选生成，测试连接会同时吊销。
 
 ## 交给 Muse 的配置
 
-> 创建「HiTree 工作日报」自定义连接器。使用 https://erp.cnhitree.com 的 OAuth 2.0 授权码流程，动态注册，公开客户端，PKCE S256，客户端认证 none，权限仅 work_journals.read。连接器自动在安全设置中保存凭据，禁止在对话中显示凭据、授权码或完整回调链接。只调用 GET /api/assistant/v1/manager/work-journals?date=YYYY-MM-DD。连接成功后先告诉我是否已授权，等我确认再启用定时推送。
+使用管理页生成的完整授权地址。必须原样保留 `?t=…`，用 `&` 追加 OAuth 参数。公共发现文档不提供个人凭证，不能用其中的通用地址替换专属地址。不要把链接放进公开文档、反馈截图或工单。连接器应自动在安全设置中保存访问凭据，禁止在对话中回显凭据、授权码或完整链接。
 
 | 用途 | 地址 |
 | --- | --- |
 | 发现配置 | `https://erp.cnhitree.com/.well-known/oauth-authorization-server` |
 | 动态注册 | `POST https://erp.cnhitree.com/oauth/register` |
-| 授权 | `GET https://erp.cnhitree.com/oauth/authorize` |
+| 授权 | `GET https://erp.cnhitree.com/oauth/authorize?t=<一次性凭证>`，只使用管理员生成的实际地址 |
 | 换证 | `POST https://erp.cnhitree.com/oauth/token` |
 | 唯一回调 | `https://agent.meta.ai/api/hatch/oauth/callback` |
 
@@ -103,7 +111,9 @@ Authorization: Bearer ${MUSE_JOURNAL_TOKEN}
 
 服务端在 `WeComJournalPolicy` 按企业和应用登记日报模板。每个条目都有唯一的 `template_id`、`name`、`start_hour` 和布尔值 `allow_stat_denied`。按审批结果仅为允许的模板开启最后一项，只对统计接口返回 60030 生效。其余错误仍按整天失败处理。实际模板清单不进仓库。模板配置变更后，旧范围快照失效。
 
-只有本人直接登录且在职、任职总经理、具备查看工作日志权限时才能授权，切换身份和管理员身份本身不提供此权限。回调核实后由运维在服务器执行 `python manage.py muse_journal_oauth verify --uri <核实的完整地址>` 一次。只有代码中限定且已启用的地址可注册，公网请求不能自动添加地址。
+仅维护一条 `MuseJournalBinding`，分别锁定正式和测试人选的员工、登录账号，不能靠姓名、当前浏览器身份或请求参数更改。生成、确认、换证和读取均核对当前绑定。在职总经理须仍有查看工作日志权限。仅预先核定的在职测试管理员免总经理岗位和日志权限检查，仍须账号有效、本人绑定、管理员身份及有效任职。回调核实后由运维在服务器执行 `python manage.py muse_journal_oauth verify --uri <核实的完整地址>` 一次。只有代码中限定且已启用的地址可注册，公网请求不能自动添加地址。
+
+链接使用 32 字节随机值，服务端只存 SHA-256 摘要。外层代理从请求行移除查询参数，仅对该路径覆盖转交的专用头。应用在会话和认证处理之前清除原始参数。按 `event=muse_authorize_get` 查询是否收到格式正确的凭证和响应状态，不记录凭证、正文和访问令牌。若收到 `invite_supplied=False`，优先核对 Muse 是否保留完整授权地址。
 
 用 `python manage.py muse_journal_oauth list --employee-code <员工编码>` 根据授权时间找到连接编号。用 `python manage.py muse_journal_oauth revoke --grant-id <授权编号>` 独立吊销指定连接。审计记录授权或读取人、时间、查询日期、结果状态与是否回退，不保存正文、名单或凭据。
 

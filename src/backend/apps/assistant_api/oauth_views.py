@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from django.core.cache import caches
 from django.core.exceptions import RequestDataTooBig
-from django.http import HttpResponseRedirect, JsonResponse
+from django.http import HttpResponseRedirect, JsonResponse, QueryDict
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.clickjacking import xframe_options_deny
@@ -28,15 +28,17 @@ from apps.wecom.middleware import WeComExceptionReporterFilter
 from .oauth_serializers import (
     AUTH_CODE, ISSUER, SCOPE, Authorization, Exchange, ExchangeResponse, OAuthError, Registration, RegistrationResponse,
 )
-from .oauth_services import bound_client, consenting_actor, exchange_code, issue_code, register_client
+from .journal_binding import binding_role, invite_digest, open_invitation
+from .oauth_services import bound_client, exchange_code, issue_code, register_client
 from .views import FactoryThrottle
 
 
 FLOW_KEY = "muse_journal_consent"
 FLOW_SECONDS = 900
 logger = logging.getLogger("assistant_api.access")
-INVALID = "授权请求无效或已过期，请从 Muse 重新连接。"
-DENIED = "仅限在职、具有查看工作日志权限的总经理本人授权。请用本人账号直接登录。"
+INVALID = "请在 Muse 中使用完整的一次性授权地址重新发起连接。"
+EXPIRED = "授权链接已失效，请管理员重新生成。"
+DENIED = "绑定账号或权限已变化，请联系管理员核对。"
 
 
 @require_GET
@@ -163,14 +165,36 @@ class TokenView(PublicEndpoint):
         return Response({"access_token": secret, "token_type": "Bearer", "scope": SCOPE})
 
 
-def consent_page(request, *, error=None, status=200, employee=None, flow=None):
+@sensitive_variables()
+def protect_authorization_request(request):
+    request.exception_reporter_filter = WeComExceptionReporterFilter()
+    raw = request.META.get("QUERY_STRING", "")
+    # 正式站外层代理从请求行移除整个查询串，避免下游代理在异常时写入原文。
+    # 转交的内容与普通查询串一样不可信。两种来源不能混用，校验规则完全相同。
+    forwarded = request.META.pop("HTTP_X_HAIQU_MUSE_SECRET_QUERY", "")
+    request.GET = QueryDict("")
+    for name in ("QUERY_STRING", "RAW_URI", "REQUEST_URI"):
+        if name in request.META:
+            request.META[name] = "" if name == "QUERY_STRING" else request.path
+    request.muse_has_query = bool(raw or forwarded)
+    if raw and forwarded:
+        return
+    params = QueryDict(raw or forwarded, mutable=True, encoding=request.encoding)
+    values = params.pop("t", [])
+    if request.method == "GET" and len(values) == 1 and re.fullmatch(r"[A-Za-z0-9_-]{43}", values[0]):
+        request.muse_invite_digest = invite_digest(values[0])
+    # POST 只接受会话中的确认流程，不接受任何查询参数。
+    request.GET = params
+
+
+def consent_page(request, *, error=None, status=200, binding=None, flow=None):
     nonce = secrets.token_urlsafe(24)
     response = render(request, "assistant_api/journal_consent.html", {
-        "nonce": nonce, "error": error, "employee": employee, "flow_id": flow["id"] if flow else "",
+        "nonce": nonce, "error": error, "binding": binding, "flow_id": flow["id"] if flow else "",
     }, status=status)
     callback = flow["params"]["redirect_uri"] if flow else ""
     response["Content-Security-Policy"] = (
-        f"default-src 'none'; style-src 'nonce-{nonce}'; form-action 'self' {callback}; "
+        f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; form-action 'self' {callback}; "
         "frame-ancestors 'none'; base-uri 'none'"
     )
     return response
@@ -178,42 +202,34 @@ def consent_page(request, *, error=None, status=200, employee=None, flow=None):
 
 @sensitive_variables()
 def consent(request):
-    if request.method == "GET" and "resume" not in request.GET:
-        serializer = Authorization(data=request.GET)
-        if not serializer.is_valid():
-            return consent_page(request, error=INVALID, status=400)
-        flow = {"params": serializer.validated_data, "id": uuid4().hex, "expires": time.time() + FLOW_SECONDS}
-    else:
-        flow = request.session.get(FLOW_KEY)
-        if not flow or flow["expires"] <= time.time() or not request.user.is_authenticated:
-            return consent_page(request, error=INVALID, status=400)
-        if request.method == "GET":
-            if set(request.GET) != {"resume"} or request.GET.getlist("resume") != [flow["id"]]:
-                return consent_page(request, error=INVALID, status=400)
-        elif (request.GET or request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
-              or request.POST.getlist("flow") != [flow["id"]]
-              or request.POST.getlist("decision") not in (["allow"], ["cancel"])):
-            return consent_page(request, error=INVALID, status=400)
-
-    params = flow["params"]
-    client = bound_client(params)
-    if not client:
-        return consent_page(request, error=INVALID, status=400)
-    if not request.user.is_authenticated:
-        request.session[FLOW_KEY] = flow
-        redirect = "/oauth/authorize?resume=" + flow["id"]
-        if re.search(r"\bwxwork/", request.headers.get("User-Agent", ""), re.I):
-            return HttpResponseRedirect("/api/auth/wecom/start/?" + urlencode({"next": redirect}))
-        return HttpResponseRedirect("/login?" + urlencode({"redirect": redirect}))
-    employee, role = consenting_actor(request)
-    if not role:
-        return consent_page(request, error=DENIED, status=403)
-    account = [str(request.user.pk), str(employee.pk), str(role.pk)]
     if request.method == "GET":
-        flow["account"] = account
+        digest = getattr(request, "muse_invite_digest", None)
+        binding = open_invitation(digest)
+        if not binding:
+            return consent_page(request, error=EXPIRED, status=400)
+        serializer = Authorization(data=request.GET)
+        if not serializer.is_valid() or not bound_client(serializer.validated_data):
+            return consent_page(request, error=INVALID, status=400)
+        if not binding_role(binding):
+            return consent_page(request, error=DENIED, status=403)
+        flow = {"params": serializer.validated_data, "invite_digest": digest,
+                "id": uuid4().hex, "expires": time.time() + FLOW_SECONDS}
         request.session[FLOW_KEY] = flow
-        return consent_page(request, employee=employee, flow=flow)
-    if flow.get("account") != account:
+        return consent_page(request, binding=binding, flow=flow)
+
+    flow = request.session.get(FLOW_KEY)
+    if (not flow or flow["expires"] <= time.time() or getattr(request, "muse_has_query", True)
+            or request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+            or request.POST.getlist("flow") != [flow["id"]]
+            or request.POST.getlist("decision") not in (["allow"], ["cancel"])):
+        return consent_page(request, error=INVALID, status=400)
+    binding = open_invitation(flow.get("invite_digest"))
+    if not binding:
+        return consent_page(request, error=EXPIRED, status=400)
+    params = flow["params"]
+    if not bound_client(params):
+        return consent_page(request, error=INVALID, status=400)
+    if not binding_role(binding):
         return consent_page(request, error=DENIED, status=403)
     # 同意与取消竞争时只准第一个决定生效，授权码兑换另有数据库行锁。
     if not caches["configuration"].add("muse:journal:decision:" + flow["id"], 1, timeout=FLOW_SECONDS):
@@ -223,7 +239,9 @@ def consent(request):
     if request.POST["decision"] == "cancel":
         result["error"] = "access_denied"
     else:
-        result["code"] = issue_code(flow, client, employee, role)
+        result["code"] = issue_code(flow)
+        if not result["code"]:
+            return consent_page(request, error=EXPIRED, status=400)
     return HttpResponseRedirect(params["redirect_uri"] + "?" + urlencode(result))
 
 
@@ -239,6 +257,9 @@ def authorize(request):
         response = consent(request)
     except CACHE_ERRORS:
         response = consent_page(request, error="授权服务暂时不可用，请稍后从 Muse 重试。", status=503)
+    if request.method == "GET":
+        logger.info("event=muse_authorize_get status=%d invite_supplied=%s",
+                    response.status_code, bool(getattr(request, "muse_invite_digest", None)))
     # 表单需要保留本站 Origin 供 Django 校验。仅传站点来源，回跳不携带授权页参数。
     response["Referrer-Policy"] = "strict-origin" if response.status_code == 200 else "no-referrer"
     return response

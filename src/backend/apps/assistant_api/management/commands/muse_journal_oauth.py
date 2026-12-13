@@ -4,7 +4,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from apps.assistant_api.models import MuseJournalCallback, MuseJournalGrant
 from apps.assistant_api.oauth_serializers import MUSE_CALLBACK
-from apps.assistant_api.oauth_services import revoke_grant
+from apps.assistant_api.journal_binding import revoke_grant
 
 
 class Command(BaseCommand):

@@ -1,30 +1,38 @@
 import base64
 import hashlib
 import json
+import logging
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from io import StringIO
+from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import caches
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import override_settings
+from django.db import connections
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
-from apps.assistant_api.models import AssistantToken, MuseJournalCallback, MuseJournalClient, MuseJournalGrant
-from apps.assistant_api.oauth_serializers import MUSE_CALLBACK, RESOURCE, SCOPE
+from apps.assistant_api.journal_binding import invite_digest
+from apps.assistant_api.models import (
+    AssistantToken, MuseJournalBinding, MuseJournalCallback, MuseJournalClient, MuseJournalGrant,
+)
+from apps.assistant_api.oauth_serializers import ISSUER, MUSE_CALLBACK, RESOURCE, SCOPE
 from apps.audit.models import AuditLog
-from apps.organizations.models import EmployeeRoleAssignment, RoleProfile
+from apps.core.logging import WeComAccessLogFilter
+from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
 from apps.wecom.models import WeComConfig, WeComJournalDay, WeComJournalPolicy
-from apps.wecom.serializers import QRStartSerializer
 
 from .test_manager_journals import CACHES, PARAMS, PATH, READ, template
 
@@ -34,6 +42,7 @@ AUTHORIZE = "/oauth/authorize"
 TOKEN = "/oauth/token"
 URI = MUSE_CALLBACK
 STATE = "request+A/%=3&x"
+ADMIN = "/admin/assistant_api/musejournalbinding/"
 
 
 @override_settings(MODULE_ACCESS_ENABLED=True, ACCESS_MANAGEMENT_ENABLED=True, CONFIRMED_ROLE_POLICY_ENABLED=False,
@@ -50,12 +59,49 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         self.callback = MuseJournalCallback.objects.create(uri=URI)
         self.client = APIClient(enforce_csrf_checks=True)
         self.browser = APIClient(enforce_csrf_checks=True)
-        self.browser.force_login(self.scope_user)
+        self.admin_user = get_user_model().objects.create_superuser("journal-link-admin")
+        self.operator = Employee.objects.create(user=self.admin_user, employee_code="DEMO-ADMIN", display_name="测试管理员")
+        self.admin_role = RoleProfile.objects.create(role_code="DEMO_ADMIN", display_name="管理员",
+                                                      auth_group=Group.objects.create(name="demo-admin"))
+        EmployeeRoleAssignment.objects.create(employee=self.operator, role_profile=self.admin_role,
+                                              effective_from=timezone.now())
+        self.admin = APIClient(enforce_csrf_checks=True)
+        self.admin.force_login(self.admin_user)
+        self.invite = secrets.token_urlsafe(32)
+        now = timezone.now()
+        self.binding = MuseJournalBinding.objects.create(
+            manager_employee=self.scope_employee, manager_user=self.scope_user, test_employee=self.operator,
+            test_user=self.admin_user, invite_digest=invite_digest(self.invite), generated_at=now,
+            expires_at=now + timedelta(hours=24),
+        )
         self.client_id = self.register()
         self.verifier = secrets.token_urlsafe(36)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).decode().rstrip("=")
-        self.query = {"client_id": self.client_id, "response_type": "code", "redirect_uri": URI, "scope": SCOPE,
+        self.query = {"t": self.invite, "client_id": self.client_id, "response_type": "code", "redirect_uri": URI, "scope": SCOPE,
                       "state": STATE, "code_challenge": challenge, "code_challenge_method": "S256"}
+
+    def manage(self, data, *, version=None, status=200):
+        page = self.admin.get(ADMIN)
+        self.assertEqual(page.status_code, 200)
+        response = self.admin.post(ADMIN, data, HTTP_IF_MATCH=version if version is not None else page["ETag"],
+                                   HTTP_X_CSRFTOKEN=self.admin.cookies[settings.CSRF_COOKIE_NAME].value)
+        self.assertEqual(response.status_code, status)
+        self.assertIn("no-store", response["Cache-Control"])
+        return response.json()
+
+    def generate(self, target="manager"):
+        payload = self.manage({"action": "generate", "target": target})
+        self.assertTrue(payload["url"].startswith(ISSUER + AUTHORIZE + "?t="))
+        self.assertIn(payload["url"], payload["setup"])
+        self.assertIn(MUSE_CALLBACK, payload["setup"])
+        self.invite = self.query["t"] = parse_qs(urlsplit(payload["url"]).query)["t"][0]
+        self.binding.refresh_from_db()
+        self.assertEqual(self.binding.testing, target == "test")
+        self.assertEqual(self.binding.expires_at - self.binding.generated_at, timedelta(hours=24))
+        self.assertEqual(self.binding.invite_digest, hashlib.sha256(self.invite.encode()).hexdigest())
+        self.assertNotIn(self.invite, str(self.binding.__dict__))
+        self.assertNotIn(self.invite, self.admin.get(ADMIN).content.decode())
+        return payload
 
     def register(self):
         response = self.client.post(REGISTER, {"redirect_uris": [URI], "client_name": "Muse",
@@ -70,7 +116,8 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
 
     def form(self, decision="allow"):
         page = self.browser.get(AUTHORIZE, self.query)
-        self.assertContains(page, self.scope_employee.display_name)
+        self.assertContains(page, self.binding.employee.display_name)
+        self.assertNotContains(page, self.invite)
         self.assertContains(page, "仅限读取工作日报")
         self.assertNotContains(page, "access_token")
         self.assertNotContains(page, "code_challenge")
@@ -247,38 +294,32 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
             self.assertNotIn("Location", response)
         self.assertFalse(MuseJournalGrant.objects.exists())
 
-    def test_resume_after_real_password_login_is_local_session_bound_and_accepted_by_wecom_qr(self):
-        self.scope_user.set_password("local-qa-only")
-        self.scope_user.save(update_fields=["password"])
-        result = self.client.get(AUTHORIZE, self.query)
-        self.assertEqual(result.status_code, 302)
-        login = urlsplit(result["Location"])
-        self.assertEqual(login.path, "/login")
-        resume = parse_qs(login.query)["redirect"][0]
-        self.assertRegex(resume, r"^/oauth/authorize\?resume=[a-f0-9]{32}$")
-        self.assertTrue(QRStartSerializer(data={"next": resume}).is_valid())
-        self.assertEqual(self.browser.get(resume).status_code, 400)
-        self.client.get("/api/auth/me/")
-        response = self.client.post("/api/auth/login/", {"username": self.scope_user.username,
-                                    "password": "local-qa-only"}, format="json",
-                                    HTTP_X_CSRFTOKEN=self.client.cookies[settings.CSRF_COOKIE_NAME].value)
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(self.client.get(resume), self.scope_employee.display_name)
+    def test_only_link_selects_account_no_login_no_secret_in_page_session_or_request(self):
+        for browser in (self.client, self.admin):
+            page = browser.get(AUTHORIZE, self.query)
+            self.assertContains(page, self.scope_employee.display_name)
+            for value in (self.invite, self.operator.display_name, "/login", "密码", "access_token"):
+                self.assertNotContains(page, value)
+            self.assertNotIn(self.invite, str(dict(browser.session.items())))
+            self.assertNotIn(self.invite, page.wsgi_request.get_full_path())
+            self.assertNotIn("t", page.wsgi_request.GET)
+            self.assertNotIn(self.invite, str(page.wsgi_request.META))
+            self.assertNotIn("Location", page)
+        self.assertFalse(self.client.session.get("_auth_user_id"))
 
     def test_denies_non_manager_and_rechecks_reassigned_role_before_approval(self):
         form = self.form()
         self.assignment.delete()
-        self.assertContains(self.browser.post(AUTHORIZE, form), "总经理本人", status_code=403)
-        self.assertContains(self.browser.get(AUTHORIZE, self.query), "总经理本人", status_code=403)
+        self.assertContains(self.browser.post(AUTHORIZE, form), "权限已变化", status_code=403)
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), "权限已变化", status_code=403)
         self.assertFalse(MuseJournalGrant.objects.exists())
 
-    def test_wecom_login_returns_to_fixed_resume_path(self):
+    def test_wecom_browser_displays_consent_without_wecom_login(self):
         result = self.client.get(AUTHORIZE, self.query, HTTP_USER_AGENT="MicroMessenger/8.0 wxwork/5.0")
-        login = urlsplit(result["Location"])
-        self.assertEqual(login.path, "/api/auth/wecom/start/")
-        resume = parse_qs(login.query)["next"][0]
-        self.assertRegex(resume, r"^/oauth/authorize\?resume=[a-f0-9]{32}$")
-        self.assertTrue(QRStartSerializer(data={"next": resume}).is_valid())
+        self.assertContains(result, "允许")
+        self.assertContains(result, "取消")
+        self.assertNotIn("Location", result)
+        self.assertNotContains(result, "登录")
 
     def test_discovery_and_explicit_resource_match_only_the_journal_api(self):
         meta = self.client.get("/.well-known/oauth-authorization-server").json()
@@ -306,19 +347,20 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
     def test_permission_required_for_consent_and_exchange(self):
         code = self.allow()
         self.permission.role.employee_assignments.all().delete()
-        self.assertEqual(self.browser.get(AUTHORIZE, self.query).status_code, 403)
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), "已失效", status_code=400)
         self.assertEqual(self.exchange(code).status_code, 400)
         self.assertFalse(MuseJournalGrant.objects.exclude(token_digest=None).exists())
+        self.manage({"action": "generate", "target": "manager"}, status=403)
 
-    def test_csrf_switched_session_and_replay_rejected(self):
+    def test_csrf_and_other_session_replay_rejected(self):
         form = self.form()
         self.assertEqual(self.browser.post(AUTHORIZE, {"decision": "allow", "flow": form["flow"]}).status_code, 403)
         self.assertEqual(self.browser.post(AUTHORIZE, form, secure=True, HTTP_ORIGIN="null").status_code, 403)
         self.assertEqual(self.browser.post(AUTHORIZE, form, HTTP_SEC_FETCH_SITE="cross-site").status_code, 400)
-        session = self.browser.session
-        session["_account_switch"] = {"active": True}
-        session.save()
-        self.assertEqual(self.browser.post(AUTHORIZE, form).status_code, 403)
+        self.assertEqual(self.browser.post(AUTHORIZE + "?t=" + self.invite, form).status_code, 400)
+        self.client.get(AUTHORIZE, self.query)
+        form["csrfmiddlewaretoken"] = self.client.cookies[settings.CSRF_COOKIE_NAME].value
+        self.assertEqual(self.client.post(AUTHORIZE, form).status_code, 400)
         self.assertFalse(MuseJournalGrant.objects.exists())
 
     def test_cancel_preserves_state_and_replay_creates_nothing(self):
@@ -328,6 +370,7 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         self.assertEqual(parse_qs(urlsplit(response["Location"]).query), {"state": [STATE], "error": ["access_denied"]})
         self.assertEqual(self.browser.post(AUTHORIZE, {**form, "decision": "allow"}).status_code, 400)
         self.assertFalse(MuseJournalGrant.objects.exists())
+        self.connect()
 
     def test_pkce_client_redirect_and_one_use_code_bound_only_hashes_persist(self):
         code = self.allow()
@@ -353,6 +396,7 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         code = self.allow()
         MuseJournalGrant.objects.update(expires_at=timezone.now())
         self.assertEqual(self.exchange(code).status_code, 400)
+        self.generate()
         code = self.allow()
         MuseJournalClient.objects.update(revoked_at=timezone.now())
         self.assertEqual(self.exchange(code).status_code, 400)
@@ -362,7 +406,7 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         old_secret = AssistantToken.issue(self.scope_employee, self.role, purpose=AssistantToken.JOURNAL)
         secret = self.connect()
         grant = MuseJournalGrant.objects.get()
-        second = self.connect()
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), "已失效", status_code=400)
         response = self.read(secret)
         self.assertIn("测试日报正文", json.dumps(response.json(), ensure_ascii=False))
         headers = {"HTTP_AUTHORIZATION": "Bearer " + secret}
@@ -375,14 +419,13 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         self.assertNotIn(secret, output.getvalue())
         call_command("muse_journal_oauth", "revoke", "--grant-id", str(grant.pk), stdout=StringIO())
         self.read(secret, 401)
-        self.read(second)
         self.read(old_secret)
         upstream.assert_called_once()
         logs = AuditLog.objects.filter(object_type__in=["MUSE_JOURNAL_OAUTH", "MUSE_WORK_JOURNALS"])
         self.assertTrue({"AUTHORIZED", "CONNECTED", "REVOKED", "READ"} <= set(logs.values_list("action", flat=True)))
         self.assertFalse(logs.exclude(actor_employee=self.scope_employee).exists())
         records = str(list(logs.values()))
-        for item in (secret, second, old_secret, self.verifier, "测试日报正文"):
+        for item in (secret, self.invite, old_secret, self.verifier, "测试日报正文"):
             self.assertNotIn(item, records)
 
     def test_fresh_snapshot_cannot_bypass_permission_role_or_callback_checks(self):
@@ -410,3 +453,220 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         upstream.side_effect = revoke
         self.read(secret, 401)
         self.assertFalse(WeComJournalDay.objects.exists())
+
+    def test_missing_invalid_or_duplicate_link_never_discloses_identity_even_when_logged_in(self):
+        plain = {key: value for key, value in self.query.items() if key != "t"}
+        for params in (plain, {"resume": uuid4().hex}, {**plain, "t": "bad"},
+                       {**plain, "t": secrets.token_urlsafe(32)}, {**plain, "t": [self.invite, self.invite]}):
+            response = self.admin.get(AUTHORIZE, params)
+            self.assertContains(response, "已失效", status_code=400)
+            for private in (self.scope_employee.display_name, self.operator.display_name, "允许", "登录", self.invite):
+                self.assertNotContains(response, private, status_code=400)
+            self.assertNotIn("Location", response)
+        self.assertNotIn(self.invite, str(self.client.get("/.well-known/oauth-authorization-server").json()))
+        self.assertFalse(MuseJournalGrant.objects.exists())
+
+    @override_settings(DEBUG=True)
+    def test_failure_before_view_and_access_log_never_include_raw_link(self):
+        path = AUTHORIZE + "?t=" + self.invite
+        self.client.raise_request_exception = False
+        with patch("django.contrib.auth.middleware.get_user", side_effect=RuntimeError("session failure")):
+            response = self.client.get(path, RAW_URI=path, REQUEST_URI=path)
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn(self.invite, response.content.decode())
+        record = logging.LogRecord("django.server", logging.INFO, __file__, 1, "%s %s",
+                                   ("GET " + path + " HTTP/1.1", 400), None)
+        WeComAccessLogFilter().filter(record)
+        self.assertNotIn(self.invite, record.getMessage())
+        self.assertIn(AUTHORIZE, record.getMessage())
+
+    def test_proxy_forwards_exact_untrusted_query_and_logs_presence_only(self):
+        forwarded = {"HTTP_X_HAIQU_MUSE_SECRET_QUERY": urlencode(self.query)}
+        with self.assertLogs("assistant_api.access", level="INFO") as log:
+            page = self.browser.get(AUTHORIZE, **forwarded)
+            self.assertContains(page, self.scope_employee.display_name)
+            self.assertNotIn(self.invite, str(page.wsgi_request.META))
+            self.assertNotIn(self.invite, str(dict(self.browser.session.items())))
+            self.assertEqual(self.client.get(AUTHORIZE, self.query, **forwarded).status_code, 400)
+            self.assertEqual(self.client.get(AUTHORIZE, HTTP_X_HAIQU_MUSE_SECRET_QUERY=
+                             urlencode({**self.query, "redirect_uri": URI + "/"})).status_code, 400)
+            self.assertEqual(self.client.get(AUTHORIZE).status_code, 400)
+        self.assertIn("status=200 invite_supplied=True", log.output[0])
+        self.assertIn("status=400 invite_supplied=False", log.output[-1])
+        for private in (self.invite, self.scope_employee.display_name, self.client_id, STATE, self.query["code_challenge"]):
+            self.assertNotIn(private, str(log.output))
+        csrf = self.browser.cookies[settings.CSRF_COOKIE_NAME].value
+        response = self.browser.post(AUTHORIZE, {"decision": "allow", "flow": page.context["flow_id"],
+                                                 "csrfmiddlewaretoken": csrf})
+        code = parse_qs(urlsplit(response["Location"]).query)["code"][0]
+        self.assertEqual(self.exchange(code).status_code, 200)
+
+    def test_preopened_form_cannot_survive_employee_reassignment(self):
+        form = self.form()
+        self.scope_employee.user = get_user_model().objects.create_superuser("replacement")
+        self.scope_employee.save(update_fields=["user"])
+        self.assertEqual(self.browser.post(AUTHORIZE, form).status_code, 403)
+        self.assertFalse(MuseJournalGrant.objects.exists())
+
+    def test_expired_at_confirmation_or_before_first_open_never_grants(self):
+        form = self.form()
+        MuseJournalBinding.objects.update(expires_at=timezone.now())
+        for response in (self.browser.get(AUTHORIZE, self.query), self.browser.post(AUTHORIZE, form)):
+            self.assertContains(response, "已失效", status_code=400)
+            self.assertNotContains(response, self.scope_employee.display_name, status_code=400)
+            self.assertNotIn("Location", response)
+        self.assertFalse(MuseJournalGrant.objects.exists())
+
+    def test_two_separate_browsers_cannot_approve_one_link_twice_even_before_exchange(self):
+        first_form = self.form()
+        self.browser, self.client = self.client, self.browser
+        code = self.allow()
+        self.binding.refresh_from_db()
+        self.assertIsNone(self.binding.invite_digest)
+        self.assertContains(self.client.post(AUTHORIZE, first_form), "已失效", status_code=400)
+        self.assertContains(self.client.get(AUTHORIZE, self.query), "已失效", status_code=400)
+        self.assertEqual(MuseJournalGrant.objects.count(), 1)
+        self.assertEqual(self.exchange(code).status_code, 200)
+
+    def test_generation_invalidates_both_open_forms_and_unexchanged_codes(self):
+        old = self.query.copy()
+        form = self.form()
+        self.generate()
+        self.assertContains(self.browser.get(AUTHORIZE, old), "已失效", status_code=400)
+        self.assertContains(self.browser.post(AUTHORIZE, form), "已失效", status_code=400)
+        code = self.allow()
+        self.generate()
+        self.assertEqual(self.exchange(code).json(), {"error": "invalid_grant"})
+        self.assertIsNone(MuseJournalGrant.objects.get().code_digest)
+        self.assertEqual(self.browser.get(AUTHORIZE, self.query).status_code, 200)
+
+    def test_admin_generation_requires_csrf_etag_and_fixed_target(self):
+        page = self.admin.get(ADMIN)
+        self.assertContains(page, "生成一次性授权链接")
+        self.assertContains(self.admin.get("/admin/"), ADMIN)
+        self.assertContains(page, self.operator.display_name)
+        self.assertContains(page, self.scope_employee.display_name)
+        self.assertNotContains(page, self.invite)
+        data = {"action": "generate", "target": "manager"}
+        self.assertEqual(self.admin.post(ADMIN, data, HTTP_IF_MATCH=page["ETag"]).status_code, 403)
+        self.manage(data, version="", status=428)
+        for changes in ({"target": "unknown"}, {"target": ["manager", "test"]},
+                        {"employee_id": str(uuid4())}, {"testing": True}, {"action": "revoke"}):
+            self.manage({**data, **changes}, status=400)
+        self.generate()
+        self.manage(data, version=page["ETag"], status=412)
+        self.assertEqual(self.browser.get(AUTHORIZE, self.query).status_code, 200)
+        self.assertEqual(self.admin.get(ADMIN + str(self.binding.pk) + "/change/").status_code, 404)
+
+    def test_other_admin_or_staff_cannot_manage_or_bind_themselves(self):
+        self.assertEqual(self.browser.get(ADMIN).status_code, 302)
+        self.scope_user.is_staff = True
+        self.scope_user.save(update_fields=["is_staff"])
+        self.client.force_login(self.scope_user)
+        self.assertEqual(self.client.get(ADMIN).status_code, 403)
+        self.scope_user.is_superuser = True
+        self.scope_user.save(update_fields=["is_superuser"])
+        self.assertEqual(self.client.get(ADMIN).status_code, 403)
+        self.assertNotContains(self.client.get("/admin/"), ADMIN)
+        self.binding.refresh_from_db()
+        self.assertEqual(self.binding.invite_digest, invite_digest(self.invite))
+
+    def test_test_account_switch_to_manager_revokes_test_and_records_no_secrets(self):
+        upstream = self.configure()
+        data = self.generate("test")
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), ">测试<")
+        test_secret = self.connect()
+        self.read(test_secret)
+        self.assertContains(self.admin.get(ADMIN), "已连接")
+        self.assertEqual(self.client.get("/api/assistant/v1/me",
+                         HTTP_AUTHORIZATION="Bearer " + test_secret).status_code, 401)
+        self.assertEqual(self.client.post(PATH, {}, HTTP_AUTHORIZATION="Bearer " + test_secret).status_code, 401)
+        self.binding.refresh_from_db()
+        test_grant = self.binding.grant
+        self.assertEqual(test_grant.employee, self.operator)
+        self.assertEqual(test_grant.role, self.admin_role)
+        self.generate("manager")
+        test_grant.refresh_from_db()
+        self.assertIsNotNone(test_grant.revoked_at)
+        self.assertIsNone(test_grant.token_digest)
+        self.read(test_secret, 401)
+        self.assertNotContains(self.browser.get(AUTHORIZE, self.query), ">测试<")
+        manager_secret = self.connect()
+        self.read(manager_secret)
+        self.manage({"action": "revoke"})
+        self.read(manager_secret, 401)
+        self.assertContains(self.admin.get(ADMIN), "已吊销")
+        self.assertFalse(MuseJournalGrant.objects.filter(revoked_at=None).exists())
+        self.assertEqual(upstream.call_count, 1)
+        logs = AuditLog.objects.filter(object_type__startswith="MUSE_")
+        self.assertEqual(logs.filter(action="GENERATED", actor_employee=self.operator).count(), 2)
+        self.assertTrue(logs.filter(action="AUTHORIZED", actor_employee=self.scope_employee).exists())
+        self.assertTrue(logs.filter(action="AUTHORIZED", actor_employee=self.operator).exists())
+        self.assertTrue(logs.filter(action="REVOKED", actor_employee=self.operator).exists())
+        for value in (data["url"].split("t=")[1], self.invite, test_secret, manager_secret, "测试日报正文"):
+            self.assertNotIn(value, str(list(logs.values())))
+
+    def test_admin_revokes_before_and_after_approval(self):
+        form = self.form()
+        self.manage({"action": "revoke"})
+        self.assertContains(self.browser.post(AUTHORIZE, form), "已失效", status_code=400)
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), "已失效", status_code=400)
+        self.generate("test")
+        code = self.allow()
+        self.manage({"action": "revoke"})
+        self.assertEqual(self.exchange(code).json(), {"error": "invalid_grant"})
+
+    def test_losing_test_admin_or_reassigning_employee_does_not_transfer_access(self):
+        self.generate("test")
+        secret = self.connect()
+        self.admin_user.is_superuser = False
+        self.admin_user.save(update_fields=["is_superuser"])
+        self.read(secret, 401)
+        replacement = get_user_model().objects.create_superuser("new-journal-admin")
+        self.operator.user = replacement
+        self.operator.save(update_fields=["user"])
+        self.read(secret, 401)
+        self.admin.force_login(replacement)
+        self.assertEqual(self.admin.get(ADMIN).status_code, 403)
+
+    def test_lost_manager_role_rejects_generation_without_destroying_current_connection(self):
+        self.configure()
+        self.generate("test")
+        secret = self.connect()
+        self.assignment.delete()
+        self.manage({"action": "generate", "target": "manager"}, status=403)
+        self.read(secret)
+        self.binding.refresh_from_db()
+        self.assertTrue(self.binding.testing)
+        self.assertIsNone(self.binding.revoked_at)
+
+
+@override_settings(**JournalOAuthTests._overridden_settings)
+class JournalLinkConcurrencyTests(TransactionTestCase):
+    def test_only_one_database_transaction_can_consume_the_link(self):
+        from apps.assistant_api.oauth_services import issue_code
+
+        fixture = JournalOAuthTests("test_cancel_preserves_state_and_replay_creates_nothing")
+        fixture.client = APIClient()
+        fixture.setUp()
+        clients = []
+        for _ in range(2):
+            fixture.browser = APIClient(enforce_csrf_checks=True)
+            clients.append((fixture.browser, fixture.form()))
+        ready = Barrier(2, timeout=10)
+
+        def race(flow):
+            ready.wait()
+            return issue_code(flow)
+
+        def approve(pair):
+            try:
+                return pair[0].post(AUTHORIZE, pair[1]).status_code
+            finally:
+                connections.close_all()
+
+        with patch("apps.assistant_api.oauth_views.issue_code", side_effect=race), ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(approve, clients)), [302, 400])
+        self.assertEqual(MuseJournalGrant.objects.count(), 1)
+        self.assertIsNone(MuseJournalBinding.objects.get().invite_digest)
+        self.assertEqual(AuditLog.objects.filter(object_type="MUSE_JOURNAL_OAUTH", action="AUTHORIZED").count(), 1)

@@ -84,3 +84,15 @@ class ExchangeResponse(serializers.Serializer):
 class OAuthError(serializers.Serializer):
     error = serializers.CharField()
     error_description = serializers.CharField(required=False)
+
+
+class BindingAction(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["generate", "revoke"])
+    target = serializers.ChoiceField(choices=["test", "manager"], required=False)
+
+    def validate(self, attrs):
+        data = self.initial_data
+        expected = {"action", "target"} if attrs["action"] == "generate" else {"action"}
+        if set(data) != expected or any(len(data.getlist(key)) != 1 for key in data):
+            raise serializers.ValidationError("请核对操作和绑定员工。")
+        return attrs

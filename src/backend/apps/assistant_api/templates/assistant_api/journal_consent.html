@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>工作日报授权 · HiTree ERP</title>
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <script nonce="{{ nonce }}">if (location.search) history.replaceState(null, '', location.pathname)</script>
   <style nonce="{{ nonce }}">
     * { box-sizing:border-box }
     body { margin:0; min-height:100vh; min-height:100dvh; padding:24px 16px; display:grid; place-items:center;
@@ -19,6 +21,7 @@
     .account { display:flex; align-items:baseline; gap:14px; margin:22px 0 0; padding:13px 16px;
       border-radius:9px; background:#f2f7fb; color:#50667b; font-size:14px }
     .account span { flex:none }
+    .test { color:#894a00; background:#fff1ce; padding:2px 8px; font-weight:600; border-radius:5px }
     b { overflow-wrap:anywhere; font-size:17px; color:#20394f; font-weight:600 }
     .note { font-size:14px; margin-top:16px }
     form { display:grid; grid-template-columns:1fr 1.4fr; gap:12px; margin-top:28px }
@@ -28,19 +31,19 @@
     button:focus-visible { outline:3px solid #85afd3; outline-offset:3px }
     .secondary { border-color:#b5c9da; background:white; color:#365e82 }
     .secondary:hover { background:#f5f8fb }
+    @media (max-width:350px) { .account { gap:8px; padding:12px } .account b { font-size:16px } }
   </style>
 </head>
 <body>
 <main>
   <header><strong>HiTree</strong><span>ERP 应用授权</span></header>
   {% if error %}
-    <h1>暂时无法连接 Muse</h1>
     <p role="alert">{{ error }}</p>
   {% else %}
     <h1>允许 Muse 读取工作日报？</h1>
-    <div class="account"><span>当前账号</span><b>{{ employee.display_name }}</b></div>
-    <p>允许后，Muse 可以定时读取日报正文、提交人和提交统计。</p>
-    <p class="note">本次授权仅限读取工作日报，不能修改日报或访问其他业务。</p>
+    <div class="account"><span>绑定账号</span><b>{{ binding.employee.display_name }}</b>{% if binding.testing %}<span class="test">测试</span>{% endif %}</div>
+    <p>仅限读取工作日报</p>
+    <p class="note">包含正文、提交人和提交统计。允许后链接立即失效，取消后可在有效期内重试。</p>
     <form method="post" action="/oauth/authorize">
       {% csrf_token %}
       <input type="hidden" name="flow" value="{{ flow_id }}">

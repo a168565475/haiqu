@@ -28,10 +28,14 @@ class FactoryBearerAuthentication(BaseAuthentication):
             employee__status='ACTIVE', employee__archived_at=None, employee__user__is_active=True,
         ).first()
         if token is None and request.method == 'GET' and request.path_info == JOURNAL_PATH:
-            token = MuseJournalGrant.objects.select_related('employee__user', 'role').filter(
+            token = MuseJournalGrant.objects.select_related('employee__user', 'role', 'binding').filter(
+                Q(binding__testing=False, binding__manager_employee_id=F('employee_id'),
+                  binding__manager_user_id=F('user_id'), role__role_code='GENERAL_MANAGER') |
+                Q(binding__testing=True, binding__test_employee_id=F('employee_id'),
+                  binding__test_user_id=F('user_id'), user__is_staff=True, user__is_superuser=True),
                 token_digest=MuseJournalGrant.hash_secret(secret), consumed_at__isnull=False, revoked_at=None,
                 employee__status='ACTIVE', employee__archived_at=None, employee__user__is_active=True,
-                employee__user_id=F('user_id'), role__role_code='GENERAL_MANAGER',
+                employee__user_id=F('user_id'), binding__revoked_at=None,
                 client__revoked_at=None, redirect_uri__in=trusted_callbacks(),
             ).first()
         if token is None or not current_assignments(token.employee).filter(role_profile_id=token.role_id).exists():

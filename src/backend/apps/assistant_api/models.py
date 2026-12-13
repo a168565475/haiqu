@@ -121,3 +121,37 @@ class MuseJournalGrant(UUIDPrimaryKeyModel):
     @staticmethod
     def hash_secret(secret):
         return AssistantToken.hash_secret(secret, 'journal_oauth')
+
+
+class MuseJournalBinding(UUIDPrimaryKeyModel):
+    """唯一授权入口。两位候选人由运维核定，后台只能选择用途，不能自填身份。"""
+    singleton = models.BooleanField(default=True, unique=True, editable=False)
+    manager_employee = models.ForeignKey('organizations.Employee', related_name='+', on_delete=models.SET_NULL, null=True)
+    manager_user = models.ForeignKey(settings.AUTH_USER_MODEL, related_name='+', on_delete=models.SET_NULL, null=True)
+    test_employee = models.ForeignKey('organizations.Employee', related_name='+', on_delete=models.SET_NULL, null=True)
+    test_user = models.ForeignKey(settings.AUTH_USER_MODEL, related_name='+', on_delete=models.SET_NULL, null=True)
+    testing = models.BooleanField(default=False)
+    invite_digest = models.CharField(max_length=64, null=True, editable=False)
+    generated_at = models.DateTimeField(null=True)
+    expires_at = models.DateTimeField(null=True)
+    grant = models.OneToOneField(MuseJournalGrant, related_name='binding', null=True, on_delete=models.SET_NULL)
+    revoked_at = models.DateTimeField(null=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = 'Muse 工作日报授权'
+        default_permissions = ()
+        constraints = [
+            models.CheckConstraint(condition=models.Q(singleton=True), name='muse_journal_single_binding'),
+            models.CheckConstraint(condition=models.Q(invite_digest=None) | models.Q(
+                grant=None, revoked_at=None, generated_at__isnull=False, expires_at__isnull=False),
+                name='muse_journal_link_not_connected'),
+        ]
+
+    @property
+    def employee(self):
+        return self.test_employee if self.testing else self.manager_employee
+
+    @property
+    def user_id(self):
+        return self.test_user_id if self.testing else self.manager_user_id

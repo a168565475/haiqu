@@ -969,6 +969,37 @@ describe('原管材表单复用裁片模式', () => {
       expect(vi.mocked(api.createTubeOrder).mock.calls[0]![0].products?.map(p => p.lines[0]!.quantity)).toEqual(['50', '50'])
     } finally { wrapper.unmount() }
   })
+  it.each([false, true])('单价回车跳过不可填写行，末行保留焦点，喷塑多产品合计表 %s', async multi => {
+    routing.query = { schedule_product_id: 'schedule-product' }
+    const config = threeColorOptions()
+    vi.mocked(api.fetchTubeOptions).mockResolvedValue(config)
+    vi.mocked(api.fetchTubeSource).mockImplementation(async params => ({ ...structuredClone(context),
+      schedule_product_id: params.schedule_product_id!, per_line_sources: true,
+      rows: ['前腿', '禁用', '后腿'].map(name => ({ ...row, component_identity: name, part_name: name,
+        powder_stock_key: name, blockers: name === '禁用' ? ['加工资料不完整'] : [] })) }))
+    const target = document.body.appendChild(document.createElement('div'))
+    const wrapper = mount(TubeOutsourcingFormView, { attachTo: target, global: { plugins: [ElementPlus] } })
+    try {
+      await flushPromises()
+      if (multi) {
+        wrapper.get('label[title="产品"]').getComponent(ElSelect).vm.$emit('update:modelValue', ['product', 'navy'])
+        await flushPromises()
+      }
+      const table = multi ? wrapper.get('.workspace table') : wrapper.get('#tube-items table')
+      const [first, blocked, last] = table.findAll<HTMLInputElement>('.line-price input')
+      expect(blocked!.element.disabled).toBe(true)
+      await last!.setValue('0.50')
+      first!.element.focus()
+      await first!.setValue('0.20')
+      await first!.trigger('keydown', { key: 'Enter' })
+      expect(document.activeElement).toBe(last!.element)
+      expect(last!.element.selectionEnd! - last!.element.selectionStart!).toBe(4)
+      await last!.trigger('keydown', { key: 'Enter' })
+      expect(document.activeElement).toBe(last!.element)
+      expect(first!.element.value).toBe('0.20')
+      expect(api.createTubeOrder).not.toHaveBeenCalled()
+    } finally { wrapper.unmount(); target.remove() }
+  })
   it('喷塑两色同单按支与按面积分别验价，合计两色面积', async () => {
     routing.query = { schedule_product_id: 'schedule-product' }
     vi.mocked(api.fetchTubeOptions).mockResolvedValue(threeColorOptions())

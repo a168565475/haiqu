@@ -216,6 +216,14 @@ const printChoiceParts = computed(() => {
 })
 const singlePrintPiece = computed(() => groupedPrinting.value
   && printPieceChoices.value.filter(choice => choice.entries.some(({ row }) => Number(row.quantity) > 0)).length === 1)
+function focusNextPrice(event: KeyboardEvent) {
+  if (event.isComposing || !(event.target instanceof HTMLInputElement)) return
+  event.preventDefault()
+  const prices = Array.from(event.target.closest('table')!.querySelectorAll<HTMLInputElement>('.line-price input:not(:disabled)'))
+  const next = prices[prices.indexOf(event.target) + 1]
+  next?.focus()
+  next?.select()
+}
 function openPieceDialog() {
   pieceChanges.value.clear()
   pieceDialogOpen.value = true
@@ -1017,7 +1025,7 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
             <ElSelect v-else-if="column.key === 'factory'" :model-value="g.first.row.factoryId" :disabled="rowDisabled(g.first.row, g.first.group)" :aria-label="g.first.row.part_name + '合计加工厂'" filterable clearable placeholder="选择加工厂" @update:model-value="(v: string) => g.items.forEach(({row,group}) => selectPartFactory(row,v,group.context))"><ElOption v-for="f in g.first.group.factories.filter(f => g.items.every(i => i.group.factories.some(o => o.id === f.id)))" :key="f.id" :value="f.id" :label="f.name" /></ElSelect>
             <ElDatePicker v-else-if="column.key === 'return_date'" :model-value="lineDate(g.first.row)" :disabled="rowDisabled(g.first.row,g.first.group)" :aria-label="g.first.row.part_name + '合计预计回货日期'" type="date" value-format="YYYY-MM-DD" @update:model-value="(v: string) => g.items.forEach(i => i.row.returnDate = v || '')" />
             <ElSelect v-else-if="column.key === 'price_unit'" :model-value="g.first.row.priceUnit" :disabled="rowDisabled(g.first.row,g.first.group)" :aria-label="g.first.row.part_name + '合计计价方式'" @update:model-value="(v: OutsourcingPriceUnit) => g.items.forEach(i => i.row.priceUnit = v)"><ElOption label="按㎡" value="SQUARE_METER" /><ElOption label="按支" value="PIECE" /></ElSelect>
-            <ElInput v-else-if="column.key === 'unit_price'" :model-value="g.first.row.unitPrice" inputmode="decimal" :disabled="rowDisabled(g.first.row,g.first.group)" :aria-label="g.first.row.part_name + '合计加工单价'" placeholder="填写单价" @update:model-value="(v: string) => g.items.forEach(i => i.row.unitPrice = v)"><template #suffix>元/{{ g.first.row.priceUnit === 'SQUARE_METER' ? '㎡' : '支' }}</template></ElInput>
+            <ElInput v-else-if="column.key === 'unit_price'" class="line-price" @keydown.enter="focusNextPrice" :model-value="g.first.row.unitPrice" inputmode="decimal" :disabled="rowDisabled(g.first.row,g.first.group)" :aria-label="g.first.row.part_name + '合计加工单价'" placeholder="填写单价" @update:model-value="(v: string) => g.items.forEach(i => i.row.unitPrice = v)"><template #suffix>元/{{ g.first.row.priceUnit === 'SQUARE_METER' ? '㎡' : '支' }}</template></ElInput>
             <b v-else-if="column.key === 'max_quantity'" :class="Number(g.first.row.max_quantity) ? 'brand' : 'muted'">{{ powderCellText(g, column.key) }}</b>
             <span v-else-if="column.key === 'purchase_reference'" class="purchase-reference" :title="g.purchase?.conversion_note || '暂无采购入库参考数据'"><b>{{ powderCellText(g, column.key) }}</b></span>
             <span v-else class="cell-text" :title="powderCellText(g, column.key)">{{ powderCellText(g, column.key) }}</span>
@@ -1054,7 +1062,7 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
             :aria-label="row.part_name + '预计回货日期'" :disabled="rowDisabled(row, group) || (printPieces && !row.quantity)" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" placeholder="选择日期" />
           <template v-else-if="column.key === 'unit_area_sqm'">{{ formatOutsourcingMoney(outsourcingLineArea(row.quantity, row.unit_area_sqm), '—') }}㎡</template>
           <ElSelect v-else-if="column.key === 'price_unit'" v-model="row.priceUnit" :aria-label="`${row.part_name}计价方式`" :disabled="rowDisabled(row, group)"><ElOption label="按㎡" value="SQUARE_METER" /><ElOption label="按支" value="PIECE" /></ElSelect>
-          <ElInput v-else-if="column.key === 'unit_price'" :model-value="row.unitPrice" @update:model-value="(v: string) => (fabric?.rows || [row]).forEach(item => item.unitPrice = v)" :aria-label="`${row.part_name}加工单价`" :disabled="rowDisabled(row, group) || (printPieces && !row.quantity)" inputmode="decimal" placeholder="填写单价"><template #suffix>元/{{ row.priceUnit === 'SQUARE_METER' ? '㎡' : rowUnit(row) }}</template></ElInput>
+          <ElInput v-else-if="column.key === 'unit_price'" class="line-price" @keydown.enter="focusNextPrice" :model-value="row.unitPrice" @update:model-value="(v: string) => (fabric?.rows || [row]).forEach(item => item.unitPrice = v)" :aria-label="`${row.part_name}加工单价`" :disabled="rowDisabled(row, group) || (printPieces && !row.quantity)" inputmode="decimal" placeholder="填写单价"><template #suffix>元/{{ row.priceUnit === 'SQUARE_METER' ? '㎡' : rowUnit(row) }}</template></ElInput>
           <template v-else-if="fabric && column.key === 'planned_amount'">{{ fabric.quantity && !internalPart(row, group.context) ? formatOutsourcingMoney(fabric.amount) : '—' }}</template>
           <template v-else-if="column.key === 'planned_amount'">{{ row.quantity.trim() && !internalPart(row, group.context) ? formatOutsourcingMoney(outsourcingLineAmount(row.quantity, row.unitPrice, row.priceUnit, row.unit_area_sqm)) : '—' }}</template>
           <b v-else-if="fabric && column.key === 'max_quantity'" class="brand">{{ number(sumPowderCounts(fabric.rows.map(item => item.max_quantity))) }}</b>

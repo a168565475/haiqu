@@ -16,6 +16,15 @@ function followedReader(permissions: string[]): PageAccessReader {
 }
 
 describe('岗位菜单与独立页面权限', () => {
+  it('工作日志独立授权，不能由考勤、企微管理或报工获取', () => {
+    const menu = sidebarMenuItems.find(item => item.key === 'employee-management')!.children!
+      .find(item => item.key === 'work-journals')!
+    for (const permissions of [[], ['attendance.view_attendance', 'access_control.manage_wecom', 'workshop_reporting.view_workreport']]) {
+      expect(canOpenMenu(menu, reader(permissions))).toBe(false)
+      expect(canOpenPage('work-journals', reader(permissions))).toBe(false)
+    }
+    expect(canOpenPage('work-journals', reader(['wecom.view_workjournal']))).toBe(true)
+  })
   it('仓管按任职进入工作台，仅持有库存查看权的其他岗位不开放', () => {
     const auth = followedReader(['inventory.view_materialinbound'])
     expect(canOpenPage('warehouse-workbench', auth)).toBe(false)

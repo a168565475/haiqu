@@ -28,6 +28,7 @@ MODULE_NAMES = {
     "access_control": "账号与授权管理",
     "organizations": "部门与组织",
     "attendance": "考勤管理",
+    "wecom": "工作日志",
     "customers": "客户与联系人", "inquiries": "询盘", "quotations": "报价",
     "sales_orders": "销售订单", "crm": "沟通与客户动态", "samples": "样品",
     "products": "产品与原料", "boms": "BOM", "production_tasks": "生产订单",

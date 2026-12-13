@@ -72,6 +72,7 @@ describe('权限编辑器跟随侧栏菜单', () => {
     expect(permissionMenu(entry('access_control', 'manage_accounts', 'access_control.manage_accounts'))).toBe('employee-management')
     expect(permissionMenu(entry('organizations', 'organizationunit'))).toBe('employee-management')
     expect(permissionMenu(entry('attendance', 'attendancemonth'))).toBe('employee-management')
+    expect(permissionMenu(entry('wecom', 'workjournal'))).toBe('employee-management')
     expect(permissionMenu(entry('access_control', 'manage_access'))).toBe('settings')
     expect(permissionMenu(entry('workflow', 'slapolicy'))).toBe('settings')
     expect(permissionMenu(entry('workflow', 'businesstask'))).toBe('customer-management')

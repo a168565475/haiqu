@@ -77,6 +77,9 @@ def presentation(code, permission, module):
     if code == "procurement.manage_packagingpurchase":
         return {"resource": "procurement.purchasegroup", "resource_name": "包材采购",
                 "action": "special", "action_name": "办理采购", "label": "包材采购 · 办理采购"}
+    if code == "wecom.view_workjournal":
+        return {"resource": "wecom.workjournal", "resource_name": "工作日志（企微应用可见的全部汇报）",
+                "action": "view", "action_name": "查看工作日志", "label": "查看工作日志（企微应用可见的全部汇报）"}
     if module == "attendance":
         actions = {"attendance.view_attendance": ("view", "查看考勤"),
                    "attendance.sync_attendance": ("special", "同步考勤"),

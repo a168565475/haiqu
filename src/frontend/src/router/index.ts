@@ -170,6 +170,12 @@ export const router = createRouter({
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'attendance', headerTitle: '行政 / 考勤管理', breadcrumbs: [{ label: '行政' }, { label: '考勤管理' }], pageWidth: 'fluid' },
     },
     {
+      path: '/work-journals',
+      name: 'work-journals',
+      component: () => import('@/views/journals/WorkJournalView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'work-journals', headerTitle: '行政 / 工作日志', breadcrumbs: [{ label: '行政' }, { label: '工作日志' }], pageWidth: 'fluid' },
+    },
+    {
       path: '/boards/production-line',
       name: 'production-line-board',
       component: () => import('@/views/boards/ProductionLineBoardView.vue'),

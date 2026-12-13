@@ -26,7 +26,7 @@ import {
 import { confirmPurchaseBatchPage, createPurchaseBatch, createPurchaseGroup, fetchPurchaseGroups, fetchVersionedPurchaseGroup, submitPurchaseSupplierBatch } from '@/api/purchaseGroups'
 import { fetchPackagingPurchaseOptions, fetchPackagingPurchasePage, fetchPackagingPurchaseSources, preparePackagingPurchase, writePackagingPurchasePage } from '@/api/purchaseGroups'
 import type { PackagingPurchaseSource, PurchaseBatchInput, PurchaseBatchPageConfirmationInput, PurchaseGroup, PurchaseGroupProgressLine } from '@/types/purchaseGroup'
-import type { SupplierCategory, Supplier } from '@/types/supplier'
+import type { SupplierCategory, SupplierDetail } from '@/types/supplier'
 import { useAuthStore } from '@/stores/auth'
 import type {
   PurchaseOrderSourceBlocker,
@@ -48,6 +48,7 @@ import { isHardwareWeightLine, isWeightPurchaseLine as isWeightSourceLine } from
 import { decimalParts, formatScaled, scaledProduct } from './purchaseAmounts'
 import { formatMoney } from './purchaseOrderDetailDisplay'
 import { batchInputs, usePurchaseBatchDraft } from './purchaseBatchDraft'
+import { canFillFirstPurchaseBatch } from './purchaseGroupDisplay'
 import PurchaseSetPriceCell from './PurchaseSetPriceCell.vue'
 import PurchaseSetPricingDialog from './PurchaseSetPricingDialog.vue'
 import PurchaseQuantitySources from './PurchaseQuantitySources.vue'
@@ -211,8 +212,8 @@ const sourceOptions = computed<PurchaseOrderProductionTaskOption[]>(() => [
   ...options.value.production_tasks.map(item => ({ ...item, source_type: 'PRODUCTION' as const, source_number: item.task_number })),
   ...(options.value.sample_requests || []).map(item => ({ ...item, source_id: item.id, id: `sample:${item.id}`, task_number: item.source_number, order_number: '' })),
 ].sort((left, right) => Number(right.can_create) - Number(left.can_create)))
-const visibleSourceOptions = computed(() => sourceOptions.value.filter(item => item.can_create
-  && (item.source_type === 'SAMPLE' || item.remaining_product_count !== 0)
+const visibleSourceOptions = computed(() => sourceOptions.value.filter(item => ((item.can_create
+  && (item.source_type === 'SAMPLE' || item.remaining_product_count !== 0)) || item.unstarted_purchase_groups?.length)
   && (sourceTypeFilter.value === 'ALL' || item.source_type === sourceTypeFilter.value)))
 const isDetailStep = computed(() => route.name === 'purchase-order-create-details' || isBatchMode.value)
 const isSampleSource = computed(() => selectedTask.value?.source_type === 'SAMPLE')
@@ -224,6 +225,11 @@ const selectedTask = computed<Partial<PurchaseOrderProductionTaskOption> | null>
   return task && task.id === selectedTaskId.value ? { ...task, source_type: 'PRODUCTION', source_number: task.task_number } : null
 })
 const selectedProducts = computed(() => source.value?.production_task?.products || [])
+const unstartedGroups = computed(() => (selectedTask.value?.unstarted_purchase_groups ?? []).map(group => ({
+  ...group,
+  products: [...new Set((source.value?.bom_options ?? []).filter(option => option.existing_purchase_group_id === group.id)
+    .map(option => [option.product_name, option.product_color].filter(Boolean).join(' · ')))].filter(Boolean).join('、'),
+})))
 const productRows = computed(() => {
   const options = new Map(source.value?.bom_options.map(option => [option.product_line_id, option]))
   return selectedProducts.value.flatMap(product => {
@@ -546,6 +552,7 @@ function productColorText(product: PurchaseOrderProductSource): string {
 function sourceQuantityText(task: PurchaseOrderProductionTaskOption): string {
   if (task.source_type === 'SAMPLE') return `${task.demand_count || 0} 项采购需求`
   const remaining = task.remaining_product_count ?? task.product_count
+  if (!remaining && task.unstarted_purchase_groups?.length) return `${task.unstarted_purchase_groups.length} 张需求待填写`
   return `${remaining} 项待采购产品`
 }
 
@@ -578,7 +585,7 @@ function lineSupplierOptions(line: PurchaseLineDraft): PurchaseOrderSupplierOpti
   return category ? suppliersByCategory.value.get(category) ?? [] : options.value.suppliers
 }
 
-function addCreatedSupplier(supplier: Supplier): void {
+function addCreatedSupplier(supplier: SupplierDetail): void {
   if (supplier.is_disabled) return
   const { id, supplier_number, supplier_name, supplier_categories, supplier_type } = supplier
   options.value.suppliers.push({ id, supplier_number, supplier_name, supplier_categories, supplier_type })
@@ -1315,11 +1322,11 @@ async function openStandardGroup(taskId: string) {
     if (requestId !== sourceRequestId) return
     if (!target) { sourceError.value = pendingMessage; return }
     recovered = true
-    ElMessage.success(`已查到采购需求 ${target.group_number}。`)
   }
   if (requestId !== sourceRequestId) return
+  ElMessage.success(recovered ? `已查到采购需求 ${target.group_number}。` : `采购需求 ${target.group_number} 已建立。`)
   const navigationMessage = `采购需求 ${target.group_number} 已建立。页面未打开，请从采购需求列表进入。`
-  const destination = recovered ? { name: 'purchase-group-detail', params: { id: target.id } }
+  const destination = recovered && !canFillFirstPurchaseBatch(target) ? { name: 'purchase-group-detail', params: { id: target.id } }
     : { name: 'purchase-batch-create', params: { groupId: target.id } }
   try {
     if (await router.push(destination)) sourceError.value = navigationMessage
@@ -1742,7 +1749,7 @@ onBeforeUnmount(() => {
           <ElButton :disabled="saving || optionsLoading" @click="loadOptions">刷新</ElButton>
         </div>
       </section>
-      <section v-else-if="!isDetailStep" v-loading="optionsLoading || sourceLoading" class="task-card">
+      <section v-else-if="!isDetailStep" v-loading="optionsLoading || sourceLoading" class="task-card" :class="{ 'with-unstarted-purchases': unstartedGroups.length }">
         <header>
           <div><h2>采购来源</h2></div>
         </header>
@@ -1813,10 +1820,17 @@ onBeforeUnmount(() => {
                 <span :title="option?.blockers?.map(item => item.message).join(' ') || option?.bom_status_display || '未建立'"><span class="bom-status" :class="{ 'is-ready': available }">{{ option?.bom_status_display || '未建立' }}</span></span>
               </div>
             </div>
-            <p v-else>暂无待采购产品明细。</p>
-            <p class="product-selection-caption" :class="{ 'is-blocked': sourceError }" role="status">
+            <p v-else-if="!unstartedGroups.length">暂无待采购产品明细。</p>
+            <p v-if="productRows.length || !unstartedGroups.length" class="product-selection-caption" :class="{ 'is-blocked': sourceError }" role="status">
               {{ sourceError || (selectedBomIds.length ? `已选 ${selectedBomIds.length} 个产品` : '请勾选本次采购的产品') }}
             </p>
+            <div v-if="unstartedGroups.length" class="unstarted-purchase-links">
+              <ElButton v-for="pending in unstartedGroups" :key="pending.id" type="primary" plain data-testid="purchase-source-fill-existing"
+                :disabled="saving || sourceLoading"
+                @click="router.push({ name: 'purchase-batch-create', params: { groupId: pending.id } })">
+                填写采购 · {{ pending.group_number }}{{ pending.products ? ` · ${pending.products}` : '' }}
+              </ElButton>
+            </div>
             <ElButton v-for="link in existingGroupLinks" :key="link.id" link type="primary" @click="openExistingGroup(link.blocker)">{{ link.label }}</ElButton>
           </section>
           <div v-else class="sample-source-summary">
@@ -2126,6 +2140,9 @@ onBeforeUnmount(() => {
 .purchase-form-page > :deep(.el-alert) { flex: none; margin-bottom: 10px; }
 .task-card, .detail-card { @include detail.surface; }
 .task-card { flex: 0 0 292px; min-height: 0; margin-bottom: 14px; padding: 10px 17px 12px; overflow: hidden; }
+.task-card.with-unstarted-purchases { flex-basis: auto; min-height: 292px; }
+.unstarted-purchase-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.unstarted-purchase-links :deep(.el-button) { max-width: 100%; min-height: 32px; height: auto; margin: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .task-card > header { height: 33px; }
 .task-card h2, .detail-card h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 700; }
 .task-selector-row { display: flex; align-items: center; gap: 14px; }
@@ -2134,12 +2151,13 @@ onBeforeUnmount(() => {
 .task-selector-row > :deep(.task-source-filter) { flex: 0 1 420px; width: 420px; min-width: 260px; }
 .task-selector-row :deep(.el-select__wrapper) { height: 32px; min-height: 32px; border-radius: var(--erp-radius-control); }
 .task-selector-row > :deep(.el-button) { width: 110px; height: 42px; margin: 0; }
-.task-select-option { width: 100%; min-width: 0; display: grid; grid-template-columns: 170px 100px minmax(0,1fr) 64px; align-items: center; gap: 16px; }
+.task-select-option { width: 100%; min-width: 0; display: grid; grid-template-columns: 170px 100px minmax(0,1fr) minmax(144px,max-content); align-items: center; gap: 16px; }
 .task-select-option strong, .task-source-description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-select-option small { color: crm.$crm-text-secondary; }
 .source-option-heading { color: crm.$crm-text-secondary; font-size: 12px; }
+.source-option-heading > :last-child { justify-self: center; }
 :global(.purchase-source-popper) { width: min(988px, calc(100vw - 48px)); }
-.task-source-status.el-tag { box-sizing: border-box; width: 64px; min-width: 64px; height: 24px; padding: 0 8px; border: 0; border-radius: 999px; color: var(--erp-color-text-inverse); background: var(--erp-tag-info-background); font: 500 12px/18px 'Noto Sans SC Variable', crm.$crm-font-body; justify-self: end; }
+.task-source-status.el-tag { box-sizing: border-box; min-width: 64px; height: 24px; padding: 0 8px; border: 0; border-radius: 999px; color: var(--erp-color-text-inverse); background: var(--erp-tag-info-background); font: 500 12px/18px 'Noto Sans SC Variable', crm.$crm-font-body; justify-self: center; }
 .task-source-status.el-tag--success { background: var(--erp-tag-success-background); }
 .task-source-status.el-tag--warning { background: var(--erp-tag-warning-background); }
 .purchase-source-tag.el-tag { box-sizing: border-box; width: 72px; min-width: 72px; height: 24px; padding: 0 8px; border: 0; border-radius: 999px; color: var(--erp-color-text-inverse); background: var(--erp-tag-info-background); font: 500 12px/18px 'Noto Sans SC Variable', crm.$crm-font-body; }

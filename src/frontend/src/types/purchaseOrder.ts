@@ -50,6 +50,7 @@ export interface PurchaseOrderProductionTaskOption {
   product_count: number
   remaining_product_count?: number
   combinable_product_count?: number
+  unstarted_purchase_groups?: { id: string; group_number: string }[]
   delivery_date: string
   status: string
   status_display: string

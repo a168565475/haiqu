@@ -107,11 +107,20 @@ class MultiProductPurchaseTests(MultiProductPurchaseFixture, APITestCase):
                 self.assertTrue(options[task_id]["can_create"])
                 self.assertEqual(options[task_id]["remaining_product_count"], 1)
             else:
-                self.assertNotIn(task_id, options)
+                self.assertFalse(options[task_id]["can_create"])
+                self.assertEqual(options[task_id]["remaining_product_count"], 0)
+            self.assertIn(response.data["data"]["id"], [
+                item["id"] for item in options[task_id]["unstarted_purchase_groups"]
+            ])
 
-    def test_combined_demand_without_batches_hides_task_until_a_new_product_is_added(self):
-        self.create_group()
+    def test_combined_demand_is_available_for_filling_until_a_batch_is_saved(self):
+        group = self.create_group()
         task_id = str(self.task.pk)
+        row = self.source_task_options()[task_id]
+        self.assertFalse(row["can_create"])
+        self.assertEqual(row["remaining_product_count"], 0)
+        self.assertEqual(row["unstarted_purchase_groups"], [{"id": group["id"], "group_number": group["group_number"]}])
+        self.batch(confirm=False)
         self.assertNotIn(task_id, self.source_task_options())
         third = self.make_product_line(self.task, line_number=3)
         self.make_bom(third, section_type=BomSectionType.ACCESSORY, budget_quantity="10")

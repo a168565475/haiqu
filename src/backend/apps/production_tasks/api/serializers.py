@@ -20,6 +20,7 @@ from apps.sales_orders.api.serializers import (
     DeliveryBatchReadSerializer, SalesOrderLineReadSerializer, SalesOrderListSerializer,
 )
 
+from ..selectors import production_task_salespeople
 from ..models import (
     DeliveryMethod,
     OrderSource,
@@ -161,7 +162,7 @@ class ProductionTaskWriteSerializer(serializers.Serializer):
     delivery_date = serializers.DateField()
     salesperson_id = serializers.PrimaryKeyRelatedField(
         source="salesperson",
-        queryset=active_department_employees("DEPT_BUSINESS"),
+        queryset=production_task_salespeople(),
     )
     follower_ids = serializers.PrimaryKeyRelatedField(
         source="followers",

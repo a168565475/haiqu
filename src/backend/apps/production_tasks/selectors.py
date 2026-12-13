@@ -4,8 +4,24 @@ from django.db.models import Case, CharField, Exists, F, OuterRef, Prefetch, Q, 
 
 from apps.customers.selectors import accessible_customers
 from apps.files.models import USABLE_FILE_SCAN_STATUSES
+from apps.organizations.models import Employee
+from apps.organizations.selectors import active_department_employees
+from apps.reference_data.models import ReferenceDictionary
 
 from .models import ProductionTask, ProductionTaskProduct, ProductionTaskStatus
+
+
+def production_task_salespeople():
+    # 兼任名单以员工编号匹配，允许保留原部门、角色与权限。
+    additional_codes = ReferenceDictionary.objects.filter(
+        dictionary_type__code="PRODUCTION_TASK_ADDITIONAL_SALES",
+        dictionary_type__status="ACTIVE", dictionary_type__archived_at__isnull=True,
+        status="ACTIVE", archived_at__isnull=True,
+    ).values("item_code")
+    additional = Employee.objects.filter(
+        employee_code__in=additional_codes, status="ACTIVE", archived_at__isnull=True,
+    )
+    return active_department_employees("DEPT_BUSINESS") | additional
 
 
 def unscheduled_task_products(task):

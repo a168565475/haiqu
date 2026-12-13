@@ -23,7 +23,7 @@ from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.customers.selectors import accessible_customers
 from apps.files.models import BusinessFile, USABLE_FILE_SCAN_STATUSES
-from apps.organizations.selectors import active_department_employees, active_role_employees, employee_filter_choices
+from apps.organizations.selectors import active_role_employees, employee_filter_choices
 from apps.organizations.models import Employee, EmployeeStatus
 from apps.product_catalog.models import ProductCatalog
 from apps.products.models import ProductInformation, ProductStatus
@@ -39,7 +39,10 @@ from ..models import (
     ProductionTaskFollower,
     ProductionTaskStatus,
 )
-from ..selectors import accessible_production_tasks, production_sales_order_sources, production_tasks_with_context
+from ..selectors import (
+    accessible_production_tasks, production_sales_order_sources,
+    production_task_salespeople, production_tasks_with_context,
+)
 from ..services import (
     close_production_task,
     complete_production_order,
@@ -466,7 +469,7 @@ class ProductionTaskViewSet(
             visible = self._filtered_queryset()
             if scope == "filters":
                 salespeople = employee_filter_choices(
-                    active_department_employees("DEPT_BUSINESS"), visible.values("salesperson_id"),
+                    production_task_salespeople(), visible.values("salesperson_id"),
                 ).values("id", "display_name")
                 return Response({"data": {"salespeople": [
                     {"id": str(item["id"]), "display_name": item["display_name"]} for item in salespeople
@@ -499,7 +502,7 @@ class ProductionTaskViewSet(
 
         customers = self._customer_references().filter(archived_at__isnull=True).order_by("account_name", "account_code")[:500]
         employees = active_role_employees("MERCHANDISER").order_by("employee_code")
-        salespeople = active_department_employees("DEPT_BUSINESS").order_by("employee_code")
+        salespeople = production_task_salespeople().order_by("employee_code")
         products = ProductInformation.objects.filter(status=ProductStatus.ACTIVE, archived_at__isnull=True).select_related(
             "unit", "product_item"
         ).filter(category__item_type=ProductItemType.FINISHED, category__status=ReferenceStatus.ACTIVE,

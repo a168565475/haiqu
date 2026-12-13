@@ -35,6 +35,7 @@ from apps.sales_orders.presentation import specification_display
 
 from ..source_access import current_operations, packaging_purchase_tasks, purchase_order_access
 from ..purchase_scope import PACKAGING_PERMISSION, packaging_order_filter
+from ..group_selectors import unstarted_purchase_groups
 from ..sample_purchase_services import sample_procurement_sources, sample_source
 from ..models import (
     PurchaseGroup,
@@ -760,15 +761,19 @@ class PurchaseOrderViewSet(
             ).prefetch_related(
                 Prefetch("boms", queryset=bom_options, to_attr="purchase_source_boms"),
             ).order_by("line_number", "id")
-            tasks = self._accessible_tasks().filter(Exists(Bom.objects.filter(
-                production_task_id=OuterRef("pk"), archived_at__isnull=True,
-            ))).select_related("customer_account").annotate(
+            unstarted_groups = unstarted_purchase_groups(PurchaseScope.STANDARD)
+            tasks = self._accessible_tasks().filter(
+                Exists(Bom.objects.filter(production_task_id=OuterRef("pk"), archived_at__isnull=True))
+                | Exists(unstarted_groups.filter(production_task_id=OuterRef("pk"))),
+            ).select_related("customer_account").annotate(
                 purchase_product_count=Count("products", distinct=True),
             ).prefetch_related(
                 Prefetch("products", queryset=product_options, to_attr="purchase_source_products"),
                 Prefetch("purchase_orders", queryset=purchase_orders_with_product_ids(
                     PurchaseOrder.objects.exclude(packaging_order_filter()),
                 ), to_attr="purchase_source_orders"),
+                Prefetch("purchase_groups", queryset=unstarted_groups.only("id", "group_number", "production_task_id"),
+                         to_attr="unstarted_purchase_groups"),
             ).order_by("-updated_at", "-id")
             task_rows = []
             for task in tasks:
@@ -807,9 +812,9 @@ class PurchaseOrderViewSet(
                     else:
                         verified_bom_count += 1
                 remaining_product_count = task.purchase_product_count - covered_product_count
-                if not remaining_product_count:
+                if not remaining_product_count and not task.unstarted_purchase_groups:
                     continue
-                if verified_bom_count == 0:
+                if remaining_product_count and verified_bom_count == 0:
                     if pending_bom_count:
                         blockers.append({
                             "code": "BOM_NOT_VERIFIED",
@@ -830,7 +835,10 @@ class PurchaseOrderViewSet(
                             "code": "BOM_MISSING",
                             "message": "该订单没有已确认的有效 BOM。",
                         })
-                if task.status not in {"READY", "IN_PRODUCTION"}:
+                can_create = verified_bom_count > 0 and not blockers
+                if task.unstarted_purchase_groups and not can_create:
+                    source_status_display = "待填写采购"
+                elif task.status not in {"READY", "IN_PRODUCTION"}:
                     source_status_display = task.get_status_display()
                 elif verified_bom_count == 0:
                     source_status_display = "BOM待确认" if pending_bom_count else "未建立BOM"
@@ -845,7 +853,10 @@ class PurchaseOrderViewSet(
                     "product_count": task.purchase_product_count,
                     "remaining_product_count": remaining_product_count,
                     "combinable_product_count": 0,
-                    "can_create": not blockers,
+                    "can_create": can_create,
+                    "unstarted_purchase_groups": [
+                        {"id": str(group.pk), "group_number": group.group_number} for group in task.unstarted_purchase_groups
+                    ],
                     "blockers": blockers,
                     "source_status_display": source_status_display,
                     "existing_purchase_order_id": None,

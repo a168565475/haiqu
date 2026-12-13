@@ -1,14 +1,14 @@
 <script setup lang="ts">
+import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowDown } from '@element-plus/icons-vue'
 import { deletePurchaseGroup, fetchPurchaseGroupFilterOptions, fetchPurchaseGroups, fetchVersionedPurchaseGroup } from '@/api/purchaseGroups'
 import { vHorizontalOverflow } from '@/directives/horizontalOverflow'
 import type { PurchaseGroup, PurchaseGroupFilterOptions, PurchaseGroupProgress } from '@/types/purchaseGroup'
 import ProductDetailsTable from '@/components/common/ProductDetailsTable.vue'
 import ProductListSummary from '@/components/common/ProductListSummary.vue'
-import { groupProductRows, purchaseGroupBatchCount } from '@/views/procurement/purchaseGroupDisplay'
+import { canFillFirstPurchaseBatch, groupProductRows, purchaseGroupBatchCount } from '@/views/procurement/purchaseGroupDisplay'
 import { confirmPurchaseGroupDeletion, purchaseGroupDeletionBlock } from '@/views/procurement/purchaseGroupDeletion'
 
 const props = defineProps<{ canAdd: boolean; canDelete?: boolean; packaging?: boolean }>()
@@ -25,11 +25,17 @@ const optionsError = ref('')
 const deletingId = ref('')
 const deleteError = ref('')
 let requestVersion = 0
-const statusLabels = { PENDING: '待采购', PURCHASING: '采购中', COMPLETED: '采购完成', UNKNOWN: '来源待核对' }
+const statusTags = {
+  PENDING: { label: '待采购', tone: 'neutral' },
+  PURCHASING: { label: '采购中', tone: 'brand' },
+  COMPLETED: { label: '采购完成', tone: 'success' },
+  UNKNOWN: { label: '来源待核对', tone: 'warning' },
+}
 const displayRows = computed(() => rows.value.map(row => {
   const products = groupProductRows(row)
   return {
     row, product: products[0], products,
+    statusTag: statusTags[row.display_status ?? row.progress.status],
     totalPercent: totalPurchaseProgress(row.progress), batchCount: purchaseGroupBatchCount(row),
     hasConfirmedBatch: row.batches.some(batch => batch.status !== 'DRAFT'), deletionBlock: purchaseGroupDeletionBlock(row),
   }
@@ -70,7 +76,11 @@ async function load(): Promise<void> {
 }
 function search(): void { page.value = 1; void load() }
 function handleRowAction(command: string, row: PurchaseGroup): void {
-  if (command === 'view') {
+  if (command === 'fill') {
+    void router.push(props.packaging
+      ? { name: 'packaging-purchase-batch', query: { group_ids: [row.id] } }
+      : { name: 'purchase-batch-create', params: { groupId: row.id } })
+  } else if (command === 'view') {
     void router.push({ name: props.packaging ? 'packaging-purchase-detail' : 'purchase-group-detail', params: { id: row.id } })
   } else if (command === 'remove') {
     void removeGroup(row)
@@ -128,10 +138,10 @@ onBeforeUnmount(() => { requestVersion++ })
         <colgroup>
           <col style="width: 160px"><col style="width: 150px"><col style="width: 180px"><col style="width: 160px">
           <col style="width: 170px"><col style="width: 110px"><col style="width: 100px"><col style="width: 115px">
-          <col style="width: 170px"><col style="width: 130px"><col style="width: 65px"><col style="width: 110px"><col style="width: 72px">
+          <col style="width: 170px"><col style="width: 130px"><col style="width: 65px"><col style="width: 110px"><col class="group-actions-column">
         </colgroup>
         <thead><tr><th>生产任务单号</th><th>采购需求单号</th><th>产品</th><th>规格</th><th>颜色</th><th>材质</th><th>订单量</th><th>订单交期</th><th>总采购进度</th><th>材料进度</th><th>批次</th><th>状态</th><th class="scroll-actions-cell">操作</th></tr></thead>
-        <tbody><tr v-for="{ row, product, products, totalPercent, batchCount, hasConfirmedBatch, deletionBlock } in displayRows" :key="row.id">
+        <tbody><tr v-for="{ row, product, products, statusTag, totalPercent, batchCount, hasConfirmedBatch, deletionBlock } in displayRows" :key="row.id">
           <td><strong>{{ row.production_task_number_snapshot || '—' }}</strong></td>
           <td>{{ row.group_number }}<small v-if="row.combined_into_group_id">已并入合并需求</small></td>
           <td>
@@ -149,13 +159,12 @@ onBeforeUnmount(() => { requestVersion++ })
           <td>{{ row.order_delivery_date || '—' }}</td>
           <td data-testid="purchase-group-total-progress"><div v-if="totalPercent !== null" class="total-progress"><ElProgress :percentage="totalPercent" :show-text="false" :stroke-width="10" :status="row.progress.status === 'COMPLETED' ? 'success' : undefined" :aria-label="`总采购进度 ${totalPercent}%`" /><span>{{ totalPercent }}%</span></div><span v-else class="unknown">待核对</span></td>
           <td>{{ row.progress.satisfied_line_count }} / {{ row.progress.line_count }} 项达标</td><td>{{ batchCount }}</td>
-            <td>{{ statusLabels[row.display_status ?? row.progress.status] }}</td>
+          <td><span class="erp-list-tag" :class="`erp-list-tag--${statusTag.tone}`">{{ statusTag.label }}</span></td>
           <td class="scroll-actions-cell"><div class="group-actions">
             <ElDropdown trigger="click" placement="bottom-end" :persistent="false" @command="handleRowAction($event, row)">
-              <ElButton link class="row-more-button" data-testid="group-more" :aria-label="`${row.group_number}的更多操作`" :loading="deletingId === row.id">
-                更多<ElIcon><ArrowDown /></ElIcon>
-              </ElButton>
+              <ActionSelectButton data-testid="group-more" :aria-label="`${row.group_number} 选择操作`" :loading="deletingId === row.id" />
               <template #dropdown><ElDropdownMenu>
+                <ElDropdownItem v-if="canAdd && canFillFirstPurchaseBatch(row, packaging)" command="fill" data-testid="purchase-group-fill">填写采购</ElDropdownItem>
                 <ElDropdownItem command="view" data-testid="group-view">查看</ElDropdownItem>
                 <ElDropdownItem command="sheets" data-testid="group-sheets" :disabled="!hasConfirmedBatch" :title="hasConfirmedBatch ? undefined : '确认采购批次后可查看采购表格'">采购表格</ElDropdownItem>
                 <ElDropdownItem v-if="canDelete" command="remove" data-testid="group-remove" divided
@@ -178,10 +187,14 @@ onBeforeUnmount(() => { requestVersion++ })
 .group-toolbar .el-select { width: 280px; }
 .group-toolbar > span { flex: 1; color: var(--erp-color-text-secondary); font-size: 12px; }
 .group-table { min-width: 1692px; width: 100%; }
+.group-actions-column { width: 72px; }
 .group-table .scroll-actions-cell { padding-inline: 8px; text-align: center; }
+.group-table-frame[data-horizontal-overflow='true'] > .group-table {
+  > thead > tr > .scroll-actions-cell { background: var(--erp-table-header-fill); }
+  > tbody > tr > .scroll-actions-cell { background: var(--erp-table-body-fill); }
+  > tbody > tr:hover > .scroll-actions-cell { background: var(--erp-color-hover); }
+}
 .group-actions { display: flex; justify-content: center; }
-.row-more-button { height: 32px; color: var(--erp-table-text); }
-.row-more-button .el-icon { margin-left: 3px; }
 .total-progress { display: grid; grid-template-columns: 80px 44px; align-items: center; gap: 8px; }
 .total-progress > span { text-align: right; font-variant-numeric: tabular-nums; }
 </style>

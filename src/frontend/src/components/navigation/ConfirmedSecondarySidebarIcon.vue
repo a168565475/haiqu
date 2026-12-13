@@ -320,6 +320,13 @@ const inboundIconTitles: Record<string, string> = {
       <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-accent,#c84e28)"><circle cx="12" cy="19" r="2.5"/></g>
     </g>
 
+    <g v-else-if="name === 'suppliers'">
+      <title>供应商</title>
+      <path d="M4 10h16v11H4Z" style="fill:var(--icon-muted,#e7e9e4)" />
+      <path d="m3 10 2-6h14l2 6H3Z" class="accent part" style="stroke:var(--icon-accent,var(--erp-menu-accent))" />
+      <path d="M7 21v-7h5v7m3-7h2" />
+    </g>
+
     <g v-else-if="name === 'packaging-purchases'">
       <title>包材采购</title>
       <path d="M3 8l3-5h12l3 5v12H3Z" style="fill:var(--icon-muted,#e7e9e4)"/>

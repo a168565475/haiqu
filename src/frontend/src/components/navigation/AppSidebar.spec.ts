@@ -43,14 +43,14 @@ const secondaryIconKeys: Record<string, string[]> = {
   'sample-management': ['samples', 'sample-library'],
   'product-management': ['product-catalog', 'material-catalog'],
   'production-management': ['production-tasks', 'boms'],
-  'procurement-management': ['purchase-orders', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts', 'purchase-return-records'],
+  'procurement-management': ['purchase-orders', 'suppliers', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts', 'purchase-return-records'],
   'workshop-management': ['workshop-scheduling', 'workshop-internal-plan', 'workshop-material-tracking', 'workshop-configuration', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'work-report-days', 'workshop-daily-report', 'wage-schemes', 'workshop-semi-receipt-records', 'workshop-finished-receipt-records'],
   'warehouse-management': ['finished-goods-inventory', 'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-inventory', 'material-receipt-records', 'material-outbound-records', 'material-transfers', 'consumable-management', 'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'material-issues', 'material-returns', 'semi-receipt-records', 'warehouse-outsourcing'],
   'employee-management': ['employee-list', 'attendance', 'work-journals'],
   boards: boardEntries.map(([name]) => name),
 }
 
-const routeNames = ['home', 'manager-workbench', 'sales-workbench', 'production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench', 'outreach-workbench', 'outreach-companies', 'outreach-search', 'outreach-assistant', 'outreach-sequences', 'outreach-inbound', 'outreach-templates', 'outreach-outbound', 'outreach-suppressions', 'outreach-send-settings', 'outreach-ai-settings', 'customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks',
+const routeNames = ['home', 'suppliers', 'manager-workbench', 'sales-workbench', 'production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench', 'outreach-workbench', 'outreach-companies', 'outreach-search', 'outreach-assistant', 'outreach-sequences', 'outreach-inbound', 'outreach-templates', 'outreach-outbound', 'outreach-suppressions', 'outreach-send-settings', 'outreach-ai-settings', 'customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks',
   'samples', 'sample-inventory', 'products', 'raw-materials', 'material-catalog', 'product-catalog', 'production-tasks', 'boms', 'purchase-orders', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts',
   'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'purchase-return-records', 'workshop-configuration', 'workshop-scheduling', 'workshop-metalworking-plan',
   'workshop-material-tracking', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'warehouse-outsourcing', 'material-issues', 'material-returns', 'material-returns', 'semi-receipt-records', 'wage-schemes', 'work-report-days', 'workshop-daily-report', 'finished-goods-inventory',
@@ -624,17 +624,17 @@ describe('全局悬停侧栏', () => {
     expect(router.currentRoute.value.name).toBe('workshop-metalworking-plan')
   })
 
-  it('仅有供应商权限仍可选择采购二级进入原有采购页', async () => {
+  it('仅有供应商查看权时，采购下只显示供应商', async () => {
     const { auth, router } = await setup()
     auth.user = { ...auth.user!, username: 'supplier-reader', is_superuser: false,
       permissions: ['procurement.view_supplier'] }
     await nextTick()
     await group('procurement').trigger('click')
-    expect(group('procurement').attributes('aria-expanded')).toBe('true')
-    await panel().get('[data-menu-key="purchase-orders"]').trigger('click')
+    expect(panel().findAll('[data-menu-key]').map(item => item.attributes('data-menu-key'))).toEqual(['suppliers'])
+    await panel().get('[data-menu-key="suppliers"]').trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.name).toBe('purchase-orders')
-    expect(group('procurement').attributes('aria-expanded')).toBe('false')
+    expect(router.currentRoute.value.name).toBe('suppliers')
+    expect(group('procurement').classes()).toContain('is-active')
   })
 
   it.each([

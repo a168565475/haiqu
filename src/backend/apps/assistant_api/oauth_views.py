@@ -1,0 +1,203 @@
+import re
+import secrets
+import time
+from urllib.parse import urlencode
+from uuid import uuid4
+
+from django.core.cache import caches
+from django.http import HttpResponseRedirect, JsonResponse
+from django.shortcuts import render
+from django.views.decorators.cache import never_cache
+from django.views.decorators.clickjacking import xframe_options_deny
+from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
+from django.views.decorators.http import require_GET, require_http_methods
+from drf_spectacular.utils import extend_schema
+from rest_framework import exceptions
+from rest_framework.parsers import FormParser, JSONParser
+from rest_framework.permissions import AllowAny
+from rest_framework.renderers import JSONRenderer
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.wecom.client import CACHE_ERRORS
+from apps.wecom.middleware import WeComExceptionReporterFilter
+
+from .oauth_serializers import (
+    AUTH_CODE, ISSUER, SCOPE, Authorization, Exchange, ExchangeResponse, OAuthError, Registration, RegistrationResponse,
+)
+from .oauth_services import bound_client, consenting_actor, exchange_code, issue_code, register_client
+from .views import FactoryThrottle
+
+
+FLOW_KEY = "muse_journal_consent"
+FLOW_SECONDS = 900
+INVALID = "授权请求无效或已过期，请从 Muse 重新连接。"
+DENIED = "仅限在职、具有查看工作日志权限的总经理本人授权。请用本人账号直接登录。"
+
+
+@require_GET
+def metadata(request):
+    return JsonResponse({
+        "issuer": ISSUER, "authorization_endpoint": ISSUER + "/oauth/authorize",
+        "token_endpoint": ISSUER + "/oauth/token", "registration_endpoint": ISSUER + "/oauth/register",
+        "token_endpoint_auth_methods_supported": ["none"], "code_challenge_methods_supported": ["S256"],
+        "scopes_supported": [SCOPE], "response_types_supported": ["code"], "grant_types_supported": [AUTH_CODE],
+    })
+
+
+class OAuthThrottle(FactoryThrottle):
+    def get_cache_key(self, request, view):
+        return f"muse:oauth:{request.path}:{request.META.get('REMOTE_ADDR', 'unknown')}"
+
+
+class PublicEndpoint(APIView):
+    # 公开客户端只使用请求体，不能用 ERP 会话、Basic 或客户端密钥换证。
+    authentication_classes = ()
+    permission_classes = (AllowAny,)
+    renderer_classes = (JSONRenderer,)
+    throttle_classes = (OAuthThrottle,)
+    http_method_names = ("post",)
+
+    @sensitive_variables()
+    def initial(self, request, *args, **kwargs):
+        request._request.exception_reporter_filter = WeComExceptionReporterFilter()
+        request._request.sensitive_post_parameters = "__ALL__"
+        super().initial(request, *args, **kwargs)
+        if (request.query_params or "Authorization" in request.headers
+                or len(request.body) > 16384 or not isinstance(request.data, dict)
+                or {"client_secret", "client_assertion", "access_token", "refresh_token"} & set(request.data)):
+            raise exceptions.ParseError()
+
+    def handle_exception(self, exc):
+        if isinstance(exc, exceptions.Throttled):
+            return Response({"error": "temporarily_unavailable"}, status=429)
+        if isinstance(exc, CACHE_ERRORS):
+            return Response({"error": "temporarily_unavailable"}, status=503)
+        if isinstance(exc, exceptions.APIException):
+            return Response({"error": "invalid_request"}, status=exc.status_code)
+        return super().handle_exception(exc)
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = "no-store"
+        response["Pragma"] = "no-cache"
+        response["Referrer-Policy"] = "no-referrer"
+        return response
+
+
+class RegisterView(PublicEndpoint):
+    parser_classes = (JSONParser,)
+
+    @extend_schema(request=Registration, responses={201: RegistrationResponse, 400: OAuthError, 429: OAuthError,
+                                                     503: OAuthError}, auth=[])
+    @sensitive_variables()
+    def post(self, request):
+        serializer = Registration(data=request.data)
+        if not serializer.is_valid():
+            error = "invalid_redirect_uri" if "redirect_uris" in serializer.errors else "invalid_client_metadata"
+            return Response({"error": error}, status=400)
+        params = serializer.validated_data
+        client = register_client(params["redirect_uris"])
+        if not client:
+            return Response({"error": "invalid_redirect_uri"}, status=400)
+        return Response({**params, "client_id": str(client.pk),
+                         "client_id_issued_at": int(client.registered_at.timestamp())}, status=201)
+
+
+class TokenView(PublicEndpoint):
+    parser_classes = (FormParser,)
+
+    @extend_schema(request=Exchange, responses={200: ExchangeResponse, 400: OAuthError, 429: OAuthError,
+                                                 503: OAuthError}, auth=[])
+    @sensitive_variables()
+    def post(self, request):
+        serializer = Exchange(data=request.data)
+        if not serializer.is_valid():
+            error = "unsupported_grant_type" if "grant_type" in serializer.errors else "invalid_request"
+            return Response({"error": error}, status=400)
+        secret = exchange_code(serializer.validated_data)
+        if not secret:
+            return Response({"error": "invalid_grant"}, status=400)
+        return Response({"access_token": secret, "token_type": "Bearer", "scope": SCOPE})
+
+
+def consent_page(request, *, error=None, status=200, employee=None, flow=None):
+    nonce = secrets.token_urlsafe(24)
+    response = render(request, "assistant_api/journal_consent.html", {
+        "nonce": nonce, "error": error, "employee": employee, "flow_id": flow["id"] if flow else "",
+    }, status=status)
+    callback = flow["params"]["redirect_uri"] if flow else ""
+    response["Content-Security-Policy"] = (
+        f"default-src 'none'; style-src 'nonce-{nonce}'; form-action 'self' {callback}; "
+        "frame-ancestors 'none'; base-uri 'none'"
+    )
+    return response
+
+
+@sensitive_variables()
+def consent(request):
+    if request.method == "GET" and "resume" not in request.GET:
+        serializer = Authorization(data=request.GET)
+        if not serializer.is_valid():
+            return consent_page(request, error=INVALID, status=400)
+        flow = {"params": serializer.validated_data, "id": uuid4().hex, "expires": time.time() + FLOW_SECONDS}
+    else:
+        flow = request.session.get(FLOW_KEY)
+        if not flow or flow["expires"] <= time.time() or not request.user.is_authenticated:
+            return consent_page(request, error=INVALID, status=400)
+        if request.method == "GET":
+            if set(request.GET) != {"resume"} or request.GET.getlist("resume") != [flow["id"]]:
+                return consent_page(request, error=INVALID, status=400)
+        elif (request.GET or request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+              or request.POST.getlist("flow") != [flow["id"]]
+              or request.POST.getlist("decision") not in (["allow"], ["cancel"])):
+            return consent_page(request, error=INVALID, status=400)
+
+    params = flow["params"]
+    client = bound_client(params)
+    if not client:
+        return consent_page(request, error=INVALID, status=400)
+    if not request.user.is_authenticated:
+        request.session[FLOW_KEY] = flow
+        redirect = "/oauth/authorize?resume=" + flow["id"]
+        if re.search(r"\bwxwork/", request.headers.get("User-Agent", ""), re.I):
+            return HttpResponseRedirect("/api/auth/wecom/start/?" + urlencode({"next": redirect}))
+        return HttpResponseRedirect("/login?" + urlencode({"redirect": redirect}))
+    employee, role = consenting_actor(request)
+    if not role:
+        return consent_page(request, error=DENIED, status=403)
+    account = [str(request.user.pk), str(employee.pk), str(role.pk)]
+    if request.method == "GET":
+        flow["account"] = account
+        request.session[FLOW_KEY] = flow
+        return consent_page(request, employee=employee, flow=flow)
+    if flow.get("account") != account:
+        return consent_page(request, error=DENIED, status=403)
+    # 同意与取消竞争时只准第一个决定生效，授权码兑换另有数据库行锁。
+    if not caches["configuration"].add("muse:journal:decision:" + flow["id"], 1, timeout=FLOW_SECONDS):
+        return consent_page(request, error=INVALID, status=400)
+    request.session.pop(FLOW_KEY)
+    result = {"state": params["state"]} if "state" in params else {}
+    if request.POST["decision"] == "cancel":
+        result["error"] = "access_denied"
+    else:
+        result["code"] = issue_code(flow, client, employee, role)
+    return HttpResponseRedirect(params["redirect_uri"] + "?" + urlencode(result))
+
+
+@never_cache
+@xframe_options_deny
+@require_http_methods(["GET", "POST"])
+@csrf_protect
+@sensitive_post_parameters()
+@sensitive_variables()
+def authorize(request):
+    request.exception_reporter_filter = WeComExceptionReporterFilter()
+    try:
+        response = consent(request)
+    except CACHE_ERRORS:
+        response = consent_page(request, error="授权服务暂时不可用，请稍后从 Muse 重试。", status=503)
+    # 表单需要保留本站 Origin 供 Django 校验。仅传站点来源，回跳不携带授权页参数。
+    response["Referrer-Policy"] = "strict-origin" if response.status_code == 200 else "no-referrer"
+    return response

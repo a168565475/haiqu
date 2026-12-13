@@ -1,8 +1,11 @@
 import hashlib
 import secrets
 
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
+
+from apps.core.models import UUIDPrimaryKeyModel
 
 READ = 'assistant:factory:read'
 ACT = 'assistant:factory:act'
@@ -72,3 +75,49 @@ class ActionReceipt(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['actor', 'key'], name='muse_actor_action_key_unique')]
+
+
+class MuseJournalCallback(UUIDPrimaryKeyModel):
+    """运维核对真实 Muse 请求后登记完整地址，注册请求不能自行加入。"""
+    uri = models.CharField(max_length=1024, unique=True)
+    enabled = models.BooleanField(default=True)
+    verified_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        default_permissions = ()
+
+
+class MuseJournalClient(UUIDPrimaryKeyModel):
+    redirect_uris = models.JSONField()
+    registered_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True)
+
+    class Meta:
+        default_permissions = ()
+
+
+class MuseJournalGrant(UUIDPrimaryKeyModel):
+    """每次同意独立授权，换证前后分别只留授权码摘要或访问凭据摘要。"""
+    client = models.ForeignKey(MuseJournalClient, on_delete=models.PROTECT)
+    employee = models.ForeignKey('organizations.Employee', on_delete=models.CASCADE)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    role = models.ForeignKey('organizations.RoleProfile', on_delete=models.PROTECT)
+    redirect_uri = models.CharField(max_length=1024)
+    challenge = models.CharField(max_length=43)
+    code_digest = models.CharField(max_length=64, unique=True, null=True, editable=False)
+    authorized_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True)
+    token_digest = models.CharField(max_length=64, unique=True, null=True, editable=False)
+    revoked_at = models.DateTimeField(null=True)
+
+    class Meta:
+        default_permissions = ()
+
+    @property
+    def scopes(self):
+        return [JOURNAL_READ]
+
+    @staticmethod
+    def hash_secret(secret):
+        return AssistantToken.hash_secret(secret, 'journal_oauth')

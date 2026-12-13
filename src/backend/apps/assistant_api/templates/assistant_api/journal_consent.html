@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>工作日报授权 · HiTree ERP</title>
+  <style nonce="{{ nonce }}">
+    * { box-sizing:border-box }
+    body { margin:0; min-height:100vh; min-height:100dvh; padding:24px 16px; display:grid; place-items:center;
+      background:linear-gradient(115deg,#eef6fc,#d9e9f6 65%,#c4dcee);
+      color:#142b40; font:16px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif }
+    main { width:min(100%,448px); min-width:0; padding:clamp(22px,6vw,38px); background:white;
+      border-radius:16px; box-shadow:0 14px 45px #244e741a }
+    header { display:flex; align-items:center; gap:12px; margin-bottom:28px; line-height:1.2 }
+    strong { font:700 22px/1.2 Arial,sans-serif; color:#20394f; letter-spacing:-.65px }
+    header span { color:#476f98; border-left:1px solid #cbd9e5; padding-left:12px; font-size:14px }
+    h1 { margin:0; font-size:clamp(20px,5.6vw,25px); line-height:1.45; letter-spacing:-.4px; text-wrap:balance }
+    p { color:#445669; margin:12px 0 0 }
+    .account { display:flex; align-items:baseline; gap:14px; margin:22px 0 0; padding:13px 16px;
+      border-radius:9px; background:#f2f7fb; color:#50667b; font-size:14px }
+    .account span { flex:none }
+    b { overflow-wrap:anywhere; font-size:17px; color:#20394f; font-weight:600 }
+    .note { font-size:14px; margin-top:16px }
+    form { display:grid; grid-template-columns:1fr 1.4fr; gap:12px; margin-top:28px }
+    button { font:inherit; font-weight:600; min-height:48px; color:white; background:#386891;
+      border:1px solid transparent; border-radius:8px; cursor:pointer; touch-action:manipulation }
+    button:hover { background:#2a5376 }
+    button:focus-visible { outline:3px solid #85afd3; outline-offset:3px }
+    .secondary { border-color:#b5c9da; background:white; color:#365e82 }
+    .secondary:hover { background:#f5f8fb }
+  </style>
+</head>
+<body>
+<main>
+  <header><strong>HiTree</strong><span>ERP 应用授权</span></header>
+  {% if error %}
+    <h1>暂时无法连接 Muse</h1>
+    <p role="alert">{{ error }}</p>
+  {% else %}
+    <h1>允许 Muse 读取工作日报？</h1>
+    <div class="account"><span>当前账号</span><b>{{ employee.display_name }}</b></div>
+    <p>允许后，Muse 可以定时读取日报正文、提交人和提交统计。</p>
+    <p class="note">本次授权仅限读取工作日报，不能修改日报或访问其他业务。</p>
+    <form method="post" action="/oauth/authorize">
+      {% csrf_token %}
+      <input type="hidden" name="flow" value="{{ flow_id }}">
+      <button class="secondary" name="decision" value="cancel">取消</button>
+      <button name="decision" value="allow">允许</button>
+    </form>
+  {% endif %}
+</main>
+</body>
+</html>

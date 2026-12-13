@@ -1,6 +1,24 @@
 # 总经理 Muse 工作日报
 
-登录本人 ERP 账号后打开[安全领取页](https://erp.cnhitree.com/api/assistant/v1/manager/work-journals/token)。签发后 72 小时内可以领取一次。打开页面不会消耗凭据，点「领取专用 Token」后把它存入 Muse 的密钥设置。凭据不放在 URL、聊天、请求日志或客户端源码里。页面 3 分钟后清空显示，剪贴板由使用者自行管理。
+在自己的 Muse 中打开「HiTree 工作日报」连接器。如 ERP 提示登录，请用本人账号或企业微信登录。核对授权页上显示的姓名，点「允许」回到 Muse。点「取消」不会签发凭据。全程不需要领取、复制或发送 Token。
+
+## 交给 Muse 的配置
+
+> 创建「HiTree 工作日报」自定义连接器。使用 https://erp.cnhitree.com 的 OAuth 2.0 授权码流程，动态注册，公开客户端，PKCE S256，客户端认证 none，权限仅 work_journals.read。连接器自动在安全设置中保存凭据，禁止在对话中显示凭据、授权码或完整回调链接。只调用 GET /api/assistant/v1/manager/work-journals?date=YYYY-MM-DD。连接成功后先告诉我是否已授权，等我确认再启用定时推送。
+
+| 用途 | 地址 |
+| --- | --- |
+| 发现配置 | `https://erp.cnhitree.com/.well-known/oauth-authorization-server` |
+| 动态注册 | `POST https://erp.cnhitree.com/oauth/register` |
+| 授权 | `GET https://erp.cnhitree.com/oauth/authorize` |
+| 换证 | `POST https://erp.cnhitree.com/oauth/token` |
+| 唯一回调 | `https://agent.meta.ai/api/hatch/oauth/callback` |
+
+注册提交 JSON，`redirect_uris` 仅含上面的完整回调，`grant_types` 为 `["authorization_code"]`，`response_types` 为 `["code"]`，`token_endpoint_auth_method` 为 `none`。连接器保存返回的 `client_id`，不需要客户端密钥。
+
+授权请求携带 `client_id`、`response_type=code`、`scope=work_journals.read`、`redirect_uri`、随机 `state`、`code_challenge` 和 `code_challenge_method=S256`。由 Muse 生成并保管校验串、验证返回的 state。取消时回调返回 `error=access_denied`，不换证。回调不匹配时 ERP 就地拒绝。
+
+授权码有效期 5 分钟，只能使用一次。换证以 `application/x-www-form-urlencoded` 提交 `grant_type=authorization_code`、`client_id`、`code`、原 `redirect_uri` 和 `code_verifier`。不使用 Basic 或客户端密钥。若传 `resource`，必须是下方日报接口完整 HTTPS 地址，不含日期。返回只读 Bearer 凭据和范围，不签发刷新凭据。连接保持有效至吊销或访问条件失效，读取时逐次验证。
 
 ## 读取
 
@@ -83,4 +101,8 @@ Authorization: Bearer ${MUSE_JOURNAL_TOKEN}
 
 服务端在 `WeComJournalPolicy` 按企业和应用登记日报模板。每个条目都有唯一的 `template_id`、`name`、`start_hour` 和布尔值 `allow_stat_denied`。按审批结果仅为允许的模板开启最后一项，只对统计接口返回 60030 生效。其余错误仍按整天失败处理。实际模板清单不进仓库。模板配置变更后，旧范围快照失效。
 
-授权管理员用 `python manage.py manager_journal_token issue <员工编码>` 签发，已有有效凭据时拒绝覆盖。吊销用 `python manage.py manager_journal_token revoke <员工编码>`，不影响厂长凭据。待领密文自动过期，已领取的凭据由 ERP 实时校验，直至吊销或员工、角色失效。审计记录访问人、时间、查询日期、结果状态和是否回退，不保存正文、名单或凭据。
+只有本人直接登录且在职、任职总经理、具备查看工作日志权限时才能授权，切换身份和管理员身份本身不提供此权限。回调核实后由运维在服务器执行 `python manage.py muse_journal_oauth verify --uri <核实的完整地址>` 一次。只有代码中限定且已启用的地址可注册，公网请求不能自动添加地址。
+
+用 `python manage.py muse_journal_oauth list --employee-code <员工编码>` 根据授权时间找到连接编号。用 `python manage.py muse_journal_oauth revoke --grant-id <授权编号>` 独立吊销指定连接。审计记录授权或读取人、时间、查询日期、结果状态与是否回退，不保存正文、名单或凭据。
+
+管理员和测试仍可沿用原[安全领取页](https://erp.cnhitree.com/api/assistant/v1/manager/work-journals/token)和原有权限校验。手动签发使用 `python manage.py manager_journal_token issue <员工编码>`，72 小时内限领取一次。手动吊销使用 `python manage.py manager_journal_token revoke <员工编码>`，只影响该员工的手动日报凭据。OAuth、手动和厂长凭据彼此独立。

@@ -3,9 +3,9 @@ import re
 
 
 class WeComAccessLogFilter(logging.Filter):
-    """开发访问日志仅保留企微回调路径，避免记录一次性授权码和state。"""
+    """企微回调和 Muse 授权只记录路径，隐藏查询参数。"""
 
-    callback_query = re.compile(r"(/api/auth/wecom/callback/)\?[^\s]*")
+    callback_query = re.compile(r"(/api/auth/wecom/callback/|/oauth/(?:authorize|register|token))\?[^\s]*")
 
     def filter(self, record):
         if isinstance(record.args, tuple):

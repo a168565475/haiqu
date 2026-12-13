@@ -73,3 +73,14 @@ class SiteReadingTests(TestCase):
         bare = LeadCompany.objects.create(name="No site")
         self.assertEqual(site_reading.deepen(bare, fetcher=FakePageFetcher(SITE), pause=0), 0)
         self.assertFalse(Evidence.objects.exists())
+
+
+class AsciiUrlTests(TestCase):
+    def test_non_english_paths_and_hosts_are_encoded(self):
+        from apps.outreach.providers.web import ascii_url
+
+        self.assertEqual(ascii_url("https://haushalt-international.de/de-de/strandundcampingmöbel/"),
+                         "https://haushalt-international.de/de-de/strandundcampingm%C3%B6bel/")
+        self.assertEqual(ascii_url("https://пример.рф/каталог?a=1"),
+                         "https://xn--e1afmkfd.xn--p1ai/%D0%BA%D0%B0%D1%82%D0%B0%D0%BB%D0%BE%D0%B3?a=1")
+        self.assertEqual(ascii_url("https://shop.test/already%20encoded/"), "https://shop.test/already%20encoded/")

@@ -12,7 +12,7 @@ import urllib.request
 import urllib.robotparser
 from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 from django.conf import settings
 from django.utils import timezone
@@ -103,6 +103,18 @@ def _host_allowed_in_dev(host: str) -> bool:
     return False
 
 
+def ascii_url(url: str) -> str:
+    """网址里有非英文字符（如 strandundcampingmöbel、кириллица）时转成可以发出去的写法；域名用 IDNA。"""
+    parts = urlsplit(url)
+    try:
+        host = parts.hostname.encode("idna").decode("ascii") if parts.hostname else ""
+    except UnicodeError:
+        raise ProviderError("BAD_URL", f"网址不对：{url}") from None
+    netloc = host + (f":{parts.port}" if parts.port else "")
+    safe = "/%:@!$&'()*+,;=-._~"
+    return urlunsplit((parts.scheme, netloc, quote(parts.path, safe=safe), quote(parts.query, safe=safe + "?"), ""))
+
+
 def check_url_allowed(url: str) -> None:
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
@@ -135,6 +147,7 @@ def _opener():
 
 
 def _get(url: str, *, accept_html: bool = True) -> tuple[int, str, str]:
+    url = ascii_url(url)
     check_url_allowed(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,text/plain;q=0.8",
                                                    "Accept-Language": "en,*;q=0.5"})
@@ -178,6 +191,7 @@ class WebPageFetcher:
         return self._robots[base].can_fetch(USER_AGENT, url)
 
     def fetch(self, url: str) -> FetchedPage:
+        url = ascii_url(url)
         check_url_allowed(url)
         if not self._robots_allow(url):
             raise ProviderError("ROBOTS_DISALLOWED", "网站的 robots.txt 不允许读取")

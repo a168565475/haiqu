@@ -115,7 +115,7 @@ def deepen(company: LeadCompany, *, fetcher=None, pause: float = 1.0, now=None) 
         time.sleep(pause)
         try:
             page = fetcher.fetch(target)
-        except ProviderError:
+        except Exception:  # noqa: BLE001 - 一页读不了就跳过，不影响其他页
             continue
         title, description, text, _ = html_to_text(page.text, max_text=FULL_TEXT)
         pages.append((page.url, title, description, text))

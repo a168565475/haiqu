@@ -229,7 +229,7 @@ class PublicStockOpeningTests(PublicStockOpeningFixture, TestCase):
         self.semi(frozen=True)
         unit = ProductionUnit.objects.get(unit_name="PCS")
         category = ProductCategory.objects.filter(item_type="MATERIAL").exclude(category_name="管材").first()
-        material = RawMaterialInformation.objects.create(material_number="FORMAL-NORMAL", material_name="普通配件",
+        material = RawMaterialInformation.objects.create(material_name="普通配件",
             item_type="MATERIAL", category=category, specification="规格", unit=unit,
             warehouse_number=self.warehouse.warehouse_number, warehouse_name=self.warehouse.warehouse_name)
         old = MaterialStockBalance.objects.create(raw_material=material, unit=unit, zone=self.zone, quantity=99)

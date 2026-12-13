@@ -47,7 +47,7 @@ from .pipe_allowance_defaults import (line_pipe_identity, ordered_task_products,
 from .selectors import boms_with_context
 from .notification_events import expire_task_bom_events, register_task_boms_confirmed
 from .uploads import persist_prepared_bom_upload, prepare_bom_upload
-from .workbook_import import BomWorkbookError, parse_bom_workbook, validate_workbook_identity
+from .workbook_import import BomWorkbookError, parse_bom_workbook, validate_workbook_identity, workbook_product_name_warning
 
 
 EDITABLE_LINE_FIELDS = [
@@ -432,6 +432,7 @@ def preview_imported_bom(uploaded_file, actor_employee, product_line):
     try:
         plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name)
         identity_errors = validate_workbook_identity(plan, product_line)
+        name_warning = workbook_product_name_warning(plan, product_line)
         maintenance = match_maintenance_configuration(plan)
         order_quantity, comparison = _quantity_snapshot(product_line, plan["source_quantity"])
         return {
@@ -449,6 +450,7 @@ def preview_imported_bom(uploaded_file, actor_employee, product_line):
             "component_structure": imported_component_structure(plan),
             "maintenance": maintenance,
             "identity_errors": identity_errors,
+            "identity_warnings": [name_warning] if name_warning else [],
             "quantity": {
                 "order_quantity": order_quantity,
                 "source_quantity": plan["source_quantity"],
@@ -616,6 +618,9 @@ def create_bom(
             identity_errors = validate_workbook_identity(plan, product_line)
             if identity_errors:
                 raise ValidationError({"workbook": identity_errors})
+            name_warning = workbook_product_name_warning(plan, product_line)
+            if name_warning:
+                plan["metadata"]["product_name_warning"] = name_warning
             maintenance = match_maintenance_configuration(plan)
             source_quantity = plan["source_quantity"]
         elif creation_method == BomCreationMethod.COPY:

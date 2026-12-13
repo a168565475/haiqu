@@ -76,6 +76,9 @@ class BomLineSerializer(serializers.ModelSerializer):
     tube_unit_weight_kg = serializers.SerializerMethodField()
     long_material_total_weight_kg = serializers.SerializerMethodField()
     source_inventory_material_id = serializers.SerializerMethodField()
+    inventory_specification_attributes = serializers.DictField(
+        source="raw_values.inventory_specification_attributes", default=dict, read_only=True,
+    )
     source_raw_material_id = serializers.SerializerMethodField()
     hardware_material_number = serializers.SerializerMethodField()
     hardware_color = serializers.SerializerMethodField()
@@ -480,6 +483,7 @@ class BomLineSerializer(serializers.ModelSerializer):
             "tube_unit_weight_kg",
             "long_material_total_weight_kg",
             "source_inventory_material_id",
+            "inventory_specification_attributes",
             "source_raw_material_id",
             "hardware_material_number",
             "hardware_color",
@@ -553,7 +557,6 @@ class BomHardwareMaterialSerializer(serializers.ModelSerializer):
         model = RawMaterialInformation
         fields = [
             "id",
-            "material_number",
             "item_type",
             "item_type_display",
             "category_name",
@@ -1099,18 +1102,6 @@ class BomPreviewInputSerializer(serializers.Serializer):
     production_task_product_update = ProductionTaskProductUpdateField(required=False)
 
 
-class PendingRawMaterialSerializer(RawMaterialInformationSerializer):
-    # 原模型字段的 UniqueValidator 也要延后，否则同档复用在完整身份匹配前就被拒绝。
-    material_number = serializers.CharField(max_length=100)
-
-    def validate_material_number(self, value):
-        # 全属性匹配可能复用已存在品号；冲突由规划器在匹配后检查，不提前误拒绝。
-        value = value.strip()
-        if not value:
-            raise serializers.ValidationError("请输入品号。")
-        return value
-
-
 class BomCatalogSelectionSerializer(serializers.Serializer):
     catalog_version = serializers.CharField(max_length=100)
     scope = serializers.ChoiceField(choices=("BASE", "SPRAY"))
@@ -1231,9 +1222,9 @@ class BomLineWriteSerializer(serializers.Serializer):
     purchase_allowance_bar_count = serializers.IntegerField(read_only=True, allow_null=True)
     source_raw_bar_length_m = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     source_inventory_material_id = serializers.UUIDField(required=False, allow_null=True)
-    pending_raw_material = PendingRawMaterialSerializer(required=False, write_only=True)
+    refresh_inventory_specification = serializers.BooleanField(required=False, write_only=True)
+    pending_raw_material = RawMaterialInformationSerializer(required=False, write_only=True)
     source_raw_material_id = serializers.UUIDField(required=False, allow_null=True)
-    hardware_material_number = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     hardware_color = serializers.CharField(required=False, allow_blank=True, max_length=200, trim_whitespace=True)
     hardware_flow_unit = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     unit_material_weight_kg = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
@@ -1241,7 +1232,6 @@ class BomLineWriteSerializer(serializers.Serializer):
     hardware_weight_input = BomHardwareWeightInputSerializer(required=False, allow_null=True)
     powder_coating_color = serializers.CharField(required=False, allow_blank=True, max_length=200, trim_whitespace=True)
     powder_coating_unit_area_sqm = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
-    plastic_material_number = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     plastic_color = serializers.CharField(required=False, allow_blank=True, max_length=200, trim_whitespace=True)
     source_accessory_product_name_id = serializers.UUIDField(required=False, allow_null=True)
     source_accessory_specification_id = serializers.UUIDField(required=False, allow_null=True)
@@ -1257,7 +1247,6 @@ class BomLineWriteSerializer(serializers.Serializer):
     fabric_color_code = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     fabric_color_name = serializers.CharField(required=False, allow_blank=True, max_length=200, trim_whitespace=True)
     source_packaging_material_id = serializers.UUIDField(required=False, allow_null=True)
-    packaging_material_number = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     packaging_color = serializers.CharField(required=False, allow_blank=True, max_length=200, trim_whitespace=True)
     units_per_box = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     source_cutting_material_id = serializers.UUIDField(required=False, allow_null=True)
@@ -1519,9 +1508,9 @@ class BomUpdateInputSerializer(serializers.Serializer):
                 "part_name": source.material_name,
                 "material": source.material,
                 "specification": source.specification,
-                "raw_material": source.material_number,
+                "raw_material": "",
                 "unit": source.unit.unit_name,
-                "hardware_material_number": source.material_number,
+                "hardware_material_number": "",
                 "hardware_color": source.color.color_name if source.color_id else source.color_snapshot,
                 "hardware_flow_unit": source.flow_unit or "",
             }
@@ -1582,7 +1571,7 @@ class BomUpdateInputSerializer(serializers.Serializer):
                 "part_name": source.material_name,
                 "material": source.material,
                 "specification": source.specification,
-                "raw_material": source.material_number,
+                "raw_material": "",
                 "unit": source.unit.unit_name,
             }
         )
@@ -1614,9 +1603,9 @@ class BomUpdateInputSerializer(serializers.Serializer):
                 "part_name": source.material_name,
                 "material": source.material,
                 "specification": source.specification,
-                "raw_material": source.material_number,
+                "raw_material": "",
                 "unit": source.unit.unit_name,
-                "plastic_material_number": source.material_number,
+                "plastic_material_number": "",
                 "plastic_color": cls._raw_material_color(source),
             }
         )
@@ -1644,9 +1633,9 @@ class BomUpdateInputSerializer(serializers.Serializer):
                 "part_name": source.material_name,
                 "material": source.material,
                 "specification": source.specification,
-                "raw_material": source.material_number,
+                "raw_material": "",
                 "unit": source.unit.unit_name,
-                "packaging_material_number": source.material_number,
+                "packaging_material_number": "",
                 "packaging_color": cls._raw_material_color(source),
             }
         )
@@ -1659,7 +1648,9 @@ class BomUpdateInputSerializer(serializers.Serializer):
             for field in ("material", "specification", "unit")
             if field in line
         }
-        if cls._same_source(existing_line, "source_cutting_material_id", source.pk):
+        old_source_id = (cls._raw_source_id(existing_line, "source_inventory_material_id")
+                         or cls._raw_source_id(existing_line, "source_cutting_material_id"))
+        if old_source_id == str(source.pk):
             line.update(
                 {
                     "category": existing_line.category,
@@ -1684,9 +1675,9 @@ class BomUpdateInputSerializer(serializers.Serializer):
                     "part_name": source.material_name,
                     "material": source.material,
                     "specification": source.specification,
-                    "raw_material": source.material_number,
+                    "raw_material": "",
                     "unit": source.unit.unit_name,
-                    "cutting_material_number": source.material_number,
+                    "cutting_material_number": "",
                     "cutting_item_type": source.item_type,
                     "cutting_item_type_display": source.get_item_type_display(),
                     "cutting_category": source.category.category_name,
@@ -1956,6 +1947,14 @@ class BomUpdateInputSerializer(serializers.Serializer):
                 if section["title"].strip() == "裁剪明细" and field in line
             }
             self._set_inventory_source_snapshot(line, source, existing_line)
+            if section["title"].strip() == "裁剪明细":
+                self._set_cutting_source_snapshot(line, source, existing_line)
+                line["source_cutting_material_id"] = str(source.pk)
+            if existing_line and not same_source:
+                snapshot_key = {"五金件": "hardware_material_number", "塑料件类": "plastic_material_number",
+                                "包材类": "packaging_material_number"}.get(section["title"].strip())
+                if snapshot_key and snapshot_key in (existing_line.raw_values or {}):
+                    line[snapshot_key] = ""
             line.update(cutting_values)
             line.update(pipe_values)
             line.update(fabric_values)
@@ -2442,6 +2441,7 @@ class BomNewMaterialPreviewSerializer(serializers.Serializer):
     color_name = serializers.CharField(allow_blank=True)
     color_label = serializers.CharField(allow_blank=True)
     width = serializers.CharField(allow_blank=True)
+    weight_kg = serializers.CharField(allow_blank=True)
     material = serializers.CharField(allow_blank=True)
     unit_name = serializers.CharField()
     warehouse_name = serializers.CharField()

@@ -110,7 +110,7 @@ def create_historical_order(payload, employee):
                 allocation=allocation, bom_material_line=line, line_number=index,
                 material_snapshot={"section_title": line.section.title,
                     "inventory_raw_material_id": str(raw.pk) if raw else None,
-                    "inventory_material_number": raw.material_number if raw else "",
+                    "inventory_material_number": "历史品号" if raw else "",
                     "inventory_material_name": raw.material_name if raw else "",
                     "name": line.part_name or line.material or line.raw_material,
                     "specification": line.specification, "bom_attributes": bom_attribute_fields(line),

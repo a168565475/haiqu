@@ -1,13 +1,14 @@
 """按面料完整身份规划米制原料，整单确认后保存，不修改材质字典映射。"""
 from decimal import Decimal
 import re
-from uuid import uuid4
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import ProductCategory, ProductColor, ProductionUnit
+
+from .selectors import select_matching_raw_material
 
 
 FABRIC_REFERENCE_FIELDS = ("source_fabric_material_id", "source_fabric_specification_id",
@@ -70,10 +71,8 @@ def synchronize_fabric_material(line, *, bom, actor_employee, request, sources, 
     candidates = [source for source in sources
                   if source.material.strip() == material and _specification(source.specification) == specification
                   and _width(source.width) == width and source.color_id == color.pk]
-    candidates.sort(key=lambda source: (source.material_number, str(source.pk)))
-    current_id = str(raw.get("source_inventory_material_id") or "")
-    source = next((source for source in candidates if str(source.pk) == current_id), None)
-    source = source or (candidates[0] if candidates else None)
+    previous_id = str(raw.get("source_inventory_material_id") or "")
+    source = select_matching_raw_material(candidates, previous_id, label)
     if source is None:
         if not request.user.has_perm("products.add_rawmaterialinformation"):
             raise PermissionDenied(f"{label}没有对应原料，当前账号缺少新增原料权限，无法同步保存。")
@@ -91,7 +90,7 @@ def synchronize_fabric_material(line, *, bom, actor_employee, request, sources, 
         if "." in width_value:
             width_value = width_value.rstrip("0").rstrip(".")
         source = RawMaterialInformation(
-            material_number=f"ML-{uuid4().hex.upper()}", item_type="MATERIAL", category=category,
+            item_type="MATERIAL", category=category,
             material_name="布料", material=material, specification=specification, width=width_value, unit=unit,
             color=color, color_snapshot=color.color_name,
             warehouse_number=warehouses[0][0], warehouse_name=warehouses[0][1],
@@ -104,6 +103,7 @@ def synchronize_fabric_material(line, *, bom, actor_employee, request, sources, 
         sources.append(source)
     raw["source_inventory_material_id"] = str(source.pk)
     raw.pop("fabric_source_sync_pending", None)
-    line.raw_material = source.material_number
+    if previous_id != str(source.pk):
+        line.raw_material = ""
     line.category = source.category.category_name
     line.unit = source.unit.unit_name

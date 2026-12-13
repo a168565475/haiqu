@@ -248,7 +248,7 @@ class SampleAllPipeIssueTests(AllIssueApiHelpers, APITestCase):
         balance = self.stock(2, arrival=True)
         category, _ = ProductCategory.objects.get_or_create(category_name="五金", defaults={"item_type": "MATERIAL"})
         material = RawMaterialInformation.objects.create(
-            material_number="QA-ALL-NO-STOCK", item_type="MATERIAL", category=category,
+            item_type="MATERIAL", category=category,
             material_name="事务回滚五金", specification="M6", material="钢", unit=self.raw_material.unit,
         )
         other = {**self.demand, "key": str(uuid.uuid4()), "category": "hardware", "rawMaterialId": str(material.pk),

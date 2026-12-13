@@ -70,7 +70,7 @@ class PlanCuttingCorrectionTests(CorrectionApiMixin, SewingProcessingFixture, Te
                 source_type='CORRECTION_AUX_OPENING', source_id=uuid.uuid4(), source_line_id=uuid.uuid4(), actor_employee=self.employee).balance
         else:
             category, _ = ProductCategory.objects.get_or_create(category_name='辅料', item_type='MATERIAL')
-            raw = RawMaterialInformation.objects.create(material_number='CORRECTION-AUX', item_type='MATERIAL',
+            raw = RawMaterialInformation.objects.create(item_type='MATERIAL',
                 category=category, unit=unit, material_name='更正扣件', material='塑料', specification='M6', color_snapshot='黑色')
             line = BomLine.objects.create(section=section, line_number=1, part_name='更正扣件', category='辅料',
                 material='塑料', specification='M6', unit='个', unit_consumption='2', total_consumption='1000',

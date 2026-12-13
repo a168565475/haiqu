@@ -23,6 +23,5 @@ def ensure_group_test_reference_data():
             unit=unit, scale="REGULAR")
     if not RawMaterialInformation.objects.filter(item_type="MATERIAL", archived_at__isnull=True, unit__unit_name="PCS").exists():
         category, _ = ProductCategory.objects.get_or_create(item_type="MATERIAL", category_name="U1事务测试配件")
-        RawMaterialInformation.objects.create(item_type="MATERIAL", material_number="U1-TX-MATERIAL",
-            category=category, material_name="U1事务测试材料", specification="M8", unit=unit,
+        RawMaterialInformation.objects.create(item_type="MATERIAL", category=category, material_name="U1事务测试材料", specification="M8", unit=unit,
             warehouse_number="U1-TX-WH", warehouse_name="U1事务测试仓")

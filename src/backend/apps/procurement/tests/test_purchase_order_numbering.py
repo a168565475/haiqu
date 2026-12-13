@@ -180,7 +180,7 @@ class PurchaseOrderNumberingConcurrencyTests(PurchaseNumberFixture, TransactionT
         unit = ProductionUnit.objects.create(unit_code="NUM-LOCK", unit_name="编号锁测试件")
         category = ProductCategory.objects.create(item_type="MATERIAL", category_name="编号锁测试材料")
         material = RawMaterialInformation.objects.create(
-            material_number="NUM-LOCK-MATERIAL", item_type="MATERIAL", category=category,
+            item_type="MATERIAL", category=category,
             material_name="锁测试配件", specification="测试规格", unit=unit,
         )
         task = self.make_task()

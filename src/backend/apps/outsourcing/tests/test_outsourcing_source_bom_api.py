@@ -363,7 +363,7 @@ class OutsourcingOrderWriteApiTests(OutsourcingSourceBomApiTests):
                 category_name="面料", defaults={"item_type": "MATERIAL"},
             )
             self.raw_material = RawMaterialInformation.objects.create(
-                material_number="OUT-CURRENT-FABRIC", item_type="MATERIAL",
+                item_type="MATERIAL",
                 category=category, material_name="编号验收面料", specification="600D",
                 material="牛津布", unit=material_unit,
             )
@@ -572,7 +572,6 @@ class OutsourcingWarehouseFlowApiTests(OutsourcingOrderWriteApiTests):
             defaults={"unit_code": "OUT-M"},
         )
         self.raw_material = RawMaterialInformation.objects.create(
-            material_number="OUT-MAT-001",
             item_type="MATERIAL",
             category=material_category,
             material_name="委外测试面料",
@@ -691,7 +690,6 @@ class OutsourcingWarehouseFlowApiTests(OutsourcingOrderWriteApiTests):
             defaults={"item_type": "MATERIAL"},
         )
         tube_material = RawMaterialInformation.objects.create(
-            material_number="OUT-TUBE-001",
             item_type="MATERIAL",
             category=material_category,
             material_name="委外测试原料管",
@@ -1153,7 +1151,6 @@ class OutsourcingWarehouseFlowApiTests(OutsourcingOrderWriteApiTests):
         created = self.create_order(payload)
         order_id = created.data["data"]["id"]
         replacement = RawMaterialInformation.objects.create(
-            material_number="OUT-MAT-002",
             item_type="MATERIAL",
             category=self.raw_material.category,
             material_name="委外测试替代面料",

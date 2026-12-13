@@ -98,7 +98,7 @@ RAW_MATERIAL_LIST_PARAMETERS = [
         name="q",
         type=str,
         required=False,
-        description="按品号、品名、材质、颜色或规格模糊搜索，最长 100 个字符。",
+        description="按品名、材质、颜色或规格搜索；半成品还可按品号搜索，最长 100 个字符。",
     ),
     OpenApiParameter(
         name="material_name",
@@ -107,6 +107,14 @@ RAW_MATERIAL_LIST_PARAMETERS = [
         description="按品名分组的完整名称精确筛选，最长 200 个字符。",
     ),
 ]
+
+
+BOM_CREATION_TASK_STATUSES = (
+    ProductionTaskStatus.DRAFT,
+    ProductionTaskStatus.PENDING_VALIDATION,
+    ProductionTaskStatus.READY,
+    ProductionTaskStatus.IN_PRODUCTION,
+)
 
 
 @extend_schema_view(list=extend_schema(parameters=[BomProductCategoryQuerySerializer]))
@@ -339,11 +347,8 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                 raise NotFound("未找到可复制的历史 BOM。") from exc
         with transaction.atomic():
             locked_task = ProductionTask.objects.select_for_update().get(pk=product_line.production_task_id)
-            if locked_task.status not in {
-                ProductionTaskStatus.READY,
-                ProductionTaskStatus.IN_PRODUCTION,
-            }:
-                raise Conflict("生产任务单必须经 PMC 确认后，才能创建 BOM。")
+            if locked_task.status not in BOM_CREATION_TASK_STATUSES:
+                raise Conflict(f"生产任务单{locked_task.get_status_display()}，不能创建 BOM。")
             locked_line = ProductionTaskProduct.objects.select_for_update(of=("self",)).select_related(
                 "production_task", "unit", "currency"
             ).get(pk=product_line.pk)
@@ -552,15 +557,15 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         if material_name:
             queryset = queryset.filter(material_name=material_name)
         if keyword:
-            queryset = queryset.filter(
-                Q(material_number__icontains=keyword)
-                | Q(material_name__icontains=keyword)
+            search = (
+                Q(material_name__icontains=keyword)
                 | Q(material__icontains=keyword)
                 | Q(color__color_name__icontains=keyword)
                 | Q(color_snapshot__icontains=keyword)
                 | Q(specification__icontains=keyword)
             )
-        queryset = queryset.order_by("material_number", "id")
+            queryset = queryset.filter(search)
+        queryset = queryset.order_by("material_name", "specification", "id")
         page = self.paginate_queryset(queryset)
         serializer = BomHardwareMaterialSerializer(page, many=True)
         return self.get_paginated_response(serializer.data)
@@ -795,7 +800,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                 accessible_production_tasks(request)
                 .filter(
                     archived_at__isnull=True,
-                    status__in=[ProductionTaskStatus.READY, ProductionTaskStatus.IN_PRODUCTION],
+                    status__in=BOM_CREATION_TASK_STATUSES,
                 )
                 .order_by("-updated_at")
             )

@@ -88,8 +88,7 @@ class PurchaseGroupDeleteApiTests(PurchaseGroupDeleteFixture, APITestCase):
         self.assertFalse(PurchaseGroupLine.objects.filter(pk=self.line_id).exists())
 
         self.inventory_material = RawMaterialInformation.objects.create(
-            item_type="MATERIAL", material_number="DELETE-REBUILD-MATERIAL",
-            category=self.inventory_material.category, material_name="修改后新增材料", specification="M10",
+            item_type="MATERIAL", category=self.inventory_material.category, material_name="修改后新增材料", specification="M10",
             unit=self.inventory_material.unit, warehouse_number="DELETE-WH", warehouse_name="测试材料仓",
         )
         latest_bom, latest_line = self.make_bom(

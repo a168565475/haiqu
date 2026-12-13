@@ -221,19 +221,19 @@ class FabricMaterialSyncApiTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertNotEqual(self.source().pk, self.fabric.pk)
 
-    def test_equivalent_candidates_prefer_current_source_and_otherwise_stable_number(self):
+    def test_equivalent_candidates_require_selection_and_then_keep_selected_id(self):
         self.fabric.width = "1.72"
         self.fabric.save(update_fields=["width"])
         duplicate = deepcopy(self.fabric)
         duplicate.pk = None
-        duplicate.material_number = "A-FABRIC-EQUIVALENT"
         duplicate.material = "  FABRIC_AUTO_SYNC_PVC  "
         duplicate.specification = "400 × 300D"
         duplicate.save()
         response = self.save_fabric(self.payload())
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(self.source().pk, duplicate.pk)
-        payload = self.saved_payload()
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("匹配到多条原料档案", str(response.data))
+        self.assertFalse(BomLine.objects.filter(section__bom=self.bom).exists())
+        payload = self.payload()
         payload["source_inventory_material_id"] = str(self.fabric.pk)
         response = self.save_fabric(payload)
         self.assertEqual(response.status_code, 200, response.data)
@@ -253,7 +253,6 @@ class FabricMaterialSyncApiTests(TestCase):
     def test_ambiguous_warehouse_does_not_guess_a_default(self):
         other = deepcopy(self.fabric)
         other.pk = None
-        other.material_number = "FABRIC_OTHER_WAREHOUSE"
         other.warehouse_number = "CK-FABRIC-OTHER"
         other.save()
         before = RawMaterialInformation.objects.count()

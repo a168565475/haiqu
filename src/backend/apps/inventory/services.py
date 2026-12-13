@@ -1027,7 +1027,6 @@ def create_manual_material_inbound(*, client_request_id, inbound_date, remark, i
         pipe_values = _freeze_public_pipe_values(receipt_pipe_values(item, material=material), stock_mode)
         quantity = item["received_quantity"]
         search_text = " ".join(filter(None, [
-            material.material_number,
             material.category.category_name,
             material.material_name,
             material.specification,

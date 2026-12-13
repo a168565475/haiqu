@@ -1,4 +1,4 @@
-"""采购保存后的材料身份独立于 BOM，旧单仅按已保存原料编号兼容。"""
+"""采购保存后的材料身份独立于 BOM，以迁移保存的档案 ID 核对旧单。"""
 from copy import deepcopy
 from uuid import uuid4
 
@@ -42,9 +42,8 @@ class SavedPurchaseMaterialIdentityTests(APITestCase):
             format="json",
         )
 
-    def make_saved_material(self, number="SAVED-PURCHASE-001", **overrides):
+    def make_saved_material(self, **overrides):
         values = {
-            "material_number": number,
             "item_type": "MATERIAL",
             "category": self.inventory_material.category,
             "material_name": "库存原料名称",
@@ -129,11 +128,11 @@ class SavedPurchaseMaterialIdentityTests(APITestCase):
         with self.assertRaises(Conflict):
             resolve_purchase_material(PurchaseOrderLine(calculation_snapshot={"raw_material_id": str(legacy.pk), "unit_id": str(private.pk)}))
 
-    def test_legacy_saved_number_resolves_without_bom_or_name_matching(self):
+    def test_migrated_legacy_purchase_resolves_without_bom_or_name_matching(self):
         from apps.procurement.material_receipt_identity import resolve_purchase_material
         material = self.make_saved_material()
         line = PurchaseOrderLine(
-            calculation_snapshot={}, raw_material_snapshot=material.material_number,
+            calculation_snapshot={"raw_material_id": str(material.pk)}, raw_material_snapshot="OLD-NUMBER",
             part_name_snapshot="和库存名称不同的生产部件",
         )
         with self.assertNumQueries(1):
@@ -156,7 +155,7 @@ class SavedPurchaseMaterialIdentityTests(APITestCase):
         from apps.procurement.material_receipt_identity import resolve_purchase_material
         material = self.make_saved_material(source_row_number=2000000101)
         duplicate = self.make_saved_material(source_row_number=2000000102)
-        line = PurchaseOrderLine(calculation_snapshot={}, raw_material_snapshot=material.material_number)
+        line = PurchaseOrderLine(calculation_snapshot={}, raw_material_snapshot="OLD-MATERIAL-NUMBER")
         for archived_at, item_type in ((None, "MATERIAL"), (timezone.now(), "MATERIAL"), (None, "SEMI_FINISHED")):
             duplicate.archived_at = archived_at
             duplicate.item_type = item_type
@@ -169,19 +168,19 @@ class SavedPurchaseMaterialIdentityTests(APITestCase):
         material = self.make_saved_material(archived_at=timezone.now())
         with self.assertRaises(Conflict):
             resolve_purchase_material(PurchaseOrderLine(
-                calculation_snapshot={}, raw_material_snapshot=material.material_number,
+                calculation_snapshot={}, raw_material_snapshot="OLD-MATERIAL-NUMBER",
             ))
 
     def test_explicit_missing_archived_or_non_material_id_never_falls_back_to_number(self):
         from apps.procurement.material_receipt_identity import resolve_purchase_material
         fallback = self.make_saved_material()
-        archived = self.make_saved_material("SAVED-ARCHIVED", archived_at=timezone.now())
-        semi_finished = self.make_saved_material("SAVED-SEMI", item_type="SEMI_FINISHED")
+        archived = self.make_saved_material(archived_at=timezone.now())
+        semi_finished = self.make_saved_material(item_type="SEMI_FINISHED")
         for material_id in (uuid4(), archived.pk, semi_finished.pk):
             with self.subTest(material_id=material_id), self.assertRaises(Conflict):
                 resolve_purchase_material(PurchaseOrderLine(
                     calculation_snapshot={"raw_material_id": str(material_id)},
-                    raw_material_snapshot=fallback.material_number,
+                    raw_material_snapshot="OLD-FALLBACK-NUMBER",
                 ))
 
     def test_explicit_material_id_is_uuid_validated_without_reading_number(self):

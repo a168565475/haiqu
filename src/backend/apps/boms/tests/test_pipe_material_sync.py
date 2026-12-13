@@ -142,17 +142,17 @@ class PipeMaterialSyncApiTests(TestCase):
         self.assertEqual((self.line().material, self.line().specification), ("PIPE_AUTO_SYNC新材质", "矩形管 25*15 × 0.8 mm"))
         self.assertEqual(RawMaterialInformation.objects.filter(pk=self.pipe.pk).values().get(), before)
 
-    def test_existing_matching_source_preferred_over_equivalent_lower_code(self):
+    def test_matching_source_id_resolves_ambiguity_and_missing_id_requires_selection(self):
         other = deepcopy(self.pipe)
         other.pk = None
-        other.material_number = "AAA-PIPE-AUTO-EQUIVALENT"
         other.save()
         response = self.save_pipe(self.payload(source_inventory_material_id=str(self.pipe.pk)))
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self.source().pk, self.pipe.pk)
         response = self.save_pipe(self.payload())
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(self.source().pk, other.pk)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("匹配到多条原料档案", str(response.data))
+        self.assertEqual(self.source().pk, self.pipe.pk)
 
     def test_length_shape_and_archived_sources_are_not_reused(self):
         for changes in ({"length_value": "600", "tube_shape": "圆管"}, {"tube_shape": "方管"}):

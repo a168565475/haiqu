@@ -60,7 +60,7 @@ class PublicInventoryPaginationTests(APITestCase):
     def material(self, number, *, pipe=False, material_id=None):
         values = {"id": UUID(int=material_id)} if material_id is not None else {}
         return RawMaterialInformation.objects.create(
-            material_number=number, material_name=number, item_type="MATERIAL",
+            material_name=number, item_type="MATERIAL",
             category=self.pipe_category if pipe else self.ordinary_category,
             unit=self.unit, specification="分页测试规格", material="分页测试材质",
             warehouse_number=self.warehouse.warehouse_number, warehouse_name=self.warehouse.warehouse_name,

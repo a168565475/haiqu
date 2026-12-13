@@ -67,7 +67,7 @@ class BomProductWritebackTests(APITestCase):
         cls.new_product = cls.make_product("NEW", "确认产品", "确认规格", cls.new_unit)
         material_category = ProductCategory.objects.create(item_type="MATERIAL", category_name="回写测试五金")
         cls.accessory = RawMaterialInformation.objects.create(
-            material_number="WB-ACCESSORY", item_type="MATERIAL", category=material_category,
+            item_type="MATERIAL", category=material_category,
             material_name="回写测试铆钉", specification="Φ4×20", unit=cls.old_unit,
             material="钢", warehouse_number="WB", warehouse_name="回写测试仓",
         )

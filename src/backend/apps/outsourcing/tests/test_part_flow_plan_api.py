@@ -138,7 +138,7 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         from apps.products.models import RawMaterialInformation
 
         category, _ = ProductCategory.objects.get_or_create(category_name='辅料', item_type='MATERIAL')
-        raw = RawMaterialInformation.objects.create(material_number='SEW-AUX', item_type='MATERIAL',
+        raw = RawMaterialInformation.objects.create(item_type='MATERIAL',
             category=category, unit=self.part_unit, material_name='随单扣件')
         accessory = BomLine.objects.create(section=self.cotton.fabric_source_line.section, line_number=2,
             part_name='随单扣件', unit='个', unit_consumption='1', total_consumption='100',

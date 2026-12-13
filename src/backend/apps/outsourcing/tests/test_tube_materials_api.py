@@ -33,7 +33,7 @@ class TubeMaterialFixture(TubeReceiptFixture):
         category, _ = ProductCategory.objects.get_or_create(
             category_name='五金', defaults={'item_type': 'MATERIAL'})
         self.hardware_raw = RawMaterialInformation.objects.create(
-            material_number='TUBE-HARDWARE-RIVET', item_type='MATERIAL', category=category,
+            item_type='MATERIAL', category=category,
             material_name='同单铆钉', specification='M6', material='铁', unit=self.hardware_unit,
             color_snapshot='本色')
         section = BomSection.objects.create(

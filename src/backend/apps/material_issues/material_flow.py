@@ -75,7 +75,7 @@ def pipe_requirement_rows(task_id, product_id, exclude_issue_id=None, *, public_
         candidates = batch_candidates(snapshot, batches, available)
         stock = sum((Decimal(row["available_input_quantity"]) for row in candidates), Decimal(0))
         rows.append({"requirement_id": str(spec["id"]), "stock_item_id": str(raw.pk), "line_type": "RAW", "section_code": "PROFILE",
-            "material_number": raw.material_number, "material_name": raw.material_name, "specification": raw.specification,
+            "material_number": "", "material_name": raw.material_name, "specification": raw.specification,
             "part_names": [spec["line"].part_name] if spec["line"].part_name else [],
             "color": raw.color.color_name if raw.color_id else raw.color_snapshot, "unit": "支",
             "required_quantity": str(snapshot["allowance_pieces"]), "internal_issued_quantity": str(internal),

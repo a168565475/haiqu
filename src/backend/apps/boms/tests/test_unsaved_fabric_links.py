@@ -95,7 +95,7 @@ class UnsavedFabricLinkApiTests(TestCase):
         category = ProductCategory.objects.create(item_type="SEMI_FINISHED", category_name="未保存面料测试裁片")
         unit, _ = ProductionUnit.objects.get_or_create(unit_name="套", defaults={"unit_code": "UNSAVED_SET"})
         self.cutting_source = RawMaterialInformation.objects.create(
-            material_number="UNSAVED_CUTTING", material_name="未保存面料测试裁片", item_type="SEMI_FINISHED",
+            material_name="未保存面料测试裁片", item_type="SEMI_FINISHED",
             category=category, unit=unit, specification="100 × 100", material="测试面料",
         )
 
@@ -282,7 +282,7 @@ class UnsavedFabricLinkApiTests(TestCase):
         archived.archived_at = timezone.now()
         archived.save(update_fields=["archived_at"])
         for invalid_source in (wrong_category, wrong_unit, archived):
-            with self.subTest(source=invalid_source.material_number):
+            with self.subTest(source=invalid_source.pk):
                 reference.inventory_raw_material = invalid_source
                 reference.save(update_fields=["inventory_raw_material"])
                 self.assert_rejected_without_changes(payload)

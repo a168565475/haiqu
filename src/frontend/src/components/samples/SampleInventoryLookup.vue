@@ -127,7 +127,7 @@ onBeforeUnmount(() => { requestNumber++ })
         <ElTableColumn v-if="hasTube" label="库存米数" width="96" align="right"><template #default="{ row }">{{ row.line.category === 'tube' ? `${display(row.stock?.meterQuantity || '0')} 米` : '—' }}</template></ElTableColumn>
         <ElTableColumn prop="stock.warehouseName" label="材料仓" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.stock?.warehouseName || '—' }}</template></ElTableColumn>
         <ElTableColumn prop="stock.zoneName" label="库区" min-width="90" show-overflow-tooltip><template #default="{ row }">{{ row.stock?.zoneName || '—' }}</template></ElTableColumn>
-        <ElTableColumn prop="stock.materialNumber" label="品号" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.stock?.materialNumber || '—' }}</template></ElTableColumn>
+        <ElTableColumn v-if="tableRows.some(row => row.stock?.materialNumber)" prop="stock.materialNumber" label="品号" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.stock?.materialNumber || '—' }}</template></ElTableColumn>
         <ElTableColumn v-if="hasTube" label="供料米数" width="96" align="right"><template #default="{ row }">{{ row.line.category === 'tube' && row.stock && selection(row.line.key, row.stock.balanceId) ? display(sampleAllocationTotal('tube', [selection(row.line.key, row.stock.balanceId)!])) : '—' }}</template></ElTableColumn>
         <ElTableColumn label="本次供料" width="144" fixed="right">
           <template #default="{ row }">

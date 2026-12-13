@@ -63,7 +63,6 @@ export interface ProductItem extends ProductionRecordBase {
 export interface FabricMaterial extends ProductionRecordBase {
   material_name: string
   inventory_raw_material: string | null
-  inventory_material_number: string | null
   inventory_material_name: string | null
   inventory_material_unit: string | null
 }
@@ -126,7 +125,6 @@ export interface AccessoryColor extends ProductionRecordBase {
 export interface AccessoryMaterial extends ProductionRecordBase {
   material_name: string
   inventory_raw_material: string | null
-  inventory_material_number: string | null
   inventory_material_name: string | null
   inventory_material_unit: string | null
 }

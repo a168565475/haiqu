@@ -142,7 +142,7 @@ describe('BOM API', () => {
     const preview = { confirmation_token: 'approved', new_materials: [] }
     mockedPost.mockResolvedValueOnce({ data: { data: preview } })
     mockedPatch.mockResolvedValueOnce({ data: { data: { id: 'bom-1', status: 'VERIFIED' } }, headers: { etag: 'v2' } })
-    const pending = { material_number: 'NEW-1', item_type: 'SEMI_FINISHED', material_name: '床面' }
+    const pending = { item_type: 'SEMI_FINISHED', material_name: '床面' }
     const sections = [{ title: '裁剪明细', section_type: 'FABRIC', lines: [{ client_key: 'draft-id', source_cutting_material_id: null, pending_raw_material: pending, images: [], draft_key: 'images-draft', draft_images: [{ id: 'image-1' }] }] }]
     const intent = { intent: 'verify' as const, quantity_confirmation_reason: '核对完成' }
     expect(await previewBomMaterialSave('bom-1', sections as never, 'v1', intent)).toEqual(preview)

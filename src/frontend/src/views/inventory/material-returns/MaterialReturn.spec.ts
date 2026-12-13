@@ -101,6 +101,8 @@ it('仓库菜单打开退料记录，能按生产任务号搜索并核对入库�
   expect(api.fetchMaterialReturns).toHaveBeenLastCalledWith({ search: 'HT001', page: 1, page_size: 20 })
   await wrapper.get('tbody tr').trigger('dblclick')
   expect(wrapper.get('aside').text()).toContain('LL-2')
+  expect(wrapper.get('aside').text()).toContain('物料编号')
+  expect(wrapper.get('aside').text()).toContain('F-45')
   expect(wrapper.get('aside').text()).toContain('一楼')
   for (const name of ['material-returns', 'material-return-new']) {
     const warehouse = { user: { is_superuser: false }, canReadAccessDirectory: false,
@@ -108,6 +110,23 @@ it('仓库菜单打开退料记录，能按生产任务号搜索并核对入库�
     expect(canOpenPage(name, warehouse)).toBe(true)
     expect(canOpenPage(name, { ...warehouse, hasPermission: code => code === 'material_issues.view_materialissue' })).toBe(false)
   }
+})
+
+it('无物料编号时退料明细只隐藏编号列，保留品名、领料单号和退料数量', async () => {
+  const lines = record.lines.map(line => ({ ...line, material_number: '' }))
+  vi.mocked(api.fetchMaterialReturns).mockResolvedValue({
+    data: [{ ...record, lines }], meta: { page: 1, page_size: 20, total: 1, total_pages: 1 },
+  })
+  const wrapper = mount(MaterialReturnListView, { global })
+  await flushPromises()
+  await wrapper.get('tbody tr').trigger('dblclick')
+  const detail = wrapper.get('aside').text()
+  expect(detail).not.toContain('物料编号')
+  expect(detail).toContain('牛津布')
+  expect(detail).toContain('LL-1')
+  expect(detail).toContain('椅座')
+  expect(detail).toContain('LL-2')
+  expect(detail).toContain('1.5')
 })
 
 it('整单包材可按实际规格部分退料，并保存对应的领料出库来源', async () => {

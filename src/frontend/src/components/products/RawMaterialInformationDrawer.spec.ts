@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import RawMaterialInformationDrawer from './RawMaterialInformationDrawer.vue'
 
 const fixture = {
-  id: 'raw-1', material_number: 'YL0004', item_type: 'MATERIAL' as const, item_type_label: '材料',
+  id: 'raw-1', item_type: 'MATERIAL' as const, item_type_label: '材料',
   category: 'category-package', category_name: '包材', material_name: '12号半盖纸箱',
   specification: '87×23×30.5', unit: 'unit-pcs', unit_code: 'PCS', unit_name: 'PCS',
   color: null, color_name: '/', color_label: '/', has_legacy_color: true, material: '/',
@@ -83,6 +83,7 @@ describe('RawMaterialInformationDrawer', () => {
     await flushPromises()
 
     expect(apiMocks.updateRawMaterial.mock.calls[0][1]).toMatchObject({ color: null })
+    expect(apiMocks.updateRawMaterial.mock.calls[0][1]).not.toHaveProperty('material_number')
     expect(wrapper.find('textarea').attributes('maxlength')).toBeUndefined()
   })
 
@@ -100,6 +101,10 @@ describe('RawMaterialInformationDrawer', () => {
 
     expect(wrapper.text()).toContain('是否包材辅料')
     expect(wrapper.text()).toContain('箱子形状')
+    expect(wrapper.find('input[placeholder="请输入唯一品号"]').exists()).toBe(false)
+    selects.find((select) => select.props('placeholder') === '请选择类型')!.vm.$emit('update:modelValue', 'SEMI_FINISHED')
+    await flushPromises()
+    expect(wrapper.find('input[placeholder="请输入唯一品号"]').exists()).toBe(false)
   })
 
   it('切换历史原料类型时清除已经不在有效选项中的旧类别', async () => {

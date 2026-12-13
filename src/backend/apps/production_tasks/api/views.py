@@ -420,7 +420,7 @@ class ProductionTaskViewSet(
             filename=business_file.original_name,
         )
 
-    @extend_schema(responses={204: None}, description="永久删除已取消、未实际生产且无下游引用的任务。历史归档 BOM 仍关联任务时返回冲突。必须提供 If-Match。")
+    @extend_schema(responses={204: None}, description="永久删除未排产的任务及其全部 BOM，不限制任务状态。已有排产、实际生产或其他业务引用时返回冲突。必须提供 If-Match。")
     def destroy(self, request, *args, **kwargs):
         task = self.get_object()
         require_matching_etag(request, task)

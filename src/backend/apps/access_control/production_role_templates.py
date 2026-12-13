@@ -66,6 +66,7 @@ def templates(workshops, coating_craft_ids=()):
                              and code.split('.')[1].split('_', 1)[0] in {'view', 'add', 'change'}
                              and code.split('.')[1].split('_', 1)[1] in reference_resources]
     result['TECHNICAL'] = module_rows(*TASK_READ, *TASK_EDIT, *BOM_EDIT,
+                                     'production_tasks.delete_productiontask', 'boms.delete_bom',
                                      *product_maintenance, *reference_maintenance)
     result['PURCHASING'] = module_rows(
         'procurement.view_purchaseorder', 'procurement.add_purchaseorder', 'procurement.change_purchaseorder',

@@ -51,6 +51,4 @@ def task_allowed_permissions(request, task):
     if task.status in {ProductionTaskStatus.COMPLETED, ProductionTaskStatus.CANCELLED}:
         result -= {'production_tasks.change_productiontask', 'access_control.edit_productionplan',
                    'access_control.cancel_productiontask', 'access_control.finish_productiontask'}
-    if task.status != ProductionTaskStatus.CANCELLED:
-        result.discard('production_tasks.delete_productiontask')
     return sorted(result)

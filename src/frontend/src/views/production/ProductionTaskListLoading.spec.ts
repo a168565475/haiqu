@@ -112,25 +112,25 @@ describe('生产任务删除保护', () => {
     vi.mocked(api.fetchProductionTasks).mockResolvedValue({ data: [], meta: { total: 0, total_pages: 0 } } as never)
     vi.mocked(api.fetchProductionTaskFilterOptions).mockResolvedValue(options)
   })
-  it('非取消状态拒绝删除；确认后携带最新版本并刷新', async () => {
+  it('未取消也可删除，确认时明确关联 BOM，携带最新版本并刷新', async () => {
     const wrapper = mount(); await flushPromises()
     const vm = wrapper.vm as unknown as { deleteTask: (row: unknown) => Promise<void> }
-    await vm.deleteTask({ id: '1', status: 'READY' })
+    await vm.deleteTask({ id: '1', status: 'READY', allowed_permissions: [] })
     expect(api.fetchProductionTask).not.toHaveBeenCalled()
-    vi.mocked(api.fetchProductionTask).mockResolvedValue({ data: { status: 'CANCELLED' }, etag: '"v3"' } as never)
+    vi.mocked(api.fetchProductionTask).mockResolvedValue({ data: { task_number: 'SC-NEW', status: 'PENDING_VALIDATION' }, etag: '"v3"' } as never)
     vi.mocked(api.deleteProductionTask).mockResolvedValue()
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
     const success = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() }))
-    await vm.deleteTask({ id: '1', task_number: 'SC-1', status: 'CANCELLED' })
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('不可恢复'), '删除生产任务单', expect.any(Object))
+    await vm.deleteTask({ id: '1', task_number: 'SC-1', status: 'READY' })
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/SC-NEW.*全部 BOM.*不可恢复.*排产/), '删除生产任务单', expect.any(Object))
     expect(api.deleteProductionTask).toHaveBeenCalledWith('1', '"v3"')
     expect(api.fetchProductionTasks).toHaveBeenCalledTimes(2)
     confirm.mockRestore(); success.mockRestore(); wrapper.unmount()
   })
-  it('用户取消确认不删除；状态变化也不删除', async () => {
+  it('用户取消确认不删除', async () => {
     const wrapper = mount(); await flushPromises()
     const vm = wrapper.vm as unknown as { deleteTask: (row: unknown) => Promise<void> }
-    vi.mocked(api.fetchProductionTask).mockResolvedValue({ data: { status: 'CANCELLED' }, etag: '"v3"' } as never)
+    vi.mocked(api.fetchProductionTask).mockResolvedValue({ data: { task_number: 'SC-NEW', status: 'PENDING_VALIDATION' }, etag: '"v3"' } as never)
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
     await vm.deleteTask({ id: '1', status: 'CANCELLED' })
     expect(api.deleteProductionTask).not.toHaveBeenCalled()

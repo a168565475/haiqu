@@ -299,16 +299,16 @@ function handleRowAction(command: string, row: ProductionTaskListItem) {
   lifecycleDialogVisible.value = true
 }
 async function deleteTask(row: ProductionTaskListItem) {
-  if (!canTask(row, 'production_tasks.delete_productiontask') || row.status !== 'CANCELLED' || deletingId.value) return
+  if (!canTask(row, 'production_tasks.delete_productiontask') || deletingId.value) return
   deletingId.value = row.id
   try {
     const current = await fetchProductionTask(row.id)
     if (!canTask(current.data, 'production_tasks.delete_productiontask')) { ElMessage.warning('当前任务没有删除权限。'); return }
-    if (current.data.status !== 'CANCELLED') { ElMessage.warning('任务状态已变化，请刷新后重试。'); return }
     if (!current.etag) { ElMessage.error('未取得任务版本，请刷新后重试。'); return }
-    await ElMessageBox.confirm(`确定删除任务单 ${row.task_number}？删除后不可恢复。存在 BOM、排产、采购等下游记录时将无法删除。`, '删除生产任务单', { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' })
+    await ElMessageBox.confirm(`确定永久删除生产任务单 ${current.data.task_number} 及其全部 BOM 和明细？删除后不可恢复。已有排产记录的任务不能删除。`, '删除生产任务单', { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' })
     await deleteProductionTask(row.id, current.etag)
     ElMessage.success('生产任务单已删除。')
+    if (rows.value.length === 1 && page.value > 1) page.value -= 1
     await loadRows()
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
@@ -519,7 +519,7 @@ onBeforeUnmount(() => {
                     <ElDropdownItem v-if="canSchedule && isTaskReadyForScheduling(row, pmcApproval)" command="schedule">计划排产</ElDropdownItem>
                     <ElDropdownItem v-if="canChangeLifecycle(row, 'finish')" command="finish">完结生产</ElDropdownItem>
                     <ElDropdownItem v-if="canChangeLifecycle(row, 'cancel')" command="cancel" class="danger-menu-item" divided>取消订单</ElDropdownItem>
-                    <ElDropdownItem v-if="canTask(row, 'production_tasks.delete_productiontask')" command="delete" :disabled="row.status !== 'CANCELLED' || !!deletingId" class="danger-menu-item">删除</ElDropdownItem>
+                    <ElDropdownItem v-if="canTask(row, 'production_tasks.delete_productiontask')" command="delete" :disabled="!!deletingId" class="danger-menu-item">删除</ElDropdownItem>
                   </ElDropdownMenu>
                 </template>
               </ElDropdown>

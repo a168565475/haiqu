@@ -1241,33 +1241,33 @@ def _record_task_update(task, before_data, actor_employee, request):
 @transaction.atomic
 def delete_production_task(*, task, actor_employee, request):
     from apps.boms.models import Bom
-    from .selectors import archived_bom_business_blocker, external_business_blocker
+    from apps.boms.services import delete_locked_boms
+    from .selectors import external_business_blocker
 
-    task = ProductionTask.objects.select_for_update().get(pk=task.pk)
+    try:
+        task = ProductionTask.objects.select_for_update().get(pk=task.pk)
+    except ProductionTask.DoesNotExist as exc:
+        raise Conflict("生产任务单已删除，请刷新列表。") from exc
     require_matching_etag(request, task)
-    if task.status != ProductionTaskStatus.CANCELLED:
-        raise Conflict("只有已取消且没有下游业务记录的生产任务单可以删除。")
+    if task.production_schedules.exists():
+        raise Conflict("该任务已有排产记录，不能删除生产任务单。")
     if task.actual_quantity or task.actual_good_quantity:
         raise Conflict("任务已有实际生产数量，不能删除。")
     runs = list(task.run_batches.select_for_update().all())
-    if any(batch.actual_quantity or batch.good_quantity or batch.started_at or batch.completed_at
-           or batch.status not in {ProductionRunBatchStatus.PLANNED, ProductionRunBatchStatus.CANCELLED}
-           for batch in runs):
+    if any(batch.actual_quantity or batch.good_quantity or batch.started_at or batch.completed_at for batch in runs):
         raise Conflict("生产批已有开工或实际生产记录，不能删除。")
     products = list(task.products.select_for_update().prefetch_related("images", "details"))
-    archived_bom_ids = list(Bom.objects.select_for_update().filter(
-        Q(production_task=task) | Q(product_line__in=products),
-        archived_at__isnull=False,
-    ).values_list("pk", flat=True))
+    boms = list(Bom.objects.select_for_update().filter(production_task=task).order_by("pk"))
+    product_ids = {product.pk for product in products}
+    if any(bom.product_line_id not in product_ids for bom in boms):
+        raise Conflict("任务的 BOM 关联了其他任务的产品，不能删除。")
+    bom_ids = [bom.pk for bom in boms]
     for record in [task, *products, *runs, *task.delivery_batches.all()]:
-        blocker = external_business_blocker(record, retained_bom_ids=archived_bom_ids)
+        blocker = external_business_blocker(record, deleting_bom_ids=bom_ids)
         if blocker:
             raise Conflict(blocker)
-    blocker = archived_bom_business_blocker(archived_bom_ids) if archived_bom_ids else ""
-    if blocker:
-        raise Conflict(blocker)
-    if archived_bom_ids:
-        raise Conflict("任务仍关联历史归档 BOM，不能删除生产任务。")
+    if boms:
+        delete_locked_boms(task=task, boms=boms, actor_employee=actor_employee, request=request)
     before_data = {"task_number": task.task_number, "status": task.status, "product_count": len(products)}
     write_audit_log(object_type="PRODUCTION_TASK", object_id=task.pk, **_audit_context(task),
                     action="DELETED", actor_employee=actor_employee, before_data=before_data,

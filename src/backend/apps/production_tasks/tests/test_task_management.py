@@ -116,11 +116,8 @@ class ProductionTaskManagementTests(APITestCase):
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         self.assertEqual(confirmed.data['data']['task_number'], '订单-a/1')
 
-    def test_delete_requires_cancelled_and_etag_then_preserves_audit(self):
+    def test_delete_requires_etag_and_preserves_audit(self):
         task, url = self.task()
-        self.assertEqual(self.delete(task, url).status_code, 409)
-        task.status = ProductionTaskStatus.CANCELLED
-        task.save()
         self.assertEqual(self.client.delete(url).status_code, 428)
         self.assertEqual(self.delete(task, url, HTTP_IF_MATCH='"old"').status_code, 412)
         image = BusinessFile.objects.create(original_name='shared.png', storage_key='unit/shared.png',
@@ -133,11 +130,11 @@ class ProductionTaskManagementTests(APITestCase):
         self.assertEqual(response.status_code, 204, getattr(response, 'data', None))
         self.assertFalse(ProductionTask.objects.filter(pk=task.pk).exists())
         audit = AuditLog.objects.get(object_id=task.pk, action='DELETED')
-        self.assertEqual(audit.before_data, {'task_number': task.task_number, 'status': 'CANCELLED', 'product_count': 1})
+        self.assertEqual(audit.before_data, {'task_number': task.task_number, 'status': task.status, 'product_count': 1})
         self.assertFalse(BusinessFile.objects.filter(pk=image.pk).exists())
         self.assertTrue(AuditLog.objects.filter(object_id=task.pk, action='CREATED').exists())
 
-    def test_delete_permission_and_downstream_protection(self):
+    def test_task_delete_permission_includes_owned_bom(self):
         task, url = self.task()
         task.status = ProductionTaskStatus.CANCELLED
         task.save()
@@ -151,9 +148,10 @@ class ProductionTaskManagementTests(APITestCase):
         Bom.objects.create(bom_number='DELETE-PROTECT', production_task=task,
                            product_line=task.products.get(), creation_method=BomCreationMethod.BLANK,
                            order_quantity=10, created_by_employee=self.employee)
-        self.assertEqual(self.delete(task, url).status_code, 409)
-        self.assertTrue(ProductionTask.objects.filter(pk=task.pk).exists())
-        self.assertFalse(AuditLog.objects.filter(object_id=task.pk, action='DELETED').exists())
+        self.assertEqual(self.delete(task, url).status_code, 204)
+        self.assertFalse(ProductionTask.objects.filter(pk=task.pk).exists())
+        self.assertFalse(Bom.objects.filter(bom_number='DELETE-PROTECT').exists())
+        self.assertTrue(AuditLog.objects.filter(object_id=task.pk, action='DELETED').exists())
 
     def test_delete_unstarted_run_but_protect_actual_run(self):
         task, url = self.task()

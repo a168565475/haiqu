@@ -406,7 +406,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         )
         return self._detail_response(boms_with_context(include_lines=True).get(pk=confirmed.pk))
 
-    @extend_schema(responses={204: None}, description="永久删除 BOM 及其明细。已有业务引用时返回冲突。必须提供 If-Match。")
+    @extend_schema(responses={204: None}, description="永久删除单份 BOM 及其明细，保留任务单。任务已有排产或 BOM 被其他业务引用时返回冲突。必须提供 If-Match。")
     def destroy(self, request, *args, **kwargs):
         delete_bom(bom=self.get_object(), actor_employee=getattr(request, "employee", None), request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)

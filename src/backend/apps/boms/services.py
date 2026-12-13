@@ -1753,47 +1753,59 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
 
 @transaction.atomic
 def delete_bom(*, bom, actor_employee, request):
-    from apps.procurement.models import PurchaseGroup, PurchaseOrderLine
-
-    ProductionTask.objects.select_for_update().get(pk=bom.production_task_id)
     try:
-        locked = Bom.objects.select_for_update().get(pk=bom.pk)
-    except Bom.DoesNotExist as error:
+        task = ProductionTask.objects.select_for_update().get(pk=bom.production_task_id)
+        locked = Bom.objects.select_for_update().get(pk=bom.pk, production_task=task)
+    except (ProductionTask.DoesNotExist, Bom.DoesNotExist) as error:
         raise NotFound("BOM 不存在。") from error
     require_matching_etag(request, locked)
-    lines = BomLine.objects.filter(section__bom=locked)
+    if task.production_schedules.exists():
+        raise Conflict("该任务已有排产记录，不能删除 BOM。")
+    previous_last = ordered_task_products(locked)[-1]
+    delete_locked_boms(task=task, boms=[locked], actor_employee=actor_employee, request=request)
+    refresh_last_pipe_draft(locked, previous_last=previous_last)
+
+
+def delete_locked_boms(*, task, boms, actor_employee, request):
+    """调用方已在事务内锁定任务及待删 BOM，并核对排产和请求版本。"""
+    from apps.procurement.models import PurchaseGroup, PurchaseOrderLine
+    from apps.production_tasks.selectors import bom_business_blocker
+
+    bom_ids = [bom.pk for bom in boms]
+    blocker = bom_business_blocker(bom_ids)
+    if blocker:
+        raise Conflict(blocker)
+    lines = BomLine.objects.filter(section__bom_id__in=bom_ids)
     line_ids = lines.values("pk")
     if PurchaseGroup.objects.filter(
-        Q(source_bom_id_snapshot=locked.pk) | Q(lines__source_bom_line_id_snapshot__in=line_ids)
+        Q(source_bom_id_snapshot__in=bom_ids) | Q(bom_sources__bom_id_snapshot__in=bom_ids)
+        | Q(lines__source_bom_line_id_snapshot__in=line_ids)
     ).exists():
         raise Conflict("该 BOM 已被采购需求引用，无法删除。")
     if PurchaseOrderLine.objects.filter(source_bom_line_id_snapshot__in=line_ids).exists():
         raise Conflict("该 BOM 已被采购明细引用，无法删除。")
 
-    previous_last = ordered_task_products(locked)[-1]
-    bom_id, task_id = locked.pk, locked.production_task_id
-    before = {
-        "bom_number": locked.bom_number, "status": locked.status,
-        "product_line_id": str(locked.product_line_id), "version_number": locked.version_number,
-    }
-    image_files = set(BomLineImage.objects.filter(bom_line__section__bom=locked).values_list("business_file_id", flat=True))
-    if locked.source_file_id:
-        image_files.add(locked.source_file_id)
+    image_files = set(BomLineImage.objects.filter(bom_line__in=line_ids).values_list("business_file_id", flat=True))
+    image_files.update(bom.source_file_id for bom in boms if bom.source_file_id)
 
-    # 解除同一 BOM 内将一起删除的引用，其余引用继续由外键保护。
-    lines.filter(parent_part__section__bom=locked).update(parent_part=None)
-    lines.filter(fabric_source_line__section__bom=locked).update(fabric_source_line=None)
+    # 仅解除本次一起删除的版本和用料之间的引用，其他单据仍由外键保护。
+    targets = Bom.objects.filter(production_task=task, pk__in=bom_ids)
+    targets.filter(copied_from_id__in=bom_ids).update(copied_from=None)
+    lines.filter(parent_part__section__bom_id__in=bom_ids).update(parent_part=None)
+    lines.filter(fabric_source_line__section__bom_id__in=bom_ids).update(fabric_source_line=None)
     try:
-        locked.delete()
+        targets.delete()
     except ProtectedError as error:
         raise Conflict("该 BOM 或其明细已被其他业务记录引用，无法删除。") from error
 
-    refresh_last_pipe_draft(locked, previous_last=previous_last)
-    write_audit_log(
-        object_type="BOM", object_id=bom_id, context_type="PRODUCTION_TASK", context_id=task_id,
-        action="DELETE", actor_employee=actor_employee, before_data=before,
-        after_data={"deleted": True}, request=request,
-    )
-    expire_task_bom_events(task_id)
+    for bom in boms:
+        write_audit_log(
+            object_type="BOM", object_id=bom.pk, context_type="PRODUCTION_TASK", context_id=task.pk,
+            action="DELETE", actor_employee=actor_employee,
+            before_data={"bom_number": bom.bom_number, "status": bom.status,
+                         "product_line_id": str(bom.product_line_id), "version_number": bom.version_number},
+            after_data={"deleted": True}, request=request,
+        )
+    expire_task_bom_events(task.pk)
     for file_id in image_files:
         transaction.on_commit(lambda file_id=file_id: delete_business_file_if_unreferenced(file_id))

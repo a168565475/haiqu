@@ -188,7 +188,7 @@ async function deleteRow(row: Bom) {
   if (!canDelete.value || deletingId.value) return
   try {
     await ElMessageBox.confirm(
-      `确定永久删除“${row.bom_number}”及其明细吗？删除后无法恢复。`,
+      `确定永久删除“${row.bom_number}”及其明细吗？生产任务单将保留。已排产不能删除，删除后无法恢复。`,
       '确认删除 BOM',
       { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
     )

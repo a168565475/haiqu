@@ -3,6 +3,7 @@ from rest_framework.exceptions import ValidationError
 
 from .catalog_codes import PERMISSION_CODES as BASE_PERMISSION_CODES
 from .catalog_extras import EXTRA_OPERATIONS
+from .outreach_permissions import OUTREACH_PERMISSIONS
 from .presentation import presentation
 
 # 已有全局读取码供全权限角色使用；普通车间角色继续使用资源范围。
@@ -15,13 +16,14 @@ FULL_DATA_CODES = (
     'workshop_config.view_workshop', 'samples.view_sample_procurement', 'customers.manage_customer_access',
 )
 
-PERMISSION_CODES = tuple(sorted(set(BASE_PERMISSION_CODES) | set(FULL_DATA_CODES) | {'organizations.manage_organization', 'workshop_reporting.delete_workreport', 'procurement.add_supplierpurchasesheet', 'procurement.change_supplierpurchasesheet', 'procurement.manage_packagingpurchase',
+PERMISSION_CODES = tuple(sorted(set(BASE_PERMISSION_CODES) | set(FULL_DATA_CODES) | set(OUTREACH_PERMISSIONS) | {'organizations.manage_organization', 'workshop_reporting.delete_workreport', 'procurement.add_supplierpurchasesheet', 'procurement.change_supplierpurchasesheet', 'procurement.manage_packagingpurchase',
     'outsourcing.manage_cutpieceprinting', 'preferences.view_savedview', 'preferences.add_savedview', 'preferences.change_savedview',
     'production_tasks.view_productiontaskcost', 'production_tasks.manage_productiontaskexpense',
     'production_task_imports.import_production_task'} | {f"access_control.{code}" for code, _, _ in EXTRA_OPERATIONS}))
 
 SALES_APPS = {"customers", "inquiries", "quotations", "sales_orders", "crm"}
 MODULE_NAMES = {
+    "outreach": "获客",
     "finance": "财务管理",
     "access_control": "账号与授权管理",
     "organizations": "部门与组织",
@@ -36,6 +38,7 @@ MODULE_NAMES = {
     "preferences": "个人保存视图", "material_catalog": "原料管理", "product_catalog": "产品管理",
 }
 EXTRA_MODULES = {f"access_control.{code}": module for code, _label, module in EXTRA_OPERATIONS}
+EXTRA_MODULES.update(dict.fromkeys(OUTREACH_PERMISSIONS, 'outreach'))
 EXTRA_MODULES['production_task_imports.import_production_task'] = 'production_tasks'
 # Existing import/export implementations use dedicated codes. Their grants follow
 # create/view respectively; overwrites still need change + object scope at use sites.

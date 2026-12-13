@@ -1,4 +1,7 @@
 """Human labels and matrix grouping, independent of persisted permission identities."""
+from .outreach_permissions import OUTREACH_PERMISSIONS
+
+
 RESOURCE_NAMES = dict(item.split(":", 1) for item in (
     "financeaccount:公司账户",
     "accountingsubject:会计科目",
@@ -38,6 +41,14 @@ ACTION_NAMES = {
 
 
 def presentation(code, permission, module):
+    if code in OUTREACH_PERMISSIONS:
+        resource, label, action = OUTREACH_PERMISSIONS[code]
+        if action == 'review_all':
+            action, name = 'special', '查看和审核全部开发信'
+        else:
+            name = '审定' if action == 'approve' else ACTION_NAMES[action]
+        return {'resource': resource, 'resource_name': label, 'action': action,
+                'action_name': name, 'label': f'{label} · {name}'}
     if code == 'production_task_imports.import_production_task':
         return {'resource': 'production_tasks.productiontask', 'resource_name': '生产任务单',
                 'action': 'special', 'action_name': 'AI 导入任务单', 'label': '生产任务单 · AI 导入任务单'}

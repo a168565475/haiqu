@@ -59,3 +59,10 @@ docker image load --input new-images.tar
 加载后另外核对两张新镜像的完整 ID，再按上文显式版本号切换；归档校验不能代替运行版本和真实页面验收。源全包及 recipe 保留到加载与版本核验结束；随后按任务资源登记清理本次临时归档，保留脱敏验收证据和旧版本镜像，不做全局 prune。此流程不引入常驻 blob 缓存或 BuildKit 缓存。
 
 工具测试：`python -B deploy/server/test_image_delta.py`。测试仅创建项目 `qa/.image_delta_unit_temp` 下的独占小型归档，结束自动清理，不调用 Docker 或真实数据库。
+
+
+## 获客模块发布
+
+更新获客模块时，按 [第一阶段清单](../../docs/outreach/deploy-checklist.md) 发布，数据库迁移分别指定 `ai_gateway`、`mailer`、`outreach`。后端与 `outreach-worker` 使用同一个镜像标签，知识库从 `/srv/haiqu-erp/kb` 只读挂载到 `/kb`。第一阶段在正式环境文件里保留 `OUTREACH_SEND_ENABLED=False`。
+
+服务器的专用代理由 `/opt/haiqu-erp/outreach-proxy/compose.yml` 管理。后端和获客 worker 通过外部 Docker 网络 `haiqu-erp-outreach-egress` 访问 `http://outreach-proxy:18080`。服务器本机可通过 `http://127.0.0.1:18089` 复测。节点配置和邮箱加密密钥保存在服务器受限目录中。更新现有站点时，沿用运行中各服务的 Compose 文件组合，并保留通知 worker、手机入口和车间练习站接入配置。

@@ -47,6 +47,7 @@ import type {
   SearchRun,
   SearchRunDetail,
   SearchRunInput,
+  SearchTermsPage,
   SearchSettingsInput,
   AssistantAsk,
   AssistantMeta,
@@ -378,6 +379,21 @@ export async function fetchSearchPage(): Promise<Versioned<SearchPage>> {
 
 export async function updateSearchSettings(payload: SearchSettingsInput, etag: string): Promise<Versioned<SearchPage>> {
   return versioned(await apiClient.patch<ApiDataResponse<SearchPage>>(`${base}/search/settings/`, payload, { headers: { 'If-Match': etag } }))
+}
+
+export async function fetchSearchTerms(language: string): Promise<SearchTermsPage> {
+  const { data } = await apiClient.get<ApiDataResponse<SearchTermsPage>>(`${base}/search/terms/`, { params: { language } })
+  return data.data
+}
+
+export async function updateSearchTerm(payload: { language: string; english: string; terms: string[] }): Promise<SearchTermsPage> {
+  const { data } = await apiClient.patch<ApiDataResponse<SearchTermsPage>>(`${base}/search/terms/word/`, payload)
+  return data.data
+}
+
+export async function fillSearchTerms(language: string): Promise<SearchTermsPage> {
+  const { data } = await apiClient.post<ApiDataResponse<SearchTermsPage>>(`${base}/search/terms/fill/`, { language }, { timeout: 120000 })
+  return data.data
 }
 
 export async function createSearchChannel(payload: { name: string; kind: SearchChannelKind; url?: string }): Promise<Versioned<SearchPage>> {

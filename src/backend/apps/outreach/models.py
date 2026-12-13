@@ -565,6 +565,37 @@ class ContactLookup(TimeStampedModel):
         indexes = [models.Index(fields=["status", "created_at"], name="outreach_lookup_status_idx")]
 
 
+class SearchTermSource(models.TextChoices):
+    AI = "AI", "AI 翻译"
+    MANUAL = "MANUAL", "人工改过"
+
+
+class LocalSearchTerm(TimeStampedModel):
+    """搜索词对照表：英文词在某个语言里，当地人实际搜索用的说法（见 search_terms.py）。"""
+
+    language = models.CharField(max_length=10)
+    english = models.CharField(max_length=100)
+    english_key = models.CharField(max_length=100, editable=False)
+    terms = models.JSONField(default=list, blank=True)  # 空列表 = 人工决定这个词不用当地说法
+    source = models.CharField(max_length=10, choices=SearchTermSource.choices)
+    updated_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+
+    class Meta:
+        db_table = "outreach_local_search_term"
+        ordering = ["language", "english_key"]
+        constraints = [
+            models.UniqueConstraint(fields=["language", "english_key"], name="outreach_local_search_term_uniq"),
+            models.CheckConstraint(condition=Q(source__in=SearchTermSource.values), name="outreach_local_search_term_source_valid"),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.english = " ".join(self.english.split())
+        self.english_key = self.english.lower()
+        super().save(*args, **kwargs)
+
+
 class SearchSettings(TimeStampedModel):
     """搜什么：市场 × 品类 × 买家类型，每次搜一个组合。全系统一份。"""
 
@@ -628,6 +659,7 @@ class SearchRun(TimeStampedModel):
     product = models.CharField(max_length=500, blank=True)  # 多选时用「, 」连起来
     buyer_type = models.CharField(max_length=500, blank=True)
     target_count = models.PositiveSmallIntegerField(null=True, blank=True)  # 业务员填的「找几家」；空 = 按搜索设置
+    search_terms = models.JSONField(default=dict, blank=True)  # 这次一起搜的当地词 {语言: {英文词: [当地说法]}}
     requested_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
     )

@@ -22,7 +22,7 @@ from apps.ai_gateway.models import LLMCallLog
 from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import queue as send_queue
 
-from . import verification
+from . import search_terms, verification
 from .countries import country_code
 from .generation.service import kb_pages
 from .imports import _existing_index, loose_name
@@ -364,6 +364,7 @@ def _prompt(run: SearchRun, config: SearchSettings) -> str:
             f"Find up to {count} companies in country {run.market} "
             f"that are {buyers} selling {run.product} or closely related outdoor / camping / garden products.",
             "Search in the local language of that country as well as English.",
+            *search_terms.prompt_lines(run.search_terms),
         ]
     if names:
         lines.append("Do not return these brands or chains: " + ", ".join(names))
@@ -395,6 +396,13 @@ def execute(run: SearchRun, *, llm=None, now=None) -> SearchRun:
         run.status, run.error, run.finished_at = SearchRunStatus.SKIPPED, (reason or "渠道没有启用")[:300], now
         run.save(update_fields=["status", "error", "finished_at", "updated_at"])
         return run
+    if run.kind != SearchKind.LOOKALIKE and not run.search_terms:
+        try:  # 当地词：查对照表，缺的让 AI 翻一次存下；出错就只用英文搜
+            run.search_terms = search_terms.for_run(run, llm or get_llm_client())
+        except Exception as exc:  # noqa: BLE001 - 不影响搜索本身
+            logger.warning("搜索当地词准备失败：%s", exc)
+            run.search_terms = {}
+        run.save(update_fields=["search_terms", "updated_at"])
     request = LLMRequest(task=SEARCH_TASK, system=SEARCH_SYSTEM, user=_prompt(run, config), schema=SEARCH_SCHEMA,
                          prompt_version=SEARCH_VERSION, max_tokens=max(8000, 400 * wanted_count(run, config)))
     options = WebSearchOptions(blocked_domains=tuple(rule for rule in config.exclude_domains if "." in rule),

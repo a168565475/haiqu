@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import BilingualSelect from './BilingualSelect.vue'
+import SearchTermsDialog from './SearchTermsDialog.vue'
 import {
   createLookalikeRun, createSearchChannel, createSearchRun, deleteSearchChannel, downloadSearchRun, fetchLeadCompanies, fetchLeadCompany,
   fetchSearchPage, fetchSearchRun, outreachDate, outreachErrorMessage, testSearchChannel, updateSearchChannel, updateSearchSettings,
@@ -27,6 +28,7 @@ const etag = ref<string | null>(null)
 const busy = ref('')
 let timer: number | undefined
 const channelsOpen = ref(false)
+const termsOpen = ref(false)
 const settingsOpen = ref(false)
 watch(settingsOpen, open => {
   if (!open && dirty.value && page.value) {
@@ -276,6 +278,8 @@ async function download(item: SearchRun) {
 // ── 搜索结果 ──
 const detailVisible = ref(false)
 const detail = ref<SearchRunDetail | null>(null)
+const detailTerms = computed(() => Object.values(detail.value?.search_terms || {})
+  .flatMap(words => Object.entries(words).map(([english, terms]) => `${english}：${terms.join('、')}`)))
 
 async function openRun(id: string) {
   detail.value = null
@@ -444,6 +448,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
           <el-form-item label="市场"><BilingualSelect v-model="form.markets" :options="countryOptions" show-code :pinned="page?.settings.markets || []" /></el-form-item>
           <el-form-item label="品类"><BilingualSelect v-model="form.products" :options="productCatalog" allow-create /></el-form-item>
           <el-form-item label="买家类型"><BilingualSelect v-model="form.buyer_types" :options="buyerCatalog" allow-create /></el-form-item>
+          <el-form-item label="当地语言词"><el-button @click="termsOpen = true">查看 / 修改</el-button></el-form-item>
           <el-form-item label="排除"><el-select v-model="form.exclude_domains" multiple filterable allow-create default-first-option collapse-tags :max-collapse-tags="30" class="wide" /></el-form-item>
           <el-form-item label="每个国家最多找"><el-input-number v-model="form.companies_per_search" :min="1" :max="30" /><span class="unit">家</span></el-form-item>
           <el-form-item label="一次最多选"><el-input-number v-model="form.max_markets_per_search" :min="1" :max="20" /><span class="unit">个国家</span></el-form-item>
@@ -465,6 +470,8 @@ onBeforeUnmount(() => window.clearTimeout(timer))
           <el-button type="primary" :loading="busy === 'settings'" :disabled="!dirty" @click="saveSettings">保存</el-button>
         </template>
       </AppWindowDialog>
+
+      <SearchTermsDialog v-model="termsOpen" :can-edit="canEdit" />
 
       <AppWindowDialog v-model="channelVisible" :title="channelEditing ? `渠道设置：${channelEditing.name}` : '添加渠道'" :width="520">
         <el-form label-width="120px" @submit.prevent>
@@ -538,6 +545,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 
       <AppWindowDialog v-model="detailVisible" :title="detail ? `搜索结果：${runTitle(detail)}` : '搜索结果'" fullscreen :width="1400">
         <div v-loading="!detail" class="detail-body">
+          <p v-if="detailTerms.length" class="run-notes">当地词　{{ detailTerms.join('；') }}</p>
           <p v-if="detail?.notes" class="run-notes">{{ detail.notes }}</p>
           <el-table :data="detail?.candidates || []" row-key="id" empty-text="没有找到公司" class="result-table">
             <el-table-column label="公司" min-width="180">

@@ -750,6 +750,7 @@ export interface SearchRun {
   product: string
   buyer_type: string
   target_count: number | null
+  search_terms: Record<string, Record<string, string[]>>
   requested_by_name: string
   created_at: string
   started_at: string | null
@@ -796,6 +797,19 @@ export interface SearchPage {
     products: { value: string; zh: string; group: string }[]
     buyer_types: { value: string; zh: string; group: string }[]
   }
+}
+
+export interface SearchTermRow {
+  english: string
+  terms: string[]
+  source: '' | 'KB' | 'AI' | 'MANUAL'
+  source_label: string
+}
+
+export interface SearchTermsPage {
+  language: string
+  languages: { value: string; en: string; zh: string }[]
+  rows: SearchTermRow[]
 }
 
 export interface SearchRunInput {

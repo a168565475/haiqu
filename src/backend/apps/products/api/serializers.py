@@ -1,3 +1,6 @@
+import re
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from apps.products.models import ProductInformation, RawMaterialInformation
@@ -232,7 +235,6 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
         model = RawMaterialInformation
         fields = [
             "id",
-            "material_number",
             "item_type",
             "item_type_label",
             "category",
@@ -256,6 +258,7 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
             "length",
             "width",
             "thickness",
+            "gram_weight_gsm",
             "model_number",
             "weight_kg",
             "flow_unit",
@@ -275,12 +278,7 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
             "color_name",
             "color_label",
             "has_legacy_color",
-            "diameter",
-            "length",
-            "width",
-            "thickness",
             "model_number",
-            "weight_kg",
             "flow_unit",
             "number_value",
             "source_unique_check",
@@ -289,6 +287,9 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
             "updated_at",
             "archived_at",
         ]
+        extra_kwargs = {
+            "weight_kg": {"help_text": "每个档案单位的单重，单位 kg。最多 8 位小数，空字符串表示未知。"},
+        }
 
     def get_color_name(self, instance) -> str:
         return instance.color.color_name if instance.color_id else instance.color_snapshot
@@ -311,15 +312,10 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
             return True
         return getattr(self.instance, f"{field_name}_id") != (value.pk if value else None)
 
-    def validate_material_number(self, value):
-        normalized = value.strip()
-        if not normalized:
-            raise serializers.ValidationError("请输入品号。")
-        if self.instance is not None and normalized == self.instance.material_number:
-            return normalized
-        if RawMaterialInformation.objects.filter(material_number=normalized).exists():
-            raise serializers.ValidationError("品号已存在。")
-        return normalized
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and "material_number" in data:
+            raise serializers.ValidationError({"material_number": "原料及半成品不使用品号。"})
+        return super().to_internal_value(data)
 
     def validate_item_type(self, value):
         if value not in {ProductItemType.MATERIAL, ProductItemType.SEMI_FINISHED}:
@@ -353,6 +349,13 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("请输入品名。")
         return normalized
 
+    def validate_weight_kg(self, value):
+        if not value or (self.instance is not None and value == self.instance.weight_kg):
+            return value
+        if not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]{1,8})?|\.[0-9]{1,8})", value) or Decimal(value) <= 0:
+            raise serializers.ValidationError("单重按每个档案单位的公斤数填写，请输入正数，最多 8 位小数。")
+        return value
+
     def validate_specification(self, value):
         normalized = value.strip()
         if not normalized:
@@ -371,12 +374,38 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("请选择仓库名称。")
         return normalized
 
+    def _validate_dimensions(self, attrs, category_name):
+        for key in ("diameter", "thickness", "length", "width"):
+            value = attrs.get(key)
+            if not value or (self.instance is not None and value == getattr(self.instance, key)):
+                continue
+            # 管材按毫米、面料门幅按米。其他类别的历史尺寸各有口径，保留输入单位。
+            pipe_measure = category_name == "管材" and key != "width"
+            fabric_width = category_name == "面料" and key == "width"
+            if not pipe_measure and not fabric_width:
+                continue
+            text = re.sub(r"\s*(?:mm|毫米)$", "", value, flags=re.I).strip() if pipe_measure else value
+            if key == "diameter":
+                text = text.lstrip("ΦφØøФ")
+            parts = re.split(r"\s*[×xX*]\s*", text) if key == "diameter" else [text]
+            if len(parts) > 2 or any(not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", n) or Decimal(n) <= 0 for n in parts):
+                raise serializers.ValidationError({key: "请输入有效的正数尺寸，管材按毫米、面料门幅按米填写。"})
+            if pipe_measure:
+                attrs[key] = "*".join(parts) + ("mm" if key == "length" else "")
+                if len(attrs[key]) > 100:
+                    raise serializers.ValidationError({key: "规格值过长。"})
+
     def validate(self, attrs):
         attrs = super().validate(attrs)
         item_type = attrs.get("item_type", getattr(self.instance, "item_type", None))
         category = attrs.get("category", getattr(self.instance, "category", None))
         if category is not None and category.item_type != item_type:
             raise serializers.ValidationError({"category": "原料类别必须与所选类型一致。"})
+
+        category_name = category.category_name if category else ""
+        if attrs.get("gram_weight_gsm") is not None and category_name not in {"面料", "辅料"}:
+            raise serializers.ValidationError({"gram_weight_gsm": "面料克重适用于面料及面辅料，单位为 g/m²。"})
+        self._validate_dimensions(attrs, category_name)
 
         warehouse_number = attrs.get(
             "warehouse_number",

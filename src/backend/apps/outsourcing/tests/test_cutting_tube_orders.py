@@ -374,7 +374,7 @@ class CuttingTubeOrdersTests(sewing_fixture.SewingProcessingFixture, TestCase):
         self.report((200, 300))
         unit, _ = ProductionUnit.objects.get_or_create(unit_name='个', defaults={'unit_code': 'CUTTING-AUX-COUNT'})
         category, _ = ProductCategory.objects.get_or_create(category_name='辅料', item_type='MATERIAL')
-        raw = RawMaterialInformation.objects.create(material_number='CUTTING-AUX-001', item_type='MATERIAL',
+        raw = RawMaterialInformation.objects.create(item_type='MATERIAL',
             category=category, unit=unit, material_name='裁片随单扣件', material='塑料', specification='M6', color_snapshot='黑色')
         section = BomSection.objects.create(bom=self.bom, line_number=4, section_type='FABRIC', title='辅料类')
         line = BomLine.objects.create(section=section, line_number=1, part_name='裁片随单扣件', category='辅料',

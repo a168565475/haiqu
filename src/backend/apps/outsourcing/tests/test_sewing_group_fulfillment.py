@@ -25,7 +25,7 @@ class SewingGroupFulfillmentTests(SewingGroupFixture, APITestCase):
     def setUp(self):
         super().setUp()
         category, _ = ProductCategory.objects.get_or_create(category_name='辅料', item_type='MATERIAL')
-        self.raw = RawMaterialInformation.objects.create(material_number='TEST-SEW-BUTTON', item_type='MATERIAL', category=category,
+        self.raw = RawMaterialInformation.objects.create(item_type='MATERIAL', category=category,
             unit=self.part_unit, material_name='共用扣件')
         auxiliary = self.cotton.fabric_source_line.section
         auxiliary2 = self.duplicate(auxiliary, bom=self.second_bom)

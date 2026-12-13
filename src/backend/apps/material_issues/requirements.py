@@ -403,7 +403,7 @@ def build_requirement_specs(production_task_id, *, lock_material_identities=Fals
                 "contributions": items,
             }
         )
-    specs.sort(key=lambda item: (item["section_code"], item["raw_material"].material_number, str(item["id"])))
+    specs.sort(key=lambda item: (item["section_code"], item["raw_material"].material_name, str(item["id"])))
     spec_ids = {item["id"] for item in specs}
     stale_issued_query = OrderMaterialRequirement.objects.filter(production_task=task, measurement_kind="OTHER").exclude(pk__in=spec_ids).filter(
         Q(internal_issued_quantity__gt=0) | Q(outsourcing_issued_quantity__gt=0)

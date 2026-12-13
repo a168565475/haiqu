@@ -294,8 +294,7 @@ def material_inventory_rows(
             material_pinyin_search__icontains=keyword,
         )
         queryset = queryset.annotate(has_matching_inbound=Exists(matching_inbound)).filter(
-            Q(raw_material__material_number__icontains=keyword)
-            | Q(raw_material__category__category_name__icontains=keyword)
+            Q(raw_material__category__category_name__icontains=keyword)
             | Q(raw_material__material_name__icontains=keyword)
             | Q(raw_material__specification__icontains=keyword)
             | Q(raw_material__material__icontains=keyword)
@@ -320,7 +319,6 @@ def material_inventory_rows(
             "raw_material_id",
             "raw_material__item_type",
             "raw_material__category__category_name",
-            "raw_material__material_number",
             "raw_material__material_name",
             "raw_material__specification",
             "raw_material__material",
@@ -343,7 +341,7 @@ def material_inventory_rows(
             inbound_count=Sum(Coalesce(Subquery(inbound_movements.values('total')[:1]), 0)),
             latest_inbound_time=Max(Subquery(inbound_movements.values('latest')[:1])),
         )
-        .order_by("-latest_inbound_time", "raw_material__category__category_name", "raw_material__material_number")
+        .order_by("-latest_inbound_time", "raw_material__category__category_name", "raw_material__material_name", "raw_material_id")
     )
 
 

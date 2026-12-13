@@ -204,7 +204,7 @@ def credit_confirmed_inbound_line(*, line, actor_employee, on_receipt=False):
         production_task=production_task,
         snapshot={
             "inbound_number": line.inbound.inbound_number,
-            "material_number": material.material_number,
+            "material_number": "",
             "material_name": material.material_name,
             "unit": unit.unit_name,
             "zone": zone.zone_name,

@@ -103,7 +103,7 @@ def _active_raw_materials(category_name, *, item_type=ProductItemType.MATERIAL):
             archived_at__isnull=True,
         ).exclude(unit__unit_name__in=("", "-", "—", "/"))
         .select_related("category", "unit", "color")
-        .order_by("material_number", "id")
+        .order_by("material_name", "id")
     )
 
 
@@ -133,7 +133,7 @@ def load_bom_simulation_catalog():
                 archived_at__isnull=True,
             ).exclude(unit__unit_name__in=("", "-", "—", "/"))
             .select_related("category", "unit", "color")
-            .order_by("category__sort_order", "material_number", "id")
+            .order_by("category__sort_order", "material_name", "specification", "id")
         ),
     }
     missing = [key for key, rows in catalog.items() if not rows]
@@ -168,7 +168,6 @@ def build_bom_simulation_sections(*, bom, index, catalog):
                 "material": source.material,
                 "part_name": source.material_name,
                 "specification": source.specification,
-                "raw_material": source.material_number,
                 "source_inventory_material_id": source.pk,
                 "length_value": str(360 + line_number * 45 + index % 5 * 10),
                 "unit_consumption": str(1 + line_number % 3),

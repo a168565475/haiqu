@@ -1,6 +1,5 @@
 """按当前完整管材参数规划关联与待建档案，由整单确认服务统一保存。"""
 from decimal import Decimal
-from uuid import uuid4
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -8,7 +7,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import ProductCategory, ProductionUnit
 from .material_flow_calculations import MaterialFlowValueError, pipe_plan
-from .selectors import pipe_dimension_numbers, pipe_material_dimensions
+from .selectors import pipe_dimension_numbers, pipe_material_dimensions, select_matching_raw_material
 
 
 AUTO_PIPE_SHAPE_PREFIX = "BOM_PIPE_SHAPE_V1:"
@@ -34,7 +33,7 @@ def _active_pipes():
         item_type="MATERIAL", category__item_type="MATERIAL", category__category_name="管材",
         category__status="ACTIVE", category__archived_at__isnull=True, archived_at__isnull=True,
         unit__unit_name="根", unit__status="ACTIVE", unit__archived_at__isnull=True,
-    ).select_related("category", "unit").order_by("material_number", "id")
+    ).select_related("category", "unit").order_by("material_name", "pk")
 
 
 def synchronize_pipe_material(line, *, bom, actor_employee, request, sources, had_parameters=False):
@@ -83,10 +82,8 @@ def synchronize_pipe_material(line, *, bom, actor_employee, request, sources, ha
         if (source_diameter == diameter and source_thickness == thickness and source_length == length_mm
                 and (not source_shape or source_shape == shape)):
             candidates.append(source)
-    candidates.sort(key=lambda item: (item.material_number, str(item.pk)))
-    current_source_id = str(raw.get("source_inventory_material_id") or "")
-    source = next((item for item in candidates if str(item.pk) == current_source_id), None)
-    source = source or (candidates[0] if candidates else None)
+    previous_id = str(raw.get("source_inventory_material_id") or "")
+    source = select_matching_raw_material(candidates, previous_id, label)
     if source is None:
         if not request.user.has_perm("products.add_rawmaterialinformation"):
             raise PermissionDenied(f"{label}没有对应原料，当前账号缺少新增原料权限，无法同步保存。")
@@ -105,7 +102,7 @@ def synchronize_pipe_material(line, *, bom, actor_employee, request, sources, ha
         if len(line.part_name) > 200 or len(specification) > 300:
             raise ValidationError({"sections": f"{label}同步原料时品名不能超过 200 字符，规格不能超过 300 字符。"})
         source = RawMaterialInformation(
-            material_number=f"GC-{uuid4().hex.upper()}", item_type="MATERIAL", category=category,
+            item_type="MATERIAL", category=category,
             material_name=line.part_name, material=material, specification=specification, unit=unit,
             diameter=diameter_value, thickness=thickness_value, length=length_value,
             warehouse_number=warehouses[0][0], warehouse_name=warehouses[0][1],
@@ -119,7 +116,8 @@ def synchronize_pipe_material(line, *, bom, actor_employee, request, sources, ha
         sources.append(source)
     raw["source_inventory_material_id"] = str(source.pk)
     raw.pop("pipe_source_sync_pending", None)
-    line.raw_material = source.material_number
+    if previous_id != str(source.pk):
+        line.raw_material = ""
     line.category = source.category.category_name
     line.unit = source.unit.unit_name
     return True

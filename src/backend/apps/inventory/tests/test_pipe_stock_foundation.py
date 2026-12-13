@@ -200,7 +200,7 @@ class PipeStockFoundationTests(PipeFixture, TestCase):
     def test_other_material_can_submit_and_confirm_after_pipe_issue(self):
         issue_pipe_material(**self.args())
         meters, _ = ProductionUnit.objects.get_or_create(unit_name="米", defaults={"unit_code": "S3METER"})
-        fabric = RawMaterialInformation.objects.create(material_number="S3FABRIC", item_type="MATERIAL",
+        fabric = RawMaterialInformation.objects.create(item_type="MATERIAL",
             category=ProductCategory.objects.get(category_name="面料", item_type="MATERIAL"),
             material_name="测试面料", specification="测试幅宽", unit=meters,
             warehouse_number=self.warehouse.warehouse_number, warehouse_name=self.warehouse.warehouse_name)

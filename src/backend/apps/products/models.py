@@ -1,3 +1,6 @@
+from decimal import Decimal
+
+from django.core.validators import MinValueValidator
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
@@ -97,7 +100,6 @@ class ProductInformation(ArchivableModel):
 
 
 class RawMaterialInformation(ArchivableModel):
-    material_number = models.CharField(max_length=100, db_index=True)
     item_type = models.CharField(
         max_length=30,
         choices=[
@@ -137,6 +139,8 @@ class RawMaterialInformation(ArchivableModel):
     length = models.CharField(max_length=100, blank=True)
     width = models.CharField(max_length=100, blank=True)
     thickness = models.CharField(max_length=100, blank=True)
+    gram_weight_gsm = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True,
+                                          validators=[MinValueValidator(Decimal("0.001"))])
     model_number = models.CharField(max_length=100, blank=True)
     weight_kg = models.CharField(max_length=100, blank=True)
     flow_unit = models.CharField(max_length=100, blank=True)
@@ -146,7 +150,7 @@ class RawMaterialInformation(ArchivableModel):
 
     class Meta:
         db_table = "raw_material_information"
-        ordering = ["material_number", "source_row_number", "id"]
+        ordering = ["material_name", "source_row_number", "id"]
         constraints = [
             models.CheckConstraint(
                 condition=Q(item_type__in=[ProductItemType.MATERIAL, ProductItemType.SEMI_FINISHED]),
@@ -156,15 +160,10 @@ class RawMaterialInformation(ArchivableModel):
                 condition=Q(box_shape="") | Q(box_shape__in=RawMaterialBoxShape.values),
                 name="raw_material_box_shape_valid",
             ),
-            models.UniqueConstraint(
-                fields=["material_number"],
-                condition=Q(source_row_number__isnull=True),
-                name="raw_material_new_number_uniq",
-            ),
         ]
         indexes = [
             models.Index(
-                fields=["item_type", "category", "material_number"],
+                fields=["item_type", "category", "material_name"],
                 name="raw_material_type_cat_idx",
             ),
             models.Index(
@@ -197,5 +196,12 @@ class RawMaterialInformation(ArchivableModel):
     def delete(self, *args, **kwargs):
         raise ValidationError("原料信息不允许物理删除。")
 
+    def specification_attributes(self):
+        attributes = {key: getattr(self, key) for key in ("diameter", "thickness", "length", "width")
+                      if getattr(self, key) not in ("", "/", "-", "—")}
+        if self.gram_weight_gsm is not None:
+            attributes["gram_weight_gsm"] = format(self.gram_weight_gsm, ".3f")
+        return attributes
+
     def __str__(self):
-        return f"{self.material_number} - {self.material_name}"
+        return self.material_name

@@ -49,7 +49,7 @@ class CuttingFabricAttributeTests(SimpleTestCase):
     def plan(self, *, foreign_source=False):
         key, color_id = uuid4(), uuid4()
         source = RawMaterialInformation(
-            item_type="SEMI_FINISHED", material_number="CUT-TEST", material_name="外袋", material="旧材质",
+            item_type="SEMI_FINISHED", material_name="外袋", material="旧材质",
             specification="20", category=ProductCategory(item_type="SEMI_FINISHED", category_name="裁片"),
             unit=ProductionUnit(unit_name="套"), color_snapshot="红色",
         )

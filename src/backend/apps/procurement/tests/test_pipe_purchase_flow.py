@@ -429,7 +429,6 @@ class PipeReceiptConcurrencyTests(TransactionTestCase):
         batch = received.data['data']
         other = type(self.raw_material).objects.get(pk=self.raw_material.pk)
         other.pk = None
-        other.material_number = 'S5-SECOND-PIPE'
         other.save()
         manual = {'client_request_id': str(uuid.uuid4()), 'inbound_date': timezone.localdate().isoformat(),
                   'remark': '同库区并发额外入库', 'items': [{'raw_material_id': str(other.pk), 'zone_id': self.zone_id,

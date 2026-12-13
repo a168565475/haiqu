@@ -67,7 +67,6 @@ class MaterialIssueApiTests(APITestCase):
         self.assertIsNotNone(material_category)
         self.assertIsNotNone(stock_unit)
         self.raw_material = RawMaterialInformation.objects.create(
-            material_number="MAT-ISSUE-001",
             item_type="MATERIAL",
             category=material_category,
             material_name="领料测试钢管",
@@ -675,7 +674,6 @@ class MaterialIssueApiTests(APITestCase):
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
 
         replacement = RawMaterialInformation.objects.create(
-            material_number="MAT-ISSUE-002",
             item_type="MATERIAL",
             category=self.raw_material.category,
             material_name="领料替换原料",

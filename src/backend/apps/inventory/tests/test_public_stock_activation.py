@@ -89,7 +89,7 @@ class ActivationFixture(PublicStockOpeningFixture):
         issue = self.make_plan("ISSUED")
         MaterialIssueLine.objects.create(issue=issue, line_number=1, line_type="RAW", requirement=self.requirement,
             raw_material=self.raw_material, unit=self.requirement.unit, requested_quantity=6, issued_quantity=6,
-            section_code_snapshot="PROFILE", material_number_snapshot=self.raw_material.material_number,
+            section_code_snapshot="PROFILE", material_number_snapshot="MAT-INV-TEST-001",
             material_name_snapshot=self.raw_material.material_name, unit_snapshot="支")
         OrderMaterialRequirement.objects.filter(pk=self.requirement.pk).update(internal_issued_quantity=6)
 
@@ -320,8 +320,7 @@ class PublicStockActivationTests(ActivationFixture, TransactionTestCase):
         unit = ProductionUnit.objects.get(unit_name="米")
         reports = []
         for suffix in ("A", "B"):
-            raw = RawMaterialInformation.objects.create(material_number="ACT-FABRIC-" + suffix,
-                item_type="MATERIAL", category=category, unit=unit, material_name="激活测试面料" + suffix,
+            raw = RawMaterialInformation.objects.create(item_type="MATERIAL", category=category, unit=unit, material_name="激活测试面料" + suffix,
                 specification="600D", material="PE")
             fabric.raw_values = {"fabric_color_name": "绿色", "source_inventory_material_id": str(raw.pk)}
             # 不更新 BOM 单头，用以验证摘要直接绑定实际扣料映射。

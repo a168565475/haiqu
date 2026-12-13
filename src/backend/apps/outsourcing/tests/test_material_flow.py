@@ -30,7 +30,7 @@ class MaterialFlowFixture:
         ProductionUnit.objects.get_or_create(unit_name="套", defaults={"unit_code": "S6-SET"})
         root_unit, _ = ProductionUnit.objects.get_or_create(unit_name="根", defaults={"unit_code": "S6-BAR"})
         category, _ = ProductCategory.objects.get_or_create(category_name="管材", defaults={"item_type": "MATERIAL"})
-        self.raw_pipe = RawMaterialInformation.objects.create(material_number="S6-PIPE", item_type="MATERIAL", category=category,
+        self.raw_pipe = RawMaterialInformation.objects.create(item_type="MATERIAL", category=category,
             material_name="S6 前脚管原料", specification="25", material="铁", unit=root_unit)
         f.cutting.fabric_source_line = f.fabric
         f.cutting.fabric_meters_per_set = Decimal("1.5")
@@ -572,7 +572,6 @@ class MaterialFlowApiTests(MaterialFlowFixture, APITestCase):
         bad_batch.pk = None
         bad_raw = copy.copy(self.f.raw_material)
         bad_raw.pk = None
-        bad_raw.material_number = 'S6-ARCHIVED-UNRELATED'
         bad_raw.archived_at = timezone.now()
         bad_raw.save()
         bad_batch.raw_material_information = bad_raw
@@ -637,7 +636,7 @@ class MaterialFlowApiTests(MaterialFlowFixture, APITestCase):
     def test_dispatch_omitted_zero_quota_material_creates_no_source_or_stock_movement(self):
         unit, _ = ProductionUnit.objects.get_or_create(unit_name='个', defaults={'unit_code': 'S6-EACH'})
         category, _ = ProductCategory.objects.get_or_create(category_name='五金', defaults={'item_type': 'MATERIAL'})
-        raw = RawMaterialInformation.objects.create(material_number='S6-HARDWARE-ZERO', item_type='MATERIAL',
+        raw = RawMaterialInformation.objects.create(item_type='MATERIAL',
             category=category, material_name='无库存铆钉', specification='M6', unit=unit)
         self.f.hardware.raw_values = {'source_inventory_material_id': str(raw.pk)}
         self.f.hardware.save()
@@ -709,7 +708,7 @@ class MaterialFlowApiTests(MaterialFlowFixture, APITestCase):
     def test_hardware_keeps_original_unit_and_must_be_accounted(self):
         unit, _ = ProductionUnit.objects.get_or_create(unit_name='个', defaults={'unit_code':'S6-EACH'})
         category, _ = ProductCategory.objects.get_or_create(category_name='五金', defaults={'item_type':'MATERIAL'})
-        raw = RawMaterialInformation.objects.create(material_number='S6-HARDWARE', item_type='MATERIAL', category=category,
+        raw = RawMaterialInformation.objects.create(item_type='MATERIAL', category=category,
             material_name='测试铆钉', specification='M6', unit=unit)
         self.f.hardware.raw_values = {'source_inventory_material_id':str(raw.pk)}
         self.f.hardware.save()

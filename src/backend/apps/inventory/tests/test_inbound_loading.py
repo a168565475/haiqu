@@ -37,7 +37,7 @@ class InboundLoadingTests(APITestCase):
             unit_code='INBOUND_LOAD_PCS', defaults={'unit_name': '入库加载测试件'}
         )
         self.raw_material = RawMaterialInformation.objects.create(
-            material_number='MAT-INBOUND-LOAD-001', item_type='MATERIAL', category=material_category,
+            item_type='MATERIAL', category=material_category,
             material_name='入库加载测试材料', specification='测试规格', unit=stock_unit,
             warehouse_number=self.warehouse.warehouse_number, warehouse_name=self.warehouse.warehouse_name,
         )

@@ -91,7 +91,7 @@ class PublicStockPreviewTests(PipeFixture, TestCase):
     def test_non_pipe_material_is_explicitly_excluded_from_new_opening(self):
         unit = ProductionUnit.objects.get(unit_name="PCS")
         category = ProductCategory.objects.filter(item_type="MATERIAL").exclude(category_name="管材").first()
-        material = RawMaterialInformation.objects.create(material_number="PREVIEW-NORMAL", material_name="普通配件", item_type="MATERIAL",
+        material = RawMaterialInformation.objects.create(material_name="普通配件", item_type="MATERIAL",
             category=category, specification="普通规格", unit=unit, warehouse_number=self.warehouse.warehouse_number, warehouse_name=self.warehouse.warehouse_name)
         balance = MaterialStockBalance.objects.create(raw_material=material, unit=unit, zone=self.zone, quantity=99)
         report = self.apply()

@@ -102,12 +102,12 @@ class SewingSetCandidateApiTests(PartFlowPlanFixture, APITestCase):
                             source_id=uuid4(), source_line_id=uuid4(), actor_employee=self.employee)
         category, _ = ProductCategory.objects.get_or_create(category_name="辅料", item_type="MATERIAL")
         cotton = self.cotton.fabric_source_line
-        padding = RawMaterialInformation.objects.create(material_number="SET-PADDING", material_name=cotton.part_name,
+        padding = RawMaterialInformation.objects.create(material_name=cotton.part_name,
             item_type="MATERIAL", unit=self.meter, category=category)
         cotton.raw_values = {**cotton.raw_values, "source_inventory_material_id": str(padding.pk)}
         cotton.unit_consumption = "0.25"
         cotton.save(update_fields=["raw_values", "unit_consumption"])
-        zipper = RawMaterialInformation.objects.create(material_number="SET-ZIP", material_name="车缝拉链",
+        zipper = RawMaterialInformation.objects.create(material_name="车缝拉链",
             item_type="MATERIAL", unit=self.part_unit, category=category)
         BomLine.objects.create(section=cotton.section, line_number=2, part_name=zipper.material_name,
             unit="个", unit_consumption="2", raw_values={"source_inventory_material_id": str(zipper.pk)})

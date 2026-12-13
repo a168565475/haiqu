@@ -84,13 +84,15 @@ class JournalBindingAdmin(admin.ModelAdmin):
             response = JsonResponse(result)
             response["Cross-Origin-Resource-Policy"] = "same-origin"
         else:
-            binding = bindings().get()
             nonce = secrets.token_urlsafe(24)
-            version = etag_for_instance(binding)
+            entries = [
+                {"binding": binding, "status": _status(binding), "version": etag_for_instance(binding),
+                 "target": "test" if binding.testing else "manager"}
+                for binding in bindings().filter(test_employee=actor, test_user=request.user).order_by("testing")
+            ]
             response = render(request, "assistant_api/journal_binding.html", {
-                "binding": binding, "status": _status(binding), "version": version, "nonce": nonce,
+                "entries": entries, "nonce": nonce,
             })
-            response["ETag"] = version
             response["Content-Security-Policy"] = (
                 f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; "
                 "connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"

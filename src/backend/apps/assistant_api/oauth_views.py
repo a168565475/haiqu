@@ -34,6 +34,7 @@ from .views import FactoryThrottle
 
 
 FLOW_KEY = "muse_journal_consent"
+TEST_FLOW_KEY = "muse_journal_test_consent"
 FLOW_SECONDS = 900
 logger = logging.getLogger("assistant_api.access")
 INVALID = "请在 Muse 中使用完整的一次性授权地址重新发起连接。"
@@ -214,13 +215,15 @@ def consent(request):
             return consent_page(request, error=DENIED, status=403)
         flow = {"params": serializer.validated_data, "invite_digest": digest,
                 "id": uuid4().hex, "expires": time.time() + FLOW_SECONDS}
-        request.session[FLOW_KEY] = flow
+        request.session[TEST_FLOW_KEY if binding.testing else FLOW_KEY] = flow
         return consent_page(request, binding=binding, flow=flow)
 
-    flow = request.session.get(FLOW_KEY)
+    # 两个标签页可分别确认正式和测试授权。用途由服务端已验证的链接确定。
+    key = next((name for name in (FLOW_KEY, TEST_FLOW_KEY)
+                if name in request.session and request.POST.getlist("flow") == [request.session[name]["id"]]), None)
+    flow = request.session[key] if key else None
     if (not flow or flow["expires"] <= time.time() or getattr(request, "muse_has_query", True)
             or request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
-            or request.POST.getlist("flow") != [flow["id"]]
             or request.POST.getlist("decision") not in (["allow"], ["cancel"])):
         return consent_page(request, error=INVALID, status=400)
     binding = open_invitation(flow.get("invite_digest"))
@@ -234,7 +237,7 @@ def consent(request):
     # 同意与取消竞争时只准第一个决定生效，授权码兑换另有数据库行锁。
     if not caches["configuration"].add("muse:journal:decision:" + flow["id"], 1, timeout=FLOW_SECONDS):
         return consent_page(request, error=INVALID, status=400)
-    request.session.pop(FLOW_KEY)
+    request.session.pop(key)
     result = {"state": params["state"]} if "state" in params else {}
     if request.POST["decision"] == "cancel":
         result["error"] = "access_denied"

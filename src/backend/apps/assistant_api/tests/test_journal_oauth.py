@@ -18,7 +18,7 @@ from django.contrib.auth.models import Group
 from django.core.cache import caches
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connections
+from django.db import IntegrityError, connections, transaction
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
@@ -74,6 +74,10 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
             test_user=self.admin_user, invite_digest=invite_digest(self.invite), generated_at=now,
             expires_at=now + timedelta(hours=24),
         )
+        self.test_binding = MuseJournalBinding.objects.create(
+            manager_employee=self.scope_employee, manager_user=self.scope_user, test_employee=self.operator,
+            test_user=self.admin_user, testing=True,
+        )
         self.client_id = self.register()
         self.verifier = secrets.token_urlsafe(36)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).decode().rstrip("=")
@@ -83,7 +87,10 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
     def manage(self, data, *, version=None, status=200):
         page = self.admin.get(ADMIN)
         self.assertEqual(page.status_code, 200)
-        response = self.admin.post(ADMIN, data, HTTP_IF_MATCH=version if version is not None else page["ETag"],
+        if version is None:
+            target = "test" if data.get("target") == "test" else "manager"
+            version = next(item["version"] for item in page.context["entries"] if item["target"] == target)
+        response = self.admin.post(ADMIN, data, HTTP_IF_MATCH=version,
                                    HTTP_X_CSRFTOKEN=self.admin.cookies[settings.CSRF_COOKIE_NAME].value)
         self.assertEqual(response.status_code, status)
         self.assertIn("no-store", response["Cache-Control"])
@@ -95,7 +102,7 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         self.assertIn(payload["url"], payload["setup"])
         self.assertIn(MUSE_CALLBACK, payload["setup"])
         self.invite = self.query["t"] = parse_qs(urlsplit(payload["url"]).query)["t"][0]
-        self.binding.refresh_from_db()
+        self.binding = MuseJournalBinding.objects.get(testing=target == "test")
         self.assertEqual(self.binding.testing, target == "test")
         self.assertEqual(self.binding.expires_at - self.binding.generated_at, timedelta(hours=24))
         self.assertEqual(self.binding.invite_digest, hashlib.sha256(self.invite.encode()).hexdigest())
@@ -510,7 +517,7 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
 
     def test_expired_at_confirmation_or_before_first_open_never_grants(self):
         form = self.form()
-        MuseJournalBinding.objects.update(expires_at=timezone.now())
+        MuseJournalBinding.objects.filter(pk=self.binding.pk).update(expires_at=timezone.now())
         for response in (self.browser.get(AUTHORIZE, self.query), self.browser.post(AUTHORIZE, form)):
             self.assertContains(response, "已失效", status_code=400)
             self.assertNotContains(response, self.scope_employee.display_name, status_code=400)
@@ -548,13 +555,16 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         self.assertContains(page, self.scope_employee.display_name)
         self.assertNotContains(page, self.invite)
         data = {"action": "generate", "target": "manager"}
-        self.assertEqual(self.admin.post(ADMIN, data, HTTP_IF_MATCH=page["ETag"]).status_code, 403)
+        version = page.context["entries"][0]["version"]
+        self.assertEqual(self.admin.post(ADMIN, data, HTTP_IF_MATCH=version).status_code, 403)
         self.manage(data, version="", status=428)
         for changes in ({"target": "unknown"}, {"target": ["manager", "test"]},
-                        {"employee_id": str(uuid4())}, {"testing": True}, {"action": "revoke"}):
+                        {"employee_id": str(uuid4())}, {"testing": True}, {"action": "unknown"}):
             self.manage({**data, **changes}, status=400)
+        self.manage({"action": "revoke"}, status=400)
+        self.manage({"action": "revoke", "target": ["manager", "test"]}, status=400)
         self.generate()
-        self.manage(data, version=page["ETag"], status=412)
+        self.manage(data, version=version, status=412)
         self.assertEqual(self.browser.get(AUTHORIZE, self.query).status_code, 200)
         self.assertEqual(self.admin.get(ADMIN + str(self.binding.pk) + "/change/").status_code, 404)
 
@@ -571,7 +581,7 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         self.binding.refresh_from_db()
         self.assertEqual(self.binding.invite_digest, invite_digest(self.invite))
 
-    def test_test_account_switch_to_manager_revokes_test_and_records_no_secrets(self):
+    def test_manager_connection_and_revocation_preserve_test_credentials_and_audit_redaction(self):
         upstream = self.configure()
         data = self.generate("test")
         self.assertContains(self.browser.get(AUTHORIZE, self.query), ">测试<")
@@ -585,18 +595,27 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         test_grant = self.binding.grant
         self.assertEqual(test_grant.employee, self.operator)
         self.assertEqual(test_grant.role, self.admin_role)
+        original_digest = test_grant.token_digest
+        original_version = self.binding.updated_at
         self.generate("manager")
         test_grant.refresh_from_db()
-        self.assertIsNotNone(test_grant.revoked_at)
-        self.assertIsNone(test_grant.token_digest)
-        self.read(test_secret, 401)
+        self.assertIsNone(test_grant.revoked_at)
+        self.assertEqual(test_grant.token_digest, original_digest)
+        self.read(test_secret)
         self.assertNotContains(self.browser.get(AUTHORIZE, self.query), ">测试<")
         manager_secret = self.connect()
         self.read(manager_secret)
-        self.manage({"action": "revoke"})
+        self.read(test_secret)
+        self.assertContains(self.admin.get(ADMIN), "已连接", count=2)
+        self.manage({"action": "revoke", "target": "manager"})
         self.read(manager_secret, 401)
+        self.read(test_secret)
+        self.test_binding.refresh_from_db()
+        self.assertEqual(self.test_binding.updated_at, original_version)
+        self.assertEqual(self.test_binding.grant_id, test_grant.pk)
+        self.assertFalse(AuditLog.objects.filter(action="REVOKED", object_id=test_grant.pk).exists())
         self.assertContains(self.admin.get(ADMIN), "已吊销")
-        self.assertFalse(MuseJournalGrant.objects.filter(revoked_at=None).exists())
+        self.assertEqual(MuseJournalGrant.objects.get(revoked_at=None).pk, test_grant.pk)
         self.assertEqual(upstream.call_count, 1)
         logs = AuditLog.objects.filter(object_type__startswith="MUSE_")
         self.assertEqual(logs.filter(action="GENERATED", actor_employee=self.operator).count(), 2)
@@ -606,14 +625,85 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         for value in (data["url"].split("t=")[1], self.invite, test_secret, manager_secret, "测试日报正文"):
             self.assertNotIn(value, str(list(logs.values())))
 
+    def test_resending_each_link_and_revoking_test_leave_other_account_usable(self):
+        self.configure()
+        self.generate("test")
+        first_test = self.connect()
+        self.generate()
+        first_manager = self.connect()
+        self.generate()
+        self.read(first_manager, 401)
+        self.read(first_test)
+        second_manager = self.connect()
+        self.generate("test")
+        self.read(first_test, 401)
+        self.read(second_manager)
+        second_test = self.connect()
+        self.read(second_test)
+        self.manage({"action": "revoke", "target": "test"})
+        self.read(second_test, 401)
+        self.read(second_manager)
+
+    def test_two_open_forms_and_two_pending_codes_in_one_browser_do_not_collide(self):
+        self.configure()
+        manager_form = self.form()
+        self.generate("test")
+        test_form = self.form()
+        manager = self.browser.post(AUTHORIZE, manager_form)
+        test = self.browser.post(AUTHORIZE, test_form)
+        for response in (manager, test):
+            self.assertEqual(response.status_code, 302)
+        manager_code = parse_qs(urlsplit(manager["Location"]).query)["code"][0]
+        test_code = parse_qs(urlsplit(test["Location"]).query)["code"][0]
+        self.assertNotEqual(manager_code, test_code)
+        self.manage({"action": "revoke", "target": "test"})
+        self.assertEqual(self.exchange(test_code).json(), {"error": "invalid_grant"})
+        manager_token = self.exchange(manager_code).json()["access_token"]
+        self.read(manager_token)
+        self.assertEqual(MuseJournalGrant.objects.get(revoked_at=None).employee, self.scope_employee)
+
+    def test_per_target_version_cannot_authorize_other_binding(self):
+        versions = {row["target"]: row["version"] for row in self.admin.get(ADMIN).context["entries"]}
+        self.assertNotEqual(versions["test"], versions["manager"])
+        for action in ("generate", "revoke"):
+            self.manage({"action": action, "target": "test"}, version=versions["manager"], status=412)
+            self.manage({"action": action, "target": "manager"}, version=versions["test"], status=412)
+        self.generate("test")
+        self.manage({"action": "revoke", "target": "manager"}, version=versions["manager"])
+        self.connect()
+
+    def test_unique_binding_and_one_time_hash_per_target(self):
+        for testing in (True, False):
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                MuseJournalBinding.objects.create(testing=testing)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            MuseJournalBinding.objects.filter(pk=self.test_binding.pk).update(
+                generated_at=self.binding.generated_at, expires_at=self.binding.expires_at,
+                invite_digest=self.binding.invite_digest,
+            )
+
+    def test_coexisting_test_link_cannot_confer_manager_permission(self):
+        self.configure()
+        self.generate("test")
+        test_secret = self.connect()
+        self.generate("manager")
+        manager_secret = self.connect()
+        self.read(manager_secret)
+        self.permission.role.employee_assignments.all().delete()
+        self.read(manager_secret, 403)
+        self.read(test_secret)
+        self.assignment.delete()
+        self.read(manager_secret, 401)
+        self.read(test_secret)
+
     def test_admin_revokes_before_and_after_approval(self):
         form = self.form()
-        self.manage({"action": "revoke"})
+        self.manage({"action": "revoke", "target": "manager"})
         self.assertContains(self.browser.post(AUTHORIZE, form), "已失效", status_code=400)
         self.assertContains(self.browser.get(AUTHORIZE, self.query), "已失效", status_code=400)
         self.generate("test")
         code = self.allow()
-        self.manage({"action": "revoke"})
+        self.manage({"action": "revoke", "target": "test"})
         self.assertEqual(self.exchange(code).json(), {"error": "invalid_grant"})
 
     def test_losing_test_admin_or_reassigning_employee_does_not_transfer_access(self):
@@ -668,5 +758,5 @@ class JournalLinkConcurrencyTests(TransactionTestCase):
         with patch("apps.assistant_api.oauth_views.issue_code", side_effect=race), ThreadPoolExecutor(2) as pool:
             self.assertEqual(sorted(pool.map(approve, clients)), [302, 400])
         self.assertEqual(MuseJournalGrant.objects.count(), 1)
-        self.assertIsNone(MuseJournalBinding.objects.get().invite_digest)
+        self.assertIsNone(MuseJournalBinding.objects.get(testing=False).invite_digest)
         self.assertEqual(AuditLog.objects.filter(object_type="MUSE_JOURNAL_OAUTH", action="AUTHORIZED").count(), 1)

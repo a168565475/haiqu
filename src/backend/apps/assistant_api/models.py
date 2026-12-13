@@ -124,14 +124,15 @@ class MuseJournalGrant(UUIDPrimaryKeyModel):
 
 
 class MuseJournalBinding(UUIDPrimaryKeyModel):
-    """唯一授权入口。两位候选人由运维核定，后台只能选择用途，不能自填身份。"""
-    singleton = models.BooleanField(default=True, unique=True, editable=False)
+    """正式、测试各一份。两位候选人由运维核定，后台只能选择用途，不能自填身份。"""
+    # 保留原列供切换期间的旧版 ORM 读取。唯一性改由 testing 约束，不再切换已有行的用途。
+    singleton = models.BooleanField(default=True, editable=False)
     manager_employee = models.ForeignKey('organizations.Employee', related_name='+', on_delete=models.SET_NULL, null=True)
     manager_user = models.ForeignKey(settings.AUTH_USER_MODEL, related_name='+', on_delete=models.SET_NULL, null=True)
     test_employee = models.ForeignKey('organizations.Employee', related_name='+', on_delete=models.SET_NULL, null=True)
     test_user = models.ForeignKey(settings.AUTH_USER_MODEL, related_name='+', on_delete=models.SET_NULL, null=True)
-    testing = models.BooleanField(default=False)
-    invite_digest = models.CharField(max_length=64, null=True, editable=False)
+    testing = models.BooleanField(default=False, unique=True, editable=False)
+    invite_digest = models.CharField(max_length=64, null=True, unique=True, editable=False)
     generated_at = models.DateTimeField(null=True)
     expires_at = models.DateTimeField(null=True)
     grant = models.OneToOneField(MuseJournalGrant, related_name='binding', null=True, on_delete=models.SET_NULL)

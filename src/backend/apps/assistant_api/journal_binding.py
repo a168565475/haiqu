@@ -1,4 +1,4 @@
-"""单人日报连接。生成、确认、换证、吊销按同一顺序锁定唯一入口和授权记录。"""
+"""测试与正式日报连接独立。每次只锁定目标用途的绑定和对应授权记录。"""
 import hashlib
 import secrets
 from datetime import timedelta
@@ -115,24 +115,23 @@ def connector_setup(url):
 
 
 @transaction.atomic
-def change_binding(*, actor, version, action, testing=None, digest=None):
-    binding = bindings(lock=True).first()
+def change_binding(*, actor, version, action, testing, digest=None):
+    if type(testing) is not bool or action not in {"generate", "revoke"} or (action == "generate" and not digest):
+        raise ValueError("缺少有效的生成或吊销指令。")
+    binding = bindings(lock=True).filter(testing=testing).first()
     if not binding:
         raise NotFound("尚未配置工作日报授权人选。")
     if not (actor and actor.pk == binding.test_employee_id and actor.user_id == binding.test_user_id
             and actor.user_id and active_employee_for(actor.user) and actor.user.is_staff and actor.user.is_superuser):
         raise PermissionDenied("仅限已指定的管理员本人操作。")
-    if action not in {"generate", "revoke"} or (action == "generate" and (not digest or type(testing) is not bool)):
-        raise ValueError("缺少有效的生成或吊销指令。")
     require_etag(version, etag_for_instance(binding))
+    if action == "generate" and not binding_role(binding):
+        raise PermissionDenied("绑定账号、在职状态、岗位或工作日志权限已变化，请先核对。")
     if action == "revoke" and (binding.revoked_at or not binding.generated_at):
         raise NotFound("当前没有可吊销的授权。")
     if binding.generated_at and not binding.revoked_at:
         _close(binding, actor)
     if action == "generate":
-        binding.testing = testing
-        if not binding_role(binding):
-            raise PermissionDenied("绑定账号、在职状态、岗位或工作日志权限已变化，请先核对。")
         binding.generated_at = timezone.now()
         binding.expires_at = binding.generated_at + LINK_TTL
         binding.invite_digest = digest
@@ -144,12 +143,13 @@ def change_binding(*, actor, version, action, testing=None, digest=None):
 
 @sensitive_variables()
 def manage_binding(actor, version, params):
+    testing = params["target"] == "test"
     if params["action"] == "revoke":
-        change_binding(actor=actor, version=version, action="revoke")
+        change_binding(actor=actor, version=version, action="revoke", testing=testing)
         return {}
     value = secrets.token_urlsafe(32)
     binding = change_binding(actor=actor, version=version, action="generate",
-                             testing=params["target"] == "test", digest=invite_digest(value))
+                             testing=testing, digest=invite_digest(value))
     url = f"{ISSUER}/oauth/authorize?t={value}"
     return {"url": url, "setup": connector_setup(url), "expires_at": binding.expires_at,
             "employee": binding.employee.display_name, "testing": binding.testing}

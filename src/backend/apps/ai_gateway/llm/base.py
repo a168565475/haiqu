@@ -11,7 +11,7 @@ from typing import Any, Protocol
 
 @dataclass(frozen=True)
 class LLMFile:
-    """随问题一起交给模型读的文件（目前只有 PDF）。"""
+    """随问题一起交给模型读的文件：PDF 或图片（聊天截图）。"""
 
     filename: str
     mime_type: str

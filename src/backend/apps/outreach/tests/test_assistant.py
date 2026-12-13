@@ -1,4 +1,4 @@
-"""业务助手（M7-T1）：方法库完整、按场景挑方法、提示词拼装、worker 回答、对话只能看自己的。"""
+"""业务助手（M7-T1）：方法库完整、按场景挑方法、八大模型、提示词拼装、worker 回答、对话只能看自己的。"""
 from unittest import mock
 from uuid import uuid4
 
@@ -19,7 +19,10 @@ from .test_api import grant
 
 BASE = "/api/v1/outreach"
 ANSWER = {"conclusion": "值得开发，先从折叠椅切入。", "evidence": [{"point": "官网卖露营椅", "source": "https://shop.test"}],
-          "missing": ["采购负责人"], "next_actions": ["业务员查 LinkedIn"], "draft": "Hi Anna,", "draft_language": "en"}
+          "missing": ["采购负责人"], "next_actions": ["业务员查 LinkedIn"], "draft": "Hi Anna,", "draft_language": "en",
+          "stage": "", "explanation": ""}
+DEAL_ANSWER = {**ANSWER, "stage": "高质量跟进 · 报价后已读不回", "explanation": "先把上次报价总结一遍，再给两个选项。",
+               "draft": "Dear Ivan, ([gov.example](https://gov.example/?utm_source=openai))"}
 
 
 class FakeKB:
@@ -31,6 +34,7 @@ class FakeKB:
             KBItem(id="price", category="价格", title="内部价格", content="折叠椅 底价", updated_at=now,
                    external_use_allowed=False),
             KBItem(id="hr", category="人事", title="考勤制度", content="打卡", updated_at=now),
+            KBItem(id="terms", category="销售", title="报价MOQ交期与付款原则", content="MOQ 和付款按订单确认", updated_at=now),
         ]
 
 
@@ -43,7 +47,7 @@ class LibraryTests(SimpleTestCase):
     def test_129_methods_and_checksums(self):
         rows = library.catalog()
         self.assertEqual(len(rows), 129)
-        self.assertEqual({row["group"] for row in rows}, set(library.GROUPS))
+        self.assertEqual({row["group"] for row in rows}, set(library.GROUPS) - {"DEAL"})
         for row in rows:
             self.assertTrue(library.method(row["id"])["content"])  # 校验码不符会抛错
         for key in library.hunter_sources():
@@ -54,6 +58,31 @@ class LibraryTests(SimpleTestCase):
         with mock.patch("pathlib.Path.read_bytes", return_value=b"changed"):
             with self.assertRaises(library.LibraryError):
                 library.method(row["id"])
+
+    def test_eight_models_loaded_and_checked(self):
+        rows = library.deal_rows()
+        self.assertEqual([row["id"] for row in rows], [f"DEAL-0{n}" for n in range(1, 9)])
+        self.assertEqual(rows[4]["title"], "第五阶段 客户砍价")
+        for row in rows:
+            self.assertTrue(library.method(row["id"])["content"])  # 校验码不符会抛错
+        self.assertEqual(len(library.all_methods()), 137)
+        lines = library.deal_lines()
+        self.assertGreater(len(lines), 80)
+        self.assertTrue(any(line.startswith("- 当客户说要考虑一下：") and "I will wait for you" in line for line in lines))
+        text = library.deal_text([5, 8])
+        self.assertIn("[方法 DEAL-05：第五阶段 客户砍价]", text)
+        self.assertIn("当客户说你价格高怎么办", text)
+        self.assertNotIn("Yours Tangco", library.deal_text([7]))  # 培训老师的落款去掉
+        agent = library.deal_agent()
+        self.assertTrue(agent.startswith("你的身份是"))
+        self.assertIn("【英文回复模板】", agent)
+        self.assertNotIn("SuperGroup", agent)  # 原补充背景写的是别家公司，不用
+        self.assertNotIn("VLA", agent)  # 示例提问不带
+        with mock.patch("pathlib.Path.read_bytes", return_value=b"changed"):
+            with self.assertRaises(library.LibraryError):
+                library.method("DEAL-03")
+        with self.assertRaises(KeyError):
+            library.method("DEAL-09")
 
     def test_select_follows_routes(self):
         for scenario in SCENARIOS:
@@ -95,6 +124,48 @@ class ServiceTests(TestCase):
         self.assertIn("内部价格]（仅内部", request.user)
         self.assertIn("方便寄一款对口样品", request.system)
         self.assertNotIn("大宗师", request.user + request.system)  # 方法是我们自己的，不带培训机构署名
+
+    def test_deal_scenario_uses_eight_models_only(self, _kb):
+        message = service.ask(employee=self.employee, scenario_id="deal", question="客户说价格太高，要考虑一下，怎么回？",
+                              attachment="Customer: your price is too high, I will think about it.")
+        request, methods, kb_refs = service.build(message)
+        self.assertEqual([row["id"] for row in methods], [f"DEAL-0{n}" for n in range(1, 9)])
+        self.assertNotIn("[方法 CUST-", request.user)
+        self.assertNotIn("[方法 NEGO-", request.user)
+        self.assertIn("【八大模型工作指令", request.user)
+        self.assertIn("你的身份是", request.user)
+        self.assertIn("第五阶段：客户砍价", request.user)
+        self.assertIn("【八大模型的输出要求】", request.user)
+        self.assertIn("产品、价格、运输、交期、付款方式五项", request.user)
+        self.assertIn("报价MOQ交期与付款原则", [ref["title"] for ref in kb_refs])
+        self.assertIn("stage", request.schema["properties"])
+
+    def test_related_scenarios_add_their_stages(self, _kb):
+        for scenario_id, stages in (("inquiry", ["DEAL-01", "DEAL-02"]), ("followup", ["DEAL-03", "DEAL-06", "DEAL-08"]),
+                                    ("negotiation", ["DEAL-04", "DEAL-05", "DEAL-07"])):
+            message = service.ask(employee=self.employee, scenario_id=scenario_id, question="怎么推进", company=self.company)
+            request, methods, kb_refs = service.build(message)
+            self.assertEqual([row["id"] for row in methods][3:], stages, scenario_id)
+            self.assertEqual(len([row for row in methods if not row["id"].startswith("DEAL-")]), 3)
+            self.assertNotIn("【八大模型工作指令", request.user)
+            self.assertIn("【八大模型的输出要求】", request.user)
+        message = service.ask(employee=self.employee, scenario_id="research", question="值不值得开发", company=self.company)
+        request, methods, kb_refs = service.build(message)
+        self.assertFalse(any(row["id"].startswith("DEAL-") for row in methods))
+        self.assertNotIn("八大模型", request.user)
+        self.assertNotIn("报价MOQ交期与付款原则", [ref["title"] for ref in kb_refs])
+
+    def test_deal_answer_keeps_stage_and_explanation(self, _kb):
+        message = service.ask(employee=self.employee, scenario_id="deal", question="报价后客户已读不回")
+        self.assertTrue(service.process_next("w", llm=FakeLLMClient({service.TASK: DEAL_ANSWER})))
+        message.refresh_from_db()
+        self.assertEqual(message.result["stage"], "高质量跟进 · 报价后已读不回")
+        self.assertEqual(message.result["explanation"], "先把上次报价总结一遍，再给两个选项。")
+        self.assertEqual(message.result["draft"], "Dear Ivan,")
+        self.assertEqual(message.methods[4], {"id": "DEAL-05", "title": "第五阶段 客户砍价"})
+        follow = service.ask(employee=self.employee, scenario_id="", question="客户回了，说要降 5%", thread=message.thread)
+        request, _, _ = service.build(follow)
+        self.assertIn("答（客户阶段）：高质量跟进 · 报价后已读不回", request.user)
 
     def test_inquiry_includes_guide_and_pasted_mail(self, _kb):
         message = service.ask(employee=self.employee, scenario_id="inquiry", question="怎么回",
@@ -161,8 +232,15 @@ class ApiTests(APITestCase):
 
     def test_meta_methods_and_websites(self, _kb):
         meta = self.client.get(f"{BASE}/assistant/meta/").data["data"]
-        self.assertEqual(meta["method_total"], 129)
-        self.assertEqual(len(meta["method_groups"]), 13)
+        self.assertEqual(meta["method_total"], 137)
+        self.assertEqual(len(meta["method_groups"]), 14)
+        self.assertIn({"code": "DEAL", "name": "成交八大模型", "count": 8}, meta["method_groups"])
+        self.assertIn("deal", [item["id"] for item in meta["scenarios"]])
+        deal = self.client.get(f"{BASE}/assistant/methods/", {"group": "DEAL"}).data["data"]
+        self.assertEqual([row["id"] for row in deal], [f"DEAL-0{n}" for n in range(1, 9)])
+        stage = self.client.get(f"{BASE}/assistant/methods/DEAL-06/").data["data"]
+        self.assertEqual((stage["title"], stage["group_name"]), ("第六阶段 中断沟通", "成交八大模型"))
+        self.assertIn("I will come back to you soon", stage["content"])
         self.assertEqual(len(self.client.get(f"{BASE}/assistant/methods/", {"group": "QUOT"}).data["data"]), 10)
         detail = self.client.get(f"{BASE}/assistant/methods/CUST-03/")
         self.assertEqual(detail.status_code, 200)

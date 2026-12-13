@@ -1,0 +1,92 @@
+[
+ {
+  "id": "DEAL-01",
+  "stage": 1,
+  "title": "确认产品",
+  "subtitle": "利用我们专业帮助客户确认产品及细节",
+  "file": "stage1.txt",
+  "original": "第一阶段：确认产品（利用我们专业帮助客户确认产品及细节）.txt",
+  "characters": 4743,
+  "sha256": "96f56adb870951f61c8ec65a96f8e15ce2d8217bb050d55223c6b87a72f26f6d"
+ },
+ {
+  "id": "DEAL-02",
+  "stage": 2,
+  "title": "精准报价",
+  "subtitle": "一封邮件就能达到成交条件",
+  "file": "stage2.txt",
+  "original": "第二阶段：精准报价（一封邮件就能达到成交条件）.txt",
+  "characters": 5764,
+  "sha256": "9785a8daf7c8768ac359566cc2e6bb15c39ef44a8d12b11ca590dd42367746c3"
+ },
+ {
+  "id": "DEAL-03",
+  "stage": 3,
+  "title": "客户跟进",
+  "subtitle": "客户不回怎么办",
+  "file": "stage3.txt",
+  "original": "第三阶段：客户跟进（客户不回怎么办？）.txt",
+  "characters": 6905,
+  "sha256": "641b9e61e2e8000852a6f2de43288da3567885ed67c7f59951178ee043c1d01f"
+ },
+ {
+  "id": "DEAL-04",
+  "stage": 4,
+  "title": "客户谈判",
+  "subtitle": "客户回了怎么办",
+  "file": "stage4.txt",
+  "original": "第四阶段：客户谈判（也就是客户回了怎么办？）.txt",
+  "characters": 2557,
+  "sha256": "f3a4ed4943b79553104bb022c1d6be4de60541ec84eaa9fb5091d76e5d5f667b"
+ },
+ {
+  "id": "DEAL-05",
+  "stage": 5,
+  "title": "客户砍价",
+  "subtitle": "堵住砍价要求并给客户出方案",
+  "file": "stage5.txt",
+  "original": "第五阶段：客户砍价（如何堵住客户的砍价要求及给客户出方案）.txt",
+  "characters": 13924,
+  "sha256": "44515ab285143728ba9d8abd14d2c918be83b77b5322b167f3796085d6e44106"
+ },
+ {
+  "id": "DEAL-06",
+  "stage": 6,
+  "title": "中断沟通",
+  "subtitle": "客户说考虑一下、稍后回复",
+  "file": "stage6.txt",
+  "original": "第六阶段：中断沟通.txt",
+  "characters": 2853,
+  "sha256": "f45cbb279064539a36fd806c895d417c993f119d379378ab004ab36ef34340ee"
+ },
+ {
+  "id": "DEAL-07",
+  "stage": 7,
+  "title": "其它障碍",
+  "subtitle": "站在帮客户的角度解决成交障碍",
+  "file": "stage7.txt",
+  "original": "第七阶段：其它障碍.txt",
+  "characters": 6699,
+  "sha256": "3807033735b7118fd5b6cb919758fb2d7597cdef680078cb3c12f575d8c4a64f"
+ },
+ {
+  "id": "DEAL-08",
+  "stage": 8,
+  "title": "情感营销话术",
+  "subtitle": "最美丽的外贸经典语句",
+  "file": "stage8.txt",
+  "original": "第八阶段---情感营销话术.doc",
+  "characters": 126557,
+  "sha256": "3a7adcda0fedbe5dd1ba89fe2c763a8c030d9f53ac4f358bdaf22b5f4d87b2b3"
+ },
+ {
+  "id": "agent",
+  "stage": null,
+  "title": "外贸成交助手（智能体设置）",
+  "subtitle": "",
+  "file": "agent.txt",
+  "original": "创建智能体.txt",
+  "characters": 2409,
+  "sha256": "5cd45dec549e5348e75232019dd54efcdee86c22a5878dc972d26ec79259976c"
+ }
+]

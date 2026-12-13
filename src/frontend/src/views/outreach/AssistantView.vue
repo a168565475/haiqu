@@ -31,11 +31,15 @@ const sending = ref(false)
 const answerList = ref<HTMLElement | null>(null)
 let timer: number | undefined
 
-const form = reactive({ scenario: 'research', question: '', attachment: '', company_id: '' as string, use_web: true, showPaste: false, file: null as AssistantFileRef | null })
-const followForm = reactive({ question: '', attachment: '', use_web: false, showPaste: false, file: null as AssistantFileRef | null })
+type PendingFile = AssistantFileRef & { kind: 'pdf' | 'image'; preview: string }
+const form = reactive({ scenario: 'research', question: '', attachment: '', company_id: '' as string, use_web: true, showPaste: false, files: [] as PendingFile[] })
+const followForm = reactive({ question: '', attachment: '', use_web: false, showPaste: false, files: [] as PendingFile[] })
+const PASTE_FIRST = ['deal', 'inquiry', 'negotiation']
 
-// ── 上传文件：PDF 交给 AI 直接读；Word / Excel / 文本转成文字放进资料框 ──
+// ── 上传文件：PDF 和截图交给 AI 直接看；Word / Excel / 文本转成文字放进资料框 ──
 const ATTACHMENT_MAX = 12000
+const MAX_FILES = 6
+const IMAGE_SUFFIX: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploading = ref<'' | 'ask' | 'follow'>('')
 let fileTarget: 'ask' | 'follow' = 'ask'
@@ -47,28 +51,60 @@ function chooseFile(target: 'ask' | 'follow') {
 
 async function onFile(event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  const picked = Array.from(input.files || [])
   input.value = ''
-  if (!file) return
-  if (file.size > 10 * 1024 * 1024) { ElMessage.warning('文件不能超过 10 MB'); return }
-  const target = fileTarget === 'ask' ? form : followForm
-  uploading.value = fileTarget
+  await uploadFiles(picked, fileTarget)
+}
+
+// 截图直接粘贴（Ctrl / ⌘ + V）
+async function onPaste(event: ClipboardEvent, where: 'ask' | 'follow') {
+  const images = Array.from(event.clipboardData?.items || [])
+    .filter(item => item.kind === 'file' && item.type in IMAGE_SUFFIX)
+    .map(item => item.getAsFile())
+    .filter((file): file is File => !!file)
+  if (!images.length) return
+  event.preventDefault()
+  const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '')
+  await uploadFiles(images.map((file, index) =>
+    new File([file], `截图-${stamp}${images.length > 1 ? `-${index + 1}` : ''}.${IMAGE_SUFFIX[file.type]}`, { type: file.type })), where)
+}
+
+async function uploadFiles(picked: File[], where: 'ask' | 'follow') {
+  if (!picked.length || uploading.value) return
+  const target = where === 'ask' ? form : followForm
+  uploading.value = where
   try {
-    const result = await uploadAssistantFile(file)
-    if (result.kind === 'pdf') {
-      target.file = { id: result.id, filename: result.filename, size: result.size }
-      return
+    for (const file of picked) {
+      if (file.size > 10 * 1024 * 1024) { ElMessage.warning(`${file.name} 超过 10 MB`); continue }
+      const result = await uploadAssistantFile(file)
+      if (result.kind === 'text') {
+        const before = target.attachment.trim()
+        const joined = `${before ? `${before}\n\n` : ''}【${result.filename}】\n${result.text}`
+        target.attachment = joined.slice(0, ATTACHMENT_MAX)
+        target.showPaste = true
+        if (result.truncated || joined.length > ATTACHMENT_MAX) ElMessage.warning(`资料最多 ${ATTACHMENT_MAX} 字，后面的没放进去`)
+        continue
+      }
+      if (target.files.length >= MAX_FILES) { ElMessage.warning(`一次最多 ${MAX_FILES} 个文件`); break }
+      target.files.push({ id: result.id, filename: result.filename, size: result.size, kind: result.kind,
+                          preview: result.kind === 'image' ? URL.createObjectURL(file) : '' })
     }
-    const before = target.attachment.trim()
-    const joined = `${before ? `${before}\n\n` : ''}【${result.filename}】\n${result.text}`
-    target.attachment = joined.slice(0, ATTACHMENT_MAX)
-    target.showPaste = true
-    if (result.truncated || joined.length > ATTACHMENT_MAX) ElMessage.warning(`资料最多 ${ATTACHMENT_MAX} 字，后面的没放进去`)
   } catch (error) {
     ElMessage.error(outreachErrorMessage(error))
   } finally {
     uploading.value = ''
   }
+}
+
+function removeFile(target: { files: PendingFile[] }, id: string) {
+  const file = target.files.find(item => item.id === id)
+  if (file?.preview) URL.revokeObjectURL(file.preview)
+  target.files = target.files.filter(item => item.id !== id)
+}
+
+function clearFiles(target: { files: PendingFile[] }) {
+  for (const file of target.files) if (file.preview) URL.revokeObjectURL(file.preview)
+  target.files = []
 }
 
 function fileSize(bytes: number) {
@@ -84,7 +120,7 @@ const groupedScenarios = computed(() => (meta.value?.scenario_groups || []).map(
   group, items: (meta.value?.scenarios || []).filter(item => item.group === group),
 })))
 const busy = computed(() => (active.value?.messages || []).some(message => ['QUEUED', 'RUNNING'].includes(message.status)))
-const pasteFirst = computed(() => ['inquiry', 'negotiation'].includes(form.scenario))
+const pasteFirst = computed(() => PASTE_FIRST.includes(form.scenario))
 
 const LANG: Record<string, string> = {
   en: 'English', de: 'Deutsch', fr: 'Français', es: 'Español', it: 'Italiano', pt: 'Português', nl: 'Nederlands', pl: 'Polski',
@@ -151,7 +187,7 @@ function newThread() {
 function pickScenario(id: string) {
   form.scenario = id
   form.use_web = !!scenarioMap.value[id]?.web
-  form.showPaste = ['inquiry', 'negotiation'].includes(id)
+  form.showPaste = PASTE_FIRST.includes(id)
 }
 
 async function searchCompanies(query: string) {
@@ -166,7 +202,7 @@ async function searchCompanies(query: string) {
 }
 
 async function submit() {
-  if (!form.question.trim() && !form.attachment.trim() && !form.company_id && !form.file) {
+  if (!form.question.trim() && !form.attachment.trim() && !form.company_id && !form.files.length) {
     ElMessage.warning('请写问题、粘贴资料或选一家公司')
     return
   }
@@ -174,11 +210,11 @@ async function submit() {
   try {
     const thread = await askAssistant({
       scenario: form.scenario, question: form.question, attachment: form.attachment, company_id: form.company_id || null,
-      use_web: form.use_web && !!scenario.value?.web, file_id: form.file?.id || null,
+      use_web: form.use_web && !!scenario.value?.web, file_ids: form.files.map(file => file.id),
     })
     form.question = ''
     form.attachment = ''
-    form.file = null
+    clearFiles(form)
     active.value = thread
     router.replace({ query: { thread: thread.id } })
     await loadThreads()
@@ -191,15 +227,16 @@ async function submit() {
 }
 
 async function submitFollowUp() {
-  if (!active.value || (!followForm.question.trim() && !followForm.attachment.trim() && !followForm.file)) return
+  if (!active.value || (!followForm.question.trim() && !followForm.attachment.trim() && !followForm.files.length)) return
   sending.value = true
   try {
     active.value = await followUpAssistant(active.value.id, {
-      question: followForm.question, attachment: followForm.attachment, use_web: followForm.use_web, file_id: followForm.file?.id || null,
+      question: followForm.question, attachment: followForm.attachment, use_web: followForm.use_web,
+      file_ids: followForm.files.map(file => file.id),
     })
     followForm.question = ''
     followForm.attachment = ''
-    followForm.file = null
+    clearFiles(followForm)
     followForm.showPaste = false
     scrollToEnd()
     await loadThreads()
@@ -315,7 +352,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="outreach-page assistant-page">
-    <input ref="fileInput" type="file" accept=".pdf,.docx,.xlsx,.xls,.txt,.md,.csv" hidden @change="onFile" />
+    <input ref="fileInput" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.xls,.txt,.md,.csv" multiple hidden @change="onFile" />
     <el-empty v-if="!canView" description="当前账号无权使用业务助手" :image-size="72" />
     <template v-else>
       <header class="assistant-top">
@@ -360,7 +397,7 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <section v-if="canAsk" class="ask-card glass">
+          <section v-if="canAsk" class="ask-card glass" @paste="onPaste($event, 'ask')">
             <div class="ask-head">
               <strong>{{ scenario?.title }}</strong>
               <el-select v-model="form.company_id" filterable remote clearable :remote-method="searchCompanies" :loading="companyLoading"
@@ -381,8 +418,9 @@ onBeforeUnmount(() => {
                   {{ form.showPaste ? '收起资料' : '粘贴资料' }}
                 </el-button>
                 <el-button link type="primary" :loading="uploading === 'ask'" :disabled="!!uploading" @click="chooseFile('ask')">上传文件</el-button>
-                <span v-if="form.file" class="file-chip"><el-icon><Document /></el-icon>{{ form.file.filename }}<small>{{ fileSize(form.file.size) }}</small>
-                  <button type="button" aria-label="移除文件" @click="form.file = null"><el-icon><Close /></el-icon></button></span>
+                <span v-for="file in form.files" :key="file.id" class="file-chip">
+                  <img v-if="file.preview" :src="file.preview" alt="" class="file-thumb" /><el-icon v-else><Document /></el-icon>{{ file.filename }}<small>{{ fileSize(file.size) }}</small>
+                  <button type="button" aria-label="移除文件" @click="removeFile(form, file.id)"><el-icon><Close /></el-icon></button></span>
                 <el-switch v-if="scenario?.web" v-model="form.use_web" active-text="联网查" />
               </div>
               <el-button type="primary" :icon="Promotion" :loading="sending" @click="submit">提问</el-button>
@@ -429,7 +467,7 @@ onBeforeUnmount(() => {
 
               <div v-else class="answer glass">
                 <section class="block block--conclusion">
-                  <h3>结论</h3>
+                  <h3>结论<span v-if="message.result.stage" class="stage-pill">{{ message.result.stage }}</span></h3>
                   <p class="conclusion">{{ message.result.conclusion }}</p>
                 </section>
 
@@ -470,6 +508,11 @@ onBeforeUnmount(() => {
                   <pre class="draft">{{ message.result.draft }}</pre>
                 </section>
 
+                <section v-if="message.result.explanation" class="block">
+                  <h3>中文拆解</h3>
+                  <p class="conclusion">{{ message.result.explanation }}</p>
+                </section>
+
                 <footer class="refs">
                   <div v-if="message.methods.length" class="ref-row">
                     <span class="ref-label">方法</span>
@@ -490,7 +533,7 @@ onBeforeUnmount(() => {
             </article>
           </div>
 
-          <section v-if="canAsk" class="follow glass">
+          <section v-if="canAsk" class="follow glass" @paste="onPaste($event, 'follow')">
             <el-input v-if="followForm.showPaste" v-model="followForm.attachment" type="textarea" :rows="4" maxlength="12000"
                       placeholder="客户来信 / 资料" />
             <el-input v-model="followForm.question" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" maxlength="4000"
@@ -501,8 +544,9 @@ onBeforeUnmount(() => {
                   {{ followForm.showPaste ? '收起资料' : '粘贴资料' }}
                 </el-button>
                 <el-button link type="primary" :loading="uploading === 'follow'" :disabled="!!uploading" @click="chooseFile('follow')">上传文件</el-button>
-                <span v-if="followForm.file" class="file-chip"><el-icon><Document /></el-icon>{{ followForm.file.filename }}<small>{{ fileSize(followForm.file.size) }}</small>
-                  <button type="button" aria-label="移除文件" @click="followForm.file = null"><el-icon><Close /></el-icon></button></span>
+                <span v-for="file in followForm.files" :key="file.id" class="file-chip">
+                  <img v-if="file.preview" :src="file.preview" alt="" class="file-thumb" /><el-icon v-else><Document /></el-icon>{{ file.filename }}<small>{{ fileSize(file.size) }}</small>
+                  <button type="button" aria-label="移除文件" @click="removeFile(followForm, file.id)"><el-icon><Close /></el-icon></button></span>
                 <el-switch v-if="activeScenario?.web" v-model="followForm.use_web" active-text="联网查" />
               </div>
               <el-button type="primary" :icon="Promotion" :loading="sending" :disabled="busy" @click="submitFollowUp">发送</el-button>
@@ -793,4 +837,7 @@ a.source { color: var(--erp-color-brand); }
   button { display: inline-flex; border: 0; padding: 2px; background: none; color: var(--erp-color-text-muted); cursor: pointer; border-radius: 50%; }
   button:hover { color: var(--erp-color-text-primary); background: color-mix(in srgb, var(--erp-color-text-muted) 16%, transparent); } }
 .file-chip--sent { margin: 4px 6px 0 0; padding-right: 8px; }
+.file-thumb { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; flex: none; }
+.stage-pill { margin-left: 10px; padding: 1px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; vertical-align: 2px;
+  background: color-mix(in srgb, var(--erp-color-brand) 14%, transparent); color: var(--erp-color-text-primary); }
 </style>

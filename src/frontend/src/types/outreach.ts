@@ -856,6 +856,8 @@ export interface AssistantResult {
   next_actions: string[]
   draft: string
   draft_language: string
+  stage: string
+  explanation: string
 }
 
 export interface AssistantMessage {
@@ -884,7 +886,7 @@ export interface AssistantFileRef {
 }
 
 export type AssistantUpload =
-  | ({ kind: 'pdf' } & AssistantFileRef)
+  | ({ kind: 'pdf' | 'image' } & AssistantFileRef)
   | { kind: 'text'; filename: string; text: string; characters: number; truncated: boolean }
 
 export interface AssistantThread {
@@ -909,6 +911,7 @@ export interface AssistantAsk {
   company_id?: string | null
   use_web?: boolean
   file_id?: string | null
+  file_ids?: string[]
 }
 
 // ── 今日工作台（M7-T2） ──

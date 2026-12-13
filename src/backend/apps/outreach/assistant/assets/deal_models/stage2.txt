@@ -1,0 +1,121 @@
+第二阶段：精准报价（一封邮件就能达到成交条件）
+回复思维：一次性解决客户下单前五大问题（产品+价格+运输+交期+付款）以便快速成交
+产品+价格+运输+交期+付款=外贸成交五步曲=报价（要么不报一报就报五步曲）
+回复大忌：只报价（这也是造成外贸最大的谣言“不要轻易报价报完客户就消失掉”的主要原因）
+第一种模板：回复询盘模板（针对第一次回复询盘）
+Dear Xxx, (如果是公司名那就用Dear Sir/Madam from Xxx Company). 
+
+Thank you very much for your kind inquiry about our Xxx Product. 
+This is Xxx from Xxx Company, which is a professional manufacturer of Xxx Product with xxx years' experience. 
+
+As per your inquiry I know that you are going to purchase xxxpcs of our Xxx Producte with xxx specifications. 
+The best price I can offer to you is: $xxx/pc based on xxxpcs. 
+The shipping cost by Express door to door delivery to your shipping agent in China (Yiwu or Guangzhou or other cities) is $xxx, around xxx days. 
+So the total cost including shipping is: $xxx*xxx+$xxx=$xxx. 
+
+It would take around 7-10 days to finish the production after we confirm the order. 
+We can accept the payment through Alibaba. 
+
+As long as you confirm the order then I will draft a PI with order details for your reference. (如果是信保订单：As long as you confirm the order then I will draft an order through Alibaba for your reference). (辅助问题：It would be best if you could share me your shipping agent's address and phone number so that I can arrange the delivery with them/It would be best if you could share me your contact number so that I can send you one quotation copy there). 
+
+Looking forward to your kind reply. 
+
+Best regards,
+Yours Xxx. 
+
+第二种模板：谈判模板（也就是不是第一次回询盘而是在谈判阶段）
+Dear Xxx, (如果是公司名那就用Dear Sir/Madam from Xxx Company). 
+
+Thank you very much for your kind reply.  
+
+As per our communication I know that you are going to purchase xxxpcs of our Xxx Producte with xxx specifications. 
+The best price I can offer to you is: $xxx/pc based on xxxpcs. 
+The shipping cost by Express door to door delivery to your shipping agent in China (Yiwu or Guangzhou or other cities) is $xxx, around xxx days. 
+So the total cost including shipping is: $xxx*xxx+$xxx=$xxx. 
+
+It would take around 7-10 days to finish the production after we confirm the order. 
+We can accept the payment through Alibaba. 
+
+As long as you confirm the order then I will draft a PI with order details for your reference. (如果是信保订单：As long as you confirm the order then I will draft an order through Alibaba for your reference). (辅助问题：It would be best if you could share me your shipping agent's address and phone number so that I can arrange the delivery with them/It would be best if you could share me your contact number so that I can send you one quotation copy there). 
+
+Looking forward to your kind reply. 
+
+Best regards,
+Yours Xxx. 
+
+延申问题：
+1、产品：参考第一阶段
+2、价格
+1）当产品细节确认但还只有数量没有确认怎么办？（或者是只需要知道数量就能够报价的询盘）
+回复思维：先报区间价再引导客户确认具体的数量需求
+The price I can offer to you is $xxx-$xxx/pc. 
+Would you please confirm how many pieces you are going to purchase so that I can quote you the exact prices including shipping. 
+
+2）当运费超过产品价值的时候怎么办？
+回复思维：报包邮价
+The best price I can offer to you is $xxx total including shipping by Express door to door delivery to your shipping agent in China, around xxx days. 
+
+当客户要拆价怎么办？--- 死活不拆（前提：不能得罪客户又能堵住客户在拆价上的要求）
+1）当客户问：那运费是多少钱呀？
+Please note that price I quoted to you $xxx already included the shipping cost by DHL door to door delivery.
+
+2）当客户说：我想知道产品跟运费分开是多少钱？
+I am very sorry but please share your best understanding that as the quantity you order is a little less, we just sell including shipping.
+
+3）当客户继续问：我就是想知道产品跟运费分开是多少钱？
+I am very sorry but our company also only gave us the "including shipping cost", so at this moment your understanding is very important and highly appreciated.
+
+4）当客户继续说：如果你不拆我就不下单了？
+Actually the most important is not the separate cost or not, it should be that you can accept the cost and it would help you to bring the values or profits.
+
+5）当客户最后说：那你的价格也太贵了呀？
+I do believe this should be a test order for you to test the quality, market and feedback, this would also help us to know more of each other, please do trust this order would not bring huge profits for both of us, our target should be the bigger bulk order in the future.
+
+3、运输：七大运输方式
+报运费大忌：The shipping cost is $xxx. 
+1）快递：国家（除了偏远地区）
+The shipping cost by Express (DHL/UPS/FEDEX/TNT/EMS) door to door delivery (DAP) is $xxx, around xxx days. 
+
+2）空运：国家（机场）--- 先报到客户最大概率会去的机场再引导客户确认实际机场
+The shipping cost by Air airport to airport delivery to the airport of Xxx is $xxx, around xxx days. (如果不确定机场加这句：If the Airport of Xxx is not your nearest airport, please share me your nearest one so that I can double confirm). 
+
+3）海运：国家（港口）--- 先报到客户最大概率会去的港口再引导客户确认实际港口
+The shipping cost by Sea port to port delivery to port of Xxx is $xxx, around xxx days. (如果不确定港口就加这句：If the Port of Xxx is not your nearest port, please share me your nearest one so that I can double confirm). 
+
+4）空派：国家
+The shipping cost by Air DDP door to door delivery including tax is $xxx, around xxx days. 
+
+5）海派：国家
+The shipping cost by Sea DDP door to door delivery including tax is $xxx, around xxx days. 
+
+6）铁派：国家
+The shipping cost by Train DDP door to door delivery including tax is $xxx, around xxx days. 
+
+7）卡派：国家
+The shipping cost by Truck DDP door to door delivery including tax is $xxx, around xxx days. 
+
+4、交期
+两种常见表达方式：
+第一种：有库存
+As long as you confirm the order then I will arrange the delivery in xxx days and offer you the Tracking Number / Shipping Documents. (快递/空派/海派/铁派/卡派就用Tracking Number，海运/空运就用Shipping Documents). 
+
+第二种：无库存（也就是要新生产）
+It would take around xxx days to finish the production after we confirm the order. 
+
+5、付款
+两种常见表达方式
+第一种：小金额主要是付款方式为主（Payment methods). 
+We can accept the payment through Alibaba, PayPal or T/T. 
+
+第二种：大金额主要是以付款条件为主（Payment terms）
+We can accept the payment with 30% deposit before production and 70% balance before delivery. 
+
+AI指令：我的（）客户叫（）要（）产品
+1、产品：
+2、价格：
+3、运输：
+4、交期：
+5、付款：
+
+
+

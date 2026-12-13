@@ -1,4 +1,4 @@
-"""业务助手上传文件：Word / Excel / CSV 转文字；PDF 存下，提问时交给模型；追问时接着带上。"""
+"""业务助手上传文件：Word / Excel / CSV 转文字；PDF 和聊天截图存下，提问时交给模型；追问时接着带上。"""
 import io
 import json
 import zipfile
@@ -21,6 +21,8 @@ from .test_assistant import ANSWER, FakeKB, employee
 
 BASE = "/api/v1/outreach"
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+JPG = b"\xff\xd8\xff\xe0" + b"\x00" * 24
 
 
 def docx_bytes():
@@ -66,6 +68,35 @@ class ReadTests(SimpleTestCase):
                 files.read_text(name, data)
         with self.assertRaises(files.FileReadError):
             files.check_pdf(b"hello")
+
+    def test_images_checked_by_content(self):
+        self.assertEqual(files.check_upload("chat.png", PNG), "image")
+        self.assertEqual(files.check_upload("chat.JPG", JPG), "image")
+        self.assertEqual(files.check_upload("r.pdf", PDF), "pdf")
+        with self.assertRaises(files.FileReadError):
+            files.check_upload("chat.png", JPG)
+        with self.assertRaises(files.FileReadError):
+            files.check_upload("chat.webp", PNG)
+        with self.assertRaises(files.FileReadError):
+            files.read_text("chat.png", PNG)
+        self.assertEqual(files.mime_type("a.jpeg"), "image/jpeg")
+
+    def test_openai_sends_images_as_image_parts(self):
+        from apps.ai_gateway.llm.openai import _input_part
+
+        http = FakeHTTP(ok_body({"name": "A", "brand": "B"}))
+        schema = {"type": "object", "properties": {"name": {"type": "string"}, "brand": {"type": "string"}},
+                  "required": ["name", "brand"], "additionalProperties": False}
+        request = LLMRequest(task="t", system="sys", user="usr", schema=schema, prompt_version="v",
+                             files=(LLMFile("chat.png", "image/png", PNG), LLMFile("r.pdf", "application/pdf", PDF)))
+        with patch("urllib.request.urlopen", http):
+            openai_client().complete_json(request)
+        content = json.loads(http.requests[0][0].data)["messages"][1]["content"]
+        self.assertEqual(content[1]["type"], "image_url")
+        self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/png;base64,iVBORw0KGgo"))
+        self.assertEqual(content[2]["type"], "file")
+        self.assertEqual(_input_part(LLMFile("c.jpg", "image/jpeg", JPG))["type"], "input_image")
+        self.assertEqual(_input_part(LLMFile("r.pdf", "application/pdf", PDF))["type"], "input_file")
 
     def test_openai_sends_pdf_as_file_part(self):
         http = FakeHTTP(ok_body({"name": "A", "brand": "B"}))
@@ -128,3 +159,34 @@ class UploadApiTests(APITestCase):
         self.client.post(f"{BASE}/assistant/{thread['id']}/follow_up/", {"question": "审核有效期到哪天？"}, format="json")
         service.process_next("w", llm=fake)
         self.assertEqual(len(seen[1].files), 1)
+
+    def test_several_screenshots_in_one_question(self, _kb):
+        ids = []
+        for name, data in (("chat-1.png", PNG), ("chat-2.jpg", JPG), ("报价单.pdf", PDF)):
+            response = self.upload(name, data)
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertEqual(response.data["data"]["kind"], "pdf" if name.endswith(".pdf") else "image")
+            ids.append(response.data["data"]["id"])
+        self.assertEqual(self.upload("fake.png", b"hello").status_code, 400)
+        created = self.client.post(f"{BASE}/assistant/", {"scenario": "deal", "question": "客户已读不回", "file_ids": ids},
+                                   format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        thread = created.data["data"]
+        self.assertEqual([f["filename"] for f in thread["messages"][0]["files"]], ["chat-1.png", "chat-2.jpg", "报价单.pdf"])
+        seen = []
+        fake = FakeLLMClient({service.TASK: lambda request: seen.append(request) or ANSWER})
+        service.process_next("w", llm=fake)
+        self.assertEqual([(f.filename, f.mime_type) for f in seen[0].files],
+                         [("chat-1.png", "image/png"), ("chat-2.jpg", "image/jpeg"), ("报价单.pdf", "application/pdf")])
+        self.assertIn("【业务员上传的文件】chat-1.png、chat-2.jpg、报价单.pdf", seen[0].user)
+        # 追问不带新图：接着看上一次那几张；带了新图就只看新的
+        self.client.post(f"{BASE}/assistant/{thread['id']}/follow_up/", {"question": "客户又说太贵"}, format="json")
+        service.process_next("w", llm=fake)
+        self.assertEqual(len(seen[1].files), 3)
+        new_id = self.upload("chat-3.png", PNG).data["data"]["id"]
+        self.client.post(f"{BASE}/assistant/{thread['id']}/follow_up/", {"question": "这是新的", "file_ids": [new_id]}, format="json")
+        service.process_next("w", llm=fake)
+        self.assertEqual([f.filename for f in seen[2].files], ["chat-3.png"])
+        # 一次最多 6 个
+        many = [self.upload(f"c{i}.png", PNG).data["data"]["id"] for i in range(7)]
+        self.assertEqual(self.client.post(f"{BASE}/assistant/", {"scenario": "deal", "file_ids": many}, format="json").status_code, 400)

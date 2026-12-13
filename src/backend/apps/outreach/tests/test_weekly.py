@@ -82,11 +82,12 @@ class WeeklyTests(Fixture, TestCase):
         grant(self.user, "outreach.view_leadcompany")
         client = APIClient()
         client.force_login(self.user)
-        data = client.get(f"{BASE}/weekly-reports/").data["data"]
-        self.assertEqual((data["report"], data["can_generate"]), (None, False))
+        self.assertEqual(client.get(f"{BASE}/weekly-reports/").status_code, 403)  # 简报只给管理员
         self.assertEqual(client.post(f"{BASE}/weekly-reports/generate/", {"week": "2026-12-07"}, format="json").status_code, 403)
         grant(self.user, "outreach.review_all_sequences")
         client.force_login(self.user)
+        data = client.get(f"{BASE}/weekly-reports/").data["data"]
+        self.assertEqual((data["report"], data["can_generate"]), (None, True))
         self.assertEqual(client.post(f"{BASE}/weekly-reports/generate/", {"week": "2026-12-08"}, format="json").status_code, 400)
         response = client.post(f"{BASE}/weekly-reports/generate/", {"week": "2026-12-07"}, format="json")
         self.assertEqual(response.status_code, 200, response.data)

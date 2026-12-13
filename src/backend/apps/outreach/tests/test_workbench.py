@@ -8,7 +8,7 @@ from rest_framework.test import APIClient, APITestCase
 from apps.mailer.models import InboundCategory, InboundMessage, Mailbox, OutboundMessage, OutboundStatus, SecurityMode
 from apps.organizations.models import Employee
 from apps.outreach import workbench
-from apps.outreach.models import (InboundLink, LeadCompany, LeadContact, LeadGrade, ReplyLabel, Sequence, SequenceStatus)
+from apps.outreach.models import (Draft, InboundLink, LeadCompany, LeadContact, LeadGrade, ReplyLabel, Sequence, SequenceStatus)
 
 from .test_api import grant
 
@@ -66,10 +66,46 @@ class WorkbenchTests(APITestCase):
         data = self.client.get(f"{BASE}/workbench/").data["data"]
         self.assertEqual(data["scope"], "mine")
         names = {row["name"] for row in self.client.get(f"{BASE}/companies/", {"grade": "A,B", "developed": "false"}).data["data"]}
-        self.assertEqual(names, {"Mine A", "Mine B", "Other A"})
+        self.assertEqual(names, {"Mine A", "Mine B"})  # 别人的公司看不到
         rows = self.client.get(f"{BASE}/inbound/", {"ai_label": "INTERESTED,QUESTION"}).data["data"]
         self.assertEqual(len(rows), 1)  # 只看自己的
         other_user, _ = person("无权")
         client = APIClient()
         client.force_login(other_user)
         self.assertEqual(client.get(f"{BASE}/workbench/").status_code, 403)
+
+
+class LetterStageTests(APITestCase):
+    """线索公司列表的开发信进度：生成失败 → 已生成 → 已发送 → 已收到回复。"""
+
+    def test_stages(self):
+        user, me = person("小王")
+        grant(user, "outreach.view_leadcompany")
+        self.client.force_login(user)
+        company = LeadCompany.objects.create(name="Stage GmbH", owner_employee=me)
+        LeadCompany.objects.create(name="Untouched", owner_employee=me)
+        contact = LeadContact.objects.create(company=company, email="a@stage.test", generate_status="FAILED",
+                                             generate_error="还没有启用的开发信模板")
+
+        def stage(**query):
+            rows = self.client.get(f"{BASE}/companies/", query).data["data"]
+            return {r["name"]: (r["letter_stage"], r["letter_stage_label"], r["letter_error"]) for r in rows}
+
+        self.assertEqual(stage()["Stage GmbH"], ("FAILED", "生成失败", "还没有启用的开发信模板"))
+        self.assertEqual(stage()["Untouched"][:2], ("", ""))
+        sequence = Sequence.objects.create(contact=contact, owner_employee=me, to_email=contact.email,
+                                           status=SequenceStatus.PENDING_REVIEW)
+        self.assertEqual(stage()["Stage GmbH"][:2], ("GENERATED", "已生成开发信"))
+        box = Mailbox.objects.create(email_address="me2@hitree.test", display_name="Me", username="", smtp_host="mailpit",
+                                     smtp_port=1025, smtp_security=SecurityMode.NONE, is_active=True)
+        sent = OutboundMessage.objects.create(mailbox=box, idempotency_key=uuid4().hex, from_address=box.email_address,
+                                              to_address=contact.email, subject="Hi", status=OutboundStatus.SENT,
+                                              sent_at=timezone.now())
+        Draft.objects.create(sequence=sequence, step_number=1, subject="Hi", body="Hello", outbound_message=sent)
+        self.assertEqual(stage()["Stage GmbH"][:2], ("SENT", "已发送开发信"))
+        mail = InboundMessage.objects.create(mailbox=box, message_id=uuid4().hex, from_address=contact.email,
+                                             subject="Re: Hi", received_at=timezone.now(), category=InboundCategory.REPLY)
+        InboundLink.objects.create(inbound=mail, owner_employee=me, company=company)
+        self.assertEqual(stage()["Stage GmbH"][:2], ("REPLIED", "已收到回复"))
+        self.assertEqual(list(stage(letter_stage="REPLIED")), ["Stage GmbH"])
+        self.assertEqual(list(stage(letter_stage="NONE")), ["Untouched"])

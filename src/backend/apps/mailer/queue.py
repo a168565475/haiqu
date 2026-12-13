@@ -52,14 +52,15 @@ def text_to_html(text: str) -> str:
 def enqueue_message(*, mailbox: Mailbox, to_address: str, subject: str, text_body: str, html_body: str = "",
                     idempotency_key: str, reply_to: str = "", recipient_country: str = "",
                     scheduled_at: datetime | None = None, source_system: str = "", external_id: str = "",
-                    is_reply: bool = False, in_reply_to: str = "", references: str = "") -> OutboundMessage:
+                    is_reply: bool = False, in_reply_to: str = "", references: str = "",
+                    language_code: str = "") -> OutboundMessage:
     """排一封信。同一幂等键重复调用只会得到同一封信。"""
     message, _ = OutboundMessage.objects.get_or_create(
         idempotency_key=idempotency_key,
         defaults={
             "mailbox": mailbox, "from_address": mailbox.email_address, "from_name": mailbox.display_name,
             "reply_to": reply_to, "to_address": to_address, "recipient_country": (recipient_country or "").upper(),
-            "subject": subject, "text_body": text_body, "html_body": html_body,
+            "subject": subject, "text_body": text_body, "html_body": html_body, "language_code": language_code[:10],
             "status": OutboundStatus.QUEUED, "scheduled_at": scheduled_at,
             "source_system": source_system, "external_id": external_id,
             "is_reply": is_reply, "in_reply_to": in_reply_to[:300], "references": references,
@@ -183,6 +184,35 @@ def _start_sending(message: OutboundMessage, owner_id: UUID, now: datetime) -> O
     return message
 
 
+# 退订那行跟着信的语言：（纯文本一行，HTML 里的「点这里退订」前后两段）
+UNSUBSCRIBE_LINES = {
+    "en": ("If you would rather not hear from us again, unsubscribe here: {url}",
+           "If you would rather not hear from us again, ", "unsubscribe here", "."),
+    "de": ("Wenn Sie keine weiteren Nachrichten von uns wünschen, können Sie sich hier abmelden: {url}",
+           "Wenn Sie keine weiteren Nachrichten von uns wünschen, können Sie sich ", "hier abmelden", "."),
+    "fr": ("Si vous ne souhaitez plus recevoir nos messages, désinscrivez-vous ici : {url}",
+           "Si vous ne souhaitez plus recevoir nos messages, ", "désinscrivez-vous ici", "."),
+    "es": ("Si prefiere no recibir más mensajes nuestros, puede darse de baja aquí: {url}",
+           "Si prefiere no recibir más mensajes nuestros, puede ", "darse de baja aquí", "."),
+    "it": ("Se preferisce non ricevere altri messaggi da noi, può annullare l'iscrizione qui: {url}",
+           "Se preferisce non ricevere altri messaggi da noi, può ", "annullare l'iscrizione qui", "."),
+    "pt": ("Se preferir não receber mais mensagens nossas, cancele a inscrição aqui: {url}",
+           "Se preferir não receber mais mensagens nossas, ", "cancele a inscrição aqui", "."),
+    "nl": ("Wilt u geen berichten meer van ons ontvangen? Meld u hier af: {url}",
+           "Wilt u geen berichten meer van ons ontvangen? ", "Meld u hier af", "."),
+    "pl": ("Jeśli nie chce Pan/Pani otrzymywać od nas wiadomości, można wypisać się tutaj: {url}",
+           "Jeśli nie chce Pan/Pani otrzymywać od nas wiadomości, można ", "wypisać się tutaj", "."),
+    "ru": ("Если вы не хотите больше получать наши письма, отпишитесь здесь: {url}",
+           "Если вы не хотите больше получать наши письма, ", "отпишитесь здесь", "."),
+    "ja": ("今後のご案内が不要な場合は、こちらから配信停止できます：{url}",
+           "今後のご案内が不要な場合は、", "こちらから配信停止", "できます。"),
+}
+
+
+def unsubscribe_lines(language: str):
+    return UNSUBSCRIBE_LINES.get((language or "en").split("-")[0].lower(), UNSUBSCRIBE_LINES["en"])
+
+
 def build_email(message: OutboundMessage, track_opens: bool = False) -> OutboundEmail:
     if message.is_reply:  # 一对一回信：原样发，带上对方来信的编号，邮件客户端会接在同一个对话里
         headers = {"Reply-To": message.reply_to} if message.reply_to else {}
@@ -193,12 +223,13 @@ def build_email(message: OutboundMessage, track_opens: bool = False) -> Outbound
         )
     url = unsubscribe_url(message)
     body = (message.text_body or "").rstrip()
-    text = body + f"\n\n--\nIf you would rather not hear from us again, unsubscribe here: {url}\n"
+    plain, before, link, after = unsubscribe_lines(message.language_code)
+    text = body + "\n\n--\n" + plain.format(url=url) + "\n"
     html = message.html_body
     if track_opens:
         html = (html or text_to_html(body)) + f'<img src="{open_pixel_url(message)}" width="1" height="1" alt="" style="display:block;border:0">'
     if html:
-        html += f'<p style="font-size:12px;color:#888">If you would rather not hear from us again, <a href="{url}">unsubscribe here</a>.</p>'
+        html += f'<p style="font-size:12px;color:#888">{before}<a href="{url}">{link}</a>{after}</p>'
     headers = {"List-Unsubscribe": f"<{url}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
     if message.reply_to:
         headers["Reply-To"] = message.reply_to

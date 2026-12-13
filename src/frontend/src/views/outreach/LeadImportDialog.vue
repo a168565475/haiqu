@@ -36,7 +36,7 @@ const groups = computed(() => {
   if (groupFilter.value === 'ALL') return all
   return all.filter(group => group.match_kind === groupFilter.value)
 })
-const matchLabel: Record<string, string> = { NEW: '新公司', DOMAIN: '已有（域名相同）', SUSPECT: '疑似重复' }
+const matchLabel: Record<string, string> = { NEW: '新公司', DOMAIN: '已有（域名相同）', SUSPECT: '疑似重复', TAKEN: '已有，归其他人负责' }
 const columnOptions = computed(() => (batch.value?.headers ?? []).map((label, index) => ({ value: index, label: label || `第 ${index + 1} 列` })))
 
 function pickFile(uploadFile: { raw?: File }) {

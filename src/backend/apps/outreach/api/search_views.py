@@ -16,7 +16,7 @@ from rest_framework.response import Response
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.organizations.models import Employee, EmployeeStatus
 
-from .. import finders, search
+from .. import finders, search, visibility
 from ..countries import country_code
 from ..models import (
     ChannelKind, LeadGrade, SearchCandidate, SearchChannel, SearchRun, SearchRunStatus, SearchSettings,
@@ -185,6 +185,14 @@ class SearchCandidateSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "website", "domain", "country_code", "company_type", "products", "public_email", "reason",
                   "result", "result_label", "company_id", "company_grade"]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        visible = self.context.get("visible_company_ids")
+        if visible is not None and instance.company_id and instance.company_id not in visible:
+            # 别人负责的公司：只说已有，不给链接和分级
+            data.update(company_id=None, company_grade="", result_label="已有，归其他人负责")
+        return data
+
     def get_company_grade(self, obj) -> str:
         return obj.company.get_grade_display() if obj.company_id and obj.company.grade else ""
 
@@ -237,7 +245,7 @@ class SearchViewSet(viewsets.GenericViewSet):
 
     def _page(self):
         config = SearchSettings.load()
-        runs = SearchRun.objects.select_related("requested_by_employee")[:50]
+        runs = visibility.search_runs(SearchRun.objects.select_related("requested_by_employee"), self.request)[:50]
         data = {
             "settings": SearchSettingsSerializer(config).data,
             "channels": SearchChannelSerializer(self._channels(), many=True).data,
@@ -364,6 +372,9 @@ class SearchViewSet(viewsets.GenericViewSet):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         self._check_queue(request)
+        seed_ids = visibility.visible_company_ids(request, data["seed_ids"])
+        if len(seed_ids) != len(set(data["seed_ids"])):
+            raise NotFound("没有这家公司。")
         run = search.queue_lookalike(seed_ids=data["seed_ids"], market=data.get("market", ""),
                                      dimensions=data.get("dimensions"), employee=request.employee)
         return Response({"data": SearchRunSerializer(run).data}, status=status.HTTP_201_CREATED)
@@ -371,10 +382,11 @@ class SearchViewSet(viewsets.GenericViewSet):
     @extend_schema(responses={(200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"): bytes})
     @action(detail=False, methods=["get"], url_path=r"runs/(?P<run_id>[0-9a-fA-F-]{36})/download")
     def download_run(self, request, run_id=None):
-        run = SearchRun.objects.filter(pk=run_id).first()
+        run = visibility.search_runs(SearchRun.objects.filter(pk=run_id), request).first()
         if run is None:
             raise NotFound()
-        response = HttpResponse(search.export_run(run),
+        visible = visibility.visible_company_ids(request, run.candidates.values_list("company_id", flat=True))
+        response = HttpResponse(search.export_run(run, visible_company_ids=visible),
                                 content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         name = f"搜索结果 {search.run_title(run)} {run.created_at:%Y-%m-%d}.xlsx"[:150]
         response["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(name)}"
@@ -382,8 +394,9 @@ class SearchViewSet(viewsets.GenericViewSet):
 
     @action(detail=False, methods=["get"], url_path=r"runs/(?P<run_id>[0-9a-fA-F-]{36})")
     def retrieve_run(self, request, run_id=None):
-        run = SearchRun.objects.select_related("requested_by_employee").prefetch_related("candidates__company") \
-            .filter(pk=run_id).first()
+        run = visibility.search_runs(SearchRun.objects.select_related("requested_by_employee")
+                                     .prefetch_related("candidates__company").filter(pk=run_id), request).first()
         if run is None:
             raise NotFound()
-        return Response({"data": SearchRunDetailSerializer(run).data})
+        visible = visibility.visible_company_ids(request, [c.company_id for c in run.candidates.all()])
+        return Response({"data": SearchRunDetailSerializer(run, context={"visible_company_ids": visible}).data})

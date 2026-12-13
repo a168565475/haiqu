@@ -92,6 +92,7 @@ class OutboundMessage(TimeStampedModel):
     to_address = models.CharField(max_length=254, db_index=True)
     # 收件人所在国家（ISO 两位代码），用于按对方工作时间发送；未知时用发信设置里的默认时区。
     recipient_country = models.CharField(max_length=2, blank=True)
+    language_code = models.CharField(max_length=10, blank=True)  # 信是什么语言写的；退订那行跟着用这个语言
     # 一键退订链接里的令牌；不可猜测，不暴露邮件 ID。
     unsubscribe_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     subject = models.CharField(max_length=250)

@@ -49,6 +49,9 @@ export interface LeadCompany {
   import_batch_id: string | null
   import_file_name: string
   source_channel_name: string
+  letter_stage: '' | 'GENERATING' | 'FAILED' | 'GENERATED' | 'SENT' | 'REPLIED'
+  letter_stage_label: string
+  letter_error: string | null
 }
 
 export interface VerifyPage {
@@ -112,6 +115,7 @@ export interface LeadCompanyOptions {
   grades: OutreachChoice[]
   statuses: OutreachChoice[]
   verify_statuses: OutreachChoice[]
+  letter_stages: OutreachChoice[]
   owners: OutreachChoice[]
   source_channels: OutreachChoice[]
   contact_finders: { code: string; name: string }[]
@@ -522,6 +526,8 @@ export interface SequenceDraft {
   emphasis: string[]
   subject_zh: string
   body_zh: string
+  subject_local: string
+  body_local: string
   review_status: string
   scheduled_at: string | null
   message_id: string | null
@@ -544,6 +550,7 @@ export interface SequenceGeneration {
   template_version: string
   language: string
   edited_by_reviewer: string[]
+  edited_letters?: number[]
 }
 
 export interface SequenceResearch {
@@ -565,6 +572,9 @@ export interface SequenceEvidence {
 }
 
 export interface SequenceDetail extends SequenceSummary {
+  local_language: string
+  local_language_label: string
+  send_english: boolean
   drafts: SequenceDraft[]
   generation: SequenceGeneration
   research: SequenceResearch | null
@@ -608,7 +618,7 @@ export interface ImportGroup {
   domain: string
   country_code: string
   row_indexes: number[]
-  match_kind: 'NEW' | 'DOMAIN' | 'SUSPECT'
+  match_kind: 'NEW' | 'DOMAIN' | 'SUSPECT' | 'TAKEN'
   match_company_id: string | null
   match_company_name: string
   decision: string

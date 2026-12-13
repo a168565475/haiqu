@@ -10,10 +10,12 @@ from rest_framework.exceptions import ValidationError
 from apps.mailer import queue as send_queue
 
 from . import sequences
-from .models import EmailStatus, LeadContact, LeadGrade, Sequence, VerifyStatus
+from .models import EmailStatus, LeadContact, LeadGrade, LetterStage, Sequence, VerifyStatus
 
 logger = logging.getLogger(__name__)
 STUCK_AFTER = timedelta(minutes=10)
+# 已经生成过开发信的公司，批量再选也不再生成。
+DONE_STAGES = (LetterStage.GENERATED, LetterStage.SENT, LetterStage.REPLIED)
 
 
 def eligible_contacts(company_ids):

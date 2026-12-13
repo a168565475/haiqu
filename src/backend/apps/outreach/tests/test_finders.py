@@ -45,6 +45,7 @@ class FinderTests(TestCase):
         self.company = LeadCompany.objects.create(name="Reimo", website_url="https://www.reimo.com/")
         user = get_user_model().objects.create_user(username="finder")
         self.employee = Employee.objects.create(user=user, employee_code="FINDER", display_name="业务员")
+        LeadCompany.objects.filter(pk=self.company.pk).update(owner_employee=self.employee)
         grant(user, "outreach.view_leadcompany", "outreach.change_leadcompany")
         self.client = APIClient()
         self.client.force_login(user)
@@ -137,7 +138,7 @@ class FinderTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("Hunter.io", str(response.data))
         self.ready_hunter()
-        bare = LeadCompany.objects.create(name="No Site")
+        bare = LeadCompany.objects.create(name="No Site", owner_employee=self.employee)
         self.assertIn("官网", str(self.client.post(f"{BASE}/companies/{bare.pk}/find-contacts/", {}, format="json").data))
 
     def test_snov_flow(self):

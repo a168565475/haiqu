@@ -386,8 +386,10 @@ EXPORT_HEADERS = ["公司", "官网", "国家", "企业类型", "主营产品", 
                   "联系人", "职位", "联系人邮箱", "邮箱状态", "领英", "搜到的理由"]
 
 
-def export_run(run: SearchRun) -> bytes:
-    """搜索结果下载成 Excel：一家公司一行，有几个联系人就多几行（公司信息只写在第一行）。"""
+def export_run(run: SearchRun, visible_company_ids=None) -> bytes:
+    """搜索结果下载成 Excel：一家公司一行，有几个联系人就多几行（公司信息只写在第一行）。
+
+    visible_company_ids：下载人能看的公司；别人负责的公司只写搜到的信息，不带联系人和分级。"""
     import io
 
     from openpyxl import Workbook
@@ -406,9 +408,13 @@ def export_run(run: SearchRun) -> bytes:
         contacts.setdefault(contact.company_id, []).append(contact)
     for candidate in candidates:
         company = candidate.company
+        hidden = company is not None and visible_company_ids is not None and company.pk not in visible_company_ids
+        if hidden:
+            company = None
         base = [candidate.name, candidate.website, candidate.country_code,
-                company.get_company_type_display() if company else candidate.get_company_type_display(),
-                "、".join(candidate.products), candidate.get_result_display(),
+                company.get_company_type_display() if company
+                else (CompanyType(candidate.company_type).label if candidate.company_type in CompanyType.values else ""),
+                "、".join(candidate.products), "已有，归其他人负责" if hidden else candidate.get_result_display(),
                 company.get_grade_display() if company and company.grade else "",
                 company.get_verify_status_display() if company and company.verify_status else "",
                 candidate.public_email]

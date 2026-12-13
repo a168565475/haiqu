@@ -25,14 +25,14 @@ from apps.mailer.models import InboundCategory
 from apps.organizations.models import Employee, EmployeeStatus
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
-from .. import selectors, services
+from .. import selectors, services, visibility
 from .. import finders, generation_queue, send_stats, verification
 from .. import imports as import_service
 from .. import replies as reply_services
 from .. import sequences as sequence_services
 from .. import templates as template_rules
 from ..generation import localize
-from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterVariant, Sequence, TemplateSet
+from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterStage, LetterVariant, Sequence, TemplateSet
 from .serializers import (
     ImportBatchDetailSerializer,
     ImportBatchListSerializer,
@@ -56,7 +56,7 @@ from .serializers import (
     SequenceNoteSerializer,
     SequenceRegenerateSerializer,
     SequenceResponseSerializer,
-    SequenceValuesSerializer,
+    LetterEditSerializer, SendLanguageSerializer, SequenceValuesSerializer,
     TemplateCopySerializer,
     TemplateLetterWriteSerializer,
     TemplateOptionsResponseSerializer,
@@ -131,16 +131,16 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         owner = query.get("owner", "")
         if owner == "me":
             owner = str(getattr(self.request.employee, "pk", ""))
-        return selectors.lead_companies(
+        return visibility.companies(selectors.lead_companies(
             keyword=query.get("q", ""), grade=query.get("grade", ""),
             status=query.get("status", ""), country_code=query.get("country_code", ""),
             verify_status=query.get("verify_status", ""), import_batch=query.get("import_batch", ""),
             owner=owner, company_type=query.get("company_type", ""), source_channel=query.get("source_channel", ""),
-            developed=query.get("developed", ""), ordering=query.get("ordering", ""),
-        )
+            developed=query.get("developed", ""), ordering=query.get("ordering", ""), letter_stage=query.get("letter_stage", ""),
+        ), self.request)
 
     def _company_detail(self, company):
-        company = selectors.lead_companies().get(pk=company.pk)
+        company = visibility.companies(selectors.lead_companies(), self.request).get(pk=company.pk)
         return Response({"data": LeadCompanyDetailSerializer(company).data})
 
     @extend_schema(request=None, responses=LeadCompanyDetailSerializer)
@@ -237,7 +237,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         user = request.user
-        companies = list(selectors.lead_companies().filter(pk__in=data["ids"]))
+        companies = list(visibility.companies(selectors.lead_companies(), request).filter(pk__in=data["ids"]))
         if data["action"] in ("verify", "assign") and not user.has_perm("outreach.change_leadcompany"):
             raise PermissionDenied("没有修改线索公司的权限。")
         if data["action"] == "verify":
@@ -256,15 +256,13 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
                              "message": f"已把 {count} 家改为「{name}」负责。"})
         if not user.has_perm("outreach.add_sequence"):
             raise PermissionDenied("没有生成开发信的权限。")
-        review_all = user.has_perm("outreach.review_all_sequences")
-        allowed = [c.pk for c in companies if review_all or not c.owner_employee_id or c.owner_employee_id == request.employee.pk]
-        contacts = generation_queue.eligible_contacts(allowed)
+        sequence_services.active_template()  # 没有启用的模板就当场说，不排队
+        fresh = [c.pk for c in companies if c.letter_stage not in generation_queue.DONE_STAGES]
+        contacts = generation_queue.eligible_contacts(fresh)
         count = generation_queue.request_generation(contacts=contacts, employee=request.employee)
-        others = len(companies) - len(allowed)
-        message = f"已排队生成 {count} 组开发信，生成后在「开发信审核」里审核。"
-        if others:
-            message += f"其中 {others} 家归其他业务员负责，没有生成。"
-        return Response({"action": "generate", "count": count, "skipped": others, "message": message})
+        done = len(companies) - len(fresh)
+        message = f"已排队生成 {count} 组开发信，生成后在「开发信审核」里审核。" + (f"{done} 家已经生成过，没有再生成。" if done else "")
+        return Response({"action": "generate", "count": count, "skipped": len(data["ids"]) - len(fresh), "message": message})
 
     def get_serializer_class(self):
         if self.action == "create":
@@ -289,6 +287,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             "company_types": choices(CompanyType),
             "grades": choices(LeadGrade),
             "statuses": choices(LeadStatus),
+            "letter_stages": [{"value": "NONE", "label": "未生成"}, *choices(LetterStage)],
             "verify_statuses": choices(VerifyStatus),
             "owners": outreach_owner_options(),
             "contact_finders": finders.available(),
@@ -324,7 +323,8 @@ class ImportViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     def get_queryset(self):
-        return ImportBatch.objects.select_related("uploaded_by_employee", "owner_employee").order_by("-created_at")
+        return visibility.import_batches(
+            ImportBatch.objects.select_related("uploaded_by_employee", "owner_employee").order_by("-created_at"), self.request)
 
     def get_serializer_class(self):
         return ImportBatchListSerializer if self.action == "list" else ImportBatchDetailSerializer
@@ -856,6 +856,9 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         "retrieve": "outreach.view_sequence",
         "generate": "outreach.add_sequence",
         "update_values": "outreach.change_sequence",
+        "edit_letter": "outreach.change_sequence",
+        "send_language": "outreach.change_sequence",
+        "retranslate": "outreach.change_sequence",
         "regenerate": "outreach.change_sequence",
         "approve": "outreach.change_sequence",
         "discard": "outreach.change_sequence",
@@ -905,9 +908,8 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         contact = LeadContact.objects.select_related("company").filter(pk=serializer.validated_data["contact_id"]).first()
         if contact is None:
             raise NotFound()
-        owner = contact.company.owner_employee
-        if owner and owner != request.employee and not request.user.has_perm("outreach.review_all_sequences"):
-            raise ValidationError({"detail": ["这家公司归其他业务员负责，你不能给它生成开发信。"]})
+        if contact.company_id not in visibility.visible_company_ids(request, [contact.company_id]):
+            raise NotFound()
         sequence = sequence_services.generate_sequence(contact=contact, actor_employee=request.employee)
         return self._detail(sequence.pk, status.HTTP_201_CREATED)
 
@@ -920,6 +922,33 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         if not serializer.validated_data:
             raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
         sequence_services.update_values(sequence=sequence, data=serializer.validated_data, actor_employee=request.employee)
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=LetterEditSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["patch"], url_path=r"letters/(?P<step>[1-5])")
+    def edit_letter(self, request, pk=None, step=None):
+        """审核时直接改某一封信的标题和正文。"""
+        sequence = self._target(request)
+        serializer = LetterEditSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        sequence_services.edit_letter(sequence=sequence, step_number=int(step), **serializer.validated_data)
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=SendLanguageSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"], url_path="send-language")
+    def send_language(self, request, pk=None):
+        """发对方语言的译文（默认）还是英文。"""
+        sequence = self._target(request)
+        serializer = SendLanguageSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        sequence_services.set_send_english(sequence=sequence, english=serializer.validated_data["english"])
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=None, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def retranslate(self, request, pk=None):
+        sequence = self._target(request)
+        sequence_services.retranslate(sequence=sequence)
         return self._detail(sequence.pk)
 
     @extend_schema(request=SequenceRegenerateSerializer, responses=SequenceResponseSerializer)

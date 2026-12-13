@@ -116,7 +116,9 @@ function go(name: string, query: Record<string, string> = {}) {
 onMounted(() => {
   if (!canView.value) return
   void load()
-  fetchWeeklyReport().then(result => { weekly.value = result }).catch(() => { weekly.value = null })
+  if (can('outreach.review_all_sequences')) {
+    fetchWeeklyReport().then(result => { weekly.value = result }).catch(() => { weekly.value = null })
+  }
   timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load(true) }, 60000)
 })
 onBeforeUnmount(() => window.clearInterval(timer))

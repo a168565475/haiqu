@@ -15,6 +15,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.mailer import queue as send_queue
 
+from . import visibility
 from .countries import country_code
 from .models import ChannelKind, CompanyType, ImportBatch, ImportStatus, LeadCompany, LeadContact
 from .normalization import normalize_domain, normalize_email
@@ -219,7 +220,8 @@ def _value(row: list[str], mapping: dict, field: str) -> str:
 
 def _existing_index():
     by_domain, by_loose = {}, {}
-    for company in LeadCompany.objects.filter(archived_at__isnull=True).only("id", "name", "website_domain", "country_code"):
+    for company in LeadCompany.objects.filter(archived_at__isnull=True).only("id", "name", "website_domain", "country_code",
+                                                                             "owner_employee_id"):
         if company.website_domain:
             by_domain[company.website_domain] = company
         by_loose.setdefault((loose_name(company.name), company.country_code), []).append(company)
@@ -231,6 +233,9 @@ def analyze(batch: ImportBatch) -> dict:
     if "company_name" not in mapping:
         return {"ready": False, "missing": ["company_name"], "rows": [], "groups": [], "counts": {}}
     by_domain, by_loose = _existing_index()
+    # 上传人看不到全部公司时，别人负责的公司不能并入、也不显示名字：整组跳过
+    uploader = batch.uploaded_by_employee
+    restricted = not (uploader and uploader.user_id and uploader.user.has_perm(visibility.SEE_ALL))
     rows_out, groups, group_at = [], [], {}
     for index, row in enumerate(batch.rows):
         name = _value(row, mapping, "company_name")
@@ -277,6 +282,7 @@ def analyze(batch: ImportBatch) -> dict:
               "new": 0, "existing": 0, "suspect": 0, "undecided": 0, "skipped": 0, "contacts_new": 0, "contacts_existing": 0}
     for group in groups:
         existing = by_domain.get(group["domain"]) if group["domain"] else None
+        candidates = []
         if existing:
             group.update(match_kind="DOMAIN", match_company_id=str(existing.pk), match_company_name=existing.name)
         else:
@@ -285,7 +291,15 @@ def analyze(batch: ImportBatch) -> dict:
             if candidates:
                 group.update(match_kind="SUSPECT", match_company_id=str(candidates[0].pk),
                              match_company_name=candidates[0].name)
+        match_owner = None
+        if group["match_kind"] != "NEW":
+            matched = existing or candidates[0]
+            match_owner = matched.owner_employee_id
+        if restricted and group["match_kind"] != "NEW" and match_owner != getattr(uploader, "pk", None):
+            group.update(match_kind="TAKEN", match_company_id=None, match_company_name="")
         decision = batch.decisions.get(str(group["index"]), "")
+        if group["match_kind"] == "TAKEN":
+            decision = "SKIP"
         if decision == "MERGE" and group["match_kind"] != "SUSPECT":
             decision = ""
         group["decision"] = decision

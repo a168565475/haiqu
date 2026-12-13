@@ -26,7 +26,7 @@ const canFindSimilar = computed(() => authStore.hasPermission('outreach.add_sear
 const canAssist = computed(() => authStore.hasPermission('outreach.add_assistantthread'))
 const list = useOutreachList(fetchLeadCompanies, {
   q: '', grade: '', status: '', country_code: '', verify_status: '', owner: '', company_type: '', import_batch: '', source_channel: '',
-  developed: '', ordering: '',
+  developed: '', letter_stage: '', ordering: '',
 })
 list.applyQuery(route.query)
 const { rows, total, page, pageSize, loading, errorMessage, filters } = list
@@ -204,6 +204,10 @@ function resetFilters() {
   list.reset()
 }
 
+function letterTag(stage: string) {
+  return ({ GENERATING: 'info', GENERATED: 'primary', SENT: 'warning', REPLIED: 'success' } as Record<string, string>)[stage] || 'info'
+}
+
 function gradeTag(grade: string) {
   return ({ A: 'success', B: 'primary', C: 'warning', D: 'info', E: 'info', EXCLUDE: 'danger' } as Record<string, string>)[grade] || 'info'
 }
@@ -270,6 +274,7 @@ function siteHref(url: string) {
           <el-select v-model="filters.grade" clearable placeholder="等级：全部"><el-option label="未分级" value="NONE" /><el-option v-for="item in options?.grades" :key="item.value" :label="item.label" :value="item.value" /></el-select>
           <el-select v-model="filters.verify_status" clearable placeholder="核验：全部"><el-option label="未核验" value="NONE" /><el-option v-for="item in options?.verify_statuses" :key="item.value" :label="item.label" :value="item.value" /></el-select>
           <el-select v-model="filters.company_type" clearable placeholder="类型：全部"><el-option v-for="item in options?.company_types" :key="item.value" :label="item.label" :value="item.value" /></el-select>
+          <el-select v-model="filters.letter_stage" clearable placeholder="开发信：全部"><el-option v-for="item in options?.letter_stages" :key="item.value" :label="item.label" :value="item.value" /></el-select>
           <el-select v-model="filters.status" clearable placeholder="状态：全部"><el-option v-for="item in options?.statuses" :key="item.value" :label="item.label" :value="item.value" /></el-select>
           <el-select v-model="filters.owner" clearable filterable placeholder="负责人：全部"><el-option label="我负责的" value="me" /><el-option label="没有负责人" value="none" /><el-option v-for="item in options?.owners" :key="item.value" :label="item.label" :value="item.value" /></el-select>
           <el-select v-model="filters.source_channel" clearable placeholder="来源：全部"><el-option v-for="item in options?.source_channels" :key="item.value" :label="item.label" :value="item.value" /></el-select>
@@ -320,6 +325,13 @@ function siteHref(url: string) {
                 <span v-if="!row.verify_status" class="muted">未核验</span>
                 <el-tooltip v-else-if="row.verify_error" :content="row.verify_error" placement="top"><span class="verify-warn">{{ row.verify_status_label }}</span></el-tooltip>
                 <span v-else>{{ row.verify_status_label }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="开发信" min-width="120">
+              <template #default="{ row }">
+                <span v-if="!row.letter_stage" class="muted">未生成</span>
+                <el-tooltip v-else-if="row.letter_stage === 'FAILED' && row.letter_error" :content="row.letter_error" placement="top"><el-tag type="danger" size="small" class="help">{{ row.letter_stage_label }}</el-tag></el-tooltip>
+                <el-tag v-else :type="letterTag(row.letter_stage)" size="small">{{ row.letter_stage_label }}</el-tag>
               </template>
             </el-table-column>
             <el-table-column label="状态" min-width="100" prop="status_label" />
@@ -500,6 +512,7 @@ function siteHref(url: string) {
 .section-title { display: flex; align-items: center; justify-content: space-between; }
 .title-actions { display: flex; gap: 6px; font-weight: normal; }
 .verify-warn { color: #b45309; border-bottom: 1px dashed currentColor; cursor: help; }
+.help { cursor: help; }
 .pre { white-space: pre-wrap; }
 .page-line { display: flex; gap: 8px; line-height: 1.8; }
 .page-line .ref { color: var(--erp-color-text-secondary); font-size: 12px; }

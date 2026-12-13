@@ -7,7 +7,7 @@ from apps.core.api.concurrency import etag_for_instance
 from apps.mailer.models import InboundCategory, Mailbox, OutboundMessage, SecurityMode, SendSettings, Suppression
 
 from .. import templates as template_rules
-from ..models import CompanyType, Draft, ImportBatch, InboundLink, LeadCompany, LeadGrade, LeadContact, LetterVariant, Sequence, TemplateLetter, TemplateSet
+from ..models import CompanyType, Draft, ImportBatch, InboundLink, LeadCompany, LeadGrade, LeadContact, LetterStage, LetterVariant, Sequence, TemplateLetter, TemplateSet
 
 
 class OutreachOwnerSerializer(serializers.Serializer):
@@ -51,17 +51,26 @@ class LeadCompanyListSerializer(serializers.ModelSerializer):
     contact_count = serializers.IntegerField(read_only=True)
     verify_status_label = serializers.CharField(source="get_verify_status_display", read_only=True)
     import_file_name = serializers.SerializerMethodField()
+    letter_stage = serializers.CharField(read_only=True, default="")
+    letter_stage_label = serializers.SerializerMethodField()
+    letter_error = serializers.CharField(read_only=True, default="", allow_null=True)
 
     class Meta:
         model = LeadCompany
         fields = [
             "id", "name", "website_url", "website_domain", "country_code", "company_type", "company_type_label",
             "grade", "grade_label", "status", "status_label", "owner", "contact_count", "created_at",
+            "letter_stage", "letter_stage_label", "letter_error",
             "grade_source", "verify_status", "verify_status_label", "verify_error", "verified_at", "import_batch_id", "score", "score_max",
             "import_file_name", "source_channel_name",
         ]
 
     source_channel_name = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.CharField())
+    def get_letter_stage_label(self, obj):
+        stage = getattr(obj, "letter_stage", "")
+        return LetterStage(stage).label if stage in LetterStage.values else ""
 
     @extend_schema_field(serializers.CharField())
     def get_source_channel_name(self, obj):
@@ -582,7 +591,8 @@ class SequenceDraftSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Draft
-        fields = ["id", "step_number", "day_offset", "subject", "body", "emphasis", "subject_zh", "body_zh", "review_status",
+        fields = ["id", "step_number", "day_offset", "subject", "body", "emphasis", "subject_zh", "body_zh", "subject_local",
+                  "body_local", "review_status",
                   "scheduled_at", "message_id", "message_status", "message_status_label", "sent_at"]
 
     @extend_schema_field(serializers.IntegerField())
@@ -607,6 +617,10 @@ class SequenceDraftSerializer(serializers.ModelSerializer):
         return obj.outbound_message.sent_at if obj.outbound_message_id else None
 
 
+class SendLanguageSerializer(serializers.Serializer):
+    english = serializers.BooleanField()
+
+
 class SequenceEvidenceSerializer(serializers.Serializer):
     ref = serializers.CharField()
     source = serializers.CharField()
@@ -624,12 +638,20 @@ class SequenceDetailSerializer(SequenceListSerializer):
     template_version = serializers.CharField(source="template_set.version", allow_null=True)
     reviewed_by_name = serializers.SerializerMethodField()
     ai_check = serializers.SerializerMethodField()
+    local_language_label = serializers.SerializerMethodField()
 
     class Meta(SequenceListSerializer.Meta):
         fields = SequenceListSerializer.Meta.fields + [
             "drafts", "generation", "research", "evidence", "mailbox", "reply_to", "template_version",
-            "reviewed_by_name", "reviewed_at", "ai_check",
+            "reviewed_by_name", "reviewed_at", "ai_check", "local_language", "local_language_label", "send_english",
         ]
+
+
+    @extend_schema_field(serializers.CharField())
+    def get_local_language_label(self, obj):
+        from ..generation.localize import language_name
+
+        return language_name(obj.local_language) if obj.local_language else ""
 
     @extend_schema_field(serializers.JSONField(allow_null=True))
     def get_ai_check(self, obj):
@@ -677,6 +699,11 @@ class SequenceResponseSerializer(serializers.Serializer):
 
 class SequenceGenerateSerializer(serializers.Serializer):
     contact_id = serializers.UUIDField()
+
+
+class LetterEditSerializer(serializers.Serializer):
+    subject = serializers.CharField(max_length=400, allow_blank=True, trim_whitespace=False)
+    body = serializers.CharField(max_length=8000, allow_blank=True, trim_whitespace=False)
 
 
 class SequenceValuesSerializer(serializers.Serializer):

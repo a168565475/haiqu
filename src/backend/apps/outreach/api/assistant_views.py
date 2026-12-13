@@ -52,6 +52,7 @@ class AskSerializer(serializers.Serializer):
     company_id = serializers.UUIDField(required=False, allow_null=True)
     use_web = serializers.BooleanField(required=False, default=False)
     file_id = serializers.UUIDField(required=False, allow_null=True)
+    file_ids = serializers.ListField(child=serializers.UUIDField(), required=False, max_length=service.MAX_FILES)
 
 
 class AssistantViewSet(viewsets.GenericViewSet):
@@ -89,14 +90,14 @@ class AssistantViewSet(viewsets.GenericViewSet):
     @action(detail=False, methods=["get"])
     def meta(self, request):
         groups = {}
-        for row in library.catalog():
+        for row in library.all_methods():
             groups[row["group"]] = groups.get(row["group"], 0) + 1
         return Response({"data": {
             "scenarios": [{"id": item.id, "title": item.title, "group": item.group, "web": item.web, "company": item.company}
                           for item in SCENARIOS],
             "scenario_groups": GROUP_ORDER,
             "method_groups": [{"code": code, "name": name, "count": groups.get(code, 0)} for code, name in library.GROUPS.items()],
-            "method_total": len(library.catalog()),
+            "method_total": len(library.all_methods()),
         }})
 
     @action(detail=False, methods=["get"])
@@ -104,7 +105,7 @@ class AssistantViewSet(viewsets.GenericViewSet):
         group, query = request.query_params.get("group", ""), request.query_params.get("q", "").strip().lower()
         rows = [{"id": row["id"], "title": row["title"], "group": row["group"], "group_name": library.GROUPS.get(row["group"], ""),
                  "characters": row.get("characters", 0)}
-                for row in library.catalog()
+                for row in library.all_methods()
                 if (not group or row["group"] == group) and (not query or query in row["title"].lower() or query in row["id"].lower())]
         return Response({"data": rows})
 
@@ -150,7 +151,7 @@ class AssistantViewSet(viewsets.GenericViewSet):
                 raise NotFound("没有这家公司。")
         message = service.ask(employee=request.employee, scenario_id=data.get("scenario", ""), question=data.get("question", ""),
                               attachment=data.get("attachment", ""), company=company, use_web=data.get("use_web", False),
-                              file_id=data.get("file_id"))
+                              file_id=data.get("file_id"), file_ids=data.get("file_ids") or ())
         return self._detail(message.thread, status.HTTP_201_CREATED)
 
     @extend_schema(request=AskSerializer)
@@ -162,13 +163,13 @@ class AssistantViewSet(viewsets.GenericViewSet):
         data = serializer.validated_data
         service.ask(employee=request.employee, scenario_id=thread.scenario, question=data.get("question", ""),
                     attachment=data.get("attachment", ""), use_web=data.get("use_web", False), thread=thread,
-                    file_id=data.get("file_id"))
+                    file_id=data.get("file_id"), file_ids=data.get("file_ids") or ())
         return self._detail(thread, status.HTTP_201_CREATED)
 
     @extend_schema(request=None)
     @action(detail=False, methods=["post"], url_path="files", parser_classes=[MultiPartParser])
     def upload(self, request):
-        """上传文件：PDF 存下等提问时交给模型读；Word / Excel / 文本转成文字返回，放进资料框。"""
+        """上传文件：PDF 和图片（聊天截图）存下等提问时交给模型读；Word / Excel / 文本转成文字返回，放进资料框。"""
         upload = request.FILES.get("file")
         if upload is None:
             raise ValidationError({"file": ["请选文件。"]})
@@ -176,9 +177,11 @@ class AssistantViewSet(viewsets.GenericViewSet):
             raise ValidationError({"file": ["文件不能超过 10 MB。"]})
         name, data = upload.name or "file", upload.read()
         try:
-            if files.suffix(name) == "pdf":
+            kind = files.suffix(name)
+            if kind == "pdf" or kind in files.IMAGE_TYPES:
                 saved = service.save_upload(employee=request.employee, filename=name, data=data)
-                return Response({"data": {"kind": "pdf", "id": str(saved.pk), "filename": saved.filename, "size": saved.size}},
+                return Response({"data": {"kind": "pdf" if kind == "pdf" else "image", "id": str(saved.pk),
+                                          "filename": saved.filename, "size": saved.size}},
                                 status=status.HTTP_201_CREATED)
             result = files.read_text(name, data)
         except files.FileReadError as exc:

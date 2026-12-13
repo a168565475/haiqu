@@ -1,0 +1,99 @@
+第一阶段：确认产品（利用我们专业帮助客户确认产品及细节）
+回复思维：将报价前还需要确认的产品及细节以REASONABLE QUESTIONS的问题形式一次性展示出来
+REASONABLE QUESTIONS：带着答案的问题让客户只需要做选择题（最好带一张专业的辅助图片）
+回复大忌：多个问题分开问并且只问问题
+第一种：知道客户要买什么产品（询盘里有产品链接）
+Dear Xxx, (如果是公司名那就用Dear Sir/Madam from Xxx Company). 
+
+Thank you very much for your kind inquiry about our Xxx Product. 
+This is Xxx from Xxx Company, which is a professional manufacturer of Xxx Product with xxx years' experience. 
+
+As per your inquiry I know that you are looking for our Xxx Product. 
+In order to quote you the exact prices including shipping, I am very sorry but I still need your help to confirm: 
+1. What material that you need? (Normally 2 kinds: A or B). 
+2. What size that you want? (Normally 5 sizes: A, B, C, D, E or customized). 
+3. If you need the customization? (Normally xxx options: A, B, C or xxx). 
+4. If you need the customization? (If yes, would you please confirm how many colors of your design/logo, if you were not sure, you can share me your logo so that I can make a mock-up for your reference). 
+5. What package that you prefer? (Normally 3 options: A, B or C, A is more popular). 
+6. How many pieces/What is the quantity you are going to purchase? 
+Please refer to the attachment for the picture of them so that you can make a better decision. 
+
+As long as you confirm the details above then I will send you the quotation details immediately. (辅助问题：It would be best you could share me your other con/tact so  that I can send you one quotation copy there)
+
+Looking forward to your kind reply. 
+
+Best regards
+Yours Michael.
+
+A 产品:
+What Folding Chair material that you need? (Normally 2 kinds: A or B).
+What Folding Chair size that you want? (Normally 5 sizes: A, B, C, D, E or customized).
+If you need the customization? (Normally xxx options: A, B, C or xxx).
+How many pieces/What is the quantity you are going to purchase?
+
+B 产品:
+What Camp Cot material that you need? (Normally 2 kinds: A or B).
+What Camp Cot size that you want? (Normally 5 sizes: A, B, C, D, E or customized).
+If you need the customization? (Normally xxx options: A, B, C or xxx).
+How many pieces/What is the quantity you are going to purchase?
+
+C 产品:
+What Armchair material that you need? (Normally 2 kinds: A or B).
+What Armchair size that you want? (Normally 5 sizes: A, B, C, D, E or customized).
+If you need the customization? (Normally xxx options: A, B, C or xxx).
+How many pieces/What is the quantity you are going to purchase?
+
+D 产品:
+What Director's Chair material that you need? (Normally 2 kinds: A or B).
+What Director's Chair size that you want? (Normally 5 sizes: A, B, C, D, E or customized).
+If you need the customization? (Normally xxx options: A, B, C or xxx).
+How many pieces/What is the quantity you are going to purchase?
+
+E 产品:
+What Beach Chair material that you need? (Normally 2 kinds: A or B).
+What Beach Chair size that you want? (Normally 5 sizes: A, B, C, D, E or customized).
+If you need the customization? (Normally xxx options: A, B, C or xxx).
+How many pieces/What is the quantity you are going to purchase?
+
+第二种：不知道客户要买什么产品（比如客户一来就要目录表或客户一来只是打了个招呼）
+回复思维：给客户发目录表并引导客户确认产品及细节（将细节选项融入目录表）
+发目录表大忌：Please check the catalogue and confirm which one you like? 
+Dear Xxx, (如果是公司名那就用Dear Sir/Madam from Xxx Company). 
+
+Thank you very much for your kind inquiry about our Xxx Product. 
+This is Xxx from Xxx Company, which is a professional manufacturer of Xxx Product with xxx years' experience. 
+
+客户一来就要目录表：As per your inquiry I know that you are asking for our catalogue for a better selection/客户一来只是打了个招呼：As per your inquiry I am very sorry but I didn't find product information. 
+Please refer to the attachment for our newest catalogue with most of our hot selling models, you will find: 
+1. A series from page xxx to xxx. (如果是按数字排：from No. xxx to xxx)
+2. B series from page xxx to xxx. 
+3. C series from page xxx to xxx. 
+4. D series 
+5. E...
+
+In order to quote you the exact prices including shipping, I am very sorry but I still need your help to confirm: 
+1. Which model you are going to take? 
+2. What specifications that you need? (You will find the options in the "specifications" in each page). 
+3. How many pieces/units of each model you are going to purchase? 
+
+As long as you confirm the details above then I will send you the quotation details immediately. 
+
+Looking forward to your kind reply. 
+
+Best regards,
+Yours Xxx
+
+辅助问题：
+1、问客户更多联系方式：It would be best you could share me your other con/tact so  that I can send you one quotation copy there
+2、问客户有没有货代：It would be best you could confirm if you have your own shipping agent so that I can confirm the shipping cost for you). 
+3、问客户地址：It would be best you could share me your address so that I can write it in the PI. 
+
+AI指令：我的（）客户叫（）要（）产品 + 辅助问题xxx（可选）
+
+
+
+
+
+
+
+

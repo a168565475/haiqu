@@ -14,7 +14,7 @@ from typing import Any
 
 from django.conf import settings
 
-from .base import LLMError, LLMRequest, LLMResponse, WebSearchOptions, missing_required_keys
+from .base import LLMError, LLMFile, LLMRequest, LLMResponse, WebSearchOptions, missing_required_keys
 
 RETRY_DELAYS = (1.0, 4.0)
 SEARCH_TIMEOUT = 240.0  # 联网搜索要搜好几轮、读网页，比普通调用慢得多
@@ -97,7 +97,7 @@ class OpenAIClient:
                 {"role": "system", "content": request.system},
                 {"role": "user", "content": request.user if not request.files else [
                     {"type": "text", "text": request.user},
-                    *({"type": "file", "file": {"filename": f.filename, "file_data": f.data_url()}} for f in request.files),
+                    *(_chat_part(f) for f in request.files),
                 ]},
             ],
             "response_format": {
@@ -152,7 +152,7 @@ class OpenAIClient:
             "model": self.model_name, "instructions": request.system, "tools": [tool],
             "input": request.user if not request.files else [{"role": "user", "content": [
                 {"type": "input_text", "text": request.user},
-                *({"type": "input_file", "filename": f.filename, "file_data": f.data_url()} for f in request.files),
+                *(_input_part(f) for f in request.files),
             ]}],
             "tool_choice": "required", "include": ["web_search_call.action.sources"],
             "max_output_tokens": request.max_tokens,
@@ -173,6 +173,20 @@ class OpenAIClient:
             body = self._post("/responses", payload, timeout=max(self.timeout, SEARCH_TIMEOUT))
         latency_ms = int((time.monotonic() - started) * 1000)
         return parse_search_response(body, request, model=self.model_name, latency_ms=latency_ms)
+
+
+def _chat_part(f: LLMFile) -> dict[str, Any]:
+    """Chat Completions 的附件：图片用 image_url，PDF 用 file。"""
+    if f.mime_type.startswith("image/"):
+        return {"type": "image_url", "image_url": {"url": f.data_url()}}
+    return {"type": "file", "file": {"filename": f.filename, "file_data": f.data_url()}}
+
+
+def _input_part(f: LLMFile) -> dict[str, Any]:
+    """Responses API 的附件：图片用 input_image，PDF 用 input_file。"""
+    if f.mime_type.startswith("image/"):
+        return {"type": "input_image", "image_url": f.data_url()}
+    return {"type": "input_file", "filename": f.filename, "file_data": f.data_url()}
 
 
 def parse_search_response(body: dict[str, Any], request: LLMRequest, *, model: str, latency_ms: int = 0) -> LLMResponse:

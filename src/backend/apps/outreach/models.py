@@ -755,7 +755,7 @@ class AssistantMessage(TimeStampedModel):
 
 
 class AssistantFile(TimeStampedModel):
-    """业务员给业务助手上传的 PDF：提问时原样交给模型读。只给上传的人用，不进知识库。"""
+    """业务员给业务助手上传的 PDF / 图片（聊天截图）：提问时原样交给模型读。只给上传的人用，不进知识库。"""
 
     employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
     message = models.ForeignKey(AssistantMessage, null=True, blank=True, on_delete=models.CASCADE, related_name="files")

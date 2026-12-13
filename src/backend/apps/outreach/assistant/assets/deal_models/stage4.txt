@@ -1,0 +1,56 @@
+第四阶段：客户谈判（也就是客户回了怎么办？）
+谈判大忌：客户问/回什么我们就只答/回什么，特别是即时聊天形式里的一问一答式沟通，丧失谈判的主动权（把成交的希望寄托在客户身上）
+正确谈判方法：
+第一步：一定要养成一个外贸习惯---养成以邮件形式与客户沟通的习惯（绝对专业）
+第二步：一定要遵循一个外贸口诀---先解决客户问题再引导客户进入下一步
+谈判模板：甭管客户回什么先把模板复制粘贴出来（戒掉一问一答式的沟通形式）
+Dear Xxx, 
+
+Thank you very much for your kind reply. 
+
+第一步：先解决客户问题（如果没有问题那就“针对客户的回复进行回应”）
+第二步：再引导客户进入下一步（告诉客户他接下来应该干什么及我们会干什么）
+
+Looking forward to your kind reply. 
+
+Best regards
+Yours Xxx
+帮助我们牢牢抓住谈判的主动权（看到成交的希望）：
+1、让客户跟着我们的节奏走
+2、能够影响客户的购买决定（让客户不买都要觉得有点不好意思）
+
+引导客户进入下一步的常见四大阶段：
+第一个：还没有达到报价条件
+In order to quote you the exact prices including shipping, I am very sorry but I still need your help to confirm: 
+1. What xxx do you need? (xxxxxxxxxxx). 
+2. What xxx do you want? (xxxxxxxxxxx). 
+3. What xxx do you prefer? (xxxxxxxxxxx). 
+4. How many units you are going to purchase? (问题带答案让客户只需要做选择题)
+Please refer to the attachment for the picture of them so that you can make a better decision. 
+
+As long as you confirm the details above then I will send you the quotation details immediately. 
+
+第二个：已经达到报价条件
+In order to help you to make a better decision, I would love to list the quotation details: 
+1. Product: Xxx Product with xxx specifications. 
+2. Price: $xxx/pc based on xxxpcs. 
+3. Shipping: $xxx by Sea DDP door to door delivery including tax, around 35-40 days. 
+4. Lead time: 15-20 days after we confirm the order. 
+5. Payment terms: 30% deposit before production and 70% balance before delivery. 
+So the total cost including shipping is: $xxx*xxx+$xxx=$xxx. 
+Please refer to the attachment for the picture of it so that you can double confirm. 
+
+As long as you confirm the order then I will draft a PI with order details for your reference. 
+
+第三个：已经给客户报了价格
+As per the quotation I offered to you:
+1. If you still have some other concerns before orering please share them with me so that I can offer you my help with my professional product knowledge and experience / we can work together to figure out a better solution for both of us. 
+2. If you confirm the order then I will draft a PI with order details for your reference. 
+
+第四个：已经给客户发了PI/信保订单
+As per the PI/order I sent to you: 
+1. If you still have some other concerns before payment please share them with me so that I can offer you my help with my professional product knowledge and experience / we can work together to figure out a better solution for both of us. 
+2. If you confirm the order and arrange the payment then we will start the production immediately so that we can finish the production as soon as possible / before xxxth Xxx. 
+
+AI指令：我的（）客户叫（）要（）产品
+时间/地点/人物/事件，接下来怎么回？

@@ -1,4 +1,5 @@
 """研究摘要（可缓存 30 天）+ 填空 + 程序检查。每家公司最多 2 次模型调用。"""
+import logging
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -10,10 +11,12 @@ from apps.ai_gateway.kb.base import KnowledgeBaseError
 from apps.ai_gateway.registry import get_kb_client, get_llm_client
 
 from ..models import CompanyResearch, LeadCompany, LeadContact, NeedStatus
+from .. import site_reading
 from . import evidence as evidence_mod
 from . import prompts
 from .checks import CheckedFill, check_fill, first_name
 
+logger = logging.getLogger(__name__)
 RESEARCH_TTL = timedelta(days=30)
 KB_PAGE_CHARS = 6000
 
@@ -118,9 +121,13 @@ def research_company(company: LeadCompany, *, llm: LLMClient | None = None, forc
 
 
 def prepare_letter_values(contact: LeadContact, *, sender_name: str, sender_company: str | None = None,
-                          llm: LLMClient | None = None, force_research: bool = False) -> GenerationResult:
+                          llm: LLMClient | None = None, force_research: bool = False, fetcher=None) -> GenerationResult:
     """给一个联系人准备 8 个空的值（还不渲染成信，T5 做）。"""
     company = contact.company
+    try:
+        site_reading.deepen(company, fetcher=fetcher)
+    except Exception:  # noqa: BLE001 - 补读官网只是锦上添花，出错照常生成
+        logger.warning("补读官网出错：%s", company.pk, exc_info=True)
     items = evidence_mod.collect(company)
     llm = llm or get_llm_client()
     research, reused = research_company(company, llm=llm, force=force_research, items=items)

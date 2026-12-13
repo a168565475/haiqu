@@ -21,18 +21,25 @@ def require_journal_access(request):
 
 
 @sensitive_variables()
-def refresh_day(request, config, date):
-    expected = request.headers.get("If-Match")
-    require_etag(expected, day_etag(config, date, saved_day(config, date)))
-
-    client = WorkJournalClient(config)
+def read_day(client, date, *, include_user_ids=False):
+    """读完所有页并按单号去重。需要跨模板按人员统计时保留内部 userid。"""
     records = {}
     cursor = 0
     while cursor is not None:
-        page = journal_page(client, date, cursor)
-        records.update((row["id"], row) for row in page["data"])
-        cursor = page["next_cursor"]
-    ordered = sorted(records.values(), key=lambda row: row["submitted_at"], reverse=True)
+        if include_user_ids:
+            rows, cursor = client.records(date, cursor)
+        else:
+            page = journal_page(client, date, cursor)
+            rows, cursor = page["data"], page["next_cursor"]
+        records.update((row["id"], row) for row in rows)
+    return sorted(records.values(), key=lambda row: row["submitted_at"], reverse=True)
+
+
+@sensitive_variables()
+def refresh_day(request, config, date):
+    expected = request.headers.get("If-Match")
+    require_etag(expected, day_etag(config, date, saved_day(config, date)))
+    ordered = read_day(WorkJournalClient(config), date)
 
     with transaction.atomic():
         # 同一天第一次读取尚无记录可锁。用应用配置行串行化最终提交，再核对版本和当前岗位。
@@ -46,7 +53,7 @@ def refresh_day(request, config, date):
         require_journal_access(SimpleNamespace(user=user, employee=employee))
         require_etag(expected, day_etag(locked, date, saved_day(locked, date)))
         day, _ = WeComJournalDay.objects.update_or_create(
-            corp_id=locked.corp_id, agent_id=locked.agent_id, report_date=date,
+            corp_id=locked.corp_id, agent_id=locked.agent_id, report_date=date, kind=WeComJournalDay.SUBMISSION,
             defaults={"records": ordered},
         )
         return day

@@ -27,7 +27,7 @@ class Command(BaseCommand):
             employee = Employee.objects.select_for_update().filter(employee_code=employee_code).first()
             if not employee:
                 raise CommandError('没有找到指定员工。')
-            tokens = AssistantToken.objects.filter(employee=employee, revoked_at=None)
+            tokens = AssistantToken.objects.filter(employee=employee, purpose=AssistantToken.FACTORY, revoked_at=None)
             if action == 'revoke':
                 self.stdout.write(f'已吊销 {tokens.update(revoked_at=timezone.now())} 个 Token。')
                 return

@@ -29,19 +29,39 @@ class WeComConfig(TimeStampedModel):
         ]
 
 
-class WeComJournalDay(TimeStampedModel):
-    """同一企业、同一应用、同一提交日只保留最近一次完整读取的展示内容。"""
+class WeComJournalPolicy(TimeStampedModel):
+    """各企微应用独立配置允许读取的日报模板、周期起点及统计策略。"""
 
+    corp_id = models.CharField(max_length=100)
+    agent_id = models.CharField(max_length=30)
+    templates = models.JSONField(default=list)
+
+    class Meta:
+        db_table = "wecom_journal_policy"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=("corp_id", "agent_id"), name="wecom_journal_policy_unique"),
+        ]
+
+
+class WeComJournalDay(TimeStampedModel):
+    """网页的提交日和 Muse 的日报所属日使用各自独立的完整快照。"""
+
+    SUBMISSION = "submission"
+    REPORT = "report"
+    kind = models.CharField(max_length=12, default=SUBMISSION, db_default=SUBMISSION)
     corp_id = models.CharField(max_length=100)
     agent_id = models.CharField(max_length=30)
     report_date = models.DateField()
     records = models.JSONField(default=list)
+    summary = models.JSONField(null=True)
 
     class Meta:
         db_table = "wecom_journal_day"
         default_permissions = ()
         constraints = [
-            models.UniqueConstraint(fields=("corp_id", "agent_id", "report_date"), name="wecom_journal_day_unique"),
+            models.UniqueConstraint(fields=("corp_id", "agent_id", "report_date", "kind"),
+                                    name="wecom_journal_day_kind_unique"),
         ]
 
 

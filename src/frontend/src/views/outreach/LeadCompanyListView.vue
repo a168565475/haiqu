@@ -205,7 +205,7 @@ function resetFilters() {
 }
 
 function letterTag(stage: string) {
-  return ({ GENERATING: 'info', GENERATED: 'primary', SENT: 'warning', REPLIED: 'success' } as Record<string, string>)[stage] || 'info'
+  return ({ GENERATING: 'info', GENERATED: 'primary', SENT: 'warning', REPLIED: 'success', NO_EMAIL: 'danger' } as Record<string, string>)[stage] || 'info'
 }
 
 function gradeTag(grade: string) {
@@ -332,6 +332,7 @@ function siteHref(url: string) {
                 <span v-if="!row.letter_stage" class="muted">未生成</span>
                 <el-tooltip v-else-if="row.letter_stage === 'FAILED' && row.letter_error" :content="row.letter_error" placement="top"><el-tag type="danger" size="small" class="help">{{ row.letter_stage_label }}</el-tag></el-tooltip>
                 <el-tag v-else :type="letterTag(row.letter_stage)" size="small">{{ row.letter_stage_label }}</el-tag>
+                <a v-if="row.letter_stage === 'NO_EMAIL' && row.contact_form_url" :href="row.contact_form_url" target="_blank" rel="noopener noreferrer" class="form-link">联系表单</a>
               </template>
             </el-table-column>
             <el-table-column label="状态" min-width="100" prop="status_label" />
@@ -497,6 +498,7 @@ function siteHref(url: string) {
   .page-heading { justify-content: space-between; }
   .heading-actions { display: flex; gap: 8px; }
   .bulk-bar { display: flex; align-items: center; gap: 10px; }
+  .form-link { margin-left: 6px; font-size: 12px; }
   .bulk-bar .selected { color: var(--el-color-primary); }
   .manual { margin-left: 4px; font-size: 11px; color: var(--erp-color-text-secondary); }
   .filter-panel > :deep(.el-input) { width: 286px; }

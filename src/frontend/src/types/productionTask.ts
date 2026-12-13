@@ -153,6 +153,7 @@ export interface ProductionTaskInput {
 }
 
 export interface ProductionTaskPatchInput {
+  task_number?: string
   salesperson_id?: string
   order_date?: string
   includes_tax?: boolean

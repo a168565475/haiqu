@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema, inline_serializer
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -224,7 +224,9 @@ class ProductionTaskViewSet(
     def get_serializer_class(self):
         if self.action == "list":
             return ProductionTaskListSerializer
-        if self.action in {"create", "partial_update"}:
+        if self.action == "partial_update":
+            return ProductionTaskPatchSerializer
+        if self.action == "create":
             return ProductionTaskWriteSerializer
         return ProductionTaskReadSerializer
 
@@ -425,6 +427,9 @@ class ProductionTaskViewSet(
         delete_production_task(task=task, actor_employee=request.employee, request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @extend_schema(responses=inline_serializer(
+        name="ProductionTaskUpdateResponse", fields={"data": ProductionTaskReadSerializer()},
+    ))
     def partial_update(self, request, *args, **kwargs):
         current = self.get_object()
         require_matching_etag(request, current)

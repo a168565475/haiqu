@@ -369,11 +369,13 @@ class ProductionDeliveryBatchDateInputSerializer(serializers.Serializer):
 
 
 class ProductionTaskPatchSerializer(ProductionTaskWriteSerializer):
-    """编辑创建页业务字段，任务身份与销售来源保持不变。"""
+    """编辑时允许自定义生产任务单号，销售来源保持不变。"""
 
+    task_number = serializers.CharField(max_length=50, required=False)
     delivery_batch_dates = ProductionDeliveryBatchDateInputSerializer(many=True, required=False, allow_empty=False)
 
     allowed_field_names = {
+        "task_number",
         "bom_sync_mode",
         "bom_sync_token",
         "delivery_date",
@@ -407,6 +409,8 @@ class ProductionTaskPatchSerializer(ProductionTaskWriteSerializer):
         return super().to_internal_value(data)
 
     def validate(self, attrs):
+        if attrs.keys() == {"task_number"}:
+            return attrs
         attrs = super().validate(attrs)
         task = self.context.get("current_task")
         if task is not None:

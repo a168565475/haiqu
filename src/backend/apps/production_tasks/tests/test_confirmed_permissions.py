@@ -34,6 +34,7 @@ class ConfirmedTaskPermissionTests(ScopedActorMixin, APITestCase):
         self.assertEqual(result.data['data']['status'], 'READY')
         self.assertEqual(set(result.data['data']['allowed_update_fields']),
                          {'planned_start_date', 'planned_end_date', 'production_priority', 'follower_ids'})
+        self.assertEqual(self.patch({'task_number': '改号-1'}).status_code, 400)
         self.assertEqual(self.patch({'delivery_date': '2026-11-09'}).status_code, 400)
         self.assertEqual(self.patch({'products': []}).status_code, 400)
         self.task.refresh_from_db()

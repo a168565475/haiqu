@@ -1,4 +1,5 @@
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { AxiosError } from 'axios'
 import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -60,6 +61,43 @@ async function mountPage(interactive = false) {
 }
 
 describe('生产任务编辑页精确保存', () => {
+  it('单独改号可自由输入，保留生产状态，不要求补齐旧资料', async () => {
+    const task = { ...legacyTask(), followers: [], planned_start_date: '2026-09-02', planned_end_date: null }
+    vi.mocked(api.fetchProductionTask).mockResolvedValue({ data: task, etag: 'rename-v1' })
+    const { wrapper, page } = await mountPage(true)
+    const input = wrapper.get('input[aria-label="生产任务单号"]')
+    expect(input.attributes('readonly')).toBeUndefined()
+    expect((input.element as HTMLInputElement).value).toBe(task.task_number)
+    await input.setValue('返单 abc/02')
+    expect(wrapper.get('.comparison-table').text()).toContain('返单 abc/02')
+    expect(wrapper.get('.impact-note').text()).toContain('保留当前生产状态')
+    await input.setValue(task.task_number)
+    expect(page.dirty).toBe(false)
+    await input.setValue('返单 abc/02')
+    await page.save()
+    expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.stringContaining('保留当前生产状态'), '确认保存修改', expect.any(Object))
+    expect(api.updateProductionTask).toHaveBeenCalledWith('task-1', { task_number: '返单 abc/02' }, {}, {}, 'rename-v1')
+    wrapper.unmount()
+  })
+
+  it('遇到重复单号时显示原因，保留输入供修改重试', async () => {
+    const message = '生产任务单号已存在，请更换后重试。'
+    vi.mocked(api.updateProductionTask).mockRejectedValueOnce(Object.assign(new AxiosError(), {
+      response: { status: 400, data: { error: { message } } },
+    }))
+    const { wrapper, page } = await mountPage(true)
+    const input = wrapper.get('input[aria-label="生产任务单号"]')
+    await input.setValue('重复单号')
+    await page.save()
+    expect(ElMessage.error).toHaveBeenCalledWith(message)
+    expect(router.replace).not.toHaveBeenCalled()
+    expect((input.element as HTMLInputElement).value).toBe('重复单号')
+    await input.setValue('新单号')
+    await page.save()
+    expect(api.updateProductionTask).toHaveBeenLastCalledWith('task-1', { task_number: '新单号' }, {}, {}, '"task-v1"')
+    wrapper.unmount()
+  })
+
   it('计划编辑只提交后端允许的四项，产品或财务改动不会夹带提交', async () => {
     const task = { ...legacyTask(), allowed_update_fields: ['planned_start_date', 'planned_end_date', 'production_priority', 'follower_ids'] }
     vi.mocked(api.fetchProductionTask).mockResolvedValue({ data: task, etag: 'plan-v1' })
@@ -75,6 +113,7 @@ describe('生产任务编辑页精确保存', () => {
       planned_start_date: '2026-09-03', planned_end_date: '2026-09-10', production_priority: 'HIGH', follower_ids: ['follower-new'],
     }, {}, {}, 'plan-v1')
     expect(ElMessageBox.confirm).toHaveBeenCalledWith('仅更新计划资料，保存后保留当前生产状态。', '确认保存修改', expect.any(Object))
+    expect(wrapper.find('[aria-label="生产任务单号"]').attributes('disabled')).toBe('true')
     expect(wrapper.find('[aria-label="预计交期"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[aria-label="计划开工"]').attributes('disabled')).toBe('false')
     wrapper.unmount()

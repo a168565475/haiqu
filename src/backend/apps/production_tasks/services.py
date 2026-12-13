@@ -993,9 +993,14 @@ def _create_numbered_task(**values):
     task_number = values.get("task_number", "")
     if not isinstance(task_number, str) or len(task_number) > 50 or re.fullmatch(r"HT[0-9]+(?:-[0-9]+)*", task_number) is None:
         raise ValidationError({"task_number": "生产任务单号必须为 HT 加数字，可用连字符连接数字。"})
+    return _save_numbered_task(ProductionTask(**values), force_insert=True)
+
+
+def _save_numbered_task(task, **kwargs):
     try:
         with transaction.atomic():
-            return ProductionTask.objects.create(**values)
+            task.save(**kwargs)
+            return task
     except IntegrityError as exc:
         constraint = getattr(getattr(exc.__cause__, "diag", None), "constraint_name", "")
         if constraint in {"production_task_task_number_key", "prod_task_active_number_uniq"}:
@@ -1101,6 +1106,13 @@ def update_production_task(*, task, validated_data, files, actor_employee, reque
     original_status = task.status
     if original_status in {ProductionTaskStatus.COMPLETED, ProductionTaskStatus.CANCELLED}:
         raise Conflict("已完成或已取消的生产订单属于历史记录，不能再修改。")
+    if validated_data.keys() == {"task_number"}:
+        if task.task_number == validated_data["task_number"]:
+            return task
+        before_data = _snapshot(task)
+        task.task_number = validated_data["task_number"]
+        _save_numbered_task(task, update_fields=["task_number", "updated_at"])
+        return _record_task_update(task, before_data, actor_employee, request)
     if task.sales_order_id:
         if set(validated_data) & {"salesperson", "order_date", "preproduction_sample_required"}:
             raise ValidationError("销售来源任务的业务员、下单日期和产前样要求不可修改。")
@@ -1178,8 +1190,9 @@ def update_production_task(*, task, validated_data, files, actor_employee, reque
     }:
         task.status = new_task_status()
         task.submitted_at = None
-    task.full_clean()
-    task.save()
+    # 编辑单号由接口查重，不能用旧的大写编码规则重新校验自定义单号。
+    task.full_clean(exclude=["task_number"])
+    _save_numbered_task(task)
     if "delivery_date" in validated_data:
         _sync_sales_delivery_date(task=task, actor_employee=actor_employee, request=request)
     for batch, delivery_date in date_changes:
@@ -1208,6 +1221,10 @@ def update_production_task(*, task, validated_data, files, actor_employee, reque
     if products is not None:
         from apps.boms.notification_events import expire_task_bom_events
         expire_task_bom_events(task.pk)
+    return _record_task_update(task, before_data, actor_employee, request)
+
+
+def _record_task_update(task, before_data, actor_employee, request):
     write_audit_log(
         object_type="PRODUCTION_TASK",
         object_id=task.pk,
@@ -1799,7 +1816,7 @@ def decide_production_order_by_pmc(*, task, validated_data, actor_employee, requ
         task.status = ProductionTaskStatus.READY
         task.status_reason = ""
         action = "CONFIRMED"
-    task.full_clean()
+    task.full_clean(exclude=["task_number"])
     task.save()
     if validated_data["decision"] == "CONFIRM":
         task.followers.set(followers)

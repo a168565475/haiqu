@@ -62,7 +62,8 @@ async function api() {
     assert.equal(manual.data.sales_order_id,null);
     const manualId=manual.data.id;
     await call(context,'DELETE',endpoint(manualId),undefined,manual.etag,409);
-    await call(context,'PATCH',endpoint(manualId),{task_number:'HT2698999'},manual.etag,400);
+    manual=await call(context,'PATCH',endpoint(manualId),{task_number:runPrefix+'-edited'},manual.etag);
+    assert.equal(manual.data.task_number,runPrefix+'-edited');
     await call(context,'PATCH',endpoint(manualId),{follower_ids:[]},manual.etag,400);
     await call(context,'PATCH',endpoint(manualId),{includes_tax:true},manual.etag,400);
     const oldTag=manual.etag;

@@ -1,3 +1,4 @@
+import logging
 import re
 import secrets
 import time
@@ -5,6 +6,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from django.core.cache import caches
+from django.core.exceptions import RequestDataTooBig
 from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
@@ -32,6 +34,7 @@ from .views import FactoryThrottle
 
 FLOW_KEY = "muse_journal_consent"
 FLOW_SECONDS = 900
+logger = logging.getLogger("assistant_api.access")
 INVALID = "授权请求无效或已过期，请从 Muse 重新连接。"
 DENIED = "仅限在职、具有查看工作日志权限的总经理本人授权。请用本人账号直接登录。"
 
@@ -64,10 +67,20 @@ class PublicEndpoint(APIView):
         request._request.exception_reporter_filter = WeComExceptionReporterFilter()
         request._request.sensitive_post_parameters = "__ALL__"
         super().initial(request, *args, **kwargs)
-        if (request.query_params or "Authorization" in request.headers
-                or len(request.body) > 16384 or not isinstance(request.data, dict)
-                or {"client_secret", "client_assertion", "access_token", "refresh_token"} & set(request.data)):
-            raise exceptions.ParseError()
+        if request.query_params:
+            self.rejected_fields = "query:forbidden"
+        elif "Authorization" in request.headers:
+            self.rejected_fields = "authorization:forbidden"
+        elif len(request.body) > 16384:
+            self.rejected_fields = "body:too_large"
+        elif not isinstance(request.data, dict):
+            self.rejected_fields = "body:expected_object"
+        else:
+            forbidden = {"client_secret", "client_assertion", "access_token", "refresh_token"} & set(request.data)
+            if not forbidden:
+                return
+            self.rejected_fields = ",".join(f"{name}:forbidden" for name in sorted(forbidden))
+        raise exceptions.ParseError()
 
     def handle_exception(self, exc):
         if isinstance(exc, exceptions.Throttled):
@@ -89,17 +102,45 @@ class PublicEndpoint(APIView):
 class RegisterView(PublicEndpoint):
     parser_classes = (JSONParser,)
 
+    def handle_exception(self, exc):
+        if isinstance(exc, RequestDataTooBig):
+            self.rejected_fields = "body:too_large"
+            return Response({"error": "invalid_request"}, status=400)
+        return super().handle_exception(exc)
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        if request.method == "POST" and response.status_code >= 400:
+            fallback = {400: "body:invalid_json", 406: "accept:not_supported", 415: "content_type:not_supported",
+                        429: "request:rate_limited", 503: "service:unavailable"}
+            # 只使用服务端定义的字段和原因码。禁止写入原始请求、校验消息、响应体或请求头。
+            reasons = getattr(self, "rejected_fields", fallback.get(response.status_code, "request:invalid"))
+            error = response.data.get("error")
+            if error not in {"invalid_redirect_uri", "invalid_client_metadata", "temporarily_unavailable"}:
+                error = "invalid_request"
+            logger.warning("event=muse_dcr_rejected endpoint=/oauth/register status=%d error=%s fields=%s",
+                           response.status_code, error, reasons)
+        return response
+
     @extend_schema(request=Registration, responses={201: RegistrationResponse, 400: OAuthError, 429: OAuthError,
                                                      503: OAuthError}, auth=[])
     @sensitive_variables()
     def post(self, request):
         serializer = Registration(data=request.data)
         if not serializer.is_valid():
+            issues = []
+            for name in serializer.fields:
+                if name in serializer.errors:
+                    details = serializer.errors[name]
+                    reason = details[0].code if isinstance(details, list) else "invalid_item"
+                    issues.append(f"{name}:{reason}")
+            self.rejected_fields = ",".join(issues)
             error = "invalid_redirect_uri" if "redirect_uris" in serializer.errors else "invalid_client_metadata"
             return Response({"error": error}, status=400)
         params = serializer.validated_data
         client = register_client(params["redirect_uris"])
         if not client:
+            self.rejected_fields = "redirect_uris:callback_not_enabled"
             return Response({"error": "invalid_redirect_uri"}, status=400)
         return Response({**params, "client_id": str(client.pk),
                          "client_id_issued_at": int(client.registered_at.timestamp())}, status=201)

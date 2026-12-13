@@ -15,21 +15,38 @@ class Registration(serializers.Serializer):
     redirect_uris = serializers.ListField(
         child=serializers.CharField(trim_whitespace=False, max_length=1024), min_length=1, max_length=1)
     token_endpoint_auth_method = serializers.ChoiceField(choices=["none"], default="none")
-    response_types = serializers.ListField(child=serializers.ChoiceField(choices=["code"]),
-                                           min_length=1, max_length=1, default=["code"])
-    grant_types = serializers.ListField(child=serializers.ChoiceField(choices=[AUTH_CODE]),
-                                        min_length=1, max_length=1, default=[AUTH_CODE])
-    scope = serializers.ChoiceField(choices=[SCOPE], default=SCOPE)
+    response_types = serializers.ListField(child=serializers.CharField(trim_whitespace=False), default=["code"])
+    grant_types = serializers.ListField(child=serializers.CharField(trim_whitespace=False), default=[AUTH_CODE])
+    scope = serializers.CharField(default=SCOPE)
 
     def validate_redirect_uris(self, values):
         if values != [MUSE_CALLBACK]:
-            raise serializers.ValidationError("请使用固定的 HTTPS 回调地址。")
+            raise serializers.ValidationError("请使用固定的 HTTPS 回调地址。", code="callback_mismatch")
         return values
+
+    # Muse 注册时会声明多种能力。只协商支持的子集，不能把额外能力带入实际授权。
+    def validate_grant_types(self, values):
+        if AUTH_CODE not in values:
+            raise serializers.ValidationError("需要授权码模式。", code="missing_authorization_code")
+        return [AUTH_CODE]
+
+    def validate_response_types(self, values):
+        if "code" not in values:
+            raise serializers.ValidationError("需要授权码响应。", code="missing_code")
+        return ["code"]
+
+    def validate_scope(self, value):
+        if SCOPE not in value.split():
+            raise serializers.ValidationError("需要工作日报只读范围。", code="missing_work_journals_read")
+        return SCOPE
 
 
 class RegistrationResponse(Registration):
     client_id = serializers.UUIDField()
     client_id_issued_at = serializers.IntegerField()
+    response_types = serializers.ListField(child=serializers.ChoiceField(choices=["code"]), min_length=1, max_length=1)
+    grant_types = serializers.ListField(child=serializers.ChoiceField(choices=[AUTH_CODE]), min_length=1, max_length=1)
+    scope = serializers.ChoiceField(choices=[SCOPE])
 
 
 class OAuthParameters(serializers.Serializer):

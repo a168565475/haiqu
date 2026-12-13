@@ -146,6 +146,96 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
             self.assertEqual(response.status_code, 400)
         self.assertEqual(MuseJournalClient.objects.count(), 1)
 
+    def test_dcr_negotiates_only_supported_metadata_before_real_consent_and_exchange(self):
+        request = {
+            "client_name": "Muse", "redirect_uris": [URI], "token_endpoint_auth_method": "none",
+            "grant_types": ["refresh_token", "authorization_code"],
+            "response_types": ["token", "code"], "scope": f"openid {SCOPE} offline_access",
+            "extra_metadata": {"private": "not-for-storage"}, "logo_uri": "https://unused.invalid/logo",
+        }
+        result = self.client.post(REGISTER, request, format="json")
+        self.assertEqual(result.status_code, 201)
+        payload = result.json()
+        self.assertEqual(set(payload), {"client_id", "client_id_issued_at", "redirect_uris", "grant_types",
+                                        "response_types", "scope", "token_endpoint_auth_method"})
+        self.assertEqual(payload["grant_types"], ["authorization_code"])
+        self.assertEqual(payload["response_types"], ["code"])
+        self.assertEqual(payload["scope"], SCOPE)
+        self.assertEqual(payload["token_endpoint_auth_method"], "none")
+        self.assertEqual(payload["redirect_uris"], [URI])
+        client = MuseJournalClient.objects.get(pk=payload["client_id"])
+        self.assertEqual(client.redirect_uris, [URI])
+        self.assertNotIn("not-for-storage", str(client.__dict__))
+        self.assertFalse(MuseJournalGrant.objects.exists())
+        self.client_id = self.query["client_id"] = payload["client_id"]
+        code = self.allow()
+        self.assertEqual(self.exchange(code, grant_type="refresh_token").json(), {"error": "unsupported_grant_type"})
+        token = self.exchange(code)
+        self.assertEqual(token.status_code, 200)
+        self.assertEqual(token.json()["scope"], SCOPE)
+        self.assertNotIn("refresh_token", token.json())
+
+    def test_dcr_does_not_accept_partial_matches_and_logs_only_fixed_reasons(self):
+        request = {"redirect_uris": [URI], "grant_types": ["refresh_token", "authorization_code_other"],
+                   "response_types": ["code token"], "scope": f"{SCOPE}.other",
+                   "token_endpoint_auth_method": "private-method-value",
+                   "unknown-sensitive-field": "private-metadata-value"}
+        with self.assertLogs("assistant_api.access", level="WARNING") as log:
+            result = self.client.post(REGISTER, request, format="json")
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual(result.json(), {"error": "invalid_client_metadata"})
+        self.assertEqual(len(log.output), 1)
+        for allowed in ("status=400", "error=invalid_client_metadata", "grant_types:missing_authorization_code", "response_types:missing_code",
+                        "scope:missing_work_journals_read", "token_endpoint_auth_method:invalid_choice"):
+            self.assertIn(allowed, log.output[0])
+        for private in (URI, "private-method-value", "private-metadata-value", "unknown-sensitive-field",
+                        "authorization_code_other", "refresh_token", "code token", SCOPE):
+            self.assertNotIn(private, log.output[0])
+        self.assertEqual(MuseJournalClient.objects.count(), 1)
+
+    def test_dcr_logs_callback_mismatch_disabled_and_multiple_uris_without_values(self):
+        with self.assertLogs("assistant_api.access", level="WARNING") as log:
+            for uris in [[URI + "?code=private-value"], [URI, URI + "/extra"], [{"uri": URI}]]:
+                response = self.client.post(REGISTER, {"redirect_uris": uris}, format="json")
+                self.assertEqual(response.json(), {"error": "invalid_redirect_uri"})
+            self.callback.enabled = False
+            self.callback.save(update_fields=["enabled"])
+            response = self.client.post(REGISTER, {"redirect_uris": [URI]}, format="json")
+            self.assertEqual(response.json(), {"error": "invalid_redirect_uri"})
+        self.assertEqual(len(log.output), 4)
+        for line, reason in zip(log.output, ["callback_mismatch", "max_length", "invalid_item", "callback_not_enabled"]):
+            self.assertIn("redirect_uris:" + reason, line)
+            self.assertNotIn(URI, line)
+            self.assertNotIn("private-value", line)
+        self.assertEqual(MuseJournalClient.objects.count(), 1)
+
+    def test_dcr_errors_for_malformed_and_credential_bearing_requests_are_redacted(self):
+        private = "never-log-this-value"
+        with self.assertLogs("assistant_api.access", level="WARNING") as log:
+            for field in ["client_secret", "client_assertion", "access_token", "refresh_token"]:
+                response = self.client.post(REGISTER, {"redirect_uris": [URI], field: private}, format="json")
+                self.assertEqual(response.json(), {"error": "invalid_request"})
+                self.assertIn(field + ":forbidden", log.output[-1])
+            self.client.post(REGISTER, '{"code":"' + private, content_type="application/json")
+            self.client.post(REGISTER, {"redirect_uris": [URI]}, format="json", HTTP_AUTHORIZATION="Bearer " + private)
+            self.client.post(REGISTER + "?code=" + private, {}, format="json")
+        self.assertIn("body:invalid_json", log.output[-3])
+        self.assertIn("authorization:forbidden", log.output[-2])
+        self.assertIn("query:forbidden", log.output[-1])
+        self.assertNotIn(private, str(log.output))
+        self.assertEqual(MuseJournalClient.objects.count(), 1)
+
+    @override_settings(ASSISTANT_RATE="1/min")
+    def test_dcr_rate_limit_has_separate_reason(self):
+        # setUp 已用同一路径和地址完成一次注册。
+        with self.assertLogs("assistant_api.access", level="WARNING") as log:
+            result = self.client.post(REGISTER, {"redirect_uris": [URI]}, format="json")
+        self.assertEqual(result.status_code, 429)
+        self.assertEqual(result.json(), {"error": "temporarily_unavailable"})
+        self.assertIn("status=429", log.output[0])
+        self.assertIn("request:rate_limited", log.output[0])
+        self.assertNotIn(URI, log.output[0])
+
     def test_invalid_authorization_never_redirects_even_for_anonymous(self):
         other = URI + "/also-verified"
         MuseJournalCallback.objects.create(uri=other)

@@ -14,7 +14,9 @@
 | 换证 | `POST https://erp.cnhitree.com/oauth/token` |
 | 唯一回调 | `https://agent.meta.ai/api/hatch/oauth/callback` |
 
-注册提交 JSON，`redirect_uris` 仅含上面的完整回调，`grant_types` 为 `["authorization_code"]`，`response_types` 为 `["code"]`，`token_endpoint_auth_method` 为 `none`。连接器保存返回的 `client_id`，不需要客户端密钥。
+注册提交 JSON。`redirect_uris` 只能包含上面唯一的完整回调。公开客户端的认证方式为 `none`。Muse 可以附带其他元数据。若声明 `grant_types`，数组中必须包含 `authorization_code`。若声明 `response_types`，数组中必须包含 `code`。若声明 `scope`，空格分隔的范围中必须包含完整的 `work_journals.read`。
+
+以注册响应为准。ERP 只返回 `grant_types=["authorization_code"]`、`response_types=["code"]`、`scope="work_journals.read"` 和 `token_endpoint_auth_method="none"`，另附客户端编号、签发时间及固定回调。附带的刷新模式或其他权限不会生效。拒绝注册时可在后端日志按 `event=muse_dcr_rejected` 检索状态、错误码和字段原因码，日志不含请求值。
 
 授权请求携带 `client_id`、`response_type=code`、`scope=work_journals.read`、`redirect_uri`、随机 `state`、`code_challenge` 和 `code_challenge_method=S256`。由 Muse 生成并保管校验串、验证返回的 state。取消时回调返回 `error=access_denied`，不换证。回调不匹配时 ERP 就地拒绝。
 

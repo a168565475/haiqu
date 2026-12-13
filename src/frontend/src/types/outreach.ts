@@ -720,6 +720,7 @@ export interface SearchSettings {
   buyer_types: string[]
   exclude_domains: string[]
   companies_per_search: number
+  max_markets_per_search: number
   auto_enabled: boolean
   auto_searches_per_day: number
   repeat_after_days: number
@@ -748,6 +749,7 @@ export interface SearchRun {
   market: string
   product: string
   buyer_type: string
+  target_count: number | null
   requested_by_name: string
   created_at: string
   started_at: string | null
@@ -790,7 +792,17 @@ export interface SearchPage {
     run_statuses: OutreachChoice[]
     lookalike_dimensions: OutreachChoice[]
     lookalike_default: string[]
+    countries: { value: string; en: string; zh: string }[]
+    products: { value: string; zh: string; group: string }[]
+    buyer_types: { value: string; zh: string; group: string }[]
   }
+}
+
+export interface SearchRunInput {
+  markets: string[]
+  products: string[]
+  buyer_types?: string[]
+  count?: number
 }
 
 // ── 业务助手（M7-T1） ──

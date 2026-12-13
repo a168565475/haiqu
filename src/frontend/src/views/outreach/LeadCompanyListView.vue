@@ -231,7 +231,7 @@ async function submitCreate() {
       name: form.name, website_url: form.website_url, country_code: form.country_code,
       company_type: form.company_type || undefined, notes: form.notes, contact,
     })
-    ElMessage.success('已新建线索公司')
+    ElMessage.success('已新建客户')
     createVisible.value = false
     list.search()
   } catch (error) {
@@ -259,11 +259,11 @@ function siteHref(url: string) {
 
 <template>
   <section class="outreach-page erp-glass-list">
-    <el-empty v-if="!canView" description="当前账号无权查看线索公司" :image-size="72" />
+    <el-empty v-if="!canView" description="当前账号无权查看客户" :image-size="72" />
     <template v-else>
       <section class="erp-list-filter">
         <header class="page-heading erp-list-heading">
-          <div><h1>线索公司</h1></div>
+          <div><h1>客户</h1></div>
           <div class="heading-actions">
             <el-button v-if="canCreate" class="erp-button-motion" :icon="Upload" @click="importVisible = true">导入名单</el-button>
             <el-button v-if="canCreate" class="erp-button-motion" type="primary" :icon="Plus" @click="openCreate">新建线索</el-button>
@@ -302,7 +302,7 @@ function siteHref(url: string) {
           <el-button class="erp-button-motion" :icon="Refresh" :loading="loading" @click="list.load">刷新</el-button>
         </div>
         <div class="erp-list-table-frame">
-          <el-table ref="tableRef" v-loading="loading" height="100%" :data="rows" row-key="id" empty-text="还没有线索公司" @selection-change="(value: LeadCompany[]) => (selected = value)">
+          <el-table ref="tableRef" v-loading="loading" height="100%" :data="rows" row-key="id" empty-text="还没有客户" @selection-change="(value: LeadCompany[]) => (selected = value)">
             <el-table-column type="selection" width="42" />
             <el-table-column label="公司" min-width="220" show-overflow-tooltip><template #default="{ row }"><button class="code-link" @click="openDetail(row)">{{ row.name }}</button></template></el-table-column>
             <el-table-column label="官网域名" min-width="170" show-overflow-tooltip><template #default="{ row }">{{ row.website_domain || '—' }}</template></el-table-column>
@@ -347,7 +347,7 @@ function siteHref(url: string) {
         </footer>
       </section>
 
-      <AppWindowDialog v-model="detailVisible" :title="detail?.name || '线索公司'" :width="760">
+      <AppWindowDialog v-model="detailVisible" :title="detail?.name || '客户'" :width="760">
         <div v-loading="detailLoading">
           <template v-if="detail">
             <el-descriptions :column="2" border>
@@ -476,7 +476,7 @@ function siteHref(url: string) {
 
       <LeadImportDialog v-model="importVisible" :owners="options?.owners ?? []" :default-owner-id="myOwnerId" @imported="onImported" />
 
-      <AppWindowDialog v-model="createVisible" title="新建线索公司" :width="560">
+      <AppWindowDialog v-model="createVisible" title="新建客户" :width="560">
         <el-form label-width="90px" @submit.prevent>
           <el-form-item label="公司名称" required><el-input v-model="form.name" maxlength="250" /></el-form-item>
           <el-form-item label="官网"><el-input v-model="form.website_url" placeholder="https://www.example.com" /></el-form-item>

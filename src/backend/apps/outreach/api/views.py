@@ -239,7 +239,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         user = request.user
         companies = list(visibility.companies(selectors.lead_companies(), request).filter(pk__in=data["ids"]))
         if data["action"] in ("verify", "assign") and not user.has_perm("outreach.change_leadcompany"):
-            raise PermissionDenied("没有修改线索公司的权限。")
+            raise PermissionDenied("没有修改客户的权限。")
         if data["action"] == "verify":
             count = verification.request_verification(company_ids=[c.pk for c in companies])
             return Response({"action": "verify", "count": count, "skipped": len(data["ids"]) - count,

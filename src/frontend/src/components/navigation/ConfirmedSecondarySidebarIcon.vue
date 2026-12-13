@@ -156,7 +156,7 @@ const inboundIconTitles: Record<string, string> = {
     </g>
 
     <g v-else-if="name === 'outreach-companies'">
-      <title>线索公司</title>
+      <title>客户</title>
       <g style="fill:var(--icon-muted,#e7e9e4)"><path d="M3 21V8l6-3v16M9 21V3h8v8"/></g>
       <path d="M2 21h9M12 7h2m-2 3h2M5.5 11h1m-1 3h1m-1 3h1"/>
       <g class="accent part" style="stroke:var(--icon-accent,#c84e28);fill:var(--icon-selected-fill,none)"><circle cx="16.5" cy="16" r="3.5"/><path d="m19 18.5 2.5 2.5"/></g>

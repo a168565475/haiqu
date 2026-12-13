@@ -200,8 +200,49 @@ def queue_search(*, market: str, product: str, buyer_type: str = "", employee=No
     state, reason = channel_state(channel)
     if state != "READY":
         raise ValidationError({"detail": [f"「{channel.name}」现在不能用：{reason or '没有启用'}。"]})
-    return SearchRun.objects.create(channel=channel, market=market, product=product[:100], buyer_type=buyer_type[:100],
+    return SearchRun.objects.create(channel=channel, market=market, product=product[:500], buyer_type=buyer_type[:500],
                                     trigger=trigger, requested_by_employee=employee)
+
+
+def _words(values) -> list[str]:
+    seen, result = set(), []
+    for value in values or []:
+        word = " ".join(str(value).split())
+        if word and word.lower() not in seen:
+            seen.add(word.lower())
+            result.append(word)
+    return result
+
+
+def queue_searches(*, markets: list[str], products: list[str], buyer_types: list[str] | None = None, count: int | None = None,
+                   employee=None) -> list[SearchRun]:
+    """业务员手动搜索：可以多选国家、品类、买家类型。每个国家单独搜一次（按次收费），品类和买家类型放在同一次里一起找。"""
+    config = SearchSettings.load()
+    codes = []
+    for raw in markets or []:
+        code = country_code(raw)
+        if not code:
+            raise ValidationError({"markets": [f"国家认不出：{raw}"]})
+        if code not in codes:
+            codes.append(code)
+    products, buyer_types = _words(products), _words(buyer_types)
+    if not codes:
+        raise ValidationError({"markets": ["请选国家。"]})
+    if len(codes) > config.max_markets_per_search:
+        raise ValidationError({"markets": [f"一次最多选 {config.max_markets_per_search} 个国家。"]})
+    if not products:
+        raise ValidationError({"products": ["请选品类。"]})
+    product, buyer_type = ", ".join(products), ", ".join(buyer_types)
+    if len(product) > 500 or len(buyer_type) > 500:
+        raise ValidationError({"products": ["选得太多了，少选几个。"]})
+    if count is not None and not 1 <= count <= config.companies_per_search:
+        raise ValidationError({"count": [f"每个国家最多找 {config.companies_per_search} 家。"]})
+    channel = search_channel()
+    state, reason = channel_state(channel)
+    if state != "READY":
+        raise ValidationError({"detail": [f"「{channel.name}」现在不能用：{reason or '没有启用'}。"]})
+    return [SearchRun.objects.create(channel=channel, market=code, product=product, buyer_type=buyer_type, target_count=count,
+                                     trigger=SearchTrigger.MANUAL, requested_by_employee=employee) for code in codes]
 
 
 # 找同类：按哪些方面「像」
@@ -292,7 +333,12 @@ def _seed_text(run: SearchRun) -> tuple[str, list[str]]:
     return "\n".join(lines), domains
 
 
+def wanted_count(run: SearchRun, config: SearchSettings) -> int:
+    return min(run.target_count or config.companies_per_search, config.companies_per_search)
+
+
 def _prompt(run: SearchRun, config: SearchSettings) -> str:
+    count = wanted_count(run, config)
     known = list(LeadCompany.objects.filter(country_code=run.market, archived_at__isnull=True)
                  .exclude(website_domain="").values_list("website_domain", flat=True)[:80])
     names = [rule for rule in config.exclude_domains if rule and "." not in rule]
@@ -301,7 +347,7 @@ def _prompt(run: SearchRun, config: SearchSettings) -> str:
         seeds, seed_domains = _seed_text(run)
         wanted = "; ".join(LOOKALIKE_DIMENSIONS[d][1] for d in run.dimensions if d in LOOKALIKE_DIMENSIONS)
         lines = [
-            f"Find up to {config.companies_per_search} companies in country {run.market} that are similar to these reference customers of ours:",
+            f"Find up to {count} companies in country {run.market} that are similar to these reference customers of ours:",
             seeds,
             f"Similar means they {wanted}.",
             "First look at the reference companies' own websites to understand what they sell and how, then search for look-alikes "
@@ -311,9 +357,12 @@ def _prompt(run: SearchRun, config: SearchSettings) -> str:
             "reason_zh: say which reference company each one resembles and why.",
         ]
     else:
+        buyers = run.buyer_type or "B2B buyers"
+        if "," in buyers:
+            buyers = f"any of these kinds of buyer ({buyers})"
         lines = [
-            f"Find up to {config.companies_per_search} companies in country {run.market} "
-            f"that are {run.buyer_type or 'B2B buyers'} selling {run.product} or closely related outdoor / camping / garden products.",
+            f"Find up to {count} companies in country {run.market} "
+            f"that are {buyers} selling {run.product} or closely related outdoor / camping / garden products.",
             "Search in the local language of that country as well as English.",
         ]
     if names:
@@ -347,7 +396,7 @@ def execute(run: SearchRun, *, llm=None, now=None) -> SearchRun:
         run.save(update_fields=["status", "error", "finished_at", "updated_at"])
         return run
     request = LLMRequest(task=SEARCH_TASK, system=SEARCH_SYSTEM, user=_prompt(run, config), schema=SEARCH_SCHEMA,
-                         prompt_version=SEARCH_VERSION, max_tokens=8000)
+                         prompt_version=SEARCH_VERSION, max_tokens=max(8000, 400 * wanted_count(run, config)))
     options = WebSearchOptions(blocked_domains=tuple(rule for rule in config.exclude_domains if "." in rule),
                                country=run.market, price_per_call=_price_per_call(channel))
     try:

@@ -364,7 +364,7 @@ onBeforeUnmount(() => {
             <div class="ask-head">
               <strong>{{ scenario?.title }}</strong>
               <el-select v-model="form.company_id" filterable remote clearable :remote-method="searchCompanies" :loading="companyLoading"
-                         placeholder="关联线索公司" class="company-select" @focus="!companyOptions.length && searchCompanies('')">
+                         placeholder="关联客户" class="company-select" @focus="!companyOptions.length && searchCompanies('')">
                 <el-option v-for="item in companyOptions" :key="item.id" :label="item.name" :value="item.id">
                   <span>{{ item.name }}</span>
                   <span class="option-meta">{{ [item.country_code, item.grade].filter(Boolean).join(' · ') }}</span>

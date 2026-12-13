@@ -5,6 +5,7 @@ import { Connection, CopyDocument, Download, Plus, Refresh, Search, Setting } fr
 import { useRoute, useRouter } from 'vue-router'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import BilingualSelect from './BilingualSelect.vue'
 import {
   createLookalikeRun, createSearchChannel, createSearchRun, deleteSearchChannel, downloadSearchRun, fetchLeadCompanies, fetchLeadCompany,
   fetchSearchPage, fetchSearchRun, outreachDate, outreachErrorMessage, testSearchChannel, updateSearchChannel, updateSearchSettings,
@@ -35,7 +36,7 @@ watch(settingsOpen, open => {
 })
 
 const form = reactive<Required<Omit<SearchSettingsInput, 'owner_id'>> & { owner_id: string | null }>({
-  markets: [], products: [], buyer_types: [], exclude_domains: [], companies_per_search: 10, auto_enabled: false,
+  markets: [], products: [], buyer_types: [], exclude_domains: [], companies_per_search: 10, max_markets_per_search: 5, auto_enabled: false,
   auto_searches_per_day: 10, repeat_after_days: 30, owner_id: null,
 })
 
@@ -189,25 +190,39 @@ async function saveChannel() {
 
 // ── 手动搜索 ──
 const searchVisible = ref(false)
-const searchForm = reactive({ market: '', product: '', buyer_type: '' })
-function suggest(words: string[]) {
-  return (query: string, done: (items: { value: string }[]) => void) => {
-    const q = (query || '').trim().toLowerCase()
-    done(words.filter((word) => !q || word.toLowerCase().includes(q)).map((value) => ({ value })))
-  }
+const searchForm = reactive<{ markets: string[]; products: string[]; buyer_types: string[]; count: number }>({
+  markets: [], products: [], buyer_types: [], count: 10,
+})
+const countryOptions = computed(() => page.value?.options.countries || [])
+// 中文名：搜索设置里存的是英文词，按内置词表配上中文；自己加的词没有中文
+function withChinese(words: string[], catalog: { value: string; zh: string }[]) {
+  const names = new Map(catalog.map(item => [item.value.toLowerCase(), item.zh]))
+  return words.map(value => ({ value, zh: names.get(value.toLowerCase()) || '' }))
+}
+const productCatalog = computed(() => page.value?.options.products || [])
+const buyerCatalog = computed(() => page.value?.options.buyer_types || [])
+const searchProducts = computed(() => withChinese(page.value?.settings.products || [], productCatalog.value))
+const searchBuyerTypes = computed(() => withChinese(page.value?.settings.buyer_types || [], buyerCatalog.value))
+const maxCount = computed(() => page.value?.settings.companies_per_search || 10)
+const maxMarkets = computed(() => page.value?.settings.max_markets_per_search || 5)
+
+function splitWords(value: string | undefined) {
+  return (value || '').split(',').map(word => word.trim()).filter(Boolean)
 }
 
-function openSearch() {
+function openSearch(prefill?: { market?: string; product?: string; buyer_type?: string }) {
+  const source = prefill || {}
   Object.assign(searchForm, {
-    market: page.value?.next_auto.market || form.markets[0] || '', product: page.value?.next_auto.product || form.products[0] || '',
-    buyer_type: page.value?.next_auto.buyer_type || '',
+    markets: source.market ? [source.market] : [], products: splitWords(source.product), buyer_types: splitWords(source.buyer_type),
+    count: Math.min(10, maxCount.value),
   })
   searchVisible.value = true
 }
 
 async function startSearch() {
-  if (!searchForm.market || !searchForm.product) { ElMessage.warning('请填市场和品类'); return }
-  const created = await run('search', () => createSearchRun({ ...searchForm }), '已开始搜索')
+  if (!searchForm.markets.length || !searchForm.products.length) { ElMessage.warning('请选国家和品类'); return }
+  const created = await run('search', () => createSearchRun({ ...searchForm }),
+    searchForm.markets.length > 1 ? `已开始搜索（${searchForm.markets.length} 个国家各搜一次）` : '已开始搜索')
   if (created) { searchVisible.value = false; await load(true) }
 }
 
@@ -279,9 +294,7 @@ onMounted(async () => {
   if (canRun.value) void openSimilarFromRoute()
   if (canRun.value && typeof route.query.product === 'string') {
     // 从每周简报「去搜索」带过来：打开搜索框并填好
-    openSearch()
-    Object.assign(searchForm, { market: String(route.query.market || searchForm.market), product: route.query.product,
-      buyer_type: String(route.query.buyer_type || '') })
+    openSearch({ market: String(route.query.market || ''), product: route.query.product, buyer_type: String(route.query.buyer_type || '') })
   }
 })
 // 从线索公司带着 ?similar= 跳过来：弹窗关了再把参数去掉（改地址会让页面重新加载，所以不能一打开就去掉）
@@ -300,7 +313,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
         <header class="page-heading erp-list-heading">
           <div><h1>全球猎手</h1></div>
           <div class="heading-actions">
-            <el-button v-if="canRun" type="primary" :icon="Search" :disabled="searchChannel?.state !== 'READY'" @click="openSearch">搜索</el-button>
+            <el-button v-if="canRun" type="primary" :icon="Search" :disabled="searchChannel?.state !== 'READY'" @click="openSearch()">搜索</el-button>
             <el-button v-if="canRun" :icon="CopyDocument" :disabled="searchChannel?.state !== 'READY'" @click="openSimilar()">找同类</el-button>
             <el-button :icon="Setting" @click="settingsOpen = true">搜索设置</el-button>
             <el-button v-if="canEdit" :icon="Connection" @click="channelsOpen = true">渠道</el-button>
@@ -428,11 +441,12 @@ onBeforeUnmount(() => window.clearTimeout(timer))
       <AppWindowDialog v-model="settingsOpen" title="搜索设置" :width="820">
         <section class="dialog-section">
         <el-form label-width="150px" :disabled="!canEdit" @submit.prevent>
-          <el-form-item label="市场"><el-select v-model="form.markets" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
-          <el-form-item label="品类"><el-select v-model="form.products" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
-          <el-form-item label="买家类型"><el-select v-model="form.buyer_types" multiple filterable allow-create default-first-option class="wide" /></el-form-item>
+          <el-form-item label="市场"><BilingualSelect v-model="form.markets" :options="countryOptions" show-code :pinned="page?.settings.markets || []" /></el-form-item>
+          <el-form-item label="品类"><BilingualSelect v-model="form.products" :options="productCatalog" allow-create /></el-form-item>
+          <el-form-item label="买家类型"><BilingualSelect v-model="form.buyer_types" :options="buyerCatalog" allow-create /></el-form-item>
           <el-form-item label="排除"><el-select v-model="form.exclude_domains" multiple filterable allow-create default-first-option collapse-tags :max-collapse-tags="30" class="wide" /></el-form-item>
-          <el-form-item label="每次找几家"><el-input-number v-model="form.companies_per_search" :min="1" :max="20" /></el-form-item>
+          <el-form-item label="每个国家最多找"><el-input-number v-model="form.companies_per_search" :min="1" :max="30" /><span class="unit">家</span></el-form-item>
+          <el-form-item label="一次最多选"><el-input-number v-model="form.max_markets_per_search" :min="1" :max="20" /><span class="unit">个国家</span></el-form-item>
           <el-form-item label="同一组合不重复搜"><el-input-number v-model="form.repeat_after_days" :min="1" :max="365" /><span class="unit">天内</span></el-form-item>
           <el-form-item label="自动搜索的负责人">
             <el-select v-model="form.owner_id" clearable filterable placeholder="没有负责人" style="width: 220px">
@@ -481,16 +495,13 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 
       <AppWindowDialog v-model="searchVisible" title="搜索" :width="480">
         <el-form label-width="90px" @submit.prevent>
-          <el-form-item label="市场">
-            <el-select v-model="searchForm.market" filterable allow-create default-first-option style="width: 100%">
-              <el-option v-for="item in form.markets" :key="item" :label="item" :value="item" />
-            </el-select>
+          <el-form-item label="国家">
+            <BilingualSelect v-model="searchForm.markets" :options="countryOptions" show-code :limit="maxMarkets" :pinned="page?.settings.markets || []" />
           </el-form-item>
-          <el-form-item label="品类">
-            <el-autocomplete v-model="searchForm.product" :fetch-suggestions="suggest(form.products)" :maxlength="100" clearable style="width: 100%" />
-          </el-form-item>
-          <el-form-item label="买家类型">
-            <el-autocomplete v-model="searchForm.buyer_type" :fetch-suggestions="suggest(form.buyer_types)" :maxlength="100" clearable style="width: 100%" />
+          <el-form-item label="品类"><BilingualSelect v-model="searchForm.products" :options="searchProducts" allow-create /></el-form-item>
+          <el-form-item label="买家类型"><BilingualSelect v-model="searchForm.buyer_types" :options="searchBuyerTypes" allow-create /></el-form-item>
+          <el-form-item label="每个国家找">
+            <el-input-number v-model="searchForm.count" :min="1" :max="maxCount" /><span class="unit">家</span>
           </el-form-item>
         </el-form>
         <template #footer>
@@ -510,9 +521,8 @@ onBeforeUnmount(() => window.clearTimeout(timer))
             </el-select>
           </el-form-item>
           <el-form-item label="找哪国">
-            <el-select v-model="similarForm.market" filterable allow-create clearable default-first-option placeholder="同参考公司" style="width: 100%">
-              <el-option v-for="item in form.markets" :key="item" :label="item" :value="item" />
-            </el-select>
+            <BilingualSelect v-model="similarForm.market" :options="countryOptions" :multiple="false" show-code placeholder="同参考公司"
+                             :pinned="page?.settings.markets || []" />
           </el-form-item>
           <el-form-item label="比较方面">
             <el-checkbox-group v-model="similarForm.dimensions">

@@ -3,12 +3,13 @@ import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { ElSelect, ElOption, ElPopover, type PopoverProps } from 'element-plus'
 import { ArrowDown, ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
 import type { Modifier } from '@popperjs/core'
-import { addMaterialAllowedUnit, addMaterialAttributeValue, fetchMaterialCatalog, fetchMaterialCatalogOptions, fetchMaterialCatalogs, fetchPublicMaterialOptions, materialCatalogError } from '@/api/materialCatalog'
+import { addMaterialAllowedUnit, addMaterialAttributeValue, createMaterialCatalog, fetchMaterialCatalog, fetchMaterialCatalogOptions, fetchMaterialCatalogs, fetchPublicMaterialOptions, materialCatalogError } from '@/api/materialCatalog'
 import { fetchBomCatalogSelectionOptions } from '@/api/boms'
 import { fetchSampleMaterial, fetchSampleMaterialCrafts, fetchSampleMaterialOptions, fetchSampleMaterials, fetchSamplePublicOptions } from '@/api/sampleMaterialSources'
 import { fetchInboundMaterial, fetchInboundMaterialOptions, fetchInboundMaterials, fetchInboundPublicOptions } from '@/api/inventoryMaterialSources'
 import type { BomLineInput } from '@/types/bom'
-import type { MaterialAttributeValue, MaterialCatalog, MaterialCatalogOptions, MaterialCatalogSummary, MaterialSelectionInput, PublicMaterialOptions } from '@/types/materialCatalog'
+import type { MaterialAttributeValue, MaterialCatalog, MaterialCatalogOptions, MaterialCatalogSummary, MaterialSelectionInput, PublicMaterialOptions, VersionedMaterialCatalog } from '@/types/materialCatalog'
+import { createClientUuid } from '@/utils/clientUuid'
 import { matchesPinyinSearch } from '@/utils/pinyinSearch'
 import { applyMaterialSelection, bomCatalogCategories, catalogOwnOptions, inboundCatalogOptions } from './materialSelection'
 import { applyComponentReferenceSelection, COMPONENT_OWN_ATTRIBUTE_KEYS, componentOwnAttributes, componentReferenceSelection } from '@/utils/bomComposition'
@@ -22,6 +23,7 @@ const props = withDefaults(defineProps<{
   source?: 'catalog' | 'sample' | 'inventory'
   componentReference?: boolean
   catalogOnly?: boolean
+  canAddCatalogName?: boolean
   canEditCatalogAttributes?: boolean
   disabled?: boolean
   lazy?: boolean
@@ -35,9 +37,12 @@ const selectionApi = computed(() => props.source === 'inventory'
     : { options: fetchMaterialCatalogOptions, list: fetchMaterialCatalogs, detail: fetchMaterialCatalog, publicOptions: fetchPublicMaterialOptions })
 const names = ref<MaterialCatalogSummary[]>([])
 const keyword = ref('')
+const nameInput = ref<HTMLInputElement>()
 const attributeKeywords = ref<Record<string, string>>({})
 const namesLoading = ref(false)
 const namesError = ref('')
+const savingName = ref(false)
+const templateChoice = ref('')
 const page = ref(1)
 const pages = ref(1)
 const catalog = ref<MaterialCatalog>()
@@ -132,6 +137,11 @@ const fields = computed(() => {
       : field.key === 'specification' && catalog.value?.category_key === 'PLASTIC' ? '规格' : field.label }))
 })
 const category = computed(() => bomCatalogCategories[props.sectionTitle])
+const nameTemplates = computed(() => definitions.value?.categories.find(item => item.key === category.value)?.templates ?? [])
+const canAddName = computed(() => isBomDropdown.value && props.canAddCatalogName && nameTemplates.value.length > 0)
+const newNameTemplate = computed(() => nameTemplates.value.length === 1
+  ? nameTemplates.value[0]
+  : nameTemplates.value.find(item => item.key === templateChoice.value))
 const showSprayColors = computed(() => isDropdown.value && !!catalog.value?.spray_enabled && !!templateDefinition.value?.supports_spray && ['TUBE', 'HARDWARE'].includes(catalog.value?.category_key || ''))
 const displayFields = computed(() => isBomDropdown.value && showSprayColors.value
   ? [...fields.value, { key: 'spray_color', label: '喷塑颜色', kind: 'text' as const }] : fields.value)
@@ -188,6 +198,7 @@ function cancelNameSearch() {
 function scheduleNameSearch() {
   if (!isBomDropdown.value || disposed) return
   cancelNameSearch()
+  templateChoice.value = ''
   // 输入变化即废弃旧请求，不能等防抖计时结束后才阻止旧结果回写。
   ++namesRequestId
   namesError.value = ''
@@ -220,6 +231,7 @@ async function loadNames(reset = false) {
     if (token !== namesRequestId) return
     names.value = result.data
     pages.value = result.meta.total_pages
+    return result
   } catch (issue) {
     if (token === namesRequestId) {
       if (isBomDropdown.value) namesError.value = materialCatalogError(issue)
@@ -227,7 +239,45 @@ async function loadNames(reset = false) {
     }
   } finally { if (token === namesRequestId) namesLoading.value = false }
 }
-async function pickName(id: string, preserve = false) {
+async function onNameEnter(event: KeyboardEvent) {
+  if (!isBomDropdown.value || nameComposing || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.repeat || props.disabled || loading.value || savingName.value || savingField.value) return
+  const name = keyword.value.trim()
+  const line = props.line
+  const section = category.value
+  // 回车可能早于防抖搜索，只有本次查询成功且没有候选时才允许新建。
+  const result = await loadNames(true)
+  if (!result || !name || !dropdownOpen.value || props.disabled || line !== props.line || section !== category.value
+    || loading.value || savingField.value || savingName.value) return
+  const match = result.data.find(item => item.name === name)
+    ?? (result.data.length === 1 && result.meta.total_pages === 1 ? result.data[0] : undefined)
+  if (match) {
+    if (match.id !== line.material_catalog_id || !catalog.value) await pickName(match.id)
+    return
+  }
+  if (result.data.length || result.meta.total || !canAddName.value || !section || !newNameTemplate.value) return
+  const token = ++namesRequestId
+  savingName.value = true
+  loading.value = true
+  try {
+    const created = await createMaterialCatalog({
+      name, category_key: section, template_key: newNameTemplate.value.key, values: [],
+      units: props.fixedUnit ? [{ id: createClientUuid(), scope: 'BASE', unit_name: props.fixedUnit }] : [],
+    })
+    if (token !== namesRequestId || line !== props.line || section !== category.value || props.disabled) return
+    names.value = [created.data]
+    pages.value = 1
+    await pickName(created.data.id, false, created)
+  } catch (issue) {
+    if (token === namesRequestId) namesError.value = materialCatalogError(issue)
+  } finally {
+    savingName.value = false
+    loading.value = false
+  }
+}
+async function pickName(id: string, preserve = false, created?: VersionedMaterialCatalog) {
   if (disposed || props.disabled) return
   const line = props.line
   const kind = line.component_kind
@@ -241,7 +291,7 @@ async function pickName(id: string, preserve = false) {
   publicSprayOptions.value = undefined
   emit('public-options', undefined)
   try {
-    const result = await selectionApi.value.detail(id)
+    const result = created ?? await selectionApi.value.detail(id)
     if (token !== requestId || line !== props.line || (props.componentReference && kind !== line.component_kind)) return
     if (result.data.id !== id) throw new Error('读取的品名与当前选择不一致，请重新读取。')
     if (props.componentReference && (result.data.category_key !== 'FABRIC_SEMI' || result.data.template_key !== 'FABRIC_SEMI')) throw new Error('请选择部位或裁片品名。')
@@ -519,10 +569,26 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
     <div v-if="error" class="selection-error" role="alert">{{ error }} <button type="button" @click="reloadCurrent">重新读取</button></div>
     <div v-else-if="lacksFixedUnit" class="selection-error" role="status">请在原料管理中为该品名维护基础单位“{{ fixedUnit }}”。</div>
     <aside class="catalog-names">
-      <header><strong>品名</strong><form @submit.prevent="submitNameSearch"><input v-model="keyword" class="group-input" aria-label="筛选品名" :placeholder="isBomDropdown ? '中文/拼音/首字母搜索' : '中文/拼音/首字母，回车筛选'" @compositionstart="beginNameComposition" @compositionend="endNameComposition" /></form></header>
+      <header><strong>品名</strong>
+        <form @submit.prevent="submitNameSearch">
+          <input ref="nameInput" v-model="keyword" class="group-input" aria-label="筛选品名" :readonly="savingName"
+            :placeholder="isBomDropdown ? '中文/拼音/首字母搜索' : '中文/拼音/首字母，回车筛选'"
+            @compositionstart="beginNameComposition" @compositionend="endNameComposition" @keydown.enter="onNameEnter" />
+        </form>
+      </header>
       <div class="catalog-name-list">
         <p v-if="namesError" role="alert">{{ namesError }} <button type="button" @click="submitNameSearch">重新搜索</button></p>
+        <p v-else-if="savingName" role="status">正在保存品名…</p>
         <p v-else-if="isBomDropdown && namesLoading" role="status">正在搜索品名…</p>
+        <div v-else-if="canAddName && !loading && !names.length && keyword.trim()" class="new-catalog-name">
+          <label v-if="nameTemplates.length > 1">新品名模板
+            <select v-model="templateChoice" class="group-input" aria-label="新品名模板" @change="nameInput?.focus()">
+              <option value="" disabled>请选择模板</option>
+              <option v-for="item in nameTemplates" :key="item.key" :value="item.key">{{ item.label }}</option>
+            </select>
+          </label>
+          <small class="attribute-hint" role="status">{{ newNameTemplate ? '无匹配品名，按回车新增并选中。' : '无匹配品名，请先选择模板，再按回车新增。' }}</small>
+        </div>
         <p v-else-if="!names.length && !loading">{{ isBomDropdown && keyword.trim() ? '无匹配品名，请调整搜索内容。' : '暂无品名，请到分区维护配置中补充。' }}</p>
         <button v-for="item in names" :key="item.id" type="button" class="name-option" :class="{ selected: line.material_catalog_id === item.id }" :disabled="loading || !!savingField || (isBomDropdown && (namesLoading || !!namesError))" @click="pickName(item.id)">{{ item.name }}</button>
       </div>
@@ -582,7 +648,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
       </fieldset>
       <label v-if="category === 'FABRIC_SEMI' && !componentReference" class="craft-field"><span>已完成工艺</span><ElSelect v-model="craftId" :teleported="!isDropdown" aria-label="裁片已完成工艺" placeholder="选择既有工艺" @change="syncLine()"><ElOption v-for="craft in crafts" :key="craft.id" :value="craft.id" :label="craft.name" /></ElSelect></label>
     </div>
-    <div v-else class="selection-empty">{{ loading ? '正在读取原料…' : '先选择已有品名，再逐项选择右侧属性。' }}</div>
+    <div v-else class="selection-empty">{{ loading ? '正在读取原料…' : '先选择品名，再逐项选择右侧属性。' }}</div>
     <footer v-if="isDropdown" class="selection-footer"><button type="button" class="erp-list-button erp-list-button--primary" :disabled="loading || !!savingField" @click="dropdownOpen = false">完成选择</button></footer>
   </section>
     </component>
@@ -602,6 +668,8 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
 .material-selection { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 12px; width: 100%; min-width: 0; border: 1px solid var(--erp-color-border); border-radius: 5px; color: var(--erp-color-text-primary); }
 .catalog-names { padding: 12px; border-right: 1px solid var(--erp-color-border); min-width: 0; }
 .catalog-names strong { display: block; margin-bottom: 8px; }
+.new-catalog-name { display: grid; gap: 6px; margin-top: 8px; font-size: 12px; }
+.new-catalog-name label { display: grid; gap: 4px; }
 .group-input { box-sizing: border-box; width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--erp-color-border); border-radius: 5px; font: inherit; font-size: 12px; color: var(--erp-color-text-primary); background: var(--erp-input-background); }
 .attribute-search { flex-shrink: 0; }
 .attribute-error { color: var(--erp-color-danger); font-size: 12px; }

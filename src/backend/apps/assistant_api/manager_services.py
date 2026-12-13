@@ -16,9 +16,17 @@ from apps.wecom.selectors import config_etag, get_config
 
 from .authentication import FactoryBearerAuthentication
 from .manager_serializers import JournalTemplatePolicy
+from .models import MuseJournalGrant
 
 
 FRESH_FOR = timedelta(minutes=10)
+
+
+def require_manager_access(request, token):
+    # 仅认证器已核对当前测试绑定、员工与管理员身份的 OAuth 授权可走测试分支。
+    if isinstance(token, MuseJournalGrant) and token.binding.testing:
+        return
+    require_journal_access(request)
 
 
 def configured_templates(config, *, lock=False):
@@ -76,7 +84,7 @@ def manager_journals(request, date):
 
     with transaction.atomic():
         user, token = FactoryBearerAuthentication().authenticate(request)
-        require_journal_access(SimpleNamespace(user=user, employee=token.employee))
+        require_manager_access(SimpleNamespace(user=user, employee=token.employee), token)
         locked = WeComConfig.objects.select_for_update().filter(pk=config.pk).first()
         if (not locked or config_etag(locked) != config_etag(config)
                 or configured_templates(locked, lock=True) != templates):

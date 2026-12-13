@@ -26,6 +26,7 @@ export interface PurchaseBatchDraft {
   sessionId: string
   batchType: PurchaseBatchType
   supplierCategory: string | null
+  sections?: string[]
   rows: { id: string; remaining: string | null; inputs: BatchInputs }[]
 }
 
@@ -40,6 +41,8 @@ function validDraft(value: unknown): value is PurchaseBatchDraft {
   if (!isRecord(value) || typeof value.sessionId !== 'string'
     || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.sessionId)
     || !['NORMAL', 'SUPPLEMENT'].includes(String(value.batchType))
+    || (value.sections !== undefined && (!Array.isArray(value.sections)
+      || !value.sections.every(title => typeof title === 'string' && title.trim())))
     || !(value.supplierCategory === null || typeof value.supplierCategory === 'string') || !Array.isArray(value.rows)) return false
   return value.rows.every((row: unknown) => {
     if (!isRecord(row) || typeof row.id !== 'string' || !(row.remaining === null || typeof row.remaining === 'string') || !isRecord(row.inputs)) return false

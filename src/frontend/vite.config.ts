@@ -45,6 +45,10 @@ export default defineConfig({
     },
     allowedHosts: ['.trycloudflare.com'],
     proxy: {
+      '^/(oauth/|\\.well-known/oauth-authorization-server$)': {
+        target: proxyTransport.target,
+        agent: proxyTransport.agent,
+      },
       '/api': {
         target: proxyTransport.target,
         agent: proxyTransport.agent,

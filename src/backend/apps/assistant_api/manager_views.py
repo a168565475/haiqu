@@ -4,11 +4,10 @@ from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 
 from apps.core.audit import write_audit_log
-from apps.wecom.journal_services import require_journal_access
 from apps.wecom.middleware import WeComExceptionReporterFilter
 
 from .manager_serializers import ManagerJournalQuery, ManagerJournalResponse
-from .manager_services import manager_journals
+from .manager_services import manager_journals, require_manager_access
 from .models import JOURNAL_READ
 from .views import FactoryView
 
@@ -19,7 +18,7 @@ class ManagerJournalsView(FactoryView):
 
     def check_permissions(self, request):
         super().check_permissions(request)
-        require_journal_access(request)
+        require_manager_access(request, request.auth)
 
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)

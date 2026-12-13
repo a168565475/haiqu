@@ -106,6 +106,128 @@ describe('普通采购批次离页续填', () => {
     state.draftUserId = 0
     localStorage.clear()
   })
+  function splitSections() {
+    const group = groupFixture()
+    group.progress.lines.forEach(line => { line.remaining_purchase_quantity = '10' })
+    Object.assign(group.progress.lines[0]!.source_snapshot, { section_title_snapshot: '五金件', category_snapshot: '五金件' })
+    Object.assign(group.progress.lines[1]!.source_snapshot, { section_title_snapshot: '管材类', category_snapshot: '管材类' })
+    vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'parent-v1' })
+    return group
+  }
+  it('新批次自动弹出但不预选分区，取消仍为空，确认才载入所选明细', async () => {
+    splitSections()
+    wrapper = mount(PurchaseOrderFormView, { global: { plugins: [ElementPlus], stubs: { ElDatePicker: true } } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const picker = () => wrapper!.get('[role="dialog"][aria-label="选择采购分区"]')
+    const click = (label: string) => picker().findAll('button').find(button => button.text().startsWith(label))!.trigger('click')
+    const reopen = () => wrapper!.get('[data-testid="purchase-pick-sections"]').trigger('click')
+    expect(wrapper.get('.detail-header-actions .pick-sections + button').attributes('data-testid')).toBe('purchase-detail-fullscreen')
+    expect(picker().text()).toContain('已选 0 项材料')
+    expect(picker().findAll('[aria-pressed="false"]')).toHaveLength(3)
+    expect(picker().get('footer .el-button--primary').attributes('disabled')).toBeDefined()
+    expect(vm.lines).toHaveLength(0)
+    await click('全部分区')
+    expect(picker().findAll('[aria-pressed="true"]')).toHaveLength(3)
+    await click('取消')
+    expect(vm.lines).toHaveLength(0)
+    expect(wrapper.get('[data-testid="purchase-next"]').attributes('disabled')).toBeDefined()
+    await reopen()
+    expect(picker().text()).toContain('管材类 · 1 项')
+    await click('管材类')
+    expect(picker().findAll('[aria-pressed="true"]')).toHaveLength(1)
+    expect(vm.lines).toHaveLength(0)
+    await click('确定')
+    expect(vm.lines.map((line: any) => line.purchase_group_line_id)).toEqual(['group-line-2'])
+    expect(wrapper.get('.summary-counts').text()).toContain('采购明细 1 项')
+    Object.assign(vm.lines[0], inputs)
+    await reopen()
+    await click('五金件')
+    expect(picker().text()).toContain('已选 2 项材料')
+    await click('取消')
+    expect(vm.lines).toHaveLength(1)
+    await reopen()
+    await click('全部分区')
+    await click('确定')
+    expect(vm.lines).toHaveLength(2)
+    expect(vm.lines[1]).toMatchObject(inputs)
+    expect(groupsApi.createPurchaseBatch).not.toHaveBeenCalled()
+  })
+  it('只对所选分区填供应商、交期、回车及计价，续填和保存均不带入隐藏行', async () => {
+    const group = splitSections()
+    const pipe = group.progress.lines[1]!
+    group.progress.lines.push({ ...pipe, id: 'group-line-3', line_number: 3 })
+    const vm = await mountPage(PurchaseOrderFormView)
+    vm.applySections(null)
+    Object.assign(vm.lines[0], { unit_price: '7', actual_purchase_quantity: '格式错误' })
+    vm.applySections(['管材类'])
+    vm.bulkSupplierCategory = '__all__'
+    vm.applyBulkSupplier('supplier-1')
+    vm.applyBulkDeliveryDate(inputs.delivery_date)
+    vm.lines[0].delivery_date = '2099-10-10'
+    vm.fillNextGridRow(0, 1)
+    vm.lines[0].unit_price = '2'
+    vm.lines[1].unit_price = '3'
+    expect(vm.totalAmount).toBe('50.00')
+    expect(vm.supplierBatchOptions[0].count).toBe(2)
+    expect(vm.lines[1].delivery_date).toBe('2099-10-10')
+    expect(vm.allLines[0]).toMatchObject({ supplier_id: null, delivery_date: '', unit_price: '7' })
+    wrapper!.unmount()
+    const restored = await mountPage(PurchaseOrderFormView)
+    expect(restored.sectionPickerOpen).toBe(false)
+    expect(restored.lines).toHaveLength(2)
+    expect(restored.validateConfirmation()).toBe('')
+    expect(restored.allLines[0].actual_purchase_quantity).toBe('格式错误')
+    await restored.createOrder('list')
+    expect(vi.mocked(groupsApi.createPurchaseBatch).mock.calls[0]![1].lines.map(row => row.purchase_group_line_id))
+      .toEqual(['group-line-2', 'group-line-3'])
+  })
+  it('同供应商其他区已填价格也不混入本批，按供应商保存后不自动展开未选分区', async () => {
+    const group = splitSections()
+    state.permissions.push('access_control.generate_purchasesheets')
+    wrapper = mount(PurchaseOrderFormView, { global: { plugins: [ElementPlus], stubs: { ElDatePicker: true } } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.applySections(null)
+    vm.lines.forEach((line: object) => Object.assign(line, inputs))
+    vm.applySections(['管材类'])
+    vm.openSupplierBatchReview('supplier-1')
+    expect(vm.supplierBatchReview.lines).toHaveLength(1)
+    const updated = structuredClone(group)
+    updated.progress.lines[1]!.remaining_purchase_quantity = '0'
+    updated.batch_page = { current_batch_number: 1, next_batch_number: 2, submitted_line_ids: ['group-line-2'],
+      draft_orders: [{ id: 'saved', order_number: 'CG-1', suppliers: ['甲'], line_count: 1, total_amount: '34.50' }] }
+    vi.mocked(groupsApi.submitPurchaseSupplierBatch).mockResolvedValue({
+      data: { order_id: 'saved', batch_number: 1, group: updated }, etag: 'parent-v2',
+    })
+    await vm.confirmSupplierBatch()
+    expect(vi.mocked(groupsApi.submitPurchaseSupplierBatch).mock.calls[0]![1].lines.map(row => row.purchase_group_line_id))
+      .toEqual(['group-line-2'])
+    expect(vm.lines).toHaveLength(0)
+    expect(wrapper.get('.detail-card footer').text()).toContain('已载入 0 项')
+    expect(vm.allLines[0]).toMatchObject(inputs)
+    expect(vm.savedSupplierOrders.map((order: { id: string }) => order.id)).toEqual(['saved'])
+    vm.confirmPurchase()
+    expect(vm.finalBatchReview.payload.additional).toBeUndefined()
+    expect(wrapper!.find('[data-testid="purchase-pick-sections"]').exists()).toBe(true)
+  })
+  it('已有套餐不能只选一部分，未选中的有效行不进入下一步确认', async () => {
+    splitSections()
+    const vm = await mountPage(PurchaseOrderFormView)
+    vm.applySections(null)
+    vm.lines.forEach((line: object) => Object.assign(line, inputs, {
+      set_pricing: { anchor_id: 'group-line-1', quantity: 1, unit_price: '10' },
+    }))
+    vm.sectionPickerOpen = true
+    vm.applySections(['管材类'])
+    expect(vm.sectionPickerOpen).toBe(true)
+    expect(vm.lines).toHaveLength(2)
+    vm.lines.forEach((line: any) => { line.set_pricing = null })
+    vm.applySections(['管材类'])
+    await vm.createOrder('confirm')
+    expect(vi.mocked(groupsApi.createPurchaseBatch).mock.calls[0]![1].lines.map(row => row.purchase_group_line_id))
+      .toEqual(['group-line-2'])
+  })
   describe('本机填写记录保留五小时', () => {
     const hour = 60 * 60 * 1000
     const draftKey = 'purchase-batch-drafts:v1:7:group-1'
@@ -978,11 +1100,15 @@ describe('总单与批次页面契约', () => {
     expect(groupsApi.createPurchaseBatch).not.toHaveBeenCalled()
   })
 
-  it('新增采购批次标题旁依次显示生产任务单号和批次类型', async () => {
+  it('新增采购批次将正常采购下拉框紧挨分类左侧，不再单列本批材料数', async () => {
     await mountPage(PurchaseOrderFormView)
     const heading = wrapper!.get('.page-heading > div:first-child')
     expect(heading.get('strong').text()).toBe('SC-1')
-    expect(heading.text()).toBe('新增采购批次SC-1批次类型')
+    expect(heading.text()).toBe('新增采购批次SC-1')
+    expect(wrapper!.find('.detail-header-actions .bulk-field--batch-type + .bulk-field--category + .bulk-field--supplier').exists()).toBe(true)
+    expect(wrapper!.find('.batch-material-count').exists()).toBe(false)
+    expect(wrapper!.find('[data-testid="purchase-pick-sections"]').exists()).toBe(false)
+    expect(wrapper!.find('purchase-section-picker-stub').exists()).toBe(false)
   })
   it('多 BOM 的采购批次按固定 BOM 分区排列，同品名同规格保留原行顺序', async () => {
     const group = groupFixture()
@@ -995,7 +1121,9 @@ describe('总单与批次页面契约', () => {
     }))
     group.progress.line_count = sections.length
     vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'parent-v1' })
-    await mountPage(PurchaseOrderFormView)
+    const vm = await mountPage(PurchaseOrderFormView)
+    vm.applySections(null)
+    await wrapper!.vm.$nextTick()
     const rows = wrapper!.getComponent({ name: 'ElTable' }).props('data')
     expect(rows.map((line: { purchase_group_line_id: string }) => line.purchase_group_line_id))
       .toEqual(['group-line-1', 'group-line-4', 'group-line-5', 'group-line-2', 'group-line-3', 'group-line-6'])
@@ -1035,6 +1163,8 @@ describe('总单与批次页面契约', () => {
     group.progress.line_count = materials.length
     vi.mocked(groupsApi.fetchVersionedPurchaseGroup).mockResolvedValue({ data: group, etag: 'parent-v1' })
     const vm = await mountPage(PurchaseOrderFormView)
+    vm.applySections(null)
+    await wrapper!.vm.$nextTick()
     const orderedIds = () => wrapper!.getComponent({ name: 'ElTable' }).props('data')
       .map((line: { purchase_group_line_id: string }) => line.purchase_group_line_id)
     const expected = ['57', '53', '75', '771', '16', 'wide', 'wide-blue', 'foam', 'mesh']
@@ -1540,7 +1670,8 @@ describe('总单与批次页面契约', () => {
     expect(wrapper.get('[data-testid="purchase-line-quantity"] input').attributes('disabled')).toBeUndefined()
     expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
     vm.lines[0].actual_purchase_quantity = '150.1234'
-    const batchType = wrapper.get('.production-task-number + label').getComponent({ name: 'ElSelect' })
+    expect(wrapper.text()).not.toMatch(/本批采购\s*\d+\s*\/\s*\d+\s*项材料/)
+    const batchType = wrapper.get('.detail-header-actions .bulk-field--batch-type').getComponent({ name: 'ElSelect' })
     expect(batchType.props('modelValue')).toBe('NORMAL')
     expect(batchType.findAllComponents({ name: 'ElOption' }).map(option => option.props('label'))).toEqual(['正常采购', '补料'])
     batchType.vm.$emit('update:modelValue', 'SUPPLEMENT')

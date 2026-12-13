@@ -6,11 +6,12 @@ import MaterialSelectionPanel from './MaterialSelectionPanel.vue'
 import { blankLine } from '@/views/boms/bomEditorHelpers'
 import type { MaterialCatalog } from '@/types/materialCatalog'
 
-const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), options: vi.fn(), publicOptions: vi.fn(), addValue: vi.fn(), addUnit: vi.fn() }))
+const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), options: vi.fn(), publicOptions: vi.fn(), create: vi.fn(), addValue: vi.fn(), addUnit: vi.fn() }))
 const sampleApi = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), options: vi.fn(), publicOptions: vi.fn(), crafts: vi.fn() }))
 vi.mock('@/api/sampleMaterialSources', () => ({ fetchSampleMaterials: sampleApi.list, fetchSampleMaterial: sampleApi.detail,
   fetchSampleMaterialOptions: sampleApi.options, fetchSamplePublicOptions: sampleApi.publicOptions, fetchSampleMaterialCrafts: sampleApi.crafts }))
 vi.mock('@/api/materialCatalog', () => ({
+  createMaterialCatalog: api.create,
   fetchMaterialCatalogs: api.list, fetchMaterialCatalog: api.detail, fetchMaterialCatalogOptions: api.options,
   fetchPublicMaterialOptions: api.publicOptions, addMaterialAttributeValue: api.addValue, addMaterialAllowedUnit: api.addUnit,
   materialCatalogError: (error: Error) => error.message,
@@ -901,16 +902,144 @@ function mockTubeChoices() {
   return data
 }
 
-async function openTubePicker(line = reactive(blankLine('根')), canEditCatalogAttributes = false) {
+async function openTubePicker(line = reactive(blankLine('根')), canEditCatalogAttributes = false, canAddCatalogName = false) {
   const wrapper = mount(MaterialSelectionPanel, {
     attachTo: document.body,
-    props: { line, sectionTitle: '管材类', presentation: 'dropdown', fixedUnit: '根', canEditCatalogAttributes },
+    props: { line, sectionTitle: '管材类', presentation: 'dropdown', fixedUnit: '根', canEditCatalogAttributes, canAddCatalogName },
     global: { stubs: { ElPopover: PopoverStub } },
   })
   await flushPromises()
   await wrapper.get('.material-name-trigger').trigger('click')
   return { wrapper, line }
 }
+
+describe('BOM下拉品名回车选择及新增', () => {
+  it.each([
+    ['面料类', 'FABRIC', 'FABRIC', 'AUXILIARY_GENERAL', '网布'],
+    ['辅料类', 'AUXILIARY', 'TAPE', 'COTTON', '棉类'],
+    ['包材类', 'PACKAGING', 'CARTON', 'BAG', '塑料袋'],
+  ] as const)('%s必须先选择模板，再回车建档并显示对应属性', async (sectionTitle, category, first, chosen, label) => {
+    const fixedUnit = category === 'FABRIC' ? '米' : undefined
+    const line = reactive(blankLine())
+    api.options.mockResolvedValue({ categories: [{ key: category, templates: [
+      { key: first, label: '其他模板', fields: [] },
+      { key: chosen, label, fields: [{ key: 'material', label: '材质', kind: 'text' }] },
+    ] }] })
+    api.list.mockResolvedValue({ data: [], meta: { total: 0, total_pages: 1 } })
+    const wrapper = mount(MaterialSelectionPanel, {
+      props: { line, sectionTitle, presentation: 'dropdown', canAddCatalogName: true, canEditCatalogAttributes: true, fixedUnit },
+      global: { stubs: { ElPopover: PopoverStub } },
+    })
+    await flushPromises()
+    await wrapper.get('.material-name-trigger').trigger('click')
+    const input = wrapper.get('[aria-label="筛选品名"]')
+    const search = async (value: string) => {
+      await input.setValue(value)
+      await input.trigger('keydown.enter')
+      await flushPromises()
+    }
+    await search('新品名')
+    const template = () => wrapper.get<HTMLSelectElement>('[aria-label="新品名模板"]')
+    expect(template().element.value).toBe('')
+    await template().setValue(first)
+    await search('另一个品名')
+    expect(template().element.value).toBe('')
+    expect(api.create).not.toHaveBeenCalled()
+    await template().setValue(chosen)
+    api.create.mockResolvedValueOnce({ data: { ...catalog, name: '另一个品名', category_key: category, template_key: chosen,
+      values: [], units: fixedUnit ? [{ id: 'allowed', scope: 'BASE', unit_id: 'meter', unit_name: fixedUnit }] : [] }, etag: 'v1' })
+    await input.trigger('keydown.enter')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ category_key: category, template_key: chosen,
+      units: fixedUnit ? [{ id: expect.any(String), scope: 'BASE', unit_name: fixedUnit }] : [] }))
+    expect(line.part_name).toBe('另一个品名')
+    expect(wrapper.get('.name-option.selected').text()).toBe('另一个品名')
+    expect(wrapper.get('[aria-label="搜索材质"]').attributes('placeholder')).toBe('搜索或新增材质')
+    wrapper.unmount()
+  })
+
+  it('查无匹配才建管材品名，连按回车只建一次，选中后可用返回的版本继续加材质', async () => {
+    const { wrapper, line } = await openTubePicker(undefined, true, true)
+    const input = wrapper.get('[aria-label="筛选品名"]')
+    const created = { ...catalog, id: 'new', name: '异形管', values: [], updated_at: 'created' }
+    let finishSearch!: () => void
+    api.list.mockImplementationOnce(() => new Promise(resolve => {
+      finishSearch = () => resolve({ data: [], meta: { total_pages: 1 } })
+    }))
+    let finishCreate!: () => void
+    api.create.mockImplementationOnce(() => new Promise(resolve => {
+      finishCreate = () => resolve({ data: created, etag: 'created-tag' })
+    }))
+    await input.setValue('异形管')
+    await input.trigger('keydown.enter')
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ q: '异形管' }))
+    expect(api.create).not.toHaveBeenCalled()
+    finishSearch()
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      category_key: 'TUBE', template_key: 'TUBE', name: '异形管', values: [],
+      units: [{ id: expect.any(String), scope: 'BASE', unit_name: '根' }],
+    }))
+    await input.trigger('keydown.enter')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledTimes(1)
+    finishCreate()
+    await flushPromises()
+    expect(line).toMatchObject({ material_catalog_id: 'new', part_name: '异形管', unit: '根',
+      material_selection: { catalog_version: 'created', unit_id: 'root' } })
+    api.addValue.mockResolvedValueOnce({ data: { ...created, updated_at: 'updated',
+      values: [{ id: 'val', scope: 'BASE', field_key: 'material', value: '铝', parent_id: null }] }, etag: 'updated-tag' })
+    const material = wrapper.get('[data-field="material"] input[type="search"]')
+    await material.setValue('铝')
+    await material.trigger('keydown.enter')
+    await flushPromises()
+    expect(api.addValue).toHaveBeenCalledWith('new', { scope: 'BASE', field_key: 'material', value: '铝' }, 'created-tag')
+    expect(line.material_selection?.attributes.material).toBe('铝')
+    wrapper.unmount()
+  })
+
+  it.each([
+    { query: '铁管A', names: [{ ...catalog, id: 'B', name: '铁管AB' }, catalog], auto: true },
+    { query: '铁管', names: [catalog], auto: true },
+    { query: '铁管', names: [catalog, { ...catalog, id: 'B', name: '铁管B' }], auto: false },
+  ])('搜索 $query 时精确或唯一候选自动选中，多个模糊候选等待点选 (自动 $auto)', async ({ query, names, auto }) => {
+    const { wrapper, line } = await openTubePicker(undefined, false, true)
+    api.list.mockResolvedValueOnce({ data: names, meta: { total_pages: 1 } })
+    const input = wrapper.get('[aria-label="筛选品名"]')
+    await input.setValue(query)
+    await input.trigger('keydown.enter')
+    await flushPromises()
+    if (!auto) {
+      expect(line.material_catalog_id).toBeFalsy()
+      expect(wrapper.findAll('.name-option')).toHaveLength(2)
+      await wrapper.findAll('.name-option')[0]!.trigger('click')
+      await flushPromises()
+    }
+    expect(line.material_catalog_id).toBe('A')
+    expect(api.create).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each(['搜索失败', '新增失败', '仅能编辑属性', '输入法组词中'])('%s时不误建品名，保留已选品名和属性', async reason => {
+    const { wrapper, line } = await openTubePicker(undefined, reason === '仅能编辑属性', reason !== '仅能编辑属性')
+    await wrapper.findAll('.name-option')[0]!.trigger('click')
+    await flushPromises()
+    await choose(wrapper, '铁')
+    if (reason === '搜索失败') api.list.mockRejectedValueOnce(new Error(reason))
+    else api.list.mockResolvedValue({ data: [], meta: { total_pages: 1 } })
+    if (reason === '新增失败') api.create.mockRejectedValueOnce(new Error(reason))
+    const input = wrapper.get('[aria-label="筛选品名"]')
+    await input.setValue('异形管')
+    if (reason === '输入法组词中') await input.trigger('compositionstart')
+    await input.trigger('keydown.enter')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledTimes(reason === '新增失败' ? 1 : 0)
+    if (reason.endsWith('失败')) expect(wrapper.text()).toContain(reason)
+    expect(line.material_catalog_id).toBe('A')
+    expect(line.material_selection?.attributes.material).toBe('铁')
+    wrapper.unmount()
+  })
+})
 
 describe('BOM管材品名属性及规格录入', () => {
   it('只显示当前品名的属性，切换同模板的品名不沿用候选', async () => {

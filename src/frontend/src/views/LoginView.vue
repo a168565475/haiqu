@@ -77,9 +77,19 @@ async function toggleLoginMode() {
   }
 }
 
+async function finishLogin() {
+  const redirect = resolveSafeRedirect()
+  // 授权确认是服务端页面。仅接受 ERP 生成的站内续接标识。
+  if (/^\/oauth\/authorize\?resume=[0-9a-f]{32}$/.test(redirect)) {
+    window.location.replace(redirect)
+    return
+  }
+  await router.replace(redirect)
+}
+
 async function continueExistingSession(response: AuthResponse) {
   authStore.applyAuthResponse(response)
-  await router.replace(resolveSafeRedirect())
+  await finishLogin()
 }
 
 async function submitLogin() {
@@ -96,7 +106,7 @@ async function submitLogin() {
   try {
     await authStore.login({ username: form.username.trim(), password: form.password })
     ElMessage.success('登录成功')
-    await router.replace(resolveSafeRedirect())
+    await finishLogin()
   } catch (error) {
     ElMessage.error(getAuthErrorMessage(error))
   } finally {

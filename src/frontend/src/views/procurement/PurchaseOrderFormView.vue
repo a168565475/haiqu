@@ -4,6 +4,7 @@ import { createClientUuid } from '@/utils/clientUuid'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import SupplierCreateDrawer from '@/components/procurement/SupplierCreateDrawer.vue'
 import PurchaseGridCell from './PurchaseGridCell.vue'
+import PurchaseSectionPicker from './PurchaseSectionPicker.vue'
 import { pipeMeters, pipeRootsFromMeters, samplePipeSuggestedWeight } from '@/utils/pipeQuantities'
 import { computed, h, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import backIcon from '@/assets/procurement/create-back.svg'
@@ -148,7 +149,49 @@ const options = ref<PurchaseOrderOptions>({
   production_tasks: [], suppliers: [], currencies: [], default_currency_id: null,
 })
 const source = ref<PurchaseOrderSource | null>(null)
-const lines = ref<PurchaseLineDraft[]>([])
+// 加载、续填保留全部行，表格操作、校验和本次提交只使用选中分区的行。
+const allLines = ref<PurchaseLineDraft[]>([])
+// null 表示全部（含旧草稿），[] 表示还没选分区。
+const selectedSections = ref<string[] | null>(null)
+const awaitingSection = computed(() => selectedSections.value?.length === 0)
+const sectionPickerOpen = ref(false)
+const sectionTitle = (line: PurchaseLineDraft) => line.section_title.trim() || line.category?.trim() || '未分区'
+const sectionCounts = computed(() => {
+  const counts = new Map<string, number>()
+  if (route.name === 'purchase-batch-create') {
+    for (const row of allLines.value) {
+      const title = sectionTitle(row)
+      counts.set(title, (counts.get(title) ?? 0) + 1)
+    }
+  }
+  return counts
+})
+const lines = computed(() => {
+  const selection = selectedSections.value
+  return selection ? allLines.value.filter(row => selection.includes(sectionTitle(row))) : allLines.value
+})
+
+function applySections(selection: string[] | null) {
+  if (selection) {
+    const sets = new Map<string, boolean>()
+    for (const row of allLines.value) {
+      if (!row.set_pricing) continue
+      const key = row.set_pricing.anchor_id
+      const included = selection.includes(sectionTitle(row))
+      if (sets.has(key) && sets.get(key) !== included) {
+        showActionError('同一套餐的材料分布在多个分区，请一起选择或先拆开套餐。')
+        return
+      }
+      sets.set(key, included)
+    }
+  }
+  selectedSections.value = selection
+  sectionPickerOpen.value = false
+  if (bulkSupplierCategory.value !== '__all__' && !bulkSupplierLines.value.length) bulkSupplierCategory.value = null
+  refreshBulkSupplier()
+  refreshBulkDeliveryDate()
+}
+
 // 表格只需观察行的增减和顺序，格内仍绑定原来的响应式明细。
 const gridRows = computed(() => markRaw(lines.value.slice()))
 const editingSetId = ref('')
@@ -336,7 +379,9 @@ function showActionError(message: string): void {
 function resetSource(): void {
   source.value = null
   sourceLoading.value = false
-  lines.value = []
+  allLines.value = []
+  selectedSections.value = null
+  sectionPickerOpen.value = false
   selectedBomIds.value = []
   bulkSupplierCategory.value = null
   bulkSupplierId.value = null
@@ -356,7 +401,7 @@ function applySource(result: PurchaseOrderSource, selectAvailable = false): void
   bulkDeliveryDate.value = ''
   if (!form.currencyId && result.default_currency_id) form.currencyId = result.default_currency_id
   const sourceLines = result.can_create ? result.lines : result.preview_lines
-  lines.value = (sourceLines || []).map((line) => ({
+  allLines.value = (sourceLines || []).map((line) => ({
     ...line,
     supplier_id: null,
     delivery_date: '',
@@ -1090,7 +1135,7 @@ async function submitPendingSupplierBatch(): Promise<void> {
     currentBatchNumber.value = result.batchNumber
     const submitted = new Set(submission.payload.lines.map(line => line.purchase_group_line_id))
     const remaining = new Map(result.group.progress.lines.map(line => [line.id, line]))
-    lines.value = lines.value.flatMap(line => {
+    allLines.value = allLines.value.flatMap(line => {
       const id = line.purchase_group_line_id!
       if (!submitted.has(id)) return [line]
       const source = remaining.get(id)
@@ -1470,7 +1515,7 @@ function groupBatchLines(rows: PurchaseLineDraft[], keyOf: (line: PurchaseLineDr
 function sortBatchLines(): void {
   if (isPackaging.value) return
   // 每次从需求行号确定首次出现的位置，刷新加入的新行也沿用同一顺序。
-  const sourceOrder = lines.value.slice().sort((a, b) => a.line_number! - b.line_number!)
+  const sourceOrder = allLines.value.slice().sort((a, b) => a.line_number! - b.line_number!)
   const sections = groupBatchLines(sourceOrder, line => line.section_title.trim())
   const sectionOrder = (group.value?.products?.length ?? 0) > 1
     ? new Set([...fixedSectionDefinitions.map(section => section.title), ...sections.keys()])
@@ -1485,7 +1530,7 @@ function sortBatchLines(): void {
       for (const sameSpec of specs.values()) sorted.push(...sameSpec)
     }
   }
-  lines.value = sorted
+  allLines.value = sorted
 }
 
 function packagingDisplayGroup(groups: PurchaseGroup[]): PurchaseGroup {
@@ -1531,26 +1576,27 @@ async function loadGroup(preserveInput = false): Promise<void> {
       else if (!hasNoRemainingPurchase(line)) fulfilledSupplierLineIds.delete(line.id)
     }
     // 首次读取失败时没有可保留的草稿；重试成功必须初始化材料。
-    if (!preserveInput || (!lines.value.length && !fulfilledSupplierLineIds.size)) {
-      lines.value = result.data.progress.lines.filter(line => !fulfilledSupplierLineIds.has(line.id)).map(groupDraft)
+    const initialLoad = !preserveInput || (!allLines.value.length && !fulfilledSupplierLineIds.size)
+    if (initialLoad) {
+      allLines.value = result.data.progress.lines.filter(line => !fulfilledSupplierLineIds.has(line.id)).map(groupDraft)
       batchRequestId.value = ''
       batchContentSignature = ''
       batchType.value = 'NORMAL'
     } else {
-      const previous = new Map(lines.value.map(line => [line.purchase_group_line_id, line]))
+      const previous = new Map(allLines.value.map(line => [line.purchase_group_line_id, line]))
       const external = new Set(result.data.progress.external_supply_line_ids || [])
-      const changedSets = new Set(lines.value.filter(line => line.set_pricing && external.has(line.purchase_group_line_id!))
+      const changedSets = new Set(allLines.value.filter(line => line.set_pricing && external.has(line.purchase_group_line_id!))
         .map(line => line.set_pricing!.anchor_id))
-      lines.value = lines.value.filter(line => !external.has(line.purchase_group_line_id!) && !fulfilledSupplierLineIds.has(line.purchase_group_line_id!))
+      allLines.value = allLines.value.filter(line => !external.has(line.purchase_group_line_id!) && !fulfilledSupplierLineIds.has(line.purchase_group_line_id!))
       for (const source of result.data.progress.lines) {
         const existingLine = previous.get(source.id)
         if (fulfilledSupplierLineIds.has(source.id) && hasNoRemainingPurchase(source)) continue
         fulfilledSupplierLineIds.delete(source.id)
-        if (!existingLine) lines.value.push(groupDraft(source))
+        if (!existingLine) allLines.value.push(groupDraft(source))
         else existingLine.batch_source = source
       }
       for (const anchorId of changedSets) {
-        const members = lines.value.filter(line => line.set_pricing?.anchor_id === anchorId)
+        const members = allLines.value.filter(line => line.set_pricing?.anchor_id === anchorId)
         if (!external.has(anchorId) && members.length >= 2) continue
         for (const line of members) {
           line.set_pricing = null
@@ -1560,6 +1606,10 @@ async function loadGroup(preserveInput = false): Promise<void> {
       }
     }
     sortBatchLines()
+    if (initialLoad) {
+      sectionPickerOpen.value = sectionCounts.value.size > 1 && canWriteLines.value && !savedSupplierOrders.value.length
+      selectedSections.value = sectionPickerOpen.value ? [] : null
+    }
     if (!draftSession.value && route.name === 'purchase-batch-create' && batchSessionId.value) {
       draftSession.value = batchSessionId.value
       restoreBatchDraft()
@@ -1575,7 +1625,7 @@ async function loadGroup(preserveInput = false): Promise<void> {
 
 const currentBatchDraft = computed(() => {
   if (!draftSession.value || !group.value || !batchDrafts.isCurrent()) return null
-  const rows = lines.value.flatMap(line => {
+  const rows = allLines.value.flatMap(line => {
     const source = line.batch_source!
     const inputs = batchInputs(line)
     if (JSON.stringify(inputs) === JSON.stringify(batchInputs(groupDraft(source)))) return []
@@ -1584,6 +1634,7 @@ const currentBatchDraft = computed(() => {
   const hasDraft = rows.length || savedSupplierOrders.value.length || batchType.value !== 'NORMAL' || bulkSupplierCategory.value
   return hasDraft ? {
     sessionId: draftSession.value, batchType: batchType.value, supplierCategory: bulkSupplierCategory.value, rows,
+    sections: selectedSections.value ?? undefined,
   } : null
 })
 
@@ -1611,7 +1662,9 @@ function restoreBatchDraft(): void {
   }
   batchType.value = draft.batchType
   bulkSupplierCategory.value = draft.supplierCategory
-  const current = new Map(lines.value.map(line => [line.purchase_group_line_id, line]))
+  selectedSections.value = draft.sections ?? null
+  sectionPickerOpen.value = awaitingSection.value && canWriteLines.value && sectionCounts.value.size > 0
+  const current = new Map(allLines.value.map(line => [line.purchase_group_line_id, line]))
   const changedSets = new Set<string>()
   let skipped = false
   for (const row of draft.rows) {
@@ -1628,7 +1681,7 @@ function restoreBatchDraft(): void {
     }
     Object.assign(line, batchInputs(row.inputs))
   }
-  for (const line of lines.value) {
+  for (const line of allLines.value) {
     if (line.set_pricing && changedSets.has(line.set_pricing.anchor_id)) {
       line.set_pricing = null
       line.unit_price = ''
@@ -1703,13 +1756,6 @@ onBeforeUnmount(() => {
           <p v-if="!isBatchMode">{{ isPackaging ? '选择本次采购涉及的生产任务 BOM' : isDetailStep ? '填写供应商、采购交期、数量和单价' : '选择订单，勾选要一起采购的产品' }}</p>
           <template v-else>
             <strong v-if="group?.production_task_number_snapshot" class="production-task-number">{{ group.production_task_number_snapshot }}</strong>
-            <label class="bulk-field bulk-field--batch-type">
-              <span>批次类型</span>
-              <ElSelect v-model="batchType" aria-label="批次类型" :disabled="saving">
-                <ElOption value="NORMAL" label="正常采购" />
-                <ElOption value="SUPPLEMENT" label="补料" />
-              </ElSelect>
-            </label>
             <span v-if="displayedBatchNumber && !isMultiTask">第 {{ displayedBatchNumber }} 批</span>
           </template>
         </div>
@@ -1717,7 +1763,7 @@ onBeforeUnmount(() => {
           <div class="page-actions">
             <ElButton :disabled="saving" @click="back"><img class="purchase-icon" :src="backIcon" alt="" />{{ isBatchMode ? '返回采购需求' : isDetailStep ? '返回选择' : '返回列表' }}</ElButton>
             <ElButton v-if="!isDetailStep" type="primary" :loading="saving" :disabled="!canContinueToDetails || sourceLoading || saving" data-testid="purchase-source-next" @click="goToDetails">下一步：填写明细<img class="purchase-icon" :src="rightIcon" alt="" /></ElButton>
-            <ElButton v-if="isDetailStep && !isPackaging" type="primary" plain :loading="saving && !pendingSupplierBatch" :disabled="saving || !!pendingSupplierBatch" @click="saveDraft">保存草稿</ElButton>
+            <ElButton v-if="isDetailStep && !isPackaging" type="primary" plain :loading="saving && !pendingSupplierBatch" :disabled="sectionPickerOpen || awaitingSection || saving || !!pendingSupplierBatch" @click="saveDraft">保存草稿</ElButton>
           </div>
         </div>
       </header>
@@ -1736,7 +1782,6 @@ onBeforeUnmount(() => {
       <ElAlert v-if="isBatchMode && group?.combined_into_group_id" type="info" title="后续批次请在合并采购需求中填写。" :closable="false">
         <ElButton link @click="router.push({ name: isPackaging ? 'packaging-purchase-detail' : 'purchase-group-detail', params: { id: group.combined_into_group_id } })">打开合并采购需求</ElButton>
       </ElAlert>
-      <PurchaseGridCell v-if="isBatchMode"><p class="batch-material-count">本批采购 {{ selectedLines.length }} / {{ lines.length }} 项材料</p></PurchaseGridCell>
       <section v-if="isPackaging && !isDetailStep" v-loading="optionsLoading" class="task-card">
         <header><div><h2>采购来源</h2></div></header>
         <div class="task-selector-row">
@@ -1853,7 +1898,14 @@ onBeforeUnmount(() => {
               <small>颜色：{{ productColorText(selectedProduct) }}</small>
             </div>
           </div>
-          <div class="detail-header-actions">
+          <div class="detail-header-actions" :inert="sectionPickerOpen">
+            <label v-if="isBatchMode" class="bulk-field bulk-field--batch-type">
+              <span>批次类型</span>
+              <ElSelect v-model="batchType" aria-label="批次类型" :disabled="saving">
+                <ElOption value="NORMAL" label="正常采购" />
+                <ElOption value="SUPPLEMENT" label="补料" />
+              </ElSelect>
+            </label>
             <label class="bulk-field bulk-field--category" data-testid="purchase-bulk-supplier-category">
               <span>分类</span>
               <ElSelect v-model="bulkSupplierCategory" filterable clearable :value-on-clear="null" aria-label="统一供应商分类" :disabled="!canWriteLines || sourceLoading || !lines.length" placeholder="请选择分类" popper-class="purchase-detail-popper" @change="refreshBulkSupplier">
@@ -1894,10 +1946,16 @@ onBeforeUnmount(() => {
                 @change="applyBulkDeliveryDate"
               />
             </label>
+            <ElButton v-if="sectionCounts.size > 1 || (selectedSections && sectionCounts.size)" type="primary" plain
+              class="pick-sections" data-testid="purchase-pick-sections" :disabled="!canWriteLines || sourceLoading"
+              @click="sectionPickerOpen = true">选择分区</ElButton>
             <ElButton plain data-testid="purchase-detail-fullscreen" @click="toggleDetailFullscreen"><img class="purchase-icon" :src="expandIcon" alt="" />{{ detailFullscreen ? '退出全屏' : '全屏' }}</ElButton>
           </div>
         </header>
-        <ElTable v-loading="sourceLoading" :data="gridRows" :row-key="purchaseLineKey" :height="detailTableHeight" class="erp-table-editor purchase-lines" data-testid="purchase-lines" @cell-mouse-enter="handleLineMouseEnter" @mouseleave="handleLineMouseLeave">
+        <div class="purchase-grid-frame">
+          <PurchaseSectionPicker v-if="sectionPickerOpen" :sections="sectionCounts" :selected="selectedSections"
+            :has-saved-orders="!!savedSupplierOrders.length" @cancel="sectionPickerOpen = false" @apply="applySections" />
+        <ElTable v-loading="sourceLoading" :inert="sectionPickerOpen" :data="gridRows" :row-key="purchaseLineKey" :height="detailTableHeight" class="erp-table-editor purchase-lines" data-testid="purchase-lines" @cell-mouse-enter="handleLineMouseEnter" @mouseleave="handleLineMouseLeave">
           <ElTableColumn type="index" label="序号" width="48" align="center" />
           <ElTableColumn v-if="isPackaging" label="生产任务单号" width="164" show-overflow-tooltip>
             <template #default="{ row }"><strong>{{ packagingLineGroup.get(row.purchase_group_line_id)?.production_task_number_snapshot }}</strong></template>
@@ -1991,9 +2049,11 @@ onBeforeUnmount(() => {
             <template #default="{ row }"><PurchaseGridCell><div class="amount-preview">{{ lineAmount(row) }}</div></PurchaseGridCell></template>
           </ElTableColumn>
           <template #empty>
-            <div class="detail-empty">
+            <div v-if="!sectionPickerOpen" class="detail-empty">
               <div>!</div>
-              <strong v-if="isBatchMode && (lastSupplierBatch || savedSupplierOrders.length)">当前列表已买足</strong>
+              <strong v-if="awaitingSection">请选择本次采购的分区</strong>
+              <strong v-else-if="selectedSections && allLines.length">已选分区暂无待填材料，可重新选择分区</strong>
+              <strong v-else-if="isBatchMode && (lastSupplierBatch || savedSupplierOrders.length)">当前列表已买足</strong>
               <template v-else>
                 <strong>{{ isSampleSource ? '暂无可采购的样品需求' : selectedTaskId ? selectedBomId ? '所选 BOM 暂无明细' : '请选择本次采购的产品 BOM' : '请先选择采购来源' }}</strong>
                 <p>{{ sourceError || '选择生产订单或打样单后加载对应采购需求' }}</p>
@@ -2001,11 +2061,19 @@ onBeforeUnmount(() => {
             </div>
           </template>
         </ElTable>
+        </div>
         <p v-if="isSampleSource && source?.notes" class="sample-warehouse-note">仓库备注：{{ source.notes }}</p>
-         <PurchaseGridCell><footer><span>{{ isPreviewMode ? `已找到 ${lines.length} 项采购需求 · 当前仅预览` : lines.length ? `已载入 ${lines.length} 项 · 已完整填写 ${completeLineCount} 项` : '请先选择采购来源' }}</span><span>{{ pipePricingText }}</span></footer></PurchaseGridCell>
+        <PurchaseGridCell>
+          <footer>
+            <span v-if="isPreviewMode">已找到 {{ lines.length }} 项采购需求 · 当前仅预览</span>
+            <span v-else-if="lines.length || selectedSections">已载入 {{ lines.length }} 项 · 已完整填写 {{ completeLineCount }} 项</span>
+            <span v-else>请先选择采购来源</span>
+            <span>{{ pipePricingText }}</span>
+          </footer>
+        </PurchaseGridCell>
       </section>
 
-      <section v-if="isDetailStep" class="summary-card">
+      <section v-if="isDetailStep" class="summary-card" :inert="sectionPickerOpen">
         <PurchaseGridCell><div class="summary-counts"><span>{{ isPreviewMode ? '采购需求预览' : '采购明细' }} <strong>{{ selectedLines.length }}</strong> 项</span><span>·</span><span>已选供应商 <strong>{{ selectedSupplierCount }}</strong> 家</span></div></PurchaseGridCell>
         <div class="summary-actions">
           <PurchaseGridCell><div class="summary-total"><span>采购总金额</span><strong>{{ totalAmount === '待计算' ? totalAmount : `¥ ${totalAmount}` }}</strong></div></PurchaseGridCell>
@@ -2021,7 +2089,7 @@ onBeforeUnmount(() => {
               </ElDropdownMenu>
             </template>
           </ElDropdown>
-          <ElButton type="primary" :loading="saving && !pendingSupplierBatch" :disabled="saving || !!pendingSupplierBatch" data-testid="purchase-next" @click="confirmPurchase">{{ packagingPageConfirmed ? '查看本批供应商采购表' : '下一步：确认采购' }}<img class="purchase-icon" :src="rightIcon" alt="" /></ElButton>
+          <ElButton type="primary" :loading="saving && !pendingSupplierBatch" :disabled="awaitingSection || saving || !!pendingSupplierBatch" data-testid="purchase-next" @click="confirmPurchase">{{ packagingPageConfirmed ? '查看本批供应商采购表' : '下一步：确认采购' }}<img class="purchase-icon" :src="rightIcon" alt="" /></ElButton>
         </div>
       </section>
       <ElAlert v-if="isBatchMode && lastSupplierBatch" class="supplier-submit-result" type="success" :closable="false" show-icon
@@ -2078,6 +2146,7 @@ onBeforeUnmount(() => {
       :close-on-click-modal="false" :close-on-press-escape="!saving && !finalBatchReview.uncertain"
       @update:model-value="value => { if (!value && !saving && !finalBatchReview?.uncertain) finalBatchReview = null }">
       <div class="supplier-review-heading"><strong>{{ isMultiTask ? '本页包材采购' : `第 ${displayedBatchNumber} 批` }}</strong><span>确认后生成各供应商的采购表草稿</span></div>
+      <p v-if="selectedSections && savedSupplierOrders.length">已按供应商保存的草稿将与本次所选分区的新增明细一起确认。</p>
       <div class="supplier-review-scroll">
         <table class="supplier-review-table">
           <thead><tr><th v-if="isPackaging" scope="col">生产任务单号</th><th scope="col">采购单</th><th scope="col">供应商</th><th scope="col">明细</th><th scope="col">金额</th></tr></thead>
@@ -2125,7 +2194,6 @@ onBeforeUnmount(() => {
   --el-border-radius-base: 5px;
 }
 .purchase-icon { width: 16px; height: 16px; flex: none; }
-.batch-material-count { margin: 0 0 14px; font-size: 13px; }
 .purchase-form-page :deep(.el-button > span) { display: inline-flex; align-items: center; gap: 10px; }
 .purchase-form-page :deep(.el-button) { border-radius: 5px; }
 .page-heading { flex: none; min-height: 50px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
@@ -2196,7 +2264,9 @@ onBeforeUnmount(() => {
 .detail-card { flex: none; min-height: 220px; display: flex; flex-direction: column; overflow: hidden; margin-bottom: 14px; }
 .detail-card:not(.is-fullscreen) .purchase-lines { flex: none; }
 .is-batch-page .detail-card:not(.is-fullscreen) { flex: 1; min-height: 0; }
-.is-batch-page .detail-card:not(.is-fullscreen) .purchase-lines { flex: 1 1 0; }
+.purchase-grid-frame { display: contents; }
+.is-batch-page .purchase-grid-frame { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; position: relative; isolation: isolate; }
+.is-batch-page .detail-card .purchase-lines { flex: 1 1 0; }
 .is-batch-page .purchase-lines :deep(.el-scrollbar__wrap) { overscroll-behavior-y: contain; }
 .detail-card.is-fullscreen { position: fixed; z-index: 1900; inset: 0; height: 100dvh; width: 100%; border-radius: 0; }
 .detail-card > header { display: flex; flex: 0 0 auto; min-height: 52px; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 8px 12px; gap: 10px; }
@@ -2210,6 +2280,7 @@ onBeforeUnmount(() => {
 .selected-product-context > small { max-width: 180px; overflow: hidden; text-overflow: ellipsis; color: crm.$crm-text-secondary; font-size: 12px; }
 .detail-header-actions { margin-left: auto; flex-wrap: wrap; gap: 10px !important; }
 .detail-header-actions :deep(.el-button) { width: 92px; height: 42px; margin: 0; }
+.detail-header-actions .pick-sections { width: auto; height: 32px; padding-inline: 14px; font-size: 12px; }
 .bulk-field { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 13px; }
 .bulk-field--category :deep(.el-select) { width: 150px; }
 .bulk-field--batch-type :deep(.el-select) { width: 108px; }

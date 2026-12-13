@@ -9,6 +9,7 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 METHODS = ASSETS / "methods"
 HUNTER = ASSETS / "hunter"
 DEALS = ASSETS / "deal_models"
+PHRASE_FILE = DEALS / "stage8_tags.json"  # 第八阶段切条、场合、客户审核结果（phrase_sheet 读写）
 
 GROUPS = {
     "CUST": "外贸新客户开发", "MARK": "海外市场与行业机会", "SRCH": "买家搜索与商业情报", "LINK": "LinkedIn 决策链开发",
@@ -152,8 +153,35 @@ def hunter_rules(limit: int = 6000) -> str:
 # ── 外贸成交助手 · 八大模型 ──
 
 STAGE_NUMBERS = "一二三四五六七八"
-LABELED = re.compile(r"^\s*\d+[.、．]\s*(\S{1,20}?)：")
-NUMBERED = re.compile(r"^\s*\d+[.、．]")
+CJK = re.compile(r"[\u4e00-\u9fff]")
+ITEM_NUMBER = re.compile(r"^\s*\d+\s*[.、．]?\s+|^\s*\d+[.、．]\s*")
+
+# 第八阶段的场合：说明 + 业务员提问里出现就优先带这一类的词（英文词按整词匹配）
+PHRASE_TAGS = {
+    "嫌贵砍价": ("嫌价格高、砍价、拿别家比价", ("太贵", "偏贵", "嫌贵", "贵了", "价格高", "价格太高", "降价", "砍价", "便宜", "折扣", "比价",
+                                     "too high", "expensive", "cheaper", "discount", "best price", "lower price", "target price")),
+    "考虑一下": ("客户说考虑一下、稍后回复、还在比较", ("考虑", "稍后", "再说", "对比", "比较", "think about", "consider",
+                                         "get back to you", "come back to you", "let you know", "comparing")),
+    "已读不回": ("客户很久没回、已读不回、失联后再联系", ("不回", "没回", "已读", "失联", "没消息", "没有回复", "no reply", "no response",
+                                          "haven't heard", "not heard")),
+    "报价后跟进": ("发了报价、样品、资料以后跟进", ("报价后", "发了报价", "跟进", "follow up", "follow-up", "quotation")),
+    "促成下单": ("推动客户做决定、确认订单", ("下单", "成交", "确认订单", "临门一脚", "place an order", "place the order", "purchase order")),
+    "被拒丢单": ("客户拒绝、把订单下给别人、选了别家以后", ("拒绝", "别家", "别人", "丢单", "不需要", "other supplier", "another supplier",
+                                            "not interested", "go with")),
+    "催款付款": ("定金、尾款、付款提醒", ("付款", "定金", "尾款", "汇款", "催款", "打款", "payment", "deposit", "balance", "remittance")),
+    "样品": ("寄样、样品反馈", ("样品", "打样", "寄样", "sample")),
+    "交期质量问题": ("延误、质量问题、出错后的道歉和解释", ("延误", "延期", "推迟", "质量问题", "投诉", "道歉", "出错", "破损", "delay", "late",
+                                             "complaint", "defect", "damaged")),
+    "成交感谢": ("下单后、合作顺利后的感谢", ("感谢下单", "下单了", "成交了", "收到定金", "收到货款", "合作愉快", "thank you for your order")),
+    "老客户维护": ("长期合作、复购、关心老客户", ("老客户", "复购", "返单", "长期合作", "回头客", "repeat order", "reorder", "long-term")),
+    "关心客户处境": ("客户很忙、生病、生意难、所在国家出事", ("很忙", "太忙", "在忙", "生病", "战争", "战乱", "生意不好", "busy", "sick", "war")),
+    "问候开场": ("初次联系、日常问候、拉近距离的开场", ("问候", "开场", "第一次联系", "初次", "寒暄", "greeting")),
+    "节日季节": ("节日、新年、季节、天气、纪念日问候", ("节日", "圣诞", "新年", "春节", "感恩节", "斋月", "假期", "holiday", "christmas",
+                                         "new year", "ramadan", "easter", "thanksgiving")),
+}
+PHRASE_ADVICE = ("保留", "熟客才用", "去掉")
+PHRASE_BUDGET = 18000  # 每次最多带这么多字的话术（和原来只带标了用法的 94 句时差不多）
+PHRASE_PER_TAG = 12
 
 
 @lru_cache(maxsize=1)
@@ -181,32 +209,79 @@ def deal_stage(stage: int) -> str:
     return clean(_verified(DEALS / row["file"], row["sha256"]))
 
 
+def _phrase_text(lines: list[str]) -> str:
+    """给模型看的一条：前面的中文（标题或用法）+ 英文；英文后面的中文翻译不带。"""
+    lines = [line.strip() for line in lines if line.strip() and not BRAND_LINE.search(line)]
+    if not lines:
+        return ""
+    lines[0] = ITEM_NUMBER.sub("", lines[0], count=1)
+    english = [line for line in lines if not CJK.search(line)]
+    if not english:
+        return " ".join(lines)
+    lead = "".join(line for line in lines[:lines.index(english[0])])
+    return (lead if not lead or lead.endswith(("：", ":")) else lead + "：") + " ".join(english)
+
+
 @lru_cache(maxsize=1)
-def deal_lines() -> tuple[str, ...]:
-    """第八阶段（182 页情感话术）里标了用法的句子，连同下面的英文，约 90 句：「当客户说要考虑一下：……  Do only one thing…」。"""
-    lines, picked, index = deal_stage(8).splitlines(), [], 0
-    while index < len(lines):
-        if not LABELED.match(lines[index]):
-            index += 1
-            continue
-        block, index = [lines[index].strip()], index + 1
-        while index < len(lines) and lines[index].strip() and not NUMBERED.match(lines[index]) \
-                and not lines[index].startswith("最美丽外贸经典语句"):
-            block.append(lines[index].strip())
-            index += 1
-        picked.append(NUMBERED.sub("-", " ".join(block), count=1))
-    return tuple(picked)
+def deal_phrases() -> tuple[dict, ...]:
+    """第八阶段切好的条目（stage8_tags.json：行号、场合、建议、客户的决定），每条带原文和给模型看的文字。"""
+    row = deal_rows()[7]
+    data = json.loads(PHRASE_FILE.read_text(encoding="utf-8"))
+    if data.get("source") != row["file"] or data.get("source_sha256") != row["sha256"]:
+        raise LibraryError("第八阶段的场合标注和原文对不上。")
+    lines = _verified(DEALS / row["file"], row["sha256"]).splitlines()
+    phrases = []
+    for unit in data["units"]:
+        use = unit.get("decided") or unit["advice"]
+        if not 1 <= unit["start"] <= unit["end"] <= len(lines) or use not in PHRASE_ADVICE \
+                or any(tag not in PHRASE_TAGS for tag in unit["tags"]):
+            raise LibraryError(f"第八阶段的场合标注有误：{unit.get('id')}")
+        chunk = lines[unit["start"] - 1:unit["end"]]
+        phrases.append({**unit, "use": use, "original": "\n".join(line.rstrip() for line in chunk).strip(),
+                        "text": _phrase_text(chunk)})
+    return tuple(phrases)
 
 
-def deal_text(stages) -> str:
-    """给模型看的八大模型正文：各阶段原文；第八阶段只放标了用法的句子。"""
+def _mentions(text: str, word: str) -> bool:
+    if CJK.search(word):
+        return word in text
+    return re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", text) is not None
+
+
+def pick_phrases(text: str, tags: tuple[str, ...], budget: int = PHRASE_BUDGET) -> list[tuple[str, list[dict]]]:
+    """按场合挑第八阶段的句子：提问里提到的场合排前面，再按场景默认的场合；去掉的不带，保留的排在熟客才用的前面。"""
+    lowered = (text or "").lower()
+    hits = [tag for tag in PHRASE_TAGS if tag in tags and any(_mentions(lowered, word) for word in PHRASE_TAGS[tag][1])]
+    order = hits + [tag for tag in tags if tag not in hits]
+    usable = [item for item in deal_phrases() if item["use"] != "去掉" and item["text"]]
+    picked, seen, used = [], set(), 0
+    for tag in order:
+        rows = sorted((item for item in usable if tag in item["tags"] and item["id"] not in seen),
+                      key=lambda item: PHRASE_ADVICE.index(item["use"]))[:PHRASE_PER_TAG]
+        chosen = []
+        for item in rows:
+            if used + len(item["text"]) > budget:
+                continue
+            chosen.append(item)
+            seen.add(item["id"])
+            used += len(item["text"])
+        if chosen:
+            picked.append((tag, chosen))
+    return picked
+
+
+def deal_text(stages, question: str = "", phrase_tags: tuple[str, ...] = ()) -> str:
+    """给模型看的八大模型正文：各阶段原文；第八阶段按场合挑句子（见 pick_phrases）。"""
     parts = []
     for stage in stages:
         ref = deal_ref(stage)
-        if stage == 8:
-            parts.append(f"[方法 {ref['id']}：{ref['title']}（只列标了用法的句子）]\n" + "\n".join(deal_lines()))
-        else:
+        if stage != 8:
             parts.append(f"[方法 {ref['id']}：{ref['title']}]\n{deal_stage(stage)}")
+            continue
+        picked = pick_phrases(question, phrase_tags or tuple(PHRASE_TAGS))
+        body = "\n".join(f"【{tag}】\n" + "\n".join(f"- {'（熟客）' if item['use'] == '熟客才用' else ''}{item['text']}" for item in rows)
+                         for tag, rows in picked)
+        parts.append(f"[方法 {ref['id']}：{ref['title']}（按场合挑的句子；标「熟客」的只对已经很熟的老客户用）]\n{body}")
     return "\n\n".join(parts)
 
 

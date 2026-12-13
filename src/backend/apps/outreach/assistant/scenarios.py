@@ -18,6 +18,7 @@ class Scenario:
     company: bool = False  # 通常要关联一家公司
     deal: tuple[int, ...] = ()
     methods: bool = True
+    phrases: tuple[str, ...] = ()  # 带第八阶段时默认挑哪些场合的句子；空 = 全部场合
 
 
 SCENARIOS = [
@@ -53,7 +54,7 @@ SCENARIOS = [
              "local-email-message-assistant", deal=(1, 2)),
     Scenario("followup", "客户不回复怎么跟进", "邮件与跟进", "followup",
              "根据已发内容和客户情况，判断沉默原因，给出下一次跟进的时机、角度和草稿，避免重复和施压。", company=True,
-             deal=(3, 6, 8)),
+             deal=(3, 6, 8), phrases=("已读不回", "报价后跟进", "考虑一下", "节日季节", "问候开场", "老客户维护")),
     Scenario("linkedin", "LinkedIn 开发", "邮件与跟进", "linkedin",
              "规划在 LinkedIn 上找到并接触决策人：画像、搜索方式、加好友话术、后续跟进节奏。"),
     Scenario("whatsapp", "WhatsApp 沟通", "邮件与跟进", "whatsapp",
@@ -76,7 +77,7 @@ SCENARIOS = [
              "判断样品要不要寄、寄什么、费用怎么谈、寄出后怎么跟进到下单。", deal=(7,)),
     Scenario("deals", "推进成交", "报价与成交", "deals",
              "根据客户当前阶段和下单触发信号，给出推进到下单的步骤、需要双方确认的事项和沟通草稿。", company=True,
-             deal=(6, 7, 8)),
+             deal=(6, 7, 8), phrases=("促成下单", "考虑一下", "被拒丢单", "嫌贵砍价", "催款付款", "成交感谢")),
     # ── 订单与回款 ──
     Scenario("orders", "订单交付与售后", "订单与回款", "orders",
              "处理交付节点、运输异常、质量投诉或退货：先隔离风险、取证，再给出处理方案和对客户的说明草稿。"),

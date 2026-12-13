@@ -197,7 +197,8 @@ def build(message: AssistantMessage) -> tuple[LLMRequest, list[dict], list[dict]
     method_text = "\n\n".join(f"[方法 {row['id']}：{row['title']}]\n{library.method_digest(row['id'])}" for row in methods)
     refs = [{"id": row["id"], "title": row["title"]} for row in methods]
     if scenario.deal:
-        method_text = "\n\n".join(filter(None, [method_text, library.deal_text(scenario.deal)]))
+        said = " ".join([message.question, message.attachment[:4000]])
+        method_text = "\n\n".join(filter(None, [method_text, library.deal_text(scenario.deal, said, scenario.phrases)]))
         refs += [library.deal_ref(stage) for stage in scenario.deal]
     hunter = library.hunter_rules()
     if scenario.source:

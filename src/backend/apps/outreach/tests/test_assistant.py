@@ -1,4 +1,6 @@
 """业务助手（M7-T1）：方法库完整、按场景挑方法、八大模型、提示词拼装、worker 回答、对话只能看自己的。"""
+import json
+from pathlib import Path
 from unittest import mock
 from uuid import uuid4
 
@@ -66,12 +68,10 @@ class LibraryTests(SimpleTestCase):
         for row in rows:
             self.assertTrue(library.method(row["id"])["content"])  # 校验码不符会抛错
         self.assertEqual(len(library.all_methods()), 137)
-        lines = library.deal_lines()
-        self.assertGreater(len(lines), 80)
-        self.assertTrue(any(line.startswith("- 当客户说要考虑一下：") and "I will wait for you" in line for line in lines))
-        text = library.deal_text([5, 8])
+        text = library.deal_text([5, 8], "客户说太贵了")
         self.assertIn("[方法 DEAL-05：第五阶段 客户砍价]", text)
         self.assertIn("当客户说你价格高怎么办", text)
+        self.assertIn("[方法 DEAL-08：第八阶段 情感营销话术（按场合挑的句子", text)
         self.assertNotIn("Yours Tangco", library.deal_text([7]))  # 培训老师的落款去掉
         agent = library.deal_agent()
         self.assertTrue(agent.startswith("你的身份是"))
@@ -83,6 +83,91 @@ class LibraryTests(SimpleTestCase):
                 library.method("DEAL-03")
         with self.assertRaises(KeyError):
             library.method("DEAL-09")
+
+    def test_stage8_split_covers_every_line_once(self):
+        phrases = library.deal_phrases()
+        self.assertEqual(len({item["id"] for item in phrases}), len(phrases))
+        lines = (library.DEALS / "stage8.txt").read_text(encoding="utf-8").splitlines()
+        first = next(n for n, line in enumerate(lines, 1) if line.startswith("最美丽外贸经典语句-1"))
+        wanted = {n for n, line in enumerate(lines, 1)
+                  if n > first and line.strip() and not line.startswith("最美丽外贸经典语句-")}
+        covered = [n for item in phrases for n in range(item["start"], item["end"] + 1) if n in wanted]
+        self.assertEqual(sorted(covered), sorted(wanted))  # 每一行都在某一条里，且只在一条里
+        self.assertTrue(all(item["use"] in library.PHRASE_ADVICE for item in phrases))
+        self.assertGreater(len([item for item in phrases if item["use"] != "去掉"]), 50)
+        chair = next(item for item in phrases if item["text"].startswith("客户说别人价格低质量好："))
+        self.assertIn("1. 客户说别人价格低质量好", chair["original"])
+
+    def test_pick_phrases_by_situation(self):
+        picked = library.pick_phrases("客户说太贵了，别家便宜", tuple(library.PHRASE_TAGS))
+        self.assertEqual(picked[0][0], "嫌贵砍价")
+        rows = [item for _, items in picked for item in items]
+        self.assertFalse(any(item["use"] == "去掉" for item in rows))
+        self.assertEqual(len({item["id"] for item in rows}), len(rows))
+        self.assertLessEqual(sum(len(item["text"]) for item in rows), library.PHRASE_BUDGET)
+        for _, items in picked:
+            ranks = [library.PHRASE_ADVICE.index(item["use"]) for item in items]
+            self.assertEqual(ranks, sorted(ranks))  # 保留的排在熟客才用前面
+        self.assertEqual(library.pick_phrases("贵公司的样品", tuple(library.PHRASE_TAGS))[0][0], "样品")  # “贵公司”不算嫌贵
+        self.assertNotEqual(library.pick_phrases("warm regards, software", tuple(library.PHRASE_TAGS))[0][0], "关心客户处境")
+        only = library.pick_phrases("", ("已读不回", "报价后跟进"))
+        self.assertEqual([tag for tag, _ in only], ["已读不回", "报价后跟进"])
+        self.assertNotIn("hair is messy", library.deal_text([8], "客户就差下单了"))  # AI 建议去掉的不带
+
+    def test_customer_decision_overrides_ai_advice(self):
+        original = Path.read_text
+        data = json.loads(original(library.DEALS / "stage8_tags.json", encoding="utf-8"))
+        dropped = next(unit for unit in data["units"] if unit["advice"] == "去掉" and unit["tags"] == ["促成下单"])
+        dropped["decided"] = "保留"
+
+        def fake(path, *args, **kwargs):
+            return json.dumps(data) if path.name == "stage8_tags.json" else original(path, *args, **kwargs)
+
+        library.deal_phrases.cache_clear()
+        try:
+            with mock.patch.object(Path, "read_text", autospec=True, side_effect=fake):
+                kept = next(item for item in library.deal_phrases() if item["id"] == dropped["id"])
+                self.assertEqual(kept["use"], "保留")
+                data["source_sha256"] = "0" * 64
+                library.deal_phrases.cache_clear()
+                with self.assertRaises(library.LibraryError):
+                    library.deal_phrases()
+        finally:
+            library.deal_phrases.cache_clear()
+
+    def test_review_sheet_round_trip(self):
+        import tempfile
+
+        from apps.outreach.assistant import phrase_sheet
+        from openpyxl import load_workbook
+
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / "stage8_tags.json"
+            copy.write_bytes(library.PHRASE_FILE.read_bytes())
+            sheet = Path(folder) / "review.xlsx"
+            library.deal_phrases.cache_clear()
+            try:
+                with mock.patch.object(library, "PHRASE_FILE", copy):
+                    self.assertEqual(phrase_sheet.export(str(sheet)), len(library.deal_phrases()))
+                    before = copy.read_bytes()
+                    phrase_sheet.write(json.loads(before))
+                    self.assertEqual(copy.read_bytes(), before)  # 原样写回，格式不变
+                    book = load_workbook(sheet)
+                    rows = book["话术"]
+                    self.assertEqual([cell.value for cell in rows[1]][:3], ["编号", "组", "原文"])
+                    rows.cell(2, 7).value = "保留"
+                    rows.cell(3, 8).value = "嫌贵砍价、样品"
+                    book.save(sheet)
+                    self.assertEqual(phrase_sheet.apply(str(sheet)), {"decided": 1, "retagged": 1})
+                    first, second = library.deal_phrases()[:2]
+                    self.assertEqual((first["decided"], first["use"]), ("保留", "保留"))
+                    self.assertEqual(second["tags"], ["嫌贵砍价", "样品"])
+                    rows.cell(2, 7).value = "可以"
+                    book.save(sheet)
+                    with self.assertRaises(phrase_sheet.SheetError):
+                        phrase_sheet.apply(str(sheet))
+            finally:
+                library.deal_phrases.cache_clear()
 
     def test_select_follows_routes(self):
         for scenario in SCENARIOS:
@@ -149,6 +234,7 @@ class ServiceTests(TestCase):
             self.assertEqual(len([row for row in methods if not row["id"].startswith("DEAL-")]), 3)
             self.assertNotIn("【八大模型工作指令", request.user)
             self.assertIn("【八大模型的输出要求】", request.user)
+            self.assertEqual("【已读不回】" in request.user, scenario_id == "followup")
         message = service.ask(employee=self.employee, scenario_id="research", question="值不值得开发", company=self.company)
         request, methods, kb_refs = service.build(message)
         self.assertFalse(any(row["id"].startswith("DEAL-") for row in methods))

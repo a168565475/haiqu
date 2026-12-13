@@ -9,9 +9,9 @@ from .models import WeComBinding, WeComJournalDay
 from .selectors import config_etag
 
 
-def saved_day(config, date):
+def saved_day(config, date, *, kind=WeComJournalDay.SUBMISSION):
     return WeComJournalDay.objects.filter(
-        corp_id=config.corp_id, agent_id=config.agent_id, report_date=date,
+        corp_id=config.corp_id, agent_id=config.agent_id, report_date=date, kind=kind,
     ).first()
 
 

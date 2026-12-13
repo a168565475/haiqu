@@ -173,8 +173,23 @@ class WorkJournalClient(WeComClient):
         result = self._post_read("oa/journal/" + endpoint, payload)
         if result["errcode"] == 301065:
             raise WeComError("JOURNAL_PERMISSION", "企业微信未授权此应用读取汇报，请联系管理员检查「汇报 → API」。")
+        if endpoint == "get_stat_list" and result["errcode"] == 60030:
+            raise WeComError("JOURNAL_STAT_DENIED", "企业微信未开放该模板的统计数据。")
         _check_result(result)
         return result
+
+    @sensitive_variables()
+    def detail(self, record_id, window=None):
+        info = self.read("get_record_detail", {"journaluuid": record_id}).get("info")
+        if (not isinstance(info, dict) or info.get("journal_uuid") != record_id
+                or type(info.get("report_time")) is not int or not 0 < info["report_time"] < 2 ** 32
+                or (window and not window["starttime"] <= info["report_time"] <= window["endtime"])
+                or (info.get("template_id") not in (None, "") and not _valid_text(info["template_id"], 256))
+                or not _valid_text(info.get("template_name"), 1024)):
+            raise invalid_source()
+        return {"id": record_id, "submitted_at": info["report_time"], "user_id": member_id(info.get("submitter")),
+                "template": info["template_name"], "template_id": info.get("template_id") or "",
+                "fields": content(info)}
 
     @sensitive_variables()
     def records(self, date, cursor):
@@ -191,33 +206,23 @@ class WorkJournalClient(WeComClient):
             if type(next_cursor) is not int or not cursor < next_cursor < 2 ** 32:
                 raise invalid_source()
 
-        @sensitive_variables()
-        def detail(record_id):
-            info = self.read("get_record_detail", {"journaluuid": record_id}).get("info")
-            if (not isinstance(info, dict) or info.get("journal_uuid") != record_id
-                    or type(info.get("report_time")) is not int
-                    or not window["starttime"] <= info["report_time"] <= window["endtime"]
-                    or (info.get("template_id") not in (None, "") and not _valid_text(info["template_id"], 256))
-                    or not _valid_text(info.get("template_name"), 1024)):
-                raise invalid_source()
-            return {"id": record_id, "submitted_at": info["report_time"], "user_id": member_id(info.get("submitter")),
-                    "template": info["template_name"], "template_id": info.get("template_id") or "",
-                    "fields": content(info)}
-
         # 列表只给单号；按小批次并行读取详情，员工绑定在主线程统一查询。
         with ThreadPoolExecutor(max_workers=4) as pool:
-            return list(pool.map(detail, dict.fromkeys(ids))), next_cursor
+            return list(pool.map(lambda uid: self.detail(uid, window), dict.fromkeys(ids))), next_cursor
 
     @sensitive_variables()
-    def statistics(self, date, template_id):
-        response = self.read("get_stat_list", {**period(date), "template_id": template_id})
+    def statistics(self, date, template_id, *, through=None):
+        window = period(date)
+        if through:
+            window["endtime"] = period(through)["endtime"]
+        response = self.read("get_stat_list", {**window, "template_id": template_id})
         result = []
         for cycle in objects(response.get("stat_list")):
             start, end = cycle.get("cycle_begin_time"), cycle.get("cycle_end_time")
             if (cycle.get("template_id") != template_id or type(start) is not int or type(end) is not int
                     or not 0 < start < end < 2 ** 32):
                 raise invalid_source()
-            submitted, late = [], []
+            submitted, late, reports = [], [], {}
             for row in objects(cycle.get("report_list")):
                 person = member_id(row.get("user"))
                 submitted.append(person)
@@ -226,6 +231,15 @@ class WorkJournalClient(WeComClient):
                     raise invalid_source()
                 if any(item["flag"] for item in items):
                     late.append(person)
+                if through:
+                    for item in items:
+                        uuid = item.get("journaluuid")
+                        if not _valid_text(uuid, 256) or uuid in reports:
+                            raise invalid_source()
+                        reports[uuid] = {"user_id": person, "late": bool(item["flag"])}
             missing = [member_id(row.get("user")) for row in objects(cycle.get("unreport_list"))]
-            result.append({"start": start, "end": end, "submitted": submitted, "late": late, "missing": missing})
+            cycle_data = {"start": start, "end": end, "submitted": submitted, "late": late, "missing": missing}
+            if through:
+                cycle_data["reports"] = reports
+            result.append(cycle_data)
         return result

@@ -362,7 +362,7 @@ export async function editSequenceLetter(id: string, step: number, payload: { su
 }
 
 export async function sequenceAction(
-  id: string, action: 'approve' | 'discard' | 'stop' | 'regenerate' | 'ai-check', etag: string, payload: Record<string, unknown> = {},
+  id: string, action: 'approve' | 'discard' | 'stop' | 'regenerate' | 'ai-check' | 'retranslate' | 'send-language', etag: string, payload: Record<string, unknown> = {},
 ): Promise<Versioned<SequenceDetail>> {
   return versioned(await apiClient.post<ApiDataResponse<SequenceDetail>>(
     `${sequenceUrl(id)}${action}/`, payload,

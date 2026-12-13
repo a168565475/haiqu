@@ -339,6 +339,9 @@ class Sequence(TimeStampedModel):
     template_set = models.ForeignKey(TemplateSet, null=True, blank=True, on_delete=models.PROTECT, related_name="sequences")
     to_email = models.CharField(max_length=254)
     language_code = models.CharField(max_length=20, blank=True)
+    # 按对方国家 AI 翻好的版本（每封信的 subject_local / body_local）；空 = 不用翻（英文国家或模板本身就是这个语言）
+    local_language = models.CharField(max_length=10, blank=True)
+    send_english = models.BooleanField(default=False)  # 业务员选了发英文版
     status = models.CharField(max_length=20, choices=SequenceStatus.choices, default=SequenceStatus.DRAFTING)
     stop_reason = models.CharField(max_length=250, blank=True)
     started_at = models.DateTimeField(null=True, blank=True)
@@ -387,6 +390,8 @@ class Draft(TimeStampedModel):
     body = models.TextField()
     subject_zh = models.CharField(max_length=250, blank=True)
     body_zh = models.TextField(blank=True)
+    subject_local = models.CharField(max_length=250, blank=True)
+    body_local = models.TextField(blank=True)
     scheduled_at = models.DateTimeField(null=True, blank=True)
     review_status = models.CharField(max_length=20, choices=ReviewStatus.choices, default=ReviewStatus.PENDING)
     reviewed_by_employee = models.ForeignKey(

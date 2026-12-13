@@ -108,11 +108,11 @@ class SequenceFlowTests(Fixture, TestCase):
             self.generate()
 
     def test_language_fallback_is_flagged(self):
-        self.contact.language_code = "de"
+        self.contact.language_code = "sv"  # 不支持翻译的语言：发英文并提醒
         self.contact.save()
         sequence = self.generate()
-        self.assertEqual(sequence.language_code, "en")
-        self.assertTrue(any("对方语言是 de" in w for w in sequence.generation["warnings"]))
+        self.assertEqual((sequence.language_code, sequence.local_language), ("en", ""))
+        self.assertTrue(any("对方语言是 sv" in w for w in sequence.generation["warnings"]))
 
     def test_exploratory_when_no_evidence(self):
         sequence = self.generate(product="rattan loungers")

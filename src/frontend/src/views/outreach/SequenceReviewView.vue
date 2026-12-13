@@ -27,6 +27,7 @@ const showChinese = ref(true)
 const form = reactive<Record<SequenceValueName, string>>({ brand: '', product_category: '', buyer_need: '', custom_paragraph: '' })
 const variant = ref<LetterVariant>('STANDARD')
 const editing = ref(false)
+const viewLocal = ref(true)
 const letterForm = reactive({ subject: '', body: '' })
 
 const id = computed(() => String(route.params.id))
@@ -39,6 +40,18 @@ const dirty = computed(() => {
   return valueNames.some((name) => (form[name] ?? '') !== (values[name] ?? '')) || variant.value !== generation.value?.variant
 })
 const bodyPieces = computed(() => (draft.value ? markSentences(draft.value.body, draft.value.emphasis ?? []) : []))
+const hasLocal = computed(() => !!detail.value?.local_language && !!draft.value?.body_local)
+const showingLocal = computed(() => hasLocal.value && viewLocal.value && !editing.value)
+const sendingLabel = computed(() => (detail.value?.local_language && !detail.value.send_english ? `${detail.value.local_language_label}版` : '英文版'))
+const translateFailed = computed(() => (generation.value?.warnings ?? []).some((line) => line.startsWith('翻译成')))
+
+function setSendEnglish(english: boolean) {
+  return run('language', () => sequenceAction(id.value, 'send-language', etag.value, { english }), english ? '这组改发英文版' : `这组发${detail.value?.local_language_label}版`)
+}
+
+function retranslate() {
+  return run('translate', () => sequenceAction(id.value, 'retranslate', etag.value), '已重新翻译')
+}
 const evidenceByRef = computed(() => Object.fromEntries((detail.value?.evidence ?? []).map((item) => [item.ref, item])))
 
 function apply(result: { data: SequenceDetail; etag: string | null }) {
@@ -106,7 +119,7 @@ async function approve() {
   if (dirty.value) { saveError.value = '有修改还没保存，请先点「保存修改」或撤销修改。'; return }
   const count = detail.value?.drafts.length ?? 0
   try {
-    await ElMessageBox.confirm(`通过后 ${count} 封信会按发送日排进队列：第 1 封马上排队，后面的按间隔自动发。之后发现问题可以「停止」，还没发的就不发了。`,
+    await ElMessageBox.confirm(`通过后 ${count} 封信（${sendingLabel.value}）会按发送日排进队列：第 1 封马上排队，后面的按间隔自动发。之后发现问题可以「停止」，还没发的就不发了。`,
       '确认通过', { confirmButtonText: '通过并排队', cancelButtonText: '再看看', type: 'warning' })
   } catch { return }
   await run('approve', () => sequenceAction(id.value, 'approve', etag.value), '已通过，已排进发送队列')
@@ -283,7 +296,19 @@ onMounted(() => { if (canView.value) void load() })
             </el-radio-group>
             <span class="hint">{{ draft ? sentLabel(draft) : '' }}</span>
             <el-tag v-if="editedLetters.includes(step)" size="small" type="info" effect="plain">人工改过</el-tag>
+            <el-radio-group v-if="hasLocal && !editing" v-model="viewLocal" size="small">
+              <el-radio-button :value="true">{{ detail.local_language_label }}</el-radio-button>
+              <el-radio-button :value="false">英文</el-radio-button>
+            </el-radio-group>
             <span class="spacer" />
+            <template v-if="reviewing && detail.local_language">
+              <el-select :model-value="detail.send_english" size="small" style="width: 130px" :disabled="!!busy" @change="setSendEnglish">
+                <el-option :value="false" :label="`发${detail.local_language_label}版`" />
+                <el-option :value="true" label="发英文版" />
+              </el-select>
+            </template>
+            <el-button v-if="reviewing && (detail.local_language || translateFailed)" size="small" :disabled="!!busy || editing"
+              :loading="busy === 'translate'" @click="retranslate">重新翻译</el-button>
             <template v-if="reviewing && draft">
               <template v-if="editing">
                 <el-button size="small" type="primary" :loading="busy === 'letter'" :disabled="!!busy && busy !== 'letter'" @click="saveLetter">保存这封</el-button>
@@ -316,9 +341,16 @@ onMounted(() => { if (canView.value) void load() })
           </el-form>
           <div v-else-if="draft" class="letter-pair" :class="{ single: !showChinese }">
             <article class="mail">
-              <p class="label">发出去的（{{ detail.language_code }}）<span v-if="draft.emphasis?.length" class="legend"><mark>黄色</mark>是模板标的重点句</span></p>
-              <p class="subject">{{ draft.subject }}</p>
-              <pre><template v-for="(piece, index) in bodyPieces" :key="index"><mark v-if="piece.mark">{{ piece.text }}</mark><template v-else>{{ piece.text }}</template></template></pre>
+              <template v-if="showingLocal">
+                <p class="label">{{ detail.local_language_label }}<el-tag v-if="!detail.send_english" size="small" type="success" effect="plain">发这个</el-tag></p>
+                <p class="subject">{{ draft.subject_local }}</p>
+                <pre>{{ draft.body_local }}</pre>
+              </template>
+              <template v-else>
+                <p class="label">英文（{{ detail.language_code }}）<el-tag v-if="!detail.local_language || detail.send_english || !draft.body_local" size="small" type="success" effect="plain">发这个</el-tag><span v-if="draft.emphasis?.length" class="legend"><mark>黄色</mark>是模板标的重点句</span></p>
+                <p class="subject">{{ draft.subject }}</p>
+                <pre><template v-for="(piece, index) in bodyPieces" :key="index"><mark v-if="piece.mark">{{ piece.text }}</mark><template v-else>{{ piece.text }}</template></template></pre>
+              </template>
             </article>
             <article v-if="showChinese" class="mail zh-mail">
               <p class="label">中文对照（只给你看，不会发出去）</p>

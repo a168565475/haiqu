@@ -591,7 +591,8 @@ class SequenceDraftSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Draft
-        fields = ["id", "step_number", "day_offset", "subject", "body", "emphasis", "subject_zh", "body_zh", "review_status",
+        fields = ["id", "step_number", "day_offset", "subject", "body", "emphasis", "subject_zh", "body_zh", "subject_local",
+                  "body_local", "review_status",
                   "scheduled_at", "message_id", "message_status", "message_status_label", "sent_at"]
 
     @extend_schema_field(serializers.IntegerField())
@@ -616,6 +617,10 @@ class SequenceDraftSerializer(serializers.ModelSerializer):
         return obj.outbound_message.sent_at if obj.outbound_message_id else None
 
 
+class SendLanguageSerializer(serializers.Serializer):
+    english = serializers.BooleanField()
+
+
 class SequenceEvidenceSerializer(serializers.Serializer):
     ref = serializers.CharField()
     source = serializers.CharField()
@@ -633,12 +638,20 @@ class SequenceDetailSerializer(SequenceListSerializer):
     template_version = serializers.CharField(source="template_set.version", allow_null=True)
     reviewed_by_name = serializers.SerializerMethodField()
     ai_check = serializers.SerializerMethodField()
+    local_language_label = serializers.SerializerMethodField()
 
     class Meta(SequenceListSerializer.Meta):
         fields = SequenceListSerializer.Meta.fields + [
             "drafts", "generation", "research", "evidence", "mailbox", "reply_to", "template_version",
-            "reviewed_by_name", "reviewed_at", "ai_check",
+            "reviewed_by_name", "reviewed_at", "ai_check", "local_language", "local_language_label", "send_english",
         ]
+
+
+    @extend_schema_field(serializers.CharField())
+    def get_local_language_label(self, obj):
+        from ..generation.localize import language_name
+
+        return language_name(obj.local_language) if obj.local_language else ""
 
     @extend_schema_field(serializers.JSONField(allow_null=True))
     def get_ai_check(self, obj):

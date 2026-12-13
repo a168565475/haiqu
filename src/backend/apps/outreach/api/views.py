@@ -56,7 +56,7 @@ from .serializers import (
     SequenceNoteSerializer,
     SequenceRegenerateSerializer,
     SequenceResponseSerializer,
-    LetterEditSerializer, SequenceValuesSerializer,
+    LetterEditSerializer, SendLanguageSerializer, SequenceValuesSerializer,
     TemplateCopySerializer,
     TemplateLetterWriteSerializer,
     TemplateOptionsResponseSerializer,
@@ -857,6 +857,8 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         "generate": "outreach.add_sequence",
         "update_values": "outreach.change_sequence",
         "edit_letter": "outreach.change_sequence",
+        "send_language": "outreach.change_sequence",
+        "retranslate": "outreach.change_sequence",
         "regenerate": "outreach.change_sequence",
         "approve": "outreach.change_sequence",
         "discard": "outreach.change_sequence",
@@ -930,6 +932,23 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         serializer = LetterEditSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         sequence_services.edit_letter(sequence=sequence, step_number=int(step), **serializer.validated_data)
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=SendLanguageSerializer, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"], url_path="send-language")
+    def send_language(self, request, pk=None):
+        """发对方语言的译文（默认）还是英文。"""
+        sequence = self._target(request)
+        serializer = SendLanguageSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        sequence_services.set_send_english(sequence=sequence, english=serializer.validated_data["english"])
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=None, responses=SequenceResponseSerializer)
+    @action(detail=True, methods=["post"])
+    def retranslate(self, request, pk=None):
+        sequence = self._target(request)
+        sequence_services.retranslate(sequence=sequence)
         return self._detail(sequence.pk)
 
     @extend_schema(request=SequenceRegenerateSerializer, responses=SequenceResponseSerializer)

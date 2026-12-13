@@ -526,6 +526,8 @@ export interface SequenceDraft {
   emphasis: string[]
   subject_zh: string
   body_zh: string
+  subject_local: string
+  body_local: string
   review_status: string
   scheduled_at: string | null
   message_id: string | null
@@ -570,6 +572,9 @@ export interface SequenceEvidence {
 }
 
 export interface SequenceDetail extends SequenceSummary {
+  local_language: string
+  local_language_label: string
+  send_english: boolean
   drafts: SequenceDraft[]
   generation: SequenceGeneration
   research: SequenceResearch | null

@@ -66,9 +66,61 @@ def _check_contact(contact: LeadContact):
 
 def _language_warnings(contact: LeadContact, language: str) -> list[str]:
     wanted = localize.wanted_language(contact)
-    if wanted != language:
-        return [f"对方语言是 {wanted}，模板还没有这个语言的版本，先用 {language}；模板加了 {wanted} 版后再生成就会用它。"]
+    if wanted != language and wanted not in localize.LANGUAGES:
+        return [f"对方语言是 {wanted}，暂不支持翻译，发英文。"]
     return []
+
+
+TRANSLATE_WARNING = "翻译成"
+
+
+def translate(sequence: Sequence, llm: LLMClient | None, steps: list[int] | None = None) -> Sequence:
+    """把写好的信翻成对方国家的语言，存在 subject_local / body_local（英文原文不动）。
+    steps 为空 = 整组重翻。翻不成就清掉译文、记一条提醒，这组（或这封）发英文。"""
+    language = localize.sequence_language(sequence.contact, sequence.language_code)
+    drafts = [draft for draft in sequence.drafts.order_by("step_number") if not steps or draft.step_number in steps]
+    warnings = [line for line in sequence.generation.get("warnings", []) if not line.startswith(TRANSLATE_WARNING)]
+    translated = {}
+    if language:
+        try:
+            if llm is None:
+                raise localize.LocalizeError("现在连不上 AI")
+            translated = localize.translate_letters([(d.step_number, d.subject, d.body) for d in drafts], language, llm)
+        except localize.LocalizeError as exc:
+            which = f"第 {'、'.join(str(d.step_number) for d in drafts)} 封" if steps else "这组信"
+            warnings.append(f"{TRANSLATE_WARNING}{localize.language_name(language)}没成功（{exc}），{which}会发英文；可以点「重新翻译」。")
+    for draft in drafts:
+        draft.subject_local, draft.body_local = translated.get(draft.step_number, ("", ""))
+        draft.save(update_fields=["subject_local", "body_local", "updated_at"])
+    if not steps:
+        sequence.local_language = language if translated else ""
+    sequence.generation = {**sequence.generation, "warnings": warnings}
+    sequence.save(update_fields=["local_language", "generation", "updated_at"])
+    return sequence
+
+
+def letter_for_sending(sequence: Sequence, draft: Draft) -> tuple[str, str, str]:
+    """（标题, 正文, 语言）：默认发对方语言的译文；业务员选了英文、或这封没有译文时发英文。"""
+    if sequence.local_language and not sequence.send_english and draft.subject_local and draft.body_local:
+        return draft.subject_local, draft.body_local, sequence.local_language
+    return draft.subject, draft.body, sequence.language_code or "en"
+
+
+@transaction.atomic
+def set_send_english(*, sequence: Sequence, english: bool) -> Sequence:
+    sequence = _locked(sequence, SequenceStatus.PENDING_REVIEW)
+    sequence.send_english = english
+    sequence.save(update_fields=["send_english", "updated_at"])
+    return sequence
+
+
+def retranslate(*, sequence: Sequence, llm: LLMClient | None = None) -> Sequence:
+    with transaction.atomic():
+        _locked(sequence, SequenceStatus.PENDING_REVIEW)
+    llm = llm or get_llm_client()
+    with transaction.atomic():
+        sequence = _locked(sequence, SequenceStatus.PENDING_REVIEW)
+        return translate(sequence, llm)
 
 
 def _localized(result, template_set, contact, llm) -> tuple[str, list[str]]:
@@ -127,7 +179,7 @@ SUBJECT_MAX, BODY_MAX = 250, 6000
 
 
 @transaction.atomic
-def edit_letter(*, sequence: Sequence, step_number: int, subject: str, body: str) -> Sequence:
+def edit_letter(*, sequence: Sequence, step_number: int, subject: str, body: str, llm: LLMClient | None = None) -> Sequence:
     """审核时业务员直接改某一封信的标题和正文。改过的信没有中文对照；之后再改填空或重新生成会覆盖它。"""
     sequence = _locked(sequence, SequenceStatus.PENDING_REVIEW)
     draft = sequence.drafts.filter(step_number=step_number).first()
@@ -162,6 +214,8 @@ def edit_letter(*, sequence: Sequence, step_number: int, subject: str, body: str
     edited = sorted(set(sequence.generation.get("edited_letters", [])) | {step_number})
     sequence.generation = {**sequence.generation, "edited_letters": edited}
     sequence.save(update_fields=["generation", "updated_at"])
+    if sequence.local_language:  # 改了英文，这封的译文跟着重翻
+        translate(sequence, llm or _llm_or_none(), steps=[step_number])
     return sequence
 
 
@@ -217,7 +271,8 @@ def generate_sequence(*, contact: LeadContact, actor_employee, llm: LLMClient | 
             _write_drafts(sequence, _render(sequence, llm), research=result.research)
     except IntegrityError:
         _fail("这个邮箱已经有一组没结束的开发信（可能刚被别人生成），请刷新后查看。")
-    return sequence
+    with transaction.atomic():
+        return translate(_locked(sequence, SequenceStatus.PENDING_REVIEW), llm)
 
 
 def _locked(sequence: Sequence, *statuses) -> Sequence:
@@ -263,8 +318,9 @@ def update_values(*, sequence: Sequence, data: dict, actor_employee, llm: LLMCli
     generation.update(values=values, values_zh=values_zh, evidence_refs=refs, variant=variant, edited_by_reviewer=sorted(edited))
     sequence.generation = generation
     sequence.save(update_fields=["generation", "updated_at"])
-    _write_drafts(sequence, _render(sequence, llm or _llm_or_none()))
-    return sequence
+    llm = llm or _llm_or_none()
+    _write_drafts(sequence, _render(sequence, llm))
+    return translate(sequence, llm)
 
 
 def _llm_or_none():
@@ -293,7 +349,8 @@ def regenerate(*, sequence: Sequence, actor_employee, force_research: bool = Fal
         sequence.generation = _generation_payload(result, sequence.template_set, language, sequence.contact)
         sequence.save(update_fields=["generation", "updated_at"])
         _write_drafts(sequence, _render(sequence, llm), research=result.research)
-    return sequence
+    with transaction.atomic():
+        return translate(_locked(sequence, SequenceStatus.PENDING_REVIEW), llm)
 
 
 @transaction.atomic
@@ -311,8 +368,9 @@ def approve(*, sequence: Sequence, actor_employee, now=None) -> Sequence:
     for draft in sequence.drafts.order_by("step_number"):
         day = days[draft.step_number - 1]
         scheduled = None if day == 0 else now + timedelta(days=day)
+        subject, body, language = letter_for_sending(sequence, draft)
         message = send_queue.enqueue_message(
-            mailbox=sequence.mailbox, to_address=sequence.to_email, subject=draft.subject, text_body=draft.body,
+            mailbox=sequence.mailbox, to_address=sequence.to_email, subject=subject, text_body=body, language_code=language,
             idempotency_key=f"outreach-draft:{draft.pk}", reply_to=owner_email,
             recipient_country=sequence.contact.company.country_code, scheduled_at=scheduled,
             source_system="outreach_draft", external_id=str(draft.pk),

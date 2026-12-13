@@ -391,8 +391,10 @@ const imageManagerZIndex = ref(0)
 const { nextZIndex } = useZIndex()
 
 const canEdit = computed(() => authStore.hasPermission('boms.change_bom'))
-const canEditCatalogAttributes = computed(() => authStore.hasPermission('material_catalog.change_materialcatalog')
-  || (authStore.hasPermission('material_catalog.view_materialcatalog') && authStore.hasPermission('products.add_rawmaterialinformation')))
+const canMaintainLegacyMaterial = computed(() => authStore.hasPermission('material_catalog.view_materialcatalog')
+  && authStore.hasPermission('products.add_rawmaterialinformation'))
+const canAddCatalogName = computed(() => canEdit.value && (authStore.hasPermission('material_catalog.add_materialcatalog') || canMaintainLegacyMaterial.value))
+const canEditCatalogAttributes = computed(() => authStore.hasPermission('material_catalog.change_materialcatalog') || canMaintainLegacyMaterial.value)
 
 function updateCatalogDraftVersions(id: string, previousVersion: string, version: string) {
   // 追加品名属性后，其他使用同一版本的草稿行仍然有效。已保存的快照保留原值。
@@ -495,9 +497,13 @@ const quantityMismatchMessage = computed(() => {
     .join('；')
   return `本 BOM 保存的订单数量为 ${number(currentBom.order_quantity)}；${details}。请填写确认原因。`
 })
-const materialReferenceHint = computed(() => isCuttingSection.value
-  ? '按部位维护裁片组成、裁剪原料及数量；部位和裁片分别选择单位，用量按整数填写'
-  : '选择当前品名的属性和数量单位；新品名请在维护配置中新增')
+const materialReferenceHint = computed(() => {
+  if (isCuttingSection.value) return '按部位维护裁片组成、裁剪原料及数量；部位和裁片分别选择单位，用量按整数填写'
+  if (!canAddCatalogName.value) return '选择当前品名的属性和数量单位'
+  return isFabricSection.value || isAuxiliarySection.value || isPackagingSection.value
+    ? '品名无匹配时，先选模板再按回车新增并选中'
+    : '品名无匹配时，按回车新增并选中'
+})
 
 const auxiliaryFilteredCandidates = computed(() => {
   const keyword = auxiliaryPickerKeyword.value.trim().toLocaleLowerCase('zh-CN')
@@ -2272,6 +2278,7 @@ onBeforeUnmount(() => {
               :selected-line="activeSection.lines[selectedLineIndex]"
               @select-line="line => selectedLineIndex = activeSection!.lines.indexOf(line)"
               :is-hardware-section="isHardwareSection"
+              :can-add-catalog-name="canAddCatalogName"
               :can-edit-catalog-attributes="canEditCatalogAttributes"
               @catalog-attribute-added="updateCatalogDraftVersions"
               :catalog-refresh-key="catalogRefreshKey"
@@ -2358,6 +2365,7 @@ onBeforeUnmount(() => {
       >
         <BomLineEditorForm
           :catalog-mode="editingCatalogMode"
+          :can-add-catalog-name="canAddCatalogName"
           :can-edit-catalog-attributes="canEditCatalogAttributes"
           @catalog-attribute-added="updateCatalogDraftVersions"
           :catalog-refresh-key="catalogRefreshKey"

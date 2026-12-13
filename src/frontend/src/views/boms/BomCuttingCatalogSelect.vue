@@ -8,7 +8,7 @@ import MaterialSelectionPanel from '@/components/products/MaterialSelectionPanel
 import type { MaterialCatalog, MaterialCatalogSummary, MaterialSelectionInput } from '@/types/materialCatalog'
 import type { BomLineInput } from '@/types/bom'
 
-const props = defineProps<{ line: BomLineInput; refreshKey?: number; disabled?: boolean; lazy?: boolean; canEditCatalogAttributes?: boolean }>()
+const props = defineProps<{ line: BomLineInput; refreshKey?: number; disabled?: boolean; lazy?: boolean; canAddCatalogName?: boolean; canEditCatalogAttributes?: boolean }>()
 const emit = defineEmits<{ selected: [catalog: MaterialCatalog]; refreshed: [catalog: MaterialCatalog]; 'catalog-attribute-added': [id: string, previousVersion: string, version: string] }>()
 const modelValue = computed(() => props.line.material_catalog_id || '')
 const selectedName = computed(() => props.line.part_name)
@@ -113,7 +113,7 @@ onBeforeUnmount(() => { disposed = true; ++listRequest; ++selectionRequest })
 </script>
 
 <template>
-  <MaterialSelectionPanel v-if="line.component_kind" :key="`${line.id || line.client_key}-${line.component_kind}`" :line="line" section-title="裁剪明细" presentation="dropdown" component-reference :show-label="false" :refresh-key="refreshKey" :disabled="disabled" :lazy="lazy" :can-edit-catalog-attributes="canEditCatalogAttributes" @catalog-attribute-added="(id, previousVersion, version) => emit('catalog-attribute-added', id, previousVersion, version)" />
+  <MaterialSelectionPanel v-if="line.component_kind" :key="`${line.id || line.client_key}-${line.component_kind}`" :line="line" section-title="裁剪明细" presentation="dropdown" component-reference :show-label="false" :refresh-key="refreshKey" :disabled="disabled" :lazy="lazy" :can-add-catalog-name="canAddCatalogName" :can-edit-catalog-attributes="canEditCatalogAttributes" @catalog-attribute-added="(id, previousVersion, version) => emit('catalog-attribute-added', id, previousVersion, version)" />
   <div v-else>
     <ElSelect :model-value="modelValue || ''" filterable remote :remote-method="loadNames"
       :loading="loading || selecting" :disabled="disabled || selecting || !!error" :placeholder="line.component_kind && !modelValue && selectedName ? selectedName : '选择已有品名'"

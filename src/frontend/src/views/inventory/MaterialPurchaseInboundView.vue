@@ -80,7 +80,8 @@ const bulkApplyLabel = computed(() => isSample.value ? (bulk.category ? '应用�
 const warehouseZones = (warehouseId: string) => options.value.zones.filter((zone) => zone.warehouse === warehouseId)
 const rowWarehouses = (line: EligibleMaterialLine) => options.value.warehouses.filter(warehouse =>
   !warehouse.warehouse_type || warehouse.warehouse_type === (line.material_selection_snapshot?.processing_state === 'PROCESSED' ? 'SEMI_FINISHED' : 'MATERIAL'))
-const validRowZone = (row: ReceivingRow) => hasZone(row) && rowWarehouses(row.line).some(warehouse => warehouse.id === row.warehouseId)
+const validRowWarehouse = (row: ReceivingRow) => rowWarehouses(row.line).some(warehouse => warehouse.id === row.warehouseId)
+const validRowZone = (row: ReceivingRow) => hasZone(row) && validRowWarehouse(row)
 const bulkWarehouses = computed(() => bulkSelectedRows.value.length ? options.value.warehouses.filter(warehouse =>
   bulkSelectedRows.value.every(row => rowWarehouses(row.line).some(allowed => allowed.id === warehouse.id))) : [])
 const bulkWarehouseHint = computed(() => bulkSelectedRows.value.length && !bulkWarehouses.value.length
@@ -228,11 +229,6 @@ function rowWarehouseChanged(row: ReceivingRow) {
   const zones = warehouseZones(row.warehouseId)
   row.zoneId = zones.length === 1 ? zones[0].id : ''
 }
-function rowWarehouseHint(row: ReceivingRow): string {
-  if (!row.warehouseId) return '未找到匹配的默认仓库，请手动选择。'
-  return rowWarehouses(row.line).some(warehouse => warehouse.id === row.warehouseId)
-    ? '' : '已选仓库与物料状态不匹配，请重新选择。'
-}
 function bulkWarehouseChanged() { bulk.zoneId = bulkZones.value.length === 1 ? bulkZones.value[0].id : '' }
 function applyBulkZone() {
   if (locked.value || !canReceive.value) return
@@ -332,7 +328,7 @@ async function selectOrder(preserveCurrent = false, preloadedLines?: Awaited<Ret
       if (!row.warehouseId && line.suggested_warehouse_id
         && rowWarehouses(line).some(warehouse => warehouse.id === line.suggested_warehouse_id)
         && warehouseZones(line.suggested_warehouse_id).length) row.warehouseId = line.suggested_warehouse_id
-      if (!row.zoneId && rowWarehouses(line).some(warehouse => warehouse.id === row.warehouseId)) rowWarehouseChanged(row)
+      if (!row.zoneId && validRowWarehouse(row)) rowWarehouseChanged(row)
       return row
     })
     if (!bulkCategories.value.includes(bulk.category)) { bulk.category = '' }
@@ -497,7 +493,12 @@ onBeforeUnmount(() => { disposed = true; linesRequest += 1 })
                   <template #append>{{ isWeightPipe(row.line) ? 'kg' : row.quantityInputUnit || '单位未识别' }}</template>
                 </ElInput>
               </td>
-              <td><ElSelect v-model="row.warehouseId" :aria-label="`第 ${number} 项材料仓`" placeholder="选择仓库" :disabled="locked" @change="rowWarehouseChanged(row)"><ElOption v-for="item in rowWarehouses(row.line)" :key="item.id" :label="item.warehouse_name" :value="item.id" /></ElSelect><small v-if="rowWarehouseHint(row)" class="warehouse-hint">{{ rowWarehouseHint(row) }}</small></td>
+              <td>
+                <ElSelect v-model="row.warehouseId" :aria-label="`第 ${number} 项材料仓`" placeholder="选择仓库" :disabled="locked"
+                  :class="{ 'invalid-field': !validRowWarehouse(row) }" :aria-invalid="!validRowWarehouse(row)" @change="rowWarehouseChanged(row)">
+                  <ElOption v-for="item in rowWarehouses(row.line)" :key="item.id" :label="item.warehouse_name" :value="item.id" />
+                </ElSelect>
+              </td>
               <td><ElSelect v-model="row.zoneId" :aria-label="`第 ${number} 项库区`" placeholder="选择库区" :disabled="locked || !row.warehouseId"><ElOption v-for="item in warehouseZones(row.warehouseId)" :key="item.id" :label="item.zone_name" :value="item.id" /></ElSelect></td>
               <td class="remark-cell">
                 <ElInput v-model="row.remark" :aria-label="`第 ${number} 项差异说明`" :maxlength="3000" :disabled="locked"
@@ -543,7 +544,6 @@ h1 { font: 700 34px/44px token.$crm-font-display; letter-spacing: -1px; }
 .load-error { box-sizing: border-box; min-height: 40px; padding: 9px 16px; margin-bottom: 12px; border: 1px solid token.$crm-danger; border-radius: 5px; background: token.$crm-danger-soft; color: token.$crm-danger; }
 .bulk-card { box-sizing: border-box; min-height: 60px; padding: 13px 21px; margin-bottom: 14px; }
 .bulk-warehouse-hint { margin-top: 8px; color: token.$crm-warning; font-size: 12px; line-height: 18px; }
-.warehouse-hint { display: block; margin-top: 4px; text-align: left; color: token.$crm-warning; font-size: 12px; line-height: 16px; }
 .bulk-row { height: 32px; gap: 20px; }
 .date-field { gap: 10px; } .date-field label { white-space: nowrap; color: token.$crm-text-secondary; }
 .date-field :deep(.el-date-editor) { width: 190px; height: 32px; }
@@ -593,7 +593,8 @@ h1 { font: 700 34px/44px token.$crm-font-display; letter-spacing: -1px; }
 .inventory-workflow :deep(.el-tag--success) { background: var(--erp-tag-success-background); color: var(--erp-color-text-inverse); }
 .inventory-workflow :deep(.el-tag--warning) { background: var(--erp-tag-warning-background); color: var(--erp-color-text-inverse); }
 .inventory-workflow :deep(.el-checkbox__inner) { width: 14px; height: 14px; border-radius: 2px; }
-.inventory-workflow :deep(.invalid-field .el-input__wrapper) { box-shadow: 0 0 0 1px token.$crm-danger inset; }
+.inventory-workflow :deep(.invalid-field .el-input__wrapper),
+.inventory-workflow :deep(.invalid-field .el-select__wrapper) { box-shadow: 0 0 0 1px token.$crm-danger inset; }
 .over-receipt-hint { display: block; margin-top: 4px; color: token.$crm-danger; font-size: 12px; }
 .empty-state { padding: 80px; text-align: center; color: token.$crm-text-secondary; }
 @media (max-width: 1400px) {

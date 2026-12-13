@@ -343,7 +343,15 @@ describe('采购入库读取', () => {
     const vm = wrapper.vm as unknown as WarehouseView
     expect(vm.rows[0]).toMatchObject({ warehouseId: '', zoneId: '' })
     expect(vm.readyToSubmit).toBe(false)
-    expect(wrapper.get('.warehouse-hint').text()).toBe('未找到匹配的默认仓库，请手动选择。')
+    expect(wrapper.find('.warehouse-hint').exists()).toBe(false)
+    const warehouse = wrapper.get('[placeholder="选择仓库"]')
+    expect(warehouse.classes()).toContain('invalid-field')
+    expect(warehouse.attributes('aria-invalid')).toBe('true')
+    vm.rows[0]!.warehouseId = 'raw'
+    await flushPromises()
+    expect(warehouse.classes()).not.toContain('invalid-field')
+    expect(warehouse.attributes('aria-invalid')).toBe('false')
+    expect(vm.readyToSubmit).toBe(false) // 库区未填，仍不能提交。
     wrapper.unmount()
   })
   it('合法草稿和刷新前用户改选优先于建议仓库', async () => {

@@ -6,7 +6,7 @@
 import logging
 import time
 from datetime import timedelta
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from django.utils import timezone
 
@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 MAX_PAGES = 4
 EXCERPT_CHARS = 4000
 MIN_CONTENT = 200  # 去掉菜单后少于这么多字的页面不存
+FULL_TEXT = 400_000  # 有的网店菜单就几万字：整页读完再去菜单，不然剩下的全是菜单
 FRESH_FOR = timedelta(days=30)  # 30 天内读过产品页的不再读
 
 # 链接地址或文字里有这些词的，多半是我们关心的产品 / 品类页（权重 2：具体品类；权重 1：笼统的产品 / 目录）。
@@ -44,8 +45,10 @@ SKIP_SUFFIXES = (".pdf", ".jpg", ".jpeg", ".png", ".webp", ".zip", ".xml")
 
 
 def _score(url: str, label: str) -> int:
-    haystack = f"{url} {label}".lower()
-    path = urlsplit(url).path.lower()
+    """只看路径和链接文字，不看域名（域名里有 garten 之类的词，每个链接都会沾光）。"""
+    parts = urlsplit(url)
+    path = unquote(parts.path).lower()
+    haystack = f"{path} {unquote(parts.query).lower()} {label.lower()}"
     if path.endswith(SKIP_SUFFIXES) or any(word in haystack for word in SKIP_WORDS):
         return 0
     return 2 * sum(word in haystack for word in SPECIFIC_WORDS) + sum(word in haystack for word in GENERAL_WORDS)
@@ -59,7 +62,17 @@ def pick_product_links(base_url: str, links, *, skip: set[str] = frozenset()) ->
         points = _score(url, label)
         if points:
             scored.append((-points, order, url))
-    return [url for _, _, url in sorted(scored)[:MAX_PAGES]]
+    picked: list[str] = []
+    for _, _, url in sorted(scored):
+        path = urlsplit(url).path.rstrip("/") + "/"
+        # 不同品类各读一页：已选页的子页或上级页跳过（不要 4 页都是帐篷的子分类）
+        if any(path.startswith(other) or other.startswith(path) for other in
+               (urlsplit(chosen).path.rstrip("/") + "/" for chosen in picked)):
+            continue
+        picked.append(url)
+        if len(picked) == MAX_PAGES:
+            break
+    return picked
 
 
 def _lines(text: str) -> list[str]:
@@ -80,8 +93,8 @@ def deepen(company: LeadCompany, *, fetcher=None, pause: float = 1.0, now=None) 
         return 0
     now = now or timezone.now()
     recent = Evidence.objects.filter(company=company, source_type=EvidenceSource.WEBSITE, retrieved_at__gte=now - FRESH_FOR)
-    if any(_score(row, "") for row in recent.values_list("url", flat=True)):
-        return 0
+    if sum(1 for row in recent.values_list("url", flat=True) if _score(row, "")) >= 2:
+        return 0  # 已经有两页以上产品页（上次补读过），不再读
     if fetcher is None:
         from .providers.registry import get_page_fetcher
 
@@ -91,7 +104,7 @@ def deepen(company: LeadCompany, *, fetcher=None, pause: float = 1.0, now=None) 
     except ProviderError as exc:
         logger.info("补读官网失败（%s）：%s", company.pk, exc.code)
         return 0
-    _, _, home_text, links = html_to_text(home.text)
+    _, _, home_text, links = html_to_text(home.text, max_text=FULL_TEXT)
     known = {row.rstrip("/") for row in Evidence.objects.filter(company=company, source_type=EvidenceSource.WEBSITE)
              .values_list("url", flat=True)}
     targets = pick_product_links(home.url, links, skip=known)
@@ -104,7 +117,7 @@ def deepen(company: LeadCompany, *, fetcher=None, pause: float = 1.0, now=None) 
             page = fetcher.fetch(target)
         except ProviderError:
             continue
-        title, description, text, _ = html_to_text(page.text)
+        title, description, text, _ = html_to_text(page.text, max_text=FULL_TEXT)
         pages.append((page.url, title, description, text))
     shared = set(_lines(home_text))
     seen: dict[str, int] = {}

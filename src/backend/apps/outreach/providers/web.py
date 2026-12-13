@@ -82,15 +82,15 @@ class _TextParser(HTMLParser):
         return "\n".join(line for line in lines if line)
 
 
-def html_to_text(html: str) -> tuple[str, str, str, list[tuple[str, str]]]:
-    """返回（标题、描述、正文、链接列表）。"""
+def html_to_text(html: str, *, max_text: int = MAX_TEXT) -> tuple[str, str, str, list[tuple[str, str]]]:
+    """返回（标题、描述、正文、链接列表）。正文最多 max_text 字。"""
     parser = _TextParser()
     try:
         parser.feed(html)
         parser.close()
     except Exception:  # noqa: BLE001 - 坏网页尽量取到多少算多少
         pass
-    return unescape(parser.title).strip()[:300], parser.description[:500], parser.text()[:MAX_TEXT], parser.links
+    return unescape(parser.title).strip()[:300], parser.description[:500], parser.text()[:max_text], parser.links
 
 
 def _host_allowed_in_dev(host: str) -> bool:

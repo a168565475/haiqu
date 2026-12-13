@@ -34,6 +34,25 @@ class SiteReadingTests(TestCase):
                          ["https://garten.test/katalog/gartenmoebel", "https://garten.test/camping-stuehle",
                           "https://garten.test/produkte"])
 
+    def test_domain_words_do_not_count_and_one_page_per_branch(self):
+        base = "https://www.gartenmoebel-shop.test"
+        links = [(f"{base}/account/login", "Anmelden"), (f"{base}/zelte", "Zelte"), (f"{base}/zelte/ersatzteile", "Ersatzteile"),
+                 (f"{base}/zelte/heringe", "Heringe"), (f"{base}/campingstuehle", "Campingstühle")]
+        self.assertEqual(site_reading.pick_product_links(base, links), [f"{base}/campingstuehle", f"{base}/zelte"])
+        company = LeadCompany.objects.create(name="GM", website_url=base)
+        Evidence.objects.create(company=company, source_type="WEBSITE", url=base + "/", excerpt="home", retrieved_at=company.created_at)
+        fetcher = FakePageFetcher({})
+        site_reading.deepen(company, fetcher=fetcher, pause=0)
+        self.assertEqual(fetcher.requested, [base])  # 域名里的 gartenmoebel 不算「读过产品页」
+
+    def test_long_menu_does_not_crowd_out_content(self):
+        menu = "".join(f"<li>Kategorie {index}</li>" for index in range(3000))
+        site = {"https://big.test": f"<ul>{menu}</ul><a href='/camping-stuehle'>Campingstühle</a>",
+                "https://big.test/camping-stuehle": f"<ul>{menu}</ul><p>{LONG}</p>"}
+        company = LeadCompany.objects.create(name="Big", website_url="big.test")
+        self.assertEqual(site_reading.deepen(company, fetcher=FakePageFetcher(site), pause=0), 1)
+        self.assertIn("120 kg", Evidence.objects.get(company=company).excerpt)
+
     def test_stores_page_content_without_menu_and_reads_once(self):
         fetcher = FakePageFetcher(SITE)
         self.assertEqual(site_reading.deepen(self.company, fetcher=fetcher, pause=0), 2)  # 「Produkte」去掉菜单后太短，不存

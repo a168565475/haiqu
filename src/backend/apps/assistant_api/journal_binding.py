@@ -43,7 +43,10 @@ def binding_role(binding):
 def open_invitation(digest, *, lock=False):
     if not digest:
         return None
-    binding = bindings(lock=lock).filter(invite_digest=digest, revoked_at=None, grant=None).first()
+    binding = bindings(lock=lock).filter(
+        invite_digest=digest, revoked_at=None,
+        grant__consumed_at=None, grant__token_digest=None, grant__revoked_at=None,
+    ).first()
     # 等待行锁也计入有效期。
     if binding and binding.expires_at > timezone.now():
         return binding
@@ -67,6 +70,17 @@ def _revoke_grant(grant, actor):
     grant.token_digest = grant.code_digest = None
     grant.save(update_fields=["revoked_at", "token_digest", "code_digest"])
     grant_audit(grant, "REVOKED", actor=actor)
+
+
+def replace_pending_code(binding, grant):
+    # 调用方已锁定绑定。重试只替换上一枚未换证的授权码，保留原链接及其到期时间。
+    if binding.grant_id:
+        previous = MuseJournalGrant.objects.select_for_update().get(
+            pk=binding.grant_id, consumed_at=None, token_digest=None, revoked_at=None,
+        )
+        _revoke_grant(previous, binding.employee)
+    binding.grant = grant
+    binding.save(update_fields=["grant", "updated_at"])
 
 
 def _close(binding, actor):

@@ -8,7 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
-from .journal_binding import binding_role, bindings, grant_audit, open_invitation
+from .journal_binding import binding_role, bindings, grant_audit, open_invitation, replace_pending_code
 from .models import MuseJournalCallback, MuseJournalClient, MuseJournalGrant
 from .oauth_serializers import MUSE_CALLBACK
 
@@ -38,7 +38,8 @@ def register_client(uris):
 @transaction.atomic
 def issue_code(flow):
     binding = open_invitation(flow["invite_digest"], lock=True)
-    if not binding:
+    # 两个确认页同时打开时，仅允许基于当前状态的确认。旧页面不能挤掉新授权码。
+    if not binding or flow.get("previous_grant") != str(binding.grant_id or ""):
         return None
     role = binding_role(binding)
     client = bound_client(flow["params"])
@@ -53,12 +54,9 @@ def issue_code(flow):
         id=flow["id"], client=client, employee=employee, user=employee.user, role=role,
         redirect_uri=flow["params"]["redirect_uri"], challenge=flow["params"]["code_challenge"],
         code_digest=hashlib.sha256(code.encode("ascii")).hexdigest(),
-        authorized_at=now, expires_at=now + CODE_TTL,
+        authorized_at=now, expires_at=min(now + CODE_TTL, binding.expires_at),
     )
-    # 点允许即消耗链接。即使后续五分钟内没有换证，也不能通过旧链接再次授权。
-    binding.invite_digest = None
-    binding.grant = grant
-    binding.save(update_fields=["invite_digest", "grant", "updated_at"])
+    replace_pending_code(binding, grant)
     grant_audit(grant, "AUTHORIZED")
     return code
 
@@ -72,7 +70,7 @@ def exchange_code(params):
         return None
     grant = (MuseJournalGrant.objects.select_for_update(of=("self",)).select_related("employee__user", "role")
              .filter(pk=binding.grant_id, code_digest=digest, consumed_at=None, revoked_at=None).first())
-    if (not grant or timezone.now() >= grant.expires_at
+    if (not grant
             or str(grant.client_id) != params["client_id"] or grant.redirect_uri != params["redirect_uri"]
             or not bound_client(params)):
         return None
@@ -81,11 +79,16 @@ def exchange_code(params):
     if (not secrets.compare_digest(grant.challenge, challenge) or grant.employee.user_id != grant.user_id
             or binding.employee != grant.employee or binding_role(binding) != grant.role):
         return None
+    # 在同一事务中核对原链接时限、发放凭据、关闭链接。失败不消耗重试机会。
+    now = timezone.now()
+    if not binding.invite_digest or now >= binding.expires_at or now >= grant.expires_at:
+        return None
     secret = secrets.token_urlsafe(48)
     grant.token_digest = MuseJournalGrant.hash_secret(secret)
     grant.code_digest = None
-    grant.consumed_at = timezone.now()
+    grant.consumed_at = now
     grant.save(update_fields=["token_digest", "code_digest", "consumed_at"])
-    binding.save(update_fields=["updated_at"])
+    binding.invite_digest = None
+    binding.save(update_fields=["invite_digest", "updated_at"])
     grant_audit(grant, "CONNECTED")
     return secret

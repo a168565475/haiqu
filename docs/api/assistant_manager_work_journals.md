@@ -7,7 +7,7 @@
 1. 指定管理员用本人账号进入[管理后台的 Muse 工作日报授权](https://erp.cnhitree.com/admin/assistant_api/musejournalbinding/)。不能通过切换身份操作。
 2. 在「正式」或「测试」卡片上核对姓名，点该卡片内的「生成一次性授权链接」。目标人选由服务器预先核定。后台不接受自行填写员工编号、用户或权限。
 3. 点「复制 Muse 接入说明」，只私发给对应人。链接等同于一次授权资格，持有人无需再登录核身。关闭结果页或 3 分钟后无法再次复制，已复制的链接仍按生成时间起算 24 小时有效。
-4. 点「取消」不消耗链接，可以在有效期内从 Muse 重试。确认页面超过 15 分钟时，需从 Muse 重新打开。点「允许」时链接立即失效，即使后续换证中断也不能再用。成功换证后连接不受链接的 24 小时有效期影响。
+4. 点「允许」后等 Muse 完成连接。取消、回跳中断、换证失败或授权码过期时，在原链接的 24 小时有效期内从 Muse 重新发起连接即可。确认页面超过 15 分钟也需要重新打开。不要直接打开授权地址或刷新旧确认页。只有 ERP 成功签发访问凭据时才消耗链接。已连接的凭据不受原链接的 24 小时时限影响。
 5. 正式和测试连接可以同时使用。每张卡片分别显示状态。重新生成或吊销会立即作废该卡片的旧链接、已打开的确认页、待换授权码和原有 Muse 连接，另一张卡片不受影响。
 
 ## 交给 Muse 的配置
@@ -28,7 +28,9 @@
 
 授权请求携带 `client_id`、`response_type=code`、`scope=work_journals.read`、`redirect_uri`、随机 `state`、`code_challenge` 和 `code_challenge_method=S256`。由 Muse 生成并保管校验串、验证返回的 state。取消时回调返回 `error=access_denied`，不换证。回调不匹配时 ERP 就地拒绝。
 
-授权码有效期 5 分钟，只能使用一次。换证以 `application/x-www-form-urlencoded` 提交 `grant_type=authorization_code`、`client_id`、`code`、原 `redirect_uri` 和 `code_verifier`。不使用 Basic 或客户端密钥。若传 `resource`，必须是下方日报接口完整 HTTPS 地址，不含日期。返回只读 Bearer 凭据和范围，不签发刷新凭据。连接保持有效至吊销或访问条件失效，读取时逐次验证。
+每次从 Muse 重新发起连接并点「允许」，上一枚未兑换的授权码立即作废。仅重新打开页面不会作废授权码。授权码只能使用一次，最多有效 5 分钟，且不能超过原链接有效期。重试不延长有效期。换证以 `application/x-www-form-urlencoded` 提交 `grant_type=authorization_code`、`client_id`、`code`、原 `redirect_uri` 和 `code_verifier`。不使用 Basic 或客户端密钥。若传 `resource`，必须是下方日报接口完整 HTTPS 地址，不含日期。返回只读 Bearer 凭据和范围，不签发刷新凭据。连接保持有效至吊销或访问条件失效，读取时逐次验证。
+
+后台显示「等待连接」或「可重试」时，可在截止时间前从 Muse 用原链接重试。若后台已显示「已连接」但 Muse 未保存凭据，先核实 Muse 状态。重新生成会吊销该账号原连接。旧版本已经消耗的链接不会自动恢复。
 
 ## 读取
 

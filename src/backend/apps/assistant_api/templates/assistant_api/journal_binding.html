@@ -71,8 +71,10 @@
           <p>已于北京时间 {{ binding.revoked_at|date:"n 月 j 日 H:i" }} 关闭授权。</p>
         {% elif binding.grant.consumed_at %}
           <p>连接于北京时间 {{ binding.grant.consumed_at|date:"n 月 j 日 H:i" }}</p>
+        {% elif status == '链接已过期' or status == '需重新生成' %}
+          <p>原链接已失效，请重新生成。</p>
         {% elif binding.grant_id %}
-          <p>链接已使用。若 Muse 未能完成换证，请重新生成。</p>
+          <p>如未连接，可在北京时间 {{ binding.expires_at|date:"n 月 j 日 H:i" }} 前用原链接从 Muse 重试。</p>
         {% elif binding.expires_at %}
           <p>链接有效期至北京时间 {{ binding.expires_at|date:"n 月 j 日 H:i" }}</p>
         {% else %}
@@ -89,7 +91,7 @@
       {% endfor %}
       </div>
       <p>正式与测试授权互不影响。重新生成会立即作废该账号的旧链接并吊销原连接。</p>
-      <p>链接 24 小时内有效，仅生成时可复制。持有人可免登录授权，请只私发给本人。</p>
+      <p>链接 24 小时内可重试，连接成功即失效。仅生成时可复制，请只私发给本人。</p>
       {% csrf_token %}
     </div>
     <div id="result" hidden>

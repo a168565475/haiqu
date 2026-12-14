@@ -354,10 +354,19 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
     def test_permission_required_for_consent_and_exchange(self):
         code = self.allow()
         self.permission.role.employee_assignments.all().delete()
-        self.assertContains(self.browser.get(AUTHORIZE, self.query), "已失效", status_code=400)
+        # 尚未换证，链接仍在有效期内。此时应因权限被收回拒绝，并且不能泄露姓名。
+        denied = self.browser.get(AUTHORIZE, self.query)
+        self.assertContains(denied, "权限已变化", status_code=403)
+        self.assertNotContains(denied, self.scope_employee.display_name, status_code=403)
+        self.assertNotContains(denied, "<form", status_code=403)
         self.assertEqual(self.exchange(code).status_code, 400)
         self.assertFalse(MuseJournalGrant.objects.exclude(token_digest=None).exists())
         self.manage({"action": "generate", "target": "manager"}, status=403)
+        self.binding.refresh_from_db()
+        self.assertEqual(self.binding.invite_digest, invite_digest(self.invite))
+        self.grant(READ)
+        self.connect()
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), "已失效", status_code=400)
 
     def test_csrf_and_other_session_replay_rejected(self):
         form = self.form()
@@ -524,15 +533,105 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
             self.assertNotIn("Location", response)
         self.assertFalse(MuseJournalGrant.objects.exists())
 
-    def test_two_separate_browsers_cannot_approve_one_link_twice_even_before_exchange(self):
+    def test_stale_confirmation_cannot_replace_current_code_but_link_can_reopen(self):
         first_form = self.form()
         self.browser, self.client = self.client, self.browser
         code = self.allow()
         self.binding.refresh_from_db()
-        self.assertIsNone(self.binding.invite_digest)
-        self.assertContains(self.client.post(AUTHORIZE, first_form), "已失效", status_code=400)
-        self.assertContains(self.client.get(AUTHORIZE, self.query), "已失效", status_code=400)
+        self.assertEqual(self.binding.invite_digest, invite_digest(self.invite))
+        self.assertContains(self.client.post(AUTHORIZE, first_form), "原链接", status_code=400)
+        self.assertContains(self.client.get(AUTHORIZE, self.query), "允许")
         self.assertEqual(MuseJournalGrant.objects.count(), 1)
+        self.assertEqual(self.exchange(code).status_code, 200)
+        self.assertContains(self.client.get(AUTHORIZE, self.query), "已失效", status_code=400)
+
+    def test_interrupted_callback_can_restart_from_new_client_with_original_link(self):
+        self.configure()
+        self.generate("test")
+        test_token = self.connect()
+        test_before = MuseJournalBinding.objects.values().get(testing=True)
+        self.generate()
+        before = self.binding.generated_at, self.binding.expires_at
+        first = self.allow()
+        previous = MuseJournalGrant.objects.get(employee=self.scope_employee)
+        self.assertContains(self.admin.get(ADMIN), "等待连接")
+        self.assertContains(self.admin.get(ADMIN), "用原链接")
+        # 模拟 Muse 未调用换证端点，重新注册一个客户端并使用新的 PKCE。
+        old_client, old_verifier = self.client_id, self.verifier
+        self.client_id = self.query["client_id"] = self.register()
+        self.verifier = secrets.token_urlsafe(36)
+        self.query["code_challenge"] = base64.urlsafe_b64encode(
+            hashlib.sha256(self.verifier.encode()).digest()).decode().rstrip("=")
+        second = self.allow()
+        self.assertNotEqual(second, first)
+        previous.refresh_from_db()
+        self.assertIsNotNone(previous.revoked_at)
+        self.assertIsNone(previous.code_digest)
+        self.assertIsNone(previous.token_digest)
+        self.assertEqual(self.exchange(first, client_id=old_client, code_verifier=old_verifier).status_code, 400)
+        self.assertEqual(self.exchange(second, code_verifier=old_verifier).status_code, 400)
+        self.binding.refresh_from_db()
+        self.assertEqual((self.binding.generated_at, self.binding.expires_at), before)
+        self.assertEqual(self.binding.invite_digest, invite_digest(self.invite))
+        pending_form = self.form()
+        response = self.exchange(second)
+        self.assertEqual(response.status_code, 200)
+        self.binding.refresh_from_db()
+        self.assertIsNone(self.binding.invite_digest)
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), "已失效", status_code=400)
+        self.assertContains(self.browser.post(AUTHORIZE, pending_form), "已失效", status_code=400)
+        self.assertEqual(self.exchange(second).status_code, 400)
+        self.read(response.json()["access_token"])
+        self.read(test_token)
+        self.assertEqual(MuseJournalBinding.objects.values().get(testing=True), test_before)
+        self.assertEqual(AuditLog.objects.filter(action="CONNECTED", actor_employee=self.scope_employee).count(), 1)
+
+    def test_invalid_verifier_and_expired_code_do_not_consume_or_extend_invitation(self):
+        expires = self.binding.expires_at
+        code = self.allow()
+        self.assertEqual(self.exchange(code, code_verifier="X" * 48).status_code, 400)
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), "允许")
+        MuseJournalGrant.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+        self.assertEqual(self.exchange(code).status_code, 400)
+        self.assertContains(self.admin.get(ADMIN), "可重试")
+        self.connect()
+        self.binding.refresh_from_db()
+        self.assertEqual(self.binding.expires_at, expires)
+        self.assertIsNone(self.binding.invite_digest)
+        self.assertContains(self.admin.get(ADMIN), "已连接")
+
+    def test_cancel_retry_keeps_earlier_code_and_retry_window_until_success(self):
+        code = self.allow()
+        result = self.browser.post(AUTHORIZE, self.form("cancel"))
+        self.assertEqual(parse_qs(urlsplit(result["Location"]).query)["error"], ["access_denied"])
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), "允许")
+        self.assertEqual(self.exchange(code).status_code, 200)
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), "已失效", status_code=400)
+
+    def test_pending_exchange_cannot_outlive_invitation_and_revocation_closes_both(self):
+        limit = timezone.now() + timedelta(minutes=2)
+        MuseJournalBinding.objects.filter(pk=self.binding.pk).update(expires_at=limit)
+        code = self.allow()
+        self.assertEqual(MuseJournalGrant.objects.get().expires_at, limit)
+        MuseJournalBinding.objects.filter(pk=self.binding.pk).update(expires_at=timezone.now())
+        self.assertEqual(self.exchange(code).status_code, 400)
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), "已失效", status_code=400)
+        self.assertContains(self.admin.get(ADMIN), "链接已过期")
+        self.generate()
+        code = self.allow()
+        self.manage({"action": "revoke", "target": "manager"})
+        self.assertEqual(self.exchange(code).status_code, 400)
+        self.assertContains(self.browser.get(AUTHORIZE, self.query), "已失效", status_code=400)
+
+    def test_retry_rollback_on_audit_failure_preserves_link_and_pending_code(self):
+        code = self.allow()
+        with patch("apps.assistant_api.oauth_services.grant_audit", side_effect=RuntimeError("audit failed")):
+            with self.assertRaises(RuntimeError):
+                self.exchange(code)
+        self.binding.refresh_from_db()
+        self.assertIsNone(self.binding.grant.token_digest)
+        self.assertIsNone(self.binding.grant.consumed_at)
+        self.assertEqual(self.binding.invite_digest, invite_digest(self.invite))
         self.assertEqual(self.exchange(code).status_code, 200)
 
     def test_generation_invalidates_both_open_forms_and_unexchanged_codes(self):
@@ -733,7 +832,7 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
 
 @override_settings(**JournalOAuthTests._overridden_settings)
 class JournalLinkConcurrencyTests(TransactionTestCase):
-    def test_only_one_database_transaction_can_consume_the_link(self):
+    def test_concurrent_confirmations_issue_one_pending_code(self):
         from apps.assistant_api.oauth_services import issue_code
 
         fixture = JournalOAuthTests("test_cancel_preserves_state_and_replay_creates_nothing")
@@ -758,5 +857,33 @@ class JournalLinkConcurrencyTests(TransactionTestCase):
         with patch("apps.assistant_api.oauth_views.issue_code", side_effect=race), ThreadPoolExecutor(2) as pool:
             self.assertEqual(sorted(pool.map(approve, clients)), [302, 400])
         self.assertEqual(MuseJournalGrant.objects.count(), 1)
-        self.assertIsNone(MuseJournalBinding.objects.get(testing=False).invite_digest)
+        self.assertEqual(MuseJournalBinding.objects.get(testing=False).invite_digest, invite_digest(fixture.invite))
         self.assertEqual(AuditLog.objects.filter(object_type="MUSE_JOURNAL_OAUTH", action="AUTHORIZED").count(), 1)
+
+    def test_exchange_and_retry_cannot_create_two_connections(self):
+        fixture = JournalOAuthTests("test_cancel_preserves_state_and_replay_creates_nothing")
+        fixture.client = APIClient()
+        fixture.setUp()
+        first = fixture.allow()
+        retry_form = fixture.form()
+        ready = Barrier(2, timeout=10)
+
+        def race(fn):
+            try:
+                ready.wait()
+                return fn()
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(2) as pool:
+            exchange, retry = pool.map(race, [lambda: fixture.exchange(first),
+                                             lambda: fixture.browser.post(AUTHORIZE, retry_form)])
+        self.assertIn((exchange.status_code, retry.status_code), [(200, 400), (400, 302)])
+        if retry.status_code == 302:
+            second = parse_qs(urlsplit(retry["Location"]).query)["code"][0]
+            self.assertEqual(fixture.exchange(second).status_code, 200)
+        self.assertEqual(fixture.exchange(first).status_code, 400)
+        self.assertIsNone(MuseJournalBinding.objects.get(testing=False).invite_digest)
+        self.assertEqual(MuseJournalGrant.objects.filter(token_digest__isnull=False).count(), 1)
+        self.assertEqual(AuditLog.objects.filter(object_type="MUSE_JOURNAL_OAUTH", action="CONNECTED").count(), 1)
+        self.assertContains(fixture.browser.get(AUTHORIZE, fixture.query), "已失效", status_code=400)

@@ -34,12 +34,16 @@ def _operator(request):
 def _status(binding):
     if binding.revoked_at:
         return "已吊销"
-    if binding.grant_id:
-        if binding.grant.consumed_at:
-            return "已连接"
-        return "等待 Muse 换证" if binding.grant.expires_at > timezone.now() else "授权码已过期"
+    if binding.grant_id and binding.grant.consumed_at:
+        return "已连接"
     if binding.invite_digest:
-        return "待授权" if binding.expires_at > timezone.now() else "链接已过期"
+        if binding.expires_at <= timezone.now():
+            return "链接已过期"
+        if binding.grant_id:
+            return "等待连接" if binding.grant.expires_at > timezone.now() else "可重试"
+        return "待授权"
+    if binding.grant_id:
+        return "需重新生成"
     return "未生成"
 
 

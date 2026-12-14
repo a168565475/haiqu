@@ -28,6 +28,8 @@
     button { font:inherit; font-weight:600; min-height:48px; color:white; background:#386891;
       border:1px solid transparent; border-radius:8px; cursor:pointer; touch-action:manipulation }
     button:hover { background:#2a5376 }
+    form[aria-busy="true"] button { pointer-events:none; opacity:.7 }
+    form[hidden] { display:none }
     button:focus-visible { outline:3px solid #85afd3; outline-offset:3px }
     .secondary { border-color:#b5c9da; background:white; color:#365e82 }
     .secondary:hover { background:#f5f8fb }
@@ -43,13 +45,36 @@
     <h1>允许 Muse 读取工作日报？</h1>
     <div class="account"><span>绑定账号</span><b>{{ binding.employee.display_name }}</b>{% if binding.testing %}<span class="test">测试</span>{% endif %}</div>
     <p>仅限读取工作日报</p>
-    <p class="note">包含正文、提交人和提交统计。允许后链接立即失效，取消后可在有效期内重试。</p>
+    <p class="note" role="status">包含正文、提交人和提交统计。连接成功后链接失效，未连接可在有效期内从 Muse 重试。</p>
     <form method="post" action="/oauth/authorize">
       {% csrf_token %}
       <input type="hidden" name="flow" value="{{ flow_id }}">
       <button class="secondary" name="decision" value="cancel">取消</button>
       <button name="decision" value="allow">允许</button>
     </form>
+    <script nonce="{{ nonce }}">
+      const form = document.querySelector('form')
+      const note = document.querySelector('[role="status"]')
+      form.addEventListener('submit', event => {
+        if (form.hasAttribute('aria-busy')) {
+          event.preventDefault()
+          return
+        }
+        // 保留提交按钮的 decision 值，拦截跳转完成前的重复点击。
+        form.setAttribute('aria-busy', 'true')
+        for (const button of form.querySelectorAll('button')) button.setAttribute('aria-disabled', 'true')
+        note.textContent = '正在返回 Muse，请勿重复点击。'
+        setTimeout(() => {
+          note.textContent = '如果未完成连接，请返回 Muse，用原链接重新发起连接。'
+        }, 8000)
+      })
+      addEventListener('pageshow', event => {
+        if (event.persisted && form.hasAttribute('aria-busy')) {
+          form.hidden = true
+          note.textContent = '请返回 Muse 查看连接结果。若未连接，可用原链接重试。'
+        }
+      })
+    </script>
   {% endif %}
 </main>
 </body>

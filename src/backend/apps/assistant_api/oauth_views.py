@@ -39,6 +39,7 @@ FLOW_SECONDS = 900
 logger = logging.getLogger("assistant_api.access")
 INVALID = "请在 Muse 中使用完整的一次性授权地址重新发起连接。"
 EXPIRED = "授权链接已失效，请管理员重新生成。"
+RETRY = "这次确认已提交或已被替换。如未连接，请返回 Muse 用原链接重新发起连接。"
 DENIED = "绑定账号或权限已变化，请联系管理员核对。"
 
 
@@ -214,6 +215,7 @@ def consent(request):
         if not binding_role(binding):
             return consent_page(request, error=DENIED, status=403)
         flow = {"params": serializer.validated_data, "invite_digest": digest,
+                "previous_grant": str(binding.grant_id or ""),
                 "id": uuid4().hex, "expires": time.time() + FLOW_SECONDS}
         request.session[TEST_FLOW_KEY if binding.testing else FLOW_KEY] = flow
         return consent_page(request, binding=binding, flow=flow)
@@ -244,7 +246,7 @@ def consent(request):
     else:
         result["code"] = issue_code(flow)
         if not result["code"]:
-            return consent_page(request, error=EXPIRED, status=400)
+            return consent_page(request, error=RETRY if open_invitation(flow["invite_digest"]) else EXPIRED, status=400)
     return HttpResponseRedirect(params["redirect_uri"] + "?" + urlencode(result))
 
 

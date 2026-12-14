@@ -144,9 +144,10 @@ class MuseJournalBinding(UUIDPrimaryKeyModel):
         default_permissions = ()
         constraints = [
             models.CheckConstraint(condition=models.Q(singleton=True), name='muse_journal_single_binding'),
+            # 等待 Muse 换证时保留邀请摘要。成功换证和吊销时在同一事务清除。
             models.CheckConstraint(condition=models.Q(invite_digest=None) | models.Q(
-                grant=None, revoked_at=None, generated_at__isnull=False, expires_at__isnull=False),
-                name='muse_journal_link_not_connected'),
+                revoked_at=None, generated_at__isnull=False, expires_at__isnull=False),
+                name='muse_journal_link_window'),
         ]
 
     @property

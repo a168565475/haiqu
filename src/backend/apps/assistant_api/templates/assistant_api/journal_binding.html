@@ -84,14 +84,18 @@
           {% if binding.generated_at and not binding.revoked_at %}
             <button class="danger" data-action="revoke" aria-label="吊销{{ binding.employee.display_name }}的授权">吊销</button>
           {% endif %}
-          <button data-action="generate" aria-label="为{{ binding.employee.display_name }}生成一次性授权链接" {% if not binding.employee %}disabled{% endif %}>生成一次性授权链接</button>
+          {% if binding.testing %}
+            <button data-action="generate" aria-label="为{{ binding.employee.display_name }}生成一次性授权链接" {% if not binding.employee %}disabled{% endif %}>生成一次性授权链接</button>
+          {% else %}
+            <button data-action="preauthorize" aria-label="为{{ binding.employee.display_name }}预授权并生成链接" {% if not binding.employee %}disabled{% endif %}>预授权并生成链接</button>
+          {% endif %}
         </footer>
       </section>
       {% endwith %}
       {% endfor %}
       </div>
-      <p>正式与测试授权互不影响。重新生成会立即作废该账号的旧链接并吊销原连接。</p>
-      <p>链接 24 小时内可重试，连接成功即失效。仅生成时可复制，请只私发给本人。</p>
+      <p>正式链接由你预先批准，持有人可通过 Muse 直接连接并读取日报。请只私发给本人。测试链接仍需点击「允许」。</p>
+      <p>链接仅生成时可复制，24 小时内可重试，连接成功即失效。重新生成只会作废该账号的旧链接和原连接。</p>
       {% csrf_token %}
     </div>
     <div id="result" hidden>
@@ -122,7 +126,10 @@
     const action = button.dataset.action
     const revoking = action === 'revoke'
     if (revoking && !confirm('确认吊销「' + person + '」的授权？该账号的链接和 Muse 连接将立即失效。')) return
-    if (!revoking && selected.querySelector('.danger') && !confirm('确定为「' + person + '」重新生成链接？该账号的旧链接和原连接将立即失效。')) return
+    if (action === 'preauthorize') {
+      const replace = selected.querySelector('.danger') ? '该账号的旧链接和原连接将立即失效。' : ''
+      if (!confirm('确认预先批准「' + person + '」的日报只读连接？持有人可通过 Muse 直接连接，无需再在 ERP 确认。' + replace)) return
+    } else if (!revoking && selected.querySelector('.danger') && !confirm('确定为「' + person + '」重新生成链接？该账号的旧链接和原连接将立即失效。')) return
     const data = new URLSearchParams({action, target})
     const fields = document.querySelectorAll('#manage button:enabled')
     fields.forEach(field => { field.disabled = true })

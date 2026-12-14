@@ -121,6 +121,141 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         self.assertEqual(payload["grant_types"], ["authorization_code"])
         return payload["client_id"]
 
+    def preauthorize(self):
+        payload = self.manage({"action": "preauthorize", "target": "manager"})
+        self.assertFalse(payload["testing"])
+        self.assertIn("管理员已预授权", payload["setup"])
+        self.assertIn("连接后立即", payload["setup"])
+        self.invite = self.query["t"] = parse_qs(urlsplit(payload["url"]).query)["t"][0]
+        self.binding = MuseJournalBinding.objects.get(testing=False)
+        self.assertEqual(self.binding.expires_at - self.binding.generated_at, timedelta(hours=24))
+        self.assertNotIn(self.invite, self.binding.invite_digest)
+        self.assertNotEqual(self.binding.invite_digest, invite_digest(self.invite))
+        self.assertContains(self.admin.get(ADMIN), "已预授权")
+        self.assertNotContains(self.admin.get(ADMIN), self.invite)
+
+    def direct_code(self):
+        with self.assertLogs("assistant_api.access", level="INFO") as logs:
+            response = self.browser.get(AUTHORIZE, HTTP_X_HAIQU_MUSE_SECRET_QUERY=urlencode(self.query))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Referrer-Policy"], "no-referrer")
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertNotIn(settings.SESSION_COOKIE_NAME, response.cookies)
+        self.assertNotIn(settings.CSRF_COOKIE_NAME, response.cookies)
+        self.assertNotIn(b"<form", response.content)
+        url = urlsplit(response["Location"])
+        self.assertEqual(url._replace(query="").geturl(), URI)
+        result = parse_qs(url.query)
+        self.assertEqual(set(result), {"state", "code"})
+        self.assertEqual(result["state"], [STATE])
+        self.assertNotIn(self.invite, response["Location"])
+        self.assertNotIn(self.invite, str(response.wsgi_request.META))
+        for value in (self.invite, result["code"][0], STATE, self.client_id):
+            self.assertNotIn(value, str(logs.output))
+        return result["code"][0]
+
+    def test_preapproved_manager_direct_exchange_preserves_test_and_records_real_approver(self):
+        self.configure()
+        self.generate("test")
+        test_token = self.connect()
+        self.test_binding.refresh_from_db()
+        test_version = self.test_binding.updated_at
+        self.browser = APIClient(enforce_csrf_checks=True)
+        self.preauthorize()
+        code = self.direct_code()
+        self.binding.refresh_from_db()
+        self.assertEqual(self.binding.grant.employee, self.scope_employee)
+        self.assertTrue(self.binding.invite_digest)
+        self.assertIsNone(self.binding.grant.token_digest)
+        result = self.exchange(code)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["scope"], SCOPE)
+        token = result.json()["access_token"]
+        self.read(token)
+        self.assertEqual(self.exchange(code).status_code, 400)
+        self.assertEqual(self.browser.get(AUTHORIZE, self.query).status_code, 400)
+        self.binding.refresh_from_db()
+        self.assertIsNone(self.binding.invite_digest)
+        self.assertEqual(self.client.get("/api/assistant/v1/me", HTTP_AUTHORIZATION="Bearer " + token).status_code, 401)
+        self.assertTrue(AuditLog.objects.filter(object_type="MUSE_JOURNAL_BINDING", object_id=self.binding.pk,
+                                               actor_employee=self.operator, action="PREAUTHORIZED").exists())
+        logs = AuditLog.objects.filter(object_type="MUSE_JOURNAL_OAUTH", object_id=self.binding.grant_id)
+        self.assertTrue(logs.filter(actor_employee=self.operator, action="PREAUTHORIZED_CODE",
+                                    context_id=self.scope_employee.pk).exists())
+        self.assertFalse(logs.filter(action="AUTHORIZED", actor_employee=self.scope_employee).exists())
+        for secret in (self.invite, code, token, self.verifier, "测试日报正文"):
+            self.assertNotIn(secret, str(list(logs.values())))
+        self.manage({"action": "revoke", "target": "manager"})
+        self.read(token, 401)
+        self.read(test_token)
+        self.test_binding.refresh_from_db()
+        self.assertEqual(self.test_binding.updated_at, test_version)
+
+    def test_preauthorization_cannot_be_selected_by_request_or_test_target(self):
+        self.manage({"action": "preauthorize", "target": "test"}, status=400)
+        self.manage({"action": "preauthorize", "target": "manager"}, version="", status=428)
+        self.assertEqual(self.admin.post(ADMIN, {"action": "preauthorize", "target": "manager"}).status_code, 403)
+        for target in ("manager", "test"):
+            self.generate(target)
+            self.assertEqual(self.browser.get(AUTHORIZE, {**self.query, "auto": "1"}).status_code, 400)
+            self.assertContains(self.browser.get(AUTHORIZE, self.query), 'value="allow"')
+        self.assertFalse(MuseJournalGrant.objects.exists())
+
+    def test_preapproved_link_rejects_previews_partial_requests_and_bad_oauth(self):
+        self.preauthorize()
+        for query in ({"t": self.invite}, {}, {**self.query, "t": [self.invite, self.invite]},
+                      {**self.query, "redirect_uri": URI + "/"}, {**self.query, "scope": SCOPE + " write"},
+                      {**self.query, "code_challenge_method": "plain"}, {**self.query, "client_id": str(uuid4())},
+                      {**self.query, "employee_id": str(self.operator.pk)}):
+            denied = self.browser.get(AUTHORIZE, query)
+            self.assertEqual(denied.status_code, 400)
+            self.assertNotIn("Location", denied)
+            self.assertNotContains(denied, self.scope_employee.display_name, status_code=400)
+        for headers in ({"HTTP_SEC_PURPOSE": "prefetch;prerender"}, {"HTTP_PURPOSE": "prefetch"}):
+            self.assertEqual(self.browser.get(AUTHORIZE, self.query, **headers).status_code, 400)
+        self.assertFalse(MuseJournalGrant.objects.exists())
+        self.assertEqual(self.exchange(self.direct_code()).status_code, 200)
+
+    def test_preapproved_retry_timeout_replacement_and_bad_verifier(self):
+        self.preauthorize()
+        expires = self.binding.expires_at
+        first = self.direct_code()
+        self.assertEqual(self.exchange(first, code_verifier=secrets.token_urlsafe(36)).status_code, 400)
+        self.query["client_id"] = self.client_id = self.register()
+        next_code = self.direct_code()
+        self.assertNotEqual(first, next_code)
+        self.assertFalse(MuseJournalGrant.objects.filter(code_digest=hashlib.sha256(first.encode()).hexdigest()).exists())
+        self.binding.refresh_from_db()
+        self.assertEqual(self.binding.expires_at, expires)
+        old = dict(self.query)
+        self.preauthorize()
+        self.assertEqual(self.browser.get(AUTHORIZE, old).status_code, 400)
+        self.assertEqual(self.exchange(next_code).status_code, 400)
+        pending = self.direct_code()
+        MuseJournalBinding.objects.filter(pk=self.binding.pk).update(expires_at=timezone.now())
+        self.assertEqual(self.browser.get(AUTHORIZE, self.query).status_code, 400)
+        self.assertEqual(self.exchange(pending).status_code, 400)
+
+    def test_preauthorization_requires_active_approver_until_exchange(self):
+        self.preauthorize()
+        code = self.direct_code()
+        self.admin_user.is_superuser = False
+        self.admin_user.save(update_fields=["is_superuser"])
+        self.assertEqual(self.browser.get(AUTHORIZE, self.query).status_code, 403)
+        self.assertEqual(self.exchange(code).status_code, 400)
+        self.assertFalse(MuseJournalGrant.objects.exclude(token_digest=None).exists())
+
+    def test_preapproved_grant_checks_permissions_and_cannot_move_to_a_replacement_account(self):
+        self.preauthorize()
+        code = self.direct_code()
+        self.assignment.delete()
+        self.assertEqual(self.browser.get(AUTHORIZE, self.query).status_code, 403)
+        self.assertEqual(self.exchange(code).status_code, 400)
+        self.manage({"action": "preauthorize", "target": "manager"}, status=403)
+        MuseJournalBinding.objects.filter(pk=self.binding.pk).update(manager_user=self.admin_user, manager_employee=self.operator)
+        self.assertEqual(self.browser.get(AUTHORIZE, self.query).status_code, 400)
+        self.assertFalse(MuseJournalGrant.objects.exclude(token_digest=None).exists())
+
     def form(self, decision="allow"):
         page = self.browser.get(AUTHORIZE, self.query)
         self.assertContains(page, self.binding.employee.display_name)
@@ -832,6 +967,34 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
 
 @override_settings(**JournalOAuthTests._overridden_settings)
 class JournalLinkConcurrencyTests(TransactionTestCase):
+    def test_parallel_preapproved_requests_yield_only_one_exchangeable_code(self):
+        from apps.assistant_api.oauth_services import issue_code
+
+        fixture = JournalOAuthTests("test_cancel_preserves_state_and_replay_creates_nothing")
+        fixture.client = APIClient()
+        fixture.setUp()
+        fixture.preauthorize()
+        ready = Barrier(2, timeout=10)
+
+        def race(flow):
+            ready.wait()
+            return issue_code(flow)
+
+        def request(_):
+            try:
+                return APIClient(enforce_csrf_checks=True).get(AUTHORIZE, fixture.query)
+            finally:
+                connections.close_all()
+
+        with patch("apps.assistant_api.oauth_views.issue_code", side_effect=race), ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(request, range(2)))
+        self.assertEqual(sorted(r.status_code for r in results), [302, 400])
+        accepted = next(r for r in results if r.status_code == 302)
+        code = parse_qs(urlsplit(accepted["Location"]).query)["code"][0]
+        self.assertEqual(fixture.exchange(code).status_code, 200)
+        self.assertEqual(fixture.exchange(code).status_code, 400)
+        self.assertEqual(MuseJournalGrant.objects.count(), 1)
+
     def test_concurrent_confirmations_issue_one_pending_code(self):
         from apps.assistant_api.oauth_services import issue_code
 

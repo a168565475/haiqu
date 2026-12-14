@@ -28,7 +28,7 @@ from apps.wecom.middleware import WeComExceptionReporterFilter
 from .oauth_serializers import (
     AUTH_CODE, ISSUER, SCOPE, Authorization, Exchange, ExchangeResponse, OAuthError, Registration, RegistrationResponse,
 )
-from .journal_binding import binding_role, invite_digest, open_invitation
+from .journal_binding import binding_role, invite_digest, is_preauthorized, open_invitation
 from .oauth_services import bound_client, exchange_code, issue_code, register_client
 from .views import FactoryThrottle
 
@@ -203,6 +203,19 @@ def consent_page(request, *, error=None, status=200, binding=None, flow=None):
 
 
 @sensitive_variables()
+def authorization_response(request, flow, *, cancel=False):
+    params = flow["params"]
+    result = {"state": params["state"]} if "state" in params else {}
+    if cancel:
+        result["error"] = "access_denied"
+    else:
+        result["code"] = issue_code(flow)
+        if not result["code"]:
+            return consent_page(request, error=RETRY if open_invitation(flow["invite_digest"]) else EXPIRED, status=400)
+    return HttpResponseRedirect(params["redirect_uri"] + "?" + urlencode(result))
+
+
+@sensitive_variables()
 def consent(request):
     if request.method == "GET":
         digest = getattr(request, "muse_invite_digest", None)
@@ -217,6 +230,12 @@ def consent(request):
         flow = {"params": serializer.validated_data, "invite_digest": digest,
                 "previous_grant": str(binding.grant_id or ""),
                 "id": uuid4().hex, "expires": time.time() + FLOW_SECONDS}
+        # 预批来自指定管理员签发的正式邀请。仅完整的 Muse 请求可回跳，无需 ERP 会话。
+        if is_preauthorized(binding):
+            purpose = (request.headers.get("Sec-Purpose", "") + " " + request.headers.get("Purpose", "")).lower()
+            if "prefetch" in purpose or "prerender" in purpose:
+                return consent_page(request, error=INVALID, status=400)
+            return authorization_response(request, flow)
         request.session[TEST_FLOW_KEY if binding.testing else FLOW_KEY] = flow
         return consent_page(request, binding=binding, flow=flow)
 
@@ -240,14 +259,7 @@ def consent(request):
     if not caches["configuration"].add("muse:journal:decision:" + flow["id"], 1, timeout=FLOW_SECONDS):
         return consent_page(request, error=INVALID, status=400)
     request.session.pop(key)
-    result = {"state": params["state"]} if "state" in params else {}
-    if request.POST["decision"] == "cancel":
-        result["error"] = "access_denied"
-    else:
-        result["code"] = issue_code(flow)
-        if not result["code"]:
-            return consent_page(request, error=RETRY if open_invitation(flow["invite_digest"]) else EXPIRED, status=400)
-    return HttpResponseRedirect(params["redirect_uri"] + "?" + urlencode(result))
+    return authorization_response(request, flow, cancel=request.POST["decision"] == "cancel")
 
 
 @never_cache

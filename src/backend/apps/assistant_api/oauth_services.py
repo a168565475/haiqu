@@ -8,7 +8,9 @@ from django.db import transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
-from .journal_binding import binding_role, bindings, grant_audit, open_invitation, replace_pending_code
+from .journal_binding import (
+    binding_role, bindings, grant_audit, is_preauthorized, open_invitation, replace_pending_code,
+)
 from .models import MuseJournalCallback, MuseJournalClient, MuseJournalGrant
 from .oauth_serializers import MUSE_CALLBACK
 
@@ -57,7 +59,10 @@ def issue_code(flow):
         authorized_at=now, expires_at=min(now + CODE_TTL, binding.expires_at),
     )
     replace_pending_code(binding, grant)
-    grant_audit(grant, "AUTHORIZED")
+    if is_preauthorized(binding):
+        grant_audit(grant, "PREAUTHORIZED_CODE", actor=binding.test_employee)
+    else:
+        grant_audit(grant, "AUTHORIZED")
     return code
 
 

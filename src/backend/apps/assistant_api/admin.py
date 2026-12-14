@@ -16,7 +16,7 @@ from apps.core.api.concurrency import etag_for_instance
 from apps.core.auth import active_employee_for
 from apps.wecom.middleware import WeComExceptionReporterFilter
 
-from .journal_binding import bindings, manage_binding
+from .journal_binding import bindings, is_preauthorized, manage_binding
 from .models import MuseJournalBinding
 from .oauth_serializers import BindingAction
 
@@ -41,7 +41,7 @@ def _status(binding):
             return "链接已过期"
         if binding.grant_id:
             return "等待连接" if binding.grant.expires_at > timezone.now() else "可重试"
-        return "待授权"
+        return "已预授权" if is_preauthorized(binding) else "待授权"
     if binding.grant_id:
         return "需重新生成"
     return "未生成"

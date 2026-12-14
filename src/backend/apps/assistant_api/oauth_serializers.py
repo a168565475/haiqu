@@ -87,11 +87,13 @@ class OAuthError(serializers.Serializer):
 
 
 class BindingAction(serializers.Serializer):
-    action = serializers.ChoiceField(choices=["generate", "revoke"])
+    action = serializers.ChoiceField(choices=["generate", "preauthorize", "revoke"])
     target = serializers.ChoiceField(choices=["test", "manager"])
 
     def validate(self, attrs):
         data = self.initial_data
         if set(data) != set(self.fields) or any(len(data.getlist(key)) != 1 for key in data):
             raise serializers.ValidationError("请核对操作和绑定员工。")
+        if attrs["action"] == "preauthorize" and attrs["target"] != "manager":
+            raise serializers.ValidationError("仅正式日报连接可预授权。")
         return attrs

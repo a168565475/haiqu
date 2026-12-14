@@ -2,10 +2,10 @@
 import { allocateTubeQuantity, distinctPowderText, groupPowderLines, powderPurchaseReference, sumPowderCounts } from '@/utils/powderGroups'
 import { compactDecimal } from '@/utils/compactDecimal'
 import { createClientUuid } from '@/utils/clientUuid'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { isAxiosError, isCancel } from 'axios'
 import { useIdentityOwnedStorage } from '@/composables/useIdentityOwnedStorage'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type SelectInstance } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
@@ -41,6 +41,10 @@ const printPieces = computed(() => printEntry || context.value?.screen_print_pie
 const feesDeferred = computed(() => context.value?.fees_deferred === true)
 const rowUnit = (row: TubeSourceRow) => row.unit || quantityUnit
 const taskId = ref(''), productId = ref(''), source = ref<TubeSourceKind>(cutting ? 'CUTTING' : 'METAL')
+const taskSelect = ref<SelectInstance>()
+const productSelect = ref<SelectInstance>()
+const returnDateField = ref<HTMLLabelElement>()
+const planWorkspace = ref<HTMLElement>()
 const direct = computed(() => isDirectSource(source.value))
 const publicSemi = computed(() => ['PUBLIC_SEMI', 'PUBLIC_CUTTING', 'PUBLIC_PIECE', 'PUBLIC_PART'].includes(source.value))
 const warehouseId = ref(''), zoneId = ref(''), rows = ref<Entry[]>([])
@@ -216,10 +220,35 @@ const printChoiceParts = computed(() => {
 })
 const singlePrintPiece = computed(() => groupedPrinting.value
   && printPieceChoices.value.filter(choice => choice.entries.some(({ row }) => Number(row.quantity) > 0)).length === 1)
+async function openPlanSelect(field: 'task' | 'product') {
+  await nextTick()
+  const disabled = field === 'task' ? locked.value : formLocked.value
+  if (disabled || !canCreate.value || dialog.value || pieceDialogOpen.value) return
+  const select = field === 'task' ? taskSelect.value : productSelect.value
+  select?.focus?.()
+  if (!select?.expanded) select?.toggleMenu?.()
+}
+async function highlightTaskMatch(event: Event) {
+  if (event instanceof InputEvent && event.isComposing) return
+  await nextTick()
+  const select = taskSelect.value
+  // 从“无匹配数据”直接粘贴有效单号时，组件可能仍未高亮任何可见项。
+  if (select?.expanded && select.filteredOptionsCount && !select.hoverOption?.visible) select.navigateOptions('next')
+}
+const priceInputSelector = (sewingEntry ? 'tr:has(.sewing-part-check:checked) ' : '') + '.line-price input:not(:disabled)'
+function focusFirstPrice() {
+  // 用方向键在日历内移动也会更新日期，等选定收起后再转移焦点。
+  if (returnDateField.value?.control?.getAttribute('aria-expanded') === 'true') return
+  // 喷塑多款时首表是合计表，不能跳到下方收起的分款明细。
+  const table = planWorkspace.value?.querySelector('.tube-table')
+  const first = table?.querySelector<HTMLInputElement>(priceInputSelector)
+  first?.focus()
+  first?.select()
+}
 function focusNextPrice(event: KeyboardEvent) {
   if (event.isComposing || !(event.target instanceof HTMLInputElement)) return
   event.preventDefault()
-  const prices = Array.from(event.target.closest('table')!.querySelectorAll<HTMLInputElement>('.line-price input:not(:disabled)'))
+  const prices = Array.from(event.target.closest('table')!.querySelectorAll<HTMLInputElement>(priceInputSelector))
   const next = prices[prices.indexOf(event.target) + 1]
   next?.focus()
   next?.select()
@@ -274,6 +303,7 @@ function applyDefaultFactory(value: string) {
       else row.factoryId = ''
     }
   }
+  if (value) void nextTick(() => returnDateField.value?.control?.focus())
 }
 const lineDate = (row: Entry) => row.returnDate ?? returnDate.value
 const powderPlan = computed(() => planMode.value && !cutting && combined.value)
@@ -303,6 +333,7 @@ function applyDefaultDate(value: string | null) {
       if (!rowDisabled(row, group)) row.returnDate = null
     }
   }
+  if (value) void nextTick(focusFirstPrice)
 }
 const planWarnings = computed(() => editorGroups.value.flatMap(group => {
   const reasons = [
@@ -356,7 +387,7 @@ const factoryCount = computed(() => new Set([...entered.value, ...materialRows.v
 const emptyMessage = computed(() => {
   if (loading.value || sourceLoading.value) return `正在加载${categoryName}${planMode.value ? 'BOM' : '及额度'}…`
   if (error.value) return error.value
-  if (!taskId.value) return '请先选择生产任务单，再选择产品'
+  if (!taskId.value) return '选择生产任务单后，默认选中全部可选产品'
   if (!productId.value) return '请选择产品'
   if (cutting && !craftId.value) return printEntry ? '尚未配置丝印工艺' : '尚未配置车缝工艺'
   if (!planMode.value && !direct.value && !zoneId.value) return '请选择来源仓库和库区'
@@ -658,7 +689,16 @@ async function applyChange() {
   const change = pendingChange.value
   if (!change || locked.value) return
   dialog.value = ''; pendingChange.value = null
-  if (change.kind === 'task') { taskId.value = change.value; productId.value = ''; defaultFactory.value = ''; productIds.value = []; productDrafts.value.clear(); productRequests.value.clear(); productSourceErrors.value.clear() }
+  if (change.kind === 'task') {
+    taskId.value = change.value
+    productId.value = ''; productIds.value = []; defaultFactory.value = ''
+    productDrafts.value.clear(); productRequests.value.clear(); productSourceErrors.value.clear()
+    pieceChanges.value.clear()
+    // 只在选定任务时默认全选，保留手动取消、指定产品入口和待核对请求的选择。
+    applyProductSelection(products.value.map(item => item.id))
+    if (products.value.length) await openPlanSelect('product')
+    return
+  }
   if (change.kind === 'product') productId.value = change.value
   if (change.kind === 'source') { source.value = change.value as TubeSourceKind; warehouseId.value = ''; zoneId.value = ''; selectDefaultZone() }
   if (change.kind === 'warehouse') { warehouseId.value = change.value; zoneId.value = zones.value[0]?.id || '' }
@@ -916,6 +956,7 @@ async function initialize() {
       await refreshPlanSources()
     } else {
       await loadSource(false)
+      if (!taskId.value && tasks.value.length) await openPlanSelect('task')
     }
   } catch (cause) { if (isCancel(cause) || !owned.isCurrent()) return; error.value = errorText(cause, '外发基础选项加载失败，请重新加载。') }
   finally { if (owned.isCurrent()) loading.value = false }
@@ -965,9 +1006,15 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
     <ElAlert v-if="error" :title="error" :type="pending ? 'warning' : 'error'" :closable="false" show-icon><ElButton v-if="!pending && !storageError" link @click="initialize">重新加载</ElButton></ElAlert>
     <section class="panel">
       <div class="field-grid dispatch-fields">
-        <label class="form-field" title="生产任务单"><ElSelect :model-value="taskId" :disabled="locked || !canCreate" :loading="loading" @update:model-value="requestChange('task', $event)" filterable clearable aria-label="生产任务单" placeholder="选择生产任务单" :no-data-text="`暂无可建${orderName}的生产任务`"><ElOption v-for="item in tasks" :key="item.id" :label="item.task_number" :value="item.id" /></ElSelect></label>
+        <label class="form-field" title="生产任务单" @input="highlightTaskMatch">
+          <ElSelect ref="taskSelect" :model-value="taskId" :disabled="locked || !canCreate" :loading="loading"
+            @update:model-value="requestChange('task', $event)" filterable clearable default-first-option
+            aria-label="生产任务单" placeholder="选择生产任务单" :no-data-text="`暂无可建${orderName}的生产任务`">
+            <ElOption v-for="item in tasks" :key="item.id" :label="item.task_number" :value="item.id" />
+          </ElSelect>
+        </label>
         <label class="form-field" title="产品">
-          <ElSelect :class="{ 'sewing-product-picker': productPicker }" :multiple="productPicker" :model-value="productPicker ? selectedProductIds : productId"
+          <ElSelect ref="productSelect" :class="{ 'sewing-product-picker': productPicker }" :multiple="productPicker" :model-value="productPicker ? selectedProductIds : productId"
             @update:model-value="productPicker ? selectProducts($event) : requestChange('product', $event)"
             :disabled="!taskId || (productPicker ? formLocked : locked) || !canCreate" filterable clearable aria-label="产品" placeholder="选择产品" popper-class="outsourcing-product-options">
             <template #tag="{ data }">
@@ -992,7 +1039,7 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
         <label v-else-if="!planMode" class="form-field" title="数量单位"><ElInput :model-value="source === 'CUTTING' ? '车间裁片 · 按行单位' : partFlow ? '车缝完成部位 · 按行单位' : cutting ? '车缝完成裁片 · 套' : '已加工短管 · 支'" aria-label="数量单位" disabled /></label>
       </div>
     </section>
-    <section class="panel workspace" v-loading="sourceLoading && (!combined || powderPlan || fabricPlan)">
+    <section ref="planWorkspace" class="panel workspace" v-loading="sourceLoading && (!combined || powderPlan || fabricPlan)">
       <div class="section-heading dispatch-detail-heading">
         <div class="dispatch-detail-title"><h2>{{ planMode ? '委外计划明细' : '外发明细' }}</h2><span v-if="fabricPlan" class="muted">所选成品 {{ selectedProductQuantity }}</span><div v-if="!combined && !printEntry && (!cutting || materialRows.length)" class="tube-material-tabs" role="tablist" aria-label="外发材料分类"><button type="button" role="tab" :aria-selected="activeMaterial === 'tube'" aria-controls="tube-items" @click="activeMaterial = 'tube'">{{ categoryName }}</button><button v-if="materialRows.length" type="button" role="tab" :aria-selected="activeMaterial === 'hardware'" aria-controls="hardware-items" :disabled="!context?.material_rows" @click="activeMaterial = 'hardware'">{{ materialName }} {{ materialRows.length }}</button></div><span v-if="!printEntry" class="muted">{{ planMode ? '填写计划数量并选择加工厂；空白或0不纳入本单' : '' }}</span></div>
         <div class="plan-defaults">
@@ -1003,7 +1050,7 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
                 <ElOption v-for="factory in commonFactories" :key="factory.id" :value="factory.id" :label="factory.name" />
               </ElSelect>
             </label>
-            <label class="form-field" title="统一预计回货日期"><span>统一预计回货日期</span>
+            <label ref="returnDateField" class="form-field" title="统一预计回货日期"><span>统一预计回货日期</span>
               <ElDatePicker :model-value="sharedDate" @update:model-value="applyDefaultDate"
                 :disabled="locked || !canCreate" aria-label="统一预计回货日期" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" placeholder="选择日期" />
             </label>
@@ -1133,7 +1180,7 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
     <p>移除后会清空该产品的计划数量、加工厂、单价和预计回货日期，其他产品保留。</p>
     <template #footer><ElButton @click="dialog = ''">保留</ElButton><ElButton type="primary" @click="applyProductSelection(proposedProductIds)">确认移除</ElButton></template>
   </AppWindowDialog>
-  <AppWindowDialog :model-value="dialog === 'change'" @update:model-value="dialog = ''; pendingChange = null" modal-class="tube-outsourcing-dialog" title="更换来源信息" :width="700"><p>更换后将清空当前填写的{{ categoryName }}数量和加工厂，并重新核对{{ planMode ? 'BOM' : '材料及额度' }}。</p><p>更换生产任务单还需要重新选择产品。本次尚未保存，不会改变库存。</p><template #footer><ElButton @click="dialog = ''; pendingChange = null">保留当前填写</ElButton><ElButton type="primary" @click="applyChange">确认更换</ElButton></template></AppWindowDialog>
+  <AppWindowDialog :model-value="dialog === 'change'" @update:model-value="dialog = ''; pendingChange = null" modal-class="tube-outsourcing-dialog" title="更换来源信息" :width="700"><p>更换后将清空当前填写的{{ categoryName }}数量和加工厂，并重新核对{{ planMode ? 'BOM' : '材料及额度' }}。</p><p>更换生产任务单后，默认选中新任务的全部可选产品。本次尚未保存，不会改变库存。</p><template #footer><ElButton @click="dialog = ''; pendingChange = null">保留当前填写</ElButton><ElButton type="primary" @click="applyChange">确认更换</ElButton></template></AppWindowDialog>
   <AppWindowDialog :model-value="dialog === 'confirm'" @update:model-value="dialog = ''" modal-class="tube-outsourcing-dialog" :title="`核对并保存${orderName}`" width="80vw" :show-close="!saving" :close-on-click-modal="!saving" :close-on-press-escape="!saving"><div class="info-grid"><div class="info-cell"><span>生产任务单</span><b>{{ task?.task_number }}</b></div><div class="info-cell"><span>产品</span><b>{{ combined ? preparedGroups.map(group => group.label).join('、') : product?.label }}</b></div><div v-if="!planMode" class="info-cell"><span>材料来源</span><b>{{ labels[source] }}</b></div></div>
     <div v-if="powderPlan" class="tube-table-wrap"><table class="tube-table confirm-table" :style="{ minWidth: powderWidth + 'px' }">
       <colgroup><col v-for="column in powderColumns" :key="column.key" :style="{ width: column.width + 'px' }" /></colgroup>

@@ -24,6 +24,7 @@ from apps.product_catalog.finalization import finalize_product_entry
 from .material_flow_bom import apply_line_quantities, inherit_cutting_fabric_attributes, is_meter_fabric_section, validate_fabric_links, validate_used_components
 from .material_flow_calculations import CUTTING_QUANTITY_FIELDS, pipe_plan, MaterialFlowValueError
 from .duplicate_lines import validate_duplicate_material_lines
+from .hardware_weight_bom import validate_hardware_weights
 from .component_parts import COMPONENT_FIELDS, is_cut_piece, is_sewn_part, validate_component_parts
 from .component_structure import imported_component_structure, new_bom_source_metadata, require_component_structure
 
@@ -1414,6 +1415,7 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
     material_plan = build_material_save_plan(bom=locked, sections=sections, request=request, for_update=True,
                                             defer_import_material_matching=defer_import_material_matching)
     if intent == "verify":
+        validate_hardware_weights(locked, material_plan["lines"].values())
         validate_duplicate_material_lines(material_plan["lines"].values())
     persist_material_plan(plan=material_plan, bom=locked, request=request, actor_employee=actor_employee,
                           intent=intent, confirmation_token=confirmation_token)
@@ -1700,6 +1702,7 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
         if line.section.title.strip() == "裁剪明细":
             inherit_cutting_fabric_attributes(line)
             line.save(update_fields=["material", "raw_values", "specification", "material_selection_snapshot"])
+    validate_hardware_weights(locked, lines)
     validate_duplicate_material_lines(lines)
     validate_used_components(locked, lines)
 

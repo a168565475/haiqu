@@ -27,7 +27,7 @@ from .pipe_allowance_defaults import apply_order_pipe_allowances, line_pipe_iden
 from .catalog_selection import apply_catalog_selection, uses_catalog
 from .selectors import pipe_dimension_numbers, select_matching_raw_material
 from .pipe_material_sync import pipe_parameter_values, synchronize_pipe_material
-from .hardware_weight_bom import apply_hardware_weight
+from .hardware_weight_bom import apply_hardware_weight, validate_hardware_weights
 from .component_parts import is_cut_piece, is_sewn_part, is_cut_piece_source, validate_component_parts, validate_used_component_structure
 
 
@@ -437,6 +437,7 @@ def material_save_preview(*, bom, sections, request, intent, defer_import_materi
     plan = build_material_save_plan(bom=bom, sections=sections, request=request,
                                    defer_import_material_matching=defer_import_material_matching)
     if intent == "verify":
+        validate_hardware_weights(bom, plan["lines"].values())
         validate_duplicate_material_lines(plan["lines"].values())
     token = None
     if plan["new_materials"]:

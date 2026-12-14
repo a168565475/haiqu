@@ -66,9 +66,10 @@ class BomProductWritebackTests(APITestCase):
         cls.old_product = cls.make_product("OLD", "原产品", "原规格", cls.old_unit)
         cls.new_product = cls.make_product("NEW", "确认产品", "确认规格", cls.new_unit)
         material_category = ProductCategory.objects.create(item_type="MATERIAL", category_name="回写测试五金")
+        piece_unit, _ = ProductionUnit.objects.get_or_create(unit_name="个", defaults={"unit_code": "WB-PIECE"})
         cls.accessory = RawMaterialInformation.objects.create(
             item_type="MATERIAL", category=material_category,
-            material_name="回写测试铆钉", specification="Φ4×20", unit=cls.old_unit,
+            material_name="回写测试铆钉", specification="Φ4×20", unit=piece_unit,
             material="钢", warehouse_number="WB", warehouse_name="回写测试仓",
         )
         cls.image = BusinessFile.objects.create(
@@ -213,8 +214,8 @@ class BomProductWritebackTests(APITestCase):
         BomLine.objects.create(
             section=section, line_number=1, part_name=cls.accessory.material_name,
             specification=cls.accessory.specification, material=cls.accessory.material,
-            unit=cls.old_unit.unit_name, unit_consumption="2", total_consumption="20",
-            raw_values={"source_inventory_material_id": str(cls.accessory.pk)},
+            unit=cls.accessory.unit.unit_name, unit_consumption="2", total_consumption="20",
+            raw_values={"source_inventory_material_id": str(cls.accessory.pk), "unit_material_weight_kg": "0.002"},
         )
         return task_line, bom
 

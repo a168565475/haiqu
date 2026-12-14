@@ -6,6 +6,31 @@ from rest_framework.exceptions import ValidationError
 from .hardware_weight import calculate_hardware_weight
 
 
+def validate_hardware_weights(bom, lines):
+    """确认时按采购的品名、用量来源和精度检查铆钉、垫片的实需重量。"""
+    from apps.procurement.services import _hardware_weight_data
+
+    errors = []
+    for line in lines:
+        weight = _hardware_weight_data(line, bom)
+        if weight is None or weight.get("total_weight_kg"):
+            continue
+        if weight.get("weight_source"):
+            reason = "请填写大于 0 的公斤用量"
+        else:
+            missing = []
+            if weight["unit_status"] != "READY":
+                missing.append("单个材料重量（kg）")
+            if not weight["piece_quantity"]:
+                missing.append("用量和数量单位")
+            reason = "请核对" + ("、".join(missing) or "用量和单重，计算后的总重量须大于 0")
+        errors.append((line.line_number, f"五金件第 {line.line_number} 行「{line.part_name}」{reason}"))
+    if errors:
+        raise ValidationError({"sections": "无法计算有效总重量，不能确认 BOM。" + "。".join(
+            message for _, message in sorted(errors)
+        ) + "。"})
+
+
 def apply_hardware_weight(line, data, *, old=None):
     previous = (old.raw_values or {}) if old is not None else {}
     mode = data.get("hardware_weight_mode", previous.get("hardware_weight_mode"))

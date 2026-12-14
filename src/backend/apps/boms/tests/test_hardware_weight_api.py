@@ -12,6 +12,7 @@ from apps.material_catalog.models import MaterialCatalog
 from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import ProductionUnit
 from ..models import Bom, BomLine
+from . import test_bom_api as bom_fixtures
 from . import test_material_flow_bom as fixtures
 
 
@@ -80,6 +81,57 @@ class HardwareWeightApiTests(TestCase):
     def detail_line(self):
         sections = self.get().data["data"]["sections"]
         return next(section for section in sections if section["title"] == "五金件")["lines"][0]
+
+    def test_rivet_without_weight_can_be_drafted_but_not_verified_by_any_entry(self):
+        payload = self.payload(hardware_weight_mode="MANUAL", unit_material_weight_kg="")
+        payload.pop("hardware_weight_input")
+        saved = self.save_hardware(payload)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual(saved.data["data"]["status"], "PENDING_CONFIRMATION")
+        response = fixtures.MaterialFlowBomTests.verify(self)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("单个材料重量", response.data["error"]["message"])
+        current = self.get()
+        line = self.line()
+        payload.update(id=str(line.pk), notes="不能写入的修改", unit_material_weight_kg="0")
+        sections = bom_fixtures.BomApiTests.fixed_sections([{
+            "section_type": "ACCESSORY", "title": "五金件", "lines": [payload],
+        }])
+        ids = {s["title"]: s["id"] for s in current.data["data"]["sections"]}
+        for section in sections:
+            section["id"] = ids[section["title"]]
+        body = {"intent": "verify", "sections": sections, "quantity_confirmation_reason": "测试批次差异"}
+        url = f"/api/v1/boms/{self.bom.pk}/"
+        for request, endpoint in ((self.client.post, url + "material-save-preview/"), (self.client.patch, url)):
+            response = request(endpoint, body, format="json", HTTP_IF_MATCH=current["ETag"])
+            self.assertEqual(response.status_code, 400, response.data)
+            self.assertIn("五金件第 1 行", response.data["error"]["message"])
+            self.assertIn(self.catalog.name, response.data["error"]["message"])
+            self.assertEqual(self.get()["ETag"], current["ETag"])
+            self.assertEqual(self.line().notes, line.notes)
+        self.assertEqual(self.get().data["data"]["status"], "PENDING_CONFIRMATION")
+        payload["unit_material_weight_kg"] = "0.00467"
+        verified = self.client.patch(url, body, format="json", HTTP_IF_MATCH=current["ETag"])
+        self.assertEqual(verified.status_code, 200, verified.data)
+        self.assertEqual(verified.data["data"]["status"], "VERIFIED")
+
+    def test_washer_needs_usage_even_with_a_calculated_unit_weight(self):
+        self.catalog.name = "铁垫片"
+        self.catalog.save()
+        saved = self.save_hardware(material="碳钢", specification="平垫片",
+                                   weight_input=self.washer_input(), unit_consumption="")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual(self.detail_line()["unit_material_weight_kg"], "0.00101645")
+        blocked = fixtures.MaterialFlowBomTests.verify(self)
+        self.assertEqual(blocked.status_code, 400, blocked.data)
+        self.assertIn("铁垫片", blocked.data["error"]["message"])
+        self.assertIn("用量", blocked.data["error"]["message"])
+        saved = self.save_hardware(material="碳钢", specification="平垫片",
+                                   weight_input=self.washer_input(), unit_consumption="14")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        verified = fixtures.MaterialFlowBomTests.verify(self)
+        self.assertEqual(verified.status_code, 200, verified.data)
+        self.assertEqual(verified.data["data"]["status"], "VERIFIED")
 
     def test_preview_calculates_single_piece_weights_without_business_writes(self):
         before = (Bom.objects.count(), BomLine.objects.count(), RawMaterialInformation.objects.count(), AuditLog.objects.count())

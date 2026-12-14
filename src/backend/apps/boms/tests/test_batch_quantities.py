@@ -57,7 +57,8 @@ class BomBatchQuantityTests(APITestCase):
     def test_existing_draft_with_whole_task_total_can_be_confirmed_without_reason(self):
         bom = self.create_bom(self.silver)
         section = BomSection.objects.create(bom=bom, line_number=2, title="五金件", section_type="ACCESSORY")
-        BomLine.objects.create(section=section, line_number=1, part_name="铆钉", unit="个", unit_consumption="1")
+        BomLine.objects.create(section=section, line_number=1, part_name="铆钉", unit="个", unit_consumption="1",
+                               raw_values={"unit_material_weight_kg": "0.00467"})
         color = ProductColor.objects.filter(status="ACTIVE", archived_at__isnull=True).first()
         Bom.objects.filter(pk=bom.pk).update(
             source_metadata={}, calculation_summary={}, batch_quantity=400, quantity_difference=200,

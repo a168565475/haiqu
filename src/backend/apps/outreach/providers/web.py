@@ -19,6 +19,7 @@ from django.utils import timezone
 
 from apps.mailer.safety import outreach_environment
 
+from ..net import direct_opener
 from .base import FetchedPage, ProviderError
 
 USER_AGENT = "Mozilla/5.0 (compatible; OutreachVerifier/1.0; company website check)"
@@ -143,7 +144,8 @@ class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _opener():
-    return urllib.request.build_opener(_CheckedRedirect())
+    # 直连，不走获客代理（见 apps/outreach/net.py）；连的就是上面查过 DNS 的地址
+    return direct_opener(_CheckedRedirect())
 
 
 def _get(url: str, *, accept_html: bool = True) -> tuple[int, str, str]:

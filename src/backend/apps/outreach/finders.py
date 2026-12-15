@@ -86,7 +86,8 @@ def is_decision_maker(title: str, seniority: str = "", department: str = "") -> 
 
 def http_json(method: str, url: str, *, params: dict | None = None, data: dict | None = None,
               headers: dict | None = None) -> tuple[int, dict]:
-    """发一个请求，返回 (状态码, JSON)。网络不通抛 FinderError。"""
+    """发一个请求，返回 (状态码, JSON)。网络不通抛 FinderError。
+    Hunter、Snov 走获客代理（读容器的 HTTP(S)_PROXY），别的请求不要用这个函数（见 net.py）。"""
     if params:
         url = f"{url}?{urllib.parse.urlencode(params, doseq=True)}"
     body = urllib.parse.urlencode(data, doseq=True).encode() if data is not None else None

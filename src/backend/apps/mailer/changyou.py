@@ -23,6 +23,7 @@ from django.db.models import F
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
+from apps.outreach.net import DIRECT
 from apps.outreach.normalization import normalize_email
 
 from .credentials import CredentialError, decrypt_password, encrypt_password
@@ -71,6 +72,11 @@ def _multipart(fields: dict[str, str]) -> tuple[bytes, str]:
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
+def _urlopen(request, timeout):
+    """直连，不走获客代理：畅邮白名单按来源 IP，要看到服务器自己的出网 IP（见 apps/outreach/net.py）。"""
+    return DIRECT.open(request, timeout=timeout)
+
+
 class ChangyouApi:
     """真实接口。只在这里发 HTTP 请求。"""
 
@@ -80,7 +86,7 @@ class ChangyouApi:
         request = urllib.request.Request(BASE_URL + path, data=body, method="POST", headers={
             "Content-Type": content_type, "Accept": "application/json", "User-Agent": "HitreeERP-Outreach/1.0"})
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            with _urlopen(request, TIMEOUT) as response:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             raw = exc.read() or b""

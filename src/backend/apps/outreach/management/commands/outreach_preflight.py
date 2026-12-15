@@ -8,7 +8,6 @@ import socket
 import ssl
 import struct
 import urllib.error
-import urllib.request
 import uuid
 from datetime import timedelta
 
@@ -24,6 +23,7 @@ from apps.mailer.safety import outreach_environment
 from apps.mailer.transport.imap import send_client_id
 from apps.outreach.emailcheck import _nameservers, _query, _skip_name
 from apps.outreach.models import TemplateSet
+from apps.outreach.net import DIRECT
 
 PASS, WARN, FAIL = "通过", "提醒", "不通过"
 TIMEOUT = 20
@@ -189,7 +189,7 @@ class Command(BaseCommand):
         """用一个随机令牌 GET 退订页：GET 只显示确认按钮，不会退订任何人。"""
         url = f"{base.rstrip('/')}/api/v1/outreach/unsubscribe/{uuid.uuid4()}/"
         try:
-            with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
+            with DIRECT.open(url, timeout=TIMEOUT) as response:
                 body = response.read(4096).decode("utf-8", "replace")
             ok = response.status == 200 and "Unsubscribe" in body
             self.report("退订页能打开", PASS if ok else FAIL, f"HTTP {response.status}" + ("" if ok else "，内容不是退订页"))

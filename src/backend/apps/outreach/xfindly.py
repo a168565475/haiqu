@@ -29,6 +29,7 @@ from apps.mailer.credentials import CredentialError, decrypt_password, encrypt_p
 
 from .emailcheck import GENERIC_LOCAL_PARTS
 from .models import EmailStatus, Evidence, EvidenceSource, LeadCompany, SearchChannel, XfindlyAccount
+from .net import DIRECT
 from .normalization import normalize_email
 
 logger = logging.getLogger(__name__)
@@ -63,10 +64,10 @@ class XfindlyError(Exception):
 # ── HTTP ──
 
 def http_request(method: str, url: str, *, body: bytes | None = None, headers: dict | None = None) -> tuple[int, dict, bytes]:
-    """发一个请求，返回 (状态码, 小写的响应头, 内容)。网络不通抛 XfindlyError。"""
+    """发一个请求，返回 (状态码, 小写的响应头, 内容)。直连，不走获客代理。网络不通抛 XfindlyError。"""
     request = urllib.request.Request(url, data=body, method=method, headers={"User-Agent": "HitreeOutreach/1.0", **(headers or {})})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        with DIRECT.open(request, timeout=TIMEOUT) as response:
             return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read(5_000_000)
     except urllib.error.HTTPError as exc:
         return exc.code, {k.lower(): v for k, v in (exc.headers or {}).items()}, exc.read(200_000)

@@ -92,6 +92,18 @@ class OutreachApiTests(APITestCase):
         self.client.force_login(self.user)
         self.assertEqual(len(self.client.get(f"{BASE}/outbound-messages/").data["data"]), 2)  # 管理员看全部
 
+    def test_outbound_reason_is_chinese(self):
+        mine = Mailbox.objects.create(email_address="me@hitree.test", display_name="Me", smtp_host="mailpit",
+                                      owner_employee=self.employee)
+        OutboundMessage.objects.create(idempotency_key="k1", mailbox=mine, from_address="me@hitree.test", to_address="b@y.com",
+                                       subject="Hi", status="QUEUED", error_code="OUTSIDE_WINDOW",
+                                       error_detail="对方当地时间不在工作时间，顺延到对方下一个工作时间。")
+        OutboundMessage.objects.create(idempotency_key="k2", mailbox=mine, from_address="me@hitree.test", to_address="c@y.com",
+                                       subject="Hi", status="CANCELLED", error_code="SEQUENCE_STOPPED")
+        rows = {row["to_address"]: row["error_text"] for row in self.client.get(f"{BASE}/outbound-messages/").data["data"]}
+        self.assertEqual(rows, {"b@y.com": "对方当地时间不在工作时间，顺延到对方下一个工作时间。",
+                                "c@y.com": "开发信已停止，后面的信不再发送。"})
+
     def test_permissions_and_csrf(self):
         other = get_user_model().objects.create_user(username="outreach_viewer")
         Employee.objects.create(user=other, employee_code="OUTREACH_VIEWER", display_name="只读员工")

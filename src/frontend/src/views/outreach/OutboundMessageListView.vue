@@ -113,7 +113,7 @@ onMounted(async () => {
                 <span v-else class="muted-cell">—</span>
               </template>
             </el-table-column>
-            <el-table-column label="原因" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.error_code || '—' }}</template></el-table-column>
+            <el-table-column label="原因" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.error_text || '—' }}</template></el-table-column>
             <el-table-column label="操作" width="80" fixed="right"><template #default="{ row }"><el-button link @click="openDetail(row)">详情</el-button></template></el-table-column>
           </el-table>
         </div>
@@ -134,7 +134,7 @@ onMounted(async () => {
               <el-descriptions-item label="收件人国家">{{ detail.recipient_country || '未知（按默认时区）' }}</el-descriptions-item>
               <el-descriptions-item label="计划时间">{{ outreachDate(detail.scheduled_at) }}</el-descriptions-item>
               <el-descriptions-item label="发送时间">{{ outreachDate(detail.sent_at) }}</el-descriptions-item>
-              <el-descriptions-item v-if="detail.error_code" label="原因" :span="2">{{ detail.error_code }}：{{ detail.error_detail }}</el-descriptions-item>
+              <el-descriptions-item v-if="detail.error_text" label="原因" :span="2">{{ detail.error_text }}</el-descriptions-item>
             </el-descriptions>
             <h3 class="section-title">正文</h3>
             <pre class="mail-body">{{ detail.text_body }}</pre>

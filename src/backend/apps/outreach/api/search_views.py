@@ -4,9 +4,12 @@ from uuid import uuid4
 
 from urllib.parse import quote
 
+from django.contrib.auth.decorators import login_required
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Q
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseRedirect
+from django.views.decorators.http import require_GET
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
@@ -15,13 +18,14 @@ from rest_framework.response import Response
 
 from apps.ai_gateway.registry import get_llm_client
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
+from apps.core.auth import active_employee_for
 from apps.organizations.models import Employee, EmployeeStatus
 
-from .. import finders, search, search_options, search_terms, visibility
+from .. import finders, search, search_options, search_terms, visibility, xfindly
 from ..countries import country_code, country_options
 from ..models import (
     ChannelKind, LeadGrade, LocalSearchTerm, SearchCandidate, SearchChannel, SearchRun, SearchRunStatus, SearchSettings,
-    SearchTermSource,
+    SearchTermSource, XfindlyAccount,
 )
 from .views import PERMISSIONS, choices, outreach_owner_options
 
@@ -105,12 +109,25 @@ class SearchChannelSerializer(serializers.ModelSerializer):
     version = serializers.SerializerMethodField()
     credential_fields = serializers.SerializerMethodField()
     has_credentials = serializers.SerializerMethodField()
+    oauth = serializers.SerializerMethodField()
+    accounts = serializers.SerializerMethodField()
 
     class Meta:
         model = SearchChannel
         fields = ["id", "code", "name", "kind", "kind_label", "url", "is_builtin", "is_enabled", "automated", "daily_limit",
                   "monthly_limit", "price_per_1k", "paused_at", "pause_reason", "last_ok_at", "last_error", "state",
-                  "state_reason", "usage", "companies", "companies_good", "version", "credential_fields", "has_credentials"]
+                  "state_reason", "usage", "companies", "companies_good", "version", "credential_fields", "has_credentials",
+                  "oauth", "accounts"]
+
+    def get_oauth(self, obj) -> bool:
+        return obj.code == xfindly.CHANNEL_CODE
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_accounts(self, obj):
+        if obj.code != xfindly.CHANNEL_CODE:
+            return []
+        rows = XfindlyAccount.objects.select_related("owner_employee", "connected_by_employee").exclude(token_ciphertext="")
+        return [xfindly_account_data(row) for row in rows]
 
     def _state(self, obj):
         if not hasattr(obj, "_state_cache"):
@@ -143,6 +160,26 @@ class SearchChannelSerializer(serializers.ModelSerializer):
 
     def get_version(self, obj) -> str:
         return etag_for_instance(obj)
+
+
+def xfindly_account_data(row: XfindlyAccount) -> dict:
+    from django.utils import timezone
+
+    quota = row.quota or {}
+    return {
+        "id": str(row.pk), "label": row.label or row.tenant_id, "tenant_id": row.tenant_id,
+        "owner_id": str(row.owner_employee_id) if row.owner_employee_id else None,
+        "owner_name": row.owner_employee.display_name if row.owner_employee_id else "",
+        "connected_by_name": row.connected_by_employee.display_name if row.connected_by_employee_id else "",
+        "needs_reauth": row.needs_reauth, "exhausted": bool(row.exhausted_until and row.exhausted_until > timezone.now()),
+        "quota": {key: quota.get(key) for key in ("limit", "used", "remaining", "resets_at", "expires_at", "type")},
+        "quota_checked_at": row.quota_checked_at, "last_error": row.last_error, "created_at": row.created_at,
+        "crm_write": "crm:write" in (row.scopes or []),
+    }
+
+
+class XfindlyAccountUpdateSerializer(serializers.Serializer):
+    owner_id = serializers.UUIDField(allow_null=True)
 
 
 class ChannelUpdateSerializer(serializers.Serializer):
@@ -248,6 +285,9 @@ class SearchViewSet(viewsets.GenericViewSet):
         "terms": "outreach.view_searchsettings",
         "update_term": "outreach.change_searchsettings",
         "fill_terms": "outreach.change_searchsettings",
+        "xfindly_connect": "outreach.change_searchsettings",
+        "xfindly_account": "outreach.change_searchsettings",
+        "xfindly_refresh": "outreach.change_searchsettings",
     }
     queryset = SearchSettings.objects.none()
     serializer_class = SearchSettingsSerializer
@@ -336,7 +376,8 @@ class SearchViewSet(viewsets.GenericViewSet):
             raise ValidationError({"credentials": ["这个渠道不用填密钥。"]})
         if data.get("is_enabled") and channel.code in finders.FINDERS and credentials is None \
                 and not finders.has_credentials(channel):
-            raise ValidationError({"is_enabled": ["还不能启用：先填 API 密钥。"]})
+            raise ValidationError({"is_enabled": ["还不能启用：先连接 XFindly 账号。" if channel.code == xfindly.CHANNEL_CODE
+                                                  else "还不能启用：先填 API 密钥。"]})
         if data.get("is_enabled") and channel.code in search.AUTOMATED:
             ready, reason = search._ai_ready()
             if not ready:
@@ -368,6 +409,55 @@ class SearchViewSet(viewsets.GenericViewSet):
     def test_channel(self, request, channel_id=None):
         ok, message = search.test_channel(self._channel(channel_id))
         return Response({"ok": ok, "message": message[:500]})
+
+    # ── XFindly 账号 ──
+
+    @extend_schema(request=None)
+    @action(detail=False, methods=["post"], url_path="xfindly/connect")
+    def xfindly_connect(self, request):
+        """开始连接一个 XFindly 账号：返回 XFindly 的授权页地址，前端跳过去。"""
+        try:
+            url = xfindly.start_connect(request.session)
+        except xfindly.XfindlyError as exc:
+            raise ValidationError({"detail": [str(exc)]}) from exc
+        return Response({"url": url})
+
+    def _xfindly_account(self, account_id):
+        account = XfindlyAccount.objects.filter(pk=account_id).first()
+        if account is None:
+            raise NotFound()
+        return account
+
+    @extend_schema(request=XfindlyAccountUpdateSerializer)
+    @action(detail=False, methods=["patch", "delete"], url_path=r"xfindly/accounts/(?P<account_id>[0-9a-fA-F-]{36})")
+    def xfindly_account(self, request, account_id=None):
+        """指定给哪个业务员用（不指定 = 公用）；DELETE 断开这个账号。"""
+        account = self._xfindly_account(account_id)
+        if request.method == "DELETE":
+            xfindly.disconnect(account)
+            return self._page()
+        serializer = XfindlyAccountUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        owner_id = serializer.validated_data["owner_id"]
+        owner = None
+        if owner_id:
+            owner = Employee.objects.filter(pk=owner_id, status=EmployeeStatus.ACTIVE).first()
+            if owner is None:
+                raise ValidationError({"owner_id": ["找不到这个员工，或已停用。"]})
+        XfindlyAccount.objects.filter(pk=account.pk).update(owner_employee=owner)
+        return self._page()
+
+    @extend_schema(request=None)
+    @action(detail=False, methods=["post"], url_path=r"xfindly/accounts/(?P<account_id>[0-9a-fA-F-]{36})/refresh")
+    def xfindly_refresh(self, request, account_id=None):
+        """查这个账号的剩余额度（不扣额度）。"""
+        account = self._xfindly_account(account_id)
+        try:
+            xfindly.refresh_quota(account)
+        except xfindly.XfindlyError as exc:
+            XfindlyAccount.objects.filter(pk=account.pk).update(last_error=str(exc)[:300])
+            raise ValidationError({"detail": [str(exc)]}) from exc
+        return self._page()
 
     # ── 搜索词对照表 ──
 
@@ -477,3 +567,17 @@ class SearchViewSet(viewsets.GenericViewSet):
             raise NotFound()
         visible = visibility.visible_company_ids(request, [c.company_id for c in run.candidates.all()])
         return Response({"data": SearchRunDetailSerializer(run, context={"visible_company_ids": visible}).data})
+
+
+@require_GET
+@login_required(login_url="/login")
+def xfindly_callback_view(request):
+    """XFindly 授权完跳回来：换令牌、存账号，再回到「全球猎手」页面（带上结果）。"""
+    base = settings.OUTREACH_PUBLIC_BASE_URL.rstrip("/") + "/outreach/search"
+    if not request.user.has_perm("outreach.change_searchsettings"):
+        return HttpResponseRedirect(f"{base}?xfindly=error&reason={quote('没有修改渠道的权限。')}")
+    try:
+        account = xfindly.finish_connect(request.session, request.GET, employee=active_employee_for(request.user))
+    except xfindly.XfindlyError as exc:
+        return HttpResponseRedirect(f"{base}?xfindly=error&reason={quote(str(exc)[:200])}")
+    return HttpResponseRedirect(f"{base}?xfindly=ok&account={quote(account.label or account.tenant_id)}")

@@ -409,6 +409,22 @@ export async function createSearchChannel(payload: { name: string; kind: SearchC
   return versioned(await apiClient.post<ApiDataResponse<SearchPage>>(`${base}/search/channels/`, payload))
 }
 
+export async function connectXfindly(): Promise<{ url: string }> {
+  return (await apiClient.post<{ url: string }>(`${base}/search/xfindly/connect/`, {})).data
+}
+
+export async function updateXfindlyAccount(id: string, ownerId: string | null): Promise<Versioned<SearchPage>> {
+  return versioned(await apiClient.patch<ApiDataResponse<SearchPage>>(`${base}/search/xfindly/accounts/${encodeURIComponent(id)}/`, { owner_id: ownerId }))
+}
+
+export async function removeXfindlyAccount(id: string): Promise<Versioned<SearchPage>> {
+  return versioned(await apiClient.delete<ApiDataResponse<SearchPage>>(`${base}/search/xfindly/accounts/${encodeURIComponent(id)}/`))
+}
+
+export async function refreshXfindlyAccount(id: string): Promise<Versioned<SearchPage>> {
+  return versioned(await apiClient.post<ApiDataResponse<SearchPage>>(`${base}/search/xfindly/accounts/${encodeURIComponent(id)}/refresh/`, {}, { timeout: 60000 }))
+}
+
 export async function updateSearchChannel(id: string, payload: SearchChannelInput, version: string): Promise<Versioned<SearchPage>> {
   return versioned(await apiClient.patch<ApiDataResponse<SearchPage>>(
     `${base}/search/channels/${encodeURIComponent(id)}/`, payload, { headers: { 'If-Match': version } }))

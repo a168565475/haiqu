@@ -540,6 +540,35 @@ class ContactLookupStatus(models.TextChoices):
     FAILED = "FAILED", "失败"
 
 
+class XfindlyAccount(TimeStampedModel):
+    """连到 ERP 的一个 XFindly 账号（OAuth 授权）。令牌加密保存，不回显；指定给业务员的优先给他用，没指定的公用。"""
+
+    tenant_id = models.CharField(max_length=40, unique=True)
+    label = models.CharField(max_length=100, blank=True)
+    owner_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    connected_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    token_ciphertext = models.TextField(blank=True)
+    scopes = models.JSONField(default=list, blank=True)
+    needs_reauth = models.BooleanField(default=False)
+    # 最近一次查到的额度：type / limit / used / remaining / resets_at / expires_at
+    quota = models.JSONField(default=dict, blank=True)
+    quota_checked_at = models.DateTimeField(null=True, blank=True)
+    exhausted_until = models.DateTimeField(null=True, blank=True)  # 额度用完，到这个时间再用
+    last_ok_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "outreach_xfindly_account"
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return self.label or self.tenant_id
+
+
 class ContactLookup(TimeStampedModel):
     """一次查联系人（Hunter.io / Snov.io 按官网域名查）。people 是查到的人，勾选后才加进联系人。"""
 
@@ -556,6 +585,9 @@ class ContactLookup(TimeStampedModel):
     by_name = models.BooleanField(default=False)  # 按名字查一个人的邮箱（只记扣的点，不当作一次查联系人）
     credits_used = models.PositiveIntegerField(default=0)
     error = models.CharField(max_length=300, blank=True)
+    # XFindly：用的哪个账号；extra 是联系人以外的资料（展会记录、海关进口摘要）
+    xfindly_account = models.ForeignKey(XfindlyAccount, null=True, blank=True, on_delete=models.SET_NULL, related_name="lookups")
+    extra = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = "outreach_contact_lookup"

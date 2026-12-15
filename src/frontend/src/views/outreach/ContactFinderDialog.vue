@@ -21,6 +21,9 @@ let timer: ReturnType<typeof setTimeout> | undefined
 const lookup = computed(() => page.value?.lookup || null)
 const running = computed(() => ['QUEUED', 'RUNNING'].includes(lookup.value?.status || ''))
 const people = computed(() => lookup.value?.people || [])
+// XFindly 额外带回的展会记录和海关进口摘要
+const extra = computed(() => lookup.value?.extra || null)
+const hasPhone = computed(() => people.value.some(p => p.phone))
 const STATUS: Record<string, { label: string; tone: string }> = {
   VALID: { label: '能收信', tone: 'good' }, RISKY: { label: '没法确认', tone: 'warn' },
   UNVERIFIED: { label: '没验证', tone: 'muted' }, INVALID: { label: '无效', tone: 'bad' },
@@ -33,6 +36,8 @@ function stop() {
 
 function apply(next: ContactLookupPage) {
   page.value = next
+  // 打开时选中上次查询用的渠道
+  if (!channel.value && next.finders.some(f => f.code === next.lookup?.channel_code)) channel.value = next.lookup?.channel_code || ''
   if (!channel.value || !next.finders.some(f => f.code === channel.value)) channel.value = next.finders[0]?.code || ''
   selected.value = selected.value.filter(email => next.lookup?.people.some(p => p.email === email && !p.added))
   stop()
@@ -113,7 +118,7 @@ async function add() {
         <span v-else-if="page?.finders.length" class="muted">{{ page.finders[0].name }}</span>
         <span class="spacer" />
         <template v-if="lookup && !running">
-          <span class="muted">{{ lookup.channel }} · {{ outreachDate(lookup.finished_at || lookup.created_at) }} · 用了 {{ lookup.credits_used }} 点</span>
+          <span class="muted">{{ lookup.channel }} · {{ outreachDate(lookup.finished_at || lookup.created_at) }} · 用了 {{ lookup.credits_used }} {{ extra ? '家' : '点' }}</span>
           <el-button size="small" :loading="busy" :disabled="!page?.finders.length" @click="find(true)">重新查</el-button>
         </template>
         <el-button v-else-if="!lookup" type="primary" size="small" :loading="busy" :disabled="!page?.finders.length || !page?.domain" @click="find()">查联系人</el-button>
@@ -152,6 +157,9 @@ async function add() {
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
+        <el-table-column v-if="hasPhone" label="电话" width="130">
+          <template #default="{ row }"><span v-if="row.phone" class="phone">+{{ row.phone }}</span></template>
+        </el-table-column>
         <el-table-column label="邮箱状态" width="140">
           <template #default="{ row }">
             <span v-if="row.email" :class="['pill', `pill--${STATUS[row.email_status]?.tone || 'muted'}`]">{{ STATUS[row.email_status]?.label || row.email_status }}</span>
@@ -162,6 +170,38 @@ async function add() {
           <template #default="{ row }"><span v-if="row.added" class="muted">已加</span></template>
         </el-table-column>
       </el-table>
+
+      <div v-if="lookup?.status === 'DONE' && extra && (extra.exhibitions.length || extra.customs)" class="extra">
+        <section v-if="extra.exhibitions.length">
+          <h4>展会记录</h4>
+          <ul>
+            <li v-for="(fair, index) in extra.exhibitions" :key="index">
+              {{ fair.fair }}<span class="muted"> · {{ fair.company }}{{ fair.country ? ` · ${fair.country}` : '' }}</span>
+            </li>
+          </ul>
+        </section>
+        <section v-if="extra.customs">
+          <h4>海关进口</h4>
+          <dl>
+            <dt>海关里的公司</dt><dd>{{ extra.customs.matched.join('、') || '—' }}</dd>
+            <dt>时间</dt><dd>{{ extra.customs.period.start || '—' }} ~ {{ extra.customs.period.end || '—' }}</dd>
+            <dt>进口记录</dt><dd>{{ extra.customs.trade_count ?? '—' }} 条{{ extra.customs.peak_month ? ` · 最多 ${extra.customs.peak_month}` : '' }}</dd>
+            <dt>来源国</dt><dd>{{ extra.customs.main_countries.join('、') || '—' }}</dd>
+            <dt>产品</dt>
+            <dd>
+              <div v-for="item in extra.customs.top_products" :key="item.hs_code + item.product">{{ item.hs_code }} {{ item.product }}</div>
+              <span v-if="!extra.customs.top_products.length">—</span>
+            </dd>
+            <dt>供应商</dt>
+            <dd>
+              <div v-for="item in extra.customs.suppliers" :key="item.company">
+                {{ item.company }}<span class="muted"> · {{ item.country || '—' }} · {{ item.trade_count ?? '—' }} 条 · {{ item.latest_trade_date || '—' }}</span>
+              </div>
+              <span v-if="!extra.customs.suppliers.length">—</span>
+            </dd>
+          </dl>
+        </section>
+      </div>
     </div>
     <template #footer>
       <el-button @click="visible = false">关闭</el-button>
@@ -177,6 +217,14 @@ async function add() {
 .spacer { flex: 1; }
 .muted { color: var(--erp-color-text-muted); font-size: 12px; }
 .conf { margin-left: 6px; font-variant-numeric: tabular-nums; }
+.phone { font-variant-numeric: tabular-nums; }
+.extra { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;
+  h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+  ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
+  dl { display: grid; grid-template-columns: 88px 1fr; gap: 4px 10px; margin: 0; font-size: 13px; line-height: 1.6; }
+  dt { color: var(--erp-color-text-secondary); }
+  dd { margin: 0; }
+}
 .running { display: flex; align-items: center; gap: 8px; padding: 32px 0; justify-content: center; color: var(--erp-color-text-secondary); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--erp-color-primary); animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .3; } }

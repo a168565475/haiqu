@@ -38,15 +38,38 @@ function fabricColorCounts(members: Member[]): ColorCount[] {
   return [...counts.values()]
 }
 
+// 车缝建单只按目标部位和来源布料、材质的对应关系选厂。原 BOM 行仍分别提交。
+function sewingPart(row: PlanEntry, context: TubeSourceContext) {
+  if (!context.sewing_inputs || context.screen_print_pieces) return
+  const part = row.part_name.trim()
+  const sources = row.component_source_materials
+  if (!part || !sources?.length || sources.some(s => !s.name.trim() || !s.material.trim())) return
+  const pairs = sources.map(s => JSON.stringify([s.name.trim(), s.material.trim()]))
+  return [part, [...new Set(pairs)].sort()]
+}
+
 function groupKey({ row, group }: Member, defaultDate: string) {
   const { product, context } = group
-  if (!row.fabric_plan_part_key || !product?.product_color_display || !context?.ready || group.loadError || row.blockers.length) return
-  return JSON.stringify([row.fabric_plan_part_key, product.item_number || product.product_number, product.product_name,
-    product.specification_display || product.specification, product.unit, row.unit,
-    fabricUnitUse(row, product), context.source_kind, context.fees_deferred,
+  if (!product || !context?.ready || group.loadError || row.blockers.length) return
+  const part = sewingPart(row, context)
+  if (!part && (!row.fabric_plan_part_key || !product.product_color_display)) return
+  const identity = part ?? [row.fabric_plan_part_key, product.item_number || product.product_number,
+    product.product_name, product.specification_display || product.specification, product.unit, fabricUnitUse(row, product)]
+  return JSON.stringify([identity, row.unit, context.source_kind, context.fees_deferred,
     context.internal_sewing_factory_id, group.factories.map(factory => factory.id).sort(),
     row.factoryId, row.returnDate ?? defaultDate, row.priceUnit,
     outsourcingPriceError(row.unitPrice) ? row.unitPrice : compactDecimal(row.unitPrice)])
+}
+
+function displaySources(rows: PlanEntry[]) {
+  const first = rows[0]!.component_source_materials
+  if (rows.length === 1 || !first?.length) return first
+  const all = rows.flatMap(row => row.component_source_materials || [])
+  return first.map(source => {
+    const specs = all.filter(s => s.name.trim() === source.name.trim() && s.material.trim() === source.material.trim())
+      .map(s => s.fabric_spec || '未记录')
+    return { ...source, fabric_spec: [...new Set(specs)].join(' / ') }
+  })
 }
 
 export function groupFabricPlanRows(groups: ProductGroup[], defaultDate: string) {
@@ -67,7 +90,13 @@ export function groupFabricPlanRows(groups: ProductGroup[], defaultDate: string)
     const { row, group } = members[0]!
     const rows = members.map(member => member.row)
     const entered = rows.filter(item => Number(item.quantity) > 0)
-    return { row, group, members, rows, colors: fabricColorCounts(members),
+    const productLabel = [...new Set(members.map(m => {
+      const product = m.group.product
+      return [product?.product_name, product?.item_number || product?.product_number].filter(Boolean).join(' · ')
+    }))].join('、')
+    return { row, group, members, rows, productLabel, colors: fabricColorCounts(members),
+      specification: [...new Set(rows.map(item => item.specification || '未知'))].join(' / '),
+      sources: displaySources(rows),
       materials: { ...row, component_source_materials: rows.flatMap(item => item.component_source_materials || []) },
       demand: rows.reduce((total, item) => total + Number(item.order_required), 0),
       quantity: entered.reduce((total, item) => total + Number(item.quantity), 0),

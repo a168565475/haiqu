@@ -1033,6 +1033,81 @@ describe('原管材表单复用裁片模式', () => {
     } finally { wrapper.unmount() }
   })
 
+  it('车缝按部位、来源和材质选厂，规格和裁片不同仍按各色原行提交', async () => {
+    const config = threeColorOptions()
+    const products = config.tasks[0]!.products.slice(0, 2)
+    config.tasks[0]!.products = products
+    const parts = ['椅面', '扶手', '外袋']
+    vi.mocked(api.fetchTubeOptions).mockResolvedValue(config)
+    vi.mocked(api.fetchTubeSource).mockImplementation(async ({ schedule_product_id: id }) => {
+      const source = sewingContext(id!)
+      const second = id === products[1]!.schedule_product_id
+      source.rows = parts.map(name => ({
+        ...source.rows[0]!, part_name: name, component_identity: id + name, fabric_plan_part_key: id + '-detail-' + name,
+        order_required: second ? '32' : '18', specification: second ? '大' : '小',
+        component_source_materials: [{ source_bom_line_id: id + '-cloth', name: '布料', material: 'PE',
+          color: second ? '深灰' : '藏青', color_code: '', fabric_spec: second ? '210D' : '300D', width: '1.5', unit: '米' }],
+      }))
+      return source
+    })
+    const { wrapper, vm } = await mountPage(true)
+    try {
+      wrapper.get('label[title="产品"]').getComponent(ElSelect).vm.$emit('update:modelValue', products.map(p => p.id))
+      await flushPromises()
+      const rows = wrapper.findAll('#tube-items tbody tr')
+      expect(rows).toHaveLength(3)
+      for (const [index, item] of rows.entries()) {
+        expect(item.get('.sewing-part-check').attributes('aria-label')).toBe(`选择${parts[index]}车缝`)
+        expect(item.text()).toContain('小 / 大')
+        expect(item.text()).toContain('300D / 210D')
+        item.getComponent(ElSelect).vm.$emit('update:modelValue', index === 2 ? 'second-factory' : 'factory')
+        await item.get('input[aria-label$="加工单价"]').setValue('0.5')
+      }
+      vm.checkDispatch()
+      await flushPromises()
+      expect(wrapper.findAll('.confirm-table tbody tr')).toHaveLength(3)
+      expect(wrapper.get('.confirm-table').text()).toContain('50 个')
+      await vm.save()
+      const payload = vi.mocked(api.createTubeOrder).mock.calls[0]![0]
+      expect(payload.products?.map(p => p.lines)).toEqual(products.map((p, index) => parts.map(name =>
+        expect.objectContaining({ component_identity: p.schedule_product_id + name, quantity: index ? '32' : '18',
+          factory_id: name === '外袋' ? 'second-factory' : 'factory', unit_price: '0.5' }))))
+    } finally { wrapper.unmount() }
+  })
+
+  it('车缝按来源和材质配对，不串料，不合并不同工厂或有阻碍的行', () => {
+    const groups = threeColorOptions().tasks[0]!.products.slice(0, 2).map(product => {
+      const context = sewingContext(product.schedule_product_id!)
+      const fabric = { source_bom_line_id: product.id, name: '布料', material: 'PE',
+        color: '', color_code: '', fabric_spec: '300D', width: '1.5', unit: '米' }
+      const entry: PlanEntry = { ...context.rows[0]!, fabric_plan_part_key: product.id, quantity: '10',
+        component_source_materials: [fabric, { ...fabric, name: '里布', material: 'PVC' }],
+        factoryId: 'factory', unitPrice: '0.8', priceUnit: 'PIECE', returnDate: null }
+      return { id: product.id, product, rows: [entry], context, factories: context.factories }
+    })
+    const lines = () => groupFabricPlanRows(groups, '2099-10-14')
+    const second = groups[1]!.rows[0]!
+    const sources = second.component_source_materials!
+    sources.reverse()
+    expect(lines()).toHaveLength(1)
+    sources[0]!.name = '网布'
+    expect(lines()).toHaveLength(2)
+    sources[0]!.name = '里布'
+    sources[0]!.material = 'PE'
+    expect(lines()).toHaveLength(2)
+    sources[1]!.material = 'PVC'
+    expect(lines()).toHaveLength(2)
+    sources[0]!.material = 'PVC'
+    sources[1]!.material = 'PE'
+    second.factoryId = 'own'
+    expect(lines()).toHaveLength(2)
+    second.factoryId = 'factory'
+    second.blockers = ['不可选']
+    expect(lines()).toHaveLength(2)
+    second.blockers = []
+    expect(lines()).toHaveLength(1)
+  })
+
   it('不同单价、日期或厂家保留原行，同一 BOM 内重复部位也不猜配', () => {
     const groups = threeColorOptions().tasks[0]!.products.map(product => {
       const context = sewingContext(product.schedule_product_id!)

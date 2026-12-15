@@ -17,7 +17,7 @@ import { componentSourceColumns, materialSpecificationValue, type ComponentSourc
 import { createTubeOrder, fetchTubeOptions, fetchTubeSource, findTubeOrder } from '@/api/tubeOutsourcing'
 import { createPrintOrder, fetchPrintOptions, fetchPrintSource, findPrintOrder } from '@/api/cutPiecePrinting'
 import { useAuthStore } from '@/stores/auth'
-import type { OutsourcingPriceUnit, TubeMaterialRow, TubeOptions, TubeOrderInput, TubePendingOrderInput, TubeOrderResult, TubeProduct, TubeSourceContext, TubeSourceKind, TubeSourceRow } from '@/types/tubeOutsourcing'
+import type { OutsourcingPriceUnit, TubeMaterialRow, TubeOptions, TubeOrderInput, TubePendingOrderInput, TubeOrderResult, TubeSourceContext, TubeSourceKind, TubeSourceRow } from '@/types/tubeOutsourcing'
 import { isCuttingSource, isDirectSource, tubeSourceLabels, tubeMeters, tubeQuantityError, tubeRoots, wholeTubeQuantity, tubeMaterialColumn } from '@/utils/tubeOutsourcing'
 import { formatOutsourcingMoney, outsourcingLineAmount, outsourcingLineArea, outsourcingPriceError, sumOutsourcingAmounts, sumOutsourcingAreas } from '@/utils/outsourcingPrices'
 import '@/styles/tubeOutsourcing.scss'
@@ -271,7 +271,8 @@ const tableGroups = computed(() => groupedPrinting.value ? editorGroups.value.ma
   ...group, rows: group.rows.filter(row => Number(row.quantity) > 0),
 })).filter(group => group.rows.length || group.loadError) : editorGroups.value)
 const fabricPlan = computed(() => cutting && combined.value && planMode.value &&
-  editorGroups.value.some(group => group.rows.some(row => row.fabric_plan_part_key)))
+  editorGroups.value.some(group => group.rows.some(row => row.fabric_plan_part_key ||
+    (sewingPlan.value && group.context?.sewing_inputs && row.component_source_materials?.length))))
 const selectedProductQuantity = computed(() => {
   const totals = new Map<string, number>()
   for (const { product } of productGroups.value) {
@@ -478,9 +479,6 @@ function cellText(row: Entry, key: string): string {
 }
 function legacySourceText(row: Entry, field: ComponentSourceField) {
   return ({ material: row.fabric_material, color: row.fabric_color, fabric_spec: row.fabric_specification } as Partial<Record<ComponentSourceField, string>>)[field] || '—'
-}
-function fabricProductLabel(product?: TubeProduct) {
-  return [product?.product_name, product?.item_number || product?.product_number].filter(Boolean).join(' · ')
 }
 function powderCellText(group: PowderPlanRow, key: string) {
   const { row, group: product } = group.first
@@ -1090,7 +1088,7 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
           </td>
         </tr>
         <tr v-for="{ row, fabric } in group.lines" :key="row.component_identity"><td v-for="column in columns" :key="column.key" :class="{ num: column.num }" :title="column.key === 'max_quantity' && row.blockers.length ? row.blockers.join('；') : undefined">
-          <span v-if="column.key === 'product_label'" class="plan-product-label" :title="fabric ? fabricProductLabel(group.product) : group.label">{{ fabric ? fabricProductLabel(group.product) : group.label }}</span>
+          <span v-if="column.key === 'product_label'" class="plan-product-label" :title="fabric?.productLabel || group.label">{{ fabric?.productLabel || group.label }}</span>
           <FabricPlanColors v-else-if="fabric && (column.key === 'source_color' || column.key === 'fabric_color')" :colors="fabric.colors" label="产品颜色" :unit="rowUnit(row)" />
           <template v-else-if="fabric && column.key === 'order_required'">{{ number(fabric.demand) }}</template>
           <template v-else-if="column.legacyOnly && group.context?.part_flow">—</template>
@@ -1125,7 +1123,8 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
           <template v-else-if="column.key === 'meters'">{{ metersText(row) }}</template>
           <template v-else-if="column.key === 'unit'">{{ rowUnit(row) }}</template>
           <template v-else-if="mixedBomFormats && !group.context?.part_flow && column.sourceField">{{ legacySourceText(row, column.sourceField) }}</template>
-          <ComponentSourceMaterials v-else-if="column.sourceField" :sources="row.component_source_materials" :field="column.sourceField" />
+          <span v-else-if="sewingPlan && fabric && column.key === 'specification'" class="cell-text" :title="fabric.specification">{{ fabric.specification }}</span>
+          <ComponentSourceMaterials v-else-if="column.sourceField" :sources="sewingPlan && fabric ? fabric.sources : row.component_source_materials" :field="column.sourceField" />
           <template v-else-if="column.key === 'part_name'">
             <input v-if="sewingPlan" type="checkbox" class="sewing-part-check" :aria-label="`选择${row.part_name}车缝`"
               :checked="(fabric?.quantity ?? Number(row.quantity)) > 0" :disabled="rowDisabled(row, group) || !(fabric?.demand ?? Number(row.order_required))"
@@ -1194,7 +1193,7 @@ onBeforeUnmount(() => { disposed = true; sourceRequest += 1 })
     <div v-else-if="combined" class="tube-table-wrap"><table class="tube-table confirm-table" :class="{ 'single-print-piece': singlePrintPiece }"><thead><tr><th>产品及颜色</th><th v-if="printEntry">所属部位</th><th>{{ printEntry ? '裁片' : '部位' }}</th><th v-if="!cutting">喷塑颜色</th><th>加工厂</th><th>预计回货日期</th><th>计划数量</th><th v-if="!cutting">喷塑面积</th><th>加工单价</th></tr></thead>
       <tbody v-for="group in confirmGroups" :key="group.id" class="product-lines"><tr v-for="{ row, fabric } in group.lines" :key="row.component_identity">
         <td><div v-if="fabric" class="fabric-confirm-product">
-          <span class="cell-text" :title="fabricProductLabel(group.product)">{{ fabricProductLabel(group.product) }}</span>
+          <span class="cell-text" :title="fabric.productLabel">{{ fabric.productLabel }}</span>
           <FabricPlanColors :colors="fabric.colors" label="产品颜色" :unit="rowUnit(row)" />
         </div><template v-else>{{ group.label }}</template></td>
         <td v-if="printEntry">{{ row.parent_name || '—' }}</td>

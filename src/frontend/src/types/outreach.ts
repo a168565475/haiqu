@@ -157,6 +157,12 @@ export interface OutboundMessage {
   channel: '' | SendChannel
   provider_text: string
   delivered_at: string | null
+  owner_name: string
+}
+
+export interface OutboundMessageOptions {
+  statuses: OutreachChoice[]
+  owners: OutreachChoice[]
 }
 
 export interface OutreachQuery {

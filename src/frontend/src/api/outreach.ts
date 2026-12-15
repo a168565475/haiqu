@@ -23,6 +23,7 @@ import type {
   LeadCompanyOptions,
   OutboundMessage,
   OutboundMessageDetail,
+  OutboundMessageOptions,
   OutreachChoice,
   OutreachPage,
   OutreachQuery,
@@ -163,8 +164,8 @@ export async function fetchOutboundMessages(params: OutreachQuery): Promise<Outr
   return (await apiClient.get<OutreachPage<OutboundMessage>>(`${base}/outbound-messages/`, { params })).data
 }
 
-export async function fetchOutboundStatuses(): Promise<OutreachChoice[]> {
-  return (await apiClient.get<ApiDataResponse<{ statuses: OutreachChoice[] }>>(`${base}/outbound-messages/options/`)).data.data.statuses
+export async function fetchOutboundOptions(): Promise<OutboundMessageOptions> {
+  return (await apiClient.get<ApiDataResponse<OutboundMessageOptions>>(`${base}/outbound-messages/options/`)).data.data
 }
 
 function versioned<T>(response: AxiosResponse<ApiDataResponse<T>>): Versioned<T> {

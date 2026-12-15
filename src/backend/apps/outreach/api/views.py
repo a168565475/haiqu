@@ -469,12 +469,18 @@ class OutboundMessageViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, v
 
     def get_queryset(self):
         query = self.request.query_params
-        return visibility.outbound_messages(
-            selectors.outbound_messages(keyword=query.get("q", ""), status=query.get("status", "")), self.request)
+        owner = query.get("owner", "") if visibility.sees_all_outbound(self.request.user) else ""
+        return visibility.outbound_messages(selectors.outbound_messages(
+            keyword=query.get("q", ""), status=query.get("status", ""), owner=owner), self.request)
 
     @action(detail=False, methods=["get"])
     def options(self, request):
-        return Response({"data": {"statuses": choices(OutboundStatus)}})
+        owners = []
+        if visibility.sees_all_outbound(request.user):
+            ids = selectors.outbound_messages().exclude(owner_pk=None).order_by().values("owner_pk").distinct()
+            owners = [{"value": str(pk), "label": name} for pk, name in
+                      Employee.objects.filter(pk__in=ids).order_by("display_name").values_list("pk", "display_name")]
+        return Response({"data": {"statuses": choices(OutboundStatus), "owners": owners}})
 
 
 class MailboxTestSendSerializer(serializers.Serializer):

@@ -1,5 +1,8 @@
 """获客模块查询。"""
+from uuid import UUID
+
 from django.db.models import Case, CharField, Count, Exists, F, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Coalesce
 
 from apps.mailer.models import InboundCategory, OutboundMessage, OutboundStatus, Suppression
 
@@ -86,8 +89,18 @@ def suppressions(*, keyword="", reason=""):
     return queryset.order_by("-created_at")
 
 
-def outbound_messages(*, keyword="", status=""):
-    queryset = OutboundMessage.objects.select_related("mailbox")
+def outbound_messages(*, keyword="", status="", owner=""):
+    """发送记录。业务员 = 这封开发信的负责人；不是开发信（或开发信没负责人）就算发件邮箱的负责人。"""
+    queryset = OutboundMessage.objects.select_related("mailbox").annotate(
+        owner_pk=Coalesce("draft__sequence__owner_employee_id", "mailbox__owner_employee_id"),
+        owner_display_name=Coalesce("draft__sequence__owner_employee__display_name",
+                                    "mailbox__owner_employee__display_name"),
+    )
+    if owner:
+        try:
+            queryset = queryset.filter(owner_pk=UUID(str(owner)))
+        except ValueError:
+            return queryset.none()
     keyword = keyword.strip()
     if keyword:
         queryset = queryset.filter(Q(to_address__icontains=keyword.lower()) | Q(subject__icontains=keyword))

@@ -1,6 +1,7 @@
-"""查联系人：用 Hunter.io / Snov.io 按公司官网域名查采购负责人等人的姓名、职位、邮箱。
+"""查联系人：用 Hunter.io / Snov.io / XFindly 按公司官网域名查采购负责人等人的姓名、职位、邮箱。
 
 - 密钥由管理员在「全球猎手 → 渠道」里填，加密保存（OUTREACH_MAILBOX_FERNET_KEYS），页面和接口都不回显。
+  XFindly 不填密钥，用「连接 XFindly 账号」授权（见 xfindly.py）。
 - 查询在后台 worker 里跑（Snov 要分几步、等结果）；同一家公司 30 天内查过就直接用上次结果，不重复扣额度。
 - 查到的人先给业务员看，勾选后才加进联系人。
 """
@@ -20,16 +21,17 @@ from rest_framework.exceptions import ValidationError
 
 from apps.mailer.credentials import CredentialError, decrypt_password, encrypt_password
 
+from . import xfindly
 from .emailcheck import GENERIC_LOCAL_PARTS
 from .models import (
-    ContactLookup, ContactLookupStatus, EmailStatus, LeadCompany, LeadContact, SearchChannel,
+    ContactLookup, ContactLookupStatus, EmailStatus, LeadCompany, LeadContact, SearchChannel, XfindlyAccount,
 )
 from .normalization import normalize_email
 
 logger = logging.getLogger(__name__)
 
-HUNTER, SNOV = "hunter", "snov"
-FINDERS = {HUNTER, SNOV}
+HUNTER, SNOV, XFINDLY = "hunter", "snov", xfindly.CHANNEL_CODE
+FINDERS = {HUNTER, SNOV, XFINDLY}
 AI_PEOPLE = "ai"  # 查联系人时选「AI 找关键人」的代号；查询记录挂在 OpenAI 联网搜索渠道上
 
 
@@ -72,6 +74,7 @@ class Person:
     seniority: str = ""
     decision_maker: bool = False
     source_url: str = ""
+    phone: str = ""
 
 
 def is_decision_maker(title: str, seniority: str = "", department: str = "") -> bool:
@@ -272,11 +275,15 @@ def credentials(channel: SearchChannel) -> dict:
 
 
 def has_credentials(channel: SearchChannel) -> bool:
+    if channel.code == XFINDLY:
+        return XfindlyAccount.objects.exclude(token_ciphertext="").exists()
     values = credentials(channel)
     return all(values.get(field) for field in CREDENTIAL_FIELDS.get(channel.code, []))
 
 
 def set_credentials(channel: SearchChannel, values: dict) -> None:
+    if channel.code not in CREDENTIAL_FIELDS:
+        raise ValidationError({"credentials": ["XFindly 用「连接 XFindly 账号」授权，不用填密钥。"]})
     fields = CREDENTIAL_FIELDS[channel.code]
     current = credentials(channel)
     for field in fields:
@@ -313,7 +320,11 @@ def finder_state(channel: SearchChannel, used: dict | None = None) -> tuple[str,
         return "DISABLED", ""
     if channel.paused_at:
         return "PAUSED", channel.pause_reason
-    if not has_credentials(channel):
+    if channel.code == XFINDLY:
+        ok, reason = xfindly.state()
+        if not ok:
+            return "NOT_READY", reason
+    elif not has_credentials(channel):
         return "NOT_READY", "还没填 API 密钥"
     used = used or usage(channel)
     if channel.daily_limit and used["today"] >= channel.daily_limit:
@@ -347,6 +358,8 @@ def available() -> list[dict]:
 
 
 def test_finder(channel: SearchChannel, http=http_json) -> tuple[bool, str]:
+    if channel.code == XFINDLY:
+        return _test_xfindly(channel)
     if not has_credentials(channel):
         return False, "还没填 API 密钥"
     try:
@@ -357,6 +370,28 @@ def test_finder(channel: SearchChannel, http=http_json) -> tuple[bool, str]:
     channel.last_ok_at, channel.last_error, channel.paused_at, channel.pause_reason = timezone.now(), "", None, ""
     channel.save(update_fields=["last_ok_at", "last_error", "paused_at", "pause_reason", "updated_at"])
     return True, message
+
+
+def _test_xfindly(channel: SearchChannel, http=None) -> tuple[bool, str]:
+    """「测试」：逐个账号查一次额度（不扣额度）。"""
+    accounts = list(XfindlyAccount.objects.exclude(token_ciphertext=""))
+    if not accounts:
+        return False, "还没连接 XFindly 账号"
+    ok, problems, remaining = 0, [], 0
+    for account in accounts:
+        try:
+            xfindly.refresh_quota(account, **({"http": http} if http else {}))
+        except xfindly.XfindlyError as exc:
+            problems.append(f"{account.label or account.tenant_id}：{exc}")
+            continue
+        ok += 1
+        left = account.quota.get("remaining")
+        remaining += left if isinstance(left, int) else 0
+    if ok:
+        channel.last_ok_at, channel.last_error = timezone.now(), ""
+        channel.save(update_fields=["last_ok_at", "last_error", "updated_at"])
+    message = f"{ok} 个账号连接正常，今天还能查 {remaining} 家。" if ok else "账号都连不上。"
+    return bool(ok), message + ("　" + "；".join(problems) if problems else "")
 
 
 def _note_error(channel: SearchChannel, exc: FinderError) -> None:
@@ -418,6 +453,8 @@ def run_lookup(lookup: ContactLookup, http=http_json, sleep=time.sleep, llm=None
             status=ContactLookupStatus.DONE, finished_at=timezone.now(), credits_used=0, error="",
             people=[asdict(p) for p in people[:MAX_PEOPLE]])
         return ContactLookup.objects.get(pk=lookup.pk)
+    if channel.code == XFINDLY:
+        return _run_xfindly(lookup)
     try:
         people, credits = finder_for(channel, http=http, sleep=sleep).find(lookup.domain)
     except FinderError as exc:
@@ -429,6 +466,25 @@ def run_lookup(lookup: ContactLookup, http=http_json, sleep=time.sleep, llm=None
     ContactLookup.objects.filter(pk=lookup.pk).update(
         status=ContactLookupStatus.DONE, finished_at=timezone.now(), credits_used=credits, error="",
         people=[asdict(p) for p in people[:MAX_PEOPLE]])
+    return ContactLookup.objects.get(pk=lookup.pk)
+
+
+def _run_xfindly(lookup: ContactLookup, http=None) -> ContactLookup:
+    """XFindly：联系人 + 展会记录 + 海关进口摘要，同一个域名扣 1 家额度。展会和海关写进客户资料。"""
+    try:
+        people, extra, account = xfindly.find(lookup.domain, lookup.requested_by_employee, **({"http": http} if http else {}))
+    except xfindly.XfindlyError as exc:
+        now = timezone.now()
+        SearchChannel.objects.filter(pk=lookup.channel_id).update(last_error_at=now, last_error=str(exc)[:300])
+        ContactLookup.objects.filter(pk=lookup.pk).update(status=ContactLookupStatus.FAILED, finished_at=now, error=str(exc)[:300])
+        return ContactLookup.objects.get(pk=lookup.pk)
+    now = timezone.now()
+    with transaction.atomic():
+        xfindly.store_evidence(lookup.company, extra, now)
+        SearchChannel.objects.filter(pk=lookup.channel_id).update(last_ok_at=now, last_error="")
+        ContactLookup.objects.filter(pk=lookup.pk).update(
+            status=ContactLookupStatus.DONE, finished_at=now, credits_used=1, error="", xfindly_account=account,
+            people=xfindly.as_people_json(people), extra=extra)
     return ContactLookup.objects.get(pk=lookup.pk)
 
 
@@ -507,6 +563,7 @@ def add_people(*, lookup: ContactLookup, emails: list[str]) -> int:
             email_status=person.get("email_status") or EmailStatus.UNVERIFIED, email_checked_at=now,
             email_check_detail=detail[:200], is_generic_email=email.split("@")[0].split("+")[0] in GENERIC_LOCAL_PARTS,
             linkedin_url=person.get("linkedin_url", ""), is_decision_maker=bool(person.get("decision_maker")),
+            phone=(person.get("phone") or "")[:80],
             source_system=lookup.channel.code, external_id=f"{lookup.pk.hex[:12]}:{email}"[:150],
         )
         have.add(email)

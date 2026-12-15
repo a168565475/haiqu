@@ -740,6 +740,24 @@ export interface SearchChannel {
   version: string
   credential_fields: string[]
   has_credentials: boolean
+  oauth: boolean
+  accounts: XfindlyAccount[]
+}
+
+export interface XfindlyAccount {
+  id: string
+  label: string
+  tenant_id: string
+  owner_id: string | null
+  owner_name: string
+  connected_by_name: string
+  needs_reauth: boolean
+  exhausted: boolean
+  quota: { limit: number | null; used: number | null; remaining: number | null; resets_at: string | null; expires_at: string | null; type: string | null }
+  quota_checked_at: string | null
+  last_error: string
+  created_at: string
+  crm_write: boolean
 }
 
 export interface SearchChannelInput {
@@ -1027,6 +1045,23 @@ export interface FoundPerson {
   added: boolean
   email_lookup?: string
   email_missing?: boolean
+  phone?: string
+}
+
+export interface LookupExtra {
+  matched_name: string
+  linkedin_url: string
+  exhibitions: { fair: string; company: string; country: string }[]
+  customs: {
+    matched: string[]
+    period: { start?: string; end?: string }
+    trade_count: number | null
+    total_price: number | null
+    peak_month: string
+    main_countries: string[]
+    top_products: { hs_code: string; product: string }[]
+    suppliers: { company: string; country: string; trade_count: number | null; latest_trade_date: string }[]
+  } | null
 }
 
 export interface ContactLookupPage {
@@ -1035,12 +1070,14 @@ export interface ContactLookupPage {
     status: 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED'
     status_label: string
     channel: string
+    channel_code: string
     domain: string
     created_at: string
     finished_at: string | null
     credits_used: number
     error: string
     people: FoundPerson[]
+    extra: LookupExtra | null
   } | null
   domain: string
   finders: { code: string; name: string }[]

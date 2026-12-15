@@ -8,11 +8,12 @@ import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import BilingualSelect from './BilingualSelect.vue'
 import SearchTermsDialog from './SearchTermsDialog.vue'
 import {
-  createLookalikeRun, createSearchChannel, createSearchRun, deleteSearchChannel, downloadSearchRun, fetchLeadCompanies, fetchLeadCompany,
-  fetchSearchPage, fetchSearchRun, outreachDate, outreachErrorMessage, testSearchChannel, updateSearchChannel, updateSearchSettings,
+  connectXfindly, createLookalikeRun, createSearchChannel, createSearchRun, deleteSearchChannel, downloadSearchRun, fetchLeadCompanies,
+  fetchLeadCompany, fetchSearchPage, fetchSearchRun, outreachDate, outreachErrorMessage, refreshXfindlyAccount, removeXfindlyAccount,
+  testSearchChannel, updateSearchChannel, updateSearchSettings, updateXfindlyAccount,
 } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
-import type { SearchChannel, SearchChannelInput, SearchChannelKind, SearchPage, SearchRun, SearchRunDetail, SearchSettingsInput } from '@/types/outreach'
+import type { SearchChannel, SearchChannelInput, SearchChannelKind, SearchPage, SearchRun, SearchRunDetail, SearchSettingsInput, XfindlyAccount } from '@/types/outreach'
 
 const authStore = useAuthStore()
 const route = useRoute()
@@ -155,7 +156,46 @@ const channelEditing = ref<SearchChannel | null>(null)
 const channelForm = reactive({ name: '', kind: 'IMPORT' as SearchChannelKind, url: '', daily_limit: 0, monthly_limit: 0, price_per_1k: '' })
 const credentialForm = reactive<Record<string, string>>({})
 const CREDENTIAL_LABELS: Record<string, string> = { api_key: 'API Key', client_id: 'Client ID', client_secret: 'Client Secret' }
-const isFinder = computed(() => !!channelEditing.value?.credential_fields?.length)
+const isFinder = computed(() => !!channelEditing.value?.credential_fields?.length || !!channelEditing.value?.oauth)
+// XFindly：账号列表跟着页面数据刷新
+const oauthChannel = computed(() => page.value?.channels.find(c => c.oauth && c.id === channelEditing.value?.id) || null)
+
+async function startXfindlyConnect() {
+  busy.value = 'xfindly-connect'
+  try {
+    const { url } = await connectXfindly()
+    window.location.href = url
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+    busy.value = ''
+  }
+}
+
+async function changeXfindlyOwner(account: XfindlyAccount, ownerId: string | null) {
+  const result = await run(account.id, () => updateXfindlyAccount(account.id, ownerId || null))
+  if (result) apply(result, dirty.value)
+}
+
+async function refreshXfindly(account: XfindlyAccount) {
+  const result = await run(`refresh-${account.id}`, () => refreshXfindlyAccount(account.id), '')
+  if (result) apply(result, dirty.value)
+  else await load(true)
+}
+
+async function removeXfindly(account: XfindlyAccount) {
+  try {
+    await ElMessageBox.confirm(`断开 XFindly 账号「${account.label}」？`, '断开账号', { type: 'warning', confirmButtonText: '断开', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
+  const result = await run(account.id, () => removeXfindlyAccount(account.id), '已断开')
+  if (result) apply(result, dirty.value)
+}
+
+function quotaText(account: XfindlyAccount) {
+  const { remaining, limit } = account.quota || {}
+  return remaining === null || remaining === undefined ? '—' : `${remaining} / ${limit ?? '—'}`
+}
 
 function openChannel(channel: SearchChannel | null) {
   channelEditing.value = channel
@@ -177,7 +217,9 @@ async function saveChannel() {
     return
   }
   let payload: SearchChannelInput
-  if (isFinder.value) {
+  if (channel.oauth) {
+    payload = { daily_limit: channelForm.daily_limit, monthly_limit: channelForm.monthly_limit }
+  } else if (isFinder.value) {
     payload = { daily_limit: channelForm.daily_limit, monthly_limit: channelForm.monthly_limit }
     const filled = Object.fromEntries(Object.entries(credentialForm).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v))
     if (!channel.has_credentials && Object.keys(filled).length < channel.credential_fields.length) { ElMessage.warning('请把密钥填全'); return }
@@ -295,6 +337,14 @@ function money(value: string | null) {
 onMounted(async () => {
   if (!canView.value) return
   await load()
+  if (typeof route.query.xfindly === 'string') {
+    // XFindly 授权完跳回来
+    if (route.query.xfindly === 'ok') ElMessage.success(`已连接 XFindly 账号：${route.query.account || ''}`)
+    else ElMessage({ message: String(route.query.reason || '连接 XFindly 失败'), type: 'error', duration: 8000, showClose: true })
+    const xf = page.value?.channels.find(c => c.oauth)
+    if (canEdit.value && xf) { channelsOpen.value = true; openChannel(xf) }
+    else clearXfindlyQuery()
+  }
   if (canRun.value) void openSimilarFromRoute()
   if (canRun.value && typeof route.query.product === 'string') {
     // 从每周简报「去搜索」带过来：打开搜索框并填好
@@ -302,6 +352,10 @@ onMounted(async () => {
   }
 })
 // 从线索公司带着 ?similar= 跳过来：弹窗关了再把参数去掉（改地址会让页面重新加载，所以不能一打开就去掉）
+function clearXfindlyQuery() {
+  if (route.query.xfindly) void router.replace({ query: { ...route.query, xfindly: undefined, account: undefined, reason: undefined } })
+}
+watch(channelsOpen, open => { if (!open) clearXfindlyQuery() })
 watch(similarVisible, open => { if (!open && route.query.similar) void router.replace({ query: { ...route.query, similar: undefined } }) })
 watch(searchVisible, open => {
   if (!open && route.query.product) void router.replace({ query: { ...route.query, market: undefined, product: undefined, buyer_type: undefined } })
@@ -412,7 +466,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
               </template>
             </el-table-column>
             <el-table-column label="本月花费" width="100" align="right">
-              <template #default="{ row }">{{ row.credential_fields?.length ? `${row.usage.month_credits ?? 0} 点` : row.automated ? money(row.usage.month_cost_usd) : '—' }}</template>
+              <template #default="{ row }">{{ row.oauth ? `${row.usage.month_credits ?? 0} 家` : row.credential_fields?.length ? `${row.usage.month_credits ?? 0} 点` : row.automated ? money(row.usage.month_cost_usd) : '—' }}</template>
             </el-table-column>
             <el-table-column label="来源公司 / A·B 级" width="150" align="right">
               <template #default="{ row }">{{ row.companies }}<span class="muted"> / {{ row.companies_good }}</span></template>
@@ -473,7 +527,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 
       <SearchTermsDialog v-model="termsOpen" :can-edit="canEdit" />
 
-      <AppWindowDialog v-model="channelVisible" :title="channelEditing ? `渠道设置：${channelEditing.name}` : '添加渠道'" :width="520">
+      <AppWindowDialog v-model="channelVisible" :title="channelEditing ? `渠道设置：${channelEditing.name}` : '添加渠道'" :width="channelEditing?.oauth ? 980 : 520">
         <el-form label-width="120px" @submit.prevent>
           <template v-if="!channelEditing || !channelEditing.automated">
             <el-form-item label="名称"><el-input v-model="channelForm.name" maxlength="100" :disabled="channelEditing?.is_builtin" /></el-form-item>
@@ -485,6 +539,47 @@ onBeforeUnmount(() => window.clearTimeout(timer))
             <el-form-item label="网址"><el-input v-model="channelForm.url" maxlength="500" placeholder="https://" /></el-form-item>
           </template>
           <template v-else>
+            <section v-if="channelEditing.oauth" class="xf-accounts">
+              <div class="xf-head">
+                <span>XFindly 账号</span>
+                <el-button size="small" type="primary" :icon="Plus" :loading="busy === 'xfindly-connect'" @click="startXfindlyConnect">连接 XFindly 账号</el-button>
+              </div>
+              <el-table :data="oauthChannel?.accounts || []" size="small" empty-text="还没有连接账号">
+                <el-table-column label="账号" min-width="150">
+                  <template #default="{ row }">{{ row.label }}<span class="muted"> · {{ row.tenant_id }}</span></template>
+                </el-table-column>
+                <el-table-column label="给谁用" width="170">
+                  <template #default="{ row }">
+                    <el-select :model-value="row.owner_id || ''" size="small" placeholder="公用" :disabled="busy === row.id"
+                      @change="(value: string) => changeXfindlyOwner(row, value || null)">
+                      <el-option label="公用" value="" />
+                      <el-option v-for="item in page?.options.owners || []" :key="item.value" :label="item.label" :value="item.value" />
+                    </el-select>
+                  </template>
+                </el-table-column>
+                <el-table-column label="今天剩余 / 上限" width="130" align="right">
+                  <template #default="{ row }">{{ quotaText(row) }}</template>
+                </el-table-column>
+                <el-table-column label="有效期至" width="110">
+                  <template #default="{ row }">{{ row.quota?.expires_at || '—' }}</template>
+                </el-table-column>
+                <el-table-column label="状态" min-width="130">
+                  <template #default="{ row }">
+                    <el-tag v-if="row.needs_reauth" type="danger" size="small">要重新连接</el-tag>
+                    <el-tag v-else-if="row.exhausted" type="warning" size="small">今天额度用完</el-tag>
+                    <el-tag v-else type="success" size="small">正常</el-tag>
+                    <el-tooltip v-if="row.last_error" :content="row.last_error" placement="top"><span class="error-mark">出错</span></el-tooltip>
+                  </template>
+                </el-table-column>
+                <el-table-column label="" width="130" align="right">
+                  <template #default="{ row }">
+                    <el-button v-if="row.needs_reauth" link type="primary" :loading="busy === 'xfindly-connect'" @click="startXfindlyConnect">重新连接</el-button>
+                    <el-button v-else link type="primary" :loading="busy === `refresh-${row.id}`" @click="refreshXfindly(row)">刷新</el-button>
+                    <el-button link type="danger" :disabled="busy === row.id" @click="removeXfindly(row)">断开</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </section>
             <el-form-item v-for="field in channelEditing.credential_fields" :key="field" :label="CREDENTIAL_LABELS[field] || field">
               <el-input v-model="credentialForm[field]" type="password" show-password autocomplete="new-password" maxlength="500"
                 :placeholder="channelEditing.has_credentials ? '已保存' : ''" />
@@ -601,6 +696,12 @@ onBeforeUnmount(() => window.clearTimeout(timer))
     a:hover { border-color: var(--erp-color-brand); } }
 }
 .unit { margin: 0 8px; font-size: 12px; color: var(--erp-color-text-secondary); }
+.xf-accounts {
+  margin-bottom: 18px;
+  .muted { font-size: 12px; color: var(--erp-color-text-secondary); }
+  .error-mark { margin-left: 6px; font-size: 12px; color: var(--el-color-danger); cursor: default; }
+}
+.xf-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-weight: 600; }
 .row-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; white-space: nowrap; .el-button + .el-button { margin-left: 0; } }
 .option-country { float: right; margin: 0 18px 0 12px; font-size: 12px; color: var(--erp-color-text-secondary); }
 .similar-form {

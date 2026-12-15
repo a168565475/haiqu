@@ -174,9 +174,11 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             data = {
                 "id": str(lookup.pk), "status": lookup.status, "status_label": lookup.get_status_display(),
                 "channel": "AI 找关键人" if lookup.channel.code == finders.ai_channel_code() else lookup.channel.name,
+                "channel_code": finders.AI_PEOPLE if lookup.channel.code == finders.ai_channel_code() else lookup.channel.code,
                 "domain": lookup.domain, "created_at": lookup.created_at,
                 "finished_at": lookup.finished_at, "credits_used": lookup.credits_used, "error": lookup.error,
                 "people": [{**person, "added": person.get("email") in have} for person in lookup.people],
+                "extra": lookup.extra or None,
             }
         return Response({"data": {
             "lookup": data, "domain": company.website_domain,

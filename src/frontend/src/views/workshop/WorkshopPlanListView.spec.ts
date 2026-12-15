@@ -51,6 +51,15 @@ async function createPlan(status: string | undefined) {
 }
 
 describe('内部计划入库入口的订单状态', () => {
+  it('点击裁剪计划发起导航，原金工标签保留自己的高亮和搜索条件', async () => {
+    const wrapper = await createPlan('IN_PRODUCTION')
+    await wrapper.get('.schedule-search input').setValue('HT26210')
+    await wrapper.get('#tab-workshop-cutting-plan').trigger('click')
+    await flushPromises()
+    expect(api.push).toHaveBeenCalledExactlyOnceWith({ name: 'workshop-cutting-plan', query: { search: 'HT26210' } })
+    expect(wrapper.get('.internal-plan-tabs .is-active').text()).toBe('金工计划')
+    expect((wrapper.get('.schedule-search input').element as HTMLInputElement).value).toBe('HT26210')
+  })
   it.each(['METAL', 'SEWING', 'ASSEMBLY'])('%s 只允许生产中任务进入入库且保持原路由参数', async category => {
     state.route.name = ({ METAL: 'workshop-metalworking-plan', SEWING: 'workshop-sewing-plan', ASSEMBLY: 'workshop-assembly-plan' } as Record<string, string>)[category]!
     const wrapper = await createPlan('IN_PRODUCTION')

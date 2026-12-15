@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import type { Router } from 'vue-router'
 
-import { MAX_PAGE_TABS, createPageTab, removePageTab, upsertPageTab, type PageTab, type PageTabRoute } from '@/utils/pageTabs'
+import { MAX_PAGE_TABS, createPageTab, removePageTab, startsNewEntry, upsertPageTab, type PageTab, type PageTabRoute } from '@/utils/pageTabs'
 
 const storagePrefix = 'haiqu:page-tabs:v1:'
 
@@ -68,7 +68,14 @@ export const usePageTabsStore = defineStore('page-tabs', {
       const tab = createPageTab(route)
       if (!tab || String(route.name) === 'not-found') return
       const existing = this.tabs.find(item => item.id === tab.id)
-      if (existing) tab.title = existing.title
+      if (existing?.fullPath === tab.fullPath) {
+        if (!this.navigating && startsNewEntry(route.name)) existing.entryVersion = (existing.entryVersion ?? 0) + 1
+        return
+      }
+      if (existing) {
+        tab.title = existing.title
+        tab.entryVersion = existing.entryVersion
+      }
       this.tabs = upsertPageTab(this.tabs, tab)
       this.persist()
     },

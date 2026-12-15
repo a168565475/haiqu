@@ -2,6 +2,7 @@ import { defineComponent, nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useSampleFullscreen } from './useSampleFullscreen'
+import { pageActiveKey } from './usePageActive'
 
 const Page = defineComponent({
   setup() {
@@ -19,8 +20,8 @@ const Page = defineComponent({
 const wrappers: ReturnType<typeof mount>[] = []
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); document.body.innerHTML = '' })
 
-async function renderFullscreen() {
-  const wrapper = mount(Page, { attachTo: document.body })
+async function renderFullscreen(active = ref(true)) {
+  const wrapper = mount(Page, { attachTo: document.body, global: { provide: { [pageActiveKey]: active } } })
   wrappers.push(wrapper)
   ;(wrapper.find('.enter').element as HTMLButtonElement).focus()
   await wrapper.find('.enter').trigger('click')
@@ -29,6 +30,18 @@ async function renderFullscreen() {
 }
 
 describe('材料/仓库全屏 Escape 交互', () => {
+  it('后台标签不响应当前页面的 Escape', async () => {
+    const active = ref(true)
+    const wrapper = await renderFullscreen(active)
+    active.value = false
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(wrapper.find('.fullscreen-header').exists()).toBe(true)
+    active.value = true
+    await wrapper.find('.field').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('.fullscreen-header').exists()).toBe(false)
+  })
+
   it.each(['.confirm-cancel', '.dialog-input', '.select-input'])('弹出控件 %s 内 Escape 保留全屏', async selector => {
     const wrapper = await renderFullscreen()
     await wrapper.find(selector).trigger('keydown', { key: 'Escape' })

@@ -93,7 +93,9 @@ function accessLost(error: ReturnType<typeof journalError>) {
 
 watch([date, permitted, active, revision], async ([day, allow, shown, attempt], previous, onCleanup) => {
   const changed = day !== previous[0]
-  if (changed || !allow || !shown) clearRecords()
+  if (changed || !allow) clearRecords()
+  // 切走时清空日志正文，返回后只在重新获准的记录中恢复原来选中的一篇。
+  if (!shown) { saved.value = undefined; statistics.value = false }
   if (!allow || !shown) return
   const request = new AbortController()
   onCleanup(() => request.abort())
@@ -104,6 +106,10 @@ watch([date, permitted, active, revision], async ([day, allow, shown, attempt], 
     const result = await getJournalDay(day, request.signal, version)
     if (request.signal.aborted) return
     saved.value = result
+    if (selectedId.value && !result.data.some(row => row.id === selectedId.value)) {
+      selectedId.value = ''
+      reading.value = false
+    }
     if (!departments.value.includes(department.value)) department.value = ''
     if (!templates.value.some(([id]) => id === template.value)) template.value = ''
   } catch (error) {

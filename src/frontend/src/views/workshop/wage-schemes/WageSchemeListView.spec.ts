@@ -77,6 +77,20 @@ describe('工价方案列表原型列结构', () => {
     expect(source).toContain('ordering: ordering.value')
   })
 
+  it('查看工价由目标标签显示详情，原列表不会也弹出窗口', async () => {
+    api.list.mockResolvedValueOnce({
+      data: [{ id: 'scheme-1', scheme_number: 'GJ-1', status: 'APPROVED', production_task: { task_number: 'HT26220' },
+        product: { name: '扶手椅' }, workshop: { name: '金工车间' }, crafts: [] }],
+      meta: { total: 1 },
+    })
+    const wrapper = mount(WageSchemeListView, { global: { plugins: [ElementPlus], stubs: { WageSchemeDetailDialog: true } } })
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === '查看')!.trigger('click')
+    expect(router.replace).toHaveBeenCalledWith({ query: { detail: 'scheme-1' } })
+    expect(wrapper.getComponent({ name: 'WageSchemeDetailDialog' }).props('modelValue')).toBe(false)
+    wrapper.unmount()
+  })
+
   it('金额最多显示三位小数并去掉末尾零', async () => {
     api.list.mockResolvedValueOnce({
       data: [{

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onDeactivated, reactive, ref, watch } from 'vue'
 import { ElButton, ElDatePicker, ElMessage, ElOption, ElSelect, ElTooltip } from 'element-plus'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import { onPageReturn } from '@/composables/usePageActive'
 import { useAuthStore } from '@/stores/auth'
 import * as api from '@/api/attendance'
 import type { AttendanceOverview, AttendanceQuery, AttendanceTab, DailyRow, MonthlyRow, RawRow, SyncRun } from '@/types/attendance'
@@ -49,11 +50,11 @@ function stopSync(invalidate = false) {
   syncActive.value = false
   if (invalidate) { syncSequence++; syncController?.abort(); syncBusy.value = false }
 }
-function clearSensitive() {
+function clearSensitive(keepFilters = false) {
   overviewSequence++; tableSequence++; overviewController?.abort(); tableController?.abort(); stopSync(true)
   overview.value = null; clearRecords(); syncRun.value = null; calendarDialog.value = false; scopeDialog.value = false; scheduleDialog.value = false
   calendarMember.value = { user_id: '', name: '' }; overviewLoading.value = false; tableLoading.value = false
-  form.search = ''; delete applied.value.user_id; delete applied.value.search; departmentSearch.value = ''
+  if (!keepFilters) { form.search = ''; delete applied.value.user_id; delete applied.value.search; departmentSearch.value = '' }
   overviewError.value = ''; validationError.value = ''; syncError.value = ''; syncNotice.value = ''; syncProgressVisible.value = false; startKey = ''; startKeyMonth = ''
 }
 function denyAccess() { forbidden.value = true; clearSensitive() }
@@ -177,7 +178,9 @@ async function synchronize(resume = false) {
 watch(permitted, value => { if (!value) { clearSensitive(); forbidden.value = true } else { forbidden.value = false; refresh() } }, { immediate: true, flush: 'sync' })
 watch(canSync, value => { if (!value) { stopSync(true); syncError.value = ''; syncNotice.value = ''; syncProgressVisible.value = false } }, { flush: 'sync' })
 watch(canSchedule, value => { if (!value) scheduleDialog.value = false }, { flush: 'sync' })
-onDeactivated(() => { clearSensitive() })
+// 离开时仍清除考勤明细并停止同步，返回时按原筛选重新核对权限和数据。
+onDeactivated(() => { clearSensitive(true) })
+onPageReturn(refresh)
 onBeforeUnmount(() => { disposed = true; clearSensitive() })
 </script>
 

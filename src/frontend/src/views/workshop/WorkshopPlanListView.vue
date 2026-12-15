@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
+import { onPageReturn } from '@/composables/usePageActive'
 import { computed, onMounted, ref, watch } from 'vue'
 import { AxiosError, isCancel } from 'axios'
 import { Reading, Refresh, Search } from '@element-plus/icons-vue'
@@ -89,7 +90,7 @@ const loading = ref(false)
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(50)
-const search = ref('')
+const search = ref(typeof route.query.search === 'string' ? route.query.search : '')
 const dateRange = ref<[string, string] | []>([])
 const errorMessage = ref('')
 const wageStatusError = ref('')
@@ -106,7 +107,12 @@ function errorText(error: unknown) {
   const data = error.response?.data as { error?: { message?: string } } | undefined
   return data?.error?.message || `${config.value.title}加载失败。`
 }
-async function load() {
+let appliedSearch = search.value.trim()
+function load() {
+  appliedSearch = search.value.trim()
+  return loadPlan()
+}
+async function loadPlan() {
   if (!owned.isCurrent()) { errorMessage.value = '身份尚未核验或已变化，请核验身份后重新打开本页。'; return }
   const current = ++requestSequence
   loading.value = true
@@ -126,11 +132,12 @@ async function load() {
       }
       return
     }
-    const result = await fetchScheduleItems({ category: config.value.category, page: page.value, page_size: pageSize.value, search: search.value.trim() || undefined, date_from: dateRange.value[0] || undefined, date_to: dateRange.value[1] || undefined, schedule_id: route.query.schedule_id || undefined, schedule_product_id: route.query.schedule_product_id || undefined })
+    const result = await fetchScheduleItems({ category: config.value.category, page: page.value, page_size: pageSize.value, search: appliedSearch || undefined, date_from: dateRange.value[0] || undefined, date_to: dateRange.value[1] || undefined, schedule_id: route.query.schedule_id || undefined, schedule_product_id: route.query.schedule_product_id || undefined })
     owned.assertCurrent()
     if (current !== requestSequence) return
     rows.value = result.data; total.value = result.meta.total; errorMessage.value = ''
     wageStatuses.value = {}
+    wageStatusError.value = ''
     if (result.data.length) {
       try {
         owned.assertCurrent()
@@ -178,8 +185,14 @@ function closeFinishedReceipt() {
 }
 function changePlan(name: string | number) {
   const target = availablePlanTabs.value.find(item => item.routeName === String(name))
-  if (!target || target.routeName === activePlanName.value) return
-  void router.push({ name: target.routeName, query: route.query })
+  if (!target) return false
+  if (target.routeName === activePlanName.value) return true
+  const query = { ...route.query }
+  if (search.value.trim()) query.search = search.value.trim()
+  else delete query.search
+  void router.push({ name: target.routeName, query })
+  // 目标车间由另一个页面承载，原页面的车间高亮仍由自己的路由决定。
+  return false
 }
 function createMaterialIssue(row: ScheduleItem) {
   void router.push({
@@ -255,12 +268,18 @@ function progressLabel(row: ScheduleItem) {
     ? '待设置工价'
     : `${status.progress_percent}%`
 }
-watch(() => route.name, () => { assignmentsOpen.value = false; search.value = ''; dateRange.value = []; apply() })
+watch([() => route.name, () => route.query.search, () => route.query.schedule_id, () => route.query.schedule_product_id], () => {
+  assignmentsOpen.value = false
+  search.value = typeof route.query.search === 'string' ? route.query.search : ''
+  dateRange.value = []
+  apply()
+})
 watch([() => route.query.receipt_plan_id, () => config.value.category, canReceiveFinished],
   ([id, category, allowed]) => {
     finishedReceiptPlanId.value = allowed && category === 'ASSEMBLY' && typeof id === 'string' ? id : null
   }, { immediate: true })
 onMounted(() => { void load() })
+onPageReturn(loadPlan)
 </script>
 
 <template>
@@ -278,7 +297,7 @@ onMounted(() => { void load() })
     <ElAlert v-else-if="wageStatusError" type="warning" :title="wageStatusError" show-icon :closable="false"><ElButton class="erp-button-motion" @click="load">重试</ElButton></ElAlert>
     </section>
     <section class="erp-list-data">
-    <ElTabs v-if="availablePlanTabs.length" class="internal-plan-tabs erp-list-tabs" :model-value="activePlanName" @tab-change="changePlan">
+    <ElTabs v-if="availablePlanTabs.length" class="internal-plan-tabs erp-list-tabs" :model-value="activePlanName" :before-leave="changePlan">
       <ElTabPane v-for="tab in availablePlanTabs" :key="tab.routeName" :name="tab.routeName" :label="tab.label" />
     </ElTabs>
     <div class="schedule-table-card erp-list-table-frame"><ElTable height="100%" v-loading="loading" :data="rows" border row-key="id" empty-text="暂无符合条件的产品计划">

@@ -1,4 +1,5 @@
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { defineComponent, ref } from 'vue'
 import ElementPlus, { ElInput, ElSelect } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/boms'
@@ -16,6 +17,43 @@ describe('BOM 列表分区读取', () => {
     vi.mocked(api.fetchBoms).mockResolvedValue({ data: [], meta: { total: 4, total_pages: 1 } } as never)
     vi.mocked(api.fetchBomOptions).mockResolvedValue(options as never)
     vi.mocked(api.fetchBomFilterOptions).mockResolvedValue(options)
+  })
+  it('切到编辑再点原标签，按上次查询重读并保留输入、筛选和分页，关闭后重新打开不沿用', async () => {
+    vi.mocked(api.fetchBoms).mockResolvedValue({ data: [], meta: { total: 65, total_pages: 4 } } as never)
+    const visible = ref(true)
+    const host = shallowMount(defineComponent({
+      components: { BomListView }, setup: () => ({ visible }),
+      template: '<KeepAlive><BomListView v-if="visible" /></KeepAlive>',
+    }), { global: { plugins: [ElementPlus], stubs: { BomListView: false, KeepAlive: false } } })
+    await flushPromises()
+    expect(api.fetchBoms).toHaveBeenCalledTimes(1)
+    const vm = host.getComponent(BomListView).vm as unknown as {
+      filters: { q: string; status: string; product_catalog_category_id: string }
+      updatedRange: [string, string]; page: number; pageSize: number; loadRows: () => Promise<boolean>
+    }
+    Object.assign(vm.filters, { q: 'HT26', status: 'VERIFIED', product_catalog_category_id: 'chair' })
+    vm.updatedRange = ['2026-10-01', '2026-12-13']
+    vm.page = 2; vm.pageSize = 20
+    await vm.loadRows()
+    vm.filters.q = 'HT26220'
+    visible.value = false
+    await flushPromises()
+    vi.mocked(api.fetchBoms).mockClear()
+    visible.value = true
+    await flushPromises()
+    expect(api.fetchBoms).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      page: 2, page_size: 20, q: 'HT26', status: 'VERIFIED', product_catalog_category_id: 'chair',
+      updated_after: '2026-10-01', updated_before: '2026-12-13',
+    }))
+    const current = host.getComponent(BomListView).vm as unknown as typeof vm
+    expect(current.filters.q).toBe('HT26220')
+    expect(current.updatedRange).toEqual(['2026-10-01', '2026-12-13'])
+    host.unmount()
+    const reopened = mount(); await flushPromises()
+    expect(api.fetchBoms).toHaveBeenLastCalledWith(expect.objectContaining({
+      page: 1, page_size: 50, q: undefined, status: undefined, product_catalog_category_id: undefined, updated_after: undefined,
+    }))
+    reopened.unmount()
   })
   it('新产品类别与旧产品类别分别传参，切换和重置不残留另一来源', async () => {
     vi.mocked(api.fetchBomFilterOptions).mockResolvedValue({

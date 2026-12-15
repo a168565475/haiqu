@@ -4,8 +4,18 @@ export interface PageTab {
   id: string
   title: string
   fullPath: string
+  // 仅用于区分同一入口发起的新业务，不写入会话存储。
+  entryVersion?: number
   // 工作台固定首位，不参与手动关闭或超出上限后的先开先移除。
   pinned?: boolean
+}
+
+// 从业务按钮重新发起时按原流程获取可选项和剩余量，切回顶部标签则继续原单。
+export function startsNewEntry(name: unknown) {
+  return typeof name === 'string' && (name.endsWith('-new') || name.endsWith('-create') || [
+    'purchase-order-create-details', 'packaging-purchase-batch', 'material-purchase-inbound',
+    'internal-semi-receipt', 'manual-material-inbound', 'material-quality-confirmation',
+  ].includes(name))
 }
 
 export interface PageTabRoute {

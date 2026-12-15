@@ -76,7 +76,6 @@ describe('普通认证刷新跨层身份边界', () => {
     wrapper = mount(App, { global: { plugins: [router], stubs: {
       AccountSwitchControls: true, AppHeader: true, AppSidebar: true,
       ErpLayout: { template: '<div><slot name="header" /><slot /></div>' },
-      PageContainer: { template: '<section><slot /></section>' },
     } } })
     return wrapper
   }
@@ -140,6 +139,22 @@ describe('普通认证刷新跨层身份边界', () => {
       expect(isNavigationFailure(failure, NavigationFailureType.aborted)).toBe(true)
       expect(router.currentRoute.value.fullPath).toBe(oldUrl)
     }
+  })
+
+  it('同账号身份版本变化后也不复用后台标签的表单', async () => {
+    await oldEditor()
+    const first = wrapper!.get('[data-old-editor]').element
+    await router.push(target())
+    await flushPromises()
+    expect(wrapper!.get('[data-old-editor]').element).not.toBe(first)
+    applyIdentity(identity(1, 'new-session'))
+    await flushPromises()
+    expect(wrapper!.find('[data-old-editor]').exists()).toBe(false)
+    await router.replace({ name: 'home' })
+    await router.push(oldUrl)
+    await flushPromises()
+    expect(wrapper!.get('[data-old-editor]').element).not.toBe(first)
+    expect(mounts).toHaveLength(3)
   })
 
   it('异步离开期间no-op认证读取不取消原身份的正常导航', async () => {

@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { defineComponent, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/auth'
 import type { WorkJournal } from '@/types/workJournals'
@@ -43,6 +44,29 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.useRealTimers() })
 
 describe('工作日志', () => {
+  it('切回标签重新读取并定位原日志，无权继续查看时不显示旧正文', async () => {
+    const visible = ref(true)
+    const view = mount(defineComponent({
+      components: { WorkJournalView }, setup: () => ({ visible }),
+      template: '<KeepAlive><WorkJournalView v-if="visible" /></KeepAlive>',
+    }), { global: { stubs: { JournalStatisticsDialog: true, ElSelect: true, ElDatePicker: true } } })
+    wrappers.push(view)
+    await flushPromises()
+    await view.get('[aria-label="下一篇"]').trigger('click')
+    visible.value = false
+    await flushPromises()
+    visible.value = true
+    await flushPromises()
+    expect(api.getJournalDay).toHaveBeenCalledTimes(2)
+    expect(view.get('article').text()).toContain('乙')
+    visible.value = false
+    await flushPromises()
+    api.getJournalDay.mockResolvedValueOnce(day([first]))
+    visible.value = true
+    await flushPromises()
+    expect(view.get('article').text()).not.toContain('乙')
+    expect(view.get('article').text()).toContain('甲')
+  })
   it('按北京时间默认昨天，选择日志可连读，正文保留换行且不执行 HTML', async () => {
     const view = render()
     await flushPromises()

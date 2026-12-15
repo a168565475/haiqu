@@ -25,7 +25,7 @@ import type { SampleMaterialDraft, SampleMaterialLoadResult, SampleMaterialUnit 
 
 const route = useRoute(), router = useRouter()
 const root = ref<HTMLElement>()
-const { fullscreen, toggleFullscreen } = useSampleFullscreen(root)
+const { fullscreen, toggleFullscreen, pageActive } = useSampleFullscreen(root)
 const activeTab = ref<'product' | 'materials'>(route.query.tab === 'materials' ? 'materials' : 'product')
 const sample = ref<SampleDetail | null>(null), etag = ref('')
 const loading = ref(true), saving = ref(false)
@@ -290,7 +290,7 @@ onBeforeUnmount(clearImageDraft)
 </script>
 
 <template>
-  <Teleport to="body" :disabled="!fullscreen">
+  <Teleport to="body" :disabled="!fullscreen || !pageActive">
     <section ref="root" class="sample-editor-page" :class="{ 'is-fullscreen': fullscreen }" aria-label="编辑打样需求" v-loading="loading">
       <SampleFullscreenHeader v-if="fullscreen" title="打样需求 · 全屏编辑" :subtitle="sample?.request_number || ''" @exit="toggleFullscreen" />
       <header v-else class="editor-heading">

@@ -7,6 +7,7 @@ let bodyOverflowBeforeFirstLock = ''
 import { computed, nextTick, onBeforeUnmount, ref, useAttrs, useSlots, watch } from 'vue'
 import { Close, FullScreen, Minus, Rank } from '@element-plus/icons-vue'
 import { ElIcon, useZIndex } from 'element-plus'
+import { usePageActive } from '@/composables/usePageActive'
 
 defineOptions({ inheritAttrs: false })
 
@@ -66,6 +67,7 @@ const emit = defineEmits<{
 const attrs = useAttrs()
 const slots = useSlots()
 const { nextZIndex } = useZIndex()
+const pageActive = usePageActive()
 const rendered = ref(props.modelValue)
 const windowRef = ref<HTMLElement | null>(null)
 const state = ref<WindowState>('normal')
@@ -227,7 +229,7 @@ const windowStyle = computed(() => {
 })
 
 function lockBody() {
-  if (props.embedded || !props.lockScroll || bodyLocked || state.value === 'minimized') return
+  if (!pageActive.value || props.embedded || !props.lockScroll || bodyLocked || state.value === 'minimized') return
   if (bodyLockCount === 0) {
     bodyOverflowBeforeFirstLock = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -256,7 +258,7 @@ async function initializeWindow() {
     await new Promise<void>(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())))
   }
   const element = windowRef.value
-  if (!props.modelValue || !element) return
+  if (!pageActive.value || !props.modelValue || !element) return
   const viewport = viewportBounds()
   const measured = element.getBoundingClientRect()
   // 显式高度保留工作区下限；内容仍可自动增高，默认上限为 80vh。
@@ -414,6 +416,18 @@ function handleKeydown(event: KeyboardEvent) {
   }
 }
 
+// 窗口挂在 body，离开所属标签时隐藏并释放滚动锁，保留填写内容和最小化状态。
+watch(pageActive, active => {
+  if (!active) {
+    stopAutoFit()
+    unlockBody()
+  } else if (props.modelValue && !props.embedded) {
+    lockBody()
+    if (!rect.value) void initializeWindow()
+    else observeAutoContent()
+  }
+}, { flush: 'post' })
+
 watch(() => props.modelValue, visible => {
   if (visible) {
     stopAutoFit()
@@ -435,7 +449,7 @@ watch(() => props.modelValue, visible => {
   emit('close')
   nextTick(() => {
     if (props.destroyOnClose) rendered.value = false
-    previouslyFocused.value?.focus?.({ preventScroll: true })
+    if (pageActive.value) previouslyFocused.value?.focus?.({ preventScroll: true })
     emit('closed')
   })
 }, { immediate: true })
@@ -471,7 +485,7 @@ onBeforeUnmount(() => {
   <Teleport to="body" :disabled="embedded">
     <div
       v-if="rendered"
-      v-show="modelValue"
+      v-show="modelValue && pageActive"
       class="app-window-overlay"
       :class="[{ 'is-minimized': state === 'minimized', 'is-embedded': embedded }, modalClass]"
       :style="{ zIndex: overlayZIndex }"

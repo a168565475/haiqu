@@ -9,6 +9,7 @@ import { fetchMaterialInventory, fetchMaterialFilterOptions } from '@/api/invent
 import searchIcon from '@/assets/crm-v2/search.svg'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { onPageReturn } from '@/composables/usePageActive'
 import type { MaterialFilterOptions, MaterialInventoryRow } from '@/types/inventory'
 
 const auth = useAuthStore()
@@ -89,12 +90,17 @@ function stockKindChanged() {
   void router.replace({ name: 'material-inventory', query })
   search()
 }
-async function loadRows() {
+let appliedKeyword = ''
+function loadRows() {
+  appliedKeyword = filters.q
+  return requestRows()
+}
+async function requestRows() {
   const version = ++rowsVersion
   loading.value = true
   try {
     const result = await fetchMaterialInventory({
-      stock_kind: stockKind.value, page: page.value, page_size: pageSize.value, q: filters.q || undefined, bom_section: activeSection.value,
+      stock_kind: stockKind.value, page: page.value, page_size: pageSize.value, q: appliedKeyword || undefined, bom_section: activeSection.value,
       processing_status: showCoatingFilter.value ? (filters.processingStatus || undefined) : undefined,
       warehouse_id: filters.warehouseId || undefined, zone_id: filters.zoneId || undefined,
     })
@@ -123,6 +129,7 @@ watch(() => route.query.stock_kind, value => {
   search()
 })
 onMounted(() => { if (canView.value) void Promise.all([loadRows(), loadOptions()]) })
+onPageReturn(() => { if (canView.value) void requestRows() })
 </script>
 
 <template>

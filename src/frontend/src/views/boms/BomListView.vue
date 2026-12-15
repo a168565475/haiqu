@@ -11,6 +11,7 @@ import { deleteBom, fetchBomForEdit, fetchBomFilterOptions, fetchBoms } from '@/
 import BomTaskPipePreviewDialog from './BomTaskPipePreviewDialog.vue'
 import searchIcon from '@/assets/crm-v2/search.svg'
 import { useAuthStore } from '@/stores/auth'
+import { onPageReturn } from '@/composables/usePageActive'
 import type { Bom, BomFilterOptions, BomQuery, BomStatus } from '@/types/bom'
 
 const router = useRouter()
@@ -73,18 +74,24 @@ function buildQuery(): BomQuery {
   }
 }
 
-async function loadRows(): Promise<boolean> {
+// 输入框可能有还没按回车的文字，返回时仍按上一次实际查询加载。
+let lastQuery = buildQuery()
+function loadRows() {
+  return requestRows(buildQuery())
+}
+async function requestRows(query: BomQuery): Promise<boolean> {
+  lastQuery = query
   const requestId = ++latestRowsRequest
   loading.value = true
   errorMessage.value = ''
   try {
-    const result = await fetchBoms(buildQuery())
+    const result = await fetchBoms(query)
     if (requestId !== latestRowsRequest) return true
     rows.value = result.data
     total.value = result.meta.total
     if (page.value > result.meta.total_pages && result.meta.total_pages > 0) {
       page.value = result.meta.total_pages
-      return loadRows()
+      return requestRows({ ...query, page: page.value })
     }
     return true
   } catch (error) {
@@ -218,6 +225,7 @@ function handleRowCommand(command: string, row: Bom) {
 }
 
 onMounted(() => { void loadRows(); void loadFilterOptions() })
+onPageReturn(() => { void requestRows(lastQuery); void loadFilterOptions() })
 onBeforeUnmount(() => { ++latestRowsRequest; ++latestOptionsRequest })
 </script>
 

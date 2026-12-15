@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { usePageActive } from '@/composables/usePageActive'
 import { AxiosError } from 'axios'
 import { ElMessage, ElMessageBox, useZIndex } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
@@ -85,6 +86,7 @@ import type { TubeCoatingColor } from '@/types/productionData'
 import type { RawMaterialInformation, RawMaterialInput } from '@/types/rawMaterial'
 
 const route = useRoute()
+const pageActive = usePageActive()
 const router = useRouter()
 const authStore = useAuthStore()
 const bom = ref<BomDetail | null>(null)
@@ -1351,7 +1353,7 @@ function toggleTableFullscreen() {
 }
 
 function closeTableFullscreen(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !lineDrawerVisible.value && !materialMaintenanceVisible.value) tableFullscreen.value = false
+  if (pageActive.value && event.key === 'Escape' && !lineDrawerVisible.value && !materialMaintenanceVisible.value) tableFullscreen.value = false
 }
 
 function normalizeTubeCutPieceCount(line: BomLineInput) {

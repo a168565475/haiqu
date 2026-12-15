@@ -2,6 +2,7 @@
 import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { onPageReturn } from '@/composables/usePageActive'
 import { ElMessage } from 'element-plus'
 import { deletePurchaseGroup, fetchPurchaseGroupFilterOptions, fetchPurchaseGroups, fetchVersionedPurchaseGroup } from '@/api/purchaseGroups'
 import { vHorizontalOverflow } from '@/directives/horizontalOverflow'
@@ -117,6 +118,7 @@ async function loadOptions(): Promise<void> {
   catch { optionsError.value = '生产订单筛选选项加载失败。' }
 }
 onMounted(() => { void load(); void loadOptions() })
+onPageReturn(load)
 onBeforeUnmount(() => { requestVersion++ })
 </script>
 

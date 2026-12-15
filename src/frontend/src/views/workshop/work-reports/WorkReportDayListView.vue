@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { onPageReturn } from '@/composables/usePageActive'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -138,7 +139,8 @@ function clearReports(resetTotal = true) {
 
 async function loadReports(resetSelection = false) {
   const previousReportId = resetSelection ? '' : selectedReportId.value
-  clearReports(false)
+  if (resetSelection) clearReports(false)
+  else ++reportRequest
   const requestId = reportRequest
   if (!activeFilters.value) return
   reportLoading.value = true
@@ -362,6 +364,7 @@ function refresh() {
 }
 
 watch([scheduleProductId, productionTaskId, routeWorkshopId, routeCraftId, routePlanCategory, invalidScopeQuery], initialize, { immediate: true })
+onPageReturn(() => { if (activeFilters.value) void loadReports() })
 onBeforeUnmount(() => {
   contextRequest += 1
   reportRequest += 1

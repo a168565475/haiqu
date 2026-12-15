@@ -16,6 +16,7 @@ import { ArrowDown } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { isAxiosError } from 'axios'
 import { useRoute, useRouter } from 'vue-router'
+import { usePageActive } from '@/composables/usePageActive'
 
 import {
   createPurchaseOrder,
@@ -94,6 +95,7 @@ interface FinalBatchReview {
 const CalendarIcon = () => h('img', { src: calendarIcon, width: 16, height: 16, alt: '' })
 const router = useRouter()
 const route = useRoute()
+const pageActive = usePageActive()
 const authStore = useAuthStore()
 const isSuperuser = computed(() => authStore.user?.is_superuser === true)
 const isPackaging = computed(() => route.name === 'packaging-purchase-create' || route.name === 'packaging-purchase-batch')
@@ -1737,7 +1739,7 @@ function toggleDetailFullscreen(): void {
 }
 
 function handleWindowKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && detailFullscreen.value) detailFullscreen.value = false
+  if (pageActive.value && event.key === 'Escape' && detailFullscreen.value) detailFullscreen.value = false
 }
 
 onMounted(() => {

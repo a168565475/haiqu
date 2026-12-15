@@ -24,6 +24,7 @@ import ProductListSummary from '@/components/common/ProductListSummary.vue'
 import ProductionTaskScheduleDialog from '@/components/productionScheduling/ProductionTaskScheduleDialog.vue'
 import ProductionTaskCostPanel from './ProductionTaskCostPanel.vue'
 import { useAuthStore } from '@/stores/auth'
+import { onPageReturn } from '@/composables/usePageActive'
 import type {
   ProductionDeliveryMethod,
   ProductionOrderSource,
@@ -168,18 +169,24 @@ function buildQuery(): ProductionTaskQuery {
   return query
 }
 
-async function loadRows(): Promise<boolean> {
+let appliedQuery: ProductionTaskQuery
+function loadRows() {
+  appliedQuery = buildQuery()
+  return requestRows()
+}
+async function requestRows(): Promise<boolean> {
   const requestId = ++latestRowsRequest
   loading.value = true
   errorMessage.value = ''
   try {
-    const result = await fetchProductionTasks(buildQuery())
+    const result = await fetchProductionTasks(appliedQuery)
     if (requestId !== latestRowsRequest) return true
     rows.value = result.data
     total.value = result.meta.total
     if (page.value > result.meta.total_pages && result.meta.total_pages > 0) {
       page.value = result.meta.total_pages
-      return loadRows()
+      appliedQuery = { ...appliedQuery, page: page.value }
+      return requestRows()
     }
     return true
   } catch (error) {
@@ -416,6 +423,7 @@ onMounted(async () => {
   } catch (error) { ElMessage.error(apiError(error)) }
   await router.replace({ query: { ...route.query, finish: undefined } })
 })
+onPageReturn(requestRows)
 watch(canViewCost, allowed => { if (!allowed) costDialogVisible.value = false })
 watch(advancedVisible, visible => { if (visible) void loadAdvancedFilterOptions() })
 onBeforeUnmount(() => {

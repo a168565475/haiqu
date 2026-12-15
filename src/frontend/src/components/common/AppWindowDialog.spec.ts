@@ -1,5 +1,6 @@
 import { DOMWrapper, mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { defineComponent, nextTick, ref } from 'vue'
+import { pageActiveKey } from '@/composables/usePageActive'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import AppWindowDialog from './AppWindowDialog.vue'
@@ -10,6 +11,31 @@ afterEach(() => {
 })
 
 describe('AppWindowDialog', () => {
+  it('切换顶部标签隐藏窗口并释放滚动锁，再回来保留内容且不会触发关闭', async () => {
+    const active = ref(true)
+    const wrapper = mount(AppWindowDialog, {
+      attachTo: document.body,
+      global: { provide: { [pageActiveKey]: active } },
+      props: { modelValue: true, title: '填写中', height: 360 },
+      slots: { default: defineComponent({ setup: () => ({ value: ref('待填') }), template: '<input v-model="value">' }) },
+    })
+    await nextTick()
+    const overlay = document.querySelector<HTMLElement>('.app-window-overlay')!
+    const input = overlay.querySelector('input')!
+    await new DOMWrapper(input).setValue('HT26333')
+    active.value = false
+    await nextTick()
+    expect(overlay.style.display).toBe('none')
+    expect(document.body.style.overflow).toBe('')
+    active.value = true
+    await nextTick()
+    expect(overlay.style.display).not.toBe('none')
+    expect(document.body.style.overflow).toBe('hidden')
+    expect(overlay.querySelector('input')).toBe(input)
+    expect(input.value).toBe('HT26333')
+    expect(wrapper.emitted('close')).toBeUndefined()
+    wrapper.unmount()
+  })
   it('支持调用方尺寸、最小化、最大化和关闭', async () => {
     const wrapper = mount(AppWindowDialog, {
       attachTo: document.body,

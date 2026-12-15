@@ -4,7 +4,7 @@ import { pipeMeters, pipeRootsFromMeters, weighedProductionPipe } from '@/utils/
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { isCancel } from 'axios'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useIdentityOwnedStorage } from '@/composables/useIdentityOwnedStorage'
 import { Calendar, Refresh, WarningFilled } from '@element-plus/icons-vue'
 import { confirmMaterialQuality, fetchMaterialQualityBatch, fetchMaterialQualityBatches } from '@/api/inventory'
@@ -16,8 +16,8 @@ interface QualityRow { line: MaterialInboundLine; included: boolean; returnQuant
 const auth = useAuthStore()
 const router = useRouter()
 const canConfirm = computed(() => auth.user?.is_superuser === true || auth.hasPermission('inventory.quality_confirm_material'))
-const recordsQuery = computed(() => router.currentRoute?.value.query)
-const recordId = computed(() => typeof recordsQuery.value?.receipt === 'string' ? recordsQuery.value.receipt : '')
+const route = useRoute()
+const recordId = computed(() => typeof route.query?.receipt === 'string' ? route.query.receipt : '')
 const batches = ref<MaterialInbound[]>([])
 const selectedBatchId = ref('')
 const owned = useIdentityOwnedStorage({ storage: 'local', key: uid => `material-quality-draft:v2:${selectedBatchId.value}:user:${uid}`, legacyKeys: () => [`material-quality-draft:v2:${selectedBatchId.value}`] })

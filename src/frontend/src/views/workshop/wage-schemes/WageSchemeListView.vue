@@ -3,6 +3,7 @@ import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowDown, Filter, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
+import { onPageReturn, usePageActive } from '@/composables/usePageActive'
 
 import { fetchReportingContext, fetchWageSchemes } from '@/api/workshopReporting'
 import { useAuthStore } from '@/stores/auth'
@@ -37,7 +38,8 @@ const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
 let requestSequence = 0
-const detailSchemeId = ref(typeof route.query.detail === 'string' ? route.query.detail : null)
+const pageActive = usePageActive()
+const detailSchemeId = computed(() => typeof route.query.detail === 'string' ? route.query.detail : null)
 const detailVisible = computed({
   get: () => Boolean(detailSchemeId.value),
   set: value => { if (!value) closeDetail() },
@@ -48,14 +50,19 @@ const schemeType = (row: WageScheme) => row.parent_scheme ? '变更' : '新增'
 const productText = (row: WageScheme) => [row.product.number, row.product.name, row.product.specification].filter(Boolean).join(' · ')
 const formatDateTime = (value: string) => value ? value.replace('T', ' ').slice(0, 16) : '—'
 const errorText = (error: unknown) => (error as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || '工价方案加载失败。'
-async function load() {
+let appliedSearch = ''
+function load() {
+  appliedSearch = search.value.trim()
+  return loadSchemes()
+}
+async function loadSchemes() {
   const current = ++requestSequence
   loading.value = true
   try {
     const result = await fetchWageSchemes({
       page: page.value,
       page_size: pageSize.value,
-      search: search.value.trim() || undefined,
+      search: appliedSearch || undefined,
       workshop_id: workshopId.value || undefined,
       status: status.value || undefined,
       scheme_type: schemeTypeFilter.value || undefined,
@@ -102,7 +109,6 @@ function applyMoreFilters() {
   apply()
 }
 function openDetail(schemeId: string) {
-  detailSchemeId.value = schemeId
   void router.replace({ query: { ...route.query, detail: schemeId } })
 }
 function canProcess(row: WageScheme) {
@@ -110,19 +116,16 @@ function canProcess(row: WageScheme) {
   return ['DRAFT', 'RETURNED'].includes(row.status) && canSubmit.value
 }
 function closeDetail() {
-  detailSchemeId.value = null
-  if (!route.query.detail) return
+  if (!pageActive.value || !route.query.detail) return
   const query = { ...route.query }
   delete query.detail
   void router.replace({ query })
 }
-watch(() => route.query.detail, value => {
-  detailSchemeId.value = typeof value === 'string' ? value : null
-})
 watch(moreFilterVisible, visible => {
   if (visible) updatedRangeDraft.value = updatedRangeApplied.value ? [...updatedRangeApplied.value] : null
 })
 onMounted(() => { void loadFilterOptions(); void load() })
+onPageReturn(loadSchemes)
 </script>
 
 <template>

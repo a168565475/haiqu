@@ -6,7 +6,7 @@ import AccountSwitchControls from '@/components/auth/AccountSwitchControls.vue'
 import AppHeader from '@/components/navigation/AppHeader.vue'
 import AppSidebar from '@/components/navigation/AppSidebar.vue'
 import ErpLayout from '@/layouts/ErpLayout.vue'
-import PageContainer from '@/layouts/PageContainer.vue'
+import PageTabsView from '@/layouts/PageTabsView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { installWeComRoleGuard } from '@/api/wecomSession'
 import { usePageTabsIdentitySync } from '@/composables/usePageTabsIdentitySync'
@@ -135,16 +135,18 @@ const contentScrollRoute = computed(() => contentScrollRoutes.includes(String(ro
       <template #header>
         <AppHeader :switch-busy="accountSwitchBusy" :switch-error="accountSwitchError" @switch-account="openAccountSwitch" @return-admin="returnAccountAdmin" @verify-identity="verifyAccountIdentity" />
       </template>
-      <PageContainer
-        :key="pageInstanceKey(route, authStore.user?.id, authStore.identityGeneration)"
+      <PageTabsView
+        v-if="routeIdentityCurrent"
+        :key="authStore.identityGeneration"
+        :route="route"
+        :component="Component"
+        :instance-key="pageInstanceKey(route, authStore.user?.id, authStore.identityGeneration)"
         :class="{ 'fast-read-loading': fastReadLoadingRoute }"
         :width="route.meta.pageWidth"
         :flush="route.meta.flushPage === true || route.name === 'inquiries'"
         :fit-viewport="viewportTableRoute"
-      >
-        <component :is="Component" v-if="routeIdentityCurrent" />
-        <AccountSwitchTransitionView v-else />
-      </PageContainer>
+      />
+      <AccountSwitchTransitionView v-else />
     </ErpLayout>
     <component :is="Component" v-else />
   </RouterView>

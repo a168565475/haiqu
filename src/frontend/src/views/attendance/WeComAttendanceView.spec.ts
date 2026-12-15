@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { defineComponent, ref, type Ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/auth'
 import WeComAttendanceView from './WeComAttendanceView.vue'
@@ -14,8 +15,12 @@ function overview(): AttendanceOverview { return { month: '2026-10', corp_id: 'c
 function run(overrides: Partial<SyncRun> = {}): SyncRun { return { id: 'run-1', month: '2026-10', status: 'PENDING', phase: 'ROSTER', completed_steps: 0, total_steps: 3, scanned_members: 256, error_code: '', error_message: '', can_retry: true, etag: 'v1', created_at: '', updated_at: '', ...overrides } }
 const page = (data: unknown[] = []) => ({ data, count: data.length, page: 1, page_size: 20 })
 const wrappers: ReturnType<typeof mount>[] = []
-function render() {
-  const wrapper = mount(WeComAttendanceView, { global: { stubs: {
+function render(visible?: Ref<boolean>) {
+  const view = visible ? defineComponent({
+    components: { WeComAttendanceView }, setup: () => ({ visible }),
+    template: '<KeepAlive><WeComAttendanceView v-if="visible" /></KeepAlive>',
+  }) : WeComAttendanceView
+  const wrapper = mount(view, { global: { stubs: {
     AppWindowDialog: { props: ['modelValue', 'title'], emits: ['update:modelValue'], template: '<section v-if="modelValue" role="dialog"><h2>{{ title }}</h2><slot /><slot name="footer" /></section>' },
     ElDatePicker: { props: ['modelValue', 'type'], emits: ['update:modelValue', 'change'], template: '<input aria-label="考勤月份" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" @change="$emit(\'change\', $event.target.value)">' },
     ElSelect: { props: ['modelValue', 'disabled', 'filterable'], emits: ['update:modelValue'], template: '<select :value="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', $event.target.value)"><slot /></select>' },
@@ -35,6 +40,26 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('企业微信考勤页面', () => {
+  it('切回标签按原筛选重读，保留未提交的输入，不会自动执行同步', async () => {
+    const visible = ref(true)
+    const wrapper = render(visible)
+    await flushPromises()
+    expect(api.getAttendanceMonthly).toHaveBeenCalledTimes(1)
+    await wrapper.get('[aria-label="人员"]').setValue('甲')
+    await wrapper.get('form').trigger('submit')
+    await wrapper.get('[data-testid="tab-daily"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[aria-label="人员"]').setValue('乙')
+    visible.value = false
+    await flushPromises()
+    api.getAttendanceDaily.mockClear()
+    visible.value = true
+    await flushPromises()
+    expect(api.getAttendanceDaily).toHaveBeenCalledTimes(1)
+    expect(api.getAttendanceDaily.mock.calls[0]![0]).toMatchObject({ search: '甲', month: '2026-10' })
+    expect((wrapper.get('[aria-label="人员"]').element as HTMLInputElement).value).toBe('乙')
+    expect(api.startAttendanceSync).not.toHaveBeenCalled()
+  })
   it('紧凑部门选项保留完整路径用于查询，同名末级部门不合并', async () => {
     const departments = ['企业来源 / 总部 / 行政', '企业来源 / 工厂 / 行政']
     api.getAttendanceOverview.mockResolvedValueOnce({ ...overview(), departments })

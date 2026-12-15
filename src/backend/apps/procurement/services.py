@@ -5,6 +5,7 @@ import json
 import re
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
@@ -51,11 +52,6 @@ from .set_pricing import apply_set_pricing, line_set_pricing, validate_set_membe
 
 MONEY_QUANT = Decimal("0.0001")
 MAX_MONEY_VALUE = Decimal("999999999999999999.9999")
-PURCHASABLE_TASK_STATUSES = {
-    # 新建采购订单（包括草稿）必须以 PMC 已确认的生产任务为来源。
-    ProductionTaskStatus.READY,
-    ProductionTaskStatus.IN_PRODUCTION,
-}
 PLAIN_DECIMAL_PATTERN = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$")
 GROUPED_DECIMAL_PATTERN = re.compile(r"^[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?$")
 
@@ -751,17 +747,28 @@ def _bom_option(product, bom, blockers, line_count, global_blockers):
     }
 
 
+def purchasable_task_statuses():
+    # 直接排产流程允许先采购。具体产品仍须通过最新 BOM 的来源校验。
+    statuses = (ProductionTaskStatus.READY, ProductionTaskStatus.IN_PRODUCTION)
+    if settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED:
+        return statuses
+    return (*statuses, ProductionTaskStatus.PENDING_VALIDATION)
+
+
+def purchase_task_blocker(task):
+    if task.status in purchasable_task_statuses():
+        return None
+    message = "生产任务当前状态不允许新建采购。"
+    if settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED and task.status in (
+        ProductionTaskStatus.DRAFT, ProductionTaskStatus.PENDING_VALIDATION,
+    ):
+        message = "生产任务单必须经 PMC 确认后，才能创建采购订单。"
+    return _blocker("TASK_NOT_READY", message, task_status=task.status, task_status_display=task.get_status_display())
+
+
 def evaluate_purchase_source(task, bom_id=None, *, purchase_scope=PurchaseScope.STANDARD):
-    global_blockers = []
-    if task.status not in PURCHASABLE_TASK_STATUSES:
-        global_blockers.append(
-            _blocker(
-                "TASK_NOT_READY",
-                "生产任务单必须经 PMC 确认后，才能创建采购订单。",
-                task_status=task.status,
-                task_status_display=task.get_status_display(),
-            )
-        )
+    task_blocker = purchase_task_blocker(task)
+    global_blockers = [task_blocker] if task_blocker else []
 
     orders = getattr(task, "purchase_source_orders", None)
     if orders is None:
@@ -1118,7 +1125,7 @@ def create_purchase_order(*, validated_data, allowed_task_ids, actor_employee, r
         order.save(update_fields=["total_amount", "updated_at"])
 
     from .group_services import attach_purchase_order_group
-    attach_purchase_order_group(order)
+    attach_purchase_order_group(order, source_lines=source["lines"], locked_bom_lines=locked_source_lines, request=request)
     order = purchase_orders_with_context().get(pk=order.pk)
     write_audit_log(
         object_type="PURCHASE_ORDER",

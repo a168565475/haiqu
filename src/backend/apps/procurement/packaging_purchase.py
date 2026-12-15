@@ -15,7 +15,7 @@ from .packaging_print_files import save_print_files
 from .group_services import _confirm_orders_with_default_sheets, create_purchase_batch, create_purchase_group
 from .models import PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderStatus, PurchaseScope, SupplierPurchaseSheet
 from .purchase_sheet_services import publish_supplier_purchase_sheets
-from .services import PURCHASABLE_TASK_STATUSES
+from .services import purchasable_task_statuses
 from .tracking_hooks import defer_supplier_tracking, refresh_tracking_after_commit
 
 
@@ -81,11 +81,11 @@ def _prepare_packaging_ids(sources, allowed_tasks, request):
     tasks = dict(allowed_tasks.filter(pk__in=by_task).values_list("pk", "task_number"))
     if len(tasks) != len(by_task):
         raise NotFound("所选生产任务不存在或不在当前账号的跟进范围内。")
-    if allowed_tasks.filter(pk__in=by_task).exclude(status__in=PURCHASABLE_TASK_STATUSES).exists():
+    if allowed_tasks.filter(pk__in=by_task).exclude(status__in=purchasable_task_statuses()).exists():
         raise Conflict("生产任务当前状态不允许办理包材采购。")
     group_ids, missing = _partition_packaging_sources(by_task, tasks)
     if not missing:
-        return group_ids
+        return list(dict.fromkeys(group_ids))
     list(ProductionTask.objects.filter(pk__in=missing).order_by("pk").select_for_update())
     existing_ids, missing = _partition_packaging_sources(missing, {pk: tasks[pk] for pk in missing})
     group_ids.extend(existing_ids)
@@ -101,7 +101,7 @@ def _prepare_packaging_ids(sources, allowed_tasks, request):
             raise _with_task_number(error, tasks[task_id])
         group_ids.append(group.pk)
     refresh_tracking_after_commit(missing)
-    return group_ids
+    return list(dict.fromkeys(group_ids))
 
 
 def prepare_packaging_groups(sources, allowed_tasks, request):

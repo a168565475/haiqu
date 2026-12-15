@@ -26,7 +26,7 @@ import {
 } from '@/api/purchaseOrders'
 import { confirmPurchaseBatchPage, createPurchaseBatch, createPurchaseGroup, fetchPurchaseGroups, fetchVersionedPurchaseGroup, submitPurchaseSupplierBatch } from '@/api/purchaseGroups'
 import { fetchPackagingPurchaseOptions, fetchPackagingPurchasePage, fetchPackagingPurchaseSources, preparePackagingPurchase, writePackagingPurchasePage } from '@/api/purchaseGroups'
-import type { PackagingPurchaseSource, PurchaseBatchInput, PurchaseBatchPageConfirmationInput, PurchaseGroup, PurchaseGroupProgressLine } from '@/types/purchaseGroup'
+import type { PackagingPurchaseSource, PurchaseBatchInput, PurchaseBatchPageConfirmationInput, PurchaseGroup, PurchaseGroupBomInput, PurchaseGroupProgressLine } from '@/types/purchaseGroup'
 import type { SupplierCategory, SupplierDetail } from '@/types/supplier'
 import { useAuthStore } from '@/stores/auth'
 import type {
@@ -1322,16 +1322,25 @@ async function initializePage(): Promise<void> {
   else if (!isPackaging.value) await restoreTrackingSource()
 }
 
-async function findCreatedGroup(taskId: string, bomIds: string[]) {
+async function findCreatedGroup(taskId: string, sources: PurchaseGroupBomInput[]) {
+  let match: PurchaseGroup | undefined
   for (let page = 1; ; page++) {
     const result = await fetchPurchaseGroups({ production_task_id: taskId, page })
-    const match = result.data.find(item => {
-      if (item.production_task_id !== taskId || item.combined_into_group_id) return false
-      if (item.source_bom_id_snapshot) return bomIds.length === 1 && item.source_bom_id_snapshot === bomIds[0]
-      const sources = new Set(item.progress.lines.flatMap(line => line.source_snapshot.source_contributions?.map(row => row.bom_id) ?? []))
-      return sources.size === bomIds.length && bomIds.every(id => sources.has(id))
-    })
-    if (match || page >= result.meta.total_pages) return match
+    for (const item of result.data) {
+      if (item.production_task_id !== taskId || item.combined_into_group_id) continue
+      if (item.source_bom_id_snapshot) {
+        const [source] = sources
+        if (!source || sources.length !== 1 || item.source_bom_id_snapshot !== source.bom_id
+          || item.source_revision !== source.source_revision) continue
+      } else {
+        // 追加产品后同一需求还包含原 BOM。合并需求的版本属于整单，按明细来源核对本次选中的 BOM。
+        const bomIds = new Set(item.progress.lines.flatMap(line => line.source_snapshot.source_contributions?.map(row => row.bom_id) ?? []))
+        if (!sources.every(source => bomIds.has(source.bom_id))) continue
+      }
+      if (match && match.id !== item.id) return undefined
+      match = item
+    }
+    if (page >= result.meta.total_pages) return match
   }
 }
 
@@ -1359,7 +1368,7 @@ async function openStandardGroup(taskId: string) {
     }
     const pendingMessage = `未能确认创建结果，请在采购需求列表按生产任务号 ${taskNumber} 核对后再操作。`
     try {
-      target = await findCreatedGroup(taskId, sources.map(item => item.bom_id))
+      target = await findCreatedGroup(taskId, sources)
     } catch (readError) {
       if (requestId === sourceRequestId) sourceError.value = pendingMessage + apiErrorMessage(readError, '读取采购需求失败。')
       return
@@ -1369,8 +1378,12 @@ async function openStandardGroup(taskId: string) {
     recovered = true
   }
   if (requestId !== sourceRequestId) return
-  ElMessage.success(recovered ? `已查到采购需求 ${target.group_number}。` : `采购需求 ${target.group_number} 已建立。`)
-  const navigationMessage = `采购需求 ${target.group_number} 已建立。页面未打开，请从采购需求列表进入。`
+  const savedMessage = recovered ? `已查到采购需求 ${target.group_number}。`
+    : target.products && target.products.length > sources.length
+      ? `已并入采购需求 ${target.group_number}，共 ${target.products.length} 个产品。`
+      : `采购需求 ${target.group_number} 已建立。`
+  ElMessage.success(savedMessage)
+  const navigationMessage = `${savedMessage}页面未打开，请从采购需求列表进入。`
   const destination = recovered && !canFillFirstPurchaseBatch(target) ? { name: 'purchase-group-detail', params: { id: target.id } }
     : { name: 'purchase-batch-create', params: { groupId: target.id } }
   try {

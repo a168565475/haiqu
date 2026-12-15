@@ -333,6 +333,27 @@ class PurchaseGroupApiTests(APITestCase):
         self.assertEqual(self.detail().data["data"]["progress"]["lines"], before.data["data"]["progress"]["lines"])
         self.batch("30")
 
+    def test_direct_order_for_next_product_uses_original_demand_and_new_batch(self):
+        first = self.batch("20")
+        before = self.detail()
+        second = self.make_product_line(self.task, line_number=2)
+        bom, _ = self.make_bom(second, section_type=BomSectionType.ACCESSORY, budget_quantity="50")
+        source = self.get_source(self.task, bom).data["data"]
+        payload = order_tests.PurchaseOrderApiTests.create_payload(self.task, source, actual_purchase_quantity="30")
+        response = self.client.post("/api/v1/purchase-orders/", payload, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        order = PurchaseOrder.objects.get(pk=response.data["data"]["id"])
+        self.assertEqual((str(order.purchase_group_id), order.batch_number), (self.group_id, 2))
+        self.assertEqual(str(order.lines.get().purchase_group_line_id), self.line_id)
+        self.assertEqual(PurchaseGroup.objects.filter(production_task=self.task).count(), 1)
+        after = self.detail()
+        self.assertNotEqual(after["ETag"], before["ETag"])
+        self.assertEqual([b["id"] for b in after.data["data"]["batches"]], [first["id"], str(order.pk)])
+        row, = after.data["data"]["progress"]["lines"]
+        self.assertEqual(tuple(Decimal(row[key]) for key in (
+            "required_quantity", "purchased_quantity", "planned_purchase_quantity", "remaining_purchase_quantity",
+        )), (150, 20, 50, 100))
+
     def test_legacy_complete_entry_reuses_empty_group(self):
         source = self.get_source(self.task, self.bom).data["data"]
         self.assertTrue(source["can_create"], source)

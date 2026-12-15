@@ -7,7 +7,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.boms.catalog_selection import required_fields
 from apps.boms.material_flow_calculations import MaterialFlowValueError, packaging_quantity
-from apps.boms.models import Bom, BomSectionType, BomStatus
+from apps.boms.models import Bom, BomSectionType
 from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
@@ -18,11 +18,11 @@ from apps.material_catalog.snapshots import build_material_snapshot
 from apps.production_tasks.models import ProductionTask
 
 from .group_selectors import purchase_group_progress
-from .group_services import _save_bom_snapshot
+from .group_services import _save_bom_snapshot, latest_purchase_boms_ready
 from .models import PurchaseGroupLine, PurchaseOrder, PurchaseOrderStatus
 from .multi_bom_sources import merge_purchase_snapshots
 from .packaging_purchase import get_packaging_page, packaging_page_etag
-from .services import PURCHASABLE_TASK_STATUSES
+from .services import purchasable_task_statuses
 from .tracking_hooks import defer_supplier_tracking, wake_supplier_tracking_worker
 
 
@@ -228,11 +228,7 @@ def _requirement_boms(group, task_groups, rows, operation, product_id):
         pk__in=memberships.values(), production_task_id=group.production_task_id)}
     if not boms or boms.keys() != memberships.keys():
         raise ValidationError({"product_line_id": "请选择当前采购需求所属的产品。"})
-    latest = Bom.objects.filter(product_line_id__in=memberships, archived_at__isnull=True).order_by(
-        "product_line_id", "-version_number", "-pk").distinct("product_line_id").values_list(
-            "product_line_id", "status", "order_quantity", "product_line__quantity")
-    valid = {str(pk) for pk, status, demand, actual in latest if status == BomStatus.VERIFIED and demand == actual}
-    if valid != memberships.keys():
+    if not latest_purchase_boms_ready(group.production_task_id, memberships):
         raise Conflict("当前产品的最新 BOM 须已确认，且数量与订单产品一致，才能调整包材需求。")
     return boms
 
@@ -269,7 +265,7 @@ def change_packaging_requirement(*, allowed_groups, data, request):
             not rows[0].get("packaging_material_key") or len({r.get("packaging_material_key") for r in rows}) != 1):
         raise ValidationError({"line_ids": "请选择当前任务内同品名、同规格、同单位的有效需求行。"})
     for item in affected.values():
-        if (item.manual_completed_at or item.compatibility_issues or item.production_task.status not in PURCHASABLE_TASK_STATUSES
+        if (item.manual_completed_at or item.compatibility_issues or item.production_task.status not in purchasable_task_statuses()
                 or item.combined_into_sources.filter(purchase_group__archived_at__isnull=True).exists()):
             raise Conflict("当前采购需求已结单、已合并或状态不允许调整。")
 

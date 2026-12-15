@@ -72,6 +72,7 @@ from ..services import (
     delete_purchase_order,
     evaluate_purchase_source,
     public_purchase_source,
+    purchase_task_blocker,
     confirm_purchase_order,
     update_purchase_order,
     update_supplier,
@@ -777,13 +778,9 @@ class PurchaseOrderViewSet(
             ).order_by("-updated_at", "-id")
             task_rows = []
             for task in tasks:
-                blockers = []
+                task_blocker = purchase_task_blocker(task)
+                blockers = [task_blocker] if task_blocker else []
                 existing_by_product = purchase_orders_by_product(task.purchase_source_orders)
-                if task.status not in {"READY", "IN_PRODUCTION"}:
-                    blockers.append({
-                        "code": "TASK_NOT_READY",
-                        "message": "生产任务单必须经 PMC 确认后，才能创建采购订单。",
-                    })
                 if None in existing_by_product:
                     blockers.append({
                         "code": "PURCHASE_PRODUCT_UNKNOWN",
@@ -838,7 +835,7 @@ class PurchaseOrderViewSet(
                 can_create = verified_bom_count > 0 and not blockers
                 if task.unstarted_purchase_groups and not can_create:
                     source_status_display = "待填写采购"
-                elif task.status not in {"READY", "IN_PRODUCTION"}:
+                elif task_blocker:
                     source_status_display = task.get_status_display()
                 elif verified_bom_count == 0:
                     source_status_display = "BOM待确认" if pending_bom_count else "未建立BOM"

@@ -13,6 +13,31 @@ class CombinedExternalSupplyTests(MultiProductPurchaseFixture, APITestCase):
         line.save()
         sync_external_supply(bom, [line], actor_employee=self.employee, request=None)
 
+    def test_external_line_on_original_product_can_return_after_appending_another_product(self):
+        red, blue = self.payload()["sources"]
+        task = {"production_task_id": str(self.task.pk)}
+        first = self.client.post("/api/v1/purchase-groups/", {**task, **red}, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        self.group_id = first.data["data"]["id"]
+        self.line_id = first.data["data"]["progress"]["lines"][0]["id"]
+        draft = self.batch("20", confirm=False)
+        self.choose(self.red_bom, self.red_screw, False)
+        self.assertEqual(PurchaseOrder.objects.get(pk=draft["id"]).lines.count(), 0)
+        options = self.client.get("/api/v1/purchase-orders/options/", {"scope": "sources"}).data["data"]
+        available, = [row for row in options["production_tasks"] if row["id"] == str(self.task.pk)]
+        self.assertTrue(available["can_create"])
+        appended = self.client.post("/api/v1/purchase-groups/", {**task, **blue}, format="json")
+        self.assertEqual(appended.status_code, 201, appended.data)
+        self.assertEqual(appended.data["data"]["id"], self.group_id)
+        progress = appended.data["data"]["progress"]
+        self.assertEqual(progress["external_supply_line_ids"], [self.line_id])
+        self.assertEqual(sum(Decimal(item["required_quantity"]) for item in progress["lines"]), 400)
+        self.choose(self.red_bom, self.red_screw, True)
+        progress = self.detail().data["data"]["progress"]
+        self.assertEqual(progress["external_supply_line_ids"], [])
+        self.assertEqual(sum(Decimal(item["required_quantity"]) for item in progress["lines"]), 2000)
+        self.batch("20", confirm=False)
+
     def test_externalizing_first_then_all_contributions_keeps_history_and_restores_original_row(self):
         self.create_group()
         confirmed = self.batch("30")

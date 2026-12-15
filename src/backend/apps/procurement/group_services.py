@@ -19,7 +19,7 @@ from apps.boms.material_flow_calculations import MaterialFlowValueError, decimal
 from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
-from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
+from apps.production_tasks.models import ProductionTask, ProductionTaskProduct, ProductionTaskStatus
 from apps.products.material_identity import lock_bom_line_material_identities
 from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import Currency, ReferenceStatus
@@ -37,7 +37,7 @@ from .selectors import production_tasks_with_purchase_sources, purchase_orders_w
 from .set_pricing import apply_set_pricing, material_calculation_snapshot, validate_set_members
 from .tracking_hooks import defer_supplier_tracking, wake_supplier_tracking_worker
 from .services import (
-    PURCHASABLE_TASK_STATUSES, PurchaseSourceChanged, PurchaseSourceUnavailable, _money, evaluate_purchase_source,
+    purchasable_task_statuses, PurchaseSourceChanged, PurchaseSourceUnavailable, _money, evaluate_purchase_source,
     _validate_hardware_actual_weight, confirm_purchase_order, is_hardware_weight_snapshot, next_purchase_order_number, purchase_order_snapshot,
 )
 
@@ -198,7 +198,7 @@ def _save_group_line(group, number, snapshot):
     )
 
 
-def attach_purchase_order_group(order):
+def attach_purchase_order_group(order, *, source_lines, locked_bom_lines, request):
     """兼容旧创建入口；只增加归属，保留订单和所有明细的主键。调用方持任务锁。"""
     if order.source_type != "PRODUCTION" or order.purchase_group_id:
         return order.purchase_group if order.purchase_group_id else None
@@ -210,11 +210,8 @@ def attach_purchase_order_group(order):
         issues.append("SOURCE_PRODUCT_AMBIGUOUS")
     if lines and (len(bom_ids) != 1 or None in bom_ids):
         issues.append("SOURCE_BOM_AMBIGUOUS")
-    existing = PurchaseGroup.objects.select_for_update().filter(
-        production_task=order.production_task,
-        product_line_id_snapshot__in=product_ids, archived_at__isnull=True,
-        purchase_scope=PurchaseScope.STANDARD,
-    ).first()
+    groups = list(_task_groups(order.production_task, PurchaseScope.STANDARD))
+    existing = next((group for group in groups if group.product_line_id_snapshot in product_ids), None)
     if existing is not None:
         if (issues or existing.compatibility_issues or existing.batches.exists()
                 or existing.source_bom_id_snapshot not in bom_ids or existing.source_revision != order.source_revision):
@@ -234,6 +231,24 @@ def attach_purchase_order_group(order):
         order.save(update_fields=["purchase_group", "batch_number"])
         existing.save(update_fields=["updated_at"])
         return existing
+    if groups and not issues:
+        # 旧的直接建采购单入口也复用原需求，只给本次新增产品建立一个批次。
+        group = groups[0]
+        product = next(p for p in order.production_task.purchase_source_products if p.pk in product_ids)
+        selected = [(product, next(iter(bom_ids)), order.source_revision, None)]
+        _append_group_sources(
+            group, selected, [bom_group_line_snapshot(item) for item in source_lines], order.production_task,
+            {line.pk: str(line.component_identity) for line in locked_bom_lines}, order.created_by_employee, request,
+        )
+        by_source = {item["bom_line_id"]: row for row in group.lines.all()
+                     for item in row.source_snapshot.get("source_contributions", [])}
+        for line in lines:
+            line.purchase_group_line = by_source[str(line.source_bom_line_id_snapshot)]
+        PurchaseOrderLine.objects.bulk_update(lines, ["purchase_group_line"])
+        order.purchase_group = group
+        order.batch_number = purchase_group_batch_numbers(group)[1]
+        order.save(update_fields=["purchase_group", "batch_number"])
+        return group
     group = PurchaseGroup.objects.create(
         group_number="CGZD" + order.order_number[4:], production_task=order.production_task,
         product_line_id_snapshot=next(iter(product_ids)) if len(product_ids) == 1 else None,
@@ -255,56 +270,140 @@ def attach_purchase_order_group(order):
     return group
 
 
-def _selected_group_sources(task, revisions, purchase_scope):
-    groups = list(PurchaseGroup.objects.filter(
+def _task_groups(task, purchase_scope):
+    # 调用方先锁任务，包括还没有需求时的首次创建。已并入的旧需求只保留履约历史。
+    return PurchaseGroup.objects.select_for_update(of=("self",)).filter(
         production_task=task, archived_at__isnull=True, purchase_scope=purchase_scope,
-    ).prefetch_related("bom_sources"))
+        combined_into_sources__isnull=True,
+    ).prefetch_related("bom_sources").order_by("created_at", "id")
+
+
+def _group_members(group):
+    members = list(group.bom_sources.all())
+    if not members and group.product_line_id_snapshot and group.source_bom_id_snapshot:
+        # 早期普通采购只在表头保存单品来源。追加时一并写入来源表。
+        members.append(PurchaseGroupBomSource(
+            purchase_group=group, product_line_id_snapshot=group.product_line_id_snapshot,
+            bom_id_snapshot=group.source_bom_id_snapshot, source_revision=group.source_revision,
+        ))
+    return members
+
+
+def _selected_group_sources(task, revisions, purchase_scope):
+    groups = list(_task_groups(task, purchase_scope))
     product_for_bom = {str(p.purchase_source_boms[0].pk): p.pk for p in task.purchase_source_products if p.purchase_source_boms}
-    single_groups = defaultdict(list)
-    combined_groups = []
+    existing = {}
     for group in groups:
-        if group.product_line_id_snapshot:
-            if group.source_bom_id_snapshot:
-                product_for_bom[str(group.source_bom_id_snapshot)] = group.product_line_id_snapshot
-            single_groups[group.product_line_id_snapshot].append(group)
-        else:
-            members = {row.product_line_id_snapshot: row for row in group.bom_sources.all()}
-            product_for_bom.update({str(row.bom_id_snapshot): pk for pk, row in members.items()})
-            combined_groups.append((group, members))
+        for member in _group_members(group):
+            pk = member.product_line_id_snapshot
+            if pk in existing:
+                raise Conflict("同一产品存在多份采购需求，请先核对原需求归属。")
+            product_for_bom[str(member.bom_id_snapshot)] = pk
+            existing[pk] = (group, member)
     if revisions.keys() - product_for_bom.keys():
         raise ValidationError({"bom_id": "所选 BOM 不属于该生产订单，或不是当前可用的采购来源。"})
     requested = {product_for_bom[bom_id]: (bom_id, revision) for bom_id, revision in revisions.items()}
     if len(requested) != len(revisions):
         raise ValidationError({"sources": "同一产品只能选择一份采购来源。"})
-    for group, members in combined_groups:
-        if not requested.keys() & members.keys():
-            continue
-        if requested.keys() == members.keys() and all(revision == members[pk].source_revision for pk, (_, revision) in requested.items()):
-            return group, []
-        raise Conflict(f"所选产品已在合并采购需求 {group.group_number} 中，请在该需求中新增批次。")
+    covered = requested.keys() & existing.keys()
+    for pk in covered:
+        if requested[pk][1] != existing[pk][1].source_revision:
+            raise Conflict("该产品已保存采购需求，请重新读取原需求。")
+    targets = {existing[pk][0] for pk in covered}
+    if len(targets) <= 1:
+        # 重试、重复选择或部分重叠时，仅把尚未建需求的产品计入增量。
+        target = next(iter(targets), groups[0] if groups else None)
+        selected = [(p, *requested[p.pk], None) for p in task.purchase_source_products
+                    if p.pk in requested and p.pk not in covered]
+        return target, selected
+
+    # 兼容旧版显式选中多张独立单品需求的合并，原单继续承载已有批次。
+    if any(not group.product_line_id_snapshot for group in targets):
+        raise Conflict("所选产品已在不同的合并采购需求中，请核对原需求。")
     selected = []
     for product in task.purchase_source_products:
         if product.pk not in requested:
             continue
         bom_id, revision = requested[product.pk]
-        previous_groups = single_groups[product.pk]
-        if len(previous_groups) > 1:
-            raise Conflict("同一产品存在多份采购需求，请先核对原需求归属。")
-        previous = previous_groups[0] if previous_groups else None
-        if previous:
-            if not previous.source_bom_id_snapshot:
-                raise Conflict("已有采购需求缺少已保存的 BOM 归属，请核对原需求。")
-            if revision != previous.source_revision:
-                raise Conflict("该产品已保存采购需求，请重新读取原需求。")
-            if len(requested) == 1:
-                return previous, []
+        previous = None
+        if product.pk in covered:
+            previous, member = existing[product.pk]
             if not product.purchase_source_boms or product.purchase_source_boms[0].status != BomStatus.VERIFIED:
                 raise Conflict("请先确认所选产品的最新 BOM，再合并采购需求。")
-            bom_id = str(previous.source_bom_id_snapshot)
+            bom_id = str(member.bom_id_snapshot)
         selected.append((product, bom_id, revision, previous))
     if len(selected) != len(requested):
         raise Conflict("采购来源的产品已不存在，请核对原采购需求。")
     return None, selected
+
+
+def _combined_revision(revisions):
+    return hashlib.sha256(json.dumps(revisions, sort_keys=True).encode()).hexdigest()
+
+
+def _append_group_sources(group, selected, snapshots, task, components, actor_employee, request):
+    """只追加新产品。原批次、入库及套价继续引用同一需求行，旧用量取冻结快照。"""
+    members = _group_members(group)
+    if not members or group.compatibility_issues:
+        raise Conflict("原采购需求的产品来源待核对，无法追加产品。")
+    colors = {str(p.pk): p.color_name_snapshot for p in task.purchase_source_products}
+    additions = defaultdict(list)
+    for snapshot in snapshots:
+        additions[purchase_merge_key(snapshot)].append(snapshot)
+
+    next_number = 0
+    for line in group.lines.select_for_update().order_by("line_number"):
+        next_number = line.line_number
+        saved = line.source_snapshot
+        if line.compatibility_issues or not isinstance(saved, dict):
+            raise Conflict(f"原采购需求第{line.line_number}行的来源待核对，无法追加产品。")
+        if saved.get("packaging_origin") == "MANUAL":
+            continue
+        # 人工保留的定量、跳过采购及外供行不能吸收后续产品的新需求。
+        extra = []
+        if saved.get("purchase_required") is not False and "packaging_required_quantity" not in saved:
+            extra = additions.pop(purchase_merge_key(saved), [])
+        if "source_contributions" in saved:
+            if not extra:
+                continue
+            originals = [item["source_snapshot"] for item in saved["source_contributions"]]
+        else:
+            # 单品需求升级为多产品需求，补齐来源以便后续按产品跟踪和切换外供。
+            original = dict(saved)
+            original.setdefault("component_identity", components.get(line.source_bom_line_id_snapshot))
+            original.setdefault("product_color", colors.get(str(line.product_line_id_snapshot), ""))
+            original["bom_line_id"] = str(line.source_bom_line_id_snapshot)
+            if not original.get("bom_id") or not line.source_bom_line_id_snapshot or not original.get("component_identity"):
+                raise Conflict(f"原采购需求第{line.line_number}行缺少可核实的 BOM 来源。")
+            originals = [original]
+        if saved.get("purchase_required") is False:
+            # 外供状态由所在列表表达，恢复采购时要能直接使用原始采购来源。
+            updated = {**saved, "source_contributions": [],
+                       "external_source_snapshots": [{**item, "purchase_required": True} for item in originals]}
+        else:
+            updated = {**saved, **merge_purchase_snapshots(originals + extra)}
+        line.source_snapshot = updated
+        line.required_quantity = Decimal(updated["required_quantity"])
+        line.save(update_fields=["source_snapshot", "required_quantity", "updated_at"])
+    for rows in additions.values():
+        next_number += 1
+        _save_bom_snapshot(group, next_number, merge_purchase_snapshots(rows))
+
+    new_members = [PurchaseGroupBomSource(
+        purchase_group=group, product_line_id_snapshot=product.pk, bom_id_snapshot=bom_id, source_revision=revision,
+    ) for product, bom_id, revision, _ in selected]
+    PurchaseGroupBomSource.objects.bulk_create([member for member in members if member._state.adding] + new_members)
+    before = {"source_revision": group.source_revision, "product_count": len(members)}
+    revisions = {str(row.bom_id_snapshot): row.source_revision for row in members + new_members}
+    group.source_revision = _combined_revision(revisions)
+    group.product_line_id_snapshot = group.source_bom_id_snapshot = None
+    group.save(update_fields=["source_revision", "product_line_id_snapshot", "source_bom_id_snapshot", "updated_at"])
+    write_audit_log(
+        object_type="PURCHASE_GROUP", object_id=group.pk, action="PRODUCTS_ADDED", context_type="PRODUCTION_TASK",
+        context_id=task.pk, actor_employee=actor_employee, request=request, before_data=before,
+        after_data={"group_number": group.group_number, "source_revision": group.source_revision,
+                    "added_bom_ids": [str(row.bom_id_snapshot) for row in new_members], "product_count": len(revisions)},
+    )
 
 
 def _previous_group_snapshots(group, product, components):
@@ -347,9 +446,9 @@ def create_purchase_group(*, validated_data, allowed_task_ids, actor_employee, r
     revisions = {str(entry["bom_id"]): entry["source_revision"] for entry in entries}
     task = production_tasks_with_purchase_sources(ProductionTask.objects.filter(pk=task.pk)).get()
     existing, selected = _selected_group_sources(task, revisions, purchase_scope)
-    if existing:
+    if existing and not selected:
         return existing
-    if all(previous for _, _, _, previous in selected) and task.status not in PURCHASABLE_TASK_STATUSES:
+    if all(previous for _, _, _, previous in selected) and task.status not in purchasable_task_statuses():
         raise Conflict("生产任务当前状态不允许新建采购需求。")
     snapshots = []
     components = {line.pk: str(line.component_identity) for line in bom_lines}
@@ -365,6 +464,9 @@ def create_purchase_group(*, validated_data, allowed_task_ids, actor_employee, r
         if revision != source["source_revision"]:
             raise PurchaseSourceChanged(source["source_revision"])
         snapshots.extend(bom_group_line_snapshot(item) for item in source["lines"])
+    if existing:
+        _append_group_sources(existing, selected, snapshots, task, components, actor_employee, request)
+        return existing
     combined = len(selected) > 1
     group = PurchaseGroup.objects.create(
         group_number="CGZD" + next_purchase_order_number()[4:], production_task=task,
@@ -373,8 +475,7 @@ def create_purchase_group(*, validated_data, allowed_task_ids, actor_employee, r
         source_bom_id_snapshot=None if combined else selected[0][1],
         production_task_number_snapshot=task.task_number, sales_order_number_snapshot=task.order_number,
         customer_name_snapshot=task.customer_account.account_name if task.customer_account_id else "",
-        source_revision=(hashlib.sha256(json.dumps(revisions, sort_keys=True).encode()).hexdigest()
-                         if combined else selected[0][2]), created_by_employee=actor_employee,
+        source_revision=_combined_revision(revisions) if combined else selected[0][2], created_by_employee=actor_employee,
     )
     PurchaseGroupBomSource.objects.bulk_create([
         PurchaseGroupBomSource(purchase_group=group, product_line_id_snapshot=product.pk,
@@ -439,7 +540,7 @@ def validate_group_line_source(line):
     if combined:
         if not matches_combined_source(line, source):
             raise Conflict("合并采购的物料、单位或建议量与保存的来源不一致。")
-    else:
+    elif not matches_combined_source(line, source):
         if line.source_unit_text != source.source_unit_text or line.required_quantity != source.required_quantity:
             raise Conflict("采购批次单位或建议量与保存的采购需求快照不一致。")
         if material_calculation_snapshot(line.calculation_snapshot) != source.source_snapshot.get("calculation_snapshot", {}):
@@ -476,6 +577,16 @@ def _lock_group_for_batch(group_id, allowed_task_ids):
     return task, group
 
 
+def latest_purchase_boms_ready(task_id, product_ids):
+    product_ids = {str(pk) for pk in product_ids}
+    latest = Bom.objects.filter(
+        production_task_id=task_id, product_line_id__in=product_ids, archived_at__isnull=True,
+    ).order_by("product_line_id", "-version_number", "-pk").distinct("product_line_id").values_list(
+        "product_line_id", "status", "order_quantity", "product_line__quantity")
+    valid = {str(pk) for pk, status, demand, actual in latest if status == BomStatus.VERIFIED and demand == actual}
+    return bool(product_ids) and valid == product_ids
+
+
 @transaction.atomic
 def create_purchase_batch(*, group_id, validated_data, allowed_task_ids, actor_employee, request=None, group_version_checked=False):
     task, group = _lock_group_for_batch(group_id, allowed_task_ids)
@@ -492,7 +603,7 @@ def create_purchase_batch(*, group_id, validated_data, allowed_task_ids, actor_e
     destination = group.combined_into_sources.filter(purchase_group__archived_at__isnull=True).select_related("purchase_group").first()
     if destination:
         raise Conflict(f"该产品已合并采购，请在采购需求 {destination.purchase_group.group_number} 中新增批次。")
-    if task.status not in PURCHASABLE_TASK_STATUSES:
+    if task.status not in purchasable_task_statuses():
         raise Conflict("生产任务当前状态不允许新增采购批次。")
     if group.compatibility_issues:
         raise Conflict("采购需求来源归属存在待核对项，不能新增批次。")
@@ -519,6 +630,7 @@ def create_purchase_batch(*, group_id, validated_data, allowed_task_ids, actor_e
                 not remaining.get(key) or (item.get("actual_purchase_quantity") or 0) > remaining[key]
             ):
                 raise ValidationError({"lines": "该包材规格已调整，本批数量不能超过原规格保留的待采购数量。"})
+    product_ids = set()
     for identifier in ids:
         source = source_lines[identifier]
         snapshot = source.source_snapshot
@@ -527,6 +639,10 @@ def create_purchase_batch(*, group_id, validated_data, allowed_task_ids, actor_e
         if snapshot.get("purchase_required") is False:
             raise ValidationError({"lines": "所选材料已改为外供，请重新读取采购需求。"})
         validate_source_scope(is_packaging_snapshot(snapshot), group.purchase_scope, source.line_number)
+        if task.status == ProductionTaskStatus.PENDING_VALIDATION:
+            # 同一需求可分次追加产品。独用料只核对所属产品，共用料须核对全部参与产品。
+            members = [row["product_line_id"] for row in snapshot.get("source_contributions", [])]
+            product_ids.update(members or snapshot.get("packaging_product_ids") or [source.product_line_id_snapshot])
         if snapshot.get("section_type_snapshot") != "PROFILE":
             continue
         calculation = snapshot.get("calculation_snapshot") or {}
@@ -539,6 +655,10 @@ def create_purchase_batch(*, group_id, validated_data, allowed_task_ids, actor_e
             raise Conflict("管材采购需求缺少有效长料单重，不能新建采购批次。") from error
         if weight != saved_weight:
             raise Conflict("管材采购需求长料单重与保存的计算依据不一致，请先核对来源。")
+    if task.status == ProductionTaskStatus.PENDING_VALIDATION and (
+        None in product_ids or not latest_purchase_boms_ready(task.pk, product_ids)
+    ):
+        raise Conflict("请先确认本批材料对应产品的最新 BOM，并核对数量与订单一致。")
     lock_bom_line_material_identities([], extra_raw_material_ids=[
         source_lines[key].source_snapshot.get("calculation_snapshot", {}).get("raw_material_id") for key in ids
     ])

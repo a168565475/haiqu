@@ -11,6 +11,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.db import connection
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
@@ -915,6 +916,7 @@ class PurchaseOrderApiTests(APITestCase):
         self.assertFalse(PurchaseOrder.objects.filter(production_task=task).exists())
         self.assertTrue(BomLine.objects.filter(pk=old_line.pk).exists())
 
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
     def test_pending_validation_task_cannot_prepare_purchase_order(self):
         task = self.make_task("PENDING-DRAFT", status=ProductionTaskStatus.PENDING_VALIDATION)
         product_line = self.make_product_line(task)
@@ -925,6 +927,10 @@ class PurchaseOrderApiTests(APITestCase):
         self.assertEqual(source.status_code, 200, source.data)
         self.assertFalse(source.data["data"]["can_create"])
         self.assertIn("TASK_NOT_READY", [item["code"] for item in source.data["data"]["blockers"]])
+        options = self.client.get("/api/v1/purchase-orders/options/", {"scope": "sources"})
+        row = next(item for item in options.data["data"]["production_tasks"] if item["id"] == str(task.pk))
+        self.assertFalse(row["can_create"])
+        self.assertIn("PMC", row["blockers"][0]["message"])
         blocked_source = {**source.data["data"], "lines": source.data["data"]["preview_lines"]}
         payload = self.create_payload(task, blocked_source)
         created = self.client.post("/api/v1/purchase-orders/", payload, format="json")

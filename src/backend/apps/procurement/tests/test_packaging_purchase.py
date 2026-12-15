@@ -18,6 +18,7 @@ from apps.audit.models import AuditLog
 from apps.boms.models import BomLine, BomSection, BomSectionType, BomStatus
 from apps.material_catalog.models import MaterialCatalog
 from apps.organizations.models import EmployeeRoleAssignment, RoleProfile
+from apps.production_tasks.models import ProductionTaskStatus
 
 from ..external_supply import sync_external_supply
 from ..tracking_selectors import coverage_rows
@@ -73,6 +74,18 @@ class PackagingPurchaseTests(APITestCase):
         self.assertEqual(result.status_code, 200, result.data)
         return result.data["data"]
 
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=False)
+    def test_pending_task_packaging_uses_verified_bom_before_scheduling(self):
+        self.grant_packaging()
+        task = self.tasks[0]
+        task.status = ProductionTaskStatus.PENDING_VALIDATION
+        task.save(update_fields=["status"])
+        with self.settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True):
+            rows = self.client.get(PACKAGING + "sources/").data["data"]
+            self.assertNotIn(str(task.pk), [row["production_task_id"] for row in rows])
+        self.assertEqual(len(self.prepare()), 2)
+        self.assertTrue(PurchaseGroup.objects.filter(production_task=task, purchase_scope="PACKAGING").exists())
+
     def test_sources_and_writes_require_packaging_scope_and_followed_task(self):
         self.user.user_permissions.remove(Permission.objects.get(
             content_type__app_label="procurement", codename="manage_packagingpurchase",
@@ -127,6 +140,8 @@ class PackagingPurchaseTests(APITestCase):
         expected_groups = {str(row["production_task_id"]): str(row["id"]) for row in second.data["data"]}
         self.assertEqual({row["production_task_id"]: row.get("existing_purchase_group_id") for row in current_sources},
                          expected_groups)
+        unstarted = self.client.get(PACKAGING + "options/").data["data"]["unstarted_purchase_groups"]
+        self.assertEqual({row["production_task_id"]: row["id"] for row in unstarted}, expected_groups)
         with CaptureQueriesContext(connection) as queries:
             repeated = self.client.post(PACKAGING + "prepare/", {
                 "sources": current_sources, "batch_session_id": session,
@@ -165,6 +180,8 @@ class PackagingPurchaseTests(APITestCase):
         self.assertEqual(first["progress"]["lines"], [])
         self.assertEqual(first["progress"]["status"], "PENDING")
         self.assertEqual(first["products"][0]["product_line_id"], str(old_bom.product_line_id))
+        self.assertIn(first["id"], [row["id"] for row in
+            self.client.get(PACKAGING + "options/").data["data"]["unstarted_purchase_groups"]])
 
         second_bom.status = BomStatus.VERIFIED
         second_bom.order_quantity = 999
@@ -175,12 +192,19 @@ class PackagingPurchaseTests(APITestCase):
                             and "数量" in item["reason"] for item in unavailable))
         second_bom.order_quantity = second.quantity
         second_bom.save()
-        self.assertEqual({row["bom_id"] for row in sources()}, {str(old_bom.pk), str(second_bom.pk)})
-        groups = prepare()
-        self.assertEqual({row["products"][0]["product_line_id"] for row in groups},
-                         {str(old_bom.product_line_id), str(second.pk)})
-        self.assertIn(first["id"], [row["id"] for row in groups])
-        self.assertEqual(prepare(), groups)
+        third = self.make_product_line(task, line_number=3, quantity=500)
+        third_bom, _ = self.make_bom(third, empty=True)
+        self.assertCountEqual([row["bom_id"] for row in sources()], [str(b.pk) for b in (old_bom, second_bom, third_bom)])
+        appended, = prepare()
+        self.assertEqual((appended["id"], appended["group_number"]), (first["id"], first["group_number"]))
+        self.assertCountEqual([row["product_line_id"] for row in appended["products"]],
+                              [str(old_bom.product_line_id), str(second.pk), str(third.pk)])
+        self.assertEqual(appended["progress"]["lines"], [])
+        self.assertEqual(appended["progress"]["status"], "PENDING")
+        self.assertEqual([row["existing_purchase_group_id"] for row in sources()], [first["id"]] * 3)
+        self.assertEqual(prepare(), [appended])
+        group = PurchaseGroup.objects.get(production_task=task, purchase_scope="PACKAGING")
+        self.assertEqual(group.bom_sources.count(), 3)
 
     def test_multi_product_group_sums_individual_cartons_and_retains_sources_on_external_supply(self):
         self.grant_packaging()

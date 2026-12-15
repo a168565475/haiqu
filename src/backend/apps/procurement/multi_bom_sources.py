@@ -1,12 +1,13 @@
 """跨产品采购按收货物料合并，保留各产品冻结时的 BOM 用量。"""
 from copy import deepcopy
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from rest_framework.exceptions import ValidationError
 
 from apps.boms.material_flow_calculations import pipe_meters_text
 from apps.material_catalog.snapshots import material_identity_key
 from apps.material_catalog.saved_selection import validate_saved_material
+from .set_pricing import material_calculation_snapshot
 
 
 def _number(value, label, *, whole=False):
@@ -53,11 +54,29 @@ def purchase_merge_key(snapshot):
             _number(unit_weight, "五金单重") if unit_weight else None)
 
 
+def _stored_quantity(value):
+    # 导入 BOM 的用量可超过四位小数。保留原始值，按采购明细的数据库精度核对。
+    return value.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+
 def matches_combined_source(line, source):
-    """分批保存时冻结用量；后续某款转外供只改变剩余需求。"""
+    """每批保留下单时的来源和用量，追加产品或转外供只改变当前需求。"""
     rows = line.calculation_snapshot.get("group_source_contributions")
-    if not rows or "source_contributions" not in source.source_snapshot:
+    if "source_contributions" not in source.source_snapshot:
         return False
+    if not rows:
+        # 追加前的单品批次没有合并清单，必须能精确对应原来那一条 BOM 用量。
+        originals = [row["source_snapshot"] for row in source.source_snapshot["source_contributions"]]
+        originals.extend(source.source_snapshot.get("external_source_snapshots", []))
+        return any(
+            str(line.source_bom_line_id_snapshot) == item["source_bom_line_id_snapshot"]
+            and str(line.product_line_id_snapshot) == item["product_line_id_snapshot"]
+            and line.source_unit_text == item["source_unit_text"]
+            and line.required_quantity == _stored_quantity(Decimal(item["required_quantity"]))
+            and material_calculation_snapshot(line.calculation_snapshot) == item["calculation_snapshot"]
+            and line.material_selection_snapshot == item.get("material_selection_snapshot", {})
+            for item in originals
+        )
     saved_line = {
         "material_selection_snapshot": line.material_selection_snapshot, "calculation_snapshot": line.calculation_snapshot,
         "section_type_snapshot": line.section_type_snapshot, "section_title_snapshot": line.section_title_snapshot,
@@ -65,7 +84,7 @@ def matches_combined_source(line, source):
         "raw_bar_length_m": line.raw_bar_length_m, "raw_bar_weight_kg": line.raw_bar_weight_kg,
     }
     try:
-        return (line.required_quantity == sum(_number(row["required_quantity"], "建议用量") for row in rows)
+        return (line.required_quantity == _stored_quantity(sum(_number(row["required_quantity"], "建议用量") for row in rows))
                 and purchase_merge_key(saved_line) == purchase_merge_key(source.source_snapshot))
     except ValidationError:
         return False

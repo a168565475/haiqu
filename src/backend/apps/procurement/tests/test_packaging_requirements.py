@@ -12,7 +12,7 @@ from apps.material_catalog.models import MaterialCatalog
 from apps.material_catalog.snapshots import build_material_snapshot
 from apps.organizations.models import Employee
 
-from ..models import PurchaseOrderLine
+from ..models import PurchaseGroup, PurchaseOrderLine
 from ..tracking_selectors import coverage_rows
 from . import test_packaging_purchase as packaging
 from . import test_purchase_order_api as fixtures
@@ -147,19 +147,70 @@ class ActualPackagingTests(APITestCase):
         self.assertIsNotNone(line["packaging_material_key"])
         self.assertEqual({r["units_per_box"] for r in line["source_snapshot"]["source_contributions"]}, {"2000"})
 
+    def test_later_product_keeps_adjusted_boxes_and_ordered_batch_on_original_group(self):
+        self.prepare_group()
+        original, = self.change("add", size="40×30×20", units_per_box=10)
+        ordered, = self.confirm((original, 80))
+        adjusted = self.change("adjust", size="45×30×20", line_id=original["id"], units_per_box=10)
+        group = PurchaseGroup.objects.get(pk=self.group_id)
+        order = ordered.purchase_order
+        sheet = order.supplier_purchase_sheets.get()
+        before = self.etag
+        second = self.make_product_line(self.task, line_number=2, quantity=5)
+        bom, _ = self.make_bom(second, empty=True)
+        section = bom.sections.create(line_number=2, section_type=BomSectionType.ACCESSORY, title="包材类")
+        section.lines.create(line_number=1, part_name="新增纸箱", category="包材", unit=self.unit.unit_name,
+                             raw_values={"units_per_box": "2", "source_inventory_material_id": str(self.inventory_material.pk)})
+        sources = self.client.get(self.url + "sources/").data["data"]
+        new_source, = [row for row in sources if row["bom_id"] == str(bom.pk)]
+        page = self.client.post(self.url + "prepare/", {
+            "batch_session_id": self.session, "sources": [new_source],
+        }, format="json")
+        self.assertEqual(page.status_code, 200, page.data)
+        self.assertNotEqual(page["ETag"], before)
+        appended, = page.data["data"]
+        self.assertEqual((appended["id"], appended["group_number"]), (self.group_id, group.group_number))
+        self.assertCountEqual([row["product_line_id"] for row in appended["products"]],
+                              [str(self.product_line.pk), str(second.pk)])
+        rows = {row["id"]: row for row in appended["progress"]["lines"]}
+        for row in adjusted:
+            self.assertEqual(rows.pop(row["id"]), row)
+        added, = rows.values()
+        self.assertEqual(added["source_snapshot"]["part_name_snapshot"], "新增纸箱")
+        self.assertEqual(Decimal(added["remaining_purchase_quantity"]), 3)
+        self.assertEqual(appended["batch_page"]["next_batch_number"], 2)
+        self.assertEqual(self.prepare_group(), appended["progress"]["lines"])
+        self.assertEqual(self.etag, page["ETag"])
+        saved = group.batches.get()
+        self.assertEqual((saved.pk, saved.status, saved.batch_number), (order.pk, order.status, 1))
+        saved_line = saved.lines.get()
+        self.assertEqual((saved_line.pk, saved_line.actual_purchase_quantity), (ordered.pk, 80))
+        self.assertEqual(saved.supplier_purchase_sheets.get(pk=sheet.pk).content_snapshot, sheet.content_snapshot)
+
     def test_two_existing_groups_share_one_task_entry_and_adjust_atomically(self):
         self.prepare_group()
         first_group = self.group_id
         first, = self.change("add", size="40×30×20", required_quantity=2)
         self.confirm((first, 1))
         second = self.make_product_line(self.task, line_number=2, quantity=5)
-        self.make_bom(second, empty=True)
+        second_bom, _ = self.make_bom(second, empty=True)
+        # 旧版会为同一任务的后续产品另建包材需求，保留两张历史单验证跨单调整。
+        sources = self.client.get(self.url + "sources/").data["data"]
+        revision = next(row["source_revision"] for row in sources if row["bom_id"] == str(second_bom.pk))
+        legacy = PurchaseGroup.objects.create(
+            group_number="OLD-PACK-2", purchase_scope="PACKAGING", production_task=self.task,
+            production_task_number_snapshot=self.task.task_number, sales_order_number_snapshot=self.task.order_number,
+            customer_name_snapshot=self.customer.account_name, source_revision=revision,
+            product_line_id_snapshot=second.pk, source_bom_id_snapshot=second_bom.pk, created_by_employee=self.employee,
+        )
+        legacy.bom_sources.create(product_line_id_snapshot=second.pk, bom_id_snapshot=second_bom.pk,
+                                  source_revision=revision)
         suggestions = self.client.get(self.url + "sources/").data["data"]
         page = self.client.post(self.url + "prepare/", {"batch_session_id": self.session, "sources": suggestions}, format="json")
         self.assertEqual(page.status_code, 200, page.data)
         group_ids = [g["id"] for g in page.data["data"]]
-        self.assertEqual(len(group_ids), 2)
-        second_group = next(g for g in group_ids if g != first_group)
+        second_group = str(legacy.pk)
+        self.assertCountEqual(group_ids, [first_group, second_group])
 
         def change(group_id, operation, size, etag, **fields):
             response = self.client.post(self.url + "requirements/", {

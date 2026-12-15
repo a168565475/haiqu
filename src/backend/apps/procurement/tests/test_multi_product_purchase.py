@@ -2,13 +2,16 @@ from copy import deepcopy
 from decimal import Decimal
 
 from django.contrib.auth.models import Permission
+from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from apps.boms.models import BomSectionType
+from apps.boms.models import BomSectionType, BomStatus
 from apps.inventory.models import MaterialInboundLine, PublicStockBalance, Warehouse, WarehouseZone
 from apps.material_catalog.models import MaterialCatalog
 from apps.material_catalog.snapshots import build_material_snapshot
 from apps.material_issues.catalog_requirements import catalog_requirement_rows
+from apps.production_tasks.models import ProductionTaskStatus
 from apps.reference_data.models import ProductionUnit
 
 from ..models import PurchaseGroup, PurchaseOrder, PurchaseScope, SupplierPurchaseSheet
@@ -91,27 +94,179 @@ class MultiProductPurchaseTests(MultiProductPurchaseFixture, APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         return {row["id"]: row for row in response.data["data"]["production_tasks"]}
 
+    def select_products(self, **selection):
+        response = self.client.post("/api/v1/purchase-groups/",
+            {"production_task_id": str(self.task.pk), **selection}, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        return response.data["data"]
+
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=False)
+    def test_pending_task_can_purchase_verified_colors_before_scheduling(self):
+        self.task.status = ProductionTaskStatus.PENDING_VALIDATION
+        self.task.save(update_fields=["status"])
+        option = self.source_task_options()[str(self.task.pk)]
+        self.assertTrue(option["can_create"])
+        self.assertEqual(option["source_status_display"], "可采购")
+        self.create_group()
+        draft = self.batch("2000", confirm=False)
+        self.assertEqual(draft["status"], "DRAFT")
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.status, ProductionTaskStatus.PENDING_VALIDATION)
+        self.assertFalse(self.task.production_schedules.exists())
+
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=False)
+    def test_before_scheduling_only_verified_products_can_be_purchased(self):
+        self.task.status = ProductionTaskStatus.PENDING_VALIDATION
+        self.task.save(update_fields=["status"])
+        self.make_bom(self.blue, version=2, status=BomStatus.PENDING_CONFIRMATION,
+                      section_type=BomSectionType.ACCESSORY, budget_quantity="400")
+        self.assertTrue(self.source_task_options()[str(self.task.pk)]["can_create"])
+        options = self.get_source(self.task).data["data"]["bom_options"]
+        red, blue = options
+        self.assertTrue(red["can_create"])
+        self.assertFalse(blue["can_create"])
+        self.assertIn("BOM_NOT_VERIFIED", [reason["code"] for reason in blue["blockers"]])
+        response = self.client.post("/api/v1/purchase-groups/", {
+            "production_task_id": str(self.task.pk), "bom_id": red["bom_id"], "source_revision": red["source_revision"],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        group = response.data["data"]
+        self.group_id = group["id"]
+        self.line_id = group["progress"]["lines"][0]["id"]
+        self.batch("100", confirm=False)
+        self.red_bom.status = BomStatus.PENDING_CONFIRMATION
+        self.red_bom.save(update_fields=["status"])
+        blocked = self.client.post(f"/api/v1/purchase-groups/{self.group_id}/batches/", self.batch_payload(),
+                                   format="json", HTTP_IF_MATCH=self.detail()["ETag"])
+        self.assertEqual(blocked.status_code, 409, blocked.data)
+        self.assertIn("最新 BOM", str(blocked.data))
+        self.assertEqual(PurchaseOrder.objects.filter(production_task=self.task).count(), 1)
+
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=False)
+    def test_pending_task_after_append_checks_all_products_of_purchased_material_only(self):
+        self.task.status = ProductionTaskStatus.PENDING_VALIDATION
+        self.task.save(update_fields=["status"])
+        self.add_fabrics([("红", "R1"), ("蓝", "B1")])
+        red, blue = self.payload()["sources"]
+        self.group_id = self.select_products(**red)["id"]
+        self.red_bom.status = BomStatus.PENDING_CONFIRMATION
+        self.red_bom.save(update_fields=["status"])
+        rows = self.select_products(**blue)["progress"]["lines"]
+        self.line_id = next(row["id"] for row in rows if len(row["source_snapshot"]["source_contributions"]) == 2)
+        blocked = self.client.post(f"/api/v1/purchase-groups/{self.group_id}/batches/", self.batch_payload(),
+            format="json", HTTP_IF_MATCH=self.detail()["ETag"])
+        self.assertEqual(blocked.status_code, 409, blocked.data)
+        self.assertIn("最新 BOM", str(blocked.data))
+        self.line_id = next(row["id"] for row in rows if row["product_line_id_snapshot"] == str(self.blue.pk))
+        self.batch("100", confirm=False)
+
     def test_creation_options_count_only_products_without_standard_demand(self):
         task_id = str(self.task.pk)
+        fabric = self.add_fabrics([("红", "R1"), ("蓝", "B1")])
         PurchaseGroup.objects.create(group_number="PACK-OPTIONS", production_task=self.task,
             purchase_scope=PurchaseScope.PACKAGING, product_line_id_snapshot=self.blue.pk,
             source_bom_id_snapshot=self.blue_bom.pk)
-        sources = self.payload()["sources"]
+        red, blue = self.payload()["sources"]
         self.assertEqual(self.source_task_options()[task_id]["remaining_product_count"], 2)
-        for index, source in enumerate(sources):
-            response = self.client.post("/api/v1/purchase-groups/",
-                {"production_task_id": task_id, **source}, format="json")
-            self.assertEqual(response.status_code, 201, response.data)
-            options = self.source_task_options()
-            if index == 0:
-                self.assertTrue(options[task_id]["can_create"])
-                self.assertEqual(options[task_id]["remaining_product_count"], 1)
-            else:
-                self.assertFalse(options[task_id]["can_create"])
-                self.assertEqual(options[task_id]["remaining_product_count"], 0)
-            self.assertIn(response.data["data"]["id"], [
-                item["id"] for item in options[task_id]["unstarted_purchase_groups"]
-            ])
+        first = self.select_products(**red)
+        expected = [{"id": first["id"], "group_number": first["group_number"]}]
+        option = self.source_task_options()[task_id]
+        self.assertTrue(option["can_create"])
+        self.assertEqual(option["remaining_product_count"], 1)
+        self.assertEqual(option["unstarted_purchase_groups"], expected)
+        combined = self.select_products(**blue)
+        self.assertEqual(combined["id"], first["id"])
+        self.assertEqual(combined["group_number"], first["group_number"])
+        self.assertCountEqual([row["color_name"] for row in combined["products"]], ["红", "蓝"])
+        self.assertEqual(combined["progress"]["line_count"], 3)
+        self.assertCountEqual([
+            (row["source_snapshot"]["material_selection_snapshot"]["color_code"], Decimal(row["required_quantity"]))
+            for row in combined["progress"]["lines"] if row["source_snapshot"]["material_catalog_id"] == str(fabric.pk)
+        ], [("R1", 400), ("B1", 100)])
+        option = self.source_task_options()[task_id]
+        self.assertFalse(option["can_create"])
+        self.assertEqual(option["remaining_product_count"], 0)
+        self.assertEqual(option["unstarted_purchase_groups"], expected)
+        self.assertEqual(PurchaseGroup.objects.filter(production_task=self.task, purchase_scope=PurchaseScope.STANDARD).count(), 1)
+
+    def test_append_product_after_confirmed_batch_preserves_original_purchase_and_progress(self):
+        red, blue = self.payload()["sources"]
+        first = self.select_products(**red)
+        self.group_id = first["id"]
+        self.line_id = first["progress"]["lines"][0]["id"]
+        order = self.batch("1000")
+        task_id = str(self.task.pk)
+        option = self.source_task_options()[task_id]
+        self.assertTrue(option["can_create"])
+        self.assertEqual(option["remaining_product_count"], 1)
+        self.assertTrue(self.get_source(self.task, self.blue_bom).data["data"]["can_create"])
+
+        combined = self.select_products(**blue)
+        self.assertEqual(combined["id"], first["id"])
+        self.assertEqual(combined["group_number"], first["group_number"])
+        self.assertNotIn(task_id, self.source_task_options())
+        retry = self.select_products(**blue)
+        self.assertEqual(retry["id"], first["id"])
+        self.assertEqual(retry["progress"], combined["progress"])
+        self.assertEqual(PurchaseGroup.objects.filter(production_task=self.task).count(), 1)
+        row, = retry["progress"]["lines"]
+        self.assertEqual(row["id"], self.line_id)
+        self.assertEqual(row["compatibility_issues"], [])
+        self.assertEqual(tuple(Decimal(row[key]) for key in (
+            "required_quantity", "purchased_quantity", "planned_purchase_quantity", "remaining_purchase_quantity",
+        )), (2000, 1000, 1000, 1000))
+        self.assertCountEqual([(r["bom_id"], Decimal(r["required_quantity"]))
+                               for r in row["source_snapshot"]["source_contributions"]],
+                              [(str(self.red_bom.pk), 1600), (str(self.blue_bom.pk), 400)])
+
+        saved = PurchaseOrder.objects.get(pk=order["id"])
+        self.assertEqual(str(saved.purchase_group_id), self.group_id)
+        self.assertEqual((saved.order_number, saved.total_amount), (order["order_number"], 2000))
+        line = saved.lines.get()
+        self.assertEqual((str(line.pk), str(line.purchase_group_line_id)), (order["lines"][0]["id"], self.line_id))
+        self.assertEqual((line.bom_id, line.required_quantity, line.actual_purchase_quantity, line.amount),
+                         (self.red_bom.pk, 1600, 1000, 2000))
+        self.batch("1000")
+        final, = self.detail().data["data"]["progress"]["lines"]
+        self.assertEqual((Decimal(final["purchased_quantity"]), Decimal(final["remaining_purchase_quantity"])), (2000, 0))
+
+    def test_three_then_two_products_keep_one_demand_with_receipts_and_no_double_count(self):
+        sources = self.payload()["sources"]
+        for index in range(3, 6):
+            product = self.make_product_line(self.task, line_number=index)
+            bom, _ = self.make_bom(product, section_type=BomSectionType.ACCESSORY, budget_quantity="100",
+                part_name=self.hardware.name, material_catalog=self.hardware,
+                material_selection_snapshot=self.red_screw.material_selection_snapshot)
+            source = self.get_source(self.task, bom).data["data"]
+            sources.append({"bom_id": str(bom.pk), "source_revision": source["source_revision"]})
+        first = self.select_products(sources=sources[:3])
+        self.group_id = first["id"]
+        self.line_id = first["progress"]["lines"][0]["id"]
+        self.receive(self.batch("1000"), "1000")
+        self.assertEqual(self.source_task_options()[str(self.task.pk)]["remaining_product_count"], 2)
+        before = self.detail()
+        stale = self.client.post("/api/v1/purchase-groups/", {
+            "production_task_id": str(self.task.pk),
+            "sources": [sources[3], {**sources[4], "source_revision": "0" * 64}],
+        }, format="json")
+        self.assertEqual(stale.status_code, 409, stale.data)
+        self.assertEqual(self.detail()["ETag"], before["ETag"])
+        added = self.select_products(sources=sources[3:])
+        self.assertEqual((added["id"], added["group_number"]), (first["id"], first["group_number"]))
+        self.assertEqual(len(added["products"]), 5)
+        self.assertEqual(len(added["batches"]), 1)
+        self.assertNotIn(str(self.task.pk), self.source_task_options())
+        row, = added["progress"]["lines"]
+        self.assertEqual(len(row["source_snapshot"]["source_contributions"]), 5)
+        self.assertEqual(tuple(Decimal(row[key]) for key in ("required_quantity", "purchased_quantity",
+            "accepted_quantity", "remaining_purchase_quantity")), (2300, 1000, 1000, 1300))
+        self.assertEqual(PublicStockBalance.objects.get().quantity, 1000)
+        self.assertEqual(self.select_products(sources=sources[3:]), added)
+        result = self.client.get("/api/v1/purchase-groups/", {"production_task_id": str(self.task.pk)})
+        self.assertEqual([group["id"] for group in result.data["data"]], [self.group_id])
+        old_page = self.client.post(f"/api/v1/purchase-groups/{self.group_id}/batches/", self.batch_payload(),
+            format="json", HTTP_IF_MATCH=before["ETag"])
+        self.assertEqual(old_page.status_code, 412, old_page.data)
 
     def test_combined_demand_is_available_for_filling_until_a_batch_is_saved(self):
         group = self.create_group()
@@ -120,11 +275,29 @@ class MultiProductPurchaseTests(MultiProductPurchaseFixture, APITestCase):
         self.assertFalse(row["can_create"])
         self.assertEqual(row["remaining_product_count"], 0)
         self.assertEqual(row["unstarted_purchase_groups"], [{"id": group["id"], "group_number": group["group_number"]}])
-        self.batch(confirm=False)
+        draft = self.batch(confirm=False)
         self.assertNotIn(task_id, self.source_task_options())
         third = self.make_product_line(self.task, line_number=3)
-        self.make_bom(third, section_type=BomSectionType.ACCESSORY, budget_quantity="10")
+        third_bom, _ = self.make_bom(third, section_type=BomSectionType.ACCESSORY, budget_quantity="10",
+            part_name=self.hardware.name, material_catalog=self.hardware,
+            material_selection_snapshot=self.red_screw.material_selection_snapshot)
         self.assertEqual(self.source_task_options()[task_id]["remaining_product_count"], 1)
+        third_source = self.get_source(self.task, third_bom).data["data"]
+        self.assertTrue(third_source["can_create"])
+        # 再选已加入的红色和新产品，只增加新产品用量。
+        red = self.payload()["sources"][0]
+        extra = {"bom_id": str(third_bom.pk), "source_revision": third_source["source_revision"]}
+        updated = self.select_products(sources=[red, extra])
+        self.assertEqual((updated["id"], updated["group_number"]), (group["id"], group["group_number"]))
+        self.assertCountEqual([item["product_line_id"] for item in updated["products"]],
+                              [str(self.red.pk), str(self.blue.pk), str(third.pk)])
+        self.assertEqual([item["id"] for item in updated["batches"]], [draft["id"]])
+        merged, = updated["progress"]["lines"]
+        self.assertEqual(merged["id"], self.line_id)
+        self.assertEqual(tuple(Decimal(merged[key]) for key in (
+            "required_quantity", "planned_purchase_quantity", "remaining_purchase_quantity",
+        )), (2010, 120, 1890))
+        self.assertNotIn(task_id, self.source_task_options())
 
     def test_select_two_products_combines_screws_but_preserves_material_colors_and_contributions(self):
         fabric = self.add_fabrics([("红", "R1"), ("蓝", "B1")])
@@ -204,14 +377,16 @@ class MultiProductPurchaseTests(MultiProductPurchaseFixture, APITestCase):
 
     def test_existing_single_product_demands_carry_their_batches_into_combined_remaining(self):
         payload = self.payload()
-        previous = []
-        for source in payload["sources"]:
-            created = self.client.post("/api/v1/purchase-groups/",
-                {"production_task_id": payload["production_task_id"], **source}, format="json")
-            self.assertEqual(created.status_code, 201, created.data)
-            group = created.data["data"]
-            previous.append((group["id"], group["progress"]["lines"][0]["id"]))
-        self.group_id, self.line_id = previous[0]
+        # 构造旧版同一任务下两份独立需求，避免第二次选料自动追加至第一份。
+        red, blue = payload["sources"]
+        first = self.select_products(**red)
+        first_group = PurchaseGroup.objects.filter(pk=first["id"])
+        first_group.update(archived_at=timezone.now())
+        second = self.select_products(**blue)
+        first_group.update(archived_at=None)
+        self.assertNotEqual(first["id"], second["id"])
+        self.group_id = first["id"]
+        self.line_id = first["progress"]["lines"][0]["id"]
         draft = self.batch("1000", confirm=False)
         # 兼容更新前仅在总单表头记录来源的采购需求。
         PurchaseGroup.objects.get(pk=self.group_id).bom_sources.all().delete()
@@ -226,7 +401,7 @@ class MultiProductPurchaseTests(MultiProductPurchaseFixture, APITestCase):
         row, = group["progress"]["lines"]
         self.assertEqual(tuple(Decimal(row[key]) for key in ("required_quantity", "planned_purchase_quantity", "remaining_purchase_quantity")),
             (2000, 1000, 1000))
-        self.assertEqual(str(PurchaseOrder.objects.get(pk=draft["id"]).purchase_group_id), previous[0][0])
+        self.assertEqual(str(PurchaseOrder.objects.get(pk=draft["id"]).purchase_group_id), first["id"])
         blocked = self.client.post(f"/api/v1/purchase-groups/{self.group_id}/batches/", self.batch_payload("1"),
             format="json", HTTP_IF_MATCH=self.detail()["ETag"])
         self.assertEqual(blocked.status_code, 409, blocked.data)

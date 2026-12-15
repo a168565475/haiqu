@@ -24,7 +24,7 @@ from ..packaging_purchase import (
 )
 from ..purchase_scope import PACKAGING_PERMISSION
 from ..selectors import production_tasks_with_purchase_sources
-from ..services import PURCHASABLE_TASK_STATUSES, evaluate_purchase_source
+from ..services import evaluate_purchase_source, purchasable_task_statuses
 from .group_serializers import PurchaseGroupSerializer
 from .group_views import PurchaseGroupRecordViewSet
 from .packaging_serializers import (
@@ -126,7 +126,7 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
     def sources(self, request):
         candidates = Bom.objects.filter(archived_at__isnull=True, status=BomStatus.VERIFIED).order_by().values("production_task_id")
         tasks = production_tasks_with_purchase_sources(
-            self._tasks().filter(status__in=PURCHASABLE_TASK_STATUSES, pk__in=candidates).order_by("-updated_at", "pk"),
+            self._tasks().filter(status__in=purchasable_task_statuses(), pk__in=candidates).order_by("-updated_at", "pk"),
         )
         rows = []
         unavailable = []
@@ -166,7 +166,7 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
         ]
         started = PurchaseGroup.objects.filter(
             Exists(PurchaseOrder.objects.filter(purchase_group_id=OuterRef("pk"), archived_at__isnull=True)),
-            production_task_id__in=self._task_ids(), production_task__status__in=PURCHASABLE_TASK_STATUSES,
+            production_task_id__in=self._task_ids(), production_task__status__in=purchasable_task_statuses(),
             purchase_scope=self.purchase_scope, archived_at__isnull=True, manual_completed_at__isnull=True,
             combined_into_sources__isnull=True, compatibility_issues=[],
         )

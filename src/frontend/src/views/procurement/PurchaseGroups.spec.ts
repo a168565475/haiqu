@@ -501,6 +501,70 @@ describe('同一生产任务合并采购', () => {
     expect(info).toHaveBeenCalledWith(expect.stringContaining(group.group_number))
     expect(groupsApi.createPurchaseGroup).toHaveBeenCalledTimes(1)
   })
+  function appendedGroup(id: string): PurchaseGroup {
+    const group = groupFixture()
+    group.id = id
+    group.product_line_id_snapshot = null
+    group.source_bom_id_snapshot = null
+    group.progress.lines.forEach((line, index) => {
+      line.source_snapshot.source_contributions = ['b2', `b${index}`].map(bom_id => ({
+        bom_id, bom_line_id: line.id, product_line_id: bom_id.replace('b', 'p'), product_name: '样椅',
+        product_color: '', required_quantity: '1', source_unit_text: '个',
+      }))
+    })
+    return group
+  }
+  it('追加到已有批次的采购需求成功后直接打开该需求填写页', async () => {
+    const vm = await openProducts()
+    const group = appendedGroup('existing-group')
+    group.products = ['p0', 'p1', 'p2'].map(product_line_id => ({ ...group.product!, product_line_id }))
+    group.batches = completableGroup().batches
+    vi.mocked(groupsApi.createPurchaseGroup).mockResolvedValueOnce({ data: group, etag: 'v2' })
+    const info = vi.spyOn(ElMessage, 'success')
+    await vm.goToDetails()
+    expect(info).toHaveBeenCalledWith(`已并入采购需求 ${group.group_number}，共 3 个产品。`)
+    expect(groupsApi.fetchPurchaseGroups).not.toHaveBeenCalled()
+    expect(state.push).toHaveBeenCalledExactlyOnceWith({ name: 'purchase-batch-create', params: { groupId: group.id } })
+  })
+  it.each([false, true])('追加产品后响应中断，按本次 BOM 找回唯一需求，已有批次 %s', async hasBatch => {
+    const vm = await openProducts()
+    const group = appendedGroup('existing-group')
+    if (hasBatch) group.batches = completableGroup().batches
+    vi.mocked(groupsApi.fetchPurchaseGroups).mockResolvedValueOnce({ data: [
+      { ...appendedGroup('other-task'), production_task_id: 'other' },
+      { ...appendedGroup('merged'), combined_into_group_id: group.id },
+      group,
+    ], meta: { total_pages: 1 } } as never)
+    vi.mocked(groupsApi.createPurchaseGroup).mockRejectedValueOnce(new AxiosError('超时', 'ECONNABORTED'))
+    await vm.goToDetails()
+    expect(state.push).toHaveBeenCalledExactlyOnceWith(hasBatch
+      ? { name: 'purchase-group-detail', params: { id: group.id } }
+      : { name: 'purchase-batch-create', params: { groupId: group.id } })
+    expect(groupsApi.createPurchaseGroup).toHaveBeenCalledTimes(1)
+  })
+  it('跨页存在两张覆盖所选 BOM 的需求时不猜测归属', async () => {
+    const vm = await openProducts()
+    vi.mocked(groupsApi.fetchPurchaseGroups)
+      .mockResolvedValueOnce({ data: [appendedGroup('first')], meta: { total_pages: 2 } } as never)
+      .mockResolvedValueOnce({ data: [appendedGroup('second')], meta: { total_pages: 2 } } as never)
+    vi.mocked(groupsApi.createPurchaseGroup).mockRejectedValueOnce(new AxiosError('连接中断', 'ERR_NETWORK'))
+    await vm.goToDetails()
+    expect(groupsApi.fetchPurchaseGroups).toHaveBeenLastCalledWith({ production_task_id: 'task-1', page: 2 })
+    expect(state.push).not.toHaveBeenCalled()
+    expect(vm.sourceError).toContain('SC-1')
+    expect(vm.selectedBomIds).toEqual(['b0', 'b1'])
+  })
+  it('单产品建单响应中断时不能匹配同 BOM 的旧来源版本', async () => {
+    const vm = await openProducts()
+    await wrapper!.findAll('[role="checkbox"]')[1]!.trigger('click')
+    const group = { ...groupFixture(), source_bom_id_snapshot: 'b0', source_revision: 'old' }
+    vi.mocked(groupsApi.fetchPurchaseGroups).mockResolvedValueOnce({ data: [group], meta: { total_pages: 1 } } as never)
+    vi.mocked(groupsApi.createPurchaseGroup).mockRejectedValueOnce(new AxiosError('连接中断', 'ERR_NETWORK'))
+    await vm.goToDetails()
+    expect(state.push).not.toHaveBeenCalled()
+    expect(vm.sourceError).toContain('SC-1')
+    expect(vm.selectedBomIds).toEqual(['b0'])
+  })
   it.each(['查不到', '另一任务', '不同需求', '读回失败'])('建单响应中断且%s，保留选择并提示按任务号核对', async reason => {
     const vm = await openProducts()
     const group = groupFixture()

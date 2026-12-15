@@ -5,7 +5,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
-from apps.mailer.models import OutboundMessage, Suppression
+from apps.mailer.models import Mailbox, OutboundMessage, Suppression
 from apps.organizations.models import Employee
 from apps.outreach.models import LeadCompany, LeadContact
 
@@ -73,10 +73,24 @@ class OutreachApiTests(APITestCase):
         self.assertEqual(self.client.delete(f"{BASE}/suppressions/{row.pk}/").status_code, 404)
 
     def test_outbound_messages_list(self):
-        OutboundMessage.objects.create(idempotency_key="k1", from_address="a@x.com", to_address="b@y.com",
-                                       subject="Hi", status="SENT", sent_at=timezone.now())
+        mine = Mailbox.objects.create(email_address="me@hitree.test", display_name="Me", smtp_host="mailpit",
+                                      owner_employee=self.employee)
+        other = Employee.objects.create(user=get_user_model().objects.create_user(username="other_seller"),
+                                        employee_code="OTHER_SELLER", display_name="别的业务员")
+        theirs = Mailbox.objects.create(email_address="them@hitree.test", display_name="Them", smtp_host="mailpit",
+                                        owner_employee=other)
+        OutboundMessage.objects.create(idempotency_key="k1", mailbox=mine, from_address="me@hitree.test",
+                                       to_address="b@y.com", subject="Hi", status="SENT", sent_at=timezone.now())
+        hidden = OutboundMessage.objects.create(idempotency_key="k2", mailbox=theirs, from_address="them@hitree.test",
+                                                to_address="c@y.com", subject="Hello", status="SENT", sent_at=timezone.now())
         listing = self.client.get(f"{BASE}/outbound-messages/")
+        self.assertEqual([row["to_address"] for row in listing.data["data"]], ["b@y.com"])  # 别人发的看不到
         self.assertEqual(listing.data["data"][0]["status_label"], "已发送")
+        self.assertEqual(self.client.get(f"{BASE}/outbound-messages/{hidden.pk}/").status_code, 404)
+        grant(self.user, "outreach.review_all_sequences")
+        self.user = get_user_model().objects.get(pk=self.user.pk)  # 清掉权限缓存
+        self.client.force_login(self.user)
+        self.assertEqual(len(self.client.get(f"{BASE}/outbound-messages/").data["data"]), 2)  # 管理员看全部
 
     def test_permissions_and_csrf(self):
         other = get_user_model().objects.create_user(username="outreach_viewer")

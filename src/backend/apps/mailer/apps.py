@@ -16,3 +16,7 @@ class MailerConfig(AppConfig):
             from .inbound.service import process_inbox
 
             worker.register_handler("read_inbox", process_inbox)
+        if "changyou_events" not in worker.registered_handlers():
+            from .changyou import process_events
+
+            worker.register_handler("changyou_events", process_events)

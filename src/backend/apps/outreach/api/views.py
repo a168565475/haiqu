@@ -17,13 +17,14 @@ from apps.core.api.permissions import BusinessActionPermission, HasActiveEmploye
 from apps.ai_gateway import services as ai_services
 from apps.ai_gateway.models import AIKey, AISettings, LLMCallLog
 from apps.ai_gateway.registry import get_llm_client
+from apps.mailer import changyou
 from apps.mailer import queue as send_queue
 from apps.mailer import services as mailer_services
 from apps.mailer.inbound import service as inbound_service
 from apps.mailer.credentials import CredentialError
 from apps.mailer.models import InboundCategory
 from apps.organizations.models import Employee, EmployeeStatus
-from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
+from apps.mailer.models import ChangyouSettings, Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services, visibility
 from .. import finders, generation_queue, send_stats, verification
@@ -34,6 +35,7 @@ from .. import templates as template_rules
 from ..generation import localize
 from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterStage, LetterVariant, Sequence, TemplateSet
 from .serializers import (
+    ChangyouUpdateSerializer,
     ImportBatchDetailSerializer,
     ImportBatchListSerializer,
     ImportBatchResponseSerializer,
@@ -483,6 +485,8 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
         "update_mailbox": "mailer.change_mailbox",
         "create_mailbox": "mailer.add_mailbox",
         "test_receive": "mailer.change_mailbox",
+        "update_changyou": "mailer.change_sendsettings",
+        "test_changyou": "mailer.change_sendsettings",
     }
     serializer_class = SendSettingsPageSerializer
     queryset = SendSettings.objects.none()
@@ -508,12 +512,44 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
             "queued": OutboundMessage.objects.filter(status=OutboundStatus.QUEUED).count(),
             "mailboxes": MailboxSummarySerializer(mailboxes, many=True, context={"employee": self.request.employee}).data,
             "is_admin": self._is_admin(),
+            "changyou": self._changyou() if self._is_admin() else None,
             "stats": [row for row in send_stats.daily_stats()
                       if self._is_admin() or str(row.get("mailbox_id")) in {str(m.pk) for m in mailboxes}],
         }
 
+    @staticmethod
+    def _changyou():
+        config = ChangyouSettings.load()
+        urls = changyou.callback_urls(config)
+        return {
+            "user_id": config.user_id, "key_hint": config.key_hint, "configured": config.configured,
+            "from_mailbox": config.from_mailbox, "summary": config.summary or None, "checked_at": config.checked_at,
+            "check_error": config.check_error,
+            "callback_urls": [{"kind": kind, "label": label, "url": urls[kind]} for kind, label in changyou.CALLBACK_KINDS.items()],
+        }
+
     @extend_schema(responses=SendSettingsPageResponseSerializer)
     def list(self, request):
+        config, data = self._payload()
+        return _versioned(data, config)
+
+    @extend_schema(request=ChangyouUpdateSerializer, responses=SendSettingsPageResponseSerializer)
+    @action(detail=False, methods=["patch"], url_path="changyou")
+    def update_changyou(self, request):
+        serializer = ChangyouUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            changyou.update_settings(**serializer.validated_data)
+        except CredentialError as exc:
+            raise ValidationError({"key": [f"Token Key 没法加密保存：{exc}"]}) from exc
+        config, data = self._payload()
+        return _versioned(data, config)
+
+    @extend_schema(request=None, responses=SendSettingsPageResponseSerializer)
+    @action(detail=False, methods=["post"], url_path="changyou/test")
+    def test_changyou(self, request):
+        """「测试连接」：查一次畅邮账号（余额、白名单 IP 等），结果在返回的 changyou 里。"""
+        changyou.check_account()
         config, data = self._payload()
         return _versioned(data, config)
 
@@ -554,6 +590,8 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
         allowed = serializer.validated_data
         if not allowed:
             raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        if "send_channel" in allowed and not self._is_admin():
+            raise PermissionDenied("只有管理员能改发信方式。")
         try:
             mailer_services.update_mailbox(mailbox=mailbox, data=allowed)
         except CredentialError as exc:

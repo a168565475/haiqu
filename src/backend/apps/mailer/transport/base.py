@@ -37,6 +37,7 @@ class SendResult:
     # 临时错误（网络中断、对方 4xx）可以稍后重试；永久错误（5xx、认证失败）重试也没用。
     temporary: bool = False
     error_detail: str = ""
+    provider_id: str = ""  # 交给畅邮这类代发服务时，对方返回的任务编号
 
 
 @dataclass(frozen=True)

@@ -103,6 +103,7 @@ onMounted(async () => {
             <el-table-column label="主题" min-width="260" prop="subject" show-overflow-tooltip />
             <el-table-column label="发件地址" min-width="190" prop="from_address" show-overflow-tooltip />
             <el-table-column label="状态" width="100"><template #default="{ row }"><span :class="['erp-list-tag', `erp-list-tag--${statusTone[row.status] || 'neutral'}`]">{{ row.status_label }}</span></template></el-table-column>
+            <el-table-column label="畅邮回执" min-width="130" show-overflow-tooltip><template #default="{ row }">{{ row.provider_text || '—' }}</template></el-table-column>
             <el-table-column label="计划 / 发送时间" min-width="170"><template #default="{ row }">{{ outreachDate(row.sent_at || row.scheduled_at || row.created_at) }}</template></el-table-column>
             <el-table-column label="打开" width="120">
               <template #default="{ row }">
@@ -134,6 +135,8 @@ onMounted(async () => {
               <el-descriptions-item label="收件人国家">{{ detail.recipient_country || '未知（按默认时区）' }}</el-descriptions-item>
               <el-descriptions-item label="计划时间">{{ outreachDate(detail.scheduled_at) }}</el-descriptions-item>
               <el-descriptions-item label="发送时间">{{ outreachDate(detail.sent_at) }}</el-descriptions-item>
+              <el-descriptions-item v-if="detail.channel === 'CHANGYOU'" label="畅邮回执">{{ detail.provider_text }}</el-descriptions-item>
+              <el-descriptions-item v-if="detail.channel === 'CHANGYOU'" label="畅邮任务编号">{{ detail.provider_id || '—' }}</el-descriptions-item>
               <el-descriptions-item v-if="detail.error_text" label="原因" :span="2">{{ detail.error_text }}</el-descriptions-item>
             </el-descriptions>
             <h3 class="section-title">正文</h3>

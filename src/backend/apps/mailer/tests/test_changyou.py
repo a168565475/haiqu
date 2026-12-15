@@ -127,7 +127,7 @@ class ChangyouApiTests(TestCase):
     credentials = changyou.Credentials("ec_test", "secret")
 
     def test_posts_multipart_and_reads_data(self):
-        with patch("urllib.request.urlopen", return_value=FakeResponse(b'{"errorCode":0,"errorMsg":"success","data":{"sender_id":"S1"}}')) as urlopen:
+        with patch("apps.mailer.changyou._urlopen", return_value=FakeResponse(b'{"errorCode":0,"errorMsg":"success","data":{"sender_id":"S1"}}')) as urlopen:
             data = changyou.ChangyouApi().call("api/waibu/mail/send", self.credentials, {"to": "a@b.com"})
         self.assertEqual(data, {"sender_id": "S1"})
         request = urlopen.call_args[0][0]
@@ -138,14 +138,14 @@ class ChangyouApiTests(TestCase):
 
     def test_account_not_found_is_permanent(self):
         error = urllib.error.HTTPError("https://api.cy-email.com/", 404, "Not Found", {}, BytesIO(b'{"errorCode":98,"errorMsg":"Account not found"}'))
-        with patch("urllib.request.urlopen", side_effect=error):
+        with patch("apps.mailer.changyou._urlopen", side_effect=error):
             with self.assertRaises(changyou.ChangyouError) as caught:
                 changyou.ChangyouApi().call("api/waibu/account/summary", self.credentials, {})
         self.assertEqual((caught.exception.code, caught.exception.temporary), ("CHANGYOU_98", False))
         self.assertIn("Account not found", str(caught.exception))
 
     def test_network_error_is_temporary(self):
-        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timed out")):
+        with patch("apps.mailer.changyou._urlopen", side_effect=urllib.error.URLError("timed out")):
             with self.assertRaises(changyou.ChangyouError) as caught:
                 changyou.ChangyouApi().call("api/waibu/account/summary", self.credentials, {})
         self.assertEqual((caught.exception.code, caught.exception.temporary), ("CHANGYOU_NETWORK", True))

@@ -171,20 +171,22 @@ class SendPagesApiTests(APITestCase):
         url = f"{BASE}/send-settings/settings/"
         bad = self.client.patch(url, {"window_start_hour": 18}, format="json", HTTP_IF_MATCH=etag, **self.headers)
         self.assertEqual(bad.status_code, 400)
-        self.assertEqual(self.client.patch(url, {"daily_limit": 9999}, format="json", HTTP_IF_MATCH=etag, **self.headers).status_code, 400)
-        ok = self.client.patch(url, {"daily_limit": 300}, format="json", HTTP_IF_MATCH=etag, **self.headers)
+        self.assertEqual(self.client.patch(url, {"daily_limit": 0}, format="json", HTTP_IF_MATCH=etag, **self.headers).status_code, 400)
+        # 上限不封顶：管理员可以设得比原来的 5000 / 500 更高
+        ok = self.client.patch(url, {"daily_limit": 20000, "mailbox_daily_cap": 3000}, format="json", HTTP_IF_MATCH=etag,
+                               **self.headers)
         self.assertEqual(ok.status_code, 200, ok.data)
-        self.assertEqual(ok.data["data"]["today"]["limit"], 300)
+        self.assertEqual((ok.data["data"]["today"]["limit"], ok.data["data"]["settings"]["mailbox_daily_cap"]), (20000, 3000))
         stale = self.client.patch(url, {"daily_limit": 100}, format="json", HTTP_IF_MATCH=etag, **self.headers)
         self.assertEqual(stale.status_code, 412)
 
         mailbox = ok.data["data"]["mailboxes"][0]
         murl = f"{BASE}/send-settings/mailboxes/{mailbox['id']}/"
-        response = self.client.patch(murl, {"is_active": False, "daily_limit": 10}, format="json",
+        response = self.client.patch(murl, {"is_active": False, "daily_limit": 2000}, format="json",
                                      HTTP_IF_MATCH=mailbox["version"], **self.headers)
         self.assertEqual(response.status_code, 200, response.data)
         self.mailbox.refresh_from_db()
-        self.assertEqual((self.mailbox.is_active, self.mailbox.daily_limit), (False, 10))
+        self.assertEqual((self.mailbox.is_active, self.mailbox.daily_limit), (False, 2000))
         self.assertEqual(self.client.patch(murl, {"is_active": True}, format="json", HTTP_IF_MATCH=mailbox["version"],
                                            **self.headers).status_code, 412)
 

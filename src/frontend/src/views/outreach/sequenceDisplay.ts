@@ -49,6 +49,12 @@ export const valueLabels: Record<string, string> = {
   custom_paragraph: '定制段落',
 }
 
+/** 以前存下来的提醒开头是英文字段名（buyer_need …），显示时换成中文。 */
+export function issueText(line: string): string {
+  const match = /^(brand|product_category|buyer_need|custom_paragraph) /.exec(line)
+  return match ? `「${valueLabels[match[1]]}」${line.slice(match[0].length)}` : line
+}
+
 export const valueLimits: Record<string, number> = {
   brand: 60,
   product_category: 80,

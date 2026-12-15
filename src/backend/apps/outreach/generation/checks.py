@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from .evidence import EvidenceItem
 
 LIMITS = {"brand": 60, "product_category": 80, "buyer_need": 120, "custom_paragraph": 600}
+LABELS = {"brand": "对方品牌", "product_category": "对方在卖的品类", "buyer_need": "对方的需求", "custom_paragraph": "定制段落"}
 STOPWORDS = {
     "and", "the", "for", "with", "from", "that", "this", "your", "their", "into", "other", "products", "product",
     "range", "items", "outdoor", "furniture", "garden", "sets", "home", "living", "style", "high", "quality",
@@ -69,26 +70,27 @@ def check_fill(raw: dict, evidence_items: list[EvidenceItem], *, company_name: s
     needs_attention = False
     for name in ("brand", "product_category", "buyer_need", "custom_paragraph"):
         entry = raw.get(name) or {}
+        label = f"「{LABELS[name]}」"
         value = _clean(entry.get("value", ""))
         cited = [ref for ref in entry.get("evidence_ids", []) if ref in evidence]
         unknown = [ref for ref in entry.get("evidence_ids", []) if ref not in evidence]
         if unknown and value:
-            issues.append(f"{name} 引用了不存在的证据 {', '.join(unknown)}，已忽略这些引用。")
+            issues.append(f"{label}引用了不存在的证据 {', '.join(unknown)}，已忽略这些引用。")
         if len(value) > LIMITS[name]:
-            issues.append(f"{name} 太长（{len(value)} 字符），已去掉。")
+            issues.append(f"{label}太长（{len(value)} 字符），已去掉。")
             needs_attention = needs_attention or name == "custom_paragraph"
             value = ""
         reasons = banned_reasons(value)
         if value and reasons:
-            issues.append(f"{name} 被拦下（{'、'.join(reasons)}）：{value}")
+            issues.append(f"{label}被拦下（{'、'.join(reasons)}）：{value}")
             needs_attention = True
             value = ""
         if value and name != "brand" and not cited:
-            issues.append(f"{name} 没有引用证据，已去掉：{value}")
+            issues.append(f"{label}没有引用证据，已去掉：{value}")
             needs_attention = needs_attention or name == "custom_paragraph"
             value = ""
         if value and name in ("product_category", "buyer_need") and not grounded(value, cited, evidence):
-            issues.append(f"{name} 在引用的证据里找不到依据，已去掉：{value}")
+            issues.append(f"{label}在引用的证据里找不到依据，已去掉：{value}")
             value = ""
         if value and "\n" in (entry.get("value") or "") and name != "custom_paragraph":
             value = value.splitlines()[0]

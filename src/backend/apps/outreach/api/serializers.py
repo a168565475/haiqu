@@ -133,15 +133,22 @@ class SuppressionCreateSerializer(serializers.Serializer):
     detail = serializers.CharField(max_length=500, required=False, allow_blank=True)
 
 
+OUTBOUND_ERROR_TEXT = {"SEQUENCE_STOPPED": "开发信已停止，后面的信不再发送。"}
+
+
 class OutboundMessageSerializer(serializers.ModelSerializer):
     status_label = serializers.CharField(source="get_status_display", read_only=True)
+    error_text = serializers.SerializerMethodField()
 
     class Meta:
         model = OutboundMessage
         fields = [
             "id", "from_address", "to_address", "subject", "status", "status_label",
-            "scheduled_at", "sent_at", "error_code", "created_at", "open_tracked", "opened_at", "open_count",
+            "scheduled_at", "sent_at", "error_code", "error_text", "created_at", "open_tracked", "opened_at", "open_count",
         ]
+
+    def get_error_text(self, obj):
+        return obj.error_detail or OUTBOUND_ERROR_TEXT.get(obj.error_code, obj.error_code)
 
 
 class OutboundMessageDetailSerializer(OutboundMessageSerializer):

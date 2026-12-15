@@ -35,7 +35,8 @@ class CheckTests(SimpleTestCase):
     def test_ungrounded_product_switches_to_exploratory(self):
         result = check_fill(fill(product="rattan sun loungers"), self.items, company_name="Nordic Patio AB")
         self.assertEqual((result.variant, result.values["product_category"], result.values["buyer_need"]), ("EXPLORATORY", "", ""))
-        self.assertTrue(any("找不到依据" in issue for issue in result.issues))
+        self.assertIn("「对方在卖的品类」在引用的证据里找不到依据，已去掉：rattan sun loungers", result.issues)
+        self.assertFalse(any("product_category" in issue or "buyer_need" in issue for issue in result.issues))
 
     def test_missing_or_fake_evidence_ids(self):
         result = check_fill(fill(refs=("E9",)), self.items, company_name="Nordic Patio AB")

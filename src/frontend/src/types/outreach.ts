@@ -149,6 +149,7 @@ export interface OutboundMessage {
   scheduled_at: string | null
   sent_at: string | null
   error_code: string
+  error_text: string
   created_at: string
   open_tracked: boolean
   opened_at: string | null

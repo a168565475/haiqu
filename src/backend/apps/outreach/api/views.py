@@ -465,7 +465,8 @@ class OutboundMessageViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, v
 
     def get_queryset(self):
         query = self.request.query_params
-        return selectors.outbound_messages(keyword=query.get("q", ""), status=query.get("status", ""))
+        return visibility.outbound_messages(
+            selectors.outbound_messages(keyword=query.get("q", ""), status=query.get("status", "")), self.request)
 
     @action(detail=False, methods=["get"])
     def options(self, request):

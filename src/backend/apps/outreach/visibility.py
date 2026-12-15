@@ -1,6 +1,6 @@
-"""谁能看哪些线索公司和搜索：有「查看和审核全部开发信」权限的人（管理员）看全部；其他人只看归自己的。
+"""谁能看哪些线索公司、搜索和发送记录：有「查看和审核全部开发信」权限的人（管理员）看全部；其他人只看归自己的。
 
-开发信、收到的邮件、发件邮箱、工作台本来就按这条规则分开，这里补上线索公司、搜索记录和导入批次。
+开发信、收到的邮件、发件邮箱、工作台本来就按这条规则分开，这里补上线索公司、搜索记录、导入批次和发送记录。
 """
 from django.db.models import Q
 
@@ -38,3 +38,10 @@ def visible_company_ids(request, ids) -> set:
     if not ids:
         return set()
     return set(companies(LeadCompany.objects.filter(pk__in=ids), request).values_list("pk", flat=True))
+
+
+def outbound_messages(queryset, request):
+    """发送记录：自己邮箱发出的，或自己开发信里的那几封（换过邮箱也算）；管发信设置的人也看全部。"""
+    if sees_all(request.user) or request.user.has_perm("mailer.change_sendsettings"):
+        return queryset
+    return queryset.filter(Q(mailbox__owner_employee=request.employee) | Q(draft__sequence__owner_employee=request.employee))

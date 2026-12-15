@@ -7,7 +7,7 @@ import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 import { editSequenceLetter, fetchSequence, outreachDate, outreachErrorMessage, sequenceAction, updateSequenceValues } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
 import type { LetterVariant, SequenceDetail, SequenceValueName } from '@/types/outreach'
-import { markSentences, sequenceStatusType, valueLabels, valueLimits } from './sequenceDisplay'
+import { issueText, markSentences, sequenceStatusType, valueLabels, valueLimits } from './sequenceDisplay'
 import InboundHistory from './InboundHistory.vue'
 
 const route = useRoute()
@@ -224,7 +224,7 @@ onMounted(() => { if (canView.value) void load() })
               <el-tag v-if="generation.needs_attention" size="small" type="warning" effect="light">需要特别留意</el-tag>
             </h2>
             <ul v-if="generation.issues.length || generation.warnings.length" class="issues">
-              <li v-for="line in generation.issues" :key="`i${line}`" class="warning">{{ line }}</li>
+              <li v-for="line in generation.issues" :key="`i${line}`" class="warning">{{ issueText(line) }}</li>
               <li v-for="line in generation.warnings" :key="`w${line}`" class="info">{{ line }}</li>
             </ul>
 

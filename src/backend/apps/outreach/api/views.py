@@ -477,6 +477,10 @@ class OutboundMessageViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, v
         return Response({"data": {"statuses": choices(OutboundStatus)}})
 
 
+class MailboxTestSendSerializer(serializers.Serializer):
+    to = serializers.EmailField(max_length=254)
+
+
 class SendSettingsViewSet(viewsets.GenericViewSet):
     """发信设置：全系统每日上限、发送时间、间隔；今日用量；各发件地址的启用和上限。"""
 
@@ -487,6 +491,7 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
         "update_mailbox": "mailer.change_mailbox",
         "create_mailbox": "mailer.add_mailbox",
         "test_receive": "mailer.change_mailbox",
+        "test_send": "mailer.change_mailbox",
         "update_changyou": "mailer.change_sendsettings",
         "test_changyou": "mailer.change_sendsettings",
     }
@@ -617,6 +622,18 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
             message = f"连接成功，读到 {result.new_messages} 封新邮件。" if result.new_messages else "连接成功，没有新邮件。"
         return Response({"ok": not result.error_code, "error_code": result.error_code, "message": message[:500],
                          "new_messages": result.new_messages})
+
+    @extend_schema(request=MailboxTestSendSerializer)
+    @action(detail=False, methods=["post"], url_path=r"mailboxes/(?P<mailbox_id>[0-9a-fA-F-]{36})/test-send")
+    def test_send(self, request, mailbox_id=None):
+        """「测试发信」：按这个邮箱现在的发信方式（畅邮 / 邮箱直发）发一封测试信给填的地址。"""
+        mailbox = self._mailboxes().filter(pk=mailbox_id).first()
+        if mailbox is None:
+            raise NotFound()
+        serializer = MailboxTestSendSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        ok, message = send_queue.send_test(mailbox, serializer.validated_data["to"])
+        return Response({"ok": ok, "message": message[:500]})
 
 
 class AISettingsViewSet(viewsets.GenericViewSet):

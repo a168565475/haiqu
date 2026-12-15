@@ -12,6 +12,7 @@ import type {
   InboundMailDetail,
   InboundSummary,
   MailboxReceiveTest,
+  MailboxSendTest,
   SendingMailboxCreate,
   SendingMailboxInput,
   LeadCompany,
@@ -205,6 +206,12 @@ export async function updateChangyou(payload: ChangyouInput): Promise<Versioned<
 
 export async function testChangyou(): Promise<Versioned<SendSettingsPage>> {
   return versioned(await apiClient.post<ApiDataResponse<SendSettingsPage>>(`${base}/send-settings/changyou/test/`, {}, { timeout: 60000 }))
+}
+
+export async function testMailboxSend(id: string, to: string): Promise<MailboxSendTest> {
+  const response = await apiClient.post<MailboxSendTest>(
+    `${base}/send-settings/mailboxes/${encodeURIComponent(id)}/test-send/`, { to }, { timeout: 60000 })
+  return response.data
 }
 
 export async function testMailboxReceive(id: string): Promise<MailboxReceiveTest> {

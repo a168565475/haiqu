@@ -267,6 +267,11 @@ export interface SendingMailboxInput {
   resume?: boolean
 }
 
+export interface MailboxSendTest {
+  ok: boolean
+  message: string
+}
+
 export interface MailboxReceiveTest {
   ok: boolean
   error_code: string

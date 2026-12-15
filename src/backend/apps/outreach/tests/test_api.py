@@ -1,4 +1,6 @@
 from decimal import Decimal
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import override_settings
@@ -266,6 +268,22 @@ class SendPagesApiTests(APITestCase):
         self.assertEqual(client.patch(f"{url}mailboxes/{own.pk}/", {"send_channel": "CHANGYOU"}, format="json",
                                       HTTP_IF_MATCH=data["mailboxes"][0]["version"]).status_code, 403)
         self.assertEqual(client.patch(f"{url}changyou/", {"user_id": "x"}, format="json").status_code, 403)
+
+    def test_mailbox_test_send(self):
+        url = f"{BASE}/send-settings/mailboxes/{self.mailbox.pk}/test-send/"
+        with patch("apps.mailer.queue.send_test", return_value=(True, "已用邮箱直发发出，请到 me@example.com 查收。")) as sent:
+            response = self.client.post(url, {"to": "me@example.com"}, format="json", **self.headers)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data, {"ok": True, "message": "已用邮箱直发发出，请到 me@example.com 查收。"})
+        self.assertEqual((sent.call_args[0][0], sent.call_args[0][1]), (self.mailbox, "me@example.com"))
+        self.assertEqual(self.client.post(url, {"to": "not-an-email"}, format="json", **self.headers).status_code, 400)
+
+        other = get_user_model().objects.create_user(username="send_test_viewer")
+        Employee.objects.create(user=other, employee_code="SEND_TEST_VIEWER", display_name="只读")
+        grant(other, "mailer.view_sendsettings")
+        client = APIClient()
+        client.force_login(other)
+        self.assertEqual(client.post(url, {"to": "me@example.com"}, format="json").status_code, 403)
 
     def test_view_only_user_cannot_change(self):
         other = get_user_model().objects.create_user(username="send_viewer")

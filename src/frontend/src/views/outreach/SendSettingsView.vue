@@ -4,9 +4,9 @@ import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
-import { createSendingMailbox, fetchSendSettings, outreachDate, outreachErrorMessage, testMailboxReceive, updateSendSettings, updateSendingMailbox } from '@/api/outreach'
+import { createSendingMailbox, fetchSendSettings, outreachDate, outreachErrorMessage, testChangyou, testMailboxReceive, updateChangyou, updateSendSettings, updateSendingMailbox } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
-import type { MailboxReceiveTest, MailSecurity, SendingMailbox, SendingMailboxCreate, SendingMailboxInput, SendSettingsPage } from '@/types/outreach'
+import type { ChangyouInput, MailboxReceiveTest, MailSecurity, SendChannel, SendingMailbox, SendingMailboxCreate, SendingMailboxInput, SendSettingsPage } from '@/types/outreach'
 
 const authStore = useAuthStore()
 const canView = computed(() => authStore.hasPermission('mailer.view_sendsettings'))
@@ -44,6 +44,51 @@ function apply(result: { data: SendSettingsPage; etag: string | null }) {
   etag.value = result.etag
   const { updated_at: _ignored, ...values } = result.data.settings
   Object.assign(form, values)
+  if (result.data.changyou) Object.assign(cyForm, { user_id: result.data.changyou.user_id, key: '', from_mailbox: result.data.changyou.from_mailbox })
+}
+
+// ── 畅邮云投 ──
+const CHANNELS: { value: SendChannel; label: string }[] = [{ value: 'SMTP', label: '邮箱直发' }, { value: 'CHANGYOU', label: '畅邮云投' }]
+const channelLabel = (value: SendChannel) => CHANNELS.find(item => item.value === value)?.label || value
+const cy = computed(() => page.value?.changyou || null)
+const cyForm = reactive({ user_id: '', key: '', from_mailbox: false })
+const cySaving = ref(false)
+const cyTesting = ref(false)
+
+async function saveChangyou() {
+  const payload: ChangyouInput = { user_id: cyForm.user_id.trim(), from_mailbox: cyForm.from_mailbox }
+  if (cyForm.key.trim()) payload.key = cyForm.key.trim()
+  cySaving.value = true
+  try {
+    apply(await updateChangyou(payload))
+    ElMessage.success('已保存')
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+  } finally {
+    cySaving.value = false
+  }
+}
+
+async function checkChangyou() {
+  cyTesting.value = true
+  try {
+    apply(await testChangyou())
+    if (cy.value?.check_error) ElMessage({ message: cy.value.check_error, type: 'error', duration: 8000, showClose: true })
+    else ElMessage.success('连接成功')
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+  } finally {
+    cyTesting.value = false
+  }
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('已复制')
+  } catch {
+    ElMessage.error('复制失败，请手动选中复制')
+  }
 }
 
 async function load() {
@@ -256,6 +301,46 @@ onMounted(() => { if (canView.value) void load() })
         </section>
       </div>
 
+      <section v-if="cy" class="erp-list-data panel changyou">
+        <h2>畅邮云投</h2>
+        <div class="changyou-grid">
+          <el-form label-width="110px" @submit.prevent>
+            <el-form-item label="Token ID"><el-input v-model="cyForm.user_id" maxlength="100" autocomplete="off" /></el-form-item>
+            <el-form-item label="Token Key">
+              <el-input v-model="cyForm.key" type="password" show-password autocomplete="new-password" maxlength="200"
+                :placeholder="cy.key_hint ? `已保存 ····${cy.key_hint}` : ''" />
+            </el-form-item>
+            <el-form-item label="发件地址">
+              <el-radio-group v-model="cyForm.from_mailbox">
+                <el-radio-button :value="false">畅邮随机地址</el-radio-button><el-radio-button :value="true">业务员邮箱（显示代发）</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" :loading="cySaving" @click="saveChangyou">保存</el-button>
+              <el-button :loading="cyTesting" :disabled="!cy.configured" @click="checkChangyou">测试连接</el-button>
+            </el-form-item>
+          </el-form>
+          <div>
+            <dl class="rule-list">
+              <div><dt>余额</dt><dd>{{ cy.summary?.balance_count ?? '—' }}</dd></div>
+              <div><dt>今日已用</dt><dd>{{ cy.summary?.today_count ?? '—' }}</dd></div>
+              <div><dt>近 7 天</dt><dd>{{ cy.summary?.week_count ?? '—' }}</dd></div>
+              <div><dt>白名单 IP</dt><dd>{{ cy.summary?.white_ips || '—' }}</dd></div>
+              <div><dt>上次检查</dt><dd>{{ outreachDate(cy.checked_at) }}</dd></div>
+            </dl>
+            <p v-if="cy.check_error" class="imap-error check-error">{{ cy.check_error }}</p>
+          </div>
+        </div>
+        <h3>回调地址</h3>
+        <div class="callback-list">
+          <div v-for="item in cy.callback_urls" :key="item.kind" class="callback-row">
+            <span class="callback-label">{{ item.label }}</span>
+            <el-input :model-value="item.url" readonly />
+            <el-button @click="copyText(item.url)">复制</el-button>
+          </div>
+        </div>
+      </section>
+
       <section class="table-card erp-list-data">
         <div class="table-toolbar erp-list-toolbar">
           <span>发件地址</span>
@@ -265,6 +350,15 @@ onMounted(() => { if (canView.value) void load() })
           <el-table :data="page?.mailboxes || []" row-key="id" empty-text="还没有发件地址">
             <el-table-column label="发件地址" min-width="220" prop="email_address" />
             <el-table-column label="显示名" min-width="160" prop="display_name" />
+            <el-table-column label="发信方式" width="130">
+              <template #default="{ row }">
+                <el-select v-if="isAdmin" :model-value="row.send_channel" size="small" :disabled="mailboxBusy === row.id"
+                  @change="(value: SendChannel) => value !== row.send_channel && changeMailbox(row, { send_channel: value })">
+                  <el-option v-for="item in CHANNELS" :key="item.value" :label="item.label" :value="item.value" />
+                </el-select>
+                <span v-else>{{ channelLabel(row.send_channel) }}</span>
+              </template>
+            </el-table-column>
             <el-table-column v-if="isAdmin" label="负责人" width="110"><template #default="{ row }">{{ row.owner_name || '—' }}</template></el-table-column>
             <el-table-column label="发信服务器" min-width="160" prop="smtp_host" />
             <el-table-column label="今天已发" width="100" align="right" prop="sent_today" />
@@ -409,7 +503,14 @@ onMounted(() => { if (canView.value) void load() })
   .imap-cell { display: flex; align-items: center; gap: 8px; }
   .muted { font-size: 12px; color: var(--erp-color-text-secondary); }
   .imap-error { color: var(--el-color-danger); }
-  @media (max-width: 1100px) { .settings-grid { grid-template-columns: 1fr; } }
+  .changyou { flex: none; }
+  .changyou h3 { margin: 6px 0 10px; font-size: 14px; }
+  .changyou-grid { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(280px, 1fr); gap: 24px; align-items: start; }
+  .check-error { margin: 12px 0 0; font-size: 12px; line-height: 18px; word-break: break-all; }
+  .callback-list { display: grid; gap: 8px; }
+  .callback-row { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+  .callback-label { font-size: 13px; color: var(--erp-color-text-secondary); }
+  @media (max-width: 1100px) { .settings-grid, .changyou-grid { grid-template-columns: 1fr; } }
 }
 .rule-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; margin: 0;
   dt { color: var(--erp-color-text-secondary); font-size: 12px; } dd { margin: 2px 0 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; } }

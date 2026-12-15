@@ -1,7 +1,7 @@
 from django.urls import path
 from rest_framework.routers import SimpleRouter
 
-from apps.mailer.views import open_pixel_view, unsubscribe_view
+from apps.mailer.views import changyou_callback_view, open_pixel_view, unsubscribe_view
 
 from .assistant_views import AssistantViewSet
 from .search_views import SearchViewSet
@@ -26,5 +26,6 @@ router.register("weekly-reports", WeeklyReportViewSet, basename="outreach-weekly
 urlpatterns = [
     path("unsubscribe/<uuid:token>/", unsubscribe_view, name="outreach-unsubscribe"),
     path("o/<uuid:token>.gif", open_pixel_view, name="outreach-open-pixel"),
+    path("changyou/<str:token>/<str:kind>/", changyou_callback_view, name="outreach-changyou-callback"),
     *router.urls,
 ]

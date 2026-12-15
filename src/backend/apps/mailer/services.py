@@ -5,7 +5,7 @@ from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
 from .credentials import encrypt_password
-from .models import Mailbox, SendSettings
+from .models import ChangyouSettings, Mailbox, SendChannel, SendSettings
 
 
 @transaction.atomic
@@ -55,6 +55,8 @@ def update_mailbox(*, mailbox: Mailbox, data: dict) -> Mailbox:
         raise ValidationError({"daily_limit": [f"每个邮箱每天最多 {cap} 封（管理员设的上限）。"]})
     for field, value in data.items():
         setattr(mailbox, field, value)
+    if data.get("send_channel") == SendChannel.CHANGYOU and not ChangyouSettings.load().configured:
+        raise ValidationError({"send_channel": ["先在「畅邮云投」里填好 Token ID 和 Token Key。"]})
     if mailbox.imap_enabled and not mailbox.imap_host:
         raise ValidationError({"imap_host": ["打开收信前请先填收信服务器（IMAP）地址。"]})
     if imap_changed or data.get("imap_enabled"):

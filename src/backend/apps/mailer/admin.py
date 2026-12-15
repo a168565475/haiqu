@@ -61,11 +61,12 @@ class MailboxForm(forms.ModelForm):
 @admin.register(Mailbox)
 class MailboxAdmin(admin.ModelAdmin):
     form = MailboxForm
-    list_display = ["email_address", "display_name", "owner_employee", "daily_limit", "is_active", "has_password"]
-    list_filter = ["is_active", "smtp_security"]
+    list_display = ["email_address", "display_name", "owner_employee", "send_channel", "daily_limit", "is_active", "has_password"]
+    list_filter = ["is_active", "smtp_security", "send_channel"]
     search_fields = ["email_address", "display_name", "username"]
     raw_id_fields = ["owner_employee"]
-    readonly_fields = ["imap_last_uid", "source_system", "external_id", "created_at", "updated_at"]
+    # 发信方式只在「发信设置」页改，那里会先确认畅邮已配置
+    readonly_fields = ["send_channel", "imap_last_uid", "source_system", "external_id", "created_at", "updated_at"]
 
     @admin.display(boolean=True, description="已设密码")
     def has_password(self, obj):

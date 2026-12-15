@@ -2,6 +2,7 @@
 
 mailer 是底层模块：不依赖 outreach（outreach 依赖它），避免两个模块的迁移互相依赖。
 """
+import secrets
 import uuid
 
 from django.db import models
@@ -15,6 +16,11 @@ class SecurityMode(models.TextChoices):
     SSL = "SSL", "SSL"
     STARTTLS = "STARTTLS", "STARTTLS"
     NONE = "NONE", "不加密（仅开发）"
+
+
+class SendChannel(models.TextChoices):
+    SMTP = "SMTP", "邮箱直发"
+    CHANGYOU = "CHANGYOU", "畅邮云投"
 
 
 class Mailbox(TimeStampedModel):
@@ -42,6 +48,8 @@ class Mailbox(TimeStampedModel):
     imap_error_detail = models.CharField(max_length=500, blank=True)
     # 只用来收信的地址（如业务员自己的回复邮箱）不参与发信。
     use_for_sending = models.BooleanField(default=True)
+    # 开发信怎么发：邮箱直发（SMTP），或交给畅邮云投代发。回客户的信始终用邮箱自己发。
+    send_channel = models.CharField(max_length=10, choices=SendChannel.choices, default=SendChannel.SMTP)
     daily_limit = models.PositiveIntegerField(default=40)
     # 下一封最早可发时间：同一发件地址两封信之间随机间隔，避免像机器群发。
     next_send_at = models.DateTimeField(null=True, blank=True)
@@ -61,6 +69,7 @@ class Mailbox(TimeStampedModel):
             models.CheckConstraint(condition=Q(smtp_security__in=SecurityMode.values), name="outreach_mailbox_smtp_sec_valid"),
             models.CheckConstraint(condition=Q(imap_security__in=SecurityMode.values), name="outreach_mailbox_imap_sec_valid"),
             models.CheckConstraint(condition=Q(daily_limit__lte=500), name="outreach_mailbox_daily_limit_cap"),
+            models.CheckConstraint(condition=Q(send_channel__in=SendChannel.values), name="outreach_mailbox_channel_valid"),
         ]
 
     def save(self, *args, **kwargs):
@@ -115,6 +124,13 @@ class OutboundMessage(TimeStampedModel):
     open_tracked = models.BooleanField(default=False)  # 发出时带了打开追踪
     opened_at = models.DateTimeField(null=True, blank=True)  # 第一次打开
     open_count = models.PositiveIntegerField(default=0)
+    # 实际走的通道（发出时记下）；畅邮代发的信记畅邮返回的任务编号，回调按它对上这封信。
+    channel = models.CharField(max_length=10, blank=True)
+    provider_id = models.CharField(max_length=100, blank=True, db_index=True)
+    provider_event = models.CharField(max_length=20, blank=True)  # 畅邮回调的最新事件：deliver、invalid、soft_bounce……
+    provider_substat = models.CharField(max_length=10, blank=True)
+    provider_updated_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "outreach_outbound_message"
@@ -176,6 +192,53 @@ class SendSettings(TimeStampedModel):
     def load(cls) -> "SendSettings":
         obj, _ = cls.objects.get_or_create(singleton=True)
         return obj
+
+
+class ChangyouSettings(TimeStampedModel):
+    """畅邮云投的对接设置，只有一行。Token Key 只存密文（OUTREACH_MAILBOX_FERNET_KEYS），永不从接口返回。"""
+
+    singleton = models.BooleanField(default=True, unique=True, editable=False)
+    user_id = models.CharField(max_length=100, blank=True)  # 畅邮叫 Token ID / user_id
+    key_ciphertext = models.TextField(blank=True)  # Token Key / user_key
+    key_hint = models.CharField(max_length=20, blank=True)
+    # 发件地址：关 = 畅邮随机地址（不显示代发）；开 = 用业务员邮箱当发件地址（收件人会看到「代发」）。
+    from_mailbox = models.BooleanField(default=False)
+    # 回调地址里的随机串：畅邮回调不带签名，只认这个串。
+    callback_token = models.CharField(max_length=64, blank=True)
+    summary = models.JSONField(default=dict, blank=True)  # 上次「测试连接」查到的账号信息（余额、白名单 IP 等）
+    checked_at = models.DateTimeField(null=True, blank=True)
+    check_error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "outreach_changyou_settings"
+        constraints = [models.CheckConstraint(condition=Q(singleton=True), name="outreach_changyou_settings_singleton")]
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.user_id and self.key_ciphertext)
+
+    @classmethod
+    def load(cls) -> "ChangyouSettings":
+        obj, _ = cls.objects.get_or_create(singleton=True)
+        if not obj.callback_token:
+            obj.callback_token = secrets.token_urlsafe(24)
+            obj.save(update_fields=["callback_token", "updated_at"])
+        return obj
+
+
+class ChangyouEvent(TimeStampedModel):
+    """畅邮推过来的回调，一条一行：收到先存，worker 再处理（回调接口要马上返回 200）。"""
+
+    kind = models.CharField(max_length=20)  # status、track、task、forward、verify、unknown
+    # 同一条回调畅邮可能推多次，按它去重。
+    dedupe_key = models.CharField(max_length=300, unique=True)
+    payload = models.JSONField(default=dict)
+    processed_at = models.DateTimeField(null=True, blank=True)
+    error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "outreach_changyou_event"
+        indexes = [models.Index(fields=["processed_at", "created_at"], name="outreach_changyou_event_idx")]
 
 
 class InboundCategory(models.TextChoices):

@@ -16,8 +16,9 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
+from . import changyou
 from .credentials import CredentialError, decrypt_password
-from .models import Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
+from .models import Mailbox, OutboundMessage, OutboundStatus, SendChannel, SendSettings, Suppression, SuppressionReason
 from .safety import OutboundBlocked
 from .holidays import holiday_name
 from .send_window import next_window_start, recipient_timezone
@@ -213,7 +214,8 @@ def unsubscribe_lines(language: str):
     return UNSUBSCRIBE_LINES.get((language or "en").split("-")[0].lower(), UNSUBSCRIBE_LINES["en"])
 
 
-def build_email(message: OutboundMessage, track_opens: bool = False) -> OutboundEmail:
+def build_email(message: OutboundMessage, track_opens: bool = False, force_html: bool = False) -> OutboundEmail:
+    """组一封信。track_opens：加我们自己的打开追踪小图；force_html：纯文本信也带一份 HTML（畅邮的追踪要 HTML）。"""
     if message.is_reply:  # 一对一回信：原样发，带上对方来信的编号，邮件客户端会接在同一个对话里
         headers = {"Reply-To": message.reply_to} if message.reply_to else {}
         return OutboundEmail(
@@ -226,8 +228,10 @@ def build_email(message: OutboundMessage, track_opens: bool = False) -> Outbound
     plain, before, link, after = unsubscribe_lines(message.language_code)
     text = body + "\n\n--\n" + plain.format(url=url) + "\n"
     html = message.html_body
+    if track_opens or force_html:
+        html = html or text_to_html(body)
     if track_opens:
-        html = (html or text_to_html(body)) + f'<img src="{open_pixel_url(message)}" width="1" height="1" alt="" style="display:block;border:0">'
+        html += f'<img src="{open_pixel_url(message)}" width="1" height="1" alt="" style="display:block;border:0">'
     if html:
         html += f'<p style="font-size:12px;color:#888">{before}<a href="{url}">{link}</a>{after}</p>'
     headers = {"List-Unsubscribe": f"<{url}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
@@ -260,7 +264,7 @@ def _finish(message: OutboundMessage, owner_id: UUID, now: datetime, **fields) -
         _notify_finished(message.pk, fields["status"], fields.get("error_code", ""))
 
 
-def process_next(owner_id: UUID, sender: MailSender | None = None, now: datetime | None = None) -> bool:
+def process_next(owner_id: UUID, sender: MailSender | None = None, now: datetime | None = None, changyou_api=None) -> bool:
     now = now or timezone.now()
     expired = expire_stale_leases(now)
     claimed = _claim(owner_id, now)
@@ -274,10 +278,14 @@ def process_next(owner_id: UUID, sender: MailSender | None = None, now: datetime
         message.message_id = f"<{message.pk.hex}@{domain}>"
         OutboundMessage.objects.filter(pk=message.pk).update(message_id=message.message_id)
 
-    sender = sender or get_mail_sender()
     track = SendSettings.load().track_opens
+    via_changyou = changyou.uses_changyou(message)
     try:
-        result = sender.send(_endpoint(message.mailbox), build_email(message, track_opens=track))
+        if via_changyou:  # 畅邮代发：打开追踪用畅邮自己的（回调回来），不加我们的小图
+            result = changyou.send(build_email(message, force_html=True), track=track, now=now, api=changyou_api)
+        else:
+            sender = sender or get_mail_sender()
+            result = sender.send(_endpoint(message.mailbox), build_email(message, track_opens=track))
     except OutboundBlocked as exc:
         _finish(message, owner_id, now, status=OutboundStatus.BLOCKED, error_code=exc.code, error_detail=str(exc))
         return True
@@ -287,7 +295,8 @@ def process_next(owner_id: UUID, sender: MailSender | None = None, now: datetime
 
     if result.accepted:
         _finish(message, owner_id, now, status=OutboundStatus.SENT, sent_at=now, open_tracked=track and not message.is_reply,
-                message_id=result.message_id or message.message_id, error_code="", error_detail="")
+                message_id=result.message_id or message.message_id, error_code="", error_detail="",
+                channel=SendChannel.CHANGYOU if via_changyou else SendChannel.SMTP, provider_id=result.provider_id[:100])
     elif result.temporary and message.attempt_count < MAX_ATTEMPTS:
         delay = RETRY_DELAYS[message.attempt_count - 1]
         _finish(message, owner_id, now, status=OutboundStatus.QUEUED, scheduled_at=now + delay,

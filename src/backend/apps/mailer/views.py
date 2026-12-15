@@ -1,10 +1,14 @@
 """收件人点的退订页面。对外公开（收件人没有 ERP 账号），只凭不可猜测的令牌操作。"""
+import json
 from html import escape
 
 from django.http import HttpResponse
+from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
+from .changyou import CALLBACK_KINDS, store_callbacks
+from .models import ChangyouSettings
 from .queue import record_open, unsubscribe
 
 # 1×1 透明 GIF
@@ -46,3 +50,19 @@ def open_pixel_view(request, token):
     response["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
     response["X-Robots-Tag"] = "noindex"
     return response
+
+
+# 畅邮回调：对外公开，畅邮不签名，只凭地址里的随机串。畅邮后台保存地址前会先 GET 一次，要返回 200。
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def changyou_callback_view(request, token, kind):
+    expected = ChangyouSettings.load().callback_token
+    if kind not in CALLBACK_KINDS or not expected or not constant_time_compare(token, expected):
+        return HttpResponse(status=404)
+    if request.method == "POST":
+        try:
+            data = json.loads(request.body or b"[]")
+        except ValueError:
+            return HttpResponse("bad json", status=400, content_type="text/plain")
+        store_callbacks(kind, data)
+    return HttpResponse("ok", content_type="text/plain")

@@ -4,7 +4,8 @@ from rest_framework import serializers
 
 from apps.ai_gateway import services as ai_services
 from apps.core.api.concurrency import etag_for_instance
-from apps.mailer.models import InboundCategory, Mailbox, OutboundMessage, SecurityMode, SendSettings, Suppression
+from apps.mailer.changyou import provider_text
+from apps.mailer.models import InboundCategory, Mailbox, OutboundMessage, SecurityMode, SendChannel, SendSettings, Suppression
 
 from .. import templates as template_rules
 from ..models import CompanyType, Draft, ImportBatch, InboundLink, LeadCompany, LeadGrade, LeadContact, LetterStage, LetterVariant, Sequence, TemplateLetter, TemplateSet
@@ -139,23 +140,28 @@ OUTBOUND_ERROR_TEXT = {"SEQUENCE_STOPPED": "开发信已停止，后面的信不
 class OutboundMessageSerializer(serializers.ModelSerializer):
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     error_text = serializers.SerializerMethodField()
+    provider_text = serializers.SerializerMethodField()
 
     class Meta:
         model = OutboundMessage
         fields = [
             "id", "from_address", "to_address", "subject", "status", "status_label",
             "scheduled_at", "sent_at", "error_code", "error_text", "created_at", "open_tracked", "opened_at", "open_count",
+            "channel", "provider_text", "delivered_at",
         ]
 
     def get_error_text(self, obj):
         return obj.error_detail or OUTBOUND_ERROR_TEXT.get(obj.error_code, obj.error_code)
+
+    def get_provider_text(self, obj) -> str:
+        return provider_text(obj)
 
 
 class OutboundMessageDetailSerializer(OutboundMessageSerializer):
     class Meta(OutboundMessageSerializer.Meta):
         fields = OutboundMessageSerializer.Meta.fields + [
             "from_name", "reply_to", "recipient_country", "text_body", "html_body", "attempt_count",
-            "error_detail", "message_id", "updated_at",
+            "error_detail", "message_id", "provider_id", "updated_at",
         ]
 
 
@@ -186,7 +192,7 @@ class MailboxSummarySerializer(serializers.ModelSerializer):
         model = Mailbox
         fields = ["id", "email_address", "display_name", "username", "smtp_host", "smtp_port", "smtp_security",
                   "is_active", "daily_limit", "sent_today", "version",
-                  "use_for_sending", "imap_enabled", "imap_host", "imap_port", "imap_security", "imap_checked_at",
+                  "use_for_sending", "send_channel", "imap_enabled", "imap_host", "imap_port", "imap_security", "imap_checked_at",
                   "imap_error_code", "imap_error_detail", "signature", "paused_at", "pause_reason", "owner_name", "is_mine"]
         read_only_fields = ["id", "email_address", "display_name", "username", "smtp_host", "smtp_port", "smtp_security",
                             "imap_checked_at", "imap_error_code",
@@ -216,6 +222,7 @@ class SendSettingsPageSerializer(serializers.Serializer):
     queued = serializers.IntegerField()
     mailboxes = MailboxSummarySerializer(many=True)
     is_admin = serializers.BooleanField()
+    changyou = serializers.DictField(allow_null=True)
     stats = serializers.ListField(child=serializers.DictField())
 
 
@@ -228,6 +235,18 @@ def clean_host(value: str) -> str:
     if value and not all(ch.isalnum() or ch in ".-" for ch in value):
         raise serializers.ValidationError("服务器地址只能是域名或 IP，例如 smtp.163.com。")
     return value
+
+
+class ChangyouUpdateSerializer(serializers.Serializer):
+    """畅邮对接设置。Token Key 只写不读；不改就不提交。"""
+    user_id = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    key = serializers.CharField(required=False, max_length=200, write_only=True)
+    from_mailbox = serializers.BooleanField(required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
+        return attrs
 
 
 class MailboxCreateSerializer(serializers.Serializer):
@@ -273,6 +292,7 @@ class MailboxUpdateSerializer(serializers.Serializer):
     is_active = serializers.BooleanField(required=False)
     daily_limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
     use_for_sending = serializers.BooleanField(required=False)
+    send_channel = serializers.ChoiceField(choices=SendChannel.choices, required=False)
     imap_enabled = serializers.BooleanField(required=False)
     imap_host = serializers.CharField(required=False, allow_blank=True, max_length=255)
     imap_port = serializers.IntegerField(required=False, min_value=1, max_value=65535)

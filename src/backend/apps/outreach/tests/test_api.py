@@ -221,6 +221,52 @@ class SendPagesApiTests(APITestCase):
         self.assertEqual(self.client.patch(murl, {"password": "  "}, format="json", HTTP_IF_MATCH=version,
                                            **self.headers).status_code, 400)
 
+    @override_settings(OUTREACH_MAILBOX_FERNET_KEYS=["x8hS3vYc7Kq0d2eWm4pT9bN1uZ6aL5rJ0oQyE3iVfGk="],
+                       OUTREACH_MAIL_TRANSPORT="fake", OUTREACH_PUBLIC_BASE_URL="https://erp.example.com")
+    def test_changyou_settings_and_mailbox_channel(self):
+        url = f"{BASE}/send-settings/"
+        data = self.client.get(url).data["data"]
+        block = data["changyou"]
+        self.assertFalse(block["configured"])
+        self.assertEqual([row["label"] for row in block["callback_urls"]],
+                         ["追踪回调地址", "邮件状态回调地址", "任务状态回调地址", "收信转发回调地址", "验证回调地址"])
+        self.assertTrue(block["callback_urls"][1]["url"].startswith("https://erp.example.com/api/v1/outreach/changyou/"))
+        self.assertEqual(data["mailboxes"][0]["send_channel"], "SMTP")
+
+        murl = f"{url}mailboxes/{self.mailbox.pk}/"
+        version = data["mailboxes"][0]["version"]
+        early = self.client.patch(murl, {"send_channel": "CHANGYOU"}, format="json", HTTP_IF_MATCH=version, **self.headers)
+        self.assertEqual(early.status_code, 400)
+        self.assertIn("Token", str(early.data))
+
+        saved = self.client.patch(f"{url}changyou/", {"user_id": " ec_abc ", "key": "token-key-9876"}, format="json", **self.headers)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertNotIn("token-key-9876", str(saved.data))
+        block = saved.data["data"]["changyou"]
+        self.assertEqual((block["user_id"], block["key_hint"], block["configured"]), ("ec_abc", "9876", True))
+        tested = self.client.post(f"{url}changyou/test/", **self.headers)
+        self.assertEqual(tested.status_code, 200, tested.data)
+        self.assertEqual(tested.data["data"]["changyou"]["summary"]["balance_count"], 1000)
+
+        ok = self.client.patch(murl, {"send_channel": "CHANGYOU"}, format="json", HTTP_IF_MATCH=version, **self.headers)
+        self.assertEqual(ok.status_code, 200, ok.data)
+        self.mailbox.refresh_from_db()
+        self.assertEqual(self.mailbox.send_channel, "CHANGYOU")
+
+        # 业务员看不到畅邮设置，也不能改发信方式
+        seller = get_user_model().objects.create_user(username="seller_cy")
+        employee = Employee.objects.create(user=seller, employee_code="SELLER_CY", display_name="业务员")
+        grant(seller, "mailer.view_sendsettings", "mailer.change_mailbox")
+        own = Mailbox.objects.create(email_address="seller@hitree.test", display_name="Seller", smtp_host="mailpit",
+                                     owner_employee=employee)
+        client = APIClient()
+        client.force_login(seller)
+        data = client.get(url).data["data"]
+        self.assertIsNone(data["changyou"])
+        self.assertEqual(client.patch(f"{url}mailboxes/{own.pk}/", {"send_channel": "CHANGYOU"}, format="json",
+                                      HTTP_IF_MATCH=data["mailboxes"][0]["version"]).status_code, 403)
+        self.assertEqual(client.patch(f"{url}changyou/", {"user_id": "x"}, format="json").status_code, 403)
+
     def test_view_only_user_cannot_change(self):
         other = get_user_model().objects.create_user(username="send_viewer")
         Employee.objects.create(user=other, employee_code="SEND_VIEWER", display_name="只读")

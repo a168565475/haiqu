@@ -154,6 +154,9 @@ export interface OutboundMessage {
   open_tracked: boolean
   opened_at: string | null
   open_count: number
+  channel: '' | SendChannel
+  provider_text: string
+  delivered_at: string | null
 }
 
 export interface OutreachQuery {
@@ -177,6 +180,7 @@ export interface OutboundMessageDetail extends OutboundMessage {
   attempt_count: number
   error_detail: string
   message_id: string
+  provider_id: string
   updated_at: string
 }
 
@@ -201,6 +205,7 @@ export interface SendSettings {
 export type SendSettingsInput = Partial<Omit<SendSettings, 'updated_at'>>
 
 export type MailSecurity = 'SSL' | 'STARTTLS' | 'NONE'
+export type SendChannel = 'SMTP' | 'CHANGYOU'
 
 export interface SendingMailbox {
   id: string
@@ -215,6 +220,7 @@ export interface SendingMailbox {
   sent_today: number
   version: string
   use_for_sending: boolean
+  send_channel: SendChannel
   imap_enabled: boolean
   imap_host: string
   imap_port: number
@@ -252,6 +258,7 @@ export interface SendingMailboxInput {
   is_active?: boolean
   daily_limit?: number
   use_for_sending?: boolean
+  send_channel?: SendChannel
   imap_enabled?: boolean
   imap_host?: string
   imap_port?: number
@@ -322,7 +329,38 @@ export interface SendSettingsPage {
   queued: number
   mailboxes: SendingMailbox[]
   is_admin: boolean
+  changyou: ChangyouConfig | null
   stats: SendDailyStat[]
+}
+
+export interface ChangyouSummary {
+  white_ips: string | null
+  balance_count: number | null
+  today_count: number | null
+  yesterday_count: number | null
+  week_count: number | null
+  track_url: string | null
+  log_url: string | null
+  task_url: string | null
+  forward_url: string | null
+  updated_at: string | null
+}
+
+export interface ChangyouConfig {
+  user_id: string
+  key_hint: string
+  configured: boolean
+  from_mailbox: boolean
+  summary: ChangyouSummary | null
+  checked_at: string | null
+  check_error: string
+  callback_urls: { kind: string; label: string; url: string }[]
+}
+
+export interface ChangyouInput {
+  user_id?: string
+  key?: string
+  from_mailbox?: boolean
 }
 
 export interface SendDailyStat {

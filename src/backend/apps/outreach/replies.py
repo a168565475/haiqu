@@ -1,4 +1,5 @@
-"""收到的信对上线索联系人（M4）：客户真人回信 → 停发这组开发信、标为「待处理」给负责业务员看。
+"""收到的信对上线索联系人（M4）：客户真人回信 → 停发这组开发信、标为「待处理」给负责业务员看，
+并发出 signals.customer_replied（企业微信等通知订阅它，只发给负责业务员）。
 
 退信、退订、投诉进禁止发送名单由发信模块处理；进名单后获客模块已有的订阅会停发（见 sequences.on_suppression_saved）。
 AI（可选，默认关）：给客户回信判断意向、写中文摘要；判断出「要求退订」「休假自动回复」时改分类。
@@ -13,7 +14,7 @@ from apps.ai_gateway.models import AISettings
 from apps.mailer.inbound.service import reclassify
 from apps.mailer.models import ClassifiedBy, InboundCategory, InboundMessage
 
-from . import sequences
+from . import sequences, signals
 from .models import Draft, InboundLink, LeadContact, ReplyLabel, Sequence, SequenceStatus
 
 logger = logging.getLogger(__name__)
@@ -88,7 +89,9 @@ def on_inbound_received(*, inbound_id, manual=False, llm=None, **_):
             InboundMessage.objects.filter(pk=inbound.pk).update(
                 category=InboundCategory.AUTO_REPLY, classified_by=ClassifiedBy.AI, classify_reason="AI 判断是休假 / 自动回复")
             inbound.refresh_from_db()
-    _link_and_act(inbound, ai)
+    link = _link_and_act(inbound, ai)
+    if not manual:
+        _announce(link, inbound)
     if ai and inbound.category == InboundCategory.REPLY:
         from .reply_drafts import auto_draft
 
@@ -123,6 +126,38 @@ def _link_and_act(inbound: InboundMessage, ai):
     if actions:
         text = "；".join(item for item in [inbound.action_taken, *actions] if item)[:300]
         InboundMessage.objects.filter(pk=inbound.pk).update(action_taken=text)
+    return link
+
+
+def reply_notice(link: InboundLink, inbound: InboundMessage) -> dict:
+    """通知用的内容（都是字符串）。page 是 ERP 里看这封信的页面。"""
+    contact = link.contact
+    return {
+        "company_name": link.company.name if link.company_id else "",
+        "contact_name": (contact.full_name if contact else "") or inbound.from_name,
+        "contact_email": inbound.from_address,
+        "subject": inbound.subject,
+        "received_at": timezone.localtime(inbound.received_at).strftime("%Y-%m-%d %H:%M"),
+        "intent": link.get_ai_label_display() if link.ai_label else "",
+        "summary_zh": link.ai_summary_zh,
+        "page": "/outreach/inbound",
+    }
+
+
+def _announce(link: InboundLink, inbound: InboundMessage) -> None:
+    """客户真人回信、对上了联系人和负责业务员：提交后发信号。"""
+    if inbound.category != InboundCategory.REPLY or not link.contact_id or not link.owner_employee_id:
+        return
+    notice = reply_notice(link, inbound)
+
+    def send():
+        results = signals.customer_replied.send_robust(sender=InboundLink, link_id=link.pk,
+                                                       owner_employee_id=link.owner_employee_id, notice=notice)
+        for receiver, result in results:
+            if isinstance(result, Exception):
+                logger.error("客户回信通知失败：%s", receiver, exc_info=result)
+
+    transaction.on_commit(send)
 
 
 @transaction.atomic

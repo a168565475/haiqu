@@ -68,7 +68,6 @@ class Mailbox(TimeStampedModel):
         constraints = [
             models.CheckConstraint(condition=Q(smtp_security__in=SecurityMode.values), name="outreach_mailbox_smtp_sec_valid"),
             models.CheckConstraint(condition=Q(imap_security__in=SecurityMode.values), name="outreach_mailbox_imap_sec_valid"),
-            models.CheckConstraint(condition=Q(daily_limit__lte=500), name="outreach_mailbox_daily_limit_cap"),
             models.CheckConstraint(condition=Q(send_channel__in=SendChannel.values), name="outreach_mailbox_channel_valid"),
         ]
 
@@ -177,7 +176,6 @@ class SendSettings(TimeStampedModel):
         db_table = "outreach_send_settings"
         constraints = [
             models.CheckConstraint(condition=Q(singleton=True), name="outreach_send_settings_singleton"),
-            models.CheckConstraint(condition=Q(daily_limit__lte=5000), name="outreach_send_settings_limit_cap"),
             models.CheckConstraint(
                 condition=Q(window_start_hour__lt=models.F("window_end_hour")) & Q(window_end_hour__lte=24),
                 name="outreach_send_settings_window_valid",

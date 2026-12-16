@@ -172,12 +172,12 @@ class SendSettingsSerializer(serializers.ModelSerializer):
                   "fallback_timezone", "mailbox_daily_cap", "imap_interval_minutes", "track_opens", "updated_at"]
         read_only_fields = ["updated_at"]
         extra_kwargs = {
-            "daily_limit": {"min_value": 1, "max_value": 5000},
+            "daily_limit": {"min_value": 1},
             "window_start_hour": {"min_value": 0, "max_value": 23},
             "window_end_hour": {"min_value": 1, "max_value": 24},
             "min_gap_seconds": {"min_value": 0, "max_value": 3600},
             "max_gap_seconds": {"min_value": 0, "max_value": 3600},
-            "mailbox_daily_cap": {"min_value": 1, "max_value": 500},
+            "mailbox_daily_cap": {"min_value": 1},
             "imap_interval_minutes": {"min_value": 1, "max_value": 60},
         }
 
@@ -197,7 +197,7 @@ class MailboxSummarySerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "email_address", "display_name", "username", "smtp_host", "smtp_port", "smtp_security",
                             "imap_checked_at", "imap_error_code",
                             "imap_error_detail", "paused_at", "pause_reason"]
-        extra_kwargs = {"daily_limit": {"min_value": 1, "max_value": 500}}
+        extra_kwargs = {"daily_limit": {"min_value": 1}}
 
     def get_version(self, obj) -> str:
         return etag_for_instance(obj)
@@ -290,7 +290,7 @@ class MailboxUpdateSerializer(serializers.Serializer):
     smtp_port = serializers.IntegerField(required=False, min_value=1, max_value=65535)
     smtp_security = serializers.ChoiceField(choices=SecurityMode.choices, required=False)
     is_active = serializers.BooleanField(required=False)
-    daily_limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
+    daily_limit = serializers.IntegerField(required=False, min_value=1)
     use_for_sending = serializers.BooleanField(required=False)
     send_channel = serializers.ChoiceField(choices=SendChannel.choices, required=False)
     imap_enabled = serializers.BooleanField(required=False)

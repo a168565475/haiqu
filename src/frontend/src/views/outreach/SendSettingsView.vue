@@ -23,7 +23,7 @@ const form = reactive({
   daily_limit: 200, window_start_hour: 9, window_end_hour: 17, min_gap_seconds: 60, max_gap_seconds: 180, fallback_timezone: 'Europe/Berlin',
   mailbox_daily_cap: 50, imap_interval_minutes: 2, track_opens: false,
 })
-const mailboxCap = computed(() => page.value?.settings.mailbox_daily_cap ?? 500)
+const mailboxCap = computed(() => page.value?.settings.mailbox_daily_cap ?? Infinity)
 const isAdmin = computed(() => !!page.value?.is_admin)
 const mailboxBusy = ref('')
 
@@ -283,8 +283,8 @@ onMounted(() => { if (canView.value) void load() })
             <div><dt>读新邮件</dt><dd>每 {{ page.settings.imap_interval_minutes }} 分钟</dd></div>
           </dl>
           <el-form v-else label-width="140px" :disabled="!canEdit" @submit.prevent>
-            <el-form-item label="全系统每天最多"><el-input-number v-model="form.daily_limit" :min="1" :max="5000" :step="50" /><span class="unit">封</span></el-form-item>
-            <el-form-item label="每个邮箱每天最多"><el-input-number v-model="form.mailbox_daily_cap" :min="1" :max="500" :step="10" /><span class="unit">封</span></el-form-item>
+            <el-form-item label="全系统每天最多"><el-input-number v-model="form.daily_limit" :min="1" :step="50" /><span class="unit">封</span></el-form-item>
+            <el-form-item label="每个邮箱每天最多"><el-input-number v-model="form.mailbox_daily_cap" :min="1" :step="10" /><span class="unit">封</span></el-form-item>
             <el-form-item label="收件人工作时间">
               <el-input-number v-model="form.window_start_hour" :min="0" :max="23" /><span class="unit">点 到</span>
               <el-input-number v-model="form.window_end_hour" :min="1" :max="24" /><span class="unit">点</span>

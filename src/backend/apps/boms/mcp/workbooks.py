@@ -18,6 +18,7 @@ from rest_framework.exceptions import ValidationError
 from xlrd.biffh import XL_CELL_DATE, XLRDError
 from xlrd.compdoc import CompDocError
 
+from apps.access_control import module_policy
 from apps.files.models import FileScanStatus
 from apps.imports.security import scan_upload
 from apps.production_task_imports.preprocessing import BOM_XLSX_LIMITS, LIMITS, MIB, ManifestError
@@ -25,6 +26,7 @@ from apps.production_task_imports.workbook import read_xls, read_xlsx
 from ..import_quantity_policy import EMPTY_AMOUNTS, PER_UNIT_SECTIONS
 from ..purchase_usage import USAGE_SECTIONS
 from ..workbook_import import BomWorkbookError, _value_text
+from ..workbook_sections import workbook_catalog_categories
 from .knowledge import layout_examples
 from .state import retrieve, store
 
@@ -159,12 +161,12 @@ class _ManifestGrid:
         return self.formulas.get((row, column), "")
 
 
-def _bom_items(book, sheet, kind):
+def _bom_items(book, sheet, kind, categories):
     from ..workbook_import import parse_bom_grid
 
     try:
         grid = _ManifestGrid(sheet, book["date1904"])
-        plan = parse_bom_grid(grid, book["name"], sheet_name=sheet["name"], catalog_categories={})
+        plan = parse_bom_grid(grid, book["name"], sheet_name=sheet["name"], catalog_categories=categories)
     except (ValueError, OverflowError) as exc:
         raise ValidationError("无法完整解析该用料页。请用 kind=cells 分页读取原格，逐行核对，不可当作空表。") from exc
     reviews = plan["calculation_summary"]["ai_review"]
@@ -187,6 +189,10 @@ def _bom_items(book, sheet, kind):
                     and not item.get("total_consumption")):
                 item.pop("unit_consumption")
                 item["usage_basis"] = evidence.get("usage_basis") or "purchase_per_unit"
+            for key in ("category_hint", "category_evidence", "review_kind"):
+                value = line["raw_values"].get("workbook_" + key)
+                if value:
+                    item[key] = value
             item.update(section=title, requires_review=row in pending, cells=grid.row_refs[row])
             items.append(item)
     return items, info
@@ -217,7 +223,11 @@ def read_workbook(request, args):
             raise ValidationError("请选择该工作簿中的完整工作表名。")
         sheet = matches[0]
         if kind in BOM_KINDS:
-            items, info = _bom_items(book, sheet, kind)
+            # 缓存只有本人的原格。每次读页重新验权，撤权后不得沿用上次目录判断。
+            allowed = getattr(request, "user", None) and module_policy.has_permission(
+                request, "material_catalog.view_materialcatalog")
+            categories = workbook_catalog_categories() if allowed else {}
+            items, info = _bom_items(book, sheet, kind, categories)
         else:
             items = sheet.get(kind, [])
     start, limit = args.get("offset", 0), args.get("limit", 40)

@@ -59,6 +59,100 @@ def _issue(line, message):
         reasons.append(message)
 
 
+def _piece_question(line, section, unit):
+    """裁片在 ERP 关联来源后不另计采购。关系未核定前不能把原采购量清空。"""
+    raw = line["raw_values"]
+    raw["workbook_category_hint"] = "裁剪明细"
+    raw["workbook_review_kind"] = "component_candidate"
+    name_col = raw.get("workbook_name_cell", "").rstrip("0123456789")
+    header = "".join(section["headers"].get(name_col, "").split())
+    if not header.startswith("裁片名称"):
+        return "目录指向裁剪明细，但品名不在裁片名称列，请核对实际用料。"
+    if unit in {"m", "米"}:
+        return "目录指向裁剪明细，原表按米计量，请核对来源面料和是否共用采购量。"
+    pieces = _text(line.get("cut_piece_quantity"))
+    if unit not in {"片", "pcs", "pc"} or not re.fullmatch(r"[1-9]\d*(?:\.0+)?", pieces):
+        return "目录指向裁剪明细，请核对实际裁片数和计量单位，不能拿单采购量代替片数。"
+    purchase = _text(line.get("purchase_consumption"))
+    if not NUMBER.fullmatch(purchase) or Decimal(purchase) != Decimal(pieces):
+        return "目录指向裁剪明细，裁片量与单采购量不能直接对应，请核实部位数和采购口径。"
+    raw["workbook_review_kind"] = "component_source"
+    return "裁片名称、目录和片数一致，须核实所属部位、来源面料及是否另行采购。"
+
+
+def _resolve_mixed(line, section, name, categories):
+    """仅处理原分类器无法细分的行。只归区，不按名称绑定档案、修改采购量或补造裁片关系。"""
+    raw = line["raw_values"]
+    fabric = section["section_type"] == "FABRIC"
+    unit = _text(line.get("unit")).casefold()
+    spec = _text(line.get("raw_material") if fabric else line.get("specification"))
+
+    def pending(reason):
+        _issue(line, reason)
+        return "待核分类"
+
+    if re.search(r"印刷|刺绣|印花|^彩画$|^(?:箱唛|唛头)$", name):
+        return pending("请确认印刷、图案或唛头是工艺要求还是独立采购的物料。")
+
+    # 合并标题“塑料件及包材”和“五金配件过盐雾测试”等说明不能当作单一分类。
+    title = re.fullmatch(r"(五金件?|塑料件?|塑件|包材|辅料)(?:类|配件)?(?:清单|明细表?)?",
+                         "".join(_text(section["title"]).split()))
+    expected = _tagged(title[1]) if title else []
+    labels = _tagged("".join(_text(line["category"]).split())) if not fabric else []
+    exact = categories.get(name)
+    if exact == "裁剪明细":
+        if fabric:
+            return pending(_piece_question(line, section, unit))
+        return pending("配件区出现同名裁剪档案，请核实实际用途。")
+
+    reason = "目录同名品名只有一个分区" if exact else ""
+    candidate = ""
+    if fabric:
+        # 规格里的另一种珠子名也可能是目录品名。只能提示冲突，不能代替原表品名归区。
+        if name.endswith("珠"):
+            for value in (spec.split("/")[0], line["material"]):
+                other = re.sub(r"(?:黑色|白色)$", "", _text(value))
+                if other.endswith("珠") and other != name and other in categories and categories[other] != exact:
+                    raw["workbook_review_kind"] = "category_conflict"
+                    return pending("品名和规格可能指向不同的珠子类别，请核对用途，不能按规格中的另一品名归区。")
+        elif re.fullmatch(r"(?:外袋|侧袋|冰包)?(?:\d+[号#])?拉链(?:\d+[号#])?头?", name):
+            candidate = "拉链头" if name.endswith("头") else "拉链"
+        elif name == "靠背直立板" and unit in {"片", "pcs", "个"}:
+            candidate = "直立板"
+        elif re.fullmatch(r"(?:外袋)?手提带(?:\d+cm(?:\*\d+)?)?", name, re.I) and "织带" in spec and unit in {"米", "m"}:
+            candidate = "织带"
+    elif re.fullmatch(r"\d+(?:\.\d+)?(?:g|克)重?干燥剂", name, re.I) and "包材类" in labels:
+        candidate = "干燥剂"
+    elif name == "PP袋" and spec == "塑料自封袋":
+        candidate = spec
+    elif name == "伸缩套" and exact == "塑料件类" and exact not in expected:
+        # 已明确塑料材质或塑料件分区的行先由 _classify 处理。适配管径、颜色不能证明材质。
+        return pending("伸缩套缺少明确塑料材质或分类依据，请核实。")
+    elif name == "管套" and re.fullmatch(r"匹配\d+圆管", spec):
+        candidate = "圆管管套"
+
+    derived = categories.get(candidate) if candidate and candidate != name else None
+    if derived:
+        reason = f"原格品名和规格可核对目录「{candidate}」的唯一分区"
+    elif not fabric and re.fullmatch(r"垫片\d*", name) and re.search(r"(?:蓝白|彩|黑|白|黄|蓝)锌", spec):
+        derived, reason = "五金件", "配件垫片明确注明镀锌"
+    choices = {v for v in (exact, derived, *expected) if v}
+    if len(choices) > 1 or (choices and labels and not choices.intersection(labels)):
+        raw["workbook_review_kind"] = "category_conflict"
+        return pending("品名、原料或分区给出的类别不一致，请核实实际用途。")
+    if choices:
+        result, = choices
+        if result in {"管材类", "裁剪明细"} or result == "面料类" and unit not in {"m", "米"}:
+            return pending("目录分区与原表用途或单位不符，请核实。")
+        raw["workbook_category_evidence"] = reason or "独立的单一类别分区标题"
+        if fabric:
+            raw["workbook_component_status"] = "material"
+        return result
+    if fabric:
+        return pending("请确认面辅料行是用料、部位裁片还是工艺要求。")
+    return pending("原表配件分区混有多类用料，请确认此行的实际类别。")
+
+
 def _classify(line, section, catalog_categories):
     source = section["section_type"]
     name = _text(line["part_name"]).replace(" ", "")
@@ -84,14 +178,17 @@ def _classify(line, section, catalog_categories):
             return "塑料件类"
         if name in {"网布", "珍珠棉", "面布", "布料"}:
             return "面料类"
-        if name in catalog_categories and catalog_categories[name] != "裁剪明细":
-            return catalog_categories[name]
         if _tagged(line["category"]) == ["辅料类"]:
+            catalog = catalog_categories.get(name)
+            if catalog and catalog != "辅料类":
+                line["raw_values"].update(workbook_category_hint=catalog, workbook_review_kind="category_conflict")
+                _issue(line, f"原表标为辅料，目录同名指向{catalog}，请核对用途与采购口径。")
             return "辅料类"
+        if name in catalog_categories:
+            return _resolve_mixed(line, section, name, catalog_categories)
         if re.search(r"牛津布|网布|珍珠棉|\d+D(?:\W|$)", line["raw_material"], re.I):
             return "面料类"
-        _issue(line, "请确认面辅料行是用料、部位裁片还是工艺要求。")
-        return "待核分类"
+        return _resolve_mixed(line, section, name, catalog_categories)
     if re.search(r"塑件|塑料", name):
         return "塑料件类"
     if HARDWARE.search(name):
@@ -109,10 +206,7 @@ def _classify(line, section, catalog_categories):
         candidates = _tagged(label)
         if len(candidates) == 1:
             return candidates[0]
-    if name in catalog_categories:
-        return catalog_categories[name]
-    _issue(line, "原表配件分区混有多类用料，请确认此行的实际类别。")
-    return "待核分类"
+    return _resolve_mixed(line, section, name, catalog_categories)
 
 
 DIMENSION = r"\d+(?:\.\d+)?"

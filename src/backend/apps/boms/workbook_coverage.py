@@ -60,9 +60,12 @@ def cell_coverage(grid, sections, labels, warnings):
         record = {"row": r, "cells": refs}
         if r in lines:
             for title, line in lines[r]:
-                if title == "待核分类":
-                    issues.append("请按原格核定物料分类。")
                 raw = line["raw_values"]
+                kind = raw.get("workbook_review_kind")
+                if title == "待核分类" and kind != "component_source":
+                    issues.append("请按原格核定物料分类。")
+                if title == "待核分类" or kind == "category_conflict":
+                    issues.extend(raw.get("import_review_reasons", ()))
                 if raw.get("workbook_invalid_amounts"):
                     issues.append("数量栏存在非数字，核对 " + "、".join(
                         sorted(set(raw["workbook_invalid_amounts"].values()))))

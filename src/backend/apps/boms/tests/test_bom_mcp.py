@@ -145,6 +145,33 @@ class BomMcpTests(DraftFixtures, APITestCase):
             self.assertNotIn("全部核对通过", result["report"])
         return fields
 
+    def test_pipe_choice_keeps_original_cell_and_rechecks_before_save(self):
+        book = self.book("圆管电镀")
+        row = {"sheet": "用料", "cell": "D8", "source_text": "圆管电镀", "unit": "根",
+               "category": "管材类", "name": "圆管", "supply": "自购", "pending_new": True,
+               "quantity": {"per_unit": 2, "purchase_total": "21"},
+               "pipe": {"cutting_length_mm": 500, "pieces_per_bar": 1, "source_raw_bar_length_m": "0.55"}}
+        args = {"workbook_id": book["workbook_id"], **self.payload(row)}
+        item = args["extraction"]["rows"][0]
+        self.tool("submit_extraction", args, error=400)
+        item["purchase_cell"] = "F8"
+        item["quantity"]["purchase_total"] = "25"
+        self.tool("submit_extraction", args, error=400)
+        item["quantity"]["purchase_total"] = "21"
+        for choice in (None, "ERP"):
+            if choice:
+                item["pipe"]["bar_choice"] = choice
+            key = self.tool("submit_extraction", args)["extraction_id"]
+            plan = self.tool("build_import_plan", {"extraction_id": key})
+            checks = self.tool("check_import_plan", {"plan_id": plan["plan_id"]})
+            if not choice:
+                self.assertTrue(checks["draft_blockers"])
+                self.assertIn("21 支（11.55 米）", checks["report"])
+                self.assertIn("25 支（13.75 米）", checks["report"])
+            else:
+                self.assertFalse(checks["draft_blockers"])
+                self.assertEqual(plan["purchases"]["items"][0]["bar_count"], 25)
+
     def test_report_preview_and_two_products_after_cache_expiry(self):
         self.products.append(self.new_product(2, 12))
         key = self.submit(quantity={"per_unit": 2, "net_total": 44, "purchase_total": 47})

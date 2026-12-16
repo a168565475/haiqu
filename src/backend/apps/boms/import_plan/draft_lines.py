@@ -112,6 +112,8 @@ def make_line(row, usage, section, ordinal, allocation, product_quantity):
     raw = {"import_plan": origin, "purchase_required": required, "workbook_source_title": row["category"],
            "fabric_width": row["width"], "fabric_color_name": row["color"], "fabric_finish": row["finish"],
            "tube_coating_color": row.get("tube_coating_color", "")}
+    if "bar_comparison" in purchase:
+        origin["bar_comparison"] = purchase["bar_comparison"]
     if usage.get("usage_basis"):
         origin["usage_basis"] = usage["usage_basis"]
     if row["pending_new"]:

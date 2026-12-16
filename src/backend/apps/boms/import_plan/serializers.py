@@ -63,6 +63,8 @@ class PipeSerializer(StrictSerializer):
     material_catalog_id = serializers.CharField(required=False)
     material_selection = serializers.DictField(required=False)
     hardness = serializers.CharField(required=False, allow_blank=True)
+    bar_choice = serializers.ChoiceField(("SOURCE", "ERP"), required=False,
+                                         help_text="原表与 ERP 采购支数不同时，由经办人选 SOURCE 或 ERP。")
     purchase_allowance_rule = serializers.ChoiceField(PIPE_PURCHASE_ALLOWANCE_RULES, required=False)
     purchase_allowance_custom_bar_count = serializers.IntegerField(min_value=0, required=False)
     headers = serializers.DictField(child=serializers.CharField(allow_blank=True), default=dict)
@@ -129,6 +131,11 @@ class ExtractionRowSerializer(StrictSerializer):
             raise serializers.ValidationError("同一行不能重复指定同一款色。")
         if "pipe" in attrs and (attrs["unit"] not in ("支", "根") or attrs.get("target_unit", "米") != "米"):
             raise serializers.ValidationError("长料采购请填支或根，换算目标为米。")
+        if "bar_choice" in attrs.get("pipe", {}) and (
+                not attrs.get("purchase_cell") or not attrs["quantity"]["purchase_total"]
+                or attrs["supply"] != "自购" or attrs["role"] != "MATERIAL"
+                or "purchase_allowance_rule" in attrs["pipe"]):
+            raise serializers.ValidationError({"pipe": "请保留自购原管的原支数和格址，选择后不能另加余量。"})
         if "pipe" in attrs and "hardware_weight_input" in attrs:
             raise serializers.ValidationError("请将原管与五金件拆成不同用料项。")
         if "units_per_box" in attrs and (attrs["category"] != "包材类" or attrs["role"] != "MATERIAL"):

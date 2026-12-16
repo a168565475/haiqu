@@ -86,13 +86,57 @@ def prepare_pipe(row, order, purchase):
                     base_bars=base if bases else None, source_bar_count=text(count),
                     credited_bars=(max(0, bars - base) if bars is not None and bases else 0),
                     suggested_extra_bars=0, bar_count=bars)
+    if count is not None and bars and row.get("purchase_cell"):
+        if not bases:
+            raise ValueError("请补齐切割参数和单耗，核对原表与 ERP 两种支数。")
+        purchase["bar_comparison"] = {"source_bars": bars, "choice": pipe.get("bar_choice")}
     return key
+
+
+def compare_bars(members, rank):
+    """同管的 ERP 方案只给末款补差。原表余量和手选余量不再叠加。"""
+    candidates = [p for p, _ in members if "bar_comparison" in p]
+    if not candidates:
+        return
+    total = sum(p["base_bars"] for p, _ in members)
+    last = max((pid for p, _ in members for pid in p["product_quantities"]), key=rank.get)
+    # 没有原表定量的末款仍由原来的自动分配逻辑领取余量。
+    automatic_last = any(p["bar_count"] is None and last in p["product_quantities"] for p, _ in members)
+    receiver = None if automatic_last else next((p for p in candidates if last in p["product_quantities"]), None)
+    rule = default_pipe_purchase_allowance_rule(total)
+    target = pipe_purchase_allowance_roots(total, rule)
+    credited = sum(p["credited_bars"] for p, _ in members
+                   if p is not receiver and p.get("bar_comparison", {}).get("choice") != "ERP")
+    for p in candidates:
+        c = p["bar_comparison"]
+        extra = max(0, target - credited) if p is receiver else 0
+        erp = p["base_bars"] + extra
+        length = Decimal(p["raw_bar_length_m"])
+        c.update(erp_bars=erp, erp_meters=pipe_meters_text(erp * length),
+                 source_meters=pipe_meters_text(c["source_bars"] * length),
+                 group_base_bars=total, group_allowance_bars=target, rule=rule,
+                 allowance_product_id=last, credited_elsewhere=credited if p is receiver else 0,
+                 requires_choice=erp != c["source_bars"] and not c["choice"])
+        if c["choice"] == "ERP":
+            p.update(bar_count=erp, credited_bars=extra)
+
+
+def bar_choice_question(p):
+    c = p["bar_comparison"]
+    return {"code": "PIPE_BAR_CHOICE", "sheet": p["sheet"], "cell": p["cell"],
+            "source_index": p["source_indices"][0], "bar_comparison": c,
+            "message": (f"{p['name']} 基础 {p['base_bars']} 支。原表 {p['source_bar_count']} 支，"
+                        f"整支采购 {c['source_bars']} 支（{c['source_meters']} 米），"
+                        f"ERP 建议 {c['erp_bars']} 支（{c['erp_meters']} 米）。"
+                        "请选原表或 ERP，只采用一种余量。")}
 
 
 def set_meters(purchase):
     bars, length = purchase["bar_count"], purchase["raw_bar_length_m"]
     original = purchase["source_bar_count"]
     prefix = f"向上取整({original})" if original is not None and Decimal(original) != bars else str(bars)
+    if purchase.get("bar_comparison", {}).get("choice") == "ERP":
+        prefix = f"ERP（基础 {purchase['base_bars']} + 余量 {purchase['credited_bars']}）= {bars}"
     meters = decimal_quantity(bars * Decimal(length), "purchase_total", allow_zero=True, places=3, max_digits=23)
     purchase["purchase_total"] = pipe_meters_text(meters)
     purchase["formula"] = f"{prefix} 支 × {length} 米/支 = {purchase['purchase_total']} 米"
@@ -116,7 +160,27 @@ def finish_pipes(entries, products, unresolved):
             ask("PIPE_INPUT", str(exc))
             purchase["blocked"] = True
             unresolved.add(pipe_purchase_identity(row["pipe"]))
+    by_length = defaultdict(list)
     for identity, members in grouped.items():
+        for p, _ in members:
+            by_length[p["raw_bar_length_m"]].append(identity)
+    for identity, members in grouped.items():
+        # 未选档时只能按原长排除其他行。同长度又无可靠身份，不能按行重复给余量。
+        if identity is None:
+            for p, ask in members:
+                if "bar_comparison" in p and len(by_length[p["raw_bar_length_m"]]) == 1:
+                    compare_bars([(p, ask)], rank)
+        for p, ask in members:
+            if "bar_comparison" not in p:
+                continue
+            keys = by_length[p["raw_bar_length_m"]]
+            incomplete = (identity in unresolved or None in unresolved or (None in keys and len(keys) > 1)
+                          or any(other["base_bars"] is None for other, _ in members if identity is not None))
+            if incomplete:
+                ask("PIPE_ALLOWANCE", "请核实同长度原管的身份、用量及末款，不能重复分配余量。")
+                p["blocked"] = True
+        if identity is not None and not any(p.get("blocked") for p, _ in members):
+            compare_bars(members, rank)
         automatic = [p for p, _ in members if p["bar_count"] is None]
         if automatic:
             # 定量行、手填余量都计入同管合计，但不覆盖已定采购数。

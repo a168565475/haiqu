@@ -10,6 +10,7 @@ from apps.material_catalog.definitions import CATEGORY_TEMPLATES
 
 from ..catalog_selection import SECTION_CATEGORIES, required_fields
 from .checks import check_observations
+from .pipes import bar_choice_question
 from .quantity_evidence import fabric_purchases, quantities, tube_weights
 from .service import build_validated_plan
 
@@ -236,6 +237,8 @@ def check_import_plan(data, originals, products, catalogs, units):
 def check_built_plan(data, plan, products, catalogs, units):
     """检查同一份展开结果，避免保存入口重新拼装检查数据。"""
     for purchase in plan["purchases"]:
+        if purchase.get("bar_comparison", {}).get("requires_choice"):
+            plan["questions"].append(bar_choice_question(purchase))
         if purchase.get("requires_confirmation"):
             plan["questions"].append({
                 "code": "PIPE_CONFIRMATION", "sheet": purchase["sheet"], "cell": purchase["cell"],

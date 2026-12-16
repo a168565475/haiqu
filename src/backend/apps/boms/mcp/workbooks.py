@@ -4,6 +4,7 @@ import binascii
 import json
 import re
 from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from struct import error as StructError
 from tempfile import NamedTemporaryFile
@@ -245,6 +246,16 @@ def read_workbook(request, args):
             "next_offset": end if end < len(items) else None, **info}
 
 
+def _verify_number(cells, row, address, expected, label):
+    source = cells.get((row["sheet"], address), {})
+    try:
+        value = Decimal(str(source.get("text", "")).strip())
+    except InvalidOperation:
+        value = None
+    if value is None or not value.is_finite() or value != expected:
+        raise ValidationError({"rows": f"{row['sheet']}!{address} 的{label}与提交值不符，请保留原格数值。"})
+
+
 def verify_sources(book, data):
     cells = {(s["name"], c["ref"]): c for s in book["sheets"] for c in s["cells"]}
     for i, row in enumerate(data["rows"]):
@@ -255,6 +266,12 @@ def verify_sources(book, data):
         texts = [str(cell[k]).strip() for k in ("text", "formula") if cell.get(k) is not None]
         if not any(t and t in row["source_text"] for t in texts):
             raise ValidationError({"rows": f"第 {i + 1} 项的原文未包含所引单元格的文字或公式。"})
+        if "pipe" in row and row["supply"] == "自购":
+            count = row["quantity"]["purchase_total"]
+            if count and not row.get("purchase_cell"):
+                raise ValidationError({"rows": f"第 {i + 1} 项请提供原表采购支数格址。"})
+            if row.get("purchase_cell"):
+                _verify_number(cells, row, row["purchase_cell"], count, "管材支数")
         refs = [(sheet, row.get("purchase_cell"))]
         refs.extend((sheet, info.get("cell")) for info in row.get("tube_weights", {}).values())
         if "conversion_receipt" in row:

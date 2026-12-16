@@ -1,11 +1,12 @@
 import io
 import json
+import ssl
 import urllib.error
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from apps.ai_gateway.llm.base import LLMError, LLMRequest
+from apps.ai_gateway.llm.base import LLMError, LLMRequest, WebSearchOptions
 from apps.ai_gateway.llm.openai import OpenAIClient
 from apps.ai_gateway.models import LLMCallLog
 from apps.ai_gateway.registry import FailoverOpenAIClient, LoggedLLMClient, get_llm_client
@@ -161,3 +162,90 @@ class CallLogTests(TestCase):
         with patch("urllib.request.urlopen", http), self.assertRaises(LLMError) as ctx:
             client(reasoning_effort="none").complete_json(request())
         self.assertEqual(ctx.exception.code, "REASONING_UNSUPPORTED")
+
+
+def search_done(**overrides):
+    body = {
+        "id": "resp_1", "status": "completed", "model": "test-model-2026",
+        "output": [
+            {"type": "web_search_call", "action": {"type": "search", "sources": [{"url": "https://a.example/"}]}},
+            {"type": "message", "content": [{"type": "output_text", "text": json.dumps({"name": "A", "brand": "B"}),
+                                             "annotations": [{"type": "url_citation", "url": "https://b.example/"}]}]},
+        ],
+        "usage": {"input_tokens": 100, "output_tokens": 50},
+    }
+    return {**body, **overrides}
+
+
+QUEUED = {"id": "resp_1", "status": "queued"}
+RUNNING = {"id": "resp_1", "status": "in_progress"}
+
+
+def calls(http):
+    return [(req.get_method(), req.full_url.removeprefix("https://api.example.test/v1")) for req, _ in http.requests]
+
+
+class SearchBackgroundTests(SimpleTestCase):
+    """联网搜索：后台提交，再隔几秒问结果；问的时候断线不会重新搜。"""
+
+    def search(self, http):
+        with patch("urllib.request.urlopen", http):
+            return client().search_json(request(task="outreach.search"), WebSearchOptions(country="mx"))
+
+    def test_submits_in_background_and_polls_until_done(self):
+        http = FakeHTTP(QUEUED, RUNNING, search_done())
+        response = self.search(http)
+        self.assertEqual(response.data, {"name": "A", "brand": "B"})
+        self.assertEqual((response.raw["search_calls"], response.raw["sources"]), (1, ["https://a.example/", "https://b.example/"]))
+        poll = "/responses/resp_1?include%5B%5D=web_search_call.action.sources"
+        self.assertEqual(calls(http), [("POST", "/responses"), ("GET", poll), ("GET", poll)])
+        payload = json.loads(http.requests[0][0].data)
+        self.assertTrue(payload["background"])
+        self.assertEqual((payload["tool_choice"], payload["tools"][0]["user_location"]["country"]), ("required", "MX"))
+        self.assertEqual(http.requests[0][1], 5)
+
+    def test_dropped_poll_is_asked_again_without_searching_again(self):
+        dropped = urllib.error.URLError(ssl.SSLEOFError(8, "EOF occurred in violation of protocol"))
+        http = FakeHTTP(QUEUED, dropped, http_error(502), TimeoutError(), RUNNING, search_done())
+        self.assertEqual(self.search(http).data["name"], "A")
+        self.assertEqual([method for method, _ in calls(http)].count("POST"), 1)
+
+    def test_gives_up_and_cancels_after_the_deadline(self):
+        http = FakeHTTP(QUEUED, RUNNING, RUNNING, RUNNING, {"id": "resp_1", "status": "cancelled"})
+        with patch("apps.ai_gateway.llm.openai.SEARCH_DEADLINE", 10.0), self.assertRaises(LLMError) as ctx:
+            self.search(http)
+        self.assertEqual(ctx.exception.code, "TIMEOUT")
+        self.assertEqual(calls(http)[-1], ("POST", "/responses/resp_1/cancel"))
+        self.assertEqual(len(http.requests), 5)
+
+    def test_failed_search_reports_the_reason(self):
+        cases = [
+            ({"code": "insufficient_quota", "message": "quota"}, "QUOTA_EXCEEDED"),
+            ({"code": "server_error", "message": "The server had an error"}, "SEARCH_FAILED"),
+        ]
+        for error, code in cases:
+            http = FakeHTTP(QUEUED, {"id": "resp_1", "status": "failed", "error": error})
+            with self.subTest(code=code), self.assertRaises(LLMError) as ctx:
+                self.search(http)
+            self.assertEqual(ctx.exception.code, code)
+        self.assertIn("The server had an error", str(ctx.exception))
+
+    def test_incomplete_and_auth_errors_while_polling(self):
+        http = FakeHTTP(QUEUED, search_done(status="incomplete", incomplete_details={"reason": "max_output_tokens"}))
+        with self.assertRaises(LLMError) as ctx:
+            self.search(http)
+        self.assertEqual(ctx.exception.code, "TRUNCATED")
+        with self.assertRaises(LLMError) as ctx:
+            self.search(FakeHTTP(QUEUED, http_error(401, "invalid_api_key")))
+        self.assertEqual(ctx.exception.code, "AUTH_FAILED")
+
+    def test_falls_back_when_background_or_structured_output_is_refused(self):
+        http = FakeHTTP(http_error(400, "invalid_request", "background mode is not supported"), search_done())
+        self.assertEqual(self.search(http).data["name"], "A")
+        self.assertNotIn("background", json.loads(http.requests[1][0].data))
+        self.assertEqual(http.requests[1][1], 240.0)
+
+        http = FakeHTTP(http_error(400, "invalid_request", "json_schema is not supported with web_search"), QUEUED, search_done())
+        self.assertEqual(self.search(http).data["name"], "A")
+        retry = json.loads(http.requests[1][0].data)
+        self.assertEqual((retry["background"], retry["tool_choice"], "text" in retry), (True, "auto", False))

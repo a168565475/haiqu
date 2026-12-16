@@ -15,7 +15,7 @@ from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import queue as send_queue
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus
 
-from .generation.checks import LIMITS, banned_reasons
+from .generation.checks import LIMITS, PARAGRAPHS, banned_reasons
 from . import templates as template_rules
 from .generation import localize
 from .generation.render import RenderError, render_sequence
@@ -24,7 +24,7 @@ from .models import (
     OPEN_SEQUENCE_STATUSES, Draft, EmailStatus, LeadContact, LeadGrade, ReviewStatus, Sequence, SequenceStatus, TemplateSet,
 )
 
-EDITABLE_VALUES = ("brand", "product_category", "buyer_need", "custom_paragraph")
+EDITABLE_VALUES = ("brand", "product_category", "buyer_need", "custom_paragraph", "review_paragraph")
 
 
 def _fail(message: str):
@@ -304,7 +304,7 @@ def update_values(*, sequence: Sequence, data: dict, actor_employee, llm: LLMCli
     for name in EDITABLE_VALUES:
         if name not in data:
             continue
-        value = " ".join((data[name] or "").replace("{", "").replace("}", "").split()) if name != "custom_paragraph" \
+        value = " ".join((data[name] or "").replace("{", "").replace("}", "").split()) if name not in PARAGRAPHS \
             else (data[name] or "").replace("{", "").replace("}", "").strip()
         if len(value) > LIMITS[name]:
             errors[name] = [f"太长了，最多 {LIMITS[name]} 个字符。"]

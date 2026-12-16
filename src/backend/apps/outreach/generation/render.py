@@ -13,7 +13,7 @@ from ..models import TemplateLetter, TemplateSet
 from . import prompts
 
 
-CUSTOM_LINE_RE = re.compile(r"\{\{\s*custom_paragraph\s*\}\}")
+PARAGRAPH_LINE_RE = re.compile(r"\{\{\s*(" + "|".join(template_rules.PARAGRAPH_PLACEHOLDERS) + r")\s*\}\}")
 
 
 class RenderError(Exception):
@@ -49,8 +49,9 @@ def fill_text(text: str, values: dict[str, str]) -> str:
         text = re.sub(r"[ \t]*\{\{\s*contact_name\s*\}\}", "", text or "")  # 没有称呼（非英文信）：「Hallo {{contact_name}},」→「Hallo,」
     lines = []
     for line in (text or "").split("\n"):
-        if CUSTOM_LINE_RE.fullmatch(line.strip()) and not values.get("custom_paragraph"):
-            continue  # 定制段落为空：整行去掉
+        paragraph = PARAGRAPH_LINE_RE.fullmatch(line.strip())
+        if paragraph and not values.get(paragraph.group(1)):
+            continue  # 定制段落、差评段落为空：整行去掉
         lines.append(template_rules.PLACEHOLDER_RE.sub(replace, line))
     rendered = "\n".join(lines)
     rendered = re.sub(r"\n{3,}", "\n\n", rendered)  # 去掉空段落留下的多余空行

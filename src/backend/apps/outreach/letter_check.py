@@ -26,7 +26,7 @@ KINDS = {"FACT": "事实", "COMPANY": "对方公司", "SPAM": "垃圾邮件风�
 
 SYSTEM = """You review a sequence of cold outreach emails before they are sent. We are a Chinese manufacturer of outdoor leisure products.
 Each email was made from an APPROVED TEMPLATE (fixed text written and approved by our managers) with a few parts filled in for this
-recipient (FILLED VALUES: brand, product_category, buyer_need, custom_paragraph, names). Do NOT report anything that is in the approved
+recipient (FILLED VALUES: brand, product_category, buyer_need, custom_paragraph, review_paragraph, names). Do NOT report anything that is in the approved
 template text — it is checked separately. Check only the filled-in parts and how they read inside the email.
 Find real problems only:
 - FACT: a claim about us (products, model numbers, prices, MOQ, lead time, certifications, factory, customers, stock) that is not supported

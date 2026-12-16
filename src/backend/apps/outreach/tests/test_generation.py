@@ -15,11 +15,12 @@ def item(ref, text):
     return evidence_mod.EvidenceItem(ref=ref, source="官网", text=text)
 
 
-def fill(brand="Nordic Patio", product="aluminium bistro sets", need="furniture for small city balconies", paragraph="", refs=("E1",)):
-    entry = lambda value: {"value": value, "evidence_ids": list(refs)}
+def fill(brand="Nordic Patio", product="aluminium bistro sets", need="furniture for small city balconies", paragraph="", refs=("E1",),
+         review="", review_refs=None):
+    entry = lambda value, cited=refs: {"value": value, "evidence_ids": list(cited)}  # noqa: E731
     return {"brand": entry(brand), "product_category": entry(product), "buyer_need": entry(need),
-            "custom_paragraph": entry(paragraph), "notes_zh": "",
-            "product_category_zh": "", "buyer_need_zh": "", "custom_paragraph_zh": ""}
+            "custom_paragraph": entry(paragraph), "review_paragraph": entry(review, review_refs or refs), "notes_zh": "",
+            "product_category_zh": "", "buyer_need_zh": "", "custom_paragraph_zh": "", "review_paragraph_zh": ""}
 
 
 class CheckTests(SimpleTestCase):
@@ -97,7 +98,7 @@ class GenerationServiceTests(TestCase):
         self.assertEqual(result.values, {
             "contact_name": "Anna", "company_name": "Nordic Patio AB", "sender_name": "Lily Chen", "sender_company": "Zhejiang Hitree Leisure Products Co., Ltd.",
             "brand": "Nordic Patio", "product_category": "aluminium bistro sets",
-            "buyer_need": "furniture for small city balconies", "custom_paragraph": "",
+            "buyer_need": "furniture for small city balconies", "custom_paragraph": "", "review_paragraph": "",
         })
         self.assertEqual(result.research.summary["products"][0]["evidence_ids"], ["E2"])  # 不存在的 E99 被去掉
         # 证据里的指令只当数据：提示词明确说明，并放在 EVIDENCE 下面

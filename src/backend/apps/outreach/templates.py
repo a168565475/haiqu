@@ -2,7 +2,7 @@
 
 谁来填：
 - 系统（照资料原样填，不经过 AI）：contact_name、company_name、sender_name（发件地址的显示名）、sender_company
-- AI（每个值都要指向证据，程序再检查）：brand、product_category、buyer_need、custom_paragraph
+- AI（每个值都要指向证据，程序再检查）：brand、product_category、buyer_need、custom_paragraph、review_paragraph
 
 「询问版」（找不到对方在卖什么时用）不能出现 product_category、buyer_need。
 """
@@ -30,10 +30,14 @@ PLACEHOLDERS = [
     Placeholder("product_category", "对方在卖的品类（必须有证据）", "ai", "aluminium garden lounge sets", True),
     Placeholder("buyer_need", "对方的需求或卖点方向（必须有证据）", "ai", "weather-resistant furniture for small balconies", True),
     Placeholder("custom_paragraph", "定制段落（可选，整段，只能放正文）", "ai", "I noticed your new balcony collection…"),
+    Placeholder("review_paragraph", "差评段落（可选，整段，只能放正文；按对方产品差评写）", "ai",
+                "I noticed a few reviews of your Trek chair mention the armrest joints working loose after a season."),
     Placeholder("sender_name", "发件人名字（发件地址的显示名）", "system", "Lily Chen"),
     Placeholder("sender_company", "我方公司名", "system", "Zhejiang Hitree Leisure Products Co., Ltd."),
 ]
 PLACEHOLDER_NAMES = {item.name for item in PLACEHOLDERS}
+# 整段的空：只能放正文、只能出现一次、单独一行；没有值时整行去掉
+PARAGRAPH_PLACEHOLDERS = {"custom_paragraph": "定制段落", "review_paragraph": "差评段落"}
 EVIDENCE_PLACEHOLDERS = {item.name for item in PLACEHOLDERS if item.evidence_required}
 REQUIRED_LANGUAGE = "en"
 MAX_STEPS = 5
@@ -97,10 +101,11 @@ def check_letter(*, subject: str, body: str, variant: str, emphasis=None) -> lis
     unknown = sorted({name for name in used if name not in PLACEHOLDER_NAMES})
     if unknown:
         errors.append(f"不认识的空：{', '.join('{{' + n + '}}' for n in unknown)}。只能用：{', '.join(sorted(PLACEHOLDER_NAMES))}。")
-    if "custom_paragraph" in placeholders_in(subject):
-        errors.append("定制段落 {{custom_paragraph}} 只能放在正文里。")
-    if placeholders_in(body).count("custom_paragraph") > 1:
-        errors.append("定制段落 {{custom_paragraph}} 只能出现一次。")
+    for name, label in PARAGRAPH_PLACEHOLDERS.items():
+        if name in placeholders_in(subject):
+            errors.append(f"{label} {{{{{name}}}}} 只能放在正文里。")
+        if placeholders_in(body).count(name) > 1:
+            errors.append(f"{label} {{{{{name}}}}} 只能出现一次。")
     if variant == "EXPLORATORY":
         bad = sorted(set(used) & EVIDENCE_PLACEHOLDERS)
         if bad:
@@ -113,8 +118,8 @@ def check_letter(*, subject: str, body: str, variant: str, emphasis=None) -> lis
             errors.append(f"重点句太长（最多 300 个字符）：{sentence[:30]}…")
         elif sentence not in _flat(body):
             errors.append(f"重点句在正文里找不到（要一字不差）：{sentence[:60]}")
-        elif "custom_paragraph" in placeholders_in(sentence):
-            errors.append("重点句不能包含定制段落 {{custom_paragraph}}。")
+        elif set(placeholders_in(sentence)) & set(PARAGRAPH_PLACEHOLDERS):
+            errors.append("重点句不能包含整段的空（定制段落、差评段落）。")
     stray = re.sub(PLACEHOLDER_RE, "", f"{subject}\n{body}")
     if "{{" in stray or "}}" in stray:
         errors.append("有没写完整的空（花括号不成对），格式是 {{名字}}。")

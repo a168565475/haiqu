@@ -6,7 +6,8 @@ from django.db.models.functions import Coalesce
 
 from apps.mailer.models import InboundCategory, OutboundMessage, OutboundStatus, Suppression
 
-from .models import Draft, EmailStatus, InboundLink, LeadCompany, LeadContact, LetterStage, Sequence, VerifyStatus
+from .models import (Draft, EmailStatus, GenerateStep, InboundLink, LeadCompany, LeadContact, LetterStage, Sequence,
+                     VerifyStatus)
 
 
 def has_letter(company_ref="pk"):
@@ -24,8 +25,10 @@ def with_letter_stage(queryset):
             When(Exists(Draft.objects.filter(sequence__contact__company=OuterRef("pk"), outbound_message__status=OutboundStatus.SENT)),
                  then=Value(LetterStage.SENT)),
             When(has_letter(), then=Value(LetterStage.GENERATED)),
-            When(Exists(contacts.filter(generate_status__in=[VerifyStatus.PENDING, VerifyStatus.RUNNING])),
-                 then=Value(LetterStage.GENERATING)),
+            When(Exists(contacts.filter(generate_status=VerifyStatus.RUNNING, generate_step=GenerateStep.RESEARCH)),
+                 then=Value(LetterStage.RESEARCHING)),
+            When(Exists(contacts.filter(generate_status=VerifyStatus.RUNNING)), then=Value(LetterStage.GENERATING)),
+            When(Exists(contacts.filter(generate_status=VerifyStatus.PENDING)), then=Value(LetterStage.QUEUED)),
             When(Exists(failed), then=Value(LetterStage.FAILED)),
             When(~Exists(contacts.exclude(email_normalized="").exclude(email_status=EmailStatus.INVALID)),
                  then=Value(LetterStage.NO_EMAIL)),

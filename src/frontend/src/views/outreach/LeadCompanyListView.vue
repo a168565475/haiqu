@@ -204,8 +204,13 @@ function resetFilters() {
   list.reset()
 }
 
+function generateStepLabel(row: { generate_status: string; generate_step?: string }) {
+  if (row.generate_status === 'PENDING') return '排队中'
+  return row.generate_step === 'RESEARCH' ? '背调中' : '生成中'
+}
+
 function letterTag(stage: string) {
-  return ({ GENERATING: 'info', GENERATED: 'primary', SENT: 'warning', REPLIED: 'success', NO_EMAIL: 'danger' } as Record<string, string>)[stage] || 'info'
+  return ({ QUEUED: 'info', RESEARCHING: 'info', GENERATING: 'info', GENERATED: 'primary', SENT: 'warning', REPLIED: 'success', NO_EMAIL: 'danger' } as Record<string, string>)[stage] || 'info'
 }
 
 function gradeTag(grade: string) {
@@ -436,7 +441,7 @@ function siteHref(url: string) {
                   <el-button v-if="row.sequence" link type="primary" @click="openSequence(row.sequence.id)">{{ row.sequence.status_label }}</el-button>
                   <el-button v-if="canGenerate && row.email && detail.grade !== 'EXCLUDE' && (!row.sequence || ['COMPLETED', 'STOPPED'].includes(row.sequence.status))"
                     link type="primary" :loading="generatingId === row.id" :disabled="!!generatingId" @click="generate(row)">生成开发信</el-button>
-                  <span v-if="['PENDING', 'RUNNING'].includes(row.generate_status)" class="muted">排队生成中</span>
+                  <span v-if="['PENDING', 'RUNNING'].includes(row.generate_status)" class="muted">{{ generateStepLabel(row) }}</span>
                   <el-tooltip v-else-if="row.generate_status === 'FAILED'" :content="row.generate_error" placement="top"><span class="verify-warn">生成失败</span></el-tooltip>
                   <span v-if="!row.sequence && !(canGenerate && row.email)" class="muted">—</span>
                 </template>

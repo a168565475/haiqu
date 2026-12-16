@@ -21,6 +21,7 @@ export interface OutreachContact {
   is_generic_email: boolean
   email_checked_at: string | null
   generate_status: string
+  generate_step?: string
   generate_error: string
 }
 
@@ -49,7 +50,7 @@ export interface LeadCompany {
   import_batch_id: string | null
   import_file_name: string
   source_channel_name: string
-  letter_stage: '' | 'GENERATING' | 'FAILED' | 'GENERATED' | 'SENT' | 'REPLIED'
+  letter_stage: '' | 'QUEUED' | 'RESEARCHING' | 'GENERATING' | 'FAILED' | 'GENERATED' | 'SENT' | 'REPLIED' | 'NO_EMAIL'
   letter_stage_label: string
   letter_error: string | null
   contact_form_url: string
@@ -587,7 +588,7 @@ export interface SequenceDraft {
   sent_at: string | null
 }
 
-export type SequenceValueName = 'brand' | 'product_category' | 'buyer_need' | 'custom_paragraph'
+export type SequenceValueName = 'brand' | 'product_category' | 'buyer_need' | 'custom_paragraph' | 'review_paragraph'
 
 export interface SequenceGeneration {
   values: Record<string, string>

@@ -7,7 +7,7 @@
 - 落款统一为「Best regards, / 业务员英文名 / 公司名」（原文第 2 封写死 Jason Cheng，其余没有名字）。
 - 第 1 封「看 3 款折叠椅概念」按客户文档里的审核规则改成「按贵司产品线推荐 3 款方向」（群发时不可能逐家先选好 3 款）。
 - 第 1、2 封各多一封询问版：找不到对方品类、需求时发，只去掉用到品类、需求的那半句。
-- AI 定制段落放在第 1 封第二段后面。
+- AI 定制段落放在第 1 封第二段后面；AI 差评段落（按网上背调查到的对方产品差评写）放在第 3 封第一段后面，没查到就整段不出现。
 - 中文对照用客户原文（标题客户没给，按英文译）；不发出去，只给业务员审核时看。
 """
 
@@ -17,7 +17,8 @@ CLIENT_DAY_OFFSETS = [0, 3, 8, 14, 22]  # 文档建议：第 1、4–5、9–11�
 CLIENT_NOTES = (
     "按客户 2026-12-16 文档录入。和原文不同：方括号换成系统的空；落款统一为业务员英文名 + 公司名（原第 2 封写死 Jason Cheng）；"
     "第 1 封「看 3 款概念」按文档审核规则改为「推荐 3 款方向」；第 1、2 封各加询问版（找不到品类、需求时发）；"
-    "定制段落在第 1 封第二段后。发送间隔按文档取第 1、4、9、15、23 天。"
+    "定制段落在第 1 封第二段后；差评段落（按网上背调查到的对方产品差评写，没有就不出现）在第 3 封第一段后。"
+    "发送间隔按文档取第 1、4、9、15、23 天。"
 )
 
 SIGN = "Best regards,\n{{sender_name}}\n{{sender_company}}"
@@ -114,6 +115,8 @@ For {{{{brand}}}}, we can discuss an exclusive ODM design, subject to agreed dev
 
 A folding chair can look good in a product photo, yet still generate costly complaints if a tube breaks, fabric tears, a plastic component cracks or the carton is damaged.
 
+{{{{review_paragraph}}}}
+
 At Hitree, our production control focuses on these failure points. Outside the metalworking workshop, where we use sampling and patrol inspections, each production process is subject to 100% inspection.
 
 The aim is to detect defects earlier and help customers reduce the risk of returns, negative reviews and after-sales claims. Actual results depend on product specifications and agreed acceptance criteria.
@@ -124,6 +127,8 @@ If you share the top 1–2 quality issues you see in your current range, we can 
      "我们如何管控折叠家具的质量风险", f"""您好，{{{{contact_name}}}}：
 
 折叠椅即使产品图片漂亮，如果发生管件折断、面料撕裂、塑料件开裂或纸箱破损，仍可能带来昂贵的售后投诉。
+
+{{{{review_paragraph}}}}
 
 嗨趣重点管控这些失效风险：金工车间实行抽检与巡检，其余生产工序执行全检。
 

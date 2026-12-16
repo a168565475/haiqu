@@ -11,6 +11,7 @@ VALUES = {
     "contact_name": "Anna", "company_name": "Acme Garden GmbH", "brand": "Acme Living",
     "product_category": "folding camping chairs", "buyer_need": "lighter chairs that pack flat for festival season",
     "custom_paragraph": "I noticed your new festival range.", "sender_name": "Lily Chen",
+    "review_paragraph": "I noticed a few reviews of your Trinity stool mention the seat fabric tearing near the seams.",
     "sender_company": "Zhejiang Hitree Leisure Products Co., Ltd.",
 }
 
@@ -42,12 +43,14 @@ class ClientTemplateTests(TestCase):
         letters = render_sequence(template_set, language="en", variant="STANDARD", values=VALUES,
                                   values_zh={"product_category": "折叠露营椅", "buyer_need": "更轻、能平放的节庆款", "custom_paragraph": "注意到贵司新的节庆系列。"},
                                   llm=NoLLM())
-        first, second, *_rest, fifth = letters
+        first, second, third, _fourth, fifth = letters
         self.assertEqual(first.subject, "3 folding furniture ideas for Acme Living")
         self.assertTrue(first.body.startswith("Hi Anna,\n\nThis is Lily Chen from Zhejiang Hitree Leisure Products, a manufacturer"))
         self.assertIn("I’m reaching out because Acme Living offers folding camping chairs. We see an opportunity", first.body)
         self.assertIn("lower landed cost.\n\nI noticed your new festival range.\n\nOur team develops", first.body)
         self.assertIn("one direction worth exploring is lighter chairs that pack flat for festival season.", second.body)
+        self.assertIn("the carton is damaged.\n\nI noticed a few reviews of your Trinity stool mention the seat fabric tearing near the seams."
+                      "\n\nAt Hitree, our production control", third.body)
         self.assertNotIn("Jason Cheng", "".join(letter.body for letter in letters))
         for letter in letters:
             self.assertTrue(letter.body.endswith("Best regards,\nLily Chen\nZhejiang Hitree Leisure Products Co., Ltd."))
@@ -59,10 +62,17 @@ class ClientTemplateTests(TestCase):
 
     def test_exploratory_drops_only_the_half_sentence_that_needs_evidence(self):
         template_set, _ = self.load()
-        values = {**VALUES, "product_category": "", "buyer_need": "", "custom_paragraph": ""}
+        values = {**VALUES, "product_category": "", "buyer_need": "", "custom_paragraph": "", "review_paragraph": ""}
         letters = render_sequence(template_set, language="en", variant="EXPLORATORY", values=values, llm=NoLLM())
         self.assertEqual([letter.variant for letter in letters], ["EXPLORATORY", "EXPLORATORY", "STANDARD", "STANDARD", "STANDARD"])
         self.assertIn("I’m reaching out because we see an opportunity to support Acme Living in three practical areas", letters[0].body)
         self.assertIn("lower landed cost.\n\nOur team develops", letters[0].body)  # 没有定制段落：整段去掉
         self.assertIn("For Acme Living, we can discuss an exclusive ODM design", letters[1].body)
         self.assertNotIn("direction worth exploring", letters[1].body)
+        self.assertIn("the carton is damaged.\n\nAt Hitree, our production control", letters[2].body)  # 没查到差评：整段去掉
+
+    def test_review_paragraph_only_once_and_only_in_body(self):
+        errors = template_rules.check_letter(subject="{{review_paragraph}}", body="{{review_paragraph}}\n\n{{review_paragraph}}",
+                                             variant="STANDARD")
+        self.assertIn("差评段落 {{review_paragraph}} 只能放在正文里。", errors)
+        self.assertIn("差评段落 {{review_paragraph}} 只能出现一次。", errors)

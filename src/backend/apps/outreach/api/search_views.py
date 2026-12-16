@@ -135,6 +135,7 @@ class SearchChannelSerializer(serializers.ModelSerializer):
         """核验后自动查：每个业务员每天最多几家、今天查了几家、还有几家排着。"""
         if obj.code != xfindly.CHANNEL_CODE:
             return []
+        owners = self.context["owners"] if "owners" in self.context else outreach_owner_options()
         limits = {str(k): v for k, v in XfindlyAutoLimit.objects.values_list("employee_id", "daily_limit")}
         used = {str(k): v for k, v in finders.auto_used_today().items()}
         queued = {str(row["requested_by_employee_id"]): row["n"] for row in
@@ -142,7 +143,7 @@ class SearchChannelSerializer(serializers.ModelSerializer):
                   .values("requested_by_employee_id").annotate(n=Count("pk"))}
         return [{"employee_id": item["value"], "name": item["label"], "daily_limit": limits.get(item["value"], 0),
                  "used_today": used.get(item["value"], 0), "queued": queued.get(item["value"], 0)}
-                for item in outreach_owner_options()]
+                for item in owners]
 
     def _state(self, obj):
         if not hasattr(obj, "_state_cache"):
@@ -323,12 +324,13 @@ class SearchViewSet(viewsets.GenericViewSet):
     def _page(self):
         config = SearchSettings.load()
         runs = visibility.search_runs(SearchRun.objects.select_related("requested_by_employee"), self.request)[:50]
+        owners = outreach_owner_options()
         data = {
             "settings": SearchSettingsSerializer(config).data,
-            "channels": SearchChannelSerializer(self._channels(), many=True).data,
+            "channels": SearchChannelSerializer(self._channels(), many=True, context={"owners": owners}).data,
             "runs": SearchRunSerializer(runs, many=True).data,
             "next_auto": dict(zip(["market", "product", "buyer_type"], search.next_combo(config) or ())),
-            "options": {"kinds": choices(ChannelKind), "owners": outreach_owner_options(),
+            "options": {"kinds": choices(ChannelKind), "owners": owners,
                         "run_statuses": choices(SearchRunStatus),
                         "lookalike_dimensions": [{"value": key, "label": label}
                                                  for key, (label, _) in search.LOOKALIKE_DIMENSIONS.items()],

@@ -1,7 +1,8 @@
 from datetime import timedelta
 
 from django.conf import settings
-from django.db.models import Q, Sum
+from django.contrib.auth.models import Permission
+from django.db.models import Exists, OuterRef, Q, Sum
 from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -308,10 +309,26 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
 
 
 def outreach_owner_options():
-    """能当线索负责人的员工：在职、有账号、能看线索公司。"""
-    employees = Employee.objects.filter(status=EmployeeStatus.ACTIVE, user__isnull=False, user__is_active=True) \
-        .select_related("user").order_by("display_name")
-    return [{"value": str(e.pk), "label": e.display_name} for e in employees if e.user.has_perm("outreach.view_leadcompany")]
+    """能当线索负责人的员工：在职、有账号、能看线索公司。
+
+    一条查询算完，结果和逐个 user.has_perm("outreach.view_leadcompany") 一样：
+    超级管理员直接算；其他人要员工没归档，并且权限来自直接授权、所在用户组或在任岗位（同 ErpModelBackend）。
+    """
+    now = timezone.now()
+    perm = Permission.objects.filter(content_type__app_label="outreach", codename="view_leadcompany")
+    by_role = perm.filter(
+        Q(group__role_profile__employee_assignments__effective_to__isnull=True)
+        | Q(group__role_profile__employee_assignments__effective_to__gt=now),
+        group__role_profile__archived_at__isnull=True,
+        group__role_profile__employee_assignments__employee__user=OuterRef("user_id"),
+        group__role_profile__employee_assignments__effective_from__lte=now,
+    )
+    granted = Q(user__is_superuser=True) | (Q(archived_at__isnull=True) & (
+        Exists(perm.filter(user=OuterRef("user_id"))) | Exists(perm.filter(group__user=OuterRef("user_id")))
+        | Exists(by_role)))
+    employees = Employee.objects.filter(granted, status=EmployeeStatus.ACTIVE, user__isnull=False, user__is_active=True)
+    return [{"value": str(pk), "label": name}
+            for pk, name in employees.order_by("display_name").values_list("pk", "display_name")]
 
 
 class ImportViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):

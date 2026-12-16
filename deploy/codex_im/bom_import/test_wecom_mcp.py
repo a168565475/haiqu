@@ -233,6 +233,10 @@ class WeComMcpTests(unittest.TestCase):
                 self.assertNotIn("import_rules", kwargs["input"].decode())
                 self.assertNotIn("历史单据的特例", kwargs["input"].decode())
                 self.assertIn("只对本单适用", kwargs["input"].decode())
+                self.assertIn("search_catalog 先只传 text", kwargs["input"].decode())
+                for term in ("specification", "spec_match", "confirmed_alias", "不能按排名自动选档"):
+                    self.assertIn(term, kwargs["input"].decode())
+                self.assertIn("不能唯一确定就留待核", kwargs["input"].decode())
                 output = Path(args[args.index("-o") + 1])
                 output.write_text(json.dumps({"action": "bom"}))
                 events = [{"type": "item.completed", "item": {"type": "mcp_tool_call", "tool": name,

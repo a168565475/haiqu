@@ -102,9 +102,10 @@ def apply_purchase_usage(plan, section, row, product):
 
 
 def purchase_usage_line(line):
+    if line.section.title.strip() not in USAGE_SECTIONS:
+        return False
     evidence = (line.raw_values or {}).get("workbook_quantity") or {}
-    return (line.section.title.strip() in USAGE_SECTIONS
-            and (evidence.get("usage_basis") == "purchase_per_unit" or bool(evidence.get("usage_review"))))
+    return evidence.get("usage_basis") == "purchase_per_unit" or bool(evidence.get("usage_review"))
 
 
 def recalculate_usage(line, order_quantity, *, require_complete):

@@ -404,7 +404,7 @@ def _source_quantity(line, bom):
     if line.material_catalog_id and line.section.title.strip() == "面料类" and line.unit != "米":
         return None, "unit_consumption", "", line.unit, PurchaseQuantityParseStatus.MISSING
     if section_type == BomSectionType.PROFILE:
-        if (line.raw_values or {}).get("workbook_pipe_allocation_pending"):
+        if (getattr(line, "raw_values", None) or {}).get("workbook_pipe_allocation_pending"):
             return None, "suggested_purchase_weight_kg", "", "KG", PurchaseQuantityParseStatus.MISSING
         try:
             snapshot = pipe_source_snapshot(line)

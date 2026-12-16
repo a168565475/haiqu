@@ -25,6 +25,22 @@ class PipeChoiceTests(SimpleTestCase):
             self.assertEqual(b["bar_comparison"]["group_allowance_bars"], 8)
             self.assertEqual(a["bar_count"] + b["bar_count"], 608)
 
+    def test_two_parts_in_last_variant_do_not_depend_on_row_order(self):
+        rows = [original(10, 0, 303, "SOURCE"), original(11, 0, 304, "ERP")]
+        for order in (rows, rows[::-1]):
+            plan = build_import_plan(task(*order, counts=(300,)))
+            self.assertEqual({p["cell"]: p["bar_count"] for p in plan["purchases"]}, {"Q10": 303, "Q11": 305})
+            self.assertFalse(plan["questions"])
+
+    def test_later_erp_choice_keeps_earlier_automatic_base_only(self):
+        first = pipe("D10", "same", ["0"])
+        last = original(11, 1, 304, "ERP")
+        plan = build_import_plan(task(first, last, counts=(300, 300)))
+        a, b = plan["purchases"]
+        self.assertEqual((a["bar_count"], b["bar_count"]), (300, 308))
+        self.assertTrue(a["requires_confirmation"])
+        self.assertFalse(plan["questions"])
+
     def test_same_suggestion_needs_no_decision_and_no_double_rounding(self):
         p, = build_import_plan(task(original(10, 0, "1887.257"), counts=(1869,)))["purchases"]
         self.assertEqual(p["bar_count"], 1888)

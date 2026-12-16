@@ -102,7 +102,11 @@ def compare_bars(members, rank):
     last = max((pid for p, _ in members for pid in p["product_quantities"]), key=rank.get)
     # 没有原表定量的末款仍由原来的自动分配逻辑领取余量。
     automatic_last = any(p["bar_count"] is None and last in p["product_quantities"] for p, _ in members)
-    receiver = None if automatic_last else next((p for p in candidates if last in p["product_quantities"]), None)
+    # 同一末款可能有多个部位。优先给明确选 ERP 的行，不能让手选原表的行占用补差位置。
+    eligible = [p for p in candidates if last in p["product_quantities"] and not automatic_last]
+    priority = {"ERP": 0, None: 1, "SOURCE": 2}
+    receiver = min(eligible, key=lambda p: (priority[p["bar_comparison"]["choice"]], p["sheet"], p["cell"]),
+                   default=None)
     rule = default_pipe_purchase_allowance_rule(total)
     target = pipe_purchase_allowance_roots(total, rule)
     credited = sum(p["credited_bars"] for p, _ in members
@@ -190,7 +194,15 @@ def finish_pipes(entries, products, unresolved):
             if complete:
                 last = max((key for p, _ in members for key in p["product_quantities"]), key=rank.get)
                 receiver = next((p for p in automatic if last in p["product_quantities"]), None)
-            if not complete or receiver is None:
+            settled = complete and receiver is None and any(
+                p.get("bar_comparison", {}).get("choice") == "ERP" and last in p["product_quantities"]
+                for p, _ in members
+            )
+            if settled:
+                # 末款已选 ERP 且已计整单余量，之前的自动行只保留各自基础量。
+                for p in automatic:
+                    p.update(bar_count=p["base_bars"], requires_confirmation=True)
+            elif not complete or receiver is None:
                 for p, ask in members:
                     if p["bar_count"] is None:
                         ask("PIPE_ALLOWANCE", "同管基础未齐或末款采购已指定，请核对整单余量。")

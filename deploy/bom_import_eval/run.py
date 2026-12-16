@@ -205,6 +205,7 @@ def report(output):
             print(name, display(result["原范围保守计分"]), display(result["整行"]),
                   *(display(v) for v in result["分项"].values()), sep="\t")
         print("原范围无可比值按未命中保留。有效整行及各分项剔除双方均空，保留漏行、额外行和待核。")
+        print("C6 情景仅供旧表离线估算，假设“所有材料按生产单要求采购”中的无例外材料为自购。")
         print("旧表标准由历史资料重建，只评估数量字段，不能代表新单准确率或采购验证结果。")
         if "盲测核验" in output:
             print("盲测未计分  " + "  ".join(f"{k} {v}" for k, v in output["盲测核验"].items()))
@@ -280,11 +281,15 @@ def main():
                     candidates = read_predictions(args.predictions, cases, sealed=False)
                 if args.p7:
                     if __package__:
-                        from .quantity_eval import compare
+                        from .quantity_eval import compare, workbook_evidence
                     else:
-                        from quantity_eval import compare
+                        from quantity_eval import compare, workbook_evidence
                     output["模式"] = "P7 数量复算，沿用五份封存识别和 P1 分款，未重新识别"
-                    output["数量对比"] = compare(gold, candidates)
+                    try:
+                        evidence = workbook_evidence(cases, candidates, read_bytes)
+                    except RuntimeError as exc:
+                        raise InputError(str(exc)) from exc
+                    output["数量对比"] = compare(gold, candidates, evidence)
                 else:
                     output["同口径封存基线"] = baseline
                     output["本次评分"] = evaluate(candidates, gold, history, sealed=False)

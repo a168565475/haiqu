@@ -419,9 +419,7 @@ def _safe_preview_sections(plan):
                     "material_name": material_name,
                     "specification": str(line.get("specification") or ""),
                     "unit": str(line.get("unit") or ""),
-                    "unit_consumption": str(
-                        line.get("unit_consumption") or line.get("purchase_consumption") or ""
-                    ),
+                    "unit_consumption": str(line.get("unit_consumption") or ""),
                     "section": str(section["title"] or ""),
                     "notes": str(line.get("notes") or ""),
                 }
@@ -518,8 +516,6 @@ def _create_sections(bom, plan, *, defer_import_material_matching=False):
     for line in BomLine.objects.filter(section__bom=bom).select_related("section"):
         if defer_import_material_matching:
             line.raw_values = {**line.raw_values, "import_material_matching_deferred": True}
-        if is_meter_fabric_section(line.section) and not line.unit_consumption:
-            line.unit_consumption = line.purchase_consumption
         if (line.section.section_type == BomSectionType.PROFILE and line_pipe_identity(line)
                 and not defer_import_material_matching and not line.raw_values.get("purchase_allowance_mode")
                 and line.raw_values.get("source_purchase_allowance_percent") in (None, "")

@@ -2,7 +2,7 @@
 import unittest
 from copy import deepcopy
 
-from .quantity_eval import compare, detail, project
+from .quantity_eval import compare, detail, from_purchase, project, scoring
 from .test_eval import guess, standard
 
 
@@ -39,3 +39,41 @@ class QuantityEvaluationTests(unittest.TestCase):
         self.assertEqual(stats["原范围保守计分"]["分子"], 0)
         self.assertEqual(stats["整行"]["不符"], 1)
         self.assertEqual(stats["整行"]["分母"], 1)
+
+
+class PurchaseUsageTests(unittest.TestCase):
+    def setUp(self):
+        self.row = guess(standard(unit="米", quantity={"purchase_per_unit": "0.3", "purchase_total": 6}))
+        self.header = ("",) * 10 + ("单位", "单采购量", "订单量", "总采购量")
+        self.data = ("",) * 10 + ("M", 0.3, 20, 6)
+        self.note = "所有材料按生产单要求采购"
+
+    def test_conditional_sheet_instruction_and_strict_mode(self):
+        source = self.header, self.data, self.note
+        original = deepcopy(self.row)
+        result, _ = from_purchase(self.row, source, accept_c6=False)
+        self.assertEqual(result, original)
+        result, reason = from_purchase(self.row, source, accept_c6=True)
+        self.assertEqual(reason, "带出")
+        self.assertEqual(scoring.numeric(result["quantity"]["per_unit"]), scoring.numeric("0.3"))
+        self.assertEqual(scoring.numeric(result["quantity"]["net_total"]), 6)
+        self.assertEqual(self.row, original)
+
+    def test_no_inference_for_untrusted_scope_or_units(self):
+        for override in [{"supply": "外供"}, {"source_text": "外供"}, {"source_text": "含损耗 5%"},
+                         {"unit": "个"}, {"unknown_fields": ["unit"]}, {"unknown_fields": ["category"]},
+                         {"unknown_fields": ["task"]}, {"variant_quantity": 30}, {"variant": None}]:
+            row = {**self.row, **override}
+            result, reason = from_purchase(row, (self.header, self.data, self.note), accept_c6=True)
+            self.assertNotEqual(reason, "带出", override)
+            self.assertIs(result, row)
+
+    def test_raw_cache_and_alternative_total_column(self):
+        for header, data, can_fill in [
+            (self.header[:-1] + ("", "总采购量"), self.data[:-1] + (None, 6), True),
+            (self.header[:-1] + ("预算量",), self.data, False),
+            (self.header, self.data[:-1] + (5,), False),
+            (self.header, self.data[:-2] + (10, 6), False),
+        ]:
+            _, reason = from_purchase(self.row, (header, data, self.note), accept_c6=True)
+            self.assertEqual(reason == "带出", can_fill)

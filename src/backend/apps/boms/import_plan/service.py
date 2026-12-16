@@ -3,7 +3,8 @@ from collections import defaultdict
 from copy import deepcopy
 from decimal import Decimal, localcontext
 
-from ..import_quantity_policy import carton, carton_rate, non_purchase, packing_size, unit_only
+from ..import_quantity_policy import carton, carton_rate, packing_size, unit_only
+from ..purchase_usage import USAGE_SECTIONS, non_purchase, usage_from_purchase
 from ..pipe_purchase_identity import pipe_purchase_identity
 from .pipes import finish_pipes
 from .quantities import applicable_products, convert, hardware_weight, product_context, text, usage_totals
@@ -57,14 +58,14 @@ def build_import_plan(extraction):
     return build_validated_plan(serializer.validated_data, extraction["rows"])
 
 
-def build_validated_plan(data, originals, catalogs=None, live_products=None):
+def build_validated_plan(data, originals, catalogs=None, live_products=None, catalog_units=None):
     """检查入口和普通预览共用一次校验后的展开逻辑。"""
     with localcontext() as context:
         context.prec = 64
-        return _build(data, originals, catalogs or {}, live_products or {})
+        return _build(data, originals, catalogs or {}, live_products or {}, catalog_units or {})
 
 
-def _build(data, originals, catalogs, live_products):
+def _build(data, originals, catalogs, live_products, catalog_units):
     questions, lines, groups = [], [], {}
     products = product_context(data, questions)
     seen = defaultdict(set)
@@ -126,7 +127,23 @@ def _build(data, originals, catalogs, live_products):
             if (quantities["per_unit"] is None and quantities["net_total"] is not None
                     and (len(scope) == 1 or not quantities["net_total"])):
                 ask("USAGE_MISSING", "只填单耗的物料须明确每件用量，不能拿合计代替。")
-        totals = usage_totals(quantities, scope, ask)
+        inferred, reason = None, ""
+        if (material and row["category"] in USAGE_SECTIONS and "pipe" not in row
+                and quantities["per_unit"] is None and quantities["net_total"] is None
+                and quantities["purchase_per_unit"] is not None):
+            selected = catalog_units.get((row.get("material_catalog_id"), row.get("material_selection", {}).get("unit_id")))
+            inferred, reason = usage_from_purchase(
+                category=row["category"], supply=row["supply"], unit=row["unit"],
+                target_unit=unit if unit != row["unit"] else (selected or unit),
+                purchase_per_unit=quantities["purchase_per_unit"], purchase_total=quantities["purchase_total"],
+                source_text=" ".join(row.get(k, "") for k in ("source_text", "source_material", "specification", "remark")),
+                has_net=row["has_net"], has_loss=row["has_loss"])
+            if reason:
+                ask("USAGE_REVIEW", reason)
+                blocked.add(key)
+            else:
+                quantities = {**quantities, "per_unit": inferred}
+        totals = dict.fromkeys(scope) if reason else usage_totals(quantities, scope, ask)
         per = quantities["per_unit"]
         weight = hardware_weight(row, ask) if material and "pipe" not in row else None
         for product_id, count in scope.items():
@@ -139,6 +156,8 @@ def _build(data, originals, catalogs, live_products):
                     "purchase_required": required, "conversions": formulas}
             if size:
                 line["units_per_box"] = size
+            if inferred is not None:
+                line["usage_basis"] = "purchase_per_unit"
             if material and required is False and not per_only:
                 line["purchase_per_unit"] = text(quantities["purchase_per_unit"])
             if weight:

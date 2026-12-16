@@ -5,6 +5,7 @@ from decimal import Decimal, localcontext
 from apps.material_catalog.definitions import packaging_box_colors
 
 from .material_flow_calculations import MaterialFlowValueError, decimal_quantity, positive_integer
+from .purchase_usage import USAGE_SECTIONS, non_purchase, usage_from_purchase
 
 
 PER_UNIT_BASIS = "per_unit_v1"
@@ -44,26 +45,91 @@ def original_text(row):
                     *(v for key, v in raw.items() if re.fullmatch("[A-Z]+", key))])
 
 
-def non_purchase(text):
-    text = re.sub(r"(?:非|不|不是|不属|无需)(?:外供|客供|客户供料|客户提供|(?:使用|用|消耗|领用)库存)", "", text)
-    return bool(re.search(r"(?:客供|外供|客户供料|客户提供)(?!(?:的)?(?:样品|图纸|样图|色卡|色样|设计稿))|"
-                          r"(?:使用|用|消耗|领用)库存|库存供料", text))
-
-
 def review(plan, row, reason):
     row["raw_values"].setdefault("import_review_reasons", []).append(reason)
     plan.setdefault("calculation_summary", {}).setdefault("import_review", []).append(
         {"row": row["source_row_number"], "name": row["part_name"], "reason": reason})
 
 
+def apply_purchase_usage(plan, section, row, product):
+    raw = row["raw_values"]
+    prior = raw.get("workbook_quantity", {})
+    if "total_consumption" in prior or row.get("total_consumption"):
+        return
+    purchase = row.get("purchase_consumption")
+    # 旧解析器把单采购量先抄进单耗。单独填写的生产量仍优先。
+    if row.get("unit_consumption") and (not prior or row["unit_consumption"] != purchase):
+        return
+    headers = section.get("headers", {})
+    evidence = " ".join(str(label) for col, label in headers.items()
+                        if raw.get(col) not in (None, ""))
+    text = original_text(row)
+    if non_purchase(text):
+        raw["purchase_required"] = False
+    rate, reason = usage_from_purchase(
+        category=section["title"], supply="自购" if raw.get("purchase_required") is not False else "外供",
+        unit=row.get("unit"), purchase_per_unit=purchase, purchase_total=row.get("total_purchase_quantity"),
+        source_text=text + " " + evidence)
+    count = row.get("source_order_quantity") or product.quantity
+    try:
+        count = positive_integer(str(count), "source_order_quantity")
+        if count > product.quantity:
+            reason = "适用件数超过本款订单数，请核实款色范围。"
+        if rate is not None and not row.get("source_order_quantity") and row.get("total_purchase_quantity"):
+            if rate * count != Decimal(row["total_purchase_quantity"]):
+                reason = "该行未标适用件数，采购量与整款数量不符，请核实。"
+    except MaterialFlowValueError:
+        reason = "请核实本款适用件数。"
+    info = raw.setdefault("workbook_quantity", {})
+    if reason:
+        row["unit_consumption"] = info["unit_consumption"] = ""
+        row["total_consumption"] = ""
+        info["usage_review"] = reason
+        review(plan, row, reason)
+        return
+    row["source_order_quantity"] = info["source_order_quantity"] = str(count)
+    row["unit_consumption"] = info["unit_consumption"] = format(rate, "f")
+    info["usage_basis"] = "purchase_per_unit"
+    with localcontext() as context:
+        context.prec = 64
+        row["total_consumption"] = format((rate * count).normalize(), "f")
+
+
+def purchase_usage_line(line):
+    evidence = (line.raw_values or {}).get("workbook_quantity") or {}
+    return (line.section.title.strip() in USAGE_SECTIONS
+            and (evidence.get("usage_basis") == "purchase_per_unit" or bool(evidence.get("usage_review"))))
+
+
+def recalculate_usage(line, order_quantity, *, require_complete):
+    # 编辑确认时仅重算制造总量，不能覆盖共用采购格或给其他款补采购量。
+    if not line.unit_consumption.strip():
+        line.total_consumption = ""
+        if require_complete:
+            message = line.raw_values["workbook_quantity"].get("usage_review") or "请填写生产单耗。"
+            raise MaterialFlowValueError("unit_consumption", message)
+        return
+    count = positive_integer(line.source_order_quantity, "source_order_quantity")
+    if count > order_quantity:
+        raise MaterialFlowValueError("source_order_quantity", "请核实适用件数。")
+    rate = decimal_quantity(line.unit_consumption, "unit_consumption", places=18, max_digits=32,
+                            allow_zero=not line.purchase_required)
+    with localcontext() as context:
+        context.prec = 64
+        line.total_consumption = format((rate * count).normalize(), "f")
+
+
 def apply_workbook_policy(plan, product):
     """直接上传的单款 Excel 在预览和新建时使用同一份数量口径。"""
     for section in plan["sections"]:
-        if section["title"] not in PER_UNIT_SECTIONS:
+        if section["title"] not in PER_UNIT_SECTIONS and section["title"] not in USAGE_SECTIONS:
             continue
         for row in section["lines"]:
             raw = row["raw_values"]
             if row.get("component_kind"):
+                continue
+            if section["title"] in USAGE_SECTIONS:
+                apply_purchase_usage(plan, section, row, product)
                 continue
             text = original_text(row)
             mixed = non_purchase(text) and re.search("部分|不足|自购|余量另购|剩余采购", text)

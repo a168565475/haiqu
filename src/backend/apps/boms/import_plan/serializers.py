@@ -108,6 +108,8 @@ class ExtractionRowSerializer(StrictSerializer):
                                             help_text="纸箱实际每箱成品件数，禁止从近似单耗反推。")
     supply = serializers.ChoiceField(("自购", "外供", "客供", "客户供料", "客户提供", "库存", "待核"), default="待核")
     quantity = QuantitySerializer()
+    has_net = serializers.BooleanField(default=False, help_text="原表另列净耗，不能套用采购量。")
+    has_loss = serializers.BooleanField(default=False, help_text="原表另列损耗，不能套用采购量。")
     purchase_cell = serializers.CharField(validators=[cell_address], required=False)
     scope = serializers.ChoiceField(("ALL", "UNKNOWN"), required=False)
     applies_to = serializers.ListField(child=serializers.CharField(), allow_empty=False, required=False)

@@ -12,7 +12,7 @@ from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
-from apps.boms.import_quantity_policy import applicable_count, carton, per_unit_import
+from apps.boms.import_quantity_policy import applicable_count, carton, per_unit_import, purchase_usage_line
 from apps.boms.models import Bom, BomLine, BomSectionType, BomStatus
 from apps.boms.material_flow_calculations import MaterialFlowValueError, packaging_quantity, positive_integer
 from apps.core.api.concurrency import require_matching_etag
@@ -369,6 +369,11 @@ def _validate_hardware_actual_weight(snapshot, submitted, quantity):
 
 def _source_quantity(line, bom):
     section_type = line.section.section_type
+    if purchase_usage_line(line):
+        # 制造用量已逐款展开，采购仍取原采购格，不能再次按整单乘单耗。
+        text = str(line.total_purchase_quantity or "").strip()
+        value, status = _parsed_decimal(text)
+        return value, "total_purchase_quantity", text, line.unit, status
     if line.section.title.strip() == "包材类" and per_unit_import(line):
         selection = line.material_selection_snapshot or {}
         if not carton(selection.get("name") or line.part_name, selection.get("template_key")):

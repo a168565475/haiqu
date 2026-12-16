@@ -229,7 +229,7 @@ def observations(data, plan, products, catalogs, units):
 
 
 def check_import_plan(data, originals, products, catalogs, units):
-    plan = build_validated_plan(data, originals, catalogs, products)
+    plan = build_validated_plan(data, originals, catalogs, products, units)
     return check_built_plan(data, plan, products, catalogs, units)
 
 

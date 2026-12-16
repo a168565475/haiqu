@@ -887,6 +887,10 @@ class LeadBulkSerializer(serializers.Serializer):
     owner_id = serializers.UUIDField(required=False, allow_null=True)
 
 
+class SequenceQueueResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+
+
 class LeadBulkResultSerializer(serializers.Serializer):
     action = serializers.CharField()
     count = serializers.IntegerField()

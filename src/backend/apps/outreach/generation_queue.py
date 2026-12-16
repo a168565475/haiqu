@@ -54,10 +54,12 @@ def eligible_contacts(company_ids):
     return [contact for contact in contacts.select_related("company") if not send_queue.is_suppressed(contact.email_normalized)]
 
 
-def request_generation(*, contacts, employee, now=None) -> int:
+def request_generation(*, contacts, employee, now=None, first=False) -> int:
+    """排队生成。first=True（单个点的）排在批量前面，业务员不用等别人的一大批做完。"""
     now = now or timezone.now()
     return LeadContact.objects.filter(pk__in=[contact.pk for contact in contacts]).update(
-        generate_status=VerifyStatus.PENDING, generate_requested_at=now, generate_requested_by=employee, generate_error="")
+        generate_status=VerifyStatus.PENDING, generate_requested_at=now, generate_requested_by=employee, generate_error="",
+        generate_first=first, generate_step="")
 
 
 def claim_next(now) -> LeadContact | None:
@@ -67,7 +69,7 @@ def claim_next(now) -> LeadContact | None:
         + LeadContact.objects.filter(generate_status=VerifyStatus.RUNNING).count()
     if recent >= settings.OUTREACH_GENERATE_PER_MINUTE:
         return None
-    for contact in LeadContact.objects.filter(generate_status=VerifyStatus.PENDING).order_by("generate_requested_at")[:5]:
+    for contact in LeadContact.objects.filter(generate_status=VerifyStatus.PENDING).order_by("-generate_first", "generate_requested_at")[:5]:
         if LeadContact.objects.filter(pk=contact.pk, generate_status=VerifyStatus.PENDING).update(
                 generate_status=VerifyStatus.RUNNING, generate_requested_at=now):
             return LeadContact.objects.select_related("company", "generate_requested_by").get(pk=contact.pk)

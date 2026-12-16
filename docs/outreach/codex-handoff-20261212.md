@@ -28,7 +28,7 @@
   - backend 和 outreach-worker 只读挂载 `/srv/haiqu-erp/kb` → `/kb`（公司知识库）；
   - **outreach-worker 服务**（`python manage.py run_outreach_worker --watch --interval 5`，600m 内存，走 `outreach-egress` 网络和 `http://outreach-proxy:18080` 代理）。它的环境变量是 backend 的一份**冻结拷贝**：改 `server.env` 不会自动到它身上，要在覆盖文件里同步改。
     - 从 2026-12-16 起这个进程里每种任务各开线程同时跑（发信、收信、畅邮回调、查联系人、周报各 1 个；核验、生成开发信、搜索、业务助手各 2 个，共 13 个），启动日志第一行是 `STARTED 13 threads: …`。命令不用改；出问题想退回原来一个接一个跑，命令加 `--serial`。
-    - 批量「生成开发信」（后台排队那条路）在写信前先对每家公司做一次**网上背调**（`apps/outreach/online_research.py`：OpenAI 联网搜索亚马逊、差评、领英、目标客户，每家 30 天内只搜一次，存成「网上背调」证据；次数和费用算在「全球猎手 → OpenAI 联网搜索」渠道上）。渠道停用、到每日上限或暂停时直接跳过背调照常写信。单个「生成开发信」按钮在网页请求里跑，不做背调。联系人那一行和公司列表显示 排队中 → 背调中 → 生成中。
+    - 批量「生成开发信」（后台排队那条路）在写信前先对每家公司做一次**网上背调**（`apps/outreach/online_research.py`：OpenAI 联网搜索亚马逊、差评、领英、目标客户，每家 30 天内只搜一次，存成「网上背调」证据；次数和费用算在「全球猎手 → OpenAI 联网搜索」渠道上）。渠道停用、到每日上限或暂停时直接跳过背调照常写信。单个「生成开发信」按钮也排到这个后台队列（排在批量前面，接口 `POST sequences/queue/`）；`POST sequences/generate/` 当场生成、不背调，页面已不再用。联系人那一行和公司列表显示 排队中 → 背调中 → 生成中。
 - `/etc/haiqu-erp/server.env` 里的 `OUTREACH_*`：`OUTREACH_ENVIRONMENT=production`、**`OUTREACH_SEND_ENABLED=True`（已开始真实发信）**、`OUTREACH_MAILBOX_FERNET_KEYS`（邮箱授权码靠它解密，备份在 `/srv/haiqu-erp/backups/outreach-fernet-key-20261211.txt`）、知识库、网页读取、模型等。
 - 数据库已迁移到：`ai_gateway 0007`、`mailer 0008`、`outreach 0016`。
 - 外网代理（`haiqu-erp-outreach-proxy`、`/opt/haiqu-erp/outreach-proxy/`）不要动。

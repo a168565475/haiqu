@@ -43,6 +43,7 @@ from .serializers import (
     ImportUpdateSerializer,
     ImportUploadSerializer,
     LeadBulkResultSerializer,
+    SequenceQueueResultSerializer,
     LeadBulkSerializer,
     LeadGradeUpdateSerializer,
     InboundDetailSerializer,
@@ -942,6 +943,7 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         "list": "outreach.view_sequence",
         "retrieve": "outreach.view_sequence",
         "generate": "outreach.add_sequence",
+        "queue": "outreach.add_sequence",
         "update_values": "outreach.change_sequence",
         "edit_letter": "outreach.change_sequence",
         "send_language": "outreach.change_sequence",
@@ -990,15 +992,28 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
     @extend_schema(request=SequenceGenerateSerializer, responses=SequenceResponseSerializer)
     @action(detail=False, methods=["post"])
     def generate(self, request):
+        """当场生成（不做网上背调）。页面上的按钮用下面的 queue。"""
+        sequence = sequence_services.generate_sequence(contact=self._contact(request), actor_employee=request.employee)
+        return self._detail(sequence.pk, status.HTTP_201_CREATED)
+
+    @extend_schema(request=SequenceGenerateSerializer, responses=SequenceQueueResultSerializer)
+    @action(detail=False, methods=["post"])
+    def queue(self, request):
+        """单个「生成开发信」：排到后台（排在批量前面），先网上背调再写信。"""
+        contact = self._contact(request)
+        if contact.generate_status in (VerifyStatus.PENDING, VerifyStatus.RUNNING):
+            raise ValidationError({"detail": ["这个联系人已经在排队或正在生成。"]})
+        sequence_services.check_can_generate(contact, request.employee)
+        generation_queue.request_generation(contacts=[contact], employee=request.employee, first=True)
+        return Response({"message": "已排队，生成后在「开发信审核」里审核。"}, status=status.HTTP_202_ACCEPTED)
+
+    def _contact(self, request) -> LeadContact:
         serializer = SequenceGenerateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         contact = LeadContact.objects.select_related("company").filter(pk=serializer.validated_data["contact_id"]).first()
-        if contact is None:
+        if contact is None or contact.company_id not in visibility.visible_company_ids(request, [contact.company_id]):
             raise NotFound()
-        if contact.company_id not in visibility.visible_company_ids(request, [contact.company_id]):
-            raise NotFound()
-        sequence = sequence_services.generate_sequence(contact=contact, actor_employee=request.employee)
-        return self._detail(sequence.pk, status.HTTP_201_CREATED)
+        return contact
 
     @extend_schema(request=SequenceValuesSerializer, responses=SequenceResponseSerializer)
     @action(detail=True, methods=["patch"], url_path="values")

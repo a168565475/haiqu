@@ -183,6 +183,7 @@ class LeadContact(ArchivableModel):
         "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
     )
     generate_error = models.CharField(max_length=300, blank=True)
+    generate_first = models.BooleanField(default=False)  # 单个点「生成开发信」的：排在批量前面
     generate_step = models.CharField(max_length=10, choices=GenerateStep.choices, blank=True)
     is_decision_maker = models.BooleanField(default=False)
     language_code = models.CharField(max_length=20, blank=True)

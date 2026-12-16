@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
 
 import {
-  createLeadCompany, fetchLeadCompanies, fetchLeadCompany, fetchLeadCompanyOptions, generateSequence, leadBulkAction, outreachDate,
+  createLeadCompany, fetchLeadCompanies, fetchLeadCompany, fetchLeadCompanyOptions, queueSequence, leadBulkAction, outreachDate,
   outreachErrorMessage, setLeadGrade, verifyLeadCompany,
 } from '@/api/outreach'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
@@ -51,9 +51,9 @@ function openSequence(id: string) {
 async function generate(contact: OutreachContact) {
   generatingId.value = contact.id
   try {
-    const result = await generateSequence(contact.id)
-    ElMessage.success('已生成，去审核')
-    openSequence(result.data.id)
+    ElMessage.success(await queueSequence(contact.id))
+    if (detail.value) detail.value = await fetchLeadCompany(detail.value.id)
+    void list.load()
   } catch (error) {
     ElMessage({ type: 'error', message: outreachErrorMessage(error), duration: 8000, showClose: true })
   } finally {
@@ -89,6 +89,7 @@ async function reloadDetail() {
 const verifyBusy = ref(false)
 const gradeForm = reactive({ visible: false, grade: '', reason: '' })
 const verifying = computed(() => ['PENDING', 'RUNNING'].includes(detail.value?.verify_status || ''))
+const generating = computed(() => !!detail.value?.contacts.some((contact) => ['PENDING', 'RUNNING'].includes(contact.generate_status)))
 const gradeSourceLabel: Record<string, string> = { RULE: '规则', AI: 'AI', MANUAL: '人工' }
 const yesNo: Record<string, string> = { yes: '是', no: '否', unclear: '不确定' }
 let pollTimer: ReturnType<typeof setInterval> | undefined
@@ -98,15 +99,17 @@ function stopPoll() {
   pollTimer = undefined
 }
 
-watch([detailVisible, verifying], ([open, running]) => {
+watch([detailVisible, verifying, generating], ([open, checking, writing]) => {
   stopPoll()
-  if (!open || !running) return
+  if (!open || !(checking || writing)) return
   pollTimer = setInterval(async () => {
     if (!detail.value) return
     try {
       const fresh = await fetchLeadCompany(detail.value.id)
       if (detail.value?.id === fresh.id) detail.value = fresh
-      if (!['PENDING', 'RUNNING'].includes(fresh.verify_status)) void list.load()
+      const busy = ['PENDING', 'RUNNING'].includes(fresh.verify_status)
+        || fresh.contacts.some((contact) => ['PENDING', 'RUNNING'].includes(contact.generate_status))
+      if (!busy) void list.load()
     } catch {
       stopPoll()
     }
@@ -439,7 +442,7 @@ function siteHref(url: string) {
               <el-table-column label="开发信" min-width="150">
                 <template #default="{ row }">
                   <el-button v-if="row.sequence" link type="primary" @click="openSequence(row.sequence.id)">{{ row.sequence.status_label }}</el-button>
-                  <el-button v-if="canGenerate && row.email && detail.grade !== 'EXCLUDE' && (!row.sequence || ['COMPLETED', 'STOPPED'].includes(row.sequence.status))"
+                  <el-button v-if="canGenerate && row.email && detail.grade !== 'EXCLUDE' && (!row.sequence || ['COMPLETED', 'STOPPED'].includes(row.sequence.status)) && !['PENDING', 'RUNNING'].includes(row.generate_status)"
                     link type="primary" :loading="generatingId === row.id" :disabled="!!generatingId" @click="generate(row)">生成开发信</el-button>
                   <span v-if="['PENDING', 'RUNNING'].includes(row.generate_status)" class="muted">{{ generateStepLabel(row) }}</span>
                   <el-tooltip v-else-if="row.generate_status === 'FAILED'" :content="row.generate_error" placement="top"><span class="verify-warn">生成失败</span></el-tooltip>

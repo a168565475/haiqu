@@ -64,6 +64,13 @@ def _check_contact(contact: LeadContact):
         _fail("这个邮箱已经有一组没结束的开发信（待审核或进行中），不能再生成。")
 
 
+def check_can_generate(contact: LeadContact, actor_employee) -> None:
+    """排队前先查一遍：没邮箱、禁止发送、没有启用的模板、没有发件地址这些，当场告诉业务员。"""
+    _check_contact(contact)
+    active_template()
+    pick_mailbox(contact.company.owner_employee or actor_employee)
+
+
 def _language_warnings(contact: LeadContact, language: str) -> list[str]:
     wanted = localize.wanted_language(contact)
     if wanted != language and wanted not in localize.LANGUAGES:

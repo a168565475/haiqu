@@ -141,14 +141,24 @@ class OutboundMessageSerializer(serializers.ModelSerializer):
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     error_text = serializers.SerializerMethodField()
     provider_text = serializers.SerializerMethodField()
+    owner_name = serializers.SerializerMethodField()
 
     class Meta:
         model = OutboundMessage
         fields = [
             "id", "from_address", "to_address", "subject", "status", "status_label",
             "scheduled_at", "sent_at", "error_code", "error_text", "created_at", "open_tracked", "opened_at", "open_count",
-            "channel", "provider_text", "delivered_at",
+            "channel", "provider_text", "delivered_at", "owner_name",
         ]
+
+    def get_owner_name(self, obj) -> str:
+        """业务员：查询里算好了就直接用；单封信（如取消后）现算，规则同 selectors.outbound_messages。"""
+        if hasattr(obj, "owner_display_name"):
+            return obj.owner_display_name or ""
+        draft = getattr(obj, "draft", None)
+        owner = getattr(getattr(draft, "sequence", None), "owner_employee", None)
+        owner = owner or getattr(obj.mailbox, "owner_employee", None)
+        return owner.display_name if owner else ""
 
     def get_error_text(self, obj):
         return obj.error_detail or OUTBOUND_ERROR_TEXT.get(obj.error_code, obj.error_code)

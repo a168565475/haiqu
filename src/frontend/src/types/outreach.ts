@@ -157,6 +157,12 @@ export interface OutboundMessage {
   channel: '' | SendChannel
   provider_text: string
   delivered_at: string | null
+  owner_name: string
+}
+
+export interface OutboundMessageOptions {
+  statuses: OutreachChoice[]
+  owners: OutreachChoice[]
 }
 
 export interface OutreachQuery {
@@ -265,6 +271,11 @@ export interface SendingMailboxInput {
   imap_security?: 'SSL' | 'STARTTLS' | 'NONE'
   signature?: string
   resume?: boolean
+}
+
+export interface MailboxSendTest {
+  ok: boolean
+  message: string
 }
 
 export interface MailboxReceiveTest {

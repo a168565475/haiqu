@@ -6,7 +6,7 @@ import { Refresh, Search } from '@element-plus/icons-vue'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import {
-  cancelOutboundMessage, fetchOutboundMessage, fetchOutboundMessages, fetchOutboundStatuses, outreachDate, outreachErrorMessage,
+  cancelOutboundMessage, fetchOutboundMessage, fetchOutboundMessages, fetchOutboundOptions, outreachDate, outreachErrorMessage,
 } from '@/api/outreach'
 import { useOutreachList } from '@/composables/useOutreachList'
 import { useAuthStore } from '@/stores/auth'
@@ -15,10 +15,11 @@ import type { OutboundMessage, OutboundMessageDetail, OutreachChoice } from '@/t
 const authStore = useAuthStore()
 const canView = computed(() => authStore.hasPermission('mailer.view_outboundmessage'))
 const canCancel = computed(() => authStore.hasPermission('mailer.change_outboundmessage'))
-const list = useOutreachList(fetchOutboundMessages, { q: '', status: '' })
+const list = useOutreachList(fetchOutboundMessages, { q: '', status: '', owner: '' })
 list.applyQuery(useRoute().query)
 const { rows, total, page, pageSize, loading, errorMessage, filters } = list
 const statuses = ref<OutreachChoice[]>([])
+const owners = ref<OutreachChoice[]>([])
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
@@ -72,7 +73,7 @@ async function cancelCurrent() {
 onMounted(async () => {
   if (!canView.value) return
   await Promise.all([
-    fetchOutboundStatuses().then(value => { statuses.value = value }).catch(() => undefined),
+    fetchOutboundOptions().then(value => { statuses.value = value.statuses; owners.value = value.owners }).catch(() => undefined),
     list.load(),
   ])
 })
@@ -88,6 +89,7 @@ onMounted(async () => {
         </header>
         <section class="filter-panel erp-list-filters">
           <el-input v-model="filters.q" :prefix-icon="Search" clearable placeholder="搜索收件人 / 主题" @keyup.enter="list.search" />
+          <el-select v-if="owners.length" v-model="filters.owner" clearable filterable placeholder="业务员：全部"><el-option v-for="item in owners" :key="item.value" :label="item.label" :value="item.value" /></el-select>
           <el-select v-model="filters.status" clearable placeholder="状态：全部"><el-option v-for="item in statuses" :key="item.value" :label="item.label" :value="item.value" /></el-select>
           <div class="erp-list-filter-actions"><el-button class="erp-button-motion" @click="list.reset">重置</el-button><el-button class="erp-button-motion" type="primary" @click="list.search">查询</el-button></div>
         </section>
@@ -99,9 +101,10 @@ onMounted(async () => {
         <div class="table-toolbar erp-list-toolbar"><span>共 {{ total }} 封</span><el-button class="erp-button-motion" :icon="Refresh" :loading="loading" @click="list.load">刷新</el-button></div>
         <div class="erp-list-table-frame">
           <el-table v-loading="loading" height="100%" :data="rows" row-key="id" empty-text="还没有发出过邮件">
-            <el-table-column label="收件人" min-width="210" show-overflow-tooltip><template #default="{ row }"><button class="code-link" @click="openDetail(row)">{{ row.to_address }}</button></template></el-table-column>
-            <el-table-column label="主题" min-width="260" prop="subject" show-overflow-tooltip />
-            <el-table-column label="发件地址" min-width="190" prop="from_address" show-overflow-tooltip />
+            <el-table-column label="收件人" min-width="200" show-overflow-tooltip><template #default="{ row }"><button class="code-link" @click="openDetail(row)">{{ row.to_address }}</button></template></el-table-column>
+            <el-table-column label="主题" min-width="200" prop="subject" show-overflow-tooltip />
+            <el-table-column v-if="owners.length" label="业务员" min-width="100" show-overflow-tooltip><template #default="{ row }">{{ row.owner_name || '—' }}</template></el-table-column>
+            <el-table-column label="发件地址" min-width="180" prop="from_address" show-overflow-tooltip />
             <el-table-column label="状态" width="100"><template #default="{ row }"><span :class="['erp-list-tag', `erp-list-tag--${statusTone[row.status] || 'neutral'}`]">{{ row.status_label }}</span></template></el-table-column>
             <el-table-column label="畅邮回执" min-width="130" show-overflow-tooltip><template #default="{ row }">{{ row.provider_text || '—' }}</template></el-table-column>
             <el-table-column label="计划 / 发送时间" min-width="170"><template #default="{ row }">{{ outreachDate(row.sent_at || row.scheduled_at || row.created_at) }}</template></el-table-column>

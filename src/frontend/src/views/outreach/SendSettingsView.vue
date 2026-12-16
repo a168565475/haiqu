@@ -4,9 +4,9 @@ import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
-import { createSendingMailbox, fetchSendSettings, outreachDate, outreachErrorMessage, testChangyou, testMailboxReceive, updateChangyou, updateSendSettings, updateSendingMailbox } from '@/api/outreach'
+import { createSendingMailbox, fetchSendSettings, outreachDate, outreachErrorMessage, testChangyou, testMailboxReceive, testMailboxSend, updateChangyou, updateSendSettings, updateSendingMailbox } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
-import type { ChangyouInput, MailboxReceiveTest, MailSecurity, SendChannel, SendingMailbox, SendingMailboxCreate, SendingMailboxInput, SendSettingsPage } from '@/types/outreach'
+import type { ChangyouInput, MailboxSendTest, MailSecurity, SendChannel, SendingMailbox, SendingMailboxCreate, SendingMailboxInput, SendSettingsPage } from '@/types/outreach'
 
 const authStore = useAuthStore()
 const canView = computed(() => authStore.hasPermission('mailer.view_sendsettings'))
@@ -143,7 +143,9 @@ const imapForm = reactive<Required<Pick<SendingMailboxInput, 'display_name' | 'u
 })
 const newPassword = ref('')
 const testing = ref(false)
-const testResult = ref<MailboxReceiveTest | null>(null)
+const testResult = ref<MailboxSendTest | null>(null)
+const sendingTest = ref(false)
+const testTo = ref('')
 const imapMailbox = computed(() => page.value?.mailboxes.find(item => item.id === imapMailboxId.value) || null)
 const imapDirty = computed(() => {
   const box = imapMailbox.value
@@ -161,6 +163,7 @@ function openImap(mailbox: SendingMailbox) {
     imap_security: mailbox.imap_security || 'SSL', use_for_sending: mailbox.use_for_sending, signature: mailbox.signature || '',
   })
   testResult.value = null
+  testTo.value = mailbox.email_address
   imapVisible.value = true
 }
 
@@ -180,6 +183,23 @@ async function saveImap() {
     newPassword.value = ''
     testResult.value = null
     imapForm.signature = imapMailbox.value?.signature ?? imapForm.signature
+  }
+}
+
+async function testSend() {
+  const box = imapMailbox.value
+  if (!box) return
+  if (imapDirty.value) { ElMessage.warning('请先保存设置，再测试发信'); return }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(testTo.value.trim())) { ElMessage.warning('请填收件地址'); return }
+  sendingTest.value = true
+  testResult.value = null
+  try {
+    testResult.value = await testMailboxSend(box.id, testTo.value.trim())
+    ElMessage({ message: testResult.value.message, type: testResult.value.ok ? 'success' : 'error', duration: 6000 })
+  } catch (error) {
+    ElMessage.error(outreachErrorMessage(error))
+  } finally {
+    sendingTest.value = false
   }
 }
 
@@ -442,6 +462,7 @@ onMounted(() => { if (canView.value) void load() })
           <el-form-item label="收信端口"><el-input-number v-model="imapForm.imap_port" :min="1" :max="65535" :controls="false" /></el-form-item>
           <el-form-item label="用来发信"><el-switch v-model="imapForm.use_for_sending" /></el-form-item>
           <el-form-item label="签名"><el-input v-model="imapForm.signature" type="textarea" :rows="6" maxlength="2000" /></el-form-item>
+          <el-form-item label="测试收件地址"><el-input v-model="testTo" maxlength="254" /></el-form-item>
           <el-form-item v-if="imapMailbox?.imap_checked_at || imapMailbox?.imap_error_code" label="上次读信">
             <span>{{ outreachDate(imapMailbox?.imap_checked_at) }}</span>
             <span v-if="imapMailbox?.imap_error_code" class="imap-error">　{{ imapMailbox?.imap_error_code }}：{{ imapMailbox?.imap_error_detail }}</span>
@@ -449,6 +470,7 @@ onMounted(() => { if (canView.value) void load() })
         </el-form>
         <el-alert v-if="testResult" :title="testResult.message" :type="testResult.ok ? 'success' : 'error'" :closable="false" show-icon />
         <template #footer>
+          <el-button :loading="sendingTest" :disabled="!testTo.trim()" @click="testSend">测试发信</el-button>
           <el-button :loading="testing" :disabled="!imapMailbox?.imap_host" @click="testReceive">测试收信</el-button>
           <el-button type="primary" :loading="mailboxBusy === imapMailboxId" :disabled="!imapDirty" @click="saveImap">保存</el-button>
           <el-button @click="imapVisible = false">关闭</el-button>

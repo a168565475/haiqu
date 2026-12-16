@@ -9,7 +9,7 @@
 import html as html_lib
 import random
 from datetime import datetime, time, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.db import transaction
@@ -48,6 +48,39 @@ def text_to_html(text: str) -> str:
     """纯文本信转成最简单的 HTML（只用于打开追踪），段落和换行照原样。"""
     paragraphs = [p for p in html_lib.escape(text).split("\n\n") if p.strip()]
     return "".join(f'<p style="margin:0 0 1em">{p.replace(chr(10), "<br>")}</p>' for p in paragraphs)
+
+
+TEST_SUBJECT = "HiTree ERP 测试发信"
+
+
+def send_test(mailbox: Mailbox, to_address: str, *, now: datetime | None = None, sender: MailSender | None = None,
+              changyou_api=None) -> tuple[bool, str]:
+    """「测试发信」：按这个邮箱现在的发信方式（畅邮代发 / 邮箱直发）马上发一封测试信。
+    不进发送记录、不占每天上限；外发闸门和禁止发送名单照样检查。返回 (发出了没有, 给页面看的结果)。"""
+    now = now or timezone.now()
+    to = to_address.strip().lower()
+    if is_suppressed(to):
+        return False, f"{to} 在禁止发送名单里，不发。"
+    via_changyou = mailbox.send_channel == SendChannel.CHANGYOU
+    channel = "畅邮云投" if via_changyou else "邮箱直发"
+    text = (f"这是一封测试信。\n\n发件邮箱：{mailbox.email_address}\n发信方式：{channel}\n"
+            f"发送时间：{timezone.localtime(now):%Y-%m-%d %H:%M:%S}\n\nThis is a test email from HiTree ERP.")
+    domain = mailbox.email_address.rsplit("@", 1)[-1]
+    email = OutboundEmail(from_address=mailbox.email_address, from_name=mailbox.display_name, to_address=to,
+                          subject=TEST_SUBJECT, text_body=text, html_body=text_to_html(text),
+                          message_id=f"<test-{uuid4().hex}@{domain}>")
+    try:
+        if via_changyou:
+            result = changyou.send(email, track=False, now=now, api=changyou_api)
+        else:
+            result = (sender or get_mail_sender()).send(_endpoint(mailbox), email)
+    except (OutboundBlocked, CredentialError) as exc:
+        return False, f"{channel}没有发出：{exc}"
+    if not result.accepted:
+        return False, f"{channel}没有发出：{result.error_detail or result.error_code}"
+    if via_changyou:
+        return True, f"畅邮已接收（任务编号 {result.provider_id}），请到 {to} 查收。"
+    return True, f"已用邮箱直发发出，请到 {to} 查收。"
 
 
 def enqueue_message(*, mailbox: Mailbox, to_address: str, subject: str, text_body: str, html_body: str = "",

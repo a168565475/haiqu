@@ -14,7 +14,7 @@ from apps.mailer.credentials import decrypt_password
 from apps.mailer.models import (ChangyouEvent, ChangyouSettings, InboundCategory, InboundMessage, Mailbox,
                                 OutboundMessage, OutboundStatus, SecurityMode, SendChannel, SendSettings, Suppression,
                                 SuppressionReason)
-from apps.mailer.queue import enqueue_message, process_next
+from apps.mailer.queue import TEST_SUBJECT, enqueue_message, process_next, send_test
 from apps.mailer.transport.base import GuardedSender
 from apps.mailer.transport.fake import FakeMailSender
 
@@ -51,6 +51,40 @@ class ChangyouSendTests(TestCase):
         for _ in range(10):
             if not process_next(self.owner, sender=GuardedSender(self.smtp), now=WORKDAY, changyou_api=self.api):
                 break
+
+    def test_test_send_follows_the_mailbox_channel(self):
+        ok, message = send_test(self.mailbox, "Buyer@Example.com", now=WORKDAY, sender=GuardedSender(self.smtp),
+                                changyou_api=self.api)
+        self.assertTrue(ok, message)
+        self.assertIn("畅邮已接收", message)
+        path, fields = self.api.calls[-1]
+        self.assertEqual((path, fields["to"], fields["subject"], fields["is_track"]),
+                         ("api/waibu/mail/send", "buyer@example.com", TEST_SUBJECT, "0"))
+        self.assertIn("发信方式：畅邮云投", fields["text"])
+        self.assertEqual(self.smtp.outbox, [])
+
+        self.mailbox.send_channel = SendChannel.SMTP
+        self.mailbox.save(update_fields=["send_channel"])
+        ok, message = send_test(self.mailbox, "buyer@example.com", now=WORKDAY, sender=GuardedSender(self.smtp),
+                                changyou_api=self.api)
+        self.assertTrue(ok, message)
+        self.assertIn("邮箱直发", message)
+        self.assertEqual(len(self.api.calls), 1)
+        email = self.smtp.outbox[0][1]
+        self.assertEqual((email.to_address, email.from_address, email.subject), ("buyer@example.com", "anna@hitree.test", TEST_SUBJECT))
+        self.assertIn("发信方式：邮箱直发", email.text_body)
+        # 不进发送记录，不占每天上限
+        self.assertFalse(OutboundMessage.objects.exists())
+
+    def test_test_send_keeps_the_safety_checks(self):
+        ok, message = send_test(self.mailbox, "stranger@example.com", now=WORKDAY, changyou_api=self.api)
+        self.assertFalse(ok)
+        self.assertIn("测试收件白名单", message)
+        Suppression.objects.create(email="buyer@example.com", reason=SuppressionReason.UNSUBSCRIBE)
+        ok, message = send_test(self.mailbox, "buyer@example.com", now=WORKDAY, changyou_api=self.api)
+        self.assertFalse(ok)
+        self.assertIn("禁止发送名单", message)
+        self.assertEqual(self.api.calls, [])
 
     def test_key_is_encrypted_and_letter_goes_to_changyou(self):
         config = ChangyouSettings.load()

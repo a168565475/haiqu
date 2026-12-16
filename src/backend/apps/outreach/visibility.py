@@ -40,8 +40,12 @@ def visible_company_ids(request, ids) -> set:
     return set(companies(LeadCompany.objects.filter(pk__in=ids), request).values_list("pk", flat=True))
 
 
+def sees_all_outbound(user) -> bool:
+    return sees_all(user) or bool(user and user.has_perm("mailer.change_sendsettings"))
+
+
 def outbound_messages(queryset, request):
     """发送记录：自己邮箱发出的，或自己开发信里的那几封（换过邮箱也算）；管发信设置的人也看全部。"""
-    if sees_all(request.user) or request.user.has_perm("mailer.change_sendsettings"):
+    if sees_all_outbound(request.user):
         return queryset
     return queryset.filter(Q(mailbox__owner_employee=request.employee) | Q(draft__sequence__owner_employee=request.employee))

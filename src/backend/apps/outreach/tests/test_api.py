@@ -1,4 +1,6 @@
 from decimal import Decimal
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import override_settings
@@ -91,6 +93,45 @@ class OutreachApiTests(APITestCase):
         self.user = get_user_model().objects.get(pk=self.user.pk)  # 清掉权限缓存
         self.client.force_login(self.user)
         self.assertEqual(len(self.client.get(f"{BASE}/outbound-messages/").data["data"]), 2)  # 管理员看全部
+
+    def test_outbound_messages_by_owner(self):
+        from apps.outreach.models import Draft, Sequence
+
+        users = get_user_model()
+        other = Employee.objects.create(user=users.objects.create_user(username="other_seller2"),
+                                        employee_code="OTHER_SELLER2", display_name="别的业务员")
+        shared = Mailbox.objects.create(email_address="shared@hitree.test", display_name="Shared", smtp_host="mailpit")
+        mine = Mailbox.objects.create(email_address="me@hitree.test", display_name="Me", smtp_host="mailpit",
+                                      owner_employee=self.employee)
+        plain = OutboundMessage.objects.create(idempotency_key="k1", mailbox=mine, from_address="me@hitree.test",
+                                               to_address="b@y.com", subject="Hi", status="SENT", sent_at=timezone.now())
+        letter = OutboundMessage.objects.create(idempotency_key="k2", mailbox=shared, from_address="shared@hitree.test",
+                                                to_address="c@y.com", subject="Hello", status="SENT", sent_at=timezone.now())
+        company = LeadCompany.objects.create(name="Buyer GmbH", country_code="DE", owner_employee=other)
+        contact = LeadContact.objects.create(company=company, email="c@y.com")
+        sequence = Sequence.objects.create(contact=contact, owner_employee=other, mailbox=shared, to_email="c@y.com")
+        Draft.objects.create(sequence=sequence, step_number=1, subject="Hello", body="Hi", outbound_message=letter)
+        OutboundMessage.objects.create(idempotency_key="k3", mailbox=shared, from_address="shared@hitree.test",
+                                       to_address="d@y.com", subject="Nobody", status="SENT", sent_at=timezone.now())
+
+        # 业务员只看自己的，没有业务员筛选项，带 owner 也不起作用
+        self.assertEqual(self.client.get(f"{BASE}/outbound-messages/options/").data["data"]["owners"], [])
+        rows = self.client.get(f"{BASE}/outbound-messages/", {"owner": str(other.pk)}).data["data"]
+        self.assertEqual([(r["to_address"], r["owner_name"]) for r in rows], [("b@y.com", "获客测试员工")])
+
+        grant(self.user, "outreach.review_all_sequences")
+        self.user = users.objects.get(pk=self.user.pk)
+        self.client.force_login(self.user)
+        owners = self.client.get(f"{BASE}/outbound-messages/options/").data["data"]["owners"]
+        self.assertEqual({o["label"] for o in owners}, {"获客测试员工", "别的业务员"})
+        rows = self.client.get(f"{BASE}/outbound-messages/").data["data"]
+        self.assertEqual({r["to_address"]: r["owner_name"] for r in rows},
+                         {"b@y.com": "获客测试员工", "c@y.com": "别的业务员", "d@y.com": ""})
+        rows = self.client.get(f"{BASE}/outbound-messages/", {"owner": str(other.pk)}).data["data"]
+        self.assertEqual([r["to_address"] for r in rows], ["c@y.com"])  # 开发信按开发信的负责人算，不按公用邮箱
+        self.assertEqual(self.client.get(f"{BASE}/outbound-messages/", {"owner": "bad"}).data["data"], [])
+        self.assertEqual(self.client.get(f"{BASE}/outbound-messages/{letter.pk}/").data["data"]["owner_name"], "别的业务员")
+        self.assertEqual(self.client.get(f"{BASE}/outbound-messages/{plain.pk}/").data["data"]["owner_name"], "获客测试员工")
 
     def test_outbound_reason_is_chinese(self):
         mine = Mailbox.objects.create(email_address="me@hitree.test", display_name="Me", smtp_host="mailpit",
@@ -268,6 +309,22 @@ class SendPagesApiTests(APITestCase):
         self.assertEqual(client.patch(f"{url}mailboxes/{own.pk}/", {"send_channel": "CHANGYOU"}, format="json",
                                       HTTP_IF_MATCH=data["mailboxes"][0]["version"]).status_code, 403)
         self.assertEqual(client.patch(f"{url}changyou/", {"user_id": "x"}, format="json").status_code, 403)
+
+    def test_mailbox_test_send(self):
+        url = f"{BASE}/send-settings/mailboxes/{self.mailbox.pk}/test-send/"
+        with patch("apps.mailer.queue.send_test", return_value=(True, "已用邮箱直发发出，请到 me@example.com 查收。")) as sent:
+            response = self.client.post(url, {"to": "me@example.com"}, format="json", **self.headers)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data, {"ok": True, "message": "已用邮箱直发发出，请到 me@example.com 查收。"})
+        self.assertEqual((sent.call_args[0][0], sent.call_args[0][1]), (self.mailbox, "me@example.com"))
+        self.assertEqual(self.client.post(url, {"to": "not-an-email"}, format="json", **self.headers).status_code, 400)
+
+        other = get_user_model().objects.create_user(username="send_test_viewer")
+        Employee.objects.create(user=other, employee_code="SEND_TEST_VIEWER", display_name="只读")
+        grant(other, "mailer.view_sendsettings")
+        client = APIClient()
+        client.force_login(other)
+        self.assertEqual(client.post(url, {"to": "me@example.com"}, format="json").status_code, 403)
 
     def test_view_only_user_cannot_change(self):
         other = get_user_model().objects.create_user(username="send_viewer")

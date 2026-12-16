@@ -469,12 +469,22 @@ class OutboundMessageViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, v
 
     def get_queryset(self):
         query = self.request.query_params
-        return visibility.outbound_messages(
-            selectors.outbound_messages(keyword=query.get("q", ""), status=query.get("status", "")), self.request)
+        owner = query.get("owner", "") if visibility.sees_all_outbound(self.request.user) else ""
+        return visibility.outbound_messages(selectors.outbound_messages(
+            keyword=query.get("q", ""), status=query.get("status", ""), owner=owner), self.request)
 
     @action(detail=False, methods=["get"])
     def options(self, request):
-        return Response({"data": {"statuses": choices(OutboundStatus)}})
+        owners = []
+        if visibility.sees_all_outbound(request.user):
+            ids = selectors.outbound_messages().exclude(owner_pk=None).order_by().values("owner_pk").distinct()
+            owners = [{"value": str(pk), "label": name} for pk, name in
+                      Employee.objects.filter(pk__in=ids).order_by("display_name").values_list("pk", "display_name")]
+        return Response({"data": {"statuses": choices(OutboundStatus), "owners": owners}})
+
+
+class MailboxTestSendSerializer(serializers.Serializer):
+    to = serializers.EmailField(max_length=254)
 
 
 class SendSettingsViewSet(viewsets.GenericViewSet):
@@ -487,6 +497,7 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
         "update_mailbox": "mailer.change_mailbox",
         "create_mailbox": "mailer.add_mailbox",
         "test_receive": "mailer.change_mailbox",
+        "test_send": "mailer.change_mailbox",
         "update_changyou": "mailer.change_sendsettings",
         "test_changyou": "mailer.change_sendsettings",
     }
@@ -617,6 +628,18 @@ class SendSettingsViewSet(viewsets.GenericViewSet):
             message = f"连接成功，读到 {result.new_messages} 封新邮件。" if result.new_messages else "连接成功，没有新邮件。"
         return Response({"ok": not result.error_code, "error_code": result.error_code, "message": message[:500],
                          "new_messages": result.new_messages})
+
+    @extend_schema(request=MailboxTestSendSerializer)
+    @action(detail=False, methods=["post"], url_path=r"mailboxes/(?P<mailbox_id>[0-9a-fA-F-]{36})/test-send")
+    def test_send(self, request, mailbox_id=None):
+        """「测试发信」：按这个邮箱现在的发信方式（畅邮 / 邮箱直发）发一封测试信给填的地址。"""
+        mailbox = self._mailboxes().filter(pk=mailbox_id).first()
+        if mailbox is None:
+            raise NotFound()
+        serializer = MailboxTestSendSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        ok, message = send_queue.send_test(mailbox, serializer.validated_data["to"])
+        return Response({"ok": ok, "message": message[:500]})
 
 
 class AISettingsViewSet(viewsets.GenericViewSet):

@@ -3,12 +3,16 @@
 - 只用 Python 标准库发请求，不新增依赖。
 - 地址可配置（OUTREACH_OPENAI_BASE_URL），以后换成 Azure OpenAI 或代理只改配置。
 - 临时错误（限流、服务端 5xx、超时、断网）自动重试 2 次；额度用完、密钥错误、请求格式错误不重试。
+- 联网搜索用后台模式：先提交（几秒返回），再每隔几秒问一次结果。连接都很短，代理断长连接也不影响；
+  问结果时断线只是再问一次，不会让 OpenAI 重新搜（重新扣费）。
 - 错误信息里不包含密钥和提示词内容。
 """
+import http.client
 import json
 import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -17,7 +21,10 @@ from django.conf import settings
 from .base import LLMError, LLMFile, LLMRequest, LLMResponse, WebSearchOptions, missing_required_keys
 
 RETRY_DELAYS = (1.0, 4.0)
-SEARCH_TIMEOUT = 240.0  # 联网搜索要搜好几轮、读网页，比普通调用慢得多
+SEARCH_TIMEOUT = 240.0  # 后台模式不能用时，直接等结果最多等这么久
+SEARCH_DEADLINE = 600.0  # 后台搜索最多等 10 分钟，到了就取消（要比 outreach 搜索的 STUCK_AFTER 15 分钟短）
+SEARCH_POLL_DELAYS = (2.0, 3.0, 5.0)  # 问结果的间隔，之后一直 5 秒
+SEARCH_RUNNING = {"queued", "in_progress"}
 TEMPORARY_STATUS = {408, 409, 429, 500, 502, 503, 504}
 
 
@@ -163,16 +170,72 @@ class OpenAIClient:
             # 联网搜索要求推理强度高于 minimal
             payload["reasoning"] = {"effort": "low" if self.reasoning_effort in {"none", "minimal"} else self.reasoning_effort}
         started = time.monotonic()
-        try:
-            body = self._post("/responses", payload, timeout=max(self.timeout, SEARCH_TIMEOUT))
-        except LLMError as exc:
-            if exc.code != "HTTP_400" or "reasoning" in str(exc).lower():
-                raise
-            payload.pop("text")
-            payload["tool_choice"] = "auto"
-            body = self._post("/responses", payload, timeout=max(self.timeout, SEARCH_TIMEOUT))
+        body = self._start_search({**payload, "background": True})
+        if body.get("status") in SEARCH_RUNNING:
+            body = self._wait_search(str(body.get("id") or ""), payload["include"])
         latency_ms = int((time.monotonic() - started) * 1000)
+        if body.get("status") == "failed":
+            error = body.get("error") or {}
+            code, message = str(error.get("code") or ""), str(error.get("message") or "")[:300]
+            if code == "insufficient_quota":
+                raise LLMError("QUOTA_EXCEEDED", "OpenAI 额度已用完，请到 OpenAI 后台充值。")
+            raise LLMError("SEARCH_FAILED", f"OpenAI 搜索失败：{message or code or '原因不明'}")
+        if body.get("status") == "cancelled":
+            raise LLMError("CANCELLED", "搜索被取消了。")
         return parse_search_response(body, request, model=self.model_name, latency_ms=latency_ms)
+
+    def _start_search(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """提交搜索。这个型号不接受某个设置（400）时退一步再交：
+        不支持后台模式就直接等结果；不接受「必须搜索 + 结构化输出」就改成搜索可选、从正文里解析 JSON。"""
+        timeout = self.timeout if payload.get("background") else max(self.timeout, SEARCH_TIMEOUT)
+        try:
+            return self._post("/responses", payload, timeout=timeout)
+        except LLMError as exc:
+            message = str(exc).lower()
+            if exc.code != "HTTP_400" or "reasoning" in message:
+                raise
+            if payload.get("background") and "background" in message:
+                return self._start_search({key: value for key, value in payload.items() if key != "background"})
+            if "text" in payload:
+                return self._start_search({**{key: value for key, value in payload.items() if key != "text"},
+                                           "tool_choice": "auto"})
+            raise
+
+    def _wait_search(self, response_id: str, include: list[str]) -> dict[str, Any]:
+        """每隔几秒问一次后台搜索的结果；问的时候断线、限流就下次再问。超过 SEARCH_DEADLINE 取消。"""
+        if not response_id:
+            raise LLMError("BAD_RESPONSE", "OpenAI 没有返回搜索编号。")
+        path = f"/responses/{urllib.parse.quote(response_id, safe='')}"
+        query = urllib.parse.urlencode([("include[]", item) for item in include])
+        started, waited, polls = time.monotonic(), 0.0, 0
+        while waited < SEARCH_DEADLINE and time.monotonic() - started < SEARCH_DEADLINE:
+            delay = SEARCH_POLL_DELAYS[min(polls, len(SEARCH_POLL_DELAYS) - 1)]
+            self._sleep(delay)
+            waited += delay
+            polls += 1
+            body = self._poll(f"{path}?{query}" if query else path)
+            if body is not None and body.get("status") not in SEARCH_RUNNING:
+                return body
+        try:
+            self._post(f"{path}/cancel", {}, timeout=self.timeout)
+        except LLMError:
+            pass  # 取消不了也不管：结果不会再用
+        raise LLMError("TIMEOUT", f"搜索 {int(SEARCH_DEADLINE // 60)} 分钟还没有完成，已取消。")
+
+    def _poll(self, path: str) -> dict[str, Any] | None:
+        """问一次结果；连不上、限流、服务端临时出错返回 None（下次再问），密钥错误等直接报错。"""
+        request = urllib.request.Request(f"{self.base_url}{path}", headers={"Authorization": f"Bearer {self.api_key}"})
+        try:
+            with urllib.request.urlopen(request, timeout=min(self.timeout, 30)) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code in TEMPORARY_STATUS:
+                return None
+            code, message = _error_code_from_body(exc.read())
+            raise LLMError("AUTH_FAILED" if exc.code == 401 else f"HTTP_{exc.code}",
+                           message or f"OpenAI 返回 {exc.code}") from None
+        except (OSError, http.client.HTTPException, ValueError):
+            return None
 
 
 def _chat_part(f: LLMFile) -> dict[str, Any]:

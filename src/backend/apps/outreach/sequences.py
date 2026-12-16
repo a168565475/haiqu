@@ -99,6 +99,16 @@ def translate(sequence: Sequence, llm: LLMClient | None, steps: list[int] | None
     return sequence
 
 
+def sent_before(message: OutboundMessage) -> list[OutboundMessage]:
+    """这封开发信之前、同一组里已经发出去的几封（发信时附在下面，见 apps.mailer.quoting）。"""
+    draft = Draft.objects.filter(outbound_message=message).only("sequence_id", "step_number").first()
+    if draft is None:
+        return []
+    return [d.outbound_message for d in Draft.objects.filter(
+        sequence_id=draft.sequence_id, step_number__lt=draft.step_number, outbound_message__status=OutboundStatus.SENT,
+    ).select_related("outbound_message")]
+
+
 def letter_for_sending(sequence: Sequence, draft: Draft) -> tuple[str, str, str]:
     """（标题, 正文, 语言）：默认发对方语言的译文；业务员选了英文、或这封没有译文时发英文。"""
     if sequence.local_language and not sequence.send_english and draft.subject_local and draft.body_local:

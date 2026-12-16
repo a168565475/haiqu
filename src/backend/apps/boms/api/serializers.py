@@ -1413,6 +1413,8 @@ class BomUpdateInputSerializer(serializers.Serializer):
 
     @staticmethod
     def _fixed_title_for_existing_section(section, used_titles):
+        if section.title == "待核分类":
+            return section.title
         if section.section_type == BomSectionType.PROFILE:
             return "管材类"
 
@@ -1440,14 +1442,15 @@ class BomUpdateInputSerializer(serializers.Serializer):
     def _validate_fixed_sections(cls, sections, bom):
         expected_by_title = dict(FIXED_BOM_SECTIONS)
         submitted_pairs = [(section["title"].strip(), section["section_type"]) for section in sections]
-        expected_pairs = set(FIXED_BOM_SECTIONS)
-        if len(submitted_pairs) != len(FIXED_BOM_SECTIONS) or set(submitted_pairs) != expected_pairs:
+        existing_sections = list(bom.sections.all().order_by("line_number", "id")) if bom else []
+        if any(section.title == "待核分类" for section in existing_sections):
+            expected_by_title["待核分类"] = BomSectionType.ACCESSORY
+        if len(submitted_pairs) != len(expected_by_title) or set(submitted_pairs) != set(expected_by_title.items()):
             raise serializers.ValidationError(
                 "保存时必须完整提交固定七个分区：管材类、五金件、塑料件类、辅料类、面料类、包材类、裁剪明细，且不能新增、删除或重复。"
             )
 
         if bom:
-            existing_sections = list(bom.sections.all().order_by("line_number", "id"))
             existing_by_id = {section.pk: section for section in existing_sections}
             submitted_ids = {section["id"] for section in sections if section.get("id")}
             unknown_ids = submitted_ids - set(existing_by_id)
@@ -1475,7 +1478,7 @@ class BomUpdateInputSerializer(serializers.Serializer):
                 if submitted["title"].strip() != canonical_titles[section_id]:
                     raise serializers.ValidationError("已有用料分区的名称不能修改。")
 
-        fixed_order = {title: index for index, (title, _) in enumerate(FIXED_BOM_SECTIONS)}
+        fixed_order = {title: index for index, title in enumerate(expected_by_title)}
         sections.sort(key=lambda section: fixed_order[section["title"].strip()])
         return sections
 

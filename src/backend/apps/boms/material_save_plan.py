@@ -351,7 +351,8 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
                 and line.raw_values.get("hardware_flow_unit", "").strip().upper() == "KG"
                 and Decimal(line.raw_values.get("unit_material_weight_kg") or "0") <= 0):
             raise ValidationError({"sections": f"五金件第 {line_number} 行按公斤流转，须填写大于 0 的单个材料重量。"})
-        if not defer_import_material_matching and line.raw_values.get("import_material_matching_deferred"):
+        if not defer_import_material_matching and (line.raw_values.get("import_material_matching_deferred")
+                                                   or line.raw_values.get("workbook_catalog_issue")):
             can_clear = _has_active_import_material_mapping(line, [*sources, *pipe_sources, *fabric_sources])
             if section.title.strip() == "裁剪明细" and not is_sewn_part(line) and (is_cut_piece(line) or not is_pipe_cutting_line(line)):
                 fabric = line.fabric_source_line
@@ -359,6 +360,7 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
                                  and _has_active_import_material_mapping(fabric, [*sources, *fabric_sources]))
             if can_clear:
                 line.raw_values.pop("import_material_matching_deferred", None)
+                line.raw_values.pop("workbook_catalog_issue", None)
         from .tube_metrics import supports_tube_metrics, tube_metric_inputs
         manual_long_weight = section.section_type == "PROFILE" and (
             line.raw_values.get("tube_metrics_manual") is True or not supports_tube_metrics(tube_metric_inputs(line)["tube_shape"])

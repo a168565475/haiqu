@@ -80,7 +80,10 @@ def definitions():
                 "maxItems": 3, "description": "同次导入的其他工作簿，各用独立检查编号和唯一键，整组同时成功或回滚。"}},
                "checked_id", "idempotency_key")
     specs = (
-        (read_workbook, "用本人上传的 workbook_id 列全表，也可提交文件名及 1 MiB 内的 Base64。传 sheet 和 kind 分页读原格、合并格或批注。layout_examples 只供定位。", read),
+        (read_workbook, "用本人上传的 workbook_id 列全表，也可提交文件名及 1 MiB 内的 Base64。指定用料页 sheet，"
+                        "先读 kind=bom_lines 的 ERP 解析预览，再读 kind=bom_review 的待核原格与公式。二者按 next_offset 取完。"
+                        "仅对待核项补辨和选档，数量有矛盾交经办人。可用 cells、merged_cells、comments 回查。"
+                        "layout_examples 只供定位。", read),
         (get_task_context, "按完整任务单号查询可导入的任务、款色、数量和交货批次。", obj({"task_number": TEXT}, "task_number")),
         (search_catalog, "按品名、规格、颜色或色号跨分区查有效候选。每项带 BOM 分区 category、代码 category_key、属性和单位。"
                          "有规格时传 specification，核对 spec_match 的状态、原因和候选属性。"

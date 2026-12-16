@@ -21,7 +21,7 @@ from apps.products.material_identity import lock_bom_line_material_identities
 from apps.products.lineage import resolve_production_task_product_lineage
 from apps.product_catalog.selection import is_product_entry_snapshot, resolve_bom_product_selection
 from apps.product_catalog.finalization import finalize_product_entry
-from .material_flow_bom import apply_line_quantities, inherit_cutting_fabric_attributes, is_meter_fabric_section, validate_fabric_links, validate_used_components
+from .material_flow_bom import apply_line_quantities, inherit_cutting_fabric_attributes, is_meter_fabric_section, validate_fabric_links, validate_used_components, validate_workbook_pipe_shape
 from .import_quantity_policy import apply_workbook_policy, per_unit_import, unit_evidence
 from .material_flow_calculations import CUTTING_QUANTITY_FIELDS, pipe_plan, MaterialFlowValueError
 from .duplicate_lines import validate_duplicate_material_lines
@@ -49,6 +49,7 @@ from .pipe_allowance_defaults import (line_pipe_identity, ordered_task_products,
 from .selectors import boms_with_context
 from .notification_events import expire_task_bom_events, register_task_boms_confirmed
 from .uploads import persist_prepared_bom_upload, prepare_bom_upload
+from .workbook_components import link_workbook_components
 from .workbook_import import BomWorkbookError, parse_bom_workbook, validate_workbook_identity, workbook_product_name_warning
 
 
@@ -298,6 +299,12 @@ def _merged_raw_values(existing_values, line_data, section_type, section_title, 
         values["source_inventory_material_id"] = str(source_id) if source_id else ""
     if section_type == "PROFILE":
         from .tube_metrics import supports_tube_metrics
+        if values.get("workbook_pipe_allocation_pending") and any(
+            key in line_data and str(line_data[key]) != str(values.get(key, ""))
+            for key in ("purchase_allowance_mode", "purchase_allowance_rule", "purchase_allowance_custom_bar_count")
+        ):
+            values.pop("workbook_pipe_fixed_quantity", None)
+            values.pop("workbook_pipe_allocation_pending", None)
         if values.get("purchase_allowance_mode") and line_data.get("purchase_allowance_mode") == "":
             raise ValidationError({"sections": "已启用的采购余量不能清空模式；无需余量请选择不加余量。"})
         if "manual_tube_metrics" in line_data:
@@ -438,7 +445,7 @@ def _safe_preview_sections(plan):
 def preview_imported_bom(uploaded_file, actor_employee, product_line):
     prepared = prepare_bom_upload(uploaded_file)
     try:
-        plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name)
+        plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name, product_line=product_line)
         apply_workbook_policy(plan, product_line)
         identity_errors = validate_workbook_identity(plan, product_line)
         name_warning = workbook_product_name_warning(plan, product_line)
@@ -494,7 +501,10 @@ def _bom_number():
     return next_business_number("BOM")
 
 
-def _create_sections(bom, plan, *, defer_import_material_matching=False):
+def _create_sections(bom, plan, *, defer_import_material_matching=False, request=None):
+    from .workbook_catalog import WorkbookCatalogMatcher
+
+    matcher = WorkbookCatalogMatcher(request) if request and not defer_import_material_matching else None
     for section_index, section_data in enumerate(plan["sections"], start=1):
         section = BomSection.objects.create(
             bom=bom,
@@ -513,16 +523,22 @@ def _create_sections(bom, plan, *, defer_import_material_matching=False):
             ]
         )
 
-    for line in BomLine.objects.filter(section__bom=bom).select_related("section"):
+    link_workbook_components(bom)
+    for line in BomLine.objects.filter(section__bom=bom).select_related("section", "parent_part"):
         if defer_import_material_matching:
             line.raw_values = {**line.raw_values, "import_material_matching_deferred": True}
+        else:
+            validate_workbook_pipe_shape(line)
+        apply_line_quantities(line, bom.order_quantity, tolerate_legacy=True, recalculate_pipe=True,
+                              recalculate_tube_metrics=True)
+        if matcher and "workbook_source_title" in line.raw_values:
+            matcher.match(line)
         if (line.section.section_type == BomSectionType.PROFILE and line_pipe_identity(line)
                 and not defer_import_material_matching and not line.raw_values.get("purchase_allowance_mode")
                 and line.raw_values.get("source_purchase_allowance_percent") in (None, "")
                 and not line.raw_values.get("workbook_pipe_fixed_quantity")):
             set_pipe_allowance_default(line)
-        apply_line_quantities(line, bom.order_quantity, tolerate_legacy=True, recalculate_pipe=True,
-                              recalculate_tube_metrics=True)
+            apply_line_quantities(line, bom.order_quantity, tolerate_legacy=True)
         line.save()
 
 
@@ -554,6 +570,12 @@ def _copy_sections(bom, source_bom, *, preserve_tube_formula=False):
             copied_by_source[source_line.pk] = copied_line
             links.append((source_line.fabric_source_line_id, copied_line))
             part_links.append((source_line.parent_part_id, copied_line))
+            if bom.product_line_id != source_bom.product_line_id and "workbook_quantity" in copied_line.raw_values:
+                # 跨产品复制只沿用工艺单耗；已确认的行基数和采购总量属于原单。
+                copied_line.raw_values = dict(copied_line.raw_values)
+                copied_line.raw_values.pop("workbook_quantity")
+                copied_line.source_order_quantity = copied_line.total_consumption = copied_line.total_purchase_quantity = ""
+                copied_line.budget_quantity = ""
             if bom.product_line_id != source_bom.product_line_id and per_unit_import(source_line):
                 # 复制至其他产品时仅沿用单耗。分包装的适用件数、装箱依据须重新核定。
                 copied_line.raw_values = dict(copied_line.raw_values)
@@ -637,7 +659,7 @@ def create_bom(
                 raise ValidationError({"workbook": "请选择 BOM Excel 文件。"})
             prepared = prepare_bom_upload(uploaded_file)
             try:
-                plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name)
+                plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name, product_line=product_line)
             except BomWorkbookError as exc:
                 raise ValidationError({"workbook": str(exc)}) from exc
             apply_workbook_policy(plan, product_line)
@@ -737,7 +759,7 @@ def create_bom(
             if import_draft is not None:
                 import_draft.persist(bom)
             elif plan:
-                _create_sections(bom, plan, defer_import_material_matching=defer_import_material_matching)
+                _create_sections(bom, plan, defer_import_material_matching=defer_import_material_matching, request=request)
             elif source_bom:
                 _copy_sections(bom, source_bom, preserve_tube_formula=preserve_tube_formula)
             else:

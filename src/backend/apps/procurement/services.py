@@ -396,9 +396,16 @@ def _source_quantity(line, bom):
             status = PurchaseQuantityParseStatus.INVALID if units_per_box else PurchaseQuantityParseStatus.MISSING
             return None, "units_per_box", units_per_box, line.unit, status
         return Decimal(quantity), "units_per_box", units_per_box, line.unit, PurchaseQuantityParseStatus.READY
+    if section_type == BomSectionType.FABRIC and "workbook_quantity" in (line.raw_values or {}):
+        # 导入行的采购量与制造量分列；缺值在采购端待核，不能按整单基数补算。
+        text = str(line.total_purchase_quantity or "").strip()
+        value, status = _parsed_decimal(text)
+        return value, "total_purchase_quantity", text, line.unit, status
     if line.material_catalog_id and line.section.title.strip() == "面料类" and line.unit != "米":
         return None, "unit_consumption", "", line.unit, PurchaseQuantityParseStatus.MISSING
     if section_type == BomSectionType.PROFILE:
+        if (line.raw_values or {}).get("workbook_pipe_allocation_pending"):
+            return None, "suggested_purchase_weight_kg", "", "KG", PurchaseQuantityParseStatus.MISSING
         try:
             snapshot = pipe_source_snapshot(line)
         except (ValidationError, Conflict):

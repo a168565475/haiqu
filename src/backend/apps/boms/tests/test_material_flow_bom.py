@@ -379,6 +379,11 @@ class MaterialFlowBomTests(TestCase):
     def test_imported_fabric_alias_recalculates_on_sync_and_cannot_verify_without_source(self):
         plan = self.imported_plan()
         plan['sections'] = [section for section in plan['sections'] if section['section_type'] == 'FABRIC']
+        # 旧导入记录没有行级数量凭据，沿用当时的面辅料分区与整单重算规则。
+        section = plan['sections'][0]
+        raw = section['lines'][0]['raw_values']
+        section['title'] = raw['workbook_source_title']
+        del raw['workbook_quantity']
         self.bom.sections.all().delete()
         _create_sections(self.bom, plan)
         self.bom.line_count = 1
@@ -392,6 +397,26 @@ class MaterialFlowBomTests(TestCase):
         _sync_profile_lines_to_order_quantity(self.bom, previous_order_quantity=1000)
         line.refresh_from_db()
         self.assertEqual(Decimal(line.total_purchase_quantity), 1000)
+        response = self.verify()
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn('补齐材质、规格、门幅和颜色并保存', str(response.data))
+
+    def test_imported_fabric_preserves_worksheet_row_basis_on_sync_and_requires_source(self):
+        plan = self.imported_plan()
+        plan['sections'] = [section for section in plan['sections'] if section['section_type'] == 'FABRIC']
+        self.bom.sections.all().delete()
+        _create_sections(self.bom, plan)
+        self.bom.line_count = 1
+        self.bom.section_count = 1
+        self.bom.save()
+        line = BomLine.objects.get(section__bom=self.bom)
+        self.assertEqual(line.unit_consumption, '0.5')
+        self.assertEqual((line.source_order_quantity, Decimal(line.total_purchase_quantity)), ('11', Decimal('5.5')))
+        self.bom.order_quantity = 2000
+        self.bom.save()
+        _sync_profile_lines_to_order_quantity(self.bom, previous_order_quantity=1000)
+        line.refresh_from_db()
+        self.assertEqual(Decimal(line.total_purchase_quantity), Decimal('5.5'))
         response = self.verify()
         self.assertEqual(response.status_code, 400, response.data)
         self.assertIn('补齐材质、规格、门幅和颜色并保存', str(response.data))

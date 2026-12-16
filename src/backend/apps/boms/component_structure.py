@@ -10,6 +10,8 @@ def new_bom_source_metadata(metadata):
 
 
 def _explicit_cutting_source(headers, raw_values, quantity):
+    if (raw_values or {}).get('workbook_component_status') == 'material':
+        return False
     for column, value in (headers or {}).items():
         header = ''.join(str(value or '').split())
         if header == '裁片量' and str(quantity or '').strip():

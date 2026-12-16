@@ -71,13 +71,18 @@ def apply_purchase_usage(plan, section, row, product):
         unit=row.get("unit"), purchase_per_unit=purchase, purchase_total=row.get("total_purchase_quantity"),
         source_text=text + " " + evidence)
     count = row.get("source_order_quantity") or product.quantity
+    if set(raw.get("workbook_invalid_amounts", {})) & {
+            "source_order_quantity", "purchase_consumption", "total_purchase_quantity"}:
+        reason = "数量格含非数字，不按整款数量推算。"
     try:
         count = positive_integer(str(count), "source_order_quantity")
         if count > product.quantity:
             reason = "适用件数超过本款订单数，请核实款色范围。"
-        if rate is not None and not row.get("source_order_quantity") and row.get("total_purchase_quantity"):
-            if rate * count != Decimal(row["total_purchase_quantity"]):
-                reason = "该行未标适用件数，采购量与整款数量不符，请核实。"
+        if rate is not None and row.get("total_purchase_quantity"):
+            tolerance = Decimal("0.000001") if row.get("source_order_quantity") else Decimal(0)
+            if abs(rate * count - Decimal(row["total_purchase_quantity"])) > tolerance:
+                reason = "原表单采购量乘适用件数与总采购量不符，请核实。" if row.get(
+                    "source_order_quantity") else "该行未标适用件数，采购量与整款数量不符，请核实。"
     except MaterialFlowValueError:
         reason = "请核实本款适用件数。"
     info = raw.setdefault("workbook_quantity", {})
@@ -90,6 +95,7 @@ def apply_purchase_usage(plan, section, row, product):
     row["source_order_quantity"] = info["source_order_quantity"] = str(count)
     row["unit_consumption"] = info["unit_consumption"] = format(rate, "f")
     info["usage_basis"] = "purchase_per_unit"
+    info["usage_formula"] = "purchase_consumption * source_order_quantity"
     with localcontext() as context:
         context.prec = 64
         row["total_consumption"] = format((rate * count).normalize(), "f")

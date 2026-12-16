@@ -188,6 +188,7 @@ def _powder(line, section):
         line["unit"] = "箱"
         line["total_consumption"] = amount
         raw["workbook_powder_net_cell"] = f"{col}{row}"
+        raw.setdefault("workbook_quantity_cells", {})["total_consumption"] = f"{col}{row}"
     cells = [(col, _text(value)) for col, value in raw.items() if re.fullmatch(r"[A-Z]", col)]
     for col, value in cells:
         if value not in {"箱", "公斤", "千克", "kg", "KG"}:
@@ -206,6 +207,9 @@ def _powder(line, section):
                 if NUMBER.fullmatch(raw.get(neighbor, "")) and not re.search(r"面积|[㎡]", headers.get(neighbor, "")):
                     quantity = raw[neighbor]
                     break
+        if quantity:
+            refs = raw.setdefault("workbook_quantity_cells", {})
+            refs["budget_quantity"] = refs["total_purchase_quantity"] = f"{neighbor}{line['source_row_number']}"
         break
     if not quantity:
         _issue(line, "请核对塑粉的采购数量及计量单位；喷涂面积仅保留为面积。")
@@ -360,10 +364,28 @@ def _purchase_fields(line):
     if not (per or line.get("source_order_quantity") or line.get("total_purchase_quantity") or line.get("unit")):
         return
     line["unit_consumption"] = per
+    cells = raw.get("workbook_quantity_cells", {})
+    if per and cells.get("purchase_consumption"):
+        cells["unit_consumption"] = cells["purchase_consumption"]
     raw["workbook_quantity"] = {key: line.get(key, "") for key in (
         "unit", "unit_consumption", "source_order_quantity", "total_purchase_quantity")}
     if any("外供" in raw.get(c, "") and not re.search(r"非外供|不外供|不是外供", raw[c]) for c in raw if re.fullmatch(r"[A-Z]+", c)):
         raw["purchase_required"] = False
+
+
+def _check_amounts(line):
+    """原格始终留存。说明、斜杠、日期等不得作为有效数量继续算料。"""
+    raw = line["raw_values"]
+    for field, ref in raw.get("workbook_quantity_cells", {}).items():
+        value = line.get(field)
+        if not value or NUMBER.fullmatch(str(value)):
+            continue
+        line[field] = ""
+        evidence = raw.get("workbook_quantity", {})
+        if field in evidence:
+            evidence[field] = ""
+        raw.setdefault("workbook_invalid_amounts", {})[field] = ref
+        _issue(line, f"{ref} 不是有效的非负数量，保留原格，请核对。")
 
 
 def canonicalize_import_sections(source_sections, *, overrides=None, catalog_categories=None):
@@ -402,6 +424,7 @@ def canonicalize_import_sections(source_sections, *, overrides=None, catalog_cat
                 _auxiliary(line, section["headers"])
             if fabric:
                 _purchase_fields(line)
+            _check_amounts(line)
             target = output.setdefault(title, {
                 "section_type": SECTION_TYPE.get(title, section["section_type"]), "title": title,
                 "source_title_row": section["source_title_row"], "source_header_row": section["source_header_row"],

@@ -63,6 +63,9 @@ def cell_coverage(grid, sections, labels, warnings):
                 if title == "待核分类":
                     issues.append("请按原格核定物料分类。")
                 raw = line["raw_values"]
+                if raw.get("workbook_invalid_amounts"):
+                    issues.append("数量栏存在非数字，核对 " + "、".join(
+                        sorted(set(raw["workbook_invalid_amounts"].values()))))
                 if any(raw.get(k) != v for k, v in values.items()) or any(
                         line["source_formulas"].get(k) != v for k, v in formulas.items()):
                     issues.append("原格未完整保留，请核对原行。")

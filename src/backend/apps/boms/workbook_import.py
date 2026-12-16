@@ -176,7 +176,7 @@ def _name_column(grid, row, columns):
             grid.value(row, i) for i in range(col + 1, last + 1) if i != columns["unit"]):
         return col
     if "purchase_consumption" not in columns or not any(
-            grid.value(row, columns[key]) for key in ("purchase_consumption", "total_purchase_quantity")):
+            columns[key] and grid.value(row, columns[key]) for key in ("purchase_consumption", "total_purchase_quantity")):
         return None
     # 有些辅料直接写在部位列，或错开一格写在裁片名称的空白延伸列。
     for i in (col + 1, columns["category"]):
@@ -185,7 +185,8 @@ def _name_column(grid, row, columns):
         text = grid.value(row, i)
         if not text and i == columns["category"] and any(
                 top < row <= bottom and left == i and bottom - top == 1
-                and not grid.value(top, col) and grid.value(top, columns["purchase_consumption"])
+                and not grid.value(top, col) and columns["purchase_consumption"]
+                and grid.value(top, columns["purchase_consumption"])
                 for top, bottom, left, right in grid.merges):
             # 两行同一部位、各列独立用量的毛面/勾面。保留合并锚点，不能向整个大分区填充。
             text = _merged_value(grid, row, i)
@@ -430,20 +431,23 @@ def _section_columns(grid, header_row: int, section_type: str) -> dict[str, int]
             part_name=_header_column(grid, header_row, ("配件名称", "品名", "物料名称", "材料名称", "部件名称"), 4),
             specification=_header_column(grid, header_row, ("规格",), 5),
             unit_consumption=_header_column(grid, header_row, ("单耗",), 9),
-            source_order_quantity=_header_column(grid, header_row, ("订单量", "订单数量"), 10),
-            budget_quantity=_header_column(grid, header_row, ("预算量",), 12),
-            inventory_quantity=_header_column(grid, header_row, ("库存",), 13),
-            weight_grams=_header_column(grid, header_row, ("重量/g", "重量(g)"), 14),
+            source_order_quantity=_header_column(grid, header_row, ("订单量", "订单数量"), 0),
+            budget_quantity=_header_column(grid, header_row, ("预算量",), 0),
+            inventory_quantity=_header_column(grid, header_row, ("库存",), 0),
+            weight_grams=_header_column(grid, header_row, ("重量/g", "重量(g)"), 0),
         )
     else:
         columns.update(
             part_name=_header_column(grid, header_row, ("裁片名称", "品名", "物料名称", "材料名称"), 4),
             raw_material=_header_column(grid, header_row, ("原材料",), 8),
-            cut_piece_quantity=_header_column(grid, header_row, ("裁片量",), 7),
-            purchase_consumption=_header_column(grid, header_row, ("单采购量", "单套用量"), 12),
-            source_order_quantity=_header_column(grid, header_row, ("订单量", "订单数量"), 13),
-            total_purchase_quantity=_header_column(grid, header_row, ("总采购量",), 14),
+            cut_piece_quantity=_header_column(grid, header_row, ("裁片量",), 0),
+            purchase_consumption=_header_column(grid, header_row, ("单采购量", "单套用量"), 0),
+            source_order_quantity=_header_column(grid, header_row, ("订单量", "订单数量"), 0),
+            total_purchase_quantity=_header_column(grid, header_row, ("总采购量",), 0),
         )
+        if not columns["purchase_consumption"] and columns["source_order_quantity"] and columns["total_purchase_quantity"]:
+            columns["purchase_consumption"] = next((c for c in range(1, grid.max_column + 1)
+                                                    if _normalized_header(grid.value(header_row, c)) == "用量"), 0)
     return columns
 
 
@@ -528,19 +532,24 @@ def _line_payload(
         common.update(
             specification=grid.value(row, columns["specification"]),
             unit_consumption=grid.value(row, columns["unit_consumption"]),
-            source_order_quantity=grid.value(row, columns["source_order_quantity"]),
-            budget_quantity=grid.value(row, columns["budget_quantity"]),
-            inventory_quantity=grid.value(row, columns["inventory_quantity"]),
-            weight_grams=grid.value(row, columns["weight_grams"]),
+            source_order_quantity=raw_values.get(_column_letter(columns["source_order_quantity"]), ""),
+            budget_quantity=raw_values.get(_column_letter(columns["budget_quantity"]), ""),
+            inventory_quantity=raw_values.get(_column_letter(columns["inventory_quantity"]), ""),
+            weight_grams=raw_values.get(_column_letter(columns["weight_grams"]), ""),
         )
     else:
         common.update(
             raw_material=raw_material_value,
-            cut_piece_quantity=grid.value(row, columns["cut_piece_quantity"]),
-            purchase_consumption=grid.value(row, columns["purchase_consumption"]),
-            source_order_quantity=grid.value(row, columns["source_order_quantity"]),
-            total_purchase_quantity=grid.value(row, columns["total_purchase_quantity"]),
+            cut_piece_quantity=raw_values.get(_column_letter(columns["cut_piece_quantity"]), ""),
+            purchase_consumption=raw_values.get(_column_letter(columns["purchase_consumption"]), ""),
+            source_order_quantity=raw_values.get(_column_letter(columns["source_order_quantity"]), ""),
+            total_purchase_quantity=raw_values.get(_column_letter(columns["total_purchase_quantity"]), ""),
         )
+    amounts = ("unit_consumption", "total_consumption", "budget_quantity", "inventory_quantity", "weight_grams",
+               "purchase_consumption", "total_purchase_quantity", "source_order_quantity", "cut_piece_quantity",
+               "branch_count", "length_value", "original_material_length")
+    raw_values["workbook_quantity_cells"] = {
+        k: f"{_column_letter(columns[k])}{row}" for k in amounts if columns.get(k) and common[k]}
     return common
 
 

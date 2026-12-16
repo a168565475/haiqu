@@ -1,10 +1,12 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from types import SimpleNamespace
 
 from openpyxl import Workbook
 
 from apps.boms.workbook_import import BomWorkbookError, parse_bom_workbook
+from apps.boms.import_quantity_policy import apply_workbook_policy
 
 
 class WorkbookLayoutTests(TestCase):
@@ -60,3 +62,23 @@ class WorkbookLayoutTests(TestCase):
     def test_only_empty_section_is_not_a_valid_import(self):
         with self.assertRaises(BomWorkbookError):
             self.parse({"A2": "配件清单", "A3": "序号", "D3": "配件名称", "I3": "单耗"})
+
+    def test_notes_dates_zero_and_conflicting_totals_do_not_become_usage(self):
+        plan, lines = self.parse({
+            "A3": "序号", "D3": "配件名称", "I3": "单耗", "J3": "订单量", "L3": "预算量", "N3": "重量/g",
+            "D4": "外箱", "I4": "2024-01-06", "N4": "先试箱", "J4": 60, "L4": 10,
+            "A5": "面辅料清单", "A6": "序号", "D6": "裁片名称", "K6": "单位", "L6": "用量",
+            "M6": "订单量", "N6": "总采购量", "D7": "包边带", "K7": "米", "L7": 2, "M7": 10, "N7": 23,
+            "D8": "包边带", "K8": "米", "L8": 2, "M8": 10, "N8": 20,
+            "D9": "织带", "K9": "米", "L9": 2, "M9": 10, "N9": 0,
+        })
+        apply_workbook_policy(plan, SimpleNamespace(quantity=60, packaging_method=""))
+        self.assertEqual(lines[4]["unit_consumption"], "")
+        self.assertEqual(lines[4]["weight_grams"], "")
+        self.assertEqual(lines[4]["raw_values"]["I"], "2024-01-06")
+        self.assertEqual(lines[7]["total_purchase_quantity"], "23")
+        self.assertEqual(lines[7]["unit_consumption"], "")
+        self.assertIn("usage_review", lines[7]["raw_values"]["workbook_quantity"])
+        self.assertEqual(lines[8]["total_consumption"], "20")
+        self.assertEqual(lines[9]["total_purchase_quantity"], "0")
+        self.assertEqual(lines[9]["unit_consumption"], "")

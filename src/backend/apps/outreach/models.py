@@ -600,6 +600,9 @@ class ContactLookup(TimeStampedModel):
     xfindly_account = models.ForeignKey(XfindlyAccount, null=True, blank=True, on_delete=models.SET_NULL, related_name="lookups")
     extra = models.JSONField(default=dict, blank=True)
     auto = models.BooleanField(default=False)
+    # 自动查遇到限流、连不上：放回去排着，retry_at 之后再查；retries 是已经放回去几次
+    retry_at = models.DateTimeField(null=True, blank=True)
+    retries = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         db_table = "outreach_contact_lookup"

@@ -364,6 +364,53 @@ class XfindlyAutoTests(TestCase):
         self.assertFalse(self.work())
         self.assertEqual(finders.auto_used_today(), {})
 
+    def test_rate_limit_and_outage_try_again_later(self):
+        make_account()
+        XfindlyAutoLimit.objects.create(employee=self.seller, daily_limit=5)
+        lookup = finders.queue_auto_lookup(self.company)
+        failures = [("RATE_LIMIT", 429), ("UNREACHABLE", None)]
+
+        def flaky(method, url, **kwargs):
+            if url == xfindly.MCP_URL and failures:
+                code, status = failures[0]
+                if status:
+                    return status, {}, b""
+                raise xfindly.XfindlyError(code, "连不上 XFindly：timed out")
+            return self.fake(method, url, **kwargs)
+
+        now = timezone.now()
+        with patch.object(xfindly, "http_request", flaky):
+            self.assertTrue(finders.process_next(None, now=now))  # 限流：5 分钟后再查，不算失败、不占今天的数量
+            lookup.refresh_from_db()
+            self.assertEqual((lookup.status, lookup.started_at, lookup.retries), (ContactLookupStatus.QUEUED, None, 1))
+            self.assertIn("5 分钟后再查", lookup.error)
+            self.assertEqual(finders.auto_used_today(), {})
+            self.assertFalse(finders.process_next(None, now=now + timedelta(minutes=1)))  # 没到时间
+            failures.pop(0)
+            self.assertTrue(finders.process_next(None, now=now + timedelta(minutes=6)))  # 连不上：30 分钟后再查
+            lookup.refresh_from_db()
+            self.assertEqual((lookup.status, lookup.retries), (ContactLookupStatus.QUEUED, 2))
+            self.assertIn("30 分钟后再查", lookup.error)
+            failures.pop(0)
+            self.assertTrue(finders.process_next(None, now=now + timedelta(minutes=40)))
+        lookup.refresh_from_db()
+        self.assertEqual(lookup.status, ContactLookupStatus.DONE)
+        self.assertTrue(self.company.contacts.exists())
+
+    def test_gives_up_after_three_tries_and_manual_fails_at_once(self):
+        make_account()
+        XfindlyAutoLimit.objects.create(employee=self.seller, daily_limit=5)
+        auto = finders.queue_auto_lookup(self.company)
+        ContactLookup.objects.filter(pk=auto.pk).update(retries=len(finders.AUTO_LATER_DELAYS))
+        manual = finders.request_lookup(company=self.make_company("Manual", "manual.de"), employee=self.seller,
+                                        channel_code=xfindly.CHANNEL_CODE)
+        limited = lambda method, url, **kw: (429, {}, b"") if url == xfindly.MCP_URL else self.fake(method, url, **kw)  # noqa: E731
+        with patch.object(xfindly, "http_request", limited):
+            self.assertTrue(finders.process_next(None))
+            self.assertTrue(finders.process_next(None))
+        self.assertEqual(ContactLookup.objects.get(pk=auto.pk).status, ContactLookupStatus.FAILED)
+        self.assertEqual(ContactLookup.objects.get(pk=manual.pk).status, ContactLookupStatus.FAILED)
+
 
 @override_settings(OUTREACH_MAILBOX_FERNET_KEYS=FERNET, OUTREACH_PUBLIC_BASE_URL="https://erp.example.com")
 class XfindlyApiTests(TestCase):

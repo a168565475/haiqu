@@ -9,13 +9,13 @@ from rest_framework.test import APIClient, APITestCase
 from apps.ai_gateway.llm.fake import FakeLLMClient
 from apps.ai_gateway.models import AISettings
 from apps.mailer.devtools import samples
-from apps.mailer.inbound.service import store_message
+from apps.mailer.inbound.service import reclassify, store_message
 from apps.mailer.models import InboundMessage, OutboundMessage, OutboundStatus, Suppression
 from apps.mailer.queue import process_next
 from apps.mailer.transport.base import GuardedSender, InboundRaw
 from apps.mailer.transport.fake import FakeMailFetcher, FakeMailSender
 from apps.organizations.models import Employee
-from apps.outreach import replies, sequences
+from apps.outreach import replies, sequences, signals
 from apps.outreach.models import InboundLink
 
 from .test_api import grant
@@ -57,6 +57,42 @@ class ReplyFlowTests(Fixture, TestCase):
         replies.mark_handled(link=link, employee=self.employee)
         link.refresh_from_db()
         self.assertIsNotNone(link.handled_at)
+
+    def listen(self, listener=None):
+        heard = []
+        listener = listener or (lambda sender, **kwargs: heard.append(kwargs))
+        signals.customer_replied.connect(listener, weak=False)
+        self.addCleanup(signals.customer_replied.disconnect, listener)
+        return heard
+
+    def test_customer_reply_tells_only_the_owner(self):
+        heard = self.listen()
+        auto = self.receive(samples.auto_reply(sender="anna@nordicpatio.example", to=self.mailbox.email_address,
+                                               original_id=self.first.message_id))
+        self.receive(samples.reply(sender="stranger@else.example", to=self.mailbox.email_address, original_id=""), uid="2")
+        self.assertEqual(heard, [])  # 自动回复、对不上人的信：不通知
+        inbound = self.receive(samples.reply(sender="Anna <anna@nordicpatio.example>", to=self.mailbox.email_address,
+                                             original_id=self.first.message_id), uid="3")
+        link = InboundLink.objects.get(inbound=inbound)
+        self.assertEqual(len(heard), 1)
+        self.assertEqual((heard[0]["link_id"], heard[0]["owner_employee_id"]), (link.pk, self.employee.pk))
+        notice = heard[0]["notice"]
+        self.assertEqual((notice["company_name"], notice["contact_name"], notice["contact_email"], notice["subject"], notice["page"]),
+                         ("Nordic Patio AB", "Anna Lind", "anna@nordicpatio.example", "Re: Outdoor furniture", "/outreach/inbound"))
+        with self.captureOnCommitCallbacks(execute=True):
+            reclassify(auto, "REPLY")
+        self.assertEqual(len(heard), 1)  # 人工改分类：业务员自己在看，不再通知
+
+    def test_a_broken_listener_does_not_stop_reply_handling(self):
+        def broken(sender, **kwargs):
+            raise RuntimeError("企业微信连不上")
+
+        self.listen(broken)
+        with self.assertLogs("apps.outreach.replies", level="ERROR"):
+            self.receive(samples.reply(sender="anna@nordicpatio.example", to=self.mailbox.email_address,
+                                       original_id=self.first.message_id))
+        self.sequence.refresh_from_db()
+        self.assertEqual(self.sequence.status, "STOPPED")
 
     def test_auto_reply_keeps_sequence(self):
         inbound = self.receive(samples.auto_reply(sender="anna@nordicpatio.example", to=self.mailbox.email_address,

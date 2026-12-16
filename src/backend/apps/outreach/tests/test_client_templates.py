@@ -1,7 +1,8 @@
 from io import StringIO
 
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import TestCase
+from django.utils import timezone
 
 from apps.outreach import templates as template_rules
 from apps.outreach.generation.render import render_sequence
@@ -36,6 +37,20 @@ class ClientTemplateTests(TestCase):
         self.assertEqual(template_rules.check_template_set(template_set), [])  # 没有错误，也没有 [方括号]、缺落款这类提醒
         _, again = self.load()
         self.assertIn("已存在", again)
+
+    def test_refresh_replaces_a_draft_but_never_an_approved_set(self):
+        template_set, _ = self.load()
+        letter = template_set.letters.get(step_number=3)
+        letter.body = "old text"
+        letter.save()
+        out = StringIO()
+        call_command("load_client_templates", "--refresh", stdout=out)
+        self.assertIn("已更新", out.getvalue())
+        self.assertIn("{{review_paragraph}}", template_set.letters.get(step_number=3).body)
+        self.assertEqual(template_set.letters.count(), 7)
+        TemplateSet.objects.filter(pk=template_set.pk).update(approved_at=timezone.now())
+        with self.assertRaises(CommandError):
+            call_command("load_client_templates", "--refresh", stdout=StringIO())
         self.assertEqual(template_set.letters.count(), 7)
 
     def test_standard_letters_read_as_the_client_wrote_them(self):

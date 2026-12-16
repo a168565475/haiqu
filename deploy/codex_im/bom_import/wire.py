@@ -36,7 +36,7 @@ def post(socket_path, path, data, timeout=1250):
         conn.close()
 
 
-def listen(socket_path, handle, *, expected_uid, expected_pid=None, decode=None):
+def open_socket(socket_path, handle, *, expected_uid, expected_pid=None, decode=None):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             pid, uid, _ = struct.unpack("3i", self.connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
@@ -74,6 +74,11 @@ def listen(socket_path, handle, *, expected_uid, expected_pid=None, decode=None)
     path = Path(socket_path)
     if path.is_socket():
         path.unlink()
-    with Server(str(path), Handler) as server:
-        os.chmod(path, 0o660)
+    server = Server(str(path), Handler)
+    os.chmod(path, 0o660)
+    return server
+
+
+def listen(socket_path, handle, *, expected_uid, expected_pid=None, decode=None):
+    with open_socket(socket_path, handle, expected_uid=expected_uid, expected_pid=expected_pid, decode=decode) as server:
         server.serve_forever()

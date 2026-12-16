@@ -101,16 +101,19 @@ def read_tool(bundle, name, args):
             "items": page}
 
 
-def serve(bundle):
+def serve(bundle, *, broker=None):
     versions = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+    tools = broker("/tools", {}) if broker else TOOLS
+    name = "haiqu-bom-import" if broker else "haiqu-owner-workbook"
+    limit = 1024 * 1024 if broker else 65536
     initialized = False
     stream = sys.stdin.buffer
-    while line := stream.readline(65537):
+    while line := stream.readline(limit + 1):
         reply = {"jsonrpc": "2.0", "id": None}
         try:
-            if len(line) > 65536:
+            if len(line) > limit:
                 while line and not line.endswith(b"\n"):
-                    line = stream.readline(65537)
+                    line = stream.readline(limit + 1)
                 raise ValueError("Message too large")
             msg = json.loads(line.decode("utf-8"))
         except (ValueError, RecursionError):
@@ -132,22 +135,24 @@ def serve(bundle):
                 elif method == "initialize" and isinstance(params.get("protocolVersion"), str):
                     requested = params["protocolVersion"]
                     reply["result"] = {"protocolVersion": requested if requested in versions else versions[0],
-                                       "serverInfo": {"name": "haiqu-owner-workbook", "version": "1"},
+                                       "serverInfo": {"name": name, "version": "1"},
                                        "capabilities": {"tools": {}}}
                     initialized = True
                 elif not initialized:
                     reply["error"] = {"code": -32002, "message": "Initialize first"}
                 elif method == "tools/list":
-                    reply["result"] = {"tools": TOOLS}
+                    reply["result"] = {"tools": tools}
                 elif method == "tools/call":
-                    name, args = params.get("name"), params.get("arguments", {})
-                    if name not in [t["name"] for t in TOOLS] or not isinstance(args, dict):
+                    tool_name, args = params.get("name"), params.get("arguments", {})
+                    if tool_name not in [t["name"] for t in tools] or not isinstance(args, dict):
                         reply["error"] = {"code": -32602, "message": "Unknown tool or invalid arguments"}
                     else:
                         try:
-                            text = json.dumps(read_tool(bundle, name, args), ensure_ascii=False, separators=(",", ":"))
+                            value = (broker("/call", {"name": tool_name, "arguments": args})
+                                     if broker else read_tool(bundle, tool_name, args))
+                            text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
                             failed = False
-                        except ValueError as exc:
+                        except (ValueError, RuntimeError) as exc:
                             text, failed = str(exc), True
                         reply["result"] = {"content": [{"type": "text", "text": text}], "isError": failed}
                 else:
@@ -156,6 +161,11 @@ def serve(bundle):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--import":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from wire import post
+        serve(None, broker=lambda path, data: post(sys.argv[2], path, data, timeout=105))
+        raise SystemExit(0)
     if len(sys.argv) != 2:
         raise SystemExit("Usage: workbook_mcp.py /job/evidence.json")
     with Path(sys.argv[1]).open(encoding="utf-8") as evidence:

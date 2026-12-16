@@ -83,6 +83,8 @@ services:
     entrypoint: ["python", "-B", "/opt/bom/import_service.py"]
     command: []
     networks: [bom-erp-internal]
+    environment:
+      BOM_IMPORT_MCP_URL: https://erp.cnhitree.com/mcp/bom-import
     env_file:
       - path: ./bom-import/erp.env
         format: raw

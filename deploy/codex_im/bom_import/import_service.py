@@ -135,6 +135,8 @@ def validate_plan(actor, result, job, history, answers):
         return state, reply
     if action != "bom" or not result.get("targets"):
         raise ValueError("Codex 没有给出可核对的任务产品和用料。")
+    if "BOM_IMPORT_MCP_URL" in os.environ:
+        raise ValueError("BOM 需通过员工专用 MCP 重新看表和检查。请核对员工令牌后重试。")
     paths = file_paths(job)
     coverage = material_rows(json.loads((JOBS / job["id"] / "evidence.json").read_text()), result)
     plans, issues, choices = [], [], []
@@ -188,7 +190,7 @@ def validate_plan(actor, result, job, history, answers):
         f"{item['bom_number']}  https://erp.cnhitree.com/boms/{item['bom_id']}/edit" for item in receipts)
 
 
-def perform(job, history):
+def perform(job, history, on_import_plan=None):
     import erp_draft
     from workbook_tools import prepare_job
     folder = JOBS / job["id"]
@@ -208,6 +210,15 @@ def perform(job, history):
         staging.replace(published / "evidence.json")
     latest = history[-1] if history else {}
     answers, use_previous = decisions(folder, latest.get("text") if latest.get("source") == "本人私聊答复" else "")
+    if "BOM_IMPORT_MCP_URL" in os.environ:
+        from wecom_mcp import run
+        outcome = run(actor, job, history, {"dialogue": history}, folder, published, file_paths(job), write_json,
+                      on_import_plan=on_import_plan)
+        if outcome is not None:
+            return outcome
+        # 新建生产任务仍由独立的任务录入器核对，禁止直接复用旧的 BOM 计划。
+        use_previous = False
+        on_import_plan = None
     plan_path = folder / "last-plan.json"
     if use_previous and plan_path.is_file():
         result = json.loads(plan_path.read_text())
@@ -282,7 +293,8 @@ def begin(db, files, caption, *, event_id=None, destination=None, staged=None):
             rollback.callback(folder.rmdir)
         append_files(folder, paths, files, rollback)
         if target:
-            caches = [folder / name for name in ("evidence.json", "last-plan.json", "choices.json", "confirmed.json")]
+            caches = [folder / name for name in (
+                "evidence.json", "last-plan.json", "choices.json", "confirmed.json", "mcp-preview.json")]
             caches.append(Path(os.environ.get("BOM_EVIDENCE", "/evidence")) / key / "evidence.json")
             for cache in caches:
                 if cache.exists():

@@ -38,7 +38,7 @@ const settingsEntries = [
 
 const secondaryIconKeys: Record<string, string[]> = {
   workbench: ['production-workbench', 'production-overview', 'workshop-workbench', 'purchase-workbench', 'sewing-outsourcing-workbench', 'merchandiser-workbench', 'warehouse-workbench'],
-  'outreach-management': ['outreach-workbench', 'outreach-search', 'outreach-sequences', 'outreach-outbound', 'outreach-inbound', 'outreach-assistant', 'outreach-companies', 'outreach-templates', 'outreach-suppressions', 'outreach-send-settings', 'outreach-ai-settings'],
+  'outreach-management': ['outreach-workbench', 'outreach-assistant', 'outreach-search', 'outreach-companies', 'outreach-sequences', 'outreach-templates', 'outreach-outbound', 'outreach-inbound', 'outreach-suppressions', 'outreach-send-settings', 'outreach-ai-settings'],
   'customer-management': ['customers', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks', 'analytics'],
   'sample-management': ['samples', 'sample-library'],
   'product-management': ['product-catalog', 'material-catalog'],
@@ -131,7 +131,7 @@ describe('全局悬停侧栏', () => {
     }
   })
 
-  it('普通浮层标题复用主菜单图标，车间、仓库和财务直接显示分组', async () => {
+  it('普通浮层标题复用主菜单图标，车间、仓库、财务和获客直接显示分组', async () => {
     await setup()
     for (const entry of wrapper.findAll('button.app-sidebar__menu-item')) {
       const key = entry.attributes('data-menu-key')
@@ -146,6 +146,17 @@ describe('全局悬停侧栏', () => {
           ['基础资料', ['公司账户信息', '会计科目']],
           ['应收与收款', ['应收对账单', '收款确认']],
           ['应付与付款', ['采购应付', '外发应付', '供应商往来明细', '供应商付款']],
+        ])
+        continue
+      }
+      if (key === 'outreach-management') {
+        expect(heading.exists()).toBe(false)
+        expect(sectionLabels()).toEqual([
+          ['工作台', ['今日工作台', '业务助手']],
+          ['找客户', ['全球猎手', '客户列表']],
+          ['开发信', ['开发信审核', '开发信模板']],
+          ['邮件', ['发送记录', '收到的邮件', '禁止发送名单']],
+          ['设置', ['发信设置', 'AI 模型设置']],
         ])
         continue
       }

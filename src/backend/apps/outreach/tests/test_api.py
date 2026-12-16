@@ -442,7 +442,7 @@ class AISettingsApiTests(APITestCase):
         # 单价按型号表自动带出，不能手填
         self.assertEqual((data["reasoning_effort"], data["input_price_per_m"], data["cached_price_per_m"], data["output_price_per_m"],
                           data["updated_by_name"]), ("max", 8.0, 0.4, 40.0, "模型设置员工"))
-        self.assertEqual([row["id"] for row in page["models"]], ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.0-astra"])
+        self.assertEqual([row["id"] for row in page["models"]], ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.0-astra"])
         self.assertEqual(page["reasoning_choices"], ["low", "medium", "high", "xhigh", "max"])
         self.assertEqual(self.patch_settings({"openai_model": "gpt-test"}).status_code, 400)
         self.assertEqual(self.patch_settings({"reasoning_effort": "turbo"}).status_code, 400)

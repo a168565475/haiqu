@@ -360,3 +360,5 @@ OUTREACH_DEV_WEB_HOSTS = env_list("OUTREACH_DEV_WEB_HOSTS", "*.test,localhost,12
 OUTREACH_VERIFY_PER_MINUTE = int(os.getenv("OUTREACH_VERIFY_PER_MINUTE", "10"))
 # 批量生成开发信每分钟最多生成几组（每组 2 次 AI 调用）。
 OUTREACH_GENERATE_PER_MINUTE = int(os.getenv("OUTREACH_GENERATE_PER_MINUTE", "4"))
+# 获客后台同时跑几个搜索（每个搜索大部分时间在等 OpenAI 联网搜索）
+OUTREACH_SEARCH_THREADS = max(1, int(os.getenv("OUTREACH_SEARCH_THREADS", "4")))

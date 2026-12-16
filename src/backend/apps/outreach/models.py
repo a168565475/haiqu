@@ -569,8 +569,19 @@ class XfindlyAccount(TimeStampedModel):
         return self.label or self.tenant_id
 
 
+class XfindlyAutoLimit(TimeStampedModel):
+    """核验完自动查 XFindly：每个业务员每天最多自动查几家（算在公司负责人头上）。没设或 0 就不自动查。"""
+
+    employee = models.OneToOneField("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    daily_limit = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "outreach_xfindly_auto_limit"
+
+
 class ContactLookup(TimeStampedModel):
-    """一次查联系人（Hunter.io / Snov.io 按官网域名查）。people 是查到的人，勾选后才加进联系人。"""
+    """一次查联系人（Hunter.io / Snov.io 按官网域名查）。people 是查到的人，勾选后才加进联系人。
+    auto：核验完自动排的 XFindly 查询，查完直接把人加进联系人。"""
 
     company = models.ForeignKey(LeadCompany, on_delete=models.CASCADE, related_name="contact_lookups")
     channel = models.ForeignKey(SearchChannel, on_delete=models.PROTECT, related_name="contact_lookups")
@@ -588,6 +599,7 @@ class ContactLookup(TimeStampedModel):
     # XFindly：用的哪个账号；extra 是联系人以外的资料（展会记录、海关进口摘要）
     xfindly_account = models.ForeignKey(XfindlyAccount, null=True, blank=True, on_delete=models.SET_NULL, related_name="lookups")
     extra = models.JSONField(default=dict, blank=True)
+    auto = models.BooleanField(default=False)
 
     class Meta:
         db_table = "outreach_contact_lookup"

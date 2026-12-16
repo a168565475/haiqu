@@ -12,10 +12,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass
-from datetime import timedelta
+from datetime import datetime, time as day_time, timedelta
 
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -24,7 +24,8 @@ from apps.mailer.credentials import CredentialError, decrypt_password, encrypt_p
 from . import xfindly
 from .emailcheck import GENERIC_LOCAL_PARTS
 from .models import (
-    ContactLookup, ContactLookupStatus, EmailStatus, LeadCompany, LeadContact, SearchChannel, XfindlyAccount,
+    ContactLookup, ContactLookupStatus, EmailStatus, LeadCompany, LeadContact, LeadGrade, SearchChannel, XfindlyAccount,
+    XfindlyAutoLimit,
 )
 from .normalization import normalize_email
 
@@ -432,7 +433,14 @@ def request_lookup(*, company: LeadCompany, employee, channel_code: str = "", fo
 def _claim(now) -> ContactLookup | None:
     ContactLookup.objects.filter(status=ContactLookupStatus.RUNNING, started_at__lt=now - STUCK_AFTER) \
         .update(status=ContactLookupStatus.QUEUED)
-    for lookup in ContactLookup.objects.filter(status=ContactLookupStatus.QUEUED).order_by("created_at")[:5]:
+    queued = ContactLookup.objects.filter(status=ContactLookupStatus.QUEUED)
+    waiting = auto_waiting_owners(now)
+    if waiting == ALL:
+        queued = queued.exclude(auto=True)
+    elif waiting:
+        queued = queued.exclude(Q(auto=True) & (Q(requested_by_employee_id__in=waiting - {None})
+                                                 | Q(requested_by_employee__isnull=True)))
+    for lookup in queued.order_by("created_at")[:5]:
         if ContactLookup.objects.filter(pk=lookup.pk, status=ContactLookupStatus.QUEUED).update(
                 status=ContactLookupStatus.RUNNING, started_at=now):
             return ContactLookup.objects.select_related("channel", "company").get(pk=lookup.pk)
@@ -477,6 +485,11 @@ def _run_xfindly(lookup: ContactLookup, http=None) -> ContactLookup:
     except xfindly.XfindlyError as exc:
         now = timezone.now()
         SearchChannel.objects.filter(pk=lookup.channel_id).update(last_error_at=now, last_error=str(exc)[:300])
+        if lookup.auto and exc.code in AUTO_RETRY_CODES:
+            # 额度用完或账号要重连：放回去排着，账号能用了再查（认领时会先看有没有能用的账号）
+            ContactLookup.objects.filter(pk=lookup.pk).update(status=ContactLookupStatus.QUEUED, started_at=None,
+                                                              error=str(exc)[:300])
+            return ContactLookup.objects.get(pk=lookup.pk)
         ContactLookup.objects.filter(pk=lookup.pk).update(status=ContactLookupStatus.FAILED, finished_at=now, error=str(exc)[:300])
         return ContactLookup.objects.get(pk=lookup.pk)
     now = timezone.now()
@@ -486,7 +499,10 @@ def _run_xfindly(lookup: ContactLookup, http=None) -> ContactLookup:
         ContactLookup.objects.filter(pk=lookup.pk).update(
             status=ContactLookupStatus.DONE, finished_at=now, credits_used=1, error="", xfindly_account=account,
             people=xfindly.as_people_json(people), extra=extra)
-    return ContactLookup.objects.get(pk=lookup.pk)
+    lookup = ContactLookup.objects.get(pk=lookup.pk)
+    if lookup.auto:
+        add_all_people(lookup=lookup)
+    return lookup
 
 
 def process_next(owner_id, now=None, http=http_json, sleep=time.sleep) -> bool:
@@ -542,6 +558,28 @@ def existing_emails(company: LeadCompany) -> set[str]:
                .values_list("email_normalized", flat=True))
 
 
+def _contact_detail(person: dict, channel_name: str) -> str:
+    confidence = person.get("confidence")
+    return (f"{person.get('email_lookup') or channel_name}：" + {"VALID": "已验证能收信", "RISKY": "对方服务器全收，没法确认"}.get(
+        person.get("email_status"), "没验证") + (f"，可信度 {confidence}" if confidence else ""))[:200]
+
+
+def _create_contact(lookup: ContactLookup, person: dict, channel_name: str, now) -> LeadContact:
+    email, phone = person.get("email", ""), (person.get("phone") or "")[:80]
+    return LeadContact.objects.create(
+        company=lookup.company, full_name=person.get("full_name", ""), title=person.get("title", ""), email=email,
+        email_status=person.get("email_status") or EmailStatus.UNVERIFIED, email_checked_at=now if email else None,
+        email_check_detail=_contact_detail(person, channel_name) if email else "",
+        is_generic_email=bool(email) and email.split("@")[0].split("+")[0] in GENERIC_LOCAL_PARTS,
+        linkedin_url=person.get("linkedin_url", ""), is_decision_maker=bool(person.get("decision_maker")), phone=phone,
+        source_system=lookup.channel.code, external_id=f"{lookup.pk.hex[:12]}:{email or phone}"[:150],
+    )
+
+
+def _channel_name(lookup: ContactLookup) -> str:
+    return "AI 找关键人" if lookup.channel.code == ai_channel_code() else lookup.channel.name
+
+
 @transaction.atomic
 def add_people(*, lookup: ContactLookup, emails: list[str]) -> int:
     """把勾选的人加进这家公司的联系人。已有的邮箱跳过。"""
@@ -549,24 +587,97 @@ def add_people(*, lookup: ContactLookup, emails: list[str]) -> int:
         raise ValidationError({"detail": ["还没查完。"]})
     wanted = {normalize_email(e) for e in emails} - {""}
     have = existing_emails(lookup.company)
-    channel_name = "AI 找关键人" if lookup.channel.code == ai_channel_code() else lookup.channel.name
-    now = timezone.now()
-    added = 0
+    channel_name, now, added = _channel_name(lookup), timezone.now(), 0
     for person in lookup.people:
         email = person.get("email", "")
         if email not in wanted or email in have:
             continue
-        confidence = person.get("confidence")
-        detail = f"{person.get('email_lookup') or channel_name}：" + {"VALID": "已验证能收信", "RISKY": "对方服务器全收，没法确认"}.get(
-            person.get("email_status"), "没验证") + (f"，可信度 {confidence}" if confidence else "")
-        LeadContact.objects.create(
-            company=lookup.company, full_name=person.get("full_name", ""), title=person.get("title", ""), email=email,
-            email_status=person.get("email_status") or EmailStatus.UNVERIFIED, email_checked_at=now,
-            email_check_detail=detail[:200], is_generic_email=email.split("@")[0].split("+")[0] in GENERIC_LOCAL_PARTS,
-            linkedin_url=person.get("linkedin_url", ""), is_decision_maker=bool(person.get("decision_maker")),
-            phone=(person.get("phone") or "")[:80],
-            source_system=lookup.channel.code, external_id=f"{lookup.pk.hex[:12]}:{email}"[:150],
-        )
+        _create_contact(lookup, person, channel_name, now)
         have.add(email)
         added += 1
     return added
+
+
+def phone_digits(phone) -> str:
+    return "".join(ch for ch in str(phone or "") if ch.isdigit())
+
+
+def existing_phones(company: LeadCompany) -> set[str]:
+    return {phone_digits(p) for p in company.contacts.filter(archived_at__isnull=True).exclude(phone="")
+            .values_list("phone", flat=True)} - {""}
+
+
+@transaction.atomic
+def add_all_people(*, lookup: ContactLookup) -> int:
+    """核验后自动查的：查到的人全加进联系人。有邮箱的按邮箱去重，只有电话的按电话去重；在禁止发送名单里的邮箱不加。"""
+    from apps.mailer import queue as send_queue
+
+    have, phones = existing_emails(lookup.company), existing_phones(lookup.company)
+    channel_name, now, added = _channel_name(lookup), timezone.now(), 0
+    for person in lookup.people:
+        email, phone = person.get("email", ""), phone_digits(person.get("phone"))
+        if email:
+            if email in have or send_queue.is_suppressed(email):
+                continue
+            have.add(email)
+        elif not phone or phone in phones:
+            continue
+        if phone:
+            phones.add(phone)
+        _create_contact(lookup, person, channel_name, now)
+        added += 1
+    return added
+
+
+# ── 核验后自动查 XFindly ──
+
+AUTO_GRADES = (LeadGrade.A, LeadGrade.B)
+# 这些错误是账号或额度的事，自动查的放回去排着，账号能用了再查
+AUTO_RETRY_CODES = {"QUOTA", "AUTH", "NO_ACCOUNT"}
+ALL = "ALL"
+
+
+def queue_auto_lookup(company: LeadCompany) -> ContactLookup | None:
+    """核验完：A、B 级、有负责人、负责人设了每天自动查的数量、有官网域名、还没用 XFindly 查过（失败的不算）
+    → 排一次 XFindly 查询，算在负责人头上。当天数量用完的先排着，第二天接着查。"""
+    if company.grade not in AUTO_GRADES or not company.owner_employee_id or not company.website_domain or company.archived_at:
+        return None
+    channel = xfindly.channel()
+    if channel is None or not channel.is_enabled:
+        return None
+    if not XfindlyAutoLimit.objects.filter(employee_id=company.owner_employee_id, daily_limit__gt=0).exists():
+        return None
+    if company.contact_lookups.filter(channel=channel, by_name=False).exclude(status=ContactLookupStatus.FAILED).exists():
+        return None
+    return ContactLookup.objects.create(company=company, channel=channel, domain=company.website_domain,
+                                        requested_by_employee_id=company.owner_employee_id, auto=True)
+
+
+def _day_start(now):
+    return timezone.make_aware(datetime.combine(timezone.localtime(now).date(), day_time.min))
+
+
+def auto_used_today(now=None) -> dict:
+    """今天每个业务员已经自动查了几家（开始查了就算，放回去排着的不算）。"""
+    rows = ContactLookup.objects.filter(auto=True, started_at__gte=_day_start(now or timezone.now()),
+                                        status__in=[ContactLookupStatus.RUNNING, ContactLookupStatus.DONE]) \
+        .values("requested_by_employee_id").annotate(n=Count("pk"))
+    return {row["requested_by_employee_id"]: row["n"] for row in rows}
+
+
+def auto_waiting_owners(now):
+    """这会儿不能自动查的业务员（今天的数量用完、数量改成 0、没有能用的 XFindly 账号）；XFindly 整个不能用时返回 ALL。"""
+    from apps.organizations.models import Employee
+
+    pending = set(ContactLookup.objects.filter(status=ContactLookupStatus.QUEUED, auto=True)
+                  .values_list("requested_by_employee_id", flat=True).distinct())
+    if not pending:
+        return set()
+    channel = xfindly.channel()
+    if channel is None or finder_state(channel)[0] != "READY":
+        return ALL
+    limits = dict(XfindlyAutoLimit.objects.filter(employee_id__in=pending - {None}).values_list("employee_id", "daily_limit"))
+    used = auto_used_today(now)
+    employees = Employee.objects.in_bulk(pending - {None})
+    return {owner for owner in pending
+            if owner is None or used.get(owner, 0) >= limits.get(owner, 0) or not xfindly.candidates(employees.get(owner))}

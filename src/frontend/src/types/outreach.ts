@@ -753,6 +753,15 @@ export interface SearchChannel {
   has_credentials: boolean
   oauth: boolean
   accounts: XfindlyAccount[]
+  auto_limits: XfindlyAutoLimit[]
+}
+
+export interface XfindlyAutoLimit {
+  employee_id: string
+  name: string
+  daily_limit: number
+  used_today: number
+  queued: number
 }
 
 export interface XfindlyAccount {

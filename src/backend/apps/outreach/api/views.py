@@ -169,6 +169,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
 
     def _lookup_payload(self, company, lookup):
         have = finders.existing_emails(company)
+        phones = finders.existing_phones(company)
         data = None
         if lookup is not None:
             data = {
@@ -177,8 +178,9 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
                 "channel_code": finders.AI_PEOPLE if lookup.channel.code == finders.ai_channel_code() else lookup.channel.code,
                 "domain": lookup.domain, "created_at": lookup.created_at,
                 "finished_at": lookup.finished_at, "credits_used": lookup.credits_used, "error": lookup.error,
-                "people": [{**person, "added": person.get("email") in have} for person in lookup.people],
-                "extra": lookup.extra or None,
+                "people": [{**person, "added": person.get("email") in have if person.get("email")
+                            else finders.phone_digits(person.get("phone")) in phones} for person in lookup.people],
+                "extra": lookup.extra or None, "auto": lookup.auto,
             }
         return Response({"data": {
             "lookup": data, "domain": company.website_domain,
@@ -236,7 +238,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
     @extend_schema(request=LeadBulkSerializer, responses=LeadBulkResultSerializer)
     @action(detail=False, methods=["post"])
     def bulk(self, request):
-        """批量：重新核验、改负责人、生成开发信（后台排队，生成后进「开发信审核」）。"""
+        """批量：重新核验、改负责人、生成开发信（每家挑一个人，后台排队，生成后进「开发信审核」）。"""
         serializer = LeadBulkSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -262,12 +264,12 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             raise PermissionDenied("没有生成开发信的权限。")
         sequence_services.active_template()  # 没有启用的模板就当场说，不排队
         fresh = [c.pk for c in companies if c.letter_stage not in generation_queue.DONE_STAGES]
-        contacts = generation_queue.eligible_contacts(fresh)
+        contacts = generation_queue.best_contact_per_company(generation_queue.eligible_contacts(fresh))
         count = generation_queue.request_generation(contacts=contacts, employee=request.employee)
         done = len(companies) - len(fresh)
         no_email, blocked = generation_queue.skipped_reasons(fresh, contacts)
         message = f"已排队生成 {count} 组开发信" + ("，生成后在「开发信审核」里审核。" if count else "。") \
-            + (f"{done} 家已经生成过，没有再生成。" if done else "") \
+            + (f"{done} 家已经生成过或正在生成，没有再生成。" if done else "") \
             + (f"{no_email} 家没有邮箱，先补联系人邮箱。" if no_email else "") \
             + (f"{blocked} 家的邮箱这次不能发（退订、已有进行中的开发信或排除级）。" if blocked else "")
         return Response({"action": "generate", "count": count, "skipped": len(data["ids"]) - len(fresh), "message": message})

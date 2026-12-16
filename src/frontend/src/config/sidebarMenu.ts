@@ -37,17 +37,27 @@ export const sidebarMenuItems: MenuItem[] = [
     key: 'outreach-management',
     label: '获客',
     children: [
-      { key: 'outreach-workbench', label: '今日工作台', to: { name: 'outreach-workbench' }, permission: 'outreach.view_leadcompany' },
-      { key: 'outreach-search', label: '全球猎手', to: { name: 'outreach-search' }, permission: 'outreach.view_searchsettings' },
-      { key: 'outreach-sequences', label: '开发信审核', to: { name: 'outreach-sequences' }, permission: 'outreach.view_sequence' },
-      { key: 'outreach-outbound', label: '发送记录', to: { name: 'outreach-outbound' }, permission: 'mailer.view_outboundmessage' },
-      { key: 'outreach-inbound', label: '收到的邮件', to: { name: 'outreach-inbound' }, permission: 'outreach.view_inboundlink' },
-      { key: 'outreach-assistant', label: '业务助手', to: { name: 'outreach-assistant' }, permission: 'outreach.view_assistantthread' },
-      { key: 'outreach-companies', label: '客户', to: { name: 'outreach-companies' }, permission: 'outreach.view_leadcompany' },
-      { key: 'outreach-templates', label: '开发信模板', to: { name: 'outreach-templates' }, permission: 'outreach.view_templateset' },
-      { key: 'outreach-suppressions', label: '禁止发送名单', to: { name: 'outreach-suppressions' }, permission: 'mailer.view_suppression' },
-      { key: 'outreach-send-settings', label: '发信设置', to: { name: 'outreach-send-settings' }, permission: 'mailer.view_sendsettings' },
-      { key: 'outreach-ai-settings', label: 'AI 模型设置', to: { name: 'outreach-ai-settings' }, permission: 'ai_gateway.view_aisettings' },
+      ...menuSection('工作台', [
+        { key: 'outreach-workbench', label: '今日工作台', to: { name: 'outreach-workbench' }, permission: 'outreach.view_leadcompany' },
+        { key: 'outreach-assistant', label: '业务助手', to: { name: 'outreach-assistant' }, permission: 'outreach.view_assistantthread' },
+      ]),
+      ...menuSection('找客户', [
+        { key: 'outreach-search', label: '全球猎手', to: { name: 'outreach-search' }, permission: 'outreach.view_searchsettings' },
+        { key: 'outreach-companies', label: '客户列表', to: { name: 'outreach-companies' }, permission: 'outreach.view_leadcompany' },
+      ]),
+      ...menuSection('开发信', [
+        { key: 'outreach-sequences', label: '开发信审核', to: { name: 'outreach-sequences' }, permission: 'outreach.view_sequence' },
+        { key: 'outreach-templates', label: '开发信模板', to: { name: 'outreach-templates' }, permission: 'outreach.view_templateset' },
+      ]),
+      ...menuSection('邮件', [
+        { key: 'outreach-outbound', label: '发送记录', to: { name: 'outreach-outbound' }, permission: 'mailer.view_outboundmessage' },
+        { key: 'outreach-inbound', label: '收到的邮件', to: { name: 'outreach-inbound' }, permission: 'outreach.view_inboundlink' },
+        { key: 'outreach-suppressions', label: '禁止发送名单', to: { name: 'outreach-suppressions' }, permission: 'mailer.view_suppression' },
+      ]),
+      ...menuSection('设置', [
+        { key: 'outreach-send-settings', label: '发信设置', to: { name: 'outreach-send-settings' }, permission: 'mailer.view_sendsettings' },
+        { key: 'outreach-ai-settings', label: 'AI 模型设置', to: { name: 'outreach-ai-settings' }, permission: 'ai_gateway.view_aisettings' },
+      ]),
     ],
   },
   {

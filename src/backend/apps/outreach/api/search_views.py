@@ -24,8 +24,8 @@ from apps.organizations.models import Employee, EmployeeStatus
 from .. import finders, search, search_options, search_terms, visibility, xfindly
 from ..countries import country_code, country_options
 from ..models import (
-    ChannelKind, LeadGrade, LocalSearchTerm, SearchCandidate, SearchChannel, SearchRun, SearchRunStatus, SearchSettings,
-    SearchTermSource, XfindlyAccount,
+    ChannelKind, ContactLookup, ContactLookupStatus, LeadGrade, LocalSearchTerm, SearchCandidate, SearchChannel, SearchRun,
+    SearchRunStatus, SearchSettings, SearchTermSource, XfindlyAccount, XfindlyAutoLimit,
 )
 from .views import PERMISSIONS, choices, outreach_owner_options
 
@@ -111,13 +111,14 @@ class SearchChannelSerializer(serializers.ModelSerializer):
     has_credentials = serializers.SerializerMethodField()
     oauth = serializers.SerializerMethodField()
     accounts = serializers.SerializerMethodField()
+    auto_limits = serializers.SerializerMethodField()
 
     class Meta:
         model = SearchChannel
         fields = ["id", "code", "name", "kind", "kind_label", "url", "is_builtin", "is_enabled", "automated", "daily_limit",
                   "monthly_limit", "price_per_1k", "paused_at", "pause_reason", "last_ok_at", "last_error", "state",
                   "state_reason", "usage", "companies", "companies_good", "version", "credential_fields", "has_credentials",
-                  "oauth", "accounts"]
+                  "oauth", "accounts", "auto_limits"]
 
     def get_oauth(self, obj) -> bool:
         return obj.code == xfindly.CHANNEL_CODE
@@ -128,6 +129,20 @@ class SearchChannelSerializer(serializers.ModelSerializer):
             return []
         rows = XfindlyAccount.objects.select_related("owner_employee", "connected_by_employee").exclude(token_ciphertext="")
         return [xfindly_account_data(row) for row in rows]
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_auto_limits(self, obj):
+        """核验后自动查：每个业务员每天最多几家、今天查了几家、还有几家排着。"""
+        if obj.code != xfindly.CHANNEL_CODE:
+            return []
+        limits = {str(k): v for k, v in XfindlyAutoLimit.objects.values_list("employee_id", "daily_limit")}
+        used = {str(k): v for k, v in finders.auto_used_today().items()}
+        queued = {str(row["requested_by_employee_id"]): row["n"] for row in
+                  ContactLookup.objects.filter(auto=True, status=ContactLookupStatus.QUEUED)
+                  .values("requested_by_employee_id").annotate(n=Count("pk"))}
+        return [{"employee_id": item["value"], "name": item["label"], "daily_limit": limits.get(item["value"], 0),
+                 "used_today": used.get(item["value"], 0), "queued": queued.get(item["value"], 0)}
+                for item in outreach_owner_options()]
 
     def _state(self, obj):
         if not hasattr(obj, "_state_cache"):
@@ -180,6 +195,11 @@ def xfindly_account_data(row: XfindlyAccount) -> dict:
 
 class XfindlyAccountUpdateSerializer(serializers.Serializer):
     owner_id = serializers.UUIDField(allow_null=True)
+
+
+class XfindlyAutoLimitSerializer(serializers.Serializer):
+    employee_id = serializers.UUIDField()
+    daily_limit = serializers.IntegerField(min_value=0, max_value=1000)
 
 
 class ChannelUpdateSerializer(serializers.Serializer):
@@ -288,6 +308,7 @@ class SearchViewSet(viewsets.GenericViewSet):
         "xfindly_connect": "outreach.change_searchsettings",
         "xfindly_account": "outreach.change_searchsettings",
         "xfindly_refresh": "outreach.change_searchsettings",
+        "xfindly_auto_limit": "outreach.change_searchsettings",
     }
     queryset = SearchSettings.objects.none()
     serializer_class = SearchSettingsSerializer
@@ -457,6 +478,19 @@ class SearchViewSet(viewsets.GenericViewSet):
         except xfindly.XfindlyError as exc:
             XfindlyAccount.objects.filter(pk=account.pk).update(last_error=str(exc)[:300])
             raise ValidationError({"detail": [str(exc)]}) from exc
+        return self._page()
+
+    @extend_schema(request=XfindlyAutoLimitSerializer)
+    @action(detail=False, methods=["patch"], url_path="xfindly/auto-limits")
+    def xfindly_auto_limit(self, request):
+        """核验后自动查 XFindly：设某个业务员每天最多自动查几家（0 = 不自动查）。"""
+        serializer = XfindlyAutoLimitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        employee = Employee.objects.filter(pk=data["employee_id"], status=EmployeeStatus.ACTIVE).first()
+        if employee is None:
+            raise ValidationError({"employee_id": ["找不到这个员工，或已停用。"]})
+        XfindlyAutoLimit.objects.update_or_create(employee=employee, defaults={"daily_limit": data["daily_limit"]})
         return self._page()
 
     # ── 搜索词对照表 ──

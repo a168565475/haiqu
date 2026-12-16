@@ -1,5 +1,6 @@
 import json
 import time
+from datetime import timedelta
 import urllib.parse
 from unittest.mock import patch
 
@@ -14,8 +15,9 @@ from rest_framework.test import APIClient
 from apps.mailer.credentials import encrypt_password
 from apps.organizations.models import Employee
 from apps.outreach import finders, xfindly
+from apps.mailer.models import Suppression
 from apps.outreach.models import (ContactLookup, ContactLookupStatus, EmailStatus, Evidence, EvidenceSource, LeadCompany,
-                                  LeadContact, SearchChannel, XfindlyAccount)
+                                  LeadContact, SearchChannel, XfindlyAccount, XfindlyAutoLimit)
 
 BASE = "/api/v1/outreach"
 FERNET = [Fernet.generate_key().decode()]
@@ -272,6 +274,97 @@ class XfindlyLookupTests(TestCase):
         self.assertEqual(finders.finder_state(self.channel), ("NOT_READY", "XFindly 账号都要重新连接"))
 
 
+PHONE_ONLY = {"name": "li lei", "position": "Buyer", "kp_matched": True, "emails": [], "phones": ["+86 138 0000 0000"]}
+
+
+@override_settings(OUTREACH_MAILBOX_FERNET_KEYS=FERNET, OUTREACH_PUBLIC_BASE_URL="https://erp.example.com")
+class XfindlyAutoTests(TestCase):
+    """核验后自动查：A、B 级、按负责人每天的数量、查完全加进联系人。"""
+
+    def setUp(self):
+        self.fake = FakeXfindly({"get_company_contacts": {**CONTACTS, "items": CONTACTS["items"] + [PHONE_ONLY]}})
+        self.channel = SearchChannel.objects.get(code=xfindly.CHANNEL_CODE)
+        xfindly._register(self.channel, self.fake)
+        SearchChannel.objects.filter(pk=self.channel.pk).update(is_enabled=True)
+        self.seller = Employee.objects.create(user=get_user_model().objects.create_user(username="xf_auto"),
+                                              employee_code="XF_AUTO", display_name="业务员")
+        self.company = LeadCompany.objects.create(name="Acme", website_url="https://acme.de", grade="A", owner_employee=self.seller)
+
+    def make_company(self, name, domain, grade="B", owner=True):
+        return LeadCompany.objects.create(name=name, website_url=f"https://{domain}", grade=grade,
+                                          owner_employee=self.seller if owner else None)
+
+    def work(self, now=None):
+        with patch.object(xfindly, "http_request", self.fake):
+            return finders.process_next(None, now=now)
+
+    def test_who_gets_queued(self):
+        self.assertIsNone(finders.queue_auto_lookup(self.company))  # 负责人没设每天数量
+        XfindlyAutoLimit.objects.create(employee=self.seller, daily_limit=2)
+        lookup = finders.queue_auto_lookup(self.company)
+        self.assertEqual((lookup.auto, lookup.domain, lookup.requested_by_employee), (True, "acme.de", self.seller))
+        self.assertIsNone(finders.queue_auto_lookup(self.company))  # 已经排着
+        self.assertIsNone(finders.queue_auto_lookup(self.make_company("C Shop", "c.test", grade="C")))
+        self.assertIsNone(finders.queue_auto_lookup(self.make_company("Nobody", "nobody.test", owner=False)))
+        self.assertIsNotNone(finders.queue_auto_lookup(self.make_company("B Shop", "b.test")))
+        ContactLookup.objects.filter(pk=lookup.pk).update(status=ContactLookupStatus.FAILED)
+        self.assertIsNotNone(finders.queue_auto_lookup(self.company))  # 上次失败可以再排
+        XfindlyAutoLimit.objects.filter(employee=self.seller).update(daily_limit=0)
+        self.assertIsNone(finders.queue_auto_lookup(self.make_company("B2", "b2.test")))
+
+    def test_adds_everyone_and_keeps_to_the_daily_number(self):
+        make_account()
+        XfindlyAutoLimit.objects.create(employee=self.seller, daily_limit=1)
+        LeadContact.objects.create(company=self.company, full_name="Maria", email="maria.schulz@acme.de")
+        Suppression.objects.create(email="tom.becker@acme.de", reason="UNSUBSCRIBE")
+        first = finders.queue_auto_lookup(self.company)
+        second = finders.queue_auto_lookup(self.make_company("Other", "other.de"))
+        manual = finders.request_lookup(company=self.make_company("Manual", "manual.de"), employee=self.seller,
+                                        channel_code=xfindly.CHANNEL_CODE)
+
+        self.assertTrue(self.work())
+        self.assertEqual(ContactLookup.objects.get(pk=first.pk).status, ContactLookupStatus.DONE)
+        contacts = {(c.email, c.phone) for c in self.company.contacts.all()}
+        self.assertEqual(contacts, {("maria.schulz@acme.de", ""), ("info@acme.de", "4930123456"), ("jan.vogel@acme.de", ""),
+                                    ("", "+86 138 0000 0000")})  # 已有的不重复、退订的不加、只有电话的也加
+        phone_only = self.company.contacts.get(email="")
+        self.assertEqual((phone_only.full_name, phone_only.title, phone_only.is_decision_maker), ("Li Lei", "Buyer", True))
+
+        self.assertTrue(self.work())  # 今天的 1 家用完了：自动查的排着，手动查的照常
+        self.assertEqual(ContactLookup.objects.get(pk=manual.pk).status, ContactLookupStatus.DONE)
+        self.assertFalse(self.work())
+        self.assertEqual(ContactLookup.objects.get(pk=second.pk).status, ContactLookupStatus.QUEUED)
+        self.assertEqual(finders.auto_used_today(), {self.seller.pk: 1})
+
+        self.assertTrue(self.work(now=timezone.now() + timedelta(days=1)))  # 第二天接着查
+        self.assertEqual(ContactLookup.objects.get(pk=second.pk).status, ContactLookupStatus.DONE)
+        payload = self.client_payload(self.company)
+        self.assertTrue(all(p["added"] for p in payload["people"] if p["email"] != "tom.becker@acme.de"))
+
+    def client_payload(self, company):
+        grant(self.seller.user, "outreach.view_leadcompany", "outreach.change_leadcompany")
+        client = APIClient()
+        client.force_login(self.seller.user)
+        return client.get(f"{BASE}/companies/{company.pk}/contact-lookup/").data["data"]["lookup"]
+
+    def test_waits_while_xfindly_cannot_be_used(self):
+        XfindlyAutoLimit.objects.create(employee=self.seller, daily_limit=5)
+        lookup = finders.queue_auto_lookup(self.company)
+        self.assertFalse(self.work())  # 还没连账号：排着，不算失败
+        self.assertEqual(ContactLookup.objects.get(pk=lookup.pk).status, ContactLookupStatus.QUEUED)
+        account = make_account()
+        self.fake.tools["get_company_contacts"] = {"error": "INSUFFICIENT_QUOTA"}
+        self.fake.tools["get_quota_status"] = {**QUOTA, "deep_quota": {**QUOTA["deep_quota"], "remaining": 0,
+                                                                        "resets_at": "2099-01-01T00:00:00+08:00"}}
+        self.assertTrue(self.work())  # 额度用完：放回去排着
+        lookup.refresh_from_db()
+        self.assertEqual((lookup.status, lookup.started_at), (ContactLookupStatus.QUEUED, None))
+        account.refresh_from_db()
+        self.assertIsNotNone(account.exhausted_until)
+        self.assertFalse(self.work())
+        self.assertEqual(finders.auto_used_today(), {})
+
+
 @override_settings(OUTREACH_MAILBOX_FERNET_KEYS=FERNET, OUTREACH_PUBLIC_BASE_URL="https://erp.example.com")
 class XfindlyApiTests(TestCase):
     def setUp(self):
@@ -309,6 +402,26 @@ class XfindlyApiTests(TestCase):
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(self.channel_row(removed)["accounts"], [])
         self.assertIn("revoke", [c[0] for c in self.fake.calls])
+
+    def test_auto_daily_numbers(self):
+        grant(self.user, "outreach.view_leadcompany")
+        row = self.channel_row(self.client.get(f"{BASE}/search/"))
+        mine = next(r for r in row["auto_limits"] if r["employee_id"] == str(self.employee.pk))
+        self.assertEqual((mine["name"], mine["daily_limit"], mine["used_today"], mine["queued"]), ("管理员", 0, 0, 0))
+        url = f"{BASE}/search/xfindly/auto-limits/"
+        changed = self.client.patch(url, {"employee_id": str(self.employee.pk), "daily_limit": 20}, format="json")
+        self.assertEqual(changed.status_code, 200, changed.data)
+        mine = next(r for r in self.channel_row(changed)["auto_limits"] if r["employee_id"] == str(self.employee.pk))
+        self.assertEqual(mine["daily_limit"], 20)
+        self.assertEqual(XfindlyAutoLimit.objects.get(employee=self.employee).daily_limit, 20)
+        self.assertEqual(self.client.patch(url, {"employee_id": str(self.employee.pk), "daily_limit": -1}, format="json").status_code, 400)
+
+        viewer = get_user_model().objects.create_user(username="xf_auto_ro")
+        Employee.objects.create(user=viewer, employee_code="XF_AUTO_RO", display_name="只读")
+        grant(viewer, "outreach.view_searchsettings")
+        client = APIClient()
+        client.force_login(viewer)
+        self.assertEqual(client.patch(url, {"employee_id": str(self.employee.pk), "daily_limit": 1}, format="json").status_code, 403)
 
     def test_callback_with_stale_state_goes_back_with_reason(self):
         back = self.client.get(f"{BASE}/xfindly/callback/", {"code": "c1", "state": "x"})

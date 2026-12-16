@@ -263,7 +263,7 @@ function siteHref(url: string) {
     <template v-else>
       <section class="erp-list-filter">
         <header class="page-heading erp-list-heading">
-          <div><h1>客户</h1></div>
+          <div><h1>客户列表</h1></div>
           <div class="heading-actions">
             <el-button v-if="canCreate" class="erp-button-motion" :icon="Upload" @click="importVisible = true">导入名单</el-button>
             <el-button v-if="canCreate" class="erp-button-motion" type="primary" :icon="Plus" @click="openCreate">新建线索</el-button>

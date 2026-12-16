@@ -27,6 +27,7 @@
   - 四个容器的镜像号；
   - backend 和 outreach-worker 只读挂载 `/srv/haiqu-erp/kb` → `/kb`（公司知识库）；
   - **outreach-worker 服务**（`python manage.py run_outreach_worker --watch --interval 5`，600m 内存，走 `outreach-egress` 网络和 `http://outreach-proxy:18080` 代理）。它的环境变量是 backend 的一份**冻结拷贝**：改 `server.env` 不会自动到它身上，要在覆盖文件里同步改。
+    - 从 2026-12-16 起这个进程里每种任务各开线程同时跑（发信、收信、畅邮回调、查联系人、周报各 1 个；核验、生成开发信、搜索、业务助手各 2 个，共 13 个），启动日志第一行是 `STARTED 13 threads: …`。命令不用改；出问题想退回原来一个接一个跑，命令加 `--serial`。
 - `/etc/haiqu-erp/server.env` 里的 `OUTREACH_*`：`OUTREACH_ENVIRONMENT=production`、**`OUTREACH_SEND_ENABLED=True`（已开始真实发信）**、`OUTREACH_MAILBOX_FERNET_KEYS`（邮箱授权码靠它解密，备份在 `/srv/haiqu-erp/backups/outreach-fernet-key-20261211.txt`）、知识库、网页读取、模型等。
 - 数据库已迁移到：`ai_gateway 0007`、`mailer 0008`、`outreach 0016`。
 - 外网代理（`haiqu-erp-outreach-proxy`、`/opt/haiqu-erp/outreach-proxy/`）不要动。

@@ -279,10 +279,13 @@ def queue_lookalike(*, seed_ids: list, market: str = "", dimensions: list | None
     )
 
 
+@transaction.atomic
 def schedule_auto(now=None) -> SearchRun | None:
-    """自动搜索：每天最多 auto_searches_per_day 次，一次一个组合，前一次搜完再排下一次。"""
+    """自动搜索：每天最多 auto_searches_per_day 次，一次一个组合，前一次搜完再排下一次。
+    几个搜索线程同时来排时锁住设置行，一个一个看，不会排出两次。"""
     now = now or timezone.now()
-    config = SearchSettings.load()
+    SearchSettings.load()
+    config = SearchSettings.objects.select_for_update().get(singleton=True)
     if not config.auto_enabled or SearchRun.objects.filter(status__in=OPEN_STATUSES).exists():
         return None
     today = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)

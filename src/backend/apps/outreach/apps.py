@@ -25,20 +25,22 @@ class OutreachConfig(AppConfig):
 
         from . import verification
 
+        # 常驻时每种任务各开线程同时跑（见 apps.mailer.worker）；要等 AI 的开 2 个，多人同时用时不用一个等一个。
+
         if "verify_companies" not in worker.registered_handlers():
-            worker.register_handler("verify_companies", verification.process_next)
+            worker.register_handler("verify_companies", verification.process_next, threads=2)
         if "generate_sequences" not in worker.registered_handlers():
             from . import generation_queue
 
-            worker.register_handler("generate_sequences", generation_queue.process_next)
+            worker.register_handler("generate_sequences", generation_queue.process_next, threads=2)
         if "search_companies" not in worker.registered_handlers():
             from . import search
 
-            worker.register_handler("search_companies", search.process_next)
+            worker.register_handler("search_companies", search.process_next, threads=2)
         if "assistant" not in worker.registered_handlers():
             from .assistant import service as assistant
 
-            worker.register_handler("assistant", assistant.process_next)
+            worker.register_handler("assistant", assistant.process_next, threads=2)
         if "find_contacts" not in worker.registered_handlers():
             from . import finders
 

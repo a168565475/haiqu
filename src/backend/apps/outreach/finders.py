@@ -433,7 +433,7 @@ def request_lookup(*, company: LeadCompany, employee, channel_code: str = "", fo
 def _claim(now) -> ContactLookup | None:
     ContactLookup.objects.filter(status=ContactLookupStatus.RUNNING, started_at__lt=now - STUCK_AFTER) \
         .update(status=ContactLookupStatus.QUEUED)
-    queued = ContactLookup.objects.filter(status=ContactLookupStatus.QUEUED)
+    queued = ContactLookup.objects.filter(Q(retry_at__isnull=True) | Q(retry_at__lte=now), status=ContactLookupStatus.QUEUED)
     waiting = auto_waiting_owners(now)
     if waiting == ALL:
         queued = queued.exclude(auto=True)
@@ -489,6 +489,13 @@ def _run_xfindly(lookup: ContactLookup, http=None) -> ContactLookup:
             # 额度用完或账号要重连：放回去排着，账号能用了再查（认领时会先看有没有能用的账号）
             ContactLookup.objects.filter(pk=lookup.pk).update(status=ContactLookupStatus.QUEUED, started_at=None,
                                                               error=str(exc)[:300])
+            return ContactLookup.objects.get(pk=lookup.pk)
+        if lookup.auto and exc.code in AUTO_LATER_CODES and lookup.retries < len(AUTO_LATER_DELAYS):
+            # 限流、连不上：过一会儿再查，几次都不行才算失败
+            delay = AUTO_LATER_DELAYS[lookup.retries]
+            ContactLookup.objects.filter(pk=lookup.pk).update(
+                status=ContactLookupStatus.QUEUED, started_at=None, retry_at=now + delay, retries=lookup.retries + 1,
+                error=f"{exc}，{int(delay.total_seconds() // 60)} 分钟后再查"[:300])
             return ContactLookup.objects.get(pk=lookup.pk)
         ContactLookup.objects.filter(pk=lookup.pk).update(status=ContactLookupStatus.FAILED, finished_at=now, error=str(exc)[:300])
         return ContactLookup.objects.get(pk=lookup.pk)
@@ -634,6 +641,8 @@ def add_all_people(*, lookup: ContactLookup) -> int:
 AUTO_GRADES = (LeadGrade.A, LeadGrade.B)
 # 这些错误是账号或额度的事，自动查的放回去排着，账号能用了再查
 AUTO_RETRY_CODES = {"QUOTA", "AUTH", "NO_ACCOUNT"}
+AUTO_LATER_CODES = {"RATE_LIMIT", "UNREACHABLE"}
+AUTO_LATER_DELAYS = (timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2))
 ALL = "ALL"
 
 

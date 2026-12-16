@@ -30,7 +30,8 @@ class WorkBuddyRequests(unittest.TestCase):
             self.assertIn("任务号、BOM 号、版本、已保存行数、检查退出码、违规项、资料不足项、待经办人回答的问题", guide)
             self.assertIn("经办人明确同意", guide)
             self.assertIn("先只传 `text` 查全部分区", guide)
-            for term in ("specification", "spec_match", "confirmed_alias", "不能按排名自动选档"):
+            for term in ("specification", "spec_match", "confirmed_alias", "不能按排名自动选档",
+                         "confirmed_bom_count", "unit", "decision=auto", "auto_selected_id", "top3", "经办人选"):
                 self.assertIn(term, guide)
             self.assertIn("不能唯一确定就留待核", guide)
             self.assertIn("退出码为 0 且回读相符", guide)

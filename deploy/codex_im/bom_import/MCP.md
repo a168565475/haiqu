@@ -70,7 +70,7 @@ bearer_token_env_var = "HAIQU_BOM_TOKEN"
 | --- | --- |
 | `read_workbook` | 传工作簿编号查清单，按工作表和证据类型读至 `next_offset` 为空。`layout_examples` 仅提示可能的表头行。拒绝客户端路径与下载地址。员工 BOM 页上传 XLSX 上限 64 MiB、XLS 上限 25 MiB，直接传文件内容仍限 1 MiB |
 | `get_task_context` | 完整任务单号、任务产品行、订单量、交货批次。具备相应查看权限时返回已有 BOM 最新版本 |
-| `search_catalog` | 只传 `text` 时跨全部分区查名称、规格、颜色或色号。可选填 `category`（中文分区或代码）缩小范围。每项的 `category` 是 BOM 分区，`category_key` 是分区代码。有规格时再传原格 `specification`，核对 `spec_match.status`、`reason` 与目录原值 `options`。`confirmed_alias` 表示有可见的已确认历史对照。`alias_hints` 只提供检索词。不能按排名自动选档 |
+| `search_catalog` | 只传 `text` 时跨全部分区查名称、规格、颜色或色号。可选填 `category`（中文分区或代码）缩小范围。每项的 `category` 是 BOM 分区，`category_key` 是分区代码。分区明确后，用原品名、`category`、原格 `specification` 和 `unit` 查询，核对 `spec_match` 原因和原选项。`confirmed_alias` 和 `confirmed_bom_count` 只作参考，不能按排名自动选档。 `alias_hints` 只提供检索词。仅 `decision=auto` 时可用 `auto_selected_id`，仍须核对用途、材质、颜色、单位及全部必填项。不能唯一确定就留待核。其余按任务、表名和格址用 `top3` 编号列品名、分区、规格差异、单位及已确认 BOM 份数，请经办人选。少于三项照实列，没命中时请补充信息。不得自行选第一项，也不得把待核当成新建档案授权。 |
 | `submit_extraction` | 必须给出工作簿编号、任务 ID 和结构化原格行。核实当前工作簿中的格址和原文，返回 `extraction_id` |
 | `build_import_plan` | 返回 `plan_id`、版本及制造、采购两组分页结果。核对全部问题，翻页时版本有变化需重读 |
 | `check_import_plan` | 分页读取退出码、统计、检查明细及 `draft_blockers`。0 为通过，1 为有差异或缺资料，2 为执行错误。检查退出码和允许保存草稿是两个判断 |

@@ -10,13 +10,14 @@ from rest_framework.exceptions import ValidationError
 
 from apps.mailer import queue as send_queue
 
-from . import sequences
-from .models import EmailStatus, LeadContact, LeadGrade, LetterStage, Sequence, VerifyStatus
+from . import online_research, sequences
+from .models import EmailStatus, GenerateStep, LeadContact, LeadGrade, LetterStage, Sequence, VerifyStatus
 
 logger = logging.getLogger(__name__)
-STUCK_AFTER = timedelta(minutes=10)
+STUCK_AFTER = timedelta(minutes=20)  # 背调最多 10 分钟，进入写信那一步时会重新计时
 # 已经生成过或正在生成开发信的公司，批量再选也不再生成。
-DONE_STAGES = (LetterStage.GENERATING, LetterStage.GENERATED, LetterStage.SENT, LetterStage.REPLIED)
+DONE_STAGES = (LetterStage.QUEUED, LetterStage.RESEARCHING, LetterStage.GENERATING, LetterStage.GENERATED, LetterStage.SENT,
+               LetterStage.REPLIED)
 # 挑人时邮箱状态的先后：验证过能收信的最先，对方全收的其次，没验证的最后。
 EMAIL_STATUS_ORDER = {EmailStatus.VALID: 0, EmailStatus.RISKY: 1}
 
@@ -53,24 +54,32 @@ def eligible_contacts(company_ids):
     return [contact for contact in contacts.select_related("company") if not send_queue.is_suppressed(contact.email_normalized)]
 
 
-def request_generation(*, contacts, employee, now=None) -> int:
+def request_generation(*, contacts, employee, now=None, first=False) -> int:
+    """排队生成。first=True（单个点的）排在批量前面，业务员不用等别人的一大批做完。"""
     now = now or timezone.now()
     return LeadContact.objects.filter(pk__in=[contact.pk for contact in contacts]).update(
-        generate_status=VerifyStatus.PENDING, generate_requested_at=now, generate_requested_by=employee, generate_error="")
+        generate_status=VerifyStatus.PENDING, generate_requested_at=now, generate_requested_by=employee, generate_error="",
+        generate_first=first, generate_step="")
 
 
 def claim_next(now) -> LeadContact | None:
     LeadContact.objects.filter(generate_status=VerifyStatus.RUNNING, generate_requested_at__lt=now - STUCK_AFTER) \
-        .update(generate_status=VerifyStatus.PENDING)
+        .update(generate_status=VerifyStatus.PENDING, generate_step="")
     recent = Sequence.objects.filter(created_at__gte=now - timedelta(minutes=1)).count() \
         + LeadContact.objects.filter(generate_status=VerifyStatus.RUNNING).count()
     if recent >= settings.OUTREACH_GENERATE_PER_MINUTE:
         return None
-    for contact in LeadContact.objects.filter(generate_status=VerifyStatus.PENDING).order_by("generate_requested_at")[:5]:
+    for contact in LeadContact.objects.filter(generate_status=VerifyStatus.PENDING).order_by("-generate_first", "generate_requested_at")[:5]:
         if LeadContact.objects.filter(pk=contact.pk, generate_status=VerifyStatus.PENDING).update(
                 generate_status=VerifyStatus.RUNNING, generate_requested_at=now):
             return LeadContact.objects.select_related("company", "generate_requested_by").get(pk=contact.pk)
     return None
+
+
+def _step(contact: LeadContact, step: str) -> None:
+    """记下做到哪一步（页面显示「背调中」「生成中」），顺便重新计时，免得背调慢被当成卡住。"""
+    LeadContact.objects.filter(pk=contact.pk, generate_status=VerifyStatus.RUNNING).update(
+        generate_step=step, generate_requested_at=timezone.now())
 
 
 def process_next(owner_id, now=None, llm=None) -> bool:
@@ -79,17 +88,23 @@ def process_next(owner_id, now=None, llm=None) -> bool:
     if contact is None:
         return False
     try:
+        if online_research.should_run(contact.company, now):  # 先网上背调（亚马逊、差评、领英），出错不挡写信
+            _step(contact, GenerateStep.RESEARCH)
+            online_research.ensure(contact.company, llm=llm)
+        _step(contact, GenerateStep.WRITE)
         sequence = sequences.generate_sequence(contact=contact, actor_employee=contact.generate_requested_by, llm=llm)
     except ValidationError as exc:
         detail = exc.detail
         message = detail[0] if isinstance(detail, list) else (next(iter(detail.values()))[0] if isinstance(detail, dict) else detail)
-        LeadContact.objects.filter(pk=contact.pk).update(generate_status=VerifyStatus.FAILED, generate_error=str(message)[:300])
+        LeadContact.objects.filter(pk=contact.pk).update(generate_status=VerifyStatus.FAILED, generate_step="",
+                                                         generate_error=str(message)[:300])
         return True
     except Exception as exc:  # noqa: BLE001 - 一个失败不影响其他
         logger.exception("批量生成开发信失败：%s", contact.pk)
-        LeadContact.objects.filter(pk=contact.pk).update(generate_status=VerifyStatus.FAILED, generate_error=str(exc)[:300])
+        LeadContact.objects.filter(pk=contact.pk).update(generate_status=VerifyStatus.FAILED, generate_step="",
+                                                         generate_error=str(exc)[:300])
         return True
-    LeadContact.objects.filter(pk=contact.pk).update(generate_status=VerifyStatus.DONE, generate_error="")
+    LeadContact.objects.filter(pk=contact.pk).update(generate_status=VerifyStatus.DONE, generate_step="", generate_error="")
     from .letter_check import auto_check
 
     auto_check(sequence, llm=llm)

@@ -32,7 +32,7 @@ class LeadContactSerializer(serializers.ModelSerializer):
         fields = [
             "id", "full_name", "title", "email", "email_status", "email_status_label", "phone",
             "linkedin_url", "is_decision_maker", "language_code", "sequence", "email_check_detail", "is_generic_email",
-            "email_checked_at", "generate_status", "generate_error",
+            "email_checked_at", "generate_status", "generate_step", "generate_error",
         ]
 
     @extend_schema_field(ContactSequenceSerializer(allow_null=True))
@@ -753,6 +753,7 @@ class SequenceValuesSerializer(serializers.Serializer):
     product_category = serializers.CharField(max_length=200, required=False, allow_blank=True)
     buyer_need = serializers.CharField(max_length=300, required=False, allow_blank=True)
     custom_paragraph = serializers.CharField(max_length=1000, required=False, allow_blank=True, trim_whitespace=False)
+    review_paragraph = serializers.CharField(max_length=1000, required=False, allow_blank=True, trim_whitespace=False)
     variant = serializers.ChoiceField(choices=["STANDARD", "EXPLORATORY"], required=False)
 
 
@@ -884,6 +885,10 @@ class LeadBulkSerializer(serializers.Serializer):
     ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=500)
     action = serializers.ChoiceField(choices=["verify", "assign", "generate"])
     owner_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class SequenceQueueResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
 
 
 class LeadBulkResultSerializer(serializers.Serializer):

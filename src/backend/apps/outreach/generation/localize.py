@@ -31,7 +31,8 @@ COUNTRY_LANGUAGE = {
     "RU": "ru", "BY": "ru", "KZ": "ru",
     "JP": "ja",
 }
-AI_FIELDS = ("product_category", "buyer_need", "custom_paragraph")
+AI_FIELDS = ("product_category", "buyer_need", "custom_paragraph", "review_paragraph")
+PARAGRAPH_FIELDS = ("custom_paragraph", "review_paragraph")
 # 填空译文的额外检查（banned_reasons 只认英文）：货币符号，和各语言的价格 / 折扣 / 认证 / 保证 / 交期说法。
 FOREIGN_BANNED = re.compile(
     r"[$€£¥₽]|\b(preis|prix|precio|prezzo|preço|prijs|cen[aey]|цен|価格|値段|rabatt|remise|descuento|sconto|desconto|korting|"
@@ -67,7 +68,7 @@ def pick_language(template_set: TemplateSet, contact: LeadContact) -> str:
 LETTER_SYSTEM = """You translate B2B cold emails written by an outdoor furniture manufacturer (Hitree, China) for European and other overseas buyers.
 Translate into {language}, using {register}. Write like a native-speaking export salesperson: natural, concise, polite, not literal.
 Rules:
-- Keep every placeholder exactly as written, e.g. {{{{contact_name}}}}, {{{{product_category}}}}: same spelling, same double braces, same count. Do not translate placeholder names. Keep {{{{custom_paragraph}}}} alone on its own line.
+- Keep every placeholder exactly as written, e.g. {{{{contact_name}}}}, {{{{product_category}}}}: same spelling, same double braces, same count. Do not translate placeholder names. Keep {{{{custom_paragraph}}}} and {{{{review_paragraph}}}} each alone on its own line.
 - Placeholders will be filled with short phrases in {language}; build the sentence so a noun phrase fits where {{{{product_category}}}} and {{{{buyer_need}}}} stand.
 - The greeting line may end up without a name (e.g. "Hallo," instead of "Hallo Anna,"), so write it so it also reads well when {{{{contact_name}}}} is empty.
 - Keep line breaks and paragraph order. Do not add claims, prices, delivery times, certifications or links that are not in the original.
@@ -111,7 +112,7 @@ def translate_letter(letter: TemplateLetter, language: str, llm: LLMClient) -> d
 VALUES_SYSTEM = """You localise short phrases that will be inserted into a {language} B2B cold email from an outdoor furniture manufacturer.
 For each field, give the {language} text that fits grammatically into the sentence shown (the sentence uses {{{{field}}}} where it goes).
 Keep the meaning; do not add facts, prices, delivery times, guarantees, certifications, superlatives, links or contact details.
-product_category and buyer_need: short noun phrases that sit in the middle of a sentence, so capitalise only what the language requires there (German nouns yes; French, Spanish, Italian etc. lowercase). custom_paragraph: one natural paragraph. Return an empty string for an empty input."""
+product_category and buyer_need: short noun phrases that sit in the middle of a sentence, so capitalise only what the language requires there (German nouns yes; French, Spanish, Italian etc. lowercase). custom_paragraph and review_paragraph: one natural paragraph each. Return an empty string for an empty input."""
 
 VALUES_SCHEMA = {
     "type": "object",
@@ -150,7 +151,7 @@ def localize_values(values: dict, language: str, template_set: TemplateSet, llm:
     except LLMError as exc:
         raise LocalizeError(f"AI 没把填空译成{name}：{exc}") from exc
     for field_name in todo:
-        text = re.sub(r"\s+", " ", str(response.data.get(field_name, ""))).strip() if field_name != "custom_paragraph" \
+        text = re.sub(r"\s+", " ", str(response.data.get(field_name, ""))).strip() if field_name not in PARAGRAPH_FIELDS \
             else str(response.data.get(field_name, "")).strip()
         if not text:
             raise LocalizeError(f"AI 没给出 {field_name} 的{name}。")

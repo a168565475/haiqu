@@ -47,11 +47,12 @@ export const valueLabels: Record<string, string> = {
   product_category: '对方在卖的品类',
   buyer_need: '对方的需求',
   custom_paragraph: '定制段落',
+  review_paragraph: '差评段落',
 }
 
 /** 以前存下来的提醒开头是英文字段名（buyer_need …），显示时换成中文。 */
 export function issueText(line: string): string {
-  const match = /^(brand|product_category|buyer_need|custom_paragraph) /.exec(line)
+  const match = /^(brand|product_category|buyer_need|custom_paragraph|review_paragraph) /.exec(line)
   return match ? `「${valueLabels[match[1]]}」${line.slice(match[0].length)}` : line
 }
 
@@ -60,4 +61,5 @@ export const valueLimits: Record<string, number> = {
   product_category: 80,
   buyer_need: 120,
   custom_paragraph: 600,
+  review_paragraph: 400,
 }

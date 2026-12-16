@@ -24,7 +24,7 @@ const detail = ref<SequenceDetail | null>(null)
 const etag = ref('')
 const step = ref(1)
 const showChinese = ref(true)
-const form = reactive<Record<SequenceValueName, string>>({ brand: '', product_category: '', buyer_need: '', custom_paragraph: '' })
+const form = reactive<Record<SequenceValueName, string>>({ brand: '', product_category: '', buyer_need: '', custom_paragraph: '', review_paragraph: '' })
 const variant = ref<LetterVariant>('STANDARD')
 const editing = ref(false)
 const viewLocal = ref(true)
@@ -34,7 +34,8 @@ const id = computed(() => String(route.params.id))
 const reviewing = computed(() => detail.value?.status === 'PENDING_REVIEW' && canChange.value)
 const generation = computed(() => detail.value?.generation)
 const draft = computed(() => detail.value?.drafts.find((item) => item.step_number === step.value))
-const valueNames: SequenceValueName[] = ['brand', 'product_category', 'buyer_need', 'custom_paragraph']
+const valueNames: SequenceValueName[] = ['brand', 'product_category', 'buyer_need', 'custom_paragraph', 'review_paragraph']
+const paragraphNames: SequenceValueName[] = ['custom_paragraph', 'review_paragraph']
 const dirty = computed(() => {
   const values = generation.value?.values ?? {}
   return valueNames.some((name) => (form[name] ?? '') !== (values[name] ?? '')) || variant.value !== generation.value?.variant
@@ -240,8 +241,8 @@ onMounted(() => { if (canView.value) void load() })
                   </span>
                 </template>
                 <el-input v-model="form[name]" :disabled="!reviewing || !!busy" :maxlength="valueLimits[name]" show-word-limit
-                  :type="name === 'custom_paragraph' ? 'textarea' : 'text'" :autosize="{ minRows: 3, maxRows: 8 }"
-                  :placeholder="name === 'custom_paragraph' ? '可以不写；不写就整段去掉' : (name === 'brand' ? '不写就用公司名' : '')" />
+                  :type="paragraphNames.includes(name) ? 'textarea' : 'text'" :autosize="{ minRows: 3, maxRows: 8 }"
+                  :placeholder="paragraphNames.includes(name) ? '可以不写；不写就整段去掉' : (name === 'brand' ? '不写就用公司名' : '')" />
                 <p v-if="generation.values_zh?.[name] && form[name] === generation.values[name]" class="zh">{{ generation.values_zh[name] }}</p>
               </el-form-item>
               <el-form-item label="用哪个版本">

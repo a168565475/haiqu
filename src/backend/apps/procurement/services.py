@@ -12,8 +12,9 @@ from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
+from apps.boms.import_quantity_policy import applicable_count, carton, per_unit_import
 from apps.boms.models import Bom, BomLine, BomSectionType, BomStatus
-from apps.boms.material_flow_calculations import MaterialFlowValueError, packaging_quantity
+from apps.boms.material_flow_calculations import MaterialFlowValueError, packaging_quantity, positive_integer
 from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
@@ -250,6 +251,11 @@ def _derived_quantity(line, bom, field_name):
         return None, source_field, source_text, status
     try:
         order_quantity = Decimal(bom.order_quantity)
+        if per_unit_import(line):
+            order_quantity = Decimal(applicable_count(line, order_quantity))
+            if order_quantity != bom.order_quantity:
+                source_field = f"{field_name}*source_order_quantity"
+                source_text = f"{text} × {order_quantity}"
         precision = max(
             50,
             len(value.as_tuple().digits) + len(order_quantity.as_tuple().digits) + 8,
@@ -257,7 +263,7 @@ def _derived_quantity(line, bom, field_name):
         with localcontext() as context:
             context.prec = precision
             result = (value * order_quantity).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-    except InvalidOperation:
+    except (InvalidOperation, MaterialFlowValueError):
         return None, source_field, source_text, PurchaseQuantityParseStatus.INVALID
     if result > MAX_MONEY_VALUE:
         return None, source_field, source_text, PurchaseQuantityParseStatus.INVALID
@@ -363,6 +369,20 @@ def _validate_hardware_actual_weight(snapshot, submitted, quantity):
 
 def _source_quantity(line, bom):
     section_type = line.section.section_type
+    if line.section.title.strip() == "包材类" and per_unit_import(line):
+        selection = line.material_selection_snapshot or {}
+        if not carton(selection.get("name") or line.part_name, selection.get("template_key")):
+            value, field, text, status = _derived_quantity(line, bom, "unit_consumption")
+            return value, field, text, line.unit, status
+        # 每款独立按实际装箱数向上取整，不能从近似单耗反推。
+        size = str(line.raw_values.get("units_per_box") or "").strip()
+        try:
+            count = applicable_count(line, bom.order_quantity)
+            quantity = packaging_quantity(units_per_box=positive_integer(size, "units_per_box"), order_quantity=count)
+        except MaterialFlowValueError:
+            status = PurchaseQuantityParseStatus.INVALID if size else PurchaseQuantityParseStatus.MISSING
+            return None, "units_per_box", size, line.unit, status
+        return Decimal(quantity), "units_per_box", size, line.unit, PurchaseQuantityParseStatus.READY
     if line.section.title.strip() == "包材类":
         units_per_box = str((line.raw_values or {}).get("units_per_box", "")).strip()
         try:
@@ -554,6 +574,10 @@ def _purchase_source_revision(task, products):
                             "unit_consumption": line.unit_consumption,
                             "total_purchase_quantity": line.total_purchase_quantity,
                             "purchase_consumption": line.purchase_consumption,
+                            **({"import_quantity_basis": line.raw_values["workbook_quantity"],
+                                "applicable_quantity": line.source_order_quantity,
+                                "units_per_box": line.raw_values.get("units_per_box")}
+                               if per_unit_import(line) else {}),
                             "hardware_weight_mode": (line.raw_values or {}).get("hardware_weight_mode", ""),
                             "hardware_weight_input": (line.raw_values or {}).get("hardware_weight_input", {}),
                             "hardware_weight_snapshot": (line.raw_values or {}).get("hardware_weight_snapshot", {}),

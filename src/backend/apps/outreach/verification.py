@@ -4,6 +4,7 @@
 （带证据编号）；AI 调用失败时退回关键词规则。人工定过的分级（grade_source=MANUAL）不会被覆盖。
 
 后台排队：导入后自动排队，worker 每轮核验一家，每分钟不超过 OUTREACH_VERIFY_PER_MINUTE 家。
+核验完是 A、B 级的，按负责人每天的数量自动排一次 XFindly 找关键人（finders.queue_auto_lookup）。
 """
 import logging
 import re
@@ -351,6 +352,12 @@ def verify_company(company: LeadCompany, *, fetcher=None, llm: LLMClient | None 
 
     emailcheck.check_contacts(company.contacts.filter(archived_at__isnull=True),
                               lookup=email_lookup or emailcheck.lookup_mail_domain, now=now)
+    from . import finders
+
+    try:
+        finders.queue_auto_lookup(company)  # A、B 级自动排 XFindly 找关键人
+    except Exception:  # noqa: BLE001 - 排不上不影响核验结果
+        logger.exception("核验后排 XFindly 查询失败：%s", company.pk)
     return company
 
 

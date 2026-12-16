@@ -10,10 +10,10 @@ import SearchTermsDialog from './SearchTermsDialog.vue'
 import {
   connectXfindly, createLookalikeRun, createSearchChannel, createSearchRun, deleteSearchChannel, downloadSearchRun, fetchLeadCompanies,
   fetchLeadCompany, fetchSearchPage, fetchSearchRun, outreachDate, outreachErrorMessage, refreshXfindlyAccount, removeXfindlyAccount,
-  testSearchChannel, updateSearchChannel, updateSearchSettings, updateXfindlyAccount,
+  testSearchChannel, updateSearchChannel, updateSearchSettings, updateXfindlyAccount, updateXfindlyAutoLimit,
 } from '@/api/outreach'
 import { useAuthStore } from '@/stores/auth'
-import type { SearchChannel, SearchChannelInput, SearchChannelKind, SearchPage, SearchRun, SearchRunDetail, SearchSettingsInput, XfindlyAccount } from '@/types/outreach'
+import type { SearchChannel, SearchChannelInput, SearchChannelKind, SearchPage, SearchRun, SearchRunDetail, SearchSettingsInput, XfindlyAccount, XfindlyAutoLimit } from '@/types/outreach'
 
 const authStore = useAuthStore()
 const route = useRoute()
@@ -173,6 +173,13 @@ async function startXfindlyConnect() {
 
 async function changeXfindlyOwner(account: XfindlyAccount, ownerId: string | null) {
   const result = await run(account.id, () => updateXfindlyAccount(account.id, ownerId || null))
+  if (result) apply(result, dirty.value)
+}
+
+async function changeAutoLimit(row: XfindlyAutoLimit, value: number | undefined) {
+  const limit = Math.max(0, Math.floor(value ?? 0))
+  if (limit === row.daily_limit) return
+  const result = await run(`auto-${row.employee_id}`, () => updateXfindlyAutoLimit(row.employee_id, limit))
   if (result) apply(result, dirty.value)
 }
 
@@ -578,6 +585,21 @@ onBeforeUnmount(() => window.clearTimeout(timer))
                     <el-button link type="danger" :disabled="busy === row.id" @click="removeXfindly(row)">断开</el-button>
                   </template>
                 </el-table-column>
+              </el-table>
+            </section>
+            <section v-if="channelEditing.oauth" class="xf-accounts">
+              <div class="xf-head"><span>核验后自动查（A、B 级）</span></div>
+              <el-table :data="oauthChannel?.auto_limits || []" size="small" empty-text="没有业务员">
+                <el-table-column label="业务员" min-width="120" prop="name" />
+                <el-table-column label="每天最多" width="130">
+                  <template #default="{ row }">
+                    <el-input-number :model-value="row.daily_limit" size="small" :min="0" :max="1000" :controls="false" style="width: 80px"
+                      :disabled="busy === `auto-${row.employee_id}`" @change="(value: number | undefined) => changeAutoLimit(row, value)" />
+                    <span class="unit">家</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="今天已查" width="90" align="right" prop="used_today" />
+                <el-table-column label="排队中" width="80" align="right" prop="queued" />
               </el-table>
             </section>
             <el-form-item v-for="field in channelEditing.credential_fields" :key="field" :label="CREDENTIAL_LABELS[field] || field">

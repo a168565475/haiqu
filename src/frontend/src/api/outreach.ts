@@ -421,6 +421,10 @@ export async function removeXfindlyAccount(id: string): Promise<Versioned<Search
   return versioned(await apiClient.delete<ApiDataResponse<SearchPage>>(`${base}/search/xfindly/accounts/${encodeURIComponent(id)}/`))
 }
 
+export async function updateXfindlyAutoLimit(employeeId: string, dailyLimit: number): Promise<Versioned<SearchPage>> {
+  return versioned(await apiClient.patch<ApiDataResponse<SearchPage>>(`${base}/search/xfindly/auto-limits/`, { employee_id: employeeId, daily_limit: dailyLimit }))
+}
+
 export async function refreshXfindlyAccount(id: string): Promise<Versioned<SearchPage>> {
   return versioned(await apiClient.post<ApiDataResponse<SearchPage>>(`${base}/search/xfindly/accounts/${encodeURIComponent(id)}/refresh/`, {}, { timeout: 60000 }))
 }

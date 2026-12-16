@@ -1,5 +1,6 @@
-"""批量生成开发信（M5-T6）：选中的公司里，能生成的联系人排队，worker 每轮生成一组，每分钟不超过
-OUTREACH_GENERATE_PER_MINUTE 组。生成的开发信照常进「开发信审核」等人审，不会自动发。"""
+"""批量生成开发信（M5-T6）：选中的公司每家挑一个最合适的联系人排队，worker 每轮生成一组，每分钟不超过
+OUTREACH_GENERATE_PER_MINUTE 组。生成的开发信照常进「开发信审核」等人审，不会自动发。
+同一家的其他联系人要发，在客户详情里给那个人单独点「生成开发信」。"""
 import logging
 from datetime import timedelta
 
@@ -14,8 +15,22 @@ from .models import EmailStatus, LeadContact, LeadGrade, LetterStage, Sequence, 
 
 logger = logging.getLogger(__name__)
 STUCK_AFTER = timedelta(minutes=10)
-# 已经生成过开发信的公司，批量再选也不再生成。
-DONE_STAGES = (LetterStage.GENERATED, LetterStage.SENT, LetterStage.REPLIED)
+# 已经生成过或正在生成开发信的公司，批量再选也不再生成。
+DONE_STAGES = (LetterStage.GENERATING, LetterStage.GENERATED, LetterStage.SENT, LetterStage.REPLIED)
+# 挑人时邮箱状态的先后：验证过能收信的最先，对方全收的其次，没验证的最后。
+EMAIL_STATUS_ORDER = {EmailStatus.VALID: 0, EmailStatus.RISKY: 1}
+
+
+def best_contact_per_company(contacts) -> list:
+    """每家公司只挑一个人：决策人优先，邮箱验证过的优先，info@ 这类通用邮箱排后，先加进来的优先。"""
+    def rank(contact):
+        return (not contact.is_decision_maker, EMAIL_STATUS_ORDER.get(contact.email_status, 2),
+                contact.is_generic_email, contact.created_at)
+
+    best = {}
+    for contact in sorted(contacts, key=rank):
+        best.setdefault(contact.company_id, contact)
+    return list(best.values())
 
 
 def skipped_reasons(company_ids, contacts) -> tuple[int, int]:

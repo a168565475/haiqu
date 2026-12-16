@@ -285,6 +285,25 @@ class VerificationTests(Base, TestCase):
         return verification.verify_company(company or self.company, fetcher=FakePageFetcher(SITE), llm=llm, pause=0,
                                            email_lookup=lambda d: "MX")
 
+    def test_a_grade_queues_auto_xfindly_for_owner_with_daily_number(self):
+        from apps.outreach import xfindly
+        from apps.outreach.models import ContactLookup, SearchChannel, XfindlyAutoLimit
+
+        SearchChannel.objects.filter(code=xfindly.CHANNEL_CODE).update(is_enabled=True)
+        owner = Employee.objects.create(employee_code="AUTO_OWNER", display_name="业务丙")
+        LeadCompany.objects.filter(pk=self.company.pk).update(owner_employee=owner)
+        self.company.refresh_from_db()
+        self.run_verify(FakeLLMClient({"outreach.verify": VERDICT}))  # 没设每天数量：不自动查
+        self.assertFalse(ContactLookup.objects.exists())
+        XfindlyAutoLimit.objects.create(employee=owner, daily_limit=3)
+        company = self.run_verify(FakeLLMClient({"outreach.verify": VERDICT}))
+        self.assertEqual(company.grade, "A")
+        lookup = ContactLookup.objects.get()
+        self.assertEqual((lookup.auto, lookup.requested_by_employee, lookup.domain, lookup.status),
+                         (True, owner, company.website_domain, "QUEUED"))
+        self.run_verify(FakeLLMClient({"outreach.verify": VERDICT}))  # 已经排过，重新核验不再排
+        self.assertEqual(ContactLookup.objects.count(), 1)
+
     def test_ai_verdict_with_evidence(self):
         llm = FakeLLMClient({"outreach.verify": VERDICT})
         company = self.run_verify(llm)
@@ -468,6 +487,30 @@ class LeadApiTests(APITestCase):
         self.assertEqual(company.owner_employee, other_owner)
         filtered = self.client.get(f"{BASE}/companies/", {"owner": "me"}).data["data"]
         self.assertEqual([r["name"] for r in filtered], ["Fresh"])
+
+
+    def test_bulk_generation_picks_one_contact_per_company(self):
+        company = LeadCompany.objects.create(name="Many People", website_url="https://many.test", owner_employee=self.employee)
+        LeadContact.objects.create(company=company, email="info@many.test", email_status="VALID", is_generic_email=True)
+        LeadContact.objects.create(company=company, full_name="Clerk", email="clerk@many.test", email_status="VALID")
+        boss = LeadContact.objects.create(company=company, full_name="Boss", email="boss@many.test", email_status="RISKY",
+                                          is_decision_maker=True)
+        other = LeadCompany.objects.create(name="Two People", owner_employee=self.employee)
+        LeadContact.objects.create(company=other, full_name="Later", email="later@two.test")
+        LeadContact.objects.create(company=other, full_name="Generic", email="sales@two.test", email_status="VALID",
+                                   is_generic_email=True)
+        valid = LeadContact.objects.create(company=other, full_name="Valid", email="valid@two.test", email_status="VALID")
+
+        picked = generation_queue.best_contact_per_company(generation_queue.eligible_contacts([company.pk, other.pk]))
+        self.assertEqual({c.pk for c in picked}, {boss.pk, valid.pk})  # 决策人优先；没有决策人时验证过的非通用邮箱优先
+
+        response = self.post(f"{BASE}/companies/bulk/", {"ids": [str(company.pk), str(other.pk)], "action": "generate"}, format="json")
+        self.assertEqual(response.data["count"], 2, response.data)
+        self.assertEqual(set(LeadContact.objects.filter(generate_status="PENDING").values_list("pk", flat=True)), {boss.pk, valid.pk})
+        # 正在生成的公司再选也不再排第二个人
+        response = self.post(f"{BASE}/companies/bulk/", {"ids": [str(company.pk)], "action": "generate"}, format="json")
+        self.assertEqual((response.data["count"], response.data["skipped"]), (0, 1))
+        self.assertIn("正在生成", response.data["message"])
 
 
 class ScoringTests(TestCase):

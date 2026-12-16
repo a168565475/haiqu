@@ -8,6 +8,7 @@ from rest_framework.exceptions import ValidationError
 from apps.products.material_identity import DIRECT_RAW_MATERIAL_SOURCE_KEYS, resolve_bom_line_raw_material, resolve_cutting_fabric_material
 from apps.reference_data.models import FabricMaterial
 from .component_parts import apply_component_quantities, is_cut_piece, is_sewn_part, is_cut_piece_source
+from .import_quantity_policy import apply_unit_line, per_unit_import
 from .material_flow_calculations import (
     CUTTING_QUANTITY_FIELDS, PIPE_PURCHASE_ALLOWANCE_MODES, PIPE_PURCHASE_ALLOWANCE_RULES,
     MaterialFlowValueError, cutting_quantity_plan, decimal_quantity, packaging_quantity, pipe_plan, positive_integer,
@@ -196,7 +197,9 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
                 # 历史耗米保留供旧单据追溯；裁片数量不再计算或覆盖原料米数。
                 line.total_purchase_quantity = ""
             # FABRIC 同时包括辅料和裁片，只有明确的面料类按米计算。
-            if is_meter_fabric_section(line.section):
+            if per_unit_import(line):
+                apply_unit_line(line, order_quantity, require_complete=require_complete)
+            elif is_meter_fabric_section(line.section):
                 line.unit = "米"
                 if line.unit_consumption.strip():
                     consumption = decimal_quantity(line.unit_consumption, "unit_consumption")
@@ -209,7 +212,7 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
                     raise ValidationError({"sections": f"{label}请填写每个成品的面料耗米。"})
                 else:
                     line.total_consumption = line.total_purchase_quantity = ""
-            if line.section.title.strip() == "包材类":
+            elif line.section.title.strip() == "包材类":
                 units_per_box = str((line.raw_values or {}).get("units_per_box", "")).strip()
                 if units_per_box:
                     quantity = packaging_quantity(units_per_box=units_per_box, order_quantity=order_quantity)

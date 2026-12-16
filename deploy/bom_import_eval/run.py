@@ -199,6 +199,16 @@ def display(value):
 
 def report(output):
     print(output["模式"])
+    if "数量对比" in output:
+        print("阶段\t原范围保守计分\t有效整行\t单耗\t总耗\t单采购量\t总采购量")
+        for name, result in output["数量对比"].items():
+            print(name, display(result["原范围保守计分"]), display(result["整行"]),
+                  *(display(v) for v in result["分项"].values()), sep="\t")
+        print("原范围无可比值按未命中保留。有效整行及各分项剔除双方均空，保留漏行、额外行和待核。")
+        print("旧表标准由历史资料重建，只评估数量字段，不能代表新单准确率或采购验证结果。")
+        if "盲测核验" in output:
+            print("盲测未计分  " + "  ".join(f"{k} {v}" for k, v in output["盲测核验"].items()))
+        return
     if "分款复算" in output:
         print("  ".join(f"{k} {v}" for k, v in output["分款复算"].items()))
         print("  ".join(f"{k} {v}" for k, v in output["制造量核对"].items()))
@@ -235,6 +245,7 @@ def main():
     mode.add_argument("--history", action="store_true", help="仅按历史汇总计算，不读取本机业务文件")
     mode.add_argument("--predictions", type=Path, help="评估候选目录下的五份新预测，与封存预测同口径比较")
     mode.add_argument("--p1", action="store_true", help="使用本机已运行的 backend 只复算旧预测的分款及制造用量")
+    mode.add_argument("--p7", action="store_true", help="使用同一 P1 分款输出，分别对比数量评分口径和导入规则变化")
     parser.add_argument("--check-blind", action="store_true", help="附加核验三份盲测原件指纹，不读取答案")
     parser.add_argument("--json", action="store_true", help="输出匿名统计 JSON")
     args = parser.parse_args()
@@ -252,8 +263,8 @@ def main():
             originals = read_predictions(root / "predictions", cases, sealed=True)
             baseline = evaluate(originals, gold, history, sealed=True)
             output["模式"] = "12 月 4 日五份封存预测 × 重建标准答案，未重新调用 AI"
-            if args.predictions or args.p1:
-                if args.p1:
+            if args.predictions or args.p1 or args.p7:
+                if args.p1 or args.p7:
                     if __package__:
                         from .plan_eval import replay
                     else:
@@ -267,8 +278,16 @@ def main():
                 else:
                     output["模式"] = "候选和封存预测使用同一套重建标准答案，未重新调用 AI"
                     candidates = read_predictions(args.predictions, cases, sealed=False)
-                output["同口径封存基线"] = baseline
-                output["本次评分"] = evaluate(candidates, gold, history, sealed=False)
+                if args.p7:
+                    if __package__:
+                        from .quantity_eval import compare
+                    else:
+                        from quantity_eval import compare
+                    output["模式"] = "P7 数量复算，沿用五份封存识别和 P1 分款，未重新识别"
+                    output["数量对比"] = compare(gold, candidates)
+                else:
+                    output["同口径封存基线"] = baseline
+                    output["本次评分"] = evaluate(candidates, gold, history, sealed=False)
             else:
                 output["本次评分"] = baseline
         if args.check_blind:

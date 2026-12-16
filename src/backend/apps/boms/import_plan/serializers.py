@@ -104,6 +104,8 @@ class ExtractionRowSerializer(StrictSerializer):
     unit = serializers.CharField(allow_blank=True)
     target_unit = serializers.CharField(required=False)
     pieces_per_set = serializers.IntegerField(min_value=1, required=False)
+    units_per_box = serializers.IntegerField(min_value=1, max_value=10**14 - 1, required=False,
+                                            help_text="纸箱实际每箱成品件数，禁止从近似单耗反推。")
     supply = serializers.ChoiceField(("自购", "外供", "客供", "客户供料", "客户提供", "库存", "待核"), default="待核")
     quantity = QuantitySerializer()
     purchase_cell = serializers.CharField(validators=[cell_address], required=False)
@@ -127,6 +129,8 @@ class ExtractionRowSerializer(StrictSerializer):
             raise serializers.ValidationError("长料采购请填支或根，换算目标为米。")
         if "pipe" in attrs and "hardware_weight_input" in attrs:
             raise serializers.ValidationError("请将原管与五金件拆成不同用料项。")
+        if "units_per_box" in attrs and (attrs["category"] != "包材类" or attrs["role"] != "MATERIAL"):
+            raise serializers.ValidationError({"units_per_box": "实际装箱数仅用于包材中的纸箱。"})
         if "pipe" in attrs and "material_catalog_id" in attrs:
             if attrs["pipe"].setdefault("material_catalog_id", attrs["material_catalog_id"]) != attrs["material_catalog_id"]:
                 raise serializers.ValidationError("管材选料与行目录编号不一致。")

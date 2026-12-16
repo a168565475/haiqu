@@ -152,7 +152,8 @@ class ImportDraftTests(DraftFixtures, APITestCase):
         self.assertIsNone(bom.confirmed_at)
         item = BomLine.objects.get()
         self.assertEqual((str(item.material_catalog_id), item.part_name), (self.item["material_catalog_id"], self.item["name"]))
-        self.assertEqual((item.unit_consumption, item.total_consumption, item.budget_quantity), ("2", "20", "21"))
+        self.assertEqual((item.unit_consumption, item.total_consumption, item.budget_quantity,
+                          item.purchase_consumption, item.total_purchase_quantity), ("2", "", "", "", ""))
         self.assertEqual(item.raw_values["import_plan"]["cell"], "D8")
         self.assertEqual(BomImportDraftReceipt.objects.count(), 1)
         self.assertEqual(list(AuditLog.objects.filter(object_type="BOM").values_list("action", flat=True)), ["CREATE"])
@@ -162,7 +163,8 @@ class ImportDraftTests(DraftFixtures, APITestCase):
         detail = self.client.get(f"/api/v1/boms/{bom.pk}/")
         self.assertEqual(detail.status_code, 200, detail.data)
         self.assertEqual(detail["ETag"], saved.data["data"]["drafts"][0]["etag"])
-        self.assertEqual(detail.data["data"]["sections"][0]["lines"][0]["total_consumption"], "20")
+        actual = detail.data["data"]["sections"][0]["lines"][0]
+        self.assertEqual((actual["unit_consumption"], actual["total_consumption"]), ("2", ""))
 
     def test_pure_text_rejected_explicit_pending_retained_no_catalog_creation(self):
         row = {k: v for k, v in self.item.items() if k not in ("material_catalog_id", "material_selection")}
@@ -229,12 +231,13 @@ class ImportDraftTests(DraftFixtures, APITestCase):
         self.assertEqual(Bom.objects.count(), 1)
         self.save((revised, h))
         self.assertEqual(sorted(Bom.objects.values_list("version_number", flat=True)), [1, 2])
-        self.assertEqual(BomLine.objects.get(section__bom__version_number=1).total_consumption, "20")
+        self.assertEqual(BomLine.objects.get(section__bom__version_number=1).unit_consumption, "2")
         Bom.objects.get(version_number=1).save(update_fields=["updated_at"])
         self.save(first, 409)
         self.assertEqual(Bom.objects.count(), 2)
 
-    def test_two_products_share_one_purchase_external_keeps_zero_manufacturing(self):
+    def test_two_products_each_purchase_by_unit_external_keeps_zero_manufacturing(self):
+        from apps.procurement.services import _source_quantity
         self.products.append(self.new_product(2, 12))
         shared = dict(self.item, quantity={"per_unit": 2, "net_total": 44, "purchase_total": 47})
         external = dict(self.item, cell="D9", source_text="外供配件", supply="外供",
@@ -245,12 +248,12 @@ class ImportDraftTests(DraftFixtures, APITestCase):
         self.assertEqual((Bom.objects.count(), BomLine.objects.count(), BomImportDraftReceipt.objects.count()), (2, 4, 1))
         self.assertEqual(response.data["data"]["readback_diff"]["checked_lines"], 4)
         lines = BomLine.objects.order_by("section__bom__product_line__line_number")
-        self.assertEqual(list(lines.filter(source_row_number=8).values_list("total_consumption", flat=True)), ["20", "24"])
-        self.assertEqual([(line.purchase_required, line.total_purchase_quantity, line.budget_quantity)
-                          for line in lines.filter(source_row_number=8)], [(True, "47", "47"), (False, "", "")])
+        self.assertEqual([_source_quantity(line, line.section.bom)[0] for line in lines.filter(source_row_number=8)], [20, 24])
+        self.assertEqual([(line.purchase_required, line.total_consumption, line.total_purchase_quantity, line.budget_quantity)
+                          for line in lines.filter(source_row_number=8)], [(True, "", "", "")] * 2)
         for line in lines.filter(source_row_number=9):
             self.assertFalse(line.purchase_required)
-            self.assertEqual((line.unit_consumption, line.total_consumption, line.purchase_consumption), ("0", "0", "0"))
+            self.assertEqual((line.unit_consumption, line.total_consumption, line.purchase_consumption), ("0", "", ""))
 
     def test_readback_detects_persisted_difference_and_rolls_back_whole_batch(self):
         self.products.append(self.new_product(2, 12))
@@ -268,7 +271,7 @@ class ImportDraftTests(DraftFixtures, APITestCase):
         self.assertFalse(diff["matched"])
         self.assertEqual((diff["checked_boms"], diff["checked_lines"]), (2, 2))
         delta, = diff["differences"]
-        self.assertEqual((delta["cell"], delta["field"], delta["expected"], delta["actual"]), ("D8", "total_consumption", "12", "999"))
+        self.assertEqual((delta["cell"], delta["field"], delta["expected"], delta["actual"]), ("D8", "total_consumption", "", "999"))
         self.assertFalse(Bom.objects.exists())
         self.assertFalse(BomLine.objects.exists())
         self.assertFalse(BomImportDraftReceipt.objects.exists())

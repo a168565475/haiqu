@@ -22,6 +22,7 @@ from apps.products.lineage import resolve_production_task_product_lineage
 from apps.product_catalog.selection import is_product_entry_snapshot, resolve_bom_product_selection
 from apps.product_catalog.finalization import finalize_product_entry
 from .material_flow_bom import apply_line_quantities, inherit_cutting_fabric_attributes, is_meter_fabric_section, validate_fabric_links, validate_used_components
+from .import_quantity_policy import apply_workbook_policy, per_unit_import, unit_evidence
 from .material_flow_calculations import CUTTING_QUANTITY_FIELDS, pipe_plan, MaterialFlowValueError
 from .duplicate_lines import validate_duplicate_material_lines
 from .hardware_weight_bom import validate_hardware_weights
@@ -440,6 +441,7 @@ def preview_imported_bom(uploaded_file, actor_employee, product_line):
     prepared = prepare_bom_upload(uploaded_file)
     try:
         plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name)
+        apply_workbook_policy(plan, product_line)
         identity_errors = validate_workbook_identity(plan, product_line)
         name_warning = workbook_product_name_warning(plan, product_line)
         maintenance = match_maintenance_configuration(plan)
@@ -556,6 +558,16 @@ def _copy_sections(bom, source_bom, *, preserve_tube_formula=False):
             copied_by_source[source_line.pk] = copied_line
             links.append((source_line.fabric_source_line_id, copied_line))
             part_links.append((source_line.parent_part_id, copied_line))
+            if bom.product_line_id != source_bom.product_line_id and per_unit_import(source_line):
+                # 复制至其他产品时仅沿用单耗。分包装的适用件数、装箱依据须重新核定。
+                copied_line.raw_values = dict(copied_line.raw_values)
+                copied_line.raw_values.pop("units_per_box", None)
+                old = source_line.raw_values["workbook_quantity"]
+                if old["source_order_quantity"] != old["product_quantity"]:
+                    copied_line.unit_consumption = ""
+                copied_line.source_order_quantity = str(bom.order_quantity)
+                copied_line.raw_values["workbook_quantity"] = unit_evidence(
+                    copied_line.unit, copied_line.unit_consumption, bom.order_quantity, bom.order_quantity)
             if (bom.product_line_id != source_bom.product_line_id and section.section_type == BomSectionType.PROFILE
                     and line_pipe_identity(copied_line) and not copied_line.raw_values.get("workbook_pipe_fixed_quantity")
                     and (copied_line.raw_values.get("purchase_allowance_mode")
@@ -632,6 +644,7 @@ def create_bom(
                 plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name)
             except BomWorkbookError as exc:
                 raise ValidationError({"workbook": str(exc)}) from exc
+            apply_workbook_policy(plan, product_line)
             identity_errors = validate_workbook_identity(plan, product_line)
             if identity_errors:
                 raise ValidationError({"workbook": identity_errors})

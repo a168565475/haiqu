@@ -633,7 +633,7 @@ class BomMcpTests(DraftFixtures, APITestCase):
         diff = self.tool("readback_diff", key)["readback_diff"]
         self.assertFalse(diff["matched"])
         change, = diff["differences"]
-        self.assertEqual((change["cell"], change["expected"], change["actual"]), ("D8", "20", "88"))
+        self.assertEqual((change["cell"], change["expected"], change["actual"]), ("D8", "", "88"))
         self.tool("save_bom_draft", args, error=409)
         Bom.objects.update(product_information_confirmed_at=timezone.now())
         self.assertTrue(self.tool("readback_diff", key)["drafts"][0]["product_confirmed"])

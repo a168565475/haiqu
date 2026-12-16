@@ -150,10 +150,12 @@ class ImportPlanCheckTests(SimpleTestCase):
         self.assertEqual(self.statuses("R15"), [UNKNOWN])
         self.run_plan(dict(self.material, source_text="客供样品", quantity={"per_unit": 0, "purchase_total": 0}))
         self.assertEqual(self.statuses("R15"), [SKIP])
-        self.assertEqual(self.statuses("R07"), [PASS, PASS])
-        self.run_plan(dict(self.material, supply="外供", quantity={"per_unit": 1, "purchase_per_unit": 0}))
         self.assertEqual(self.statuses("R07"), [PASS])
+        self.run_plan(dict(self.material, supply="外供", quantity={"per_unit": 1, "purchase_per_unit": 0}))
+        self.assertEqual(self.statuses("R07"), [])
         self.assertEqual(self.statuses("R15"), [PASS])
+        self.run_plan(row(category="辅料类", supply="外供", quantity={"per_unit": 0, "purchase_per_unit": 0}))
+        self.assertEqual(self.statuses("R07"), [PASS, PASS])
 
     def test_width_pe_base_and_ambiguous_purpose(self):
         self.run_plan(row(category="面料类", source_text="网布", source_material="PE 涂层 1.5米门幅",

@@ -3,6 +3,7 @@ from collections import defaultdict
 from copy import deepcopy
 from decimal import Decimal, localcontext
 
+from ..import_quantity_policy import carton, carton_rate, non_purchase, packing_size, unit_only
 from ..pipe_purchase_identity import pipe_purchase_identity
 from .pipes import finish_pipes
 from .quantities import applicable_products, convert, hardware_weight, product_context, text, usage_totals
@@ -56,14 +57,14 @@ def build_import_plan(extraction):
     return build_validated_plan(serializer.validated_data, extraction["rows"])
 
 
-def build_validated_plan(data, originals):
+def build_validated_plan(data, originals, catalogs=None, live_products=None):
     """检查入口和普通预览共用一次校验后的展开逻辑。"""
     with localcontext() as context:
         context.prec = 64
-        return _build(data, originals)
+        return _build(data, originals, catalogs or {}, live_products or {})
 
 
-def _build(data, originals):
+def _build(data, originals, catalogs, live_products):
     questions, lines, groups = [], [], {}
     products = product_context(data, questions)
     seen = defaultdict(set)
@@ -101,6 +102,30 @@ def _build(data, originals):
             blocked.add(key)
             continue
         unit, quantities, formulas = converted
+        per_only = unit_only(row)
+        size = None
+        if per_only:
+            source_text = " ".join((row["source_text"], row["specification"], row.get("remark", "")))
+            if required and non_purchase(source_text):
+                ask("SUPPLY_CONFLICT", "原文写明非自购或使用库存，请核实供料方式。")
+            catalog = catalogs.get(row.get("material_catalog_id"))
+            if row["category"] == "包材类" and carton(row["name"], getattr(catalog, "template_key", "")):
+                # 分款实装数不同时，要求拆行，不能用一款的装箱数套给其他款。
+                sizes = {packing_size(source_text + " " + (getattr(live_products.get(pid), "packaging_method", "") or ""),
+                                      row.get("units_per_box")) for pid in scope}
+                size = sizes.pop() if len(sizes) == 1 else None
+                if not size and required:
+                    ask("PACKING_SIZE", "请核实纸箱实际每箱件数，不能按近似单耗反推。")
+                if size and quantities["per_unit"] is None:
+                    quantities = {**quantities, "per_unit": carton_rate(size)}
+            elif "units_per_box" in row:
+                ask("PACKING_SIZE", "这项包材不是纸箱，请核对分区和装箱依据。")
+            if required and (quantities["per_unit"] == 0 or quantities["purchase_total"] == 0
+                             or quantities["purchase_per_unit"] == 0):
+                ask("ZERO_PURCHASE", "自购料出现零用量或零采购，请先核实供料方式和单耗。")
+            if (quantities["per_unit"] is None and quantities["net_total"] is not None
+                    and (len(scope) == 1 or not quantities["net_total"])):
+                ask("USAGE_MISSING", "只填单耗的物料须明确每件用量，不能拿合计代替。")
         totals = usage_totals(quantities, scope, ask)
         per = quantities["per_unit"]
         weight = hardware_weight(row, ask) if material and "pipe" not in row else None
@@ -109,15 +134,17 @@ def _build(data, originals):
             line = {"source_index": index, "product_id": product_id, "order_quantity": count,
                     "sheet": row["sheet"], "cell": row["cell"], "source_row": row["source_row"],
                     "role": row["role"], "name": row["name"], "category": row["category"],
-                    "unit": unit, "per_unit": text(per), "net_total": text(total),
-                    "batch_usage": batch_usage(products[product_id], count, per, total),
+                    "unit": unit, "per_unit": text(per), "net_total": None if per_only else text(total),
+                    "batch_usage": None if per_only else batch_usage(products[product_id], count, per, total),
                     "purchase_required": required, "conversions": formulas}
-            if material and required is False:
+            if size:
+                line["units_per_box"] = size
+            if material and required is False and not per_only:
                 line["purchase_per_unit"] = text(quantities["purchase_per_unit"])
             if weight:
                 line["hardware_weight"] = weight
             lines.append(line)
-        if required:
+        if required and not per_only:
             if quantities["net_total"] is not None and None in totals.values():
                 blocked.add(key)
             add_purchase(groups, row, index, scope, unit, quantities, formulas, ask)

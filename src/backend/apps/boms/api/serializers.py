@@ -7,6 +7,7 @@ from django.db.models.manager import BaseManager
 from rest_framework import serializers
 from apps.product_catalog.api.serializers import ProductSelectionSerializer
 from apps.product_catalog.selection import is_product_entry_snapshot
+from apps.boms.import_quantity_policy import carton, per_unit_import
 
 from apps.products.models import ProductInformation, RawMaterialInformation
 from apps.products.api.serializers import ProductInformationSerializer, RawMaterialInformationSerializer
@@ -2209,7 +2210,9 @@ class BomUpdateInputSerializer(serializers.Serializer):
                     f"“包材类”第 {line_number} 行请先通过“选择数据”添加包材资料。"
                 )
             units_per_box = str(line.get("units_per_box", "")).strip()
-            if not units_per_box:
+            imported_ordinary = (existing_line and per_unit_import(existing_line)
+                                 and not carton(line.get("part_name") or existing_line.part_name))
+            if not units_per_box and not imported_ordinary:
                 raise serializers.ValidationError(
                     f"“包材类”第 {line_number} 行请填写用量（多少成品用一份）。"
                 )

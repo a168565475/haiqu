@@ -61,7 +61,7 @@ def build_snapshot(request, data, task, products, catalogs, units, *, lock=False
         if lock:
             formulas = formulas.select_for_update()
         formula_versions = [f.updated_at.isoformat() for f in formulas]
-    plan = build_validated_plan(data, request.data["extraction"]["rows"])
+    plan = build_validated_plan(data, request.data["extraction"]["rows"], catalogs, products)
     checks = check_built_plan(data, plan, products, catalogs, units)
     if checks["exit_code"] == 2:
         raise ValidationError({"extraction": checks["error"]})

@@ -14,6 +14,11 @@ def row(cell="D10", **values):
             "name": "配件", "unit": "件", "supply": "自购", "quantity": {"per_unit": 1}, **values}
 
 
+def auxiliary(cell="D10", **values):
+    # 采购分配、批次和换算在保留四个数量字段的分区上验证。
+    return row(cell, category="辅料类", **values)
+
+
 def task(*rows, counts=(200,), **extra):
     return {"task": "示例", "products": [{"id": str(i), "quantity": n} for i, n in enumerate(counts)],
             "rows": list(rows), **extra}
@@ -28,7 +33,7 @@ def pipe(cell, stock, applies_to, **quantity):
 
 class ImportPlanTests(SimpleTestCase):
     def test_shared_frame_is_purchased_once(self):
-        data = task(row(scope="ALL", name="椅架", quantity={"per_unit": 1, "net_total": 1500,
+        data = task(auxiliary(scope="ALL", name="椅架", quantity={"per_unit": 1, "net_total": 1500,
                                                            "purchase_total": 1500}), counts=(750, 750))
         original = deepcopy(data)
         plan = build_import_plan(data)
@@ -58,7 +63,7 @@ class ImportPlanTests(SimpleTestCase):
         self.assertEqual(conflict["questions"][0]["code"], "PIPE_INPUT")
 
     def test_sixteen_external_rows_keep_manufacturing_and_explicit_zero(self):
-        rows = [row(f"D{i+1}", supply="外供", applies_to=[str(i // 4)],
+        rows = [auxiliary(f"D{i+1}", supply="外供", applies_to=[str(i // 4)],
                     quantity={"per_unit": "2", "purchase_per_unit": 0, "purchase_total": "0"}) for i in range(16)]
         plan = build_import_plan(task(*rows, counts=(10, 20, 30, 40)))
         self.assertEqual(len(plan["lines"]), 16)
@@ -73,7 +78,7 @@ class ImportPlanTests(SimpleTestCase):
         self.assertEqual(customer["sources"][0]["quantity"]["purchase_total"], 200)
 
     def test_each_color_receives_only_its_batches(self):
-        data = task(row(scope="ALL", quantity={"per_unit": 2, "purchase_total": 800}), counts=(200, 200),
+        data = task(auxiliary(scope="ALL", quantity={"per_unit": 2, "purchase_total": 800}), counts=(200, 200),
                     delivery_batches=[{"id": "A", "quantity": 200, "note": "卡其色"},
                                       {"id": "B", "quantity": 80, "note": "色卡#23号银灰色"},
                                       {"id": "C", "quantity": 120, "note": "银灰色"}])
@@ -106,15 +111,15 @@ class ImportPlanTests(SimpleTestCase):
         self.assertEqual([(q["cell"], q["code"]) for q in plan["questions"][:3]],
                          [("D10", "SCOPE_UNKNOWN"), ("D11", "SCOPE_UNKNOWN"), ("D12", "USAGE_SCOPE")])
 
-    def test_carton_subset_respects_actual_color_quantities(self):
-        plan = build_import_plan(task(row(applies_to=["0", "2"], product_quantities={"0": 100, "2": 120},
+    def test_purchase_subset_respects_actual_color_quantities(self):
+        plan = build_import_plan(task(auxiliary(applies_to=["0", "2"], product_quantities={"0": 100, "2": 120},
                                           quantity={"per_unit": "0.5", "net_total": 110, "purchase_total": 110}),
                                       counts=(300, 300, 1020)))
         self.assertEqual([r["net_total"] for r in plan["lines"]], ["50", "60"])
         self.assertEqual(plan["purchases"][0]["order_quantity"], 220)
 
     def test_merged_purchase_cell_is_not_an_instruction_to_merge_other_cells(self):
-        shared = dict(purchase_cell="Q10", quantity={"per_unit": 1, "purchase_total": 400})
+        shared = dict(category="辅料类", purchase_cell="Q10", quantity={"per_unit": 1, "purchase_total": 400})
         data = task(row("D10", **shared), row("D11", **shared), row("D12", **{**shared, "purchase_cell": "Q12"}))
         self.assertEqual([r["source_indices"] for r in build_import_plan(data)["purchases"]], [[0, 1], [2]])
         data["rows"][1]["quantity"] = {"per_unit": 1, "purchase_total": 450}
@@ -123,17 +128,17 @@ class ImportPlanTests(SimpleTestCase):
         self.assertEqual(plan["questions"][0]["code"], "PURCHASE_CONFLICT")
 
     def test_zero_blank_and_missing_supply_are_distinct(self):
-        data = task(row(quantity={"per_unit": 1, "purchase_total": 0}),
-                    row("D11", quantity={"per_unit": 1, "purchase_total": ""}), row("D12", supply="待核"))
+        data = task(auxiliary(quantity={"per_unit": 1, "purchase_total": 0}),
+                    auxiliary("D11", quantity={"per_unit": 1, "purchase_total": ""}), auxiliary("D12", supply="待核"))
         plan = build_import_plan(data)
         self.assertEqual([p["purchase_total"] for p in plan["purchases"]], ["0"])
         self.assertEqual([r["purchase_required"] for r in plan["lines"]], [True, True, None])
         self.assertEqual({q["code"] for q in plan["questions"]}, {"PURCHASE_MISSING", "SUPPLY_UNKNOWN"})
 
     def test_yards_and_sets_keep_original_values_and_equations(self):
-        plan = build_import_plan(task(row(unit="码", quantity={"per_unit": "0.25", "purchase_total": "50.00"}),
-            row("D11", unit="套", target_unit="件", pieces_per_set=3, quantity={"per_unit": 1, "purchase_total": 200}),
-            row("D12", unit="件", target_unit="套", pieces_per_set=2, quantity={"per_unit": 2, "purchase_total": 400})))
+        plan = build_import_plan(task(auxiliary(unit="码", quantity={"per_unit": "0.25", "purchase_total": "50.00"}),
+            auxiliary("D11", unit="套", target_unit="件", pieces_per_set=3, quantity={"per_unit": 1, "purchase_total": 200}),
+            auxiliary("D12", unit="件", target_unit="套", pieces_per_set=2, quantity={"per_unit": 2, "purchase_total": 400})))
         self.assertEqual([p["purchase_total"] for p in plan["purchases"]], ["45.72", "600", "200"])
         self.assertEqual(plan["lines"][0]["per_unit"], "0.2286")
         self.assertIn("0.9144", plan["purchases"][0]["formula"])
@@ -188,7 +193,7 @@ class ImportPlanTests(SimpleTestCase):
         self.assertEqual(plan["sources"][2]["quantity"]["net_total"], 0)
 
     def test_split_items_in_one_cell_but_a_shared_purchase_reference_counts_once(self):
-        args = dict(quantity={"per_unit": 1, "purchase_total": 400})
+        args = dict(category="辅料类", quantity={"per_unit": 1, "purchase_total": 400})
         data = task(row(item_key="A", **args), row(item_key="B", **args))
         self.assertEqual(len(build_import_plan(data)["purchases"]), 2)
         for r in data["rows"]:

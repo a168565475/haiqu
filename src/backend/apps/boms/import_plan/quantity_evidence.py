@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.reference_data.tube_formulas import calculate_tube_metrics, get_tube_formula_group
 
+from ..import_quantity_policy import unit_only
 from .checks import number
 from .service import purchase_key
 
@@ -38,6 +39,8 @@ def conversion(row, line):
 
 def quantities(row, line, purchases):
     for field, value in row["quantity"].items():
+        if unit_only(row) and field != "per_unit":
+            continue
         if value != 0:
             continue
         purchase = field.startswith("purchase_")

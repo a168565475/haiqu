@@ -104,8 +104,12 @@ def inputs(predictions):
             scope = scope_for(r, counts, packages)
             # 历史记录未系统标明供料来源。只重算制造归属，绝不据此创建采购。
             values = {k: str(v) if v is not None else None for k, v in r["quantity"].items()}
+            # 固定 P1 基线为原来的通用制造量复算。三类的新口径在 P7 独立应用，
+            # 这里只隔离计算输入，分款后仍用封存预测本身的分区评分。
+            category = r["category"] or ""
             item = {"cell": r["cell"], "sheet": "S", "source_text": r["cell"], "name": "用料",
-                    "category": r["category"] or "", "unit": r["unit"] or "", "quantity": values, "supply": "待核"}
+                    "category": "" if category in ("五金件", "塑料件类", "包材类") else category,
+                    "unit": r["unit"] or "", "quantity": values, "supply": "待核"}
             if scope:
                 item["applies_to"] = [variants[v] for v in scope]
                 if scope != counts:

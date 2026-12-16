@@ -11,6 +11,7 @@ from apps.core.api.exceptions import Conflict
 
 from ..catalog_selection import SECTION_CATEGORIES, apply_catalog_selection
 from ..component_parts import validate_component_parts
+from ..import_quantity_policy import unit_evidence, unit_only
 from ..material_flow_bom import apply_line_quantities, inherit_cutting_fabric_attributes, validate_fabric_links
 from ..models import Bom, BomCreationMethod, BomLine, BomSection, BomSectionType, BomStatus
 from .checks import FAIL, PASS, number
@@ -89,19 +90,22 @@ def section_type(title):
     return BomSectionType.ACCESSORY
 
 
-def make_line(row, usage, section, ordinal, allocation):
+def make_line(row, usage, section, ordinal, allocation, product_quantity):
     purchase = allocation.get("purchase", {})
-    required = allocation.get("required", False)
+    # 单耗行不分配整批采购格，属于哪款就由哪款自行计算需求。
+    single = unit_only(row)
+    required = usage["purchase_required"] if single else allocation.get("required", False)
     buy = purchase.get("purchase_total") if required else None
     per = purchase.get("purchase_per_unit") if required else usage.get("purchase_per_unit")
-    if not required and row["quantity"]["purchase_total"] == 0:
+    if not single and not required and row["quantity"]["purchase_total"] == 0:
         buy = "0"
     origin = {"sheet": row["sheet"], "cell": row["cell"], "source_index": usage["source_index"],
               "source_text": row["source_text"], "unit": row["unit"], "supply": row["supply"],
               "item_key": row["item_key"], "links": row.get("links", {}),
               "material": row["material"], "specification": row["specification"],
               "width": row["width"], "color": row["color"], "finish": row["finish"],
-              "quantity": {k: text(v) for k, v in row["quantity"].items()}, "conversions": usage["conversions"],
+              "quantity": {"per_unit": usage["per_unit"]} if single else {k: text(v) for k, v in row["quantity"].items()},
+              "conversions": usage["conversions"],
               "purchase_cell": row.get("purchase_cell"), "purchase_owner": allocation.get("owner"),
               "purchase_formula": purchase.get("formula"),
               "batch_usage": usage["batch_usage"], "pending_new": row["pending_new"]}
@@ -123,7 +127,11 @@ def make_line(row, usage, section, ordinal, allocation):
                    total_purchase_quantity=buy or "")
     if section.section_type == BomSectionType.ACCESSORY:
         line.budget_quantity = line.total_purchase_quantity
-    if not line.component_kind and section.section_type != BomSectionType.PROFILE:
+    if single:
+        raw["workbook_quantity"] = unit_evidence(usage["unit"], line.unit_consumption, usage["order_quantity"], product_quantity)
+        if usage.get("units_per_box"):
+            raw["units_per_box"] = str(usage["units_per_box"])
+    elif not line.component_kind and section.section_type != BomSectionType.PROFILE:
         raw["workbook_quantity"] = {k: getattr(line, k) for k in (
             "unit", "unit_consumption", "total_consumption", "purchase_consumption", "total_purchase_quantity",
             "source_order_quantity", "budget_quantity",
@@ -241,7 +249,7 @@ def prepare_drafts(request, data, plan, checks, products, catalogs):
                 sections[title] = BomSection(title=title, section_type=section_type(title), line_number=len(sections) + 1)
             counts[title] += 1
             allocation = allocations.get((i, pid), {})
-            line = make_line(row, usage, sections[title], counts[title], allocation)
+            line = make_line(row, usage, sections[title], counts[title], allocation, p["quantity"])
             if not row["pending_new"]:
                 catalog = catalogs[row["material_catalog_id"]]
                 selection = {"catalog_version": catalog.updated_at.isoformat(), **row["material_selection"]}

@@ -166,6 +166,24 @@ class SequenceFlowTests(Fixture, TestCase):
         self.assertIn("禁止发送名单", sequence.stop_reason)
         self.assertEqual(OutboundMessage.objects.filter(status=OutboundStatus.CANCELLED).count(), 4)
 
+    def test_follow_ups_carry_the_letters_already_sent(self):
+        sequence = self.generate()
+        sequences.approve(sequence=sequence, actor_employee=self.employee, now=WORKDAY)
+        messages = [d.outbound_message for d in sequence.drafts.order_by("step_number")]
+        fake = FakeMailSender()
+        for step in range(3):  # 第 1、2、3 封分别在周三、周四、周五上午发
+            OutboundMessage.objects.filter(pk=messages[step].pk).update(scheduled_at=None)
+            with self.captureOnCommitCallbacks(execute=True):
+                process_next(uuid4(), sender=GuardedSender(fake), now=WORKDAY + timedelta(days=step))
+        first, second, third = [email.text_body for _, email in fake.outbox]
+        self.assertNotIn("Subject:", first)
+        self.assertTrue(second.startswith(messages[1].text_body.rstrip()))
+        self.assertIn(f"From: Lily Chen <lily@hitree.test>\nSent: 2026-12-09 10:00\nTo: anna@nordicpatio.example\n"
+                      f"Subject: {messages[0].subject}\n\n{messages[0].text_body.strip()}", second)
+        self.assertEqual(third.count("Subject: "), 2)
+        self.assertLess(third.index(f"Subject: {messages[1].subject}"), third.index(f"Subject: {messages[0].subject}"))
+        self.assertIn("Sent: 2026-12-10 10:00", third)
+
     def test_blocked_letter_stops_sequence_and_completion(self):
         sequence = self.generate()
         sequences.approve(sequence=sequence, actor_employee=self.employee)

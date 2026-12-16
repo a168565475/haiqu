@@ -14,6 +14,9 @@ class OutreachConfig(AppConfig):
 
         from . import replies, sequences
 
+        from apps.mailer import quoting
+
+        quoting.register_source("outreach_draft", sequences.sent_before)  # 跟进信附上之前发过的几封
         message_finished.connect(sequences.on_message_finished, dispatch_uid="outreach_sequence_message_finished")
         inbound_received.connect(replies.on_inbound_received, dispatch_uid="outreach_inbound_received")
         post_save.connect(sequences.on_suppression_saved, sender=Suppression, dispatch_uid="outreach_sequence_suppressed")

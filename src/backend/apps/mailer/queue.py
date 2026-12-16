@@ -16,7 +16,7 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from . import changyou
+from . import changyou, quoting
 from .credentials import CredentialError, decrypt_password
 from .models import Mailbox, OutboundMessage, OutboundStatus, SendChannel, SendSettings, Suppression, SuppressionReason
 from .safety import OutboundBlocked
@@ -259,10 +259,14 @@ def build_email(message: OutboundMessage, track_opens: bool = False, force_html:
     url = unsubscribe_url(message)
     body = (message.text_body or "").rstrip()
     plain, before, link, after = unsubscribe_lines(message.language_code)
-    text = body + "\n\n--\n" + plain.format(url=url) + "\n"
+    previous = quoting.previous_messages(message)  # 跟进信：下面附上之前发过的几封
+    text = body + ("\n\n\n" + quoting.quote_text(message, previous) if previous else "")
+    text += "\n\n--\n" + plain.format(url=url) + "\n"
     html = message.html_body
     if track_opens or force_html:
         html = html or text_to_html(body)
+    if html and previous:
+        html += quoting.quote_html(message, previous, text_to_html)
     if track_opens:
         html += f'<img src="{open_pixel_url(message)}" width="1" height="1" alt="" style="display:block;border:0">'
     if html:

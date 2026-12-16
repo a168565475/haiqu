@@ -21,6 +21,9 @@ def part_index(rows, products):
 def cut_usage(row, scope, parts, ask):
     """有原格口径的裁片先折算成每件成品总片数，未核清时保留空行。"""
     rates, totals, details = dict.fromkeys(scope), dict.fromkeys(scope), {}
+    if row["unit"].strip().lower() not in {"片", "pcs", "pc"}:
+        ask("CUT_BASIS", "请按片提供裁片量，原料米数应单独记在面料行。")
+        return rates, totals, details
     parent = row.get("links", {}).get("parent_part_row")
     counts = {}
     for pid in scope:

@@ -43,6 +43,13 @@ class ImportCutBasisTests(SimpleTestCase):
             self.assertIsNone(plan["lines"][0]["per_unit"])
             self.assertIsNone(plan["lines"][0]["net_total"])
 
+    def test_fabric_meters_must_not_become_a_piece_count(self):
+        item = dict(cut(2, cut_basis="PER_PART"), unit="米")
+        plan = build_import_plan(task(item, part(), counts=(10,)))
+        self.assertEqual(plan["questions"][0]["code"], "CUT_BASIS")
+        self.assertIn("米数", plan["questions"][0]["message"])
+        self.assertIsNone(plan["lines"][0]["net_total"])
+
     def test_no_even_split_or_guess_for_unresolved_parents(self):
         cases = [(cut(1, cut_basis="PER_PRODUCT"), part()), (cut(1, cut_cell="G12"), part()),
                  (cut(cut_basis="PER_PART"), part("1.5")), (cut(cut_basis="PER_PART"), part(sheet="其他")),

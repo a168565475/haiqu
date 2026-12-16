@@ -511,6 +511,88 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.user.user_permissions.remove(*self.user.user_permissions.filter(codename="view_bom"))
         self.assertEqual(self.tool("search_catalog", query)["items"], targets[1:])
 
+    def _history_line(self, catalog_id, index, **flags):
+        product = self.new_product(index + 1, 10)
+        bom = Bom.objects.create(
+            bom_number=f"DEMO-H{index}", production_task=self.task, product_line_id=product["id"],
+            creation_method="BLANK", status="VERIFIED", order_quantity=10,
+            confirmed_by_employee=self.employee, confirmed_at=timezone.now(),
+        )
+        section = bom.sections.create(title="五金件", section_type="ACCESSORY", line_number=1)
+        return BomLine.objects.create(
+            section=section, line_number=1, part_name="连接块", category="五金件", unit="个",
+            material_catalog_id=catalog_id, material_selection_snapshot={"catalog_id": catalog_id}, **flags,
+        )
+
+    def test_search_counts_each_visible_confirmed_bom_once_and_does_not_write(self):
+        item = self.item["material_catalog_id"]
+        query = {"text": "连接块", "category": "五金件", "specification": "小号", "unit": "PCS"}
+
+        def inspect_usage(count, chosen=None):
+            result = self.tool("search_catalog", query)
+            self.assertEqual(result["items"][0]["confirmed_bom_count"], count)
+            self.assertEqual(result["auto_selected_id"], chosen)
+            self.assertEqual(result["decision"], "auto" if chosen else "review")
+            self.assertEqual(len(result["top3"]), 0 if chosen else 1)
+            return result
+
+        inspect_usage(0)
+        first = self._history_line(item, 1)
+        first.pk = None
+        first.line_number = 2
+        first.save(force_insert=True)
+        inspect_usage(1)
+        self._history_line(item, 2, raw_values={"import_plan": {"pending_new": True}})
+        self._history_line(item, 3, notes="试选，待确认")
+        self._history_line(item, 4, raw_values={"preview": True})
+        second = self._history_line(item, 5)
+        header = Bom.objects.filter(pk=second.section.bom_id)
+        for flags in ({"status": "PENDING_CONFIRMATION"}, {"confirmed_by_employee": None},
+                      {"source_metadata": {"trial": True}}, {"archived_at": timezone.now()},
+                      {"confirmation_reason": "演练"}):
+            with self.subTest(flags=flags):
+                header.update(**flags)
+                inspect_usage(1)
+                header.update(status="VERIFIED", confirmed_by_employee=self.employee, source_metadata={},
+                              archived_at=None, confirmation_reason="")
+        BomLine.objects.filter(pk=second.pk).update(material_selection_snapshot={"catalog_id": str(uuid4())})
+        inspect_usage(1)
+        BomLine.objects.filter(pk=second.pk).update(material_selection_snapshot=second.material_selection_snapshot)
+        before = list(Bom.objects.values_list("id", "updated_at", "status"))
+        result = inspect_usage(2, item)
+        self.assertNotIn(str(second.pk), json.dumps(result))
+        self.assertNotIn(second.section.bom.bom_number, json.dumps(result))
+        self.assertEqual(before, list(Bom.objects.values_list("id", "updated_at", "status")))
+        self.assertFalse(BomImportDraftReceipt.objects.exists())
+        for missing in ("unit", "category", "specification"):
+            part = {k: v for k, v in query.items() if k != missing}
+            self.assertIsNone(self.tool("search_catalog", part)["auto_selected_id"])
+        for wrong in ({"unit": "米"}, {"specification": "未知规格"}):
+            self.assertIsNone(self.tool("search_catalog", {**query, **wrong})["auto_selected_id"])
+        self.user.user_permissions.remove(*self.user.user_permissions.filter(codename="view_bom"))
+        inspect_usage(0)
+
+    def test_popularity_sorts_candidates_but_never_settles_a_conflict(self):
+        name = "工位旧称甲"
+        line, verified = self._alias_fixture(name)
+        Bom.objects.filter(pk=line.section.bom_id).update(**verified)
+        self._history_line(str(line.material_catalog_id), 1)
+        args = {"category": "HARDWARE", "text": name, "specification": "小号", "unit": "个"}
+        # 一个任务的两个款都引用了这个档案，但只有一份别名证据。
+        self.assertIsNone(self.tool("search_catalog", args)["auto_selected_id"])
+        for suffix in ("", "丙", "甲", "乙"):
+            directory("HARDWARE", "HARDWARE", name + suffix, {"specification": "小号"}, "个")
+        result = self.tool("search_catalog", args)
+        self.assertEqual((result["count"], result["decision"], result["auto_selected_id"]), (5, "review", None))
+        self.assertEqual(result["top3"][0]["id"], str(line.material_catalog_id))
+        self.assertEqual([v["confirmed_bom_count"] for v in result["top3"]], [2, 0, 0])
+        self.assertEqual([v["id"] for v in result["top3"]], [v["id"] for v in result["items"][:3]])
+        self.assertIn("多个", result["reason"])
+        empty = self.tool("search_catalog", {**args, "text": "无此材料"})
+        self.assertEqual((empty["decision"], empty["auto_selected_id"], empty["top3"]), ("none", None, []))
+        for unit in ("", "  ", "个" * 33, 1, None):
+            self.tool("search_catalog", {**args, "unit": unit}, error=400)
+
     def test_catalog_specification_prioritizes_identity_and_explains_mismatches(self):
         name = "模拟支撑套"
         other = directory("PLASTIC", "PLASTIC", "加厚" + name, {"specification": "22*1.0mm"}, "个")

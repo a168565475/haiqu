@@ -67,6 +67,8 @@ def definitions():
                                                                      {"required": ["content_base64"]}]}},
                      {"required": ["filename", "content_base64"], "maxProperties": 2}]
     search = obj({"text": TEXT,
+                  "unit": {"type": "string", "minLength": 1, "maxLength": 32,
+                           "description": "原表单位。与品名、分区和规格一起提供时才判断能否自动选档。"},
                   "specification": {"type": "string", "minLength": 1, "maxLength": 500,
                                     "description": "原表规格。与品名分开填写，核对返回的 spec_match。"},
                   "category": {"type": "string", "enum": [*SECTION_CATEGORIES, *SECTION_CATEGORIES.values()],
@@ -83,7 +85,9 @@ def definitions():
         (search_catalog, "按品名、规格、颜色或色号跨分区查有效候选。每项带 BOM 分区 category、代码 category_key、属性和单位。"
                          "有规格时传 specification，核对 spec_match 的状态、原因和候选属性。"
                          "confirmed_alias 表示有可见且仍有效的经办人确认记录。"
-                         "需核对原格和候选分区，不可按排名自动选档。alias_hints 只供再次搜索。", search),
+                         "confirmed_bom_count 为可见的已确认 BOM 使用份数。提供 category、specification 和 unit 后，"
+                         "只有 decision=auto 才可采用 auto_selected_id，仍需核实原格和属性。不可按排名自动选档。"
+                         "其余展示 top3 给经办人选，不足三项照实展示。alias_hints 只供再次搜索。", search),
         (submit_extraction, "提交结构化原表，校验每行原文和格址。只收当前员工的工作簿和任务。", submit),
         (build_import_plan, "计算逐款制造明细和整批采购，不建单。按两个 next_offset 读取完整结果，核对问题。", plans),
         (check_import_plan, "检查指定计划。按 next_offset 取完逐项结论，引用全计划的 report。draft_blockers 非空时不可保存。", checks),

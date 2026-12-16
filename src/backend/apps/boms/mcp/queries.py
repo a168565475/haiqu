@@ -10,9 +10,10 @@ from apps.material_catalog.selectors import catalog_detail, catalog_list
 from ..catalog_selection import SECTION_CATEGORIES
 from ..import_plan.selectors import importable_tasks
 from ..selectors import accessible_boms
+from .catalog_choices import rank_candidates
 from .identity import require_access
 from .knowledge import alias_hints
-from .material_aliases import confirmed_aliases, name_key
+from .material_aliases import confirmed_history
 from .specifications import compare_specification, parse_specification
 
 
@@ -60,6 +61,9 @@ def search_catalog(request, args):
     query = args["text"].strip()
     if not query:
         raise ValidationError("请输入品名、规格、颜色或色号。")
+    unit = args.get("unit", "").strip()
+    if "unit" in args and not unit:
+        raise ValidationError("单位不能只包含空白。")
     specification = args.get("specification", "").strip()
     if "specification" in args and not specification:
         raise ValidationError("规格不能只包含空白。")
@@ -72,17 +76,14 @@ def search_catalog(request, args):
     ).filter(Q(product_color_id=None) | Q(product_color__status="ACTIVE", product_color__archived_at__isnull=True))
     matching = values.filter(Q(value__icontains=query) | Q(product_color__color_name__icontains=query) |
                              Q(color_code__icontains=query) | Q(product_color__color_code__icontains=query))
-    aliases = confirmed_aliases(request, query)
     catalogs = catalog_list(category=category)
     names = catalog_list(category=category, query=query)
-    literal = catalogs.filter(
-        Q(pk__in=names.values("pk")) | Q(pk__in=matching.values("catalog_id")) | Q(pk__in=aliases.keys()),
-    )
-    if by_size:
-        # 规格检索还要保留原有的品名、色号等文字命中。
-        literal_ids = set(literal.values_list("pk", flat=True))
-    else:
-        catalogs = literal
+    literal = catalogs.filter(Q(pk__in=names.values("pk")) | Q(pk__in=matching.values("catalog_id")))
+    literal_ids = set(literal.values_list("pk", flat=True))
+    searched_ids = set(catalogs.values_list("pk", flat=True)) if by_size else literal_ids
+    aliases, usage = confirmed_history(request, query, searched_ids)
+    if not by_size:
+        catalogs = catalogs.filter(Q(pk__in=literal_ids) | Q(pk__in=aliases))
     units = MaterialAllowedUnit.objects.filter(
         Q(unit__catalog_owner__isnull=True) | Q(unit__catalog_owner_id=F("catalog_id")),
         scope="BASE", archived_at__isnull=True, unit__status="ACTIVE", unit__archived_at__isnull=True,
@@ -98,20 +99,12 @@ def search_catalog(request, args):
         candidate = {k: detail[k] for k in ("id", "name", "category_key", "template_key", "updated_at", "values", "units")}
         candidate["category"] = SECTION_TITLES[item.category_key]
         candidate["confirmed_alias"] = candidate["id"] in aliases
+        candidate["confirmed_bom_count"] = usage.get(candidate["id"], 0)
         if specification:
             comparison = compare_specification(specification, candidate)
-            if by_size and not comparison["options"] and item.pk not in literal_ids:
+            if by_size and not comparison["options"] and item.pk not in literal_ids and not candidate["confirmed_alias"]:
                 continue
             candidate["spec_match"] = comparison
         results.append(candidate)
-    ranks = {"exact": 0, "equivalent": 0, "ambiguous": 1, "unparsed": 2, "mismatch": 3}
-
-    def priority(row):
-        same_name = name_key(row["name"]) == name_key(query)
-        # 仅部分品名或属性命中时，不能凭尺寸相同把它排在同名或确认别名前面。
-        related = by_size or same_name or row["confirmed_alias"]
-        fit = ranks.get(row.get("spec_match", {}).get("status"), 0)
-        return not related, fit, not same_name, -aliases.get(row["id"], 0)
-
-    results.sort(key=priority)
-    return {"count": len(results), "items": results, "alias_hints": alias_hints(category, query)}
+    choice = rank_candidates(results, query=query, category=category, unit=unit, by_size=by_size, aliases=aliases)
+    return {"count": len(results), "items": results, "alias_hints": alias_hints(category, query), **choice}

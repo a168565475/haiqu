@@ -1,0 +1,78 @@
+"""只查 ERP 允许导入的任务与有效原料候选，排除单价和客户资料。"""
+import re
+
+from django.db.models import F, Prefetch, Q
+from rest_framework.exceptions import NotFound, ValidationError
+
+from apps.access_control import module_policy
+from apps.material_catalog.models import MaterialAllowedUnit, MaterialAttributeValue
+from apps.material_catalog.selectors import catalog_detail, catalog_list
+from ..catalog_selection import SECTION_CATEGORIES
+from ..import_plan.selectors import importable_tasks
+from ..selectors import accessible_boms
+from .identity import require_access
+from .knowledge import alias_hints
+
+
+def get_task_context(request, args):
+    text = args["task_number"].strip()
+    numbers = {text}
+    match = re.fullmatch(r"HT-?([0-9]+(?:-[0-9]+)*)", text, re.I)
+    if match:
+        numbers = {"HT" + match[1], "HT-" + match[1]}
+    matches = list(importable_tasks(request).filter(task_number__in=numbers)[:2])
+    if not matches:
+        raise NotFound("未找到有导入权限的完整任务单号。")
+    if len(matches) > 1:
+        raise ValidationError("该单号有不同写法的多张任务，请在 ERP 中核对。")
+    task = matches[0]
+    latest = {}
+    if module_policy.has_permission(request, "boms.view_bom"):
+        versions = accessible_boms(request, permission="boms.view_bom").filter(production_task=task)
+        for bom in versions.order_by("product_line_id", "-version_number").values(
+                "product_line_id", "bom_number", "version_number", "status"):
+            latest.setdefault(bom.pop("product_line_id"), bom)
+    products = [{
+        "id": str(p.pk), "line_number": p.line_number, "product_name": p.product_name_snapshot,
+        "latest_bom": latest.get(p.pk),
+        "product_number": p.product_number_snapshot, "specification": p.specification_snapshot,
+        "product_catalog_id": str(p.product_catalog_id) if p.product_catalog_id else None,
+        "material": p.material_snapshot, "variant": p.color_name_snapshot, "customer_color": p.customer_color_snapshot,
+        "color_code": p.color_code_snapshot, "quantity": p.quantity, "unit": p.unit_name,
+        "sales_order_delivery_batch_line_id": str(p.sales_order_delivery_batch_line_id or ""),
+    } for p in task.products.select_related("unit").order_by("line_number")]
+    batches = [{"id": str(b.pk), "line_number": b.line_number, "quantity": str(b.quantity),
+                "note": b.note, "delivery_date": b.delivery_date.isoformat()} for b in task.delivery_batches.all()]
+    return {"production_task_id": str(task.pk), "task": task.task_number, "status": task.status,
+            "sales_order_delivery_batch_id": str(task.sales_order_delivery_batch_id or ""),
+            "products": products, "delivery_batches": batches}
+
+
+def search_catalog(request, args):
+    require_access(request, "material_catalog.view_materialcatalog")
+    category = SECTION_CATEGORIES.get(args["category"], args["category"])
+    query = args["text"].strip()
+    if not query:
+        raise ValidationError("请输入品名、规格、颜色或色号。")
+    values = MaterialAttributeValue.objects.filter(
+        scope="BASE", archived_at__isnull=True,
+    ).filter(Q(product_color_id=None) | Q(product_color__status="ACTIVE", product_color__archived_at__isnull=True))
+    matching = values.filter(Q(value__icontains=query) | Q(product_color__color_name__icontains=query) |
+                             Q(color_code__icontains=query) | Q(product_color__color_code__icontains=query))
+    names = catalog_list(category=category, query=query)
+    units = MaterialAllowedUnit.objects.filter(
+        Q(unit__catalog_owner__isnull=True) | Q(unit__catalog_owner_id=F("catalog_id")),
+        scope="BASE", archived_at__isnull=True, unit__status="ACTIVE", unit__archived_at__isnull=True,
+    )
+    # 在数据库匹配所有候选，按批预取属性，不受网页的第一页或每页上限影响。
+    catalogs = catalog_list(category=category).filter(
+        Q(pk__in=names.values("pk")) | Q(pk__in=matching.values("catalog_id")),
+    ).prefetch_related(
+        Prefetch("attribute_values", queryset=values.select_related("product_color"), to_attr="import_values"),
+        Prefetch("allowed_units", queryset=units.select_related("unit"), to_attr="import_units"),
+    )
+    results = []
+    for item in catalogs.iterator(chunk_size=100):
+        detail = catalog_detail(item, values=item.import_values, units=item.import_units)
+        results.append({k: detail[k] for k in ("id", "name", "category_key", "template_key", "updated_at", "values", "units")})
+    return {"count": len(results), "items": results, "alias_hints": alias_hints(category, query)}

@@ -14,7 +14,7 @@ from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.core.numbering import next_business_number
 
-from apps.production_tasks.models import ProductionTask
+from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 from apps.sales_orders.models import SalesOrder, SalesOrderLine
 from apps.quotations.product_writeback import save_bom_product_information
 from apps.products.material_identity import lock_bom_line_material_identities
@@ -49,6 +49,14 @@ from .selectors import boms_with_context
 from .notification_events import expire_task_bom_events, register_task_boms_confirmed
 from .uploads import persist_prepared_bom_upload, prepare_bom_upload
 from .workbook_import import BomWorkbookError, parse_bom_workbook, validate_workbook_identity, workbook_product_name_warning
+
+
+BOM_CREATION_TASK_STATUSES = (
+    ProductionTaskStatus.DRAFT,
+    ProductionTaskStatus.PENDING_VALIDATION,
+    ProductionTaskStatus.READY,
+    ProductionTaskStatus.IN_PRODUCTION,
+)
 
 
 EDITABLE_LINE_FIELDS = [
@@ -598,6 +606,7 @@ def create_bom(
     link_source=False,
     preserve_tube_formula=False,
     defer_import_material_matching=False,
+    import_draft=None,
 ):
     if defer_import_material_matching and creation_method != BomCreationMethod.IMPORT:
         raise ValidationError({"defer_import_material_matching": "只有 Excel 导入 BOM 可以暂缓物料匹配。"})
@@ -608,7 +617,14 @@ def create_bom(
     source_quantity = None
     source_file = None
     try:
-        if creation_method == BomCreationMethod.IMPORT:
+        if import_draft is not None:
+            # 只有导入计划服务会传入已展开并完成版本核对的内部对象。
+            if (creation_method != BomCreationMethod.IMPORT or uploaded_file or source_bom
+                    or import_draft.product_id != str(product_line.pk)):
+                raise ValidationError({"plan": "计划和目标产品行不一致。"})
+            plan = import_draft.header
+            source_quantity = plan["source_quantity"]
+        elif creation_method == BomCreationMethod.IMPORT:
             if uploaded_file is None:
                 raise ValidationError({"workbook": "请选择 BOM Excel 文件。"})
             prepared = prepare_bom_upload(uploaded_file)
@@ -707,8 +723,11 @@ def create_bom(
                 created_by_employee=actor_employee,
                 updated_by_employee=actor_employee,
             )
-            _reuse_confirmed_product_review(bom, actor_employee=actor_employee, request=request)
-            if plan:
+            if import_draft is None:
+                _reuse_confirmed_product_review(bom, actor_employee=actor_employee, request=request)
+            if import_draft is not None:
+                import_draft.persist(bom)
+            elif plan:
                 _create_sections(bom, plan, defer_import_material_matching=defer_import_material_matching)
             elif source_bom:
                 _copy_sections(bom, source_bom, preserve_tube_formula=preserve_tube_formula)
@@ -719,9 +738,10 @@ def create_bom(
                     section_type="PROFILE",
                     title="管材类",
                 )
-            if plan or source_bom:
-                refresh_saved_pipe_allowances(bom)
-            refresh_last_pipe_draft(bom)
+            if import_draft is None:
+                if plan or source_bom:
+                    refresh_saved_pipe_allowances(bom)
+                refresh_last_pipe_draft(bom)
             AuditLog.objects.create(
                 actor_employee=actor_employee,
                 actor_employee_code_snapshot=getattr(actor_employee, "employee_code", "") if actor_employee else "",

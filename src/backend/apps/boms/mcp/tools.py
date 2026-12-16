@@ -1,0 +1,106 @@
+"""8 个固定工具，同一份 JSON Schema 同时用于工具发现和执行前校验。"""
+from functools import lru_cache
+
+from jsonschema import Draft202012Validator
+from rest_framework import serializers
+from rest_framework.exceptions import ValidationError
+
+from ..catalog_selection import SECTION_CATEGORIES
+from ..import_plan.check_serializers import ImportPlanCheckRequestSerializer
+from ..import_plan.serializers import Amount
+from .plans import build_import_plan, check_import_plan, save_bom_draft, submit_extraction
+from .queries import get_task_context, search_catalog
+from .verification import readback_diff
+from .workbooks import KINDS, read_workbook
+
+ID = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
+KEY = {"type": "string", "pattern": "^[!-~]{1,128}$"}
+TEXT = {"type": "string", "minLength": 1, "maxLength": 200}
+PAGE = {"offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}
+
+
+def obj(properties, *required):
+    return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
+
+
+def field_schema(field):
+    if isinstance(field, serializers.Serializer):
+        properties = {name: field_schema(child) for name, child in field.fields.items()}
+        schema = obj(properties, *(k for k, v in field.fields.items() if v.required))
+    elif isinstance(field, (serializers.ListSerializer, serializers.ListField)):
+        schema = {"type": "array", "items": field_schema(field.child), "minItems": 0 if field.allow_empty else 1}
+    elif isinstance(field, serializers.DictField):
+        schema = {"type": "object", "additionalProperties": field_schema(field.child)}
+    elif isinstance(field, Amount):
+        schema = {"type": ["integer", "string"], "minimum": 0, "description": "小数使用十进制字符串，空值和零分开。"}
+    elif isinstance(field, serializers.BooleanField):
+        schema = {"type": "boolean"}
+    elif isinstance(field, serializers.IntegerField):
+        schema = {"type": "integer"}
+        if field.min_value is not None:
+            schema["minimum"] = field.min_value
+        if field.max_value is not None:
+            schema["maximum"] = field.max_value
+    elif isinstance(field, serializers.ChoiceField):
+        schema = {"type": "string", "enum": list(field.choices)}
+    elif isinstance(field, serializers.UUIDField):
+        schema = {"type": "string", "format": "uuid"}
+    elif isinstance(field, serializers.CharField):
+        schema = {"type": "string", "minLength": 0 if field.allow_blank else 1}
+        if field.max_length:
+            schema["maxLength"] = field.max_length
+    else:
+        schema = {}
+    if field.allow_null and schema:
+        schema = {"anyOf": [schema, {"type": "null"}]}
+    return schema
+
+
+@lru_cache(maxsize=1)
+def definitions():
+    submit = field_schema(ImportPlanCheckRequestSerializer())
+    submit["properties"]["workbook_id"] = ID
+    submit["required"].append("workbook_id")
+    read = obj({"workbook_id": ID, "filename": TEXT, "content_base64": {"type": "string", "maxLength": 1398104},
+                "sheet": TEXT, "kind": {"type": "string", "enum": list(KINDS)}, **PAGE})
+    read["oneOf"] = [{"required": ["workbook_id"], "not": {"anyOf": [{"required": ["filename"]},
+                                                                     {"required": ["content_base64"]}]}},
+                     {"required": ["filename", "content_base64"], "maxProperties": 2}]
+    search = obj({"category": {"type": "string", "enum": [*SECTION_CATEGORIES, *SECTION_CATEGORIES.values()]},
+                  "text": TEXT}, "category", "text")
+    checks = obj({"plan_id": ID, **PAGE}, "plan_id")
+    plans = obj({"extraction_id": ID, **PAGE}, "extraction_id")
+    ticket = obj({"checked_id": ID, "idempotency_key": KEY}, "checked_id", "idempotency_key")
+    save = obj({**ticket["properties"], "additional": {"type": "array", "items": ticket, "minItems": 1,
+                "maxItems": 3, "description": "同次导入的其他工作簿，各用独立检查编号和唯一键，整组同时成功或回滚。"}},
+               "checked_id", "idempotency_key")
+    specs = (
+        (read_workbook, "用本人上传的 workbook_id 列全表，也可提交文件名及 1 MiB 内的 Base64。传 sheet 和 kind 分页读原格、合并格或批注。layout_examples 只供定位。", read),
+        (get_task_context, "按完整任务单号查询可导入的任务、款色、数量和交货批次。", obj({"task_number": TEXT}, "task_number")),
+        (search_catalog, "按分区和品名、规格、颜色或色号检索有效候选、属性和单位。alias_hints 只供再次搜索，选料须核对原格。", search),
+        (submit_extraction, "提交结构化原表，校验每行原文和格址。只收当前员工的工作簿和任务。", submit),
+        (build_import_plan, "计算逐款制造明细和整批采购，不建单。按两个 next_offset 读取完整结果，核对问题。", plans),
+        (check_import_plan, "检查指定计划。按 next_offset 取完逐项结论，引用全计划的 report。draft_blockers 非空时不可保存。", checks),
+        (save_bom_draft, "仅在经办人同意保存后提交检查编号和唯一键。重试沿用原键，创建待确认版本后必须再调 readback_diff。", save),
+        (readback_diff, "凭本人保存时的唯一键重新查库。引用 report，另列回读差异。", obj({"idempotency_key": KEY}, "idempotency_key")),
+    )
+    result = {}
+    for fn, description, schema in specs:
+        Draft202012Validator.check_schema(schema)
+        spec = {"name": fn.__name__, "description": description, "inputSchema": schema,
+                "annotations": {"readOnlyHint": fn != save_bom_draft, "destructiveHint": False,
+                                "openWorldHint": False, "idempotentHint": fn == save_bom_draft}}
+        result[fn.__name__] = (spec, fn, Draft202012Validator(schema))
+    return result
+
+
+def execute(request, name, args):
+    _, fn, validator = definitions()[name]
+    error = next(validator.iter_errors(args), None)
+    if error:
+        field = ".".join(map(str, error.absolute_path)) or "arguments"
+        if error.validator == "required":
+            missing = [v for v in error.validator_value if v not in error.instance]
+            field += "." + ",".join(missing)
+        raise ValidationError({"input": f"{field} 不符合工具输入定义，请核对必填项和类型。"})
+    return fn(request, args)

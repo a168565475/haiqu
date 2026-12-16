@@ -3,12 +3,29 @@ import stat
 import zipfile
 
 from django.test import SimpleTestCase, override_settings
-from ..preprocessing import ManifestError, parse_xml, resolve_part, validate_package
+from PIL import Image
+from ..preprocessing import BOM_XLSX_LIMITS, LIMITS, MIB, ManifestError, parse_xml, read_images, resolve_part, validate_package
 from ..storage import ImportFailure, scan_source
 from ..validation import discovery_result, extraction_result, references, schema_for, source_scope, validate_schema, validate_value
 
 
 class SourceBoundaryTests(SimpleTestCase):
+    def test_bom_image_limits_are_scoped_and_cumulative(self):
+        self.assertEqual(BOM_XLSX_LIMITS, {**LIMITS, "file_bytes": 64 * MIB, "image_bytes": 24 * MIB,
+                                          "image_pixels": 25_000_000})
+        self.assertEqual((LIMITS["file_bytes"], LIMITS["image_bytes"], LIMITS["image_pixels"]),
+                         (25 * MIB, 10 * MIB, 20_000_000))
+        output = io.BytesIO()
+        Image.new("RGB", (3, 2)).save(output, "PNG")
+        data = output.getvalue()
+        members = {"xl/media/a.png": data, "xl/media/b.png": data}
+        limits = {**BOM_XLSX_LIMITS, "image_bytes": len(data), "image_pixels": 6, "total_pixels": 12}
+        self.assertEqual(len(read_images(members, limits=limits)), 2)
+        for key, error in [("image_bytes", "IMAGE_BYTE_LIMIT"), ("image_pixels", "IMAGE_PIXEL_LIMIT"),
+                           ("total_pixels", "IMAGE_PIXEL_LIMIT")]:
+            with self.subTest(key=key), self.assertRaisesRegex(ManifestError, error):
+                read_images(members, limits={**limits, key: limits[key] - 1})
+
     def package(self, entries):
         output = io.BytesIO()
         with zipfile.ZipFile(output, 'w') as archive:

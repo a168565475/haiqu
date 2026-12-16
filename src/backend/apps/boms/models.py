@@ -28,6 +28,22 @@ class BomSectionType(models.TextChoices):
     FABRIC = "FABRIC", "面辅料"
 
 
+class BomImportDraftReceipt(TimeStampedModel):
+    """一笔计划可生成多份 BOM。回执和草稿同时提交，不保存原表或原始幂等键。"""
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    key_digest = models.CharField(max_length=64)
+    request_digest = models.CharField(max_length=64)
+    result = models.JSONField(default=dict)
+    readback_basis = models.JSONField(default=dict)
+
+    class Meta:
+        db_table = "bom_import_draft_receipt"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["employee", "key_digest"], name="bom_import_employee_key_unique"),
+        ]
+
+
 class Bom(ArchivableModel):
     @cached_property
     def batch_comparison(self):

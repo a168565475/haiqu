@@ -1,4 +1,5 @@
 from django.apps import AppConfig
+from django.conf import settings
 
 
 class OutreachConfig(AppConfig):
@@ -25,7 +26,7 @@ class OutreachConfig(AppConfig):
 
         from . import verification
 
-        # 常驻时每种任务各开线程同时跑（见 apps.mailer.worker）；要等 AI 的开 2 个，多人同时用时不用一个等一个。
+        # 常驻时每种任务各开线程同时跑（见 apps.mailer.worker）；要等 AI 的开 2 个（搜索默认 4 个），多人同时用时不用一个等一个。
 
         if "verify_companies" not in worker.registered_handlers():
             worker.register_handler("verify_companies", verification.process_next, threads=2)
@@ -36,7 +37,7 @@ class OutreachConfig(AppConfig):
         if "search_companies" not in worker.registered_handlers():
             from . import search
 
-            worker.register_handler("search_companies", search.process_next, threads=2)
+            worker.register_handler("search_companies", search.process_next, threads=settings.OUTREACH_SEARCH_THREADS)
         if "assistant" not in worker.registered_handlers():
             from .assistant import service as assistant
 

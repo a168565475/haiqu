@@ -91,6 +91,14 @@ class SearchFlowTests(Base, TestCase):
         self.assertEqual(claimed.pk, queued.pk)
         return search.execute(claimed, llm=logged(fake)), fake
 
+    def test_salesperson_searches_go_before_automatic_ones(self):
+        auto = SearchRun.objects.create(channel=self.channel, market="DE", product="camping chair", buyer_type="importer",
+                                        trigger="AUTO")
+        SearchRun.objects.filter(pk=auto.pk).update(created_at=timezone.now() - timedelta(hours=1))
+        mine = search.queue_search(market="Germany", product="camping chair", buyer_type="importer", employee=self.employee)
+        self.assertEqual(search.claim_next(timezone.now()).pk, mine.pk)
+        self.assertEqual(search.claim_next(timezone.now()).pk, auto.pk)
+
     def test_candidates_checked_and_stored(self):
         Suppression.objects.create(email="info@blocked-shop.de", reason="UNSUBSCRIBE")
         companies = [

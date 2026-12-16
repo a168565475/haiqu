@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Case, IntegerField, Sum, Value, When
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -308,7 +308,10 @@ def schedule_auto(now=None) -> SearchRun | None:
 def claim_next(now) -> SearchRun | None:
     SearchRun.objects.filter(status=SearchRunStatus.RUNNING, started_at__lt=now - STUCK_AFTER).update(
         status=SearchRunStatus.FAILED, finished_at=now, error="搜索超时没有完成")
-    for run in SearchRun.objects.filter(status=SearchRunStatus.QUEUED).order_by("created_at")[:3]:
+    # 业务员自己点的搜索排在自动搜索前面
+    queued = SearchRun.objects.filter(status=SearchRunStatus.QUEUED).annotate(
+        auto=Case(When(trigger=SearchTrigger.AUTO, then=Value(1)), default=Value(0), output_field=IntegerField()))
+    for run in queued.order_by("auto", "created_at")[:3]:
         if SearchRun.objects.filter(pk=run.pk, status=SearchRunStatus.QUEUED).update(status=SearchRunStatus.RUNNING, started_at=now):
             return SearchRun.objects.select_related("channel").get(pk=run.pk)
     return None

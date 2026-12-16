@@ -66,8 +66,11 @@ def definitions():
     read["oneOf"] = [{"required": ["workbook_id"], "not": {"anyOf": [{"required": ["filename"]},
                                                                      {"required": ["content_base64"]}]}},
                      {"required": ["filename", "content_base64"], "maxProperties": 2}]
-    search = obj({"category": {"type": "string", "enum": [*SECTION_CATEGORIES, *SECTION_CATEGORIES.values()]},
-                  "text": TEXT}, "category", "text")
+    search = obj({"text": TEXT,
+                  "specification": {"type": "string", "minLength": 1, "maxLength": 500,
+                                    "description": "原表规格。与品名分开填写，核对返回的 spec_match。"},
+                  "category": {"type": "string", "enum": [*SECTION_CATEGORIES, *SECTION_CATEGORIES.values()],
+                               "description": "可选。省略时查全部分区，指定时只查该分区。"}}, "text")
     checks = obj({"plan_id": ID, **PAGE}, "plan_id")
     plans = obj({"extraction_id": ID, **PAGE}, "extraction_id")
     ticket = obj({"checked_id": ID, "idempotency_key": KEY}, "checked_id", "idempotency_key")
@@ -77,7 +80,10 @@ def definitions():
     specs = (
         (read_workbook, "用本人上传的 workbook_id 列全表，也可提交文件名及 1 MiB 内的 Base64。传 sheet 和 kind 分页读原格、合并格或批注。layout_examples 只供定位。", read),
         (get_task_context, "按完整任务单号查询可导入的任务、款色、数量和交货批次。", obj({"task_number": TEXT}, "task_number")),
-        (search_catalog, "按分区和品名、规格、颜色或色号检索有效候选、属性和单位。alias_hints 只供再次搜索，选料须核对原格。", search),
+        (search_catalog, "按品名、规格、颜色或色号跨分区查有效候选。每项带 BOM 分区 category、代码 category_key、属性和单位。"
+                         "有规格时传 specification，核对 spec_match 的状态、原因和候选属性。"
+                         "confirmed_alias 表示有可见且仍有效的经办人确认记录。"
+                         "需核对原格和候选分区，不可按排名自动选档。alias_hints 只供再次搜索。", search),
         (submit_extraction, "提交结构化原表，校验每行原文和格址。只收当前员工的工作簿和任务。", submit),
         (build_import_plan, "计算逐款制造明细和整批采购，不建单。按两个 next_offset 读取完整结果，核对问题。", plans),
         (check_import_plan, "检查指定计划。按 next_offset 取完逐项结论，引用全计划的 report。draft_blockers 非空时不可保存。", checks),

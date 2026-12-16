@@ -12,6 +12,11 @@ from ..import_plan.selectors import importable_tasks
 from ..selectors import accessible_boms
 from .identity import require_access
 from .knowledge import alias_hints
+from .material_aliases import confirmed_aliases, name_key
+from .specifications import compare_specification, parse_specification
+
+
+SECTION_TITLES = {key: title for title, key in SECTION_CATEGORIES.items()}
 
 
 def get_task_context(request, args):
@@ -50,29 +55,63 @@ def get_task_context(request, args):
 
 def search_catalog(request, args):
     require_access(request, "material_catalog.view_materialcatalog")
-    category = SECTION_CATEGORIES.get(args["category"], args["category"])
+    requested = args.get("category", "")
+    category = SECTION_CATEGORIES.get(requested, requested)
     query = args["text"].strip()
     if not query:
         raise ValidationError("请输入品名、规格、颜色或色号。")
+    specification = args.get("specification", "").strip()
+    if "specification" in args and not specification:
+        raise ValidationError("规格不能只包含空白。")
+    parsed = parse_specification(query) if not specification else None
+    by_size = bool(parsed and len(parsed["dimensions"]) >= 2)
+    if by_size:
+        specification = query
     values = MaterialAttributeValue.objects.filter(
         scope="BASE", archived_at__isnull=True,
     ).filter(Q(product_color_id=None) | Q(product_color__status="ACTIVE", product_color__archived_at__isnull=True))
     matching = values.filter(Q(value__icontains=query) | Q(product_color__color_name__icontains=query) |
                              Q(color_code__icontains=query) | Q(product_color__color_code__icontains=query))
+    aliases = confirmed_aliases(request, query)
+    catalogs = catalog_list(category=category)
     names = catalog_list(category=category, query=query)
+    literal = catalogs.filter(
+        Q(pk__in=names.values("pk")) | Q(pk__in=matching.values("catalog_id")) | Q(pk__in=aliases.keys()),
+    )
+    if by_size:
+        # 规格检索还要保留原有的品名、色号等文字命中。
+        literal_ids = set(literal.values_list("pk", flat=True))
+    else:
+        catalogs = literal
     units = MaterialAllowedUnit.objects.filter(
         Q(unit__catalog_owner__isnull=True) | Q(unit__catalog_owner_id=F("catalog_id")),
         scope="BASE", archived_at__isnull=True, unit__status="ACTIVE", unit__archived_at__isnull=True,
     )
     # 在数据库匹配所有候选，按批预取属性，不受网页的第一页或每页上限影响。
-    catalogs = catalog_list(category=category).filter(
-        Q(pk__in=names.values("pk")) | Q(pk__in=matching.values("catalog_id")),
-    ).prefetch_related(
+    catalogs = catalogs.prefetch_related(
         Prefetch("attribute_values", queryset=values.select_related("product_color"), to_attr="import_values"),
         Prefetch("allowed_units", queryset=units.select_related("unit"), to_attr="import_units"),
     )
     results = []
     for item in catalogs.iterator(chunk_size=100):
         detail = catalog_detail(item, values=item.import_values, units=item.import_units)
-        results.append({k: detail[k] for k in ("id", "name", "category_key", "template_key", "updated_at", "values", "units")})
+        candidate = {k: detail[k] for k in ("id", "name", "category_key", "template_key", "updated_at", "values", "units")}
+        candidate["category"] = SECTION_TITLES[item.category_key]
+        candidate["confirmed_alias"] = candidate["id"] in aliases
+        if specification:
+            comparison = compare_specification(specification, candidate)
+            if by_size and not comparison["options"] and item.pk not in literal_ids:
+                continue
+            candidate["spec_match"] = comparison
+        results.append(candidate)
+    ranks = {"exact": 0, "equivalent": 0, "ambiguous": 1, "unparsed": 2, "mismatch": 3}
+
+    def priority(row):
+        same_name = name_key(row["name"]) == name_key(query)
+        # 仅部分品名或属性命中时，不能凭尺寸相同把它排在同名或确认别名前面。
+        related = by_size or same_name or row["confirmed_alias"]
+        fit = ranks.get(row.get("spec_match", {}).get("status"), 0)
+        return not related, fit, not same_name, -aliases.get(row["id"], 0)
+
+    results.sort(key=priority)
     return {"count": len(results), "items": results, "alias_hints": alias_hints(category, query)}

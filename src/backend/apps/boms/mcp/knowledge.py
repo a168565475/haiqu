@@ -25,8 +25,9 @@ HEADERS = {value for fields in LAYOUTS.values() for value in fields}
 
 
 def alias_hints(category, text):
-    hint = ALIASES.get(category, {}).get(normalize("NFKC", text).strip().casefold())
-    return [hint] if hint else []
+    key = normalize("NFKC", text).strip().casefold()
+    groups = [ALIASES.get(category, {})] if category else ALIASES.values()
+    return list(dict.fromkeys(group[key] for group in groups if key in group))
 
 
 def layout_examples(sheet):

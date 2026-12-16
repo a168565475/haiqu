@@ -1,0 +1,12 @@
+# 仅供明确启用本地私有索引时与根目录 compose.yml 叠加。
+services:
+  backend:
+    environment:
+      BOM_IMPORT_ALIAS_FILE: /run/bom-import/confirmed-aliases.json
+    volumes:
+      - type: bind
+        source: ./data/bom_import_eval/bom_confirmed_aliases.json
+        target: /run/bom-import/confirmed-aliases.json
+        read_only: true
+        bind:
+          create_host_path: false

@@ -225,6 +225,32 @@ class ImportPlanTests(SimpleTestCase):
         self.assertEqual([(q["cell"], q["code"]) for q in plan["questions"]],
                          [("D12", "WEIGHT_KIND"), ("D13", "WEIGHT_INPUT")])
 
+    def test_weight_checks_require_hardware_and_exclude_nonmetal_washers(self):
+        common = {"quantity": {"per_unit": 1, "purchase_total": 200}}
+        data = task(
+            row(name="塑料垫片", category="塑料件类", **common),
+            row("D11", name="平垫片", category="辅料类", specification="M6", **common),
+            row("D12", name="垫片", material="尼龙", **common),
+            row("D13", name="平垫", material="pe", specification="M6", **common),
+            row("D14", name="垫片", specification="大号/PP/黑色", **common),
+            row("D15", name="抽芯铆钉", category="五金件", **common),
+            row("D16", name="铁垫片", category="HARDWARE", material="Q235", **common),
+            row("D17", name="垫片", material="钢", **common),
+        )
+        plan = build_import_plan(data)
+        self.assertEqual([(q["cell"], q["code"]) for q in plan["questions"]],
+                         [("D15", "WEIGHT_KIND"), ("D16", "WEIGHT_KIND"), ("D17", "WEIGHT_KIND")])
+        self.assertEqual(len(plan["lines"]), 8)
+        self.assertTrue(all("hardware_weight" not in line for line in plan["lines"]))
+
+    def test_explicit_hardware_weight_cannot_override_a_plastic_section_or_material(self):
+        common = {"name": "平垫片", "specification": "M6", "quantity": {"per_unit": 1, "purchase_total": 200},
+                  "hardware_weight_input": {"kind": "PLAIN_WASHER", "material": "钢"}}
+        plan = build_import_plan(task(row(category="塑料件类", **common), row("D11", material="POM", **common)))
+        self.assertEqual([(q["cell"], q["code"]) for q in plan["questions"]],
+                         [("D10", "WEIGHT_INPUT"), ("D11", "WEIGHT_INPUT")])
+        self.assertTrue(all("hardware_weight" not in line for line in plan["lines"]))
+
     def test_invalid_cell_quantity_and_duplicate_id_rejected(self):
         for item in [row(""), row("XFE11"), row("D0"), row(source_row=11), row(quantity={"per_unit": -2}),
                      row(quantity={"per_unit": True}), row(quantity={"purchase_totla": 2})]:

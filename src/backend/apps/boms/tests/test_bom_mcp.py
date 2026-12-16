@@ -1,8 +1,11 @@
 """仅使用虚构员工、任务和合成工作簿，走实际的 Django HTTP 入口。"""
 import base64
 from copy import deepcopy
+from datetime import timedelta
 from io import BytesIO
 import json
+import os
+from tempfile import NamedTemporaryFile
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -414,6 +417,122 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.assertEqual(values["items"][-1]["id"], last["material_catalog_id"])
         exact = self.tool("search_catalog", {"category": "HARDWARE", "text": "深色款甲"})
         self.assertEqual(exact["items"][0]["units"][0]["unit_id"], last["material_selection"]["unit_id"])
+
+    def test_catalog_search_without_category_returns_each_section_and_preserves_explicit_filters(self):
+        label = "测试防护套甲"
+        plastic = directory("PLASTIC", "PLASTIC", label, {"specification": "特制小号甲"}, "个")
+        tape = directory("AUXILIARY", "TAPE", label, {"specification": "特制大号乙"}, "个")
+        MaterialCatalog.objects.create(category_key="HARDWARE", template_key="HARDWARE",
+                                       name=label, archived_at=timezone.now())
+        tools = self.rpc("tools/list")["result"]["tools"]
+        search = next(t for t in tools if t["name"] == "search_catalog")
+        self.assertEqual(search["inputSchema"]["required"], ["text"])
+        self.assertTrue(search["annotations"]["readOnlyHint"])
+        results = self.tool("search_catalog", {"text": label})
+        self.assertEqual(results["count"], 2)
+        self.assertCountEqual([(v["category"], v["category_key"], v["id"]) for v in results["items"]], [
+            ("塑料件类", "PLASTIC", plastic["material_catalog_id"]),
+            ("辅料类", "AUXILIARY", tape["material_catalog_id"]),
+        ])
+        match = self.tool("search_catalog", {"text": "特制小号甲"})
+        self.assertEqual([item["id"] for item in match["items"]], [plastic["material_catalog_id"]])
+        for category in ("辅料类", "AUXILIARY"):
+            scoped = self.tool("search_catalog", {"category": category, "text": label})
+            self.assertEqual([item["id"] for item in scoped["items"]], [tape["material_catalog_id"]])
+            self.assertEqual(self.tool("search_catalog", {"category": category, "text": "特制小号甲"})["count"], 0)
+        self.assertFalse(Bom.objects.exists())
+
+    def test_global_catalog_search_validates_scope_and_only_suggests_aliases(self):
+        result = self.tool("search_catalog", {"text": "抽心铆钉"})
+        self.assertEqual(result["alias_hints"], ["抽芯铆钉"])
+        self.assertFalse(any(v["name"] == "抽芯铆钉" for v in result["items"]))
+        for args in ({}, {"text": "  "}, {"text": "甲", "category": "不存在的分区"},
+                     {"text": "甲", "category": None}, {"text": "甲", "include_archived": True}):
+            self.tool("search_catalog", args, error=400)
+        self.employee.user.user_permissions.remove(
+            *self.employee.user.user_permissions.filter(codename="view_materialcatalog"))
+        self.tool("search_catalog", {"text": "连接块"}, error=403)
+
+    def _alias_fixture(self, alias="工位旧称甲"):
+        self.tool("save_bom_draft", self.checked())
+        line = BomLine.objects.get(section__bom__production_task=self.task)
+        confirmed = timezone.now()
+        entry = {"line_id": str(line.pk), "alias": alias, "catalog_id": str(line.material_catalog_id),
+                 "confirmed_at": confirmed.isoformat()}
+        index = self.enterContext(NamedTemporaryFile(mode="w", encoding="utf-8"))
+        json.dump({"version": 1, "entries": [entry, entry]}, index)
+        index.flush()
+        self.enterContext(patch.dict(os.environ, BOM_IMPORT_ALIAS_FILE=index.name))
+        return line, {"confirmed_at": confirmed, "confirmed_by_employee": self.employee, "status": "VERIFIED"}
+
+    def test_alias_requires_current_confirmation_and_unchanged_selection(self):
+        line, verified = self._alias_fixture()
+        header = Bom.objects.filter(pk=line.section.bom_id)
+        rows = BomLine.objects.filter(pk=line.pk)
+
+        def search():
+            return self.tool("search_catalog", {"text": "工位旧称甲"})["items"]
+
+        self.assertEqual(search(), [])
+        header.update(**verified)
+        hits = search()
+        self.assertEqual([h["id"] for h in hits], [str(line.material_catalog_id)])
+        self.assertTrue(hits[0]["confirmed_alias"])
+        self.assertNotIn(str(line.pk), json.dumps(hits))
+        self.assertNotIn(verified["confirmed_at"].isoformat(), json.dumps(hits))
+        for changes in ({"status": "PENDING_CONFIRMATION"}, {"confirmed_by_employee": None},
+                        {"confirmed_at": verified["confirmed_at"] + timedelta(seconds=1)},
+                        {"archived_at": timezone.now()}, {"source_metadata": {"is_trial": True}}):
+            with self.subTest(changes=changes):
+                header.update(**changes)
+                self.assertEqual(search(), [])
+                header.update(**verified, archived_at=None, source_metadata={})
+        for changes in ({"raw_values": {"import_plan": {"pending_new": True}}},
+                        {"raw_values": {"provisional": True}},
+                        {"raw_values": {"trial_selection": True}}, {"material_selection_snapshot": {}},
+                        {"material_selection_snapshot": {"catalog_id": str(uuid4())}}):
+            with self.subTest(changes=changes):
+                rows.update(**changes)
+                self.assertEqual(search(), [])
+                rows.update(raw_values=line.raw_values, material_selection_snapshot=line.material_selection_snapshot)
+        self.assertEqual(search(), hits)
+        MaterialCatalog.objects.filter(pk=line.material_catalog_id).update(archived_at=timezone.now())
+        self.assertEqual(search(), [])
+
+    def test_alias_respects_explicit_scope_permission_and_candidate_order(self):
+        line, verified = self._alias_fixture()
+        Bom.objects.filter(pk=line.section.bom_id).update(**verified)
+        part = directory("PLASTIC", "PLASTIC", "另一种工位旧称甲", {"specification": "小号"}, "个")
+        query = {"text": "工位旧称甲", "specification": "小号"}
+        targets = self.tool("search_catalog", query)["items"]
+        self.assertEqual([v["id"] for v in targets], [str(line.material_catalog_id), part["material_catalog_id"]])
+        self.assertEqual([v["confirmed_alias"] for v in targets], [True, False])
+        self.assertEqual(self.tool("search_catalog", dict(query, category="PLASTIC"))["items"], targets[1:])
+        self.user.user_permissions.remove(*self.user.user_permissions.filter(codename="view_bom"))
+        self.assertEqual(self.tool("search_catalog", query)["items"], targets[1:])
+
+    def test_catalog_specification_prioritizes_identity_and_explains_mismatches(self):
+        name = "模拟支撑套"
+        other = directory("PLASTIC", "PLASTIC", "加厚" + name, {"specification": "22*1.0mm"}, "个")
+        same = directory("HARDWARE", "HARDWARE", name, {"specification": "22*2"}, "个")
+        exact = directory("PLASTIC", "PLASTIC", name, {"specification": "22*1.0mm"}, "个")
+        result = self.tool("search_catalog", {"text": name, "specification": "Φ22×1"})["items"]
+        self.assertEqual([x["id"] for x in result], [v["material_catalog_id"] for v in (exact, same, other)])
+        self.assertEqual([x["spec_match"]["status"] for x in result], ["equivalent", "mismatch", "equivalent"])
+        self.assertTrue(result[1]["spec_match"]["reason"])
+        by_size = self.tool("search_catalog", {"text": "22x1", "category": "PLASTIC"})
+        self.assertTrue({exact["material_catalog_id"], other["material_catalog_id"]} <= {v["id"] for v in by_size["items"]})
+        for value in ("  ", "0" * 501, 22, None):
+            self.tool("search_catalog", {"text": name, "specification": value}, error=400)
+        self.tool("search_catalog", {"text": name, "alias_file": "foo"}, error=400)
+
+    def test_catalog_rejects_malformed_server_index_without_revealing_its_path(self):
+        with NamedTemporaryFile(mode="w", encoding="utf-8") as index:
+            json.dump({"version": 1, "entries": [{"alias": "示例", "catalog_id": "bad"}]}, index)
+            index.flush()
+            with patch.dict(os.environ, BOM_IMPORT_ALIAS_FILE=index.name):
+                failure = self.tool("search_catalog", {"text": "示例"}, error=400)
+                self.assertNotIn(index.name, json.dumps(failure))
 
     def test_save_draft_readback_replay_and_detect_line_drift(self):
         args = self.checked()

@@ -359,6 +359,20 @@ class ImportDraftTests(DraftFixtures, APITestCase):
         self.assertGreater(Decimal(known.weight_grams), 0)
         self.assertNotIn("hardware_weight_mode", BomLine.objects.get(source_row_number=9).raw_values)
 
+    def test_selected_plastic_washer_can_be_saved_without_metal_weight(self):
+        washer = dict(self.item, category="塑料件类", source_text="测试塑料垫片 小号 PE",
+                      specification="小号", **directory(
+                          "PLASTIC", "PLASTIC", "测试塑料垫片", {"specification": "小号", "material": "PE"}, "个"))
+        payload = self.build(washer)
+        self.assertEqual(self.preview["plan"]["questions"], [])
+        self.assertEqual(self.preview["checks"]["questions"], [])
+        self.assertNotIn("hardware_weight", self.preview["plan"]["lines"][0])
+        self.save(payload)
+        line = BomLine.objects.get(source_row_number=8)
+        self.assertEqual(str(line.material_catalog_id), washer["material_catalog_id"])
+        self.assertNotIn("hardware_weight_mode", line.raw_values)
+        self.assertNotIn("hardware_weight_snapshot", line.raw_values)
+
     def test_fabric_conversion_cut_links_and_component_ratios(self):
         fabric = {"sheet": "布面", "cell": "D10", "source_text": "网布面料", "category": "面料类", "unit": "码",
                   "supply": "自购", "quantity": {"per_unit": 2, "purchase_total": 20}, "purchase_cell": "M10",

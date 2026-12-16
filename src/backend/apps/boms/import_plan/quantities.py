@@ -114,8 +114,29 @@ def usage_totals(quantity, scope, ask):
     return dict.fromkeys(scope)
 
 
+_NONMETAL = re.compile(
+    r"塑料|塑胶|尼龙|橡胶|硅胶|聚乙烯|聚丙烯|聚甲醛|聚氯乙烯|"
+    r"(?<![A-Z0-9])(?:PE|HDPE|LDPE|PP|POM|PVC|ABS|PA|PA6|PA66|NYLON|PTFE)(?![A-Z0-9])", re.I,
+)
+
+
+def uses_hardware_weight(row):
+    """原表可能将材质与尺寸写在同一格，分区或材质不适用时不推算五金单重。"""
+    if row["category"] not in ("五金件", "HARDWARE"):
+        return False
+    selected = row.get("material_selection", {}).get("attributes", {}).get("material", "")
+    material = row.get("material", "") or selected
+    if not material:
+        material = f"{row['name']} {row.get('specification', '')}"
+    return not (_NONMETAL.search(material) or _NONMETAL.search(selected))
+
+
 def hardware_weight(row, ask):
     params = row.get("hardware_weight_input")
+    if not uses_hardware_weight(row):
+        if params is not None:
+            ask("WEIGHT_INPUT", "五金单重参数与用料分区或材质不符，请核对。")
+        return None
     name = row["name"]
     if params is None:
         if "铆钉" in name and re.search(r"GB/?T?\s*873(?!\d)", name + " " + row["specification"], re.I):

@@ -42,3 +42,34 @@ class ImportBasisDraftTests(DraftFixtures, APITestCase):
                                  (6, 10, choice))
                 self.assertEqual((Decimal(comparison["source_meters"]), Decimal(comparison["erp_meters"])),
                                  (Decimal("12.60"), Decimal("21.00")))
+
+    def test_cut_per_part_multiplies_pieces_but_not_fabric_purchase(self):
+        fabric = {"sheet": "布面", "cell": "D10", "source_text": "网布面料", "category": "面料类", "unit": "米",
+                  "supply": "自购", "quantity": {"per_unit": "0.3", "purchase_total": 3}, "purchase_cell": "N10",
+                  **directory("FABRIC", "AUXILIARY_GENERAL", "网布", {"specification": "标准网"}, "米")}
+        part = {"sheet": "布面", "cell": "B11", "source_text": "扶手", "category": "裁剪明细", "unit": "个",
+                "role": "SEWN_PART", "quantity": {"per_unit": 2}, "name": "扶手", "pending_new": True}
+        cut = {"sheet": "布面", "cell": "D12", "source_text": "扶手内片 18×10cm", "cut_cell": "G12",
+               "specification": "18×10cm",
+               "role": "CUT_PIECE", "unit": "片", "category": "裁剪明细", "quantity": {"per_unit": 2},
+               "links": {"parent_part_row": 11, "fabric_source_row": 10},
+               **directory("FABRIC_SEMI", "FABRIC_SEMI", "扶手内片", {}, "片")}
+        self.assert_needs_answer("CUT_BASIS", cut, part, fabric)
+        cut["cut_basis"] = "PER_PART"
+        payload = self.build(cut, part, fabric)
+        usage, = (line for line in self.preview["plan"]["lines"] if line["role"] == "CUT_PIECE")
+        self.assertEqual((usage["per_unit"], usage["net_total"]), ("4", "40"))
+        saved = self.save(payload).data["data"]
+        self.assertEqual(saved["readback_diff"], {"matched": True, "checked_boms": 1,
+                                                 "checked_lines": 3, "differences": []})
+        piece = BomLine.objects.get(component_kind="CUT_PIECE")
+        self.assertEqual((piece.parent_part.parts_per_product, piece.pieces_per_part, piece.total_consumption),
+                         (2, 2, "40"))
+        origin = piece.raw_values["import_plan"]
+        self.assertEqual((origin["cut_basis"], origin["cut_cell"], origin["quantity"]["per_unit"]),
+                         ("PER_PART", "G12", "2"))
+        self.assertEqual(piece.parent_part.source_row_number, 11)
+        self.assertEqual(piece.fabric_source_line.source_row_number, 10)
+        self.assertEqual(Decimal(piece.fabric_source_line.total_purchase_quantity), Decimal("3"))
+        self.assertFalse(piece.purchase_required)
+        self.assertFalse(piece.parent_part.purchase_required)

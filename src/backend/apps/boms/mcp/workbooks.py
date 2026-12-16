@@ -266,6 +266,8 @@ def verify_sources(book, data):
         texts = [str(cell[k]).strip() for k in ("text", "formula") if cell.get(k) is not None]
         if not any(t and t in row["source_text"] for t in texts):
             raise ValidationError({"rows": f"第 {i + 1} 项的原文未包含所引单元格的文字或公式。"})
+        if row.get("cut_cell"):
+            _verify_number(cells, row, row["cut_cell"], row["quantity"]["per_unit"], "裁片量")
         if "pipe" in row and row["supply"] == "自购":
             count = row["quantity"]["purchase_total"]
             if count and not row.get("purchase_cell"):

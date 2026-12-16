@@ -38,6 +38,10 @@ def submit_extraction(request, args):
     task_context(request, params["production_task_id"], data)
     book = retrieve(request.employee, "workbook", args["workbook_id"])
     verify_sources(book, data)
+    # 来自工作簿的裁片未声明口径时必须核实。非工作簿接口仍接受已归一的每件用量。
+    extraction = body["extraction"]
+    rows = [{"cut_basis": "UNKNOWN", **r} if r.get("role") == "CUT_PIECE" else r for r in extraction["rows"]]
+    body["extraction"] = {**extraction, "rows": rows}
     entry = {"body": body, "sha256": book["sha256"]}
     return {"extraction_id": store(request.employee, "extraction", entry), "sha256": entry["sha256"],
             "rows": len(data["rows"]), "products": len(data["products"])}

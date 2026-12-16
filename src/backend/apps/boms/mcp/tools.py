@@ -93,7 +93,9 @@ def definitions():
                          "confirmed_bom_count 为可见的已确认 BOM 使用份数。提供 category、specification 和 unit 后，"
                          "只有 decision=auto 才可采用 auto_selected_id，仍需核实原格和属性。不可按排名自动选档。"
                          "其余展示 top3 给经办人选，不足三项照实展示。alias_hints 只供再次搜索。", search),
-        (submit_extraction, "提交结构化原表，校验每行原文和格址。只收当前员工的工作簿和任务。", submit),
+        (submit_extraction, "提交结构化原表，校验每行原文和格址。只收当前员工的工作簿和任务。"
+                            "裁片原量填 quantity.per_unit 并标 cut_cell。每成品用 PER_PRODUCT，每部位用 PER_PART，"
+                            "不明确填 UNKNOWN 等待经办人答复，勿预乘部位数。", submit),
         (build_import_plan, "计算逐款制造明细和整批采购，不建单。按两个 next_offset 读取完整结果，并列展示 bar_comparison 的两种支数、米数。差异须由经办人选择 pipe.bar_choice 后重新提交。", plans),
         (check_import_plan, "检查指定计划。按 next_offset 取完逐项结论，引用全计划的 report。draft_blockers 非空时不可保存。", checks),
         (save_bom_draft, "仅在经办人同意保存后提交检查编号和唯一键。重试沿用原键，创建待确认版本后必须再调 readback_diff。", save),

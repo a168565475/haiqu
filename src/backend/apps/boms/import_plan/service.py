@@ -6,6 +6,7 @@ from decimal import Decimal, localcontext
 from ..import_quantity_policy import carton, carton_rate, packing_size, unit_only
 from ..purchase_usage import USAGE_SECTIONS, non_purchase, usage_from_purchase
 from ..pipe_purchase_identity import pipe_purchase_identity
+from .cut_basis import cut_usage, part_index
 from .pipes import finish_pipes
 from .quantities import applicable_products, convert, hardware_weight, product_context, text, usage_totals
 from .serializers import ImportPlanSerializer
@@ -13,8 +14,9 @@ from .serializers import ImportPlanSerializer
 
 def question_for(questions, index, row):
     def ask(code, message):
+        cell = row.get("cut_cell", row["cell"]) if code == "CUT_BASIS" else row["cell"]
         questions.append({"code": code, "message": message, "source_index": index,
-                          "sheet": row["sheet"], "cell": row["cell"]})
+                          "sheet": row["sheet"], "cell": cell})
     return ask
 
 
@@ -68,6 +70,7 @@ def build_validated_plan(data, originals, catalogs=None, live_products=None, cat
 def _build(data, originals, catalogs, live_products, catalog_units):
     questions, lines, groups = [], [], {}
     products = product_context(data, questions)
+    parts = part_index(data["rows"], products)
     seen = defaultdict(set)
     blocked = set()
     for index, row in enumerate(data["rows"]):
@@ -143,10 +146,15 @@ def _build(data, originals, catalogs, live_products, catalog_units):
                 blocked.add(key)
             else:
                 quantities = {**quantities, "per_unit": inferred}
-        totals = dict.fromkeys(scope) if reason else usage_totals(quantities, scope, ask)
-        per = quantities["per_unit"]
+        # 旧结构化接口已按成品填写，原表入口会显式标记片数口径或待核。
+        if row["role"] == "CUT_PIECE" and ("cut_basis" in row or "cut_cell" in row):
+            rates, totals, cut_details = cut_usage(row, scope, parts, ask)
+        else:
+            rates, cut_details = dict.fromkeys(scope, quantities["per_unit"]), {}
+            totals = dict.fromkeys(scope) if reason else usage_totals(quantities, scope, ask)
         weight = hardware_weight(row, ask) if material and "pipe" not in row else None
         for product_id, count in scope.items():
+            per = rates[product_id]
             total = totals[product_id]
             line = {"source_index": index, "product_id": product_id, "order_quantity": count,
                     "sheet": row["sheet"], "cell": row["cell"], "source_row": row["source_row"],
@@ -154,6 +162,8 @@ def _build(data, originals, catalogs, live_products, catalog_units):
                     "unit": unit, "per_unit": text(per), "net_total": None if per_only else text(total),
                     "batch_usage": None if per_only else batch_usage(products[product_id], count, per, total),
                     "purchase_required": required, "conversions": formulas}
+            if product_id in cut_details:
+                line.update(cut_details[product_id])
             if size:
                 line["units_per_box"] = size
             if inferred is not None:

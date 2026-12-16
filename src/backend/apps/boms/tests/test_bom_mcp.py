@@ -172,6 +172,34 @@ class BomMcpTests(DraftFixtures, APITestCase):
                 self.assertFalse(checks["draft_blockers"])
                 self.assertEqual(plan["purchases"]["items"][0]["bar_count"], 25)
 
+    def test_cut_basis_cannot_be_inferred_by_omitting_the_source_cell(self):
+        stream = BytesIO()
+        wb = Workbook()
+        sheet = wb.active
+        sheet.title = "用料"
+        sheet["B11"], sheet["D12"], sheet["G12"] = "扶手", "扶手内片", 2
+        wb.save(stream)
+        book = self.tool("read_workbook", {"filename": "裁片.xlsx",
+                                         "content_base64": base64.b64encode(stream.getvalue()).decode()})
+        part = {"sheet": "用料", "cell": "B11", "source_text": "扶手", "name": "扶手", "category": "裁剪明细",
+                "role": "SEWN_PART", "unit": "个", "quantity": {"per_unit": 2}, "pending_new": True}
+        cut = {"sheet": "用料", "cell": "D12", "source_text": "扶手内片", "name": "扶手内片", "category": "裁剪明细",
+               "role": "CUT_PIECE", "unit": "片", "quantity": {"per_unit": 2}, "pending_new": True,
+               "links": {"parent_part_row": 11}}
+        args = {"workbook_id": book["workbook_id"], **self.payload(part, cut)}
+        item = args["extraction"]["rows"][1]
+        handle = self.tool("submit_extraction", args)["extraction_id"]
+        plan = self.tool("build_import_plan", {"extraction_id": handle})
+        self.assertIn("CUT_BASIS", {q["code"] for q in plan["questions"]})
+        item.update(cut_cell="G12", cut_basis="PER_PART")
+        item["quantity"]["per_unit"] = 4
+        self.tool("submit_extraction", args, error=400)
+        item["quantity"]["per_unit"] = 2
+        handle = self.tool("submit_extraction", args)["extraction_id"]
+        plan = self.tool("build_import_plan", {"extraction_id": handle})
+        line = plan["lines"]["items"][1]
+        self.assertEqual((line["cut_cell"], line["cut_basis"], line["net_total"]), ("G12", "PER_PART", "40"))
+
     def test_report_preview_and_two_products_after_cache_expiry(self):
         self.products.append(self.new_product(2, 12))
         key = self.submit(quantity={"per_unit": 2, "net_total": 44, "purchase_total": 47})

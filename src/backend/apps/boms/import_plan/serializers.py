@@ -112,6 +112,10 @@ class ExtractionRowSerializer(StrictSerializer):
     quantity = QuantitySerializer()
     has_net = serializers.BooleanField(default=False, help_text="原表另列净耗，不能套用采购量。")
     has_loss = serializers.BooleanField(default=False, help_text="原表另列损耗，不能套用采购量。")
+    cut_cell = serializers.CharField(validators=[cell_address], required=False,
+                                     help_text="本行裁片量原格，quantity.per_unit 保留原格片数。")
+    cut_basis = serializers.ChoiceField(("PER_PRODUCT", "PER_PART", "UNKNOWN"), required=False,
+                                       help_text="每件成品用 PER_PRODUCT，每个部位用 PER_PART，未明确用 UNKNOWN。")
     purchase_cell = serializers.CharField(validators=[cell_address], required=False)
     scope = serializers.ChoiceField(("ALL", "UNKNOWN"), required=False)
     applies_to = serializers.ListField(child=serializers.CharField(), allow_empty=False, required=False)
@@ -124,6 +128,12 @@ class ExtractionRowSerializer(StrictSerializer):
         number = int(re.search(r"\d+", attrs["cell"])[0])
         if attrs.setdefault("source_row", number) != number:
             raise serializers.ValidationError({"source_row": "原行号和格址不一致。"})
+        if "cut_cell" in attrs or "cut_basis" in attrs:
+            if (attrs["role"] != "CUT_PIECE" or attrs.get("target_unit", attrs["unit"]) != attrs["unit"]
+                    or "pipe" in attrs or "hardware_weight_input" in attrs):
+                raise serializers.ValidationError({"cut_basis": "裁片口径仅适用于原单位的裁片行。"})
+            if "cut_cell" in attrs and int(re.search(r"\d+", attrs["cut_cell"])[0]) != number:
+                raise serializers.ValidationError({"cut_cell": "裁片量须与裁片名称在同一原行。"})
         if "scope" in attrs and "applies_to" in attrs:
             raise serializers.ValidationError("请只指定整单范围或适用款色之一。")
         ids = attrs.get("applies_to", [])

@@ -4,6 +4,14 @@ import { notificationRoute } from './notificationTarget'
 const id = '12345678-1234-1234-1234-123456789abc'
 const target = { object_id: id, target_key: 'bom-detail', route_name: 'bom-preview', params: { bomId: id } }
 describe('通知命名路由白名单', () => {
+  it('客户回信只允许打开收到的邮件列表', () => {
+    const reply = { ...target, target_key: 'outreach-inbound', route_name: 'outreach-inbound', params: {} }
+    const code = 'OUTREACH_CUSTOMER_REPLIED'
+    expect(notificationRoute(code, reply)).toEqual({ name: 'outreach-inbound', params: {} })
+    expect(() => notificationRoute(code, { ...reply, route_name: 'outreach-search' })).toThrow()
+    expect(() => notificationRoute(code, { ...reply, params: { id } })).toThrow()
+    expect(() => notificationRoute(code, { ...reply, query: { redirect: '/settings' } })).toThrow()
+  })
   it.each(['PURCHASE_TRACKING_RISK', 'PURCHASE_TRACKING_DIGEST'])('采购跟踪事件 %s 支持单行定位、历史和汇总入口', code => {
     const tracking = { ...target, target_key: 'purchase-tracking', route_name: 'purchase-tracking', params: {} }
     for (const tab of ['arrival', 'coverage']) {

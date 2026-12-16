@@ -137,7 +137,7 @@ function validateForm(): boolean {
   if (names.some(name => !allowed.has(name))) { operationError.value = '模板包含当前事件不允许的变量。'; return false }
   if ((selected.value?.required_variables || []).some(name => !names.includes(name))) { operationError.value = `模板必须包含：${requiredHint.value}。`; return false }
   if (new Set(form.recipient_role_codes).size !== form.recipient_role_codes.length) { operationError.value = '接收角色不可重复。'; return false }
-  if (!form.recipient_role_codes.length && form.enabled) { operationError.value = '启用规则必须至少选择一个接收角色。'; return false }
+  if (form.recipient_scope !== 'INBOUND_OWNER' && !form.recipient_role_codes.length && form.enabled) { operationError.value = '启用规则必须至少选择一个接收角色。'; return false }
   if (!selected.value?.supported_scopes.includes(form.recipient_scope)) { operationError.value = '当前事件不支持所选接收范围。'; return false }
   return true
 }
@@ -235,7 +235,10 @@ async function checkAttempt(): Promise<void> {
 }
 
 function scopeLabel(rule: NotificationRule): string { return rule.scope_labels[rule.recipient_scope] || rule.recipient_scope }
-function roleNames(rule: NotificationRule): string { return rule.recipient_role_codes.map(code => roleLabel.value.get(code) || code).join('、') || '未配置' }
+function roleNames(rule: NotificationRule): string {
+  if (rule.recipient_scope === 'INBOUND_OWNER') return '按回信负责人'
+  return rule.recipient_role_codes.map(code => roleLabel.value.get(code) || code).join('、') || '未配置'
+}
 function closeDialog(done?: () => void): void { if (!busy.value) { clearEditor(); done?.() } }
 
 function canClose(): boolean {
@@ -301,7 +304,8 @@ onBeforeUnmount(() => { disposed = true; clearPage() })
             <label for="notification-name">模板名称<ElInput id="notification-name" :disabled="busy" v-model="form.name" maxlength="100" /></label>
             <label for="notification-title">标题<ElInput id="notification-title" :disabled="busy" v-model="form.title_template" maxlength="200" /></label>
             <label for="notification-body">正文<ElInput id="notification-body" :disabled="busy" v-model="form.body_template" type="textarea" :rows="6" maxlength="8192" /></label>
-            <label for="notification-roles">接收角色<ElSelect id="notification-roles" :disabled="busy" v-model="form.recipient_role_codes" multiple collapse-tags collapse-tags-tooltip placeholder="选择角色"><ElOption v-for="role in availableRoles" :key="role.role_code" :label="role.display_name" :value="role.role_code" /></ElSelect></label>
+            <p v-if="selected.recipient_scope === 'INBOUND_OWNER'">仅通知有查看权限的负责业务员，主管和超级管理员不接收。</p>
+            <label v-else for="notification-roles">接收角色<ElSelect id="notification-roles" :disabled="busy" v-model="form.recipient_role_codes" multiple collapse-tags collapse-tags-tooltip placeholder="选择角色"><ElOption v-for="role in availableRoles" :key="role.role_code" :label="role.display_name" :value="role.role_code" /></ElSelect></label>
             <label for="notification-scope">接收范围<ElSelect id="notification-scope" :disabled="busy" v-model="form.recipient_scope"><ElOption v-for="scope in selected.supported_scopes" :key="scope" :label="selected.scope_labels[scope] || scope" :value="scope" /></ElSelect></label>
             <label class="switch-line"><span>启用规则</span><ElSwitch v-model="form.enabled" :disabled="busy" aria-label="启用规则" /></label>
             <p v-if="operationError" class="error" role="alert">{{ operationError }}</p>

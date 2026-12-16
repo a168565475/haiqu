@@ -5,6 +5,11 @@ import { groupNotificationRules } from './notificationMenuGroups'
 const rule = (event_code: string) => ({ event_code }) as NotificationRule
 
 describe('通知规则按业务菜单分组', () => {
+  it('客户回信归入获客', () => {
+    const reply = rule('OUTREACH_CUSTOMER_REPLIED')
+    expect(groupNotificationRules([reply])).toEqual([{ key: 'outreach-management', label: '获客', rules: [reply] }])
+  })
+
   it('待外发通知归仓库，损耗和少回通知仍归车间且不遗漏重复规则', () => {
     const rules = [
       rule('OUTSOURCING_ORDER_CREATED'), rule('TUBE_OUTSOURCING_ORDER_CREATED'),

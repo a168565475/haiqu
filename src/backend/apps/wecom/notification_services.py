@@ -18,6 +18,7 @@ from apps.core.audit import write_audit_log
 from apps.core.auth import active_employee_for
 from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
 from .client import WeComClient, WeComError, WeComSendUncertain
+from . import outreach_notifications as replies
 from .message_serializers import validate_plain_text
 from .models import NotificationDelivery, NotificationEvent, NotificationRecipient, NotificationRule, WeComBinding, WeComConfig
 from .notification_access import EVENT_OBJECT_PERMISSIONS, UNAVAILABLE_EVENT_OBJECTS, event_object_accessible, plan_workshop_ids
@@ -61,6 +62,15 @@ def _render(text, allowed, context, *, format_times=True):
     return render_notification_template(text, context, format_times=format_times)
 
 
+def _render_event(event, title, body, context):
+    allowed = event["allowed_variables"]
+    body = current_body_template(event["event_code"], body)
+    if event["event_code"] == replies.EVENT_CODE:
+        title = replies.without_missing_ai_fields(title, context)
+        body = replies.without_missing_ai_fields(body, context)
+    return _render(title, allowed, context), _render(body, allowed, context)
+
+
 def _validate_rule(event, data):
     if event['event_code'] in {'PURCHASE_TRACKING_RISK', 'PURCHASE_TRACKING_DIGEST'}:
         if VARIABLE.findall(data['title_template']) or 'reason_summary' not in VARIABLE.findall(data['body_template']):
@@ -75,7 +85,9 @@ def _validate_rule(event, data):
         raise ValidationError({"recipient_role_codes": "接收角色不可重复。"})
     if RoleProfile.objects.filter(role_code__in=codes, archived_at__isnull=True).count() != len(codes):
         raise ValidationError({"recipient_role_codes": "包含不存在或已停用角色。"})
-    if data["enabled"] and not codes:
+    if event["event_code"] == replies.EVENT_CODE and codes:
+        raise ValidationError({"recipient_role_codes": "客户回信只通知负责业务员，不能选择角色。"})
+    if data["enabled"] and not codes and event["event_code"] != replies.EVENT_CODE:
         raise ValidationError({"recipient_role_codes": "启用规则必须至少选择一个接收角色。"})
     if data["enabled"] and event["event_code"] == "SUPPLIER_PURCHASE_SHEET_PUBLISHED":
         raise ValidationError({"enabled": "供应商采购表发布已确定不通知，不能启用。"})
@@ -126,8 +138,7 @@ def preview_rule(event_code, data, variables):
     if set(variables) - set(event["allowed_variables"]):
         raise ValidationError({"variables": "示例变量不在该事件允许清单中。"})
     variables = _validated_context(event, variables)
-    title = _render(data["title_template"], event["allowed_variables"], variables)
-    body = _render(current_body_template(event_code, data["body_template"]), event["allowed_variables"], variables)
+    title, body = _render_event(event, data["title_template"], data["body_template"], variables)
     if len(title) > 200 or len(f"{title}\n\n{body}".encode()) > 2048:
         raise ValidationError({"template": "完整企业微信消息不能超过2048个UTF-8字节。"})
     return {"event_code": event_code, "title": title, "body": body,
@@ -143,6 +154,16 @@ def _eligible_employees(event, rule, context, object_id, *, employee_id=None):
     policy_facts = None
     event_code = event['event_code']
     role_codes = rule.recipient_role_codes
+    if event_code == replies.EVENT_CODE:
+        owner_id = context.get("owner_employee_id")
+        if rule.recipient_scope != replies.OWNER_SCOPE or role_codes or not owner_id:
+            return []
+        if employee_id is not None and str(employee_id) != str(owner_id):
+            return []
+        owner = Employee.objects.select_related("user").filter(pk=owner_id, user__is_active=True).first()
+        if owner is None or not event_object_accessible(event_code, object_id, owner.user):
+            return []
+        return [{"employee": owner, "roles": []}]
     if rule.recipient_scope == POLICY_SCOPE:
         if not enabled():
             return []
@@ -226,6 +247,8 @@ def _validated_context(event, context):
     if not isinstance(context, dict):
         raise ValidationError({"context": "业务事件上下文必须是对象。"})
     allowed = set(event["allowed_variables"]) | {"submitter_id", "workshop_id", "actor_employee_id", "actor_role_codes", "audit_id"}
+    if event["event_code"] == replies.EVENT_CODE:
+        allowed.add("owner_employee_id")
     if event["event_code"] in TASK_BOM_EVENTS:
         allowed.add("bom_versions")
     if set(context) - allowed:
@@ -268,6 +291,10 @@ def register_business_event(*, event_code, idempotency_key, object_type, object_
     except (TypeError, ValueError):
         raise ValidationError("事件必须引用真实业务对象UUID。") from None
     context = dict(context or {})
+    if event_code == replies.EVENT_CODE and (
+        object_type != replies.OBJECT_TYPE or key != f"outreach-reply:{object_id}" or not context.get("owner_employee_id")
+    ):
+        raise ValidationError("客户回信必须使用原回信编号和负责业务员。")
     from .notification_role_policy import enabled as confirmed_policy_enabled
     if confirmed_policy_enabled() and actor_employee is not None:
         from .notification_objects import active_role_codes
@@ -283,6 +310,10 @@ def register_business_event(*, event_code, idempotency_key, object_type, object_
     _lock_key("notification-event:" + key)
     existing = NotificationEvent.objects.filter(idempotency_key=key).first()
     if existing:
+        # AI 重新判断时意向、摘要可能改变。锁内保留首次登记的快照，不重发或转发。
+        if (event_code == existing.event_code == replies.EVENT_CODE and
+                existing.object_type == object_type and existing.object_id == object_id):
+            return existing
         if existing.context.get("_request_hash") != request_hash:
             # 开启新策略不重发已有历史动作；仅补入操作者元数据不改变既有业务事实。
             legacy_context = {k: v for k, v in context.items() if k not in {'actor_employee_id', 'actor_role_codes'}}
@@ -328,8 +359,7 @@ def register_business_event(*, event_code, idempotency_key, object_type, object_
     elif event_code in UNAVAILABLE_EVENT_OBJECTS:
         status = "NOT_READY"
     else:
-        title = _render(rule.title_template, event["allowed_variables"], context)
-        body = _render(current_body_template(event_code, rule.body_template), event["allowed_variables"], context)
+        title, body = _render_event(event, rule.title_template, rule.body_template, context)
         if len(title) > 200 or len(f"{title}\n\n{body}".encode()) > 2048:
             raise ValidationError("渲染后的完整消息超出标题或企业微信2048字节限制。")
         recipients = _eligible_employees(event, rule, context, object_id)

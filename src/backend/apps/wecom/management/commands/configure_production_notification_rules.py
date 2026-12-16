@@ -22,10 +22,20 @@ DISABLED_REASONS = {
 }
 
 
-def notification_plan():
+def _events(event_code=None):
+    events = all_events()
+    if event_code is None:
+        return events
+    selected = [event for event in events if event['event_code'] == event_code]
+    if not selected:
+        raise CommandError('事件未登记或未开放，未写入。')
+    return selected
+
+
+def notification_plan(event_code=None):
     saved = {row.event_code: row for row in NotificationRule.objects.order_by('event_code')}
     rows = []
-    for event in all_events():
+    for event in _events(event_code):
         code = event['event_code']
         before = rule_payload(saved[code]) if code in saved else None
         default = default_rule_payload(event) if before is None else None
@@ -56,6 +66,7 @@ class Command(BaseCommand):
     help = '只读预览生产通知首次配置；显式apply经原配置服务和审计保存，不分配员工、不创建事件、不发送消息。'
 
     def add_arguments(self, parser):
+        parser.add_argument('--event-code', help='只预览或首次创建指定事件的规则，保留已有规则。')
         parser.add_argument('--apply', action='store_true')
         parser.add_argument('--database-name')
         parser.add_argument('--expected-digest')
@@ -63,19 +74,20 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        event_code = options['event_code']
         if not options['apply']:
             with connection.cursor() as cursor:
                 cursor.execute('SET TRANSACTION READ ONLY')
-            self.stdout.write(json.dumps(notification_plan(), ensure_ascii=False, default=str))
+            self.stdout.write(json.dumps(notification_plan(event_code), ensure_ascii=False, default=str))
             return
         if options['database_name'] != connection.settings_dict['NAME']:
             raise CommandError('须明确指定当前目标数据库完整名称；没有写入。')
         user = get_user_model().objects.filter(username=options['actor_username'], is_active=True).first()
         if user is None or not can_manage(user, 'access_control.manage_notifications'):
             raise CommandError('操作者须为有效员工并具备业务通知规则管理权限；没有写入。')
-        for event in sorted(all_events(), key=lambda item: item['event_code']):
+        for event in sorted(_events(event_code), key=lambda item: item['event_code']):
             _lock_key('notification-rule:' + event['event_code'])
-        plan = notification_plan()
+        plan = notification_plan(event_code)
         if options['expected_digest'] != plan['digest']:
             raise CommandError('预览已变化，请重新审阅最新差异；没有写入。')
         request = SimpleNamespace(user=user, META={'HTTP_USER_AGENT': 'configure_production_notification_rules'},
@@ -83,6 +95,6 @@ class Command(BaseCommand):
         for row in plan['rules']:
             if row['change'] == 'CREATE':
                 update_rule(request, row['event_code'], row['after'])
-        result = notification_plan()
+        result = notification_plan(event_code)
         result.update(applied=True, before_digest=plan['digest'], created_count=plan['create_count'])
         self.stdout.write(json.dumps(result, ensure_ascii=False, default=str))

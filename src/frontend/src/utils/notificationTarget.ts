@@ -3,6 +3,7 @@ import type { NotificationTarget } from '@/types/notifications'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // 和后端固定事件登记表对应；target_key 是语义标识，不能当作路由名。
 const routes: Record<string, [string, string?]> = {
+  OUTREACH_CUSTOMER_REPLIED: ['outreach-inbound'],
   PRODUCTION_TASK_CONFIRMED: ['production-task-detail', 'taskId'],
   BOM_CONFIRMED: ['bom-preview', 'bomId'],
   PRODUCTION_TASK_BOMS_CONFIRMED: ['boms'],

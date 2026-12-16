@@ -8,9 +8,11 @@ from copy import deepcopy
 import re
 
 from .notification_access import EVENT_OBJECT_PERMISSIONS, UNAVAILABLE_EVENT_OBJECTS
+from . import outreach_notifications as replies
 
 
 RECIPIENT_SCOPES = {
+    replies.OWNER_SCOPE: "仅回信负责业务员",
     "ROLE_MEMBERS": "所选角色的合法成员",
     "WORKSHOP": "对应车间的合法成员",
     "SUBMITTER": "仅本单申请人/提交人",
@@ -20,6 +22,13 @@ RECIPIENT_SCOPES = {
 VARIABLE = re.compile(r"\{\{\s*([a-z][a-z0-9_]*)\s*\}\}")
 
 VARIABLE_DEFINITIONS = {
+    "company_name": ("公司名称", "示例客户"),
+    "contact_name": ("联系人", "Alex"),
+    "contact_email": ("邮箱", "alex@example.com"),
+    "subject": ("主题", "Re: Camping chair"),
+    "received_at": ("收到时间", "2026-12-16 14:30"),
+    "intent": ("意向（如有）", "询价"),
+    "summary_zh": ("中文摘要（如有）", "客户希望了解报价。"),
     "document_no": ("单据编号", "示例单号"),
     "product_name": ("产品名称", "示例产品"),
     "quantity": ("数量", "1"),
@@ -45,6 +54,10 @@ VARIABLE_DEFINITIONS = {
 
 
 MULTILINE_DEFAULT_BODIES = {
+    replies.EVENT_CODE: (
+        "联系人：{{contact_name}}\n邮箱：{{contact_email}}\n主题：{{subject}}\n收到时间：{{received_at}}"
+        "\n意向：{{intent}}\n中文摘要：{{summary_zh}}"
+    ),
     "PRODUCTION_TASK_CONFIRMED": "任务单号：{{document_no}}\n确认人：{{operator}}\n确认时间：{{occurred_at}}",
     "BOM_CONFIRMED": "BOM编号：{{document_no}}\n产品名称：{{product_name}}\nBOM版本：{{object_version}}\n确认人：{{operator}}\n确认时间：{{occurred_at}}",
     "PRODUCTION_TASK_BOMS_CONFIRMED": "任务单号：{{document_no}}\n产品项数：{{product_count}}\n操作人：{{operator}}\n完成时间：{{occurred_at}}\n确认范围：产品明细最新BOM已全部确认",
@@ -117,6 +130,14 @@ def _event(name, title, body, roles, scopes, required_permission, target_key, *,
 
 
 EVENTS = {
+    replies.EVENT_CODE: {
+        **_event(
+            replies.EVENT_CODE, "客户回信：{{company_name}}", MULTILINE_DEFAULT_BODIES[replies.EVENT_CODE],
+            [], [replies.OWNER_SCOPE], "outreach.view_inboundlink", "outreach-inbound",
+            variables=("company_name", "contact_name", "contact_email", "subject", "received_at", "intent", "summary_zh"),
+        ),
+        "display_name": "客户回信",
+    },
     "PRODUCTION_TASK_CONFIRMED": _event(
         "PRODUCTION_TASK_CONFIRMED", "生产任务确认", "生产任务 {{document_no}} 已由 {{operator}} 于 {{occurred_at}} 确认。",
         ["TECHNICAL"], ["ROLE_MEMBERS"], "production_tasks.view_productiontask", "production-task-detail",
@@ -355,6 +376,7 @@ def target_for(event_code, object_id):
     if not object_id or event_code in UNAVAILABLE_EVENT_OBJECTS or event_code == "WORK_REPORT_DELETED":
         return None
     routes = {
+        replies.EVENT_CODE: ("outreach-inbound", None),
         "PRODUCTION_TASK_CONFIRMED": ("production-task-detail", "taskId"),
         "BOM_CONFIRMED": ("bom-preview", "bomId"),
         "PRODUCTION_TASK_BOMS_CONFIRMED": ("boms", None),

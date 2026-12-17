@@ -6,11 +6,37 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
 from ..workbook_color_plan import build_color_plan
 from ..workbook_import import BomWorkbookError
-from .test_workbook_color_drafts import workbook_bytes
+
+
+def workbook_bytes(*, quantity=20):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "用料"
+    for cell, value in {
+        "A2": "产品编号", "C2": "DEMO01", "A3": "产品名称", "C3": "示例成品",
+        "A4": "产品规格", "C4": "60×80", "E4": "生产单号", "H4": "HT29991",
+        "A5": "产品数量", "C5": quantity, "A6": "所有材料按生产单要求采购",
+        "A8": "配件清单", "A9": "序号", "B9": "类别", "D9": "配件名称", "E9": "规格",
+        "I9": "单耗", "J9": "订单量", "K9": "单位",
+        "A10": 1, "B10": "五金件", "D10": "连接块", "E10": "小号", "I10": 2, "J10": quantity, "K10": "个",
+    }.items():
+        sheet[cell] = value
+    for start, color in [(12, "红色"), (16, "蓝色")]:
+        sheet[f"A{start}"] = color + "面辅料清单"
+        for col, label in {"A": "序号", "B": "配件名称", "D": "裁片名称", "G": "裁片量", "H": "原材料",
+                           "K": "单位", "L": "单采购量", "M": "订单量", "N": "总采购量"}.items():
+            sheet[f"{col}{start+1}"] = label
+        for col, value in {"A": 1, "B": "椅面", "D": f"{color}椅面大片", "G": 1,
+                           "H": f"{color}300D牛津布/1.5M门幅", "K": "米", "L": 0.5, "M": 10, "N": 5}.items():
+            sheet[f"{col}{start+2}"] = value
+    stream = BytesIO()
+    book.save(stream)
+    book.close()
+    return stream.getvalue()
 
 
 class ColorMatchingTests(SimpleTestCase):

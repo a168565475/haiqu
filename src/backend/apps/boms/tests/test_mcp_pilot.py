@@ -69,11 +69,9 @@ class McpPilotTests(DraftFixtures, APITestCase):
     def test_session_import_actions_are_not_a_bypass_and_revoke_is_still_available(self):
         self.authorize()
         self.policy.allowed_employees.clear()
-        for action in ("import-plans/build", "import-plans/check", "import-plans/save-draft",
-                       "preview-import", "color-drafts"):
+        for action in ("import-plans/build", "import-plans/check", "import-plans/save-draft"):
             with self.subTest(action=action):
-                r = self.browser.post("/api/v1/boms/" + action + "/", {},
-                                      format="json" if action.startswith("import-plans/") else "multipart")
+                r = self.browser.post("/api/v1/boms/" + action + "/", {}, format="json")
                 self.assertEqual(r.status_code, 403, r.data)
                 self.assertIn("试点", str(r.data))
         page = self.browser.get(mcp.SETUP)

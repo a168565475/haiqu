@@ -58,22 +58,19 @@ from ..material_save_plan import material_save_preview
 from ..task_pipe_preview import task_pipe_preview
 from ..batch_quantities import compare_batches, product_batch_breakdowns
 from ..pending_catalog import pending_catalog
-from ..workbook_color_drafts import save_color_drafts
 from ..selectors import accessible_boms, boms_with_context, pipe_material_matches, search_boms
 from ..services import (
     BOM_CREATION_TASK_STATUSES,
     confirm_bom_product,
     create_bom,
     delete_bom,
-    preview_imported_bom,
     sync_latest_boms_from_order,
     update_bom_lines,
     verify_bom,
 )
 from .serializers import (
+    WEB_BOM_CREATION_METHODS,
     BomCreateInputSerializer,
-    BomColorDraftInputSerializer,
-    BomColorDraftResponseSerializer,
     BomMaterialFlowPreviewInputSerializer,
     BomMaterialFlowPreviewResponseSerializer,
     BomMaterialSavePreviewResponseSerializer,
@@ -93,7 +90,6 @@ from .serializers import (
     TaskPipePreviewResponseSerializer,
     BomListSerializer,
     BomProductCategoryQuerySerializer,
-    BomPreviewInputSerializer,
     BomProductConfirmationSerializer,
     BomProductColorOptionSerializer,
     BomRawMaterialGroupSerializer,
@@ -162,8 +158,6 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         "semi_finished_material_groups": "boms.change_bom",
         "editor_reference_options": "boms.change_bom",
         "create": "boms.add_bom",
-        "preview_import": "boms.add_bom",
-        "color_drafts": "boms.add_bom",
         "check_import_plan": "boms.add_bom",
         "build_import_plan": "boms.add_bom",
         "save_import_draft": "boms.add_bom",
@@ -422,10 +416,6 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             except Bom.DoesNotExist as exc:
                 raise NotFound("未找到可复制的历史 BOM。") from exc
         with transaction.atomic():
-            if creation_method == BomCreationMethod.IMPORT:
-                policy = require_import_access(request.employee, lock=True)
-                if product_update and policy.draft_only:
-                    raise PermissionDenied("已暂停确认导入单，导入时不能同时修改生产任务。")
             locked_task = ProductionTask.objects.select_for_update().get(pk=product_line.production_task_id)
             if locked_task.status not in BOM_CREATION_TASK_STATUSES:
                 raise Conflict(f"生产任务单{locked_task.get_status_display()}，不能创建 BOM。")
@@ -446,10 +436,8 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                 product_line=locked_line,
                 creation_method=creation_method,
                 actor_employee=getattr(request, "employee", None),
-                uploaded_file=serializer.validated_data.get("workbook"),
                 source_bom=source_bom,
                 quantity_difference_reason=serializer.validated_data.get("quantity_difference_reason", ""),
-                defer_import_material_matching=serializer.validated_data.get("defer_import_material_matching", False),
                 request=request,
             )
         return self._detail_response(
@@ -577,75 +565,6 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             request=request,
         )
         return self._detail_response(boms_with_context(include_lines=True).get(pk=verified.pk))
-
-    @extend_schema(
-        request=BomPreviewInputSerializer, responses={200: dict, 400: dict, 403: dict, 404: dict, 409: dict},
-        parameters=[OpenApiParameter("ETag", str, OpenApiParameter.HEADER, response=[200])],
-        description="普通用料表返回单款预览。分色表仅返回 color_plan，含任务、分区、共用料、token 和 etag。"
-                    "经办人须确认分款后另行提交，预览不创建草稿。",
-    )
-    @action(detail=False, methods=["post"], url_path="preview-import")
-    def preview_import(self, request):
-        require_import_access(request.employee)
-        serializer = BomPreviewInputSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        product_line = self._product_line(serializer.validated_data["production_task_product_id"])
-        product_update = serializer.validated_data.get("production_task_product_update")
-        if product_update:
-            if product_line.sales_order_delivery_batch_line_id:
-                raise Conflict("该颜色明细来源于销售订单，产品、颜色和数量必须保持锁定。")
-            if not request.user.has_perm("production_tasks.change_productiontask"):
-                raise PermissionDenied("当前账号没有修改生产任务单的权限。")
-            if str(product_update["client_key"]) != str(product_line.pk):
-                raise ValidationError({"production_task_product_update": "颜色明细编号与当前生产任务不一致。"})
-            if product_update["currency"].pk != product_line.production_task.currency_id:
-                raise ValidationError({"production_task_product_update": "币种必须与生产任务基础信息一致。"})
-            if product_line.boms.exists():
-                raise Conflict("该颜色明细已经生成 BOM，不能更换产品。")
-            from apps.production_tasks.services import _prepare_catalog_products, _product_line_snapshot_values
-
-            # 预览复用保存时的产品校验，但只修改内存对象，不回写生产单。
-            with transaction.atomic():
-                prepared_update = dict(product_update)
-                _prepare_catalog_products([prepared_update], product_line.production_task)
-                values = _product_line_snapshot_values(
-                    product=prepared_update.pop("product", None),
-                    color=prepared_update.pop("product_color", None), data=prepared_update,
-                )
-                for field, value in values.items():
-                    setattr(product_line, field, value)
-                product_line.unit = prepared_update["unit"]
-                product_line.quantity = prepared_update["quantity"]
-        preview = preview_imported_bom(
-            serializer.validated_data["workbook"],
-            getattr(request, "employee", None),
-            product_line,
-            color_request=None if product_update else request,
-        )
-        if "color_plan" in preview:
-            return Response({"data": preview}, headers={"ETag": preview["color_plan"]["etag"], "Cache-Control": "no-store"})
-        return Response({"data": preview})
-
-    @extend_schema(
-        request=BomColorDraftInputSerializer,
-        parameters=[OpenApiParameter("If-Match", str, OpenApiParameter.HEADER, required=True,
-                                     description="分款预览返回的 ETag")],
-        responses={200: BomColorDraftResponseSerializer, 201: BomColorDraftResponseSerializer,
-                   400: dict, 401: dict, 403: dict, 404: dict, 409: dict, 428: dict},
-        description="核对用料表原件、任务版本及每个分区的对应款色，仅创建待确认草稿。"
-                    "一次分款预览只允许提交一套方案，首次 201，相同请求重试 200。",
-    )
-    @action(detail=False, methods=["post"], url_path="color-drafts", parser_classes=[MultiPartParser])
-    def color_drafts(self, request):
-        require_import_access(request.employee)
-        serializer = BomColorDraftInputSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        params = serializer.validated_data
-        product = self._product_line(params["production_task_product_id"])
-        result, replayed = save_color_drafts(request, product, params)
-        data = BomColorDraftResponseSerializer({"data": {**result, "replayed": replayed}}).data
-        return Response(data, status=status.HTTP_200_OK if replayed else status.HTTP_201_CREATED,
-                        headers={"Idempotency-Replayed": "true" if replayed else "false", "Cache-Control": "no-store"})
 
     @staticmethod
     def _active_raw_materials(*, item_type, category_name=None):
@@ -1025,7 +944,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                     "product_categories": list(categories),
                     "product_catalog_categories": catalog_categories,
                     "creation_methods": [
-                        {"value": value, "label": label} for value, label in BomCreationMethod.choices
+                        {"value": value, "label": label} for value, label in WEB_BOM_CREATION_METHODS
                     ],
                     "configured_field_labels": CONFIGURED_FIELD_LABELS,
                     "updated_date_presets": [

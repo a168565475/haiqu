@@ -1077,12 +1077,16 @@ class ProductionTaskProductUpdateField(serializers.Field):
         return value
 
 
+WEB_BOM_CREATION_METHODS = tuple(
+    (method.value, method.label) for method in (BomCreationMethod.BLANK, BomCreationMethod.COPY)
+)
+WEB_IMPORT_REMOVED = "网页已停止从 Excel 导入 BOM，请用 WorkBuddy 导入用料表。"
+
+
 class BomCreateInputSerializer(serializers.Serializer):
     production_task_product_id = serializers.UUIDField()
-    creation_method = serializers.ChoiceField(choices=BomCreationMethod.choices)
+    creation_method = serializers.ChoiceField(choices=WEB_BOM_CREATION_METHODS)
     source_bom_id = serializers.UUIDField(required=False, allow_null=True)
-    workbook = serializers.FileField(required=False)
-    defer_import_material_matching = serializers.BooleanField(required=False, default=False)
     production_task_product_update = ProductionTaskProductUpdateField(required=False)
     quantity_difference_reason = serializers.CharField(
         required=False,
@@ -1091,74 +1095,20 @@ class BomCreateInputSerializer(serializers.Serializer):
         trim_whitespace=True,
     )
 
+    def to_internal_value(self, data):
+        # 旧网页可能仍携带工作簿，不能忽略附件后误建空白单或复制单。
+        if isinstance(data, dict):
+            if data.get("creation_method") == BomCreationMethod.IMPORT:
+                raise serializers.ValidationError({"creation_method": WEB_IMPORT_REMOVED})
+            for field in ("workbook", "defer_import_material_matching"):
+                if field in data:
+                    raise serializers.ValidationError({field: WEB_IMPORT_REMOVED})
+        return super().to_internal_value(data)
+
     def validate(self, attrs):
-        method = attrs["creation_method"]
-        if attrs.get("defer_import_material_matching") and method != BomCreationMethod.IMPORT:
-            raise serializers.ValidationError({"defer_import_material_matching": "只有 Excel 导入 BOM 可以暂缓物料匹配。"})
-        if method == BomCreationMethod.IMPORT and not attrs.get("workbook"):
-            raise serializers.ValidationError({"workbook": "请选择 BOM Excel 文件。"})
-        if method == BomCreationMethod.COPY and not attrs.get("source_bom_id"):
+        if attrs["creation_method"] == BomCreationMethod.COPY and not attrs.get("source_bom_id"):
             raise serializers.ValidationError({"source_bom_id": "请选择要复制的历史 BOM。"})
-        if method != BomCreationMethod.IMPORT and attrs.get("workbook"):
-            raise serializers.ValidationError({"workbook": "当前建立方式不接收 Excel 文件。"})
         return attrs
-
-
-class BomPreviewInputSerializer(serializers.Serializer):
-    production_task_product_id = serializers.UUIDField()
-    workbook = serializers.FileField()
-    production_task_product_update = ProductionTaskProductUpdateField(required=False)
-
-
-class BomColorAssignmentSerializer(serializers.Serializer):
-    key = serializers.CharField(max_length=100)
-    product_id = serializers.UUIDField()
-
-    def validate(self, attrs):
-        attrs["product_id"] = str(attrs["product_id"])
-        return attrs
-
-
-class BomColorDraftInputSerializer(serializers.Serializer):
-    production_task_product_id = serializers.UUIDField()
-    workbook = serializers.FileField()
-    token = serializers.CharField(max_length=2048)
-    confirmed = serializers.BooleanField()
-    assignments = serializers.JSONField(help_text='JSON 数组，每项仅含分区 key 和任务款色 product_id。')
-
-    def validate_confirmed(self, value):
-        if not value:
-            raise serializers.ValidationError("请先核对原表版本、各款件数和共用采购量，再确认分款方案。")
-        return value
-
-    def validate_assignments(self, value):
-        if not isinstance(value, list) or not value or any(
-            not isinstance(row, dict) or set(row) != {"key", "product_id"} for row in value
-        ):
-            raise serializers.ValidationError("请逐区选择任务款色，不能直接改写原表数量或明细。")
-        rows = BomColorAssignmentSerializer(data=value, many=True)
-        rows.is_valid(raise_exception=True)
-        return sorted(rows.validated_data, key=lambda row: row["key"])
-
-    def validate(self, attrs):
-        if self.initial_data.keys() - self.fields.keys():
-            raise serializers.ValidationError({"workbook": "分款建单不能同时修改任务产品或原表明细。"})
-        return attrs
-
-
-class BomColorDraftItemSerializer(serializers.Serializer):
-    id = serializers.UUIDField()
-    product_id = serializers.UUIDField()
-    bom_number = serializers.CharField()
-
-
-class BomColorDraftResultSerializer(serializers.Serializer):
-    drafts = BomColorDraftItemSerializer(many=True)
-    replayed = serializers.BooleanField()
-
-
-class BomColorDraftResponseSerializer(serializers.Serializer):
-    data = BomColorDraftResultSerializer()
 
 
 class BomCatalogSelectionSerializer(serializers.Serializer):

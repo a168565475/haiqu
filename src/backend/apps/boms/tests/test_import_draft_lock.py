@@ -7,6 +7,7 @@ from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from ..models import Bom, BomImportPolicy, BomStatus
+from ..services import create_bom
 from . import test_bom_api as fixtures
 from .test_pending_save import PendingDraftFixtures
 
@@ -74,35 +75,19 @@ class WorkbookDraftLockTests(APITestCase):
     setUp = fixtures.BomApiTests.setUp
     tearDown = fixtures.BomApiTests.tearDown
 
-    def test_legacy_upload_cannot_create_a_bom_outside_the_pilot(self):
-        BomImportPolicy.objects.get().allowed_employees.clear()
-        preview = self.client.post("/api/v1/boms/preview-import/", {
-            "production_task_product_id": str(self.product_line.pk),
-            "workbook": fixtures.BomApiTests.workbook_bytes(self, cutting=False, line_quantity=10),
-        }, format="multipart")
-        self.assertEqual(preview.status_code, 403, preview.data)
-        self.assertIn("试点", str(preview.data))
-        response = self.client.post("/api/v1/boms/", {
-            "production_task_product_id": str(self.product_line.pk), "creation_method": "IMPORT",
-            "workbook": fixtures.BomApiTests.workbook_bytes(self, cutting=False, line_quantity=10),
-        }, format="multipart")
-        self.assertEqual(response.status_code, 403, response.data)
-        self.assertIn("试点", str(response.data))
-        self.assertFalse(Bom.objects.exists())
-
     def test_new_excel_draft_is_isolated_while_unmarked_history_can_still_be_verified(self):
         lock_imports(self.employee)
         with patch("apps.boms.services._reuse_confirmed_product_review") as reuse, \
                 patch("apps.boms.services.refresh_last_pipe_draft") as refresh:
-            created = self.client.post("/api/v1/boms/", {
-                "production_task_product_id": str(self.product_line.pk), "creation_method": "IMPORT",
-                "workbook": fixtures.BomApiTests.workbook_bytes(self, cutting=False, line_quantity=10),
-                "quantity_difference_reason": "核对过原表表头和任务件数。",
-            }, format="multipart")
-            self.assertEqual(created.status_code, 201, created.data)
+            bom = create_bom(
+                product_line=self.product_line, creation_method="IMPORT", actor_employee=self.employee,
+                uploaded_file=fixtures.BomApiTests.workbook_bytes(self, cutting=False, line_quantity=10),
+                quantity_difference_reason="核对过原表表头和任务件数。",
+            )
             reuse.assert_not_called()
             refresh.assert_not_called()
-        bom = Bom.objects.get(pk=created.data["data"]["id"])
+        created = self.client.get(f"/api/v1/boms/{bom.pk}/")
+        self.assertEqual(created.status_code, 200, created.data)
         self.assertIs(bom.source_metadata["import_plan_draft"], True)
         self.assertIsNone(bom.product_information_confirmed_at)
         url = f"/api/v1/boms/{bom.pk}/verify/"

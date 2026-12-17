@@ -5,9 +5,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import BomCreateView from './BomCreateView.vue'
 
 const api = vi.hoisted(() => ({ fetchBomOptions: vi.fn(), fetchBoms: vi.fn(), createBom: vi.fn() }))
+const query = vi.hoisted(() => ({ method: 'COPY' as string | undefined, production_task_product_id: 'target-navy' }))
 vi.mock('@/api/boms', () => api)
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: { method: 'COPY', production_task_product_id: 'target-navy' } }),
+  useRoute: () => ({ query }),
   useRouter: () => ({ push: vi.fn() }),
 }))
 
@@ -23,7 +24,7 @@ const navy = {
 }
 let page: VueWrapper
 
-async function openCopy(batchQuantity: string | null = null, history = [black, navy], catalogId: string | null = 'bed') {
+async function openPage(batchQuantity: string | null = null, history = [black, navy], catalogId: string | null = 'bed') {
   api.fetchBomOptions.mockResolvedValue({
     production_task_products: [{
       id: 'target-navy', product_catalog_id: catalogId, task_number: 'QA-COPY-01', task_etag: 'task-etag',
@@ -35,6 +36,10 @@ async function openCopy(batchQuantity: string | null = null, history = [black, n
   api.createBom.mockResolvedValue({ id: 'created-bom', bom_number: 'BOM006' })
   page = mount(BomCreateView, { global: { plugins: [ElementPlus] } })
   await flushPromises()
+}
+
+async function openCopy(batchQuantity: string | null = null, history = [black, navy], catalogId: string | null = 'bed') {
+  await openPage(batchQuantity, history, catalogId)
   return page.getComponent(ElSelect)
 }
 
@@ -46,7 +51,22 @@ async function reviewBlack(batchQuantity: string | null = null) {
 
 afterEach(() => {
   page?.unmount()
+  query.method = 'COPY'
   vi.clearAllMocks()
+})
+
+it.each([undefined, 'IMPORT'])('网页仅保留空白和复制，入口参数 %s 默认空白建立', async method => {
+  query.method = method
+  await openPage()
+  expect(page.get('.page-heading p').text()).toBe('支持空白建立或复制历史BOM')
+  expect(page.findAll('.method-card strong').map(card => card.text())).toEqual(['空白建立', '复制历史 BOM'])
+  expect(page.get('.method-card.is-selected strong').text()).toBe('空白建立')
+  expect(page.find('input[type="file"]').exists()).toBe(false)
+  expect(page.text()).not.toMatch(/Excel|上传|分款方案/)
+  await page.get('.wizard-actions .el-button--primary').trigger('click')
+  await page.get('.wizard-actions .el-button--primary').trigger('click')
+  expect(api.createBom).toHaveBeenCalledWith(expect.objectContaining({ creationMethod: 'BLANK' }))
+  expect(api.createBom.mock.calls[0]![0]).not.toHaveProperty('workbook')
 })
 
 it('新建时按颜色区分同任务的同名产品，并显示带单位的数量和任务状态', async () => {

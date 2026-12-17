@@ -38,7 +38,7 @@ class ImportPolicyAdminTests(TestCase):
         self.assertContains(page, "PILOT01 - 试点经办人")
         self.assertContains(page, "暂停确认导入单")
         self.assertContains(page, "试点时保持关闭")
-        self.assertContains(page, "网页“从 Excel BOM 导入”")
+        self.assertContains(page, "只有名单内的员工能使用 WorkBuddy 导入 BOM")
         self.assertFalse(page.context["form"]["draft_only"].value())
         self.assertTrue(page.context["form"]["ai_create_enabled"].value())
         self.assertFalse(BomImportPolicy.objects.exists())

@@ -1,7 +1,7 @@
 import { apiClient } from './request'
 import type { DataResponse } from '@/types/referenceData'
 import type {
-  BomCreationMethod,
+  BomWebCreationMethod,
   BomDetail,
   BomDraftLineImage,
   BomEditorReferenceOptions,
@@ -21,9 +21,6 @@ import type {
   BomQuery,
   BomSectionInput,
   BomTaskPipePreview,
-  BomImportPreview,
-  BomColorAssignment,
-  BomColorDraftResult,
   PaginatedBoms,
   PaginatedBomHardwareMaterials,
   PaginatedBomPackagingMaterials,
@@ -39,7 +36,7 @@ import type { ProductionTaskProductInput } from '@/types/productionTask'
 
 const basePath = '/api/v1/boms/'
 const bomSaveTimeout = 60_000
-const workbookRequestTimeout = 180_000
+const bomCreateTimeout = 180_000
 
 export async function previewBomHardwareWeight(payload: HardwareWeightInput): Promise<HardwareWeightPreview> {
   const { data } = await apiClient.post<DataResponse<HardwareWeightPreview>>(`${basePath}hardware-weight-preview/`, payload)
@@ -338,46 +335,9 @@ export async function fetchBomOptions(taskQuery = ''): Promise<BomOptions> {
   return data.data
 }
 
-export async function previewBomWorkbook(
-  productionTaskProductId: string,
-  workbook: File,
-  productUpdate?: ProductionTaskProductInput | null,
-): Promise<BomImportPreview> {
-  const form = new FormData()
-  form.append('production_task_product_id', productionTaskProductId)
-  form.append('workbook', workbook)
-  if (productUpdate) form.append('production_task_product_update', JSON.stringify(productUpdate))
-  const { data } = await apiClient.post<DataResponse<BomImportPreview>>(`${basePath}preview-import/`, form, {
-    timeout: workbookRequestTimeout,
-  })
-  return data.data
-}
-
-export async function createBomColorDrafts(input: {
-  productionTaskProductId: string
-  workbook: File
-  token: string
-  etag: string
-  confirmed: true
-  assignments: BomColorAssignment[]
-}): Promise<BomColorDraftResult> {
-  const form = new FormData()
-  form.append('production_task_product_id', input.productionTaskProductId)
-  form.append('workbook', input.workbook)
-  form.append('token', input.token)
-  form.append('confirmed', String(input.confirmed))
-  form.append('assignments', JSON.stringify(input.assignments))
-  const { data } = await apiClient.post<DataResponse<BomColorDraftResult>>(`${basePath}color-drafts/`, form, {
-    timeout: workbookRequestTimeout,
-    headers: { 'If-Match': input.etag },
-  })
-  return data.data
-}
-
 export async function createBom(input: {
   productionTaskProductId: string
-  creationMethod: BomCreationMethod
-  workbook?: File | null
+  creationMethod: BomWebCreationMethod
   sourceBomId?: string
   productUpdate?: ProductionTaskProductInput | null
   productImages?: File[]
@@ -388,7 +348,6 @@ export async function createBom(input: {
   const form = new FormData()
   form.append('production_task_product_id', input.productionTaskProductId)
   form.append('creation_method', input.creationMethod)
-  if (input.workbook) form.append('workbook', input.workbook)
   if (input.sourceBomId) form.append('source_bom_id', input.sourceBomId)
   if (input.quantityDifferenceReason?.trim()) {
     form.append('quantity_difference_reason', input.quantityDifferenceReason.trim())
@@ -403,7 +362,7 @@ export async function createBom(input: {
     })
   }
   const { data } = await apiClient.post<DataResponse<BomDetail>>(basePath, form, {
-    timeout: workbookRequestTimeout,
+    timeout: bomCreateTimeout,
     headers: input.productUpdate && input.taskEtag ? { 'If-Match': input.taskEtag } : undefined,
   })
   return data.data

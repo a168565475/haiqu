@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   confirmBomProduct,
   createBom,
-  createBomColorDrafts,
   deleteBom,
   deleteBomDraftLineImage,
   deleteBomLineImage,
@@ -14,7 +13,6 @@ import {
   fetchBomPipeMaterialMatches,
   fetchBomOptions,
   fetchBoms,
-  previewBomWorkbook,
   previewBomMaterialSave,
   previewBomHardwareWeight,
   saveBomDraft,
@@ -219,50 +217,18 @@ describe('BOM API', () => {
     })
   })
 
-  it('分款只提交原件、版本、确认和对应关系，不由浏览器填报用量', async () => {
-    const workbook = new File(['test'], '用料.xlsx')
-    const assignments = [{ key: '8', product_id: 'red' }, { key: '16', product_id: 'blue' }]
-    const result = { drafts: [], replayed: true }
-    mockedPost.mockResolvedValueOnce({ data: { data: result } })
-    expect(await createBomColorDrafts({
-      productionTaskProductId: 'red', workbook, token: 'plan', etag: '"v1"', confirmed: true, assignments,
-    })).toEqual(result)
-    const [url, body, config] = mockedPost.mock.calls[0]!
-    expect(url).toBe('/api/v1/boms/color-drafts/')
-    expect(Object.fromEntries((body as FormData).entries())).toEqual({
-      production_task_product_id: 'red', workbook, token: 'plan', confirmed: 'true', assignments: JSON.stringify(assignments),
-    })
-    expect(config?.headers).toEqual({ 'If-Match': '"v1"' })
-  })
-
-  it('预览与创建均以 multipart 上传原始 Excel', async () => {
-    const workbook = new File(['test'], 'HT26134.xls', { type: 'application/vnd.ms-excel' })
-    mockedPost
-      .mockResolvedValueOnce({ data: { data: { file_name: workbook.name } } })
-      .mockResolvedValueOnce({ data: { data: { id: 'bom-1', bom_number: 'BOM-HT26134-V1' } } })
-
-    await previewBomWorkbook('product-line-1', workbook)
+  it('复制历史 BOM 只提交任务产品、历史单和数量差异说明', async () => {
+    mockedPost.mockResolvedValueOnce({ data: { data: { id: 'bom-1', bom_number: 'BOM001' } } })
     await createBom({
-      productionTaskProductId: 'product-line-1',
-      creationMethod: 'IMPORT',
-      workbook,
-      quantityDifferenceReason: 'Excel原表多100件，按当前任务数量生产。',
+      productionTaskProductId: 'product-line-1', creationMethod: 'COPY', sourceBomId: 'source-1',
+      quantityDifferenceReason: ' 本次按任务数量生产。 ',
     })
-
-    const previewBody = mockedPost.mock.calls[0]?.[1]
-    const createBody = mockedPost.mock.calls[1]?.[1]
-    const previewConfig = mockedPost.mock.calls[0]?.[2]
-    const createConfig = mockedPost.mock.calls[1]?.[2]
-    expect(previewBody).toBeInstanceOf(FormData)
-    expect((previewBody as FormData).get('production_task_product_id')).toBe('product-line-1')
-    expect((previewBody as FormData).get('workbook')).toBe(workbook)
-    expect(createBody).toBeInstanceOf(FormData)
-    expect((createBody as FormData).get('production_task_product_id')).toBe('product-line-1')
-    expect((createBody as FormData).get('creation_method')).toBe('IMPORT')
-    expect((createBody as FormData).get('workbook')).toBe(workbook)
-    expect((createBody as FormData).get('quantity_difference_reason')).toBe('Excel原表多100件，按当前任务数量生产。')
-    expect(previewConfig).toMatchObject({ timeout: 180_000 })
-    expect(createConfig).toMatchObject({ timeout: 180_000 })
+    const [url, body] = mockedPost.mock.calls[0]!
+    expect(url).toBe('/api/v1/boms/')
+    expect(Object.fromEntries((body as FormData).entries())).toEqual({
+      production_task_product_id: 'product-line-1', creation_method: 'COPY', source_bom_id: 'source-1',
+      quantity_difference_reason: '本次按任务数量生产。',
+    })
   })
 
   it('更换产品时把生产任务明细、图片和任务 ETag 与 BOM 一次提交', async () => {

@@ -28,7 +28,7 @@ from .material_flow_calculations import CUTTING_QUANTITY_FIELDS, pipe_plan, Mate
 from .duplicate_lines import validate_duplicate_material_lines
 from .hardware_weight_bom import validate_hardware_weights
 from .component_parts import COMPONENT_FIELDS, is_cut_piece, is_sewn_part, validate_component_parts
-from .component_structure import imported_component_structure, new_bom_source_metadata, require_component_structure
+from .component_structure import new_bom_source_metadata, require_component_structure
 
 from .image_files import delete_business_file_if_unreferenced
 from .maintenance import match_maintenance_configuration
@@ -379,116 +379,6 @@ def _quantity_snapshot(product_line, source_quantity):
     order_quantity = Decimal(product_line.quantity)
     breakdowns = product_batch_breakdowns(product_line.production_task)
     return order_quantity, compare_batches(breakdowns, product_line.pk, order_quantity, source_quantity)
-
-
-PREVIEW_LINE_LIMIT = 10
-
-
-def _normalized_header(value):
-    return str(value or "").replace("\n", "").replace(" ", "").replace("（", "(").replace("）", ")").lower()
-
-
-def _source_value_by_header(section, line, aliases):
-    normalized_aliases = tuple(_normalized_header(alias) for alias in aliases)
-    for column, header in (section.get("headers") or {}).items():
-        normalized = _normalized_header(header)
-        if normalized and any(alias == normalized or alias in normalized for alias in normalized_aliases):
-            return str((line.get("raw_values") or {}).get(column, "") or "")
-    return ""
-
-
-def _safe_preview_sections(plan):
-    """只返回新建页需要的白名单字段，避免原始单元格和公式进入预览接口。"""
-    remaining = PREVIEW_LINE_LIMIT
-    display_line_number = 0
-    sections = []
-    for section in plan["sections"]:
-        preview_rows = []
-        for line in section["lines"]:
-            if remaining <= 0:
-                break
-            display_line_number += 1
-            remaining -= 1
-            material_name = _source_value_by_header(
-                section,
-                line,
-                ("物料名称", "材料名称", "配件名称", "裁片名称"),
-            ) or str(line.get("part_name") or line.get("raw_material") or line.get("material") or "")
-            preview_rows.append(
-                {
-                    "line_number": display_line_number,
-                    "source_row_number": line.get("source_row_number"),
-                    "material_category": str(line.get("category") or section["title"] or ""),
-                    "material_code": _source_value_by_header(
-                        section,
-                        line,
-                        ("物料编码", "物料编号", "材料编码", "材料编号", "配件编号", "原料编号"),
-                    ),
-                    "material_name": material_name,
-                    "specification": str(line.get("specification") or ""),
-                    "unit": str(line.get("unit") or ""),
-                    "unit_consumption": str(line.get("unit_consumption") or ""),
-                    "section": str(section["title"] or ""),
-                    "notes": str(line.get("notes") or ""),
-                }
-            )
-        sections.append(
-            {
-                "section_type": section["section_type"],
-                "title": section["title"],
-                "line_count": section["line_count"],
-                "preview_rows": preview_rows,
-            }
-        )
-    return sections
-
-
-def preview_imported_bom(uploaded_file, actor_employee, product_line, *, color_request=None):
-    prepared = prepare_bom_upload(uploaded_file)
-    try:
-        if color_request is not None:
-            from .workbook_color_drafts import preview_colors
-
-            preview = preview_colors(color_request, product_line, prepared)
-            if preview is not None:
-                return {"color_plan": preview}
-        plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name, product_line=product_line)
-        apply_workbook_policy(plan, product_line)
-        identity_errors = validate_workbook_identity(plan, product_line)
-        name_warning = workbook_product_name_warning(plan, product_line)
-        maintenance = match_maintenance_configuration(plan)
-        order_quantity, comparison = _quantity_snapshot(product_line, plan["source_quantity"])
-        return {
-            "file_name": plan["original_name"],
-            "sheet_name": plan["sheet_name"],
-            "sheet_number": plan["sheet_number"],
-            "metadata": plan["metadata"],
-            "section_count": plan["section_count"],
-            "line_count": plan["line_count"],
-            "preview_limit": PREVIEW_LINE_LIMIT,
-            "preview_row_count": min(plan["line_count"], PREVIEW_LINE_LIMIT),
-            "has_more_preview_rows": plan["line_count"] > PREVIEW_LINE_LIMIT,
-            "sections": _safe_preview_sections(plan),
-            "calculation_summary": plan["calculation_summary"],
-            "component_structure": imported_component_structure(plan),
-            "maintenance": maintenance,
-            "identity_errors": identity_errors,
-            "identity_warnings": [name_warning] if name_warning else [],
-            "quantity": {
-                "order_quantity": order_quantity,
-                "source_quantity": plan["source_quantity"],
-                "batch_quantity": comparison.total,
-                "difference": comparison.difference,
-                "requires_confirmation": any(
-                    value is not None and Decimal(value) != order_quantity
-                    for value in (plan["source_quantity"], comparison.total)
-                ),
-            },
-        }
-    except BomWorkbookError as exc:
-        raise ValidationError({"workbook": str(exc)}) from exc
-    finally:
-        prepared.cleanup()
 
 
 def _next_version(product_line):

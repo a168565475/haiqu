@@ -228,7 +228,7 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.assertEqual((line["cut_cell"], line["cut_basis"], line["net_total"]), ("G12", "PER_PART", "40"))
 
     def test_color_suggestion_reuses_visible_page_and_reports_unresolved_totals(self):
-        from .test_workbook_color_drafts import workbook_bytes
+        from .test_workbook_color_match import workbook_bytes
 
         self.task.task_number = "HT29991"
         self.task.save()

@@ -118,6 +118,8 @@ class PurchaseProgressInventoryTests(APITestCase):
     receive = completion_tests.PurchaseCompletionApiTests.receive
     complete_order = completion_tests.PurchaseCompletionApiTests.complete_order
     advance_return = completion_tests.PurchaseCompletionApiTests.advance_return
+    # d06fc673 起复用的退货用例先切换为通用配件材料。
+    use_general_material = inventory_tests.MaterialInventoryApiTests.use_general_material
 
     def badge(self):
         response = self.client.get("/api/v1/material-inventory/options/")

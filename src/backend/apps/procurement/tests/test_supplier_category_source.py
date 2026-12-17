@@ -24,7 +24,7 @@ class SampleSupplierCategorySourceTests(SimpleTestCase):
         items.count.return_value = 0
         sample = SimpleNamespace(
             pk="sample-category-test", request_number="DY-CATEGORY",
-            customer_account=SimpleNamespace(account_name="测试客户"),
+            customer_account=SimpleNamespace(account_name="测试客户"), customer_account_id="customer-category-test",
             sample_due_date=date(2026, 10, 26), status="PROCUREMENT_PENDING",
             updated_at=datetime(2026, 10, 26, tzinfo=timezone.utc), items=items,
         )

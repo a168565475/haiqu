@@ -176,6 +176,9 @@ class CuttingUsageBomTests(TestCase):
             expected[row["id"]] = {field: row[field] for field in
                 ("material", "specification", "unit", "source_inventory_material_id")}
             row.update(material="伪造材质", specification="伪造规格", unit="伪造单位")
+            if section["title"] == "管材类":
+                # a6974da4 起夹具带齐管材参数，参数齐全时改材质会自动重关联原料；本例验证“部分修改”，清空壁厚使其不完整。
+                row["tube_thickness"] = ""
         response = self.save(sections)
         self.assertEqual(response.status_code, 200, response.data)
         for section in response.data["data"]["sections"]:

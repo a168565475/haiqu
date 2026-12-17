@@ -308,7 +308,15 @@ class PurchaseGroupApiTests(APITestCase):
         after = self.detail()
         self.assertNotEqual(before["ETag"], after["ETag"])
         self.assertEqual(after.data["data"]["batches"], [])
-        self.assertEqual(after.data["data"]["progress"]["lines"], before.data["data"]["progress"]["lines"])
+        # a9e195eb 起进度行的计划/剩余采购量计入未确认批次；删除首批后只释放这部分，来源与其余进度不变。
+        quantity_keys = {"planned_purchase_quantity", "remaining_purchase_quantity"}
+        before_line, after_line = before.data["data"]["progress"]["lines"][0], after.data["data"]["progress"]["lines"][0]
+        self.assertEqual(len(after.data["data"]["progress"]["lines"]), len(before.data["data"]["progress"]["lines"]))
+        self.assertEqual({key: value for key, value in after_line.items() if key not in quantity_keys},
+                         {key: value for key, value in before_line.items() if key not in quantity_keys})
+        self.assertEqual(Decimal(before_line["planned_purchase_quantity"]), Decimal("20"))
+        self.assertEqual(Decimal(after_line["planned_purchase_quantity"]), Decimal("0"))
+        self.assertEqual(Decimal(after_line["remaining_purchase_quantity"]), Decimal(after_line["required_quantity"]))
         stale = self.client.post(f"/api/v1/purchase-groups/{self.group_id}/batches/", self.batch_payload(),
             format="json", HTTP_IF_MATCH=before["ETag"])
         self.assertEqual(stale.status_code, 412, stale.data)
@@ -330,7 +338,10 @@ class PurchaseGroupApiTests(APITestCase):
         self.assertIn("PURCHASE_GROUP_EXISTS", [row["code"] for row in changed["blockers"]])
         refused = self.client.post("/api/v1/purchase-orders/", payload, format="json")
         self.assertEqual(refused.status_code, 409, refused.data)
-        self.assertEqual(self.detail().data["data"]["progress"]["lines"], before.data["data"]["progress"]["lines"])
+        final_line = self.detail().data["data"]["progress"]["lines"][0]
+        self.assertEqual({key: value for key, value in final_line.items() if key not in quantity_keys},
+                         {key: value for key, value in before_line.items() if key not in quantity_keys})
+        self.assertEqual(Decimal(final_line["planned_purchase_quantity"]), Decimal("0"))
         self.batch("30")
 
     def test_direct_order_for_next_product_uses_original_demand_and_new_batch(self):

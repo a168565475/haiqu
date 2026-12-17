@@ -64,6 +64,7 @@ class PipeWeightReceivingTests(ProductionPipeOrderFixture, APITestCase):
         return self.client.post(f"/api/v1/material-inventory/quality-batches/{batch['id']}/confirm/", {'items': [{
             'line_id': row['id'], 'expected_received_quantity': row['received_weight_kg'],
             'return_weight_kg': weight, 'return_bar_count': roots,
+            'quality_remark': '质检退货',  # f17e0299 起有退货数量必须填写退货原因。
         } for row in batch['lines']]}, format='json')
 
     def test_receipt_uses_verified_roots_but_remaining_and_tracking_use_kg(self):
@@ -113,7 +114,8 @@ class PipeWeightReceivingTests(ProductionPipeOrderFixture, APITestCase):
         self.assertEqual(self.quality(received, weight='4.1', roots=1).status_code, 400)
         result = self.quality(received, weight='4.1', roots=2)
         self.assertEqual(result.status_code, 200, result.data)
-        self.assertFalse(MaterialStockBalance.objects.filter(measurement_kind='PIPE').exists())
+        # f17e0299 起收货先入账，全数退货后冲减为零，不留可用库存。
+        self.assertEqual(MaterialStockBalance.objects.get(measurement_kind='PIPE').quantity, 0)
         self.assertEqual(PurchaseReturnLine.objects.get(inbound_line__inbound_id=received.data['data']['id']).quantity, Decimal('4.1'))
 
     def test_list_totals_keep_non_pipe_kg_and_unknown_pipe_weight_distinct(self):

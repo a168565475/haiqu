@@ -1,17 +1,13 @@
 """采购申请数量的真实数据库回归；只复用准备方法，不继承旧测试类。"""
-from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
-from django.contrib.auth.models import Group
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from apps.boms.models import Bom, BomCreationMethod, BomLine, BomSection, BomStatus
-from apps.organizations.models import (
-    EmployeeOrganizationAssignment, EmployeeRoleAssignment, OrganizationUnit, RoleProfile,
-)
 from apps.procurement import purchase_request_services as services
 from apps.procurement.api.purchase_request_serializers import PurchaseRequestSerializer
 from apps.procurement.models import (
@@ -21,6 +17,8 @@ from apps.procurement.models import (
 from . import test_purchase_request_flow as flow_fixtures
 
 
+# ced5e0c1 起默认直接排产；本用例走 PMC 确认后采购的原链路，按该提交的做法显式开启 PMC 审批。
+@override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
 class PurchaseRequestQuantityTests(APITestCase):
     _confirmed_order = flow_fixtures.PurchaseRequestFlowApiTests._confirmed_order
     _ready_production_order = flow_fixtures.PurchaseRequestFlowApiTests._ready_production_order
@@ -30,20 +28,7 @@ class PurchaseRequestQuantityTests(APITestCase):
 
     def setUp(self):
         flow_fixtures.PurchaseRequestFlowApiTests.setUp(self)
-        effective_from = timezone.now() - timedelta(days=1)
-        # 原流程复用同一员工担任业务、计划和跟单，补齐当前候选范围要求。
-        for code, name in [("DEPT_BUSINESS", "业务部"), ("DEPT_PRODUCTION", "生产部")]:
-            department, _ = OrganizationUnit.objects.get_or_create(unit_code=code, defaults={"unit_name": name})
-            EmployeeOrganizationAssignment.objects.create(
-                employee=self.employee, organization_unit=department, effective_from=effective_from,
-            )
-        role, _ = RoleProfile.objects.get_or_create(role_code="MERCHANDISER", defaults={
-            "display_name": "跟单",
-            "auth_group": Group.objects.create(name="purchase-request-quantity-merchandiser"),
-        })
-        EmployeeRoleAssignment.objects.create(
-            employee=self.employee, role_profile=role, effective_from=effective_from,
-        )
+        # 7dfa3f8b 起原流程 setUp 已补齐业务、生产部门与跟单角色，这里不再重复建立重叠任职。
 
     def make_request(self, quantities):
         production = self._ready_production_order(self._confirmed_order())

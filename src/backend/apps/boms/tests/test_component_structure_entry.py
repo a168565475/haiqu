@@ -128,7 +128,7 @@ class ComponentStructureEntryApiTests(TestCase):
         self.assertEqual((line.component_kind, line.parent_part_id), ('', None))
 
     def test_excel_import_keeps_unmapped_rows_but_marks_new_bom(self):
-        plan = {'metadata': {'source_note': '导入来源'}, 'original_name': 'source.xlsx', 'sheet_name': 'BOM',
+        plan = {'metadata': {'source_note': '导入来源', 'product_name': self.product_line.product_name_snapshot}, 'original_name': 'source.xlsx', 'sheet_name': 'BOM',
             'source_quantity': self.product_line.quantity, 'section_count': 1, 'line_count': 1, 'calculation_summary': {},
             'sections': [{'section_type': 'FABRIC', 'title': '裁剪明细', 'source_title_row': 1,
                 'source_header_row': 2, 'headers': {}, 'calculation_rows': [],
@@ -143,6 +143,6 @@ class ComponentStructureEntryApiTests(TestCase):
             imported = create_bom(product_line=self.product_line, creation_method='IMPORT', uploaded_file=object(),
                 actor_employee=self.employee)
         line = BomLine.objects.get(section__bom=imported)
-        self.assertEqual(imported.source_metadata, {'source_note': '导入来源', 'component_structure_version': 1})
+        self.assertEqual(imported.source_metadata, {**plan['metadata'], 'component_structure_version': 1})
         self.assertTrue(component_structure_data(imported, [line])['pending'])
         self.assertEqual((line.component_kind, line.parent_part_id), ('', None))

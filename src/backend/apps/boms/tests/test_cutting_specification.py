@@ -7,7 +7,7 @@ from rest_framework.exceptions import ValidationError
 from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import ProductCategory, ProductColor, ProductionUnit
 from ..api.serializers import BomUpdateInputSerializer, FIXED_BOM_SECTIONS
-from ..models import BomLine
+from ..models import Bom, BomLine
 from ..services import confirm_bom_product
 from . import test_material_save_confirmation as fixtures
 
@@ -220,6 +220,11 @@ class CuttingSpecificationTests(TestCase):
         ]
         response = self.commit(body, etag)
         self.assertEqual(response.status_code, 200, response.data)
+        # 本组针对旧式裁剪行（每套耗米）的规格门禁，按历史 BOM 口径确认；新建 BOM 的部位整理门禁另有专测。
+        self.bom.refresh_from_db()
+        Bom.objects.filter(pk=self.bom.pk).update(source_metadata={
+            key: value for key, value in (self.bom.source_metadata or {}).items() if key != "component_structure_version"})
+        self.bom.refresh_from_db()
         color, _ = ProductColor.objects.get_or_create(
             color_card="CUTTING-SPEC", color_code="CUTTING-SPEC", color_name="裁片规格测试色",
         )

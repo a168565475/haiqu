@@ -13,6 +13,7 @@ import type {
   BomMaterialSaveOptions,
   BomMaterialSavePreview,
   BomOptions,
+  BomPendingCatalogItem,
   BomFilterOptions,
   BomPlasticMaterialQuery,
   BomPipeMaterialMatchQuery,
@@ -128,6 +129,13 @@ export async function fetchBomCatalogSelectionOptions(): Promise<{ crafts: Array
 export async function fetchBom(id: string): Promise<BomDetail> {
   const { data } = await apiClient.get<DataResponse<BomDetail>>(`${basePath}${encodeURIComponent(id)}/`)
   return data.data
+}
+
+export async function fetchBomPendingCatalog(id: string, signal?: AbortSignal): Promise<BomPendingCatalogItem[]> {
+  const { data } = await apiClient.get<DataResponse<{ items: BomPendingCatalogItem[] }>>(
+    `${basePath}${encodeURIComponent(id)}/pending-catalog/`, { signal, timeout: bomSaveTimeout },
+  )
+  return data.data.items
 }
 
 export async function fetchBomTaskPipePreview(id: string, signal?: AbortSignal): Promise<BomTaskPipePreview> {

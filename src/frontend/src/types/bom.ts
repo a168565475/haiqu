@@ -426,6 +426,28 @@ export interface VersionedBom {
   etag: string
 }
 
+export interface BomCatalogCandidate {
+  id: string
+  name: string
+  category: string
+  specification: string
+  confirmed_bom_count: number
+  selection: MaterialSelectionInput | null
+}
+
+export interface BomPendingCatalogItem {
+  line_id: string
+  section: string
+  sheet: string
+  cell: string
+  source_name: string
+  source_specification: string
+  source_text: string
+  unit: string
+  reason: string
+  candidates: BomCatalogCandidate[]
+}
+
 export interface BomMaterialSaveOptions {
   intent: 'draft' | 'verify'
   quantity_confirmation_reason?: string

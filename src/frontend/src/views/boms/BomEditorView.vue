@@ -31,7 +31,9 @@ import {
 import { fetchAllProductionDataRecords } from '@/api/productionData'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import RawMaterialManagementView from '@/views/products/RawMaterialManagementView.vue'
-import { bomCatalogCategories } from '@/components/products/materialSelection'
+import { applyMaterialSelection, bomCatalogCategories } from '@/components/products/materialSelection'
+import type { MaterialCatalog, MaterialSelectionInput } from '@/types/materialCatalog'
+import BomPendingCatalogDialog from './BomPendingCatalogDialog.vue'
 import BomLineEditorDialog from '@/components/BomLineEditorDialog.vue'
 import BomPrintDocument from '@/components/boms/BomPrintDocument.vue'
 import BomLineImageManager from './BomLineImageManager.vue'
@@ -393,6 +395,50 @@ const imageManagerZIndex = ref(0)
 const { nextZIndex } = useZIndex()
 
 const canEdit = computed(() => authStore.hasPermission('boms.change_bom'))
+const pendingCatalogOpen = ref(false)
+const pendingCatalogLines = computed(() => {
+  const lines = new Map<string, BomLineInput>()
+  if (bom.value?.status !== 'PENDING_CONFIRMATION') return lines
+  const ids = new Set(bom.value.sections.flatMap(section => section.lines.filter(line => {
+    const plan = line.raw_values?.import_plan as { pending_new?: boolean } | undefined
+    return plan?.pending_new === true && !line.material_catalog_id && !line.component_kind
+  }).map(line => line.id)))
+  for (const section of sections.value) {
+    if (section.title === '裁剪明细' || !bomCatalogCategories[section.title]) continue
+    for (const line of section.lines) {
+      if (line.id && ids.has(line.id) && !line.component_kind) lines.set(line.id, line)
+    }
+  }
+  return lines
+})
+const canReviewCatalog = computed(() => canEdit.value && authStore.hasPermission('material_catalog.view_materialcatalog')
+  && pendingCatalogLines.value.size > 0)
+const pendingCatalogCount = computed(() => Array.from(pendingCatalogLines.value.values()).filter(line => !line.material_catalog_id).length)
+const pendingCatalogBusy = computed(() => saving.value || verifying.value || checkingHardwareWeights.value || syncingQuantity.value)
+
+// 选档和撤销仅触及档案字段，不能回滚员工在本页另改的数量或裁片关联。
+function catalogFields(line: BomLineInput) {
+  const keys = ['material_catalog_id', 'material_selection', 'part_name', 'material', 'specification', 'unit', 'raw_material',
+    'tube_shape', 'tube_diameter', 'tube_thickness', 'fabric_width', 'fabric_color_card', 'fabric_color_code', 'fabric_color_name',
+    'hardware_flow_unit', 'hardware_color', 'plastic_color', 'accessory_color', 'packaging_color', 'cutting_color'] as const
+  const sources = Object.entries(line).filter(([key]) => key.startsWith('source_') && key.endsWith('_id'))
+  return { ...Object.fromEntries(sources), ...Object.fromEntries(keys.map(key => [key, line[key]])), pending_raw_material: line.pending_raw_material }
+}
+const beforeCatalogChoice = new Map<string, Partial<BomLineInput>>()
+function choosePendingCatalog(id: string, catalog: MaterialCatalog, selection: MaterialSelectionInput) {
+  const line = pendingCatalogLines.value.get(id)
+  if (!line || !canReviewCatalog.value || pendingCatalogBusy.value) return
+  if (!beforeCatalogChoice.has(id)) beforeCatalogChoice.set(id, catalogFields(line))
+  applyMaterialSelection(line, catalog, selection)
+}
+function undoPendingCatalog(id: string) {
+  const line = pendingCatalogLines.value.get(id)
+  const original = bom.value?.sections.flatMap(section => section.lines).find(row => row.id === id)
+  if (!line || !original || !canReviewCatalog.value || pendingCatalogBusy.value) return
+  Object.assign(line, beforeCatalogChoice.get(id) ?? catalogFields(normalizeEditableLine(original)))
+  beforeCatalogChoice.delete(id)
+}
+
 const canMaintainLegacyMaterial = computed(() => authStore.hasPermission('material_catalog.view_materialcatalog')
   && authStore.hasPermission('products.add_rawmaterialinformation'))
 const canAddCatalogName = computed(() => canEdit.value && (authStore.hasPermission('material_catalog.add_materialcatalog') || canMaintainLegacyMaterial.value))
@@ -630,6 +676,8 @@ function applyVersioned(result: { data: BomDetail; etag: string }) {
     quantityReason.value = result.data.quantity_difference_reason
   }
   etag.value = result.etag
+  pendingCatalogOpen.value = false
+  beforeCatalogChoice.clear()
   sections.value = withFixedSections(result.data.sections)
   pendingDeletedLineIds.value.clear()
   activeSectionIndex.value = Math.min(activeSectionIndex.value, Math.max(0, sections.value.length - 1))
@@ -1695,6 +1743,12 @@ function lineFieldError(section: BomSectionInput, line: BomLineInput, lineIndex:
     }
   }
   if (section.title === '包材类') {
+    const source = line.id && bom.value?.sections.flatMap(group => group.lines).find(row => row.id === line.id)
+    const evidence = source && source.raw_values?.workbook_quantity as { purchase_basis?: string } | undefined
+    // 与后端 per_unit_import / carton 同口径，历史用量和纸箱装箱数仍须校验。
+    const carton = line.part_name.includes('箱') && !/不干胶|贴|箱唛|胶带|标签/.test(line.part_name)
+      && /箱$|盒$|外箱|纸箱|展示盒|彩盒|邮购盒/.test(line.part_name)
+    if (!line.units_per_box && evidence && evidence.purchase_basis === 'per_unit_v1' && !carton) return ''
     const unitsPerBox = decimalFraction(line.units_per_box)
     if (!unitsPerBox || unitsPerBox.numerator <= 0n || unitsPerBox.numerator * 10000n % unitsPerBox.denominator !== 0n) {
       return `${prefix}的用量（多少成品用一份）必须是最多 4 位小数的正数。`
@@ -1998,7 +2052,7 @@ function validateLines() {
         ElMessage.warning(fieldError)
         return false
       }
-      if (section.title === '面料类' && !line.material_catalog_id) line.unit = '米'
+      if (section.title === '面料类' && !line.material_catalog_id && !pendingCatalogLines.value.has(line.id || '')) line.unit = '米'
       if (section.title === '裁剪明细' && !line.component_kind) {
         syncCuttingValues(line)
         syncCuttingSourceAttributes(line)
@@ -2096,6 +2150,11 @@ async function startMaterialSave(intent: 'draft' | 'verify', showMessage = true)
       return false
     }
     if (preview.new_materials.length) {
+      const pendingCreation = preview.new_materials.some(row => row.locations.some(location => {
+        const line = pending.sections.find(section => section.title === location.section_title)?.lines[location.line_number - 1]
+        return line?.id && !line.material_catalog_id && pendingCatalogLines.value.has(line.id)
+      }))
+      if (pendingCreation) throw new Error('待核选档行不能自动新增原料，请重新核对。')
       if (!preview.confirmation_token) throw new Error('原料新增清单缺少确认凭据，请重新检查。')
       return await writeMaterialSave(pending, preview.confirmation_token)
     }
@@ -2230,10 +2289,16 @@ onBeforeUnmount(() => {
         <div class="heading-actions">
           <ElButton @click="printPage">预览打印</ElButton>
           <ElButton :disabled="saving || verifying" @click="pipePreviewOpen = true">整单管材预览</ElButton>
+          <ElButton v-if="canReviewCatalog" :disabled="pendingCatalogBusy" @click="pendingCatalogOpen = true">待核选档（{{ pendingCatalogCount }}）</ElButton>
           <ElButton v-if="canEdit" :loading="saving" :disabled="verifying" @click="persistDraft()">保存草稿</ElButton>
           <ElButton v-if="canVerify" type="primary" :loading="verifying" :disabled="saving" @click="submitVerification">确认BOM</ElButton>
         </div>
       </header>
+
+      <BomPendingCatalogDialog v-if="pendingCatalogOpen && canReviewCatalog"
+        :bom="bom" :lines="pendingCatalogLines" :busy="pendingCatalogBusy"
+        @choose="choosePendingCatalog" @undo="undoPendingCatalog"
+        @close="pendingCatalogOpen = false" @save="persistDraft()" />
 
       <ElAlert v-if="componentStructureMessage" data-testid="component-structure-notice"
         :title="componentStructureMessage" type="warning" :closable="false" show-icon />

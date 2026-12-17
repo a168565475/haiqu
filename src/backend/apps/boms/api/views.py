@@ -56,6 +56,7 @@ from ..material_flow_calculations import MaterialFlowValueError, decimal_quantit
 from ..material_save_plan import material_save_preview
 from ..task_pipe_preview import task_pipe_preview
 from ..batch_quantities import compare_batches, product_batch_breakdowns
+from ..pending_catalog import pending_catalog
 from ..selectors import accessible_boms, boms_with_context, pipe_material_matches, search_boms
 from ..services import (
     BOM_CREATION_TASK_STATUSES,
@@ -72,6 +73,7 @@ from .serializers import (
     BomMaterialFlowPreviewInputSerializer,
     BomMaterialFlowPreviewResponseSerializer,
     BomMaterialSavePreviewResponseSerializer,
+    BomPendingCatalogResponseSerializer,
     BomDetailSerializer,
     BomAccessoryMaterialOptionSerializer,
     BomAuxiliaryProductOptionSerializer,
@@ -162,6 +164,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         "save_import_draft": "boms.add_bom",
         "partial_update": "boms.change_bom",
         "material_save_preview": "boms.change_bom",
+        "pending_catalog": "boms.change_bom",
         "sync_order_quantity": "boms.change_bom",
         "verify": "boms.verify_bom",
         "confirm_product": "boms.change_bom",
@@ -217,6 +220,8 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         return queryset.distinct()
 
     def get_queryset(self):
+        if self.action == "pending_catalog":
+            return accessible_boms(self.request, permission="boms.change_bom")
         if self.action == "task_pipe_preview":
             return accessible_boms(self.request, permission="boms.view_bom").select_related("production_task").only(
                 "production_task__task_number")
@@ -441,6 +446,14 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
 
     def retrieve(self, request, *args, **kwargs):
         return self._detail_response(self.get_object())
+
+    @extend_schema(responses={200: BomPendingCatalogResponseSerializer, 400: dict, 403: dict, 404: dict},
+                   description="查询待核原料原格和前三候选。使用当前员工可见的已确认 BOM 统计。")
+    @action(detail=True, methods=["get"], url_path="pending-catalog")
+    def pending_catalog(self, request, pk=None):
+        bom = self.get_object()
+        data = BomPendingCatalogResponseSerializer({"data": pending_catalog(request, bom)}).data
+        return Response(data, headers={"Cache-Control": "no-store", "ETag": etag_for_instance(bom)})
 
     @extend_schema(responses=TaskPipePreviewResponseSerializer, description="按生产任务汇总各款当前 BOM 已保存的原管根数及采购余量。")
     @action(detail=True, methods=["get"], url_path="task-pipe-preview")

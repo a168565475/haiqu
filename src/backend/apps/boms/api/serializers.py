@@ -2470,3 +2470,33 @@ class BomVerifyInputSerializer(serializers.Serializer):
         max_length=500,
         trim_whitespace=True,
     )
+
+
+class BomCatalogCandidateSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    category = serializers.CharField()
+    specification = serializers.CharField(allow_blank=True)
+    confirmed_bom_count = serializers.IntegerField()
+    selection = serializers.DictField(allow_null=True)
+
+
+class BomPendingCatalogItemSerializer(serializers.Serializer):
+    line_id = serializers.UUIDField()
+    section = serializers.CharField()
+    sheet = serializers.CharField(allow_blank=True)
+    cell = serializers.CharField(allow_blank=True)
+    source_name = serializers.CharField(allow_blank=True)
+    source_specification = serializers.CharField(allow_blank=True)
+    source_text = serializers.CharField(allow_blank=True)
+    unit = serializers.CharField(allow_blank=True)
+    reason = serializers.CharField()
+    candidates = BomCatalogCandidateSerializer(many=True)
+
+
+class BomPendingCatalogSerializer(serializers.Serializer):
+    items = BomPendingCatalogItemSerializer(many=True)
+
+
+class BomPendingCatalogResponseSerializer(serializers.Serializer):
+    data = BomPendingCatalogSerializer()

@@ -7,6 +7,7 @@ import HardwareRawMaterialCreateDialog from '@/components/HardwareRawMaterialCre
 import type { BomLineInput, BomSectionInput } from '@/types/bom'
 import type { RawMaterialInput } from '@/types/rawMaterial'
 import BomEditorView from './BomEditorView.vue'
+import BomPendingCatalogDialog from './BomPendingCatalogDialog.vue'
 import { blankLine } from './bomEditorHelpers'
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { bomId: 'b1' } }), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
@@ -54,6 +55,84 @@ beforeEach(() => {
   vi.mocked(api.saveBomDraft).mockImplementation(async (_id, sections) => ({ data: { ...versioned.data, sections: JSON.parse(JSON.stringify(sections)) }, etag: 'v2' }) as never)
 })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined })
+
+function importRecord() {
+  const raw_values = { import_plan: { pending_new: true }, import_material_matching_deferred: true }
+  const material = { ...blankLine('米'), id: 'line-a', raw_values, part_name: '织带', fabric_color_name: '黑色',
+    specification: '2.5CM/丙纶', unit_consumption: '0.25', total_consumption: '250', purchase_required: false }
+  return { ...versioned.data, sections: [
+    { id: 'aux', title: '辅料类', section_type: 'FABRIC', lines: [
+      material, { ...material, id: 'line-b' }, { ...material, id: 'line-c', material_catalog_id: 'old' },
+    ] },
+    { id: 'cut', title: '裁剪明细', section_type: 'FABRIC', lines: [
+      { ...blankLine('个'), id: 'part', part_name: '床面', component_kind: 'SEWN_PART', parts_per_product: 1, raw_values },
+      { ...blankLine('片'), id: 'cut-a', part_name: '垫片', component_kind: 'CUT_PIECE', parent_part_id: 'part',
+        pieces_per_part: 2, fabric_source_line_id: 'line-a', specification: '50*40cm', raw_values },
+    ] },
+  ] }
+}
+
+describe('导入草稿集中选档', () => {
+  it('保留带色辅料分区，排除裁片、部位和已有档案，支持撤销、选定、部分保存及回读', async () => {
+    const data = importRecord()
+    vi.mocked(api.fetchBomForEdit).mockResolvedValue({ ...versioned, data } as never)
+    const { wrapper: page, vm, auxiliary } = await open(false)
+    expect(auxiliary.lines).toHaveLength(3)
+    const entry = page.findAll('.heading-actions > *').find(button => button.text() === '待核选档（2）')!
+    await entry.trigger('click')
+    const dialog = page.getComponent(BomPendingCatalogDialog)
+    const choose = () => dialog.vm.$emit('choose', 'line-a', {
+      id: 'catalog', category_key: 'AUXILIARY', name: '平纹织带', units: [{ unit_id: 'm', unit_name: '米' }],
+    }, { attributes: { specification: '25mm' }, unit_id: 'm', catalog_version: 'v1', scope: 'BASE', processing_state: 'RAW' })
+    choose()
+    await flushPromises()
+    expect(entry.text()).toBe('待核选档（1）')
+    auxiliary.lines[0].notes = '保留这次编辑'
+    dialog.vm.$emit('undo', 'line-a')
+    await flushPromises()
+    expect(entry.text()).toBe('待核选档（2）')
+    expect(auxiliary.lines[0]).toMatchObject({ part_name: '织带', specification: '2.5CM/丙纶', notes: '保留这次编辑' })
+    choose()
+    expect(await vm.persistDraft()).toBe(true)
+    const [, sections, version] = vi.mocked(api.saveBomDraft).mock.calls[0]
+    expect(version).toBe('v1')
+    expect(sections.find(item => item.title === '辅料类')!.lines[0]).toMatchObject({
+      id: 'line-a', material_catalog_id: 'catalog', part_name: '平纹织带', unit_consumption: '0.25',
+      total_consumption: '250', purchase_required: false, material_selection: { unit_id: 'm' },
+    })
+    expect(sections.find(item => item.title === '辅料类')!.lines[1].pending_raw_material).toBeUndefined()
+    expect(sections.find(item => item.title === '裁剪明细')!.lines[1]).toMatchObject({ parent_part_id: 'part', fabric_source_line_id: 'line-a' })
+    expect(page.findComponent(BomPendingCatalogDialog).exists()).toBe(false)
+  })
+
+  it('未选行误入新增预览时拒绝保存', async () => {
+    vi.mocked(api.fetchBomForEdit).mockResolvedValue({ ...versioned, data: importRecord() } as never)
+    vi.mocked(api.previewBomMaterialSave).mockResolvedValue(additions)
+    const { vm } = await open(false)
+    expect(await vm.persistDraft()).toBe(false)
+    expect(api.previewBomMaterialSave).toHaveBeenCalledOnce()
+    expect(api.saveBomDraft).not.toHaveBeenCalled()
+  })
+
+  it.each([['VERIFIED', true], ['PENDING_CONFIRMATION', false]] as const)('已确认或无编辑权限时隐藏入口 %s', async (status, canEdit) => {
+    permissions.editable = canEdit
+    vi.mocked(api.fetchBomForEdit).mockResolvedValue({ ...versioned, data: { ...importRecord(), status } } as never)
+    expect((await open(false)).wrapper.text()).not.toContain('待核选档')
+  })
+
+  it.each([['胶带', true, true], ['纸箱', true, false], ['胶带', false, false]] as const)(
+    '仅新版按单耗导入的普通包材允许无每箱件数 %s %s', async (part_name, perUnit, savable) => {
+      const raw_values = { import_plan: { pending_new: true }, workbook_quantity: perUnit ? { purchase_basis: 'per_unit_v1' } : {} }
+      const sections = [{ title: '包材类', section_type: 'ACCESSORY', lines: [
+        { ...blankLine('个'), id: 'p1', part_name, unit_consumption: '0.15', raw_values },
+      ] }]
+      vi.mocked(api.fetchBomForEdit).mockResolvedValue({ ...versioned, data: { ...versioned.data, sections } } as never)
+      const { vm } = await open(false)
+      expect(await vm.persistDraft()).toBe(savable)
+      expect(api.saveBomDraft).toHaveBeenCalledTimes(savable ? 1 : 0)
+    },
+  )
+})
 
 describe('整份 BOM 原料自动保存', () => {
   it('草稿超时保留填写，提示核对保存结果，且只提交一次', async () => {

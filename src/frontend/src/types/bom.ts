@@ -95,6 +95,8 @@ export interface BomSectionSummary {
 }
 
 export interface BomLine extends HardwareWeightFields {
+  /** 回读时由 ERP 按当前品名、选项和原格计算，仅用于展示。 */
+  readonly ai_created?: string[]
   purchase_required?: boolean
   component_kind?: '' | 'CUT_PIECE' | 'SEWN_PART'
   parent_part_id?: string | null

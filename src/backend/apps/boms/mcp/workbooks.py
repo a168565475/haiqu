@@ -318,10 +318,17 @@ def _catalog_rows(book, sheet, categories):
         ref = line["raw_values"].get("workbook_name_cell")
         if not ref or not columns or _position(ref)[0] != number:
             continue
+        # 同格可同时产生原料与裁片。裁片不能覆盖原料的分区证据。
+        if line.get("component_kind") and ref in records:
+            continue
         name = grid.value(*_position(ref)).strip()
         parts = []
         evidence = [f"{ref} {name}"]
+        # 管材表里的塑粉自带一套单位和规格。不能从上一行合并格借用管材材质。
+        powder = category == "辅料类" and name in ("塑粉", "喷塑粉") and kind == "PROFILE"
         for col in dict.fromkeys([spec_col, *extra]):
+            if powder and not grid.value(number, col):
+                continue
             value = _merged_value(grid, number, col).strip()
             if value and value not in parts and f"{_column_letter(col)}{number}" != ref:
                 parts.append(value)
@@ -330,6 +337,13 @@ def _catalog_rows(book, sheet, categories):
         if notes and grid.value(number, notes):
             evidence.append(f"{_column_letter(notes)}{number} {grid.value(number, notes)}")
         unit = _merged_value(grid, number, columns["unit"]).strip()
+        if powder:
+            explicit = [(col, value) for col, value in line["raw_values"].items()
+                        if re.fullmatch("[A-Z]", col) and value in ("箱", "公斤", "千克", "kg", "KG")]
+            unit = ""
+            if len(explicit) == 1 and explicit[0][1] == line["unit"]:
+                col, unit = explicit[0]
+                evidence.append(f"{col}{number} {unit}")
         records[ref] = {"name": name, "specification": "/".join(parts), "category": category, "unit": unit,
                         "source_text": "  ".join(evidence), "verified": True}
     return records
@@ -358,5 +372,5 @@ def catalog_sources(request, book, rows):
         original = str(cell.get("text") or cell.get("formula") or "").strip()
         source = parsed.get(ref) or {"name": original, "specification": "", "category": "", "unit": "",
                                      "source_text": f"{ref} {original}", "verified": False}
-        result.append({"sheet": name, "cell": ref, **source})
+        result.append({"sheet": name, "cell": ref, "workbook_sha256": book["sha256"], **source})
     return result

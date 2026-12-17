@@ -47,15 +47,20 @@ describe('主表品名旁的待核标记', () => {
     const { wrapper } = open()
     const lines = ['pending', 'normal'].map(id => ({ ...blankLine('个'), id, part_name: '相同品名' }))
     const pendingCatalogIds = new Set(['pending'])
+    const aiCreatedByLine = new Map([['pending', ['品名 · 新品名', '属性 · 25mm']]])
     await wrapper.setProps({
-      activeSection: { title, section_type, lines }, isHardwareSection: false, ...(flag ? { [flag]: true } : {}), pendingCatalogIds,
+      activeSection: { title, section_type, lines }, isHardwareSection: false, ...(flag ? { [flag]: true } : {}), pendingCatalogIds, aiCreatedByLine,
     } as never)
     await flushPromises()
     const marks = () => wrapper.findAll('.el-table__body-wrapper tbody tr')
       .map(row => row.find('.pending-catalog-tag').exists())
     expect(marks()).toEqual([true, false])
     expect(wrapper.get('.pending-catalog-tag').text()).toBe('待核')
-    await wrapper.setProps({ pendingCatalogIds: new Set<string>() })
+    expect(wrapper.findAll('.ai-created-tag')).toHaveLength(1)
+    expect(wrapper.get('.ai-created-tag').text()).toBe('AI 新建')
+    expect(wrapper.get('.ai-created-tag').attributes('aria-label')).toContain('品名 · 新品名，属性 · 25mm')
+    await wrapper.setProps({ pendingCatalogIds: new Set<string>(), aiCreatedByLine: new Map<string, string[]>() })
+    expect(wrapper.find('.ai-created-tag').exists()).toBe(false)
     expect(marks()).toEqual([false, false])
     await wrapper.setProps({ pendingCatalogIds })
     expect(marks()).toEqual([true, false])

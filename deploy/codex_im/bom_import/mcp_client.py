@@ -8,7 +8,7 @@ SERVER = "haiqu-bom-import"
 PATH = "/mcp/bom-import"
 VERSION = "2025-11-25"
 MODEL_TOOLS = ("read_workbook", "get_task_context", "search_catalog", "submit_extraction")
-ALL_TOOLS = (*MODEL_TOOLS, "propose_attribute_alias", "confirm_attribute_alias",
+ALL_TOOLS = (*MODEL_TOOLS, "create_material_entry", "propose_attribute_alias", "confirm_attribute_alias",
              "build_import_plan", "check_import_plan", "save_bom_draft", "readback_diff")
 
 

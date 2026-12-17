@@ -19,6 +19,7 @@ vi.mock('@/api/productionData', async original => ({ ...await original<typeof im
 const versioned = { data: { id: 'b1', status: 'PENDING_CONFIRMATION', order_quantity: '1000', current_order_quantity: '1000', product_information_confirmed: true, sections: [], configured_field_labels: {} }, etag: 'v1' }
 const additions = { confirmation_token: 'token-1', new_materials: [{ key: 'new-1', item_type: 'MATERIAL', category_name: '辅料', material_name: '织带', specification: '25mm', width: '', color_name: '黑色', color_label: '', material: '涤纶', unit_name: '米', warehouse_name: '原料仓', locations: [{ section_title: '辅料类', line_number: 1 }, { section_title: '辅料类', line_number: 2 }] }] }
 interface Editor {
+  aiCreatedByLine: ReadonlyMap<string, string[]>
   sections: BomSectionInput[]
   quantityReason: string
   activeSectionIndex: number
@@ -75,9 +76,17 @@ function importRecord() {
 describe('导入草稿集中选档', () => {
   it('保留带色辅料分区，排除裁片、部位和已有档案，支持撤销、选定、部分保存及回读', async () => {
     const data = importRecord()
+    Object.assign(data.sections[0].lines[0], { ai_created: ['本格新建待选 · 平纹织带'] })
+    Object.assign(data.sections[0].lines[2], { ai_created: ['属性 · 25mm'] })
     vi.mocked(api.fetchBomForEdit).mockResolvedValue({ ...versioned, data } as never)
     const { wrapper: page, vm, auxiliary } = await open(false)
     expect(auxiliary.lines).toHaveLength(3)
+    expect(vm.aiCreatedByLine.get('line-a')).toEqual(['本格新建待选 · 平纹织带'])
+    expect(vm.aiCreatedByLine.get('line-c')).toEqual(['属性 · 25mm'])
+    auxiliary.lines[2].specification = '新规格'
+    expect(vm.aiCreatedByLine.has('line-c')).toBe(false)
+    auxiliary.lines[2].specification = '2.5CM/丙纶'
+    expect(vm.aiCreatedByLine.has('line-c')).toBe(true)
     const entry = page.findAll('.heading-actions > *').find(button => button.text() === '待核选档（2）')!
     await entry.trigger('click')
     const dialog = page.getComponent(BomPendingCatalogDialog)
@@ -87,15 +96,18 @@ describe('导入草稿集中选档', () => {
     choose()
     await flushPromises()
     expect(entry.text()).toBe('待核选档（1）')
+    expect(vm.aiCreatedByLine.has('line-a')).toBe(false)
     auxiliary.lines[0].notes = '保留这次编辑'
     dialog.vm.$emit('undo', 'line-a')
     await flushPromises()
     expect(entry.text()).toBe('待核选档（2）')
+    expect(vm.aiCreatedByLine.get('line-a')).toEqual(['本格新建待选 · 平纹织带'])
     expect(auxiliary.lines[0]).toMatchObject({ part_name: '织带', specification: '2.5CM/丙纶', notes: '保留这次编辑' })
     choose()
     expect(await vm.persistDraft()).toBe(true)
     const [, sections, version] = vi.mocked(api.saveBomDraft).mock.calls[0]
     expect(version).toBe('v1')
+    expect(JSON.stringify(sections)).not.toContain('ai_created')
     expect(sections.find(item => item.title === '辅料类')!.lines[0]).toMatchObject({
       id: 'line-a', material_catalog_id: 'catalog', part_name: '平纹织带', unit_consumption: '0.25',
       total_consumption: '250', purchase_required: false, material_selection: { unit_id: 'm' },

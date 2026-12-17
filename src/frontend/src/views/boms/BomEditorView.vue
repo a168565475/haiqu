@@ -430,6 +430,23 @@ function catalogFields(line: BomLineInput) {
   const sources = Object.entries(line).filter(([key]) => key.startsWith('source_') && key.endsWith('_id'))
   return { ...Object.fromEntries(sources), ...Object.fromEntries(keys.map(key => [key, line[key]])), pending_raw_material: line.pending_raw_material }
 }
+// 标记只跟随回读的原行。换档或改属性后不沿用旧来源，撤销可恢复，改数量和备注则不影响。
+const aiCreatedByLine = computed(() => {
+  const details = new Map<string, string[]>()
+  const original = new Map(bom.value?.sections.flatMap(section =>
+    section.lines.filter(line => line.ai_created?.length).map(line => [line.id, line] as const)))
+  if (!original.size) return details
+  for (const section of sections.value) {
+    for (const line of section.lines) {
+      const saved = line.id && original.get(line.id)
+      if (!saved || !saved.ai_created) continue
+      if (JSON.stringify(catalogFields(line)) === JSON.stringify(catalogFields(normalizeEditableLine(saved)))) {
+        details.set(saved.id, saved.ai_created)
+      }
+    }
+  }
+  return details
+})
 const beforeCatalogChoice = new Map<string, Partial<BomLineInput>>()
 function choosePendingCatalog(id: string, catalog: MaterialCatalog, selection: MaterialSelectionInput) {
   const line = pendingCatalogLines.value.get(id)
@@ -2349,6 +2366,7 @@ onBeforeUnmount(() => {
               v-if="isCuttingSection || activeSection.section_type === 'PROFILE' || isHardwareSection || isPlasticSection || isAuxiliarySection || isFabricSection || isPackagingSection || activeSection.lines.length"
               :active-section="activeSection"
               :pending-catalog-ids="canReviewCatalog ? pendingCatalogIds : undefined"
+              :ai-created-by-line="aiCreatedByLine"
               :selected-line="activeSection.lines[selectedLineIndex]"
               @select-line="line => selectedLineIndex = activeSection!.lines.indexOf(line)"
               :is-hardware-section="isHardwareSection"

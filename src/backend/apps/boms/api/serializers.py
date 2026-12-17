@@ -50,6 +50,7 @@ FIXED_BOM_SECTIONS = (
 
 
 class BomLineSerializer(serializers.ModelSerializer):
+    ai_created = serializers.ListField(child=serializers.CharField(), read_only=True, default=list)
     specification = serializers.SerializerMethodField()
     purchase_required = serializers.BooleanField(read_only=True)
     parent_part_id = serializers.UUIDField(read_only=True, allow_null=True)
@@ -434,7 +435,7 @@ class BomLineSerializer(serializers.ModelSerializer):
         model = BomLine
         fields = [
             "id",
-            "material_catalog_id", "material_selection_snapshot", "material_quantity",
+            "material_catalog_id", "material_selection_snapshot", "material_quantity", "ai_created",
             "component_identity", "cutting_length_mm", "pieces_per_product", "pieces_per_bar",
             "component_kind", "parent_part_id", "pieces_per_part", "parts_per_product", "purchase_required",
             "raw_bar_length_m", "suggested_bar_count", "suggested_purchase_meters",
@@ -993,7 +994,10 @@ class BomDetailSerializer(BomListSerializer):
 
     def to_representation(self, instance):
         from ..pipe_allowance_defaults import order_pipe_context
+        from ..ai_origins import mark_lines
         self.pipe_order, self.prior_pipes = order_pipe_context(instance)
+        lines = [line for section in instance.sections.all() for line in section.lines.all()]
+        mark_lines(lines, instance.production_task.task_number)
         return super().to_representation(instance)
 
     def get_pipe_allowance_order(self, obj) -> dict:

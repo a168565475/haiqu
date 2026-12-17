@@ -1,7 +1,7 @@
 from django.db import models
 from django.db.models import Q
 
-from apps.core.models import ArchivableModel
+from apps.core.models import ArchivableModel, UUIDPrimaryKeyModel
 
 from .definitions import CATEGORY_CHOICES, TEMPLATE_CHOICES
 
@@ -99,4 +99,36 @@ class MaterialAllowedUnit(ArchivableModel):
         constraints = [
             models.UniqueConstraint(fields=["catalog", "scope", "unit"], name="mat_catalog_unit_uniq"),
             models.CheckConstraint(condition=Q(scope__in=MaterialScope.values), name="mat_catalog_unit_scope_valid"),
+        ]
+
+
+class AiCatalogOrigin(UUIDPrimaryKeyModel):
+    """新建时的只读快照。保留删除痕迹，不给品名、选项或员工新增删除障碍。"""
+    created_at = models.DateTimeField(auto_now_add=True)
+    kind = models.CharField(max_length=10, choices=[("CATALOG", "品名"), ("OPTION", "属性选项")])
+    catalog_id = models.UUIDField(db_index=True)
+    option_id = models.UUIDField(null=True, unique=True)
+    category_key = models.CharField(max_length=30)
+    name = models.CharField(max_length=200)
+    field_key = models.CharField(max_length=40, blank=True)
+    value = models.CharField(max_length=300, blank=True)
+    parent_value = models.CharField(max_length=300, blank=True)
+    task_number = models.CharField(max_length=50, db_index=True)
+    sheet = models.CharField(max_length=150)
+    name_cell = models.CharField(max_length=12)
+    cell = models.CharField(max_length=12)
+    source_kind = models.CharField(max_length=10, choices=[("WORKBOOK", "原格"), ("TEMPLATE", "模板附带")])
+    source_text = models.TextField()
+    source_sha256 = models.CharField(max_length=64)
+    employee_id = models.UUIDField()
+
+    class Meta:
+        db_table = "material_catalog_ai_origin"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["catalog_id"], condition=Q(kind="CATALOG"), name="mat_ai_catalog_once"),
+            models.CheckConstraint(condition=(
+                Q(kind="CATALOG", option_id__isnull=True, field_key="", value="")
+                | (Q(kind="OPTION", option_id__isnull=False) & ~Q(field_key="") & ~Q(value=""))
+            ), name="mat_ai_origin_kind_valid"),
         ]

@@ -33,7 +33,7 @@ from .test_import_plan_drafts import DraftFixtures, directory
 
 ENDPOINT = "/mcp/bom-import"
 SETUP = ENDPOINT + "/setup/"
-NAMES = {"propose_attribute_alias", "confirm_attribute_alias",
+NAMES = {"create_material_entry", "propose_attribute_alias", "confirm_attribute_alias",
          "read_workbook", "get_task_context", "search_catalog", "submit_extraction",
          "build_import_plan", "check_import_plan", "save_bom_draft", "readback_diff"}
 REPORT_FIELDS = ["任务号", "BOM 号", "版本", "已保存行数", "检查退出码", "违规项", "资料不足项", "待经办人回答的问题"]
@@ -448,9 +448,9 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.rpc("notifications/initialized", notify=True, status=202)
         tools = self.rpc("tools/list")["result"]["tools"]
         self.assertEqual({t["name"] for t in tools}, NAMES)
-        self.assertEqual(len(tools), 10)
+        self.assertEqual(len(tools), 11)
         self.assertEqual([t["name"] for t in tools if not t["annotations"]["readOnlyHint"]],
-                         ["save_bom_draft", "propose_attribute_alias", "confirm_attribute_alias"])
+                         ["save_bom_draft", "propose_attribute_alias", "confirm_attribute_alias", "create_material_entry"])
         for name in ["erp_query", "request", "confirm_product", "create_material", "confirm_bom"]:
             self.assertEqual(self.rpc("tools/call", {"name": name})["error"]["code"], -32602)
         self.assertEqual(self.rpc("unknown")["error"]["code"], -32601)

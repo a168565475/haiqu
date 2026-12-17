@@ -78,6 +78,7 @@ bearer_token_env_var = "HAIQU_BOM_TOKEN"
 | `check_import_plan` | 分页读取退出码、统计、检查明细及 `draft_blockers`。0 为通过，1 为有差异或缺资料，2 为执行错误。检查退出码和允许保存草稿是两个判断 |
 | `propose_attribute_alias` | 以原格和有效选项记录待核解释，未确认不参与选档 |
 | `confirm_attribute_alias` | 同一员工、同一有效提案收到明确回复后启用，重新搜索 |
+| `create_material_entry` | 查全目录后为待核原格建品名或补选项。需原料查看及相应新增或编辑权限。相近档案转人工，新建不自动选中 |
 | `save_bom_draft` | 接收服务器返回的 `checked_id` 和唯一 `idempotency_key`。多款每票另传员工对本版分款方案的完整 `color_reply`。可用 `additional` 一并提交最多 3 份其他已检查的抽取，每份独立保存键。整批同时提交或回滚 |
 | `readback_diff` | 每个保存键分别回读。返回当前可见草稿信息、实查行数、是否匹配与差异。回读相符仅说明实存与原计划一致 |
 
@@ -93,3 +94,9 @@ bearer_token_env_var = "HAIQU_BOM_TOKEN"
 - `deploy/server/web.conf` 已包括 MCP 入口与设置页。正式环境还要验证外层 HTTPS、代理转发、共享 Redis、ClamAV 实扫、员工本人授权、真实企微私聊与 Windows 客户端。扫描未通过时阻止读取。仅在本机 DEBUG 且显式关闭扫描时可使用标注为 SKIPPED 的测试表。
 - 大表上线前用合成 XLSX 验证完整链路，核对代理的 multipart 请求大小、ClamAV 的 `StreamMaxLength`、`MaxFileSize` 和 `MaxScanSize` 及实扫结果。文件传输上限须容纳完整原件，扫描量还需要覆盖解压内容。不得通过关闭扫描或忽略扫描错误来接收文件。
 - [P4 接入验收](../../bom_import_eval/README.md#p4-员工专用-mcp)与 [P5 回执验收](../../bom_import_eval/README.md#p5-提示词与回执)使用合成表和固定输入。三份新表的盲测与人工核准按原计划单独进行。
+
+### 查看 AI 新建清单
+
+由有权限的维护人员定期运行 `python manage.py report_ai_catalog`。只读 JSON 按新建时间列品名、选项、来源单号、工作表、格址及使用状态。模板自动附带项单列。使用次数按当前未归档的 BOM 去重，同一份的多行仅计一次。标记“本格新建待选”的行尚未采用，不算使用。选项取保存快照的属性值与上级形状核对，不能追溯已被覆盖的旧快照。清单含业务资料，仅保留在内部，不提交到仓库。
+
+部署时先迁移 material_catalog 与 boms，更新后端、web 和反向代理，再更新 WorkBuddy 包及使用工具清单校验的客户端。旧缓存请重传原表。更新前的客户端不能绕过分款确认。赋予建档权限会产生真实目录记录，即使没有保存草稿也要复核清单。

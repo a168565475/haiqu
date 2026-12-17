@@ -14,6 +14,8 @@ description: 海趣 ERP 生产任务单和 BOM 导入。按已有任务核对用
    自购原管有支数时，purchase_cell 指向支数原格，quantity.purchase_total 保留原始小数，不能先取整、加余量或改填米数。按工作表和格址展示 bar_comparison 中的原表整支数及米数、ERP 建议支数及米数，说明基础支数、同管已计余量及最后使用款。PIPE_BAR_CHOICE 逐行问经办人，原表选 pipe.bar_choice=SOURCE，ERP 选 ERP，重新提交原格和选择。不可替经办人选择，不能在任一方案上再加余量。
    裁片逐行提交 cut_cell 和原格片数 quantity.per_unit。按每件成品计填 cut_basis=PER_PRODUCT，按每个部位计填 PER_PART。未写清用 UNKNOWN，多部位的 CUT_BASIS 逐格给出两种总片数并问经办人。不能按能否整除、相邻行或历史单猜测。原格空白时说明经办人答复，切勿预乘或预除部位数。仅部位数参与制造片数换算，原料采购米数不随之翻倍。
    属性先按 [属性写法对照](属性写法对照.md) 由后端换算，保留原格全文。选档后的结构化规格、材质、颜色、宽度按目录原值填写，必须与 material_selection 一致。对新写法，先用未选档原行提交抽取，再用 `propose_attribute_alias` 传 extraction_id、sheet、品名格 cell、独立属性原文 source、同名目录已有选项 option_id 和含义 meaning。列明单号、格址、原文、解释及对应选项，停下等经办人亲自回复提案中的确认语。只有收到本次回复才可调用 `confirm_attribute_alias(proposal_id, reply)`，生效后重新搜索。不同意或不清楚时不自动采用，不把猜测加进目录。
+   品名或选项确实不存在时，先标待核并提交，再用 `search_catalog` 不限分区查原名、别称、相似名和完整规格。注意分区、单位和模板，片数、工艺、备注和供料说明不能当选项。相近档案、字段不明、跨区矛盾、选项含义不明或权限不足都停下问经办人。
+   确认没有相近品名后，用 `create_material_entry` 传本次 extraction_id、sheet、品名格 cell 和 template_key 新建；补选项时改传同名 catalog_id、field_key、原文 value 和实际格 value_cell，截面规格再传 parent_id。只用原格独立属性，不截取复合尺寸中的部分数字。逐项列出返回的 AI 新建记录及格址。review 转人工，existing 不重建，created 后重新查目录再提交。新建不等于可自动选档，仍只有 ERP 自动建议可带入，其他行在 ERP 手选。
 2. 用 `submit_extraction` 提交原格、原值和适用款色。共用行只提交一次并写 scope=ALL，专用行按 applies_to 绑定实际产品行 ID。不得为跳过确认拆成单款。用 `build_import_plan` 看逐款用料和整批采购，按所有分页的 `next_offset` 取完，再用 `check_import_plan` 逐页读完检查。
    多款时必须在本次对话里逐款列出款色、件数和每条用料的格址、品名、规格、单耗、用量和单位。共用料另列整单采购量、单位、供料方式，不能把同一笔采购累加多次。长单可分条展示，不能只报汇总或让员工另开网页。在最后一条原样展示本版 `color_plan.reply`，请经办人核对后回复该句或指出需改的行，停下等新消息。
 3. 按工作表和格址编号提问，不猜。补充或更正后重新提交、生成计划和检查。仍有保存阻碍就停在预览。

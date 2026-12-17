@@ -39,6 +39,19 @@ class WorkbookReviewTests(SimpleTestCase):
     def read(self, **args):
         return execute(self.request, "read_workbook", {"workbook_id": self.handle, **args})
 
+    def test_powder_uses_its_own_unit_and_not_the_previous_tube_material(self):
+        from ..mcp.workbooks import _catalog_rows
+        page = sheet("用料", {"A6": "型材清单", "A7": "序号", "B7": "类别", "C7": "材质",
+                            "D7": "配件名称", "E7": "规格/厚度", "H7": "长度", "I7": "单耗",
+                            "J7": "总耗", "K7": "单位", "A8": 1, "B8": "型材", "C8": "铁",
+                            "D8": "床头管", "E8": "Φ", "F8": 16, "G8": "0.8", "H8": 500,
+                            "I8": 2, "J8": 404, "K8": "PCS", "A9": 2, "D9": "塑粉", "E9": "亮光喷塑",
+                            "J9": "单套面积", "L9": "0.3", "M9": "㎡", "N9": 3, "P9": "箱"})
+        page["merged_cells"] = ["C8:C9"]
+        row = _catalog_rows(self.book, page, {})["D9"]
+        self.assertEqual((row["unit"], row["specification"]), ("箱", "亮光喷塑"))
+        self.assertIn("P9 箱", row["source_text"])
+
     def test_selected_sheet_lines_and_ai_review_keep_source_evidence(self):
         self.assertIn("bom_review", self.read()["bom_instructions"])
         preview = self.read(sheet=" 用料 ", kind="bom_lines")

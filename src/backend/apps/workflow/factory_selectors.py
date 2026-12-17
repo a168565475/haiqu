@@ -12,7 +12,7 @@ from .models import BusinessTask, TaskStatus, TaskWorkState
 LABELS = {
     'create': '安排工作', 'update': '调整安排', 'remind': '厂长催办', 'due': '到期催办',
     'accept': '员工接单', 'progress': '反馈进度', 'blocked': '反馈阻碍', 'submit': '提交结果',
-    'return': '退回补充', 'verify': '验收完成',
+    'return': '退回补充', 'verify': '验收完成', 'ask': '厂长追问',
     'reassign_needed': '负责人无法接收，请改派',
 }
 OPEN = ('PENDING', 'IN_PROGRESS', 'BLOCKED')
@@ -61,6 +61,40 @@ def local_time(value):
     return timezone.localtime(value).isoformat() if value else None
 
 
+def _questions(work):
+    """只认本轮指派的追问和负责人本人随后提交的反馈。改派回来也要重新计。"""
+    task = work.task
+    question = reply = None
+    pending = set()
+    # 同一时间写入的事件按业务版本排序。允许协调清单预取 task__events。
+    for event in sorted(task.events.all(), key=lambda e: (e.occurred_at, e.after_data.get('version', 0))):
+        if event.event_type == 'update' and event.before_data['assignee_id'] != event.after_data['assignee_id']:
+            question = reply = None
+            pending.clear()
+        elif event.event_type == 'ask' and event.after_data['assignee_id'] == str(task.assignee_employee_id):
+            question, reply = event, None
+            pending.add(event.note)
+        elif (question and event.actor_employee_id == task.assignee_employee_id
+              and event.event_type in ('progress', 'blocked', 'submit')):
+            reply = event
+            pending.clear()
+    return question, reply, pending
+
+
+def question_state(work):
+    question, reply, _ = _questions(work)
+    if not question:
+        return None
+    return {'question': question.note, 'asked_at': local_time(question.occurred_at),
+            'answered_at': local_time(reply.occurred_at) if reply else None,
+            'reply': reply.note if reply else '', 'reply_action': reply.event_type if reply else ''}
+
+
+def question_pending(work, note):
+    _, _, pending = _questions(work)
+    return note in pending
+
+
 def snapshot(work):
     task = work.task
     return {
@@ -98,7 +132,9 @@ def present(work, *, viewer, detail=False, manager=False, now=None):
         # 详情读取期间可能已改派，旧负责人不能从时间线读到下一任的反馈。
         events = task.events.filter(business_task__business_version=task.business_version)
         if task.created_by_employee_id != viewer.pk:
-            events = events.filter(business_task__assignee_employee_id=viewer.pk)
+            # 改派后的接任人需要工作交接记录，不接收只向前任提出的问题。
+            events = events.filter(business_task__assignee_employee_id=viewer.pk).filter(
+                ~Q(event_type='ask') | Q(after_data__assignee_id=str(viewer.pk)))
         row['events'] = [
             _event_data(event, manager)
             for event in events.select_related('actor_employee').order_by('occurred_at', 'id')

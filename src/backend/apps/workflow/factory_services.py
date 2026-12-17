@@ -13,7 +13,7 @@ from apps.core.audit import write_audit_log
 from .factory_access import assignees, is_manager, production_tasks
 from .factory_notifications import notify_work
 from .factory_selectors import (
-    OPEN, get_work, local_time, present, snapshot, work_state,
+    OPEN, get_work, local_time, present, question_pending, snapshot, work_state,
 )
 from .models import FACTORY_WORK_ORIGIN, BusinessTask, FactoryWork, TaskEvent, TaskReminder
 from .services import _close_scheduled_reminders
@@ -22,6 +22,7 @@ IMPACT = {
     'create': '新建一项工作并通知负责人接单，到期未提交时提醒负责人和厂长。',
     'update': '通知负责人安排已变更。改派须由新负责人重新接单，改期按新时间催办。',
     'remind': '向当前负责人发送一次催办，保留截止时间及到期提醒。',
+    'ask': '只向当前负责人发送站内提醒。问题显示在工作处理记录中，保留工作状态、截止时间和到期提醒。',
     'return': '退回原负责人补充结果，重新按新截止时间催办。',
     'verify': '确认该工作已完成并通知负责人，停止催办。不会更改生产任务或库存。',
 }
@@ -114,19 +115,24 @@ def plan_work(request, action, pk, data, *, execute=False):
             and not assignees(request).filter(pk=work.task.assignee_employee_id).exists()
         )
         if action != 'verify' and before['status'] not in OPEN and not replacing_inactive:
-            raise Conflict('工作已提交验收或已完成，不能再调整或催办。')
+            raise Conflict('工作已提交验收或已完成，不能再调整、催办或追问。')
     task = work.task
     _assign(request, task, data.get('assignee_id', task.assignee_employee_id), lock=execute)
     if action == 'update':
         _update(work, data, before)
     elif action == 'verify':
         action = _verification(work, data)
+    elif action == 'ask' and question_pending(work, data['note']):
+        raise Conflict('相同问题已发给当前负责人，尚未收到反馈。')
     if before:
         task.business_version += 1
     note = data.get('note', data.get('reason', ''))
     after = snapshot(work)
+    channels = ['站内消息']
+    if action != 'ask' and settings.FACTORY_WORK_WECOM_ENABLED:
+        channels.append('企业微信（排队投递）')
     proposal = {'action': action, 'before': before, 'after': after, 'note': note, 'impact': IMPACT[action],
-                'channels': ['站内消息'] + (['企业微信（排队投递）'] if settings.FACTORY_WORK_WECOM_ENABLED else [])}
+                'channels': channels}
     if action == 'update' and before['status'] == 'SUBMITTED':
         proposal['impact'] = '原负责人已不能接收工作。保留此前提交记录，改派后由新负责人接单并重新提交结果。'
     if not execute:
@@ -135,8 +141,11 @@ def plan_work(request, action, pk, data, *, execute=False):
     def apply():
         if action == 'verify':
             task.completed_at = timezone.now()
-        task.save()
-        work.save()
+        if action == 'ask':
+            task.save(update_fields=['business_version', 'updated_at'])
+        else:
+            task.save()
+            work.save()
         if action in ('create', 'return') or (action == 'update' and (
                 before['assignee_id'] != after['assignee_id'] or before['due_at'] != after['due_at'])):
             if before:

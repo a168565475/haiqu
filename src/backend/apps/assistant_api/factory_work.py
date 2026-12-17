@@ -60,7 +60,8 @@ class ListInput(StrictInput):
     page = serializers.IntegerField(min_value=1, max_value=100000, required=False)
 
 
-INPUTS = {'work-create': CreateInput, 'work-update': UpdateInput, 'work-remind': RemindInput, 'work-verify': VerifyInput}
+INPUTS = {'work-create': CreateInput, 'work-update': UpdateInput, 'work-remind': RemindInput, 'work-verify': VerifyInput,
+          'work-ask': RemindInput}
 
 
 def read_work(request, action, args):

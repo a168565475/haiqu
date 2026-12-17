@@ -12,9 +12,10 @@ from apps.production_tasks.dashboard import source_permissions
 from apps.workflow.factory_access import is_manager
 from apps.workflow.factory_selectors import work_summary
 
-from . import brief, factory_analysis, factory_issues, inspection, orders
+from . import brief, factory_analysis, factory_coordination, factory_issues, inspection, orders
 from .factory_schemas import (
-    ANALYSIS_READS, ISSUE_OPERATIONS, ISSUE_READS, LIGHT, READS, WORK_OPERATIONS, WORK_READS, catalog,
+    ANALYSIS_READS, COORDINATION_OPERATIONS, COORDINATION_READS, ISSUE_OPERATIONS, ISSUE_READS, LIGHT,
+    READS, WORK_OPERATIONS, WORK_READS, catalog,
 )
 from .factory_sections import available, logger, read_section
 from .factory_work import perform_work, read_work
@@ -40,6 +41,8 @@ def _visible_reads(request):
         actions.update(WORK_READS)
     if inspection.enabled(request):
         actions.update(ISSUE_READS)
+    if factory_coordination.enabled(request):
+        actions.update(COORDINATION_READS)
     if factory_analysis.enabled(request) and permissions['tasks']:
         actions.update(ANALYSIS_READS)
         if not permissions['outsourcing']:
@@ -54,6 +57,8 @@ def _can_write(request, action):
         return False
     if action == 'tube-create':
         return has_permission(request, CREATE_PERMISSION) or has_permission(request, PLAN_CREATE)
+    if action in COORDINATION_OPERATIONS:
+        return factory_coordination.enabled(request, write=True)
     if action in WORK_OPERATIONS:
         return is_manager(request, write=True)
     if action in ISSUE_OPERATIONS:
@@ -101,6 +106,11 @@ def _result(data, warnings=(), links=None, *, status=200):
 def _read(request, action, args):
     if action == 'me':
         return _result(_identity(request))
+    if action in COORDINATION_READS:
+        warnings = []
+        data = available('厂长工作协调', warnings,
+                         lambda: factory_coordination.read_coordination(request, action, args, warnings))
+        return _result(data, warnings)
     if action in ANALYSIS_READS:
         data, warnings = factory_analysis.read_analysis(request, action, args)
         return _result(data, warnings)
@@ -127,6 +137,9 @@ def _read(request, action, args):
     if data is not None and action == 'daily-brief' and inspection.enabled(request):
         data['inspection'] = available('厂长巡检', warnings, lambda: factory_issues.summary(request, warnings))
         links.update(inspection='factory_inspection', issues='factory_issue_list')
+    if data is not None and action == 'daily-brief' and factory_coordination.enabled(request):
+        data['coordination'] = available('厂长工作协调', warnings, lambda: factory_coordination.summary(request, warnings))
+        links.update(coordination='factory_coordination_list', coordination_detail='factory_coordination_detail')
     return _result(data, warnings, links)
 
 
@@ -168,8 +181,10 @@ def call_tool(request, name, arguments):
         return _tube_create(request, args, key)
     if action in ISSUE_OPERATIONS:
         return _result(factory_issues.perform_issue(request, action, args, key))
-    if action in WORK_OPERATIONS:
+    if action in WORK_OPERATIONS or action == 'work-ask':
         return _result(perform_work(request, action, args, key))
+    if action in COORDINATION_OPERATIONS:
+        return _result(factory_coordination.perform_coordination(request, action, args, key))
     pk = serializers.UUIDField().run_validation(args.pop('id'))
     if action in LIGHT:
         form = validated(LightActionInput, args, context={'action': action})

@@ -19,6 +19,7 @@ from .models import FACTORY_WORK_ORIGIN, BusinessTask, FactoryWork, TaskEvent, T
 _TITLES = {
     "create": "厂长安排了新工作，请接单",
     "update": "工作安排已调整，请查看",
+    "ask": "厂长有追问，请查看处理记录并反馈",
     "remind": "厂长催办，请反馈进度",
     "due": "工作已到期，尚未提交结果",
     "reassign_needed": "工作已到期，负责人无法接收，请改派",
@@ -30,6 +31,7 @@ _TITLES = {
     "verify": "厂长已确认完成",
 }
 _TO_MANAGER = {"accept", "progress", "blocked", "submit", "reassign_needed"}
+_IN_APP_ONLY = {"ask", "reassign_needed"}
 
 
 def work_wecom_enabled():
@@ -92,7 +94,7 @@ def notify_work(work, action, *, version, recipient=None):
     )
     if created:
         wecom_skip = "" if work_wecom_enabled() else "FACTORY_WORK_WECOM_DISABLED"
-        if action == "reassign_needed":
+        if action in _IN_APP_ONLY:
             wecom_skip = "FACTORY_WORK_IN_APP_ONLY"
         create_recipient_deliveries(
             event, [{"employee": employee, "roles": []} for employee in recipients],
@@ -119,7 +121,7 @@ def work_recipient_accessible(recipient, user, *, for_delivery=False, cache=None
             visible = personal_work(manager_context(employee)).values_list("pk", flat=True)
             cache[key] = {str(pk) for pk in visible}
         return event.object_id in cache[key]
-    if event.context["action"] == "reassign_needed":
+    if event.context["action"] in _IN_APP_ONLY:
         return False
     work = FactoryWork.objects.select_related(
         "task__created_by_employee__user", "task__assignee_employee__user", "production_task",

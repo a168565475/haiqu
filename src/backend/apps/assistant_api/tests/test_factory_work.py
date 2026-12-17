@@ -58,6 +58,7 @@ class FactoryWorkMcpTests(APITestCase):
         tools = self.muse.rpc('tools/list').json()['result']['tools']
         return {t['name']: t['annotations']['readOnlyHint'] for t in tools if t['name'].startswith('factory_work_')}
 
+    @override_settings(FACTORY_COORDINATION_ENABLED=False)
     def test_discovery_and_direct_calls_respect_flag_connection_and_role(self):
         self.assertEqual(self.visible(), {name: name in READS for name in READS | WRITES})
         with override_settings(FACTORY_WORK_ENABLED=False, ASSISTANT_FACTORY_WRITE_OPERATIONS={'*'}):
@@ -224,16 +225,18 @@ class FactoryWorkMcpTests(APITestCase):
                 self.assertNotIn('work_list', result['links'])
         self.assertEqual(self.muse.tool('factory_work_list')['data']['count'], 1)
 
-    @override_settings(FACTORY_WORK_READER_ENABLED=False)
+    @override_settings(FACTORY_WORK_READER_ENABLED=False, FACTORY_INSPECTION_ENABLED=True,
+                       FACTORY_COORDINATION_ENABLED=True)
     def test_primary_only_rollout_keeps_reader_out_of_work_including_first_brief(self):
         work = self.apply('factory_work_create', self.params)
         reader = FactoryMcpClient()
         reader.credentials(HTTP_AUTHORIZATION='Bearer ' + exchange(reader))
         paired = reader.tool('factory_connect', code=invite(self.employee, self.role, can_act=False, reader=True))
         self.assertNotIn('work_summary', paired['data']['daily_brief'])
+        self.assertNotIn('coordination', paired['data']['daily_brief'])
         tools = reader.rpc('tools/list').json()['result']['tools']
         self.assertFalse(any(t['name'].startswith('factory_work_') for t in tools))
-        for name in READS | WRITES:
+        for name in READS | WRITES | {'factory_work_ask'}:
             self.assertEqual(reader.tool(name, id=work['id'])['status'], 403)
         for name in ('factory_daily_brief', 'factory_action_items', 'factory_overview'):
             response = reader.tool(name)
@@ -241,7 +244,7 @@ class FactoryWorkMcpTests(APITestCase):
             self.assertNotIn('work_summary', response['data'])
             self.assertNotIn('work_list', response['links'])
         self.assertEqual(self.muse.tool('factory_daily_brief')['data']['work_summary']['open'], 1)
-        self.assertEqual(set(self.visible()), READS | WRITES)
+        self.assertEqual(set(self.visible()), READS | WRITES | {'factory_work_ask'})
 
     def test_attention_pagination_due_date_and_owner_filters(self):
         tomorrow = timezone.localtime().replace(hour=0, minute=10, second=0, microsecond=0) + timedelta(days=1)

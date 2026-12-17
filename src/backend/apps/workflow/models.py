@@ -211,6 +211,31 @@ class FactoryIssue(TimeStampedModel):
         indexes = [models.Index(fields=["manager", "status", "due_at"], name="factory_issue_manager_idx")]
 
 
+class FactoryCoordination(TimeStampedModel):
+    """一张生产任务在同一厂长下只保留一项进行中的协调。工作和异常仍归原模块管理。"""
+
+    manager = models.ForeignKey("organizations.Employee", on_delete=models.PROTECT)
+    production_task = models.ForeignKey("production_tasks.ProductionTask", on_delete=models.PROTECT)
+    goal = models.CharField(max_length=500)
+    review_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=12, default="ACTIVE")
+    baseline = models.JSONField(default=dict)
+    version = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "factory_coordination"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=("manager", "production_task"), condition=Q(status="ACTIVE"),
+                                    name="factory_coord_active_unique"),
+            models.CheckConstraint(condition=(
+                Q(status="ACTIVE", review_at__isnull=False)
+                | Q(status__in=["COMPLETED", "STOPPED"], review_at__isnull=True)
+            ), name="factory_coord_valid_state"),
+        ]
+        indexes = [models.Index(fields=["manager", "status", "review_at"], name="factory_coord_review_idx")]
+
+
 class TaskReminderStatus(models.TextChoices):
     SCHEDULED = "SCHEDULED", "待执行"
     SENT = "SENT", "已发送"

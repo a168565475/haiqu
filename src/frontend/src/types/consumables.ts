@@ -5,6 +5,11 @@ export interface ConsumableOption {
   unit: string
 }
 
+export interface ConsumableOptionsResponse {
+  data: ConsumableOption[]
+  supplier_names: string[]
+}
+
 export interface ConsumableStock extends ConsumableOption {
   total_in: string
   total_out: string
@@ -34,7 +39,7 @@ export interface ConsumableInboundInput extends ConsumableMovementInput {
   specification: string
   unit: string
   supplier_name: string
-  unit_price: string
+  unit_price?: string | null
 }
 
 export interface ConsumableOutboundInput extends ConsumableMovementInput {

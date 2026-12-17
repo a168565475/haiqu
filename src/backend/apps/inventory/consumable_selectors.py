@@ -2,7 +2,17 @@ from decimal import Decimal
 
 from django.db.models import F, Q, Sum
 
-from .models import Consumable, MaterialStockDirection
+from .models import Consumable, ConsumableMovement, MaterialStockDirection
+
+
+def consumable_supplier_names():
+    return (
+        ConsumableMovement.objects.filter(direction=MaterialStockDirection.IN)
+        .exclude(supplier_name="")
+        .order_by("supplier_name")
+        .values_list("supplier_name", flat=True)
+        .distinct()
+    )
 
 
 def consumable_stock():

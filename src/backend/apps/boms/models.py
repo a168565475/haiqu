@@ -44,6 +44,31 @@ class BomImportDraftReceipt(TimeStampedModel):
         ]
 
 
+class BomAttributeAlias(TimeStampedModel):
+    """经办人按品名确认的属性写法。未确认的提议不参与选档。"""
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.SET_NULL, null=True, related_name="+")
+    task_id = models.UUIDField()
+    task_number = models.CharField(max_length=50)
+    workbook_sha256 = models.CharField(max_length=64)
+    sheet = models.CharField(max_length=200)
+    cell = models.CharField(max_length=12)
+    source = models.CharField(max_length=300)
+    source_key = models.CharField(max_length=300, db_index=True)
+    meaning = models.CharField(max_length=300)
+    option = models.ForeignKey("material_catalog.MaterialAttributeValue", on_delete=models.SET_NULL,
+                               null=True, related_name="+")
+    catalog_name = models.CharField(max_length=200)
+    category_key = models.CharField(max_length=30)
+    field_key = models.CharField(max_length=40)
+    value = models.CharField(max_length=300)
+    request_digest = models.CharField(max_length=64, unique=True)
+    confirmed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "bom_attribute_alias"
+        default_permissions = ()
+
+
 class Bom(ArchivableModel):
     @cached_property
     def batch_comparison(self):

@@ -36,7 +36,7 @@
 
 WorkBuddy 从对话附件运行技能内 `python3 -B scripts/upload.py "附件路径"`。专用上传使用本人现有 MCP 配置向固定的 `/mcp/bom-import/upload` 提交单一 Excel，沿用员工认证、文件上限与扫描。员工无需在网页重传。上文网页操作仅供其他客户端。
 
-新版 `deploy/workbuddy_import/package.py` 默认打包 `SKILL.md` 与专用上传脚本，不带凭据、旧知识库或通用请求客户端。已安装过旧版的设备须在正式切换时检查旧目录残留，直接覆盖同名文件可能留下旧脚本。加 `--with-tasks` 才会附带生产任务专用操作，需要 Python。此可选工具经原 ERP 会话查任务、选产品、预留合同号和新建任务，没有通用转发和 BOM 操作。原来共用脚本的其他应用不受影响。
+新版 `deploy/workbuddy_import/package.py` 默认打包 `SKILL.md` 、属性写法对照与专用上传脚本，不带凭据、旧知识库或通用请求客户端。已安装过旧版的设备须在正式切换时检查旧目录残留，直接覆盖同名文件可能留下旧脚本。加 `--with-tasks` 才会附带生产任务专用操作，需要 Python。此可选工具经原 ERP 会话查任务、选产品、预留合同号和新建任务，没有通用转发和 BOM 操作。原来共用脚本的其他应用不受影响。
 
 ### Codex
 
@@ -76,6 +76,8 @@ bearer_token_env_var = "HAIQU_BOM_TOKEN"
 | `submit_extraction` | 必须给出工作簿编号、任务 ID 和结构化原格行。核实当前工作簿中的格址和原文，返回 `extraction_id` |
 | `build_import_plan` | 返回 `plan_id`、版本及制造、采购两组分页结果。核对全部问题，翻页时版本有变化需重读 |
 | `check_import_plan` | 分页读取退出码、统计、检查明细及 `draft_blockers`。0 为通过，1 为有差异或缺资料，2 为执行错误。检查退出码和允许保存草稿是两个判断 |
+| `propose_attribute_alias` | 以原格和有效选项记录待核解释，未确认不参与选档 |
+| `confirm_attribute_alias` | 同一员工、同一有效提案收到明确回复后启用，重新搜索 |
 | `save_bom_draft` | 接收服务器返回的 `checked_id` 和唯一 `idempotency_key`。多款每票另传员工对本版分款方案的完整 `color_reply`。可用 `additional` 一并提交最多 3 份其他已检查的抽取，每份独立保存键。整批同时提交或回滚 |
 | `readback_diff` | 每个保存键分别回读。返回当前可见草稿信息、实查行数、是否匹配与差异。回读相符仅说明实存与原计划一致 |
 

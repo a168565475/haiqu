@@ -10,11 +10,12 @@ from apps.material_catalog.selectors import catalog_detail, catalog_list
 from ..catalog_selection import SECTION_CATEGORIES
 from ..import_plan.selectors import importable_tasks
 from ..selectors import accessible_boms
+from .attribute_tools import aliases_for_search
 from .catalog_choices import name_stem, rank_candidates, similar_name
 from .identity import require_access
 from .knowledge import alias_hints
 from .material_aliases import confirmed_history
-from .specifications import compare_specification, parse_specification
+from .specifications import compare_catalog_attributes, parse_specification
 
 
 SECTION_TITLES = {key: title for title, key in SECTION_CATEGORIES.items()}
@@ -125,6 +126,7 @@ def catalog_suggestions(request, args):
         Prefetch("attribute_values", queryset=values.select_related("product_color"), to_attr="import_values"),
         Prefetch("allowed_units", queryset=units.select_related("unit"), to_attr="import_units"),
     )
+    spellings = aliases_for_search(specification) if specification else {}
     results = []
     for item in catalogs.iterator(chunk_size=100):
         detail = catalog_detail(item, values=item.import_values, units=item.import_units)
@@ -133,7 +135,7 @@ def catalog_suggestions(request, args):
         candidate["confirmed_alias"] = candidate["id"] in aliases
         candidate["confirmed_bom_count"] = usage.get(candidate["id"], 0)
         if specification:
-            comparison = compare_specification(specification, candidate)
+            comparison = compare_catalog_attributes(specification, candidate, spellings.get(candidate["id"]))
             if by_size and not comparison["options"] and item.pk not in literal_ids and not candidate["confirmed_alias"]:
                 continue
             candidate["spec_match"] = comparison

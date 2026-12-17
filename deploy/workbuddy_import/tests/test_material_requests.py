@@ -21,7 +21,8 @@ class WorkBuddyRequests(unittest.TestCase):
             output = Path(tmp) / "bom.zip"
             runpy.run_path(str(ROOT / "package.py"))["build"](output)
             with ZipFile(output) as archive:
-                self.assertEqual(archive.namelist(), ["haiqu-erp-import/SKILL.md", "haiqu-erp-import/scripts/upload.py"])
+                self.assertEqual(archive.namelist(), ["haiqu-erp-import/SKILL.md", "haiqu-erp-import/scripts/upload.py",
+                                                      "haiqu-erp-import/属性写法对照.md"])
                 guide = archive.read(archive.namelist()[0]).decode()
             for old in ("erp.py request", "confirm-product", "Authorization", "Bearer ", "/api/v1/"):
                 self.assertNotIn(old, guide)

@@ -8,6 +8,7 @@ from rest_framework.exceptions import ValidationError
 from ..catalog_selection import SECTION_CATEGORIES
 from ..import_plan.check_serializers import ImportPlanCheckRequestSerializer
 from ..import_plan.serializers import Amount
+from . import attribute_tools
 from .plans import build_import_plan, check_import_plan, save_bom_draft, submit_extraction
 from .queries import get_task_context, search_catalog
 from .verification import readback_diff
@@ -102,13 +103,15 @@ def definitions():
         (check_import_plan, "检查指定计划。按 next_offset 取完逐项结论，引用全计划的 report。draft_blockers 非空时不可保存。", checks),
         (save_bom_draft, "仅在经办人同意保存后提交检查编号和唯一键。多款每票另须原样传本版经办人 color_reply，禁止自行生成。服务端按原格复核自动选档，其他行须 pending_new=true 且无 ID 和选择属性，由员工在 ERP 手选。重试沿用原键，创建待确认版本后必须再调 readback_diff。", save),
         (readback_diff, "凭本人保存时的唯一键重新查库。引用 report，另列回读差异。", obj({"idempotency_key": KEY}, "idempotency_key")),
+        *attribute_tools.specs(obj, ID, TEXT),
     )
     result = {}
+    writes = {"save_bom_draft", "propose_attribute_alias", "confirm_attribute_alias"}
     for fn, description, schema in specs:
         Draft202012Validator.check_schema(schema)
         spec = {"name": fn.__name__, "description": description, "inputSchema": schema,
-                "annotations": {"readOnlyHint": fn != save_bom_draft, "destructiveHint": False,
-                                "openWorldHint": False, "idempotentHint": fn == save_bom_draft}}
+                "annotations": {"readOnlyHint": fn.__name__ not in writes, "destructiveHint": False,
+                                "openWorldHint": False, "idempotentHint": fn.__name__ in writes}}
         result[fn.__name__] = (spec, fn, Draft202012Validator(schema))
     return result
 

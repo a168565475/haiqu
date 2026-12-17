@@ -18,17 +18,25 @@ from apps.outsourcing.material_flow import lock_request
 from apps.production_scheduling.models import ProductionSchedule, ProductionScheduleProduct
 
 from .models import MaterialIssue, MaterialReturn, MaterialReturnLine, MetalProcessingSource
+from .return_groups import display_candidates, source_groups, split_items
 from .return_limits import production_return_limit
 from .return_sources import issue_return_sources, source_candidates
 from .services import _payload_hash
 
 
-def return_candidates(*, issues, task_id):
-    return source_candidates(issue_return_sources(issues, task_id))
+def return_candidates(*, issues, task_id, grouped=False):
+    sources = issue_return_sources(issues, task_id)
+    candidates = source_candidates(sources)
+    return display_candidates(source_groups(sources, True), candidates) if grouped else candidates
 
 
 def return_candidates_etag(task_id, rows):
-    quantities = sorted((r["source_id"], r["returned_quantity"], r["available_quantity"]) for r in rows)
+    quantities = []
+    for row in rows:
+        zones = [(z["id"], z.get("batch_id"), z["requires_weight"]) for z in row.get("receiving_zones", [])]
+        entry = (row["source_id"], row["returned_quantity"], row["available_quantity"], zones)
+        quantities.append(entry + (row["_limits"],) if "_limits" in row else entry)
+    quantities.sort()
     return '"' + _payload_hash([str(task_id), quantities]) + '"'
 
 
@@ -46,16 +54,19 @@ def _lock_return_scope(sources):
         lock_tube_product_scope(product_id)
 
 
-def _credit_legacy_pipe(original, quantity, weight, data):
-    balance = MaterialStockBalance.objects.select_for_update().get(pk=original.balance_id)
+def _credit_legacy_pipe(balance_id, quantity, weight, data, *, preserve_unknown=False):
+    balance = MaterialStockBalance.objects.select_for_update().get(pk=balance_id)
     before, meters, before_weight = balance.quantity, quantity * balance.raw_bar_length_m, balance.weight_quantity
     if balance.meter_quantity != before * balance.raw_bar_length_m:
         raise Conflict("原管材批次的根数与米数不一致，请先核对原出库。")
-    if (weight is None) != (before_weight is None) and before > 0:
+    if (weight is None) != (before_weight is None) and before > 0 and not preserve_unknown:
         raise Conflict("本批次现存重量与原出库重量口径不同，请先核对实际重量。")
     balance.quantity += quantity
     balance.meter_quantity += meters
-    balance.weight_quantity = (before_weight or Decimal(0)) + weight if weight is not None else None
+    if before > 0 and before_weight is None and preserve_unknown:
+        balance.weight_quantity = None
+    else:
+        balance.weight_quantity = (before_weight or Decimal(0)) + weight if weight is not None else None
     balance.version += 1
     balance.save(update_fields=["quantity", "meter_quantity", "weight_quantity", "version", "updated_at"])
     return MaterialStockMovement.objects.create(
@@ -95,55 +106,112 @@ def _credit_source(source, record, document):
             bar_weight_kg=actual_pipe_weight(standard) if standard is not None else None, weight_quantity=weight, **data)
     data["production_task"] = document.production_task
     if balance.measurement_kind == "PIPE":
-        return _credit_legacy_pipe(original, quantity, weight, data)
+        return _credit_legacy_pipe(original.balance_id, quantity, weight, data)
     return credit_material_stock(raw_material=balance.raw_material, unit=balance.unit, zone=balance.zone,
                                  quantity=quantity, weight_quantity=weight, **data)
 
 
+def _request_digest(task_id, actor_id, lines):
+    entries = []
+    for row in lines:
+        # 已出库退料沿用历史摘要，部署前成功的请求仍然可以重试。
+        entry = [str(row["source_id"]), row["quantity"].normalize()]
+        if row.get("zone_id") is not None or row.get("weight_quantity") is not None or row.get("batch_id") is not None:
+            weight = row.get("weight_quantity")
+            entry.extend([str(row.get("zone_id") or ""), weight.normalize() if weight is not None else None])
+            if row.get("batch_id") is not None:
+                entry.append(str(row["batch_id"]))
+        entries.append(entry)
+    return _payload_hash([str(task_id), str(actor_id), sorted(entries)])
+
+
+def _register(source, row, item, document, zone):
+    line = source.line
+    if row["available_quantity"] is not None or not source.accepts_zone(zone):
+        raise Conflict(row["limit_reason"] or "所选库区不能接收该材料。")
+    weight = item.get("weight_quantity")
+    snapshot = {**row, "receiving_zones": [], "issue_id": str(line.issue_id),
+                "workshop_id": str(line.issue.workshop_id) if line.issue.workshop_id else None,
+                "zone_id": str(zone.pk), "zone_name": zone.zone_name, "warehouse_name": zone.warehouse.warehouse_name,
+                "weight_quantity": str(weight) if weight is not None else None}
+    batch_id = str(item["batch_id"]) if item.get("batch_id") else None
+    option = next((z for z in row["receiving_zones"] if z["id"] == str(zone.pk) and z.get("batch_id") == batch_id), None)
+    if option is None:
+        raise ValidationError({"batch_id": "请在该材料的可选收货库区和批次中选择。"})
+    if batch_id:
+        snapshot.update(batch_id=batch_id, batch_label=option["batch_label"])
+    record = MaterialReturnLine.objects.create(document=document, issue_line=None, source_kind=source.kind,
+        source_id=source.source_id, quantity=item["quantity"], issue_quantity=0, snapshot=snapshot)
+    source.credit(zone, record, document, weight)
+
+
 @stock_write_transaction
-def confirm_material_return(*, issues, task_id, lines, request_id, actor_employee, etag=None):
-    scope = issues.filter(production_task_id=task_id, status="ISSUED")
-    if not scope.exists():
-        raise NotFound("没有可操作的生产任务领料记录。")
-    digest = _payload_hash([str(task_id), str(actor_employee.pk),
-                            sorted((str(row["source_id"]), row["quantity"].normalize()) for row in lines)])
+def confirm_material_return(*, issues, task_id, lines, request_id, actor_employee, etag=None, visible_lines=None, grouped=False):
+    scope = issues.filter(production_task_id=task_id)
+    digest = _request_digest(task_id, actor_employee.pk, lines)
     lock_request("production_material_return", request_id)
     existing = MaterialReturn.objects.filter(client_request_id=request_id).first()
     if existing:
         if existing.request_payload_hash != digest:
             raise Conflict("相同退料请求已用于不同内容。")
-        if existing.lines.exclude(issue_line__issue__in=scope).exists():
-            raise PermissionDenied()
+        if visible_lines is not None:
+            if existing.lines.exclude(pk__in=visible_lines.order_by().values("pk")).exists():
+                raise PermissionDenied()
+        else:
+            for kind, issue_id, snapshot in existing.lines.values_list("source_kind", "issue_line__issue_id", "snapshot"):
+                if not scope.filter(pk=snapshot["issue_id"] if kind == "REGISTER" else issue_id).exists():
+                    raise PermissionDenied()
         return existing
+    if not scope.exists():
+        raise NotFound("没有可操作的生产任务领料记录。")
     if not etag:
         raise PreconditionRequired()
-    quantities = {str(row["source_id"]): row["quantity"] for row in lines}
+    items = {str(row["source_id"]): row for row in lines}
     visible_sources = issue_return_sources(scope, task_id)
-    selected = [s for s in visible_sources if str(s.movement.pk) in quantities]
-    if len(selected) != len(quantities):
-        raise ValidationError({"lines": "部分材料缺少属于本任务的原出库凭证。"})
-    _lock_return_scope(selected)
+    groups = source_groups(visible_sources, grouped)
+    if not items.keys() <= groups.keys():
+        visible = source_candidates(visible_sources)
+        if return_candidates_etag(task_id, display_candidates(groups, visible) if grouped else visible) != etag:
+            raise PreconditionFailed("领料来源已变化，请刷新后再试。")
+        raise ValidationError({"lines": "部分材料已变化或不属于本任务可操作的领料记录。"})
+    _lock_return_scope([source for key in items for source in groups[key]])
     sources = issue_return_sources(scope, task_id)
+    groups = source_groups(sources, grouped)
     candidates = source_candidates(sources)
-    if return_candidates_etag(task_id, candidates) != etag:
+    visible = display_candidates(groups, candidates) if grouped else candidates
+    if not items.keys() <= groups.keys() or return_candidates_etag(task_id, visible) != etag:
         raise PreconditionFailed("可退材料已变化，请刷新数量后重新确认。")
-    selected = [(s, row) for s, row in zip(sources, candidates) if row["source_id"] in quantities]
-    if len(selected) != len(quantities):
-        raise PreconditionFailed("领料来源已变化，请刷新后再试。")
-    zones = lock_public_stock_locations([s.movement.balance.zone_id for s, row in selected])
+    items = split_items(groups, candidates, items)
+    selected = [(s, row) for s, row in zip(sources, candidates) if row["source_id"] in items]
+    zone_ids = {}
+    for source, row in selected:
+        item = items[row["source_id"]]
+        if source.kind == "REGISTER":
+            if not item.get("zone_id"):
+                raise ValidationError({"zone_id": "请为实收材料选择收货库区。"})
+            zone_ids[source.source_id] = item["zone_id"]
+        else:
+            if any(item.get(key) is not None for key in ("zone_id", "weight_quantity", "batch_id")):
+                raise ValidationError({"lines": "按原出库退回的材料使用原库区和原出库重量。"})
+            zone_ids[source.source_id] = source.movement.balance.zone_id
+    zones = {str(pk): zone for pk, zone in lock_public_stock_locations(zone_ids.values()).items()}
     document = MaterialReturn.objects.create(production_task_id=task_id, actor_employee=actor_employee,
         return_number=next_business_number("MATERIAL_RETURN"), client_request_id=request_id, request_payload_hash=digest)
     for source, row in selected:
         line = source.line
+        item = items[row["source_id"]]
+        amount = item["quantity"]
+        zone = zones[str(zone_ids[source.source_id])]
+        if row["integer_required"] and amount != amount.to_integral_value():
+            raise ValidationError({"lines": f'{row["material_name"]}的退料数量必须是整数。'})
+        if source.kind == "REGISTER":
+            _register(source, row, item, document, zone)
+            continue
         if not source.shared_material_ledger:
             require_document_stock_mode(line.issue, allow_issue_trial=True)
-        amount = quantities[row["source_id"]]
-        zone = zones[source.movement.balance.zone_id]
         if not source.return_location_available(zone):
             raise Conflict("原出库库区不可用，请核对实际收货地点。")
         issue_amount = amount * source.issue_units_per_stock_unit
-        if row["integer_required"] and amount != amount.to_integral_value():
-            raise ValidationError({"lines": f'{row["material_name"]}的退料数量必须是整数。'})
         # 同一单据可能从同一领料行的多个库区退回，也可能共用同一部位的加工额度。
         remaining, reason = production_return_limit(line)
         if amount > Decimal(row["available_quantity"]) or issue_amount > remaining:

@@ -6,7 +6,7 @@ import ProductCatalogSelection from '@/components/productCatalog/ProductCatalogS
 import { inquiryProductImageUrl } from '@/api/inquiries'
 import type { InquiryItem, InquiryProductSelectionOptions } from '@/types/inquiry'
 import type { ProductCatalogSelectionOption, ProductEntryDraft, ProductSelectionInput } from '@/types/productCatalog'
-import { emptyProductEntry } from '@/utils/productEntryDraft'
+import { emptyProductEntry, productEntryFields } from '@/utils/productEntryDraft'
 import type { ProductCategoryOption, ProductionUnitOption } from '@/types/product'
 import type { ProductColor } from '@/types/productionData'
 import { decimalUnits, validateProductImage, validateProducts } from '@/views/inquiries/inquiryEditorState'
@@ -36,7 +36,7 @@ const props = withDefaults(defineProps<{
   allowDelete?: boolean
   categories: ProductCategoryOption[]
   units: ProductionUnitOption[]
-  colors: Pick<ProductColor, 'id' | 'color_name'>[]
+  colors: (Pick<ProductColor, 'id' | 'color_name'> & Partial<Pick<ProductColor, 'color_card' | 'color_code'>>)[]
   currencies: ProductDialogCurrency[]
   pendingImage?: File | null
   pendingRemoval?: boolean
@@ -82,16 +82,35 @@ const initialEntry = computed<ProductEntryDraft>(() => {
   const item = props.item
   const unit = props.units.find(row => row.id === item.product_unit_id)
   const entry = emptyProductEntry()
+  const legacyColor = props.scene === 'bom' && item.product_id && !item.product_catalog_id ? item.product_color_id : null
   return { ...entry,
     category_name: item.product_category_name || props.categories.find(row => row.id === item.product_category_id)?.category_name || '',
     name: item.product_description, item_number: item.item_number_snapshot || '', specification: item.specification,
     product_code: item.product_code_snapshot || '', unit_id: item.product_unit_id || null,
-    unit_name: unit?.unit_name || (props.scene === 'bom' && item.unit_name) || item.unit_code, color_name: item.color || '', material: item.material || '',
-    sources: { ...entry.sources, unit_name: item.product_unit_id ? 'selected' : 'typed' },
+    unit_name: unit?.unit_name || (props.scene === 'bom' && item.unit_name) || item.unit_code, color_id: legacyColor || null, color_name: item.color || '', material: item.material || '',
+    sources: { ...entry.sources, unit_name: item.product_unit_id ? 'selected' : 'typed', color_name: legacyColor ? 'selected' : 'typed' },
   }
 })
+const legacyColors = computed(() => props.scene === 'bom' && draft.value.product_id && !draft.value.product_catalog_id
+  ? props.colors.map(color => ({ id: color.id, name: color.color_name, label: [color.color_card, color.color_name, color.color_code].filter(Boolean).join(' / ') }))
+  : undefined)
 function chooseCatalogProduct({ product, selection }: { product: ProductCatalogSelectionOption; selection: ProductSelectionInput }) {
   if (props.identityDisabled || props.busy) return
+  const values = selection.draft
+  if (props.scene === 'bom' && props.item.product_id && !props.item.product_catalog_id && !product.id && values) {
+    const original = initialEntry.value
+    const sameProduct = values.unit_id === original.unit_id && productEntryFields.every(field =>
+      field === 'material' || field === 'color_name' || values[field] === original[field])
+    if (sameProduct) {
+      draft.value = { ...props.item, material: values.material, color: values.color_name,
+        product_color_id: values.color_id || (values.color_name === props.item.color ? props.item.product_color_id : null) }
+      error.value = ''
+      return
+    }
+    if (values.color_id && props.colors.some(color => color.id === values.color_id)) {
+      selection = { ...selection, draft: { ...values, color_id: null, sources: { ...values.sources, color_name: 'typed' } } }
+    }
+  }
   draft.value = {
     ...draft.value, product_id: null, product_catalog_id: product.id || null, product_selection: { ...selection }, product_selection_snapshot: null,
     product_category_id: null, product_category_name: product.category_name, product_color_id: null,
@@ -144,9 +163,13 @@ function dismissPickerFirst(event: KeyboardEvent) {
 }
 function confirm() {
   if (confirmed.value || !props.modelValue || props.busy) return
-  error.value = catalogPicker.value?.validate({ final: props.scene === 'bom', preserveInitial: props.scene !== 'bom' && !!draft.value.product_id }) || ''
+  error.value = catalogPicker.value?.validate({ final: props.scene === 'bom' && !legacyColors.value, preserveInitial: !!draft.value.product_id }) || ''
   if (error.value) return
   if (props.scene === 'bom') {
+    if (draft.value.product_id && !draft.value.product_color_id && draft.value.color !== props.item.color) {
+      error.value = '更改成品颜色时，请从下拉列表选择对应色卡。'
+      return
+    }
     emit('confirm', { item: { ...draft.value }, imageChanged: false, imageFile: null, removeImage: false })
     return
   }
@@ -179,7 +202,7 @@ onBeforeUnmount(() => replacePreview(''))
       <div v-if="!hideSummary" class="entry-summary"><div><strong>{{ scene === 'bom' ? (contextTitle || '当前 BOM 产品明细') : scene === 'quotation' ? '报价产品明细' : scene === 'sales-order' ? '销售订单产品明细' : '询盘产品明细' }}</strong><p>{{ scene === 'bom' ? '已进入物料编辑页；核对当前产品，保留正在填写的物料' : scene === 'quotation' ? '产品身份沿用共用选择器；报价单价、折扣和备注单独保存' : scene === 'sales-order' ? '产品身份沿用共用选择器；订单数量、单价和交付要求单独保存' : '产品逐项选择或填写；本单数量、价格和日期单独保存' }}</p></div><span class="entry-tag" :class="{ linked: (draft.product_id || draft.product_catalog_id) && !bomDraftChanged }">{{ scene === 'bom' && bomDraftChanged ? '待保存' : scene === 'bom' && reviewed ? '已核对' : draft.product_id || draft.product_catalog_id ? '已关联' : '未关联' }}</span></div>
       <div class="entry-columns">
         <section class="identity-zone" aria-label="产品身份" :inert="identityDisabled || busy ? true : undefined">
-          <ProductCatalogSelection ref="catalogPicker" :catalog-id="draft.product_catalog_id || null" :selection="draft.product_selection" :snapshot="draft.product_selection_snapshot" :initial-draft="initialEntry" :units="units" :show-identifiers="scene === 'bom'" :disabled="identityDisabled || busy" @selected="chooseCatalogProduct" />
+          <ProductCatalogSelection ref="catalogPicker" :catalog-id="draft.product_catalog_id || null" :selection="draft.product_selection" :snapshot="draft.product_selection_snapshot" :initial-draft="initialEntry" :units="units" :legacy-colors="legacyColors" :show-identifiers="scene === 'bom'" :disabled="identityDisabled || busy" @selected="chooseCatalogProduct" />
         </section>
         <aside class="business-zone" :aria-label="businessTitle || (scene === 'bom' ? '本条生产任务与来源' : scene === 'sales-order' ? '本次销售订单内容' : scene === 'quotation' ? '本次报价内容' : '本次询盘要求')">
           <slot v-if="scene === 'bom'" name="business"/>

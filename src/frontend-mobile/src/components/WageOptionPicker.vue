@@ -52,7 +52,7 @@ function keepFocus(event: KeyboardEvent) {
 
 <template>
   <div>
-    <button ref="trigger" type="button" class="wage-option-trigger" :disabled="disabled || !choices.length"
+    <button ref="trigger" type="button" class="wage-option-trigger" :data-field="label" :disabled="disabled || !choices.length"
       aria-haspopup="dialog" :aria-expanded="show" @click="show = true">
       <span>{{ label }}</span>
       <span class="wage-option-value" :class="{ 'is-placeholder': !selectedLabel }">{{ selectedLabel || `请选择${label}` }}</span>

@@ -1,5 +1,6 @@
 from collections import defaultdict
 from dataclasses import dataclass
+from decimal import Decimal
 from uuid import UUID
 
 from django.db.models import OuterRef, Q, Subquery
@@ -7,6 +8,7 @@ from django.utils import timezone
 
 from apps.boms.models import Bom, BomLine, BomStatus
 from apps.core.delivery_reminders import BEIJING, matching_reminder, reminder_matches, reminder_order
+from apps.core.task_products import product_breakdown
 from apps.inventory.bom_inventory_sections import RAW_SECTIONS
 from apps.inventory.purchase_receiving_sections import with_receiving_section
 from apps.production_tasks.models import ProductionTask
@@ -15,7 +17,7 @@ from apps.products.material_identity import DIRECT_RAW_MATERIAL_SOURCE_KEYS
 from .material_attribute_snapshot import build_material_attribute_snapshot
 from .models import PurchaseGroupLine, PurchaseOrderLine, PurchaseScope
 from .purchase_plan_receipts import amount, purchase_plan_batches, purchase_plan_totals
-from .purchase_plan_reminders import purchase_shortfalls, scheduled_material_dates
+from .purchase_plan_reminders import purchase_shortfalls, purchase_unit_key, scheduled_material_dates
 from .purchase_scope import packaging_order_filter
 from .services import _is_purchasable_bom_section, _source_quantity
 from .tracking_rules import decimal_value
@@ -81,7 +83,7 @@ def _purchase_snapshot(line):
     fields = (
         "category_snapshot", "section_title_snapshot", "section_type_snapshot", "specification_snapshot",
         "material_snapshot", "part_name_snapshot", "raw_material_snapshot", "material_selection_snapshot",
-        "material_attributes_snapshot", "required_quantity", "source_unit_text", "raw_bar_length_m",
+        "material_attributes_snapshot", "required_quantity", "source_unit_text", "raw_bar_length_m", "raw_bar_weight_kg",
         "calculation_snapshot",
     )
     return {field: getattr(line, field) for field in fields}
@@ -151,7 +153,7 @@ def _source_index(tasks, category):
                 snapshots[source] = ({**saved, "required_quantity": contribution.get("required_quantity"),
                                       "source_unit_text": contribution.get("source_unit_text"),
                                       "component_identity": contribution.get("component_identity")} if multi else saved)
-        batches.append((line, list(linked), bool(multi and (len(links) != 1 or not linked))))
+        batches.append((line, list(linked), bool(multi and len(links) != len(linked))))
     return snapshots, batches, frozen_by_source, current_lines
 
 
@@ -186,6 +188,8 @@ def _requirement(source, snapshot, bom, line):
         "fabric_color": saved_attributes.get("fabric_color_name") or selected.get("color") or raw.get("fabric_color_name") or "",
         "required": amount(quantity, required_unit), "_required_unit": required_unit, "note": "",
         "_version": bom.version_number, "_bom": bom,
+        "_bar_weight": decimal_value(snapshot.get("raw_bar_weight_kg") or calculation.get("raw_bar_weight_kg")
+                                     or raw.get("long_material_unit_weight_kg") or raw.get("raw_bar_weight_kg")),
         "_component": (source.task_id, bom.product_line_id, component_id) if component_id else None,
         "_selection": (tuple(str(selection.get(field) or "") for field in
                             ("catalog_id", "unit_id", "product_color_id", "color_card", "color_code")),
@@ -220,7 +224,69 @@ def _bom_revisions(rows):
     return canonical, sources
 
 
-def purchase_plan(*, task_ids, category, task_number="", q="", page=1, page_size=20, line_id=None, follow_up="ALL", owner=""):
+def task_material_rows(rows, canonical, versions):
+    """先归并同一 BOM 组件的修订，再按实际采购物料归并各产品的当前需求。"""
+    groups = defaultdict(list)
+    for key, row in rows.items():
+        if canonical[key] != key:
+            continue
+        identity = row["_selection"]
+        if identity == ("raw", ""):
+            identity = ("legacy", row["name"]) if row["name"] and row["specification"] else ("line", key)
+        groups[(row["task_id"], identity, purchase_unit_key(row["_required_unit"]), row["material"],
+                row["specification"], row["thickness"], row["hardness"], row["coating"], row["fabric_width"],
+                row["fabric_color"], decimal_value(row["raw_length"]), row["_bar_weight"])].append(row)
+    by_source, summaries = {}, {}
+    for members in groups.values():
+        members.sort(key=lambda r: (r["_bom"].product_line.line_number, r["id"]))
+        first = members[0]
+        representative = first["id"]
+        unit = first["_required_unit"]
+        amounts = [decimal_value(r["required"]["quantity"]) if r["required"] else None for r in members]
+        products = product_breakdown((r["_bom"].product_line, qty, unit) for r, qty in zip(members, amounts))
+        quantities = defaultdict(int)
+        sources, counted = [], set()
+        for member in members:
+            bom = member["_bom"]
+            by_source[member["id"]] = representative
+            if bom.product_line_id not in counted:
+                quantities[bom.product_line.unit_name] += member["task_quantity"]
+                counted.add(bom.product_line_id)
+            for source in versions[member["id"]]:
+                sources.append({**source, "name": member["name"], "color": bom.product_line.color_name_snapshot})
+        versions[representative] = sources
+        def labels(field):
+            return "、".join(dict.fromkeys(str(r[field]) for r in members if r[field]))
+        summaries[representative] = {
+            **first, "products": products, "_members": members, "product_name": labels("product_name"),
+            "bom_number": labels("bom_number"), "name": labels("name"), "cutting_length": labels("cutting_length"),
+            "task_quantity": next(iter(quantities.values())) if len(quantities) == 1 else None,
+            "task_quantities": [amount(value, u) for u, value in quantities.items() if u],
+            "required": amount(sum(amounts), unit) if None not in amounts else None,
+            "_quantity_changed": any(r["_quantity_changed"] for r in members), "note": labels("note"),
+        }
+    return summaries, {source: by_source[latest] for source, latest in canonical.items()}
+
+
+def task_gaps(row, batches, unlinked):
+    # 待采购按需购单位核减；待回厂逐批算，不能拿甲批多送的数量冲乙批的欠数。
+    if unlinked or any(batch["shared"] for batch in batches):
+        return None, []
+    unit = row["_required_unit"]
+    missing = decimal_value(row["required"]["quantity"]) if row["required"] and not row["_quantity_changed"] else None
+    pending = defaultdict(Decimal)
+    for batch in batches:
+        ordered = next((item for item in (batch["ordered"], *batch["ordered_equivalents"])
+                        if item and purchase_unit_key(item["unit"]) == purchase_unit_key(unit)), None)
+        missing = missing - Decimal(ordered["quantity"]) if missing is not None and ordered else None
+        if batch["remaining"]:
+            pending[batch["remaining"]["unit"]] += Decimal(batch["remaining"]["quantity"])
+    return (amount(max(missing, 0), unit) if missing is not None else None,
+            [amount(value, key) for key, value in pending.items()] if all(b["remaining"] for b in batches) else [])
+
+
+def purchase_plan(*, task_ids, category, task_number="", q="", page=1, page_size=20, line_id=None,
+                  follow_up="ALL", owner="", by_task=False):
     tasks = ProductionTask.objects.filter(pk__in=task_ids).exclude(status__in=("DRAFT", "PENDING_VALIDATION"))
     if task_number:
         tasks = tasks.filter(task_number__icontains=task_number)
@@ -231,7 +297,7 @@ def purchase_plan(*, task_ids, category, task_number="", q="", page=1, page_size
     originals = {line.pk: line for line in originals.select_related("section")}
     bom_ids = {source.bom_id for source in snapshots} | {line.section.bom_id for line in originals.values()}
     boms = {bom.pk: bom for bom in Bom.objects.filter(pk__in=bom_ids, production_task_id__in=task_ids)
-            .select_related("product_line", "production_task")}
+            .select_related("product_line__unit", "production_task")}
 
     rows, source_keys, ranks = {}, {}, {}
     for source, snapshot in snapshots.items():
@@ -249,30 +315,35 @@ def purchase_plan(*, task_ids, category, task_number="", q="", page=1, page_size
             ranks[source.line_id] = rank
 
     canonical, source_versions = _bom_revisions(rows)
+    candidates = {key: row for key, row in rows.items() if canonical[key] == key}
+    if by_task:
+        candidates, canonical = task_material_rows(rows, canonical, source_versions)
+        if line_id:
+            line_id = canonical.get(line_id, line_id)
     batches_by_source = defaultdict(list)
     shared, origins_by_batch, unknown_tasks = set(), {}, set()
-    for purchase, links, is_shared in purchases:
+    for purchase, links, incomplete in purchases:
         originals = [source_keys[link] for link in links if link in source_keys]
         keys = list(dict.fromkeys(canonical[key] for key in originals))
         if not keys:
             unknown_tasks.add(purchase.purchase_order.production_task_id)
-        if is_shared or len(keys) > 1:
+        if incomplete or len(keys) > 1 or len(originals) != len(links) or (not by_task and len(links) > 1):
             shared.add(purchase.pk)
         origins_by_batch[purchase.pk] = {
-            "products": list(dict.fromkeys(rows[key]["product_name"] for key in keys)),
+            "products": list(dict.fromkeys(rows[key]["product_name"] for key in originals)),
             "bom_numbers": list(dict.fromkeys(rows[key]["bom_number"] for key in originals)),
         }
         for key in keys:
             batches_by_source[key].append(purchase)
 
     keyword = q.casefold()
-    matches = [row for row in rows.values() if canonical[row["id"]] == row["id"] and (line_id is None or row["id"] == line_id)
+    matches = [row for row in candidates.values() if (line_id is None or row["id"] == line_id)
                and any(keyword in row[key].casefold() for key in ("name", "material", "specification"))]
     if not matches:
         return [], 0
     now = timezone.now().astimezone(BEIJING)
     policy = get_tracking_policy()
-    schedule_dates = scheduled_material_dates(matches) if policy is not None else {}
+    schedule_dates = scheduled_material_dates([member for row in matches for member in row.get("_members", [row])]) if policy is not None else {}
     current_purchases = {purchase.pk: purchase for row in matches for purchase in batches_by_source[row["id"]]}
     detailed = purchase_plan_batches(list(current_purchases.values()), origins_by_batch, shared, today=now.date(),
                                      details=line_id is not None)
@@ -280,9 +351,14 @@ def purchase_plan(*, task_ids, category, task_number="", q="", page=1, page_size
     for row in matches:
         batches = [detailed[purchase.pk] for purchase in batches_by_source[row["id"]]]
         shortages = []
-        if row["id"] in current_lines:
-            shortages = purchase_shortfalls(row, batches, now=now, category=category, schedule_dates=schedule_dates,
-                                           policy=policy, unlinked=row["task_id"] in unknown_tasks)
+        unlinked = row["task_id"] in unknown_tasks
+        if by_task:
+            row["unpurchased"], row["outstanding"] = task_gaps(row, batches, unlinked)
+        active = [r for r in row.get("_members", [row]) if r["id"] in current_lines]
+        if active:
+            deadlines = [purchase_shortfalls({**row, "_bom": member["_bom"]}, batches, now=now, category=category,
+                         schedule_dates=schedule_dates, policy=policy, unlinked=unlinked) for member in active]
+            shortages = min(deadlines, key=lambda items: reminder_order(matching_reminder(items, "ALL", "")))
         row["reminder"] = matching_reminder([*shortages, *(batch["reminder"] for batch in batches)], follow_up, owner)
         if not reminder_matches(row["reminder"], follow_up, owner):
             continue

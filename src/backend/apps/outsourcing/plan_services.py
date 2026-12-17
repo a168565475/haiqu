@@ -171,7 +171,7 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
     if requested_materials and data['source_kind'] not in CUTTING_SOURCES:
         raise ValidationError({'materials': '管材委外总单不再选择附带五金。'})
     factory_ids = source_factories(request, craft, permission).values('pk')
-    factories = {value.pk: value for value in OutsourcingFactory.objects.filter(pk__in=factory_ids).select_for_update(of=('self',))}
+    factories = {value.pk: value for value in OutsourcingFactory.objects.filter(pk__in=factory_ids).select_for_update(of=('self',), no_key=True)}
     if any(row['factory_id'] not in factories for row in [*data['lines'], *requested_materials]):
         raise ValidationError({'lines': '加工厂不存在、已停用或无对应工艺权限。'})
     planned_materials = []

@@ -32,11 +32,39 @@ function preview(category: SemiReceiptCategory): SemiReceiptPreview {
 beforeEach(() => vi.resetAllMocks())
 
 describe('金工、裁剪和车缝入库API契约', () => {
+  it('同次交仓核实每个颜色和原编号，不能丢失第二个颜色或交换回执', async () => {
+    const payload: SemiReceiptPayload = { plan_category: 'CUTTING', schedule_product_id: plan, request_id: requestId,
+      receipt_date: '2026-12-15', remark: '', lines: [{ bom_line_id: lineId, quantity: '6' }], other_products: [
+        { schedule_product_id: zoneId, etag: '"v2"', remark: '第二款', lines: [{ bom_line_id: plan, quantity: '4' }] },
+      ] }
+    const items = [{ ...result, schedule_product_id: plan },
+      { ...result, receipt_id: lineId, receipt_number: 'SEMI-OTHER', schedule_product_id: zoneId }]
+    for (const partial of [items.slice(0, 1), [...items].reverse()]) {
+      request.post.mockResolvedValueOnce({ data: { data: { items: partial } } })
+      await expect(createSemiReceipt(payload, '"v1"')).rejects.toThrow('原编号核对')
+    }
+    request.post.mockResolvedValueOnce({ data: { data: { items } } })
+    expect((await createSemiReceipt(payload, '"v1"')).receipt_number).toBe('SEMI-UNIT、SEMI-OTHER')
+    expect(request.post).toHaveBeenLastCalledWith('/api/v1/semi-finished-receipts/batch/', payload,
+      { headers: { 'If-Match': '"v1"' }, timeout: 30000 })
+  })
+  it('整单金工预览不传排产产品，拒绝误返单款或其他任务额度', async () => {
+    const source = { production_task_id: plan, plan_category: 'METAL' } as const
+    const { schedule_product_id, ...details } = preview('METAL')
+    const data = { ...details, ...source }
+    request.get.mockResolvedValueOnce({ data: { data } })
+    expect(await fetchSemiReceiptPreview(source)).toBe(data)
+    expect(request.get.mock.calls[0]![1].params).toEqual(source)
+    for (const wrong of [{ ...data, schedule_product_id }, { ...data, production_task_id: lineId }, preview('METAL')]) {
+      request.get.mockResolvedValueOnce({ data: { data: wrong } })
+      await expect(fetchSemiReceiptPreview(source)).rejects.toThrow('来源已变化')
+    }
+  })
   it.each(['METAL', 'CUTTING', 'SEWING'] as const)('%s读取原ERP预览，保留真实额度、库区与ETag', async category => {
     const data = preview(category)
     request.get.mockResolvedValueOnce({ data: { data } })
     const signal = new AbortController().signal
-    expect(await fetchSemiReceiptPreview(plan, category, signal)).toBe(data)
+    expect(await fetchSemiReceiptPreview({ schedule_product_id: plan, plan_category: category }, signal)).toBe(data)
     expect(request.get).toHaveBeenCalledExactlyOnceWith('/api/v1/semi-finished-receipts/preview/', {
       params: { schedule_product_id: plan, plan_category: category }, signal, timeout: 15000,
     })
@@ -47,7 +75,7 @@ describe('金工、裁剪和车缝入库API契约', () => {
     data.lines[0]!.unit = unit
     data.lines[0]!.attributes.unit_name = unit
     request.get.mockResolvedValueOnce({ data: { data } })
-    expect(await fetchSemiReceiptPreview(plan, 'CUTTING')).toBe(data)
+    expect(await fetchSemiReceiptPreview({ schedule_product_id: plan, plan_category: 'CUTTING' })).toBe(data)
     expect(data.lines[0]!.can_receive).toBe('30.0000')
   })
 
@@ -55,7 +83,7 @@ describe('金工、裁剪和车缝入库API契约', () => {
     const data = preview('CUTTING')
     data.lines[0]!.unit = unit
     request.get.mockResolvedValueOnce({ data: { data } })
-    await expect(fetchSemiReceiptPreview(plan, 'CUTTING')).rejects.toThrow('半成品入库预览不完整或来源已变化')
+    await expect(fetchSemiReceiptPreview({ schedule_product_id: plan, plan_category: 'CUTTING' })).rejects.toThrow('半成品入库预览不完整或来源已变化')
   })
 
   it.each([
@@ -75,7 +103,7 @@ describe('金工、裁剪和车缝入库API契约', () => {
     ['重复部位', (data: SemiReceiptPreview) => ({ ...data, lines: [data.lines[0], data.lines[0]] })],
   ] as const)('拒绝不完整或串来源预览：%s', async (_name, change) => {
     request.get.mockResolvedValueOnce({ data: { data: change(preview('SEWING')) } })
-    await expect(fetchSemiReceiptPreview(plan, 'SEWING')).rejects.toThrow('半成品入库预览不完整或来源已变化')
+    await expect(fetchSemiReceiptPreview({ schedule_product_id: plan, plan_category: 'SEWING' })).rejects.toThrow('半成品入库预览不完整或来源已变化')
   })
 
   it.each([
@@ -84,7 +112,7 @@ describe('金工、裁剪和车缝入库API契约', () => {
     (data: SemiReceiptPreview) => ({ ...data, lines: [{ ...data.lines[0], metal_processing: { ...data.lines[0]!.metal_processing, basis_ready: 'yes' } }] }),
   ])('金工必须具有当前加工数量依据，不能把旧口径预览当成新流程', async change => {
     request.get.mockResolvedValueOnce({ data: { data: change(preview('METAL')) } })
-    await expect(fetchSemiReceiptPreview(plan, 'METAL')).rejects.toThrow('缺少新版金工加工数量依据')
+    await expect(fetchSemiReceiptPreview({ schedule_product_id: plan, plan_category: 'METAL' })).rejects.toThrow('缺少新版金工加工数量依据')
   })
 
   it('保留零额度及明确的加工阻断信息，交由页面展示', async () => {
@@ -94,7 +122,7 @@ describe('金工、裁剪和车缝入库API契约', () => {
     data.lines[0]!.metal_processing!.blockers = ['报工依据缺失']
     data.metal_processing!.future_blockers = ['未来日期报工']
     request.get.mockResolvedValueOnce({ data: { data } })
-    expect(await fetchSemiReceiptPreview(plan, 'METAL')).toBe(data)
+    expect(await fetchSemiReceiptPreview({ schedule_product_id: plan, plan_category: 'METAL' })).toBe(data)
   })
 
   it('车缝新部位保留独立单位，裁剪不可混入部位', async () => {
@@ -102,10 +130,10 @@ describe('金工、裁剪和车缝入库API契约', () => {
     data.lines[0]!.component_kind = 'SEWN_PART'
     data.lines[0]!.attributes.unit_name = '个'
     request.get.mockResolvedValueOnce({ data: { data } })
-    expect(await fetchSemiReceiptPreview(plan, 'SEWING')).toBe(data)
+    expect(await fetchSemiReceiptPreview({ schedule_product_id: plan, plan_category: 'SEWING' })).toBe(data)
     data.plan_category = 'CUTTING'
     request.get.mockResolvedValueOnce({ data: { data } })
-    await expect(fetchSemiReceiptPreview(plan, 'CUTTING')).rejects.toThrow('半成品入库预览不完整或来源已变化')
+    await expect(fetchSemiReceiptPreview({ schedule_product_id: plan, plan_category: 'CUTTING' })).rejects.toThrow('半成品入库预览不完整或来源已变化')
   })
 
   it.each(['METAL', 'CUTTING', 'SEWING'] as const)('%s提交原payload与原ETag，不转换旧金工number或另建请求编号', async category => {
@@ -137,7 +165,7 @@ describe('金工、裁剪和车缝入库API契约', () => {
   it.each([403, 404, 409, 412, 428, 500])('保留HTTP %s错误响应供恢复逻辑区分，不冒充成功', async status => {
     const error = { response: { status, data: { error: { code: 'ORIGINAL_ERROR', message: '原错误' } } } }
     request.get.mockRejectedValueOnce(error)
-    await expect(fetchSemiReceiptPreview(plan, 'SEWING')).rejects.toBe(error)
+    await expect(fetchSemiReceiptPreview({ schedule_product_id: plan, plan_category: 'SEWING' })).rejects.toBe(error)
     request.get.mockRejectedValueOnce(error)
     await expect(findSemiReceipt(requestId)).rejects.toBe(error)
     request.post.mockRejectedValueOnce(error)

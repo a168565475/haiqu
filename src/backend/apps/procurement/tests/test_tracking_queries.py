@@ -374,6 +374,9 @@ class TrackingQueryTests(APITestCase):
         response = self.client.get('/api/v1/purchase-tracking/coverage/')
         self.assertEqual(response.status_code, 200, response.data)
         self.assertFalse(any(action['kind'] in {'create_batch', 'create_group'} for action in response.data['data'][0]['actions']))
+        response = self.client.get('/api/v1/purchase-tracking/coverage/', {'by_task': True})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(any(a['kind'].startswith('create_') for row in response.data['data'] for a in row['actions']))
 
     def test_scope_and_employee_check_reject_other_tasks_and_inactive_employee(self):
         user = get_user_model().objects.create_user(username='tracking_other')

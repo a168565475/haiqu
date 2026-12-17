@@ -1,4 +1,5 @@
 """仓库材料台账从实际库存流水取数，原单用于范围、日期与追溯。"""
+from collections import defaultdict
 from dataclasses import dataclass
 
 from django.db.models import Case, CharField, DateField, Exists, F, OuterRef, Q, QuerySet, Subquery, Sum, Value, When
@@ -20,6 +21,10 @@ from apps.samples.selectors import accessible_sample_requests
 
 from .bom_inventory_sections import RAW_SECTIONS
 from .models import MaterialInbound, MaterialInboundLine, MaterialStockMovement, MaterialTransfer, PublicStockMovement
+from .outbound_documents import (
+    DOCUMENT_SOURCES, KEY, distinct_text, document_filter, document_info, document_key, document_page,
+    outbound_number_matches, outbound_summary, with_outbound_document,
+)
 from .purchase_receipt_records import RECEIPT_PERMISSIONS, purchase_receipt_scope, transfer_receipt_scope
 from .purchase_receiving_sections import OTHER_SECTION, assigned_receiving_sections, with_receipt_section_history, with_receiving_section
 from .selectors import visible_confirmed_material_receipts
@@ -115,14 +120,14 @@ def _sources(request, direction, allowed):
     receipt_history = with_receipt_section_history(MaterialInbound.objects.all())
     if direction == "IN":
         from apps.material_issues.return_schema import return_schema_ready
-        from apps.material_issues.return_selectors import RETURN_PERMISSION, returnable_issues, visible_return_lines
+        from apps.material_issues.return_selectors import RETURN_PERMISSION, visible_return_lines
         if has_permission(request, RETURN_PERMISSION) and return_schema_ready():
-            returns = visible_return_lines(returnable_issues(request))
+            returns = visible_return_lines(request)
             sources["MATERIAL_RETURN"] = Source(returns, {
                 "voucher_number": "document__return_number", "origin_id": "document_id",
                 "business_date": TruncDate("document__created_at"),
-                "counterparty": "issue_line__issue__workshop__name",
-                "item_name": "issue_line__material_name_snapshot", "specification": "issue_line__specification_snapshot",
+                "counterparty": KeyTextTransform("workshop_name", "snapshot"),
+                "item_name": KeyTextTransform("material_name", "snapshot"), "specification": KeyTextTransform("specification", "snapshot"),
             }, "source_line_id")
         lines = lines.annotate(
             record_kind=Case(When(inbound__purchase_order__isnull=True, then=Value("MANUAL_INBOUND")), default=Value("MATERIAL_INBOUND")),
@@ -277,13 +282,21 @@ def _record_query(model, sources, filters, assigned):
     if filters["task_number"]:
         rows = rows.alias(task_number=_source_value(sources, "task_number",
             Coalesce("production_task__task_number", Value("")), CharField())).filter(task_number__icontains=filters["task_number"])
+    if filters["direction"] == "OUT":
+        rows = with_outbound_document(rows)
     if filters["q"]:
         description = _material_description(public)
         rows = rows.alias(item_name=_source_value(sources, "item_name", description["item_name"], CharField()),
                           specification=_source_value(sources, "specification", description["specification"], CharField()),
                           voucher_number=_source_value(sources, "voucher_number", Value(""), CharField()))
-        rows = rows.filter(Q(item_name__icontains=filters["q"]) | Q(voucher_number__icontains=filters["q"])
-                           | Q(specification__icontains=filters["q"]))
+        matches = (Q(item_name__icontains=filters["q"]) | Q(voucher_number__icontains=filters["q"])
+                   | Q(specification__icontains=filters["q"]))
+        if filters["direction"] == "OUT":
+            matches |= outbound_number_matches(
+                filters["q"], dispatch_actions=sources["TUBE_OUTSOURCING_DISPATCH"].records,
+                visible_issues=sources["MATERIAL_ISSUE"].records if "MATERIAL_ISSUE" in sources else None,
+            )
+        rows = rows.filter(matches)
     if "start_date" in filters:
         rows = rows.filter(business_date__gte=filters["start_date"])
     if "end_date" in filters:
@@ -295,8 +308,10 @@ def _populate_details(rows, sources):
     movements = {}
     for ledger, model in (("LEGACY", MaterialStockMovement), ("PUBLIC", PublicStockMovement)):
         ids = [row["id"] for row in rows if row["ledger"] == ledger]
+        related = ["product_line"] if ledger == "PUBLIC" and rows and "document_id" in rows[0] else []
         movements[ledger] = model.objects.filter(pk__in=ids).select_related(
             "balance__unit", "balance__zone__warehouse", "actor_employee", "production_task",
+            *related,
         ).annotate(**_material_description(ledger == "PUBLIC")).in_bulk()
     originals = {}
     for code, source in sources.items():
@@ -324,6 +339,55 @@ def _populate_details(rows, sources):
             recipient_name=origin.get("recipient_name") or "", note=origin.get("note") or "",
             counterparty=origin.get("counterparty") or movement.snapshot.get("factory_name") or movement.snapshot.get("factory") or "",
         )
+        if "document_id" in row and code in DOCUMENT_SOURCES:
+            product = movement.product_line if row["ledger"] == "PUBLIC" else None
+            row["outbound_entry"] = (
+                (row["ledger"], movement.balance_id, movement.snapshot.get("factory_id")),
+                {**{field: row[field] for field in ("item_name", "specification", "color", "counterparty", "note")},
+                 "unit": row["stock_unit"], "warehouse": row["warehouse_name"], "zone": row["zone_name"]},
+                {"number": row["voucher_number"], "quantity": str(row["actual_quantity"]),
+                 "product": product.product_name_snapshot if product else "",
+                 "product_color": (product.color_name_snapshot or product.customer_color_snapshot) if product else "",
+                 "actor": row["actor_name"]},
+            )
+
+
+def _material_outbound_page(queries, sources, filters):
+    section = filters["section"]
+    keys, total = document_page([query.filter(category=section) for query in queries],
+                                filters["page"], filters["page_size"])
+    if not keys:
+        return [], total
+    # 品名、规格或子单号只用来定位整张单。读明细时仍受原来源权限和当前材料分区约束。
+    if filters["q"]:
+        queries = [_record_query(query.model, sources, {**filters, "q": ""}, None) for query in queries]
+    selected = document_filter(keys)
+    rows = [row for query in queries for row in query.filter(selected, category=section).values(*PAGE_FIELDS, *KEY)]
+    _populate_details(rows, sources)
+    documents = defaultdict(list)
+    for row in sorted(rows, key=lambda r: (r["occurred_at"], r["id"])):
+        documents[document_key(row)].append(row)
+    info = document_info(keys)
+    page = []
+    for key in keys:
+        members = documents[key]
+        if not members:
+            continue
+        header = dict(members[0])
+        if header["source_type"] in DOCUMENT_SOURCES:
+            summary = outbound_summary(info.get(key, {}), header["voucher_number"],
+                                       [r["outbound_entry"] for r in members])
+            header["outbound"] = summary
+            if header["source_type"] == "MATERIAL_ISSUE":
+                header.update(voucher_number=summary["number"], origin_id=key[1])
+            for field in ("actor_name", "recipient_name", "counterparty", "warehouse_name", "zone_name"):
+                header[field] = distinct_text(r[field] for r in members)
+            if len(summary["lines"]) == 1:
+                header["actual_quantity"] = summary["lines"][0]["quantity"]
+            else:
+                header.update(actual_quantity="", stock_unit="", specification="", color="")
+        page.append(header)
+    return page, total
 
 
 def material_stock_record_page(request, filters, allowed):
@@ -331,6 +395,9 @@ def material_stock_record_page(request, filters, allowed):
     assigned = assigned_receiving_sections(request) if filters["direction"] == "IN" else None
     legacy, public = (_record_query(model, sources, filters, assigned) for model in (MaterialStockMovement, PublicStockMovement))
     show_other = legacy.filter(category=OTHER_SECTION).exists() or public.filter(category=OTHER_SECTION).exists()
+    if filters["direction"] == "OUT":
+        page, total = _material_outbound_page([legacy, public], sources, filters)
+        return page, total, show_other
     section = filters["section"]
     rows = legacy.filter(category=section).values(*PAGE_FIELDS).union(
         public.filter(category=section).values(*PAGE_FIELDS), all=True,

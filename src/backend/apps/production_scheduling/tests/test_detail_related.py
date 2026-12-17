@@ -7,16 +7,19 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.db import transaction
 from django.test import SimpleTestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.access_control.resource_scopes import current_permission
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
 from apps.material_issues.models import MaterialIssue
 from apps.material_issues.tests.test_metal_processing_p4 import MetalProcessingP4Fixture
+from apps.outsourcing.tests.test_plan_orders_api import PlanApiFixture
 from apps.outsourcing.models import (
     OutsourcingFactory, OutsourcingFactoryAllocation, OutsourcingOrderProduct, OutsourcingProcessingItem,
-    TubeOutsourcingOrder,
+    TubeOutsourcingInput, TubeOutsourcingOrder,
 )
+from apps.outsourcing.tests import test_part_flow_plan_api as part_flow
 from apps.outsourcing.tests.test_tube_receipts_api import TubeReceiptFixture
 from apps.production_scheduling.models import ProductionScheduleProduct, ProductionScheduleProductCraft
 from apps.production_tasks.models import ProductionTaskProduct
@@ -241,3 +244,57 @@ class RelatedTubeSummaryTests(TubeReceiptFixture, APITestCase):
         self.assertIsNone(record["shortage_quantity"])
         self.assertIsNone(summary["planned_amount"])
         self.assertIn("凭证", record["reason"])
+
+
+class OutsourcingSummaryMixin:
+    def summary(self):
+        product = self.schedule_product
+        return related_summary(request_for(self.user, self.employee), product.schedule, [product])[str(product.pk)]["outsourcing"]
+
+
+@override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True,
+                   MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=False)
+class RelatedPrintingSummaryTests(OutsourcingSummaryMixin, part_flow.PartFlowPlanFixture, APITestCase):
+    write_plan = PlanApiFixture.write_plan
+    part_context = part_flow.PartFlowPlanApiTests.part_context
+    create_part_plan = part_flow.PartFlowPlanApiTests.create_part_plan
+    create_print_plan = part_flow.PartFlowPlanApiTests.create_print_plan
+    send_to_printer = part_flow.PartFlowPlanApiTests.send_to_printer
+    receive_part = part_flow.PartFlowPlanApiTests.receive_part
+
+    def test_printing_progress_follows_direct_delivery_corrections_without_changing_receipts(self):
+        sewing = self.create_part_plan()
+        printing = self.send_to_printer(self.create_print_plan(self.factory), self.factory, 100)
+        printing = self.receive_part(printing, 30)
+        component = str(self.parts[0].component_identity)
+        origin = printing["lines"][0]["id"]
+        today = str(timezone.localdate())
+        sewing = self.write_plan(sewing, "dispatch", {
+            "client_request_id": str(uuid.uuid4()), "source_kind": "PROCESSOR", "actual_dispatch_date": today,
+            "inputs": [{"component_identity": component, "quantity": 50, "print_order_line_id": origin}],
+        })
+        batch_id = TubeOutsourcingInput.objects.get(print_order_line_id=origin).order_id
+
+        def check(transferred, remaining, progress):
+            record, = [row for row in self.summary()["records"] if row["order_id"] == printing["id"]]
+            self.assertEqual((record["received_quantity"], record["transferred_quantity"]), ("30", transferred))
+            response = self.client.get("/api/v1/workshop-reporting/schedule-progress-statuses/",
+                                       {"schedule_ids": str(self.schedule_product.schedule_id)})
+            self.assertEqual(response.status_code, 200, response.data)
+            orders = response.data["data"][0]["outsourcing_status"]["SEWING"]["records"]
+            order, = [row for row in orders if row["id"] == "TUBE:" + printing["id"]]
+            self.assertEqual((order["received_quantity"], order["transferred_quantity"]), ("30", transferred))
+            self.assertEqual((order["remaining_quantity"], order["progress_percent"]), (remaining, progress))
+
+        # BOM 需 200 片，发往丝印厂 100 片。进度按需求计算，不能把发出量当分母。
+        check("50", "120", 40)
+        correction = {"record_kind": "DISPATCH", "record_id": str(batch_id)}
+        sewing = self.write_plan(sewing, "record-correction", {
+            **correction, "client_request_id": str(uuid.uuid4()), "operation": "UPDATE", "business_date": today,
+            "lines": [{"component_identity": component, "quantity": 60}],
+        })
+        check("60", "110", 45)
+        self.write_plan(sewing, "record-correction", {
+            **correction, "client_request_id": str(uuid.uuid4()), "operation": "DELETE",
+        })
+        check("0", "170", 15)

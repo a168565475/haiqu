@@ -19,10 +19,25 @@ export function unitsText(value: bigint): string {
 export function validSetCount(value: string): boolean {
   return /^\d{1,10}$/.test(value) && Number(value) > 0 && Number(value) <= 2147483647
 }
-export function estimateIssueQuantity(row: MaterialRequirement, count: string): string | null {
-  if (!validSetCount(count) || !row.quantity_per_set || !/^\d+(?:\.\d+)?$/.test(row.quantity_per_set)) return null
+// 整单共用的实物仍只有一行。指定产品色后，只用该产品的 BOM 单耗。
+export function issueSetUsage(row: Pick<MaterialRequirement, 'quantity_per_set' | 'product_color_options'>, productId?: string) {
+  if (!productId || !row.product_color_options) return row.quantity_per_set
+  return row.product_color_options.find(option => option.id === productId)?.quantity_per_set
+}
+
+// 共用管材不参与判断。已选物料只有一个共同适用的产品时，才按该款单耗计算。
+export function uniqueIssueColor(rows: MaterialRequirement[]) {
+  const scoped = rows.filter(row => row.product_color_options?.length)
+  const options = scoped[0]?.product_color_options?.filter(option =>
+    scoped.every(row => row.product_color_options?.some(item => item.id === option.id)))
+  return options?.length === 1 ? options[0]!.id : ''
+}
+
+export function estimateIssueQuantity(row: MaterialRequirement, count: string, productId?: string): string | null {
+  const usage = issueSetUsage(row, productId)
+  if (!validSetCount(count) || !usage || !/^\d+(?:\.\d+)?$/.test(usage)) return null
   const sets = BigInt(count)
-  const [whole, fraction = ''] = row.quantity_per_set.split('.')
+  const [whole, fraction = ''] = usage.split('.')
   const scale = 10n ** BigInt(fraction.length)
   // 保留 BOM 原精度计算，最后才按领料数量的四位小数取舍。
   let quantity = (BigInt(whole + fraction) * sets * 10000n + scale / 2n) / scale
@@ -155,7 +170,7 @@ export function selectedQuantityError(value: string, row: MaterialRequirement, r
   const sharesStock = (item: MaterialRequirement) => {
     if (row.stock_mode === 'PUBLIC_V2') {
       const otherIdentity = item.conversion_snapshot?.public_identity?.identity_key
-      if (usesSets && identity && otherIdentity) return identity === otherIdentity
+      if (identity && otherIdentity) return identity === otherIdentity
       if (pipeInRoots && isPipe) return (identity || row.stock_item_id) === (otherIdentity || item.stock_item_id)
     }
     return row.stock_item_id === item.stock_item_id
@@ -248,6 +263,23 @@ export function materialAttributes(row: Pick<MaterialRequirement, 'material_sele
     ].filter(field => String(field.value).trim())
   }
   return row.bom_attributes || []
+}
+
+// 整单装配的管材没有产品归属。优先读取实物类别，旧单沿用领料接口的分色标记。
+export function assemblySection(row: MaterialRequirement) {
+  if (row.line_type === 'RAW') return row.section_code === 'PACKAGING' ? 'PACKAGING' : 'RAW'
+  const snapshot = row.conversion_snapshot
+  const kind = snapshot?.public_identity?.identity_snapshot?.semi_kind || row.component_kind
+  if (kind === 'PIPE' || snapshot?.kind === 'SEMI_PIPE_PIECES') return 'PIPE'
+  if (kind) return kind === 'SEWN_PART' ? 'SEWN_PART' : 'OTHER'
+  return row.product_color_option ? 'SEWN_PART' : 'PIPE'
+}
+
+export function assemblySections(rows: MaterialRequirement[]) {
+  const groups: Record<string, MaterialRequirement[]> = {}
+  for (const row of rows) (groups[assemblySection(row)] ??= []).push(row)
+  const labels = { RAW: '原材料', PACKAGING: '包材', PIPE: '管材', SEWN_PART: '车缝部位', OTHER: '其他半成品' }
+  return Object.entries(labels).filter(([key]) => groups[key]).map(([key, label]) => ({ key, label, rows: groups[key]! }))
 }
 
 export function materialCardIdentity(row: Pick<MaterialRequirement, 'line_type' | 'specification' | 'material' | 'color' | 'material_selection_snapshot' | 'bom_attributes'>) {

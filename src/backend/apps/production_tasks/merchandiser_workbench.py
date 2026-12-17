@@ -60,7 +60,7 @@ def print_groups(request, tasks):
                 cells = {
                     'order': plan.order_number, 'factory': line.factory.name,
                     'piece': line.snapshot.get('part_name') or '—',
-                    'date': str(plan.expected_return_date if key == 'owing' else plan.planned_dispatch_date),
+                    'date': str((line.expected_return_date or plan.expected_return_date) if key == 'owing' else plan.planned_dispatch_date),
                     'planned': f'{line.quantity} {unit}', 'sent': f'{sent} {unit}',
                     'returned': f"{amounts['received_quantity']} {unit}",
                     'direct': f"{amounts['transferred_quantity']} {unit}", 'remaining': f'{remaining} {unit}',

@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from django.contrib.auth.models import Permission
+from django.db import connection
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -11,6 +12,7 @@ from rest_framework.test import APITestCase
 from apps.boms.models import BomLine
 from apps.procurement.models import PurchaseOrderLine, PurchaseReturn
 from apps.products.models import RawMaterialInformation
+from apps.reference_data.models import ProductCategory
 from ..models import MaterialInbound, MaterialInboundLine, MaterialInboundStatus, MaterialStockMovement
 from ..stock_services import debit_material_stock
 from . import test_inventory_api as inventory_fixture
@@ -43,6 +45,71 @@ class PurchaseSavedMaterialReceiptsTests(APITestCase):
 
     def receive(self, **kwargs):
         return self.client.post('/api/v1/material-inventory/receivings/', self.payload(**kwargs), format='json')
+
+    def test_six_section_receiving_handles_four_categories_and_keeps_batches(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT character_maximum_length FROM information_schema.columns "
+                           "WHERE table_name='inventory_material_inbound' AND column_name='material_section'")
+            self.assertEqual(cursor.fetchone(), (1,))
+        order = self.purchase_line.purchase_order
+        self.purchase_line.actual_purchase_quantity = Decimal('10')
+        self.purchase_line.amount = Decimal('20')
+        self.purchase_line.save(update_fields=['actual_purchase_quantity', 'amount'])
+        lines = {'HARDWARE': [self.purchase_line]}
+        descriptions = [('HARDWARE', '五金件'), ('FABRIC', '面料'), ('PLASTIC', '塑料件'), ('AUXILIARY', '辅料')]
+        for number, (section, label) in enumerate(descriptions, 2):
+            category, _ = ProductCategory.objects.get_or_create(category_name=label, defaults={'item_type': 'MATERIAL'})
+            raw = RawMaterialInformation.objects.create(
+                item_type='MATERIAL', category=category,
+                unit=self.raw_material.unit, material_name=f'{label}样料{number}', specification='原规格')
+            line = order.lines.create(
+                line_number=number, quantity_parse_status='READY', section_type_snapshot='ACCESSORY',
+                section_title_snapshot=label, category_snapshot=label, part_name_snapshot=raw.material_name,
+                raw_material_snapshot="HISTORICAL-RAW", source_unit_text=self.purchase_line.source_unit_text,
+                supplier=self.supplier, supplier_name_snapshot=self.supplier.supplier_name, unit_price=2, amount=20,
+                actual_purchase_quantity=10, calculation_snapshot={
+                    'schema_version': 1, 'source': 'PRODUCTION_PURCHASE',
+                    'raw_material_id': str(raw.pk), 'unit_id': str(raw.unit_id),
+                })
+            lines.setdefault(section, []).append(line)
+
+        stock_url = '/api/v1/material-stock-records/'
+        receipt_url = '/api/v1/material-inventory/receivings/'
+        task = order.production_task_number_snapshot
+        options = self.client.get('/api/v1/material-inventory/procurement-inbound-orders/').data['data'][0]['receiving_sections']
+        self.assertEqual([entry['id'] for entry in options], ['FABRIC', 'HARDWARE', 'PLASTIC', 'AUXILIARY'])
+        payload = self.payload(quantity='2', expected='10', inbound_date=str(timezone.localdate() - timedelta(days=1)))
+        def item(line, received='2', remaining='10'):
+            return {**payload['items'][0], 'purchase_order_line_id': str(line.pk),
+                    'received_quantity': received, 'expected_remaining_quantity': remaining}
+
+        rejected = self.client.post(receipt_url, {**payload, 'material_section': 'C',
+            'items': [item(lines['FABRIC'][0]), item(lines['AUXILIARY'][0])]}, format='json')
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertFalse(MaterialInbound.objects.exists())
+        for section, selected in lines.items():
+            eligible = self.client.get('/api/v1/material-inventory/eligible-lines/', {
+                'purchase_order_id': order.pk, 'material_section': section})
+            self.assertCountEqual([str(row['id']) for row in eligible.data['data']], [str(line.pk) for line in selected])
+            response = self.client.post(receipt_url, {**payload, 'material_section': section,
+                                                     'items': [item(line) for line in selected]}, format='json')
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertEqual(response.data['data']['material_section'], section)
+            self.assertEqual(len(MaterialInbound.objects.get(pk=response.data['data']['id']).material_section), 1)
+            listing = self.client.get(stock_url, {'direction': 'IN', 'section': section, 'task_number': task})
+            self.assertEqual(listing.status_code, 200, listing.data)
+            self.assertEqual(listing.data['total'], len(selected))
+            self.assertEqual({row['voucher_number'] for row in listing.data['data']}, {response.data['data']['inbound_number']})
+            self.assertEqual({row['business_date'] for row in listing.data['data']}, {payload['inbound_date']})
+
+        later = self.client.post(receipt_url, {**payload, 'inbound_date': str(timezone.localdate()), 'material_section': 'FABRIC',
+            'items': [item(lines['FABRIC'][0], '3', '8')]}, format='json')
+        self.assertEqual(later.status_code, 201, later.data)
+        listing = self.client.get(stock_url, {'direction': 'IN', 'section': 'FABRIC', 'task_number': task, 'page_size': 1})
+        self.assertEqual(listing.data['total'], 2)
+        self.assertEqual(listing.data['data'][0]['voucher_number'], later.data['data']['inbound_number'])
+        pending = self.client.get('/api/v1/material-inventory/purchase-receipt-records/', {'quality': 'PENDING'})
+        self.assertEqual(pending.data['total'], 5)
 
     def test_first_receipt_and_quality_use_saved_purchase_material(self):
         other = self.change_bom_material()

@@ -15,7 +15,7 @@ from apps.material_issues.models import MaterialIssue, MaterialIssueLine
 from apps.material_issues.public_issue_services import public_issue_quantity_context, _pool
 from apps.reference_data.models import ProductionUnit
 
-from .fabric_plan_groups import fabric_plan_part_key
+from .fabric_plan_groups import fabric_plan_part_key, sewing_specification
 from .services import _json_hash
 from .tube_services import _json
 
@@ -110,7 +110,7 @@ def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
         row = {'component_identity': str(parent.component_identity), 'bom_line_id': str(parent.pk),
             'part_name': parent.part_name, 'unit': parent.unit,
             'material': '',
-            'specification': parent.specification,
+            'specification': sewing_specification(parent.specification) if sewing else parent.specification,
             'component_source_materials': [],
             'component_material_selection_snapshot': deepcopy(parent.material_selection_snapshot or {}),
             'order_required': str(required_component_quantity(parent, bom.order_quantity)),
@@ -131,7 +131,7 @@ def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
                         completed_craft=component_stock_craft('CUTTING'), unit=piece_unit)
                     frozen = {'component_identity': str(piece.component_identity), 'bom_line_id': str(piece.pk),
                         'parent_component_identity': str(parent.component_identity), 'parent_name': parent.part_name,
-                        'part_name': piece.part_name, 'specification': piece.specification, 'unit': piece.unit,
+                        'part_name': piece.part_name, 'specification': sewing_specification(piece.specification), 'unit': piece.unit,
                         'component_material_selection_snapshot': deepcopy(piece.material_selection_snapshot or {}),
                         'component_source_materials': component_source_materials(piece),
                         'pieces_per_part': piece.pieces_per_part, 'input_identity': identity}

@@ -28,6 +28,21 @@ it.each([['生产任务单号', 'HT-001'], ['打样单号', 'DY-001']])('仓库�
 })
 
 describe('采购入库历史重量口径', () => {
+  it('一次收货生成多张凭证时，已检明细和待检明细按各自凭证展示', async () => {
+    const wrapper = mountHistory()
+    try {
+      const receipt = wrapper.props('inbounds')![0]!
+      const line = receipt.lines[0]!
+      await wrapper.setProps({ inbounds: [{ ...receipt, status: 'PENDING_QUALITY', status_display: '部分已检', inbound_number: 'RK01、RK02', lines: [
+        { ...line, inbound_status: 'CONFIRMED', inbound_number: 'RK01' },
+        { ...line, id: 'second', inbound_status: 'PENDING_QUALITY', inbound_number: 'RK02' },
+      ] }] })
+      expect(wrapper.findAll('details')).toHaveLength(1)
+      expect(wrapper.get('summary').text()).toContain('部分已检')
+      expect(wrapper.findAll('tbody td.numeric').map(cell => cell.text())).toEqual(['25.25 kg', '22.75 kg', '2.5 kg', '25.25 kg', '待质检', '—'])
+      expect(wrapper.get('tbody td.numeric').attributes('title')).toBe('入库单号 RK01')
+    } finally { wrapper.unmount() }
+  })
   it('逐次显示已登记分区，历史未登记的记录明确标示', async () => {
     const wrapper = mountHistory()
     expect(wrapper.get('[data-testid="inbound-material-section"]').text()).toBe('材料分区 未登记')

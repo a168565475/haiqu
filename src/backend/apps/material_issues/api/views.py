@@ -1,5 +1,5 @@
 from decimal import Decimal
-from uuid import UUID, NAMESPACE_URL, uuid5
+from uuid import UUID
 from pathlib import Path
 
 from django.conf import settings
@@ -16,30 +16,34 @@ from rest_framework.response import Response
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.files.models import BusinessFile, USABLE_FILE_SCAN_STATUSES
-from apps.boms.material_attributes import bom_attribute_fields, merge_bom_attribute_fields, override_bom_attribute
-from apps.boms.models import Bom, BomLine
-from apps.inventory.models import MaterialStockBalance, MaterialStockQuality, SemiFinishedStockBalance
+from apps.boms.material_attributes import bom_attribute_fields, merge_bom_attribute_fields
+from apps.boms.models import BomLine
+from apps.inventory.models import MaterialStockBalance, MaterialStockQuality
 from apps.organizations.models import Employee
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct, ProductionTaskStatus
 from apps.production_tasks.selectors import accessible_production_tasks, production_task_source_image_ids
 from apps.workshop_config.models import RecordStatus, Workshop
 from apps.workshop_config.selectors import active_employees
 
-from .. import assembly_tubes
-from ..material_flow import pipe_requirement_rows, ordinary_pending_stock_quantities, ordinary_available_stock
-from ..models import MaterialIssueStatus, OrderMaterialRequirement
+from .. import assembly_tubes, metal_task, warehouse_direct
+from ..material_flow import legacy_semi_rows, pipe_requirement_rows, ordinary_pending_stock_quantities, ordinary_available_stock
+from ..models import MaterialIssue, MaterialIssueStatus, OrderMaterialRequirement
 from ..requirements import build_requirement_specs, issue_set_usage, product_material_usage
 from ..scopes import (
+    DIRECT_ISSUE_PERMISSION,
+    MIXED_TASK_SCOPES,
     WORKSHOP_MATERIAL_SECTION_CODES,
     filter_blockers_for_scope,
     material_section_codes_for_issue,
     material_section_codes_for_workshop,
 )
-from ..selectors import accessible_material_issues, material_issues_with_context, search_material_issues
+from ..selectors import (
+    accessible_material_issues, issue_list_products, material_issue_products_with_context, material_issues_with_context,
+    search_material_issues, selectable_task_materials,
+)
 from ..services import (
     confirm_issue,
     create_issue,
-    is_pipe_semi_balance,
     pending_issue_quantities,
     return_issue,
     submit_issue,
@@ -50,7 +54,11 @@ from .serializers import (
     MaterialIssueConfirmSerializer,
     MaterialIssueReadSerializer,
     MaterialIssueReturnSerializer,
-    MaterialIssueWriteSerializer,
+    MaterialIssueCreateSerializer, MaterialIssueWriteSerializer,
+    WarehouseDirectIssueSerializer,
+    WarehouseIssueOptionsSerializer,
+    WarehouseIssueResultSerializer,
+    WarehouseIssueSearchSerializer,
     material_issue_product_data,
 )
 
@@ -64,18 +72,19 @@ def _uuid(value, field):
         raise ValidationError({field: "参数不是有效 UUID。"}) from exc
 
 
-ISSUE_SCOPE_PARAMETER = OpenApiParameter("issue_scope", str, enum=["PRODUCT", "TASK_PACKAGING"])
+ISSUE_SCOPE_PARAMETER = OpenApiParameter("issue_scope", str, enum=["PRODUCT", "TASK_PACKAGING", *metal_task.TASK_CATEGORIES])
 
 
 def _requested_issue_scope(request):
     scope = request.query_params.get("issue_scope")
-    if scope is not None and scope not in {"PRODUCT", "TASK_PACKAGING"}:
+    if scope is not None and scope not in {"PRODUCT", "TASK_PACKAGING", *metal_task.TASK_CATEGORIES}:
         raise ValidationError({"issue_scope": "领料方式无效。"})
     return scope
 
 
 class MaterialIssueViewSet(viewsets.GenericViewSet):
     permission_classes = [HasActiveEmployee, BusinessActionPermission]
+    queryset = MaterialIssue.objects.none()
     serializer_class = MaterialIssueReadSerializer
     action_permission_map = {
         "list": "material_issues.view_materialissue",
@@ -86,6 +95,8 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         "eligible_products": "material_issues.view_materialissue",
         "product_image": "material_issues.view_materialissue",
         "requirements": "material_issues.view_materialissue",
+        "direct_options": DIRECT_ISSUE_PERMISSION,
+        "direct_issue": DIRECT_ISSUE_PERMISSION,
         "create": "material_issues.add_materialissue",
         "partial_update": "material_issues.change_materialissue",
         "submit": "material_issues.submit_materialissue",
@@ -105,8 +116,13 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
             raise ValidationError({"search": "搜索内容不能超过 200 个字符。"})
         queryset = search_material_issues(queryset, keyword)
         scope = _requested_issue_scope(request)
-        if scope:
+        if scope in metal_task.TASK_CATEGORIES:
+            queryset = queryset.filter(assembly_batch__kind=scope)
+        elif scope:
             queryset = queryset.filter(issue_scope=scope)
+            if scope == "PRODUCT":
+                for kind in metal_task.TASK_CATEGORIES:
+                    queryset = queryset.exclude(assembly_batch__contains={"kind": kind})
         status_value = request.query_params.get("status", "").strip().upper()
         if status_value:
             if status_value not in MaterialIssueStatus.values:
@@ -135,7 +151,9 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
             raise ValidationError({"ordering": "排序参数不正确。"})
         page = self.paginate_queryset(queryset.order_by(ordering, "-id"))
         return self.get_paginated_response(
-            MaterialIssueReadSerializer(page, many=True, context={"include_detail": False}).data
+            MaterialIssueReadSerializer(page, many=True, context={
+                "include_detail": False, "issue_products": issue_list_products(page, request),
+            }).data
         )
 
     def retrieve(self, request, pk=None):
@@ -176,14 +194,42 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         response["ETag"] = etag_for_instance(issue)
         return response
 
-    @extend_schema(request=MaterialIssueWriteSerializer)
+    @extend_schema(
+        parameters=[WarehouseIssueSearchSerializer],
+        responses={200: WarehouseIssueOptionsSerializer, 400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT},
+    )
+    @action(detail=False, methods=["get"], url_path="direct-options")
+    def direct_options(self, request):
+        serializer = WarehouseIssueSearchSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        return Response({"data": warehouse_direct.direct_options(request, serializer.validated_data["search"])})
+
+    @extend_schema(
+        request=WarehouseDirectIssueSerializer,
+        parameters=[OpenApiParameter("ETag", str, OpenApiParameter.HEADER, response=[201])],
+        responses={201: WarehouseIssueResultSerializer, 400: OpenApiTypes.OBJECT,
+                   403: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT},
+    )
+    @action(detail=False, methods=["post"], url_path="direct-issue")
+    def direct_issue(self, request):
+        serializer = WarehouseDirectIssueSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        issue = warehouse_direct.issue_directly(request, serializer.validated_data)
+        issue = material_issues_with_context().get(pk=issue.pk)
+        response = Response({"data": MaterialIssueReadSerializer(issue).data}, status=status.HTTP_201_CREATED)
+        response["ETag"] = etag_for_instance(issue)
+        return response
+
+    @extend_schema(request=MaterialIssueCreateSerializer)
     def create(self, request):
-        serializer = MaterialIssueWriteSerializer(data=request.data)
+        serializer = MaterialIssueCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         task_id = serializer.validated_data.get("production_task_id")
         if task_id and not accessible_production_tasks(request).filter(pk=task_id).exists():
             raise ValidationError({"production_task_id": "生产订单不存在或不可访问。"})
-        issue = create_issue(validated_data=dict(serializer.validated_data), actor_employee=request.employee, request=request)
+        data = dict(serializer.validated_data)
+        issue = (metal_task.save(data, request) if data.get("issue_scope") in metal_task.TASK_CATEGORIES
+                 else create_issue(validated_data=data, actor_employee=request.employee, request=request))
         issue = self.get_queryset().get(pk=issue.pk)
         response = Response({"data": MaterialIssueReadSerializer(issue).data}, status=status.HTTP_201_CREATED)
         response["ETag"] = etag_for_instance(issue)
@@ -193,14 +239,14 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
     def partial_update(self, request, pk=None):
         current = get_object_or_404(accessible_material_issues(request), pk=pk)
         assembly_tubes.check_root(current)
-        if current.assembly_batch:
+        if current.assembly_batch and not metal_task.is_raw_task(current):
             raise ValidationError("合并申请按实际款和套数计算。需要更改时，请从装配计划重新选择款和套数提交。")
         serializer = MaterialIssueWriteSerializer(instance=current, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         task_id = serializer.validated_data.get("production_task_id", current.production_task_id)
         if task_id and not accessible_production_tasks(request).filter(pk=task_id).exists():
             raise ValidationError({"production_task_id": "生产订单不存在或不可访问。"})
-        issue = update_issue(
+        issue = metal_task.save(dict(serializer.validated_data), request, current=current) if metal_task.is_raw_task(current) else update_issue(
             issue_id=current.pk,
             validated_data=dict(serializer.validated_data),
             actor_employee=request.employee,
@@ -318,10 +364,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         if not task_id:
             raise ValidationError({"production_task_id": "必须选择生产订单。"})
         task = get_object_or_404(accessible_production_tasks(request), pk=task_id)
-        products = task.products.select_related(
-            "image_file", "unit", "production_task",
-            "sales_order_delivery_batch_line__sales_order_line__product_image",
-        ).prefetch_related("images__image_file").order_by("line_number", "id")
+        products = material_issue_products_with_context(task)
         from apps.access_control.workshop_scopes import filter_task_products
         products = filter_task_products(products, request, 'material_issues.view_materialissue')
         return Response(
@@ -381,14 +424,39 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
             raise Http404("文件不存在。")
         return FileResponse(storage_path.open("rb"), content_type=image.content_type, filename=image.original_name)
 
-    @extend_schema(parameters=[ISSUE_SCOPE_PARAMETER, OpenApiParameter("production_task_id", OpenApiTypes.UUID, required=True),
-        OpenApiParameter("workshop_id", OpenApiTypes.UUID, required=True), OpenApiParameter("product_line_id", OpenApiTypes.UUID)])
+    @extend_schema(
+        parameters=[ISSUE_SCOPE_PARAMETER, OpenApiParameter("production_task_id", OpenApiTypes.UUID, required=True),
+                    OpenApiParameter("workshop_id", OpenApiTypes.UUID, required=True), OpenApiParameter("product_line_id", OpenApiTypes.UUID),
+                    OpenApiParameter("issue_id", OpenApiTypes.UUID), OpenApiParameter("plan_category", str)],
+        description="查询领料候选。车缝和装配整单按 data.items 中的 product_color_option 筛选半成品。"
+                    "车缝及装配的原材料和分色半成品另有 product_color_options 数组，列出适用的产品行 id、款色 label 和该款 quantity_per_set 单耗。"
+                    "同一辅料可适用于多款。装配管材按实物、加工状态和喷塑色合计，公共库存只计一次，不按产品色筛选。申请仍按 requirement_id 提交。",
+        responses={200: OpenApiTypes.OBJECT},
+    )
     @action(detail=False, methods=["get"])
     def requirements(self, request):
         task_id = _uuid(request.query_params.get("production_task_id"), "production_task_id")
         product_line_id = _uuid(request.query_params.get("product_line_id"), "product_line_id")
         workshop_id = _uuid(request.query_params.get("workshop_id"), "workshop_id")
-        task_packaging = _requested_issue_scope(request) == "TASK_PACKAGING"
+        scope = _requested_issue_scope(request)
+        if scope in metal_task.TASK_CATEGORIES:
+            if not task_id or not workshop_id or product_line_id:
+                raise ValidationError({"detail": "整单领料请从作业计划选择生产任务和车间，无需指定产品。"})
+            task = get_object_or_404(accessible_production_tasks(request), pk=task_id)
+            issue_id = _uuid(request.query_params.get("issue_id"), "issue_id")
+            original = None
+            if issue_id:
+                original = get_object_or_404(accessible_material_issues(request), pk=issue_id, production_task=task,
+                                             workshop_id=workshop_id, assembly_batch__kind=scope)
+            from apps.access_control.resource_scopes import current_permission
+            data, _, product_ids = metal_task.candidates(task, workshop_id, request,
+                current_permission(request, "material_issues.view_materialissue"), scope=scope)
+            if scope in MIXED_TASK_SCOPES:
+                data["items"] = selectable_task_materials(task, product_ids, data["items"], original)
+            products = material_issue_products_with_context(task).filter(pk__in=product_ids)
+            data["products"] = [material_issue_product_data(product) for product in products]
+            return Response({"data": data})
+        task_packaging = scope == "TASK_PACKAGING"
         if task_packaging and product_line_id:
             raise ValidationError({"product_line_id": "整单包材不指定产品。"})
         if not task_id or (not product_line_id and not task_packaging) or not workshop_id:
@@ -582,85 +650,8 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
                 rows = visible_new_issue_requirements(rows, source_plan_category)
             return Response({"data": {"stock_mode": "PUBLIC_V2", "source_revision_hash": revision_hash,
                                        "items": rows, "blockers": blockers}})
-        semi_balances = SemiFinishedStockBalance.objects.none()
         if "SEMI" in allowed_section_codes:
-            semi_balances = SemiFinishedStockBalance.objects.select_related(
-                "bom_line__section__bom", "completed_craft", "unit", "zone__warehouse"
-            ).filter(
-                production_task=task,
-                product_line_id=product_line_id,
-                quality=MaterialStockQuality.AVAILABLE,
-                zone__status="ACTIVE", zone__warehouse__status="ACTIVE", zone__warehouse__warehouse_type="SEMI_FINISHED",
-                quantity__gt=0,
-            ).order_by("completed_craft__name", "bom_line__line_number", "zone__zone_name", "id")
-        semi_balances = list(semi_balances)
-        current_components = {}
-        if semi_balances and use_set_count:
-            latest = Bom.objects.filter(product_line_id=product_line_id, archived_at__isnull=True).order_by("-version_number", "-id").first()
-            if latest and latest.status == "VERIFIED" and latest.order_quantity == product.quantity:
-                identities = {balance.bom_line.component_identity for balance in semi_balances}
-                for line in BomLine.objects.filter(section__bom=latest, component_identity__in=identities).select_related("section", "parent_part"):
-                    current_components[line.component_identity] = line if line.component_identity not in current_components else None
-        _, pending_semi = pending_issue_quantities(
-            semi_balance_ids=[item.pk for item in semi_balances], exclude_issue_id=exclude_issue_id)
-        # 半成品领料按“部位 + 已完成工艺 + 颜色 + 单位 + 库区”聚合，前端不暴露回货批次；
-        # 实际领料时再由后端按可用余额自动拆分到各个余额行。
-        grouped = {}
-        for balance in semi_balances:
-            key = (balance.bom_line_id, balance.completed_craft_id, balance.color_snapshot,
-                   balance.unit_id, balance.zone_id)
-            item = grouped.setdefault(key, {"balances": [], "quantity": 0, "pending": 0, "balance": balance})
-            item["balances"].append(balance)
-            item["quantity"] += balance.quantity
-            item["pending"] += pending_semi.get(balance.pk, 0)
-        for item in grouped.values():
-            balance = item["balance"]
-            component = balance.bom_line
-            component_name = component.part_name or component.material or component.raw_material
-            remaining = max(item["quantity"] - item["pending"], 0)
-            group_id = uuid5(NAMESPACE_URL, "semi:{}:{}:{}:{}:{}".format(
-                balance.bom_line_id, balance.completed_craft_id, balance.color_snapshot,
-                balance.unit_id, balance.zone_id,
-            ))
-            conversion = {
-                "kind": "SEMI_PIPE_PIECES" if is_pipe_semi_balance(balance) else "SEMI",
-                "part_name": component_name,
-            }
-            if conversion["kind"] == "SEMI_PIPE_PIECES":
-                conversion.update({"integer_required": True, "whole_bar_required": False,
-                    "raw_deducted_bar_count": "0", "raw_deducted_meters": "0.00"})
-            rows.append({
-                "requirement_id": str(group_id), "stock_item_id": str(group_id),
-                "line_type": "SEMI", "section_code": "SEMI",
-                "material_number": f"SEMI-{str(component.pk)[:8].upper()}",
-                "material_name": component_name, "specification": component.specification,
-                "color": balance.color_snapshot, "unit": balance.unit.unit_name,
-                "required_quantity": str(item["quantity"]), "internal_issued_quantity": "0",
-                "outsourcing_issued_quantity": "0", "pending_issue_quantity": str(item["pending"]),
-                "order_remaining": str(remaining), "available_stock": str(item["quantity"]),
-                "product_order_remaining": None,
-                "max_issue_quantity": str(remaining), "bom_version": component.section.bom.version_number,
-                "completed_craft": balance.completed_craft.name,
-                "warehouse_zone": f"{balance.zone.warehouse.warehouse_name} / {balance.zone.zone_name}",
-                "quality": balance.quality, "validation_errors": [],
-                "batch_selection": False,
-                "conversion_snapshot": conversion,
-                "bom_attributes": override_bom_attribute(
-                    bom_attribute_fields(component),
-                    "spray_color",
-                    balance.color_snapshot if getattr(balance.completed_craft, "outsourcing_code", "") == "POWDER_COATING" else None,
-                    "喷塑颜色",
-                ),
-                "semi_balance_allocations": [
-                    {"balance_id": str(row.pk), "available_stock": str(row.quantity),
-                     "pending_issue_quantity": str(pending_semi.get(row.pk, 0)),
-                     "max_issue_quantity": str(max(row.quantity - pending_semi.get(row.pk, 0), 0))}
-                    for row in item["balances"]
-                ],
-            })
-            if use_set_count:
-                current = current_components.get(component.component_identity)
-                rows[-1].update(issue_set_usage([current] if current else [], balance.unit, semi=True))
+            rows.extend(legacy_semi_rows(task, product, use_set_count=use_set_count, exclude_issue_id=exclude_issue_id))
         if not issue_id:
             rows = visible_new_issue_requirements(rows, source_plan_category)
         return Response({"data": {"source_revision_hash": revision_hash, "items": rows, "blockers": blockers}})

@@ -14,7 +14,7 @@ from apps.inventory.stock_services import InventoryStockValidationError
 from apps.inventory.tests.test_public_stock_services import PublicStockFixture
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
 from apps.reference_data.models import ProductionUnit
-from apps.workshop_config.models import Craft
+from apps.workshop_config.models import Craft, Workshop
 
 from ..models import MaterialIssue, MaterialIssueLine, OrderMaterialRequirement, OrderSemiFinishedRequirement
 from ..public_semi_requirements import (
@@ -26,6 +26,7 @@ from ..public_semi_requirements import (
 class PublicSemiRequirementTests(PublicStockFixture, TestCase):
     def setUp(self):
         super().setUp()
+        self.workshop, _ = Workshop.objects.get_or_create(name="装配车间")
         self.credit(5000, identity=self.semi_identity, zone=self.semi_zone)
 
     def rows(self, *, task=None, product=None, exclude=None):
@@ -35,7 +36,7 @@ class PublicSemiRequirementTests(PublicStockFixture, TestCase):
     def header(self, *, status="DRAFT", stock_mode="PUBLIC_V2", task=None, product=None):
         return MaterialIssue.objects.create(issue_number="PSREQ-" + uuid.uuid4().hex,
             client_request_id=uuid.uuid4(), request_payload_hash="test", production_task=task or self.task,
-            product_line=product or self.product_line, status=status, stock_mode=stock_mode,
+            product_line=product or self.product_line, workshop=self.workshop, status=status, stock_mode=stock_mode,
             created_by_employee=self.employee, updated_by_employee=self.employee)
 
     def sync(self, issue=None):

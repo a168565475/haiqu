@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatWageMoney, isPlainWageMoney, sumWageAmounts } from './wageMoney'
+import { formatWageMoney, isPlainWageMoney, reportLineAmount, sumWageAmounts } from './wageMoney'
 
 describe('工价金额格式化', () => {
+  it('报工整数回显带小数零时按原套数计费，非整数不计费', () => {
+    expect(reportLineAmount('0.2000', '300.0000')).toBe('60.00')
+    expect(reportLineAmount('0.2000', '300.5000')).toBe('0')
+  })
+
   it('按十进制精确四舍五入到最多三位并去掉末尾零', () => {
     expect(formatWageMoney('0.6000')).toBe('¥0.6')
     expect(formatWageMoney('1.2345')).toBe('¥1.235')

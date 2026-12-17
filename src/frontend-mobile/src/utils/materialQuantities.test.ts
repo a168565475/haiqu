@@ -66,6 +66,15 @@ describe('手机领料数量和分配', () => {
     expect(selectedQuantityError('20', ordinary, [ordinary, other], { one: '20', two: '15' })).toContain('合计申请数量')
     expect(selectedQuantityError('15', ordinary, [ordinary, other], { one: '20', two: '15' })).toBe('')
   })
+  it('裁剪按米领同一面布的不同颜色时，各自校验库存', () => {
+    const red = { ...ordinary, color: '红色', conversion_snapshot: { kind: 'CATALOG', public_identity: { identity_key: 'red' } } }
+    const blue = { ...ordinary, color: '蓝色', requirement_id: 'two', conversion_snapshot: { kind: 'CATALOG', public_identity: { identity_key: 'blue' } } }
+    const selected = { one: '20.5', two: '15' }
+    expect(buildIssueLines([red, blue], selected)).toEqual([
+      { requirement_id: 'one', requested_quantity: '20.5' }, { requirement_id: 'two', requested_quantity: '15' },
+    ])
+    expect(selectedQuantityError('30.01', blue, [red, blue], selected)).toContain('可领上限')
+  })
   it('按套领用同档案两种规格时按实物库存分别校验，同一实物合计显示真实缺额', () => {
     const first = { ...ordinary, conversion_snapshot: { kind: 'MATERIAL', public_identity: { identity_key: 'blue' } } }
     const second = { ...first, requirement_id: 'two', conversion_snapshot: { kind: 'MATERIAL', public_identity: { identity_key: 'red' } } }

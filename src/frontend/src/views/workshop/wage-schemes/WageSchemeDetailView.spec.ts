@@ -68,6 +68,8 @@ const scheme = {
     operation_name: '切管',
     display_name: '前脚管-20*1.0*500',
     production_description: '按定位线精准下料',
+    order_quantity: 2000,
+    source_products: [{ color: '红色', material: 'PE', quantity: 1000, unit: '张' }, { color: '蓝色', material: 'PE', quantity: 1000, unit: '张' }],
     required_quantity: '4000.0000',
     previous_price: '0.5000',
     revised_price: null,
@@ -151,6 +153,8 @@ describe('工价方案审批确认', () => {
     const wrapper = mount(WageSchemeDetailView, { global: { plugins: [ElementPlus] } })
     await flushPromises()
 
+    expect(wrapper.text()).toContain('订单量')
+    expect(wrapper.text()).toContain('2,000 张')
     expect(wrapper.text()).toContain('制作工序描述')
     expect(wrapper.text()).toContain('按定位线精准下料')
     expect(wrapper.text()).toContain('4000')

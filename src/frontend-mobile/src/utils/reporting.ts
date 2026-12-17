@@ -48,6 +48,10 @@ export function quantityText(value: string | number | null | undefined): string 
   return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${trimmed ? `.${trimmed}` : ''}`
 }
 
+export function reportsSets(line: ReportingSchemeLine) {
+  return line.counting_mode === 'GROUP' || Boolean(line.cutting_components?.length)
+}
+
 export function remainingQuantity(line: ReportingSchemeLine | undefined): string {
   if (!line) return '—'
   const required = scaledDecimal(line.required_quantity)
@@ -91,7 +95,7 @@ export function validateReportEntries(scheme: ReportingScheme, entries: ReportEn
     if (assembly && ![1, 2, 3].includes(row.production_line ?? 0)) errors.production_line = '请选择装配线。'
     if (!assembly && row.production_line !== null) errors.production_line = '当前车间不填写装配线。'
     if (!/^\d{1,14}$/.test(row.quantity.trim()) || BigInt(row.quantity.trim() || '0') <= 0n) {
-      errors.quantity = '请输入大于 0 的整数次数，最多 14 位。'
+      errors.quantity = line && reportsSets(line) ? '请输入大于 0 的整数套数，最多 14 位。' : '请输入大于 0 的整数次数，最多 14 位。'
     }
     else if (line) totals.set(line.work_item_id, (totals.get(line.work_item_id) ?? 0n) + BigInt(row.quantity.trim()) * quantityScale)
     if (Object.keys(errors).length) result.rows[row.key] = errors
@@ -103,7 +107,8 @@ export function validateReportEntries(scheme: ReportingScheme, entries: ReportEn
     const remaining = available > 0n ? available : 0n
     const total = totals.get(line.work_item_id) ?? 0n
     if (total > remaining) {
-      result.rows[row.key] = { ...result.rows[row.key], quantity: `同一工序本次合计 ${quantityText(fromScaled(total))} 次，最多可报 ${remainingQuantity(line)}，超出 ${quantityText(fromScaled(total - remaining))} 次。` }
+      const unit = reportsSets(line) ? '套' : '次'
+      result.rows[row.key] = { ...result.rows[row.key], quantity: `同一工序本次合计 ${quantityText(fromScaled(total))} ${unit}，最多可报 ${remainingQuantity(line)}，超出 ${quantityText(fromScaled(total - remaining))} ${unit}。` }
     }
   }
   result.completesPlan = !Object.keys(result.rows).length && activeLines.every(line => (

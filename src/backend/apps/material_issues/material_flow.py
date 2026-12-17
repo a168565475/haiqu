@@ -10,9 +10,9 @@ from django.db.models import Sum
 from rest_framework.exceptions import ValidationError
 
 from apps.boms.models import Bom, BomLine
-from apps.boms.material_attributes import bom_attribute_fields
+from apps.boms.material_attributes import bom_attribute_fields, override_bom_attribute
 from apps.boms.material_flow_calculations import MaterialFlowValueError, pipe_issue
-from apps.inventory.models import MaterialInboundLine, MaterialStockBalance, SemiFinishedStockBalance, WarehouseZone
+from apps.inventory.models import MaterialInboundLine, MaterialStockBalance, MaterialStockQuality, SemiFinishedStockBalance, WarehouseZone
 from apps.inventory.pipe_stock_services import issue_pipe_material
 from apps.inventory.stock_services import inbound_batch_available_quantities
 from apps.outsourcing.dispatch_services import batch_candidates, confirmed_batches
@@ -21,6 +21,93 @@ from apps.production_tasks.models import ProductionTaskProduct
 from apps.reference_data.models import ProductionUnit
 from .models import MaterialIssueBatchAllocation, MaterialIssueLine, OrderMaterialRequirement
 from .pipe_requirements import PIPE_NAMESPACE, pipe_error, pipe_source_snapshot, sync_pipe_requirement
+from .requirements import excluded_material
+
+
+def legacy_semi_rows(task, product, *, use_set_count, exclude_issue_id=None):
+    from .requirements import issue_set_usage
+    from .services import is_pipe_semi_balance, pending_issue_quantities
+
+    rows = []
+    product_line_id = product.pk
+    semi_balances = SemiFinishedStockBalance.objects.select_related(
+        "bom_line__section__bom", "completed_craft", "unit", "zone__warehouse"
+    ).filter(
+        production_task=task,
+        product_line_id=product_line_id,
+        quality=MaterialStockQuality.AVAILABLE,
+        zone__status="ACTIVE", zone__warehouse__status="ACTIVE", zone__warehouse__warehouse_type="SEMI_FINISHED",
+        quantity__gt=0,
+    ).order_by("completed_craft__name", "bom_line__line_number", "zone__zone_name", "id")
+    semi_balances = list(semi_balances)
+    current_components = {}
+    if semi_balances and use_set_count:
+        latest = Bom.objects.filter(product_line_id=product_line_id, archived_at__isnull=True).order_by("-version_number", "-id").first()
+        if latest and latest.status == "VERIFIED" and latest.order_quantity == product.quantity:
+            identities = {balance.bom_line.component_identity for balance in semi_balances}
+            for line in BomLine.objects.filter(section__bom=latest, component_identity__in=identities).select_related("section", "parent_part"):
+                current_components[line.component_identity] = line if line.component_identity not in current_components else None
+    _, pending_semi = pending_issue_quantities(
+        semi_balance_ids=[item.pk for item in semi_balances], exclude_issue_id=exclude_issue_id)
+    # 半成品领料按“部位 + 已完成工艺 + 颜色 + 单位 + 库区”聚合，前端不暴露回货批次；
+    # 实际领料时再由后端按可用余额自动拆分到各个余额行。
+    grouped = {}
+    for balance in semi_balances:
+        key = (balance.bom_line_id, balance.completed_craft_id, balance.color_snapshot,
+               balance.unit_id, balance.zone_id)
+        item = grouped.setdefault(key, {"balances": [], "quantity": 0, "pending": 0, "balance": balance})
+        item["balances"].append(balance)
+        item["quantity"] += balance.quantity
+        item["pending"] += pending_semi.get(balance.pk, 0)
+    for item in grouped.values():
+        balance = item["balance"]
+        component = balance.bom_line
+        component_name = component.part_name or component.material or component.raw_material
+        remaining = max(item["quantity"] - item["pending"], 0)
+        group_id = uuid.uuid5(uuid.NAMESPACE_URL, "semi:{}:{}:{}:{}:{}".format(
+            balance.bom_line_id, balance.completed_craft_id, balance.color_snapshot,
+            balance.unit_id, balance.zone_id,
+        ))
+        conversion = {
+            "kind": "SEMI_PIPE_PIECES" if is_pipe_semi_balance(balance) else "SEMI",
+            "part_name": component_name,
+        }
+        if conversion["kind"] == "SEMI_PIPE_PIECES":
+            conversion.update({"integer_required": True, "whole_bar_required": False,
+                "raw_deducted_bar_count": "0", "raw_deducted_meters": "0.00"})
+        rows.append({
+            "requirement_id": str(group_id), "stock_item_id": str(group_id),
+            "line_type": "SEMI", "section_code": "SEMI",
+            "material_number": f"SEMI-{str(component.pk)[:8].upper()}",
+            "material_name": component_name, "specification": component.specification,
+            "color": balance.color_snapshot, "unit": balance.unit.unit_name,
+            "required_quantity": str(item["quantity"]), "internal_issued_quantity": "0",
+            "outsourcing_issued_quantity": "0", "pending_issue_quantity": str(item["pending"]),
+            "order_remaining": str(remaining), "available_stock": str(item["quantity"]),
+            "product_order_remaining": None,
+            "max_issue_quantity": str(remaining), "bom_version": component.section.bom.version_number,
+            "completed_craft": balance.completed_craft.name,
+            "warehouse_zone": f"{balance.zone.warehouse.warehouse_name} / {balance.zone.zone_name}",
+            "quality": balance.quality, "validation_errors": [],
+            "batch_selection": False,
+            "conversion_snapshot": conversion,
+            "bom_attributes": override_bom_attribute(
+                bom_attribute_fields(component),
+                "spray_color",
+                balance.color_snapshot if getattr(balance.completed_craft, "outsourcing_code", "") == "POWDER_COATING" else None,
+                "喷塑颜色",
+            ),
+            "semi_balance_allocations": [
+                {"balance_id": str(row.pk), "available_stock": str(row.quantity),
+                 "pending_issue_quantity": str(pending_semi.get(row.pk, 0)),
+                 "max_issue_quantity": str(max(row.quantity - pending_semi.get(row.pk, 0), 0))}
+                for row in item["balances"]
+            ],
+        })
+        if use_set_count:
+            current = current_components.get(component.component_identity)
+            rows[-1].update(issue_set_usage([current] if current else [], balance.unit, semi=True))
+    return rows
 
 
 def pipe_specs(task_id, product_id):
@@ -46,8 +133,8 @@ def pipe_specs(task_id, product_id):
             result.append({"id": requirement_id, "line": line, "raw_material": raw, "unit": unit,
                 "snapshot": snapshot, "revision": hashlib.sha256(json.dumps(pipe_source_snapshot(line, raw), sort_keys=True).encode()).hexdigest()})
         except ValidationError as error:
-            blockers.append({"code": getattr(error, "api_error_code", "SOURCE_CHANGED"), "detail": str(error.detail),
-                "product_line_id": str(product_id), "bom_line_id": str(line.pk), "section_code": "PROFILE"})
+            blockers.append({"code": getattr(error, "api_error_code", "SOURCE_CHANGED"), **excluded_material(line, error.detail),
+                "product_line_id": str(product_id), "section_code": "PROFILE"})
     return result, blockers
 
 

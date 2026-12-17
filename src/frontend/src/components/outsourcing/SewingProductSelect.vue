@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import type { SelectInstance } from 'element-plus'
 
 const props = defineProps<{
   products: { id: string; label: string; filled?: boolean }[]
@@ -7,11 +8,25 @@ const props = defineProps<{
   disabled?: boolean
 }>()
 const selected = defineModel<string>({ required: true })
+const emit = defineEmits<{ picked: [] }>()
+const select = ref<SelectInstance>()
 const current = computed(() => props.products.find(product => product.id === selected.value))
+function open() {
+  if (!select.value || props.disabled) return
+  select.value.focus()
+  if (!select.value.expanded) select.value.toggleMenu()
+}
+async function afterToggle(visible: boolean) {
+  if (visible) return
+  // 再选当前颜色不会触发 change。等选项收起和款色表格切换完毕，点击别处时不抢焦点。
+  await nextTick()
+  if (select.value?.$el.contains(document.activeElement)) emit('picked')
+}
+defineExpose({ open })
 </script>
 
 <template>
-  <ElSelect v-if="products.length > 1" v-model="selected" class="sewing-product-select" :aria-label="label" :disabled="disabled">
+  <ElSelect v-if="products.length > 1" ref="select" v-model="selected" class="sewing-product-select" :aria-label="label" :disabled="disabled" @visible-change="afterToggle">
     <template v-if="current?.filled !== undefined" #label>
       <span class="product-choice"><span>{{ current.label }}</span><small>{{ current.filled ? '已填写' : '未填写' }}</small></span>
     </template>

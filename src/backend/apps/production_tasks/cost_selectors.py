@@ -45,7 +45,7 @@ def _cost_sources(task):
         'products': task.products.select_related('currency').all(),
         # 旧采购单自身保存完整采购金额，不再叠加其供应商采购表。
         'purchases': PurchaseOrder.objects.filter(production_task=task, archived_at__isnull=True
-                                                 ).select_related('currency').prefetch_related('lines'),
+                                                 ).exclude(status='RECEIPT_ONLY').select_related('currency').prefetch_related('lines'),
         'sheets': SupplierPurchaseSheet.objects.filter(
             purchase_request__production_task=task, purchase_request__archived_at__isnull=True,
             archived_at__isnull=True, is_current=True, purchase_order__isnull=True),

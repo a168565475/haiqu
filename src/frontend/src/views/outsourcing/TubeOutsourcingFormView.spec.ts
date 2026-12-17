@@ -52,7 +52,7 @@ interface ViewModel {
 }
 async function mountPage(renderInputs = false) {
   const wrapper = shallowMount(TubeOutsourcingFormView, { global: { plugins: [ElementPlus], stubs: renderInputs ? {
-    ElInput: false, ComponentSourceMaterials: false, ProcessingMaterialDetails: false,
+    ElInput: false, ComponentSourceMaterials: false, ProcessingMaterialDetails: false, CutPiecePicker: false,
     AppWindowDialog: { props: ['modelValue'], template: '<section v-if="modelValue"><slot /></section>' },
   } : {} } })
   await flushPromises()
@@ -286,7 +286,7 @@ describe('管材建单与异常恢复', () => {
     expect(wrapper.text()).not.toContain('整单只登记一次')
     wrapper.unmount()
   })
-  it('喷塑新建自动展开任务单和产品，单款默认选中，选厂和日期后定位到首个可填单价', async () => {
+  it('喷塑新建自动展开任务单和产品，单款也需手选，选厂和日期后定位到首个可填单价', async () => {
     routing.query = {}
     vi.mocked(api.fetchTubeSource).mockResolvedValue({ ...structuredClone(context),
       rows: [{ ...row, component_identity: 'blocked', part_name: '禁用管', blockers: ['资料不完整'] }, row] })
@@ -304,8 +304,9 @@ describe('管材建单与异常恢复', () => {
     try {
       await flushPromises()
       await selectFirst('生产任务单')
-      expect(document.activeElement).toBe(input('产品'))
-      expect(input('产品').getAttribute('aria-expanded')).toBe('true')
+      expect(popup(input('产品')).querySelector('[role="option"]')?.getAttribute('aria-selected')).toBe('false')
+      expect(api.fetchTubeSource).not.toHaveBeenCalled()
+      await selectFirst('产品')
       expect(popup(input('产品')).querySelector('[role="option"]')?.getAttribute('aria-selected')).toBe('true')
       expect(api.fetchTubeSource).toHaveBeenCalledTimes(1)
       input('统一加工厂').closest('.el-select__wrapper')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -324,6 +325,65 @@ describe('管材建单与异常恢复', () => {
       await flushPromises()
       expect(document.activeElement).toBe(input('前腿管加工单价'))
       expect(api.createTubeOrder).not.toHaveBeenCalled()
+    } finally { wrapper.unmount(); target.remove() }
+  })
+  it('指定产品入口保留原产品，确认更换任务后清空产品和明细并等待手选', async () => {
+    const config = structuredClone(options)
+    const task = config.tasks[0]!
+    config.tasks.push({ ...task, id: 'next', task_number: 'SC-next',
+      products: [{ ...task.products[0]!, id: 'next-product', schedule_product_id: 'next-schedule' }] })
+    vi.mocked(api.fetchTubeOptions).mockResolvedValue(config)
+    const target = document.body.appendChild(document.createElement('div'))
+    const wrapper = mount(TubeOutsourcingFormView, { attachTo: target, global: { plugins: [ElementPlus] } })
+    const vm = wrapper.vm as unknown as ViewModel
+    const clickDialogButton = async (name: string) => {
+      Array.from(document.querySelectorAll('button')).find(button => button.textContent?.trim() === name)!.click()
+      await flushPromises()
+    }
+    try {
+      await flushPromises()
+      const field = wrapper.get('label[title="产品"]').getComponent(ElSelect)
+      expect(field.props('modelValue')).toEqual(['product'])
+      fill(vm)
+      wrapper.get<HTMLInputElement>('input[aria-label="生产任务单"]').element.focus()
+      vm.requestChange('task', 'next')
+      await flushPromises()
+      await clickDialogButton('保留当前填写')
+      expect(field.props('modelValue')).toEqual(['product'])
+      expect(vm.rows[0]!.unitPrice).toBe('0.15')
+      vm.requestChange('task', 'next')
+      await flushPromises()
+      await clickDialogButton('确认更换')
+      expect(wrapper.get('label[title="生产任务单"]').getComponent(ElSelect).props('modelValue')).toBe('next')
+      expect(field.props('modelValue')).toEqual([])
+      expect(vm.rows).toHaveLength(0)
+      expect(api.fetchTubeSource).toHaveBeenCalledTimes(1)
+      const input = wrapper.get<HTMLInputElement>('input[aria-label="产品"]').element
+      expect(document.activeElement === input).toBe(true)
+      expect(input.getAttribute('aria-expanded')).toBe('true')
+    } finally { wrapper.unmount(); target.remove() }
+  })
+  it('统一和逐行加工厂下拉显示档案备注，选中后显示厂名', async () => {
+    const remark = '收货请先联系'
+    vi.mocked(api.fetchTubeSource).mockResolvedValue({ ...structuredClone(context),
+      factories: [{ ...options.factories[0]!, remark }, { ...options.factories[1]!, remark: '' }],
+    })
+    const target = document.body.appendChild(document.createElement('div'))
+    const wrapper = mount(TubeOutsourcingFormView, { attachTo: target, global: { plugins: [ElementPlus] } })
+    try {
+      await flushPromises()
+      for (const label of ['统一加工厂', '前腿管加工厂']) {
+        const field = wrapper.get<HTMLInputElement>(`input[aria-label="${label}"]`)
+        const select = field.element.closest('.el-select')!
+        select.querySelector<HTMLElement>('.el-select__wrapper')!.click()
+        await flushPromises()
+        const menu = document.getElementById(field.attributes('aria-controls')!)!
+        const choices = [...menu.querySelectorAll<HTMLElement>('[role="option"]')]
+        expect(choices.map(choice => choice.textContent?.trim())).toEqual([`测试加工厂（${remark}）`, '五金加工厂'])
+        choices[0]!.click()
+        await flushPromises()
+        expect(select.querySelector('.el-select__placeholder')?.textContent).toBe('测试加工厂')
+      }
     } finally { wrapper.unmount(); target.remove() }
   })
   it('逐行改成不同厂和日期后，统一栏变空并能再选原值覆盖所有参与行', async () => {
@@ -492,13 +552,16 @@ describe('管材建单与异常恢复', () => {
     expect(vm.rows[0]!.quantity).toBe('2000')
     wrapper.unmount()
   })
-  it('刷新恢复待核对请求及原库区所属仓库，自动回查不自动再写', async () => {
-    const payload: TubePendingOrderInput = { client_request_id: 'existing-request', source_revision: 'old-revision', schedule_product_id: 'schedule-product', source_kind: 'RAW_PIPE', zone_id: 'zone-other', planned_dispatch_date: '2026-09-29', expected_return_date: '2026-10-14', remark: '', lines: [{ component_identity: 'front', quantity: '600', factory_id: 'factory' }] }
+  it('独立管材单只核对原编号，已成功就打开原单，不再读取原库区及发料额度', async () => {
+    const payload: TubePendingOrderInput = { is_plan: false, client_request_id: 'existing-request', source_revision: 'old-revision', schedule_product_id: 'schedule-product', source_kind: 'RAW_PIPE', zone_id: 'zone-other', planned_dispatch_date: '2026-09-29', expected_return_date: '2026-10-14', remark: '', lines: [{ component_identity: 'front', quantity: '600', factory_id: 'factory' }] }
     localStorage.setItem(key, JSON.stringify(payload))
+    vi.mocked(api.findTubeOrder).mockResolvedValue(result(payload))
     const { wrapper, vm } = await mountPage()
-    expect(vm.pending).toEqual(payload); expect(vm.warehouseId).toBe('other'); expect(vm.zoneId).toBe('zone-other')
-    expect(api.fetchTubeOptions).toHaveBeenCalledWith(undefined, false)
-    expect(vm.rows[0]!.priceUnit).toBe('PIECE')
+    expect(vm.pending).toBeNull(); expect(localStorage.getItem(key)).toBeNull()
+    expect(api.fetchTubeOptions).not.toHaveBeenCalled()
+    expect(api.fetchTubeSource).not.toHaveBeenCalled()
+    expect(ElMessage.success).toHaveBeenCalledWith(expect.objectContaining({ message: '已查到原管材外发单 WF-real-response。' }))
+    expect(routing.push).toHaveBeenCalledExactlyOnceWith({ name: 'workshop-outsourcing-tube-detail', params: { id: 'saved-order' } })
     expect(api.createTubeOrder).not.toHaveBeenCalled(); expect(api.findTubeOrder).toHaveBeenCalledWith('existing-request')
     wrapper.unmount()
   })
@@ -551,16 +614,20 @@ describe('管材建单与异常恢复', () => {
     }))
     wrapper.unmount()
   })
-  it('旧缺价和绑定部位请求恢复后只重放原始内容，不补价或改五金工厂字段', async () => {
+  it.each([httpError(403), new AxiosError('超时')])('旧独立管材单回查失败时保留原始内容，手动核对仍只查原编号', async cause => {
     const payload: TubePendingOrderInput = { client_request_id: 'legacy-request', source_revision: 'old-revision', schedule_product_id: 'schedule-product', source_kind: 'RAW_PIPE', zone_id: 'zone', planned_dispatch_date: '2026-09-29', expected_return_date: '2026-10-14', remark: '', lines: [{ component_identity: 'front', quantity: '600', factory_id: 'factory' }], material_source_revision: 'old-material', materials: [{ bom_line_id: 'hardware', component_identity: 'front', quantity: '2.5', zone_id: 'hardware-zone' }] }
     localStorage.setItem(key, JSON.stringify(payload))
-    vi.mocked(api.fetchTubeSource).mockResolvedValue({ ...structuredClone(context), material_rows: [structuredClone(hardware)], material_source_revision: 'new-material' })
+    vi.mocked(api.findTubeOrder).mockRejectedValueOnce(cause).mockResolvedValueOnce(result(payload))
     const { wrapper, vm } = await mountPage()
-    expect(vm.pending).toEqual(payload); expect(vm.rows[0]!.unitPrice).toBe('')
-    expect(vm.materialRows[0]!.factoryId).toBe('')
+    expect(vm.pending).toEqual(payload); expect(localStorage.getItem(key)).toBe(JSON.stringify(payload))
+    expect(vm.rows).toHaveLength(0); expect(vm.materialRows).toHaveLength(0)
+    expect(vm.error).toContain('核对本次提交')
     expect(api.createTubeOrder).not.toHaveBeenCalled()
     await vm.save()
-    expect(api.createTubeOrder).toHaveBeenCalledExactlyOnceWith(payload)
+    expect(api.createTubeOrder).not.toHaveBeenCalled()
+    expect(api.findTubeOrder).toHaveBeenCalledTimes(2)
+    expect(api.findTubeOrder).toHaveBeenLastCalledWith('legacy-request')
+    expect(localStorage.getItem(key)).toBeNull()
     wrapper.unmount()
   })
   it('不覆盖其他页面留下的未确认请求', async () => {
@@ -571,18 +638,22 @@ describe('管材建单与异常恢复', () => {
     expect(localStorage.getItem(key)).toBe('existing-record')
     wrapper.unmount()
   })
-  it('旧请求重放被400拒绝后明确要求重新选厂和填价，不自动生成新请求', async () => {
+  it.each([false, true])('独立管材单回查404时提示按总单重填，不重发、不照搬原单，手动核对 %s', async manual => {
     const payload: TubePendingOrderInput = { client_request_id: 'legacy-rejected', source_revision: 'old-revision', schedule_product_id: 'schedule-product', source_kind: 'RAW_PIPE', zone_id: 'zone', planned_dispatch_date: '2026-09-29', expected_return_date: '2026-10-14', remark: '', lines: [{ component_identity: 'front', quantity: '600', factory_id: 'factory' }] }
     localStorage.setItem(key, JSON.stringify(payload))
-    const { wrapper, vm } = await mountPage()
-    vi.mocked(api.createTubeOrder).mockRejectedValueOnce(httpError(400))
+    if (manual) vi.mocked(api.findTubeOrder).mockRejectedValueOnce(new AxiosError('超时'))
     vi.mocked(api.fetchTubeSource).mockResolvedValue({ ...structuredClone(context), source_kind: 'METAL', zone_id: null })
-    await vm.save()
-    expect(api.createTubeOrder).toHaveBeenCalledExactlyOnceWith(payload)
+    const { wrapper, vm } = await mountPage()
+    if (manual) await vm.save()
+    expect(api.createTubeOrder).not.toHaveBeenCalled()
+    expect(api.fetchTubeOptions).toHaveBeenCalledExactlyOnceWith(undefined, true)
     expect(api.fetchTubeSource).toHaveBeenLastCalledWith({ schedule_product_id: 'schedule-product', category: 'tube', is_plan: true })
     expect(vm.context?.source_kind).toBe('METAL')
     expect(vm.pending).toBeNull(); expect(vm.rows[0]!.unitPrice).toBe('')
-    expect(ElMessage.warning).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('请重新填写加工单价并核对加工厂') }))
+    expect(vm.rows[0]!.quantity).toBe('2000')
+    expect(vm.rows[0]!.factoryId).toBe('')
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(ElMessage.warning).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('请按委外总单重新填写') }))
     wrapper.unmount()
   })
   it('旧管材请求恢复编辑后重新取可建产品，移除已建单的原选择', async () => {
@@ -682,7 +753,13 @@ describe('原管材表单复用裁片模式', () => {
       expect(vm.rows.map(item => item.quantity)).toEqual(['', ''])
       wrapper.findAllComponents(ElSelect).find(select => select.attributes('aria-label') === '统一加工厂')!.vm.$emit('update:modelValue', 'factory')
       expect(vm.rows.map(item => item.factoryId)).toEqual(['', ''])
-      await wrapper.get('input[aria-label="选择面片丝印"]').setValue(true)
+      const picker = wrapper.get('#tube-items [role="dialog"]')
+      expect(picker.findAll('button[aria-pressed]')).toHaveLength(2)
+      expect(picker.find('input[type="checkbox"]').exists()).toBe(false)
+      await picker.get('button[aria-label="靠背 · 面片"]').trigger('click')
+      expect(vm.rows.map(item => item.quantity)).toEqual(['', ''])
+      await picker.get('footer el-button-stub[type="primary"]').trigger('click')
+      expect(wrapper.findAll('#tube-items input[aria-label$="加工单价"]')).toHaveLength(1)
       expect(vm.rows[0]!.quantity).toBe('200')
       expect(vm.rows.map(item => item.factoryId)).toEqual(['factory', ''])
       vm.rows[0]!.unitPrice = '0.8'
@@ -695,7 +772,7 @@ describe('原管材表单复用裁片模式', () => {
       expect(routing.push).toHaveBeenCalledWith({ name: 'cut-piece-printing-detail', params: { id: 'saved-order' } })
     } finally { routing.name = ''; wrapper.unmount() }
   })
-  it('两色丝印勾一次同部位面片，保存各自原始裁片和应印数量', async () => {
+  it('两色丝印规格留空与未知时勾一次同部位面片，保存各自原始裁片和应印数量', async () => {
     routing.name = 'cut-piece-printing-new'
     routing.query = { product_line_id: 'product' }
     const config = threeColorOptions()
@@ -705,7 +782,7 @@ describe('原管材表单复用裁片模式', () => {
       ...cuttingContext(), product_line_id: id, schedule_product_id: null, craft_id: 'printing', source_kind: 'CUTTING',
       part_flow: true, screen_print_pieces: true, fees_deferred: false, source_revision: id + '-rev',
       rows: [{ ...row, part_name: '面片', parent_name: '靠背', unit: '片', component_identity: id + '-back',
-        order_required: id === 'product' ? '30' : '12' },
+        specification: id === 'product' ? '' : '未知', order_required: id === 'product' ? '30' : '12' },
         ...(id === 'navy' ? [{ ...row, part_name: '面片', parent_name: '扶手', unit: '片', component_identity: 'navy-arm', order_required: '24' }] : [])],
     }))
     const create = vi.spyOn(printApi, 'createPrintOrder').mockImplementation(async data => result(data))
@@ -721,14 +798,12 @@ describe('原管材表单复用裁片模式', () => {
       await flushPromises()
       wrapper.get('label[title="统一加工厂"]').getComponent(ElSelect).vm.$emit('update:modelValue', 'factory')
       expect(wrapper.findAll('#tube-items tbody tr')).toHaveLength(0)
-      await choose('选择裁片')
-      const choices = wrapper.get('.print-piece-table')
-      expect(choices.findAll('input')).toHaveLength(2)
-      expect(choices.findAll('th').map(cell => cell.text())).toEqual(['裁片', '所属部位'])
-      expect(choices.findAll('tbody tr').map(item => item.findAll('td')[1]!.text())).toEqual(['靠背', '扶手'])
-      expect(choices.findAll('label').map(label => label.get('input').attributes('aria-label'))).toEqual(['靠背 · 面片', '扶手 · 面片'])
-      expect(choices.findAll('tbody tr')[1]!.text()).toContain('1/2 份 BOM')
-      await choices.get('input[aria-label="靠背 · 面片"]').setValue(true)
+      const choices = wrapper.get('#tube-items [role="dialog"]')
+      expect(choices.findAll('button[aria-pressed]')).toHaveLength(2)
+      expect(choices.findAll('[role="group"]').map(group => group.attributes('aria-label'))).toEqual(['靠背', '扶手'])
+      expect(choices.findAll('button[aria-pressed]').map(tag => tag.attributes('aria-label'))).toEqual(['靠背 · 面片', '扶手 · 面片'])
+      expect(choices.get('button[aria-label="扶手 · 面片"]').text()).toContain('1/2 份 BOM')
+      await choices.get('button[aria-label="靠背 · 面片"]').trigger('click')
       await choose('确定')
       const details = wrapper.findAll('#tube-items tbody tr')
       expect(details).toHaveLength(2)
@@ -742,23 +817,23 @@ describe('原管材表单复用裁片模式', () => {
       await details[1]!.get('input[aria-label="选择面片丝印"]').setValue(false)
       expect(wrapper.findAll('#tube-items tbody input[aria-label="面片加工单价"]')).toHaveLength(1)
       await choose('选择裁片')
-      expect(wrapper.get<HTMLInputElement>('input[aria-label="靠背 · 面片"]').element.indeterminate).toBe(true)
-      await wrapper.get('input[aria-label="靠背 · 面片"]').setValue(true)
+      expect(wrapper.get('button[aria-label="靠背 · 面片"]').attributes('aria-pressed')).toBe('mixed')
+      await wrapper.get('button[aria-label="靠背 · 面片"]').trigger('click')
       await choose('确定')
       const reselected = wrapper.findAll<HTMLInputElement>('#tube-items tbody input[aria-label="面片加工单价"]')
       expect(reselected[0]!.element.value).toBe('0.60')
       await reselected[1]!.setValue('0.85')
       await choose('选择裁片')
-      await wrapper.get('input[aria-label="扶手 · 面片"]').setValue(true)
+      await wrapper.get('button[aria-label="扶手 · 面片"]').trigger('click')
       await choose('取消')
       expect(wrapper.findAll('#tube-items tbody tr')).toHaveLength(2)
       await choose('选择裁片')
-      await wrapper.get('input[aria-label="扶手 · 面片"]').setValue(true)
+      await wrapper.get('button[aria-label="扶手 · 面片"]').trigger('click')
       await choose('确定')
       expect(wrapper.findAll('#tube-items tbody tr')).toHaveLength(3)
       expect(wrapper.get('#tube-items table').classes()).not.toContain('single-print-piece')
       await choose('选择裁片')
-      await wrapper.get('input[aria-label="扶手 · 面片"]').setValue(false)
+      await wrapper.get('button[aria-label="扶手 · 面片"]').trigger('click')
       await choose('确定')
       vm.checkDispatch()
       await flushPromises()
@@ -787,18 +862,20 @@ describe('原管材表单复用裁片模式', () => {
       const i = Number(id.slice(1))
       const source = { source_bom_line_id: id + '-fabric', name: '平布', material: 'PVC',
         color: colors[i]!, color_code: '', fabric_spec: '400×300D', width: '1.5', unit: '米' }
-      const parent: TubeSourceRow = { ...row, component_identity: id + '-part', part_name: '床面', unit: '个',
+      const parent = { ...row, component_identity: id + '-part', part_name: '床面', unit: '个',
         specification: '190×63', component_source_materials: [source, { ...source, source_bom_line_id: id + '-lining',
           name: '里布', material: '涤纶', fabric_spec: '210D', width: '1.4', unit: '码' }],
         component_material_selection_snapshot: { schema_version: 1, catalog_id: 'component', catalog_version: '1',
           category_key: 'FABRIC_SEMI', template_key: 'FABRIC_SEMI', scope: 'BASE', processing_state: 'PROCESSED',
           name: '床面', unit_name: '个', unit_id: 'unit', processing_stage: 'SEWING', display_name: '床面',
-          attributes: { model: '图12', process: '双折边' } }, order_required: String(counts[i]) }
+          attributes: { model: '图12', process: '双折边' } }, order_required: String(counts[i]) } satisfies TubeSourceRow
       const piece = { ...parent, component_identity: id + '-piece', parent_component_identity: parent.component_identity,
         parent_name: '床面', part_name: '布面', unit: '片', pieces_per_part: 1, specification: '212.5×86CM' }
       return { ...sewingContext('s' + i), product_line_id: 'p' + i, quantity: String(counts[i]),
         screen_print_pieces: printing, craft_id: printing ? 'printing' : 'sewing-craft',
-        rows: [{ ...(printing ? piece : parent), fabric_plan_part_key: 'same-fabric-and-part' },
+        rows: [{ ...(printing ? piece : parent), fabric_plan_part_key: 'same-fabric-and-part',
+          ...(printing && i === 1 ? { component_material_selection_snapshot: { ...parent.component_material_selection_snapshot,
+            attributes: { model: '图12', process: '双折边', size: piece.specification, specification: piece.specification } } } : {}) },
           ...(printing ? [{ ...piece, part_name: '中贴', specification: '68×23CM', component_identity: id + '-middle',
             fabric_plan_part_key: id + '-middle-material' }] : []),
           ...(printing && i === 3 ? [{ ...piece, component_identity: id + '-wide', specification: '240×90CM',
@@ -842,15 +919,13 @@ describe('原管材表单复用裁片模式', () => {
         await flushPromises()
       }
       if (printing) {
-        await wrapper.findAll('button').find(b => b.text() === '选择裁片')!.trigger('click')
-        tableCells('.print-piece-table', ['裁片', '所属部位'])
-        const picker = wrapper.get('.print-piece-table')
-        expect(wrapper.get('.print-piece-scope').text()).toContain('4 份 BOM')
-        expect(picker.findAll('tbody tr')).toHaveLength(1)
-        expect(picker.findAll('input')).toHaveLength(3)
+        const picker = wrapper.get('#tube-items [role="dialog"]')
+        expect(picker.text()).toContain('4 份 BOM')
+        expect(picker.findAll('[role="group"]')).toHaveLength(1)
+        expect(picker.findAll('button[aria-pressed]')).toHaveLength(3)
         for (const color of colors) expect(picker.text()).not.toContain(color)
-        expect(picker.get('input[aria-label="床面 · 布面 · 240×90CM"]').element.closest('label')!.textContent).toContain('1/4 份 BOM')
-        await picker.get('input[aria-label="床面 · 中贴"]').setValue(true)
+        expect(picker.get('button[aria-label="床面 · 布面 · 240×90CM"]').text()).toContain('1/4 份 BOM')
+        await picker.get('button[aria-label="床面 · 中贴"]').trigger('click')
         await wrapper.findAll('button').find(b => b.text() === '确定')!.trigger('click')
         const middles = wrapper.findAll('#tube-items tbody tr')
         expect(middles).toHaveLength(4)
@@ -859,8 +934,8 @@ describe('原管材表单复用裁片模式', () => {
           expect(item.get('[aria-label^="产品颜色"]').attributes('aria-label')).toContain(colors[i] + ' ' + counts[i])
         }
         await wrapper.findAll('button').find(b => b.text() === '选择裁片')!.trigger('click')
-        await wrapper.get('input[aria-label="床面 · 中贴"]').setValue(false)
-        await wrapper.get('input[aria-label="床面 · 布面 · 212.5×86CM"]').setValue(true)
+        await wrapper.get('button[aria-label="床面 · 中贴"]').trigger('click')
+        await wrapper.get('button[aria-label="床面 · 布面 · 212.5×86CM"]').trigger('click')
         await wrapper.findAll('button').find(b => b.text() === '确定')!.trigger('click')
       }
       const lines = wrapper.findAll('#tube-items tbody tr')
@@ -909,7 +984,7 @@ describe('原管材表单复用裁片模式', () => {
     } finally { routing.name = ''; wrapper.unmount() }
   })
 
-  it.each(['喷塑', '丝印'])('%s选任务默认全选，手动取消后刷新只加载剩余产品，清空不重选', async entry => {
+  it.each(['喷塑', '丝印'])('%s选任务不预选产品，手选后刷新只加载保留的产品，清空不重选', async entry => {
     const printing = entry === '丝印'
     routing.name = printing ? 'cut-piece-printing-new' : ''
     routing.query = {}
@@ -923,17 +998,31 @@ describe('原管材表单复用裁片模式', () => {
       vi.mocked(api.fetchTubeOptions).mockResolvedValue(config)
       vi.mocked(api.fetchTubeSource).mockImplementation(async params => ({ ...structuredClone(context), schedule_product_id: params.schedule_product_id! }))
     }
-    const { wrapper, vm } = await mountPage()
+    const target = document.body.appendChild(document.createElement('div'))
+    const wrapper = mount(TubeOutsourcingFormView, { attachTo: target, global: { plugins: [ElementPlus] } })
+    const vm = wrapper.vm as unknown as ViewModel
     try {
+      await flushPromises()
       vm.requestChange('task', 'task')
       await flushPromises()
       const field = wrapper.get('label[title="产品"]').getComponent(ElSelect)
       const source = printing ? printApi.fetchPrintSource : api.fetchTubeSource
+      expect(field.props('modelValue')).toEqual([])
+      expect(source).not.toHaveBeenCalled()
+      expect(wrapper.find('[aria-label="选择丝印裁片"]').exists()).toBe(false)
+      const input = wrapper.get<HTMLInputElement>('input[aria-label="产品"]')
+      const list = document.getElementById(input.attributes('aria-controls')!)!
+      for (const option of list.querySelectorAll<HTMLElement>('[role="option"]')) {
+        expect(input.attributes('aria-expanded')).toBe('true')
+        expect(document.activeElement).toBe(input.element)
+        option.click()
+        await flushPromises()
+      }
       expect(field.props('modelValue')).toEqual(['product', 'navy', 'orange'])
       expect(source).toHaveBeenCalledTimes(3)
       if (printing) {
-        expect(wrapper.findAll('#tube-items tbody tr')).toHaveLength(0)
-        expect(vm.rows.every(item => !item.quantity)).toBe(true)
+        expect(wrapper.get('[aria-label="选择丝印裁片"]').text()).toContain('已选 3 份 BOM')
+        expect(wrapper.find('button[aria-pressed="true"]').exists()).toBe(false)
       }
       field.vm.$emit('update:modelValue', ['navy'])
       await flushPromises()
@@ -945,9 +1034,9 @@ describe('原管材表单复用裁片模式', () => {
       await flushPromises()
       expect(field.props('modelValue')).toEqual([])
       expect(vm.rows).toHaveLength(0)
-    } finally { routing.name = ''; wrapper.unmount() }
+    } finally { routing.name = ''; wrapper.unmount(); target.remove() }
   })
-  it('车缝回车选单后默认全选可建产品，选厂和回货日期后跳过未勾选部位', async () => {
+  it('车缝回车选单后展开产品但不勾选，手选多款后选厂和回货日期跳过未勾选部位', async () => {
     routing.query = { category: 'cutting' }
     const config = threeColorOptions()
     config.tasks[0]!.products.push({ ...config.tasks[0]!.products[0]!, id: 'planned', active_sewing_plan: { id: 'plan', order_number: 'WF-1' } })
@@ -972,12 +1061,19 @@ describe('原管材表单复用裁片模式', () => {
       expect(document.activeElement).toBe(product.element)
       expect(product.attributes('aria-expanded')).toBe('true')
       const field = wrapper.get('label[title="产品"]').getComponent(ElSelect)
-      expect(field.props('modelValue')).toEqual(['product', 'navy', 'orange'])
-      expect(api.fetchTubeSource).toHaveBeenCalledTimes(3)
+      expect(field.props('modelValue')).toEqual([])
+      expect(api.fetchTubeSource).not.toHaveBeenCalled()
       const list = document.getElementById(product.attributes('aria-controls')!)!
-      list.querySelectorAll<HTMLElement>('[role="option"]')[2]!.click()
+      const choices = list.querySelectorAll<HTMLElement>('[role="option"]')
+      expect(choices).toHaveLength(3)
+      choices[0]!.click()
+      await flushPromises()
+      expect(field.props('modelValue')).toEqual(['product'])
+      expect(api.fetchTubeSource).toHaveBeenCalledTimes(1)
+      choices[1]!.click()
       await flushPromises()
       expect(field.props('modelValue')).toEqual(['product', 'navy'])
+      expect(api.fetchTubeSource).toHaveBeenCalledTimes(2)
       expect(document.activeElement).toBe(product.element)
       await wrapper.get('.sewing-part-check').setValue(false)
       wrapper.get('label[title="统一加工厂"]').getComponent(ElSelect).vm.$emit('update:modelValue', 'factory')
@@ -1639,7 +1735,7 @@ describe('原管材表单复用裁片模式', () => {
       expect(fetchSource.mock.calls).toEqual([['product', 'printing'], ['product', 'printing']])
       expect(fetchOptions).toHaveBeenCalledTimes(1)
       expect(selected()).toEqual(['task', ['product']])
-      expect(wrapper.find('input[aria-label="选择座布丝印"]').exists()).toBe(true)
+      expect(wrapper.get('#tube-items [role="dialog"]').findAll('button[aria-pressed]').some(tag => tag.text().includes('座布'))).toBe(true)
       expect(wrapper.text()).not.toContain(temporarySourceMessage)
       expect(api.fetchTubeSource).not.toHaveBeenCalled()
     } finally { routing.name = ''; wrapper.unmount() }
@@ -1667,7 +1763,9 @@ describe('原管材表单复用裁片模式', () => {
         await flushPromises()
       }
       vm.returnDate = '2099-10-14'
-      await checkbox().setValue(true)
+      const picker = wrapper.get('#tube-items [role="dialog"]')
+      await picker.findAll('button[aria-pressed]').find(tag => tag.text().includes('座布'))!.trigger('click')
+      await click('确定')
       vm.rows[0]!.factoryId = 'factory'
       await price().setValue('1.25')
       fetchSource.mockRejectedValueOnce(gatewayFailure(502))
@@ -1813,7 +1911,7 @@ describe('原管材表单复用裁片模式', () => {
     expect(values('产品')).toEqual(['product'])
     wrapper.unmount()
   })
-  it('车缝剔除已安排的颜色及任务，选单后只默认选中并加载剩余颜色', async () => {
+  it('车缝剔除已安排的颜色及任务，剩余一个颜色也等手选后才加载', async () => {
     const config = cuttingOptions()
     const task = config.tasks[0]!
     const product = task.products[0]!
@@ -1833,9 +1931,13 @@ describe('原管材表单复用裁片模式', () => {
       tasks.vm.$emit('update:modelValue', 'task')
       await flushPromises()
       const select = wrapper.findAllComponents(ElSelect).find(item => item.attributes('aria-label') === '产品')!
-      expect(select.props('modelValue')).toEqual(['available'])
+      expect(select.props('modelValue')).toEqual([])
       const options = select.findAllComponents({ name: 'ElOption' })
       expect(options.map(option => option.props('value'))).toEqual(['available'])
+      expect(api.fetchTubeSource).not.toHaveBeenCalled()
+      select.vm.$emit('update:modelValue', ['available'])
+      await flushPromises()
+      expect(select.props('modelValue')).toEqual(['available'])
       expect(api.fetchTubeSource).toHaveBeenCalledTimes(1)
       expect(api.fetchTubeSource).toHaveBeenCalledWith(expect.objectContaining({ schedule_product_id: 'available-schedule' }))
     } finally { wrapper.unmount() }
@@ -1873,7 +1975,7 @@ describe('原管材表单复用裁片模式', () => {
       const toolbar = wrapper.get('.section-heading .plan-defaults')
       expect(toolbar.find('[aria-label="统一加工厂"]').exists()).toBe(true)
       expect(toolbar.find('[aria-label="统一预计回货日期"]').exists()).toBe(true)
-      expect(toolbar.get('button').text()).toBe('刷新BOM')
+      expect(toolbar.findAll('button').map(button => button.text())).toEqual(entry === '丝印' ? ['选择裁片', '刷新BOM'] : ['刷新BOM'])
       const field = wrapper.get('label[title="产品"]')
       await field.get('.el-select__wrapper').trigger('click')
       const input = field.get('input[role="combobox"]')

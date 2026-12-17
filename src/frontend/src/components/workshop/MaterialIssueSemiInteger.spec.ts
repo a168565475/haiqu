@@ -30,7 +30,7 @@ const wrappers: ReturnType<typeof mount>[] = []
 const globalOptions = { plugins: [ElementPlus], stubs: { AppWindowDialog: true } }
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.clearAllMocks() })
 
-it('向下键按原材料、半成品顺序聚焦下一行申请数量', async () => {
+it.each(['ArrowDown', 'Enter'])('%s 按原材料、半成品顺序聚焦下一行申请数量', async key => {
   const wrapper = mount(MaterialIssuePartitions, {
     attachTo: document.body,
     props: {
@@ -48,7 +48,7 @@ it('向下键按原材料、半成品顺序聚焦下一行申请数量', async (
   expect(quantities).toHaveLength(4)
   quantities[0]!.element.focus()
   for (const [index, input] of quantities.entries()) {
-    await input.trigger('keydown', { key: 'ArrowDown' })
+    await input.trigger('keydown', { key })
     expect(document.activeElement).toBe((quantities[index + 1] ?? input).element)
   }
   expect(quantities.map(input => input.element.value)).toEqual(['6', '12', '3', '4'])

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { focusTableInputBelow } from '@/utils/tableInputFocus'
 import ElDialog from '@/components/common/AppWindowDialog.vue'
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -43,7 +44,7 @@ async function save() {
 <template>
   <ElDialog :model-value="modelValue" title="生产报工" width="900px" align-center append-to-body :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" class="sample-production-dialog" @update:model-value="!saving && emit('update:modelValue', $event)">
     <p>参数上传仅交付资料；请按实际生产情况填写数量并确认工序完成。</p>
-    <ElTable :data="rows">
+    <ElTable :data="rows" @keydown.enter="focusTableInputBelow">
       <ElTableColumn label="样品 / 规格" min-width="190"><template #default="{ $index }">{{ sample.items[$index]?.product_description_snapshot }}<small>{{ sample.items[$index]?.specification_snapshot }}</small></template></ElTableColumn>
       <ElTableColumn label="打样数量" width="90"><template #default="{ $index }">{{ sample.items[$index]?.sample_quantity }} PCS</template></ElTableColumn>
       <ElTableColumn label="金工报工" width="150"><template #default="{ row, $index }"><ElInputNumber v-model="row.metalwork_reported_quantity" aria-label="金工报工数量" :min="0" :max="sample.items[$index]?.sample_quantity || 0" :precision="0" :disabled="saving || !metalAllowed" /></template></ElTableColumn>

@@ -22,10 +22,12 @@ from apps.products.models import RawMaterialInformation
 from .models import PurchaseGroup, PurchaseGroupLine, PurchaseOrderLine, PurchaseScope, SupplierPurchaseSheet
 from .purchase_scope import is_packaging_bom_line, is_packaging_snapshot, packaging_bom_lines, packaging_order_filter
 from .catalog_materials import is_weight_purchase
+from .group_selectors import direct_receipt_progress
 from .material_attribute_snapshot import build_material_attribute_snapshot
 from .services import _hardware_weight_data, _is_purchasable_bom_section, _source_quantity
 from .tracking_rules import BEIJING, arrival_risks, beijing_today, coverage_risks, decimal_value, quantity_text, root_count_value
 from .tracking_deadlines import coverage_timing
+from .tracking_groups import task_tracking_rows
 from .tracking_policy import get_tracking_policy
 
 
@@ -182,7 +184,7 @@ def _receipt_summaries(line_ids):
     return result
 
 
-def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_scope=PurchaseScope.STANDARD):
+def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_scope=PurchaseScope.STANDARD, by_task=False):
     today = today or beijing_today()
     evaluated_at = datetime.now(BEIJING).isoformat()
     queryset = PurchaseOrderLine.objects.filter(purchase_order__source_type='PRODUCTION',
@@ -197,13 +199,14 @@ def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_s
             | Q(material_inbound_lines__return_quantity__gt=0) | Q(material_inbound_lines__return_weight_kg__gt=0))
     lines = list(queryset.select_related('purchase_order__production_task').only(*LINE_IDENTITY_FIELDS,
         'product_name_snapshot', 'part_name_snapshot', 'material_snapshot', 'specification_snapshot', 'material_attributes_snapshot',
-        'delivery_date', 'supplier_id', 'supplier_name_snapshot', 'purchase_order__status', 'purchase_order__source_type',
+        'required_quantity', 'delivery_date', 'supplier_id', 'supplier_name_snapshot', 'purchase_order__status', 'purchase_order__source_type',
         'purchase_order__archived_at', 'purchase_order__order_number', 'purchase_order__batch_number',
         'purchase_order__purchase_group_id', 'purchase_order__production_task_id',
         'purchase_order__production_task__id', 'purchase_order__production_task__task_number',
         'purchase_order__production_task__archived_at', 'section_title_snapshot', 'category_snapshot').order_by('id').distinct())
     materials = _materials([_snapshot(line) for line in lines])
     receipts = _receipt_summaries([line.pk for line in lines])
+    direct = direct_receipt_progress(lines)
     root_ids = root_receipt_line_ids(lines)
     publications = defaultdict(list)
     for sheet in SupplierPurchaseSheet.objects.filter(purchase_order_id__in={line.purchase_order_id for line in lines},
@@ -265,6 +268,21 @@ def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_s
                     accepted_roots += record['accepted_roots']
                     pending_roots += record['pending_roots']
                     returned_roots += record['returned_roots']
+            if line.pk in direct:
+                received_direct, accepted_direct = direct[line.pk]
+                pending_direct = received_direct - accepted_direct
+                if root_receipt:
+                    received_roots += received_direct
+                    accepted_roots += accepted_direct
+                    pending_roots += pending_direct
+                elif is_weight:
+                    received_weight += received_direct
+                    accepted_weight += accepted_direct
+                    pending_weight += pending_direct
+                else:
+                    received += received_direct
+                    accepted += accepted_direct
+                    pending += pending_direct
             if not receipt_valid:
                 notes.append('到货记录的材料、单位或采购归属待核对')
                 received = accepted = pending = returned = None
@@ -338,8 +356,13 @@ def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_s
             if return_pending and detail_accessible:
                 scope_query = '&purchase_scope=PACKAGING' if purchase_scope == PurchaseScope.PACKAGING else ''
                 row['actions'].append({'kind': 'view_return', 'label': '查看退货', 'path': f'/purchase-return-records?purchase_order_id={order.pk}&from=orders{scope_query}'})
+            if by_task:
+                row["_supplier_id"] = line.supplier_id
+                row["_source"] = {**snapshot, "required_quantity": line.required_quantity,
+                                  "material_attributes_snapshot": row["material_attributes_snapshot"],
+                                  "raw_bar_length_m": line.raw_bar_length_m, "raw_bar_weight_kg": line.raw_bar_weight_kg}
             rows.append(row)
-    return rows
+    return task_tracking_rows(rows, arrival=True) if by_task else rows
 
 
 def _bom_snapshot(line, bom, materials):
@@ -500,6 +523,7 @@ def _coverage_material_row(task, group, bom, snapshot, *, product_id, product_na
             if is_pipe and root_valid and reliable else None, root_count_note=root_note,
         risks=coverage_risks(required=required, purchased=purchased, scheduled=scheduled, reliable=reliable,
                              changed=changed, history=history))
+    row["_source"] = snapshot
     _coverage_actions(row, task, group, bom, reliable, remaining)
     return row
 
@@ -624,7 +648,7 @@ def _combined_coverage_rows(task, group, products, boms, purchases_by_source, pr
     return rows
 
 
-def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False, purchase_scope=PurchaseScope.STANDARD):
+def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False, purchase_scope=PurchaseScope.STANDARD, by_task=False):
     now = now or datetime.now(BEIJING)
     evaluated_at = now.isoformat()
     policy = get_tracking_policy()
@@ -821,6 +845,8 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
                 policy, now, packaging))
     for row in rows:
         row['purchase_scope'] = purchase_scope
+        if not by_task:
+            row.pop("_source", None)
         if packaging:
             row['row_key'] = 'packaging:' + row['row_key']
             for action in row['actions']:
@@ -830,7 +856,7 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
                     action['path'] = f"/packaging-purchases/batch?group_ids={row['purchase_group_id']}"
                 elif action['kind'] == 'view_group':
                     action['path'] = f"/packaging-purchases/{row['purchase_group_id']}"
-    return rows
+    return task_tracking_rows(rows, arrival=False) if by_task else rows
 
 
 def _apply_coverage_timing(row, bom, now, policy):

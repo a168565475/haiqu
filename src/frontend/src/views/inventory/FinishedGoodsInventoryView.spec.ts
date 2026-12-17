@@ -6,7 +6,7 @@ import FinishedGoodsInventoryView from './FinishedGoodsInventoryView.vue'
 import AssemblyFinishedReceiptDialog from './AssemblyFinishedReceiptDialog.vue'
 import WarehouseConfigurationDialogs from '@/components/inventory/WarehouseConfigurationDialogs.vue'
 
-const api = vi.hoisted(() => ({ stock: vi.fn(), outbounds: vi.fn(), options: vi.fn(), warehouses: vi.fn(), zones: vi.fn(), locations: vi.fn() }))
+const api = vi.hoisted(() => ({ stock: vi.fn(), receipts: vi.fn(), outbounds: vi.fn(), options: vi.fn(), warehouses: vi.fn(), zones: vi.fn(), locations: vi.fn() }))
 const auth = vi.hoisted(() => ({ hasPermission: vi.fn() }))
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }))
 const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
@@ -16,7 +16,7 @@ vi.mock('@/directives/glassSpotlight', () => ({ vGlassSpotlight: {} }))
 vi.mock('@/directives/horizontalOverflow', () => ({ vHorizontalOverflow: {} }))
 vi.mock('@/api/inventory', async importOriginal => ({
   ...await importOriginal<object>(), fetchFinishedGoodsInventory: api.stock, fetchFinishedGoodsFilterOptions: api.options,
-  fetchFinishedGoodsOutbounds: api.outbounds,
+  fetchFinishedGoodsOutbounds: api.outbounds, fetchReceipts: api.receipts,
   fetchWarehouses: api.warehouses, fetchZones: api.zones, fetchLocations: api.locations,
 }))
 let wrapper: ReturnType<typeof mount> | undefined
@@ -33,6 +33,66 @@ beforeEach(() => {
   api.locations.mockResolvedValue([])
 })
 afterEach(() => wrapper?.unmount())
+
+it('整单显示两款数量，查看批次和直接出库沿用已应用的仓库、库区', async () => {
+  const products = ['藏青', '深灰'].map((actual_color, index) => ({
+    actual_color, product_name: '扶手椅', quantity: index ? 3200 : 1800, unit_name: '张',
+  }))
+  const row = { inventory_key: 'k', task_number: 'HT26226', production_task_id: 'task1',
+    products, product_name: '扶手椅', inventory_quantity: 5000, unit_name: '张', receipt_ids: ['a', 'b'] }
+  api.stock.mockResolvedValue({ count: 1, results: [row] })
+  api.receipts.mockResolvedValue(products.map((item, index) => ({ ...item, id: String(index),
+    receipt_number: 'CPRK-' + index, location_number: 'A1-' + index, remaining_quantity: item.quantity })))
+  wrapper = mount(FinishedGoodsInventoryView, { attachTo: document.body, global: { plugins: [ElementPlus] } })
+  await flushPromises()
+  expect(api.stock).toHaveBeenCalledWith(expect.objectContaining({ page_by: 'task', exclude_sample: true }))
+  const vm = wrapper.vm as any
+  vm.warehouseFilter = 'w'
+  vm.zoneFilter = 'z'
+  await vm.loadRows()
+  vm.zoneFilter = ''
+  expect(wrapper.findAll('.fg-table tbody tr')).toHaveLength(1)
+  expect(wrapper.get('.product-list-summary__label').text()).toBe('藏青')
+  expect(wrapper.get('.product-list-summary__count').text()).toBe('+1')
+  expect(wrapper.get('.fg-table tbody').text()).toContain('5,000')
+  expect(wrapper.get('.fg-table .action-select-button').text()).toBe('选择')
+  const scope = { production_task_id: 'task1', warehouse_id: 'w', zone_id: 'z' }
+  await vm.openStockDetail(row)
+  await flushPromises()
+  expect(api.receipts).toHaveBeenCalledExactlyOnceWith(scope)
+  expect(vm.detailQuantity).toBe('5,000 张')
+  vm.openOutbound(row)
+  expect(router.push).toHaveBeenCalledExactlyOnceWith({ name: 'finished-goods-outbound-new', query: scope })
+})
+
+it.each([
+  [true, true, false, true],
+  [true, false, false, false],
+  [false, true, false, false],
+  [false, true, true, false],
+])('仓库直入权限 %s、确认权限 %s、装配权限 %s 时按权限选择原入口', async (direct, confirm, add, enabled) => {
+  auth.hasPermission.mockImplementation((code: string) =>
+    (direct && code === 'inventory.direct_finishedgoodsreceipt') ||
+    (confirm && code === 'inventory.confirm_finishedgoodsreceipt') ||
+    (add && code === 'inventory.add_finishedgoodsreceipt'))
+  wrapper = mount(FinishedGoodsInventoryView, { global: {
+    plugins: [ElementPlus], stubs: { ElDialog: true, AssemblyPlanPicker: true, AssemblyFinishedReceiptDialog: true },
+  } })
+  await flushPromises()
+  const button = wrapper.findAll('button').find(b => b.text() === '成品入库')
+  expect(!!button).toBe(enabled || add)
+  if (!button) return
+  await button.trigger('click')
+  const picker = wrapper.getComponent({ name: 'AssemblyPlanPicker' })
+  expect(picker.props('warehouseDirect')).toBe(enabled)
+  picker.vm.$emit('select', 'plan-1')
+  await flushPromises()
+  const dialog = wrapper.getComponent(AssemblyFinishedReceiptDialog)
+  expect(dialog.props('warehouseDirect')).toBe(enabled)
+  dialog.vm.$emit('submitted')
+  await flushPromises()
+  expect(api.stock).toHaveBeenCalledTimes(enabled ? 2 : 1)
+})
 
 it('成品汇总保留成品入库和待确认入口', async () => {
   wrapper = mount(FinishedGoodsInventoryView, { global: {

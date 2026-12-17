@@ -3,6 +3,8 @@ import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Calendar, OfficeBuilding, Van, Box, Tickets, FullScreen, Close } from '@element-plus/icons-vue'
 import type { ProductionDashboardPayload, ProductionDashboardSection, ProductionDashboardTask } from '@/types/productionDashboard'
+import TaskColorSummary from '@/components/common/TaskColorSummary.vue'
+import { taskName, taskProducts, taskQuantities, taskStages } from './taskProgress'
 import ProductionProgress from './ProductionProgress.vue'
 import ProductionOverviewTodo from './ProductionOverviewTodo.vue'
 import { useModuleFocus, type OverviewModuleKey } from './useModuleFocus'
@@ -50,7 +52,6 @@ function quantity(value: string | number | null | undefined) {
   return Number.isFinite(number) ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 }).format(number) : '—'
 }
 function date(value: string | null | undefined) { return value ? value.slice(5, 10).replace('-', '/') : '未设日期' }
-function taskName(task: ProductionDashboardTask) { return task.products.map(product => product.name).join('、') || task.task_number }
 function dueText(task: ProductionDashboardTask) {
   if (task.days_to_due === null) return '未设交期'
   if (['COMPLETED', 'CANCELLED'].includes(task.status)) return task.status_display
@@ -72,12 +73,11 @@ function miniValue(key: OverviewModuleKey) {
   if (key === 'outsourcing') return outsourcing.value ? `${outsourcing.value.pending_count} 单待回` : '暂不可用'
   return receipts.value ? `${receipts.value.today_count} 笔入库` : '暂不可用'
 }
-const stages = [ ['metal', '金工汇总'], ['sewing', '裁缝汇总'], ['assembly', '成品入库'] ] as const
 </script>
 
 <template>
   <section ref="root" class="production-overview" data-testid="production-overview" :data-active-module="activeModule || 'overview'" :data-animating="isAnimating" @keydown="onKeydown">
-    <div class="po-context"><span>{{ activeTitle ? `生产总览 / ${activeTitle}` : '5 个概览模块 · 点击展开详情' }}</span><span>未来 {{ data.filters.days }} 天及历史逾期 · 按可查看范围</span></div>
+    <div class="po-context"><span>{{ activeTitle ? `生产总览 / ${activeTitle}` : '5 个概览模块 · 点击展开详情' }}</span><span>未来 {{ data.filters.days }} 天及历史逾期{{ data.filters.q ? " · 含单号精确匹配" : "" }} · 按可查看范围</span></div>
     <div class="po-stage" :class="{ 'is-focused': activeModule }">
       <div v-if="activeModule" class="po-dock" aria-hidden="true" />
       <article v-for="module in modules" :key="module.key" class="po-module" :class="[`po-module--${module.key}`, `is-${viewFor(module.key)}`]" :data-module="module.key" :style="modulePosition(module.key)" :aria-label="module.title">
@@ -103,12 +103,19 @@ const stages = [ ['metal', '金工汇总'], ['sewing', '裁缝汇总'], ['assemb
           <div v-if="leadTask" class="po-content">
             <div v-for="task in activeModule === 'production' ? tasks!.items : [leadTask]" :key="task.id" class="po-task">
               <div class="po-task-top"><div><RouterLink v-if="activeModule && safeHref(task.href)" :to="task.href" class="po-task-name">{{ taskName(task) }}</RouterLink><strong v-else class="po-task-name">{{ taskName(task) }}</strong><small>{{ task.task_number }}</small></div><span class="po-tag" :class="{ 'is-danger': overdue(task) }">{{ dueText(task) }}</span></div>
-              <p class="po-task-quantity"><span v-for="product in activeModule ? task.products : task.products.slice(0, 2)" :key="product.id">{{ product.name }} {{ quantity(product.quantity) }} {{ product.unit }}</span><span v-if="!activeModule && task.products.length > 2">等 {{ task.products.length }} 种产品</span></p>
-              <div class="po-progress-grid"><ProductionProgress v-for="stage in stages" :key="stage[0]" :label="stage[1]" :status="task.stages[stage[0]].state" :percentage="task.stages[stage[0]].percent" :display="task.stages[stage[0]].label" :receipt="stage[0] === 'assembly'" /></div>
+              <div class="po-task-quantity" @click="!activeModule && transitionTo('production')"
+                @keydown.enter="!activeModule && transitionTo('production')">
+                <TaskColorSummary v-if="task.products.length > 1 || task.products.some(item => item.color)" :products="taskProducts(task)" quantity-label="订单量" />
+                <span v-for="[unit, total] in taskQuantities(task)" :key="unit">{{ quantity(total) }} {{ unit }}</span>
+              </div>
+              <div class="po-progress-grid">
+                <ProductionProgress v-for="stage in taskStages(task)" :key="stage.key" :label="stage.title"
+                  :status="stage.state" :percentage="stage.percent" :display="stage.label" :receipt="stage.receipt" />
+              </div>
               <p v-if="activeModule" class="po-muted po-task-status">{{ task.status_display }} · {{ scheduleText(task) }}</p>
             </div>
             <div v-if="activeModule" class="po-foot"><span>展示 {{ tasks!.items.length }} / {{ tasks!.total }} 单；各阶段独立统计，入库不等于交货。</span><RouterLink to="/production-tasks">全部任务</RouterLink></div>
-            <p v-else class="po-note">{{ tasks!.items.length > 1 ? `还有 ${tasks!.items.length - 1} 单已加载任务，展开查看` : '工序分别统计 · 裁缝汇总含裁剪' }}</p>
+            <p v-else class="po-note">{{ tasks!.items.length > 1 ? `还有 ${tasks!.items.length - 1} 单已加载任务，展开查看` : '各车间按报工统计，成品入库按仓库实收统计' }}</p>
           </div><p v-else class="po-empty">{{ message(data.sections.tasks, '当前范围没有生产任务') }}</p>
         </template>
 

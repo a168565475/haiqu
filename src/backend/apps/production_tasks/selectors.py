@@ -201,7 +201,8 @@ def accessible_production_tasks(request, permission=None):
     view_name = type(view).__name__
     receiving_action = (
         view_name == 'MaterialInventoryViewSet' and view.action in {
-            'eligible_purchase_orders', 'eligible_lines', 'procurement_inbound_orders', 'receivings',
+            'eligible_purchase_orders', 'eligible_lines', 'procurement_inbound_orders', 'inbound_task_detail', 'receivings',
+            'direct_tasks', 'direct_lines', 'direct_receivings',
             'purchase_receipt_records', 'purchase_receipt_record',
             'receipts', 'batch_receipts',
         }

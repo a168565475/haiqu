@@ -859,6 +859,16 @@ def _catalog_product_values(catalog, snapshot):
 
 
 def _legacy_confirmed_product_values(locked_bom, product, product_color, color_code, material):
+    if (product is not None and product.pk == locked_bom.product_id and product_color is None
+            and locked_bom.has_pending_legacy_product_color):
+        if product.status != "ACTIVE" or product.archived_at:
+            raise ValidationError({"product_id": "请选择有效的成品档案。"})
+        if color_code and color_code.strip() != locked_bom.product_color_code_snapshot.strip():
+            raise ValidationError({"color_code": "修改原色号时请明确选择对应色卡。"})
+        return {
+            "product": product, "product_color_name_snapshot": locked_bom.product_color_name_snapshot,
+            "material_snapshot": locked_bom.material_snapshot if material is None else material,
+        }
     if not product or not product_color:
         raise ValidationError({"product": "必须选择正式产品和颜色。"})
     if product.status != "ACTIVE" or product.archived_at or product_color.status != "ACTIVE" or product_color.archived_at:
@@ -1654,6 +1664,8 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
     if locked.status == BomStatus.VERIFIED:
         raise Conflict("该 BOM 版本已经确认。")
     has_entry = is_product_entry_snapshot(locked.product_selection_snapshot)
+    if locked.product_information_confirmed_at and locked.has_pending_legacy_product_color:
+        raise ValidationError({"product_color_id": "请在产品核对中为原表颜色明确选择色卡，再确认 BOM。"})
     if not locked.product_information_confirmed_at or not (has_entry or locked.product_catalog_id or (locked.product_id and locked.product_color_id)):
         raise ValidationError({"product": "请先核对并保存本 BOM 的产品信息，再确认 BOM。"})
     if locked.line_count <= 0:

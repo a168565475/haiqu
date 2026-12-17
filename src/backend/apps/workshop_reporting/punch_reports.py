@@ -18,7 +18,7 @@ from apps.organizations.selectors import active_role_employees
 from apps.production_scheduling.models import ProductionScheduleProduct, ProductionScheduleProductCraft
 from apps.workshop_config.selectors import active_employees
 from .employee_assignment_selectors import _operation_data, assignment_products, product_fields
-from .models import EmployeeWorkAssignment, PendingWorkReport
+from .models import EmployeeWorkAssignment, PendingWorkReport, WageScheme
 from .pending_relations import pending_schema_ready
 from .selectors import allowed_workshop_ids
 from .services import create_work_report, payload_hash
@@ -29,7 +29,7 @@ ADD = "workshop_reporting.add_workreport"
 PUNCH_REPORT_EXEMPT_ROLES = ("FACTORY_MANAGER", "METAL_DIRECTOR", "SEWING_DIRECTOR", "ASSEMBLY_DIRECTOR")
 
 
-def personal_assignments(employee, work_date):
+def personal_assignments(employee, work_date, *, visible_plans=None):
     """本人派工是数据范围；员工不需要主管的全车间计划查询权限。"""
     reporting_employees = active_employees(Employee.objects.filter(pk=employee.pk)).exclude(
         pk__in=active_role_employees(*PUNCH_REPORT_EXEMPT_ROLES).values("pk"),
@@ -44,14 +44,26 @@ def personal_assignments(employee, work_date):
     links = ProductionScheduleProductCraft.objects.filter(
         schedule_product_id__in=product_ids, removed_at__isnull=True, craft_type_snapshot="INTERNAL",
         craft__workshop_id=employee.workshop_id,
-    ).values_list("schedule_product_id", "craft_id", "plan_category")
-    categories = {(product_id, craft_id): category for product_id, craft_id, category in links}
+    )
+    if visible_plans is not None:
+        scope = Q(pk__in=[])
+        for category, plans in visible_plans.items():
+            scope |= Q(plan_category=category, schedule_product_id__in=plans.values("pk"))
+        links = links.filter(scope)
+    categories = {
+        (product_id, craft_id): category
+        for product_id, craft_id, category in links.values_list("schedule_product_id", "craft_id", "plan_category")
+    }
     groups = defaultdict(list)
     for row in assignments:
         category = categories.get((row.schedule_product_id, row.work_item.craft_id))
         if category:
             groups[category].append(row)
-    products = assignment_products(ProductionScheduleProduct.objects.filter(pk__in=product_ids)).in_bulk()
+    fields = ("task_number", "product_name", "product_base_name", "operation_name", "display_name", "unit",
+              "required_quantity", "scheme_line_id", "scheme_revision")
+    if visible_plans is not None:
+        fields += ("product_color",)
+    products = assignment_products(ProductionScheduleProduct.objects.filter(pk__in={pk for pk, _ in categories})).in_bulk()
     result = []
     for category, rows in groups.items():
         relevant = {row.schedule_product_id: products[row.schedule_product_id] for row in rows}
@@ -62,8 +74,7 @@ def personal_assignments(employee, work_date):
             if detail["status"] == "IN_PROGRESS":
                 result.append({"assignment_id": str(row.pk), "schedule_product_id": str(row.schedule_product_id),
                                "completed_quantity": detail["reported_quantity"], "production_line": row.production_line,
-                               **{key: detail[key] for key in ("task_number", "product_name", "product_base_name", "operation_name",
-                                  "display_name", "unit", "required_quantity", "scheme_line_id", "scheme_revision")}})
+                               **{key: detail[key] for key in fields}})
     return sorted(result, key=lambda row: (row["task_number"], row["product_name"], row["display_name"], row["assignment_id"]))
 
 
@@ -172,14 +183,33 @@ def group_page_payload(rows, task_keys, authorized):
 
 
 def submit_group(request, rows, confirm_plan_completion, *, preview=False):
+    from .task_wages import task_report_requirements
+
     buckets = defaultdict(list)
+    leaders = {}
     for row in rows:
         if row.quantity:
-            buckets[row.schedule_product_id, row.scheme_line.scheme_id, row.scheme_revision].append(row)
-    for (product_id, scheme_id, revision), members in sorted(buckets.items()):
+            scheme = row.scheme_line.scheme
+            key = (row.schedule_product_id, scheme.pk, row.scheme_revision)
+            line_id = row.scheme_line_id
+            if scheme.task_group_id:
+                if scheme.revision != row.scheme_revision:
+                    raise Conflict("这道工序的工价已变化，请重新核对待报工。")
+                if scheme.task_group_id not in leaders:
+                    leader = WageScheme.objects.get(pk=scheme.task_group_id)
+                    _, aliases = task_report_requirements(leader, row.work_date)
+                    leaders[scheme.task_group_id] = leader, aliases
+                leader, aliases = leaders[scheme.task_group_id]
+                if line_id not in aliases:
+                    raise Conflict("这道待报工的工序已变化，请重新核对。")
+                line_id = aliases[line_id].pk
+                key = (leader.schedule_product_id, leader.pk, leader.revision)
+            buckets[key].append((row, line_id))
+    for (product_id, scheme_id, revision), entries in sorted(buckets.items()):
+        members = [row for row, _ in entries]
         quantities = defaultdict(int)
-        for row in members:
-            quantities[row.scheme_line_id, row.employee_id, row.production_line] += row.quantity
+        for row, line_id in entries:
+            quantities[line_id, row.employee_id, row.production_line] += row.quantity
         data = {"client_request_id": min(row.pk for row in members), "production_date": members[0].work_date,
                 "schedule_product_id": product_id, "scheme_id": scheme_id, "scheme_revision": revision,
                 "confirm_plan_completion": confirm_plan_completion,

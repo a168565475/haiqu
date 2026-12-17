@@ -14,6 +14,11 @@ class SchedulePlanCategoriesSerializer(serializers.Serializer):
     data = serializers.ListField(child=serializers.ChoiceField(choices=PlanCategory.choices))
 
 
+class PlanPageQuerySerializer(serializers.Serializer):
+    page_by = serializers.ChoiceField(choices=["product", "task"], required=False, default="product",
+        help_text="按任务分页时，total 统计任务，data 保留本页任务在当前车间范围内可见的产品行。")
+
+
 class ScheduleProductWriteSerializer(serializers.Serializer):
     product_line_id = serializers.UUIDField()
     planned_quantity = serializers.IntegerField(min_value=1)
@@ -66,6 +71,8 @@ class ScheduleVoidSerializer(serializers.Serializer):
 class ScheduleProductReadSerializer(serializers.Serializer):
     def to_representation(self, instance):
         product = dict(instance.product_snapshot or {})
+        product.setdefault("product_name", instance.product_line.product_name_snapshot)
+        product.setdefault("color_name", instance.product_line.color_name_snapshot)
         product.setdefault("material", instance.product_line.material_snapshot or "")
         product["specification_display"] = specification_display(SimpleNamespace(
             specification_snapshot=product.get("specification") or "",
@@ -192,7 +199,7 @@ class ScheduleItemReadSerializer(serializers.Serializer):
         return {
             "id": str(instance.pk), "schedule_id": str(schedule.pk), "schedule_number": schedule.schedule_number,
             "product_line_id": str(instance.product_line_id),
-            "production_task_id": str(schedule.production_task_id), "task_number": source.get("task_number", ""),
+            "production_task_id": str(schedule.production_task_id), "task_number": schedule.production_task.task_number,
             "sales_order_number": source.get("sales_order_number"), "customer_id": source.get("customer_account_id"),
             "customer_name": source.get("customer_name", ""),
             "product": product, "planned_quantity": instance.planned_quantity, "unit_name": instance.unit_name_snapshot,

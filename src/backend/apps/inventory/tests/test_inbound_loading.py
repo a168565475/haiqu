@@ -106,6 +106,7 @@ class InboundLoadingTests(APITestCase):
         sql='\n'.join(q['sql'] for q in queries)
         for table in ['inventory_warehouse_zone','inventory_warehouse','procurement_supplier']:
             self.assertNotIn(f'FROM "{table}"', sql)
+        self.assertEqual(self.get('procurement-inbound-orders', {'q': 'INBOUND-2'}).json()['data'], rows)
         self.assertEqual(self.get('procurement-inbound-orders', {'q':'NO-MATCH'}).data['data'], [])
 
     def test_selected_order_totals_are_scoped_and_pending_quality_reserves_quantity(self):

@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from django.db.models import Count, Exists, OuterRef, Prefetch, Q
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -10,14 +11,25 @@ from rest_framework.response import Response
 from apps.access_control import module_policy, sales_policy
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
+from apps.inventory.models import MaterialInbound, PurchaseInboundSection
 from apps.inventory.pipe_receipt_basis import is_root_receipt
 from apps.production_tasks.selectors import accessible_production_tasks
 
 from ..completion_services import advance_purchase_return
 from ..purchase_scope import PACKAGING_PERMISSION, packaging_order_filter
 from ..source_access import current_operations, packaging_purchase_tasks, purchase_order_access
-from ..selectors import purchase_return_amount
-from ..models import PurchaseReturn, PurchaseReturnLine, PurchaseReturnStatus, PurchaseScope
+from ..selectors import active_purchase_orders, direct_return_lines_for_order, purchase_return_amount
+from ..models import PurchaseOrderStatus, PurchaseReturn, PurchaseReturnLine, PurchaseReturnStatus, PurchaseScope
+
+
+PACKAGING_SECTIONS = (PurchaseInboundSection.PACKAGING, PurchaseInboundSection.D)
+
+
+def _return_scope(record):
+    order = record.purchase_order
+    if order.status == PurchaseOrderStatus.RECEIPT_ONLY:
+        return PurchaseScope.PACKAGING if record.inbound.material_section in PACKAGING_SECTIONS else PurchaseScope.STANDARD
+    return order.purchase_group.purchase_scope if order.purchase_group_id else PurchaseScope.STANDARD
 
 
 class PurchaseReturnLineSerializer(serializers.ModelSerializer):
@@ -54,10 +66,7 @@ class PurchaseReturnSerializer(serializers.ModelSerializer):
     order_number = serializers.CharField(source="purchase_order.order_number", read_only=True)
     production_task_number = serializers.CharField(source="purchase_order.production_task_number_snapshot", read_only=True)
     sample_number = serializers.CharField(source="purchase_order.sample_number_snapshot", read_only=True, allow_blank=True)
-    purchase_scope = serializers.ChoiceField(
-        choices=PurchaseScope.choices, source="purchase_order.purchase_group.purchase_scope",
-        read_only=True, default=PurchaseScope.STANDARD,
-    )
+    purchase_scope = serializers.SerializerMethodField()
     inbound_number = serializers.CharField(source="inbound.inbound_number", read_only=True)
     supplier_number = serializers.CharField(source="supplier_number_snapshot", read_only=True)
     supplier_name = serializers.CharField(source="supplier_name_snapshot", read_only=True)
@@ -74,6 +83,11 @@ class PurchaseReturnSerializer(serializers.ModelSerializer):
 
     def get_return_amount(self, instance) -> str | None:
         return purchase_return_amount(instance)
+
+    @extend_schema_field(serializers.ChoiceField(choices=PurchaseScope.choices))
+    def get_purchase_scope(self, instance):
+        return _return_scope(instance)
+
 
 class PurchaseReturnViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
@@ -100,7 +114,11 @@ class PurchaseReturnViewSet(viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         operations = self._operations()
         warehouse = {"inventory.receive_material", "inventory.quality_confirm_material"}
-        packaging = packaging_order_filter("purchase_order__")
+        # 仓库直收没有采购组，退货按原入库分区办理，不随补单或供应商分类变动。
+        packaging = packaging_order_filter("purchase_order__") | Q(
+            purchase_order__status=PurchaseOrderStatus.RECEIPT_ONLY,
+            inbound_id__in=MaterialInbound.objects.filter(material_section__in=PACKAGING_SECTIONS).values("pk"),
+        )
         packaging_access = packaging & Q(purchase_order__production_task_id__in=packaging_purchase_tasks(self.request).values("pk"))
         access = Q(pk__in=[])
         for code in set(operations) - {PACKAGING_PERMISSION}:
@@ -138,6 +156,19 @@ class PurchaseReturnViewSet(viewsets.ReadOnlyModelViewSet):
                 full_records = PurchaseReturn.objects.filter(other_scope).order_by().values("pk")
                 lines = lines.filter(Q(inbound_line__in=inbound_lines) | Q(return_order_id__in=full_records))
                 queryset = queryset.filter(Exists(lines.filter(return_order_id=OuterRef("pk"))))
+        if self.action in {"list", "stats"}:
+            for field in ("purchase_order_id", "supplier_id"):
+                value = self.request.query_params.get(field, "").strip()
+                if not value:
+                    continue
+                try:
+                    value = UUID(value)
+                except ValueError as exc:
+                    raise ValidationError({field: "编号格式不正确。"}) from exc
+                if field == "purchase_order_id":
+                    queryset, lines = self._for_order(queryset, lines, value)
+                else:
+                    queryset = queryset.filter(supplier_id=value)
         if self.action in {"list", "retrieve"}:
             queryset = queryset.select_related("purchase_order__purchase_group", "inbound", "generated_by_employee", "confirmed_by_employee", "completed_by_employee").prefetch_related(
                 Prefetch("lines", queryset=lines),
@@ -152,14 +183,6 @@ class PurchaseReturnViewSet(viewsets.ReadOnlyModelViewSet):
                 raise ValidationError({"status": "退货状态不正确。"})
             if self.action == "list":
                 queryset = queryset.filter(status=status)
-        for field in ["purchase_order_id", "supplier_id"]:
-            value = self.request.query_params.get(field, "").strip()
-            if value:
-                try:
-                    value = UUID(value)
-                except ValueError as exc:
-                    raise ValidationError({field: "编号格式不正确。"}) from exc
-                queryset = queryset.filter(**{field: value})
         keyword = self.request.query_params.get("q", "").strip()
         if keyword:
             queryset = queryset.filter(
@@ -172,6 +195,21 @@ class PurchaseReturnViewSet(viewsets.ReadOnlyModelViewSet):
         if ordering not in {"updated_at", "-updated_at"}:
             raise ValidationError({"ordering": "仅支持按更新时间排序。"})
         return queryset.order_by(ordering, "id")
+
+    @staticmethod
+    def _for_order(queryset, lines, order_id):
+        # 补单没有直收退货的外键。先限于当前岗位和分区可见的任务，再按实际抵扣关联。
+        direct_tasks = queryset.filter(purchase_order__status=PurchaseOrderStatus.RECEIPT_ONLY).order_by().values(
+            "purchase_order__production_task_id",
+        )
+        order = active_purchase_orders().filter(pk=order_id, production_task_id__in=direct_tasks).first()
+        linked = direct_return_lines_for_order(order) if order else []
+        if not linked:
+            return queryset.filter(purchase_order_id=order_id), lines
+        visible = lines.filter(pk__in=[line.pk for line in linked])
+        queryset = queryset.filter(Q(purchase_order_id=order_id) | Q(pk__in=visible.order_by().values("return_order_id")))
+        lines = lines.filter(Q(return_order__purchase_order_id=order_id) | Q(pk__in=[line.pk for line in linked]))
+        return queryset, lines
 
     @action(detail=False, methods=["get"])
     def stats(self, request):
@@ -205,8 +243,7 @@ class PurchaseReturnViewSet(viewsets.ReadOnlyModelViewSet):
         if operations == (PACKAGING_PERMISSION,) and not packaging_purchase_tasks(request).exists():
             self.permission_denied(request, message="当前账号没有可办理包材退货的跟进任务。")
         record = self.get_object()
-        group = record.purchase_order.purchase_group
-        if group and group.purchase_scope == PurchaseScope.PACKAGING:
+        if _return_scope(record) == PurchaseScope.PACKAGING:
             tasks = packaging_purchase_tasks(request)
         else:
             standard_permission = next(code for code in operations if code != PACKAGING_PERMISSION)

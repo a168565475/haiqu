@@ -1,3 +1,4 @@
+from apps.core.api.task_products import TaskProductDetailSerializer
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.permissions import BasePermission
@@ -22,6 +23,7 @@ class SewingTrackingPermission(BasePermission):
 
 
 class SewingTrackingQuery(SewingQuery, ReminderFilter):
+    by_task = serializers.BooleanField(default=False, help_text="按整单展示并返回各款数量。")
     task_number = serializers.CharField(max_length=50, allow_blank=True, default="")
     page = serializers.IntegerField(default=1, min_value=1)
     page_size = serializers.IntegerField(default=20, min_value=1, max_value=100)
@@ -38,6 +40,7 @@ class TrackingUnitPrice(serializers.Serializer):
 
 
 class SewingTrackingRow(serializers.Serializer):
+    products = TaskProductDetailSerializer(many=True, required=False)
     id = serializers.CharField()
     task_number = serializers.CharField()
     process = serializers.ChoiceField(choices=TRACKED_CRAFTS)
@@ -74,7 +77,7 @@ class SewingTrackingView(APIView):
         query = SewingTrackingQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
         filters = query.validated_data
-        rows = sewing_tracking_rows(request, filters["task_number"], follow_up=filters["follow_up"], owner=filters["owner"])
+        rows = sewing_tracking_rows(request, filters["task_number"], follow_up=filters["follow_up"], owner=filters["owner"], by_task=filters["by_task"])
         paginator = StandardPageNumberPagination()
         page = paginator.paginate_queryset(rows, request)
         attach_tracking_details(request, page)

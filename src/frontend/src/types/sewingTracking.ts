@@ -1,3 +1,4 @@
+import type { TaskProductDetail } from './taskProducts'
 import type { DeliveryReminder, ReminderFilters } from './deliveryReminders'
 
 export interface SewingTrackingQuantity {
@@ -11,6 +12,7 @@ export interface SewingTrackingUnitPrice {
 }
 
 export interface SewingTrackingRow {
+  products?: TaskProductDetail[]
   id: string
   task_number: string
   process: 'SEWING' | 'SCREEN_PRINTING'

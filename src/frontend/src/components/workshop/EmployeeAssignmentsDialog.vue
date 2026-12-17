@@ -95,6 +95,14 @@ const changes = computed(() => {
   return result
 })
 const needsLine = computed(() => props.category === 'ASSEMBLY' && changes.value.some(change => change.add.some(item => !item.production_line)))
+const savedAssignmentTask = computed(() => {
+  const options = pickable.value
+  if (!options.length || loadingOperations.value || changes.value.length || selectionError.value || saveError.value ||
+      Object.keys(tabs.value).some(key => key !== editCategory.value)) return undefined
+  const allSaved = options.every(op => editing.value.every(person =>
+    person.assignments.some(item => sameOperation(item, op) && (editCategory.value !== 'ASSEMBLY' || item.production_line !== null))))
+  return allSaved ? options[0]!.task_number : undefined
+})
 
 function clearSelectors() {
   product.value = ''
@@ -320,6 +328,7 @@ async function save() {
           <template v-if="moreProducts" #footer>已显示前 {{ products.length }} 项，输入单号或产品名可缩小范围。</template>
         </ElSelect>
         <ElSelect model-value="" filterable :loading="loadingOperations" aria-label="选择工序"
+          popper-class="assignment-operation-options" :data-saved-assignment-task="savedAssignmentTask"
           placeholder="选择要加入的工序" :disabled="!product || saving" no-data-text="没有可分配工序" @update:model-value="addOperation">
           <ElOption v-for="item in pickable" :key="item.work_item_id" :label="operationLabel(item)" :value="item.work_item_id"
             :disabled="editing.every(person => includesOperation(person, item))" />

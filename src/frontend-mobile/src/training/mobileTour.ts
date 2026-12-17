@@ -1,4 +1,5 @@
 import type { TrainingContext, TrainingLesson, TrainingStep } from '@/types/workshopTraining'
+import { semiReceiptTitle } from '@/utils/planDisplay'
 
 const categoryLabels = { METAL: '金工', SEWING: '车缝', CUTTING: '裁剪', ASSEMBLY: '装配' }
 type Category = keyof typeof categoryLabels
@@ -155,13 +156,13 @@ function review(c: TrainingContext): TrainingLesson {
 
 function receipt(c: TrainingContext, cutting = false): TrainingLesson {
   const finished = c.workshop === 'ASSEMBLY'
-  const title = finished ? '成品入库' : cutting ? '裁剪半成品入库' : '半成品入库'
+  const title = finished ? '成品入库' : semiReceiptTitle(cutting ? 'CUTTING' : c.workshop)
   const reporting = cutting ? report(c, true).steps : []
   return { id: finished ? 'finished' : cutting ? 'cutting-receipt' : 'semi', title, path: cutting ? '/m/production-report' : '/m/production-receipt', prepareAt: reporting.length, requires: cutting ? ['issue', 'cutting-wage'] : ['issue', 'report'], steps: [
     ...reporting,
-    ...plan(c, cutting ? 'CUTTING' : c.workshop, finished ? '成品入库' : '半成品入库', '从对应产品交仓，收到的货就能追到这张任务单。', '/m/production-receipt'),
-    field(finished ? '.receipt-quantity input' : '.semi-quantity input:not(:disabled)', '先看这项剩余可入数量，本次入库填 1。', '按这次实际交仓的数量填，避免把已交过的货再记一次。'),
-    step('.work-footer button', '核对入库数量和收货日期，提交给仓库。', '仓管收到交仓记录后，才能核对实物并确认入库。', post(finished ? '/assembly-finished-receipts/$' : '/semi-finished-receipts/$')),
+    ...plan(c, cutting ? 'CUTTING' : c.workshop, title, '从对应产品交仓，收到的货就能追到这张任务单。', '/m/production-receipt'),
+    field(finished ? '.receipt-quantity input:not(:disabled)' : '.semi-quantity input:not(:disabled)', '先看这项剩余可入数量，本次入库填 1。', '按这次实际交仓的数量填，避免把已交过的货再记一次。'),
+    step('.work-footer button', '核对入库数量和收货日期，提交给仓库。', '仓管收到交仓记录后，才能核对实物并确认入库。', post(finished ? '/assembly-finished-receipts/(?:batch/)?$' : '/semi-finished-receipts/$')),
   ] }
 }
 

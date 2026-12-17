@@ -115,7 +115,12 @@ def filtered_plan_keys(request, filters):
             Q(schedule_product__schedule__production_task__task_number__icontains=keyword)
             | Q(schedule_product__product_snapshot__product_name__icontains=keyword)
             | Q(schedule_product__product_snapshot__product_number__icontains=keyword)
+            | Q(schedule_product__product_snapshot__item_number__icontains=keyword)
             | Q(schedule_product__product_snapshot__specification__icontains=keyword)
+            | Q(schedule_product__product_snapshot__color_name__icontains=keyword)
+            | Q(schedule_product__product_snapshot__color_code__icontains=keyword)
+            | (~Q(schedule_product__product_snapshot__has_key="color_name")
+               & Q(schedule_product__product_line__color_name_snapshot__icontains=keyword))
             | Q(schedule_product__product_line__product_name_snapshot__icontains=keyword)
             | Q(schedule_product__product_line__product_number_snapshot__icontains=keyword)
             | Q(schedule_product__product_line__specification_snapshot__icontains=keyword)
@@ -153,9 +158,12 @@ def mobile_plan_data(request, keys, *, production_date=None, include_people=Fals
     if not keys:
         return []
     production_date = production_date or timezone.localdate()
-    selected = Q(pk__in=[])
+    products_by_workshop = defaultdict(set)
     for key in keys:
-        selected |= Q(schedule_product_id=key["schedule_product_id"], plan_category=key["plan_category"], craft__workshop_id=key["craft__workshop_id"])
+        products_by_workshop[(key["plan_category"], key["craft__workshop_id"])].add(key["schedule_product_id"])
+    selected = Q()
+    for (category, workshop_id), product_ids in products_by_workshop.items():
+        selected |= Q(schedule_product_id__in=product_ids, plan_category=category, craft__workshop_id=workshop_id)
     queryset = visible_plan_links(request).filter(selected)
     permission_ids = {
         code: set(links_for_permission(queryset, request, code).values_list("pk", flat=True))
@@ -172,6 +180,7 @@ def mobile_plan_data(request, keys, *, production_date=None, include_people=Fals
     report_links = [link for link in links if link.pk in permission_ids[REPORT_VIEW]]
     from apps.outsourcing.sewing_assignments import sewing_part_scopes
     sewing_scopes = sewing_part_scopes({link.schedule_product_id for link in report_links if link.plan_category == PlanCategory.SEWING})
+    task_progress = {}
     schemes_by_scope = defaultdict(list)
     cumulative = defaultdict(dict)
     executions = {}
@@ -183,6 +192,9 @@ def mobile_plan_data(request, keys, *, production_date=None, include_people=Fals
             workshop_id__in=workshop_ids, scope_craft_id__in={link.craft_id for link in report_links},
             status=WageSchemeStatus.APPROVED, effective_from__lte=production_date,
         ).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=production_date)).prefetch_related("lines")
+        from apps.workshop_reporting.models import task_wage_columns_available
+        if task_wage_columns_available():
+            schemes = schemes.select_related("task_column")
         for scheme in schemes:
             schemes_by_scope[(scheme.product_line_id, scheme.workshop_id, scheme.scope_craft_id)].append(scheme)
         for row in WorkReportLine.objects.filter(
@@ -241,9 +253,18 @@ def mobile_plan_data(request, keys, *, production_date=None, include_people=Fals
             scheme = candidates[0] if len(candidates) == 1 else None
             counts = cumulative.get((source.pk, workshop.pk), {})
             sewing_scope = sewing_scopes.get(source.pk) if category == PlanCategory.SEWING else None
-            metric = wage_scheme_progress(scheme, counts, sewing_scope=sewing_scope) if scheme else None
+            if scheme and scheme.task_group_id:
+                from apps.workshop_reporting.task_wages import task_report_progress
+                if scheme.task_group_id not in task_progress:
+                    task_progress[scheme.task_group_id] = task_report_progress(scheme, production_date)
+                metric = task_progress[scheme.task_group_id]
+            else:
+                metric = wage_scheme_progress(scheme, counts, sewing_scope=sewing_scope) if scheme else None
             plan_status = executions.get((source.pk, link.craft_id), WorkshopPlanStatus.IN_PROGRESS)
-            if scheme and plan_status == WorkshopPlanStatus.COMPLETED and is_current_tube_scheme(scheme) and not tube_plan_is_complete(source.pk, scheme, cumulative_by_work_item=counts):
+            if scheme and scheme.task_group_id and metric:
+                plan_status = (WorkshopPlanStatus.COMPLETED if metric["reported_total"] >= metric["required_total"]
+                               else WorkshopPlanStatus.IN_PROGRESS)
+            elif scheme and not scheme.task_group_id and plan_status == WorkshopPlanStatus.COMPLETED and is_current_tube_scheme(scheme) and not tube_plan_is_complete(source.pk, scheme, cumulative_by_work_item=counts):
                 plan_status = WorkshopPlanStatus.IN_PROGRESS
             reason = ""
             if link.pk not in permission_ids[REPORT_ADD]:
@@ -264,6 +285,7 @@ def mobile_plan_data(request, keys, *, production_date=None, include_people=Fals
             metrics.append(metric)
             reporting_crafts.append({
                 "id": str(link.craft_id), "name": link.craft.name,
+                "task_group_id": str(scheme.task_group_id) if scheme and scheme.task_group_id else None,
                 "scheme_id": str(scheme.pk) if scheme else None, "scheme_revision": scheme.revision if scheme else None,
                 "can_report": not reason, "can_open_report": can_open_report, "reason": reason, "plan_status": plan_status,
                 "progress": _progress([metric]),

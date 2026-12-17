@@ -1,11 +1,18 @@
 import { expect, it, vi } from 'vitest'
 import type { FinishedGoodsInventoryRow } from '@/types/inventory'
-import { confirmAssemblyReceiptRecord, deleteAssemblyReceiptRecord, fetchFinishedLocations } from './finishedReceipts'
+import { confirmAssemblyReceiptBatch, confirmAssemblyReceiptRecord, deleteAssemblyReceiptRecord, fetchFinishedLocations } from './finishedReceipts'
 
 const get = vi.hoisted(() => vi.fn())
 const post = vi.hoisted(() => vi.fn())
 const remove = vi.hoisted(() => vi.fn())
 vi.mock('./request', () => ({ apiClient: { get, post, delete: remove } }))
+
+it('装配分款位置和包装按原单一起确认', async () => {
+  const items = ['a', 'b'].map((id, index) => ({ id, location_id: 'loc-' + id, quantity_per_box: index ? 4 : null, etag: 'v-' + id }))
+  await confirmAssemblyReceiptBatch(items)
+  expect(post).toHaveBeenLastCalledWith('/api/v1/assembly-finished-receipts/confirm-batch/', { items },
+    { headers: { 'If-Match': 'v-a' }, timeout: 30000 })
+})
 
 it('库位详情携带与库存汇总一致的样品排除参数', async () => {
   get.mockResolvedValue({ data: { data: { items: [] } } })

@@ -90,7 +90,7 @@ class PurchaseGroupApiTests(APITestCase):
         self.assertEqual(eligible.status_code, 200, eligible.data)
         matches = [row for row in eligible.data["data"] if str(row["id"]) == str(line["id"])]
         self.assertEqual(len(matches), 1, eligible.data)
-        remaining = matches[0]["remaining_quantity"]
+        remaining = matches[0]["remaining_bar_count" if quantity is None else "remaining_quantity"]
         response = self.client.post("/api/v1/material-inventory/receipts/", {"inbound_date": timezone.localdate().isoformat(), "items": [{
             "purchase_order_line_id": line["id"], "zone_id": str(self.zone.pk),
             **({"received_quantity": quantity} if quantity is not None else {}),

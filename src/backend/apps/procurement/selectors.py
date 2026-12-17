@@ -51,7 +51,7 @@ def purchase_request_lines_with_allocated_quantity(queryset):
 
 
 def active_purchase_orders():
-    return PurchaseOrder.objects.filter(archived_at__isnull=True)
+    return PurchaseOrder.objects.filter(archived_at__isnull=True).exclude(status=PurchaseOrderStatus.RECEIPT_ONLY)
 
 
 def purchase_orders_by_product(orders):
@@ -76,7 +76,7 @@ def purchase_orders_by_product(orders):
 def purchase_orders_with_product_ids(queryset=None):
     if queryset is None:
         queryset = PurchaseOrder.objects.all()
-    return queryset.prefetch_related(Prefetch(
+    return queryset.exclude(status=PurchaseOrderStatus.RECEIPT_ONLY).prefetch_related(Prefetch(
         "lines",
         queryset=PurchaseOrderLine.objects.only("id", "purchase_order_id", "product_line_id_snapshot"),
     ))
@@ -96,6 +96,60 @@ def purchase_return_amount(record):
         quantity = allocated_order_kg(purchase_line, line.quantity) if is_root_receipt(line.inbound_line) else line.quantity
         total += (quantity * purchase_line.unit_price).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
     return format(total, ".4f")
+
+
+def _direct_return_receipts(order, allocations):
+    from .completion_services import _inbound_quantity
+
+    for line in order.lines.all():
+        credit = allocations.get(line.pk)
+        if credit:
+            for receipt in credit.confirmed_lines:
+                if _inbound_quantity(receipt, "return") > 0:
+                    yield receipt
+
+
+def direct_return_lines_for_order(order, *, allocations=None):
+    """只取当前批次可见行实际分摊到的直收退货行，重复分摊不重复展示。"""
+    if allocations is None:
+        allocations = purchase_direct_allocations([order])
+    lines = {}
+    for receipt in _direct_return_receipts(order, allocations):
+        line = getattr(receipt, "purchase_return_line", None)
+        if line is None:
+            continue
+        record = line.return_order
+        if (record.inbound_id == receipt.inbound_id and record.purchase_order_id == receipt.inbound.purchase_order_id
+                and record.supplier_id == receipt.purchase_order_line.supplier_id):
+            lines[line.pk] = line
+    return list(lines.values())
+
+
+def _direct_return_statuses(queryset):
+    """按任务缩小候选范围，只有实际抵扣到直收退货的批次才重算合并状态。"""
+    from apps.inventory.models import MaterialInboundLine, MaterialInboundStatus
+    from .completion_services import purchase_completion_summary
+    from .tracking_selectors import VALID_PURCHASE_STATUSES
+
+    # 以质检退回量为准，退货单缺失的批次也要纳入 MISSING。
+    tasks = MaterialInboundLine.objects.filter(
+        inbound__purchase_order__status=PurchaseOrderStatus.RECEIPT_ONLY,
+        inbound__purchase_order__archived_at__isnull=True,
+        inbound__status=MaterialInboundStatus.CONFIRMED,
+    ).filter(Q(return_quantity__gt=0) | Q(return_weight_kg__gt=0) | Q(return_bar_count__gt=0)).order_by().values(
+        "inbound__purchase_order__production_task_id",
+    )
+    orders = queryset.filter(
+        production_task_id__in=tasks, status__in=VALID_PURCHASE_STATUSES,
+    ).order_by().select_related("purchase_group").prefetch_related(Prefetch(
+        "lines__material_inbound_lines",
+        queryset=MaterialInboundLine.objects.select_related("inbound", "purchase_return_line__return_order"),
+    ))
+    allocations = purchase_direct_allocations(orders)
+    return {
+        order.pk: purchase_completion_summary(order, allocations=allocations)["return_status"]
+        for order in orders if any(_direct_return_receipts(order, allocations))
+    }
 
 
 def filter_purchase_return_status(queryset, status):
@@ -119,15 +173,30 @@ def filter_purchase_return_status(queryset, status):
         confirmed_returns=Exists(records.filter(status=PurchaseReturnStatus.PROCUREMENT_CONFIRMED)),
     )
     if status == "NONE":
-        return queryset.filter(has_returns=False)
-    if status == "MISSING":
-        return queryset.filter(missing_returns=True)
-    queryset = queryset.filter(missing_returns=False)
-    if status == PurchaseReturnStatus.QUALITY_GENERATED:
-        return queryset.filter(quality_returns=True)
-    if status == PurchaseReturnStatus.PROCUREMENT_CONFIRMED:
-        return queryset.filter(quality_returns=False, confirmed_returns=True)
-    return queryset.filter(has_returns=True, quality_returns=False, confirmed_returns=False)
+        condition = Q(has_returns=False)
+    elif status == "MISSING":
+        condition = Q(missing_returns=True)
+    elif status == PurchaseReturnStatus.QUALITY_GENERATED:
+        condition = Q(missing_returns=False, quality_returns=True)
+    elif status == PurchaseReturnStatus.PROCUREMENT_CONFIRMED:
+        condition = Q(missing_returns=False, quality_returns=False, confirmed_returns=True)
+    else:
+        condition = Q(missing_returns=False, has_returns=True, quality_returns=False, confirmed_returns=False)
+    direct = _direct_return_statuses(queryset)
+    if direct:
+        matching = [pk for pk, value in direct.items() if value == status]
+        condition = (condition & ~Q(pk__in=list(direct))) | Q(pk__in=matching)
+    return queryset.filter(condition)
+
+
+def purchase_direct_allocations(orders):
+    """整页复用同一份直收分配，仅对可见的采购行返回结果。"""
+    from apps.inventory.direct_receipt_totals import direct_allocations
+    ids = [line.pk for order in orders
+           if getattr(order, "production_task_id", None) and getattr(order, "has_direct_receipts", True)
+           and order.status != PurchaseOrderStatus.DRAFT
+           for line in order.lines.all()]
+    return direct_allocations(ids, include_returns=True) if ids else {}
 
 
 def purchase_orders_with_context(queryset=None, *, read_optimized=False, receiving_sections=None):
@@ -161,7 +230,12 @@ def purchase_orders_with_context(queryset=None, *, read_optimized=False, receivi
         "currency",
         "created_by_employee",
     )
-    return queryset.select_related(*relations).prefetch_related(
+    return queryset.annotate(
+        has_direct_receipts=Exists(PurchaseOrder.objects.filter(
+            production_task_id=OuterRef("production_task_id"), status=PurchaseOrderStatus.RECEIPT_ONLY,
+            archived_at__isnull=True,
+        )),
+    ).select_related(*relations).prefetch_related(
         Prefetch("lines", queryset=lines),
         "sample_procurement_request__material_request__sample_request__products__details",
         Prefetch(

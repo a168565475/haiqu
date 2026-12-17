@@ -76,6 +76,25 @@ class InternalSewingAssignmentTests(APITestCase):
                 response = self.client.post(self.api + "wage-schemes/", self.scheme_payload(), format="json")
                 self.assertEqual(response.status_code, 400, response.data)
 
+    def test_same_sewn_part_name_with_different_pieces_has_separate_wage_basis(self):
+        from apps.workshop_reporting.services import bom_options_for_product_line
+        from apps.workshop_reporting.task_wages import _work_signature
+
+        self.parts[1].part_name = self.parts[0].part_name
+        self.parts[1].save(update_fields=["part_name"])
+        for index, part in enumerate(self.parts, start=3):
+            piece = BomLine.objects.create(section=part.section, line_number=index, component_kind="CUT_PIECE",
+                parent_part=part, part_name="面片", unit="片", specification="50×40", pieces_per_part=1)
+
+        def sewing_jobs():
+            return {_work_signature(row) for row in bom_options_for_product_line(self.product_line.pk)
+                    if row["component_kind"] == "SEWN_PART"}
+
+        self.assertEqual(len(sewing_jobs()), 1)
+        piece.pieces_per_part = 2
+        piece.save(update_fields=["pieces_per_part"])
+        self.assertEqual(len(sewing_jobs()), 2)
+
     def test_mixed_assignment_filters_previously_approved_scheme_and_preserves_wage(self):
         scheme = reporting_fixture.WorkshopReportingApiTests.create_approved_scheme(self).data["data"]
         self.add_external_craft()

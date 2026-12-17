@@ -154,11 +154,16 @@ def require_wage_line_storage(*, grouped):
 
 def wage_schemes_with_context(queryset=None):
     queryset = queryset if queryset is not None else WageScheme.objects.all()
+    from .models import task_wage_columns_available
+    lines = WageSchemeLine.objects.select_related("work_item", "work_item__craft", "work_item__operation")
+    if task_wage_columns_available():
+        queryset = queryset.select_related("task_column")
+        lines = lines.select_related("task_column")
     return queryset.select_related(
         "product_line", "product_line__production_task", "workshop", "scope_craft", "schedule_product",
         "created_by_employee", "updated_by_employee", "approved_by_employee", "parent_scheme",
     ).prefetch_related(
-        Prefetch("lines", queryset=WageSchemeLine.objects.select_related("work_item", "work_item__craft", "work_item__operation")),
+        Prefetch("lines", queryset=lines),
         "scheme_crafts__craft", "events__actor_employee", "change_versions",
     )
 
@@ -388,12 +393,13 @@ def wage_scheme_line_metrics(request, scheme):
     }
     lines = WorkReportLine.objects.filter(
         report__in=accessible_work_reports(request, permission=permission),
-        report__product_line_id=scheme.product_line_id,
         report__workshop_id=scheme.workshop_id,
         report__scheme__scope_craft_id=scheme.scope_craft_id,
         work_item_id__in=work_item_ids,
     )
-    if scheme.schedule_product_id:
+    if not scheme.task_group_id:
+        lines = lines.filter(report__product_line_id=scheme.product_line_id)
+    if scheme.schedule_product_id and not scheme.task_group_id:
         lines = lines.filter(report__schedule_product_id=scheme.schedule_product_id)
     # 工作项跨工价版本累计，金额使用报工时保存的快照，不按当前工价重算。
     for row in lines.order_by().values("work_item_id").annotate(

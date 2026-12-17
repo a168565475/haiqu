@@ -1,3 +1,11 @@
+export const taskIssueLabels = {
+  TASK_PACKAGING: '整单包材', TASK_METAL: '整单管材', TASK_CUTTING: '裁剪整单领料',
+  TASK_SEWING: '车缝整单领料', TASK_ASSEMBLY: '装配整单领料',
+} as const
+export type TaskIssueScope = keyof typeof taskIssueLabels
+export function isTaskIssueScope(value: unknown): value is TaskIssueScope {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(taskIssueLabels, value)
+}
 export type MaterialIssueStatus = 'DRAFT' | 'PENDING_REVIEW' | 'RETURNED' | 'ISSUED'
 export type MaterialIssueStockMode = 'LEGACY' | 'PUBLIC_V2'
 export type MaterialIssueSourceKind = 'STOCK' | 'CUTTING_DIRECT'
@@ -13,6 +21,8 @@ export interface MaterialIssueOptions {
 }
 export interface MaterialAttribute { key: string; label: string; value: string }
 export interface MaterialRequirement {
+  product_color_option?: { id: string; label: string }
+  product_color_options?: { id: string; label: string; quantity_per_set: string | null }[]
   requirement_id: string; stock_item_id: string; stock_mode?: MaterialIssueStockMode
   line_type: 'RAW' | 'SEMI'; section_code: string; material_number: string; material_name: string
   specification: string; color: string; material?: string; unit: string; part_names?: string[]
@@ -32,7 +42,7 @@ export interface MaterialRequirement {
     kind: string; pieces_per_bar?: number; raw_bar_length_m?: string; part_name?: string
     integer_required?: boolean; physical_issued_quantity?: string
     component_identity?: string; public_bom_snapshot?: { line?: { part_name?: string } }
-    public_identity?: { identity_key: string }
+    public_identity?: { identity_key: string; identity_snapshot?: { semi_kind?: string } }
   }
   semi_balance_allocations?: { balance_id: string; max_issue_quantity: string }[]
 }
@@ -49,17 +59,13 @@ export type MaterialIssueLine = Omit<MaterialRequirement, 'stock_item_id' | 'val
     id: string; warehouse_zone: string; stock_quantity: string; stock_unit: string; meter_quantity: string | null
   }[]
 }
-export interface AssemblyTubeOption {
-  schedule_product_id: string; product_line_id: string; label: string; revision: string; blockers: string[]
-  tubes: { stock_item_id: string; requirement_id: string; material_name: string; specification: string
-    color: string; quantity_per_set: string; max_issue_quantity: string; order_remaining: string }[]
-}
-export interface AssemblyTubeInput {
-  client_request_id: string; production_task_id: string; workshop_id: string; recipient_workshop_employee_id: string
-  issue_at: string; remark: string; products: { schedule_product_id: string; sets: number; revision: string }[]; stock_keys: string[]
+export interface AssemblySetCounts {
+  pipe: number | null
+  sewing: { product_line_id: string; count: number; label?: string }[]
 }
 export interface MaterialIssue {
-  issue_scope?: 'PRODUCT' | 'TASK_PACKAGING'
+  assembly_set_counts?: AssemblySetCounts
+  issue_scope?: 'PRODUCT' | TaskIssueScope
   assembly_products?: { issue_id: string; product_line_id: string; schedule_product_id: string; label: string; sets: number }[]
   assembly_root_id?: string
   assembly_tubes?: { stock_item_id: string; name: string; specification: string; color: string;
@@ -76,12 +82,14 @@ export interface MaterialIssue {
   audit_events: { id: string; action: string; action_display: string; reason: string; created_at: string; actor: NamedOption }[]
 }
 export interface MaterialRequirementResponse {
+  products?: MaterialIssueProduct[]
   source_revision_hash: string; items: MaterialRequirement[]
-  blockers: { code: string; detail?: string; section_code?: string | null }[]
+  blockers: { code: string; detail?: string; section_code?: string | null; excluded_from_issue?: boolean }[]
 }
 export interface IssueWriteLine { requirement_id: string; requested_quantity: string; source_kind?: MaterialIssueSourceKind }
 export interface IssueWritePayload {
-  issue_scope?: 'TASK_PACKAGING'
+  assembly_set_counts?: AssemblySetCounts
+  issue_scope?: TaskIssueScope
   production_task_id: string; product_line_id?: string; workshop_id: string
   recipient_workshop_employee_id: string; issue_at: string; remark: string; lines: IssueWriteLine[]
   schedule_product_id?: string; plan_category?: string; client_request_id?: string

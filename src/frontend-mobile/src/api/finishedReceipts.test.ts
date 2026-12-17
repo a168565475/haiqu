@@ -12,9 +12,26 @@ describe('成品入库接口契约', () => {
     request.get.mockResolvedValueOnce({ data: { data } })
     const signal = new AbortController().signal
     expect(await fetchFinishedReceiptPreview('plan', signal)).toEqual(data)
-    expect(request.get).toHaveBeenCalledWith('/api/v1/assembly-finished-receipts/preview/', { params: { schedule_product_id: 'plan' }, signal })
+    expect(request.get).toHaveBeenCalledWith('/api/v1/assembly-finished-receipts/preview/', { params: { schedule_product_id: 'plan', include_task: true }, signal })
+    const grey = { ...data, schedule_product_id: 'grey', actual_color: '深灰' }
+    request.get.mockResolvedValueOnce({ data: { data: { ...data, other_products: [grey] } } })
+    expect((await fetchFinishedReceiptPreview('plan')).other_products).toEqual([grey])
+    for (const other_products of [[data], [grey, grey], [{ ...grey, remaining_receivable: -1 }]]) {
+      request.get.mockResolvedValueOnce({ data: { data: { ...data, other_products } } })
+      await expect(fetchFinishedReceiptPreview('plan')).rejects.toThrow('入库预览不完整')
+    }
     request.get.mockResolvedValueOnce({ data: { data: { ...data, schedule_product_id: 'other' } } })
     await expect(fetchFinishedReceiptPreview('plan')).rejects.toThrow('入库预览不完整')
+  })
+  it('整单数量批量提交，返回行不全时仍按原请求核对', async () => {
+    const payload = { request_id: 'request', schedule_product_id: 'a', receipt_date: '2026-11-02',
+      lines: [{ schedule_product_id: 'a', received_quantity: 3 }, { schedule_product_id: 'b', received_quantity: 4 }] }
+    const items = ['a', 'b'].map(id => ({ schedule_product_id: id, id, receipt_number: 'FG-' + id, status: 'PENDING' }))
+    request.post.mockResolvedValueOnce({ data: { data: { items, replayed: false } } })
+    expect(await createFinishedReceipt(payload, '"task"')).toEqual({ items, replayed: false })
+    expect(request.post).toHaveBeenCalledWith('/api/v1/assembly-finished-receipts/batch/', payload, { headers: { 'If-Match': '"task"' }, timeout: 30000 })
+    request.post.mockResolvedValueOnce({ data: { data: { items: items.slice(1), replayed: true } } })
+    await expect(createFinishedReceipt(payload, '"task"')).rejects.toThrow('未收到完整入库结果')
   })
   it('库位只请求按计划授权的手机接口，不请求库存总览', async () => {
     request.get.mockResolvedValueOnce({ data: { data: { warehouses: [], zones: [], locations: [] } } })

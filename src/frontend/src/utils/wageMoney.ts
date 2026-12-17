@@ -51,8 +51,10 @@ export function isPlainWageMoney(value: WageMoneyValue) {
 
 export function reportLineAmount(price: WageMoneyValue, quantity: string): string {
   const parts = decimalParts(price)
-  if (!parts || parts.negative || !/^\d{1,14}$/.test(quantity.trim())) return '0'
-  const product = BigInt(parts.integer + parts.fraction) * BigInt(quantity) * 100n
+  // 编辑报工时接口返回定点数，只有小数部分全为零才是整数完成量。
+  const count = quantity.trim().replace(/\.0+$/, '')
+  if (!parts || parts.negative || !/^\d{1,14}$/.test(count)) return '0'
+  const product = BigInt(parts.integer + parts.fraction) * BigInt(count) * 100n
   const scale = 10n ** BigInt(parts.fraction.length)
   const cents = (product + scale / 2n) / scale
   return `${cents / 100n}.${(cents % 100n).toString().padStart(2, '0')}`

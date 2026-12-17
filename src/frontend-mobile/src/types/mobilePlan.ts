@@ -5,6 +5,7 @@ export interface MobileProgress {
   required_quantity?: string | null
 }
 export interface MobileCraft {
+  task_group_id?: string | null
   id: string; name: string; can_report: boolean; can_open_report: boolean; reason: string
   progress: MobileProgress | null
 }

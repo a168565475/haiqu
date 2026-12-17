@@ -6,6 +6,7 @@ import { canOpenPage, hasWorkshopOnlyPlanAccess } from './pageAccess'
 
 import { useAuthStore } from '@/stores/auth'
 import { createClientUuid } from '@/utils/clientUuid'
+import { directReceiptTitle, internalReceiptTitle } from '@/utils/internalReceipt'
 import { usePurchaseBatchDraft } from '@/views/procurement/purchaseBatchDraft'
 import { approveRouteIdentity, hasStaleRouteIdentity, isCleanIdentityLanding } from '@/composables/useRouteIdentityBoundary'
 import LoginView from '@/views/LoginView.vue'
@@ -219,6 +220,11 @@ export const router = createRouter({
       path: '/inventory/semi-finished/receive', name: 'internal-semi-receipt',
       component: () => import('@/views/inventory/InternalSemiReceiptEntryView.vue'),
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'material-inventory', headerTitle: '生产车间 / 作业计划 / 半成品入库', breadcrumbs: [{label:'生产车间'},{label:'作业计划',to:'/workshop/plans/metalworking'},{label:'半成品入库'}], pageWidth: 'fluid', flushPage: true },
+    },
+    {
+      path: '/inventory/semi-finished/direct', name: 'direct-semi-receipt',
+      component: () => import('@/views/inventory/InternalSemiReceiptEntryView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'semi-receipt-records', pageWidth: 'fluid', flushPage: true },
     },
     {
       path: '/inventory/semi-finished/outbounds', name: 'semi-outbound-records',
@@ -1394,6 +1400,16 @@ export const router = createRouter({
       },
     },
     {
+      path: '/workshop/material-issues/direct',
+      name: 'material-issue-direct-new',
+      component: MaterialIssueFormView,
+      meta: {
+        requiresAuth: true, layout: 'erp', activeMenu: 'material-issues',
+        headerTitle: '仓库管理 / 车间领料 / 直接领料', breadcrumbs: [{ label: '仓库管理' }, { label: '车间领料', to: '/workshop/material-issues' }, { label: '直接领料' }],
+        pageWidth: 'fluid', flushPage: true,
+      },
+    },
+    {
       path: '/workshop/material-issues/:issueId/edit',
       name: 'material-issue-edit',
       component: MaterialIssueFormView,
@@ -1784,6 +1800,20 @@ export const router = createRouter({
         activeMenu: 'purchase-inbounds',
         headerTitle: '仓库管理 / 采购入库 / 仓库收货',
         breadcrumbs: [{ label: '仓库管理' }, { label: '采购入库', to: '/purchase-inbound' }, { label: '仓库收货' }],
+        pageWidth: 'fluid',
+        flushPage: true,
+      },
+    },
+    {
+      path: '/purchase-inbound/direct/:taskId',
+      name: 'material-purchase-direct-inbound',
+      component: MaterialPurchaseInboundView,
+      meta: {
+        requiresAuth: true,
+        layout: 'erp',
+        activeMenu: 'purchase-inbounds',
+        headerTitle: '仓库管理 / 采购入库 / 直接入库',
+        breadcrumbs: [{ label: '仓库管理' }, { label: '采购入库', to: '/purchase-inbound' }, { label: '直接入库' }],
         pageWidth: 'fluid',
         flushPage: true,
       },
@@ -2366,8 +2396,19 @@ router.beforeEach(async (to, from) => {
   // 唯一公开静态过渡页不读业务数据、不自动 /me/OAuth；旧页的 beforeRouteLeave 已先执行。
   // 身份写必须等待这里的正常导航完成，其他业务路由的认证守卫完全不变。
   if (to.name === 'account-switch-transition') return true
+  if (to.name === 'direct-semi-receipt') {
+    const title = directReceiptTitle(to.query.plan_category)
+    to.meta.headerTitle = `仓库管理 / 车间入库 / ${title}`
+    to.meta.breadcrumbs = [{ label: '仓库管理' }, { label: '车间入库', to: '/inventory/semi-finished/receipts' }, { label: title }]
+  }
   if (to.name === 'internal-semi-receipt') {
     to.meta.activeMenu = to.query.plan_category === 'METAL' ? 'workshop-internal-plan' : 'material-inventory'
+    const category = to.query.plan_category
+    if (category === 'CUTTING' || category === 'SEWING') {
+      const title = internalReceiptTitle(category)
+      to.meta.headerTitle = `生产车间 / 作业计划 / ${title}`
+      to.meta.breadcrumbs = [{ label: '生产车间' }, { label: '作业计划', to: `/workshop/plans/${category.toLowerCase()}` }, { label: title }]
+    }
   }
   const authStore = useAuthStore()
   const wasInitialized = authStore.initialized

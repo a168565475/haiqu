@@ -35,8 +35,17 @@ export function parsePendingFinishedReceipt(raw: string, planId: string): Pendin
   if (!value || typeof value.etag !== 'string' || !value.etag || !payload
     || typeof payload.request_id !== 'string' || !receiptUuid.test(payload.request_id)
     || payload.schedule_product_id !== planId
-    || (payload.location_id !== undefined && (typeof payload.location_id !== 'string' || !receiptUuid.test(payload.location_id)))
-    || typeof payload.receipt_date !== 'string' || !validProductionDate(payload.receipt_date)
+    || typeof payload.receipt_date !== 'string' || !validProductionDate(payload.receipt_date)) {
+    throw new Error('原提交记录无法读取，已保留并暂停提交，请联系管理员核对。')
+  }
+  if ('lines' in payload) {
+    const lines = payload.lines
+    if (!Array.isArray(lines) || !lines.length
+      || !lines.every(line => receiptUuid.test(line?.schedule_product_id) && Number.isSafeInteger(line.received_quantity) && line.received_quantity > 0)
+      || new Set(lines.map(line => line.schedule_product_id)).size !== lines.length) {
+      throw new Error('原提交记录无法读取，已保留并暂停提交，请联系管理员核对。')
+    }
+  } else if ((payload.location_id !== undefined && (typeof payload.location_id !== 'string' || !receiptUuid.test(payload.location_id)))
     || !Number.isSafeInteger(payload.received_quantity) || payload.received_quantity <= 0
     || (payload.quantity_per_box != null && (!Number.isSafeInteger(payload.quantity_per_box) || payload.quantity_per_box <= 0))
     || (payload.actual_color !== undefined && (typeof payload.actual_color !== 'string' || payload.actual_color.length > 200))

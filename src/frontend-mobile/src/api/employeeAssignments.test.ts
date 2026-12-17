@@ -31,7 +31,7 @@ describe('手机员工派工接口', () => {
     await expect(fetchEmployeeAssignmentBoards(signal)).resolves.toEqual({ CUTTING: board })
     expect(http.get.mock.calls).toEqual([
       ['/api/v1/production-schedule-items/categories/', { signal }],
-      [path, { params: { category: 'CUTTING' }, signal }], [path, { params: { category: 'ASSEMBLY' }, signal }],
+      [path, { params: { by_task: true, category: 'CUTTING' }, signal }], [path, { params: { by_task: true, category: 'ASSEMBLY' }, signal }],
     ])
   })
 
@@ -56,8 +56,8 @@ describe('手机员工派工接口', () => {
     await fetchEmployeeAssignments('ASSEMBLY', { search: 'SC-01' })
     await fetchEmployeeAssignments('ASSEMBLY', { schedule_product_id: 'product' })
     expect(http.get.mock.calls).toEqual([
-      [path, { params: { category: 'ASSEMBLY', search: 'SC-01' }, signal: undefined }],
-      [path, { params: { category: 'ASSEMBLY', schedule_product_id: 'product' }, signal: undefined }],
+      [path, { params: { by_task: true, category: 'ASSEMBLY', search: 'SC-01' }, signal: undefined }],
+      [path, { params: { by_task: true, category: 'ASSEMBLY', schedule_product_id: 'product' }, signal: undefined }],
     ])
     const changes = ['one', 'two'].map((employee_id, index) => ({
       employee_id, etag: '"' + employee_id + '"', remove: [],

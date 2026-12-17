@@ -1,5 +1,20 @@
 import type { ProcessingMaterialPair } from './processingMaterial'
+import type { OutboundDocument } from './outboundDocument'
 import type { MaterialSelectionSnapshot } from './materialCatalog'
+import type { ScheduleItem } from './productionScheduling'
+
+export type ReceiptProduct = Pick<ScheduleItem, 'id' | 'schedule_id' | 'task_number' | 'line_number' | 'product' | 'planned_quantity' | 'unit_name'>
+export interface DirectReceiptChoice {
+  plan_category: ReceiptPayload['plan_category']
+  schedule_id: string
+  products: ReceiptProduct[]
+}
+export interface DirectReceiptTask {
+  id: string
+  task_number: string
+  order_number: string
+  choices: DirectReceiptChoice[]
+}
 
 export interface ReceiptAttributes {
   part_name: string; category: string; material: string; color: string; unit_name: string
@@ -10,6 +25,7 @@ export interface ReceiptAttributes {
 }
 export interface ReceiptPreviewLine extends ProcessingMaterialPair {
   unit?: string
+  parent_part_name?: string
   processing_not_enabled_reason?: string
   bom_line_id: string; component_key: string; usage: string; attributes: ReceiptAttributes; stage: string
   required: string; received: string; can_receive: string; input_remaining: string | null; input_supported: string | null
@@ -17,19 +33,25 @@ export interface ReceiptPreviewLine extends ProcessingMaterialPair {
 export interface ReceiptPreview {
   schedule_product_id: string; plan_category: 'METAL' | 'CUTTING' | 'SEWING'; etag: string; production_order: string
   product: string; order_quantity: string; actor: string; receipt_date: string; lines: ReceiptPreviewLine[]
-  excluded: string[]; zones: { id: string; warehouse: string; name: string }[]
+  excluded: string[]; zones: { id: string; warehouse_id?: string; warehouse: string; name: string }[]
 }
 export interface ReceiptPayload {
   request_id: string; schedule_product_id: string; plan_category: 'METAL' | 'CUTTING' | 'SEWING'; zone_id?: string
   receipt_date: string; remark: string; lines: { bom_line_id: string; quantity: string }[]
+  other_products?: ReceiptColorEntry[]
 }
+export type ReceiptColorEntry = Pick<ReceiptPayload, 'schedule_product_id' | 'remark' | 'lines' | 'zone_id'> & { etag: string }
 export interface SemiReceiptLine extends ProcessingMaterialPair {
+  receipt_id?: string; product?: string; product_color?: string
   id: string; bom_line_id?: string; quantity: string; unit: string; attributes: ReceiptAttributes; stage: string
   progress?: { required: string; received_before: string; received_after: string; input_quantity: string | null; input_unit: string }
   return_detail?: { raw_color?: string | null; spray_color?: string | null; dispatched_quantity?: string | null; shortage_quantity?: string | null; shortage_reason?: string | null }
 }
 
 export interface SemiReceiptRecord extends ProcessingMaterialPair {
+  outbound?: OutboundDocument
+  product_color?: string
+  batch_items?: SemiReceiptRecord[]
   quantity_totals?: { unit: string; quantity: string }[]
   lines?: SemiReceiptLine[]
   id: string; receipt_number: string; source: 'INTERNAL' | 'EXTERNAL'; source_display: string
@@ -68,7 +90,12 @@ export interface MetalReceiptLine extends Omit<ReceiptPreviewLine, 'input_remain
   component_identity: string; specification: string; metal_processing: MetalReceiptBasis
 }
 
-export interface MetalReceiptPreview extends Omit<ReceiptPreview, 'lines' | 'zones' | 'plan_category'> {
+export type MetalReceiptSource =
+  | { production_task_id: string; schedule_product_id?: never }
+  | { schedule_product_id: string; production_task_id?: never }
+
+export type MetalReceiptPreview = MetalReceiptSource & Omit<ReceiptPreview, 'schedule_product_id' | 'lines' | 'zones' | 'plan_category'> & {
+  order_quantity_display?: string
   plan_category: 'METAL'; order_number: string; schedule_number: string; product_number: string
   item_number: string; product_unit: string; product_color: string; lines: MetalReceiptLine[]
   zones: { id: string; warehouse: string; warehouse_id: string; name: string }[]
@@ -76,6 +103,7 @@ export interface MetalReceiptPreview extends Omit<ReceiptPreview, 'lines' | 'zon
 }
 
 // 旧金工页的数字输入会将本地待核对记录中的 quantity 保存为 number，重试须原样保留。
-export interface MetalReceiptPayload extends Omit<ReceiptPayload, 'lines'> {
+export type MetalReceiptPayload = MetalReceiptSource & Omit<ReceiptPayload, 'schedule_product_id' | 'lines' | 'plan_category' | 'other_products'> & {
+  plan_category: 'METAL'
   lines: { bom_line_id: string; quantity: string | number }[]
 }

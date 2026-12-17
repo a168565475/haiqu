@@ -267,6 +267,7 @@ class MaterialIssue(TimeStampedModel):
             ("view_all_materialissue", "可查看全部生产领料单"),
             ("submit_materialissue", "可提交生产领料申请"),
             ("review_materialissue", "可审核生产领料申请"),
+            ("direct_materialissue", "仓库直接发料"),
         ]
         constraints = [
             models.CheckConstraint(condition=Q(status__in=MaterialIssueStatus.values), name="mat_issue_status_valid"),

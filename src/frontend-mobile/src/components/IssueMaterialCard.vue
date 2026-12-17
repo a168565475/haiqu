@@ -4,13 +4,15 @@ import { Button as VanButton, Field as VanField, Icon as VanIcon } from 'vant'
 import type { FieldInstance } from 'vant'
 import type { MaterialIssueSourceKind, MaterialRequirement } from '@/types/materialIssue'
 import {
-  isRawIssuePipe, issueLineQuantityText, issueQuantityUnit, materialAttributes,
+  isRawIssuePipe, issueLineQuantityText, issueQuantityUnit, issueSetUsage, materialAttributes,
   materialCardIdentity, omittedQuantity, pipePlan,
 } from '@/utils/materialQuantities'
 
 const props = defineProps<{
   row: MaterialRequirement; quantity: string; error: string; disabled: boolean
-  direct: boolean; pipeInRoots: boolean; usesSets: boolean; skipped: boolean
+  direct: boolean; pipeInRoots: boolean; usesSets: boolean; skipped: boolean; taskWithSemi?: boolean
+  referenceColorId?: string
+  taskAssembly?: boolean
 }>()
 const emit = defineEmits<{
   'update:quantity': [value: string]; source: [value: MaterialIssueSourceKind]; skip: []; undo: []
@@ -28,6 +30,16 @@ watchPostEffect(() => {
   input.setAttribute('aria-invalid', String(Boolean(visibleError.value)))
   if (visibleError.value) input.setAttribute('aria-describedby', errorId)
   else input.removeAttribute('aria-describedby')
+})
+const manualQuantityHint = computed(() => {
+  if (!props.usesSets || props.row.section_code === 'PACKAGING' || issueSetUsage(props.row, props.referenceColorId) != null) return ''
+  if (props.taskAssembly) {
+    const options = props.row.product_color_options
+    if (options?.length === 1 && options[0]?.quantity_per_set) return '仅' + options[0].label + '款使用，请按实领数量填写。'
+    if (options?.some(option => option.quantity_per_set)) return '各款用量不一致，请按实领数量填写。'
+    return '没有统一的单套用量，请按实领数量填写。'
+  }
+  return props.taskWithSemi ? '这项请按实际领取数量填写。' : '缺少 BOM 单位用量，请手填本次申请数量。'
 })
 const identity = computed(() => materialCardIdentity(props.row))
 const unit = computed(() => issueQuantityUnit(props.row, props.pipeInRoots))
@@ -66,12 +78,12 @@ async function undo() {
       </div>
       <div class="available"><span>{{ direct ? '现在可直交' : '现在能领' }}</span><strong>{{ lineQuantity(direct ? row.direct_available_quantity : row.max_issue_quantity) }}</strong></div>
       <VanField ref="quantityField" class="request-field" :class="{ 'request-field--invalid': !!visibleError }" label="这次要领" :title="visibleError || undefined"
-        :aria-label="`${row.material_name}这次要领的数量，单位${unit}`" :model-value="quantity" type="text" :inputmode="pipeInRoots && isPipe ? 'numeric' : 'decimal'"
+        :aria-label="`${row.material_name}这次要领的数量，单位${unit}`" :model-value="quantity" type="text" enterkeyhint="next" :inputmode="pipeInRoots && isPipe ? 'numeric' : 'decimal'"
         placeholder="输入数量" :formatter="formatQuantity" :disabled="disabled" :error-message="visibleError" @update:model-value="edited = true; emit('update:quantity', $event)">
         <template #button><span class="request-unit">{{ unit }}</span></template>
         <template #error-message="{ message }"><span :id="errorId" role="alert">{{ message }}</span><button v-if="!disabled" type="button" class="text-action" @click="skip">这项先不领</button></template>
       </VanField>
-      <p v-if="usesSets && row.quantity_per_set == null" class="notice">缺少 BOM 单位用量，请手填本次申请数量。</p>
+      <p v-if="manualQuantityHint" class="notice">{{ manualQuantityHint }}</p>
       <p v-if="pipeHint && !pipeHint.error" class="notice pipe-hint">本次折合 {{ pipeHint.bars }} 根／{{ pipeHint.meters }} 米。</p>
       <p v-for="message in row.validation_errors" :key="message" class="configuration-error">{{ message }}</p>
       <details class="material-details">
@@ -80,7 +92,7 @@ async function undo() {
           <div><dt>总共需要</dt><dd>{{ lineQuantity(row.required_quantity) }}</dd></div>
           <div><dt>已经领了</dt><dd>{{ lineQuantity(row.internal_issued_quantity) }}</dd></div>
           <div><dt>待审核</dt><dd>{{ lineQuantity(row.pending_issue_quantity) }}</dd></div>
-          <div><dt>类别</dt><dd class="material-kind" :class="{ 'material-kind--semi': row.line_type === 'SEMI' }">{{ row.component_kind === 'CUT_PIECE' ? '裁片' : row.component_kind === 'SEWN_PART' ? '车缝部位' : row.line_type === 'SEMI' ? '半成品' : '原材料' }}</dd></div>
+          <div><dt>类别</dt><dd class="material-kind" :class="{ 'material-kind--semi': row.line_type === 'SEMI' }">{{ row.component_kind === 'CUT_PIECE' ? '裁片' : row.component_kind === 'SEWN_PART' ? '车缝部位' : row.line_type === 'SEMI' ? '半成品' : row.section_code === 'PACKAGING' ? '包材' : '原材料' }}</dd></div>
           <div v-if="row.material_number"><dt>物料编号</dt><dd>{{ row.material_number }}</dd></div>
           <div v-if="row.specification && row.specification !== identity.specification"><dt>原规格</dt><dd>{{ row.specification }}</dd></div>
           <div v-if="row.completed_craft"><dt>已完成工艺</dt><dd>{{ row.completed_craft }}</dd></div>

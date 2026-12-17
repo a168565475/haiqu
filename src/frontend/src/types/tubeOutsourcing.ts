@@ -1,6 +1,7 @@
 import type { OutsourcingQualityStatus } from './outsourcingQuality'
 import type { ProcessingMaterialPair } from './processingMaterial'
 import type { MaterialSelectionSnapshot } from './materialCatalog'
+import type { OutsourcingFactoryOption } from './outsourcing'
 
 export type TubeSourceKind = 'METAL' | 'PUBLIC_SEMI' | 'RAW_PIPE' | 'PUBLIC_CUTTING' | 'SEWING' | 'CUTTING' | 'PUBLIC_PIECE' | 'PUBLIC_PART' | 'PROCESSOR'
 export type OutsourcingPriceUnit = 'PIECE' | 'SQUARE_METER'
@@ -35,7 +36,7 @@ export interface TubeProduct {
   image_url: string
 }
 export interface TubeTask { id: string; task_number: string; order_number: string; products: TubeProduct[] }
-export interface TubeFactory { id: string; name: string }
+export type TubeFactory = Pick<OutsourcingFactoryOption, 'id' | 'name' | 'remark'>
 export interface TubeZone {
   id: string; name: string; warehouse_id: string; warehouse_name: string
   warehouse_type: 'MATERIAL' | 'SEMI_FINISHED'
@@ -146,6 +147,8 @@ export interface TubeReportOperation {
   quantity: string
 }
 export interface TubeDetailLine extends CuttingAttributes, ProcessingMaterialPair {
+  parent_name?: string
+  fabric_plan_part_key?: string | null
   powder_stock_key?: string | null
   powder_specification?: string
   expected_return_date?: string
@@ -205,6 +208,9 @@ export interface TubeOrderDetail extends TubeOrderResult {
   }>
   screen_print_pieces?: boolean
   internal_sewing_parts?: Array<ProcessingMaterialPair & {
+    pieces?: SewingPlanPiece[]
+    planned_amount?: string | null
+    fabric_plan_part_key?: string | null; factory_id?: string
     component_identity: string; part_name: string; specification: string; unit: string
     expected_return_date?: string
     bom_quantity: string; quantity: number; unit_price: string; factory_name: string
@@ -260,6 +266,9 @@ export interface TubePendingAction {
 }
 
 export interface TubePlanSummary {
+  planned_amount?: string | null
+  bom_quantities?: Array<{ unit: string; quantity: string }>
+  dispatch_required?: boolean
   receivable_quantity?: string
   received_amount?: string | null
   has_unknown_receipt_amount?: boolean
@@ -270,7 +279,7 @@ export interface TubePlanSummary {
   received_quantity: string
   dispatch_progress: number | string | null
   input_totals?: Array<{ unit: string; dispatched_quantity: string }>
-  receipt_progress: number | string
+  receipt_progress: number | string | null
 }
 export interface TubePlanDispatchBatch {
   inputs?: Array<{ component_identity: string; quantity: string; print_order_line_id?: string }>
@@ -318,6 +327,7 @@ export interface TubePieceTarget extends ProcessingMaterialPair {
   part_name: string; specification: string; unit: string; pieces_per_part: number
   target_quantity: string; dispatched_quantity: string; factory_id: string; factory_name: string
 }
+export type SewingPlanPiece = Omit<TubePieceTarget, 'dispatched_quantity'> & { dispatched_quantity: string | null }
 export type TubePlanPendingAction = { order_id: string; etag: string } & (
   { kind: 'DISPATCH'; payload: TubePlanDispatchInput } | { kind: 'RECEIPT'; payload: TubePlanReceiptInput }
   | { kind: 'CORRECTION'; payload: TubePlanRecordCorrectionInput; request_conflict?: boolean }

@@ -9,8 +9,10 @@ from django.db.models import F, Q, Sum
 from rest_framework.exceptions import ValidationError
 
 from apps.boms.component_parts import required_component_quantity
+from apps.boms.material_attributes import bom_attribute_fields
 from apps.boms.material_flow_calculations import MaterialFlowValueError, decimal_quantity
 from apps.boms.models import Bom, BomStatus
+from apps.core.api.exceptions import _first_message
 from apps.procurement.models import PurchaseQuantityParseStatus
 from apps.procurement.services import (
     _derived_quantity, _first_direct_quantity, _is_purchasable_bom_section, _parsed_decimal, _source_quantity,
@@ -49,7 +51,10 @@ SECTION_TITLE_CODES = {
 
 def inventory_source_quantity(line, bom):
     # 五金采购换成KG后，生产领料仍按BOM实际个片需求；不能复用采购计价重量。
-    if line.section.section_type == "ACCESSORY" and str((line.raw_values or {}).get("hardware_weight_mode", "")).upper() in {"AUTO", "MANUAL"}:
+    if line.section.section_type == "ACCESSORY" and (
+        line.section.title.strip() == "五金件"
+        or str((line.raw_values or {}).get("hardware_weight_mode", "")).upper() in {"AUTO", "MANUAL"}
+    ):
         quantity, field, text, status = _first_direct_quantity(line, ["budget_quantity", "total_consumption"])
         if not field:
             quantity, field, text, status = _derived_quantity(line, bom, "unit_consumption")
@@ -106,9 +111,18 @@ def _stable_requirement_id(task_id, raw_material_id, unit_id, line_type):
 
 def product_material_usage(product_line_id, requirement_ids, *, exclude_issue_id=None):
     """旧原料额度由整单共用，按单据所属产品还原已使用和待审数量。"""
+    used = defaultdict(Decimal)
+    for amounts in product_material_usage_parts(product_line_id, requirement_ids, exclude_issue_id=exclude_issue_id):
+        for key, value in amounts.items():
+            used[key] += value
+    return used
+
+
+def product_material_usage_parts(product_line_id, requirement_ids, *, exclude_issue_id=None):
+    """同一个旧原料需求可跨产品共用，按款分别计算净领用、外发和待审核。"""
     from apps.outsourcing.models import OutsourcingDispatchLine, TubeOutsourcingMaterial
 
-    used = defaultdict(Decimal)
+    internal, external, pending = defaultdict(Decimal), defaultdict(Decimal), defaultdict(Decimal)
     issues = MaterialIssueLine.objects.filter(requirement_id__in=requirement_ids,
         issue__product_line_id=product_line_id, issue__status__in=["ISSUED", "PENDING_REVIEW"])
     if exclude_issue_id:
@@ -117,21 +131,22 @@ def product_material_usage(product_line_id, requirement_ids, *, exclude_issue_id
         issued=Sum(F("issued_quantity") - F("returned_issue_quantity"), filter=Q(issue__status="ISSUED"), default=0),
         pending=Sum("requested_quantity", filter=Q(issue__status="PENDING_REVIEW"), default=0),
     ):
-        used[row["requirement_id"]] += row["issued"] + row["pending"]
+        internal[row["requirement_id"]] += row["issued"]
+        pending[row["requirement_id"]] += row["pending"]
 
     dispatched = OutsourcingDispatchLine.objects.filter(requirement_id__in=requirement_ids,
         material_item__allocation__processing_item__order_product__bom__product_line_id=product_line_id)
     for row in dispatched.values("pk", "requirement_id", "issued_quantity").annotate(
         returned=Sum("raw_returns__quantity", default=0)
     ):
-        used[row["requirement_id"]] += row["issued_quantity"] - row["returned"]
+        external[row["requirement_id"]] += row["issued_quantity"] - row["returned"]
 
     materials = TubeOutsourcingMaterial.objects.filter(requirement_id__in=requirement_ids,
         order__product_line_id=product_line_id, order__is_plan=False,
         order__status__in=["PENDING_DISPATCH", "PROCESSING", "COMPLETED"])
     for row in materials.values("requirement_id").annotate(total=Sum("quantity")):
-        used[row["requirement_id"]] += row["total"]
-    return used
+        external[row["requirement_id"]] += row["total"]
+    return internal, external, pending
 
 
 def _bom_line_section_code(bom_line, source_key=""):
@@ -145,6 +160,15 @@ def _bom_line_section_code(bom_line, source_key=""):
     return None
 
 
+def excluded_material(line, detail):
+    """该行未生成领料候选。保留原因供车间核对，其他已解析的材料可以独立申请。"""
+    name = line.part_name or line.material or line.raw_material
+    description = " ".join(filter(None, [name, line.specification]))
+    reason = _first_message(detail.get("detail", detail) if isinstance(detail, dict) else detail)
+    return {"excluded_from_issue": True, "bom_line_id": str(line.pk),
+            "detail": f"{line.section.title}第{line.line_number}行 {description}，{reason}"}
+
+
 def _blocker(code, detail, *, product_line=None, bom=None, bom_line=None, section_code=None):
     return {
         "code": code,
@@ -153,6 +177,9 @@ def _blocker(code, detail, *, product_line=None, bom=None, bom_line=None, sectio
         "bom_id": str(bom.pk) if bom else None,
         "bom_line_id": str(bom_line.pk) if bom_line else None,
         "section_code": section_code,
+        **(excluded_material(bom_line, detail) if bom_line and code in {
+            "MATERIAL_IDENTITY_UNRESOLVED", "REQUIREMENT_UNRESOLVED", "UNIT_MISMATCH", "SECTION_UNRESOLVED",
+        } else {}),
     }
 
 
@@ -245,7 +272,7 @@ def build_requirement_specs(production_task_id, *, lock_material_identities=Fals
                     elif source_key:
                         detail = "BOM 行关联的原料不存在、已归档或不是材料类型。"
                     else:
-                        detail = f"BOM 行“{line.part_name or line.material}”缺少稳定原料 ID。"
+                        detail = "尚未关联库存原料。"
                     blockers.append(
                         _blocker(
                             "MATERIAL_IDENTITY_UNRESOLVED",
@@ -300,6 +327,7 @@ def build_requirement_specs(production_task_id, *, lock_material_identities=Fals
         issued_materials_by_bom_line[bom_line_id].add(raw_material_id)
 
     grouped = defaultdict(list)
+    missing_usage = set()
     for item in contributions:
         material = material_map.get(str(item["raw_material_id"]))
         if material is None:
@@ -327,11 +355,12 @@ def build_requirement_specs(production_task_id, *, lock_material_identities=Fals
                 )
             )
             continue
-        if item["parse_status"] != PurchaseQuantityParseStatus.READY or item["quantity"] is None:
+        if item["parse_status"] != PurchaseQuantityParseStatus.READY or item["quantity"] is None or item["quantity"] <= 0:
+            missing_usage.add((item["bom_line"].pk, material.pk, material.unit_id))
             blockers.append(
                 _blocker(
                     "REQUIREMENT_UNRESOLVED",
-                    f"BOM 行“{item['bom_line'].part_name or item['bom_line'].material}”的用量无法解析。",
+                    "缺少用量。" if item["parse_status"] == PurchaseQuantityParseStatus.MISSING else "用量无效。",
                     product_line=item["product_line"],
                     bom=item["bom"],
                     bom_line=item["bom_line"],
@@ -411,12 +440,13 @@ def build_requirement_specs(production_task_id, *, lock_material_identities=Fals
     if lock_material_identities:
         stale_issued_query = stale_issued_query.select_for_update().order_by("pk")
     for requirement in stale_issued_query:
-        product_line_ids = list(
-            requirement.contributions.filter(is_current=True)
-            .values_list("product_line_id", flat=True)
-            .distinct()
+        # 原行仍绑定同一库存材料和单位，仅缺用量时，前面已排除该行，不能再误报整款换料。
+        previous = list(requirement.contributions.filter(is_current=True).values_list("product_line_id", "bom_line_id"))
+        removed = dict.fromkeys(
+            product_id for product_id, line_id in previous or [(None, None)]
+            if (line_id, requirement.raw_material_id, requirement.unit_id) not in missing_usage
         )
-        for product_line_id in product_line_ids or [None]:
+        for product_line_id in removed:
             blockers.append(
                 {
                     "code": "REQUIREMENT_REMOVED_AFTER_ISSUE",
@@ -431,8 +461,42 @@ def build_requirement_specs(production_task_id, *, lock_material_identities=Fals
     return task, specs, blockers, revision_hash
 
 
+def issue_raw_sources(issue, selected_ids, specs, blockers, order_revision):
+    """领料只复核所选产品的实际用料。管材和目录材料还会逐行核对各自的快照。"""
+    errors = [row for row in blockers if row["code"] != "PIPE_SERVICE_REQUIRED" and not row.get("excluded_from_issue")]
+    selected_ids = set(selected_ids)
+    if issue.source_revision_hash == order_revision:
+        # 旧单没有逐项版本。即使整单时间未变，原申请引用的明细失效也不能放行。
+        excluded = {row["bom_line_id"]: row for row in blockers if row.get("excluded_from_issue")}
+        if excluded:
+            used = RequirementContribution.objects.filter(
+                requirement_id__in=selected_ids, product_line_id=issue.product_line_id,
+                source_revision_hash=order_revision, bom_line_id__in=excluded,
+            ).values_list("bom_line_id", flat=True)
+            errors.extend(excluded[str(pk)] for pk in used)
+        return errors, order_revision
+    sources = {}
+    for spec in specs:
+        if spec["id"] not in selected_ids:
+            continue
+        for item in spec["contributions"]:
+            if item["product_line"].pk != issue.product_line_id:
+                continue
+            line = item["bom_line"]
+            sources[str(line.pk)] = {
+                "requirement": str(spec["id"]), "section": spec["section_code"],
+                "bom": str(item["bom"].pk), "component": str(line.component_identity),
+                "order_quantity": str(item["product_line"].quantity), "quantity": str(item["quantity"]),
+                "source": [item["source_key"], item["source_field"], item["source_text"], item["source_unit"]],
+                "usage": line.unit_consumption, "purchase_required": line.purchase_required,
+                "attributes": {field["key"]: field["value"] for field in bom_attribute_fields(line)},
+            }
+    payload = [str(issue.product_line_id), sorted(map(str, selected_ids)), sources]
+    return errors, hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
 @transaction.atomic
-def sync_order_requirements(production_task_id, *, allow_excess_issue=False):
+def sync_order_requirements(production_task_id, *, allow_excess_issue=False, issue=None, selected_ids=()):
     ProductionTask.objects.select_for_update().get(pk=production_task_id)
     task, specs, blockers, revision_hash = build_requirement_specs(
         production_task_id,
@@ -516,4 +580,6 @@ def sync_order_requirements(production_task_id, *, allow_excess_issue=False):
         already_issued = requirement.internal_issued_quantity + requirement.outsourcing_issued_quantity
         if already_issued <= 0:
             requirement.contributions.filter(is_current=True).update(is_current=False)
+    if issue is not None:
+        blockers, revision_hash = issue_raw_sources(issue, selected_ids, specs, blockers, revision_hash)
     return task, requirements, blockers, revision_hash

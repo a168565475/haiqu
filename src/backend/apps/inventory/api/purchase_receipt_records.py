@@ -3,7 +3,7 @@ from drf_spectacular.utils import PolymorphicProxySerializer
 
 from apps.procurement.api.read_details import ReadInboundSerializer
 
-from ..models import LEGACY_PACKAGING_RECEIPT_NAME, PURCHASE_INBOUND_SECTION_NAMES
+from ..models import LEGACY_PACKAGING_RECEIPT_NAME, PURCHASE_INBOUND_SECTION_NAMES, purchase_receipt_section_key
 from ..purchase_receipt_records import RECEIPT_SOURCES, RECEIPT_STATUSES, UNASSIGNED_SECTION
 from .serializers import ProcurementInboundProductSerializer
 
@@ -45,7 +45,7 @@ class PurchaseReceiptRecordSerializer(serializers.Serializer):
     def get_material_section_display(self, record) -> str:
         if record['has_legacy_packaging']:
             return LEGACY_PACKAGING_RECEIPT_NAME
-        return PURCHASE_INBOUND_SECTION_NAMES.get(record['material_section'], '未登记')
+        return PURCHASE_INBOUND_SECTION_NAMES.get(purchase_receipt_section_key(record['material_section']), '未登记')
 
 
 class PurchaseReceiptSectionSerializer(serializers.Serializer):

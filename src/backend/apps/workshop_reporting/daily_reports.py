@@ -1,4 +1,7 @@
 """Read-only daily workshop summaries, with each source scoped independently."""
+from collections import defaultdict
+from datetime import timedelta
+
 from django.db.models import Case, CharField, Exists, F, Max, OuterRef, Q, Sum, When
 from django.db.models.functions import Cast, Coalesce
 
@@ -7,6 +10,7 @@ from apps.access_control.resource_scopes import has_legacy_permission, resource_
 from apps.access_control.role_policy import filter_task_scope
 from apps.boms.material_flow_calculations import MaterialFlowValueError, pipe_plan_for_line
 from apps.boms.models import BomLine, BomStatus
+from apps.core.task_products import product_breakdown
 from apps.inventory.models import FinishedGoodsReceipt, FinishedGoodsReceiptSource, FinishedGoodsReceiptStatus
 from apps.inventory.receipt_permissions import receipt_record_workshops
 from apps.inventory.selectors import scoped_finished_receipts, scoped_inventory_records
@@ -16,8 +20,9 @@ from apps.production_scheduling.models import ProductionScheduleProduct, Product
 from apps.production_scheduling.selectors import schedule_items_for_category
 from apps.production_tasks.material_tracking import latest_boms
 from apps.production_tasks.selectors import legacy_accessible_production_tasks
+from apps.production_tasks.models import ProductionTaskProduct
 
-from .models import WorkReportLine
+from .models import WageSchemeLine, WorkReportLine, task_wage_columns_available
 from .selectors import work_report_selection_sources, work_report_task_products, work_reports_in_plan_category
 
 
@@ -101,6 +106,59 @@ def metal_rows(request, day, task_number):
     return sorted(rows.values(), key=lambda row: (row["task_number"], row["product_name"], row["part_name"], row["id"]))
 
 
+def reported_metal_rows(request, day, task_number):
+    from apps.inventory.tube_processing_services import metal_reported_outputs
+
+    reports, crafts = category_sources(request, "METAL", task_number)
+    allowed = schedule_items_for_category(request, "METAL").filter(
+        pk__in=crafts.order_by().values("schedule_product_id")).order_by().values("product_line_id")
+    report_ids, prior_ids = defaultdict(list), defaultdict(list)
+    for task_id, report_id, production_day in reports.filter(production_date__lte=day).values_list(
+            "product_line__production_task_id", "pk", "production_date"):
+        report_ids[task_id].append(report_id)
+        if production_day < day:
+            prior_ids[task_id].append(report_id)
+    products, rows = defaultdict(dict), {}
+    bom_ids = latest_boms(allowed).values("pk")
+    planned = BomLine.objects.filter(
+        section__bom_id__in=bom_ids, section__bom__status=BomStatus.VERIFIED,
+        section__bom__order_quantity=F("section__bom__product_line__quantity"), cutting_length_mm__isnull=False,
+    ).select_related("section__bom__product_line__production_task").order_by("section__bom_id", "section_id", "line_number")
+    for line in planned:
+        product = line.section.bom.product_line
+        try:
+            demand = pipe_plan_for_line(line)["demand_pieces"]
+        except MaterialFlowValueError:
+            demand = None
+        rows[product.pk, str(line.component_identity)] = pipe_row(
+            product, line.component_identity, line.part_name, line.specification, line.cutting_length_mm, demand,
+        )
+        raw = line.raw_values
+        dimensions = tuple(str(raw.get(name) or raw.get(legacy) or "").strip()
+                           for name, legacy in (("tube_shape", "E"), ("tube_diameter", "F"), ("tube_thickness", "G")))
+        # 金工还没有喷塑。成品配色不决定管件，管型、壁厚、硬度和切长仍须一致。
+        rows[product.pk, str(line.component_identity)].update(
+            _product=product, _pipe=(line.part_name, line.category, line.material, line.hardness, dimensions,
+                                    line.specification, line.cutting_length_mm),
+        )
+        products[product.production_task_id][product.pk] = product
+    current, previous = {}, {}
+    for task_id, members in products.items():
+        if not report_ids[task_id]:
+            continue
+        ordered = sorted(members.values(), key=lambda product: (product.line_number, product.pk))
+        totals = metal_reported_outputs(ordered, day, report_ids[task_id])
+        current.update(totals)
+        previous.update(totals if len(prior_ids[task_id]) == len(report_ids[task_id])
+                        else metal_reported_outputs(ordered, day - timedelta(days=1), prior_ids[task_id]))
+    for key, row in rows.items():
+        cumulative = current.get(key, 0)
+        demand = row["order_quantity"]
+        row.update(today=max(0, cumulative - previous.get(key, 0)), cumulative=cumulative,
+                   remaining=max(0, int(demand) - cumulative) if demand is not None else None)
+    return sorted(rows.values(), key=lambda row: (row["task_number"], row["product_name"], row["part_name"], row["id"]))
+
+
 def category_sources(request, category, task_number):
     reports, crafts = work_report_selection_sources(request)
     reports = work_reports_in_plan_category(reports, category).filter(
@@ -115,9 +173,14 @@ def category_sources(request, category, task_number):
     return reports, crafts
 
 
-def sewing_detail_rows(request, day, task_number):
+def sewing_detail_rows(request, day, task_number, *, by_task=False):
     reports, _ = category_sources(request, "SEWING", task_number)
-    return WorkReportLine.objects.filter(report__in=reports.filter(production_date=day).order_by()).order_by().annotate(
+    scope = []
+    if by_task:
+        scope = ["report__product_line__production_task_id", "report__workshop_id"]
+        if task_wage_columns_available():
+            scope.extend(("report__scheme__task_column__group_id", "scheme_line__task_column__number"))
+    rows = WorkReportLine.objects.filter(report__in=reports.filter(production_date=day).order_by()).order_by().annotate(
         task_number=F("report__product_line__production_task__task_number"),
         product_name=F("report__product_line__product_name_snapshot"),
         color=F("report__product_line__color_name_snapshot"), unit=F("unit_name_snapshot"),
@@ -125,11 +188,43 @@ def sewing_detail_rows(request, day, task_number):
         unlinked_employee_name=Case(When(employee_key__isnull=True, then=F("employee_name_snapshot")), default=None),
     ).values(
         "report__product_line_id", "task_number", "product_name", "color", "employee_key", "unlinked_employee_name",
-        "work_item__operation_id", "unit",
+        "work_item__operation_id", "unit", *scope,
     ).annotate(
         id=Max(Cast("pk", CharField())), employee=Max("employee_name_snapshot"),
         operation=Max("operation_name_snapshot"), today=Sum("quantity"),
     ).order_by("task_number", "report__product_line_id", "employee", "operation", "unit", "id")
+    return sewing_task_details(list(rows)) if by_task else rows
+
+
+def sewing_task_details(rows):
+    """同一员工的当日工序量只加一次。整单工价的适用款色按报工当时的工价行查，不能把实报量拆给各色。"""
+    group_key, line_key = "report__scheme__task_column__group_id", "scheme_line__task_column__number"
+    groups = {r[group_key] for r in rows if r.get(group_key)}
+    members = defaultdict(set)
+    ids = {r["report__product_line_id"] for r in rows}
+    if groups:
+        lines = WageSchemeLine.objects.filter(scheme__task_column__group_id__in=groups, status="ACTIVE")
+        for task, workshop, group, number, product in lines.order_by().values_list(
+            "scheme__product_line__production_task_id", "scheme__workshop_id", "scheme__task_column__group_id",
+            "task_column__number", "scheme__product_line_id",
+        ):
+            members[task, workshop, group, number].add(product)
+    grouped, covered = {}, defaultdict(set)
+    for row in rows:
+        task, workshop = row["report__product_line__production_task_id"], row["report__workshop_id"]
+        key = (task, workshop, row["employee_key"], row["unlinked_employee_name"], row["work_item__operation_id"], row["unit"])
+        if key not in grouped:
+            grouped[key] = dict(row, today=0)
+        grouped[key]["today"] += row["today"]
+        scope = members.get((task, workshop, row.get(group_key), row.get(line_key)))
+        covered[key].update(scope or [row["report__product_line_id"]])
+        ids.update(covered[key])
+    products = ProductionTaskProduct.objects.select_related("unit").in_bulk(ids)
+    for key, row in grouped.items():
+        details = product_breakdown((products[pk], products[pk].quantity, products[pk].unit_name) for pk in covered[key])
+        row.update(products=details, product_name=" / ".join(dict.fromkeys(p["name"] for p in details)),
+                   color=details[0]["color"])
+    return sorted(grouped.values(), key=lambda r: (r["task_number"], r["employee"], r["operation"], r["unit"], r["id"]))
 
 
 def category_orders(request, category, day, task_number):
@@ -140,10 +235,33 @@ def category_orders(request, category, day, task_number):
 
 
 def order_values(products):
-    return products.values(
-        "id", task_number=F("production_task__task_number"), product_name=F("product_name_snapshot"),
-        color=F("color_name_snapshot"), order_quantity=F("quantity"), order_unit=F("unit__unit_name"),
-    )
+    return [{
+        "id": product.pk, "task_number": product.production_task.task_number,
+        "product_name": product.product_name_snapshot, "color": product.color_name_snapshot,
+        "order_quantity": product.quantity, "order_unit": product.unit.unit_name if product.unit_id else "",
+        "_product": product,
+    } for product in products.prefetch_related(None).select_related("unit", "production_task")]
+
+
+def task_daily_rows(rows):
+    groups = defaultdict(list)
+    for row in rows:
+        product = row["_product"]
+        groups[product.production_task_id, row.get("_pipe"), product.unit_id if "order_unit" in row else None].append(row)
+    for members in groups.values():
+        first = members[0]
+        details = product_breakdown((r["_product"], r["order_quantity"], r.get("order_unit") or r.get("unit", ""))
+                                    for r in members)
+        summary = {**first, "products": details, "color": details[0]["color"],
+                   "product_name": " / ".join(dict.fromkeys(item["name"] for item in details))}
+        for field in ("order_quantity", "today", "cumulative", "remaining"):
+            # 未授权查看入库量时不借汇总泄露部分款式的数字。
+            if any(field not in row for row in members):
+                summary.pop(field, None)
+            else:
+                values = [row[field] for row in members]
+                summary[field] = None if None in values else sum(values)
+        yield summary
 
 
 def sewing_order_rows(request, day, task_number):

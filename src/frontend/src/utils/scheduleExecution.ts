@@ -100,6 +100,9 @@ export function groupScheduleOutsourcingOrders(records: ScheduleOutsourcingRecor
       planned_quantity: planned.quantity, quantity_unit: planned.unit,
       dispatched_quantity: dispatched.quantity, dispatched_unit: dispatched.unit,
       received_quantity: received.quantity, received_unit: received.unit,
+      ...(rows.some(row => row.transferred_quantity != null) ? {
+        transferred_quantity: received.quantity === null ? null : sumDecimals(rows.map(row => row.transferred_quantity ?? null)),
+      } : {}),
       shortage_quantity: shortage.quantity, shortage_unit: shortage.unit,
       unit_price: priceUnknown || multiplePrices ? null : first.unit_price,
       price_unit: priceUnknown ? '按明细计价' : priceUnits.length > 1 ? '多种单位' : priceUnits[0]!,

@@ -3,28 +3,42 @@ import uuid
 from datetime import timedelta
 from decimal import Decimal
 
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 from unittest.mock import patch
 
 from apps.audit.models import AuditLog
-from apps.boms.models import BomLine, BomSection
+from apps.boms.models import Bom, BomLine, BomSection
 from apps.inventory.models import PublicStockMovement, PublicStockBalance, MaterialStockMovement
 from apps.inventory.public_stock_identity import build_semi_finished_identity
 from apps.inventory.public_stock_services import credit_public_stock
 from apps.inventory.stock_services import credit_material_stock
 from apps.inventory.tests import test_sewing_processing_services as sewing_fixture
 from apps.products.models import RawMaterialInformation
+from apps.production_tasks.models import ProductionTaskProduct
 from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.reference_data.models import ProductionUnit, ProductCategory
 from apps.workshop_config.models import Craft
 from apps.workshop_reporting.models import WorkReportLine
 from ..models import (OutsourcingFactoryCraft, OutsourcingOrder, OutsourcingOrderProduct,
     OutsourcingProcessingItem, TubeOutsourcingOrder, TubeOutsourcingReceipt, TubeOutsourcingReceiptLine)
+from ..tube_selectors import product_color_display
 
 
 BASE = '/api/v1/tube-outsourcing-orders/'
+
+
+class ProductColorDisplayTests(SimpleTestCase):
+    def test_only_an_entire_embedded_code_suppresses_the_separate_code(self):
+        for name, code, expected in [
+            ('Blue', 'B', 'Blue（B）'), ('Blue（B）', 'B', 'Blue（B）'),
+            ('蓝色534C', '534C', '蓝色534C'), ('16-0726TCX', '0726TCX', '16-0726TCX（0726TCX）'),
+        ]:
+            with self.subTest(name=name, code=code):
+                line = ProductionTaskProduct(color_name_snapshot=name, color_code_snapshot=code)
+                line.latest_option_boms = []
+                self.assertEqual(product_color_display(line), expected)
 
 
 class CuttingTubeFixture(sewing_fixture.SewingProcessingFixture):
@@ -137,6 +151,47 @@ class CuttingTubeOrdersTests(CuttingTubeFixture, TestCase):
             self.assertEqual(self.act(order, 'dispatch').data['data']['status'], 'PROCESSING')
         self.assertFalse(PublicStockMovement.objects.filter(source_id=orders[0]['id'], direction='OUT').exists())
         self.assertTrue(PublicStockMovement.objects.filter(source_id=orders[1]['id'], direction='OUT').exists())
+
+    def test_cutting_options_show_task_line_and_current_finished_product_color(self):
+        self.product_line.line_number = 4
+        self.product_line.color_name_snapshot = ''
+        self.product_line.customer_color_snapshot = '订单原色'
+        self.product_line.color_code_snapshot = ''
+        self.product_line.save(update_fields=['line_number', 'color_name_snapshot',
+            'customer_color_snapshot', 'color_code_snapshot'])
+
+        def option_color():
+            response = self.client.get(BASE + 'options/', {'category': 'cutting'})
+            self.assertEqual(response.status_code, 200, response.data)
+            product = response.data['data']['tasks'][0]['products'][0]
+            self.assertEqual(product['line_number'], 4)
+            self.assertEqual(product['id'], str(self.product_line.pk))
+            return product['product_color_display']
+
+        current = Bom.objects.filter(pk=self.bom.pk)
+        for name, code, expected in [
+            ('潘通色号7716C湖蓝', '', '湖蓝（7716C）'),
+            ('潘通色号16-0726TCX卡其', '', '卡其（16-0726TCX）'),
+            ('藏青', '534C', '藏青（534C）'), ('潘通色号5753C', '', '5753C'), ('', '293C', '293C'),
+            ('橘红拼白', '', '橘红拼白'), ('', '', '订单原色'),
+        ]:
+            with self.subTest(name=name, code=code):
+                current.update(status='VERIFIED', product_color_name_snapshot=name, product_color_code_snapshot=code)
+                self.assertEqual(option_color(), expected)
+
+        current.update(product_color_name_snapshot='旧成品色')
+        new_bom = Bom.objects.create(bom_number='TEST-CUTTING-COLOR-V2',
+            version_number=self.bom.version_number + 1, creation_method='BLANK', production_task=self.task,
+            product_line=self.product_line, order_quantity=self.product_line.quantity,
+            product_color_name_snapshot='草稿色', created_by_employee=self.employee,
+            updated_by_employee=self.employee)
+        self.assertEqual(option_color(), '订单原色')
+        self.product_line.customer_color_snapshot = ''
+        self.product_line.save(update_fields=['customer_color_snapshot'])
+        self.assertEqual(option_color(), '')
+        new_bom.archived_at = timezone.now()
+        new_bom.save(update_fields=['archived_at'])
+        self.assertEqual(option_color(), '旧成品色')
 
     def test_options_filter_crafts_and_require_explicit_cutting_craft(self):
         response = self.client.get(BASE + 'options/', {'category': 'cutting'})

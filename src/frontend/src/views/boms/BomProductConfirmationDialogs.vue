@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import InquiryProductDialog from '@/components/inquiries/InquiryProductDialog.vue'
 import type { InquiryItem } from '@/types/inquiry'
-import type { BomDetail } from '@/types/bom'
+import type { BomDetail, BomProductColorOption } from '@/types/bom'
 
 const props = defineProps<{
   bom: BomDetail
@@ -9,6 +9,7 @@ const props = defineProps<{
   productConfirmItem: InquiryItem
   productConfirmLoading: boolean
   productConfirmError: string
+  colors: BomProductColorOption[]
   formatNumber: (value: string | number | null | undefined) => string
 }>()
 
@@ -30,7 +31,7 @@ const emit = defineEmits<{
     :reviewed="props.bom.product_information_confirmed"
     :categories="[]"
     :units="[]"
-    :colors="[]"
+    :colors="props.colors"
     :currencies="[]"
     :can-upload="false"
     :busy="props.productConfirmLoading"

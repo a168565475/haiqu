@@ -9,7 +9,8 @@ import { materialAttributeFields, materialSpecificationValue } from '@/utils/mat
 import { formatTime, purchaseQuantityText, quantityValue } from '@/views/procurement/purchaseOrderDetailDisplay'
 import { isHardwareWeightLine, isKilogramUnit } from '@/views/procurement/purchaseWeight'
 
-const props = defineProps<{ purchaseOrderId: string; materialSection?: string; hideMaterialSection?: boolean; refreshKey?: number; inbounds?: PurchaseReadInbound[]; colors?: Record<string, string>; embedded?: boolean; expandSingle?: boolean; showPipeRoots?: boolean; receiptReference?: { label: string; number?: string; purchaseOrderNumber: string } }>()
+const props = defineProps<{ purchaseOrderId?: string; materialSection?: string; hideMaterialSection?: boolean; refreshKey?: number; inbounds?: PurchaseReadInbound[]; colors?: Record<string, string>; embedded?: boolean; expandSingle?: boolean; showPipeRoots?: boolean; receiptReference?: { label: string; number?: string; purchaseOrderNumber: string } }>()
+const emit = defineEmits<{ refresh: [] }>()
 const accordionName = useId()
 const auth = useAuthStore()
 const records = ref<PurchaseReadInbound[]>([])
@@ -59,7 +60,10 @@ function attributes(line: PurchaseReadInboundLine) {
   if (color && !fields.some(field => field.key === 'color')) fields.push({ key: 'color', label: '颜色', value: color })
   return fields
 }
-function sortRecords(inbounds: PurchaseReadInbound[]) { return [...inbounds].sort((a, b) => b.created_at.localeCompare(a.created_at)) }
+function sortRecords(inbounds: PurchaseReadInbound[]) {
+  return inbounds.map(record => record.material_lines ? { ...record, lines: record.material_lines } : record)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+}
 async function load() {
   const version = ++requestVersion
   records.value = []
@@ -67,8 +71,9 @@ async function load() {
   loadedColors.value = {}
   errorMessage.value = ''
   loading.value = false
-  if (!canRead.value || !props.purchaseOrderId) return
+  if (!canRead.value) return
   if (props.inbounds !== undefined) { records.value = sortRecords(props.inbounds); return }
+  if (!props.purchaseOrderId) return
   loading.value = true
   try {
     const result = await fetchPurchaseOrderReadDetail(props.purchaseOrderId, { receiving: true, materialSection: props.materialSection })
@@ -94,7 +99,7 @@ onBeforeUnmount(() => { disposed = true; requestVersion++ })
   <section class="inbound-history" :class="{ 'inbound-history--embedded': embedded }" aria-label="入库记录" :aria-busy="loading">
     <header v-if="!embedded" class="history-heading">
       <div><h2>入库批次记录</h2><span v-if="!loading && !errorMessage && canRead">共 {{ records.length }} 批</span></div>
-      <ElButton :icon="Refresh" :loading="loading" :disabled="!canRead" @click="load">刷新记录</ElButton>
+      <ElButton :icon="Refresh" :loading="loading" :disabled="!canRead" @click="props.purchaseOrderId ? load() : emit('refresh')">刷新记录</ElButton>
     </header>
     <div v-if="!canRead" class="history-state" role="status">当前账号无权查看入库记录。</div>
     <div v-else-if="errorMessage" class="history-state history-error" role="alert">{{ errorMessage }}<ElButton link @click="load">重新加载</ElButton></div>
@@ -114,7 +119,7 @@ onBeforeUnmount(() => { disposed = true; requestVersion++ })
           <strong v-else>{{ record.inbound_number }}</strong>
           <span v-if="!hideMaterialSection" class="summary-text" data-testid="inbound-material-section">材料分区 {{ record.material_section_display || '未登记' }}</span>
           <span class="summary-text">到货日期 {{ formatTime(record.inbound_date, true) }}</span>
-          <span class="summary-text">{{ record.lines.length }} 项材料</span>
+          <span class="summary-text">{{ record.material_count ?? record.lines.length }} 项材料</span>
           <span class="summary-text">收货人 {{ record.received_by_name || '—' }}</span>
           <ElTag :type="record.status_display === '全部退货' ? 'danger' : record.status === 'CONFIRMED' ? 'success' : 'warning'">{{ record.status_display }}</ElTag>
           <span class="record-metadata">
@@ -136,9 +141,9 @@ onBeforeUnmount(() => { disposed = true; requestVersion++ })
                   <td class="material-name" :title="line.part_name_snapshot">{{ line.part_name_snapshot || '—' }}</td>
                   <td class="specification-cell"><ElTooltip placement="top" :show-after="80" :visible="hoveredRowId === line.id" :teleported="true"><template #content><div class="material-attribute-tooltip"><div v-for="field in attributes(line)" :key="field.key"><span>{{ field.label }}</span><strong>{{ field.value }}</strong></div></div></template><span tabindex="0" @focus="hoveredRowId = line.id" @blur="hoveredRowId = ''">{{ materialSpecificationValue(line) }}</span></ElTooltip></td>
                   <td :title="line.supplier_name_snapshot">{{ line.supplier_name_snapshot || '—' }}</td>
-                  <td class="numeric">{{ quantity(line, 'received') }}</td>
-                  <td class="numeric">{{ record.status === 'CONFIRMED' ? quantity(line, 'accepted') : '待质检' }}</td>
-                  <td class="numeric">{{ record.status === 'CONFIRMED' ? quantity(line, 'return') : '—' }}</td>
+                  <td class="numeric" :title="line.inbound_number ? `入库单号 ${line.inbound_number}` : undefined">{{ quantity(line, 'received') }}</td>
+                  <td class="numeric">{{ (line.inbound_status ?? record.status) === 'CONFIRMED' ? quantity(line, 'accepted') : '待质检' }}</td>
+                  <td class="numeric">{{ (line.inbound_status ?? record.status) === 'CONFIRMED' ? quantity(line, 'return') : '—' }}</td>
                   <td :title="[line.warehouse_name, line.zone_name, line.location_number].filter(Boolean).join(' / ')">{{ [line.warehouse_name, line.zone_name, line.location_number].filter(Boolean).join(' / ') || '—' }}</td>
                   <td :title="line.quality_remark">{{ line.quality_remark || '—' }}</td>
                 </tr>

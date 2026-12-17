@@ -1,4 +1,5 @@
 import { click, input, option, save, select, taskAttr, type GuideStep } from './warehouseSteps'
+import { internalReceiptTitle } from '@/utils/internalReceipt'
 
 type Workshop = 'METAL' | 'SEWING' | 'ASSEMBLY'
 interface TrainingContext {
@@ -40,7 +41,7 @@ export function desktopLessons({ workshop, taskNumber, lessonData: data, actors 
   const otherAssembly = assembly ? data.operations.filter(name => name !== operation) : []
   const staff = [actors['worker-a'].name, actors['worker-b'].name] as const
   const planMenu = (name: string, why: string, path: string): GuideStep[] => [
-    { ...click(`.plan-row-actions${taskAttr(taskNumber)}[data-ready="true"] button`, `找到任务单 ${taskNumber}，点这一行的「更多」。`,
+    { ...click(`.plan-row-actions${taskAttr(taskNumber)}[data-ready="true"] button`, `找到任务单 ${taskNumber}，点这一行的「选择」。`,
       '从任务单对应的产品行进入，接下来的操作才会记在这件产品上。'), role: 'director', path },
     click('.el-dropdown-menu__item:not(.is-disabled)', `点「${name}」。`, why, name),
   ]
@@ -54,7 +55,6 @@ export function desktopLessons({ workshop, taskNumber, lessonData: data, actors 
     const steps = planMenu('新建工价', '先定好每道工序的单价，报工时才能按完成量算工资。', page)
     if (metal) {
       steps.push(
-        click(openMetalPicker, '点「工价选择」，按管件给工序定价。', '同一件产品有多种管件，每种管件要做的工序可能不同。'),
         {
           ...click(`${metalPicker} .el-dialog__footer button`, '任选管件和工序。同一根管可选多道，也可以再点一次取消。选好后点「生成明细」。',
             '每个管件和工序的组合会生成一行，各填各的工价。', '生成明细'),
@@ -189,19 +189,20 @@ export function desktopLessons({ workshop, taskNumber, lessonData: data, actors 
 
   function receipt(cutting = false): Lesson {
     const page = cutting ? plans.CUTTING : plan
+    const title = assembly ? '成品入库' : internalReceiptTitle(cutting ? 'CUTTING' : workshop)
     const steps = cutting ? reportSteps(true) : []
     const prepareAt = steps.length
-    steps.push(...planMenu(assembly ? '成品入库' : '半成品入库',
+    steps.push(...planMenu(title,
       assembly ? '装配好的产品要交成品仓，从这里登记这次交货。' : '车间加工好的半成品要交仓，从这里登记这批交货。', page))
-    steps.push(input(assembly ? '.assembly-receipt-table input[aria-label="本次入库数量"]' : 'input[aria-label$="本次入库"]:not(:disabled)',
+    steps.push(input(assembly ? '.assembly-receipt-table input[aria-label$="本次入库数量"]:not(:disabled)' : 'input[aria-label$="本次入库"]:not(:disabled)',
       metal ? '看这一行的可入库数量，填写实际交仓的支数。练习可以先填 1 支。' : '这次交仓 2 个表内单位。先看可入数量，再填 2。',
       '按本次实际交仓数量填写，仓库收货时要和实物对数。'))
     if (metal) steps.push(click('.footer-bar button', '点「提交待入库」，打开数量核对窗口。', '发给仓库之前，再对一遍这批管件的交仓数量。', '提交待入库'))
     steps.push(save(assembly || metal ? '.el-dialog__footer button' : '.footer-bar button',
-      '核对日期和数量，提交这张入库申请。', '仓库收到申请后，才能按单核对实物并确认收到的货。', assembly ? '/assembly-finished-receipts/$' : '/semi-finished-receipts/$',
+      '核对日期和数量，提交这张入库申请。', '仓库收到申请后，才能按单核对实物并确认收到的货。', assembly ? '/assembly-finished-receipts/(?:batch/)?$' : '/semi-finished-receipts/$',
       assembly ? '提交' : metal ? '提交申请' : '提交待入库'))
     return { id: assembly ? 'finished' : cutting ? 'cutting-receipt' : 'semi', prepareAt,
-      title: assembly ? '成品入库' : cutting ? '裁剪半成品入库' : '半成品入库', path: page,
+      title, path: page,
       requires: cutting ? ['issue', 'cutting-wage'] : ['issue', 'report'], steps }
   }
 

@@ -8,7 +8,7 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Exists, Max, OuterRef, Sum
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, Sum
 from django.db.models.functions import Coalesce
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
@@ -24,15 +24,16 @@ from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.files.models import USABLE_FILE_SCAN_STATUSES
 from apps.production_scheduling.selectors import accessible_production_schedules
-from apps.production_scheduling.models import ProductionSchedule, ProductionScheduleProduct, ProductionScheduleProductCraft, ScheduleStatus
+from apps.production_scheduling.models import ProductionScheduleProduct, ProductionScheduleProductCraft, ScheduleStatus
 from apps.production_tasks.selectors import accessible_production_tasks, production_task_product_image
 from apps.workshop_config.models import Craft, Operation, PlanCategory, RecordStatus, Workshop
 from apps.workshop_config.selectors import active_employees
 
 from ..models import (
-    WageScheme, WageSchemeAction, WageSchemeEvent, WageSchemeLineStatus, WageSchemeStatus, WorkReport, WorkReportLine,
+    task_wage_columns_available, WageScheme, WageSchemeAction, WageSchemeEvent, WageSchemeLineStatus, WageSchemeStatus, WorkReport, WorkReportLine,
     WorkshopPlanExecution, WorkshopPlanStatus,
 )
+from ..task_wages import apply_wage_action, cutting_choices, save_task_wage, task_bom_options, task_wage_data, task_wage_products, task_report_requirements, task_report_progress
 from ..mobile_wage_options import mobile_wage_change_targets, mobile_wage_form, mobile_wage_target_data, mobile_wage_targets
 from ..selectors import (
     accessible_wage_schemes, accessible_work_reports, allowed_workshop_ids, search_wage_schemes, last_work_report_employees,
@@ -45,8 +46,8 @@ from ..selectors import (
 from ..schedule_progress import schedule_progress_statuses
 from ..schedule_stage_progress import schedule_stage_progress_statuses
 from ..services import (
-    approve_scheme, create_change_scheme, create_scheme, create_work_report, price_scheme_for, return_scheme, submit_scheme, update_scheme,
-    update_work_report, active_report_requirements, bom_options_for_product_line, wage_scheme_progress, withdraw_scheme,
+    approve_scheme, create_work_report, price_scheme_for, return_scheme, submit_scheme,
+    update_work_report, active_report_requirements, bom_options_for_product_line, plan_progress_percent, wage_scheme_progress, withdraw_scheme,
 )
 from .serializers import (
     MobileWageFormQuerySerializer, MobileWageTargetQuerySerializer,
@@ -115,6 +116,20 @@ class ReportingContextView(generics.GenericAPIView):
                 ),
                 pk=schedule_product_id, removed_at__isnull=True,
             )
+        task_mode = purpose == "wage_scheme" and request.query_params.get("task_scope") == "1" and schedule_product
+        task_products = []
+        task_catalog = []
+        if task_mode:
+            task_id = schedule_product.schedule.production_task_id
+            craft_id = _uuid(request.query_params.get("craft_id"), "craft_id")
+            group_id = _uuid(request.query_params.get("group_id"), "group_id")
+            if group_id and task_wage_columns_available():
+                get_object_or_404(accessible_wage_schemes(request), pk=group_id, task_column__group_id=group_id,
+                                  product_line__production_task_id=task_id)
+            task_products = task_wage_products(request, task_id, craft_id, group=group_id)
+            if task_products:
+                schedule_product = task_products[0]
+                task_catalog, _ = task_bom_options(task_products)
         schedule_products = reporting_source_products(request, required_permission).select_related(
             "schedule", "schedule__production_task", "product_line"
         ).filter(
@@ -126,7 +141,10 @@ class ReportingContextView(generics.GenericAPIView):
             workshops = workshops.filter(pk__in=workshop_ids)
         crafts = Craft.objects.filter(status=RecordStatus.ACTIVE, craft_type="INTERNAL", workshop__in=workshops).select_related("workshop")
         if schedule_product:
-            craft_ids = reporting_source_crafts(request, required_permission).filter(schedule_product=schedule_product).values("craft_id")
+            source_crafts = reporting_source_crafts(request, required_permission)
+            source_crafts = (source_crafts.filter(schedule_product__schedule__production_task_id=task_id) if task_mode
+                             else source_crafts.filter(schedule_product=schedule_product))
+            craft_ids = source_crafts.values("craft_id")
             crafts = crafts.filter(pk__in=craft_ids)
         operations = Operation.objects.filter(status=RecordStatus.ACTIVE, craft__in=crafts).select_related("craft", "reporting_unit")
         employees = active_employees(Employee.objects.filter(
@@ -137,6 +155,10 @@ class ReportingContextView(generics.GenericAPIView):
             if schedule_product else []
         )
         return Response({"data": {
+            **({"task_member_ids": [str(p.pk) for p in task_products],
+                "task_quantity": sum(p.source_quantity_snapshot for p in task_products),
+                "task_members": [{"color": p.product_line.color_name_snapshot, "name": p.product_line.product_name_snapshot,
+                                  "quantity": p.source_quantity_snapshot, "unit": p.unit_name_snapshot} for p in task_products]} if task_mode else {}),
             "schedule_product": ({
                 "id": str(schedule_product.pk), "product_line_id": str(schedule_product.product_line_id),
                 "production_task_id": str(schedule_product.schedule.production_task_id),
@@ -176,7 +198,7 @@ class ReportingContextView(generics.GenericAPIView):
                 "unit_id": str(item.reporting_unit_id) if item.reporting_unit_id else None,
                 "unit_name": item.reporting_unit.unit_name if item.reporting_unit_id else None,
             } for item in operations],
-            "bom_items": bom_items,
+            "bom_items": task_catalog if task_mode else cutting_choices(bom_items),
             "employees": [{"id": str(item.pk), "name": item.display_name, "workshop_id": str(item.workshop_id)} for item in employees],
         }})
 
@@ -271,6 +293,8 @@ class PlanWageStatusView(generics.GenericAPIView):
             workshop_id__in=[key[1] for key in scope_keys],
             scope_craft_id__in=[key[2] for key in scope_keys],
         ).prefetch_related(schedule_wage_line_prefetch()).order_by("-created_at", "-id")
+        if task_wage_columns_available():
+            schemes = schemes.select_related("task_column")
         schemes_by_scope = {}
         for scheme in schemes:
             schemes_by_scope.setdefault(
@@ -302,6 +326,7 @@ class PlanWageStatusView(generics.GenericAPIView):
                 craft_id__in=[key[2] for key in scope_keys],
             )
         }
+        group_progress = {}
         rows = []
         for product_id in schedule_product_ids:
             product = products.get(product_id)
@@ -338,10 +363,19 @@ class PlanWageStatusView(generics.GenericAPIView):
             plan_status = execution.status if execution else WorkshopPlanStatus.IN_PROGRESS
             plan_status_display = execution.get_status_display() if execution else "进行中"
             if len(active) == 1:
-                progress = wage_scheme_progress(active[0], cumulative_by_product.get(product_id, {}), sewing_scope=sewing_scopes.get(product_id))
+                scheme = active[0]
+                if scheme.task_group_id:
+                    if scheme.task_group_id not in group_progress:
+                        group_progress[scheme.task_group_id] = task_report_progress(scheme, production_date)
+                    progress = group_progress[scheme.task_group_id]
+                    if progress:
+                        plan_status, plan_status_display = ((WorkshopPlanStatus.COMPLETED, "已完成")
+                            if progress["reported_total"] >= progress["required_total"] else (WorkshopPlanStatus.IN_PROGRESS, "进行中"))
+                else:
+                    progress = wage_scheme_progress(scheme, cumulative_by_product.get(product_id, {}), sewing_scope=sewing_scopes.get(product_id))
                 if plan_status == WorkshopPlanStatus.COMPLETED:
                     from apps.workshop_reporting.tube_plan_services import is_current_tube_scheme, tube_plan_is_complete
-                    if is_current_tube_scheme(active[0]) and not tube_plan_is_complete(
+                    if not scheme.task_group_id and is_current_tube_scheme(active[0]) and not tube_plan_is_complete(
                         product_id, active[0], cumulative_by_work_item=cumulative_by_product.get(product_id, {}),
                     ):
                         # 管材工序规则变化后，允许只读提示继续报工；实际状态在报工事务中重开。
@@ -361,9 +395,10 @@ class PlanWageStatusView(generics.GenericAPIView):
                 rows.append({
                     "schedule_product_id": str(product_id), "workshop_id": str(workshop_id),
                     "craft_id": str(craft_id), "status": WageSchemeStatus.APPROVED,
-                    "scheme_id": str(active[0].pk), "can_report": can_report, "reason": reason,
+                    "progress_scope": "TASK" if active[0].task_group_id else "PRODUCT",
+                    "scheme_id": str(active[0].task_group_id or active[0].pk), "can_report": can_report, "reason": reason,
                     "estimated_wage": _estimated_plan_wage(active[0], sewing_scopes.get(product_id)),
-                    "progress_percent": progress["percentage"] if progress else None,
+                    "progress_percent": plan_progress_percent(progress),
                     "plan_status": plan_status, "plan_status_display": plan_status_display,
                 })
             elif len(active) > 1:
@@ -381,7 +416,7 @@ class PlanWageStatusView(generics.GenericAPIView):
                 rows.append({
                     "schedule_product_id": str(product_id), "workshop_id": str(workshop_id),
                     "craft_id": str(craft_id), "status": latest_status if latest else "NOT_CREATED",
-                    "scheme_id": str(latest.pk) if latest else None, "can_report": False,
+                    "scheme_id": str(latest.task_group_id or latest.pk) if latest else None, "can_report": False,
                     "reason": "当前日期没有适用的已批准工价方案。",
                     "estimated_wage": _estimated_plan_wage(latest, sewing_scopes.get(product_id)) if latest else None,
                     "progress_percent": None, "plan_status": plan_status,
@@ -463,6 +498,8 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
         filters = WageSchemeListFilterSerializer(data=request.query_params)
         filters.is_valid(raise_exception=True)
         queryset = search_wage_schemes(self.get_queryset(), request.query_params.get("search", "").strip())
+        if task_wage_columns_available():
+            queryset = queryset.filter(Q(task_column__group_id__isnull=True) | Q(task_column__group_id=F("pk")))
         submitted_by_me = filters.validated_data["submitted_by_me"]
         if submitted_by_me:
             submitted = WageSchemeEvent.objects.filter(
@@ -499,7 +536,14 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
         if ordering not in {"updated_at", "-updated_at", "created_at", "-created_at", "scheme_number", "-scheme_number", "effective_from", "-effective_from"}:
             raise ValidationError({"ordering": "排序参数不正确。"})
         page = self.paginate_queryset(queryset.order_by(ordering, "-id"))
-        data = [wage_scheme_data(item, detail=False, request=request) for item in page]
+        data = []
+        for item in page:
+            record = wage_scheme_data(item, detail=False, request=request)
+            if item.task_group_id:
+                group = task_wage_data(item, request)
+                for field in ("product", "estimated_total", "declared_total", "line_count", "task_member_ids"):
+                    record[field] = group[field]
+            data.append(record)
         if submitted_by_me:
             change_targets = mobile_wage_change_targets(request, page)
             for record in data:
@@ -508,9 +552,12 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
 
     def retrieve(self, request, pk=None):
         scheme = get_object_or_404(self.get_queryset(), pk=pk)
-        response = Response({"data": wage_scheme_data(
-            scheme, line_metrics=wage_scheme_line_metrics(request, scheme), request=request,
-        )})
+        if scheme.task_group_id:
+            scheme = get_object_or_404(self.get_queryset(), pk=scheme.task_group_id)
+            result = task_wage_data(scheme, request)
+        else:
+            result = wage_scheme_data(scheme, line_metrics=wage_scheme_line_metrics(request, scheme), request=request)
+        response = Response({"data": result})
         response["ETag"] = etag_for_instance(scheme)
         return response
 
@@ -525,9 +572,9 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
         history_source_id = serializer.validated_data.get("history_source_scheme_id")
         if history_source_id and not accessible_wage_schemes(request, permission="workshop_reporting.view_wagescheme").filter(pk=history_source_id, status=WageSchemeStatus.APPROVED).exists():
             raise ValidationError({"history_source_scheme_id": "历史方案不存在、未批准或不可访问。"})
-        scheme = create_scheme(data=dict(serializer.validated_data), actor=request.employee, request=request)
+        scheme = save_task_wage(data=dict(serializer.validated_data), actor=request.employee, request=request)
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": wage_scheme_data(scheme)}, status=status.HTTP_201_CREATED)
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme)}, status=status.HTTP_201_CREATED)
         response["ETag"] = etag_for_instance(scheme)
         return response
 
@@ -540,11 +587,11 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
         serializer = self.get_serializer(data=request.data); serializer.is_valid(raise_exception=True)
         if serializer.validated_data["product_line_id"] != source.product_line_id or serializer.validated_data["workshop_id"] != source.workshop_id:
             raise ValidationError("变更版本必须保持原生产任务产品和车间。")
-        scheme = create_change_scheme(
-            source_scheme_id=source.pk, data=dict(serializer.validated_data), actor=request.employee, request=request
+        scheme = save_task_wage(
+            source=source, change=True, data=dict(serializer.validated_data), actor=request.employee, request=request
         )
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": wage_scheme_data(scheme)}, status=status.HTTP_201_CREATED)
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme)}, status=status.HTTP_201_CREATED)
         response["ETag"] = etag_for_instance(scheme)
         return response
 
@@ -553,11 +600,11 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
         serializer = self.get_serializer(instance=current, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         _ensure_workshop_scope(request, serializer.validated_data.get('workshop_id', current.workshop_id))
-        scheme = update_scheme(
-            scheme_id=current.pk, data=dict(serializer.validated_data), actor=request.employee, request=request
+        scheme = save_task_wage(
+            source=current, data=dict(serializer.validated_data), actor=request.employee, request=request
         )
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": wage_scheme_data(scheme)})
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme)})
         response["ETag"] = etag_for_instance(scheme)
         return response
 
@@ -565,12 +612,12 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
     def submit(self, request, pk=None):
         current = get_object_or_404(accessible_wage_schemes(request), pk=pk)
         serializer = CommentSerializer(data=request.data); serializer.is_valid(raise_exception=True)
-        scheme = submit_scheme(
+        scheme = apply_wage_action(submit_scheme,
             scheme_id=current.pk, actor=request.employee, request=request,
             comment=serializer.validated_data.get("comment", ""),
         )
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": wage_scheme_data(scheme, request=request)}); response["ETag"] = etag_for_instance(scheme)
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme, request=request)}); response["ETag"] = etag_for_instance(scheme)
         return response
 
     @extend_schema(
@@ -580,9 +627,9 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
     @action(detail=True, methods=["post"])
     def withdraw(self, request, pk=None):
         current = get_object_or_404(accessible_wage_schemes(request), pk=pk)
-        scheme = withdraw_scheme(scheme_id=current.pk, actor=request.employee, request=request)
+        scheme = apply_wage_action(withdraw_scheme, scheme_id=current.pk, actor=request.employee, request=request)
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": wage_scheme_data(scheme, request=request)})
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme, request=request)})
         response["ETag"] = etag_for_instance(scheme)
         return response
 
@@ -590,23 +637,23 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
     def approve(self, request, pk=None):
         current = get_object_or_404(accessible_wage_schemes(request), pk=pk)
         serializer = WageSchemeApprovalSerializer(data=request.data); serializer.is_valid(raise_exception=True)
-        scheme = approve_scheme(
+        scheme = apply_wage_action(approve_scheme,
             scheme_id=current.pk, actor=request.employee, request=request, **serializer.validated_data
         )
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": wage_scheme_data(scheme)}); response["ETag"] = etag_for_instance(scheme)
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme)}); response["ETag"] = etag_for_instance(scheme)
         return response
 
     @action(detail=True, methods=["post"], url_path="return")
     def return_scheme(self, request, pk=None):
         current = get_object_or_404(accessible_wage_schemes(request), pk=pk)
         serializer = CommentSerializer(data=request.data); serializer.is_valid(raise_exception=True)
-        scheme = return_scheme(
+        scheme = apply_wage_action(return_scheme,
             scheme_id=current.pk, actor=request.employee, request=request,
             comment=serializer.validated_data.get("comment", ""),
         )
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": wage_scheme_data(scheme)}); response["ETag"] = etag_for_instance(scheme)
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme)}); response["ETag"] = etag_for_instance(scheme)
         return response
 
     @action(detail=False, methods=["get"], url_path="history-schemes")
@@ -618,8 +665,18 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
         if product_line_id: queryset = queryset.filter(product_line_id=product_line_id)
         if workshop_id: queryset = queryset.filter(workshop_id=workshop_id)
         if craft_id: queryset = queryset.filter(scope_craft_id=craft_id)
+        # 整单裁剪的专用裁片分属各款色，引用历史方案时也要取齐原来选中的整组。
+        grouped = not product_line_id and task_wage_columns_available()
+        if grouped:
+            queryset = queryset.filter(~Q(scope_craft__plan_category=PlanCategory.CUTTING)
+                                       | Q(task_column__group_id__isnull=True) | Q(task_column__group_id=F("pk")))
         page = self.paginate_queryset(queryset.order_by("-effective_from", "-approved_at", "-id"))
-        return self.get_paginated_response([wage_scheme_data(item, include_display_labels=False) for item in page])
+        return self.get_paginated_response([
+            task_wage_data(item, request, history=True)
+            if grouped and item.task_group_id and item.scope_craft.plan_category == PlanCategory.CUTTING
+            else wage_scheme_data(item, include_display_labels=False)
+            for item in page
+        ])
 
 
 class WorkReportViewSet(viewsets.GenericViewSet):
@@ -640,7 +697,14 @@ class WorkReportViewSet(viewsets.GenericViewSet):
         return work_reports_with_context(accessible_work_reports(self.request))
 
     @extend_schema(operation_id="workshop_reporting_work_report_list", responses=OpenApiTypes.OBJECT,
-                   parameters=[WorkReportListFiltersSerializer, OpenApiParameter("plan_category", OpenApiTypes.STR, enum=PlanCategory.values)])
+                   parameters=[
+                       WorkReportListFiltersSerializer,
+                       OpenApiParameter("production_task_id", OpenApiTypes.UUID, description="按生产任务单查全部可见款色"),
+                       OpenApiParameter("schedule_product_id", OpenApiTypes.UUID, description="限定单条排产产品"),
+                       OpenApiParameter("workshop_id", OpenApiTypes.UUID),
+                       OpenApiParameter("craft_id", OpenApiTypes.UUID),
+                       OpenApiParameter("plan_category", OpenApiTypes.STR, enum=PlanCategory.values),
+                   ])
     def list(self, request):
         serializer = WorkReportListFiltersSerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
@@ -754,8 +818,12 @@ class WorkReportViewSet(viewsets.GenericViewSet):
             craft_id=craft_id, production_date=production_date,
         )
         scheme = wage_schemes_with_context(WageScheme.objects.filter(pk=scheme.pk)).get()
+        if scheme.task_group_id:
+            scheme = wage_schemes_with_context(WageScheme.objects.filter(pk=scheme.task_group_id)).get()
+            schedule_product_id = scheme.schedule_product_id
+            product_line_id = scheme.product_line_id
         assigned = None
-        if scheme.scope_craft.plan_category == PlanCategory.SEWING:
+        if not scheme.task_group_id and scheme.scope_craft.plan_category == PlanCategory.SEWING:
             from apps.outsourcing.sewing_assignments import sewing_part_scope
             if not schedule_product_id:
                 products = list(sources.order_by().values_list("schedule_product_id", flat=True).distinct()[:2])
@@ -780,16 +848,33 @@ class WorkReportViewSet(viewsets.GenericViewSet):
         }
         rosters = {}
         assignments = None
+        required_by_id = {}
+        work_by_plan = {}
+        if scheme.task_group_id:
+            requirements, _ = task_report_requirements(scheme, production_date)
+            for line, quantity in requirements:
+                required_by_id[str(line.pk)] = str(quantity)
+                work_by_plan.setdefault(line.scheme.schedule_product_id, []).append(line.work_item_id)
+        elif schedule_product_id:
+            work_by_plan[schedule_product_id] = [line.work_item_id for line in scheme.lines.all()]
         if schedule_product_id:
             from ..employee_assignment_services import report_assignment_rosters
-            work_items = [line.work_item_id for line in scheme.lines.all()]
-            assignments = report_assignment_rosters(request, schedule_product_id, work_items, workshop_id,
-                                                   scheme.scope_craft.plan_category)
+            for source_id, item_ids in work_by_plan.items():
+                roster = report_assignment_rosters(request, source_id, item_ids, workshop_id, scheme.scope_craft.plan_category)
+                if roster is None:
+                    assignments = None
+                    break
+                if assignments is None:
+                    assignments = {}
+                assignments.update(roster)
             rosters = last_work_report_employees(
                 line_queryset.filter(report__scheme__scope_craft_id=craft_id),
-                work_item_ids=work_items, workshop_id=workshop_id,
+                work_item_ids=[pk for items in work_by_plan.values() for pk in items], workshop_id=workshop_id,
             )
-        data = wage_scheme_data(scheme)
+        data = task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme)
+        if scheme.task_group_id:
+            data["lines"] = [dict(line, required_quantity=required_by_id[line["id"]])
+                             for line in data["lines"] if line["id"] in required_by_id]
         if assigned is not None:
             data["lines"] = [line for line in data["lines"] if line["bom_component_identity"] in assigned]
             for line in data["lines"]:

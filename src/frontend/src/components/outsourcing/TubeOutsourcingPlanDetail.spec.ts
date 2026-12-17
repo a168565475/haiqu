@@ -1,5 +1,5 @@
-import { flushPromises, mount, shallowMount, type DOMWrapper } from '@vue/test-utils'
-import ElementPlus, { ElMessage, ElSelect } from 'element-plus'
+import { DOMWrapper, flushPromises, mount, shallowMount } from '@vue/test-utils'
+import ElementPlus, { ElMessage, ElOption, ElSelect } from 'element-plus'
 import { AxiosError, CanceledError } from 'axios'
 import { useAuthStore } from '@/stores/auth'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -84,8 +84,8 @@ interface ViewModel {
   openQuantityEditor: () => Promise<void>; loadQuantityEditor: () => Promise<void>; closeQuantityEditor: () => void; saveQuantity: () => Promise<void>
 }
 const wrappers: ReturnType<typeof shallowMount>[] = []
-async function mountPage(value = structuredClone(order), warehouse = true, props: { actionOnly?: boolean; entryAction?: string; blocked?: boolean } = {}, renderTables = false) {
-  const wrapper = shallowMount(TubeOutsourcingPlanDetail, { props: { order: value, warehouse, ...props }, global: { plugins: [ElementPlus], stubs: {
+async function mountPage(value = structuredClone(order), warehouse = true, props: { actionOnly?: boolean; entryAction?: string; blocked?: boolean } = {}, renderTables = false, renderStubDefaultSlot = false) {
+  const wrapper = shallowMount(TubeOutsourcingPlanDetail, { props: { order: value, warehouse, ...props }, global: { plugins: [ElementPlus], renderStubDefaultSlot, stubs: {
     ProcessingMaterialDetails: { props: ['materials'], template: '<span><slot/></span>' },
     ComponentSourceMaterials: false,
     TubeOutsourcingDetailTable: !renderTables,
@@ -219,7 +219,7 @@ describe('委外总单分次收发', () => {
     const value = typedColumnOrder()
     value.internal_sewing_parts = [{
       component_identity: 'internal-part', part_name: '外袋', specification: '190*63*42', unit: '套',
-      factory_name: '本厂', quantity: 1200, bom_quantity: '1200', unit_price: '1.50', expected_return_date: '2026-12-09',
+      factory_name: '本厂', quantity: 1200, bom_quantity: '1200', unit_price: '1.50', planned_amount: '1800.00', expected_return_date: '2026-12-09',
       component_source_materials: value.lines[0]!.component_source_materials,
     }]
     const { wrapper } = await mountPage(value, false, {}, true)
@@ -234,11 +234,24 @@ describe('委外总单分次收发', () => {
     const cells = internal.findAll('tbody td').map(cell => cell.text())
     expect(Object.fromEntries(headers.map((name, i) => [name, cells[i]]))).toMatchObject({
       部位: '外袋', 规格: '190*63*42', 单位: '套', 计划加工厂: '本厂', 预计回货日期: '2026-12-09', BOM需求: '1200',
-      目标数量: '1200', 部位单价: '1.5 元/套', 累计入库: '—', '计划金额（元）': '—', '回货金额（元）': '—',
+      目标数量: '1200', 部位单价: '1.5 元/套', 累计入库: '—', '计划金额（元）': '1,800', '回货金额（元）': '—',
     })
     expect(internal.text()).toContain('蓝面布')
     expect(external.get('tbody tr').findAll('td')[headers.indexOf('预计回货日期')]!.text()).toBe(value.expected_return_date)
     expect((await mountPage(value, true, {}, true)).wrapper.text()).not.toContain('本厂车缝部位')
+  })
+  it('车缝只有委外时隐藏本厂区，只有本厂时保留单据备注并显示单款裁片用量', async () => {
+    const value = typedColumnOrder()
+    const external = (await mountPage(value, false, {}, true)).wrapper
+    expect(external.findAll('h2').map(h => h.text())).not.toContain('本厂车缝部位')
+    const piece = value.inputs![0]!
+    value.internal_sewing_parts = [{ ...value.lines[0]!, unit: '个', quantity: 20, bom_quantity: '20', unit_price: '1',
+      factory_name: '本厂', pieces: [{ ...piece, target_quantity: '40', dispatched_quantity: null }] }]
+    value.lines = []; value.inputs = []; value.remark = '床面加固'; value.planned_materials = []
+    const internal = (await mountPage(value, false, {}, true)).wrapper
+    expect(internal.findAll('h2').map(h => h.text())).not.toContain('委外部位')
+    expect(internal.text()).toContain('床面加固')
+    expect(internal.get('.plan-input-table tbody tr').findAll('td').slice(-2).map(cell => cell.text())).toEqual(['40', '—'])
   })
   it('仓库从车缝直发页能看到已丝印数量，并按回货库区发出', async () => {
     const value = typedColumnOrder()
@@ -361,8 +374,10 @@ describe('委外总单分次收发', () => {
       expect.objectContaining({ key: 'PUBLIC_PIECE:cut-zone', label: '裁剪布面仓 / 三楼' }),
     ])
     const printed = wrapper.get('.sewing-print-table')
-    expect(sewingDispatchAmounts(ordinary)).toEqual(['200', '15', '185'])
-    expect(sewingDispatchAmounts(printed)).toEqual(['105', '15', '90'])
+    expect(sewingDispatchAmounts(ordinary)).toEqual(['200 片', '15 片', '185 片'])
+    expect(sewingDispatchAmounts(printed)).toEqual(['105 片', '15 片', '90 片'])
+    expect(printed.get('th').text()).toBe('裁片')
+    expect(printed.findAll('th').map(cell => cell.text())).not.toContain('单位')
     expect(printed.findAll('thead th').map(cell => cell.text())).toEqual(expect.arrayContaining(['来源', '可发数量', '本次数量']))
     const warehouseRows = printed.findAll('tr[data-print-source="warehouse"]')
     const warehouseRow = warehouseRows[0]!
@@ -378,9 +393,9 @@ describe('委外总单分次收发', () => {
     expect(processorRow.get('td').text()).toBe('加工点：丝印一厂')
     expect(processorRow.text()).toContain('70 片')
     expect(printed.text()).not.toContain('普通背片')
-    const inputs = [warehouseRow.getComponent({ name: 'ElInput' }), processorRow.getComponent({ name: 'ElInput' })]
+    const inputs = [warehouseRow.getComponent({ name: 'ReceiptQuantityInput' }), processorRow.getComponent({ name: 'ReceiptQuantityInput' })]
     expect(vm.hasDispatchQuantity).toBe(false)
-    const otherZone = warehouseRows[1]!.getComponent({ name: 'ElInput' })
+    const otherZone = warehouseRows[1]!.getComponent({ name: 'ReceiptQuantityInput' })
     otherZone.vm.$emit('update:modelValue', '3')
     expect(vm.hasDispatchQuantity).toBe(true)
     otherZone.vm.$emit('update:modelValue', '0')
@@ -397,8 +412,8 @@ describe('委外总单分次收发', () => {
 
     inputs[0]!.vm.$emit('update:modelValue', '18')
     inputs[1]!.vm.$emit('update:modelValue', '50')
-    warehouseRows[1]!.getComponent({ name: 'ElInput' }).vm.$emit('update:modelValue', '5')
-    warehouseRows[2]!.getComponent({ name: 'ElInput' }).vm.$emit('update:modelValue', '7')
+    warehouseRows[1]!.getComponent({ name: 'ReceiptQuantityInput' }).vm.$emit('update:modelValue', '5')
+    warehouseRows[2]!.getComponent({ name: 'ReceiptQuantityInput' }).vm.$emit('update:modelValue', '7')
     vm.entries[1]!.quantity = '3'
     await vm.submit()
     expect(api.dispatchTubePlan).toHaveBeenCalledExactlyOnceWith(value.id, expect.objectContaining({ batches: [
@@ -458,7 +473,18 @@ describe('委外总单分次收发', () => {
       expect(cells[headers.indexOf(header)]!.text()).toBe(amount)
     }
   })
-  it('丝印发料默认裁片直发，可以改选裁剪布面仓三楼，发完的可发量只显示零', async () => {
+  it.each(['dispatch', 'return'] as const)('单色丝印 %s 单列原单所属部位和裁片，旧单缺部位时留占位', async entryAction => {
+    const value = typedColumnOrder()
+    Object.assign(value, { screen_print_pieces: true, sewing_inputs: false })
+    Object.assign(value.lines[0]!, { parent_name: '椅面', part_name: '布面', unit: '片' })
+    value.lines.push({ ...value.lines[0]!, id: 'line-2', component_identity: 'part-2', parent_name: undefined, part_name: '里布' })
+    const { wrapper } = await mountPage(value, true, { actionOnly: true, entryAction })
+    const table = wrapper.get('.plan-entry-table--parts')
+    expect(table.findAll('thead th').slice(0, 2).map(cell => cell.text())).toEqual(['所属部位', '裁片'])
+    expect(table.findAll('tbody tr').map(row => row.findAll('td').slice(0, 2).map(cell => cell.text())))
+      .toEqual([['椅面', '布面'], ['—', '里布']])
+  })
+  it('丝印直发为零自动选择裁剪布面仓三楼，手改来源后不覆盖，发完的可发量只显示零', async () => {
     const value = typedColumnOrder()
     Object.assign(value, { screen_print_pieces: true, sewing_inputs: false, source_kind: 'PUBLIC_PIECE', zone_id: 'other-floor' })
     Object.assign(value.lines[0]!, { unit: '片', quantity: '1200', dispatched_quantity: '0' })
@@ -479,14 +505,19 @@ describe('委外总单分次收发', () => {
     expect(heads[column]!.classes()).toContain('num')
     expect(heads.find(cell => cell.text() === '已外发')!.classes()).toContain('num')
     const amount = table.findAll('tbody tr:first-child td')[column]!
-    expect(amount.text()).toBe('0')
+    expect(amount.text()).toBe('1,200')
     const sourceField = table.getComponent(ElSelect)
-    expect(sourceField.props('modelValue')).toBe('CUTTING')
+    expect(sourceField.props('modelValue')).toBe('PUBLIC_PIECE:fabric-zone')
     expect(sourceField.props('options')).toEqual([
       expect.objectContaining({ key: 'CUTTING', label: '车间裁片直发' }),
       expect.objectContaining({ key: 'PUBLIC_PIECE:fabric-zone', label: '裁剪布面仓 / 三楼' }),
     ])
+    sourceField.vm.$emit('change', 'CUTTING')
+    await vm.loadSource()
     vm.entries[0]!.quantity = '1200'
+    await flushPromises()
+    expect(sourceField.props('modelValue')).toBe('CUTTING')
+    expect(amount.text()).toBe('0')
     await vm.submit()
     expect(vm.message).toContain('车间可直发 0 片')
     vi.mocked(api.fetchTubeSource).mockRejectedValueOnce(new AxiosError('Network Error'))
@@ -508,6 +539,43 @@ describe('委外总单分次收发', () => {
     expect(completedForm.get('.plan-entry-table--parts').findAll('tbody tr:first-child td')[column]!.text()).toBe('0')
     expect(completedForm.text()).not.toContain('该裁片已发完')
     expect(completedForm.find('.print-stock-options').exists()).toBe(false)
+  })
+  it('车缝按本次裁片数量优先直发，多个库区能发时手选，只有一处能发时自动选中并按该库区提交', async () => {
+    const value = typedColumnOrder()
+    value.plan_options!.per_line_sources = true
+    value.plan_options!.source_kinds.push({ value: 'PUBLIC_PIECE', label: '裁片库存' })
+    const zones = [{ id: 'z3', name: '三楼', available: '80' }, { id: 'z4', name: '四楼', available: '50' }]
+    value.plan_options!.zones.push(...zones.map(zone => ({ ...zone, warehouse_id: 'cut', warehouse_name: '裁剪布面仓', warehouse_type: 'SEMI_FINISHED' as const })))
+    vi.mocked(api.fetchTubeSource).mockImplementation(async params => ({ ...sourceContext, source_kind: params.source_kind!,
+      inputs: [{ ...value.inputs![0]!, stock_quantity: null, order_required: '200', blockers: [],
+        max_quantity: zones.find(zone => zone.id === params.zone_id)?.available || '20',
+        stock_zones: [...zones.map(zone => ({ zone_id: zone.id, available_quantity: zone.available })),
+          { zone_id: 'zone-1', available_quantity: '200' }] }] }))
+    const { wrapper, vm } = await mountPage(value, true, { actionOnly: true, entryAction: 'dispatch' })
+    const table = wrapper.get('.plan-entry-table--parts')
+    expect(table.get('th').text()).toBe('裁片')
+    const source = table.getComponent(ElSelect)
+    for (const [qty, key] of [['20', 'CUTTING'], ['30', ''], ['60', 'PUBLIC_PIECE:z3'], ['5', 'CUTTING'], ['75', 'PUBLIC_PIECE:z3']] as const) {
+      vm.entries[0]!.quantity = qty
+      await flushPromises()
+      expect(source.props('modelValue')).toBe(key)
+    }
+    expect(api.fetchTubeSource).toHaveBeenCalledTimes(3)
+    await vm.submit()
+    expect(api.dispatchTubePlan).toHaveBeenCalledWith(value.id, expect.objectContaining({ source_kind: 'PUBLIC_PIECE', zone_id: 'z3',
+      inputs: [{ component_identity: 'piece-1', quantity: '75' }] }), value.etag)
+  })
+  it('只有裁片库存权限时按库区可用量带出，不请求车间直发', async () => {
+    const value = typedColumnOrder()
+    value.plan_options!.per_line_sources = true
+    value.plan_options!.source_kinds = [{ value: 'PUBLIC_PIECE', label: '裁片库存' }]
+    value.plan_options!.zones.push({ id: 'cut', warehouse_id: 'wh', warehouse_name: '裁剪布面仓', name: '三楼', warehouse_type: 'SEMI_FINISHED' })
+    vi.mocked(api.fetchTubeSource).mockResolvedValue({ ...sourceContext, source_kind: 'PUBLIC_PIECE',
+      inputs: [{ ...value.inputs![0]!, stock_quantity: '60', order_required: '200', blockers: [], max_quantity: '60' }] })
+    const { wrapper } = await mountPage(value, true, { actionOnly: true, entryAction: 'dispatch' })
+    expect(wrapper.get('.plan-entry-table--parts').getComponent(ElSelect).props('modelValue')).toBe('PUBLIC_PIECE:cut')
+    expect(api.fetchTubeSource).toHaveBeenCalledTimes(1)
+    expect(api.fetchTubeSource).toHaveBeenCalledWith(expect.objectContaining({ source_kind: 'PUBLIC_PIECE', zone_id: 'cut' }))
   })
   it('丝印厂没有待交裁片时不打开入库预览', async () => {
     const value = typedColumnOrder()
@@ -598,15 +666,17 @@ describe('委外总单分次收发', () => {
     const headers = dispatch.findAll('thead th').map(cell => cell.text())
     const cells = dispatch.findAll('tbody tr')[0]!.findAll('td')
     expect(headers).toEqual(expect.arrayContaining(['规格', '来源布料', '材质', '颜色', '面料规格', '可外发多少', '已外发']))
-    expect(cells[0]!.text()).toBe('床面 / 面片')
-    expect(['规格', '来源布料', '材质', '颜色', '面料规格', '可外发多少', '已外发'].map(label => cells[headers.indexOf(label)]!.text())).toEqual(['裁片70*50cm', '蓝面布', '涤纶', '蓝', '600D', '200', '0'])
+    expect(headers[0]).toBe('裁片')
+    expect(headers).not.toContain('单位')
+    expect(cells[0]!.text()).toBe('面片')
+    expect(['规格', '来源布料', '材质', '颜色', '面料规格', '可外发多少', '已外发'].map(label => cells[headers.indexOf(label)]!.text())).toEqual(['裁片70*50cm', '蓝面布', '涤纶', '蓝', '600D', '200 片', '0 片'])
     const materialTable = wrapper.get('.plan-material-table')
     const materialHeaders = materialTable.findAll('thead th').map(cell => cell.text())
-    expect(materialHeaders).toEqual(['辅料', '规格', '材质', '颜色', '单位', '可外发多少', '已外发', '本次数量', '加工厂', '来源库区'])
+    expect(materialHeaders).toEqual(['辅料', '规格', '材质', '颜色', '可外发多少', '已外发', '本次数量', '加工厂', '来源库区'])
     const materialCells = materialTable.findAll('tbody tr')[0]!.findAll('td')
-    expect(materialCells.slice(0, 5).map(cell => cell.text())).toEqual(['包边带', '11*64/60CM', '橡胶', '俊峰#33号灰色', '米'])
-    expect(materialCells[materialHeaders.indexOf('可外发多少')]!.text()).toBe('8')
-    expect(materialCells[materialHeaders.indexOf('已外发')]!.text()).toBe('2')
+    expect(materialCells.slice(0, 4).map(cell => cell.text())).toEqual(['包边带', '11*64/60CM', '橡胶', '俊峰#33号灰色'])
+    expect(materialCells[materialHeaders.indexOf('可外发多少')]!.text()).toBe('8 米')
+    expect(materialCells[materialHeaders.indexOf('已外发')]!.text()).toBe('2 米')
     vm.close()
     await vm.open('RECEIPT')
     const receipt = wrapper.get('.plan-entry-table--parts')
@@ -622,9 +692,9 @@ describe('委外总单分次收发', () => {
     expect(api.receiveTubePlan).not.toHaveBeenCalled()
   })
   it.each([
-    { stock: '200', sent: '0', message: '床面 / 面片：车间可直发 0 片。请在本单改选「裁片库存」，来源库区选「布面仓 / 四楼」（可发 200 片）。' },
-    { stock: '119', sent: '0', message: '床面 / 面片：车间可直发 0 片。本次填写 120 片，请核对数量。' },
-    { stock: '200', sent: '200', message: '床面 / 面片：本单已发 200 片，剩余可发 0 片。' },
+    { stock: '200', sent: '0', message: '面片：车间可直发 0 片。请在本单改选「裁片库存」，来源库区选「布面仓 / 四楼」（可发 200 片）。' },
+    { stock: '119', sent: '0', message: '面片：车间可直发 0 片。本次填写 120 片，请核对数量。' },
+    { stock: '200', sent: '200', message: '面片：本单已发 200 片，剩余可发 0 片。' },
   ])('直发不足时按该裁片可用库存 $stock 和本单已发量 $sent 提示', async ({ stock, sent, message }) => {
     const value = typedColumnOrder()
     value.inputs![0]!.dispatched_quantity = sent
@@ -660,10 +730,10 @@ describe('委外总单分次收发', () => {
     await vm.open('DISPATCH')
     expect(vm.entries).toHaveLength(2)
     const headers = wrapper.get('.plan-entry-table').findAll('thead th').map(cell => cell.text())
-    expect(wrapper.get('.plan-entry-table').findAll('tbody tr').map(row => row.findAll('td')[headers.indexOf('单位')]!.text())).toEqual(['片', '件'])
+    expect(headers).not.toContain('单位')
     expect(wrapper.text()).toContain('20 片 / 0 件')
     expect(wrapper.text()).not.toContain('每部位片数')
-    expect(wrapper.text()).toContain('床面 / 面片')
+    expect(wrapper.get('.plan-entry-table').get('td').text()).toBe('面片')
     expect(wrapper.text()).not.toContain('每套片数')
     expect(wrapper.get('.plan-entry-table').findAll('tbody tr').map(row => {
       const cells = row.findAll('td')
@@ -672,7 +742,7 @@ describe('委外总单分次收发', () => {
     expect(wrapper.get('.plan-entry-table').findAll('tbody tr').map(row => {
       const cells = row.findAll('td')
       return ['可外发多少', '已外发'].map(label => cells[headers.indexOf(label)]!.text())
-    })).toEqual([['200', '0'], ['200', '0']])
+    })).toEqual([['200 片', '0 片'], ['200 件', '0 件']])
     vm.entries[1]!.quantity = '3'
     await vm.submit()
     expect(api.dispatchTubePlan).toHaveBeenCalledWith('plan-1', expect.objectContaining({ lines: [], inputs: [{ component_identity: 'piece-1', quantity: '3' }] }), 'v1')
@@ -916,10 +986,11 @@ describe('委外总单分次收发', () => {
         zones: [{ zone_id: 'material-zone', zone_name: '辅料区', warehouse_id: 'warehouse-1', warehouse_name: '辅料仓', available_quantity: '8' }],
       }],
     })
-    const { wrapper, vm } = await mountPage(value, true, { actionOnly: true, entryAction: 'dispatch' })
+    const { wrapper, vm } = await mountPage(value, true, { actionOnly: true, entryAction: 'dispatch' }, false, true)
     const factorySelect = wrapper.findAllComponents(ElSelect)
       .find(select => select.attributes('aria-label') === '织带辅料加工厂')!
-    expect(factorySelect.props('options')).toEqual([first, second])
+    expect(factorySelect.findAllComponents(ElOption).map(option => ({ id: option.props('value'), name: option.props('label') })))
+      .toEqual([first, second])
     expect(factorySelect.props('modelValue')).toBe(first.id)
     factorySelect.vm.$emit('update:modelValue', second.id)
     await vm.loadSource()
@@ -1134,6 +1205,22 @@ describe('委外总单分次收发', () => {
     expect(wrapper.get('.plan-entry-table tbody tr [role="alert"]').text()).toContain('当前库区可用 2,400 支')
     vm.entries[0]!.quantity = '2400'; await vm.submit()
     expect(api.dispatchTubePlan).toHaveBeenCalledWith('plan-1', expect.objectContaining({ source_kind: 'PUBLIC_SEMI', zone_id: 'zone-1' }), 'v1')
+  })
+  it.each([true, false])('金工直发在计划余量之外显示实际可发量和阻断原因，逐行选来源 %s', async perLine => {
+    const value = structuredClone(order)
+    value.lines[0]!.quantity = '1500'
+    value.plan_options!.per_line_sources = perLine
+    const current = structuredClone(sourceContext)
+    current.source_kind = 'METAL'
+    current.rows[0]!.max_quantity = '12'
+    current.rows[1]!.blockers = ['缺少有效的金工报工依据']
+    vi.mocked(api.fetchTubeSource).mockResolvedValue(current)
+    const { wrapper, vm } = await mountPage(value)
+    await vm.open('DISPATCH')
+    const rows = wrapper.findAll('.plan-entry-table tbody tr')
+    expect(rows[0]!.text()).toContain('金工可直发 12 支')
+    expect(rows[1]!.text()).toContain('缺少有效的金工报工依据')
+    expect(rows[1]!.text()).not.toContain('2,400')
   })
   it('金工直发的空数和超量在本次外发的部件行提示', async () => {
     const value = structuredClone(order); value.lines[0]!.quantity = '1500'
@@ -1422,7 +1509,7 @@ describe('总单记录更正的持久请求协调', () => {
 
 describe('同一车缝总单按产品办理', () => {
   const colors = ['湖蓝（7716C）', '卡其（7535C）'] as const
-  async function groupPage(entryAction?: 'dispatch' | 'return', existingRecord?: SewingGroupRecord, onlySecond = false, hostCanReceive = true, configure?: (order: TubeOrderDetail, i: number) => void, warehouse = true) {
+  async function groupPage(entryAction?: 'dispatch' | 'return', existingRecord?: SewingGroupRecord, onlySecond = false, hostCanReceive = true, configure?: (order: TubeOrderDetail, i: number) => void, warehouse = true, multipleZones = false) {
     const variants = colors.map((label, index) => {
       const data = typedColumnOrder()
       Object.assign(data, { id: 'child-' + index, product_line_id: 'product-' + index, schedule_product_id: 'schedule-' + index,
@@ -1463,7 +1550,8 @@ describe('同一车缝总单按产品办理', () => {
     vi.mocked(receipts.fetchTubeReceiptPreview).mockImplementation(async id => {
       const member = get(id), warehouse = member.screen_print_pieces ? '裁剪布面仓' : '半成品仓'
       return {order:member,etag:'v1',can_receive:true,blockers:[],actor_name:'经办人',today:'2026-12-04',
-        warehouses:[{id:'wh',name:warehouse}],zones:[{id:'z',name:member.screen_print_pieces ? '三楼' : '车缝区',warehouse,warehouse_id:'wh'}],receipt:null}
+        warehouses:[{id:'wh',name:warehouse}],zones:[{id:'z',name:member.screen_print_pieces ? '三楼' : '车缝区',warehouse,warehouse_id:'wh'},
+          ...(multipleZones ? [{id:'zone2',name:'二区',warehouse,warehouse_id:'wh'}] : [])],receipt:null}
     })
     vi.mocked(groupApi.fetchSewingGroupMaterials).mockResolvedValue({factories:[{id:'factory-1',name:'甲厂'}],material_rows:[
       {material_key:'webbing',name:'织带',material_number:'FL1',specification:'20mm',unit:'米',color:'黑',material:'涤纶',blockers:[],available_stock:'8',
@@ -1474,34 +1562,71 @@ describe('同一车缝总单按产品办理', () => {
         can_correct:true,business_date:'2026-12-04',remark:'',products:[],materials:[] }],
       ...(action.kind === 'CORRECTION' ? {record_correction:{...action.payload, created_at:'',id:'correction'}} : {}),
     }))
-    const wrap = mount(SewingGroupPlanDetail,{props:{order:current,warehouse,actionOnly:!!entryAction,entryAction},global:{plugins:[ElementPlus],stubs:{
-      AppWindowDialog:{props:['modelValue','title'],template:'<section v-if="modelValue" :aria-label="title"><slot/><slot name="footer"/></section>'},
+    const wrap = mount(SewingGroupPlanDetail,{attachTo: document.body, props:{order:current,warehouse,actionOnly:!!entryAction,entryAction},global:{plugins:[ElementPlus],stubs:{
+      AppWindowDialog:{name:'AppWindowDialog',props:['modelValue','title'],template:'<section v-if="modelValue" :aria-label="title"><slot/><slot name="footer"/></section>'},
       ElInput:{props:['modelValue','disabled'],emits:['update:modelValue'],template:'<input :value="modelValue" :disabled="disabled" @input="$emit(\'update:modelValue\',$event.target.value)" />'},
-      ElDatePicker:true, ElProgress:true, TubeOutsourcingDetailTable:true, ProcessingMaterialDetails:true, ComponentSourceMaterials:true,
+      ElDatePicker:true, ElProgress:true, TubeOutsourcingDetailTable:true, ComponentSourceMaterials:true,
+      ProcessingMaterialDetails:{props:['materials'],template:'<span><slot/></span>'},
     }}})
     wrappers.push(wrap); await flushPromises()
     function colorPicker(label: string) {
       return wrap.get<HTMLElement>(`[role="combobox"][aria-label="${label}"]`).element.closest<HTMLElement>('.el-select')!
     }
-    async function chooseColor(label: string, color: string, states?: string[]) {
+    async function colorOptions(label: string) {
       const field = colorPicker(label)
-      field.querySelector<HTMLElement>('.el-select__wrapper')!.click()
+      if (field.querySelector('[role="combobox"]')!.getAttribute('aria-expanded') !== 'true') {
+        field.querySelector<HTMLElement>('.el-select__wrapper')!.click()
+      }
       await flushPromises()
       const id = field.querySelector('[role="combobox"]')!.getAttribute('aria-controls')!
-      const options = [...document.getElementById(id)!.querySelectorAll<HTMLElement>('[role="option"]')]
-      const labels = colors.map(item => '空心椅 · ' + item)
+      return [...document.getElementById(id)!.querySelectorAll<HTMLElement>('[role="option"]')]
+    }
+    const labels = colors.map(item => '空心椅 · ' + item)
+    async function chooseEntry(label: string, indices: number[], states?: string[]) {
+      const field = colorPicker(label)
+      const select = wrap.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === label)!
+      expect(select.props('multiple')).toBe(true)
+      const options = await colorOptions(label)
+      const text = options.map(option => option.textContent!.trim())
+      expect(text.map(value => value.replace(/\s*(已填写|未填写)$/, ''))).toEqual(labels)
+      if (states) expect(text.map(value => value.match(/(已填写|未填写)$/)?.[0])).toEqual(states)
+      const selected = select.props('modelValue') as string[]
+      const previous = variants.flatMap((member, i) => selected.includes(member.id) ? [i] : [])
+      for (const i of [...previous.filter(i => !indices.includes(i)), ...indices.filter(i => !previous.includes(i))]) {
+        options[i]!.click()
+        await flushPromises()
+      }
+      const input = field.querySelector<HTMLInputElement>('[role="combobox"]')!
+      if (indices.length < options.length) {
+        expect(input.getAttribute('aria-expanded')).toBe('true')
+        await new DOMWrapper(input).trigger('keydown', { key: 'Escape', code: 'Escape' })
+        await flushPromises()
+      }
+      expect(input.getAttribute('aria-expanded')).toBe('false')
+      const ids = select.props('modelValue') as string[]
+      expect([...ids].sort()).toEqual(indices.map(i => variants[i]!.id).sort())
+      const summary = field.querySelector('.el-select__selection')!.textContent!
+      if (ids.length) expect(summary).toContain(labels[variants.findIndex(member => member.id === ids[0])]!)
+      if (ids.length > 1) expect(summary).toMatch(/\+\s*1/)
+    }
+    async function chooseColor(label: string, color: string, states?: string[]) {
+      if (current.source_kind !== 'METAL' && ['材料发出产品颜色', '入库产品颜色'].includes(label)) {
+        return chooseEntry(label, [colors.findIndex(item => item === color)], states)
+      }
+      const options = await colorOptions(label)
       const text = options.map(option => option.innerText?.trim() || option.textContent?.trim())
-      if (label === '材料发出产品颜色') {
-        expect(text.map(value => value?.replace(/\s*(已填写|未填写)$/, ''))).toEqual(labels)
-        if (states) expect(text.map(value => value?.match(/(已填写|未填写)$/)?.[0])).toEqual(states)
-      } else expect(text).toEqual(labels)
+      if (label === '材料发出产品颜色') expect(text.map(value => value?.replace(/\s*(已填写|未填写)$/, ''))).toEqual(labels)
+      else expect(text).toEqual(labels)
       options.find(option => option.textContent?.includes(color))!.click()
       await flushPromises()
       const selectedText = colorPicker(label).querySelector('.el-select__selection')?.textContent?.trim()
       if (label === '材料发出产品颜色') {
         expect(selectedText?.replace(/\s*(已填写|未填写)$/, '')).toBe('空心椅 · ' + color)
-        if (states) expect(selectedText?.match(/(已填写|未填写)$/)?.[0]).toBe(states[colors.findIndex(item => item === color)])
       } else expect(selectedText).toBe('空心椅 · ' + color)
+    }
+    function memberInput(index: number) {
+      const container = current.screen_print_pieces ? 'tbody' : 'fieldset'
+      return wrap.get<HTMLInputElement>(`${container}[aria-label="${labels[index]}"] input[aria-label$="本次数量"]`)
     }
     function visibleInput(label: string) {
       const visible = wrap.findAll<HTMLInputElement>(`input[aria-label="${label}"]`).filter(input =>
@@ -1509,31 +1634,41 @@ describe('同一车缝总单按产品办理', () => {
       expect(visible).toHaveLength(1)
       return visible[0]!
     }
-    return {wrap,variants,current,chooseColor,colorPicker,visibleInput, click:async (label:string) => {
+    return {wrap,variants,current,chooseColor,chooseEntry,colorPicker,visibleInput,memberInput, click:async (label:string) => {
       await wrap.findAll('button').find(b => b.text() === label)!.trigger('click'); await flushPromises()
     }}
   }
-  it('丝印一个颜色回齐后，可以单独为另一个颜色办回仓', async () => {
+  it('丝印一个颜色回齐后，只加载另一色并直接定位到待收的裁片', async () => {
     const { wrap } = await groupPage('return', undefined, false, true, (order, index) => {
       order.screen_print_pieces = true
       order.sewing_inputs = false
-      order.lines.forEach(line => { line.receivable_quantity = index === 0 ? '0' : '6' })
+      const first = order.lines[0]!
+      first.receivable_quantity = '0'
+      if (index === 1) order.lines.push({...first, id:'waiting', component_identity:'waiting-piece', part_name:'外袋大片', receivable_quantity:'6'})
     })
     const products = wrap.findAll('.print-entry-table tbody')
     expect(products).toHaveLength(1)
     expect(products[0]!.attributes('aria-label')).toContain(colors[1])
+    wrap.getComponent({name:'AppWindowDialog'}).vm.$emit('opened')
+    await flushPromises()
+    expect(wrap.find('[role="combobox"][aria-label="入库产品颜色"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(products[0]!.get('input[aria-label$="外袋大片本次数量"]').element)
     expect(receipts.fetchTubeReceiptPreview).toHaveBeenCalledWith('child-1', true)
     expect(receipts.fetchTubeReceiptPreview).not.toHaveBeenCalledWith('child-0', true)
   })
 
   it.each(['丝印', '喷塑'])('%s 合单发料直接填写各颜色，无须读取车缝辅料', async craft => {
-    const { wrap } = await groupPage('dispatch', undefined, false, true, order => {
+    const { wrap, chooseEntry } = await groupPage('dispatch', undefined, false, true, order => {
       order.screen_print_pieces = craft === '丝印'
       order.source_kind = craft === '丝印' ? 'CUTTING' : 'METAL'
       order.sewing_inputs = false
     })
     expect(groupApi.fetchSewingGroupMaterials).not.toHaveBeenCalled()
     expect(wrap.findAll(craft === '丝印' ? '.print-entry-table tbody' : 'fieldset.group-entry')).toHaveLength(2)
+    if (craft === '丝印') {
+      expect(wrap.findAll('button').find(button => button.text() === '确认材料发出')!.attributes('disabled')).toBeDefined()
+      await chooseEntry('材料发出产品颜色', [0, 1])
+    }
     expect(wrap.findAll('button').find(button => button.text() === '确认材料发出')!.attributes('disabled')).toBeUndefined()
   })
 
@@ -1542,6 +1677,21 @@ describe('同一车缝总单按产品办理', () => {
     Object.assign(member.lines[0]!,{component_identity:'print-piece-'+index, part_name:'椅面',unit:'片',
       dispatched_quantity:'20',received_quantity:'0',receivable_quantity:'20'})
   }
+  function withoutUsage(member: TubeOrderDetail) {
+    delete member.lines[0]!.bom_quantity
+    delete member.lines[0]!.order_required
+  }
+  it('丝印完成进度按各色需求加权，服务端进度已含直送', async () => {
+    const { wrap } = await groupPage(undefined, undefined, false, true, (member, index) => {
+      configurePrint(member, index)
+      const total = {unit:'片', bom_quantity: index ? '300' : '100', planned_quantity: index ? '300' : '100',
+        dispatched_quantity:'100', received_quantity:'0', transferred_quantity: index ? '0' : '100'}
+      Object.assign(member.plan_summary!, total, {quantity_totals:[total], receipt_progress:index ? 0 : 100})
+      if (!index) member.status = 'COMPLETED'
+    })
+    expect(wrap.get('.plan-context').text()).toContain('丝印进度 25%')
+    expect(wrap.get('[aria-label="丝印合单明细"] table').text()).toContain('交付达标')
+  })
   it('喷塑合单切换成品颜色仍显示原管材发料字段和每色实际数量', async () => {
     const { wrap, chooseColor, click } = await groupPage('dispatch', undefined, false, true, (member, i) => {
       Object.assign(member, { part_flow: false, sewing_inputs: false, source_kind: 'METAL', craft_name: '喷塑',
@@ -1562,6 +1712,88 @@ describe('同一车缝总单按产品办理', () => {
       expect(fields.map(label => cells[headers.indexOf(label)]!.text()))
         .toEqual(index ? ['砂灰', '70', '30', '14', '40'] : ['哑黑', '120', '25', '10', '95'])
     }
+  })
+  async function powderDispatchPage() {
+    return groupPage(undefined, undefined, false, true, (member, i) => {
+      Object.assign(member, { part_flow: false, sewing_inputs: false, source_kind: 'METAL', craft_name: '喷塑',
+        plan_options: { ...structuredClone(order.plan_options), per_line_sources: true, zones: [
+          { id: 'raw', name: '一楼', warehouse_id: 'wh', warehouse_name: '原料管材仓', warehouse_type: 'MATERIAL' }] } })
+      Object.assign(member.lines[0]!, { component_identity: 'pipe-' + i, powder_stock_key: 'same-pipe', part_name: '椅腿管',
+        quantity: '60', dispatched_quantity: '0', received_quantity: '0' })
+    })
+  }
+  it('喷塑发出把厂名和日期分列，回车和向下键跳过已发完的数量框', async () => {
+    const { wrap } = await groupPage('dispatch', undefined, false, true, member => {
+      Object.assign(member, { part_flow: false, sewing_inputs: false, source_kind: 'METAL', craft_name: '喷塑',
+        plan_options: { ...structuredClone(order.plan_options), per_line_sources: true } })
+      member.lines = ['靠背管', '交叉管', '扶手管', '短管'].map((part_name, i) => ({
+        ...member.lines[0]!, id: member.id + i, component_identity: member.id + i, powder_stock_key: part_name,
+        part_name, quantity: '100', dispatched_quantity: i === 1 ? '100' : '0', factory_name: '喷塑一厂', expected_return_date: '2026-12-31',
+      }))
+    })
+    const table = wrap.get('.powder-dispatch')
+    const headers = table.findAll('th').map(el => el.text())
+    const first = table.get('tbody tr').findAll('td')
+    expect(first[headers.indexOf('加工厂')]!.text()).toBe('喷塑一厂')
+    expect(first[headers.indexOf('预计回货')]!.text()).toBe('2026-12-31')
+    const fields = table.findAll<HTMLInputElement>('.powder-total')
+    expect(fields).toHaveLength(4)
+    expect(fields[1]!.element.disabled).toBe(true)
+    expect(fields[1]!.element.placeholder).toBe('本单已发完')
+    expect(table.text()).not.toContain('本单已发完')
+    fields[0]!.element.focus()
+    await fields[0]!.trigger('keydown', { key: 'Enter' })
+    expect(document.activeElement).toBe(fields[2]!.element)
+    await fields[2]!.trigger('keydown', { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(fields[3]!.element)
+    expect(groupApi.postSewingOperation).not.toHaveBeenCalled()
+  })
+  it('金工直发合计忽略原库存标识，只分配给来源就绪且本行可发的款', async () => {
+    const { wrap, click } = await powderDispatchPage()
+    const original = vi.mocked(api.fetchTubeSource).getMockImplementation()!
+    vi.mocked(api.fetchTubeSource).mockImplementation(async params => {
+      const data = await original(params)
+      const first = params.schedule_product_id === 'schedule-0'
+      Object.assign(data.rows[0]!, { input_stock_key: first ? null : 'metal', max_quantity: first ? '60' : '17',
+        pool_available: '0', blockers: first ? ['未领料'] : [] })
+      return data
+    })
+    await click('材料发出')
+    expect(wrap.findAll('.powder-total')).toHaveLength(1)
+    const input = wrap.get<HTMLInputElement>('input.powder-total')
+    input.element.value = '18'
+    await input.trigger('change')
+    expect(wrap.text()).toContain('本次最多可发 17 支')
+    input.element.value = '17'
+    await input.trigger('change')
+    await click('确认材料发出')
+    expect(groupApi.postSewingOperation).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      payload: expect.objectContaining({ products: [{ plan_id: 'child-1', batches: [
+        expect.objectContaining({ source_kind: 'METAL', lines: [expect.objectContaining({ quantity: '17' })] })] }] }) }))
+  })
+  it('整单金工来源不可用时说明原因，改从仓库发仍只算一次共用库存', async () => {
+    const { wrap, click } = await powderDispatchPage()
+    const original = vi.mocked(api.fetchTubeSource).getMockImplementation()!
+    vi.mocked(api.fetchTubeSource).mockImplementation(async params => {
+      const data = await original(params)
+      if (params.source_kind === 'PUBLIC_SEMI') {
+        Object.assign(data.rows[0]!, { input_stock_key: 'same-stock', max_quantity: '35', pool_available: '35' })
+        return { ...data, source_kind: 'PUBLIC_SEMI' }
+      }
+      return { ...data, ready: false, blockers: ['金工排产不可用'] }
+    })
+    await click('材料发出')
+    const table = wrap.findAll('table').find(t => t.find('.powder-total').exists())!
+    expect(table.get('input.powder-total').attributes('placeholder')).toBe('金工排产不可用')
+    expect(table.text()).not.toContain('金工排产不可用')
+    expect(table.get<HTMLInputElement>('input.powder-total').element.disabled).toBe(true)
+    const select = table.getComponent(ElSelect)
+    expect(select.props('disabled')).toBe(false)
+    select.vm.$emit('change', 'PUBLIC_SEMI:raw')
+    await flushPromises()
+    expect(table.get('input.powder-total').attributes('placeholder')).toBe('')
+    expect(table.get<HTMLInputElement>('input.powder-total').element.disabled).toBe(false)
+    expect(table.get('tbody tr').findAll('td')[table.findAll('th').findIndex(cell => cell.text() === '可发')]!.text()).toBe('35')
   })
   it('合并入库等待所有款的库区读取完成后才开放合计输入', async () => {
     const { wrap, click } = await groupPage(undefined, undefined, false, true, member => {
@@ -1601,6 +1833,30 @@ describe('同一车缝总单按产品办理', () => {
     expect(groupApi.postSewingOperation).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({
       payload: expect.objectContaining({ products }) }))
   })
+  it('车间查看合计后，编辑仍只读取所选颜色的原单行', async () => {
+    const { wrap, click, chooseColor } = await groupPage(undefined, undefined, false, true, member => {
+      member.permissions.can_edit_quantity = true
+    }, false)
+    expect(wrap.find('[aria-label="详情产品颜色"]').exists()).toBe(false)
+    await click('编辑计划数量与单价')
+    await chooseColor('编辑产品颜色', colors[1])
+    expect(api.fetchTubeOrder).toHaveBeenLastCalledWith('child-1', false)
+    const table = wrap.findAllComponents({ name: 'TubeOutsourcingDetailTable' }).find(t => t.classes().includes('plan-quantity-table'))!
+    expect(table.props('rows').map((row: {id: string}) => row.id)).toEqual(['line-1'])
+    await click('关闭')
+    expect(api.updateTubePlanQuantity).not.toHaveBeenCalled()
+  })
+  it.each([['0.20', 1], ['0.30', 2]] as const)('车间丝印按裁片合计，第二款单价 %s 时显示 %s 行', async (price, expected) => {
+    const { wrap } = await groupPage(undefined, undefined, false, true, (member, index) => {
+      configurePrint(member, index)
+      Object.assign(member.lines[0]!, { fabric_plan_part_key: 'seat', quantity: '10', unit_price: index ? price : '0.20' })
+    }, false)
+    const table = wrap.findComponent({ name: 'TubeOutsourcingDetailTable' })
+    expect(table.props('rows')).toHaveLength(expected)
+    expect(table.props('rows')[0].quantity).toBe(expected === 1 ? '20' : '10')
+    expect(wrap.get('[aria-label="丝印合单明细"] table').findAll('tbody tr')).toHaveLength(1)
+    expect(wrap.find('[aria-label="详情产品颜色"]').exists()).toBe(false)
+  })
   it('丝印详情同表列出各色裁片和数量', async () => {
     const {wrap} = await groupPage(undefined,undefined,false,true,configurePrint)
     expect(wrap.find('[aria-label="详情产品颜色"]').exists()).toBe(false)
@@ -1610,12 +1866,13 @@ describe('同一车缝总单按产品办理', () => {
     expect(table.props('rows')).toMatchObject(colors.map((color,i) => ({id:'line-'+i,part_name:'椅面',productLabel:'空心椅 · ' + color})))
   })
   it('合单丝印材料发出按颜色显示原单需要外发和剩余待发', async () => {
-    const { wrap } = await groupPage('dispatch', undefined, false, true, (member, index) => {
+    const { wrap, chooseEntry } = await groupPage('dispatch', undefined, false, true, (member, index) => {
       configurePrint(member, index)
       Object.assign(member.lines[0]!, index === 0
         ? { quantity: '300', dispatched_quantity: '40' }
         : { quantity: '120', dispatched_quantity: '15' })
     })
+    await chooseEntry('材料发出产品颜色', [0, 1])
     const table = wrap.get('table.print-entry-table')
     const headers = table.findAll('thead th').map(cell => cell.text())
     const quantities = ['需要外发', '累计实发', '剩余待发', '可外发数量']
@@ -1629,15 +1886,37 @@ describe('同一车缝总单按产品办理', () => {
       ['空心椅 · ' + colors[1], '120 片', '15 片', '105 片', '105 片'],
     ])
   })
-  it.each(['dispatch','return'] as const)('丝印 %s 在同一张表填写并保留各色归属', async action => {
-    const {wrap,click} = await groupPage(action,undefined,false,true,configurePrint)
+  it.each(['dispatch','return'] as const)('丝印 %s 默认展开选色，聚焦当前色并保留各色填写和归属', async action => {
+    const {wrap,click,chooseColor,chooseEntry,colorPicker} = await groupPage(action,undefined,false,true,(member, index) => {
+      configurePrint(member, index)
+      member.lines[0]!.parent_name = '椅套'
+      withoutUsage(member)
+    })
     const table = wrap.get('table.print-entry-table')
     expect(table.findAll('thead')).toHaveLength(1)
-    expect(wrap.find('[aria-label="材料发出产品颜色"],[aria-label="入库产品颜色"]').exists()).toBe(false)
+    expect(table.findAll('thead th').slice(0, 3).map(cell => cell.text())).toEqual(['产品及颜色', '所属部位', '裁片'])
+    expect(table.findAll('tbody tr').map(row => row.findAll('td').slice(1, 3).map(cell => cell.text())))
+      .toEqual([['椅套', '椅面'], ['椅套', '椅面']])
+    const label = action === 'dispatch' ? '材料发出产品颜色' : '入库产品颜色'
+    wrap.getComponent({name: 'AppWindowDialog'}).vm.$emit('opened')
+    await flushPromises()
+    expect(colorPicker(label).querySelector('[role="combobox"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(table.findAll('tbody tr').map(row => row.find('td').text())).toEqual(colors.map(color => '空心椅 · ' + color))
-    const quantities = table.findAll('input[aria-label$="本次数量"]')
+    const quantities = table.findAll<HTMLInputElement>('input[aria-label$="本次数量"]')
+    expect(quantities.map(input => input.isVisible())).toEqual([false, false])
+    await chooseColor(label, colors[0])
+    expect(document.activeElement).toBe(quantities[0]!.element)
+    expect(quantities[1]!.isVisible()).toBe(false)
     await quantities[0]!.setValue('5')
+    await quantities[0]!.trigger('keydown', {key:'Enter'})
+    expect(document.activeElement).toBe(quantities[0]!.element)
+    await chooseColor(label, colors[1])
+    expect(document.activeElement).toBe(quantities[1]!.element)
+    expect(quantities[0]!.isVisible()).toBe(false)
     await quantities[1]!.setValue('7')
+    await chooseEntry(label, [0, 1], ['已填写', '已填写'])
+    expect(quantities.map(input => input.isVisible())).toEqual([true, true])
+    expect(quantities[0]!.element.value).toBe('5')
     await click(action === 'dispatch' ? '确认材料发出' : '确认入库')
     const products = ['5','7'].map((quantity,index) => action === 'dispatch'
       ? {plan_id:'child-'+index,batches:[{source_kind:'CUTTING',zone_id:null,lines:[{component_identity:'print-piece-'+index,factory_id:'factory-1',quantity}]}]}
@@ -1645,6 +1924,119 @@ describe('同一车缝总单按产品办理', () => {
     expect(groupApi.postSewingOperation).toHaveBeenCalledWith('child-1', expect.objectContaining({payload:expect.objectContaining({products})}))
   })
 
+  it.each([
+    ['丝印', 'dispatch', '4', '12'], ['丝印', 'return', '4', '12'],
+    ['车缝', 'dispatch', '8', '24'], ['车缝', 'return', '4', '12'],
+  ] as const)('%s %s 选色后按各色套数和单耗带出实数，取消再选保留手填值', async (craft, action, first, second) => {
+    const { wrap, chooseEntry, memberInput, click } = await groupPage(action, undefined, false, true, (member, index) => {
+      if (craft === '丝印') configurePrint(member, index)
+      member.quantity = '100'
+      Object.assign(member.lines[0]!, { bom_quantity: index ? '200' : '100', received_quantity: '0' })
+    })
+    const label = action === 'dispatch' ? '材料发出产品颜色' : '入库产品颜色'
+    const count = (i: number) => new DOMWrapper(document.body).get<HTMLInputElement>(`input[aria-label="${colors[i]}订单套数"]`)
+    wrap.getComponent({name: 'AppWindowDialog'}).vm.$emit('opened')
+    await flushPromises()
+    await chooseEntry(label, [0], ['未填写', '未填写'])
+    const single = wrap.get<HTMLInputElement>('input[aria-label="订单套数"]')
+    expect(document.activeElement).toBe(single.element)
+    await single.setValue('4')
+    expect(memberInput(0).element.value).toBe(first)
+    await memberInput(0).setValue('3')
+    await chooseEntry(label, [0, 1], ['已填写', '未填写'])
+    expect(memberInput(0).isVisible()).toBe(true)
+    expect(memberInput(1).isVisible()).toBe(true)
+    expect(count(0).element.value).toBe('4')
+    expect(document.activeElement).toBe(count(1).element)
+    await count(1).setValue('6')
+    expect(memberInput(1).element.value).toBe(second)
+    expect(memberInput(0).element.value).toBe('3')
+    await chooseEntry(label, [1], ['已填写', '已填写'])
+    expect(memberInput(0).isVisible()).toBe(false)
+    expect(wrap.get<HTMLInputElement>('input[aria-label="订单套数"]').element.value).toBe('6')
+    await chooseEntry(label, [0, 1])
+    expect(count(0).element.value).toBe('4')
+    expect(memberInput(0).element.value).toBe('3')
+    expect(memberInput(1).element.value).toBe(second)
+    memberInput(0).element.focus()
+    await memberInput(0).trigger('keydown', {key: 'Enter'})
+    expect(document.activeElement).toBe(memberInput(1).element)
+    await click(action === 'dispatch' ? '确认材料发出' : '确认入库')
+    const products = ['3', second].map((quantity, i) => {
+      const plan_id = 'child-' + i
+      if (action === 'return') return { plan_id, lines: [{ order_line_id: 'line-' + i, received_quantity: quantity, zone_id: 'z' }] }
+      const content = craft === '丝印'
+        ? { lines: [{ component_identity: 'print-piece-' + i, factory_id: 'factory-1', quantity }] }
+        : { lines: [], inputs: [{ component_identity: 'piece-' + i, quantity }] }
+      return { plan_id, batches: [{ source_kind: 'CUTTING', zone_id: null, ...content }] }
+    })
+    expect(groupApi.postSewingOperation).toHaveBeenCalledExactlyOnceWith('child-1', expect.objectContaining({
+      kind: action === 'dispatch' ? 'DISPATCH' : 'RECEIPT', payload: expect.objectContaining({ products }),
+    }))
+  })
+
+  it.each(['dispatch', 'return'] as const)('车缝 %s 取消勾选的颜色即使数量无效也不参与校验和提交', async action => {
+    const { chooseEntry, memberInput, click } = await groupPage(action)
+    const label = action === 'dispatch' ? '材料发出产品颜色' : '入库产品颜色'
+    await chooseEntry(label, [0, 1])
+    await memberInput(0).setValue('0.5')
+    await memberInput(1).setValue('7')
+    await chooseEntry(label, [1])
+    expect(memberInput(0).isVisible()).toBe(false)
+    await click(action === 'dispatch' ? '确认材料发出' : '确认入库')
+    const product = action === 'dispatch'
+      ? { plan_id: 'child-1', batches: [{ source_kind: 'CUTTING', zone_id: null, lines: [], inputs: [{ component_identity: 'piece-1', quantity: '7' }] }] }
+      : { plan_id: 'child-1', lines: [{ order_line_id: 'line-1', received_quantity: '7', zone_id: 'z' }] }
+    expect(groupApi.postSewingOperation).toHaveBeenCalledExactlyOnceWith('child-1', expect.objectContaining({
+      payload: expect.objectContaining({ products: [product] }),
+    }))
+  })
+
+  it('车缝入库自动展开颜色，从待收部位开始，换色后回车只在当前色向下', async () => {
+    const {wrap,colorPicker,chooseColor,visibleInput} = await groupPage('return',undefined,false,true,(member,i) => {
+      withoutUsage(member)
+      const first = member.lines[0]!
+      first.received_quantity = i === 0 ? first.quantity : '0'
+      member.lines.push({...first, id:'other-'+i, part_name:'扶手', received_quantity:'0'})
+    })
+    const label = '入库产品颜色'
+    wrap.getComponent({name:'AppWindowDialog'}).vm.$emit('opened')
+    await flushPromises()
+    expect(colorPicker(label).querySelector('[role="combobox"]')?.getAttribute('aria-expanded')).toBe('true')
+    await chooseColor(label, colors[0])
+    expect(document.activeElement).toBe(visibleInput('扶手本次数量').element)
+    await chooseColor(label, colors[1])
+    const input = visibleInput('床面本次数量')
+    expect(document.activeElement).toBe(input.element)
+    await input.trigger('keydown', {key:'Enter'})
+    expect(document.activeElement).toBe(visibleInput('扶手本次数量').element)
+  })
+
+  it('车缝发出自动展开颜色，选当前颜色和换色都定位数量，回车到辅料，校验只在出错行提示', async () => {
+    const { wrap, colorPicker, chooseColor, chooseEntry, visibleInput, memberInput, click } = await groupPage('dispatch', undefined, false, true, withoutUsage)
+    const label = '材料发出产品颜色'
+    const quantity = '床面 / 面片本次数量'
+    wrap.getComponent({name: 'AppWindowDialog'}).vm.$emit('opened')
+    await flushPromises()
+    expect(colorPicker(label).querySelector('[role="combobox"]')?.getAttribute('aria-expanded')).toBe('true')
+    await chooseColor(label, colors[0])
+    expect(document.activeElement).toBe(visibleInput(quantity).element)
+    await visibleInput(quantity).setValue('250')
+    expect(visibleInput(quantity).attributes('aria-invalid')).toBe('true')
+    await visibleInput(quantity).trigger('keydown', { key: 'Enter' })
+    expect(document.activeElement).toBe(visibleInput('织带辅料实发数量').element)
+    await chooseColor(label, colors[1])
+    expect(document.activeElement).toBe(visibleInput(quantity).element)
+    await chooseEntry(label, [0, 1])
+    await click('确认材料发出')
+    expect(groupApi.postSewingOperation).not.toHaveBeenCalled()
+    expect(memberInput(0).element.value).toBe('250')
+    expect(document.activeElement).toBe(memberInput(0).element)
+    expect(memberInput(0).attributes('aria-description')).toContain('200 片')
+    expect(wrap.find('.el-alert').exists()).toBe(false)
+    await memberInput(0).setValue('25')
+    expect(memberInput(0).attributes('aria-invalid')).toBe('false')
+  })
   it('车缝合单换色后按各自裁片显示需要外发、已外发和剩余待发', async () => {
     const { wrap, chooseColor } = await groupPage('dispatch', undefined, false, true, (member, index) => {
       Object.assign(member.inputs![0]!, index === 0
@@ -1656,11 +2048,11 @@ describe('同一车缝总单按产品办理', () => {
       const active = wrap.get(`fieldset[aria-label="空心椅 · ${color}"]`)
       expect(active.isVisible()).toBe(true)
       expect(sewingDispatchAmounts(active.get('.plan-entry-table--parts')))
-        .toEqual(index === 0 ? ['300', '20', '280'] : ['120', '35', '85'])
+        .toEqual(index === 0 ? ['300 片', '20 片', '280 片'] : ['120 片', '35 片', '85 片'])
     }
   })
   it('用有权的非首代表提交两色裁片，整单辅料仅提交一次，不扣到产品', async () => {
-    const {wrap,click,chooseColor,colorPicker,visibleInput} = await groupPage('dispatch')
+    const {wrap,click,chooseColor,chooseEntry,colorPicker,visibleInput,memberInput} = await groupPage('dispatch')
     const quantity = '床面 / 面片本次数量'
     const shared = '织带辅料实发数量'
     await chooseColor('材料发出产品颜色', colors[0])
@@ -1674,11 +2066,11 @@ describe('同一车缝总单按产品办理', () => {
     expect(visibleInput(quantity).element.value).toBe('60')
     expect(wrap.findAll(`input[aria-label="${shared}"]`)).toHaveLength(1)
     await visibleInput(quantity).setValue('0.5')
-    await chooseColor('材料发出产品颜色', colors[1])
+    await chooseEntry('材料发出产品颜色', [0, 1])
     await click('确认材料发出')
     expect(groupApi.postSewingOperation).not.toHaveBeenCalled()
     expect(colorPicker('材料发出产品颜色').querySelector('.el-select__selection')?.textContent).toContain(colors[0])
-    await visibleInput(quantity).setValue('60')
+    await memberInput(0).setValue('60')
     await click('确认材料发出')
     expect(groupApi.postSewingOperation).toHaveBeenCalledTimes(1)
     expect(groupApi.postSewingOperation).toHaveBeenCalledWith('child-1',expect.objectContaining({kind:'DISPATCH',etag:'v1',payload:expect.objectContaining({
@@ -1689,14 +2081,13 @@ describe('同一车缝总单按产品办理', () => {
     expect(wrap.emitted('updated')).toHaveLength(1)
   })
   it('材料发出按各色本次数量显示填写状态，清空或重新打开后恢复未填写', async () => {
-    const {click,chooseColor,colorPicker,visibleInput} = await groupPage()
+    const {click,chooseColor,visibleInput} = await groupPage()
     const label = '材料发出产品颜色'
     const quantity = '床面 / 面片本次数量'
     await click('材料发出')
     await visibleInput('织带辅料实发数量').setValue('5')
     await chooseColor(label, colors[0], ['未填写','未填写'])
     await visibleInput(quantity).setValue('60')
-    expect(colorPicker(label).querySelector('.el-select__selection')?.textContent).toMatch(/已填写$/)
     await chooseColor(label, colors[1], ['已填写','未填写'])
     await visibleInput(quantity).setValue('10')
     await chooseColor(label, colors[0], ['已填写','已填写'])
@@ -1718,12 +2109,32 @@ describe('同一车缝总单按产品办理', () => {
     expect(wrap.text()).toContain('已填写')
     expect(wrap.text()).not.toContain('未填写')
   })
+  it('车缝多色共用一次选仓和库区，所有实收行带同一库区', async () => {
+    const {wrap,chooseEntry,memberInput,click} = await groupPage('return',undefined,false,true,undefined,true,true)
+    await chooseEntry('入库产品颜色', [0,1])
+    expect(wrap.findAll('input[aria-label="入库仓库"]')).toHaveLength(1)
+    expect(wrap.findAll('input[aria-label$="入库库区"]')).toHaveLength(1)
+    expect(wrap.find('table input[aria-label$="入库库区"]').exists()).toBe(false)
+    await memberInput(0).setValue('5')
+    await memberInput(1).setValue('9')
+    await click('确认入库')
+    expect(groupApi.postSewingOperation).not.toHaveBeenCalled()
+    const zone = wrap.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '入库库区')!
+    zone.vm.$emit('update:modelValue', 'zone2')
+    await flushPromises()
+    await click('确认入库')
+    expect(groupApi.postSewingOperation).toHaveBeenCalledExactlyOnceWith('child-1', expect.objectContaining({
+      payload:expect.objectContaining({warehouse_id:'wh',products:['5','9'].map((quantity,index) => ({
+        plan_id:'child-'+index,lines:[{order_line_id:'line-'+index, received_quantity:quantity,zone_id:'zone2'}],
+      }))}),
+    }))
+  })
   it('只回一种颜色，允许超过计划，另一产品和辅料不进收货凭证', async () => {
-    const {wrap,click,chooseColor,visibleInput} = await groupPage('return')
+    const {wrap,click,chooseColor,chooseEntry,visibleInput,memberInput} = await groupPage('return')
     await chooseColor('入库产品颜色', colors[1])
     await visibleInput('床面本次数量').setValue('104')
-    await chooseColor('入库产品颜色', colors[0])
-    expect(visibleInput('床面本次数量').element.value).toBe('')
+    await chooseEntry('入库产品颜色', [0, 1], ['未填写', '已填写'])
+    expect(memberInput(0).element.value).toBe('')
     expect(wrap.find('input[aria-label="织带辅料实发数量"]').exists()).toBe(false)
     await click('确认入库')
     expect(groupApi.postSewingOperation).toHaveBeenCalledWith('child-1',expect.objectContaining({kind:'RECEIPT',payload:expect.objectContaining({
@@ -1741,7 +2152,8 @@ describe('同一车缝总单按产品办理', () => {
     await wrap.get('input[aria-label="织带辅料实发数量"]').setValue('10')
     await click('确认材料发出')
     expect(groupApi.postSewingOperation).not.toHaveBeenCalled()
-    expect(wrap.text()).toContain('请核对实发数量')
+    expect(wrap.get('input[aria-label="织带辅料实发数量"]').attributes('aria-description')).toContain('请核对实发数量')
+    expect(wrap.find('.el-alert').exists()).toBe(false)
     await wrap.get('input[aria-label="织带辅料实发数量"]').setValue('4')
     await click('确认材料发出')
     expect(groupApi.postSewingOperation).toHaveBeenCalledWith('child-1',expect.objectContaining({payload:expect.objectContaining({products:[],materials:[expect.objectContaining({quantity:'4'})]})}))
@@ -1758,8 +2170,9 @@ describe('同一车缝总单按产品办理', () => {
     expect(groupApi.postSewingOperation).toHaveBeenCalledWith('child-1',expect.objectContaining({kind:'RECEIPT',planId:'child-1',etag:'v1'}))
   })
   it('网络超时后保留原凭证编号、产品行及 ETag，按原请求重试只回读原结果', async () => {
-    const {wrap,click,visibleInput} = await groupPage('return')
+    const {wrap,click,visibleInput,chooseColor} = await groupPage('return')
     vi.mocked(groupApi.postSewingOperation).mockRejectedValueOnce(new Error('网络超时'))
+    await chooseColor('入库产品颜色', colors[0])
     await visibleInput('床面本次数量').setValue('7')
     await click('确认入库')
     expect(localStorage.getItem('sewing-group-operation:v1:7:child-0')).toContain('"received_quantity":"7"')
@@ -1787,9 +2200,10 @@ describe('同一车缝总单按产品办理', () => {
     expect(localStorage.getItem('sewing-group-operation:v1:7:child-0')).toBeNull()
   })
   it('超时后权限收回，保留原始收货数量和请求编号', async () => {
-    const {click,visibleInput} = await groupPage('return')
+    const {click,visibleInput,chooseColor} = await groupPage('return')
     vi.mocked(groupApi.postSewingOperation).mockRejectedValueOnce(new AxiosError('超时'))
       .mockRejectedValueOnce(Object.assign(new AxiosError('权限变化'),{response:{status:403}}))
+    await chooseColor('入库产品颜色', colors[0])
     await visibleInput('床面本次数量').setValue('7')
     await click('确认入库')
     const request = localStorage.getItem('sewing-group-operation:v1:7:child-0')

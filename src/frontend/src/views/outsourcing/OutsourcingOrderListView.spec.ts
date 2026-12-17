@@ -196,6 +196,19 @@ describe('统一外发列表及来源入口', () => {
     expect(api.push).toHaveBeenLastCalledWith({ name: 'cut-piece-printing-new' })
   })
 
+  it('仓库管材单保留查看，不显示加工单和喷塑打印、PDF 下载', async () => {
+    route.meta = { outsourcingWorkspace: 'warehouse' }
+    const tube = { ...row, record_type: 'TUBE', source_kind: 'TUBE_METAL', detail_access: 'TUBE', is_plan: true }
+    const wrapper = await createView(tube)
+    await wrapper.get('[aria-label="WW-001 选择操作"]').trigger('click')
+    await vi.waitFor(() => expect(document.querySelector('.el-dropdown-menu')?.textContent).toContain('查看详情'))
+    expect(document.querySelector('.el-dropdown-menu')?.textContent).not.toMatch(/打印|PDF/)
+    for (const command of ['print-processing', 'print-spray', 'pdf-spray', 'pdf-processing']) {
+      ;(wrapper.vm as any).handleRowCommand(command, tube)
+      expect((wrapper.vm as any).printRequest).toBeNull()
+    }
+  })
+
   it('管材单通过选择菜单分别打印，打开指定模板不触发行跳转', async () => {
     const wrapper = await createView({ ...row, record_type: 'TUBE', source_kind: 'TUBE_METAL', detail_access: 'TUBE' })
     const vm = wrapper.vm as any
@@ -271,6 +284,19 @@ describe('统一外发列表及来源入口', () => {
       expect(wrapper.find('.el-table__body .outsourcing-product-material').text()).toBe(expected)
     }
   })
+  it('全本厂显示无需外发并隐藏 BOM 数量，有价格时显示金额，实际暂缓才提示暂缓', async () => {
+    const own = { ...row, record_type: 'TUBE', is_plan: true, part_flow: true, dispatch_required: false,
+      bom_quantities: [{ unit: '片', quantity: '2200' }], dispatched_quantities: [], planned_amount: '440.00', fees_deferred: false }
+    const wrapper = await createView(own)
+    const cells = () => wrapper.get('.el-table__body tbody tr').findAll('td').map(td => td.text())
+    expect(cells()).toEqual(expect.arrayContaining(['440', '无需外发']))
+    expect(cells()).not.toContain('2,200 片')
+    for (const [amount, label] of [['0.00', '0'], [null, '暂缓']] as const) {
+      api.list.mockResolvedValue({ data: [{ ...own, planned_amount: amount, fees_deferred: true }], meta: { total: 1 } })
+      await (wrapper.vm as any).load(); await flushPromises()
+      expect(wrapper.get('.el-table__body .outsourcing-planned-amount').text()).toBe(label)
+    }
+  })
   it.each(['ORIGINAL', 'TUBE', 'REWORK'])('%s显示真实计划金额，去尾零，缺价与0区分', async recordType => {
     const wrapper = await createView({ ...row, record_type: recordType, planned_amount: '12.5000' })
     expect(wrapper.find('.el-table__body .outsourcing-planned-amount').text()).toBe('12.5')
@@ -285,16 +311,65 @@ describe('统一外发列表及来源入口', () => {
     const wrapper = await createView({ ...row, detail_access: 'METAL', planned_amount: null })
     expect(wrapper.find('.el-table__body .outsourcing-planned-amount').text()).toBe('—')
   })
-  it('发出米数与回货套数分别显示，不计算跨单位进度', async () => {
+  it.each(['workshop', 'warehouse'])('%s 丝印直送和车缝分别显示两个进度，列表不列出收发数量', async workspace => {
+    route.meta = { outsourcingWorkspace: workspace }
+    const printing = { ...row, record_type: 'TUBE', is_plan: true, craft: { name: '丝印' },
+      receipt_state: 'RECORDED', returned_quantities: [{ quantity: '300', unit: '片' }],
+      plan_summary: { dispatch_progress: 70.26, receipt_progress: 60.36, quantity_totals: [
+        { unit: '片', bom_quantity: '1000', received_quantity: '300', transferred_quantity: '500' },
+      ] } }
+    const wrapper = await createView(printing)
+    const headers = () => wrapper.findAll('.el-table__header th').map(cell => cell.text())
+    const body = () => wrapper.get('.el-table__body tbody')
+    expect(headers()).toEqual(expect.arrayContaining(['外发进度', '入库进度']))
+    for (const label of ['BOM数量', '发出数量', '完成进度', '管材差额', '回货 / 直送', '回货数量']) {
+      expect(headers()).not.toContain(label)
+    }
+    expect(body().text()).not.toMatch(/回仓|直送|片/)
+    const bars = () => body().findAll('tr').map(tr => tr.findAll('.el-progress').map(bar => bar.attributes('aria-valuenow')))
+    expect(bars()).toEqual([['70.3', '60.4']])
+    const labels = () => body().findAll('.el-progress-bar__inner .progress-value').map(label => label.text())
+    expect(labels()).toEqual(['70.3%', '60.4%'])
+    const direct = { ...printing, receipt_state: 'NOT_RECEIVED', returned_quantities: [],
+      plan_summary: { dispatch_progress: 100, receipt_progress: 100, quantity_totals: [
+        { unit: '片', bom_quantity: '1800', received_quantity: '0', transferred_quantity: '1800' },
+      ] } }
+    const sewing = { ...row, row_key: 'TUBE:sewing', record_type: 'TUBE', is_plan: true,
+      craft: { name: '车缝' }, receipt_state: 'RECORDED', plan_summary: { dispatch_progress: 50, receipt_progress: 40 } }
+    api.list.mockResolvedValue({ data: [direct, sewing], meta: { total: 2 } })
+    await (wrapper.vm as any).load(); await flushPromises()
+    expect(body().text()).not.toMatch(/回仓|直送|1,800 片|120 套/)
+    expect(bars()).toEqual([['100', '100'], ['50', '40']])
+    expect(labels()).toEqual(['100%', '100%', '50%', '40%'])
+  })
+
+  it('空进度显示横线，真实零进度仍显示 0%，没有丝印时保留原列名', async () => {
+    const plan = { ...row, record_type: 'TUBE', is_plan: true, plan_summary: { receipt_progress: null } }
+    const wrapper = await createView(plan)
+    const headers = wrapper.findAll('.el-table__header th').map(cell => cell.text())
+    expect(headers).toEqual(expect.arrayContaining(['外发进度', '入库进度']))
+    const progress = () => wrapper.get('.el-table__body tbody tr').findAll('td')[headers.indexOf('入库进度')]!
+    expect(progress().text()).toBe('—')
+    expect(progress().find('.el-progress').exists()).toBe(false)
+    api.list.mockResolvedValue({ data: [{ ...plan, plan_summary: { receipt_progress: '0' } }], meta: { total: 1 } })
+    await (wrapper.vm as any).load(); await flushPromises()
+    expect(progress().get('.el-progress').attributes('aria-valuenow')).toBe('0')
+    expect(progress().get('.el-progress-bar__inner .progress-value').text()).toBe('0%')
+  })
+
+  it('旧单不显示米数或套数，缺进度依据显示横线', async () => {
     const wrapper = await createView()
     expect(wrapper.text()).toContain('生产任务单')
     expect(wrapper.text()).toContain('HT-001')
     expect(wrapper.text()).not.toContain('PLAN-001')
     expect(wrapper.find('.table-product .line-art-thumb').exists()).toBe(false)
     expect(wrapper.find('.table-product small').exists()).toBe(false)
-    expect(wrapper.text()).toContain('183.75 米')
-    expect(wrapper.text()).toContain('120 套')
-    expect(wrapper.find('.return-progress').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('183.75 米')
+    expect(wrapper.text()).not.toContain('120 套')
+    expect(wrapper.find('.el-progress').exists()).toBe(false)
+    const headers = wrapper.findAll('.el-table__header th').map(cell => cell.text())
+    const cells = wrapper.get('.el-table__body tbody tr').findAll('td')
+    for (const label of ['外发进度', '入库进度']) expect(cells[headers.indexOf(label)]!.text()).toBe('—')
     expect(wrapper.text()).not.toContain('管材外发闭环')
     expect(wrapper.text()).toContain('材料来源')
   })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { focusTableInputBelow } from '@/utils/tableInputFocus'
 import { receiptQualitySuffix } from '@/utils/unifiedOutsourcingDisplay'
 import { formatOutsourcingMoney } from '@/utils/outsourcingPrices'
 import { defaultOutsourcingReceiptWarehouse, isCuttingSource, tubeMaterialColumn, tubeSourceLabels } from '@/utils/tubeOutsourcing'
@@ -364,7 +365,7 @@ onBeforeUnmount(() => { disposed = true; previewSequence += 1 })
           <label class="form-field"><span>入库经办人</span><ElInput :model-value="actorName" readonly aria-label="入库经办人" /></label>
           <label class="form-field"><span>入库状态</span><ElInput :model-value="receivedStage" readonly aria-label="入库状态" /></label>
         </div>
-        <TubeOutsourcingDetailTable :columns="columns" :rows="rows" class="erp-table-editor d3-lines" :empty="`此外发单没有可办理的实发${cutting ? '裁片' : '管材'}明细`">
+        <TubeOutsourcingDetailTable :columns="columns" :rows="rows" class="erp-table-editor d3-lines" @keydown.down.enter="focusTableInputBelow" :empty="`此外发单没有可办理的实发${cutting ? '裁片' : '管材'}明细`">
           <template #cell-part_name="{ row }"><ProcessingMaterialDetails :materials="orderLinesById.get(row.order_line_id) || {}"><strong>{{ row.part_name }}</strong></ProcessingMaterialDetails></template>
           <template #cell-shape="{ row }">{{ tubeMaterialColumn(orderLinesById.get(row.order_line_id) || {}, 'shape') }}</template>
           <template #cell-dispatched_quantity="{ row }">{{ format(row.dispatched_quantity) }}</template>

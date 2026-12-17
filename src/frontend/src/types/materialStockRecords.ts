@@ -1,9 +1,11 @@
 import type { WarehouseMaterialSection } from './inventory'
+import type { OutboundDocument } from './outboundDocument'
 
 export type MaterialStockRecordSection = WarehouseMaterialSection | 'OTHER'
 export type MaterialStockRecordDirection = 'IN' | 'OUT'
 
 export interface MaterialStockRecord {
+  outbound?: OutboundDocument
   id: string
   source_type: string
   origin_id: string

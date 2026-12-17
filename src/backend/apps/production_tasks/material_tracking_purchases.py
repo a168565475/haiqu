@@ -33,12 +33,15 @@ def fabric_key(snapshot):
     return material, attrs
 
 
-def fabric_demand(products, boms):
+def fabric_demand(products, boms, *, by_task=False):
     ready = {bom.pk: product for product in products if (bom := boms.get(product.pk))
              and bom.status == BomStatus.VERIFIED and bom.order_quantity == product.quantity}
     demand = defaultdict(Counter)
     labels, incomplete = {}, set()
     fabric_titles = RAW_SECTIONS["FABRIC"][1]
+    if by_task:
+        verified = {p.pk for p in ready.values()}
+        incomplete.update(p.production_task_id for p in products if p.pk not in verified)
     lines = BomLine.objects.filter(section__bom_id__in=ready).select_related("section__bom")
     for line in lines:
         section = line.section
@@ -58,12 +61,13 @@ def fabric_demand(products, boms):
             key = fabric_key(bom_group_line_snapshot(source))
         except ValidationError:
             key = None
+        owner = product.production_task_id if by_task else product.pk
         quantity = source["required_quantity"]
         if key is None or quantity is None or quantity <= 0:
-            incomplete.add(product.pk)
+            incomplete.add(owner)
             continue
-        demand[product.pk][key] += quantity
-        labels[(product.pk, key)] = selection.get("display_name") or " / ".join(
+        demand[owner][key] += quantity
+        labels[(owner, key)] = selection.get("display_name") or " / ".join(
             filter(None, (line.material or line.part_name, line.specification, line.raw_material)),
         )
     return demand, labels, incomplete
@@ -97,7 +101,7 @@ def first_complete(required, by_date):
     return None
 
 
-def purchase_batches(products, boms, batches):
+def purchase_batches(products, boms, batches, *, by_task=False):
     products_by_id = {str(product.pk): product for product in products}
     orders = with_receiving_section(PurchaseOrderLine.objects.filter(
         purchase_order__production_task_id__in={product.production_task_id for product in products},
@@ -108,7 +112,12 @@ def purchase_batches(products, boms, batches):
     eligible = {}
     for line in lines:
         order = line.purchase_order
-        source_ids = {source[0] for source in purchase_line_products(line)}
+        # 手填整单共用包材没有代表产品。按下单时选中的款色核对归属，不能直接套用当前任务的所有产品。
+        shared_products = (line.calculation_snapshot or {}).get("packaging_product_ids")
+        if by_task and line.receiving_section == "PACKAGING" and not line.product_line_id_snapshot and shared_products:
+            source_ids = set(shared_products)
+        else:
+            source_ids = {source[0] for source in purchase_line_products(line)}
         if line.bom_id and len(source_ids) == 1:
             if line.bom.production_task_id != order.production_task_id:
                 continue
@@ -128,8 +137,12 @@ def purchase_batches(products, boms, batches):
         material = selected.get("display_name") or " / ".join(
             filter(None, (line.material_snapshot or line.part_name_snapshot, line.specification_snapshot)),
         )
-        shared = len(source_ids) != 1
-        eligible[line.pk] = (line, category, material, belongs, shared)
+        # 只有全部采购来源都属于可见的当前任务，才可直接使用该采购行及入库行的整笔数量。
+        shared = len(source_ids) != len(belongs) if by_task else len(source_ids) != 1
+        origins = list(belongs)
+        if by_task:
+            belongs = [order.production_task_id]
+        eligible[line.pk] = (line, category, material, belongs, shared, origins)
         published = sheet_dates[(order.pk, str(line.pk))]
         for product_id in belongs:
             for day, number, supplier in published or [(None, order.order_number, line.supplier_name_snapshot)]:
@@ -138,9 +151,9 @@ def purchase_batches(products, boms, batches):
                     note = "未见已发布采购日期"
                 add_batch(batches[product_id], CATEGORIES[category] + "_purchase", day, number, party=supplier,
                           material=material, quantity=None if shared else line.actual_purchase_quantity,
-                          unit="" if shared else line.source_unit_text, note=note)
+                          unit="" if shared else line.source_unit_text, note=note, origins=origins)
 
-    demand, labels, incomplete = fabric_demand(products, boms)
+    demand, labels, incomplete = fabric_demand(products, boms, by_task=by_task)
     received = defaultdict(Counter)
     shared_fabric = set()
     receipts = (stock_receipt_source_lines(MaterialStockMovement) | stock_receipt_source_lines(PublicStockMovement))
@@ -149,7 +162,7 @@ def purchase_batches(products, boms, batches):
         purchase_order_line_id__in=eligible, inbound__purchase_order_id=F("purchase_order_line__purchase_order_id"),
     ).select_related("inbound").order_by()
     for row in receipts:
-        line, category, material, belongs, shared = eligible[row.purchase_order_line_id]
+        line, category, material, belongs, shared, origins = eligible[row.purchase_order_line_id]
         if category == "TUBE":
             continue
         kind = "fabric_arrival" if category == "FABRIC" else CATEGORIES[category] + "_receipt"
@@ -159,7 +172,7 @@ def purchase_batches(products, boms, batches):
         for product_id in belongs:
             add_batch(batches[product_id], kind, None if shared else row.inbound.inbound_date, row.inbound.inbound_number,
                       party=row.supplier_name_snapshot, material=material, quantity=None if shared else accepted,
-                      unit="" if shared else unit, note="共采待分配" if shared else "")
+                      unit="" if shared else unit, note="共采待分配" if shared else "", origins=origins)
             if category != "FABRIC":
                 continue
             if shared:
@@ -182,8 +195,7 @@ def purchase_batches(products, boms, batches):
                 received[(product_id, key)][row.inbound.inbound_date] += row.accepted_quantity
 
     result = {}
-    for product in products:
-        pk = product.pk
+    for pk in dict.fromkeys(p.production_task_id if by_task else p.pk for p in products):
         fabrics = []
         for key, required in demand[pk].items():
             arrivals = received[(pk, key)]
@@ -195,6 +207,8 @@ def purchase_batches(products, boms, batches):
         day = None
         if pk in incomplete:
             note = "布料需求待核对"
+        elif by_task and fabrics and all(item["arrived_on"] for item in fabrics):
+            day = max(item["arrived_on"] for item in fabrics)
         elif len(fabrics) > 1:
             note = f"{sum(bool(item['arrived_on']) for item in fabrics)}/{len(fabrics)} 规格到齐"
         elif fabrics:

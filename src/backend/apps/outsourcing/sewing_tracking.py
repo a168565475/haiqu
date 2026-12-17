@@ -11,9 +11,11 @@ from django.db.models import F, Q, Sum
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
 from apps.access_control.resource_scopes import filter_crafts
 from apps.access_control.sales_policy import has_permission
+from apps.core.task_products import product_breakdown
 from apps.core.delivery_reminders import business_today, delivery_reminder, matching_reminder, reminder_matches, reminder_order
 from apps.production_tasks.models import ProductionTaskProduct
 from .legacy_raw_returns import raw_returns_by_dispatch
+from .movement_groups import combined_reminder
 from .models import (
     OutsourcingDispatchLine, OutsourcingFactory, OutsourcingFactoryAllocation, OutsourcingMaterialItem,
     OutsourcingReturnLine, TubeOutsourcingLine, TubeOutsourcingOrder,
@@ -55,6 +57,8 @@ class PartProgress:
     order_number: str
     open_for_follow_up: bool
     transferred: int = 0
+    specification: str = ""
+    material: str = ""
 
 
 def complete_parts(recipe, sent):
@@ -145,7 +149,8 @@ def tube_part_progress(request, task_number, *, regular):
             product=order.product_line, process=order.craft.outsourcing_code,
             schedule_product_id=order.schedule_product_id, factory_id=line.factory_id,
             factory_name=line.snapshot.get("factory_name") or line.factory.name,
-            part_id=line.component_identity,
+            part_id=line.component_identity, specification=line.snapshot.get("specification") or "未知",
+            material=line.snapshot.get("material") or line.snapshot.get("fabric_material") or "",
             name=line.snapshot.get("part_name") or line.bom_line.part_name,
             unit_price=line.unit_price, price_unit="㎡" if line.price_unit == "SQUARE_METER" else unit,
             planned_dispatch_date=order.planned_dispatch_date, dispatch_dates=actual_dates,
@@ -231,7 +236,8 @@ def historical_part_progress(request, task_number):
             product=order_product.schedule_product.product_line, process=order.craft.outsourcing_code,
             schedule_product_id=order_product.schedule_product_id,
             factory_id=allocation.factory_id, factory_name=allocation.factory_snapshot.get("name") or allocation.factory.name,
-            part_id=item.bom_line.component_identity,
+            part_id=item.bom_line.component_identity, specification=item.component_snapshot.get("specification") or "未知",
+            material=item.component_snapshot.get("material") or "",
             name=item.component_snapshot.get("part_name") or item.bom_line.part_name,
             unit_price=allocation.unit_price, price_unit=item.unit_snapshot,
             planned_dispatch_date=None,
@@ -243,7 +249,7 @@ def historical_part_progress(request, task_number):
         )
 
 
-def sewing_tracking_rows(request, task_number, *, follow_up="ALL", owner=""):
+def sewing_tracking_rows(request, task_number, *, follow_up="ALL", owner="", by_task=False):
     today = business_today()
     regular = workshop_regular_access(request)
     parts = tube_part_progress(request, task_number, regular=regular)
@@ -259,6 +265,9 @@ def sewing_tracking_rows(request, task_number, *, follow_up="ALL", owner=""):
         style = (product.product_catalog_id or product.product_id
                  or product.product_code_snapshot or product.product_number_snapshot or product.pk)
         key = product.production_task_id, style, color_key, part.process, part.factory_id, part.part_id
+        if by_task:
+            key = (product.production_task_id, part.process, part.factory_id, part.name or part.part_id,
+                   part.specification, part.material, part.unit)
         row = groups.setdefault(key, {
             "id": f"{product.pk}:{part.process}:{part.factory_id}:{part.part_id}",
             "task_number": product.production_task.task_number, "process": part.process,
@@ -268,6 +277,8 @@ def sewing_tracking_rows(request, task_number, *, follow_up="ALL", owner=""):
             "planned_dispatch_dates": set(), "expected_return_dates": set(),
             "last_receipt_date": None, "_reminders": [], **{field: {} for field in QUANTITY_FIELDS},
         })
+        if by_task:
+            row.setdefault("_details", []).append((product, part.assigned, part.unit))
         row["product_ids"][product.pk] = None
         row["schedule_product_ids"][part.schedule_product_id] = None
         if part.unit_price is not None:
@@ -301,7 +312,12 @@ def sewing_tracking_rows(request, task_number, *, follow_up="ALL", owner=""):
 
     selected = []
     for row in groups.values():
-        row["reminder"] = matching_reminder(row.pop("_reminders"), follow_up, owner)
+        if by_task:
+            row["products"] = product_breakdown(row.pop("_details"))
+            row["product_name"] = "、".join(dict.fromkeys(p["name"] for p in row["products"]))
+            row["color"] = row["products"][0]["color"]
+        select_reminder = combined_reminder if by_task else matching_reminder
+        row["reminder"] = select_reminder(row.pop("_reminders"), follow_up, owner)
         if not reminder_matches(row["reminder"], follow_up, owner):
             continue
         for field in QUANTITY_FIELDS:

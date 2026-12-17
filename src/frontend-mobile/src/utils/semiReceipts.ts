@@ -1,11 +1,20 @@
-import type { PendingSemiReceipt, SemiReceiptCategory, SemiReceiptLine, SemiReceiptPreview } from '@/types/semiReceipts'
+import type { PendingSemiReceipt, SemiReceiptLine, SemiReceiptPreview, SemiReceiptSource } from '@/types/semiReceipts'
 import { validProductionDate } from '@/utils/reporting'
 
 export const semiReceiptUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-export function semiReceiptScope(query: Record<string, unknown>) {
-  const { schedule_product_id, plan_category } = query
-  return typeof schedule_product_id === 'string' && semiReceiptUuid.test(schedule_product_id) && (plan_category === 'METAL' || plan_category === 'CUTTING' || plan_category === 'SEWING')
-    ? { schedule_product_id, plan_category } as { schedule_product_id: string; plan_category: SemiReceiptCategory } : null
+export function semiReceiptScope(query: Record<string, unknown>): SemiReceiptSource | null {
+  const { schedule_product_id, production_task_id, plan_category } = query
+  // 旧计划详情链接同时带任务和排产产品，仍须按原产品核对历史请求。
+  if (schedule_product_id !== undefined) {
+    return typeof schedule_product_id === 'string' && semiReceiptUuid.test(schedule_product_id) && (plan_category === 'METAL' || plan_category === 'CUTTING' || plan_category === 'SEWING')
+      ? { schedule_product_id, plan_category } : null
+  }
+  return plan_category === 'METAL' && typeof production_task_id === 'string' && semiReceiptUuid.test(production_task_id)
+    ? { production_task_id, plan_category } : null
+}
+export function sameSemiReceiptSource(source: SemiReceiptSource, other: SemiReceiptSource) {
+  return source.plan_category === other.plan_category && source.schedule_product_id === other.schedule_product_id
+    && source.production_task_id === other.production_task_id
 }
 export function semiWhole(value: unknown): bigint | null {
   const text = typeof value === 'string' ? value : typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : ''
@@ -53,21 +62,27 @@ export function semiReceiptLines(preview: SemiReceiptPreview, quantities: Record
   if (lines.length > 300) throw new Error('每次最多提交 300 项入库明细。')
   return lines
 }
-export function parsePendingSemiReceipt(raw: string, planId: string, category: SemiReceiptCategory): PendingSemiReceipt {
+export function parsePendingSemiReceipt(raw: string, source: SemiReceiptSource): PendingSemiReceipt {
   const invalid = () => new Error('本地待核对记录无法读取，已保留并暂停新提交，请联系管理员核对。')
   let value: PendingSemiReceipt
   try { value = JSON.parse(raw) as PendingSemiReceipt } catch { throw invalid() }
   const payload = value?.payload
+  const validLines = (lines: PendingSemiReceipt['payload']['lines']) => Array.isArray(lines) && lines.length > 0 && lines.length <= 300
+    && lines.every(line => line && typeof line.bom_line_id === 'string' && semiReceiptUuid.test(line.bom_line_id)
+      && (typeof line.quantity === 'string' || source.plan_category === 'METAL' && typeof line.quantity === 'number') && (semiWhole(line.quantity) ?? 0n) > 0n)
+    && new Set(lines.map(line => line.bom_line_id)).size === lines.length
   if (!value || typeof value.etag !== 'string' || !value.etag || (value.conflict !== undefined && typeof value.conflict !== 'boolean') || !payload
-    || payload.schedule_product_id !== planId || payload.plan_category !== category
+    || !sameSemiReceiptSource(source, payload)
     || typeof payload.request_id !== 'string' || !semiReceiptUuid.test(payload.request_id)
     || (payload.zone_id !== undefined
       && (typeof payload.zone_id !== 'string' || !semiReceiptUuid.test(payload.zone_id)))
     || typeof payload.receipt_date !== 'string' || !validProductionDate(payload.receipt_date)
-    || typeof payload.remark !== 'string' || payload.remark.length > 2000 || !Array.isArray(payload.lines) || !payload.lines.length || payload.lines.length > 300
-    || !payload.lines.every(line => line && typeof line.bom_line_id === 'string' && semiReceiptUuid.test(line.bom_line_id)
-      && (typeof line.quantity === 'string' || category === 'METAL' && typeof line.quantity === 'number') && (semiWhole(line.quantity) ?? 0n) > 0n)
-    || new Set(payload.lines.map(line => line.bom_line_id)).size !== payload.lines.length) throw invalid()
+    || typeof payload.remark !== 'string' || payload.remark.length > 2000 || !validLines(payload.lines)) throw invalid()
+  const others = payload.other_products
+  if (others !== undefined && (source.plan_category === 'METAL' || !Array.isArray(others) || !others.length
+    || !others.every(row => row && semiReceiptUuid.test(row.schedule_product_id) && typeof row.etag === 'string'
+      && row.etag && typeof row.remark === 'string' && row.remark.length <= 2000 && validLines(row.lines))
+    || new Set([source.schedule_product_id, ...others.map(row => row.schedule_product_id)]).size !== others.length + 1)) throw invalid()
   // ERP 历史金工 pending 的 quantity 可为 number，重放不转换原类型或改原内容。
   return value
 }

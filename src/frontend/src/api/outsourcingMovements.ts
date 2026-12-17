@@ -9,7 +9,7 @@ export async function fetchOutsourcingMovements(params: {
   page: number
 }, signal: AbortSignal) {
   const { data } = await apiClient.get<PaginatedReferenceData<OutsourcingMovementRow>>(
-    '/api/v1/outsourcing-movements/', { params, signal },
+    '/api/v1/outsourcing-movements/', { params: { ...params, by_task: true }, signal },
   )
   return data
 }

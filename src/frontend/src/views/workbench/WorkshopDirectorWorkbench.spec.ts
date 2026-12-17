@@ -15,10 +15,11 @@ enableAutoUnmount(afterEach)
 const job: DirectorJob = {
   id: 'plan1', task_id: 'task1', task_number: 'SC-101', schedule_number: 'PC-201', product_name: '折叠椅', craft_name: '金工', category: 'METAL',
   stage: 'working', due_date: '2026-11-25', days_remaining: -1, latest_date: '2026-11-26', latest_operation: '弯管',
+  progress_percent: 0.3, order_quantities: [{ unit: '张', quantity: '5000' }],
   quantity: { target: '90', done: '60', remaining: '30', unit: '支', reason: '' },
 }
 const overview: DirectorOverview = {
-  as_of: '2026-11-26', workshop: 'METAL', workshops: ['METAL'], counts: { working: 4, late: 1, today: 1, planned: 2 },
+  as_of: '2026-11-26', workshop: 'METAL', workshops: ['METAL'], counts: { working: 4, late: 1, today: 1, planned: 2, completed: 3 },
   upcoming: ['11-26', '11-27', '11-28', '11-29', '11-30', '12-01', '12-02'].map((d, i) => ({ date: '2026-' + d, count: i < 2 ? 1 : 0 })),
   jobs: [job, { ...job, id: 'plan2', days_remaining: 0 }, { ...job, id: 'plan3', days_remaining: 2 }],
 }
@@ -79,6 +80,9 @@ describe('车间主管工作台', () => {
     expect(page.findAll('.deadline > b').map(el => el.text())).toEqual(['已超 1 天', '今天到期', '还剩 2 天'])
     expect(page.get('.job-card').text()).toContain('今日报工 · 弯管')
     expect(page.get('.job-card').text()).toContain('该工序还差 30 支')
+    expect(page.get('.job-card').text()).toContain('5,000 张')
+    expect(page.get('.meter-head').text()).toContain('完成进度0.3%')
+    expect(page.get('.meter i').attributes('style')).toContain('0.3%')
     await page.get('.job-card').trigger('click')
     await flushPromises()
     expect(api.detail).toHaveBeenLastCalledWith('METAL', 'plan1', expect.any(AbortSignal))
@@ -104,8 +108,18 @@ describe('车间主管工作台', () => {
     expect(page.get('[role=dialog] th').text()).toBe('生产任务单号')
   })
 
+  it('已完成按作业计划查看，入库数量不会覆盖完成进度', async () => {
+    api.overview.mockResolvedValue({ ...overview, workshop: 'ASSEMBLY' })
+    const { page } = await render()
+    expect(page.get('.meter-head').text()).toContain('完成进度0.3%')
+    expect(page.get('.counts').text()).toContain('累计成品入库 60 支')
+    await page.findAll('.lead-actions button').find(item => item.text().includes('已完成 3 项'))!.trigger('click')
+    await flushPromises()
+    expect(api.items).toHaveBeenLastCalledWith('ASSEMBLY', 'completed', undefined, 1, expect.any(AbortSignal))
+  })
+
   it('工序缺少要求数量时仍展示真实已报产量和单位', async () => {
-    api.overview.mockResolvedValue({ ...overview, jobs: [{ ...job, quantity: {
+    api.overview.mockResolvedValue({ ...overview, jobs: [{ ...job, progress_percent: null, quantity: {
       target: null, remaining: null, done: '60', unit: '支', reason: '缺少当前有效的工序要求数量',
     } }] })
     const { page } = await render()
@@ -147,7 +161,7 @@ describe('车间主管工作台', () => {
   })
 
   it('缺少报工权限显示原因，查汇总失败可单独重试，空排程保持可读', async () => {
-    api.overview.mockResolvedValue({ ...overview, counts: { working: null, planned: null, late: null, today: null }, jobs: [], upcoming: overview.upcoming.map(day => ({ ...day, count: 0 })) })
+    api.overview.mockResolvedValue({ ...overview, counts: { working: null, planned: null, late: null, today: null, completed: null }, jobs: [], upcoming: overview.upcoming.map(day => ({ ...day, count: 0 })) })
     api.activity.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(result({ ...activity, available: false }))
     const { page } = await render()
     expect(page.find('.job-card').exists()).toBe(false)

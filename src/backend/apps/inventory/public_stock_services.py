@@ -25,7 +25,7 @@ from .models import (
     WarehouseZone,
 )
 from .public_stock_identity import validate_public_identity
-from .catalog_stock_identity import CATALOG_STOCK_KINDS
+from .catalog_stock_identity import CATALOG_STOCK_KINDS, build_catalog_stock_identity
 from .stock_services import InventoryStockValidationError
 from .pipe_weight_quantities import actual_pipe_weight, issued_pipe_weight
 from .hardware_stock_weights import catalog_piece_weight_identity, piece_weight_change
@@ -96,8 +96,42 @@ def _uuid(value, field, *, optional=False):
         _invalid(f"{field}必须是有效且已保存的记录。", "SOURCE_INVALID")
 
 
-def _database_identity(identity):
-    identity = validate_public_identity(identity)
+def registered_stock_identity(identity):
+    try:
+        return validate_public_identity(identity)
+    except InventoryStockValidationError as error:
+        if (error.api_error_code != "PUBLIC_STOCK_IDENTITY_INVALID" or not isinstance(identity, dict)
+                or identity.get("stock_kind") != "CATALOG_RAW"
+                or not identity.get("raw_bar_length_m")):
+            raise
+        # 早期目录管材的选料信息完整，但派生材料键与当前算法不同。
+        # 只接续库存表中已存在、且能逐项核对的完整冻结身份。
+        snapshot = identity.get("identity_snapshot")
+        if not isinstance(snapshot, dict):
+            raise
+        selected = snapshot.get("material_selection_snapshot")
+        material_key = snapshot.get("material_key")
+        if (not isinstance(selected, dict) or not selected.get("catalog_id") or selected.get("category_key") != "TUBE"
+                or not isinstance(material_key, str) or len(material_key) != 64
+                or any(ch not in "0123456789abcdef" for ch in material_key)):
+            raise
+        rebuilt = build_catalog_stock_identity(material_catalog_id=selected["catalog_id"],
+            material_selection_snapshot=selected, raw_bar_length_m=identity["raw_bar_length_m"])
+        frozen = {**rebuilt["identity_snapshot"], "material_key": snapshot["material_key"]}
+        key_data = {"material_key": frozen["material_key"], "raw_bar_length_m": frozen["raw_bar_length_m"]}
+        frozen_key = hashlib.sha256(json.dumps(key_data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if (identity.keys() != rebuilt.keys() or snapshot != frozen
+                or identity["identity_key"] != frozen_key or identity["unit_id"] != rebuilt["unit_id"]
+                or identity["raw_material_id"] is not None or not PublicStockBalance.objects.filter(
+                    stock_kind="CATALOG_RAW", identity_key=frozen_key, identity_snapshot=frozen,
+                    unit_id=rebuilt["unit_id"], material_catalog_id=selected["catalog_id"],
+                    raw_bar_length_m=rebuilt["raw_bar_length_m"]).exists()):
+            raise
+        return {**rebuilt, "identity_key": frozen_key, "identity_snapshot": frozen}
+
+
+def _database_identity(identity, *, registered=False):
+    identity = registered_stock_identity(identity) if registered else validate_public_identity(identity)
     # 冻结快照和哈希保留 JSON 字符串；仅数据库外围外键转为 UUID，避免重放误判。
     identity["unit_id"] = _uuid(identity["unit_id"], "库存单位")
     identity["raw_material_id"] = _uuid(identity["raw_material_id"], "管材原料", optional=True)
@@ -373,7 +407,8 @@ def credit_public_stock(*, identity, zone, quantity, source_type, source_id, sou
                         weight_quantity=None):
     from .public_stock_cutover import require_business_stock_write
     require_business_stock_write(source_type=source_type, direction="IN")
-    identity = _database_identity(identity)
+    registered = source_type == "MATERIAL_RETURN" and isinstance(snapshot, dict) and snapshot.get("source_kind") == "REGISTER"
+    identity = _database_identity(identity, registered=registered)
     if weight_quantity is not None:
         weight_quantity = actual_pipe_weight(weight_quantity)
         if identity["raw_bar_length_m"] is None and not catalog_piece_weight_identity(identity):

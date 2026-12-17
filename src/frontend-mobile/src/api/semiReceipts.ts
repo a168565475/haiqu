@@ -1,13 +1,14 @@
 import { apiClient } from '@/utils/request'
-import type { SemiReceiptCategory, SemiReceiptPayload, SemiReceiptPreview, SemiReceiptResult } from '@/types/semiReceipts'
-import { semiPreviewWhole, semiReceiptUuid } from '@/utils/semiReceipts'
+import type { SemiReceiptSource, SemiReceiptPayload, SemiReceiptPreview, SemiReceiptResult } from '@/types/semiReceipts'
+import { sameSemiReceiptSource, semiPreviewWhole, semiReceiptUuid } from '@/utils/semiReceipts'
 import { validProductionDate } from '@/utils/reporting'
 
 const base = '/api/v1/semi-finished-receipts/'
-export async function fetchSemiReceiptPreview(planId: string, category: SemiReceiptCategory, signal?: AbortSignal): Promise<SemiReceiptPreview> {
-  const { data } = await apiClient.get<{ data: SemiReceiptPreview }>(`${base}preview/`, { params: { schedule_product_id: planId, plan_category: category }, signal, timeout: 15000 })
+export async function fetchSemiReceiptPreview(source: SemiReceiptSource, signal?: AbortSignal): Promise<SemiReceiptPreview> {
+  const { data } = await apiClient.get<{ data: SemiReceiptPreview }>(`${base}preview/`, { params: source, signal, timeout: 15000 })
   const preview = data.data
-  if (!preview || preview.schedule_product_id !== planId || preview.plan_category !== category
+  const category = source.plan_category
+  if (!preview || !sameSemiReceiptSource(source, preview)
     || typeof preview.etag !== 'string' || !preview.etag || !validProductionDate(preview.receipt_date)
     || !Array.isArray(preview.excluded) || !preview.excluded.every(item => typeof item === 'string')
     || !Array.isArray(preview.zones) || !preview.zones.every(zone => zone && semiReceiptUuid.test(zone.id) && typeof zone.warehouse === 'string' && typeof zone.name === 'string')
@@ -33,6 +34,20 @@ function receiptResult(value: SemiReceiptResult | undefined): SemiReceiptResult 
   return value
 }
 export async function createSemiReceipt(payload: SemiReceiptPayload, etag: string): Promise<SemiReceiptResult> {
+  if (payload.other_products?.length) {
+    const products = [payload, ...payload.other_products]
+    const { data } = await apiClient.post<{ data: { items: (SemiReceiptResult & { schedule_product_id: string })[] } }>(
+      base + 'batch/', payload, { headers: { 'If-Match': etag }, timeout: 30000 })
+    const rows = data.data.items
+    if (!Array.isArray(rows) || rows.length !== products.length || !rows.every((row, i) =>
+      row?.schedule_product_id === products[i]?.schedule_product_id)) {
+      throw new Error('未收到所有款色的入库结果，请使用原编号核对。')
+    }
+    const items = rows.map(receiptResult)
+    return { ...items[0]!, receipt_number: items.map(item => item.receipt_number).join('、'),
+      status: items.every(item => item.status === 'CONFIRMED') ? 'CONFIRMED' : 'PENDING',
+      record_ids: items.flatMap(item => item.record_ids) }
+  }
   const { data } = await apiClient.post<{ data: SemiReceiptResult }>(base, payload, { headers: { 'If-Match': etag }, timeout: 30000 })
   return receiptResult(data.data)
 }

@@ -8,7 +8,7 @@ const categoriesPath = '/api/v1/production-schedule-items/categories/'
 export async function fetchEmployeeAssignments(
   category: PlanCategory, params: { search?: string; schedule_product_id?: string } = {}, signal?: AbortSignal,
 ) {
-  const { data } = await apiClient.get<{ data: EmployeeAssignmentBoard }>(path, { params: { category, ...params }, signal })
+  const { data } = await apiClient.get<{ data: EmployeeAssignmentBoard }>(path, { params: { category, by_task: true, ...params }, signal })
   return data.data
 }
 

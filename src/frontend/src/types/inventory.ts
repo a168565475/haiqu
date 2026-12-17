@@ -114,9 +114,22 @@ export interface InventoryOptions {
   production_orders: { id: string; task_number: string; order_number: string }[]
   employees?: InventoryEmployeeOption[]
 }
-export interface PaginatedInventory { count: number; results: FinishedGoodsInventoryRow[] }
+export interface FinishedStockScope { production_task_id: string; warehouse_id?: string; zone_id?: string }
+export interface FinishedStockProduct {
+  product_line_id: string | null; product_name: string; product_code: string; specification: string
+  actual_color: string; material: string; unit_name: string; quantity: number
+}
+export interface FinishedTaskStock extends Pick<FinishedGoodsInventoryRow, 'inventory_key' | 'task_number' |
+  'category' | 'product_number' | 'product_code' | 'product_name' | 'item_number' | 'specification' |
+  'actual_color' | 'unit_name' | 'warehouse_name' | 'zone_name' | 'batch_count' | 'latest_inbound_time' | 'receipt_ids'> {
+  production_task_id: string | null; inventory_quantity: number | null; occupied_box_slots: number | null
+  products: FinishedStockProduct[]
+  quantity_totals: { unit: string; quantity: number }[]
+}
+export interface PaginatedInventory { count: number; results: FinishedTaskStock[] }
 export interface InventoryEmployeeOption { id: string; display_name: string; employee_code?: string }
 export interface FinishedGoodsOutboundLine {
+  production_task_product_id?: string | null; zone_name?: string
   id: string; receipt_id: string; receipt_number: string; outbound_quantity: number; quantity_per_box: number
   box_count: number; tail_quantity: number; before_quantity: number; after_quantity: number
   task_number_snapshot?: string; product_code_snapshot?: string; product_name_snapshot?: string; material_snapshot?: string
@@ -160,6 +173,8 @@ export type PurchaseReceivingSection = WarehouseMaterialSection | 'A' | 'B' | 'C
 
 export interface ProcurementInboundOrder {
   id: string; order_number: string; source_type: 'PRODUCTION' | 'SAMPLE'; source_number: string; sales_order_number: string
+  task_receipts?: boolean
+  receipt_batch_count?: number
   production_task_number: string
   batch_number: number | null
   supplier_names: string[]; line_count: number; remaining_line_count: number
@@ -199,6 +214,45 @@ export interface EligibleMaterialLine {
 export interface EligibleMaterialLinesResponse {
   data: EligibleMaterialLine[]
   material_section_display?: string
+}
+export interface DirectReceivingTask {
+  id: string
+  task_number: string
+  order_number: string
+  receiving_sections: { id: WarehouseMaterialSection; name: string }[]
+}
+export interface DirectReceivingLine extends Omit<EligibleMaterialLine, 'remaining_quantity'> {
+  demand_quantity: string
+  received_quantity: string
+  supplier_id: string | null
+  supplier_totals: { supplier_id: string; supplier_name: string; purchased_quantity: string; received_quantity: string }[]
+  suggested_supplier_category: import('./supplier').SupplierCategory | null
+}
+export interface DirectReceivingDetails {
+  warnings?: string[]
+  task_number: string
+  order_number: string
+  material_section_display: string
+  lines: DirectReceivingLine[]
+  suppliers: Pick<import('./purchaseOrder').PurchaseOrderSupplierOption, 'id' | 'supplier_name' | 'supplier_categories'>[]
+  inbounds: import('./purchaseOrderReadDetail').PurchaseReadInbound[]
+}
+export interface DirectMaterialReceivingPayload {
+  client_request_id: string
+  production_task_id: string
+  material_section: string
+  inbound_date: string
+  remark: string
+  items: {
+    line_key: string
+    supplier_id: string
+    zone_id: string
+    remark: string
+    received_quantity?: string
+    received_weight_kg?: string
+    received_bar_count?: string
+    raw_bar_length_m?: string
+  }[]
 }
 export type PurchaseReceiptStatus = 'PENDING_QUALITY' | 'CONFIRMED' | 'RETURNED'
 export type ReceiptRecordSource = 'PURCHASE' | 'TRANSFER'

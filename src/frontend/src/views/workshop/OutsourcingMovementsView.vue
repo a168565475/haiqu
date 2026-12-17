@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TaskColorSummary from '@/components/common/TaskColorSummary.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import { fetchOutsourcingMovements } from '@/api/outsourcingMovements'
@@ -92,6 +93,8 @@ onBeforeUnmount(() => request?.abort())
               <ElTableColumn :label="tab.date" width="140">
                 <template #default="{ row }"><span :title="row.voucher_number">{{ row.business_date }}</span></template>
               </ElTableColumn>
+              <ElTableColumn prop="order_number" label="外发单号" width="145" show-overflow-tooltip />
+              <ElTableColumn prop="voucher_number" label="收发凭证号" width="158" show-overflow-tooltip />
               <ElTableColumn label="工序" width="100">
                 <template #default="{ row }">{{ processLabels[(row as OutsourcingMovementRow).process] }}</template>
               </ElTableColumn>
@@ -100,6 +103,12 @@ onBeforeUnmount(() => request?.abort())
                 <template #default="{ row }">
                   {{ row.item_name || '—' }}
                   <span v-if="row.direct_transfer" class="movement-direct-transfer">丝印点直送</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn label="产品颜色" min-width="162">
+                <template #default="{ row }">
+                  <span v-if="row.shared_color !== undefined">{{ ['共用', row.shared_color].filter(Boolean).join(' · ') }}</span>
+                  <TaskColorSummary v-else :products="row.products" />
                 </template>
               </ElTableColumn>
               <ElTableColumn label="本次数量" width="120" align="right">

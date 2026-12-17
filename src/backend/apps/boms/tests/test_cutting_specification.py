@@ -158,7 +158,8 @@ class CuttingSpecificationTests(TestCase):
         response = self.commit({**body, "confirmation_token": preview.data["data"]["confirmation_token"]}, etag)
         self.assertEqual(response.status_code, 200, response.data)
         line = BomLine.objects.get(section__bom=self.bom, section__title="裁剪明细")
-        self.assertEqual((line.specification, line.material), ("500 × 700 mm", "修改后材质"))
+        # 274b2bde 起裁剪行材质只取原布来源；本行未关联原布，手填材质不保留，裁片尺寸保留。
+        self.assertEqual((line.specification, line.material), ("500 × 700 mm", ""))
         source = RawMaterialInformation.objects.get(pk=line.raw_values["source_inventory_material_id"])
         self.assertEqual(source.specification, "400 × 600 mm")
 

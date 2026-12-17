@@ -2332,7 +2332,8 @@ class BomApiTests(APITestCase):
 
         saved_cutting = self.section_by_title(saved.data["data"]["sections"], "裁剪明细")["lines"][0]
         self.assertEqual(saved_cutting["part_name"], cutting_source.material_name)
-        self.assertEqual(saved_cutting["material"], "BOM 自填半成品材质")
+        # 274b2bde 起裁剪行材质只取原布来源；本行未关联原布，自填材质不保留。
+        self.assertEqual(saved_cutting["material"], "")
         self.assertEqual(saved_cutting["specification"], "BOM 自填半成品规格")
         self.assertEqual(saved_cutting["unit"], "BOM 自填单位")
         self.assertEqual(saved_cutting["cutting_material_number"], "")
@@ -2360,7 +2361,7 @@ class BomApiTests(APITestCase):
         )
         self.assertEqual(edited.status_code, 200, edited.data)
         edited_cutting = self.section_by_title(edited.data["data"]["sections"], "裁剪明细")["lines"][0]
-        self.assertEqual(edited_cutting["material"], "编辑后的半成品材质")
+        self.assertEqual(edited_cutting["material"], "")  # 同上，材质仍以原布来源为准。
         self.assertEqual(edited_cutting["specification"], "编辑后的半成品规格")
         self.assertEqual(edited_cutting["unit"], "编辑单位")
         saved = edited

@@ -189,7 +189,8 @@ class MaterialFlowBomTests(TestCase):
         self.assertEqual(original.suggested_bar_count, 337)
         self.assertNotIn("pipe_plan_version", original.raw_values)
 
-    def test_legacy_parameter_change_recalculates_without_extra_allowance(self):
+    def test_legacy_parameter_change_to_new_raw_bar_recalculates_with_first_use_allowance(self):
+        # 49fd0b2b/15b4ef81 起裁切长变化使原管长 3.05→3.06 m，按新原管首次使用自动加余量（用户确认此规则）。
         line = self.legacy_pipe()
         payload = self.get().data["data"]["sections"]
         row = next(section for section in payload if section["section_type"] == "PROFILE")["lines"][0]
@@ -198,7 +199,7 @@ class MaterialFlowBomTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         line.refresh_from_db()
         self.assertEqual((line.raw_values["pipe_plan_version"], line.suggested_bar_count,
-                          line.suggested_purchase_meters), (3, 334, Decimal("1022.04")))
+                          line.suggested_purchase_meters), (5, 339, Decimal("1037.340")))
 
     def test_legacy_order_sync_changes_version_only_when_quantity_changes(self):
         from django.db import transaction

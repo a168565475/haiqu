@@ -9,7 +9,7 @@ from ..catalog_selection import SECTION_CATEGORIES
 from ..import_plan.check_serializers import ImportPlanCheckRequestSerializer
 from ..import_plan.serializers import Amount
 from . import attribute_tools
-from . import ai_catalog
+from . import ai_catalog, batch_choices
 from .plans import build_import_plan, check_import_plan, save_bom_draft, submit_extraction
 from .queries import get_task_context, search_catalog
 from .verification import readback_diff
@@ -96,7 +96,7 @@ def definitions():
                          "confirmed_alias 表示有可见且仍有效的经办人确认记录。"
                          "confirmed_bom_count 为可见的已确认 BOM 使用份数。提供 category、specification 和 unit 后，"
                          "只有 decision=auto 才可采用 auto_selected_id，仍需核实原格和属性。不可按排名自动选档。"
-                         "其余展示 top3 给经办人选，不足三项照实展示。alias_hints 只供再次搜索。", search),
+                         "has_duplicates 时标有重复档案。待核按分区展示前三候选，等经办人回复。alias_hints 只供再次搜索。", search),
         (submit_extraction, "提交结构化原表，校验每行原文和格址。只收当前员工的工作簿和任务。"
                             "裁片原量填 quantity.per_unit 并标 cut_cell。每成品用 PER_PRODUCT，每部位用 PER_PART，"
                             "不明确填 UNKNOWN 等待经办人答复，勿预乘部位数。", submit),
@@ -104,16 +104,17 @@ def definitions():
         (check_import_plan, "检查指定计划。按 next_offset 取完逐项结论，引用全计划的 report。draft_blockers 非空时不可保存。", checks),
         (save_bom_draft, "仅在经办人同意保存后提交检查编号和唯一键。多款每票另须原样传本版经办人 color_reply，禁止自行生成。服务端按原格复核自动选档，其他行须 pending_new=true 且无 ID 和选择属性，由员工在 ERP 手选。重试沿用原键，创建待确认版本后必须再调 readback_diff。", save),
         (readback_diff, "凭本人保存时的唯一键重新查库。引用 report，另列回读差异。", obj({"idempotency_key": KEY}, "idempotency_key")),
+        *batch_choices.specs(obj, ID, TEXT),
         *attribute_tools.specs(obj, ID, TEXT),
         *ai_catalog.specs(obj, ID, TEXT),
     )
     result = {}
-    writes = {"save_bom_draft", "create_material_entry", "propose_attribute_alias", "confirm_attribute_alias"}
+    writes = {"apply_catalog_batch", "save_bom_draft", "create_material_entry", "propose_attribute_alias", "confirm_attribute_alias"}
     for fn, description, schema in specs:
         Draft202012Validator.check_schema(schema)
         spec = {"name": fn.__name__, "description": description, "inputSchema": schema,
                 "annotations": {"readOnlyHint": fn.__name__ not in writes, "destructiveHint": False,
-                                "openWorldHint": False, "idempotentHint": fn.__name__ in writes}}
+                                "openWorldHint": False, "idempotentHint": fn.__name__ in writes - {"apply_catalog_batch"}}}
         result[fn.__name__] = (spec, fn, Draft202012Validator(schema))
     return result
 

@@ -39,6 +39,18 @@ class WeComMcpTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.call("request", {})
 
+    def test_batch_tools_are_recognized_but_never_delegated_to_wecom_model(self):
+        client = BomClient("http://127.0.0.1:8000/mcp/bom-import", "A" * 64)
+        client.rpc = Mock(side_effect=[{"serverInfo": {"name": SERVER}, "protocolVersion": VERSION}, None,
+                                       {"tools": [{"name": x} for x in ALL_TOOLS]}])
+        client.connect()
+        for name in ("list_catalog_batch", "apply_catalog_batch"):
+            self.assertIn(name, ALL_TOOLS)
+            self.assertNotIn(name, [t["name"] for t in client.model_tools])
+            with self.assertRaises(ValueError):
+                self.tools.handle("/call", {"name": name, "arguments": {}})
+        self.client.call.assert_not_called()
+
     def test_stdio_lists_only_four_and_rejects_save(self):
         messages = [
             {"method": "initialize", "params": {"protocolVersion": VERSION}},

@@ -7,7 +7,7 @@ from ..import_plan.check_serializers import ImportPlanCheckRequestSerializer
 from ..import_plan.draft_serializers import ImportDraftKeySerializer
 from ..import_plan.drafts import VERSION_CONFLICT, build_for_import, digest, save_import_draft
 from ..import_plan.selectors import task_context
-from . import color_plan
+from . import batch_choices, color_plan
 from .confirmed_choices import selection_for
 from .identity import lock_valid_token, require_access
 from .report import render, review
@@ -86,12 +86,15 @@ def build_import_plan(request, args):
 
 
 def _verify_choices(request, data, sources):
-    """只接受从本次原表重算的 ERP 自动建议。"""
+    """仅接受重算后的原格自动建议，或员工令牌绑定的本批候选与选择。"""
     if not sources or len(sources) != len(data["rows"]):
         raise ValidationError({"rows": "旧计划缺少选档依据，请重新提交原表。"})
     cache, errors = {}, []
     for row, src in zip(data["rows"], sources):
         row["source_catalog"] = src
+        if src.get("batch_choice"):
+            batch_choices.verify_choice(request, row, src, data["task"], cache)
+            continue
         if row["pending_new"] or not row.get("material_catalog_id"):
             continue
         reason = "不能从原格核实品名、完整规格、分区和单位"

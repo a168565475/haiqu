@@ -27,7 +27,8 @@ class WorkBuddyRequests(unittest.TestCase):
             for old in ("erp.py request", "confirm-product", "Authorization", "Bearer ", "/api/v1/"):
                 self.assertNotIn(old, guide)
             for name in ("read_workbook", "get_task_context", "search_catalog", "submit_extraction",
-                         "build_import_plan", "check_import_plan", "save_bom_draft", "readback_diff"):
+                         "list_catalog_batch", "apply_catalog_batch", "build_import_plan", "check_import_plan",
+                         "save_bom_draft", "readback_diff"):
                 self.assertIn(name, guide)
             self.assertIn("任务号、BOM 号、版本、已保存行数、检查退出码、违规项、资料不足项、待经办人回答的问题", guide)
             self.assertIn("经办人明确同意", guide)
@@ -35,6 +36,11 @@ class WorkBuddyRequests(unittest.TestCase):
             for term in ("specification", "spec_match", "confirmed_alias", "不能按排名自动选档",
                          "confirmed_bom_count", "unit", "decision=auto", "auto_selected_id", "top3", "经办人选"):
                 self.assertIn(term, guide)
+            for term in ("has_duplicates=true", "有重复档案", "不要逐行问", "D10-D20 都选第一个",
+                         "selectable=false", "禁止代答", "经办人对本批的明确原话", "返回的新 `extraction_id`",
+                         "去掉目录 ID 和选择属性", "跳过和没回答的行继续待核", "整批未应用"):
+                self.assertIn(term, guide)
+            self.assertNotIn("聊天答复不能代替 ERP 人工选档", guide)
             self.assertIn("不能唯一确定就留待核", guide)
             self.assertIn("退出码为 0 且回读相符", guide)
             for old in ("0.9144", "硬规则", "read_rules.py", "全部核对通过"):

@@ -413,7 +413,13 @@ const pendingCatalogLines = computed(() => {
 })
 const canReviewCatalog = computed(() => canEdit.value && authStore.hasPermission('material_catalog.view_materialcatalog')
   && pendingCatalogLines.value.size > 0)
-const pendingCatalogCount = computed(() => Array.from(pendingCatalogLines.value.values()).filter(line => !line.material_catalog_id).length)
+const pendingCatalogIds = computed(() => {
+  const ids = new Set<string>()
+  for (const [id, line] of pendingCatalogLines.value) {
+    if (!line.material_catalog_id) ids.add(id)
+  }
+  return ids
+})
 const pendingCatalogBusy = computed(() => saving.value || verifying.value || checkingHardwareWeights.value || syncingQuantity.value)
 
 // 选档和撤销仅触及档案字段，不能回滚员工在本页另改的数量或裁片关联。
@@ -2289,7 +2295,7 @@ onBeforeUnmount(() => {
         <div class="heading-actions">
           <ElButton @click="printPage">预览打印</ElButton>
           <ElButton :disabled="saving || verifying" @click="pipePreviewOpen = true">整单管材预览</ElButton>
-          <ElButton v-if="canReviewCatalog" :disabled="pendingCatalogBusy" @click="pendingCatalogOpen = true">待核选档（{{ pendingCatalogCount }}）</ElButton>
+          <ElButton v-if="canReviewCatalog" :disabled="pendingCatalogBusy" @click="pendingCatalogOpen = true">待核选档（{{ pendingCatalogIds.size }}）</ElButton>
           <ElButton v-if="canEdit" :loading="saving" :disabled="verifying" @click="persistDraft()">保存草稿</ElButton>
           <ElButton v-if="canVerify" type="primary" :loading="verifying" :disabled="saving" @click="submitVerification">确认BOM</ElButton>
         </div>
@@ -2342,6 +2348,7 @@ onBeforeUnmount(() => {
             <BomMaterialSectionTables
               v-if="isCuttingSection || activeSection.section_type === 'PROFILE' || isHardwareSection || isPlasticSection || isAuxiliarySection || isFabricSection || isPackagingSection || activeSection.lines.length"
               :active-section="activeSection"
+              :pending-catalog-ids="canReviewCatalog ? pendingCatalogIds : undefined"
               :selected-line="activeSection.lines[selectedLineIndex]"
               @select-line="line => selectedLineIndex = activeSection!.lines.indexOf(line)"
               :is-hardware-section="isHardwareSection"

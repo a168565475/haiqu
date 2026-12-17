@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, ref, toRefs, watch } from 'vue'
 import { fetchMaterialCatalog, materialCatalogError } from '@/api/materialCatalog'
 import { Delete, Edit, FullScreen } from '@element-plus/icons-vue'
 import BomLineImageSummary from '@/components/BomLineImageSummary.vue'
+import BomMaterialName from './BomMaterialName.vue'
 import BomPurchaseRequiredColumn from './BomPurchaseRequiredColumn.vue'
 import BomCuttingCatalogSelect from './BomCuttingCatalogSelect.vue'
 import { componentDemand, componentKey, componentMaterialValue, setComponentParent, setComponentUnit } from '@/utils/bomComposition'
@@ -42,6 +43,7 @@ const emit = defineEmits<{
 const props = withDefaults(defineProps<{
   activeSection: BomSectionInput
   selectedLine?: BomLineInput
+  pendingCatalogIds?: ReadonlySet<string>
   isHardwareSection: boolean
   isPlasticSection: boolean
   isAuxiliarySection: boolean
@@ -180,7 +182,9 @@ const {
                  <template #header><ElTooltip :content="tableFullscreen ? '退出全屏' : '全屏'" placement="top"><ElButton class="table-fullscreen-button" size="small" circle plain :icon="FullScreen" :aria-label="tableFullscreen ? '退出全屏' : '全屏'" @click="toggleTableFullscreen" /></ElTooltip></template>
                  <template #default="scope"><div class="table-index-cell"><span class="table-row-number">{{ scope.$index + 1 }}</span><div v-if="canEdit" class="table-row-actions"><ElTooltip content="编辑当前行" placement="top"><ElButton class="row-action-button" size="small" circle link :icon="Edit" aria-label="编辑当前行" @click.stop="openLineDrawer(scope.$index)" /></ElTooltip><ElTooltip content="删除当前行" placement="top"><ElButton class="row-action-button row-delete-button" size="small" circle link type="danger" :icon="Delete" aria-label="删除当前行" @click.stop="removeLine(scope.$index)" /></ElTooltip></div></div></template>
                </ElTableColumn>
-               <ElTableColumn prop="part_name" label="部件名称" min-width="130" />
+               <ElTableColumn prop="part_name" label="部件名称" min-width="130">
+                 <template #default="{ row }"><BomMaterialName :name="row.part_name" :pending="pendingCatalogIds?.has(row.id)" /></template>
+               </ElTableColumn>
                <ElTableColumn prop="material" label="材质" width="90" />
                 <ElTableColumn label="喷塑颜色" min-width="120">
                   <template #default="scope">
@@ -222,7 +226,9 @@ const {
                   </div>
                 </template>
               </ElTableColumn>
-              <ElTableColumn label="品名" min-width="160" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.part_name || '—' }}</span></template></ElTableColumn>
+              <ElTableColumn label="品名" min-width="160" show-overflow-tooltip>
+                <template #default="{ row }"><span class="hardware-readonly-cell"><BomMaterialName :name="row.part_name || '—'" :pending="pendingCatalogIds?.has(row.id)" /></span></template>
+              </ElTableColumn>
               <ElTableColumn label="材质" width="100" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.material || '—' }}</span></template></ElTableColumn>
               <ElTableColumn label="颜色" min-width="130" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ formatHardwareColor(scope.row.hardware_color) }}</span></template></ElTableColumn>
               <ElTableColumn label="规格" min-width="140" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.specification || '—' }}</span></template></ElTableColumn>
@@ -267,7 +273,9 @@ const {
                   </div>
                 </template>
               </ElTableColumn>
-              <ElTableColumn label="品名" min-width="190" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.part_name || '—' }}</span></template></ElTableColumn>
+              <ElTableColumn label="品名" min-width="190" show-overflow-tooltip>
+                <template #default="{ row }"><span class="hardware-readonly-cell"><BomMaterialName :name="row.part_name || '—'" :pending="pendingCatalogIds?.has(row.id)" /></span></template>
+              </ElTableColumn>
               <ElTableColumn label="材质" width="120" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.material || '—' }}</span></template></ElTableColumn>
               <ElTableColumn label="颜色" min-width="140" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ formatHardwareColor(scope.row.plastic_color) }}</span></template></ElTableColumn>
               <ElTableColumn label="规格" min-width="150" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.specification || '—' }}</span></template></ElTableColumn>
@@ -296,7 +304,9 @@ const {
                   </div>
                 </template>
               </ElTableColumn>
-              <ElTableColumn label="品名" min-width="180" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.part_name || '—' }}</span></template></ElTableColumn>
+              <ElTableColumn label="品名" min-width="180" show-overflow-tooltip>
+                <template #default="{ row }"><span class="hardware-readonly-cell"><BomMaterialName :name="row.part_name || '—'" :pending="pendingCatalogIds?.has(row.id)" /></span></template>
+              </ElTableColumn>
               <ElTableColumn label="*规格" min-width="150">
                 <template #default="scope">
                   <ElSelect v-if="auxiliaryLineHasActiveProduct(scope.row)" v-model="scope.row.source_accessory_specification_id" filterable :disabled="!canEdit" placeholder="选择规格" @change="setAuxiliarySpecification(scope.row, $event)"><ElOption v-for="item in auxiliarySpecificationOptions(scope.row)" :key="item.id" :label="item.label" :value="item.id" :disabled="item.disabled" /></ElSelect>
@@ -338,7 +348,13 @@ const {
               <ElTableColumn label="色号" min-width="120" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.fabric_color_code || '—' }}</span></template></ElTableColumn>
               <ElTableColumn label="门幅" min-width="120"><template #default="scope"><ElSelect v-model="scope.row.source_fabric_width_id" filterable clearable :value-on-clear="null" :disabled="!canEdit || !!scope.row.material_catalog_id" :placeholder="scope.row.fabric_width || '选择门幅'" @change="setFabricWidth(scope.row, $event)"><ElOption v-for="item in fabricWidthOptions(scope.row)" :key="item.id" :label="item.label" :value="item.id" :disabled="item.disabled" /></ElSelect></template></ElTableColumn>
               <ElTableColumn label="单耗" width="120"><template #default="scope"><ElInput v-model="scope.row.unit_consumption" inputmode="decimal" :disabled="!canEdit" placeholder="填写" aria-label="单耗" /></template></ElTableColumn>
-              <ElTableColumn label="裁片" min-width="150"><template #default="scope"><ElInput v-model="scope.row.part_name" :disabled="!canEdit || !!scope.row.material_catalog_id" maxlength="300" placeholder="填写裁片" /></template></ElTableColumn>
+              <ElTableColumn label="裁片" min-width="150">
+                <template #default="{ row }">
+                  <ElInput v-model="row.part_name" :disabled="!canEdit || !!row.material_catalog_id" maxlength="300" placeholder="填写裁片">
+                    <template v-if="pendingCatalogIds?.has(row.id)" #suffix><BomMaterialName pending /></template>
+                  </ElInput>
+                </template>
+              </ElTableColumn>
               <ElTableColumn label="单位" width="70"><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.unit || '米' }}</span></template></ElTableColumn>
               <ElTableColumn label="备注" min-width="170"><template #default="scope"><ElInput v-model="scope.row.notes" :disabled="!canEdit" maxlength="500" placeholder="填写" /></template></ElTableColumn>
               <ElTableColumn label="图片" width="210"><template #default="scope"><BomLineImageSummary :line="scope.row" :editable="canEdit" @open="openLineImageManager(scope.$index)" /></template></ElTableColumn>
@@ -350,7 +366,9 @@ const {
                 <template #header><ElTooltip :content="tableFullscreen ? '退出全屏' : '全屏'" placement="top"><ElButton class="table-fullscreen-button" size="small" circle plain :icon="FullScreen" :aria-label="tableFullscreen ? '退出全屏' : '全屏'" @click="toggleTableFullscreen" /></ElTooltip></template>
                 <template #default="scope"><div class="table-index-cell"><span class="table-row-number">{{ scope.$index + 1 }}</span><div v-if="canEdit" class="table-row-actions"><ElTooltip content="编辑当前行" placement="top"><ElButton class="row-action-button" size="small" circle link :icon="Edit" aria-label="编辑当前行" @click.stop="openLineDrawer(scope.$index)" /></ElTooltip><ElTooltip content="删除当前行" placement="top"><ElButton class="row-action-button row-delete-button" size="small" circle link type="danger" :icon="Delete" aria-label="删除当前行" @click="removeLine(scope.$index)" /></ElTooltip></div></div></template>
               </ElTableColumn>
-              <ElTableColumn label="品名" min-width="165" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.part_name || '—' }}</span></template></ElTableColumn>
+              <ElTableColumn label="品名" min-width="165" show-overflow-tooltip>
+                <template #default="{ row }"><span class="hardware-readonly-cell"><BomMaterialName :name="row.part_name || '—'" :pending="pendingCatalogIds?.has(row.id)" /></span></template>
+              </ElTableColumn>
               <ElTableColumn label="材质" width="105" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.material || '—' }}</span></template></ElTableColumn>
               <ElTableColumn label="颜色" min-width="130" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ formatHardwareColor(scope.row.packaging_color) }}</span></template></ElTableColumn>
               <ElTableColumn label="规格" min-width="155" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.specification || '—' }}</span></template></ElTableColumn>

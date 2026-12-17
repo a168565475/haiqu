@@ -35,6 +35,34 @@ beforeEach(() => {
   api.detail.mockReset().mockImplementation(async (id: string) => ({ data: { id, category_key: 'HARDWARE', spray_enabled: id === 'on' } }))
 })
 
+describe('主表品名旁的待核标记', () => {
+  it.each([
+    ['管材类', 'PROFILE', ''],
+    ['五金件', 'ACCESSORY', 'isHardwareSection'],
+    ['塑料件类', 'ACCESSORY', 'isPlasticSection'],
+    ['辅料类', 'FABRIC', 'isAuxiliarySection'],
+    ['面料类', 'FABRIC', 'isFabricSection'],
+    ['包材类', 'PACKAGING', 'isPackagingSection'],
+  ])('%s 只标指定行，选定后移除，撤销后恢复', async (title, section_type, flag) => {
+    const { wrapper } = open()
+    const lines = ['pending', 'normal'].map(id => ({ ...blankLine('个'), id, part_name: '相同品名' }))
+    const pendingCatalogIds = new Set(['pending'])
+    await wrapper.setProps({
+      activeSection: { title, section_type, lines }, isHardwareSection: false, ...(flag ? { [flag]: true } : {}), pendingCatalogIds,
+    } as never)
+    await flushPromises()
+    const marks = () => wrapper.findAll('.el-table__body-wrapper tbody tr')
+      .map(row => row.find('.pending-catalog-tag').exists())
+    expect(marks()).toEqual([true, false])
+    expect(wrapper.get('.pending-catalog-tag').text()).toBe('待核')
+    await wrapper.setProps({ pendingCatalogIds: new Set<string>() })
+    expect(marks()).toEqual([false, false])
+    await wrapper.setProps({ pendingCatalogIds })
+    expect(marks()).toEqual([true, false])
+    wrapper.unmount()
+  })
+})
+
 describe('五金分区表格按品名喷塑开关显示下拉', () => {
   it('材料表就地选择外供，只作用于所选行', async () => {
     const { wrapper } = open()

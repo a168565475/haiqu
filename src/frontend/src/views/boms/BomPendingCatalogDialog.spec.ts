@@ -48,9 +48,25 @@ beforeEach(() => {
 afterEach(() => { page?.unmount(); vi.restoreAllMocks() })
 
 describe('待核选档弹窗', () => {
+  it('行内提示和筛选项都使用员工能看懂的原因', async () => {
+    api.rows.mockResolvedValue([
+      { ...first, reason: '存在泛名和更具体的相近档案，请核对品名和用途' },
+      { ...second, reason: '当前可见的已确认使用记录不足两份 BOM' },
+    ])
+    const wrapper = await open()
+    const labels = ['有名字更具体的相近档案，请确认用哪个', '查到的已确认 BOM 中，不到 2 张用过这个档案，请核对']
+    expect(wrapper.findAll('.reason').map(item => item.text())).toEqual(labels)
+    const filter = wrapper.findAllComponents({ name: 'ElSelect' }).find(el => el.props('ariaLabel') === '筛选待核原因')!
+    expect(filter.findAllComponents({ name: 'ElOption' }).map(item => item.props('label'))).toEqual(labels)
+    filter.vm.$emit('update:modelValue', labels[1])
+    await flushPromises()
+    expect(wrapper.findAll('article').map(item => item.attributes('data-line-id'))).toEqual(['b'])
+  })
+
   it('展示原文、格址、已确认次数和真实候选，搜索后仍按稳定行 ID 选定', async () => {
     const wrapper = await open()
     expect(wrapper.text()).toContain(first.source_text)
+    expect(wrapper.get('.reason').text()).toBe(first.reason)
     expect(wrapper.text()).toContain('9 次')
     expect(wrapper.text()).toContain('未找到候选')
     expect(wrapper.findAll('tbody tr')).toHaveLength(1)

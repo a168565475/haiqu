@@ -4,6 +4,29 @@
 
 目标分支 `master`，来源分支 `codex/bom-import-integration`。这是一份待审查的本地说明。**试点名单默认留空，服务端默认只建草稿，AI 新建默认开启并可另行关闭**，详见[单人试点上线与回退](BOM导入_单人试点上线与回退.md)。本次没有推送、创建 PR 或发布。
 
+## 本次 PR 范围
+
+以本机 `master` 的 `f2af11ae` 为基线，按 `git diff --numstat master...codex/bom-import-integration` 统计，包含本文。合计 **145 个文件，新增 16,758 行，删除 276 行，净增 16,482 行**。
+
+| 范围 | 文件 | 新增行 | 删除行 | 净增行 |
+| --- | ---: | ---: | ---: | ---: |
+| 后端 | 70 | 9,127 | 224 | 8,903 |
+| 测试 | 48 | 5,899 | 15 | 5,884 |
+| 前端 | 9 | 759 | 36 | 723 |
+| 迁移 | 6 | 192 | 0 | 192 |
+| 客户端 | 10 | 521 | 1 | 520 |
+| 文档 | 2 | 260 | 0 | 260 |
+| 合计 | 145 | 16,758 | 276 | 16,482 |
+
+每个文件只计一次。各端的 `tests/` 及 `*.spec.ts` 归测试，Django 迁移单列。后端含 Django 后台模板，前端只计 Vue 应用中非测试文件。客户端包括 WorkBuddy 打包所需的程序、技能说明和绑定脚本，以及 `deploy/server/web.conf` 的 MCP 路由。文档单列 `docs/` 下两份交付说明。
+
+## 已不使用的客户端
+
+- **Accio 导入**和**企微 Codex 机器人导入**已从本次 PR 移除。发布时无需部署这两个客户端的脚本、模型进程或 Compose 文件。原 ERP 企微登录、任职检查、日志脱敏和通知功能保留。
+- **员工继续使用 WorkBuddy。** 默认包仍只包含技能、属性写法对照和上传脚本。可选生产任务包改为从 WorkBuddy 自己的文件打包，保留本人绑定、会话保护和固定任务命令。它不能通用转发请求，也不能通过生产任务工具写 BOM。
+- **服务端 MCP 保留。** [工具入口](../src/backend/apps/boms/mcp/transport.py)、[导入计划](../src/backend/apps/boms/import_plan/drafts.py) 和 [MCP 路由](../deploy/server/web.conf) 无变动。原表读取仍由 [WorkBuddy 的服务端工具](../src/backend/apps/boms/mcp/workbooks.py) 使用，未删除共用逻辑。
+- **评测工具留在本地。** 本地分支 `codex/bom-import-eval-tools` 保存了精简前的 `731c8d78` 快照，包含 38 个评测文件和两个只用于离线选档实验的后端文件。上线分支不包含这些工具。评测数据和报告仍在原位置，不随代码分发。
+
 ## 经办人以后怎么做
 
 1. 在 WorkBuddy 选择 **BOM 物料管理专家**，发完整生产任务单号和整理好的 Excel 用料表。可以直接说“先按款列出明细和共用采购，待核项一并问我，等我确认再存草稿”。用料表提供物料和数量，生产任务单用来核对款色和订单量。
@@ -72,7 +95,7 @@
 
 `procurement`、`material_catalog` 和迁移文件没有同文件冲突。采购编辑序列化器与 master 一致，未传单根长度或采购重量时不得清空已有值。采购需求计算和包材依据快照由导入分支补充。原料目录新增 AI 来源表及查询展示，未改主线既有迁移。
 
-审查以本机 `f2af11ae` 为基线。这个主线版本尚未推送。将来开 PR 前先核对远端基线，避免把主线的其他改动列成导入功能。保留原有合并历史，建议用 `git diff master...codex/bom-import-integration` 看最终文件差异。差异里还包含历史 Accio、企微导入及评测工具，试点只分发 WorkBuddy 的 BOM 专用包，不上线其他客户端。
+审查以本机 `f2af11ae` 为基线。这个主线版本尚未推送。将来开 PR 前先核对远端基线，避免把主线的其他改动列成导入功能。保留原有合并历史，建议用 `git diff master...codex/bom-import-integration` 看最终文件差异。试点只给名单中的经办人分发 WorkBuddy 的 BOM 专用包。
 
 ## 审查清单
 
@@ -84,7 +107,7 @@
 - [ ] **分款和裁片。** 看 [分款](../src/backend/apps/boms/mcp/color_plan.py)、[管材](../src/backend/apps/boms/import_plan/pipes.py)、[裁片](../src/backend/apps/boms/import_plan/cut_basis.py) 与 [面料继承](../src/backend/apps/boms/material_flow_bom.py)。核对按款用量和采购汇总不会双算，不能将缺资料当零或把隐藏页静默并入。
 - [ ] **选档与建档。** 看 [历史核验](../src/backend/apps/boms/mcp/confirmed_choices.py)、[批量回复](../src/backend/apps/boms/mcp/batch_choices.py)、[建档](../src/backend/apps/boms/mcp/ai_catalog.py)、[写法确认](../src/backend/apps/boms/mcp/attribute_tools.py)。检查泛名、跨分区、相近品名、并发重复、失效候选、跳过、不完整答复、不能由 AI 自填选择及新增记录追溯。
 - [ ] **客户端与网页。** 看 [专家流程](../deploy/workbuddy_import/SKILL.md)、[上传脚本](../deploy/workbuddy_import/scripts/upload.py)、[待核弹窗](../src/frontend/src/views/boms/BomPendingCatalogDialog.vue)。核对只上传本人指定的附件，凭据不进入日志，检查未通过不报成功，原按钮顺序和无待核行状态保持。网页上传下线单独安排。
-- [ ] **发布和数据边界。** 比对六个迁移、令牌约束、代理限制与回退步骤。仅在隔离环境做拒绝、重试和误操作演练。本次不接入真实员工消息、不启用企微导入，真实表格、目录副本、测试令牌及本机配置不进 Git。
+- [ ] **发布和数据边界。** 比对六个迁移、令牌约束、代理限制与回退步骤。仅在隔离环境做拒绝、重试和误操作演练。本次不接入真实员工消息，真实表格、目录副本、测试令牌及本机配置不进 Git。
 
 ## 试点开关验收
 
@@ -92,36 +115,31 @@
 
 本版新导入 BOM 由服务端写入来源标记，复制仍带标记。开启“只建草稿”时，ERP 的直接确认和保存并确认都拒绝。关闭后仅恢复正常人工确认，不能由导入令牌确认。关闭 AI 新建后，品名和属性选项均转人工。属性写法建议与经办人确认不等于新建选项，仍按原权限和确认规则处理。
 
-2026-12-17 在本机专用 PostgreSQL 临时库验证。已从 0024 单独迁到 0025，也已从空库跑完 508 步迁移。系统检查和模型漂移检查通过。最终 25 个相关测试文件共 **224 项通过，0 失败，0 跳过**，其中 13 项为本次新增的专项测试。下文的五模块全量数据属于开关加入前的基准。
+2026-12-17 在本机专用 PostgreSQL 临时库验证。已从 0024 单独迁到 0025，也已从空库跑完 508 步迁移。系统检查和模型漂移检查通过。最终 25 个相关测试文件共 **224 项通过，0 失败，0 跳过**，其中 13 项为本次新增的专项测试。下文另列精简后的五模块全量结果，两次不叠加计数。
 
 - 通过 Django 测试客户端访问后台菜单、配置表单和实际 HTTP 接口。核对默认值、员工选择、权限、CSRF、旧版本拒绝、审计失败整笔回滚以及移出后再加入也不能复用旧令牌。
 - 虚构员工通过实际导入接口验收。名单移除后，上传和全部 13 个 MCP 工具均受限。核实保存及回读、伪造确认、直接确认、保存并确认、复制件、旧单及网页入口。关闭只建草稿后原有待核校验仍生效。
 - 保持同一令牌和原格，核对 AI 开关切换后下次请求立即生效。关闭时品名、属性选项和来源记录不增加，开启后仍需原权限和目录核查。未用实际员工、正式数据或外部模型。后台为服务端渲染和表单验收，未用浏览器检查视觉效果。
 
-## 合并 master 后的基准验证（新增试点开关前）
+## 移除旧客户端后的完整验证
 
-完整测试的代码基准为 `0a047081`。用本机 Compose、独占 PostgreSQL 空库和虚构账号验证。容器中的 2,772 个后端文件及 61 个相关客户端和评测文件与提交逐份比对一致。缓存与邮件使用进程内隔离配置，测试账号使用快速口令哈希。没有连接正式站、调用在线模型、使用真实员工或打开额外端口。
+精简后在本机专用 PostgreSQL 空库完成 508 步迁移，系统检查和迁移完整性检查通过。使用虚构数据运行五个模块的完整测试，共 1,836 项，1,832 项通过、2 项已知失败、2 项按默认设置跳过。6 项采购历史迁移测试全部通过。
 
-- 数据库从空库执行 507 步，迁移图没有分叉冲突或缺失依赖。核实约束、三张新表、回读列及空表状态。系统检查、无待执行迁移检查和 5 个模块的模型漂移检查通过。
-- 后端在隔离配置下运行 `python manage.py test apps.boms apps.procurement apps.material_catalog apps.production_task_imports apps.assistant_api --keepdb --noinput --verbosity 2`。`--keepdb` 仅为复用已迁移的专用空库，测试完成后清理。中途本机 Docker 重启打断过采购旧结构测试，弃用中断结果，在同名空库重新迁移并重新跑全套。下表按最后一轮测试方法计数，不累加定向复测或子断言。
-
-| 完整运行（2026-12-17，约 27 分钟） | 总数 | 通过 | 失败 | 默认跳过 |
+| 模块 | 总数 | 通过 | 失败 | 跳过 |
 | --- | ---: | ---: | ---: | ---: |
-| boms | 891 | 889 | 0 | 2 |
-| procurement | 667 | 665 | 2 | 0 |
-| material_catalog | 140 | 139 | 1 | 0 |
-| production_task_imports | 33 | 33 | 0 | 0 |
-| assistant_api | 103 | 103 | 0 | 0 |
-| **合计** | **1,834** | **1,829** | **3** | **2** |
+| `boms` | 893 | 891 | 0 | 2 |
+| `procurement` | 667 | 665 | 2 | 0 |
+| `material_catalog` | 140 | 140 | 0 | 0 |
+| `production_task_imports` | 33 | 33 | 0 | 0 |
+| `assistant_api` | 103 | 103 | 0 | 0 |
+| 合计 | 1,836 | 1,832 | 2 | 2 |
 
-**全量命令退出码为 1。随后只更新了一项原料目录测试，复测该文件 5/5 通过。** 按测试方法取最新结果，1,830 通过、2 项已知失败、2 项默认跳过。没有把汇总当成又跑了一轮全量。未复现此前提到的 24 项排料失败，本轮名称含 `nesting` 的 33 项均通过，不能据此推断全项目联跑已修好。
+两项失败都在主线已知的“仓库直收”问题清单中。本轮保留原断言，没有改动仓库流程。
 
-1. **主线仓库直收，未改。** `PurchaseOrderApiTests.test_source_and_options_return_contract_and_cny_default` 期望 4 个状态，主线 `2a7276d8` 新增 `RECEIPT_ONLY` 后实际 5 个。
-2. **主线按任务汇总收货，未改。** `NonPipeInventoryRegressionTests.test_procurement_inbound_list_contains_workflow_orders_and_quality_can_view` 继承库存用例，仍比较采购单 ID。主线同一改动改为按生产任务汇总，任务行 ID 为生产任务 ID，见 [收货汇总](../src/backend/apps/inventory/inbound_tasks.py) 的 `_summary`。
-3. **原料属性接口说明，已单独修正测试。** `MaterialCatalogSchemaTests.test_option_patch_documents_one_required_field_without_relationship_changes` 只允许 `value`。用原版 `master f2af11ae` 运行同一文件，5 项中 1 项同样失败。主线 `e63ab18a` 的接口及入参校验已支持颜色 ID、色卡、色号、颜色名。提交 `03c37648` 精确核对字段集合、类型及长度，仍要求 `value` 必填并拒绝多余字段。未修改接口。
-4. **两项未执行。** `test_parts_mobile_receipts_and_bom_editor` 和 `test_isolated_browser` 需要显式启用真实页面环境，分别绑定 18513、8000 端口。本轮按约定不开额外端口，不能把前端组件测试当成这两项验收。
+- `test_source_and_options_return_contract_and_cny_default` 仍按四个采购状态核对，接口已多返回“仓库直收”状态 `RECEIPT_ONLY`。
+- `test_procurement_inbound_list_contains_workflow_orders_and_quality_can_view` 仍按采购单 ID 核对入库列表，接口已按生产任务汇总并返回任务 ID。
 
-[新旧包材混合采购](../src/backend/apps/procurement/tests/test_bom_packaging_history.py) 和 [导入包材取数](../src/backend/apps/procurement/tests/test_imported_packaging.py) 共 4 项通过。覆盖历史行、新行、纸箱整装、部分适用及准备采购后 BOM 原值不变。采购旧结构迁移与回退 6 项通过。这些验证使用虚构数据，没有修改实际已确认 BOM。
+两项 BOM 浏览器验收覆盖手机收货与编辑页、管材公式，需要显式启用并单独开端口。本轮未启用，未计入通过数。
 
 ### 合并后处理过的问题
 
@@ -134,14 +152,12 @@
 | 生产任务审批夹具指定跟单员时返回 403 | 模块权限检查生效，给虚构审批人补对应的生产计划编辑权，未改真实员工权限或放宽服务端鉴权 |
 | 单独检出后，采购合同预览、发布、合并单元格三项异常 | 按部署约定只读使用本机已有的五份私有模板，三项恢复。模板不在 Git，部署时须另外核实 |
 
-### 客户端和前端
+### WorkBuddy 和前端复测
 
 | 检查 | 结果 |
 | --- | --- |
-| `deploy/codex_im/bom_import` MCP 客户端 | 13/13 通过 |
-| `deploy/workbuddy_import/tests` WorkBuddy 专用包、上传与命令边界 | 3/3 通过，按本分支实际收录的测试计 |
-| `deploy/bom_import_eval/test*.py` 评测工具 | 53/53 通过 |
-| 前端 BOM 接口、分款、编辑保存、物料主表、待核弹窗 | 5 个测试文件，86/86 通过 |
-| `npm run type-check` 和 `npm run build` | 均通过。初次类型检查耗尽默认 Node 堆，改为仅本次命令设置 `NODE_OPTIONS=--max-old-space-size=4096`。构建含类型检查和 Vite 打包，仍有依赖注释和大包警告 |
+| WorkBuddy 客户端 | 3/3 通过，覆盖默认包、单一上传地址和可选生产任务客户端拒绝 BOM 请求 |
+| 打包前后核对 | 默认包 3 个文件内容及权限逐项相同。可选包 8 个文件中 7 个完全一致。会话模块保留同样的 11 个函数和类，整理了导入语句，表单附件分隔符前缀改用 WorkBuddy 名称 |
+| 前端 `npm run build` | `vue-tsc -b` 类型检查和 Vite 构建通过。本轮使用 4 GiB Node 堆上限，仍有依赖注释和大包警告 |
 
-客户端测试验证代码与本地协议行为。未进行真实 WorkBuddy 账号接入、正式网关、共享缓存、病毒扫描或员工实单验收。正式试点仍须核对部署版本、实际授权和开关状态。
+本轮只验证本地打包、协议、接口和构建。未接入真实 WorkBuddy 账号、正式网关、外部模型或员工实单。

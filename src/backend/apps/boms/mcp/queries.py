@@ -10,7 +10,7 @@ from apps.material_catalog.selectors import catalog_detail, catalog_list
 from ..catalog_selection import SECTION_CATEGORIES
 from ..import_plan.selectors import importable_tasks
 from ..selectors import accessible_boms
-from .catalog_choices import rank_candidates
+from .catalog_choices import name_stem, rank_candidates, similar_name
 from .identity import require_access
 from .knowledge import alias_hints
 from .material_aliases import confirmed_history
@@ -56,6 +56,28 @@ def get_task_context(request, args):
 
 def search_catalog(request, args):
     require_access(request, "material_catalog.view_materialcatalog")
+    return catalog_suggestions(request, args)
+
+
+def _nearby_ids(request, category, query):
+    """一批原格共用当前请求的有效品名。跨区只作冲突提示，不返回越区档案。"""
+    stem = name_stem(query)
+    local, other = set(), set()
+    if len(stem) < 2:
+        return local, other
+    if not hasattr(request, "_bom_search_names"):
+        request._bom_search_names = [
+            (pk, key, name_stem(name))
+            for pk, key, name in catalog_list().order_by().values_list("pk", "category_key", "name")
+        ]
+    for pk, key, name in request._bom_search_names:
+        if similar_name(stem, name):
+            (local if key == category else other).add(pk)
+    return local, other
+
+
+def catalog_suggestions(request, args):
+    """由已核对目录权限的 MCP 或 ERP 编辑页调用。"""
     requested = args.get("category", "")
     category = SECTION_CATEGORIES.get(requested, requested)
     query = args["text"].strip()
@@ -81,9 +103,13 @@ def search_catalog(request, args):
     literal = catalogs.filter(Q(pk__in=names.values("pk")) | Q(pk__in=matching.values("catalog_id")))
     literal_ids = set(literal.values_list("pk", flat=True))
     searched_ids = set(catalogs.values_list("pk", flat=True)) if by_size else literal_ids
-    aliases, usage = confirmed_history(request, query, searched_ids)
+    outside = set()
+    if category and not by_size and specification and unit:
+        nearby, outside = _nearby_ids(request, category, query)
+        searched_ids = searched_ids | nearby
+    aliases, usage = confirmed_history(request, query, searched_ids | outside)
     if not by_size:
-        catalogs = catalogs.filter(Q(pk__in=literal_ids) | Q(pk__in=aliases))
+        catalogs = catalogs.filter(Q(pk__in=searched_ids) | Q(pk__in=aliases))
     units = MaterialAllowedUnit.objects.filter(
         Q(unit__catalog_owner__isnull=True) | Q(unit__catalog_owner_id=F("catalog_id")),
         scope="BASE", archived_at__isnull=True, unit__status="ACTIVE", unit__archived_at__isnull=True,
@@ -106,5 +132,6 @@ def search_catalog(request, args):
                 continue
             candidate["spec_match"] = comparison
         results.append(candidate)
-    choice = rank_candidates(results, query=query, category=category, unit=unit, by_size=by_size, aliases=aliases)
+    choice = rank_candidates(results, query=query, category=category, unit=unit, by_size=by_size, aliases=aliases,
+                             cross_conflict=any(usage.get(str(pk)) for pk in outside))
     return {"count": len(results), "items": results, "alias_hints": alias_hints(category, query), **choice}

@@ -284,3 +284,79 @@ def verify_sources(book, data):
     for product in data["products"]:
         if "cell" in product and (product["sheet"], product["cell"]) not in cells:
             raise ValidationError({"products": "成品所引单元格不在本次工作簿中。"})
+
+
+def _catalog_rows(book, sheet, categories):
+    """用与读表预览相同的分区、表头、偏移和合并格定位，保留规格拆分前的原文。"""
+    from ..workbook_import import _column_letter, _merged_value, _section_columns, parse_bom_grid
+
+    grid = _ManifestGrid(sheet, book["date1904"])
+    parsed = parse_bom_grid(grid, book["name"], sheet_name=sheet["name"], catalog_categories=categories)
+    sections = iter(parsed["calculation_summary"]["source_sections"])
+    block = next(sections, None)
+    columns, extra = {}, []
+    records = {}
+    lines = sorted(((line["source_row_number"], group["title"], line) for group in parsed["sections"]
+                    for line in group["lines"]), key=lambda item: item[0])
+    for number, category, line in lines:
+        while block and block["source_header_row"] < number:
+            header = block["source_header_row"]
+            kind = block["section_type"]
+            columns = _section_columns(grid, header, kind)
+            spec_col = columns.get("specification") or columns["raw_material"]
+            # 同行右侧可能另有五金称重附表，不采集其“型号”等列。
+            end = next((c for c in range(spec_col + 1, grid.max_column + 1)
+                        if re.sub(r"\s+", "", grid.value(header, c)) in {"备注", "序号", "单耗", "单采购量", "订单量"}),
+                       columns["unit"])
+            extra = [col for col in range(1, end)
+                     if re.sub(r"\s+", "", grid.value(header, col)) in {
+                         "颜色", "镀色", "表面处理", "材质", "工艺", "门幅", "规格", "裁片尺寸", "原材料", "型号"}]
+            # 复合表头将管径、壁厚或五金尺寸分放在规格格右侧。
+            if kind != "FABRIC":
+                extra.extend(c for c in (spec_col + 1, spec_col + 2) if c < end and not grid.value(header, c))
+            block = next(sections, None)
+        ref = line["raw_values"].get("workbook_name_cell")
+        if not ref or not columns or _position(ref)[0] != number:
+            continue
+        name = grid.value(*_position(ref)).strip()
+        parts = []
+        evidence = [f"{ref} {name}"]
+        for col in dict.fromkeys([spec_col, *extra]):
+            value = _merged_value(grid, number, col).strip()
+            if value and value not in parts and f"{_column_letter(col)}{number}" != ref:
+                parts.append(value)
+                evidence.append(f"{_column_letter(col)}{number} {value}")
+        notes = columns["notes"]
+        if notes and grid.value(number, notes):
+            evidence.append(f"{_column_letter(notes)}{number} {grid.value(number, notes)}")
+        unit = _merged_value(grid, number, columns["unit"]).strip()
+        records[ref] = {"name": name, "specification": "/".join(parts), "category": category, "unit": unit,
+                        "source_text": "  ".join(evidence), "verified": True}
+    return records
+
+
+def catalog_sources(request, book, rows):
+    """客户端可以描述原表，只有服务端从本人附件中还原的目录依据能用于自动选档。"""
+    allowed = module_policy.has_permission(request, "material_catalog.view_materialcatalog")
+    categories = workbook_catalog_categories() if allowed else {}
+    wanted = {row["sheet"] for row in rows}
+    sources = {}
+    for sheet in book["sheets"]:
+        if sheet["name"] not in wanted:
+            continue
+        try:
+            parsed = _catalog_rows(book, sheet, categories)
+        except (ValueError, OverflowError):
+            # 无标准表头时保留原格给员工，不能把 AI 的补辨当成已解析的完整规格。
+            parsed = {}
+        sources[sheet["name"]] = parsed, {c["ref"]: c for c in sheet["cells"]}
+    result = []
+    for row in rows:
+        name, ref = row["sheet"], row["cell"]
+        parsed, cells = sources[name]
+        cell = cells[ref]
+        original = str(cell.get("text") or cell.get("formula") or "").strip()
+        source = parsed.get(ref) or {"name": original, "specification": "", "category": "", "unit": "",
+                                     "source_text": f"{ref} {original}", "verified": False}
+        result.append({"sheet": name, "cell": ref, **source})
+    return result

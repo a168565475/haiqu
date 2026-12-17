@@ -56,3 +56,11 @@ class SpecificationTests(SimpleTestCase):
         row["values"].append({"field_key": "material", "value": "蓝白锌"})
         row["values"][1]["selectable"] = True
         self.assertFalse(compare_specification("M5*12/蓝白锌", row)["options"])
+
+    def test_generic_dimensions_cannot_erase_shape_or_material(self):
+        cap = candidate(("tube_size", "16"), category="PLASTIC")
+        self.assertTrue(compare_specification("配16mm", cap)["options"])
+        self.assertFalse(compare_specification("圆管16mm", cap)["options"])
+        tape = candidate(("specification", "25mm"), category="AUXILIARY")
+        for text in ("25mm/黑色/丙纶", "25mm宽加密/黑色/75CM", "25mm/涤纶"):
+            self.assertFalse(compare_specification(text, tape)["options"])

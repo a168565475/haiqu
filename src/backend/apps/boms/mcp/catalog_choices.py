@@ -1,9 +1,22 @@
 """目录检索只决定档案 ID。裁片、喷塑、颜色和单耗仍由导入计划逐项校验。"""
 
+import re
+
 from .material_aliases import name_key
+from .specifications import display_specification, unit_key
 
 MIN_CONFIRMED_BOMS = 2
 SPEC_RANK = {"exact": 0, "equivalent": 0, "ambiguous": 1, "unparsed": 2, "mismatch": 3}
+
+
+def name_stem(value):
+    """仅用于发现歧义；符号和品类后缀的差异不能作为选中依据。"""
+    compact = re.sub(r"[\W_]+", "", name_key(value))
+    return re.sub(r"(?<=..)(塑料件|塑胶件|塑件|五金件|辅料|裁片)$", "", compact)
+
+
+def similar_name(stem, other):
+    return min(len(stem), len(other)) >= 2 and (stem in other or other in stem)
 
 
 def _units(row):
@@ -14,12 +27,7 @@ def _unit_matches(row, unit):
     allowed = _units(row)
     if unit in allowed:
         return allowed.count(unit) == 1
-    key = name_key(unit)
-    if key in {"pc", "pcs", "个"}:
-        return sum(name_key(u) in {"pc", "pcs", "个"} for u in allowed) == 1
-    if key == "m":
-        return allowed.count("米") == 1
-    return key == "支" and row["category_key"] == "TUBE" and allowed.count("根") == 1
+    return sum(unit_key(u, row["category_key"]) == unit_key(unit, row["category_key"]) for u in allowed) == 1
 
 
 def _candidate(row):
@@ -27,13 +35,15 @@ def _candidate(row):
     return {
         "id": row["id"], "name": row["name"], "category": row["category"], "units": _units(row),
         "confirmed_bom_count": row["confirmed_bom_count"], "confirmed_alias": row["confirmed_alias"],
+        "specification": display_specification(row),
         "spec_status": match.get("status"), "spec_reason": match.get("reason"), "options": match.get("options", []),
     }
 
 
-def rank_candidates(results, *, query, category, unit, by_size, aliases):
+def rank_candidates(results, *, query, category, unit, by_size, aliases, cross_conflict=False):
     """在全部命中中判断唯一性，不能在截取前三或降权后把其他可能项排除。"""
     term = name_key(query)
+    stem = name_stem(query)
 
     def related(row):
         return name_key(row["name"]) == term or row["confirmed_alias"]
@@ -55,8 +65,14 @@ def rank_candidates(results, *, query, category, unit, by_size, aliases):
     else:
         row = matches[0]
         spec = row["spec_match"]
-        if spec["status"] not in ("exact", "equivalent") or len(spec["options"]) != 1:
-            reason = "规格未能唯一核实"
+        if cross_conflict:
+            reason = "其他分区也有已确认 BOM 使用相近档案，请核对分区和用途"
+        elif name_key(row["name"]) != term and similar_name(stem, name_stem(row["name"])):
+            reason = "原表品名与档案的限定不同，不能按泛名或历史别名自动选档"
+        elif any(other is not row and similar_name(stem, name_stem(other["name"])) for other in results):
+            reason = "存在泛名和更具体的相近档案，请核对品名和用途"
+        elif spec["status"] not in ("exact", "equivalent") or len(spec["options"]) != 1:
+            reason = spec.get("reason") or "规格未能唯一核实"
         elif not _unit_matches(row, unit):
             reason = "单位未能唯一核实"
         elif row["confirmed_bom_count"] < MIN_CONFIRMED_BOMS:

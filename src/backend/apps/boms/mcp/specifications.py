@@ -20,6 +20,17 @@ def _clean(value):
     return normalize("NFKC", value).strip().casefold()
 
 
+def unit_key(value, category):
+    key = _clean(value)
+    if key in {"pc", "pcs", "个"}:
+        return "个"
+    if key == "m":
+        return "米"
+    if key == "支" and category in {"TUBE", "管材类"}:
+        return "根"
+    return key
+
+
 def _number(value):
     return format(Decimal(value).normalize(), "f")
 
@@ -105,7 +116,7 @@ def _same_size(query, option, category, field):
     if not query or not option:
         return False
     unit = "mm" if category in ("TUBE", "PLASTIC", "HARDWARE") else ""
-    if field == "tube_size" and query["qualifier"] in ("圆管", "配") and not option["qualifier"]:
+    if field == "tube_size" and query["qualifier"] == "配" and not option["qualifier"]:
         query = {**query, "qualifier": ""}
     if field == "width" and query["qualifier"] == "宽度" and not option["qualifier"]:
         query = {**query, "qualifier": ""}
@@ -140,3 +151,16 @@ def compare_specification(text, candidate):
     else:
         status, reason = "mismatch", "尺寸、单位、方向或规格类型不符"
     return {"status": status, "reason": reason, "parsed": spec, "options": options}
+
+
+def display_specification(candidate):
+    """没有唯一匹配时仅展示目录的原选项，不拼装成一个虚构的规格。"""
+    options = candidate.get("spec_match", {}).get("options", [])
+    if len(options) == 1:
+        return " / ".join(options[0].values())
+    fields = SPEC_FIELDS | {"section_size", "model", "thickness"}
+    specs = list(dict.fromkeys(
+        value["value"] for value in candidate.get("values", [])
+        if value["field_key"] in fields and value.get("selectable", True) and value["value"]
+    ))
+    return "、".join(specs[:3]) + ("…" if len(specs) > 3 else "")

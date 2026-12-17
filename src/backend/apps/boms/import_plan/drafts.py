@@ -108,7 +108,7 @@ def replay(receipt, request_digest, task):
 
 
 @transaction.atomic
-def save_import_draft(request, params, key):
+def save_import_draft(request, params, key, *, catalog_sources=None, verify_choices=None):
     ticket = check_token(request, params)
     data = params["extraction"]
     try:
@@ -117,7 +117,7 @@ def save_import_draft(request, params, key):
         # 签名已证明输入未变，原先可用的任务或产品行在预览后发生了变化。
         raise Conflict(VERSION_CONFLICT) from exc
     catalogs, units = material_options(request, data["rows"], lock=True)
-    request_digest = digest(ticket)
+    request_digest = digest(ticket if verify_choices is None else [ticket, catalog_sources])
     receipt, created = BomImportDraftReceipt.objects.get_or_create(
         employee=request.employee, key_digest=digest(key), defaults={"request_digest": request_digest},
     )
@@ -128,6 +128,8 @@ def save_import_draft(request, params, key):
     plan, checks, etag = build_snapshot(request, data, task, products, catalogs, units, lock=True)
     if etag != ticket["etag"]:
         raise Conflict(VERSION_CONFLICT)
+    if verify_choices is not None:
+        verify_choices(request, data, catalog_sources)
     try:
         drafts = prepare_drafts(request, data, plan, checks, products, catalogs)
     except PreconditionFailed as exc:

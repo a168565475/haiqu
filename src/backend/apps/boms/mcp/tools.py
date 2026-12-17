@@ -88,7 +88,7 @@ def definitions():
                         "layout_examples 只供定位。", read),
         (get_task_context, "按完整任务单号查询可导入的任务、款色、数量和交货批次。", obj({"task_number": TEXT}, "task_number")),
         (search_catalog, "按品名、规格、颜色或色号跨分区查有效候选。每项带 BOM 分区 category、代码 category_key、属性和单位。"
-                         "有规格时传 specification，核对 spec_match 的状态、原因和候选属性。"
+                         "传原格完整 specification（含材质、颜色、工艺等限定），不得缩成尺寸。核对 spec_match。"
                          "confirmed_alias 表示有可见且仍有效的经办人确认记录。"
                          "confirmed_bom_count 为可见的已确认 BOM 使用份数。提供 category、specification 和 unit 后，"
                          "只有 decision=auto 才可采用 auto_selected_id，仍需核实原格和属性。不可按排名自动选档。"
@@ -98,7 +98,7 @@ def definitions():
                             "不明确填 UNKNOWN 等待经办人答复，勿预乘部位数。", submit),
         (build_import_plan, "计算逐款制造明细和整批采购，不建单。按两个 next_offset 读取完整结果，并列展示 bar_comparison 的两种支数、米数。差异须由经办人选择 pipe.bar_choice 后重新提交。", plans),
         (check_import_plan, "检查指定计划。按 next_offset 取完逐项结论，引用全计划的 report。draft_blockers 非空时不可保存。", checks),
-        (save_bom_draft, "仅在经办人同意保存后提交检查编号和唯一键。重试沿用原键，创建待确认版本后必须再调 readback_diff。", save),
+        (save_bom_draft, "仅在经办人同意保存后提交检查编号和唯一键。服务端按原格复核自动选档，其他行须 pending_new=true 且无 ID 和选择属性，由员工在 ERP 手选。重试沿用原键，创建待确认版本后必须再调 readback_diff。", save),
         (readback_diff, "凭本人保存时的唯一键重新查库。引用 report，另列回读差异。", obj({"idempotency_key": KEY}, "idempotency_key")),
     )
     result = {}

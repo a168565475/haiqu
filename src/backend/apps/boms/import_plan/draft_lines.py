@@ -112,6 +112,8 @@ def make_line(row, usage, section, ordinal, allocation, product_quantity):
     raw = {"import_plan": origin, "purchase_required": required, "workbook_source_title": row["category"],
            "fabric_width": row["width"], "fabric_color_name": row["color"], "fabric_finish": row["finish"],
            "tube_coating_color": row.get("tube_coating_color", "")}
+    if "source_catalog" in row:
+        origin["source_catalog"] = row["source_catalog"]
     if "cut_basis" in usage:
         origin.update({k: usage[k] for k in ("cut_cell", "cut_basis", "parts_per_product", "pieces_per_part")})
     if "bar_comparison" in purchase:
@@ -119,7 +121,7 @@ def make_line(row, usage, section, ordinal, allocation, product_quantity):
     if usage.get("usage_basis"):
         origin["usage_basis"] = usage["usage_basis"]
     if row["pending_new"]:
-        raw.update(import_material_matching_deferred=True, workbook_catalog_issue="待新建品名，请经办人选档后再核准。")
+        raw.update(import_material_matching_deferred=True, workbook_catalog_issue="待核选档，请经办人在草稿选定已有档案。")
         color_field = {"五金件": "hardware_color", "塑料件类": "plastic_color", "包材类": "packaging_color",
                        "辅料类": "accessory_color", "裁剪明细": "cutting_color"}.get(section.title)
         if color_field:

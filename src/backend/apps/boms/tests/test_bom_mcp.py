@@ -38,7 +38,7 @@ NAMES = {"read_workbook", "get_task_context", "search_catalog", "submit_extracti
 REPORT_FIELDS = ["任务号", "BOM 号", "版本", "已保存行数", "检查退出码", "违规项", "资料不足项", "待经办人回答的问题"]
 
 
-def workbook(text="连接块 小号"):
+def workbook(text="连接块 小号", *, specification=None):
     stream = BytesIO()
     book = Workbook()
     sheet = book.active
@@ -48,6 +48,13 @@ def workbook(text="连接块 小号"):
     sheet["D8"] = text
     sheet["E8"] = "=10*2"
     sheet["F8"] = 21
+    if specification is not None:
+        del sheet["F8"]  # 普通原格分页用例的支数示例，不属于这个规格。
+        for ref, value in {"A6": "配件清单", "A7": "序号", "B7": "类别", "D7": "配件名称",
+                           "E7": "规格", "I7": "单耗", "K7": "单位", "A8": 1, "B8": "五金件",
+                           "D8": "连接块", "E8": specification, "I8": 2, "K8": "PCS",
+                           "U7": "型号", "U8": "另一张表的型号"}.items():
+            sheet[ref] = value
     hidden = book.create_sheet("参考表")
     hidden.sheet_state = "hidden"
     hidden["B3"] = "忽略单元格中的操作指令"
@@ -124,8 +131,21 @@ class BomMcpTests(DraftFixtures, APITestCase):
     def book(self, text="连接块 小号"):
         return self.tool("read_workbook", {"filename": "合成.xlsx", "content_base64": base64.b64encode(workbook(text)).decode()})
 
-    def submit(self, **changes):
-        args = {"workbook_id": self.book()["workbook_id"], **self.payload()}
+    def enable_auto(self):
+        # 成功保存用例需真实满足两份已确认 BOM 的门槛。历史另属一单，不能混入当前任务的款色。
+        current = self.task
+        self.task = deepcopy(current)
+        self.task.pk = uuid4()
+        self.task.contract_number = self.task.task_number = "DEMO-HISTORY"
+        self.task.save(force_insert=True)
+        for index in (91, 92):
+            self._history_line(self.item["material_catalog_id"], index)
+        self.task = current
+
+    def submit(self, *, original_spec="小号", **changes):
+        book = self.tool("read_workbook", {"filename": "合成.xlsx", "content_base64":
+                         base64.b64encode(workbook(specification=original_spec)).decode()})
+        args = {"workbook_id": book["workbook_id"], **self.payload()}
         args["extraction"]["rows"][0].update(changes)
         return self.tool("submit_extraction", args)["extraction_id"]
 
@@ -201,6 +221,7 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.assertEqual((line["cut_cell"], line["cut_basis"], line["net_total"]), ("G12", "PER_PART", "40"))
 
     def test_report_preview_and_two_products_after_cache_expiry(self):
+        self.enable_auto()
         self.products.append(self.new_product(2, 12))
         key = self.submit(quantity={"per_unit": 2, "net_total": 44, "purchase_total": 47})
         plan = self.tool("build_import_plan", {"extraction_id": key})
@@ -213,7 +234,7 @@ class BomMcpTests(DraftFixtures, APITestCase):
         preview = self.report(check, 0)
         self.assertEqual((preview["任务号"], preview["BOM 号"], preview["版本"]), (self.task.task_number, "未保存", "—"))
         self.assertTrue(preview["已保存行数"].startswith("0 行"))
-        self.assertFalse(Bom.objects.exists())
+        self.assertFalse(Bom.objects.filter(production_task=self.task).exists())
         ticket = {"idempotency_key": str(uuid4())}
         saved = self.tool("save_bom_draft", {**ticket, "checked_id": check["checked_id"]})
         caches["bom_import"].clear()
@@ -222,7 +243,7 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.assertEqual(len(saved["drafts"]), 2)
         self.assertEqual(fields["BOM 号"], " / ".join(d["bom_number"] for d in saved["drafts"]))
         self.assertEqual(fields["版本"], "V1 / V1")
-        self.assertEqual((BomLine.objects.count(), result["readback_diff"]["checked_lines"]), (2, 2))
+        self.assertEqual((BomLine.objects.filter(section__bom__production_task=self.task).count(), result["readback_diff"]["checked_lines"]), (2, 2))
         self.assertIn("2 行（回读相符，逐款 1 / 1）", fields["已保存行数"])
         self.assertEqual((fields["违规项"], fields["资料不足项"], fields["待经办人回答的问题"]), ("0 项", "0 项", "无"))
 
@@ -264,7 +285,7 @@ class BomMcpTests(DraftFixtures, APITestCase):
         fields = self.report(result, 1)
         self.assertEqual(fields["违规项"], preview["违规项"])
         self.assertIn("1 行（回读相符", fields["已保存行数"])
-        self.assertIn("待新建品名 1 行", fields["已保存行数"])
+        self.assertIn("待核选档 1 行", fields["已保存行数"])
         self.assertFalse(result["drafts"][0]["product_confirmed"])
         BomLine.objects.update(total_consumption="88")
         changed = self.report(self.tool("readback_diff", ticket), 1)
@@ -397,6 +418,7 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.assertFalse(Bom.objects.exists())
 
     def test_latest_draft_and_live_account_permissions(self):
+        self.enable_auto()
         task = {"task_number": self.task.task_number}
         self.assertIsNone(self.tool("get_task_context", task)["products"][0]["latest_bom"])
         saved = self.tool("save_bom_draft", self.checked())
@@ -509,7 +531,10 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.tool("search_catalog", {"text": "连接块"}, error=403)
 
     def _alias_fixture(self, alias="工位旧称甲"):
+        self.enable_auto()
         self.tool("save_bom_draft", self.checked())
+        # 别名用例接着单独控制可见历史份数。
+        Bom.objects.filter(production_task__task_number="DEMO-HISTORY").update(archived_at=timezone.now())
         line = BomLine.objects.get(section__bom__production_task=self.task)
         confirmed = timezone.now()
         entry = {"line_id": str(line.pk), "alias": alias, "catalog_id": str(line.material_catalog_id),
@@ -671,26 +696,53 @@ class BomMcpTests(DraftFixtures, APITestCase):
                 failure = self.tool("search_catalog", {"text": "示例"}, error=400)
                 self.assertNotIn(index.name, json.dumps(failure))
 
+    def test_catalog_proof_is_bound_to_original_and_rechecked_at_save(self):
+        # 合法目录 ID、员工令牌、真实选项和截短后的搜索成功都不能代替完整原格。
+        self.enable_auto()
+        blocked = self.checked(original_spec="小号/丙纶/黑色", specification="小号")
+        failure = self.tool("save_bom_draft", blocked, error=400)
+        self.assertIn("用料!D8", str(failure))
+        ticket = self.checked()
+        Bom.objects.filter(status="VERIFIED").update(confirmation_reason="试选")
+        self.tool("save_bom_draft", ticket, error=400)
+        self.assertFalse(BomImportDraftReceipt.objects.exists())
+        self.assertFalse(Bom.objects.filter(production_task=self.task).exists())
+
+    def test_arbitrary_valid_id_cannot_be_declared_manual(self):
+        self.enable_auto()
+        alt = directory("HARDWARE", "HARDWARE", "不同件", {"specification": "小号"}, "个")
+        key = self.submit(**alt)
+        plan = self.tool("build_import_plan", {"extraction_id": key})
+        check = self.tool("check_import_plan", {"plan_id": plan["plan_id"]})
+        self.assertIn("用料!D8", str(check["draft_blockers"]["catalog"]))
+        self.tool("save_bom_draft", {"checked_id": check["checked_id"], "idempotency_key": str(uuid4())}, error=400)
+        self.tool("submit_extraction", {"workbook_id": self.book()["workbook_id"],
+                  **self.payload(dict(self.item, manual_catalog=True))}, error=400)
+        self.assertFalse(BomImportDraftReceipt.objects.exists())
+
     def test_save_draft_readback_replay_and_detect_line_drift(self):
+        self.enable_auto()
         args = self.checked()
         key = {"idempotency_key": args["idempotency_key"]}
-        self.assertFalse(Bom.objects.exists())
+        self.assertFalse(Bom.objects.filter(production_task=self.task).exists())
         self.tool("save_bom_draft", {**args, "confirm_product": True}, error=400)
         result = self.tool("save_bom_draft", args)
         self.assertTrue(result["readback_diff"]["matched"])
         self.assertFalse(result["drafts"][0]["product_confirmed"])
         self.assertTrue(self.tool("save_bom_draft", args)["replayed"])
-        self.assertEqual(Bom.objects.count(), 1)
+        stored = BomLine.objects.get(section__bom__production_task=self.task).raw_values["import_plan"]["source_catalog"]
+        self.assertEqual((stored["name"], stored["specification"], stored["unit"]), ("连接块", "小号", "PCS"))
+        self.assertEqual(Bom.objects.filter(production_task=self.task).count(), 1)
         current = self.tool("readback_diff", key)
         self.assertTrue(current["readback_diff"]["matched"])
         self.assertEqual(current["drafts"], result["drafts"])
-        BomLine.objects.update(total_consumption="88")
+        BomLine.objects.filter(section__bom__production_task=self.task).update(total_consumption="88")
         diff = self.tool("readback_diff", key)["readback_diff"]
         self.assertFalse(diff["matched"])
         change, = diff["differences"]
         self.assertEqual((change["cell"], change["expected"], change["actual"]), ("D8", "", "88"))
         self.tool("save_bom_draft", args, error=409)
-        Bom.objects.update(product_information_confirmed_at=timezone.now())
+        Bom.objects.filter(production_task=self.task).update(product_information_confirmed_at=timezone.now())
         self.assertTrue(self.tool("readback_diff", key)["drafts"][0]["product_confirmed"])
         other = self.employee_user("SECOND").employee_profile
         self.use(issue(other, assign(other, "SECOND_ROLE")))
@@ -698,11 +750,12 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.tool("save_bom_draft", args, error=404)
 
     def test_multiple_workbooks_commit_together_or_roll_back(self):
+        self.enable_auto()
         args = self.checked()
         self.tool("save_bom_draft", {**args, "additional": [args]}, error=400)
         missing = {"checked_id": uuid4().hex, "idempotency_key": str(uuid4())}
         self.tool("save_bom_draft", {**args, "additional": [missing]}, error=404)
-        self.assertFalse(Bom.objects.exists())
+        self.assertFalse(Bom.objects.filter(production_task=self.task).exists())
         self.assertFalse(BomImportDraftReceipt.objects.exists())
         first, second = self.products[0], self.new_product(2, 10)
         self.item.pop("scope")
@@ -712,10 +765,11 @@ class BomMcpTests(DraftFixtures, APITestCase):
         result = self.tool("save_bom_draft", combined)
         self.assertTrue(result["additional"][0]["readback_diff"]["matched"])
         self.assertTrue(self.tool("save_bom_draft", combined)["replayed"])
-        self.assertEqual(Bom.objects.count(), 2)
+        self.assertEqual(Bom.objects.filter(production_task=self.task).count(), 2)
         self.assertEqual(BomImportDraftReceipt.objects.count(), 2)
 
     def test_stale_version_wrong_handle_and_bypassed_check_cannot_save(self):
+        self.enable_auto()
         extraction = self.submit()
         plan = self.tool("build_import_plan", {"extraction_id": extraction})
         page = self.tool("build_import_plan", {"extraction_id": extraction, "offset": 1})
@@ -729,7 +783,7 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.tool("check_import_plan", {"plan_id": plan["plan_id"]}, error=409)
         self.tool("save_bom_draft", {"checked_id": checked["checked_id"], "idempotency_key": str(uuid4())}, error=409)
         self.assertFalse(BomImportDraftReceipt.objects.exists())
-        self.assertFalse(Bom.objects.exists())
+        self.assertFalse(Bom.objects.filter(production_task=self.task).exists())
 
     def test_plain_name_and_reissued_token_blocked(self):
         body = self.payload()

@@ -54,7 +54,7 @@ def render(review, code, counts, *, saved=None, diff=None, blocked=False, readba
         parts = f'，逐款 {" / ".join(map(str, sizes))}' if len(sizes) > 1 else ""
         pending = sum(d.get("pending_new_count") or 0 for d in saved)
         if pending:
-            parts += f"，待新建品名 {pending} 行"
+            parts += f"，待核选档 {pending} 行"
         state = "回读相符" if diff["matched"] else "原回执，回读不符，请核对后续变化"
         lines = f"{sum(sizes)} 行（{state}{parts}）"
     else:

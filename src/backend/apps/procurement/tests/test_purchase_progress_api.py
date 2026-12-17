@@ -201,6 +201,20 @@ class SampleProgressTests(APITestCase):
 
 
 class ConcurrentPublishingTests(PublishingFixture, APITransactionTestCase):
+    def setUp(self):
+        # 前面的事务测试会清库（含迁移种子），先补齐采购夹具依赖的产品、材料、币种和权限。
+        from importlib import import_module
+        from apps.procurement.models import PurchaseContractTemplate
+        from .group_test_fixtures import ensure_group_test_reference_data
+        ensure_group_test_reference_data()
+        if not PurchaseContractTemplate.objects.exists():
+            # 合同模板也是迁移种子，按原迁移函数重建（0006 建模板，0011 命名版本，0012 同步辅助条款）。
+            for name, function in (("0006_seed_purchase_contract_templates", "seed_templates"),
+                                   ("0011_purchasecontracttemplateversion_version_name", "name_existing_versions"),
+                                   ("0012_sync_auxiliary_contract_sections", "sync_auxiliary_contract_sections")):
+                getattr(import_module(f"apps.procurement.migrations.{name}"), function)(apps, None)
+        PublishingFixture.setUp(self)
+
     def test_simultaneous_final_publications_start_purchasing_once(self):
         first, second = self.make_pair()
         gate = Barrier(2)

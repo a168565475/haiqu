@@ -425,6 +425,11 @@ class PipeReceiptConcurrencyTests(TransactionTestCase):
     receive = PipePurchaseFlowTests.receive
 
     def setUp(self):
+        # 前面的事务测试会清库（含迁移种子），先补齐夹具依赖的币种、产品、材料和管材类别。
+        from apps.reference_data.models import ProductCategory
+        from .group_test_fixtures import ensure_group_test_reference_data
+        ensure_group_test_reference_data()
+        ProductCategory.objects.get_or_create(category_name='管材', item_type='MATERIAL')
         PipePurchaseFlowTests.setUp(self)
 
     def test_manual_and_quality_with_shared_unit_and_zone_do_not_deadlock(self):

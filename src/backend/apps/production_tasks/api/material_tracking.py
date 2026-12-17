@@ -13,11 +13,16 @@ from apps.access_control.module_policy import has_permission
 from apps.boms.image_files import safe_storage_path
 from apps.core.api.pagination import StandardPageNumberPagination
 from apps.core.api.permissions import HasActiveEmployee
+from apps.core.api.task_products import TaskProductDetailSerializer
 
 from ..material_tracking import PLAN_PERMISSION, STAGES, bom_source_files, readable_boms, tracking_data, visible_products
 
 
-class TrackingQuery(serializers.Serializer):
+class TrackingScope(serializers.Serializer):
+    by_task = serializers.BooleanField(default=False, help_text="合并当前岗位可见的同一任务单产品。")
+
+
+class TrackingQuery(TrackingScope):
     task_number = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
     page = serializers.IntegerField(min_value=1, default=1)
     page_size = serializers.IntegerField(min_value=1, max_value=100, default=20)
@@ -35,11 +40,15 @@ class Quantity(serializers.Serializer):
 
 
 class BomLink(serializers.Serializer):
+    product_id = serializers.UUIDField(required=False)
+    label = serializers.CharField(required=False)
     id = serializers.UUIDField()
     file_name = serializers.CharField()
 
 
 class TrackingRow(serializers.Serializer):
+    products = TaskProductDetailSerializer(many=True, required=False)
+    boms = BomLink(many=True, required=False)
     id = serializers.UUIDField()
     task_number = serializers.CharField()
     product_name = serializers.CharField()
@@ -60,6 +69,7 @@ class TrackingListResponse(serializers.Serializer):
 
 
 class TrackingBatch(serializers.Serializer):
+    products = TaskProductDetailSerializer(many=True, required=False)
     kind = serializers.ChoiceField(choices=STAGES)
     date = serializers.DateField(allow_null=True)
     number = serializers.CharField()
@@ -111,17 +121,31 @@ class MaterialTrackingView(APIView):
             "-production_task__created_at", "production_task_id", "line_number", "pk",
         )
         paginator = StandardPageNumberPagination()
-        rows = paginator.paginate_queryset(products, request)
-        return paginator.get_paginated_response(TrackingRow(tracking_data(request, rows), many=True).data)
+        by_task = query.validated_data["by_task"]
+        if by_task:
+            tasks = products.order_by("-production_task__created_at", "production_task_id").values_list(
+                "production_task_id", flat=True).distinct()
+            page = paginator.paginate_queryset(tasks, request)
+            rows = list(products.filter(production_task_id__in=page))
+        else:
+            rows = paginator.paginate_queryset(products, request)
+        data = tracking_data(request, rows, by_task=by_task)
+        return paginator.get_paginated_response(TrackingRow(data, many=True).data)
 
 
 class MaterialTrackingDetailView(APIView):
     permission_classes = TRACKING_PERMISSIONS
 
-    @extend_schema(operation_id="v1_material_tracking_detail", responses=TrackingDetailResponse)
+    @extend_schema(operation_id="v1_material_tracking_detail", parameters=[TrackingScope], responses=TrackingDetailResponse)
     def get(self, request, product_id):
-        product = get_object_or_404(visible_products(request), pk=product_id)
-        detail = tracking_data(request, [product], detail=True)[0]
+        query = TrackingScope(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        by_task = query.validated_data["by_task"]
+        visible = visible_products(request).select_related("production_task", "unit")
+        product = get_object_or_404(visible, pk=product_id)
+        products = (list(visible.filter(production_task_id=product.production_task_id).order_by("line_number", "pk"))
+                    if by_task else [product])
+        detail = tracking_data(request, products, detail=True, by_task=by_task)[0]
         return Response({"data": TrackingDetail(detail).data})
 
 

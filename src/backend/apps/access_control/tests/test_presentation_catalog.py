@@ -74,7 +74,10 @@ class PresentationCatalogTests(SimpleTestCase):
     def test_whole_catalog_builds_before_and_after_new_permissions_are_available(self):
         permissions = declared_permissions()
         packaging_code = 'procurement.manage_packagingpurchase'
-        new_codes = {packaging_code, *(f'access_control.{row[0]}' for row in PRODUCTION_OPERATIONS)}
+        direct_code = 'material_issues.direct_materialissue'
+        receipts = {'finishedgoodsreceipt': '成品入库', 'internalsemifinishedreceipt': '厂内半成品入库'}
+        new_codes = {packaging_code, direct_code, *(f'inventory.direct_{model}' for model in receipts),
+                     *(f'access_control.{row[0]}' for row in PRODUCTION_OPERATIONS)}
         self.assertTrue(new_codes.issubset(PERMISSION_CODES))
         for migrated in (False, True):
             with self.subTest(migrated=migrated):
@@ -85,12 +88,19 @@ class PresentationCatalogTests(SimpleTestCase):
                     rows = catalog()
                 self.assertEqual({row['code'] for row in rows}, set(PERMISSION_CODES))
                 self.assertTrue(all(row['resource_name'] and row['action_name'] and row['label'] for row in rows))
+                for model, name in receipts.items():
+                    direct = next(row for row in rows if row['code'] == f'inventory.direct_{model}')
+                    self.assertEqual(direct['resource'], f'inventory.{model}')
+                    self.assertEqual(direct['label'], f'{name} · 仓库直接入库')
                 for row in rows:
                     if row['code'] in new_codes:
                         self.assertEqual(row['available'], migrated)
                     if row['code'] == packaging_code:
                         self.assertEqual(row['resource'], 'procurement.purchasegroup')
                         self.assertEqual(row['label'], '包材采购 · 办理采购')
+                    if row['code'] == direct_code:
+                        self.assertEqual(row['resource'], 'material_issues.materialissue')
+                        self.assertEqual(row['label'], '生产领料 · 仓库直接发料')
 
     @override_settings(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False)
     def test_login_user_payload_builds_effective_access_before_production_permissions_exist(self):

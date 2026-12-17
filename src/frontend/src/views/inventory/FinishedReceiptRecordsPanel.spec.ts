@@ -4,10 +4,10 @@ import { AxiosError } from 'axios'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import FinishedReceiptRecordsPanel from './FinishedReceiptRecordsPanel.vue'
 
-const api = vi.hoisted(() => ({ records: vi.fn(), detail: vi.fn(), options: vi.fn(), placements: vi.fn(), confirm: vi.fn(), remove: vi.fn() }))
+const api = vi.hoisted(() => ({ records: vi.fn(), detail: vi.fn(), options: vi.fn(), placements: vi.fn(), confirm: vi.fn(), batch: vi.fn(), remove: vi.fn() }))
 const permissions = vi.hoisted(() => new Set<string>())
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace: vi.fn() }) }))
-vi.mock('@/api/finishedReceipts', () => ({ fetchFinishedRecords: api.records, fetchFinishedRecord: api.detail, confirmAssemblyReceiptRecord: api.confirm, deleteAssemblyReceiptRecord: api.remove }))
+vi.mock('@/api/finishedReceipts', () => ({ fetchFinishedRecords: api.records, fetchFinishedRecord: api.detail, confirmAssemblyReceiptRecord: api.confirm, confirmAssemblyReceiptBatch: api.batch, deleteAssemblyReceiptRecord: api.remove }))
 vi.mock('@/api/inventory', () => ({ fetchFinishedGoodsFilterOptions: api.options, fetchInventoryOptions: api.placements }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { is_superuser: false }, hasPermission: (permission: string) => permissions.has(permission) }) }))
 vi.mock('@/directives/horizontalOverflow', () => ({ vHorizontalOverflow: {} }))
@@ -100,6 +100,92 @@ describe('成品入库详情数量单位', () => {
 })
 
 describe('成品待入库确认', () => {
+  const members = ['藏青', '深灰'].map((actual_color, i) => ({
+    id: 'id-' + i, actual_color, product_name_snapshot: '扶手椅', receipt_number: 'R-' + i, source_type: 'ASSEMBLY',
+    task_number_snapshot: 'HT-TEST', received_quantity: 3 + i, unit_name: '张', status: 'PENDING', etag: 'tag-' + i, can_delete: i === 1,
+  }))
+  it.each([true, false])('已入库两色只读查看，保留原单和每个位置，车间入口 %s', async readOnly => {
+    const batch = members.map((item, index) => ({ ...item, status: 'CONFIRMED', can_delete: false,
+      warehouse_name: '成品仓', zone_name: index ? '二楼' : '一楼', location_number: 'A-' + index, quantity_per_box: 4 }))
+    api.records.mockResolvedValueOnce({ items: [{ ...batch[0], batch_items: batch, received_quantity: 7 }], total: 1 })
+    const view = mount(FinishedReceiptRecordsPanel, { props: { readOnly, warehouseStatus: readOnly ? undefined : 'CONFIRMED' },
+      global: { plugins: [ElementPlus], stubs: {
+        AppWindowDialog: { template: '<div v-if="modelValue"><slot /><slot name="footer" /></div>', props: ['modelValue'] },
+      } } })
+    wrappers.push(view)
+    await flushPromises()
+    expect(api.records).toHaveBeenCalledWith(expect.objectContaining({ group_by_submission: true }))
+    expect(view.findAll('tbody tr')).toHaveLength(1)
+    expect(view.get('.product-list-summary__count').text()).toBe('+1')
+    await view.get('tbody button').trigger('click')
+    await flushPromises()
+    const details = view.findAll('.fg-batch-table tbody tr')
+    expect(details).toHaveLength(2)
+    expect(details[0]!.text()).toContain('R-0')
+    expect(details[1]!.text()).toContain('深灰')
+    expect(details[1]!.text()).toContain('二楼')
+    expect(details[1]!.text()).toContain('A-1')
+    expect(view.find('[data-testid="confirm-finished-receipt"]').exists()).toBe(false)
+    expect(api.placements).not.toHaveBeenCalled()
+    api.detail.mockResolvedValueOnce(batch[1])
+    await details[1]!.get('button').trigger('click')
+    expect(api.detail).toHaveBeenCalledWith('id-1')
+  })
+  function renderBatch() {
+    api.records.mockResolvedValueOnce({ items: [{ ...members[0], batch_items: members, received_quantity: 7 }], total: 1 })
+    const view = mount(FinishedReceiptRecordsPanel, { props: { warehouseStatus: 'PENDING' }, global: { plugins: [ElementPlus],
+      stubs: { AppWindowDialog: { template: '<div v-if="modelValue"><slot /><slot name="footer" /></div>', props: ['modelValue'] } },
+    } })
+    wrappers.push(view)
+    return view
+  }
+  it('一次交仓一行，统一填库位和箱数，单改深灰后只发一次确认', async () => {
+    api.placements.mockResolvedValue({
+      warehouses: [{ id: 'wh', warehouse_name: '成品仓', warehouse_type: 'FINISHED', status: 'ACTIVE' }],
+      zones: [{ id: 'zone', warehouse: 'wh', zone_name: 'A区', status: 'ACTIVE' }],
+      locations: ['L1', 'L2'].map(id => ({ id, warehouse_id: 'wh', zone: 'zone', location_number: id, status: 'ACTIVE' })),
+    })
+    const view = renderBatch()
+    await flushPromises()
+    expect(api.records).toHaveBeenCalledWith(expect.objectContaining({ group_pending: true, status: 'PENDING' }))
+    expect(view.get('.product-list-summary__label').text()).toBe('藏青')
+    expect(view.get('.product-list-summary__count').text()).toBe('+1')
+    await view.get('[data-testid="confirm-finished-receipt"]').trigger('click')
+    await flushPromises()
+    const controls = view.get('.fg-placement').findAllComponents({ name: 'ElSelect' })
+    expect(controls).toHaveLength(9)
+    for (const [index, value] of ['wh', 'zone', 'L1'].entries()) {
+      controls[index]!.vm.$emit('update:modelValue', value)
+      await flushPromises()
+    }
+    const boxes = view.findAll('[aria-label="每箱数量"]')
+    await boxes[0]!.setValue('3')
+    expect(controls[8]!.props('modelValue')).toBe('L1')
+    controls[8]!.vm.$emit('update:modelValue', 'L2')
+    await boxes[2]!.setValue('2')
+    await view.findAll('button').filter(button => button.text() === '确认入库').at(-1)!.trigger('click')
+    await flushPromises()
+    expect(api.batch).toHaveBeenCalledExactlyOnceWith([
+      { id: 'id-0', etag: 'tag-0', location_id: 'L1', quantity_per_box: 3 },
+      { id: 'id-1', etag: 'tag-1', location_id: 'L2', quantity_per_box: 2 },
+    ])
+    expect(api.confirm).not.toHaveBeenCalled()
+  })
+  it('只有查看和删除权限时可以查看各颜色的原单，不能分配库位或确认', async () => {
+    permissions.clear()
+    permissions.add('inventory.view_finishedgoodsreceipt')
+    permissions.add('inventory.delete_finishedgoodsreceipt')
+    const view = renderBatch()
+    await flushPromises()
+    await view.findAll('button').find(button => button.text() === '查看')!.trigger('click')
+    await flushPromises()
+    const table = view.get('.fg-batch-table')
+    expect(table.text()).toContain('深灰')
+    expect(table.findAll('tbody tr')).toHaveLength(2)
+    expect(table.findAll('button').filter(button => button.text() === '删除')).toHaveLength(1)
+    expect(api.placements).not.toHaveBeenCalled()
+    expect(view.text()).not.toContain('确认入库')
+  })
   it.each([false, true])('打开待入库单后分配位置并确认（已有库位 %s）', async existing => {
     api.records.mockResolvedValueOnce({ items: [{ id: 'receipt-1', receipt_number: 'CPRK-001', source_type: 'ASSEMBLY', source_type_display: '装配入库', received_quantity: 30, unit_name: '件', status: 'PENDING', task_number_snapshot: 'SC-1', item_number_snapshot: 'P-1', product_code_snapshot: 'PC-1', product_name_snapshot: '产品', specification_snapshot: '', actual_color: '', warehouse_id: existing ? 'warehouse' : null, zone_id: existing ? 'zone' : null, location_id: existing ? 'location' : null, location_number: existing ? 'A-01' : null, receipt_date: '2026-10-22', etag: '"v1"' }], total: 1 })
     api.placements.mockResolvedValue({

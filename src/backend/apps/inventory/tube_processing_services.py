@@ -3,6 +3,7 @@ from collections import defaultdict
 from dataclasses import asdict
 from datetime import date, timedelta
 from decimal import Decimal
+from functools import cache
 
 from django.db import connection
 from django.db.models import Count, Exists, F, OuterRef, Prefetch, Q, Sum
@@ -20,10 +21,10 @@ from apps.material_issues.return_limits import with_returned_quantity
 from apps.products.material_identity import resolve_bom_line_raw_material
 from apps.production_scheduling.models import ProductionSchedule, ProductionScheduleProduct
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
-from apps.workshop_reporting.models import WageScheme, WageSchemeLine, WorkReportLine
+from apps.workshop_reporting.models import WageScheme, WageSchemeLine, task_wage_columns_available
 from .models import InternalSemiFinishedReceiptLine
 from .processing_material_snapshots import tube_processing_not_enabled
-from .tube_processing_quantities import TubeQuantityError, calculate_tube_allowance, whole_pieces
+from .tube_processing_quantities import TubeQuantityError, allocate_shared_reports, calculate_tube_allowance, whole_pieces
 
 
 def _is_implicit_piece_unit(unit_name):
@@ -87,7 +88,7 @@ def _usage(product_line_id, *, exclude_tube_order_id=None, exclude_receipt_id=No
     for row in tube_rows.filter(order__plan__isnull=False, order__status__in=['PROCESSING', 'COMPLETED']).values('component_identity').annotate(quantity=Sum('quantity')):
         usage[str(row['component_identity'])]['legacy_dispatched'] += row['quantity']
     receipt_rows = InternalSemiFinishedReceiptLine.objects.filter(
-        receipt__schedule_product__product_line_id=product_line_id, receipt__plan_category='METAL',
+        bom_line__section__bom__product_line_id=product_line_id, receipt__plan_category='METAL',
     )
     if exclude_receipt_id is not None:
         receipt_rows = receipt_rows.exclude(receipt_id=exclude_receipt_id)
@@ -112,11 +113,97 @@ def _usage(product_line_id, *, exclude_tube_order_id=None, exclude_receipt_id=No
     return usage
 
 
+def _shared_reports(task_id, as_of, *, report_ids=None):
+    """用原工价组和行号找到共同工项，换价后仍按相同的稳定工项集合累计。"""
+    if not task_wage_columns_available():
+        return {}, set(), set()
+    from apps.workshop_reporting.services import metal_bom_options_for_product_line
+    from apps.workshop_reporting.task_wages import _work_signature
+
+    @cache
+    def current_signatures(product_id):
+        return {item['component_identity']: _work_signature(item)
+                for item in metal_bom_options_for_product_line(product_id)}
+
+    reported = Q(report_lines__report__production_date__lte=as_of)
+    if report_ids is not None:
+        reported &= Q(report_lines__report_id__in=report_ids)
+    valid = (Q(report_lines__quantity=Floor(F('report_lines__quantity')))
+             & Q(report_lines__unit_name_snapshot__regex=r'^\s*支?\s*$')
+             & Q(report_lines__work_item_id=F('work_item_id')))
+    lines = WageSchemeLine.objects.filter(
+        scheme__product_line__production_task_id=task_id, scheme__scope_craft__plan_category='METAL',
+        scheme__task_column__group_id__isnull=False, task_column__number__isnull=False,
+        scheme__status__in=['APPROVED', 'SUPERSEDED'], status='ACTIVE',
+    ).select_related('scheme__task_column', 'task_column', 'work_item').annotate(
+        reported=Sum('report_lines__quantity', filter=reported, default=0),
+        invalid=Count('report_lines', filter=reported & ~valid))
+    groups = defaultdict(list)
+    for line in lines:
+        groups[line.scheme.task_group_id, line.task_line_number].append(line)
+    totals, products, invalid = defaultdict(int), set(), set()
+    for members in groups.values():
+        if len(members) == 1 or not any(line.reported for line in members):
+            continue
+        pool = frozenset(str(line.work_item_id) for line in members)
+        products.update(line.scheme.product_line_id for line in members)
+        signatures = {current_signatures(line.scheme.product_line_id).get(str(line.bom_component_identity_snapshot))
+                      for line in members}
+        if (None in signatures or len(signatures) != 1 or len({line.work_item.operation_id for line in members}) != 1
+                or any(line.invalid or line.counting_mode != 'PIECE' or not _is_implicit_piece_unit(line.unit_name_snapshot)
+                       or line.bom_component_identity_snapshot != line.work_item.bom_component_identity
+                       or line.work_item.product_line_id != line.scheme.product_line_id for line in members)):
+            invalid.update(line.work_item_id for line in members)
+        else:
+            totals[pool] += int(sum(line.reported for line in members))
+    return totals, products, invalid
+
+
 def metal_component_limits(product_line, *, as_of=None, exclude_tube_order_id=None, exclude_receipt_id=None, proposed_scheme=None):
-    """当前适用方案的稳定工序累计量。返回依据缺失原因，不按名称猜部位。"""
     if not isinstance(product_line, ProductionTaskProduct):
         product_line = ProductionTaskProduct.objects.get(pk=product_line)
     as_of = as_of or timezone.localdate()
+    totals, products, invalid = _shared_reports(product_line.production_task_id, as_of)
+    if product_line.pk not in products:
+        return _product_limits(product_line, as_of, proposed_scheme, exclude_tube_order_id, exclude_receipt_id)
+
+    # 确认时先为已提交的各款保留原份额，再释放本单占用作校验，避免后来新增领料抢走原单额度。
+    contexts = {product.pk: _product_limits(product, as_of, proposed_scheme if product.pk == product_line.pk else None,
+                                            invalid_shared=invalid)
+                for product in ProductionTaskProduct.objects.filter(pk__in=products).order_by('line_number', 'pk')}
+    allocate_shared_reports([row for basis in contexts.values() for row in basis['components'].values()], totals)
+    basis = contexts[product_line.pk]
+    if exclude_tube_order_id or exclude_receipt_id:
+        usage = _usage(product_line.pk, exclude_tube_order_id=exclude_tube_order_id, exclude_receipt_id=exclude_receipt_id)
+        for key, row in basis['components'].items():
+            row['usage'] = {name: str(value) for name, value in usage[key].items()}
+    for row in basis['components'].values():
+        if row['basis_ready']:
+            row['allowance'] = asdict(calculate_tube_allowance(
+                order_required=row['required'], issued=row['issued'], **row['usage'],
+                operation_totals={op['work_item_id']: op['quantity'] for op in row['operations']}))
+    basis['revision'] = digest(basis)
+    return basis
+
+
+def metal_reported_outputs(products, as_of, report_ids):
+    """日报只用获授权的报工；同一整单的共用报工按入库的部位分配规则只算一次。"""
+    if not products or not report_ids:
+        return {}
+    pools, _, invalid = _shared_reports(products[0].production_task_id, as_of, report_ids=report_ids)
+    rows = {}
+    for product in products:
+        basis = _product_limits(product, as_of, None, invalid_shared=invalid, report_ids=report_ids)
+        for component, row in basis["components"].items():
+            rows[product.pk, component] = row
+    allocate_shared_reports(list(rows.values()), pools)
+    return {key: min(int(Decimal(op["quantity"])) for op in row["operations"])
+            for key, row in rows.items() if row["basis_ready"]}
+
+
+def _product_limits(product_line, as_of, proposed_scheme, exclude_tube_order_id=None, exclude_receipt_id=None,
+                    invalid_shared=(), *, report_ids=None):
+    """当前适用方案的专属工序累计量。返回依据缺失原因，不按名称猜部位。"""
     usage = _usage(product_line.pk, exclude_tube_order_id=exclude_tube_order_id,
                    exclude_receipt_id=exclude_receipt_id)
     bom = Bom.objects.filter(product_line=product_line, archived_at__isnull=True).order_by('-version_number', '-pk').first()
@@ -140,8 +227,12 @@ def metal_component_limits(product_line, *, as_of=None, exclude_tube_order_id=No
             malformed = True
         operations[key].append(line)
     # 历史行按稳定WorkItem累计，价格或版本变化不影响支数；未来生产日不提前支持今天入库。
-    report_rows = WorkReportLine.objects.filter(
-        report__product_line=product_line, report__production_date__lte=as_of,
+    from apps.workshop_reporting.task_wages import actual_product_reports
+    report_rows = actual_product_reports([product_line.pk])
+    if report_ids is not None:
+        report_rows = report_rows.filter(report_id__in=report_ids)
+    report_rows = report_rows.filter(
+        report__production_date__lte=as_of,
         work_item_id__in=[row.work_item_id for row in scheme_lines],
     ).values('work_item_id', 'unit_name_snapshot', 'scheme_line__counting_mode',
              'scheme_line__bom_component_identity_snapshot').annotate(
@@ -219,6 +310,8 @@ def metal_component_limits(product_line, *, as_of=None, exclude_tube_order_id=No
         seen_operations = set()
         for line in component_operations:
             item = line.work_item
+            if item.pk in invalid_shared:
+                blockers.append('共用工项的部位、加工要求或报工依据不一致，请重新核对整单工价。')
             identity = (item.craft_id, item.operation_id)
             item_unit_name = item.unit.unit_name if item.unit_id else ''
             if (identity in seen_operations or item.product_line_id != product_line.pk

@@ -18,12 +18,15 @@ export interface PurchaseTrackingRisk {
 }
 
 export interface PurchaseTrackingAction {
+  source_label?: string
   kind: 'view_order' | 'view_return' | 'create_group' | 'create_batch' | 'view_group' | 'view_bom'
   label: string
   path: string
 }
 
 export interface PurchaseTrackingRow {
+  products?: import('./taskProducts').TaskProductDetail[]
+  quantity_label?: string
   purchase_scope?: 'STANDARD' | 'PACKAGING'
   row_key: string
   production_task_id: string

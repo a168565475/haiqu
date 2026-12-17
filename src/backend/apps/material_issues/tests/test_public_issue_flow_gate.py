@@ -7,7 +7,7 @@ from django.test.utils import CaptureQueriesContext
 from apps.inventory.models import PublicStockMovement
 from apps.inventory.public_bom_snapshot import build_output_identity
 from apps.inventory.public_stock_transition import preview_public_stock_transition
-from apps.material_issues.services import MaterialIssueConflict
+from apps.material_issues.services import MaterialIssueConflict, preview_issue
 from .test_public_issue_services import PublicIssueFixture
 
 
@@ -30,6 +30,18 @@ class PublicIssueFlowGateTests(PublicIssueFixture, TestCase):
         with self.assertRaises(MaterialIssueConflict) as error:
             self.submit(issue)
         self.assertEqual(error.exception.api_error_code, "SOURCE_CHANGED")
+
+    def test_selected_pipe_colour_change_blocks_both_preview_and_approval(self):
+        issue = self.submit(self.create())
+        self.bom_line.raw_values["tube_coating_color"] = "白色"
+        self.bom_line.save(update_fields=["raw_values"])
+        preview = preview_issue(issue)
+        self.assertFalse(preview["can_confirm"])
+        self.assertIn("SOURCE_CHANGED", [error["code"] for error in preview["errors"]])
+        with self.assertRaises(MaterialIssueConflict) as error:
+            self.confirm(issue)
+        self.assertEqual(error.exception.api_error_code, "SOURCE_CHANGED")
+        self.assertFalse(PublicStockMovement.objects.filter(direction="OUT").exists())
 
     def test_legacy_pending_cannot_consume_second_copy_of_stock(self):
         with override_settings(PUBLIC_STOCK_FLOW_ENABLED=False):

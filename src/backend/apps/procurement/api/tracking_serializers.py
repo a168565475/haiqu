@@ -1,10 +1,12 @@
 from rest_framework import serializers
 
+from apps.core.api.task_products import TaskProductDetailSerializer
 from ..models import PurchaseScope
 from ..tracking_rules import RISK_DEFINITIONS
 
 
 class TrackingFilterSerializer(serializers.Serializer):
+    by_task = serializers.BooleanField(default=False)
     purchase_scope = serializers.ChoiceField(choices=[*PurchaseScope.values, 'ALL'], required=False)
     production_task_id = serializers.UUIDField(required=False)
     risk = serializers.ChoiceField(choices=list(RISK_DEFINITIONS), required=False)
@@ -32,12 +34,15 @@ class TrackingRiskSerializer(serializers.Serializer):
 
 
 class TrackingActionSerializer(serializers.Serializer):
+    source_label = serializers.CharField(required=False, allow_blank=True)
     kind = serializers.ChoiceField(choices=['view_order', 'view_return', 'create_group', 'create_batch', 'view_group', 'view_bom'])
     label = serializers.CharField()
     path = serializers.CharField()
 
 
 class TrackingRowSerializer(serializers.Serializer):
+    products = TaskProductDetailSerializer(many=True, required=False)
+    quantity_label = serializers.CharField(required=False)
     purchase_scope = serializers.ChoiceField(choices=PurchaseScope.values)
     row_key = serializers.CharField()
     production_task_id = serializers.UUIDField()

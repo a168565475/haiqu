@@ -1,4 +1,4 @@
-import type { CuttingGroupComponent } from './wageSchemes'
+import type { SavedWageLine } from './wageSchemes'
 
 export interface ReportingScope {
   schedule_product_id: string
@@ -8,6 +8,8 @@ export interface ReportingScope {
 }
 
 export type ReportingRecordScope = Omit<ReportingScope, 'craft_id'> & { craft_id?: string }
+
+export type TaskReportFilter = Omit<ReportingRecordScope, 'schedule_product_id'> & { production_task_id: string }
 
 export interface ReportingOption {
   id: string
@@ -41,7 +43,7 @@ export interface ReportingContext {
 
 export interface AssignedReportEmployee { workshop_employee_id: string; production_line: number | null }
 
-export interface ReportingSchemeLine {
+export interface ReportingSchemeLine extends Pick<SavedWageLine, 'cutting_components' | 'cutting_summary' | 'source_products' | 'order_quantity'> {
   id: string
   work_item_id: string
   display_name: string
@@ -52,7 +54,7 @@ export interface ReportingSchemeLine {
   required_quantity: string | null
   cumulative_quantity: string
   declared_price: string
-  cutting_components?: CuttingGroupComponent[]
+  counting_mode?: SavedWageLine['counting_mode']
   assigned_employees?: AssignedReportEmployee[]
   last_employees?: AssignedReportEmployee[]
   status: 'ACTIVE' | 'VOID'
@@ -65,6 +67,9 @@ export interface ReportingScheme {
   version: number
   revision: number
   product_line_id: string
+  schedule_product_id?: string
+  task_member_ids?: string[]
+  product?: { name: string }
   workshop: ReportingOption
   scope_craft: ReportingOption
   lines: ReportingSchemeLine[]

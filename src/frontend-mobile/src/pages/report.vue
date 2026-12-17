@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { focusNextQuantity } from '@/utils/quantityInputFocus'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import type { RouteLocationNormalized } from 'vue-router'
@@ -11,14 +12,14 @@ import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
 import { createRequestId } from '@/utils/requestId'
 import { loadReportEmployees, saveReportEmployees } from '@/utils/reportEmployeeMemory'
-import { canEnterWageSchemes } from '@/utils/wageSchemes'
+import { canEnterWageSchemes, cuttingPartName, cuttingPartQuantity, wageOrderQuantity } from '@/utils/wageSchemes'
 import {
   estimatedLineAmount, needsCompletionConfirmation, prepareReportAttempt, quantityText, reportEntryTotal,
-  remainingQuantity, reportingScope, shanghaiToday, uncertainSubmission,
+  remainingQuantity, reportingScope, reportsSets, shanghaiToday, uncertainSubmission,
   validateReportEntries, validProductionDate,
 } from '@/utils/reporting'
 import type { ReportAttempt, ReportValidation } from '@/utils/reporting'
-import type { AssignedReportEmployee, ReportEntry, ReportingContext, ReportingScheme, WorkReport } from '@/types/reporting'
+import type { AssignedReportEmployee, ReportEntry, ReportingContext, ReportingScheme, ReportingSchemeLine, WorkReport } from '@/types/reporting'
 
 const route = useRoute()
 const router = useRouter()
@@ -59,6 +60,10 @@ const wageFormLink = computed(() => {
 const workshop = computed(() => context.value?.workshops.find(item => item.id === scope.value?.workshop_id))
 const craft = computed(() => context.value?.crafts.find(item => item.id === scope.value?.craft_id))
 const assembly = computed(() => scope.value?.plan_category === 'ASSEMBLY' || workshop.value?.name === '装配车间')
+const cutting = computed(() => scope.value?.plan_category === 'CUTTING')
+const sewing = computed(() => scope.value?.plan_category === 'SEWING')
+const showReportColors = computed(() => cutting.value || sewing.value || assembly.value)
+const taskReport = computed(() => showReportColors.value && Boolean(scheme.value?.task_member_ids?.length))
 const employees = computed(() => context.value?.employees.filter(item => item.workshop_id === scope.value?.workshop_id) ?? [])
 const operations = computed(() => scheme.value?.lines.filter(item => item.status === 'ACTIVE') ?? [])
 const canManageEmployees = computed(() => !!workshop.value && auth.hasPermission('workshop_config.view_workshopemployee'))
@@ -73,11 +78,23 @@ const filledEntries = computed(() => entries.value.filter(row => row.quantity !=
   || (operations.value.find(line => line.id === row.scheme_line_id)?.assigned_employees === undefined
     && ((row.production_line !== null && row.production_line !== prefilledEmployees.value[row.key]?.production_line)
       || (row.workshop_employee_id !== '' && row.workshop_employee_id !== prefilledEmployees.value[row.key]?.workshop_employee_id)))))
+function isTeamOperation(line: ReportingSchemeLine) {
+  return assembly.value || (cutting.value && reportsSets(line))
+}
 const operationGroups = computed(() => operations.value.map(line => {
   const rows = entries.value.filter(row => row.scheme_line_id === line.id)
   const participants = new Set(rows.filter(row => Number(row.quantity) > 0 && row.workshop_employee_id)
     .map(row => row.workshop_employee_id)).size
-  return { line, rows, participants, total: reportEntryTotal(rows) }
+  const products = showReportColors.value ? line.source_products ?? [] : []
+  const colors = Array.from(new Set(products.map(item => item.color)), color => ({
+    label: color || '颜色未填',
+    quantity: wageOrderQuantity({ source_products: products.filter(item => item.color === color) }),
+  }))
+  const sets = reportsSets(line)
+  const parts = line.cutting_summary ?? line.cutting_components ?? []
+  const team = isTeamOperation(line)
+  const canAddEmployee = !sewing.value && (team || line.assigned_employees !== undefined)
+  return { line, rows, parts, participants, total: reportEntryTotal(rows), colors, sets, unit: sets ? '套' : '次', team, canAddEmployee }
 }))
 const filledOperationCount = computed(() => new Set(filledEntries.value.map(row => row.scheme_line_id)).size)
 function rosterKey(members: AssignedReportEmployee[]) {
@@ -86,6 +103,8 @@ function rosterKey(members: AssignedReportEmployee[]) {
 const assignmentChanges = computed(() => operationGroups.value.flatMap(({ line, rows }) => {
   const previous = line.assigned_employees
   if (!previous) return []
+  // 车缝只选本次报工人，不能据此移除其他已派工员工。
+  if (sewing.value && previous.length > 1) return []
   const selected = rows.filter(row => row.workshop_employee_id).map(({ workshop_employee_id, production_line }) => ({ workshop_employee_id, production_line }))
   return rosterKey(previous) === rosterKey(selected) ? [] : [{ scheme_line_id: line.id, previous, selected }]
 }))
@@ -198,7 +217,11 @@ async function loadData(preserve = false) {
         workshop_employee_id: rememberedEmployees.value[line.work_item_id] || '', production_line: null,
       }]
       const allowed = roster.filter(member => employeeIds.value.has(member.workshop_employee_id))
-      const members = line.assigned_employees ?? (assembly.value ? allowed : allowed.slice(0, 1))
+      let members = line.assigned_employees ?? (isTeamOperation(line) ? allowed : allowed.slice(0, 1))
+      if (sewing.value) {
+        const last = line.last_employees?.length === 1 ? line.last_employees[0] : undefined
+        members = allowed.length <= 1 ? allowed : allowed.filter(member => member.workshop_employee_id === last?.workshop_employee_id)
+      }
       return (members.length ? members : [{ workshop_employee_id: '', production_line: null }]).map(member => {
         const key = ++nextRowKey
         const prefill = { ...member, production_line: assembly.value ? member.production_line : null }
@@ -353,7 +376,7 @@ onBeforeUnmount(() => { requestSequence++; controller?.abort(); window.removeEve
 <template>
   <WorkshopConfiguration v-if="employeeManagerOpen && scope" :workshop-id="scope.workshop_id" @back="returnFromEmployeeManager" />
   <WorkPage v-show="!employeeManagerOpen" class="report-work-page" title="生产报工" :subtitle="workshop && craft ? `${workshop.name} · ${craft.name}` : '班组长填写本次完成情况'" section="report" back-to="/production-report">
-    <div class="page-stack report-page">
+    <div class="page-stack report-page" @keydown.down.enter="focusNextQuantity">
       <section v-if="completed" class="section-card report-success" role="status">
         <van-icon name="passed" size="40" />
         <h2>报工已提交</h2>
@@ -369,16 +392,19 @@ onBeforeUnmount(() => { requestSequence++; controller?.abort(); window.removeEve
       <template v-else>
         <details v-if="product" :key="product.id" class="section-card report-context">
           <summary class="report-product-summary">
-            <span class="report-product-heading"><strong>{{ product.product_name }}</strong><small>{{ product.task_number }}</small></span>
+            <span class="report-product-heading"><strong>{{ taskReport ? scheme?.product?.name || product.product_name : product.product_name }}</strong><small>{{ product.task_number }}</small></span>
             <span class="report-product-toggle">产品详情<van-icon name="arrow-down" aria-hidden="true" /></span>
           </summary>
           <div class="report-product-details">
-          <p class="muted report-product-identity">{{ product.task_number }} · {{ product.product_code || product.product_number }}</p>
-          <p class="report-product-specification">{{ [product.product_specification, product.product_color].filter(Boolean).join(' · ') || '未填写规格颜色' }}</p>
-          <dl class="summary-grid report-product-counts">
-            <div><dt>计划数量</dt><dd>{{ quantityText(product.planned_quantity) }} {{ product.unit_name }}</dd></div>
-            <div><dt>订单数量</dt><dd>{{ quantityText(product.order_quantity) }} {{ product.unit_name }}</dd></div>
-          </dl>
+            <p v-if="taskReport" class="muted report-product-identity">{{ product.task_number }} · 整单报工</p>
+            <template v-else>
+              <p class="muted report-product-identity">{{ product.task_number }} · {{ product.product_code || product.product_number }}</p>
+              <p class="report-product-specification">{{ [product.product_specification, product.product_color].filter(Boolean).join(' · ') || '未填写规格颜色' }}</p>
+              <dl class="summary-grid report-product-counts">
+                <div><dt>计划数量</dt><dd>{{ quantityText(product.planned_quantity) }} {{ product.unit_name }}</dd></div>
+                <div><dt>订单数量</dt><dd>{{ quantityText(product.order_quantity) }} {{ product.unit_name }}</dd></div>
+              </dl>
+            </template>
           <p class="muted report-recorder">记录人：{{ auth.user?.display_name || auth.user?.username || '当前登录员工' }}</p>
           <button class="action-link report-record-link" type="button" :disabled="locked" @click="openRecords">查看报工记录<van-icon name="arrow" aria-hidden="true" /></button>
           </div>
@@ -408,16 +434,30 @@ onBeforeUnmount(() => { requestSequence++; controller?.abort(); window.removeEve
           <section v-if="blockedConfiguration" class="error-panel" role="alert">{{ blockedConfiguration }}</section>
           <section v-if="!employees.length" class="error-panel" role="alert">当前车间没有可选择的有效员工，请联系主管维护员工资料。</section>
 
-          <section v-for="{ line, rows, participants, total } in operationGroups" :key="line.id" class="section-card report-entry">
+          <section v-for="{ line, rows, parts, participants, total, team, canAddEmployee, sets, unit, colors } in operationGroups" :key="line.id" class="section-card report-entry" :data-operation="line.operation_name">
             <div class="report-entry-header">
-              <h3 class="report-operation-name">{{ line.display_name }}<span> · {{ line.operation_name }}</span></h3>
-              <p class="report-remaining">提交前剩余 <strong>{{ remainingQuantity(line) }}</strong> {{ line.cutting_components?.length ? '套' : '次' }}</p>
+              <h3 class="report-operation-name">{{ parts[0]?.name || line.display_name }}<span v-if="parts.length > 1"> +{{ parts.length - 1 }}</span><span> · {{ line.operation_name }}</span></h3>
+              <p class="report-remaining">提交前剩余 <strong>{{ remainingQuantity(line) }}</strong> {{ unit }}</p>
             </div>
-            <p v-if="line.cutting_components?.length" class="muted">
-              每套 {{ line.cutting_components.map(item => `${item.name} ${item.quantity_per_group}${item.unit}`).join('、') }}，全部做齐才算 1 套。
-            </p>
-            <template v-if="assembly && rows.length > 1">
-              <p class="report-team-total">{{ participants }} 人合计 {{ quantityText(total.toString()) }} 次</p>
+            <details v-if="colors.length" class="report-colors">
+              <summary>
+                <span>颜色 {{ colors[0].label }} <strong v-if="colors.length > 1">+{{ colors.length - 1 }}</strong></span>
+                <span>订单量 {{ wageOrderQuantity(line) }} <van-icon name="arrow-down" aria-hidden="true" /></span>
+              </summary>
+              <dl class="summary-grid">
+                <div v-for="color in colors" :key="color.label"><dt>{{ color.label }}</dt><dd>{{ color.quantity }}</dd></div>
+              </dl>
+            </details>
+            <details v-if="parts.length" class="report-parts">
+              <summary>{{ parts.some(part => part.source_label || 'quantity_text' in part)
+                ? '按对应款色做齐裁片才算 1 套，未标款色的裁片共用。'
+                : `每套 ${parts.length} 种裁片，全部做齐才算 1 套。` }}<van-icon name="arrow-down" aria-hidden="true" /></summary>
+              <dl class="summary-grid">
+                <div v-for="item in parts" :key="item.component_identity"><dt>{{ cuttingPartName(item) }}</dt><dd>{{ cuttingPartQuantity(item, ' ') }}</dd></div>
+              </dl>
+            </details>
+            <template v-if="team && rows.length > 1">
+              <p class="report-team-total">{{ participants }} 人合计 {{ quantityText(total.toString()) }} {{ unit }}</p>
               <p class="muted">请核对合计，同一批完成量只计一次。</p>
             </template>
             <div v-for="row in rows" :key="row.key" class="report-employee-row" :data-row-key="row.key">
@@ -429,22 +469,22 @@ onBeforeUnmount(() => { requestSequence++; controller?.abort(); window.removeEve
               </van-radio-group>
               <p v-if="rowError(row, 'production_line')" class="report-field-error">{{ rowError(row, 'production_line') }}</p>
             </div>
-            <van-field v-model="row.quantity" class="report-quantity" :label="line.cutting_components?.length ? '本次套数' : '本次次数'" :placeholder="line.cutting_components?.length ? '请输入做齐的套数' : '请输入次数'" type="text" inputmode="numeric" required :formatter="value => formatReportQuantity(value, row)" :disabled="locked" :error-message="rowError(row, 'quantity')" @update:model-value="clearValidation">
-              <template #button><span class="report-quantity-unit">{{ line.cutting_components?.length ? '套' : '次' }}</span></template>
+            <van-field v-model="row.quantity" class="report-quantity" :label="sets ? '本次套数' : '本次次数'" :placeholder="sets ? '请输入做齐的套数' : '请输入次数'" type="text" inputmode="numeric" enterkeyhint="next" required :formatter="value => formatReportQuantity(value, row)" :disabled="locked" :error-message="rowError(row, 'quantity')" @update:model-value="clearValidation">
+              <template #button><span class="report-quantity-unit">{{ unit }}</span></template>
             </van-field>
-            <p v-if="rows.length > 1 && (assembly || line.assigned_employees)" class="report-person-amount">
+            <p v-if="rows.length > 1 && canAddEmployee" class="report-person-amount">
               <span>本人工费 {{ estimatedLineAmount(line, row.quantity) }} 元</span>
               <button type="button" class="action-link" :disabled="locked" @click="removeEmployee(row.key)">移除</button>
             </p>
             </div>
-            <button v-if="assembly || line.assigned_employees" type="button" class="action-link report-add-employee" :disabled="locked" @click="addEmployee(line.id)">加员工</button>
+            <button v-if="canAddEmployee" type="button" class="action-link report-add-employee" :disabled="locked" @click="addEmployee(line.id)">加员工</button>
             <details class="report-line-details">
               <summary>工序要求与工价<van-icon name="arrow-down" aria-hidden="true" /></summary>
               <p>{{ line.production_description || '未填写制作说明' }}</p>
               <dl class="summary-grid">
                 <div><dt>需完成次数</dt><dd>{{ quantityText(line.required_quantity) }}</dd></div>
                 <div><dt>累计已报</dt><dd>{{ quantityText(line.cumulative_quantity) }}</dd></div>
-                <div><dt>工价</dt><dd>{{ quantityText(line.declared_price) }} 元 / {{ line.cutting_components?.length ? '套' : '次' }}</dd></div>
+                <div><dt>工价</dt><dd>{{ quantityText(line.declared_price) }} 元 / {{ unit }}</dd></div>
                 <div v-if="rows.length === 1"><dt>本条预计金额</dt><dd>{{ estimatedLineAmount(line, rows[0]!.quantity) }} 元</dd></div>
               </dl>
             </details>
@@ -547,13 +587,15 @@ onBeforeUnmount(() => { requestSequence++; controller?.abort(); window.removeEve
 .report-quantity :deep(.van-field__control:disabled) { color: var(--mobile-muted, #64748b); -webkit-text-fill-color: var(--mobile-muted, #64748b); }
 .report-quantity :deep(.van-field__label) { align-self: center; width: 5em; white-space: nowrap; color: var(--mobile-text, #172b4d); }
 .report-quantity-unit { white-space: nowrap; color: var(--mobile-muted, #64748b); font-size: 14px; }
-.report-line-details summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; min-height: 36px; box-sizing: border-box; cursor: pointer; color: var(--mobile-muted, #64748b); font-size: 13px; list-style: none; }
-.report-line-details summary::-webkit-details-marker { display: none; }
-.report-line-details[open] summary { color: var(--mobile-primary, #2563eb); }
-.report-line-details[open] summary .van-icon { transform: rotate(180deg); }
-.report-line-details summary:focus-visible { outline: 2px solid var(--mobile-primary, #2563eb); outline-offset: 2px; }
+.report-entry details summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; min-height: 36px; box-sizing: border-box; cursor: pointer; color: var(--mobile-muted, #64748b); font-size: 13px; list-style: none; }
+.report-entry details summary::-webkit-details-marker { display: none; }
+.report-entry details[open] summary { color: var(--mobile-primary, #2563eb); }
+.report-entry details[open] summary .van-icon { transform: rotate(180deg); }
+.report-entry details summary:focus-visible { outline: 2px solid var(--mobile-primary, #2563eb); outline-offset: 2px; }
 .report-line-details p { font-size: 14px; line-height: 1.65; }
-.report-line-details .summary-grid { margin: 12px 0; }
+.report-entry details .summary-grid { margin: 12px 0; }
+.report-colors strong { color: var(--mobile-primary, #2563eb); }
+.report-parts dt, .report-colors dt { overflow-wrap: anywhere; }
 .report-submit-count { margin: 0 0 8px; color: var(--mobile-muted, #64748b); font-size: 13px; }
 .report-submit-count strong { margin-inline: 4px; color: var(--mobile-primary, #2563eb); font-size: 16px; }
 .report-success { padding-block: 32px; text-align: center; }

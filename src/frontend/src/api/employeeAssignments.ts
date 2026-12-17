@@ -6,7 +6,7 @@ import type { DataResponse } from '@/types/referenceData'
 const path = '/api/v1/workshop-reporting/employee-assignments/'
 
 export async function fetchEmployeeAssignments(category: PlanCategory, options: { search?: string; schedule_product_id?: string } = {}) {
-  const { data } = await apiClient.get<DataResponse<EmployeeAssignmentBoard>>(path, { params: { category, ...options } })
+  const { data } = await apiClient.get<DataResponse<EmployeeAssignmentBoard>>(path, { params: { category, by_task: true, ...options } })
   return data.data
 }
 

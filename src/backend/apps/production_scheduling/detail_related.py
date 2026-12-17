@@ -198,10 +198,13 @@ def _tube_records(orders, product_ids):
                 record = _record(order, "TUBE", identity=line.pk, part_name=line.snapshot.get("part_name", ""),
                     factory_name=line.snapshot.get("factory_name", ""), unit=unit, quantity=line.quantity,
                     price=line.unit_price, access="TUBE")
-                record.update(**line_price_data(line), is_plan=True, expected_return_date=order.expected_return_date,
+                record.update(**line_price_data(line), is_plan=True, expected_return_date=line.expected_return_date or order.expected_return_date,
                     bom_quantity=values["bom_quantity"], dispatched_quantity=values["dispatched_quantity"],
                     dispatched_unit=unit, received_quantity=values["received_quantity"],
                     reason="总单累计收发；进度按BOM目标，入库不配对外发批次。")
+                if "transferred_quantity" in values:
+                    record.update(transferred_quantity=values["transferred_quantity"],
+                                  reason="丝印交付进度按实际回仓和直送车缝厂合计，逐行计算至 BOM 需求量。")
                 result.append((order.product_line_id, record))
             continue
         actions = {row.kind: row for row in order.detail_actions}
@@ -221,7 +224,7 @@ def _tube_records(orders, product_ids):
             record = _record(order, "TUBE", identity=line.pk, part_name=line.snapshot.get("part_name", ""),
                 factory_name=line.snapshot.get("factory_name", ""), unit=unit, quantity=line.quantity,
                 price=line.unit_price, access="TUBE")
-            record.update(**line_price_data(line), expected_return_date=order.expected_return_date)
+            record.update(**line_price_data(line), expected_return_date=line.expected_return_date or order.expected_return_date)
             if valid_dispatch:
                 record.update(dispatched_quantity=str(line.quantity), dispatched_unit=unit)
             else:

@@ -25,6 +25,23 @@ describe('全局页面选项卡身份', () => {
     expect(createPageTab(route({ name }))).toBeNull()
   })
 
+  it('裁片、车缝和金工按车间显示入库名称，切换排产单不串用填写内容', () => {
+    const tab = (plan_category: string, schedule_id: string) => createPageTab(route({
+      name: 'internal-semi-receipt', query: { plan_category, schedule_id },
+    }))!
+    expect(tab('CUTTING', 'a').title).toBe('裁片入库')
+    expect(tab('SEWING', 'a').title).toBe('车缝入库')
+    expect(tab('METAL', 'a').title).toBe('半成品入库')
+    expect(tab('CUTTING', 'a').id).not.toBe(tab('CUTTING', 'b').id)
+    expect(tab('CUTTING', 'a').id).not.toBe(tab('SEWING', 'a').id)
+    const direct = (plan_category: string, schedule_id: string) => createPageTab(route({
+      name: 'direct-semi-receipt', query: { plan_category, schedule_id },
+    }))!
+    expect(direct('SEWING', 'a').title).toBe('车缝直接入库')
+    expect(direct('SEWING', 'a').id).not.toBe(tab('SEWING', 'a').id)
+    expect(direct('SEWING', 'a').id).not.toBe(direct('CUTTING', 'a').id)
+    expect(direct('SEWING', 'a').id).not.toBe(direct('SEWING', 'b').id)
+  })
   it('分页、筛选和排序改变地址，保留原列表身份', () => {
     const original = createPageTab(route())!
     const filtered = createPageTab(route({ fullPath: '/purchase-orders?page=2&q=床&ordering=created_at', query: { page: '2', q: '床', ordering: 'created_at' } }))!
@@ -52,11 +69,18 @@ describe('全局页面选项卡身份', () => {
   it.each([
     ['purchase-order-create-details', 'source_id'],
     ['purchase-order-create-details', 'bom_id'],
+    ['material-purchase-direct-inbound', 'material_section'],
+    ['purchase-inbound-detail', 'task_receipts'],
+    ['purchase-returns', 'purchase_order_id'],
     ['assembly-finished-receipt', 'schedule_product_id'],
     ['internal-semi-receipt', 'plan_category'],
+    ['internal-semi-receipt', 'production_task_id'],
     ['material-issue-new', 'production_task_id'],
     ['material-issue-new', 'product_line_id'],
     ['material-issue-new', 'schedule_product_id'],
+    ['material-issue-direct-new', 'production_task_id'],
+    ['material-issue-direct-new', 'plan_category'],
+    ['material-issue-direct-new', 'issue_scope'],
     ['sales-order-create', 'quotationVersionId'],
     ['production-task-create', 'delivery_batch_id'],
     ['sample-new', 'editApplication'],

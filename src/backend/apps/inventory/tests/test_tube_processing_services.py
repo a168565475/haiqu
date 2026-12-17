@@ -2,6 +2,7 @@
 import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from copy import copy
 from datetime import timedelta
 from decimal import Decimal
 from threading import Barrier
@@ -13,6 +14,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.core.api.concurrency import PreconditionFailed
+from .test_tube_outsourcing_reservations import create_metal_reservation
 from apps.material_issues.models import (
     MaterialIssue, MaterialIssueAuditEvent, MaterialIssueLine,
     MaterialIssuePublicStockAllocation, MetalProcessingSource, OrderMaterialRequirement,
@@ -24,7 +26,7 @@ from apps.production_scheduling.models import (
 from apps.reference_data.models import ProductCategory, ProductionUnit
 from apps.workshop_config.models import Operation
 from apps.workshop_reporting.models import (
-    WageScheme, WageSchemeCraft, WageSchemeLine, WorkItem, WorkReport, WorkReportLine,
+    WageScheme, WageSchemeCraft, WageSchemeLine, WageTaskGroupColumn, WageTaskLineColumn, WorkItem, WorkReport, WorkReportLine,
 )
 from apps.workshop_reporting.tests import test_workshop_reporting_api as reporting_fixture
 
@@ -85,6 +87,34 @@ class TubeProcessingFixture:
             name="弯管", reporting_unit=self.piece_unit)
         self.items = [self.make_item(self.operation), self.make_item(bend)]
         self.scheme, self.lines = self.make_scheme(effective_from=self.today - timedelta(days=10))
+
+    def make_shared_product(self, issued=100):
+        def duplicate(original, **fields):
+            row = copy(original)
+            row.pk = uuid.uuid4()
+            for field, value in fields.items():
+                setattr(row, field, value)
+            row.save(force_insert=True)
+            return row
+
+        other = copy(self)
+        other.product_line = duplicate(self.product_line, line_number=2, color_name_snapshot='蓝色')
+        other.schedule_product = duplicate(self.schedule_product, product_line=other.product_line, line_number=2)
+        for craft in self.schedule_product.crafts.all():
+            duplicate(craft, schedule_product=other.schedule_product)
+        other.bom = duplicate(self.bom, bom_number='TUBE-BLUE', product_line=other.product_line)
+        other.bom_profile_section = duplicate(self.metal_bom_line.section, bom=other.bom)
+        other.metal_bom_line = duplicate(self.metal_bom_line, section=other.bom_profile_section, component_identity=uuid.uuid4())
+        other.component = str(other.metal_bom_line.component_identity)
+        other.requirement = duplicate(self.requirement, product_line=other.product_line,
+                                      component_identity=other.metal_bom_line.component_identity)
+        other.issue_line = other.make_issue(issued)
+        other.items = [other.make_item(item.operation) for item in self.items]
+        other.scheme, other.lines = other.make_scheme(effective_from=self.scheme.effective_from)
+        WageTaskGroupColumn.objects.filter(pk__in=[self.scheme.pk, other.scheme.pk]).update(group_id=self.scheme.pk)
+        for number, pair in enumerate(zip(self.lines, other.lines), 1):
+            WageTaskLineColumn.objects.filter(pk__in=[line.pk for line in pair]).update(number=number)
+        return other
 
     def make_zone(self, code, kind):
         warehouse = Warehouse.objects.create(
@@ -250,6 +280,41 @@ class TubeProcessingFixture:
 
 @override_settings(PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True)
 class TubeProcessingServiceTests(TubeProcessingFixture, TestCase):
+    def test_task_operations_are_spent_once_across_inputs_receipts_and_reservations(self):
+        other = self.make_shared_product()
+        self.report((180, 150))
+        self.assertEqual([fixture.allowance()['remaining'] for fixture in (self, other)], [100, 50])
+        create_metal_reservation(other, 70)
+        self.receive(20)
+        self.assertEqual([fixture.allowance()['remaining'] for fixture in (self, other)], [60, 0])
+        self.assertEqual(WorkReportLine.objects.count(), 2)
+        WorkReportLine.objects.filter(work_item=self.items[1]).update(quantity=89)
+        with self.assertRaises(ValidationError):
+            assert_tube_reports_cover_usage(other.product_line.pk)
+
+    def test_task_operation_respects_product_specific_operation_and_future_reports(self):
+        other = self.make_shared_product()
+        WageTaskLineColumn.objects.filter(pk=other.lines[1].pk).update(number=3)
+        self.report((90, 0))
+        other.report((0, 60))
+        self.report((0, 80), day=self.today + timedelta(days=1))
+        self.assertEqual([fixture.allowance()['remaining'] for fixture in (self, other)], [0, 60])
+        self.assertEqual([fixture.allowance(as_of=self.today + timedelta(days=1))['remaining']
+                          for fixture in (self, other)], [80, 10])
+
+    def test_shared_work_requires_the_same_processing_on_the_current_bom(self):
+        other = self.make_shared_product()
+        self.report((150, 150))
+        other.metal_bom_line.notes = '另需按图弯管'
+        other.metal_bom_line.save(update_fields=['notes'])
+        for fixture in (self, other):
+            row = fixture.context()['components'][fixture.component]
+            self.assertFalse(row['basis_ready'])
+            self.assertIn('整单工价', ''.join(row['blockers']))
+        other.metal_bom_line.notes = ''
+        other.metal_bom_line.save(update_fields=['notes'])
+        self.assertEqual([fixture.allowance()['remaining'] for fixture in (self, other)], [100, 50])
+
     def test_material_return_respects_each_source_and_shared_work_in_progress(self):
         from apps.material_issues.return_limits import production_return_limit
         from apps.material_issues.return_services import confirm_material_return, return_candidates_etag

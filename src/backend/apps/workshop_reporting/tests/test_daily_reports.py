@@ -11,12 +11,14 @@ from apps.access_control.models import RoleActionGrant, RoleGrantResource
 from apps.boms.material_flow_calculations import pipe_plan
 from apps.inventory.assembly_receipt_models import AssemblyReceiptSource
 from apps.inventory.models import FinishedGoodsReceipt, Warehouse, WarehouseLocation, WarehouseZone
+from apps.inventory.tests.test_tube_processing_services import TubeProcessingFixture
 from apps.material_issues.tests.test_metal_processing import ProcessingFixture
 from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
 from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.workshop_config.models import Workshop
 from apps.workshop_config.tests.factories import production_employee
 
+from ..models import WageTaskGroupColumn, WageTaskLineColumn
 from . import test_work_report_task_selection as fixtures
 
 
@@ -61,6 +63,34 @@ class MetalDailyReportTests(DailyReportQueries, ProcessingFixture, APITestCase):
             self.assertEqual([row[field] for field in ('order_quantity', 'today', 'cumulative', 'remaining')], expected)
             self.assertEqual(row['unit'], '支')
         self.assertEqual(self.data('metal', day, task_number='DOES-NOT-EXIST')['data'], [])
+
+
+class ReportedMetalDailyReportTests(DailyReportQueries, TubeProcessingFixture, APITestCase):
+    def test_daily_output_uses_the_minimum_across_required_operations_through_selected_day(self):
+        before = self.today - timedelta(days=1)
+        self.report((30, 80), day=before)
+        self.report((40, 10))
+        self.report((20, 20), day=self.today + timedelta(days=1))
+        for selected, expected in ((self.today, ['200', '40', '70', '130']), (before, ['200', '30', '30', '170'])):
+            row, = self.data('metal', selected, by_task=True)['data']
+            self.assertEqual([row[field] for field in ('order_quantity', 'today', 'cumulative', 'remaining')], expected)
+            self.assertEqual(row['unit'], '支')
+        self.assertEqual(self.data('metal', by_task=True, task_number='DOES-NOT-EXIST')['data'], [])
+
+    def test_shared_operations_across_colors_are_not_counted_twice(self):
+        self.make_shared_product()
+        self.report((180, 150))
+        from ..daily_reports import reported_metal_rows
+        response = self.client.get(URL, {'report': 'metal', 'date': self.today, 'by_task': True})
+        self.assertEqual(response.status_code, 200, response.data)
+        rows = reported_metal_rows(response.renderer_context['request'], self.today, self.task.task_number)
+        self.assertEqual(len(rows), 2)
+        for field in ('cumulative', 'today'):
+            self.assertEqual(sum(int(row[field]) for row in rows), 150)
+        merged, = self.data('metal', by_task=True, page_size=1)['data']
+        self.assertEqual([merged[k] for k in ('order_quantity', 'cumulative', 'today', 'remaining')],
+                         ['400', '150', '150', '250'])
+        self.assertEqual([item['quantity'] for item in merged['products']], ['200', '200'])
 
 
 @override_settings(MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=False)
@@ -118,6 +148,28 @@ class DailyReportTests(DailyReportQueries, APITestCase):
         self.assertEqual(order['order_quantity'], '100')
         self.assertIsNone(order['remaining'])
 
+        # 双针是两款的共同工序，包边只适用于第一款。整单报工保存在代表款上。
+        other = self.copy_row(self.product_line, line_number=2, color_name_snapshot='蓝色', quantity=70)
+        other_plan = self.copy_row(self.schedule_product, product_line_id=other.pk, line_number=2,
+                                   planned_quantity=70, source_quantity_snapshot=70)
+        self.copy_row(self.schedule_product.crafts.get(craft=craft), schedule_product_id=other_plan.pk)
+        member = self.copy_row(scheme, scheme_number='GJ-DAILY-BLUE', schedule_product_id=other_plan.pk,
+                               product_line_id=other.pk)
+        item = self.copy_row(work_item, product_line_id=other.pk)
+        line = self.copy_row(scheme_line, scheme_id=member.pk, work_item_id=item.pk)
+        WageTaskGroupColumn.objects.filter(pk__in=[scheme.pk, member.pk]).update(group_id=scheme.pk)
+        WageTaskLineColumn.objects.filter(pk__in=[line.pk, scheme_line.pk]).update(number=1)
+        WageTaskLineColumn.objects.filter(pk=other_scheme_line.pk).update(number=2)
+        details = self.data('sewing-detail', by_task=True)['data']
+        self.assertEqual(len(details), 2)
+        by_op = {r['operation']: r for r in details}
+        both = by_op[source.operation_name_snapshot]
+        self.assertEqual(both['today'], '100')
+        self.assertEqual([p['quantity'] for p in both['products']], ['100', '70'])
+        self.assertEqual(len(by_op['包边']['products']), 1)
+        order, = self.data('sewing-orders', by_task=True)['data']
+        self.assertEqual(order['order_quantity'], '170')
+
     def receipt(self, number, plan, quantity, submit_day, *, linked=True):
         receipt = FinishedGoodsReceipt.objects.create(
             receipt_number=number, production_task_product=plan.product_line, status='PENDING',
@@ -150,6 +202,10 @@ class DailyReportTests(DailyReportQueries, APITestCase):
 
         expected = [(self.product_line.color_name_snapshot, '100', '40', '70', '30'), ('蓝色', '70', '10', '10', '60')]
         self.assertEqual(amounts(day), expected)
+        merged, = self.data('assembly', day, by_task=True)['data']
+        self.assertEqual([merged[k] for k in ('order_quantity', 'today', 'cumulative', 'remaining')],
+                         ['170', '50', '80', '90'])
+        self.assertEqual(merged['products'][1]['color'], '蓝色')
         warehouse = Warehouse.objects.create(warehouse_number='DAILY', warehouse_name='成品仓', warehouse_type='FINISHED')
         location = WarehouseLocation.objects.create(zone=WarehouseZone.objects.create(warehouse=warehouse, zone_name='A'),
                                                    location_number='01')
@@ -171,6 +227,7 @@ class DailyReportTests(DailyReportQueries, APITestCase):
         selection = RoleGrantResource.objects.create(grant=grant, workshop=self.workshop)
         self.client.force_authenticate(user)
         self.assertEqual(self.client.get(URL, {'report': 'metal'}).status_code, 403)
+        self.assertEqual(self.client.get(URL, {'report': 'metal', 'by_task': True}).status_code, 403)
         self.assertEqual(self.data('assembly')['data'], [])
         selection.workshop = craft.workshop
         selection.save(update_fields=['workshop'])

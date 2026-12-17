@@ -1,5 +1,7 @@
+import type { TaskProductDetail } from './taskProducts'
+
 export type TrackingStage =
-  | 'steel_purchase' | 'metal_issue' | 'metal_completion'
+  | 'steel_purchase' | 'metal_issue' | 'metal_completion' | 'metal_report'
   | 'coating_dispatch' | 'coating_receipt'
   | 'fabric_purchase' | 'fabric_arrival' | 'sewn_receipt'
   | 'plastic_purchase' | 'plastic_receipt' | 'hardware_purchase' | 'hardware_receipt'
@@ -15,6 +17,8 @@ export interface TrackingMilestone {
 export interface MaterialTrackingRow {
   id: string
   task_number: string
+  products?: TaskProductDetail[]
+  boms?: { id: string; product_id: string; label: string; file_name: string }[]
   product_name: string
   order_quantity: string
   order_unit: string
@@ -35,6 +39,7 @@ export interface MaterialTrackingList {
 export interface MaterialTrackingDetail {
   batches: {
     kind: TrackingStage
+    products?: TaskProductDetail[]
     date: string | null
     number: string
     party: string

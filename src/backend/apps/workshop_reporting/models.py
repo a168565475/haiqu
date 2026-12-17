@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import F, Func, Q, Value
+from django.utils.functional import cached_property
 
 from apps.core.models import TimeStampedModel
 from .pending_relations import clear_pending_report, protect_pending
@@ -67,7 +68,20 @@ class WorkshopReportingScope(TimeStampedModel):
         indexes = [models.Index(fields=["employee", "is_active"], name="work_report_scope_emp_idx")]
 
 
+def task_wage_columns_available():
+    from django.db import connection
+    from django.db.migrations.recorder import MigrationRecorder
+    return MigrationRecorder(connection).migration_qs.filter(app="workshop_reporting", name="0022_task_wage_groups").exists()
+
+
 class WageScheme(TimeStampedModel):
+    @cached_property
+    def task_group_id(self):
+        saved = self._state.fields_cache.get("task_column")
+        if saved is not None:
+            return saved.group_id
+        return self.task_column.group_id if task_wage_columns_available() else None
+
     scheme_number = models.CharField(max_length=50, unique=True)
     product_line = models.ForeignKey(
         "production_tasks.ProductionTaskProduct", on_delete=models.PROTECT, related_name="wage_schemes"
@@ -259,6 +273,13 @@ class PendingWorkReport(TimeStampedModel):
 
 
 class WageSchemeLine(TimeStampedModel):
+    @cached_property
+    def task_line_number(self):
+        saved = self._state.fields_cache.get("task_column")
+        if saved is not None:
+            return saved.number
+        return self.task_column.number if task_wage_columns_available() else None
+
     scheme = models.ForeignKey(WageScheme, on_delete=models.PROTECT, related_name="lines")
     work_item = models.ForeignKey(WorkItem, on_delete=models.PROTECT, related_name="scheme_lines")
     line_number = models.PositiveIntegerField()
@@ -299,6 +320,30 @@ class WageSchemeLine(TimeStampedModel):
             models.CheckConstraint(condition=Q(line_number__gt=0), name="wage_scheme_line_positive"),
             models.CheckConstraint(condition=Q(declared_price__gte=0), name="wage_scheme_price_nonnegative"),
         ]
+
+
+# These optional columns share the original rows. Keeping them out of the base ORM
+# projections lets single-product workflows also read and write pre-0022 databases.
+class WageTaskGroupColumn(models.Model):
+    scheme = models.OneToOneField(WageScheme, db_column="id", primary_key=True,
+                                  on_delete=models.DO_NOTHING, related_name="task_column")
+    group_id = models.UUIDField(db_column="task_group_id", null=True)
+
+    class Meta:
+        managed = False
+        default_permissions = ()
+        db_table = WageScheme._meta.db_table
+
+
+class WageTaskLineColumn(models.Model):
+    line = models.OneToOneField(WageSchemeLine, db_column="id", primary_key=True,
+                                on_delete=models.DO_NOTHING, related_name="task_column")
+    number = models.PositiveIntegerField(db_column="task_line_number", null=True)
+
+    class Meta:
+        managed = False
+        default_permissions = ()
+        db_table = WageSchemeLine._meta.db_table
 
 
 class WageSchemeLineCuttingGroup(models.Model):

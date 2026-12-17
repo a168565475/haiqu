@@ -128,6 +128,129 @@ describe('手机报工页面', () => {
     expect(view.get('.report-line-details').text()).toContain('元 / 套')
   })
 
+  it('同名裁片按一个名称计数，保留不同款色的每套用量', async () => {
+    api.scheme.mockResolvedValueOnce({
+      ...reportingScheme,
+      lines: [{ ...reportingScheme.lines[0], counting_mode: 'GROUP', cutting_components: [
+        { component_identity: 'a', name: '内衬布-大', quantity_per_group: 2, unit: '片' },
+        { component_identity: 'b', name: '内衬布-小', quantity_per_group: 1, unit: '片' },
+      ], cutting_summary: [{ component_identity: 'a', name: '内衬布', quantity_text: '藏青 2片 / 深灰 1片' }] }],
+    })
+    const view = await openPage({ ...query, plan_category: 'CUTTING' })
+    expect(view.get('.report-operation-name').text()).not.toContain('+1')
+    expect(view.findAll('.report-parts dt').map(item => item.text())).toEqual(['内衬布'])
+    expect(view.get('.report-parts dd').text()).toBe('藏青 2片 / 深灰 1片')
+  })
+
+  it('整套裁剪按颜色核对订单量，逐人填写并按合计套数校验', async () => {
+    api.scheme.mockResolvedValueOnce({
+      ...reportingScheme, task_member_ids: [query.schedule_product_id, 'other'], product: { name: '双人扶手椅' },
+      lines: [{ ...reportingScheme.lines[0], counting_mode: 'GROUP', operation_name: '整套',
+        required_quantity: '2000.0000', cumulative_quantity: '0.0000', declared_price: '0.2000', assigned_employees: [],
+        source_products: [{ color: '红色', quantity: 1000, unit: '张' }, { color: '蓝色', quantity: 1000, unit: '张' }],
+        cutting_components: [
+          { component_identity: 'seat', name: '椅面', quantity_per_group: 2, unit: '片' },
+          { component_identity: 'arm', name: '扶手', quantity_per_group: 1, unit: '片', source_label: '蓝色' },
+        ],
+      }],
+    })
+    const view = await openPage({ ...query, plan_category: 'CUTTING' })
+    expect(view.get('.report-context').text()).toContain('整单报工')
+    expect(view.get('.report-context').text()).not.toContain('测试颜色')
+    expect(view.get('.report-operation-name').text()).toContain('椅面 +1')
+    expect(view.get('.report-colors summary').text()).toContain('红色 +1')
+    expect(view.get('.report-colors summary').text()).toContain('2,000 张')
+    expect(view.findAll('.report-colors dt').map(item => item.text())).toEqual(['红色', '蓝色'])
+    expect(view.findAll('.report-colors dd').map(item => item.text())).toEqual(['1,000 张', '1,000 张'])
+    expect(view.get('.report-parts summary').text()).toContain('按对应款色做齐裁片')
+    expect(view.findAll('.report-parts dt').map(item => item.text())).toEqual(['椅面', '扶手（蓝色）'])
+    expect(view.findAll('.report-parts dd').map(item => item.text())).toEqual(['2 片', '1 片'])
+    await view.get('.report-add-employee').trigger('click')
+    await fillEmployee(view, 0, '测试员工甲')
+    await fillEmployee(view, 1, '测试员工乙')
+    expect(view.findAllComponents(RadioGroup)).toHaveLength(0)
+    const quantities = view.findAll('.report-quantity input')
+    await quantities[0].setValue('300')
+    await quantities[1].setValue('1800')
+    await clickButton(view, '提交报工')
+    expect(view.text()).toContain('超出 100 套')
+    expect(api.create).not.toHaveBeenCalled()
+    await quantities[1].setValue('200')
+    expect(view.get('.report-team-total').text()).toBe('2 人合计 500 套')
+    expect(view.text()).toContain('本人工费 60.00 元')
+    expect(view.text()).toContain('本人工费 40.00 元')
+    await clickButton(view, '提交报工')
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ lines: [
+      { scheme_line_id: 'line', workshop_employee_id: 'worker-a', production_line: null, quantity: '300' },
+      { scheme_line_id: 'line', workshop_employee_id: 'worker-b', production_line: null, quantity: '200' },
+    ] }))
+  })
+
+  it.each(['SEWING', 'ASSEMBLY'])('%s 整单显示两色订单量，车缝单选，装配多人分线', async category => {
+    const team = ['worker-a', 'worker-b'].map((workshop_employee_id, index) => ({
+      workshop_employee_id, production_line: category === 'ASSEMBLY' ? index + 1 : null,
+    }))
+    api.scheme.mockResolvedValueOnce({
+      ...reportingScheme, task_member_ids: [query.schedule_product_id, 'blue'],
+      scope_craft: { ...reportingScheme.scope_craft, plan_category: category },
+      lines: [{ ...reportingScheme.lines[0], required_quantity: '2000', cumulative_quantity: '0',
+        assigned_employees: team, source_products: [
+          { color: '红色', quantity: 1000, unit: '张' }, { color: '蓝色', quantity: 1000, unit: '张' },
+        ] }],
+    })
+    const view = await openPage({ ...query, plan_category: category })
+    expect(view.get('.report-context').text()).toContain('整单报工')
+    expect(view.get('.report-colors summary').text()).toContain('红色 +1')
+    expect(view.get('.report-colors summary').text()).toContain('2,000 张')
+    expect(view.findAllComponents(RadioGroup)).toHaveLength(category === 'ASSEMBLY' ? 2 : 0)
+    if (category === 'SEWING') {
+      expect(view.findAll('.report-quantity input')).toHaveLength(1)
+      expect(view.get<HTMLInputElement>('.report-choice input').element.value).toBe('')
+      expect(view.find('.report-add-employee').exists()).toBe(false)
+      expect(view.find('.report-team-total').exists()).toBe(false)
+      await fillEmployee(view, 0, '测试员工甲')
+      await fillQuantity(view, 0, '300')
+      await fillEmployee(view, 0, '测试员工乙')
+      await clickButton(view, '提交报工')
+      expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+        lines: [{ scheme_line_id: 'line', workshop_employee_id: 'worker-b', production_line: null, quantity: '300' }],
+      }))
+      expect(api.create.mock.calls[0]![0]).not.toHaveProperty('assignment_changes')
+      return
+    }
+    expect(view.findAll('.report-quantity input')).toHaveLength(2)
+    await fillQuantity(view, 0, '300')
+    await fillQuantity(view, 1, '200')
+    expect(view.get('.report-team-total').text()).toBe('2 人合计 500 次')
+    await clickButton(view, '提交报工')
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      lines: team.map((person, i) => ({ scheme_line_id: 'line', ...person, quantity: i ? '200' : '300' })),
+    }))
+  })
+
+  it('车缝多道工序独立单选，派工为空或上次多人时也不能追加员工', async () => {
+    const team = ['worker-a', 'worker-b'].map(workshop_employee_id => ({ workshop_employee_id, production_line: null }))
+    api.scheme.mockResolvedValueOnce({ ...multipleOperations, lines: [
+      { ...multipleOperations.lines[0], assigned_employees: team, last_employees: [team[1]] },
+      { ...multipleOperations.lines[1], last_employees: team },
+      { ...multipleOperations.lines[0], id: 'line-three', work_item_id: 'work-three', assigned_employees: [] },
+    ] })
+    const view = await openPage({ ...query, plan_category: 'SEWING' })
+    expect(view.findAll<HTMLInputElement>('.report-choice input').map(field => field.element.value)).toEqual(['测试员工乙', '', ''])
+    expect(view.find('.report-add-employee').exists()).toBe(false)
+  })
+
+  it('整套裁剪沿用上次多人名单，不带入上次数量或装配线', async () => {
+    api.scheme.mockResolvedValueOnce({ ...reportingScheme, lines: [{ ...reportingScheme.lines[0], counting_mode: 'GROUP',
+      last_employees: [{ workshop_employee_id: 'worker-a', production_line: null }, { workshop_employee_id: 'worker-b', production_line: null }],
+    }] })
+    const view = await openPage({ ...query, plan_category: 'CUTTING' })
+    expect(view.findAll<HTMLInputElement>('.report-choice input').map(field => field.element.value)).toEqual(['测试员工甲', '测试员工乙'])
+    expect(view.findAll<HTMLInputElement>('.report-quantity input').map(field => field.element.value)).toEqual(['', ''])
+    expect(view.get('.report-team-total').text()).toBe('0 人合计 0 套')
+    expect(view.find('.report-assembly').exists()).toBe(false)
+  })
+
   it('装配沿用整组员工和线别，合计超 20 次时保留输入', async () => {
     api.scheme.mockResolvedValueOnce({
       ...reportingScheme,

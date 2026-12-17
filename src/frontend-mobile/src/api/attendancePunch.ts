@@ -27,6 +27,8 @@ export interface PunchAssignment {
   task_number: string
   product_name: string
   product_base_name: string
+  product_color?: string
+  product_line_number?: number
   operation_name: string
   display_name: string
   unit: string

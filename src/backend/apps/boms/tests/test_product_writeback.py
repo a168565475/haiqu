@@ -519,6 +519,54 @@ class BomProductWritebackTests(APITestCase):
         self.assertFalse(AuditLog.objects.filter(object_type="BOM", action="VERIFY").exists())
         self.assertFalse(AuditLog.objects.filter(object_type="BOM", action="CONFIRM_PRODUCT").exists())
 
+    def test_review_preserves_existing_product_and_text_color_until_explicit_color_selection(self):
+        ProductColor.objects.create(color_card="另一色卡", color_code="B", color_name=self.old_color.color_name)
+        self.bom.product_color = None
+        self.bom.product_color_name_snapshot = self.old_color.color_name
+        self.bom.product_color_code_snapshot = "原色号"
+        self.bom.product_color_card_snapshot = "原表色卡"
+        self.bom.save()
+        url = f"/api/v1/boms/{self.bom.pk}/"
+        payload = {"product_id": str(self.bom.product_id), "color_code": "原色号"}
+        source = self.chain_snapshot()
+        for changes, expected_material in [({}, self.bom.material_snapshot), ({"material": "新版面料"}, "新版面料")]:
+            reviewed = self.client.post(url + "confirm-product/", {**payload, **changes}, format="json",
+                                        HTTP_IF_MATCH=self.client.get(url)["ETag"])
+            self.assertEqual(reviewed.status_code, 200, reviewed.data)
+            data = self.client.get(url).data["data"]
+            self.assertTrue(data["product_information_confirmed"])
+            self.assertEqual(data["product_master_id"], str(self.old_product.pk))
+            self.assertIsNone(data["product_color_id"])
+            self.assertEqual(data["product_color_snapshot"], self.old_color.color_name)
+            self.assertEqual(data["product_color_code_snapshot"], "原色号")
+            self.assertEqual(data["product_color_card_snapshot"], "原表色卡")
+            self.assertEqual(data["material_snapshot"], expected_material)
+        blocked = self.verify(etag=reviewed["ETag"])
+        self.assertEqual(blocked.status_code, 400, blocked.data)
+        self.assertIn("product_color_id", blocked.data["error"]["field_errors"])
+        self.assertEqual(self.chain_snapshot()["production_tasks.ProductionTaskProduct"],
+                         source["production_tasks.ProductionTaskProduct"])
+        chosen = self.review(product=self.old_product, color=self.new_color, etag=reviewed["ETag"])
+        self.assertEqual(chosen.status_code, 200, chosen.data)
+        self.assertEqual(chosen.data["data"]["product_color_id"], str(self.new_color.pk))
+        self.assertEqual(chosen.data["data"]["material_snapshot"], "新版面料")
+
+    def test_review_without_color_cannot_change_product_color_code_or_verified_bom(self):
+        self.bom.product_color = None
+        self.bom.product_color_name_snapshot = "原表色名"
+        self.bom.save()
+        url = f"/api/v1/boms/{self.bom.pk}/confirm-product/"
+        for payload in [{"product_id": str(self.new_product.pk)},
+                        {"product_id": str(self.old_product.pk), "color_code": "不同色号"}]:
+            response = self.client.post(url, payload, format="json", HTTP_IF_MATCH=etag_for_instance(self.bom))
+            self.assertEqual(response.status_code, 400, response.data)
+        self.bom.status = "VERIFIED"
+        self.bom.save()
+        response = self.client.post(url, {"product_id": str(self.old_product.pk)}, format="json",
+                                    HTTP_IF_MATCH=etag_for_instance(self.bom))
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(AuditLog.objects.filter(object_id=self.bom.pk, action="REVIEW_PRODUCT").exists())
+
     def test_existing_product_id_does_not_count_as_product_review(self):
         self.assertIsNotNone(self.bom.product_id)
         self.assertIsNone(self.bom.product_information_confirmed_at)

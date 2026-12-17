@@ -15,6 +15,8 @@ export interface UnifiedOutsourcingOrder extends Omit<OutsourcingOrder, 'status'
   is_plan?: boolean
   part_flow?: boolean
   fees_deferred?: boolean
+  dispatch_required?: boolean
+  bom_quantities?: OutsourcingQuantitySummary[]
   plan_summary?: TubePlanSummary
   warehouse_actions?: ('dispatch' | 'return' | 'raw')[]
   record_type: 'ORIGINAL' | 'REWORK' | 'TUBE'

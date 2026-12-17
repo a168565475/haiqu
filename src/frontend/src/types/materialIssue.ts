@@ -1,11 +1,32 @@
+import type { BomAttributeField } from './bomAttributes'
+
 export type MaterialIssueStatus = 'DRAFT' | 'PENDING_REVIEW' | 'RETURNED' | 'ISSUED'
 export type MaterialIssueLineType = 'RAW' | 'SEMI'
+export type SewingSetInputs = Record<MaterialIssueLineType, Record<string, string>>
+export interface SewingSetCount { product_line_id: string; count: number | null; label?: string }
 export type MaterialIssueStockMode = 'LEGACY' | 'PUBLIC_V2'
-import type { BomAttributeField } from './bomAttributes'
+export const taskIssueLabels = {
+  TASK_PACKAGING: '整单包材', TASK_METAL: '整单管材', TASK_CUTTING: '裁剪整单领料',
+  TASK_SEWING: '车缝整单领料', TASK_ASSEMBLY: '装配整单领料',
+} as const
+export type TaskIssueScope = keyof typeof taskIssueLabels
+export function isTaskIssueScope(value: unknown): value is TaskIssueScope {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(taskIssueLabels, value)
+}
 
 export interface NamedOption { id: string; name: string }
 export interface MaterialIssueTaskOption {
   id: string; task_number: string; order_number: string; customer_name: string; status: string
+}
+export interface DirectIssueChoice {
+  plan_category: 'METAL' | 'CUTTING' | 'SEWING' | 'ASSEMBLY'
+  issue_scope: 'PRODUCT' | Exclude<TaskIssueScope, 'TASK_PACKAGING'>
+  workshop_id: string
+  product_line_id?: string
+  schedule_product_id?: string
+}
+export interface DirectIssueTask extends Pick<MaterialIssueTaskOption, 'id' | 'task_number' | 'order_number'> {
+  choices: DirectIssueChoice[]
 }
 export interface MaterialIssueOptions {
   production_tasks: MaterialIssueTaskOption[]
@@ -18,6 +39,8 @@ export interface MaterialIssueProduct {
   specification_display?: string; material?: string
 }
 export interface MaterialRequirement {
+  product_color_option?: { id: string; label: string }
+  product_color_options?: { id: string; label: string; quantity_per_set: string | null }[]
   quantity_per_set?: string | null
   packaging_sets_per_unit?: string[]
   component_kind?: '' | 'CUT_PIECE' | 'SEWN_PART'
@@ -38,7 +61,7 @@ export interface MaterialRequirement {
     whole_bar_required?: boolean; integer_required?: boolean; issued_pieces?: number | string
     raw_deducted_bar_count?: string; raw_deducted_meters?: string
     component_identity?: string
-    public_identity?: { identity_key: string }
+    public_identity?: { identity_key: string; identity_snapshot?: { semi_kind?: string; completed_craft?: { code?: string } } }
     public_bom_snapshot?: { line?: { part_name?: string } }
     physical_issued_quantity?: string
     manufacturing_issued_pieces?: string | null
@@ -87,17 +110,17 @@ export interface MaterialIssueEvent {
   id: string; action: string; action_display: string; issue_version: number
   actor: NamedOption; reason: string; created_at: string
 }
-export interface AssemblyTubeOption {
-  schedule_product_id: string; product_line_id: string; label: string; revision: string; blockers: string[]
-  tubes: { stock_item_id: string; requirement_id: string; material_name: string; specification: string
-    color: string; quantity_per_set: string; max_issue_quantity: string; order_remaining: string }[]
-}
-export interface AssemblyTubeInput {
-  client_request_id: string; production_task_id: string; workshop_id: string; recipient_workshop_employee_id: string
-  issue_at: string; remark: string; products: { schedule_product_id: string; sets: number; revision: string }[]; stock_keys: string[]
+export interface AssemblySetCounts {
+  pipe: number | null
+  sewing: { product_line_id: string; count: number; label?: string }[]
 }
 export interface MaterialIssue {
-  issue_scope?: 'PRODUCT' | 'TASK_PACKAGING'
+  sewing_set_counts?: SewingSetCount[]
+  sewing_piece_set_counts?: SewingSetCount[]
+  is_warehouse_direct?: boolean
+  product_summary?: { product_name: string; specification: string; color: string; material: string }[]
+  assembly_set_counts?: AssemblySetCounts
+  issue_scope?: 'PRODUCT' | TaskIssueScope
   assembly_products?: { issue_id: string; product_line_id: string; schedule_product_id: string; label: string; sets: number }[]
   assembly_root_id?: string
   assembly_tubes?: { stock_item_id: string; name: string; specification: string; color: string;
@@ -126,5 +149,13 @@ export interface PaginatedMaterialIssues {
   data: MaterialIssue[]
   meta: { page: number; page_size: number; total: number; total_pages: number }
 }
-export interface MaterialRequirementBlocker { code: string; detail?: string; section_code?: string | null }
-export interface MaterialRequirementResponse { source_revision_hash: string; items: MaterialRequirement[]; blockers: MaterialRequirementBlocker[] }
+export interface MaterialRequirementBlocker {
+  code: string
+  detail?: string
+  section_code?: string | null
+  excluded_from_issue?: boolean
+}
+export interface MaterialRequirementResponse {
+  source_revision_hash: string; items: MaterialRequirement[]; blockers: MaterialRequirementBlocker[]
+  products?: MaterialIssueProduct[]
+}

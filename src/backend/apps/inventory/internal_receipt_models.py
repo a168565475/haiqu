@@ -53,6 +53,7 @@ class InternalSemiFinishedReceipt(TimeStampedModel):
         default_permissions = ('add','view','delete')
         permissions = (
             ('confirm_internalsemifinishedreceipt', '确认厂内半成品入库'),
+            ('direct_internalsemifinishedreceipt', '仓库直接办理半成品入库'),
         )
         constraints = [models.CheckConstraint(condition=Q(plan_category__in=['METAL','CUTTING','SEWING']),
                                                name='inv_internal_receipt_stage'),

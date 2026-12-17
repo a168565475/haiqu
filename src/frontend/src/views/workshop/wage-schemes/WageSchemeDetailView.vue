@@ -5,6 +5,8 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { approveWageScheme, fetchWageScheme, returnWageScheme, submitWageScheme, withdrawWageScheme } from '@/api/workshopReporting'
 import CuttingGroupCell from '@/components/workshop/CuttingGroupCell.vue'
+import WageLineColorCell from '@/components/workshop/WageLineColorCell.vue'
+import { wageOrderQuantity } from '@/utils/wageOrderQuantity'
 import { useAuthStore } from '@/stores/auth'
 import type { WageScheme } from '@/types/workshopReporting'
 import { compactDecimal } from '@/utils/compactDecimal'
@@ -186,9 +188,11 @@ onMounted(load)
       <section class="wr-card wr-approval-card">
         <h2>工价明细</h2>
         <ElTable class="wr-approval-table" :data="scheme.lines" border empty-text="暂无工价明细">
-          <ElTableColumn prop="display_name" label="名称 / 部位" min-width="180">
-            <template #default="{ row }"><CuttingGroupCell :label="row.display_label || row.display_name" :components="row.cutting_components" /></template>
+          <ElTableColumn prop="display_name" label="名称 / 部位" min-width="215">
+            <template #default="{ row }"><CuttingGroupCell single-line :label="row.display_label || row.display_name" :components="row.cutting_summary ?? row.cutting_components" /></template>
           </ElTableColumn>
+          <ElTableColumn label="颜色" min-width="136"><template #default="{ row }"><WageLineColorCell :line="row" /></template></ElTableColumn>
+          <ElTableColumn prop="order_quantity" label="订单量" min-width="110" align="right" show-overflow-tooltip><template #default="{ row }">{{ wageOrderQuantity(row) }}</template></ElTableColumn>
           <ElTableColumn prop="operation_name" label="申报工序" min-width="130" show-overflow-tooltip />
           <ElTableColumn v-if="['CUTTING', 'SEWING'].includes(scheme.scope_craft?.plan_category || '')" label="计数方式" width="100" align="center">
             <template #default="{ row }">{{ row.counting_mode === 'GROUP' ? '按套' : row.counting_mode_display }}</template>

@@ -37,6 +37,7 @@ export interface ScheduleOutsourcingRecord {
   dispatched_quantity: string | null
   dispatched_unit: string | null
   received_quantity: string | null
+  transferred_quantity?: string | null
   received_unit: string | null
   shortage_quantity: string | null
   unit_price: string | null

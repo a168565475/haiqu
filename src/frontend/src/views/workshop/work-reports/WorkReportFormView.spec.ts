@@ -58,6 +58,23 @@ const scheme = {
   }],
 }
 
+const cuttingScheme = {
+  ...scheme, task_member_ids: ['product-1', 'product-2'],
+  scope_craft: { ...scheme.scope_craft, name: '裁剪', plan_category: 'CUTTING' },
+  lines: [{
+    ...scheme.lines[0], display_name: '椅面、扶手', operation_name: '整套', counting_mode: 'GROUP',
+    cutting_components: [
+      { component_identity: 'seat', name: '椅面', quantity_per_group: 1, unit: '片' },
+      { component_identity: 'arm', name: '扶手', quantity_per_group: 2, unit: '片' },
+    ],
+    order_quantity: 2000, required_quantity: '2000.0000', cumulative_quantity: '0.0000', declared_price: '0.2000',
+    assigned_employees: [], source_colors: ['红色', '蓝色'], source_products: [
+      { color: '红色', material: 'PE', quantity: 1000, unit: '张' },
+      { color: '蓝色', material: 'PE', quantity: 1000, unit: '张' },
+    ],
+  }],
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   route.params = { reportId: 'report-1' }
@@ -109,7 +126,7 @@ describe('报工直接编辑', () => {
     expect(wrapper.get('.wr-work-report-table').text()).not.toContain('侧片')
   })
 
-  it('向下键在本次报工数量列跳到下一行', async () => {
+  it.each(['ArrowDown', 'Enter'])('%s 在本次报工数量列跳到下一行', async key => {
     const report = await mocks.report()
     const firstLine = report.data.lines[0]
     mocks.report.mockResolvedValue({ ...report, data: { ...report.data, lines: [
@@ -122,8 +139,11 @@ describe('报工直接编辑', () => {
     const quantities = wrapper.findAll<HTMLInputElement>('.wr-quantity-field input')
     expect(quantities).toHaveLength(2)
     quantities[0]!.element.focus()
-    await quantities[0]!.trigger('keydown', { key: 'ArrowDown' })
+    await quantities[0]!.trigger('keydown', { key })
     expect(document.activeElement).toBe(quantities[1]!.element)
+    await quantities[1]!.trigger('keydown', { key })
+    expect(document.activeElement).toBe(quantities[1]!.element)
+    expect(mocks.update).not.toHaveBeenCalled()
     expect(quantities.map(input => input.element.value)).toEqual(['2.0000', '3.0000'])
   })
 
@@ -326,6 +346,215 @@ describe('报工直接编辑', () => {
     expect(wrapper.findAllComponents(ElSelect).some(select => select.props('modelValue') === 'worker-1')).toBe(true)
   })
 
+  it.each(['新增', '编辑'])('金工%s报工将产品颜色与名称分列，按工价行显示三色合计', async mode => {
+    if (mode === '新增') {
+      route.params = {}
+      route.query = { schedule_product_id: 'product-1', workshop_id: 'workshop-1', craft_id: 'craft-1' }
+    }
+    const products = [
+      { color: '宝兰', material: '', quantity: 40000, unit: '张' },
+      { color: '大红', material: '', quantity: 5000, unit: '张' },
+      { color: '墨绿', material: '', quantity: 5000, unit: '张' },
+    ]
+    mocks.price.mockResolvedValueOnce({ ...scheme, lines: [{ ...scheme.lines[0],
+      display_name: '交叉管-铁-16', source_colors: products.map(item => item.color), source_products: products, order_quantity: 50000,
+    }] })
+    const wrapper = mount(WorkReportFormView, { global: { plugins: [ElementPlus] } })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const table = wrapper.get('.wr-work-report-table')
+    const headers = table.findAll('thead th').map(cell => cell.text())
+    expect(headers.slice(1, 4)).toEqual(['名称 / 部位', '颜色', '工序'])
+    const row = table.get('tbody .el-table__row')
+    expect(row.get('td:nth-child(2)').text()).toBe('交叉管-铁-16')
+    const colors = row.get('td:nth-child(3) .plan-colors')
+    expect(colors.text()).toBe('宝兰+2')
+    expect(colors.attributes('aria-label')).toBe('产品颜色，宝兰 40,000 张，大红 5,000 张，墨绿 5,000 张')
+    expect(row.findAll('td')[headers.indexOf('订单数量')]!.text()).toBe('50,000 张')
+    expect(row.getComponent(ElSelect).props('multiple')).toBe(false)
+  })
+
+  it('整套裁剪分列显示颜色和合计订单量，一行多人分填套数且不填装配线', async () => {
+    route.params = {}
+    route.query = { schedule_product_id: 'product-1', workshop_id: 'workshop-1', craft_id: 'craft-1' }
+    mocks.context.mockResolvedValue({ ...await mocks.context(), employees: assemblyEmployees })
+    mocks.price.mockResolvedValue(cuttingScheme)
+    mocks.create.mockResolvedValue({})
+    const wrapper = mount(WorkReportFormView, { attachTo: document.body, global: { plugins: [ElementPlus] } })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const table = wrapper.get('.wr-work-report-table')
+    expect(table.get('thead').text()).toContain('颜色')
+    expect(table.text()).not.toContain('装配线')
+    const row = table.get('tbody .el-table__row')
+    expect(row.get('td:nth-child(2)').text()).toBe('椅面+1')
+    const colors = row.get('td:nth-child(3) .plan-colors')
+    expect(colors.text()).toBe('红色+1')
+    expect(colors.attributes('aria-label')).toBe('产品颜色，红色 1,000 张，蓝色 1,000 张')
+    expect(row.text()).toContain('2,000 张')
+    const employees = row.getComponent(ElSelect)
+    expect(employees.props('multiple')).toBe(true)
+    employees.vm.$emit('update:modelValue', ['worker-1', 'worker-2'])
+    await flushPromises()
+    expect(table.findAll('tbody .el-table__row')).toHaveLength(1)
+    const summary = row.get<HTMLInputElement>('.wr-report-quantity-summary input')
+    await summary.trigger('click', { button: 0 })
+    await vi.waitFor(() => expect(document.querySelector('.wr-report-quantity-popover')).not.toBeNull())
+    const columns = new DOMWrapper(document.querySelector('.wr-report-quantity-popover')!).findAll('.wr-report-employee-column')
+    expect(columns.map(column => column.get('strong').text())).toEqual(['员工甲', '员工乙'])
+    await columns[0]!.get('input').setValue('300')
+    await columns[1]!.get('input').setValue('1800')
+    expect(row.text()).toContain('超出 100 套')
+    await columns[1]!.get('input').setValue('200')
+    expect(summary.element.value).toBe('300,200')
+    expect(row.text()).toContain('25%')
+    expect(row.text()).toContain('¥100')
+    await wrapper.findAll('button').find(button => button.text() === '提交报工')!.trigger('click')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      lines: [
+        { scheme_line_id: 'scheme-line-1', workshop_employee_id: 'worker-1', production_line: null, quantity: '300' },
+        { scheme_line_id: 'scheme-line-1', workshop_employee_id: 'worker-2', production_line: null, quantity: '200' },
+      ],
+      assignment_changes: [{ scheme_line_id: 'scheme-line-1', previous: [], selected: [
+        { workshop_employee_id: 'worker-1', production_line: null }, { workshop_employee_id: 'worker-2', production_line: null },
+      ] }],
+    }))
+  })
+
+  it.each(['SEWING', 'ASSEMBLY'])('%s 整单保留颜色和订单量，车缝单选，装配多人分线', async category => {
+    route.params = {}
+    route.query = { schedule_product_id: 'product-1', workshop_id: 'workshop-1', craft_id: 'craft-1' }
+    const assembly = category === 'ASSEMBLY'
+    const team = ['worker-1', 'worker-2'].map((workshop_employee_id, index) => ({
+      workshop_employee_id, production_line: assembly ? index + 1 : null,
+    }))
+    mocks.context.mockResolvedValue({ ...await mocks.context(), employees: assemblyEmployees })
+    mocks.price.mockResolvedValue({
+      ...cuttingScheme, scope_craft: { ...scheme.scope_craft, plan_category: category },
+      lines: [{ ...cuttingScheme.lines[0], operation_name: assembly ? '上螺丝' : '包边', counting_mode: 'PIECE',
+        display_name: '座面', cutting_components: [], assigned_employees: team }],
+    })
+    mocks.create.mockResolvedValue({})
+    const wrapper = mount(WorkReportFormView, { attachTo: document.body, global: { plugins: [ElementPlus] } })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const table = wrapper.get('.wr-work-report-table')
+    expect(table.findAll('tbody .el-table__row')).toHaveLength(1)
+    expect(table.get('thead').text().includes('装配线')).toBe(assembly)
+    const row = table.get('tbody .el-table__row')
+    expect(row.get('td:nth-child(2)').text()).toBe('座面')
+    expect(row.get('td:nth-child(3) .plan-colors').text()).toBe('红色+1')
+    expect(row.text()).toContain('2,000 张')
+    const employee = row.getComponent(ElSelect)
+    expect(employee.props('multiple')).toBe(assembly)
+    if (!assembly) {
+      expect(employee.props('modelValue')).toBe('')
+      expect(row.find('.wr-report-quantity-summary').exists()).toBe(false)
+      employee.vm.$emit('update:modelValue', 'worker-1')
+      await row.get('input[inputmode=numeric]').setValue('500')
+      employee.vm.$emit('update:modelValue', 'worker-2')
+      await flushPromises()
+      expect(row.text()).toContain('25%')
+      expect(row.text()).toContain('¥100')
+      await wrapper.findAll('button').find(button => button.text() === '提交报工')!.trigger('click')
+      await flushPromises()
+      expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+        lines: [{ scheme_line_id: 'scheme-line-1', workshop_employee_id: 'worker-2', production_line: null, quantity: '500' }],
+      }))
+      expect(mocks.create.mock.calls[0]![0]).not.toHaveProperty('assignment_changes')
+      return
+    }
+    await row.get('.wr-report-quantity-summary input').trigger('click', { button: 0 })
+    await vi.waitFor(() => expect(document.querySelector('.wr-report-quantity-popover')).not.toBeNull())
+    const inputs = new DOMWrapper(document.querySelector('.wr-report-quantity-popover')!).findAll('input')
+    expect(inputs).toHaveLength(2)
+    await inputs[0]!.setValue('300')
+    await inputs[1]!.setValue('200')
+    expect(row.text()).toContain('25%')
+    expect(row.text()).toContain('¥100')
+    await wrapper.findAll('button').find(button => button.text() === '提交报工')!.trigger('click')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      lines: team.map((person, i) => ({ scheme_line_id: 'scheme-line-1', ...person, quantity: i ? '200' : '300' })),
+    }))
+  })
+
+  it('车缝多人派工沿用上次唯一在名单内的报工人，旧多人报工只显示一个空的单选框', async () => {
+    route.params = {}
+    route.query = { schedule_product_id: 'product-1', workshop_id: 'workshop-1', craft_id: 'craft-1' }
+    const team = ['worker-1', 'worker-2'].map(workshop_employee_id => ({ workshop_employee_id, production_line: null }))
+    mocks.context.mockResolvedValue({ ...await mocks.context(), employees: assemblyEmployees })
+    mocks.price.mockResolvedValue({ ...scheme, scope_craft: { ...scheme.scope_craft, plan_category: 'SEWING' },
+      lines: [
+        { ...scheme.lines[0], assigned_employees: team, last_employees: [team[1]] },
+        { ...scheme.lines[0], id: 'line-2', last_employees: team },
+        { ...scheme.lines[0], id: 'line-3', assigned_employees: team, last_employees: [{ workshop_employee_id: 'worker-3', production_line: null }] },
+      ] })
+    const wrapper = mount(WorkReportFormView, { global: { plugins: [ElementPlus] } })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const rows = wrapper.findAll('.wr-work-report-table tbody .el-table__row')
+    expect(rows.map(row => row.getComponent(ElSelect).props('modelValue'))).toEqual(['worker-2', '', ''])
+  })
+
+  it('编辑旧车缝报工按人逐行单选，保存不丢原有明细', async () => {
+    const report = await mocks.report()
+    const original = report.data.lines[0]
+    mocks.report.mockResolvedValue({ ...report, data: { ...report.data, lines: [
+      { ...original, quantity: '3' },
+      { ...original, id: 'report-line-2', workshop_employee_id: 'worker-2', employee_name: '员工乙', quantity: '2' },
+    ] } })
+    mocks.context.mockResolvedValue({ ...await mocks.context(), employees: assemblyEmployees })
+    mocks.price.mockResolvedValue({ ...scheme, scope_craft: { ...scheme.scope_craft, plan_category: 'SEWING' } })
+    const wrapper = mount(WorkReportFormView, { global: { plugins: [ElementPlus] } })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const rows = wrapper.findAll('.wr-work-report-table tbody .el-table__row')
+    expect(rows.map(row => row.getComponent(ElSelect).props('multiple'))).toEqual([false, false])
+    await rows[0]!.get('input[inputmode=numeric]').setValue('4')
+    await wrapper.findAll('button').find(button => button.text() === '保存修改')!.trigger('click')
+    await flushPromises()
+    expect(mocks.update).toHaveBeenCalledWith('report-1', expect.objectContaining({lines: [
+      expect.objectContaining({ workshop_employee_id: 'worker-1', quantity: '4' }),
+      expect.objectContaining({ workshop_employee_id: 'worker-2', quantity: '2' }),
+    ]}), '"report-etag"')
+  })
+
+  it('编辑整套裁剪时合并回显两人，进度不重复计算原报工量', async () => {
+    const report = await mocks.report()
+    const original = report.data.lines[0]
+    mocks.report.mockResolvedValue({ ...report, data: { ...report.data, lines: [
+      { ...original, quantity: '300.0000' },
+      { ...original, id: 'report-line-2', workshop_employee_id: 'worker-2', employee_name: '员工乙', quantity: '200.0000' },
+    ] } })
+    mocks.context.mockResolvedValue({ ...await mocks.context(), employees: assemblyEmployees })
+    mocks.price.mockResolvedValue({ ...cuttingScheme, lines: [{ ...cuttingScheme.lines[0], cumulative_quantity: '500.0000' }] })
+    const wrapper = mount(WorkReportFormView, { global: { plugins: [ElementPlus] } })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const rows = wrapper.findAll('.wr-work-report-table tbody .el-table__row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.getComponent(ElSelect).props('modelValue')).toEqual(['worker-1', 'worker-2'])
+    expect(rows[0]!.get<HTMLInputElement>('.wr-report-quantity-summary input').element.value).toBe('300,200')
+    expect(rows[0]!.text()).toContain('25%')
+    expect(rows[0]!.text()).toContain('¥100')
+  })
+
+  it('按片裁剪保持单选，来源产品同色时数量相加且不显示多色角标', async () => {
+    mocks.price.mockResolvedValue({ ...cuttingScheme, lines: [{
+      ...scheme.lines[0], source_products: cuttingScheme.lines[0]!.source_products.map(item => ({ ...item, color: '红色' })),
+    }] })
+    const wrapper = mount(WorkReportFormView, { global: { plugins: [ElementPlus] } })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const row = wrapper.get('.wr-work-report-table tbody .el-table__row')
+    expect(row.getComponent(ElSelect).props('multiple')).toBe(false)
+    expect(row.get('.plan-colors').text()).toBe('红色')
+    expect(row.get('.plan-colors').attributes('aria-label')).toContain('红色 2,000 张')
+  })
+
   it('装配同一工序多选员工，浮层逐人填写并提交独立明细', async () => {
     route.params = {}
     route.query = { schedule_product_id: 'product-1', workshop_id: 'workshop-1', craft_id: 'craft-1', plan_category: 'ASSEMBLY' }
@@ -366,7 +595,11 @@ describe('报工直接编辑', () => {
     expect(columns.map(column => column.get('strong').text())).toEqual(['员工甲', '员工乙', '员工丙'])
     expect(columns[0]!.get<HTMLInputElement>('input').element.value).toBe('300')
     expect(popover.findAll('select')).toHaveLength(0)
+    await columns[0]!.get('input').trigger('keydown', { key: 'Enter' })
+    expect(document.activeElement).toBe(columns[1]!.get('input').element)
     await columns[1]!.get('input').setValue('400')
+    await columns[1]!.get('input').trigger('keydown', { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(columns[2]!.get('input').element)
     await columns[2]!.get('input').setValue('700')
     expect(row.text()).toContain('超出 100 次')
 

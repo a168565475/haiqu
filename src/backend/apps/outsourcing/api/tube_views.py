@@ -17,7 +17,7 @@ from apps.production_tasks.selectors import production_task_product_image
 
 from ..models import TubeOutsourcingAction, TubeOutsourcingOrder
 from ..tube_selectors import (powder_stock_fields, CANCEL_PERMISSION, CREATE_PERMISSION, DISPATCH_PERMISSION, RETURN_PERMISSION, VIEW_PERMISSION,
-    product_display, product_summary, require_saved_order_access, require_tube_feature, saved_order_data, source_factories,
+    product_display, product_summary, require_saved_order_access, require_tube_feature, saved_order_data, source_factory_options,
     source_product, source_zone, tube_options, tube_order_queryset, visible_products)
 from ..tube_services import create_tube_order
 from ..tube_action_services import confirm_tube_action
@@ -195,7 +195,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
                    'output_unit': output_unit(data['source_kind']),
                    'material_category': '辅料' if data['source_kind'] in CUTTING_SOURCES else '五金',
                    'source_kind': data['source_kind'], 'zone_id': str(zone.pk) if zone else None,
-                   'factories': [{'id': str(factory.pk), 'name': factory.name} for factory in source_factories(request, craft, permission)]}
+                   'factories': source_factory_options(request, craft, permission)}
         # 库存身份和冻结凭证仅供保存服务使用，页面按可显示字段读取。
         if data['source_kind'] not in CUTTING_SOURCES:
             for row in context.get('rows', []):

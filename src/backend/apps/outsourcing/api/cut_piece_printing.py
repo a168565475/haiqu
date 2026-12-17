@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
 from ..plan_services import plan_source_context
 from ..tube_selectors import (printing_source, product_display, product_summary, saved_orders_for_permission,
-                              source_factories, tube_options)
+                              source_factory_options, tube_options)
 from ..unified_selectors import UnifiedOrderFilters, _tube_candidates, unified_order_rows
 from .tube_serializers import SewingGroupWriteSerializer, TubeOrderWriteSerializer
 from .tube_views import TubeOutsourcingOrderViewSet
@@ -63,7 +63,7 @@ class CutPiecePrintingViewSet(TubeOutsourcingOrderViewSet):
             **context, **product_summary(product, product_line=line), **product_display(product, printing=True, product_line=line),
             'craft_name': craft.name, 'output_unit': units.pop() if len(units) == 1 else '',
             'material_rows': [], 'material_category': '辅料', 'zone_id': None,
-            'factories': [{'id': str(row.pk), 'name': row.name} for row in source_factories(request, craft, CUT_PIECE_PRINTING)]}})
+            'factories': source_factory_options(request, craft, CUT_PIECE_PRINTING)}})
 
     @extend_schema(request=PolymorphicProxySerializer(component_name='PrintingPlanCreate',
         serializers=[CutPiecePrintingWriteSerializer, SewingGroupWriteSerializer], resource_type_field_name=None),

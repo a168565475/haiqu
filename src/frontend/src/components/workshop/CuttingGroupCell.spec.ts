@@ -35,6 +35,45 @@ describe('裁片组展示', () => {
     }
   })
 
+  it('整单混选只在悬浮明细标出专用款色', async () => {
+    const wrapper = mount(CuttingGroupCell, {
+      attachTo: document.body,
+      props: { label: '床面、侧片', components: [parts[0]!, { ...parts[1]!, source_label: '藏青' }] },
+      global: { plugins: [ElementPlus] },
+    })
+    try {
+      expect(wrapper.get('.cutting-group-cell').text()).toBe('床面+1')
+      await wrapper.get('.cutting-group-cell').trigger('mouseenter')
+      await vi.waitFor(() => {
+        const list = document.body.querySelector('.cutting-group-cell__parts')!
+        expect([...list.querySelectorAll('li')].map(item => item.textContent?.trim())).toEqual([
+          '床面 1片', '侧片（藏青） 2片',
+        ])
+        expect(list.closest('.el-popper')?.textContent).toContain('按对应款色做齐裁片')
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('同名裁片用量不同仍按一个名称显示，悬浮分颜色核对用量', async () => {
+    const wrapper = mount(CuttingGroupCell, {
+      attachTo: document.body,
+      props: { label: '内衬布-大、内衬布-小', components: [
+        { component_identity: 'navy', name: '内衬布', quantity_text: '藏青 2片 / 深灰 1片' },
+      ] },
+      global: { plugins: [ElementPlus] },
+    })
+    try {
+      expect(wrapper.get('.cutting-group-cell').text()).toBe('内衬布')
+      await wrapper.get('.cutting-group-cell').trigger('mouseenter')
+      await vi.waitFor(() => expect(document.body.querySelector('.cutting-group-cell__parts')?.textContent)
+        .toContain('内衬布 藏青 2片 / 深灰 1片'))
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('单裁片省略加号，普通部位按原名称展示', async () => {
     const wrapper = mount(CuttingGroupCell, {
       props: { label: '普通部位', components: [parts[0]!] },

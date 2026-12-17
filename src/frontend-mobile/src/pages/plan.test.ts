@@ -65,6 +65,30 @@ describe('计划详情范围刷新', () => {
     expect(router.currentRoute.value.path).toBe(path)
     expect(router.currentRoute.value.query).toEqual({ ...query('one'), production_task_id: 'task', product_line_id: 'product', section })
   })
+  it.each([
+    ...['CUTTING', 'SEWING', 'ASSEMBLY'].flatMap(category => [
+      [category, '申请领料', '/issue'],
+      [category, '查看本任务车间领料记录', '/issue-records'],
+    ]),
+  ])('%s 详情的 %s 不带单个成品或排产行', async (category, label, path) => {
+    api.fetch.mockResolvedValue({ ...plan('one'), plan_category: category, workshop: { id: 'workshop', name: '车缝车间' } })
+    const router = await openPage({ ...query('one'), plan_category: category, section: 'issue' })
+    await wrapper!.findAll('button').find(button => button.text() === label)!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe(path)
+    expect(router.currentRoute.value.query).toEqual({
+      production_task_id: 'task', workshop_id: 'workshop',
+      ...(path === '/issue' ? { plan_category: category, issue_scope: `TASK_${category}` } : {}),
+    })
+  })
+  it.each([['CUTTING', '裁片入库'], ['SEWING', '车缝入库']])('%s 从计划详情进入%s时由填写页选色', async (category, label) => {
+    api.fetch.mockResolvedValue({ ...plan('one'), plan_category: category, can_receive_semi: true })
+    const router = await openPage({ ...query('one'), plan_category: category, section: 'receipt' })
+    await wrapper!.findAll('button').find(button => button.text() === label)!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/semi-receipt')
+    expect(router.currentRoute.value.query).toEqual({ production_task_id: 'task', plan_category: category })
+  })
   it('金工、车缝和裁剪详情保留半成品入库权限和仓库确认说明', async () => {
     api.fetch.mockResolvedValue({ ...plan('one'), can_receive_semi: true })
     const router = await openPage({ ...query('one'), section: 'receipt' })
@@ -73,10 +97,10 @@ describe('计划详情范围刷新', () => {
     api.fetch.mockResolvedValue({ ...plan('two'), plan_category: 'SEWING', semi_receipt_reason: '没有半成品入库权限' })
     await router.push({ path: '/plan', query: { ...query('two'), plan_category: 'SEWING', section: 'receipt' } }); await flushPromises()
     expect(wrapper!.text()).toContain('没有半成品入库权限')
-    expect(wrapper!.findAll('button').find(button => button.text() === '半成品入库')!.attributes('disabled')).toBeDefined()
+    expect(wrapper!.findAll('button').find(button => button.text() === '车缝入库')!.attributes('disabled')).toBeDefined()
     api.fetch.mockResolvedValue({ ...plan('three'), plan_category: 'CUTTING', can_receive_semi: true })
     await router.push({ path: '/plan', query: { ...query('three'), plan_category: 'CUTTING', section: 'receipt' } }); await flushPromises()
-    expect(wrapper!.findAll('button').find(button => button.text() === '半成品入库')!.attributes('disabled')).toBeUndefined()
+    expect(wrapper!.findAll('button').find(button => button.text() === '裁片入库')!.attributes('disabled')).toBeUndefined()
   })
   it('装配详情保留成品入库入口与仓库确认说明，权限禁用来自服务端', async () => {
     api.fetch.mockResolvedValue({ ...plan('one'), plan_category: 'ASSEMBLY', can_receive_finished: true })

@@ -7,7 +7,7 @@ from rest_framework import serializers
 from apps.core.api.fields import CalendarMonthField
 from apps.sales_orders.presentation import specification_display
 
-from ..selectors import purchase_line_products
+from ..selectors import purchase_direct_allocations, purchase_line_products
 from ..models import (
     PurchaseContractTemplate,
     PurchaseContractTemplateStatus,
@@ -445,7 +445,10 @@ class PurchaseOrderListSerializer(serializers.ModelSerializer):
 
     def get_completion(self, instance):
         from ..completion_services import purchase_completion_summary
-        return purchase_completion_summary(instance)
+        if "direct_allocations" not in self.context:
+            orders = self.parent.instance if isinstance(self.parent, serializers.ListSerializer) else [instance]
+            self.context["direct_allocations"] = purchase_direct_allocations(orders)
+        return purchase_completion_summary(instance, allocations=self.context["direct_allocations"])
 
     def get_line_count(self, instance):
         return len(self._lines(instance))

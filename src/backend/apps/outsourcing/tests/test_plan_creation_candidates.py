@@ -7,6 +7,8 @@ from rest_framework.test import APITestCase
 from apps.boms.models import BomStatus
 from apps.inventory.models import PublicStockBalance
 
+from ..fabric_plan_groups import fabric_plan_part_key
+from ..models import TubeOutsourcingOrder
 from .test_part_flow_plan_api import BASE
 from .test_sewing_group import SewingGroupFixture
 
@@ -94,3 +96,63 @@ class PlanCreationCandidateTests(SewingGroupFixture, APITestCase):
         created = self.client.post(PRINTING, payload, format='json')
         self.assertEqual(created.status_code, 201, created.data)
         self.assertNotIn(second, self.candidates('printing'))
+
+    def test_print_piece_keeps_real_part_and_piece_sizes_distinct(self):
+        piece = self.parts[0]
+        piece.specification = ''
+        self.part.specification = ''
+        key = fabric_plan_part_key(piece)
+        self.assertIsNotNone(key)
+        piece.specification = self.part.specification = '未知'
+        self.assertEqual(fabric_plan_part_key(piece), key)
+        self.part.specification = '82×49'
+        self.assertNotEqual(fabric_plan_part_key(piece), key)
+        self.part.specification = ''
+        piece.specification = '82×49'
+        self.assertNotEqual(fabric_plan_part_key(piece), key)
+
+    def test_print_group_includes_first_color_and_keeps_original_piece_parent(self):
+        self.second_part.specification = '未知'
+        self.second_part.save(update_fields=['specification'])
+        entries, keys = [], []
+        for product, piece in [(self.product_line, self.parts[0]), (self.second_line, self.second_piece)]:
+            query = {'product_line_id': str(product.pk), 'craft_id': str(self.print_craft.pk)}
+            response = self.client.get(PRINTING + 'source-context/', query)
+            self.assertEqual(response.status_code, 200, response.data)
+            source = response.data['data']
+            row = next(r for r in source['rows'] if r['component_identity'] == str(piece.component_identity))
+            keys.append(row['fabric_plan_part_key'])
+            entries.append({'product_line_id': query['product_line_id'], 'source_kind': 'CUTTING',
+                'source_revision': source['source_revision'], 'lines': [{'component_identity': row['component_identity'],
+                    'factory_id': str(self.factory.pk), 'quantity': row['order_required'], 'unit_price': '0.50'}]})
+        self.assertTrue(keys[0])
+        self.assertEqual(keys[0], keys[1])
+        today = str(timezone.localdate())
+        created = self.client.post(PRINTING, {'client_request_id': str(uuid4()), 'is_plan': True, 'products': entries,
+            'craft_id': str(self.print_craft.pk), 'planned_dispatch_date': today, 'expected_return_date': today},
+            format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        root = TubeOutsourcingOrder.objects.get(pk=created.data['data']['id'])
+        self.assertIsNone(root.sewing_group_id)
+        members = created.data['data']['sewing_products']
+        self.assertEqual(len(members), 2)
+        for member in members:
+            detail = self.client.get(PRINTING + member['id'] + '/').data['data']['lines'][0]
+            self.assertEqual(detail['parent_name'], '床面')
+            self.assertEqual(detail['fabric_plan_part_key'], keys[0])
+        # 已有总单首款用了未统一空规格的旧键，读详情只换算展示，不回写旧单。
+        piece = self.parts[0]
+        old_key = fabric_plan_part_key(piece, normalize=False)
+        original = next(r for r in root.source_snapshot['rows'] if r['component_identity'] == str(piece.component_identity))
+        original['fabric_plan_part_key'] = old_key
+        root.save(update_fields=['source_snapshot'])
+        url = PRINTING + str(root.pk) + '/'
+        self.assertEqual(self.client.get(url).data['data']['lines'][0]['fabric_plan_part_key'], keys[0])
+        root.refresh_from_db()
+        self.assertEqual(next(r for r in root.source_snapshot['rows']
+            if r['component_identity'] == str(piece.component_identity))['fabric_plan_part_key'], old_key)
+        self.part.part_name = '新部位'
+        self.part.save(update_fields=['part_name'])
+        historical = self.client.get(url).data['data']['lines'][0]
+        self.assertEqual(historical['parent_name'], '床面')
+        self.assertEqual(historical['fabric_plan_part_key'], old_key)

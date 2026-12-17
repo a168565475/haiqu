@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { focusTableInputBelow } from '@/utils/tableInputFocus'
 import ElDialog from '@/components/common/AppWindowDialog.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AxiosError } from 'axios'
@@ -323,7 +324,7 @@ onBeforeUnmount(() => { eligibleRequest++ })
         <ElTable
           v-loading="loading"
           :data="rows"
-          row-key="sample_item_id"
+          row-key="sample_item_id" @keydown.down.enter="focusTableInputBelow"
           height="290"
           :empty-text="emptyText"
         >

@@ -28,9 +28,19 @@ def module_rows(*codes):
     return [{'permission': code, 'scope': 'MODULE'} for code in codes]
 
 
+# 仓库直办需另行授权，创建权限或套用角色模板都不自动开通。
+MANUAL_WAREHOUSE_PERMISSIONS = frozenset({
+    'material_issues.direct_materialissue',
+    'inventory.direct_finishedgoodsreceipt',
+    'inventory.direct_internalsemifinishedreceipt',
+})
+
+
 def full_permissions():
     rows = []
     for code in PERMISSION_CODES:
+        if code in MANUAL_WAREHOUSE_PERMISSIONS:
+            continue
         scopes = scopes_for(code)
         rows.append({'permission': code, 'scope': 'ALL' if 'ALL' in scopes else scopes[0]})
     return rows

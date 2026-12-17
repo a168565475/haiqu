@@ -45,9 +45,9 @@ from .models import (
     MaterialIssueStatus,
     OrderMaterialRequirement,
 )
-from .requirements import build_requirement_specs, sync_order_requirements
+from .requirements import build_requirement_specs, issue_raw_sources, sync_order_requirements
 from .material_flow import (sync_selected_pipes, pipe_line_snapshot, semi_errors,
-    validate_pipe_lines, lock_issue_stock, auto_allocate_pipe_lines, issue_pipe_line, line_stock, line_flow_data,
+    validate_pipe_lines, lock_issue_stock, auto_allocate_pipe_lines, issue_pipe_line, line_flow_data,
     legacy_pending_stock, legacy_line_stock_quantities)
 from .scopes import filter_blockers_for_scope, material_section_codes_for_issue
 
@@ -324,7 +324,8 @@ def _replace_lines(issue, line_inputs, *, saved_packaging=frozenset()):
     requested_ids = {row["requirement_id"] for row in line_inputs}
     requirement_map, revision_hash = {}, ""
     if requested_ids - semi_balance_map.keys():
-        _, requirements, _, revision_hash = sync_order_requirements(issue.production_task_id, allow_excess_issue=True)
+        _, requirements, _, revision_hash = sync_order_requirements(
+            issue.production_task_id, allow_excess_issue=True, issue=issue, selected_ids=requested_ids - semi_balance_map.keys())
         requirements += sync_selected_pipes(issue, requested_ids)
         requirement_map = {item.pk: item for item in requirements}
     seen = set()
@@ -336,7 +337,7 @@ def _replace_lines(issue, line_inputs, *, saved_packaging=frozenset()):
             raise ValidationError({"lines": f"第 {index} 行需求不存在或已失效。"})
         section_code = requirement.section_code if requirement else "SEMI"
         if section_code == "PACKAGING" and requirement.pk not in saved_packaging:
-            raise ValidationError({"lines": "新增包材请从整单包材领料入口办理。"})
+            raise ValidationError({"lines": "新增包材请在装配整单领料中办理。"})
         if section_code not in allowed_section_codes:
             raise ValidationError({"lines": f"第 {index} 行材料不属于所选车间的可领范围。"})
         identity = requirement.pk if requirement else semi_balance.pk
@@ -416,16 +417,20 @@ def _replace_lines(issue, line_inputs, *, saved_packaging=frozenset()):
 
 
 @stock_write_transaction
-def create_issue(*, validated_data, actor_employee, request=None):
+def create_issue(*, validated_data, actor_employee, request=None, raw_task_header=False, warehouse_direct=False):
+    from .scopes import DIRECT_ISSUE_PERMISSION
+    permission = DIRECT_ISSUE_PERMISSION if warehouse_direct else 'material_issues.add_materialissue'
     if request is not None:
         from apps.access_control.workshop_scopes import require_task_workshop
-        require_task_workshop(request, 'material_issues.add_materialissue', validated_data.get('production_task_id'), validated_data.get('workshop_id'), owner_id=actor_employee.pk)
+        require_task_workshop(request, permission, validated_data.get('production_task_id'), validated_data.get('workshop_id'), owner_id=actor_employee.pk)
     payload_hash = _payload_hash(validated_data)
     request_id = validated_data["client_request_id"]
     existing = MaterialIssue.objects.filter(client_request_id=request_id).first()
     if existing:
+        if warehouse_direct:
+            raise MaterialIssueConflict("本次发料标识已被使用，请核对原单。")
         if request is not None:
-            require_task_workshop(request, 'material_issues.add_materialissue', existing.production_task_id, existing.workshop_id, owner_id=existing.created_by_employee_id)
+            require_task_workshop(request, permission, existing.production_task_id, existing.workshop_id, owner_id=existing.created_by_employee_id)
         if existing.created_by_employee_id != actor_employee.pk:
             raise MaterialIssueConflict("相同提交标识已由其他制单人使用。")
         if existing.request_payload_hash != payload_hash:
@@ -435,7 +440,7 @@ def create_issue(*, validated_data, actor_employee, request=None):
     scope = validated_data.get("issue_scope", "PRODUCT")
     schedule_product_id = validated_data.pop("schedule_product_id", None)
     plan_category = validated_data.pop("plan_category", None)
-    plan_source = None if scope == "TASK_PACKAGING" else _validate_plan_source(
+    plan_source = None if scope == "TASK_PACKAGING" or raw_task_header else _validate_plan_source(
         schedule_product_id=schedule_product_id,
         plan_category=plan_category,
         production_task_id=validated_data.get("production_task_id"),
@@ -459,12 +464,13 @@ def create_issue(*, validated_data, actor_employee, request=None):
             issue.full_clean(validate_unique=False)
             issue.save()
             _replace_lines(issue, line_inputs)
-            _record_event(issue, MaterialIssueAction.CREATED, actor_employee, plan_source=plan_source, header_changes=validated_data)
+            _record_event(issue, MaterialIssueAction.CREATED, actor_employee, plan_source=plan_source,
+                          header_changes=validated_data, snapshot_extra={"warehouse_direct": True} if warehouse_direct else None)
             return issue
     except IntegrityError as exc:
         existing = MaterialIssue.objects.filter(client_request_id=request_id).first()
         if existing:
-            if existing.request_payload_hash == payload_hash and existing.created_by_employee_id == actor_employee.pk:
+            if not warehouse_direct and existing.request_payload_hash == payload_hash and existing.created_by_employee_id == actor_employee.pk:
                 return existing
             raise MaterialIssueConflict("同一提交标识不能用于不同的领料单内容。") from exc
         raise exc
@@ -619,15 +625,17 @@ def _sync_issue_sources(issue):
     raw_lines = list(issue.lines.filter(line_type="RAW").select_related("requirement"))
     if not raw_lines:
         return [], issue.source_revision_hash
-    _, _, blockers, revision = sync_order_requirements(issue.production_task_id, allow_excess_issue=True)
-    requirements = sync_selected_pipes(issue, {line.requirement_id for line in raw_lines})
+    selected_ids = {line.requirement_id for line in raw_lines}
+    _, _, blockers, revision = sync_order_requirements(
+        issue.production_task_id, allow_excess_issue=True, issue=issue, selected_ids=selected_ids)
+    requirements = sync_selected_pipes(issue, selected_ids)
     by_id = {r.pk: r for r in requirements}
     for line in raw_lines:
         if line.conversion_snapshot.get("kind") == "PIPE":
             current = by_id.get(line.requirement_id)
             if current is None or current.source_revision_hash != line.conversion_snapshot.get("source_revision_hash"):
                 raise MaterialIssueConflict("管材部位来源已变化，请刷新明细。", code="SOURCE_CHANGED")
-    return [b for b in blockers if b["code"] != "PIPE_SERVICE_REQUIRED"], revision
+    return blockers, revision
 
 
 def _lock_direct_issue_scope(issue_id):
@@ -743,6 +751,11 @@ def confirm_issue(*, issue_id, request_id, actor_employee, request):
     require_matching_etag(request, issue)
     if issue.status != MaterialIssueStatus.PENDING_REVIEW:
         raise MaterialIssueConflict("只有待仓库审核的领料单可以确认出库。")
+    return _post_issue_stock(issue, actor_employee, request_id, request_hash)
+
+
+def _post_issue_stock(issue, actor_employee, request_id, request_hash):
+    """由原审核或仓库直接发料事务调用，统一核对来源、占用和库存流水。"""
     require_document_stock_mode(issue, allow_issue_trial=True)
     _validate_saved_plan(issue)
     issue.production_task = ProductionTask.objects.select_for_update().get(pk=issue.production_task_id)
@@ -857,13 +870,13 @@ def confirm_issue(*, issue_id, request_id, actor_employee, request):
         line.issued_quantity = line.requested_quantity
         line.save(update_fields=["issued_quantity", "updated_at"])
         remaining_after = requirement.required_quantity - requirement.internal_issued_quantity - requirement.outsourcing_issued_quantity
-        stock_after = line_stock(line)
+        stock_after = legacy_line_stock_quantities(line)
         issued_line_snapshots.append({
             "line_id": str(line.pk), "required_quantity": str(requirement.required_quantity),
             "internal_issued_quantity": str(requirement.internal_issued_quantity),
             "outsourcing_issued_quantity": str(requirement.outsourcing_issued_quantity),
-            "order_remaining": str(max(remaining_after, Decimal(0))), "available_stock": str(stock_after),
-            "max_issue_quantity": legacy_line_stock_quantities(line)["max_issue_quantity"], **line_flow_data(line),
+            "order_remaining": str(max(remaining_after, Decimal(0))), "available_stock": stock_after["available_stock"],
+            "max_issue_quantity": stock_after["max_issue_quantity"], **line_flow_data(line),
         })
     return _finish_issue(issue, actor_employee, request_id, request_hash, issued_line_snapshots)
 
@@ -921,8 +934,10 @@ def preview_issue(issue):
     if issue.status != MaterialIssueStatus.PENDING_REVIEW:
         errors.append({"code": "INVALID_STATE", "detail": "只有待仓库审核的领料单可以确认出库。"})
     if any(line.line_type == "RAW" for line in rows):
-        _, _, blockers, revision = build_requirement_specs(issue.production_task_id)
-        scoped = filter_blockers_for_scope([b for b in blockers if b["code"] != "PIPE_SERVICE_REQUIRED"],
+        _, specs, blockers, revision = build_requirement_specs(issue.production_task_id)
+        blockers, revision = issue_raw_sources(issue, {line.requirement_id for line in rows if line.requirement_id},
+                                               specs, blockers, revision)
+        scoped = filter_blockers_for_scope(blockers,
             product_line_id=issue.product_line_id, section_codes=material_section_codes_for_issue(issue) or ())
         errors.extend(scoped)
         if revision != issue.source_revision_hash:
@@ -946,11 +961,10 @@ def preview_issue(issue):
     lines = []
     for line in rows:
         if line.line_type == "SEMI":
-            stock = remaining = line.semi_finished_balance.quantity
+            remaining = line.semi_finished_balance.quantity
         else:
             requirement = line.requirement
             remaining = requirement.required_quantity - requirement.internal_issued_quantity - requirement.outsourcing_issued_quantity
-            stock = line_stock(line)
         lines.append({"line_id": str(line.pk), "order_remaining": str(max(remaining, 0)),
             **legacy_line_stock_quantities(line),
             "validation_errors": [e["code"] for e in errors], **line_flow_data(line)})

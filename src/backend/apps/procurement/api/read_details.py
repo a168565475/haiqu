@@ -11,6 +11,7 @@ from apps.inventory.purchase_receiving_sections import receiving_lines_in_scope,
 from ..group_selectors import purchase_batch_display_status
 from ..catalog_materials import is_weight_purchase
 from ..models import PurchaseOrderStatus, PurchaseReturn, PurchaseReturnLine
+from ..selectors import direct_return_lines_for_order, purchase_direct_allocations
 from .serializers import PurchaseOrderDetailSerializer, PurchaseOrderLineSerializer
 from .return_views import PurchaseReturnSerializer
 
@@ -37,6 +38,7 @@ def with_read_detail_records(queryset, *, receiving_sections=None):
 
 class ReadDetailLineSerializer(PurchaseOrderLineSerializer):
     receipt_quantity_mode = serializers.SerializerMethodField()
+    direct_received_quantity = serializers.SerializerMethodField()
     received_quantity = serializers.SerializerMethodField()
     accepted_quantity = serializers.SerializerMethodField()
     return_quantity = serializers.SerializerMethodField()
@@ -50,7 +52,19 @@ class ReadDetailLineSerializer(PurchaseOrderLineSerializer):
     class Meta(PurchaseOrderLineSerializer.Meta):
         fields = PurchaseOrderLineSerializer.Meta.fields + ["received_quantity", "accepted_quantity", "return_quantity",
                                                           "received_bar_count", "accepted_bar_count", "return_bar_count"]
-        fields = fields + ["receipt_quantity_mode", "received_weight_kg", "accepted_weight_kg", "return_weight_kg"]
+        fields = fields + ["receipt_quantity_mode", "direct_received_quantity",
+                           "received_weight_kg", "accepted_weight_kg", "return_weight_kg"]
+
+    def get_direct_received_quantity(self, line) -> str | None:
+        credit = self.context.get("direct_allocations", {}).get(line.pk)
+        return str(credit.received) if credit else None
+
+    def _direct_credit(self, line, field):
+        # 直收退回的部分已从分配量扣除，原退货单仅在任务记录中展示一次。
+        credit = self.context.get("direct_allocations", {}).get(line.pk)
+        if not credit or field.startswith("return_"):
+            return 0
+        return credit.confirmed if field.startswith("accepted_") else credit.received
 
     def get_receipt_quantity_mode(self, line) -> str | None:
         if 'root_receipt_ids' in self.context:
@@ -64,8 +78,9 @@ class ReadDetailLineSerializer(PurchaseOrderLineSerializer):
             return str(count) if count is not None else None
         if is_weight_purchase(line):
             return self._weight(line, field.replace("_quantity", "_weight_kg"), confirmed_only)
-        return str(sum((getattr(record, field) for record in line.material_inbound_lines.all()
-                        if not confirmed_only or record.inbound.status == MaterialInboundStatus.CONFIRMED), Decimal("0")))
+        amount = sum((getattr(record, field) for record in line.material_inbound_lines.all()
+                      if not confirmed_only or record.inbound.status == MaterialInboundStatus.CONFIRMED), Decimal("0"))
+        return str(amount + self._direct_credit(line, field))
 
     def get_received_quantity(self, line):
         return self._quantity(line, "received_quantity")
@@ -86,7 +101,10 @@ class ReadDetailLineSerializer(PurchaseOrderLineSerializer):
         values = [getattr(record, field) for record in records]
         if any(value is None or not value.is_finite() or value < 0 for value in values):
             return None
-        return str(sum(values, Decimal("0")))
+        amount = sum(values, Decimal("0"))
+        if line.source_unit_text == "KG":
+            amount += self._direct_credit(line, field)
+        return str(amount)
 
     def get_received_weight_kg(self, line):
         return self._weight(line, "received_weight_kg")
@@ -97,8 +115,7 @@ class ReadDetailLineSerializer(PurchaseOrderLineSerializer):
     def get_return_weight_kg(self, line):
         return self._weight(line, "return_weight_kg", confirmed_only=True)
 
-    @staticmethod
-    def _bar_count(line, field, confirmed_only=False):
+    def _bar_count(self, line, field, confirmed_only=False):
         if not line.raw_bar_length_m:
             return None
         records = [record for record in line.material_inbound_lines.all()
@@ -107,7 +124,10 @@ class ReadDetailLineSerializer(PurchaseOrderLineSerializer):
         if any(record.measurement_kind != "PIPE" or record.raw_bar_length_m != line.raw_bar_length_m
                or getattr(record, field) is None for record in records):
             return None
-        return sum(getattr(record, field) for record in records)
+        amount = sum(getattr(record, field) for record in records)
+        if self.get_receipt_quantity_mode(line) == "ROOTS":
+            amount += int(self._direct_credit(line, field))
+        return amount
 
     def get_received_bar_count(self, line) -> int | None:
         return self._bar_count(line, "received_bar_count")
@@ -168,6 +188,7 @@ class ReadInboundLineSerializer(serializers.ModelSerializer):
 
 class ReadInboundSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source="get_status_display", read_only=True)
+    material_section = serializers.CharField(source="material_section_key", read_only=True)
     material_section_display = serializers.CharField(read_only=True)
     received_by_name = serializers.CharField(source="received_by_employee.display_name", read_only=True)
     quality_confirmed_by_name = serializers.CharField(source="quality_confirmed_by_employee.display_name", read_only=True, default="")
@@ -186,15 +207,32 @@ class PurchaseOrderReadDetailSerializer(PurchaseOrderDetailSerializer):
     lines = ReadDetailLineSerializer(many=True, read_only=True)
     completed_by_name = serializers.CharField(source="completed_by_employee.display_name", read_only=True, default="")
     inbounds = ReadInboundSerializer(source="material_inbounds", many=True, read_only=True)
-    returns = PurchaseReturnSerializer(many=True, read_only=True)
+    returns = serializers.SerializerMethodField()
 
     class Meta(PurchaseOrderDetailSerializer.Meta):
         fields = PurchaseOrderDetailSerializer.Meta.fields + ["display_status", "completed_by_name", "inbounds", "returns"]
 
     def to_representation(self, instance):
-        self.context['root_receipt_ids'] = root_receipt_line_ids(instance.lines.all())
+        lines = instance.lines.all()
+        self.context['root_receipt_ids'] = root_receipt_line_ids(lines)
+        self.context['direct_allocations'] = purchase_direct_allocations([instance])
         return super().to_representation(instance)
+
+    @extend_schema_field(PurchaseReturnSerializer(many=True))
+    def get_returns(self, instance):
+        records = list(instance.returns.all())
+        linked = direct_return_lines_for_order(instance, allocations=self.context["direct_allocations"])
+        if linked:
+            # 分摊只基于详情中可见的采购行。同一张直收退货单可能还有其他采购批次的材料。
+            lines = PurchaseReturnLine.objects.filter(pk__in=[line.pk for line in linked]).select_related(
+                "inbound_line__purchase_order_line",
+            )
+            records.extend(PurchaseReturn.objects.filter(pk__in={line.return_order_id for line in linked}).select_related(
+                "purchase_order", "inbound", "generated_by_employee", "confirmed_by_employee", "completed_by_employee",
+            ).prefetch_related(Prefetch("lines", queryset=lines)))
+            records.sort(key=lambda row: (row.created_at, row.pk), reverse=True)
+        return PurchaseReturnSerializer(records, many=True).data
 
     @extend_schema_field(serializers.ChoiceField(choices=PurchaseOrderStatus.choices))
     def get_display_status(self, instance):
-        return purchase_batch_display_status(instance)
+        return purchase_batch_display_status(instance, allocations=self.context.get('direct_allocations'))

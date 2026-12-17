@@ -53,6 +53,27 @@ describe('BOM 产品核对关闭保护', () => {
       expect(wrapper.findComponent(ProductCatalogSelection).props('showIdentifiers')).toBe(false)
     }
   })
+  it('旧成品沿用原色卡，换色时必须从色卡选项选择', async () => {
+    const wrapper = open()
+    await wrapper.setProps({ colors: [
+      { id: 'color1', color_name: '深宝蓝' }, { id: 'color2', color_name: '红色' },
+    ] })
+    await flushPromises()
+    await button('保存本次产品核对').trigger('click')
+    expect(wrapper.emitted('confirm')?.[0]?.[0]).toMatchObject({ item: {
+      product_id: 'p1', product_color_id: 'color1', color: '深宝蓝',
+    } })
+    const field = body().get('input[aria-label="产品库颜色"]')
+    await field.setValue('手写色')
+    await button('保存本次产品核对').trigger('click')
+    expect(body().text()).toContain('更改成品颜色时，请从下拉列表选择对应色卡')
+    expect(wrapper.emitted('confirm')).toHaveLength(1)
+    await field.setValue('color2')
+    await button('保存本次产品核对').trigger('click')
+    expect(wrapper.emitted('confirm')?.[1]?.[0]).toMatchObject({ item: {
+      product_id: 'p1', product_color_id: 'color2', color: '红色',
+    } })
+  })
   it('未核对时可以取消退出，遮罩和 Esc 仍不能绕回用料页', async () => {
     const wrapper = open()
     await flushPromises()

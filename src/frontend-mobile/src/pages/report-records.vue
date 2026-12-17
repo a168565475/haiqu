@@ -41,17 +41,19 @@ async function load(targetPage = 1) {
   }
   loading.value = true
   try {
-    const [reportContext, result] = await Promise.all([
-      fetchReportingContext(selected.schedule_product_id, controller.signal),
-      fetchWorkReports(selected, targetPage, controller.signal),
-    ])
+    const reportContext = context.value ?? await fetchReportingContext(selected.schedule_product_id, controller.signal)
     if (current !== requestSequence) return
     const selectedCraft = reportContext.crafts.find(item => item.id === selected.craft_id)
-    if (reportContext.schedule_product?.id !== selected.schedule_product_id
+    const taskId = reportContext.schedule_product?.production_task_id
+    if (!taskId || (route.query.production_task_id && route.query.production_task_id !== taskId)
+      || reportContext.schedule_product?.id !== selected.schedule_product_id
       || !reportContext.workshops.some(item => item.id === selected.workshop_id)
       || (selectedCraft && selectedCraft.workshop_id !== selected.workshop_id)) {
       throw new Error('生产任务范围已经变化，请返回任务列表重新选择。')
     }
+    const { workshop_id, plan_category, craft_id } = selected
+    const result = await fetchWorkReports({ production_task_id: taskId, workshop_id, plan_category, craft_id }, targetPage, controller.signal)
+    if (current !== requestSequence) return
     context.value = reportContext
     records.value = result.data
     page.value = result.meta.page
@@ -78,12 +80,10 @@ onBeforeUnmount(() => { requestSequence++; controller?.abort() })
 </script>
 
 <template>
-  <WorkPage title="报工记录" :subtitle="workshop ? `${workshop.name} · ${craft?.name || (scope?.craft_id ? '指定工艺' : '本计划全部工艺')}` : '查看这项生产任务的报工'" section="report" back-to="/production-report?view=records">
+  <WorkPage title="报工记录" :subtitle="workshop ? `${workshop.name} · ${craft?.name || (scope?.craft_id ? '指定工艺' : '本单全部工艺')}` : '查看这项生产任务的报工'" section="report" back-to="/production-report?view=records">
     <div class="page-stack report-records">
       <section v-if="product" class="section-card records-context">
-        <h2 class="section-title">{{ product.product_name }}</h2>
-        <p class="muted records-product-identity">{{ product.task_number }} · {{ product.product_code || product.product_number }}</p>
-        <p class="records-product-specification">{{ [product.product_specification, product.product_color].filter(Boolean).join(' · ') }}</p>
+        <h2 class="section-title">{{ product.task_number }} · 整单报工记录</h2>
         <div class="records-toolbar"><span>共 <strong>{{ total }}</strong> 笔报工</span><button type="button" class="action-link" :disabled="loading" @click="load(page)"><van-icon name="replay" aria-hidden="true" />刷新记录</button></div>
       </section>
 
@@ -97,7 +97,7 @@ onBeforeUnmount(() => { requestSequence++; controller?.abort() })
 
       <article v-for="record in records" :key="record.id" class="section-card records-card">
         <div class="records-heading"><h2>{{ record.production_date }}</h2><van-tag v-if="record.completed_plan" type="success" plain>本笔完成计划</van-tag></div>
-        <p class="muted records-number">{{ record.report_number }}</p>
+        <p class="muted records-number">{{ record.report_number }}<template v-if="record.product?.name && record.product.name !== '整单报工'"> · {{ record.product.name }}</template></p>
         <p class="record-craft">{{ record.workshop.name }} · {{ record.scope_craft.name }}</p>
         <dl class="summary-grid records-summary">
           <div><dt>报工明细</dt><dd>{{ record.lines.length }} 条</dd></div>

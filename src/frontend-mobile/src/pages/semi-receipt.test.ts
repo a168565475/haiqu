@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { reactive } from 'vue'
-import { DatePicker } from 'vant'
+import { ActionSheet, DatePicker } from 'vant'
 import SemiReceiptPage from './semi-receipt.vue'
 import type { PendingSemiReceipt, SemiReceiptCategory, SemiReceiptPreview, SemiReceiptResult } from '@/types/semiReceipts'
 
@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> }, push: vi.fn(),
   auth: { user: { id: 1 }, generation: 1, hasPermission: vi.fn(), refresh: vi.fn() },
   guards: {} as Record<string, (to: { path: string }) => Promise<boolean>>,
-  preview: vi.fn(), create: vi.fn(), find: vi.fn(),
+  preview: vi.fn(), create: vi.fn(), find: vi.fn(), plans: vi.fn(),
 }))
 vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => ({ push: mocks.push }),
   onBeforeRouteLeave: (guard: typeof mocks.guards[string]) => { mocks.guards.leave = guard },
@@ -20,6 +20,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => mocks.auth }))
 vi.mock('@/utils/requestId', () => ({ createRequestId: () => '77777777-7777-4777-8777-777777777777' }))
 vi.mock('@/components/WorkPage.vue', () => ({ default: { template: '<main><slot /><slot name="footer" /></main>' } }))
 vi.mock('@/api/semiReceipts', () => ({ fetchSemiReceiptPreview: mocks.preview, createSemiReceipt: mocks.create, findSemiReceipt: mocks.find }))
+vi.mock('@/api/mobilePlans', () => ({ fetchMobilePlans: mocks.plans }))
 vi.mock('vant', async original => ({ ...await original<typeof import('vant')>(), showDialog: vi.fn().mockResolvedValue('confirm') }))
 const planId = '11111111-1111-4111-8111-111111111111'
 const zoneId = '22222222-2222-4222-8222-222222222222'
@@ -40,7 +41,16 @@ const storageKey = (category = 'METAL', id = 1) => `internal-receipt-pending:${p
 function pendingValue(quantity: string | number = '10'): PendingSemiReceipt { return { etag: '"original-etag"', payload: { request_id: '77777777-7777-4777-8777-777777777777', schedule_product_id: planId, plan_category: 'METAL', zone_id: zoneId, receipt_date: '2020-01-02', remark: '原备注', lines: [{ bom_line_id: lineId, quantity }] } } }
 let wrapper: VueWrapper | undefined
 function cleanup() { for (const category of ['METAL', 'CUTTING', 'SEWING']) for (const key of [storageKey(category), storageKey(category, 2), `internal-receipt-pending:${planId}:${category}`]) sessionStorage.removeItem(key) }
-async function openPage() { wrapper = mount(SemiReceiptPage); await flushPromises(); return wrapper }
+async function openPage(attachTo?: HTMLElement) { wrapper = mount(SemiReceiptPage, { attachTo }); await flushPromises(); return wrapper }
+async function choosePieces(count = 1) {
+  const picker = new DOMWrapper(document.querySelector('[role="dialog"][aria-label="选择裁片"]')!)
+  const boxes = picker.findAll<HTMLInputElement>('input[type=checkbox]')
+  expect(boxes).toHaveLength(2)
+  expect(boxes.every(box => !box.element.checked)).toBe(true)
+  for (const box of boxes.slice(0, count)) await box.setValue(true)
+  await picker.get('button.van-button--primary').trigger('click')
+  await flushPromises()
+}
 async function button(view: VueWrapper, text: string) { const target = view.findAll('button').find(item => item.text() === text); expect(target).toBeTruthy(); await target!.trigger('click'); await flushPromises() }
 async function prepare() { const view = await openPage(); await view.get(`[data-line-id="${lineId}"] input`).setValue('10'); return view }
 beforeEach(() => {
@@ -51,7 +61,172 @@ beforeEach(() => {
 })
 afterEach(async () => { wrapper?.unmount(); wrapper = undefined; try { await vi.runOnlyPendingTimersAsync() } finally { vi.useRealTimers(); vi.restoreAllMocks(); cleanup() } })
 
+describe('手机裁片入库、车缝入库按选定的颜色填写', () => {
+  const host = document.createElement('div')
+  beforeEach(() => { document.body.appendChild(host) })
+  afterEach(() => host.remove())
+  const task = 'aaaa0000-1111-4222-8333-444444444444'
+  const otherId = 'bbbb0000-1111-4222-8333-444444444444'
+  function plans(category: 'CUTTING' | 'SEWING') {
+    mocks.route.query = { production_task_id: task, plan_category: category }
+    return [planId, otherId].map((id, index) => ({
+      schedule_product_id: id, production_task_id: task, task_number: 'HT-001', plan_category: category,
+      can_receive_semi: true, product: { name: '椅子', color: index ? '深灰' : '藏青', quantity: index ? '3200' : '1800', unit: '张' },
+    }))
+  }
+  it.each(['CUTTING', 'SEWING'] as const)('%s 切换颜色保留裁片、套数和实填数量，合并一次提交', async category => {
+    const rows = plans(category)
+    mocks.plans.mockResolvedValue({ data: [...rows, rows[0], { ...rows[0], production_task_id: 'other', schedule_product_id: zoneId }] })
+    mocks.preview.mockImplementation(async ({ schedule_product_id }: {schedule_product_id: string}) =>
+      ({ ...fixture(category), schedule_product_id, etag: `"${schedule_product_id}"` }))
+    const view = await openPage(host)
+    expect(mocks.plans).toHaveBeenCalledExactlyOnceWith({ production_task_id: task, plan_category: category, page_by: 'task' }, expect.any(AbortSignal))
+    expect(mocks.preview).not.toHaveBeenCalled()
+    expect(view.get('.semi-color').text()).toContain('请选择颜色')
+    expect(view.find('.semi-footer-note').exists()).toBe(false)
+    const picker = view.getComponent(ActionSheet)
+    expect(picker.props('show')).toBe(true)
+    expect(picker.props('actions')!.map(item => item.name)).toEqual(['藏青 · 1,800 张', '深灰 · 3,200 张'])
+    picker.vm.$emit('select', { id: planId })
+    await flushPromises()
+    expect(mocks.preview).toHaveBeenCalledWith({ schedule_product_id: planId, plan_category: category }, expect.any(AbortSignal))
+    expect(picker.props('show')).toBe(false)
+    if (category === 'CUTTING') await choosePieces()
+    expect(document.activeElement).toBe(view.get('.semi-sets input').element)
+    await view.get('.semi-sets input').setValue('5')
+    expect(view.get<HTMLInputElement>('.semi-quantity input').element.value).toBe('10')
+    await view.get('.semi-color').trigger('click')
+    expect(picker.props('show')).toBe(true)
+    picker.vm.$emit('select', { id: otherId })
+    await flushPromises()
+    expect(mocks.preview).toHaveBeenLastCalledWith({ schedule_product_id: otherId, plan_category: category }, expect.any(AbortSignal))
+    if (category === 'CUTTING') await choosePieces()
+    expect(document.activeElement).toBe(view.get('.semi-sets input').element)
+    expect((view.get('.semi-quantity input').element as HTMLInputElement).value).toBe('')
+    expect(view.get<HTMLInputElement>('.semi-sets input').element.value).toBe('')
+    await view.get('.semi-quantity input').setValue('8')
+    await view.get('.semi-color').trigger('click')
+    expect(picker.props('actions')!.every(action => action.subname?.includes('已填写'))).toBe(true)
+    picker.vm.$emit('select', { id: planId })
+    await flushPromises()
+    expect(view.get<HTMLInputElement>('.semi-sets input').element.value).toBe('5')
+    expect(view.get<HTMLInputElement>('.semi-quantity input').element.value).toBe('10')
+    if (category === 'CUTTING') expect(view.findAll('.semi-quantity input')).toHaveLength(1)
+    await view.get('.semi-color').trigger('click')
+    picker.vm.$emit('select', { id: otherId })
+    await flushPromises()
+    expect(view.get<HTMLInputElement>('.semi-quantity input').element.value).toBe('8')
+    expect(mocks.preview).toHaveBeenCalledTimes(2)
+    await button(view, '提交入库申请')
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      schedule_product_id: otherId, plan_category: category, lines: [{ bom_line_id: lineId, quantity: '8' }],
+      other_products: [{ schedule_product_id: planId, etag: `"${planId}"`, remark: '',
+        lines: [{ bom_line_id: lineId, quantity: '10' }, ...(category === 'SEWING' ? [{ bom_line_id: secondLineId, quantity: '5' }] : [])] }],
+    }), `"${otherId}"`)
+    expect(mocks.create.mock.calls[0]![0]).not.toHaveProperty('production_task_id')
+  })
+  it.each(['CUTTING', 'SEWING', 'METAL'] as const)('%s 按套数填写保留超额值，回车到第一行，按实物修改后再提交', async category => {
+    mocks.route.query = { schedule_product_id: planId, plan_category: category }
+    const data = fixture(category)
+    data.lines[0]!.usage = '2.0000'
+    mocks.preview.mockResolvedValue(data)
+    const view = await openPage(host)
+    if (category === 'CUTTING') await choosePieces(2)
+    const sets = view.get<HTMLInputElement>('.semi-sets input')
+    const entries = view.findAll<HTMLInputElement>('.semi-quantity input')
+    expect(document.activeElement).toBe(sets.element)
+    await sets.setValue('20')
+    expect(entries.map(field => field.element.value)).toEqual(['40', '20'])
+    expect(view.text()).toContain('本次最多可入 30')
+    await button(view, '提交入库申请')
+    expect(mocks.create).not.toHaveBeenCalled()
+    await sets.trigger('keydown', { key: 'Enter' })
+    expect(document.activeElement).toBe(entries[0]!.element)
+    await entries[0]!.setValue('29')
+    await entries[0]!.trigger('keydown', { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(entries[1]!.element)
+    await button(view, '提交入库申请')
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      lines: [{ bom_line_id: lineId, quantity: '29' }, { bom_line_id: secondLineId, quantity: '20' }],
+    }), '"semi-one"')
+  })
+  it('只有一款有权限时直接带入该颜色', async () => {
+    const rows = plans('CUTTING')
+    mocks.plans.mockResolvedValue({ data: [{ ...rows[0], can_receive_semi: false }, rows[1]] })
+    mocks.preview.mockResolvedValue({ ...fixture('CUTTING'), schedule_product_id: otherId })
+    const view = await openPage(host)
+    expect(view.get('.semi-color').text()).toContain('深灰')
+    expect(view.findComponent(ActionSheet).exists()).toBe(false)
+    await choosePieces(2)
+    expect(document.activeElement).toBe(view.get('.semi-sets input').element)
+    await view.get('.semi-sets input').trigger('keydown', { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(view.get('.semi-quantity input').element)
+    await view.get('.semi-quantity input').trigger('keydown', { key: 'Enter' })
+    expect(document.activeElement).toBe(view.findAll('.semi-quantity input')[1]!.element)
+    expect(view.get('.semi-color').attributes('disabled')).toBeDefined()
+    expect(mocks.preview).toHaveBeenCalledExactlyOnceWith({ schedule_product_id: otherId, plan_category: 'CUTTING' }, expect.any(AbortSignal))
+  })
+  it('有原提交时恢复并锁定对应的颜色，使用原编号核对', async () => {
+    const rows = plans('SEWING')
+    const original = pendingValue()
+    original.payload.plan_category = 'SEWING'
+    delete original.payload.zone_id
+    sessionStorage.setItem(storageKey('SEWING'), JSON.stringify(original))
+    mocks.plans.mockResolvedValue({ data: rows })
+    mocks.preview.mockResolvedValue(fixture('SEWING'))
+    const view = await openPage()
+    expect(view.get('.semi-color').text()).toContain('藏青')
+    expect(view.get('.semi-color').attributes('disabled')).toBeDefined()
+    expect(view.getComponent(ActionSheet).props('show')).toBe(false)
+    await button(view, '核对本次提交')
+    expect(mocks.find).toHaveBeenCalledExactlyOnceWith(original.payload.request_id)
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
+})
+
 describe('手机金工和车缝半成品入库', () => {
+  it('整单尚无报工仍显示管材明细和原因，不显示空的单位用量，不能申请', async () => {
+    mocks.route.query = { production_task_id: planId, plan_category: 'METAL' }
+    const { schedule_product_id, ...data } = fixture()
+    for (const line of data.lines) {
+      line.can_receive = '0'
+      line.usage = ''
+      line.metal_processing!.basis_ready = false
+      line.metal_processing!.blockers = ['尚无有效报工']
+    }
+    mocks.preview.mockResolvedValue({ ...data, ...mocks.route.query })
+    const view = await openPage()
+    expect(view.findAll('.semi-material')).toHaveLength(2)
+    expect(view.text()).toContain('尚无有效报工')
+    expect(view.text()).not.toContain('单位用量')
+    expect(view.findAll('.semi-material input').every(input => input.attributes('disabled') !== undefined)).toBe(true)
+    await button(view, '提交入库申请')
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
+  it('整单金工用任务号申请，网络中断后核对原请求，不串入旧的单款申请', async () => {
+    const source = { production_task_id: planId, plan_category: 'METAL' }
+    mocks.route.query = source
+    const { schedule_product_id, ...data } = fixture()
+    mocks.preview.mockResolvedValue({ ...data, ...source, order_quantity_display: '100 套 / 30 张' })
+    const original = JSON.stringify(pendingValue())
+    sessionStorage.setItem(storageKey(), original)
+    mocks.create.mockRejectedValueOnce(new Error('网络中断'))
+    const view = await prepare()
+    expect(mocks.preview).toHaveBeenCalledWith(source, expect.any(AbortSignal))
+    expect(view.text()).toContain('100 套 / 30 张')
+    await button(view, '提交入库申请')
+    const [payload, etag] = mocks.create.mock.calls[0]!
+    expect(payload).toMatchObject({ ...source, lines: [{ bom_line_id: lineId, quantity: '10' }] })
+    expect(payload).not.toHaveProperty('schedule_product_id')
+    expect(etag).toBe(data.etag)
+    view.unmount(); wrapper = undefined
+    const reopened = await openPage()
+    await button(reopened, '核对本次提交')
+    expect(mocks.find).toHaveBeenCalledWith(payload.request_id)
+    expect(mocks.create).toHaveBeenCalledTimes(1)
+    expect(reopened.text()).toContain('SEMI-TEST')
+    expect(sessionStorage.getItem(storageKey())).toBe(original)
+  })
   it.each(['METAL', 'SEWING'] as const)('%s来源404显示中文和返回入口，不显示无效提交栏', async category => {
     mocks.route.query.plan_category = category
     mocks.preview.mockRejectedValueOnce({ response: { status: 404, data: { error: { message: 'No ProductionScheduleProduct matches the given query.' } } } })
@@ -91,7 +266,7 @@ describe('手机金工和车缝半成品入库', () => {
   it.each(['METAL', 'SEWING'] as const)('%s按真实预览列出全部候选、单位和属性，产品折叠且申请时隐藏仓库和库区', async category => {
     mocks.route.query.plan_category = category; mocks.preview.mockResolvedValue(fixture(category))
     const view = await openPage()
-    expect(mocks.preview).toHaveBeenCalledWith(planId, category, expect.any(AbortSignal))
+    expect(mocks.preview).toHaveBeenCalledWith({ schedule_product_id: planId, plan_category: category }, expect.any(AbortSignal))
     expect(view.findAll('.semi-material')).toHaveLength(2)
     expect(view.get('.semi-product').attributes('open')).toBeUndefined()
     expect(view.find('.semi-warehouse').exists()).toBe(false)
@@ -110,7 +285,10 @@ describe('手机金工和车缝半成品入库', () => {
     }
     mocks.route.query.plan_category = 'CUTTING'; mocks.preview.mockResolvedValue(data)
     const view = await openPage()
-    expect(mocks.preview).toHaveBeenCalledWith(planId, 'CUTTING', expect.any(AbortSignal))
+    expect(mocks.preview).toHaveBeenCalledWith({ schedule_product_id: planId, plan_category: 'CUTTING' }, expect.any(AbortSignal))
+    expect(view.findAll('.semi-material')).toHaveLength(0)
+    await choosePieces()
+    expect(view.findAll('.semi-material')).toHaveLength(1)
     expect(view.text()).toContain('所属部位：床面')
     expect(view.get('.semi-quantity .van-field__button').text()).toBe('片')
     expect(view.find('.semi-warehouse').exists()).toBe(false)

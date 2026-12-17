@@ -2,7 +2,7 @@ from decimal import Decimal, ROUND_HALF_UP, localcontext
 from types import SimpleNamespace
 
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db.models import Case, Count, DecimalField, Exists, F, Max, OuterRef, Prefetch, Q, Sum, Value, Subquery, When
+from django.db.models import Case, CharField, Count, DecimalField, Exists, F, Max, OuterRef, Prefetch, Q, Sum, Value, Subquery, When
 from django.db.models.functions import Cast, Coalesce
 from django.db.models.fields.json import KeyTextTransform
 from .pipe_receipt_basis import ROOT_RECEIPT, root_receipt_line_ids
@@ -74,6 +74,15 @@ def visible_confirmed_material_receipts(request):
         status=MaterialInboundStatus.CONFIRMED,
     )
     return scoped_inventory_records(queryset, request, permission, task_lookup="purchase_order__production_task")
+
+
+def with_receipt_batch_key(queryset):
+    """提交摘要包含请求编号，单色和历史无有效摘要的记录保留原单粒度。"""
+    if queryset.model is FinishedGoodsReceipt:
+        key = When(assembly_source__payload_hash__regex=r'^[0-9a-f]{64}$', then=F('assembly_source__payload_hash'))
+    else:
+        key = When(source_snapshot__batch_size__gt=1, then=F('request_payload_hash'))
+    return queryset.annotate(batch_key=Case(key, default=Cast('pk', CharField()), output_field=CharField()))
 
 
 def scoped_finished_receipts(queryset, request, permission='inventory.view_finishedgoodsreceipt'):
@@ -210,17 +219,28 @@ def locations_with_usage(queryset=None):
     )
 
 
-def finished_goods_inventory_rows(*, keyword="", warehouse_id="", zone_id="", category="", production_task_id="", exclude_sample=False, request=None):
+def finished_goods_stock(*, warehouse_id="", zone_id="", category="", production_task_id="", exclude_sample=False,
+                         request=None, permission="inventory.view_finishedgoodsreceipt"):
     queryset = FinishedGoodsReceipt.objects.filter(
         status=FinishedGoodsReceiptStatus.CONFIRMED,
         remaining_quantity__gt=0,
     )
     if request is not None:
-        queryset = scoped_finished_receipts(queryset, request)
+        queryset = scoped_finished_receipts(queryset, request, permission)
     if exclude_sample:
         queryset = queryset.exclude(source_type="SAMPLE_INVENTORY")
     if production_task_id:
         queryset = queryset.filter(production_task_product__production_task_id=production_task_id)
+    if warehouse_id:
+        queryset = queryset.filter(location__zone__warehouse_id=warehouse_id)
+    if zone_id:
+        queryset = queryset.filter(location__zone_id=zone_id)
+    if category:
+        queryset = queryset.filter(category_snapshot=category)
+    return queryset
+
+
+def _stock_matches(queryset, keyword):
     if keyword:
         queryset = queryset.filter(
             Q(product_number_snapshot__icontains=keyword)
@@ -232,12 +252,11 @@ def finished_goods_inventory_rows(*, keyword="", warehouse_id="", zone_id="", ca
             | Q(actual_color__icontains=keyword)
             | Q(specification_snapshot__icontains=keyword)
         )
-    if warehouse_id:
-        queryset = queryset.filter(location__zone__warehouse_id=warehouse_id)
-    if zone_id:
-        queryset = queryset.filter(location__zone_id=zone_id)
-    if category:
-        queryset = queryset.filter(category_snapshot=category)
+    return queryset
+
+
+def finished_goods_inventory_rows(*, keyword="", **filters):
+    queryset = _stock_matches(finished_goods_stock(**filters), keyword)
     queryset = queryset.annotate(product_selection_key=finished_product_selection_key())
     return (
         queryset.values(
@@ -270,6 +289,51 @@ def finished_goods_inventory_rows(*, keyword="", warehouse_id="", zone_id="", ca
         )
         .order_by("-latest_inbound_time", "product_number_snapshot", "product_name_snapshot")
     )
+
+
+def finished_task_stock_page(*, keyword, offset, limit, **filters):
+    """先限定仓、库区和权限，再按命中任一款的任务分页。无任务关联的原单单独显示。"""
+    rows = finished_goods_stock(**filters).annotate(
+        stock_task=Coalesce('production_task_product__production_task_id', 'pk'))
+    tasks = _stock_matches(rows, keyword).order_by().values('stock_task').annotate(
+        latest=Max('received_at')).order_by('-latest', 'stock_task')
+    count = tasks.count()
+    page = {r['stock_task']: [] for r in tasks[offset:offset + limit]}
+    for row in rows.filter(stock_task__in=page.keys()).select_related(
+        'production_task_product', 'unit', 'location__zone__warehouse'
+    ).order_by('production_task_product__line_number', 'actual_color', 'received_at', 'pk'):
+        page[row.stock_task].append(row)
+    return count, [_task_stock_summary(key, group) for key, group in page.items() if group]
+
+
+def _task_stock_summary(key, rows):
+    first = rows[0]
+    products, totals = {}, {}
+    for row in rows:
+        # 同一款散放在多个库位只显示一次。同色不同产品行、实物快照或单位仍要分开。
+        material = row.material_snapshot or (row.production_task_product.material_snapshot if row.production_task_product_id else '')
+        identity = (row.production_task_product_id, row.product_code_snapshot, row.product_name_snapshot,
+                    row.specification_snapshot, material, row.actual_color, row.unit_id)
+        product = products.setdefault(identity, dict(
+            product_line_id=row.production_task_product_id, product_name=row.product_name_snapshot,
+            product_code=row.product_code_snapshot, specification=row.specification_snapshot,
+            actual_color=row.actual_color, material=material, unit_name=row.unit.unit_name, quantity=0))
+        product['quantity'] += row.remaining_quantity
+        total = totals.setdefault(row.unit_id, dict(unit=row.unit.unit_name, quantity=0))
+        total['quantity'] += row.remaining_quantity
+    fields = {name: '、'.join(dict.fromkeys(getattr(row, name + '_snapshot') or '—' for row in rows))
+              for name in ('product_number', 'product_code', 'item_number', 'category', 'product_name', 'specification')}
+    single = next(iter(totals.values())) if len(totals) == 1 else None
+    return dict(**fields, inventory_key=str(key),
+                production_task_id=first.production_task_product.production_task_id if first.production_task_product_id else None,
+                task_number=first.task_number_snapshot, actual_color=first.actual_color, products=list(products.values()),
+                inventory_quantity=single['quantity'] if single else None, unit_name=single['unit'] if single else '',
+                quantity_totals=list(totals.values()), receipt_ids=[str(r.pk) for r in rows], batch_count=len(rows),
+                warehouse_name='、'.join(dict.fromkeys(r.location.zone.warehouse.warehouse_name for r in rows)),
+                zone_name='、'.join(dict.fromkeys(r.location.zone.zone_name for r in rows)),
+                occupied_box_slots=sum(r.remaining_box_slots for r in rows) if all(
+                    r.remaining_box_slots is not None for r in rows) else None,
+                latest_inbound_time=max(r.received_at for r in rows))
 
 
 def stock_receipt_source_lines(movement_model):
@@ -388,7 +452,20 @@ def accepted_material_inbound_totals(queryset):
     return {row['purchase_order_line_id']: None if row['missing_weight'] else row['total'] for row in rows}
 
 
-def material_received_totals(line_ids=None):
+def material_received_totals(line_ids=None, *, allocations=None):
+    from .direct_receipt_totals import direct_allocations
+    ids = list(line_ids) if line_ids is not None else None
+    totals = recorded_material_totals(ids)
+    if ids is None:
+        ids = PurchaseOrderLine.objects.values_list("pk", flat=True)
+    if allocations is None:
+        allocations = direct_allocations(ids)
+    for line_id, entry in allocations.items():
+        totals[line_id] = totals.get(line_id, Decimal(0)) + entry.received
+    return totals
+
+
+def recorded_material_totals(line_ids=None):
     queryset = MaterialInboundLine.objects.filter(purchase_order_line__isnull=False)
     if line_ids is not None:
         queryset = queryset.filter(purchase_order_line_id__in=line_ids)
@@ -662,7 +739,7 @@ def material_inbound_order_totals(order_ids, *, receipt_lines=None):
     return result
 
 
-def material_receipt_progress(purchase_lines, *, root_ids=None):
+def material_receipt_progress(purchase_lines, *, root_ids=None, allocations=None):
     """按行计算履约比例再等权平均；按根收货时，已退的根数等待补货。"""
     from .pipe_receipt_basis import root_receipt_line_ids
     lines = {line.pk: line for line in purchase_lines}
@@ -670,6 +747,8 @@ def material_receipt_progress(purchase_lines, *, root_ids=None):
         root_ids = root_receipt_line_ids(lines.values())
     ordered = {pk: line.actual_bar_count if pk in root_ids else line.actual_purchase_quantity for pk, line in lines.items()}
     received = {line_id: Decimal("0") for line_id in lines}
+    for line_id, entry in (allocations or {}).items():
+        received[line_id] = entry.received
     rows = MaterialInboundLine.objects.filter(purchase_order_line_id__in=lines).order_by().values(
         "purchase_order_line_id", "measurement_kind", "calculation_snapshot__measurement_kind",
     ).annotate(
@@ -747,5 +826,6 @@ def receipt_batches(queryset=None):
         "supplier",
         "unit",
         "received_by_employee",
+        "submitted_by_employee",
         "confirmed_by_employee",
     )

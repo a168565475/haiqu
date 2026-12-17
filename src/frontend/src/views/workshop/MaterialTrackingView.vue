@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 
 import { fetchMaterialTracking, fetchMaterialTrackingDetail, materialTrackingBomFileUrl } from '@/api/materialTracking'
+import TaskColorSummary from '@/components/common/TaskColorSummary.vue'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import ProtectedAttachmentLink from '@/components/common/ProtectedAttachmentLink.vue'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
@@ -16,6 +17,7 @@ const columns: Record<DetailSection, string> = {
   steel_purchase: '钢管下单日',
   metal_issue: '管材仓库出库日',
   metal_completion: '最近金工合格完成日',
+  metal_report: '最近金工报工日',
   coating_dispatch: '最近交喷塑日',
   coating_factories: '喷塑厂家',
   coating_receipt: '最近喷塑回厂日',
@@ -35,7 +37,7 @@ const columns: Record<DetailSection, string> = {
 }
 
 const groups: { label: string; columns: TableStage[] }[] = [
-  { label: '管材与喷塑', columns: ['steel_purchase', 'metal_issue', 'metal_completion', 'coating_dispatch', 'coating_factories', 'coating_receipt'] },
+  { label: '管材与喷塑', columns: ['steel_purchase', 'metal_issue', 'metal_completion', 'metal_report', 'coating_dispatch', 'coating_factories', 'coating_receipt'] },
   { label: '布料与配件', columns: [
     'fabric_purchase', 'fabric_arrival', 'sewn_receipt', 'plastic_purchase', 'plastic_receipt',
     'hardware_purchase', 'hardware_receipt', 'packaging_purchase', 'packaging_receipt',
@@ -172,8 +174,10 @@ onBeforeUnmount(() => {
           <ElTableColumn label="订单数量" width="110" align="right">
             <template #default="{ row }">{{ row.order_quantity }} {{ row.order_unit }}</template>
           </ElTableColumn>
-          <ElTableColumn label="颜色" width="112" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.color || '—' }}</template>
+          <ElTableColumn label="颜色" width="162">
+            <template #default="{ row }">
+              <TaskColorSummary :products="row.products" :fallback="row.color" quantity-label="订单量" />
+            </template>
           </ElTableColumn>
           <ElTableColumn v-for="group in groups" :key="group.label" :label="group.label">
             <ElTableColumn v-for="stage in group.columns" :key="stage" :label="columns[stage]"
@@ -192,9 +196,23 @@ onBeforeUnmount(() => {
           <ElTableColumn label="资料">
             <ElTableColumn label="BOM 文件" width="145">
               <template #default="{ row }">
-                <template v-if="row.bom">
+                <ElDropdown v-if="row.boms?.length > 1" trigger="click">
+                  <ElButton link type="primary">选择 BOM（{{ row.boms.length }}）</ElButton>
+                  <template #dropdown>
+                    <ElDropdownMenu>
+                      <ElDropdownItem v-for="bom in row.boms" :key="bom.id">
+                        <ProtectedAttachmentLink v-if="bom.file_name"
+                          :src="materialTrackingBomFileUrl(bom.product_id, bom.id)" :filename="bom.file_name" download>
+                          {{ bom.label }} · BOM 源文件
+                        </ProtectedAttachmentLink>
+                        <RouterLink v-else :to="{ name: 'bom-preview', params: { bomId: bom.id } }">{{ bom.label }} · BOM 预览</RouterLink>
+                      </ElDropdownItem>
+                    </ElDropdownMenu>
+                  </template>
+                </ElDropdown>
+                <template v-else-if="row.bom">
                   <ProtectedAttachmentLink v-if="row.bom.file_name"
-                    :src="materialTrackingBomFileUrl(row.id, row.bom.id)" :filename="row.bom.file_name" download>
+                    :src="materialTrackingBomFileUrl(row.bom.product_id || row.id, row.bom.id)" :filename="row.bom.file_name" download>
                     BOM 源文件
                   </ProtectedAttachmentLink>
                   <RouterLink v-else :to="{ name: 'bom-preview', params: { bomId: row.bom.id } }">BOM 预览</RouterLink>
@@ -251,6 +269,9 @@ onBeforeUnmount(() => {
             <template #default="{ row }">{{ row.kind === 'coating_dispatch' ? '交喷塑' : '喷塑回厂' }}</template>
           </ElTableColumn>
           <ElTableColumn label="原单编号" prop="number" min-width="145" show-overflow-tooltip />
+          <ElTableColumn v-if="detailBatches.some(batch => batch.products?.length)" label="产品颜色" min-width="162">
+            <template #default="{ row }"><TaskColorSummary :products="row.products" quantity-label="订单量" /></template>
+          </ElTableColumn>
           <ElTableColumn label="厂家／线号" prop="party" min-width="128" show-overflow-tooltip />
           <ElTableColumn label="材料／工序" prop="material" min-width="140" show-overflow-tooltip />
           <ElTableColumn label="数量" width="110" align="right">

@@ -1,6 +1,17 @@
 from decimal import Decimal
 
 
+DIRECT_ISSUE_PERMISSION = "material_issues.direct_materialissue"
+TASK_CATEGORIES = {
+    "TASK_METAL": "METAL", "TASK_CUTTING": "CUTTING",
+    "TASK_SEWING": "SEWING", "TASK_ASSEMBLY": "ASSEMBLY",
+}
+TASK_LABELS = {"METAL": "金工", "CUTTING": "裁剪", "SEWING": "车缝", "ASSEMBLY": "装配"}
+TASK_ISSUE_NAMES = {scope: "整单管材" if category == "METAL" else f"{TASK_LABELS[category]}整单领料"
+                    for scope, category in TASK_CATEGORIES.items()}
+MIXED_TASK_SCOPES = {"TASK_SEWING", "TASK_ASSEMBLY"}
+
+
 WORKSHOP_MATERIAL_SECTION_CODES = {
     "金工车间": frozenset({"PROFILE", "HARDWARE", "PLASTIC", "SEMI"}),
     "车缝车间": frozenset({"FABRIC", "AUXILIARY", "SEMI"}),
@@ -47,12 +58,11 @@ def semi_plan_category(workshop_name, plan_category=None):
 
 
 def visible_new_issue_requirements(rows, plan_category):
-    raw_section = {"ASSEMBLY": "PROFILE", "CUTTING": "FABRIC"}.get(plan_category)
-    if not raw_section:
+    if plan_category != "ASSEMBLY":
         return rows
     return [
         row for row in rows
-        if row["line_type"] != "RAW" or row["section_code"] != raw_section
+        if row["line_type"] != "RAW" or row["section_code"] != "PROFILE"
         or Decimal(row["max_issue_quantity"]) > 0
     ]
 

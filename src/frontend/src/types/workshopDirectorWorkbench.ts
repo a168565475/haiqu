@@ -1,6 +1,6 @@
 export type DirectorWorkshop = 'METAL' | 'SEWING' | 'ASSEMBLY'
 export type DirectorPeriod = 'month' | 'quarter' | 'year'
-export type DirectorCategory = 'working' | 'late' | 'today' | 'planned' | 'day' | 'week'
+export type DirectorCategory = 'working' | 'late' | 'today' | 'planned' | 'completed' | 'day' | 'week'
 
 export interface DirectorQuantity {
   target: string | null
@@ -23,6 +23,8 @@ export interface DirectorJob {
   days_remaining: number
   latest_date: string | null
   latest_operation: string
+  order_quantities: { quantity: string; unit: string }[]
+  progress_percent: number | null
   quantity: DirectorQuantity
 }
 
@@ -30,7 +32,7 @@ export interface DirectorOverview {
   as_of: string
   workshop: DirectorWorkshop
   workshops: DirectorWorkshop[]
-  counts: Record<'working' | 'late' | 'today' | 'planned', number | null>
+  counts: Record<'working' | 'late' | 'today' | 'planned' | 'completed', number | null>
   upcoming: { date: string; count: number }[]
   jobs: DirectorJob[]
 }

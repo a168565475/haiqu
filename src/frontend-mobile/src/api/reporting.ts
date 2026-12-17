@@ -1,5 +1,5 @@
 import { apiClient } from '@/utils/request'
-import type { CreateReportPayload, ReportPage, ReportingContext, ReportingRecordScope, ReportingScheme, ReportingScope, WorkReport } from '@/types/reporting'
+import type { CreateReportPayload, ReportPage, ReportingContext, ReportingScheme, ReportingScope, TaskReportFilter, WorkReport } from '@/types/reporting'
 
 const base = '/api/v1/workshop-reporting/'
 
@@ -14,6 +14,17 @@ export async function fetchReportingContext(scheduleProductId: string, signal?: 
   return response.data.data
 }
 
+function matchesReportProduct(scheme: ReportingScheme, scope: ReportingScope, productLineId: string) {
+  // 整单工价返回主排产产品，从其他颜色进入时也要确认它属于同一组。
+  if (scope.plan_category !== 'METAL' && scheme.task_member_ids?.length) {
+    const members = scheme.task_member_ids
+    if (!Array.isArray(members) || !scheme.schedule_product_id || !members.includes(scheme.schedule_product_id)
+      || !members.includes(scope.schedule_product_id) || scheme.scope_craft?.plan_category !== scope.plan_category) return false
+    if (scope.schedule_product_id !== scheme.schedule_product_id) return Boolean(scheme.product_line_id)
+  }
+  return scheme.product_line_id === productLineId
+}
+
 export async function fetchReportingScheme(scope: ReportingScope, productLineId: string, productionDate: string, signal?: AbortSignal): Promise<ReportingScheme> {
   const response = await apiClient.get<{ data: ReportingScheme }>(`${base}work-reports/price-context/`, {
     params: {
@@ -23,7 +34,7 @@ export async function fetchReportingScheme(scope: ReportingScope, productLineId:
   })
   const scheme = response.data.data
   if (!scheme || !Array.isArray(scheme.lines) || scheme.status !== 'APPROVED'
-    || scheme.product_line_id !== productLineId || scheme.workshop?.id !== scope.workshop_id
+    || !matchesReportProduct(scheme, scope, productLineId) || scheme.workshop?.id !== scope.workshop_id
     || scheme.scope_craft?.id !== scope.craft_id || !Number.isInteger(scheme.revision) || scheme.revision < 1) {
     throw new Error('适用工价信息不完整或已经变化，请刷新核对。')
   }
@@ -36,9 +47,9 @@ export async function createWorkReport(payload: CreateReportPayload): Promise<Wo
   return response.data.data
 }
 
-export async function fetchWorkReports(scope: ReportingRecordScope, page: number, signal?: AbortSignal): Promise<ReportPage> {
+export async function fetchWorkReports(scope: TaskReportFilter, page: number, signal?: AbortSignal): Promise<ReportPage> {
   const response = await apiClient.get<ReportPage>(`${base}work-reports/`, {
-    params: { schedule_product_id: scope.schedule_product_id, workshop_id: scope.workshop_id, plan_category: scope.plan_category, ...(scope.craft_id ? { craft_id: scope.craft_id } : {}), page, page_size: 20 }, signal,
+    params: { production_task_id: scope.production_task_id, workshop_id: scope.workshop_id, plan_category: scope.plan_category, ...(scope.craft_id ? { craft_id: scope.craft_id } : {}), page, page_size: 20 }, signal,
   })
   const result = response.data
   if (!Array.isArray(result.data) || !result.data.every(report => report.id && Array.isArray(report.lines))

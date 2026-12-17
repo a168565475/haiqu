@@ -12,7 +12,7 @@ from apps.core.numbering import next_business_number
 from apps.inventory.pipe_receipt_basis import is_root_receipt
 
 from .models import PurchaseOrder, PurchaseOrderStatus, PurchaseReturn, PurchaseReturnLine, PurchaseReturnStatus
-from .selectors import purchase_orders_with_context
+from .selectors import purchase_direct_allocations, purchase_orders_with_context
 
 
 def _inbound_quantity(line, field):
@@ -28,13 +28,37 @@ def _inbound_quantity(line, field):
     return getattr(line, field + '_quantity')
 
 
-def purchase_completion_summary(order):
+def _record_return(receipt, return_orders):
+    """核对质检退货和原退货单，按退货单号去重。"""
+    quantity = _inbound_quantity(receipt, 'return')
+    if quantity <= 0:
+        return True
+    try:
+        line = receipt.purchase_return_line
+    except PurchaseReturnLine.DoesNotExist:
+        return False
+    record = line.return_order
+    return_orders[line.return_order_id] = record.status
+    return (line.quantity == quantity and record.inbound_id == receipt.inbound_id
+            and record.purchase_order_id == receipt.inbound.purchase_order_id)
+
+
+def direct_returns_complete(credit):
+    returns = {}
+    return (all(_record_return(receipt, returns) for receipt in credit.confirmed_lines)
+            and all(status == PurchaseReturnStatus.COMPLETED for status in returns.values()))
+
+
+def purchase_completion_summary(order, *, allocations=None):
     # 采购完成核对已发起的到货流程；未到货数量允许由采购人员手动关闭。
     from apps.inventory.models import MaterialInboundStatus
 
     from apps.inventory.workflow import purchase_inbound_workflow_status
 
     lines = list(order.lines.all())
+    if allocations is None:
+        allocations = purchase_direct_allocations([order])
+    has_direct = False
     has_inbound = False
     pending_quality = False
     received_quantity = Decimal("0")
@@ -44,6 +68,17 @@ def purchase_completion_summary(order):
     for line in lines:
         line_received_quantity = Decimal("0")
         ordered = line.actual_purchase_quantity
+        credit = allocations.get(line.pk) if allocations else None
+        if credit:
+            has_inbound = has_direct = True
+            pending_quality |= bool(credit.pending_batches)
+            if credit.by_roots:
+                ordered = line.actual_bar_count
+            # 分配量只含待检和已合格部分；退货仅核对流程，不再扣一次数量。
+            received_quantity += credit.received
+            line_received_quantity += credit.received
+            for receipt in credit.confirmed_lines:
+                missing_return |= not _record_return(receipt, return_orders)
         for inbound_line in line.material_inbound_lines.all():
             if is_root_receipt(inbound_line):
                 ordered = line.actual_bar_count
@@ -56,16 +91,7 @@ def purchase_completion_summary(order):
                 continue
             accepted_value = _inbound_quantity(inbound_line, 'accepted')
             line_received_quantity += Decimal(accepted_value or 0)
-            return_value = _inbound_quantity(inbound_line, 'return')
-            if return_value > 0:
-                try:
-                    return_line = inbound_line.purchase_return_line
-                except PurchaseReturnLine.DoesNotExist:
-                    missing_return = True
-                else:
-                    if return_line.quantity != return_value:
-                        missing_return = True
-                    return_orders[return_line.return_order_id] = return_line.return_order.status
+            missing_return |= not _record_return(inbound_line, return_orders)
         if ordered is not None and ordered > line_received_quantity:
             remaining_line_count += 1
     return_statuses = set(return_orders.values())
@@ -113,7 +139,7 @@ def purchase_completion_summary(order):
     from apps.inventory.purchase_receiving_sections import can_start_receiving
     inbound_status, inbound_status_display = purchase_inbound_workflow_status(
         order_status=order.status,
-        can_receive_submitted=can_start_receiving(order),
+        can_receive_submitted=has_direct or can_start_receiving(order),
         has_lines=any(line.actual_purchase_quantity is not None for line in lines),
         has_remaining_lines=remaining_line_count > 0,
         pending_quality_count=int(pending_quality),

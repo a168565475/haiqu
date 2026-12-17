@@ -36,14 +36,23 @@ def assembly_plans(task_id, workshop_id):
             Prefetch("product_line__boms", queryset=latest_bom, to_attr="latest_option_boms")).distinct().order_by("line_number", "id")
 
 
+def tube_specification(snapshot):
+    material = " ".join(filter(None, (snapshot["material"], snapshot["hardness"])))
+    return (f"{material} · {snapshot['tube_shape']} {snapshot['tube_diameter']} × "
+            f"{snapshot['tube_thickness']} · {snapshot['cutting_length_mm']} mm")
+
+
 def product_tubes(plan):
-    rows, blockers = public_semi_requirement_rows(plan.schedule.production_task_id, plan.product_line_id, plan_category="ASSEMBLY")
+    rows, blockers = public_semi_requirement_rows(plan.schedule.production_task_id, plan.product_line_id,
+        plan_category="ASSEMBLY", include_unstocked_powder=True)
     tubes = []
     for row in rows:
         identity = row["conversion_snapshot"]["public_identity"]["identity_snapshot"]
         if identity["semi_kind"] == "PIPE" and identity["completed_craft"]["code"] == "POWDER_COATING":
-            tubes.append({key: row[key] for key in ("requirement_id", "stock_item_id", "material_name", "specification",
-                "color", "quantity_per_set", "max_issue_quantity", "order_remaining")})
+            tube = {key: row[key] for key in ("requirement_id", "stock_item_id", "material_name",
+                "color", "quantity_per_set", "max_issue_quantity", "order_remaining")}
+            tube["specification"] = tube_specification(identity)
+            tubes.append(tube)
     product = plan.product_line
     return {"schedule_product_id": str(plan.pk), "product_line_id": str(product.pk),
             "label": " · ".join(filter(None, [product.product_number_snapshot, product.product_name_snapshot,
@@ -63,11 +72,14 @@ class MemberRequest:
 
 def check_root(issue):
     if issue.assembly_root_id:
-        raise MaterialIssueConflict("请从装配合并领料单统一办理。")
+        raise MaterialIssueConflict("请从合并领料单统一办理。")
 
 
 def apply_action(issue, action, *, request, **kwargs):
+    from . import metal_task
     check_root(issue)
+    if metal_task.is_raw_task(issue):
+        return metal_task.apply_action(issue, action, request=request, **kwargs)
     if not issue.assembly_batch:
         return action(issue_id=issue.pk, actor_employee=request.employee, request=request, **kwargs)
     return _batch_action(issue.pk, action, request, kwargs)
@@ -87,7 +99,10 @@ def _batch_action(root_id, action, request, kwargs):
 
 
 def batch_preview(issue):
+    from . import metal_task
     check_root(issue)
+    if metal_task.is_raw_task(issue):
+        return metal_task.preview(issue)
     result = preview_issue(issue)
     if issue.assembly_batch:
         for child in issue.assembly_members.all():
@@ -137,7 +152,8 @@ def create_batch(data, request):
                 raise ValidationError(f"{option['label']} 的 {row['material_name']} 按本次套数不能换算为整支。")
             totals[key] += int(qty)
             if totals[key] > Decimal(row["max_issue_quantity"]):
-                raise ValidationError(f"{row['material_name']} 合计申请超过公共库存可用的 {row['max_issue_quantity']} 支。")
+                raise ValidationError(f"{row['material_name']}（{row['color']}）合计申请 {totals[key]} 支，"
+                                      f"库存仅可领 {int(Decimal(row['max_issue_quantity']))} 支。")
             used.add(key)
             lines.append({"requirement_id": UUID(row["requirement_id"]), "requested_quantity": qty})
         if not lines:

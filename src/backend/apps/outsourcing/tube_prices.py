@@ -77,3 +77,22 @@ def planned_amount(lines):
     if not lines or any(amount is None for amount in amounts):
         return None
     return _format(sum(amounts, Decimal(0)), MONEY_QUANTUM)
+
+
+def internal_part_amount(part):
+    price = part.get('unit_price')
+    return _format(Decimal(part['quantity']) * Decimal(price), MONEY_QUANTUM) if price is not None else None
+
+
+def part_plan_figures(quantity_totals, external_amount, internal_parts):
+    # 本厂部位计入计划和 BOM；委外收发进度与应付仍按外厂明细计算。
+    bom = {row['unit']: Decimal(row['bom_quantity']) for row in quantity_totals}
+    amounts = [external_amount] if quantity_totals else []
+    for part in internal_parts:
+        unit = part['unit']
+        bom[unit] = bom.get(unit, 0) + Decimal(part['quantity'])
+        amounts.append(internal_part_amount(part))
+    total = sum(Decimal(amount) for amount in amounts) if amounts and None not in amounts else None
+    return {'planned_amount': _format(total, MONEY_QUANTUM),
+            'bom_quantities': [{'unit': unit, 'quantity': str(quantity)} for unit, quantity in sorted(bom.items())],
+            'dispatch_required': bool(quantity_totals) or not internal_parts}

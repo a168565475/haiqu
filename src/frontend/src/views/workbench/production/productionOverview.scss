@@ -53,9 +53,11 @@
   .is-overview .po-task-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small { display: block; font-size: 12px; color: var(--po-muted); margin-top: 3px; }
   .po-number small, .po-products small { display: inline; color: inherit; }
-  .po-task-quantity { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--po-muted); font-size: 12px; margin-top: 8px; }
-  .is-overview .po-task-quantity { max-height: 36px; overflow: hidden; }
-  .po-progress-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+  .po-task-quantity { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; color: var(--po-muted); font-size: 12px; margin-top: 8px; }
+  .po-task-quantity :deep(.product-list-summary) { width: auto; max-width: 65%; }
+  .is-overview .po-task-quantity :deep(.product-list-summary) { position: relative; z-index: 3; cursor: pointer; }
+  .is-overview .po-task-quantity { max-height: 44px; overflow: hidden; }
+  .po-progress-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 10px; margin-top: 18px; }
   .po-progress-grid :deep(.pd-progress) { display: grid; grid-template-columns: 1fr; gap: 5px; font-size: 12px; }
   .po-progress-grid :deep(.pd-progress__track) { grid-row: 3; height: 6px; }
   .po-progress-grid :deep(.pd-progress__value) { text-align: left; font-size: 16px; color: var(--erp-color-text-primary); }

@@ -41,6 +41,7 @@ let nextKey = 0
 let readRequest: AbortController | undefined
 
 const bom = computed(() => options.value?.bom_options ?? null)
+const product = computed(() => options.value?.target ?? props.target)
 const isCutting = computed(() => options.value?.plan_category === 'CUTTING')
 const showOperationRows = computed(() => Boolean(options.value?.requires_product_name))
 const productNames = computed(() => [...new Set(
@@ -218,16 +219,30 @@ function groupIds(row: WageRow) {
   return row.bom_line_ids ?? (row.bom_line_id ? [row.bom_line_id] : [])
 }
 
+const cuttingChoices = computed(() => new Map(bom.value?.map(item => [item.id, item.cutting_choice])))
+function selectedChoices(row: WageRow) {
+  return [...new Set(groupIds(row).map(id => cuttingChoices.value.get(id)?.ids[0] ?? id))]
+}
+
 function groupChoices(row: WageRow) {
   return [
-    ...partChoices.value,
+    ...(bom.value ?? []).filter(item => !item.cutting_choice || item.cutting_choice.ids[0] === item.id)
+      .map(item => ({
+        value: item.id,
+        label: (item.cutting_choice?.label || item.name) + (item.problem ? '（资料待补）' : ''),
+      })),
     ...(row.savedCuttingComponents || []).filter(component => !bom.value?.some(item => item.identity === component.component_identity))
       .map(component => ({ value: component.component_identity, label: component.name })),
   ]
 }
 
 function changeCuttingGroup(row: WageRow, ids: string[]) {
-  row.bom_line_ids = ids
+  const previous = new Set(groupIds(row))
+  row.bom_line_ids = ids.flatMap(id => {
+    const group = cuttingChoices.value.get(id)?.ids ?? [id]
+    const kept = group.filter(source => previous.has(source))
+    return kept.length ? kept : group
+  })
   row.bom_line_id = ''
   row.counting_mode = 'GROUP'
   row.work_item_id = undefined
@@ -246,16 +261,26 @@ function rowTitle(row: WageRow) {
 }
 
 function requiredQuantity(row: WageRow) {
-  const quantity = row.counting_mode === 'GROUP'
-    ? groupIds(row).length ? options.value?.order_quantity : undefined
-    : bom.value ? partFor(row)?.required_quantity : options.value?.order_quantity
+  if (row.counting_mode === 'GROUP') {
+    const ids = groupIds(row)
+    if (!ids.length) return undefined
+    const quantities: Record<string, number> = {}
+    for (const id of ids) {
+      const part = bom.value?.find(item => item.id === id)
+      if (!part || part.required_quantity === null || (options.value?.task_member_ids?.length && !part.task_quantities)) return undefined
+      Object.assign(quantities, part.task_quantities)
+    }
+    const orders = Object.values(quantities)
+    if (orders.length) return String(orders.reduce((sum, n) => sum + n, 0))
+  }
+  const quantity = row.counting_mode === 'GROUP' || !bom.value ? options.value?.order_quantity : partFor(row)?.required_quantity
   return quantity?.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
 }
 
 function rowProblem(row: WageRow, part: WageBomOption | undefined = partFor(row), operation: WageOperation | undefined = operationFor(row)) {
   if (row.counting_mode === 'GROUP') {
     if (!groupIds(row).length) return '请选择这道工序的裁片'
-    if (groupIds(row).some(id => !bom.value?.some(item => item.id === id && item.required_quantity !== null))) {
+    if (!requiredQuantity(row)) {
       return '请选择当前 BOM 中资料齐全的裁片'
     }
   } else if (bom.value && !part) return isChange.value ? '原部位在当前产品资料中找不到，请联系负责人核对' : '请选择要做的部位'
@@ -322,7 +347,9 @@ function collectInput(): WageSchemeInput | null {
       production_description: row.production_description.trim(), note: row.note.trim(),
     })
   }
+  const members = saved.value ? saved.value.data.task_member_ids : form.task_member_ids
   return {
+    ...(members ? { task_scope: true, task_member_ids: members } : {}),
     schedule_product_id: target.schedule_product_id, product_line_id: target.product_line_id,
     workshop_id: target.workshop_id, craft_ids: [target.craft_id],
     ...(form.requires_product_name ? { operation_product_name: productName.value } : {}),
@@ -396,9 +423,9 @@ onBeforeRouteLeave(allowLeave)
     <template #header-action><button type="button" class="action-link wage-back" :disabled="saving" @click="back">返回</button></template>
     <div class="wage-editor">
       <section class="section-card wage-summary">
-        <h2>{{ target.product_name }}</h2>
-        <p v-if="target.product_number || target.product_specification || target.product_color" class="muted">
-          {{ [target.product_number, target.product_specification, target.product_color].filter(Boolean).join(' · ') }}
+        <h2>{{ product.product_name }}</h2>
+        <p v-if="product.product_number || product.product_specification || product.product_color" class="muted">
+          {{ [product.product_number, product.product_specification, product.product_color].filter(Boolean).join(' · ') }}
         </p>
         <p>{{ target.workshop_name }} · {{ target.craft_name }}</p>
       </section>
@@ -432,13 +459,13 @@ onBeforeRouteLeave(allowLeave)
           <span>工价方案</span><strong>{{ productName }}</strong>
         </div>
         <div v-if="!options.requires_product_name || productName" class="wage-lines">
-          <article v-for="(row, index) in rows" :id="`wage-row-${row.key}`" :key="row.key" class="wage-line">
+          <article v-for="(row, index) in rows" :id="`wage-row-${row.key}`" :key="row.key" class="wage-line" :data-operation="operationFor(row)?.name">
             <div v-if="showOperationRows || editingRowKey === row.key" class="section-card wage-line-edit" @input="rowError = undefined">
               <div class="wage-line-heading">
                 <h3>{{ showOperationRows ? rowTitle(row) : `填写第 ${index + 1} 道工序` }}</h3>
                 <button v-if="showOperationRows || rows.length > 1 || saved" type="button" class="action-link" :disabled="locked" @click="removeRow(row.key)">移除</button>
               </div>
-              <WageOptionPicker v-if="isCutting" class="wage-line-choice" label="裁片" :selected-values="groupIds(row)"
+              <WageOptionPicker v-if="isCutting" class="wage-line-choice" label="裁片" :selected-values="selectedChoices(row)"
                 :choices="groupChoices(row)" :disabled="locked" @update:selected-values="changeCuttingGroup(row, $event)" />
               <WageOptionPicker v-else-if="bom && (bom.length !== 1 || !row.bom_line_id)" class="wage-line-choice"
                 label="部位" :model-value="row.bom_line_id" :choices="partChoices" :disabled="locked"

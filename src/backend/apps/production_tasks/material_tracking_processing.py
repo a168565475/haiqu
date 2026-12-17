@@ -2,6 +2,9 @@
 from django.db.models import F
 from django.utils import timezone
 
+from apps.access_control.module_policy import has_permission
+from apps.workshop_reporting.models import WorkReportLine
+from apps.workshop_reporting.selectors import accessible_work_reports, work_reports_in_plan_category
 from apps.inventory.internal_receipt_models import InternalReceiptStatus, InternalSemiFinishedReceiptLine
 from apps.material_issues.models import (
     MaterialIssueLine, MaterialIssueStatus, MetalProcessingCompletion, MetalProcessingExternalGoodReturn,
@@ -137,8 +140,24 @@ def legacy_external_batches(ids, batches):
                   note="不良隔离" if quality == "DEFECTIVE" else "")
 
 
-def processing_batches(ids, batches):
+def metal_report_batches(request, ids, batches):
+    permission = "workshop_reporting.view_workreport"
+    if not has_permission(request, permission):
+        return
+    reports = work_reports_in_plan_category(accessible_work_reports(request, permission=permission), "METAL")
+    lines = WorkReportLine.objects.filter(report__in=reports, report__product_line_id__in=ids,
+        report__product_line_id=F("report__schedule_product__product_line_id"))
+    for product, day, number, material, operation, quantity, unit in lines.values_list(
+        "report__product_line_id", "report__production_date", "report__report_number",
+        "display_name_snapshot", "operation_name_snapshot", "quantity", "unit_name_snapshot",
+    ):
+        add_batch(batches[product], "metal_report", day, number,
+                  material=material, quantity=quantity, unit=unit or "支", note=operation)
+
+
+def processing_batches(request, ids, batches):
     metal_batches(ids, batches)
+    metal_report_batches(request, ids, batches)
     external_batches(ids, batches)
     legacy_external_batches(ids, batches)
 

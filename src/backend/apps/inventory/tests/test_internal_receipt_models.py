@@ -19,7 +19,8 @@ class InternalReceiptPermissionTests(TestCase):
         codes=set(Permission.objects.filter(content_type__app_label='inventory',
                                             content_type__model='internalsemifinishedreceipt').values_list('codename',flat=True))
         self.assertEqual(codes,{'add_internalsemifinishedreceipt','view_internalsemifinishedreceipt',
-                              'confirm_internalsemifinishedreceipt','delete_internalsemifinishedreceipt'})
+                              'confirm_internalsemifinishedreceipt','delete_internalsemifinishedreceipt',
+                              'direct_internalsemifinishedreceipt'})
         self.assertFalse(Permission.objects.filter(content_type__app_label='inventory',content_type__model='internalsemifinishedreceiptline').exists())
 
 

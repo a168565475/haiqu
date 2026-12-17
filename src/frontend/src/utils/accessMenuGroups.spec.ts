@@ -43,6 +43,7 @@ describe('权限编辑器跟随侧栏菜单', () => {
     const materialIssueCodes = [
       'material_issues.add_materialissue',
       'material_issues.change_materialissue',
+      'material_issues.direct_materialissue',
       'material_issues.review_materialissue',
       'material_issues.submit_materialissue',
       'material_issues.view_materialissue',

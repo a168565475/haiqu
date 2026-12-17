@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
@@ -32,9 +32,25 @@ const metalOperationPickerVisible = ref(false)
 const selectedMetalOperationKeys = ref(new Set<string>())
 const scheduleProduct = computed(() => {
   const selected = context.value?.schedule_product
-  if (selected?.id === form.scheduleProductId) return selected
+  if (context.value?.task_member_ids || selected?.id === form.scheduleProductId) return selected || null
   return context.value?.schedule_products.find(item => item.id === form.scheduleProductId) || null
 })
+const groupId = ref<string>()
+const taskOptions = computed(() => {
+  const products = context.value?.schedule_products || []
+  if (isChange.value) return products
+  const byTask = new Map<string, typeof products[number]>()
+  for (const product of products) {
+    if (!byTask.has(product.production_task_id) || product.id === form.scheduleProductId) byTask.set(product.production_task_id, product)
+  }
+  const selected = context.value?.schedule_product
+  if (selected && !byTask.has(selected.production_task_id)) byTask.set(selected.production_task_id, selected)
+  return [...byTask.values()]
+})
+function readContext(productId?: string) {
+  if (!productId || (isChange.value && !groupId.value)) return fetchReportingContext(productId)
+  return fetchReportingContext(productId, 'wage_scheme', { craft_id: form.craftIds[0], group_id: groupId.value })
+}
 const craftOptions = computed(() => context.value?.crafts.filter(item => item.workshop_id === form.workshopId) || [])
 const selectedCraftId = computed({
   get: () => form.craftIds[0] || '',
@@ -127,13 +143,18 @@ function openOperationManager() {
   if (!form.workshopId || !selectedCraftId.value) return ElMessage.warning('请先选择车间和工艺。')
   operationManagerVisible.value = true
 }
+function openNewWagePicker() {
+  if (isChange.value || !scheduleProduct.value || !selectedCraft.value) return
+  if (isMetalWorkshop.value) openMetalOperationPicker()
+  else if (auth.user?.is_superuser || auth.hasPermission('workshop_config.view_operation')) openOperationManager()
+}
 function selectOperationScheme(name: string) {
   form.operationProductName = name
   operationManagerVisible.value = false
 }
 async function refreshOperationsAfterSave(closeManager = true) {
   try {
-    context.value = await fetchReportingContext(form.scheduleProductId || undefined)
+    context.value = await readContext(form.scheduleProductId || undefined)
     if (closeManager) operationManagerVisible.value = false
   } catch (error) {
     ElMessage.error(errorText(error))
@@ -146,34 +167,52 @@ function bomChanged(line: WageSchemeLineInput) {
 function bomLineId(componentIdentity: string | null | undefined) {
   return (context.value?.bom_items || []).find(item => item.component_identity === componentIdentity)?.id || null
 }
+const cuttingChoices = computed(() => new Map(bomItemsForCraft.value.map(item => [item.id, item.cutting_choice])))
 function cuttingIds(line: FormLine) {
-  return line.bom_line_ids ?? (line.bom_line_id ? [line.bom_line_id] : [])
+  const ids = line.bom_line_ids ?? (line.bom_line_id ? [line.bom_line_id] : [])
+  return [...new Set(ids.map(id => cuttingChoices.value.get(id)?.ids[0] ?? id))]
 }
 function cuttingOptions(line: FormLine) {
   return [
-    ...bomItemsForCraft.value.map(item => ({ id: item.id, label: item.label })),
+    ...bomItemsForCraft.value.filter(item => !item.cutting_choice || item.cutting_choice.ids[0] === item.id)
+      .map(item => ({ id: item.id, label: item.cutting_choice?.label || item.display_label || item.label })),
     ...(line.savedCuttingComponents || []).filter(item => !bomLineId(item.component_identity))
       .map(item => ({ id: item.component_identity, label: item.name })),
   ]
 }
 function cuttingChanged(line: FormLine, ids: string[]) {
+  const previous = new Set(line.bom_line_ids ?? (line.bom_line_id ? [line.bom_line_id] : []))
   line.bom_line_id = null
-  line.bom_line_ids = ids
+  line.bom_line_ids = ids.flatMap(id => {
+    const group = cuttingChoices.value.get(id)?.ids ?? [id]
+    // 修改旧工价时，保留原先只选了部分款色的范围，重新勾选才带入全部。
+    const kept = group.filter(source => previous.has(source))
+    return kept.length ? kept : group
+  })
   line.counting_mode = 'GROUP'
   line.work_item_id = undefined
   line.display_name = ''
 }
 function requiredQuantity(line: WageSchemeLineInput) {
-  const orderQuantity = Number(scheduleProduct.value?.order_quantity)
+  let orderQuantity = Number(context.value?.task_quantity ?? scheduleProduct.value?.order_quantity)
   if (!Number.isFinite(orderQuantity)) return null
   if (!usesBomName.value) return orderQuantity
   if (line.counting_mode === 'GROUP') {
-    return line.bom_line_ids?.length && line.bom_line_ids.every(id => bomItemsForCraft.value.some(
-      item => item.id === id && item.parts_per_product && item.pieces_per_part && item.unit,
-    )) ? orderQuantity : null
+    if (!line.bom_line_ids?.length) return null
+    // 同一排产产品可能同时用到共用裁片和专用裁片，按套只计一次订单量。
+    const quantities: Record<string, number> = {}
+    for (const id of line.bom_line_ids) {
+      const part = bomItemsForCraft.value.find(item => item.id === id)
+      if (!part || (part.parts_per_product ?? 0) <= 0 || (part.pieces_per_part ?? 0) <= 0 || !part.unit?.trim()) return null
+      if (context.value?.task_member_ids?.length && !part.task_quantities) return null
+      Object.assign(quantities, part.task_quantities)
+    }
+    const orders = Object.values(quantities)
+    return orders.length ? orders.reduce((total, n) => total + n, 0) : orderQuantity
   }
   const option = bomItemsForCraft.value.find(item => item.id === line.bom_line_id)
   if (!option) return null
+  if (option.task_quantities) orderQuantity = Object.values(option.task_quantities).reduce((total, n) => total + n, 0)
   if (selectedPlanCategory.value === 'METAL') return option.pieces_per_product ? orderQuantity * option.pieces_per_product : null
   if (selectedPlanCategory.value === 'CUTTING') {
     if (!option.parts_per_product || !option.pieces_per_part) return null
@@ -258,7 +297,7 @@ watch(() => form.scheduleProductId, async (value, previous) => {
   const current = ++contextRequestSequence
   loading.value = true
   try {
-    const nextContext = await fetchReportingContext(value || undefined)
+    const nextContext = await readContext(value || undefined)
     if (current === contextRequestSequence) context.value = nextContext
   } catch (error) {
     if (current === contextRequestSequence) { context.value = null; ElMessage.error(errorText(error)) }
@@ -272,19 +311,28 @@ watch(() => form.workshopId, (value, previous) => {
 watch(craftOptions, (options) => {
   if (!form.craftIds.length && options.length === 1) form.craftIds = [options[0]!.id]
 }, { immediate: true })
-watch(selectedCraftId, () => { metalOperationPickerVisible.value = false })
+watch(selectedCraftId, async (craft, previous) => {
+  metalOperationPickerVisible.value = false
+  operationManagerVisible.value = false
+  if (!craft || craft === previous || !form.scheduleProductId || isChange.value || hydrating.value) return
+  const current = ++contextRequestSequence
+  try {
+    const next = await readContext(form.scheduleProductId)
+    if (current !== contextRequestSequence || craft !== selectedCraftId.value) return
+    context.value = next
+    openNewWagePicker()
+  } catch (error) {
+    if (current === contextRequestSequence) { context.value = null; ElMessage.error(errorText(error)) }
+  }
+})
 watch(() => [...form.craftIds], (craftIds, previous) => {
   const currentCraft = (context.value?.crafts || []).find(item => item.id === craftIds[0])
-  const previousCraft = (context.value?.crafts || []).find(item => item.id === previous[0])
   const isCurrentMetal = isMetalCraft(currentCraft)
   if (isCurrentMetal && currentCraft) form.operationProductName = currentCraft.name
-  else if (isMetalCraft(previousCraft)) form.operationProductName = ''
   if (loading.value || !previous.length) return
+  // 同名方案在不同工艺下有各自的工序，切换后必须重新选用。
+  if (!isCurrentMetal && craftIds[0] !== previous[0]) form.operationProductName = ''
   const allowed = new Set(craftIds)
-  if (!isCurrentMetal) {
-    const validProductNames = new Set((context.value?.operations || []).filter(item => allowed.has(item.craft_id)).map(item => item.product_name))
-    if (form.operationProductName && !validProductNames.has(form.operationProductName)) form.operationProductName = ''
-  }
   const removedCount = form.lines.filter(line => !allowed.has(line.craft_id)).length
   if (removedCount) {
     form.lines = form.lines.filter(line => allowed.has(line.craft_id))
@@ -306,12 +354,13 @@ async function load() {
       const result = await fetchWageScheme(String(route.params.schemeId)); etag.value = result.etag
       const scheme = result.data
       loadedScheme = scheme
+      groupId.value = scheme.task_member_ids?.length ? scheme.id : undefined
       sourceStatus.value = scheme.status
       form.scheduleProductId = scheme.schedule_product_id || ''; form.workshopId = scheme.workshop.id
       form.craftIds = scheme.crafts.map(item => item.id); form.operationProductName = scheme.operation_product_name; form.remark = scheme.remark
       form.lines = scheme.lines.map(item => ({ work_item_id: item.work_item_id, bom_line_id: null, craft_id: item.craft_id, operation_id: item.operation_id, display_name: item.display_name, counting_mode: item.counting_mode, production_description: item.production_description, previous_price: scheme.status === 'APPROVED' ? item.declared_price : item.previous_price, revised_price: scheme.status === 'APPROVED' ? null : item.revised_price, declared_price: item.declared_price, status: item.status, note: item.note, savedCuttingComponents: item.cutting_components }))
     }
-    const nextContext = await fetchReportingContext(form.scheduleProductId || undefined)
+    const nextContext = await readContext(form.scheduleProductId || undefined)
     if (current === contextRequestSequence) {
       context.value = nextContext
       if (loadedScheme) {
@@ -320,8 +369,18 @@ async function load() {
             line.bom_line_ids = line.savedCuttingComponents.map(item => bomLineId(item.component_identity) || item.component_identity)
           } else {
             line.bom_line_id = bomLineId(loadedScheme?.lines[index]?.bom_component_identity)
+            if (isSewingCraft.value && line.bom_line_id) bomChanged(line)
           }
         })
+      } else if (scheduleProduct.value) {
+        // 等唯一工艺自动选中，按该工艺的整单范围打开选择窗口。
+        await nextTick()
+        if (context.value?.task_member_ids && !route.query.craft_id && form.craftIds[0]) {
+          const scoped = await readContext(form.scheduleProductId)
+          if (current !== contextRequestSequence) return
+          context.value = scoped
+        }
+        openNewWagePicker()
       }
     }
   } catch (error) { ElMessage.error(errorText(error)) }
@@ -334,7 +393,8 @@ async function load() {
 }
 async function submitForApproval() {
   if (!canSubmit.value) return ElMessage.warning('当前账号没有提交工价审批的权限。')
-  if (!scheduleProduct.value) return ElMessage.warning('请选择排产产品。')
+  if (!scheduleProduct.value) return ElMessage.warning('请选择生产任务单。')
+  if (context.value?.task_member_ids?.length === 0) return ElMessage.warning('当前工艺没有可新建工价的排产产品，请查看已有工价或核对排产。')
   if (!form.workshopId) return ElMessage.warning('请选择车间。')
   if (!form.craftIds.length) return ElMessage.warning('至少选择一项工艺。')
   if (!isMetalWorkshop.value && !form.operationProductName) return ElMessage.warning('请选择工价方案。')
@@ -357,6 +417,7 @@ async function submitForApproval() {
   saving.value = true
   try {
     const payload = {
+      ...(context.value?.task_member_ids && (context.value.task_member_ids.length > 1 || groupId.value || (isSewingCraft.value && !savedSchemeId.value)) ? { task_scope: true, task_member_ids: context.value.task_member_ids } : {}),
       product_line_id: scheduleProduct.value.product_line_id,
       schedule_product_id: scheduleProduct.value.id,
       workshop_id: form.workshopId,
@@ -383,6 +444,11 @@ async function submitForApproval() {
         ? await createWageSchemeChange(String(route.params.schemeId), payload, etag.value)
         : await updateWageScheme(String(route.params.schemeId), payload, etag.value)
     savedSchemeId.value = result.data.id
+    if (context.value?.task_member_ids && context.value.schedule_product && result.data.schedule_product_id) {
+      groupId.value = result.data.task_member_ids?.length ? result.data.id : undefined
+      context.value.task_member_ids = result.data.task_member_ids || [result.data.schedule_product_id]
+      context.value.schedule_product = { ...context.value.schedule_product, id: result.data.schedule_product_id, product_line_id: result.data.product_line_id }
+    }
     etag.value = result.etag
     try {
       const submitted = await submitWageScheme(result.data.id, result.etag)
@@ -413,7 +479,10 @@ onMounted(load)
   <section v-loading="loading" class="wr-page wr-form-page erp-glass-form" :class="{ 'wr-form-page--change': isChange }" data-testid="wage-scheme-form">
     <header class="wr-heading wr-form-heading"><h1>{{ !isChange ? '新增工价方案' : sourceStatus === 'APPROVED' ? '变更工价方案' : '修改工价申请' }}</h1></header>
     <div class="wr-form-grid"><section class="wr-card"><div class="wr-card-title"><h2>基本信息</h2></div><ElForm label-position="top">
-      <ElFormItem label="排产产品" required><ElSelect v-model="form.scheduleProductId" filterable placeholder="选择排产产品" :disabled="isChange"><ElOption v-for="item in context?.schedule_products || []" :key="item.id" :label="`${item.task_number} · ${item.product_name}（${item.product_code || item.product_number}）`" :value="item.id" /></ElSelect></ElFormItem>
+      <ElFormItem label="生产任务单" required><ElSelect v-model="form.scheduleProductId" filterable placeholder="选择生产任务单" :disabled="isChange"><ElOption v-for="item in taskOptions" :key="item.id" :label="`${item.task_number} · ${item.product_name}（${item.product_code || item.product_number}）`" :value="item.id" /></ElSelect></ElFormItem>
+      <ElFormItem v-if="context?.task_members && context.task_members.length > 1" label="适用款色">
+        <span>{{ context.task_members.map(item => `${item.color || item.name} ${item.quantity.toLocaleString('zh-CN')} ${item.unit}`).join('、') }}</span>
+      </ElFormItem>
       <ElFormItem label="所属生产订单"><ElInput data-testid="production-order-input" :model-value="scheduleProduct?.order_number || ''" readonly placeholder="选择排产产品后自动带出" /></ElFormItem>
       <ElFormItem label="车间" required><ElSelect v-model="form.workshopId" :disabled="isChange" placeholder="选择车间"><ElOption v-for="item in context?.workshops || []" :key="item.id" :label="item.name" :value="item.id" /></ElSelect></ElFormItem>
       <ElFormItem label="工艺" required><ElSelect v-model="selectedCraftId" data-testid="wage-craft-select" filterable :disabled="isChange" placeholder="选择工艺"><ElOption v-for="item in craftOptions" :key="item.id" :label="item.name" :value="item.id" /></ElSelect></ElFormItem>
@@ -436,19 +505,19 @@ onMounted(load)
         </div>
       </div>
       <ElTable class="erp-table-editor wr-wage-line-table scroll-actions-table" :data="form.lines" border @keydown.down="focusTableInputBelow">
-        <ElTableColumn :label="isCuttingCraft ? '裁片' : '名称 / 部位'" min-width="190" align="left"><template #default="{ row }">
+        <ElTableColumn :label="isCuttingCraft ? '裁片' : '名称 / 部位'" :min-width="isSewingCraft || isCuttingCraft ? 206 : 190" align="left"><template #default="{ row }">
           <ElSelect v-if="isCuttingCraft" :model-value="cuttingIds(row)" multiple filterable collapse-tags collapse-tags-tooltip
             placeholder="勾选本组裁片" data-testid="cutting-group-select" @update:model-value="cuttingChanged(row, $event)">
             <ElOption v-for="item in cuttingOptions(row)" :key="item.id" :label="item.label" :value="item.id" />
           </ElSelect>
-          <ElSelect v-else-if="usesBomName" v-model="row.bom_line_id" :data-testid="isMetalWorkshop ? 'metal-bom-display-select' : 'bom-display-select'" filterable :placeholder="!row.bom_line_id && row.display_name ? `未匹配：${row.display_name}，请选择` : (isMetalWorkshop ? '选择部件、材质和规格' : '选择 BOM 名称和规格')" @change="bomChanged(row)"><ElOption v-for="item in bomItemsForCraft" :key="item.id" :label="item.display_label || item.label" :value="item.id" /></ElSelect>
+          <ElSelect v-else-if="usesBomName" v-model="row.bom_line_id" :data-testid="isMetalWorkshop ? 'metal-bom-display-select' : 'bom-display-select'" filterable :placeholder="!row.bom_line_id && row.display_name ? `未匹配：${row.display_name}，请选择` : (isMetalWorkshop ? '选择部件、材质和规格' : '选择车缝部位')" @change="bomChanged(row)"><ElOption v-for="item in bomItemsForCraft" :key="item.id" :label="item.display_label || item.label" :value="item.id" /></ElSelect>
           <ElInput v-else v-model="row.display_name" maxlength="200" />
         </template></ElTableColumn>
         <ElTableColumn label="申报工序" min-width="140" align="left"><template #default="{ row }"><ElSelect v-model="row.operation_id" data-testid="wage-operation-select" filterable @change="operationChanged(row)"><ElOption v-for="item in operationOptions(row.craft_id)" :key="item.id" :label="item.name" :value="item.id" /></ElSelect></template></ElTableColumn>
         <ElTableColumn v-if="isSewingCraft || isCuttingCraft" label="计数方式" width="106" align="left"><template #default="{ row }"><span class="wr-fixed-counting-mode">{{ isSewingCraft || row.counting_mode === 'GROUP' ? '按套' : '按片' }}</span></template></ElTableColumn>
         <ElTableColumn label="需完成次数" width="108" align="right"><template #default="{ row }">{{ quantityText(requiredQuantity(row)) }}</template></ElTableColumn>
         <ElTableColumn label="制作工序描述" min-width="150" align="left"><template #default="{ row }"><ElInput v-model="row.production_description" data-testid="wage-production-description-input" maxlength="500" /></template></ElTableColumn>
-        <ElTableColumn label="申报工价" width="106" align="center" class-name="wr-centered-control"><template #default="{ row }"><ElInput v-model="row.declared_price" inputmode="decimal" /></template></ElTableColumn>
+        <ElTableColumn label="申报工价" width="106" align="center" class-name="wr-centered-control"><template #default="{ row }"><ElInput v-model="row.declared_price" :data-operation="context?.operations.find(op => op.id === row.operation_id)?.name" aria-label="申报工价" inputmode="decimal" /></template></ElTableColumn>
         <ElTableColumn label="状态" width="100" align="center"><template #default="{ row }"><ElSelect v-model="row.status" class="wr-status-select" :class="{ 'is-active': row.status === 'ACTIVE', 'is-void': row.status === 'VOID' }"><ElOption label="正常" value="ACTIVE" /><ElOption label="作废" value="VOID" /></ElSelect></template></ElTableColumn>
         <ElTableColumn label="以往工价" width="106" align="center" class-name="wr-centered-control"><template #default="{ row }"><ElInput v-model="row.previous_price" inputmode="decimal" /></template></ElTableColumn>
         <ElTableColumn label="修改工价" width="106" align="center" class-name="wr-centered-control"><template #default="{ row }"><ElInput v-model="row.revised_price" inputmode="decimal" /></template></ElTableColumn>
@@ -472,7 +541,7 @@ onMounted(load)
     </AppWindowDialog>
     <AppWindowDialog v-model="metalOperationPickerVisible" title="选择金工工序" width="80vw" :auto-max-height-ratio="0.7" :minimizable="false" destroy-on-close>
       <template v-if="bomItemsForCraft.length && metalOperationOptions.length">
-        <section v-for="pipe in bomItemsForCraft" :key="pipe.id" class="wr-metal-operation-pipe">
+        <section v-for="pipe in bomItemsForCraft" :key="pipe.id" class="wr-metal-operation-pipe" :data-part="pipe.name">
           <h3>{{ pipe.display_label || pipe.label }}</h3>
           <div class="wr-metal-operation-tags">
             <button v-for="operation in metalOperationOptions" :key="operation.id" type="button" class="wr-metal-operation-tag"

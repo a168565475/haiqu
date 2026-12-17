@@ -1,7 +1,7 @@
 """委外总单的累计口径；实际收发记录是权威来源，计划数量不占库存。"""
 from decimal import Decimal
 
-from django.db.models import Sum
+from django.db.models import F, Sum
 from django.http import Http404
 from django.utils import timezone
 from rest_framework.exceptions import APIException, PermissionDenied
@@ -12,14 +12,44 @@ from apps.inventory.models import WarehouseZone
 
 from .models import TubeOutsourcingLine, TubeOutsourcingInput, TubePlanReceiptLine
 from .tube_kinds import CUTTING_SOURCES
-from .tube_prices import line_area_data, line_price_data
+from .tube_prices import internal_part_amount, line_area_data, line_price_data, part_plan_figures
 from .part_flow_prices import receipt_price_data, receipt_amount_summary
 from .printed_pieces import processor_transfer_quantities
 from .sewing_assignments import internal_sewing_assignment_in_use
+from .fabric_plan_groups import legacy_fabric_part_keys, saved_fabric_plan_key, sewing_specification
 from .component_source_snapshots import frozen_component_source_materials
 from .tube_selectors import (CANCEL_PERMISSION, DISPATCH_PERMISSION, RETURN_PERMISSION,
-                            require_saved_order_access, source_factories)
+                            require_saved_order_access, source_factory_options)
 from .warehouse_access import warehouse_stage
+
+
+def _sewing_dispatch_basis(lines, sent):
+    """按外厂部位冻结的组成逐片计数，不把多发的裁片抵作另一种，也不要求齐套。"""
+    covered = required = 0
+    for line in lines:
+        pieces = line.snapshot.get('pieces')
+        if not pieces:
+            return None
+        for piece in pieces:
+            usage = piece.get('pieces_per_part')
+            identity = piece.get('component_identity')
+            if not identity or not isinstance(usage, int) or usage <= 0:
+                return None
+            target = line.quantity * usage
+            required += target
+            covered += min(target, sent.get((line.pk, identity), 0))
+    return covered, required
+
+
+def sewing_dispatch_progress(bases):
+    """多款先合计实发与应发裁片数，再求比例。本厂款不增加分母。"""
+    covered = required = 0
+    for basis in bases:
+        if basis is None:
+            return None
+        covered += basis[0]
+        required += basis[1]
+    return covered * 100 / required if required else None
 
 
 def plan_quantities(orders):
@@ -35,19 +65,25 @@ def plan_quantities(orders):
     print_ids = [order.pk for order in orders if order.source_snapshot.get('screen_print_pieces')]
     transferred = processor_transfer_quantities(print_ids)
     input_plan_ids = [order.pk for order in orders if order.source_snapshot.get('sewing_inputs')]
-    input_totals = {}
+    input_totals, sent_pieces = {}, {}
     if input_plan_ids:
         for row in (TubeOutsourcingInput.objects.filter(
-                order__plan_id__in=input_plan_ids, order__status__in=['PROCESSING', 'COMPLETED'])
-                .values('order__plan_id', 'snapshot__unit').annotate(total=Sum('quantity'))):
+                order__plan_id__in=input_plan_ids, order__status__in=['PROCESSING', 'COMPLETED'],
+                order__actions__kind='DISPATCH', parent_line__order_id=F('order__plan_id'),
+                factory_id=F('parent_line__factory_id'))
+                .values('order__plan_id', 'parent_line_id', 'component_identity', 'snapshot__unit')
+                .annotate(total=Sum('quantity'))):
             totals = input_totals.setdefault(str(row['order__plan_id']), {})
             unit = row['snapshot__unit'] or '片'  # 旧裁片投入记录的缺省单位。
             totals[unit] = totals.get(unit, 0) + row['total']
+            key = (row['parent_line_id'], str(row['component_identity']))
+            sent_pieces[key] = sent_pieces.get(key, 0) + row['total']
     result = {}
     for order in orders:
         rows, target, planned, dispatched, returned, covered = {}, 0, 0, 0, 0, 0
         quantity_totals = {}
-        for line in order.lines.all():
+        lines = list(order.lines.all())
+        for line in lines:
             bom = int(Decimal(str(line.snapshot['order_required'])))
             outgoing = sent.get((str(order.pk), str(line.component_identity)), 0)
             incoming = received.get(str(line.pk), 0)
@@ -72,19 +108,26 @@ def plan_quantities(orders):
                 totals['transferred_quantity'] = totals.get('transferred_quantity', 0) + passed_on
                 totals['receivable_quantity'] = totals.get('receivable_quantity', 0) + outstanding
         input_units = input_totals.get(str(order.pk), {})
-        if order.source_snapshot.get('sewing_inputs'):
-            for line in order.lines.all():
+        sewing = order.source_snapshot.get('sewing_inputs')
+        if sewing:
+            for line in lines:
                 for piece in line.snapshot.get('pieces', []):
                     input_units.setdefault(piece.get('unit') or '片', 0)
             # 异单位投入没有可比较的总数；逐单位汇总才是展示及状态判断依据。
             dispatched = next(iter(input_units.values()), 0) if len(input_units) <= 1 else None
+            basis = _sewing_dispatch_basis(lines, sent_pieces)
+            dispatch_progress = sewing_dispatch_progress([basis])
+        else:
+            dispatch_progress = float(Decimal(dispatched)*100/target) if target else 0
         result[str(order.pk)] = {'lines': rows, 'summary': {'bom_quantity': str(target),
             'planned_quantity': str(planned), 'dispatched_quantity': str(dispatched) if dispatched is not None else None,
-            'received_quantity': str(returned), 'dispatch_progress': None if order.source_snapshot.get('sewing_inputs') else (float(Decimal(dispatched)*100/target) if target else 0),
+            'received_quantity': str(returned), 'dispatch_progress': dispatch_progress,
             'input_totals': [{'unit': unit, 'dispatched_quantity': str(quantity)} for unit, quantity in input_units.items()],
             'receipt_progress': float(Decimal(covered)*100/target) if target else 0,
             'quantity_totals': [{key: str(value) if key != 'unit' else value for key, value in row.items()}
                                 for row in quantity_totals.values()]}}
+        if sewing:
+            result[str(order.pk)]['sewing_dispatch_basis'] = basis
         if order.pk in print_ids:
             result[str(order.pk)]['summary'].update({
                 field: str(sum(row[field] for row in quantity_totals.values()))
@@ -111,13 +154,25 @@ def _can_view_sewing_assignment(order, request):
     return True
 
 
-def _internal_sewing_details(source_snapshot, parts, default_return):
+def _piece_target(piece, part_quantity, factory_id, factory_name, dispatched):
+    return {key: value for key, value in piece.items() if key != 'input_identity'} | {
+        'specification': sewing_specification(piece.get('specification')),
+        'component_source_materials': frozen_component_source_materials(piece),
+        'target_quantity': str(part_quantity * piece['pieces_per_part']),
+        'dispatched_quantity': str(dispatched) if dispatched is not None else None,
+        'factory_id': str(factory_id), 'factory_name': factory_name}
+
+
+def _internal_sewing_details(source_snapshot, parts, default_return, legacy_keys=None):
     rows = {row['component_identity']: row for row in source_snapshot.get('rows', [])}
     details = []
     for part in parts:
         row = rows.get(part['component_identity'], {})
         snapshot = {**row.get('snapshot', {}), **row}
-        details.append({**part, 'specification': snapshot.get('specification') or '',
+        pieces = [_piece_target(piece, part['quantity'], part['factory_id'], part['factory_name'], None)
+                  for piece in snapshot.get('pieces', [])]
+        details.append({**part, 'planned_amount': internal_part_amount(part), 'pieces': pieces,
+            'fabric_plan_part_key': saved_fabric_plan_key(row, legacy_keys), 'specification': sewing_specification(snapshot.get('specification')),
             'expected_return_date': part.get('expected_return_date') or str(default_return),
             'component_material_selection_snapshot': snapshot.get('component_material_selection_snapshot', {}),
             'component_source_materials': frozen_component_source_materials(snapshot),
@@ -136,9 +191,14 @@ def plan_detail_data(order, data, request):
         fees_deferred=bool(order.source_snapshot.get('fees_deferred')),
         billing_basis=order.source_snapshot.get('billing_basis'))
     data['inputs'] = []
+    fabric_plan = data['sewing_inputs'] or data['screen_print_pieces']
+    legacy_keys = legacy_fabric_part_keys(order) if fabric_plan else {}
     assignment = order.source_snapshot.get('sewing_part_assignments')
     if assignment is not None and _can_view_sewing_assignment(order, request):
-        data['internal_sewing_parts'] = _internal_sewing_details(order.source_snapshot, assignment['internal'], order.expected_return_date)
+        data['internal_sewing_parts'] = _internal_sewing_details(order.source_snapshot, assignment['internal'], order.expected_return_date, legacy_keys)
+    if data['part_flow']:
+        data['plan_summary'].update(part_plan_figures(data['plan_summary']['quantity_totals'], data['planned_amount'],
+                                                     data.get('internal_sewing_parts', [])))
     if data['sewing_inputs']:
         from .part_flow_sources import input_dispatched
         from .printed_pieces import printed_pieces_for_sewing
@@ -146,16 +206,24 @@ def plan_detail_data(order, data, request):
         printed = printed_pieces_for_sewing(order.product_line_id)
         for line in order.lines.all():
             for piece in line.snapshot.get('pieces', []):
-                data['inputs'].append({key: value for key, value in piece.items() if key != 'input_identity'} | {
-                    **({'screen_print_required': True, 'printed_available_quantity': str(printed[piece['component_identity']][1])}
-                       if piece['component_identity'] in printed else {}),
-                    'component_source_materials': frozen_component_source_materials(piece),
-                    'target_quantity': str(line.quantity * piece['pieces_per_part']),
-                    'dispatched_quantity': str(sent.get(piece['component_identity'], 0)),
-                    'factory_id': str(line.factory_id), 'factory_name': line.snapshot.get('factory_name', '')})
+                target = _piece_target(piece, line.quantity, line.factory_id, line.snapshot.get('factory_name', ''),
+                                       sent.get(piece['component_identity'], 0))
+                if piece['component_identity'] in printed:
+                    target.update(screen_print_required=True, printed_available_quantity=str(printed[piece['component_identity']][1]))
+                data['inputs'].append(target)
     for line in data['lines']:
+        if fabric_plan:
+            line['specification'] = sewing_specification(line.get('specification'))
         line.update(quantities['lines'][line['id']])
         line['purchase_reference'] = purchases[line['id']]
+    # 丝印和车缝的首款都是主单，自身没有 sewing_group_id。
+    if fabric_plan:
+        saved = {row['component_identity']: row for row in order.source_snapshot.get('rows', [])}
+        for line in data['lines']:
+            row = saved.get(line['component_identity'], {})
+            line['fabric_plan_part_key'] = saved_fabric_plan_key(row, legacy_keys)
+            if data['screen_print_pieces'] and not line.get('parent_name'):
+                line['parent_name'] = row.get('parent_name') or row.get('snapshot', {}).get('parent_name', '')
     permissions = {'can_dispatch': False, 'can_receive': False, 'can_cancel': False, 'can_edit_quantity': False}
     if request is not None and order.status != 'CANCELLED':
         for field, permission in [('can_dispatch', DISPATCH_PERMISSION), ('can_receive', RETURN_PERMISSION), ('can_cancel', CANCEL_PERMISSION),
@@ -236,7 +304,7 @@ def plan_detail_data(order, data, request):
                     kinds.append('PROCESSOR')
         data['plan_options'] = {'per_line_sources': True,
             'source_kinds': [{'value': value, 'label': SOURCE_LABELS[value]} for value in kinds if value in allowed],
-            'factories': [{'id': str(value.pk), 'name': value.name} for value in source_factories(request, order.craft, DISPATCH_PERMISSION)],
+            'factories': source_factory_options(request, order.craft, DISPATCH_PERMISSION),
             'zones': [{'id': str(zone.pk), 'name': zone.zone_name, 'warehouse_id': str(zone.warehouse_id),
                 'warehouse_name': zone.warehouse.warehouse_name, 'warehouse_type': zone.warehouse.warehouse_type} for zone in zones]}
     data['planned_materials'] = order.source_snapshot.get('planned_materials', [])

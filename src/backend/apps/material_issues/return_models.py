@@ -18,7 +18,7 @@ class MaterialReturn(TimeStampedModel):
 
 class MaterialReturnLine(TimeStampedModel):
     document = models.ForeignKey(MaterialReturn, on_delete=models.PROTECT, related_name="lines")
-    issue_line = models.ForeignKey("material_issues.MaterialIssueLine", on_delete=protect_return_source, related_name="return_lines")
+    issue_line = models.ForeignKey("material_issues.MaterialIssueLine", null=True, on_delete=protect_return_source, related_name="return_lines")
     # 原领料可能写三种库存流水；按实际出库流水拆行，精确对应同一库区。
     source_kind = models.CharField(max_length=8)
     source_id = models.UUIDField(db_index=True)
@@ -31,6 +31,8 @@ class MaterialReturnLine(TimeStampedModel):
         ordering = ["created_at", "id"]
         constraints = [
             models.UniqueConstraint(fields=["document", "source_kind", "source_id"], name="mat_return_source_uniq"),
-            models.CheckConstraint(condition=models.Q(quantity__gt=0, issue_quantity__gt=0), name="mat_return_qty_positive"),
-            models.CheckConstraint(condition=models.Q(source_kind__in=["PUBLIC", "MATERIAL", "SEMI"]), name="mat_return_source_kind"),
+            models.CheckConstraint(condition=models.Q(quantity__gt=0) & (
+                models.Q(source_kind="REGISTER", issue_line__isnull=True, issue_quantity=0) |
+                models.Q(source_kind__in=["PUBLIC", "MATERIAL", "SEMI"], issue_line__isnull=False, issue_quantity__gt=0)
+            ), name="mat_return_source_qty"),
         ]

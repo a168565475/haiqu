@@ -38,7 +38,7 @@ from .processing_material_snapshots import copy_material_selection, freeze_proce
 from .public_stock_services import credit_public_stock, raw_pipe_warehouse_filter
 from .public_stock_mode import public_flow_enabled
 from .stock_services import InventoryStockValidationError
-from .receipt_permissions import can_delete_pending_receipt, receipt_plans_for_category
+from .receipt_permissions import can_delete_pending_receipt, receipt_plans_for_category, require_direct_semi
 
 
 def require_operator(request, *, write=False, permission=None):
@@ -94,22 +94,22 @@ def _receipt_frozen_identity(line, fact):
 
 
 def load_receipt_context(request, schedule_product_id, category, *, lock=False, exclude_receipt_id=None,
-                         confirmation=False):
+                         confirmation=False, warehouse_direct=False):
     from .part_flow_receipts import uses_part_flow_receipt, load_part_flow_context
     if uses_part_flow_receipt(schedule_product_id, category):
         return load_part_flow_context(request, schedule_product_id, category, lock=lock,
-            exclude_receipt_id=exclude_receipt_id, confirmation=confirmation)
+            exclude_receipt_id=exclude_receipt_id, confirmation=confirmation, warehouse_direct=warehouse_direct)
     if category == 'METAL':
         from .tube_receipt_services import uses_tube_receipt, load_tube_receipt_context
         if uses_tube_receipt(schedule_product_id=schedule_product_id):
             return load_tube_receipt_context(request, schedule_product_id, lock=lock,
-                                             exclude_receipt_id=exclude_receipt_id, confirmation=confirmation)
+                                             exclude_receipt_id=exclude_receipt_id, confirmation=confirmation, warehouse_direct=warehouse_direct)
     require_operator(request)
     if not public_flow_enabled():
         _fail('公共库存流程尚未启用，不能在旧库存流程登记厂内半成品。')
     if category not in {'METAL', 'SEWING'}:
         _fail('只有金工、车缝计划可以登记厂内半成品入库；裁剪直接交车缝。')
-    plan = get_object_or_404(receipt_plans_for_category(request, category, confirmation=confirmation), pk=schedule_product_id)
+    plan = get_object_or_404(receipt_plans_for_category(request, category, confirmation=confirmation, warehouse_direct=warehouse_direct), pk=schedule_product_id)
     locked_issue_ids = None
     if lock:
         if category == 'METAL':
@@ -117,7 +117,7 @@ def load_receipt_context(request, schedule_product_id, category, *, lock=False, 
             lock_tube_product_scope(plan.product_line_id)
             if uses_tube_receipt(schedule_product_id=schedule_product_id):
                 return load_tube_receipt_context(request, schedule_product_id, lock=True,
-                                                 exclude_receipt_id=exclude_receipt_id, confirmation=confirmation)
+                                                 exclude_receipt_id=exclude_receipt_id, confirmation=confirmation, warehouse_direct=warehouse_direct)
         else:
             from .sewing_processing_services import lock_sewing_product_scope
             lock_sewing_product_scope(plan.product_line_id)
@@ -129,7 +129,7 @@ def load_receipt_context(request, schedule_product_id, category, *, lock=False, 
         ProductionTask.objects.select_for_update().get(pk=plan.schedule.production_task_id)
         ProductionScheduleProduct.objects.select_for_update().get(pk=plan.pk)
         ProductionTaskProduct.objects.select_for_update().get(pk=plan.product_line_id)
-        plan = get_object_or_404(receipt_plans_for_category(request, category, confirmation=confirmation), pk=plan.pk)
+        plan = get_object_or_404(receipt_plans_for_category(request, category, confirmation=confirmation, warehouse_direct=warehouse_direct), pk=plan.pk)
         current_issue_ids = list(MaterialIssue.objects.filter(production_task_id=plan.schedule.production_task_id,
             product_line_id=plan.product_line_id,status='ISSUED').order_by('id').values_list('id',flat=True))
         if current_issue_ids != locked_issue_ids:
@@ -408,32 +408,61 @@ def preview_data(context, actor):
 
 
 @stock_write_transaction
-def submit_receipt(request, data):
-    """车间提交厂内产出；这里只登记待确认原单，不产生库存流水。"""
+def submit_receipt(request, data, *, warehouse_direct=False):
+    """共用同一原单和额度。仓库直接办理在本事务内确认。"""
     if data['plan_category'] == 'METAL':
         from .tube_receipt_services import uses_tube_receipt, submit_tube_receipt
-        if uses_tube_receipt(schedule_product_id=data['schedule_product_id'], request_id=data['request_id']):
-            return submit_tube_receipt(request, data)
-    actor = require_operator(request, write=True)
-    payload_hash = digest({'actor':str(actor.pk),'data':data})
-    with connection.cursor() as cursor:
-        cursor.execute('SELECT pg_advisory_xact_lock(%s)', [int.from_bytes(bytes.fromhex(digest(str(data['request_id'])))[:8], signed=True)])
-    existing = InternalSemiFinishedReceipt.objects.filter(request_id=data['request_id']).first()
+        if 'production_task_id' in data or uses_tube_receipt(schedule_product_id=data['schedule_product_id'], request_id=data['request_id']):
+            return submit_tube_receipt(request, data, warehouse_direct=warehouse_direct)
+    actor, payload_hash = receipt_submission(request, data, warehouse_direct)
+    existing = _prior_receipt(request, data['request_id'], payload_hash, warehouse_direct=warehouse_direct)
     if existing:
-        get_object_or_404(schedule_items_for_category(request, existing.plan_category), pk=existing.schedule_product_id)
+        return existing, True
+    return _create_receipt(request, data, actor, payload_hash, request.headers.get('If-Match'),
+                           warehouse_direct=warehouse_direct)
+
+
+def receipt_submission(request, data, warehouse_direct):
+    actor = require_operator(request, write=not warehouse_direct)
+    if warehouse_direct:
+        require_direct_semi(request)
+        if not request.headers.get('If-Match'):
+            raise PreconditionRequired()
+    payload = {'actor': str(actor.pk), 'data': data}
+    if warehouse_direct:
+        payload['warehouse_direct'] = True
+    return actor, digest(payload)
+
+
+def _prior_receipt(request, request_id, payload_hash, *, warehouse_direct=False, tube=False):
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT pg_advisory_xact_lock(%s)', [int.from_bytes(bytes.fromhex(digest(str(request_id)))[:8], signed=True)])
+    existing = InternalSemiFinishedReceipt.objects.filter(request_id=request_id).first()
+    if existing:
+        if warehouse_direct:
+            if not existing.source_snapshot.get('warehouse_direct') or existing.status != InternalReceiptStatus.CONFIRMED:
+                raise Conflict('此请求编号已用于其他入库单，请核对。')
+        elif tube:
+            from .tube_receipt_services import require_receipt_recovery_access
+            require_receipt_recovery_access(request, existing)
+        else:
+            get_object_or_404(schedule_items_for_category(request, existing.plan_category), pk=existing.schedule_product_id)
         if existing.request_payload_hash != payload_hash:
             raise Conflict('相同请求编号不能用于不同入库内容或操作人。')
-        return existing, True
+        return existing
     from .receipt_request_history import require_receipt_request_not_deleted
-    require_receipt_request_not_deleted(object_type='INTERNAL_SEMI_RECEIPT', request_id=data['request_id'])
-    context = load_receipt_context(request, data['schedule_product_id'], data['plan_category'], lock=True)
+    require_receipt_request_not_deleted(object_type='INTERNAL_SEMI_RECEIPT', request_id=request_id)
+
+
+def _create_receipt(request, data, actor, payload_hash, expected, *, batch_size=None, warehouse_direct=False):
+    context = load_receipt_context(request, data['schedule_product_id'], data['plan_category'], lock=True,
+                                   warehouse_direct=warehouse_direct)
     if context.get('tube_new'):
         # 等待统一产品锁期间可能出现首笔新口径记录，继续使用新口径办理。
         from .tube_receipt_services import submit_tube_receipt
         data = {**data, 'lines': sorted([{'bom_line_id': row['bom_line_id'], 'quantity': int(row['quantity'])}
             for row in data['lines']], key=lambda row: str(row['bom_line_id']))}
-        return submit_tube_receipt(request, data)
-    expected = request.headers.get('If-Match')
+        return submit_tube_receipt(request, data, warehouse_direct=warehouse_direct)
     if not expected:
         raise PreconditionRequired()
     if expected != f'"{context["revision"]}"':
@@ -451,7 +480,7 @@ def submit_receipt(request, data):
         assert_tube_quantity_available(product_line_id=context['product'].pk,
             requested={str(context['facts'][key]['line'].component_identity): quantity for key, quantity in requested.items()},
             expected_revision=context['tube_basis']['revision'])
-    zone = submission_receipt_zone(context['category'], data.get('zone_id'))
+    zone = None if warehouse_direct else submission_receipt_zone(context['category'], data.get('zone_id'))
     now = timezone.now()
     header = InternalSemiFinishedReceipt.objects.create(receipt_number=next_business_number('INTERNAL_SEMI_RECEIPT'),
         request_id=data['request_id'], request_payload_hash=payload_hash, schedule_product=context['plan'],
@@ -461,6 +490,9 @@ def submit_receipt(request, data):
         source_snapshot={'production_order':context['task'].task_number,'product':context['product'].product_name_snapshot,
                          'order_quantity':str(context['product'].quantity),'bom_id':str(context['bom'].pk),
                          'plan_category':context['category'],'schedule_id':str(context['plan'].schedule_id),
+                         'product_color': context['product'].color_name_snapshot,
+                         **({'batch_size': batch_size} if batch_size else {}),
+                         **({'warehouse_direct': True} if warehouse_direct else {}),
                          **({'quantity_basis':'PART_FLOW'} if context.get('part_flow') else
                             {'quantity_basis':'ORDER_REMAINING'} if context['category'] == 'SEWING' else {})})
     for key, quantity in requested.items():
@@ -475,6 +507,13 @@ def submit_receipt(request, data):
             received_before=allowance.received,received_after=allowance.received_after,stock_movement=None,
             attribute_snapshot=fact['identity']['identity_snapshot'],
             input_snapshot=_json({**asdict(allowance), **fact['material_pair']}))
+    return finish_submission(request, header, actor, data, expected)
+
+
+def finish_submission(request, header, actor, data, expected):
+    # 直接入库复用原确认逻辑，确认失败必须连同原单和本批其他款色一起回滚。
+    if header.source_snapshot.get('warehouse_direct'):
+        return confirm_receipt(request, header.pk, zone_id=data['zone_id'], expected_etag=expected)
     from .notification_events import internal_receipt_submitted
     internal_receipt_submitted(header, actor)
     return header, False
@@ -485,15 +524,17 @@ def _receipt_requested(receipt):
 
 
 @stock_write_transaction
-def confirm_receipt(request, receipt_id, *, zone_id=None):
+def confirm_receipt(request, receipt_id, *, zone_id=None, expected_etag=None):
     """仓库确认待入库原单；成功后才写公共库存和通知。"""
     actor = require_operator(request, permission='confirm_internalsemifinishedreceipt')
     receipt = get_object_or_404(InternalSemiFinishedReceipt.objects.select_related('schedule_product'), pk=receipt_id)
-    from .tube_processing_services import lock_tube_product_scope
-    lock_tube_product_scope(receipt.schedule_product.product_line_id)
+    from .task_tube_receipts import lock_receipt_products
+    lock_receipt_products(receipt)
     receipt = get_object_or_404(InternalSemiFinishedReceipt.objects.select_for_update(of=('self',)).select_related(
         'schedule_product', 'zone', 'completed_craft'), pk=receipt_id)
-    get_object_or_404(receipt_plans_for_category(request, receipt.plan_category, confirmation=True), pk=receipt.schedule_product_id)
+    warehouse_direct = receipt.source_snapshot.get('warehouse_direct', False)
+    plans = receipt_plans_for_category(request, receipt.plan_category, confirmation=True, warehouse_direct=warehouse_direct)
+    get_object_or_404(plans, pk=receipt.schedule_product_id)
     if receipt.status == InternalReceiptStatus.CONFIRMED:
         if zone_id is not None and receipt.zone_id != zone_id:
             raise Conflict('该入库单已在其他库区确认，请刷新核对。')
@@ -504,8 +545,8 @@ def confirm_receipt(request, receipt_id, *, zone_id=None):
         from .tube_receipt_services import confirm_tube_receipt
         return confirm_tube_receipt(request, receipt, zone_id=zone_id)
     context = load_receipt_context(request, receipt.schedule_product_id, receipt.plan_category,
-                                   lock=True, exclude_receipt_id=receipt.pk, confirmation=True)
-    expected = request.headers.get('If-Match')
+                                   lock=True, exclude_receipt_id=receipt.pk, confirmation=True, warehouse_direct=warehouse_direct)
+    expected = expected_etag if expected_etag is not None else request.headers.get('If-Match')
     if not expected:
         raise PreconditionRequired()
     if expected != f'"{receipt.source_revision_hash}"':
@@ -587,9 +628,9 @@ def confirm_receipt(request, receipt_id, *, zone_id=None):
 def delete_pending_receipt(request, receipt_id):
     require_operator(request, permission='delete_internalsemifinishedreceipt')
     receipt = get_object_or_404(InternalSemiFinishedReceipt.objects.select_related('schedule_product'), pk=receipt_id)
-    from .tube_processing_services import lock_tube_product_scope
+    from .task_tube_receipts import lock_receipt_products
     # 与提交、确认共用产品额度锁；原单删除与额度释放一起提交。
-    lock_tube_product_scope(receipt.schedule_product.product_line_id)
+    lock_receipt_products(receipt)
     receipt = get_object_or_404(InternalSemiFinishedReceipt.objects.select_for_update(of=('self',)), pk=receipt_id)
     if receipt.status != InternalReceiptStatus.PENDING:
         raise Conflict('已入库记录不能删除。')

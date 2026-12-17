@@ -169,6 +169,133 @@ class WorkshopReportingApiTests(APITestCase):
         self.assertEqual(approved.status_code, 200, approved.data)
         return approved
 
+    def test_task_wage_prices_once_and_one_report_for_shared_work(self):
+        from copy import copy
+
+        def duplicate(instance, **fields):
+            other = copy(instance)
+            other.pk = uuid.uuid4()
+            for field, value in fields.items():
+                setattr(other, field, value)
+            other.save(force_insert=True)
+            return other
+
+        navy = duplicate(self.product_line, line_number=2, color_name_snapshot="藏青", quantity=150)
+        plan = duplicate(self.schedule_product, product_line=navy, line_number=2, planned_quantity=150,
+                         source_quantity_snapshot=150)
+        duplicate(self.schedule_product.crafts.get(), schedule_product=plan)
+        bom = duplicate(self.bom, bom_number="BOM-WG-NAVY", product_line=navy, order_quantity=150)
+        section = duplicate(self.metal_bom_line.section, bom=bom)
+        navy_pipe = duplicate(self.metal_bom_line, section=section, component_identity=uuid.uuid4())
+        short_pipe = duplicate(self.metal_bom_line, section=section, line_number=2, cutting_length_mm=460, component_identity=uuid.uuid4())
+        root = "/api/v1/workshop-reporting/"
+        context = self.client.get(root + "context/", {"task_scope": "1", "schedule_product_id": plan.pk,
+                                                      "craft_id": self.craft.pk}).data["data"]
+        self.assertEqual(context["task_quantity"], 250)
+        self.assertEqual(len(context["bom_items"]), 2)
+        self.assertEqual(sorted(len(item["task_quantities"]) for item in context["bom_items"]), [1, 2])
+        payload = dict(self.scheme_payload(), task_scope=True, task_member_ids=context["task_member_ids"])
+        url = root + "wage-schemes/"
+        created = self.client.post(url, payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        group = created.data["data"]["id"]
+        detail = self.client.get(f"{url}{group}/")
+        self.assertEqual(len(detail.data["data"]["lines"]), 1)
+        self.assertEqual(Decimal(detail.data["data"]["lines"][0]["required_quantity"]), 500)
+        self.assertEqual(detail.data["data"]["lines"][0]["order_quantity"], 250)
+        self.assertEqual([p["quantity"] for p in detail.data["data"]["lines"][0]["source_products"]], [100, 150])
+        submitted = self.client.post(f"{url}{group}/submit/", {}, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(submitted.status_code, 200, submitted.data)
+        stale = self.client.post(f"{url}{group}/approve/", {}, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(stale.status_code, 412)
+        approved = self.client.post(f"{url}{group}/approve/", {}, format="json", HTTP_IF_MATCH=submitted["ETag"])
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertEqual(WageScheme.objects.filter(task_column__group_id=group, status="APPROVED").count(), 2)
+        board = self.client.get(root + "employee-assignments/", {"category": "METAL", "by_task": True,
+                                                                  "search": self.task.task_number})
+        self.assertEqual(board.status_code, 200, board.data)
+        self.assertEqual(len(board.data["data"]["products"]), 1)
+        choices = self.client.get(root + "employee-assignments/", {"category": "METAL", "by_task": True, "schedule_product_id": plan.pk})
+        self.assertEqual(len(choices.data["data"]["operations"]), 1)
+        self.assertEqual(Decimal(choices.data["data"]["operations"][0]["required_quantity"]), 500)
+        price = self.client.get(root + "work-reports/price-context/", {
+            "schedule_product_id": plan.pk, "product_line_id": navy.pk, "workshop_id": self.workshop.pk,
+            "craft_id": self.craft.pk, "production_date": timezone.localdate()})
+        self.assertEqual(price.status_code, 200, price.data)
+        wage = price.data["data"]
+        self.assertEqual(Decimal(wage["lines"][0]["required_quantity"]), 500)
+        report = {"schedule_product_id": str(plan.pk), "scheme_id": wage["id"], "scheme_revision": wage["revision"],
+                  "production_date": timezone.localdate().isoformat(), "client_request_id": str(uuid.uuid4()),
+                  "lines": [{"scheme_line_id": wage["lines"][0]["id"], "workshop_employee_id": str(self.worker.pk),
+                             "quantity": "300"}]}
+        for _ in range(2):
+            response = self.client.post(root + "work-reports/", report, format="json")
+            self.assertIn(response.status_code, (200, 201), response.data)
+        self.assertEqual(WorkReportLine.objects.count(), 1)
+        self.assertEqual(WorkReport.objects.get().total_amount, Decimal("703.50"))
+        from apps.workshop_reporting.task_wages import actual_product_reports, component_reports_for_return
+        self.assertFalse(actual_product_reports([self.product_line.pk, navy.pk]).exists())
+        for product, pipe in [(self.product_line, self.metal_bom_line), (navy, navy_pipe)]:
+            self.assertEqual(component_reports_for_return(product.pk, pipe.component_identity).get().quantity, 300)
+        amounts = self.client.get(root + "plan-wage-statuses/", {
+            "schedule_product_ids": f"{self.schedule_product.pk},{plan.pk}", "plan_category": "METAL",
+            "production_date": timezone.localdate()}).data["data"]
+        self.assertEqual([item["progress_percent"] for item in amounts], [60, 60])
+        board_url = "/api/v1/workshop-director-workbench/"
+        board = self.client.get(board_url, {"workshop": "METAL"}).data["data"]
+        self.assertEqual((board["counts"]["working"], board["counts"]["planned"]), (1, 0))
+        self.assertEqual(len(board["jobs"]), 1)
+        card = board["jobs"][0]
+        self.assertEqual(card["progress_percent"], amounts[0]["progress_percent"])
+        self.assertEqual(card["order_quantities"][0]["quantity"], "250")
+        for member in (self.schedule_product, plan):
+            detail = self.client.get(board_url + "detail/", {"workshop": "METAL", "id": member.crafts.get().pk}).data["data"]
+            self.assertEqual(detail["job"]["id"], card["id"])
+            self.assertEqual(len(detail["reports"]), 1)
+            self.assertEqual([(row["done"], row["target"]) for row in detail["operations"]], [("300", "500")])
+        self.assertTrue(all(item["progress_scope"] == "TASK" for item in amounts))
+        report["client_request_id"] = str(uuid.uuid4())
+        self.assertEqual(self.client.post(root + "work-reports/", report, format="json").status_code, 400)
+
+        payload["lines"][0]["declared_price"] = "3.0000"
+        payload["lines"].append(dict(payload["lines"][0], bom_line_id=str(short_pipe.pk)))
+        changed = self.client.post(f"{url}{group}/change/", payload, format="json", HTTP_IF_MATCH=approved["ETag"])
+        self.assertEqual(changed.status_code, 201, changed.data)
+        next_url = f"{url}{changed.data['data']['id']}/"
+        waiting = self.client.post(next_url + "submit/", {}, format="json", HTTP_IF_MATCH=changed["ETag"])
+        self.assertEqual(waiting.status_code, 200, waiting.data)
+        tomorrow = timezone.localdate() + timedelta(days=1)
+        effective = self.client.post(next_url + "approve/", {"effective_from": tomorrow.isoformat()},
+                                     format="json", HTTP_IF_MATCH=waiting["ETag"])
+        self.assertEqual(effective.status_code, 200, effective.data)
+        self.assertEqual(WorkReportLine.objects.get().amount, Decimal("703.50"))
+        self.assertEqual(WageScheme.objects.filter(task_column__group_id=group, effective_to=timezone.localdate()).count(), 2)
+
+        from apps.workshop_reporting.models import EmployeeWorkAssignment, PendingWorkReport, WageSchemeLine
+        short_job = WageSchemeLine.objects.get(scheme__task_column__group_id=changed.data["data"]["id"],
+                                                bom_component_identity_snapshot=short_pipe.component_identity)
+        EmployeeWorkAssignment.objects.create(schedule_product=plan, work_item=short_job.work_item, employee=self.worker)
+        next_price = self.client.get(root + "work-reports/price-context/", {
+            "schedule_product_id": self.schedule_product.pk, "product_line_id": self.product_line.pk, "workshop_id": self.workshop.pk,
+            "craft_id": self.craft.pk, "production_date": tomorrow})
+        self.assertEqual(next_price.status_code, 200, next_price.data)
+        short_row = next(row for row in next_price.data["data"]["lines"] if row["id"] == str(short_job.pk))
+        self.assertEqual(short_row["assigned_employees"][0]["workshop_employee_id"], str(self.worker.pk))
+        for line in WageSchemeLine.objects.filter(scheme__task_column__group_id=group):
+            PendingWorkReport.objects.create(punch_id=uuid.uuid4(), assignment_id=uuid.uuid4(),
+                employee=self.worker, work_date=timezone.localdate(), schedule_product=line.scheme.schedule_product,
+                scheme_line=line, scheme_revision=line.scheme.revision, quantity=3,
+                task_number=self.task.task_number, operation_name=line.operation_name_snapshot)
+        pending_url = root + "pending-work-reports/groups/"
+        pending, = self.client.get(pending_url).data["data"]
+        confirmed = self.client.post(f"{pending_url}{self.task.pk}/confirm/",
+            {"date": pending["work_date"], "row_ids": [r["id"] for r in pending["rows"]]},
+            format="json", HTTP_IF_MATCH=pending["etag"])
+        self.assertEqual(confirmed.status_code, 200, confirmed.data)
+        self.assertEqual(len(confirmed.data["data"]["reports"]), 1)
+        combined = WorkReportLine.objects.get(report_id=confirmed.data["data"]["reports"][0]["id"])
+        self.assertEqual((combined.quantity, combined.amount), (6, Decimal("14.07")))
+
     def test_operation_referenced_by_work_item_cannot_be_deleted(self):
         from apps.workshop_reporting.models import WorkItem
         item = WorkItem.objects.create(product_line=self.product_line, workshop=self.workshop,
@@ -298,6 +425,309 @@ class WorkshopReportingApiTests(APITestCase):
         self.assertEqual(next_report.data["data"]["total_amount"], "20.00")
         historic = self.client.get(f"{report_url}{report.data['data']['id']}/").data["data"]["lines"][0]
         self.assertEqual((historic["unit_price"], historic["amount"]), ("2.5000", "25.00"))
+
+    def cutting_task(self):
+        from copy import copy
+
+        workshop, _ = Workshop.objects.get_or_create(name="车缝车间")
+        craft = Craft.objects.create(craft_type=CraftType.INTERNAL, workshop=workshop, name="整单裁剪",
+                                     plan_category=PlanCategory.CUTTING)
+        operation = Operation.objects.create(operation_number="WG-CUT-SET", product_name="裁剪方案",
+                                             craft=craft, name="整套")
+        self.product_line.color_name_snapshot, self.product_line.quantity = "藏青", 1800
+        self.product_line.save(update_fields=["color_name_snapshot", "quantity"])
+        self.schedule_product.planned_quantity = self.schedule_product.source_quantity_snapshot = 1800
+        self.schedule_product.save(update_fields=["planned_quantity", "source_quantity_snapshot"])
+        self.bom.order_quantity = 1800
+        self.bom.save(update_fields=["order_quantity"])
+        other = copy(self.product_line)
+        other.pk, other.line_number, other.color_name_snapshot, other.quantity = uuid.uuid4(), 2, "深灰", 3200
+        other.save(force_insert=True)
+        plan = copy(self.schedule_product)
+        plan.pk, plan.line_number, plan.product_line = uuid.uuid4(), 2, other
+        plan.planned_quantity = plan.source_quantity_snapshot = 3200
+        plan.save(force_insert=True)
+        bom = copy(self.bom)
+        bom.pk, bom.product_line, bom.bom_number, bom.order_quantity = uuid.uuid4(), other, "BOM-WG-GRAY", 3200
+        bom.save(force_insert=True)
+        pieces = []
+        for product, source, spec in ((self.schedule_product, self.bom, "未知"), (plan, bom, "同色")):
+            ProductionScheduleProductCraft.objects.create(schedule_product=product, craft=craft,
+                craft_type_snapshot=CraftType.INTERNAL, craft_name_snapshot=craft.name, plan_category=PlanCategory.CUTTING)
+            section = BomSection.objects.create(bom=source, line_number=2, section_type=BomSectionType.FABRIC, title="裁剪明细")
+            part = BomLine.objects.create(section=section, line_number=1, part_name="布套", component_kind="SEWN_PART",
+                                          parts_per_product=1, unit="套")
+            for number, name, specification in ((2, "布面", ""), (3, "扶手内衬布", spec)):
+                pieces.append(BomLine.objects.create(section=section, line_number=number, part_name=name, parent_part=part,
+                    component_kind="CUT_PIECE", specification=specification, pieces_per_part=number - 1, unit="片"))
+        payload = {
+            "task_scope": True, "task_member_ids": [str(self.schedule_product.pk), str(plan.pk)],
+            "schedule_product_id": str(self.schedule_product.pk), "product_line_id": str(self.product_line.pk),
+            "workshop_id": str(workshop.pk), "craft_ids": [str(craft.pk)], "operation_product_name": operation.product_name,
+            "lines": [{"craft_id": str(craft.pk), "operation_id": str(operation.pk), "display_name": "",
+                       "counting_mode": "GROUP", "declared_price": "0.5"}],
+        }
+        return payload, plan, craft, pieces
+
+    def test_cutting_task_matches_each_color_once_through_approval_and_team_report(self):
+        payload, plan, craft, (seat, navy, gray_seat, gray) = self.cutting_task()
+        root = "/api/v1/workshop-reporting/"
+        schemes = root + "wage-schemes/"
+        line, = payload["lines"]
+        line["bom_line_ids"] = [str(piece.pk) for piece in (gray, seat, navy)]
+        created = self.client.post(schemes, payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        detail = f"{schemes}{created.data['data']['id']}/"
+        saved, = self.client.get(detail).data["data"]["lines"]
+        self.assertEqual([p["quantity"] for p in saved["source_products"]], [1800, 3200])
+        self.assertEqual(Decimal(saved["required_quantity"]), 5000)
+        self.assertEqual(Decimal(saved["estimated_amount"]), 2500)
+        self.assertEqual([part.get("source_label") for part in saved["cutting_components"]], ["深灰", None, "藏青"])
+        self.assertEqual([part["component_identity"] for part in saved["cutting_components"]],
+                         [str(piece.component_identity) for piece in (gray, seat, navy)])
+        context = self.client.get(root + "context/", {"task_scope": "1", "schedule_product_id": plan.pk,
+                                  "craft_id": craft.pk, "group_id": created.data["data"]["id"]}).data["data"]
+        options = {item["component_identity"]: item["id"] for item in context["bom_items"]}
+        line["bom_line_ids"] = [options[item["component_identity"]] for item in saved["cutting_components"]]
+        line["work_item_id"] = saved["work_item_id"]
+        edited = self.client.patch(detail, payload, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(edited.status_code, 200, edited.data)
+        waiting = self.client.post(detail + "submit/", {}, format="json", HTTP_IF_MATCH=edited["ETag"])
+        self.assertEqual(waiting.status_code, 200, waiting.data)
+        self.assertEqual(waiting.data["data"]["lines"][0]["cutting_components"], saved["cutting_components"])
+        # 同一选项原来两色共用，送审后其中一色加工要求变化仍需重新核对。
+        BomLine.objects.filter(pk=gray_seat.pk).update(pieces_per_part=3)
+        blocked = self.client.post(detail + "approve/", {}, format="json", HTTP_IF_MATCH=waiting["ETag"])
+        self.assertEqual(blocked.status_code, 409, blocked.data)
+        self.assertFalse(WageScheme.objects.filter(status="APPROVED").exists())
+        BomLine.objects.filter(pk=gray_seat.pk).update(pieces_per_part=1)
+        approved = self.client.post(detail + "approve/", {}, format="json", HTTP_IF_MATCH=waiting["ETag"])
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertEqual(Decimal(approved.data["data"]["estimated_total"]), 2500)
+        history = self.client.get(schemes + "history-schemes/", {"workshop_id": craft.workshop_id})
+        self.assertEqual(history.status_code, 200, history.data)
+        previous, = history.data["data"]
+        self.assertEqual(previous["lines"][0]["cutting_components"], saved["cutting_components"])
+        reports = root + "work-reports/"
+        today = timezone.localdate().isoformat()
+        price = self.client.get(reports + "price-context/", {"schedule_product_id": plan.pk,
+            "product_line_id": plan.product_line_id, "workshop_id": craft.workshop_id, "craft_id": craft.pk,
+            "production_date": today})
+        self.assertEqual(price.status_code, 200, price.data)
+        wage = price.data["data"]
+        work, = wage["lines"]
+        self.assertEqual(work["cutting_components"], saved["cutting_components"])
+        self.assertEqual(Decimal(work["required_quantity"]), 5000)
+        workers = [production_employee(workshop=craft.workshop, position="裁剪工", name=name, is_supervisor=False)
+                   for name in ("主裁", "副裁")]
+        report = {"schedule_product_id": str(plan.pk), "scheme_id": wage["id"], "scheme_revision": wage["revision"],
+                  "production_date": today, "client_request_id": str(uuid.uuid4()), "confirm_plan_completion": True,
+                  "lines": [{"scheme_line_id": work["id"], "workshop_employee_id": str(worker.pk), "quantity": qty}
+                            for worker, qty in zip(workers, ("2000", "3000"))]}
+        for _ in range(2):
+            response = self.client.post(reports, report, format="json")
+            self.assertIn(response.status_code, (201, 200), response.data)
+        self.assertEqual(WorkReport.objects.get().total_amount, Decimal("2500"))
+        self.assertCountEqual(WorkReportLine.objects.values_list("amount", flat=True), [1000, 1500])
+        done, = self.client.get(detail).data["data"]["lines"]
+        self.assertEqual((Decimal(done["completed_quantity"]), Decimal(done["completed_amount"])), (5000, 2500))
+
+    def test_cutting_task_disjoint_pieces_use_only_the_matching_bom(self):
+        from ..models import WageSchemeLineCuttingGroup
+        payload, _, _, (_, navy, _, gray) = self.cutting_task()
+        payload["lines"][0]["bom_line_ids"] = [str(gray.pk), str(navy.pk)]
+        url = "/api/v1/workshop-reporting/wage-schemes/"
+        result = self.client.post(url, payload, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        item, = result.data["data"]["lines"]
+        self.assertEqual(Decimal(item["required_quantity"]), 5000)
+        self.assertEqual([part["source_label"] for part in item["cutting_components"]], ["深灰", "藏青"])
+        actual = WageSchemeLineCuttingGroup.objects.order_by("line__scheme__product_line__line_number")
+        self.assertEqual([[part["component_identity"] for part in group.components] for group in actual],
+                         [[str(navy.component_identity)], [str(gray.component_identity)]])
+
+    def test_cutting_task_keeps_single_color_scope_and_rejects_invalid_selections(self):
+        payload, plan, _, (seat, navy, gray_seat, gray) = self.cutting_task()
+        url = "/api/v1/workshop-reporting/wage-schemes/"
+        line, = payload["lines"]
+        for pieces in ((seat, gray_seat), (seat, navy, gray_seat)):
+            line["bom_line_ids"] = [str(piece.pk) for piece in pieces]
+            response = self.client.post(url, payload, format="json")
+            self.assertEqual(response.status_code, 400, response.data)
+        BomLine.objects.filter(pk=gray.pk).update(unit="")
+        line["bom_line_ids"] = [str(seat.pk), str(gray.pk)]
+        invalid = self.client.post(url, payload, format="json")
+        self.assertEqual(invalid.status_code, 400, invalid.data)
+        self.assertIn("缺少计数单位", str(invalid.data))
+        self.assertFalse(WageScheme.objects.exists())
+        BomLine.objects.filter(pk=gray.pk).update(unit="片")
+        line["bom_line_ids"] = [str(gray.pk)]
+        response = self.client.post(url, payload, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(WageScheme.objects.get().schedule_product_id, plan.pk)
+        self.assertEqual(Decimal(response.data["data"]["lines"][0]["required_quantity"]), 3200)
+
+    def test_cutting_choice_groups_names_without_losing_member_ids_or_quantities(self):
+        payload, plan, craft, (_, navy, _, gray) = self.cutting_task()
+        root = "/api/v1/workshop-reporting/"
+        context = self.client.get(root + "context/", {"task_scope": "1", "schedule_product_id": plan.pk,
+                                                       "craft_id": craft.pk}).data["data"]
+        pieces = [row for row in context["bom_items"] if row["name"] == "扶手内衬布"]
+        expected = {"label": "扶手内衬布（藏青、深灰）", "ids": [str(navy.pk), str(gray.pk)]}
+        self.assertEqual([row["cutting_choice"] for row in pieces], [expected, expected])
+        mobile = self.client.get(root + "wage-schemes/mobile-form/", {
+            "schedule_product_id": plan.pk, "craft_id": craft.pk,
+        }).data["data"]
+        self.assertEqual([row["cutting_choice"] for row in mobile["bom_options"] if "cutting_choice" in row],
+                         [expected, expected])
+        payload["lines"][0]["bom_line_ids"] = expected["ids"]
+        created = self.client.post(root + "wage-schemes/", payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        line, = created.data["data"]["lines"]
+        self.assertEqual(Decimal(line["required_quantity"]), 5000)
+        self.assertEqual(Decimal(line["estimated_amount"]), 2500)
+        self.assertEqual(len(line["cutting_components"]), 2)
+        summary, = line["cutting_summary"]
+        self.assertEqual((summary["name"], summary["quantity_per_group"], summary["unit"]), ("扶手内衬布", 2, "片"))
+
+    def test_sewing_task_groups_names_but_retains_each_bom_quantity(self):
+        payload, plan, cutting, (seat, _, other_seat, _) = self.cutting_task()
+        workshop = cutting.workshop
+        craft = Craft.objects.create(craft_type=CraftType.INTERNAL, workshop=workshop, name="同名车缝",
+                                     plan_category=PlanCategory.SEWING)
+        unit, _ = ProductionUnit.objects.get_or_create(unit_name="套", catalog_owner=None, defaults={"unit_code": "WG-SET"})
+        operation = Operation.objects.create(operation_number="WG-SEW-NAMES", product_name="车缝方案",
+                                             craft=craft, name="修边", reporting_unit=unit)
+        for product in (self.schedule_product, plan):
+            ProductionScheduleProductCraft.objects.create(schedule_product=product, craft=craft,
+                craft_type_snapshot=CraftType.INTERNAL, craft_name_snapshot=craft.name, plan_category=craft.plan_category)
+        BomLine.objects.filter(pk=seat.parent_part_id).update(specification="未知")
+        BomLine.objects.filter(pk=other_seat.parent_part_id).update(specification="大号", parts_per_product=2)
+        root = "/api/v1/workshop-reporting/"
+        query = {"schedule_product_id": plan.pk, "craft_id": craft.pk}
+        context = self.client.get(root + "context/", {**query, "task_scope": "1"}).data["data"]
+        option, = [row for row in context["bom_items"] if row["component_kind"] == "SEWN_PART"]
+        self.assertEqual(option["display_label"], "布套（藏青、深灰）")
+        self.assertEqual(option["internal_sewing_quantity"], 1800 + 3200 * 2)
+        schemes = root + "wage-schemes/"
+        mobile, = self.client.get(schemes + "mobile-form/", query).data["data"]["bom_options"]
+        self.assertEqual(mobile["name"], option["display_label"])
+        self.assertEqual(Decimal(mobile["required_quantity"]), 8200)
+        line = {"craft_id": str(craft.pk), "operation_id": str(operation.pk), "declared_price": "0.5",
+                "counting_mode": "SET", "bom_line_id": option["id"], "display_name": option["label"]}
+        payload.update(craft_ids=[str(craft.pk)], operation_product_name=operation.product_name, lines=[line])
+        created = self.client.post(schemes, payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        detail = f"{schemes}{created.data['data']['id']}/"
+        saved, = created.data["data"]["lines"]
+        self.assertEqual(saved["display_name"], "布套")
+        self.assertEqual(saved["order_quantity"], 5000)
+        self.assertEqual(Decimal(saved["required_quantity"]), 8200)
+        self.assertCountEqual(WageSchemeLine.objects.values_list("bom_component_identity_snapshot", "required_quantity_snapshot"),
+                              [(seat.parent_part.component_identity, 1800), (other_seat.parent_part.component_identity, 6400)])
+        line["work_item_id"] = saved["work_item_id"]
+        updated = self.client.patch(detail, payload, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(updated.status_code, 200, updated.data)
+        pending = self.client.post(detail + "submit/", {}, format="json", HTTP_IF_MATCH=updated["ETag"])
+        self.assertEqual(pending.status_code, 200, pending.data)
+        approved = self.client.post(detail + "approve/", {}, format="json", HTTP_IF_MATCH=pending["ETag"])
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertEqual(Decimal(approved.data["data"]["estimated_total"]), 4100)
+        reports = root + "work-reports/"
+        today = timezone.localdate().isoformat()
+        current = self.client.get(reports + "price-context/", {
+            **query, "product_line_id": plan.product_line_id, "workshop_id": workshop.pk, "production_date": today})
+        self.assertEqual(current.status_code, 200, current.data)
+        wage = current.data["data"]
+        job, = wage["lines"]
+        self.assertEqual(Decimal(job["required_quantity"]), 8200)
+        worker = production_employee(workshop=workshop, position="车缝工", name="缝制甲", is_supervisor=False)
+        report = {"schedule_product_id": str(plan.pk), "scheme_id": wage["id"], "scheme_revision": wage["revision"],
+                  "production_date": today, "client_request_id": str(uuid.uuid4()),
+                  "lines": [{"scheme_line_id": job["id"], "workshop_employee_id": str(worker.pk), "quantity": "100"}]}
+        for _ in range(2):
+            response = self.client.post(reports, report, format="json")
+            self.assertIn(response.status_code, (201, 200), response.data)
+        self.assertEqual(WorkReportLine.objects.get().amount, Decimal("50"))
+
+    def check_task_team_report(self, category):
+        from copy import copy
+
+        assembly = category == PlanCategory.ASSEMBLY
+        workshop, _ = Workshop.objects.get_or_create(name="装配车间" if assembly else "车缝车间")
+        craft = Craft.objects.create(craft_type=CraftType.INTERNAL, workshop=workshop, name="整单多人测试",
+                                     plan_category=category)
+        unit, _ = ProductionUnit.objects.get_or_create(unit_name="套", catalog_owner=None, defaults={"unit_code": "WG-SET"})
+        operation = Operation.objects.create(operation_number="WG-MULTI", product_name="整单试件", craft=craft,
+            name="组装" if assembly else "包边", reporting_unit=None if assembly else unit)
+        people = [production_employee(workshop=workshop, position="操作工", name=name, is_supervisor=False)
+                  for name in ("组员甲", "组员乙")]
+        other = copy(self.product_line)
+        other.pk, other.color_name_snapshot, other.line_number = uuid.uuid4(), "藏青", 2
+        other.save(force_insert=True)
+        plan = copy(self.schedule_product)
+        plan.pk, plan.product_line, plan.line_number = uuid.uuid4(), other, 2
+        plan.save(force_insert=True)
+        bom = copy(self.bom)
+        bom.pk, bom.product_line, bom.bom_number = uuid.uuid4(), other, "BOM-WG-SECOND"
+        bom.save(force_insert=True)
+        line = {"craft_id": str(craft.pk), "operation_id": str(operation.pk),
+                "display_name": "组装" if assembly else "椅套", "declared_price": "0.20"}
+        for product, source in ((self.schedule_product, self.bom), (plan, bom)):
+            ProductionScheduleProductCraft.objects.create(schedule_product=product, craft=craft,
+                craft_type_snapshot=CraftType.INTERNAL, craft_name_snapshot=craft.name, plan_category=category)
+            if not assembly:
+                section = BomSection.objects.create(bom=source, line_number=2, section_type=BomSectionType.FABRIC, title="裁剪明细")
+                part = BomLine.objects.create(section=section, line_number=1, part_name="椅套",
+                    component_kind="SEWN_PART", parts_per_product=1, unit="套")
+                BomLine.objects.create(section=section, line_number=2, part_name="椅面",
+                    component_kind="CUT_PIECE", parent_part=part, pieces_per_part=2, unit="片")
+                if source == self.bom:
+                    line.update(bom_line_id=str(part.pk), counting_mode="SET")
+        root = "/api/v1/workshop-reporting/"
+        members = [str(self.schedule_product.pk), str(plan.pk)]
+        payload = {**self.scheme_payload(), "workshop_id": str(workshop.pk), "craft_ids": [str(craft.pk)],
+                   "task_scope": True, "task_member_ids": members, "operation_product_name": "整单试件", "lines": [line]}
+        created = self.client.post(root + "wage-schemes/", payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        url = f"{root}wage-schemes/{created.data['data']['id']}/"
+        submitted = self.client.post(url + "submit/", {}, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(submitted.status_code, 200, submitted.data)
+        approved = self.client.post(url + "approve/", {}, format="json", HTTP_IF_MATCH=submitted["ETag"])
+        self.assertEqual(approved.status_code, 200, approved.data)
+        reports = root + "work-reports/"
+        today = timezone.localdate().isoformat()
+        price = self.client.get(reports + "price-context/", {"schedule_product_id": plan.pk, "product_line_id": other.pk,
+            "workshop_id": workshop.pk, "craft_id": craft.pk, "production_date": today})
+        self.assertEqual(price.status_code, 200, price.data)
+        wage = price.data["data"]
+        self.assertCountEqual(wage["task_member_ids"], members)
+        work, = wage["lines"]
+        self.assertEqual([p["quantity"] for p in work["source_products"]], [100, 100])
+        self.assertEqual(Decimal(work["required_quantity"]), 200)
+        selected = [{"workshop_employee_id": str(person.pk), "production_line": i + 1 if assembly else None}
+                    for i, person in enumerate(people)]
+        report = {"schedule_product_id": str(plan.pk), "scheme_id": wage["id"], "scheme_revision": wage["revision"],
+                  "production_date": today, "client_request_id": str(uuid.uuid4()),
+                  "assignment_changes": [{"scheme_line_id": work["id"], "previous": [], "selected": selected}],
+                  "lines": [{**person, "scheme_line_id": work["id"], "quantity": quantity}
+                            for person, quantity in zip(selected, ("60", "50"))]}
+        for _ in range(2):
+            saved = self.client.post(reports, report, format="json")
+            self.assertIn(saved.status_code, (200, 201), saved.data)
+        self.assertEqual(WorkReport.objects.get().total_amount, Decimal("22.00"))
+        self.assertEqual(list(WorkReportLine.objects.order_by("line_number").values_list("quantity", flat=True)), [60, 50])
+        report["client_request_id"] = str(uuid.uuid4())
+        report.pop("assignment_changes")
+        excessive = self.client.post(reports, report, format="json")
+        self.assertEqual(excessive.status_code, 400, excessive.data)
+        self.assertIn("超出 20", str(excessive.data))
+
+    def test_sewing_task_report_counts_two_workers_once(self):
+        self.check_task_team_report(PlanCategory.SEWING)
+
+    def test_assembly_task_report_counts_two_workers_once(self):
+        self.check_task_team_report(PlanCategory.ASSEMBLY)
 
     def test_assembly_team_counts_and_last_successful_roster(self):
         from apps.inventory.assembly_reporting_limits import assembly_reporting_limit

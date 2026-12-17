@@ -76,7 +76,8 @@ def packaging_rows(task, workshop, current_issue=None):
     visible = specs
     if issue.stock_mode == "LEGACY" and any(s["selected"] for s in specs):
         visible = [s for s in specs if not s["selected"]]
-        blockers.append({"code": "PUBLIC_STOCK_FLOW_DISABLED", "detail": "目录包材须使用已启用的公共库存领料入口。"})
+        blockers.append({"code": "PUBLIC_STOCK_FLOW_DISABLED", "section_code": "PACKAGING",
+                         "detail": "目录包材须使用已启用的公共库存领料入口。"})
     lines = [MaterialIssueLine(issue=issue, requested_quantity=1, section_code_snapshot="PACKAGING",
                                **_line_values(_requirement(spec, task.pk))) for spec in visible]
     ctx = public_issue_quantity_context(issue, lines=lines, exclude_issue_id=current_issue.pk if current_issue else None)

@@ -6,7 +6,7 @@ from rest_framework import serializers
 from apps.sales_orders.presentation import specification_display
 
 from ..group_selectors import (
-    purchase_batch_display_status, purchase_group_batch_numbers, purchase_group_completion_summary,
+    group_direct_allocations, purchase_batch_display_status, purchase_group_batch_numbers, purchase_group_completion_summary,
     purchase_group_deletion_summary, purchase_group_progress,
 )
 from ..packaging_print_files import print_file_list
@@ -211,7 +211,7 @@ class PurchaseBatchSummarySerializer(serializers.Serializer):
 
     @extend_schema_field(serializers.ChoiceField(choices=PurchaseOrderStatus.choices))
     def get_display_status(self, instance):
-        return purchase_batch_display_status(instance)
+        return purchase_batch_display_status(instance, allocations=self.context.get("direct_allocations"))
 
 
 class PurchaseGroupProductSerializer(serializers.Serializer):
@@ -299,7 +299,9 @@ class PurchaseGroupSerializer(serializers.ModelSerializer):
     def _progress(self, instance):
         # 列表逐单序列化，仅复用当前单据的计算结果。
         if getattr(self, "_progress_group", None) is not instance:
-            self._current_progress = purchase_group_progress(instance)
+            allocations = group_direct_allocations(instance)
+            self.context["direct_allocations"] = allocations
+            self._current_progress = purchase_group_progress(instance, allocations=allocations)
             self._progress_group = instance
         return self._current_progress
 
@@ -309,7 +311,8 @@ class PurchaseGroupSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(PurchaseGroupCompletionSerializer)
     def get_completion(self, instance):
-        return purchase_group_completion_summary(instance, progress=self._progress(instance))
+        progress = self._progress(instance)
+        return purchase_group_completion_summary(instance, progress=progress, allocations=self.context["direct_allocations"])
 
     @extend_schema_field(PurchaseGroupDeletionSerializer)
     def get_deletion(self, instance):

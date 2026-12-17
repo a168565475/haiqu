@@ -4,8 +4,12 @@ type WageCountingMode = 'ORDER' | 'PIECE' | 'SET' | 'GROUP'
 export interface CuttingGroupComponent {
   component_identity: string
   name: string
+  source_label?: string
   quantity_per_group: number
   unit: string
+}
+export type CuttingDisplayPart = CuttingGroupComponent | {
+  component_identity: string; name: string; source_label?: string; quantity_text: string
 }
 
 export interface WageSchemeSummary {
@@ -40,6 +44,8 @@ export interface WageTargetResponse {
 }
 
 export interface WageBomOption {
+  task_quantities?: Record<string, number>
+  cutting_choice?: { label: string; ids: string[] }
   id: string
   identity: string
   name: string
@@ -55,6 +61,7 @@ export interface WageOperation {
 }
 
 export interface WageFormOptions {
+  task_member_ids?: string[]
   target: WageTarget
   plan_category?: string
   order_quantity: string
@@ -80,6 +87,8 @@ export interface WageLineInput {
 }
 
 export interface WageSchemeInput {
+  task_scope?: boolean
+  task_member_ids?: string[]
   schedule_product_id: string
   product_line_id: string
   workshop_id: string
@@ -89,16 +98,20 @@ export interface WageSchemeInput {
   lines: WageLineInput[]
 }
 
-type SavedWageLine = Omit<WageLineInput, 'bom_line_id' | 'work_item_id' | 'counting_mode'> & {
+export type SavedWageLine = Omit<WageLineInput, 'bom_line_id' | 'work_item_id' | 'counting_mode'> & {
   work_item_id: string
   counting_mode: WageCountingMode
   operation_name: string
+  order_quantity?: number | null
+  source_products?: { color: string; quantity: number | null; unit: string }[]
   bom_component_identity: string | null
   cutting_components?: CuttingGroupComponent[]
+  cutting_summary?: CuttingDisplayPart[]
 }
 
 export interface SavedWageScheme {
   id: string
+  task_member_ids?: string[]
   scheme_number: string
   status: WageSchemeStatus
   status_display: string

@@ -89,9 +89,10 @@ class PurchaseGroupApiTests(APITestCase):
         self.assertEqual(eligible.status_code, 200, eligible.data)
         matches = [row for row in eligible.data["data"] if str(row["id"]) == str(line["id"])]
         self.assertEqual(len(matches), 1, eligible.data)
-        remaining = matches[0]["remaining_quantity"]
+        remaining = matches[0]["remaining_bar_count" if quantity is None else "remaining_quantity"]
         response = self.client.post("/api/v1/material-inventory/receipts/", {"inbound_date": timezone.localdate().isoformat(), "items": [{
-            "purchase_order_line_id": line["id"], "zone_id": str(self.zone.pk), "received_quantity": quantity,
+            "purchase_order_line_id": line["id"], "zone_id": str(self.zone.pk),
+            **({"received_quantity": quantity} if quantity is not None else {}),
             "expected_remaining_quantity": remaining,
             **({"received_bar_count": bar_count} if bar_count is not None else {}),
         }]}, format="json")
@@ -99,7 +100,9 @@ class PurchaseGroupApiTests(APITestCase):
         if confirm:
             data = response.data["data"]
             result = self.client.post(f"/api/v1/material-inventory/quality-batches/{data['id']}/confirm/", {"items": [{
-                "line_id": row["id"], "expected_received_quantity": row["received_quantity"], "return_quantity": returned,
+                "line_id": row["id"],
+                "expected_received_quantity": row["received_quantity"] if quantity is not None else row["received_bar_count"],
+                **({"return_quantity": returned} if quantity is not None else {}),
                 "quality_remark": "批次检验",
                 **({"return_bar_count": return_bar_count} if return_bar_count is not None else {}),
             } for row in data["lines"]]}, format="json")

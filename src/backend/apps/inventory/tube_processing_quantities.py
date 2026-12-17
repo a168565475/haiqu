@@ -61,3 +61,57 @@ def assert_report_basis(allowance):
         raise TubeQuantityError(
             f'最低报工仅{allowance.reported_minimum}支，不能低于已入库、已直接交接和有效预留'
             f'合计{allowance.report_protected_usage}支。')
+
+
+def allocate_shared_reports(rows, totals):
+    """只分配实物额度，按产品行顺序使用同一批报工，不创建分色报工。"""
+    pool_by_item = {item: pool for pool in totals for item in pool}
+    remaining = dict(totals)
+    rows = [row for row in rows if any(op['work_item_id'] in pool_by_item for op in row['operations'])]
+
+    def grant(operation, target):
+        pool = pool_by_item.get(operation['work_item_id'])
+        if not pool:
+            return
+        existing = whole_pieces(operation['quantity'])
+        taken = min(remaining[pool], max(target - existing, 0))
+        remaining[pool] -= taken
+        operation['shared_quantity'] = str(int(operation.get('shared_quantity', 0)) + taken)
+        operation['quantity'] = str(existing + taken)
+
+    for row in rows:
+        usage = row['usage']
+        used = sum(whole_pieces(usage[name]) for name in ('received', 'dispatched', 'reserved'))
+        protected = used - whole_pieces(usage['legacy_dispatched'])
+        for operation in row['operations']:
+            if row['basis_ready']:
+                grant(operation, protected)
+            elif pool := pool_by_item.get(operation['work_item_id']):
+                # 资料失效的来源仍须保留已占用支数，但不能用它的异常报工申请新额度。
+                remaining[pool] = max(remaining[pool] - used, 0)
+
+    # 喷塑总单可以先直发再报工。补报的共用工序先抵已发实物，不能再分给另一款入库。
+    for row in rows:
+        if row['basis_ready'] and whole_pieces(row['usage']['legacy_dispatched']):
+            for operation in row['operations']:
+                grant(operation, row['allowance']['used'])
+
+    # 先满足实领且每道必做工序都能支持的数量。某款专属工序没做完，不能抢占另一款的共用工序。
+    for require_input in (True, False):
+        for row in rows:
+            if not row['basis_ready']:
+                continue
+            target = min(row['required'], row['issued']) if require_input else row['required']
+            for operation in row['operations']:
+                pool = pool_by_item.get(operation['work_item_id'])
+                target = min(target, whole_pieces(operation['quantity']) + remaining.get(pool, 0))
+            if target <= row['allowance']['used']:
+                continue
+            for operation in row['operations']:
+                grant(operation, target)
+
+    # 尚未配齐其它工序的数量也须在整单的逐道工序累计中显示一次。
+    for row in rows:
+        if row['basis_ready']:
+            for operation in row['operations']:
+                grant(operation, row['required'])

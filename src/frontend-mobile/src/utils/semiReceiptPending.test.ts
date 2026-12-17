@@ -8,6 +8,17 @@ const otherPlan = '22222222-2222-4222-8222-222222222222'
 const zoneId = '33333333-3333-4333-8333-333333333333'
 const requestId = '44444444-4444-4444-8444-444444444444'
 const lineId = '55555555-5555-4555-8555-555555555555'
+it('多色待核对保留所有原始明细，拒绝重复款色和不完整的后续款', () => {
+  const original = pending('SEWING')
+  const other = { schedule_product_id: otherPlan, etag: '"other"', remark: '', lines: [{ bom_line_id: lineId, quantity: '6' }] }
+  const parse = (others: unknown) => parsePendingSemiReceipt(JSON.stringify({
+    ...original, payload: { ...original.payload, other_products: others },
+  }), { schedule_product_id: plan, plan_category: 'SEWING' })
+  expect(parse([other]).payload.other_products).toEqual([other])
+  for (const bad of [[], [other, other], [{ ...other, lines: [] }], [{ ...other, etag: '' }], [{ ...other, schedule_product_id: plan }]]) {
+    expect(() => parse(bad)).toThrow('已保留')
+  }
+})
 const legacy = (planId = plan, category = 'METAL') => `internal-receipt-pending:${planId}:${category}`
 const key = (planId = plan, category = 'METAL', userId = 1) => `${legacy(planId, category)}:user:${userId}`
 function pending(category: SemiReceiptCategory = 'METAL'): PendingSemiReceipt {
@@ -122,10 +133,10 @@ describe('半成品待核对记录与数量边界', () => {
     const value = { ...pending(), conflict: true, original_marker: '不重建请求' }
     value.payload.lines[0]!.quantity = 12
     const raw = JSON.stringify(value)
-    const parsed = parsePendingSemiReceipt(raw, plan, 'METAL')
+    const parsed = parsePendingSemiReceipt(raw, { schedule_product_id: plan, plan_category: 'METAL' })
     expect(JSON.stringify(parsed)).toBe(raw)
     expect(typeof parsed.payload.lines[0]!.quantity).toBe('number')
-    expect(parsePendingSemiReceipt(JSON.stringify(pending('SEWING')), plan, 'SEWING')).toEqual(pending('SEWING'))
+    expect(parsePendingSemiReceipt(JSON.stringify(pending('SEWING')), { schedule_product_id: plan, plan_category: 'SEWING' })).toEqual(pending('SEWING'))
   })
 
   it.each(['{broken', 'null', '[]', JSON.stringify({}), JSON.stringify({ ...pending(), etag: '' }),
@@ -141,7 +152,7 @@ describe('半成品待核对记录与数量边界', () => {
     ...['0', '-1', '1.5', '1e2', '100000000000000'].map(quantity => JSON.stringify({ ...pending(), payload: { ...pending().payload, lines: [{ bom_line_id: lineId, quantity }] } })),
   ])('损坏/串来源原记录不能作为新请求释放：%s', raw => {
     sessionStorage.setItem(key(), raw)
-    expect(() => parsePendingSemiReceipt(raw, plan, 'METAL')).toThrow('本地待核对记录无法读取')
+    expect(() => parsePendingSemiReceipt(raw, { schedule_product_id: plan, plan_category: 'METAL' })).toThrow('本地待核对记录无法读取')
     expect(sessionStorage.getItem(key())).toBe(raw)
   })
 
@@ -149,13 +160,23 @@ describe('半成品待核对记录与数量边界', () => {
     for (const [category, quantity] of [['SEWING', 12], ['METAL', 1.5], ['METAL', Number.MAX_SAFE_INTEGER + 1]] as const) {
       const value = pending(category)
       value.payload.lines[0]!.quantity = quantity
-      expect(() => parsePendingSemiReceipt(JSON.stringify(value), plan, category)).toThrow('本地待核对记录无法读取')
+      expect(() => parsePendingSemiReceipt(JSON.stringify(value), { schedule_product_id: plan, plan_category: category })).toThrow('本地待核对记录无法读取')
     }
   })
 
   it.each(['METAL', 'CUTTING', 'SEWING'] as const)('%s路由只接受单个真实计划UUID与支持类别', category => {
     expect(semiReceiptScope({ schedule_product_id: plan, plan_category: category })).toEqual({ schedule_product_id: plan, plan_category: category })
     expect(semiReceiptScope({ schedule_product_id: [plan], plan_category: category })).toBeNull()
+  })
+  it('只允许金工以任务为来源，计划详情旧链接和单款待核对保留原排产产品', () => {
+    const task = { production_task_id: otherPlan, plan_category: 'METAL' } as const
+    expect(semiReceiptScope(task)).toEqual(task)
+    expect(semiReceiptScope({ ...task, schedule_product_id: plan })).toEqual({ schedule_product_id: plan, plan_category: 'METAL' })
+    expect(semiReceiptScope({ ...task, schedule_product_id: 'invalid' })).toBeNull()
+    expect(semiReceiptScope({ ...task, plan_category: 'SEWING' })).toBeNull()
+    expect(semiReceiptScope({ ...task, plan_category: 'CUTTING' })).toBeNull()
+    expect(semiReceiptScope({ ...task, production_task_id: [otherPlan] })).toBeNull()
+    expect(() => parsePendingSemiReceipt(JSON.stringify(pending('METAL')), task)).toThrow('本地待核对记录无法读取')
   })
   it.each([{}, { schedule_product_id: 'invalid', plan_category: 'METAL' },
     { schedule_product_id: plan, plan_category: 'ASSEMBLY' }, { schedule_product_id: plan, plan_category: ['SEWING'] },
@@ -196,7 +217,7 @@ describe('半成品待核对记录与数量边界', () => {
     expect(() => semiReceiptLines(data, quantities)).toThrow('每次最多提交 300 项')
     const value = pending('SEWING')
     value.payload.lines = data.lines.map(line => ({ bom_line_id: line.bom_line_id, quantity: '1' }))
-    expect(() => parsePendingSemiReceipt(JSON.stringify(value), plan, 'SEWING')).toThrow('本地待核对记录无法读取')
+    expect(() => parsePendingSemiReceipt(JSON.stringify(value), { schedule_product_id: plan, plan_category: 'SEWING' })).toThrow('本地待核对记录无法读取')
     data.lines.pop()
     expect(semiReceiptLines(data, quantities)).toHaveLength(300)
   })

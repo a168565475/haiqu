@@ -52,9 +52,8 @@ function groupKey({ row, group }: Member, defaultDate: string) {
   const { product, context } = group
   if (!product || !context?.ready || group.loadError || row.blockers.length) return
   const part = sewingPart(row, context)
-  if (!part && (!row.fabric_plan_part_key || !product.product_color_display)) return
-  const identity = part ?? [row.fabric_plan_part_key, product.item_number || product.product_number,
-    product.product_name, product.specification_display || product.specification, product.unit, fabricUnitUse(row, product)]
+  if (!part && !row.fabric_plan_part_key) return
+  const identity = part ?? [row.fabric_plan_part_key, product.unit, fabricUnitUse(row, product)]
   return JSON.stringify([identity, row.unit, context.source_kind, context.fees_deferred,
     context.internal_sewing_factory_id, group.factories.map(factory => factory.id).sort(),
     row.factoryId, row.returnDate ?? defaultDate, row.priceUnit,

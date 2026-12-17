@@ -46,6 +46,14 @@ ACTION_NAMES = {
 
 
 def presentation(code, permission, module):
+    if code in {"inventory.direct_finishedgoodsreceipt", "inventory.direct_internalsemifinishedreceipt"}:
+        model = code.split("_", 1)[1]
+        name = RESOURCE_NAMES[model]
+        return {"resource": f"inventory.{model}", "resource_name": name,
+                "action": "special", "action_name": "仓库直接入库", "label": f"{name} · 仓库直接入库"}
+    if code == "material_issues.direct_materialissue":
+        return {"resource": "material_issues.materialissue", "resource_name": RESOURCE_NAMES["materialissue"],
+                "action": "special", "action_name": "仓库直接发料", "label": "生产领料 · 仓库直接发料"}
     if code == "finance.view_supplierledger":
         return {"resource": "finance.supplierledger", "resource_name": RESOURCE_NAMES["supplierledger"],
                 "action": "view", "action_name": "查看", "label": "供应商往来明细 · 查看"}

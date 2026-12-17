@@ -1,9 +1,12 @@
+import type { TaskProductDetail } from './taskProducts'
+
 export type WorkshopDailyTable = 'metal' | 'sewing-detail' | 'sewing-orders' | 'assembly'
 
 export interface WorkshopDailyRow {
   id: string
   task_number: string
   product_name: string
+  products?: TaskProductDetail[]
   part_name?: string
   specification?: string
   color?: string

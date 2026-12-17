@@ -1,5 +1,4 @@
 <script setup lang="ts">
-defineOptions({ name: 'WageSchemesPage' })
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Button as VanButton, Empty as VanEmpty, Loading as VanLoading, Search as VanSearch } from 'vant'
@@ -13,11 +12,13 @@ import { fetchWageScheme, fetchWageSubmissions, fetchWageTargets, withdrawWageSc
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
 import { displayQuantity } from '@/utils/planDisplay'
-import { canEnterWageSchemes } from '@/utils/wageSchemes'
+import { canEnterWageSchemes, cuttingPartName, cuttingPartQuantity, wageOrderQuantity } from '@/utils/wageSchemes'
 import type { SavedWageScheme, WageSubmission, WageTarget, WageTargetResponse } from '@/types/wageSchemes'
 
 type WageView = 'pending' | 'submitted'
 type LinkedWageTarget = Pick<WageTarget, 'schedule_product_id' | 'craft_id'>
+
+defineOptions({ name: 'WageSchemesPage' })
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -46,8 +47,13 @@ const taskGroups = computed(() => {
   const groups = new Map<string, WageTarget[]>()
   for (const target of targets.value) {
     const group = groups.get(target.task_number)
-    if (group) group.push(target)
-    else groups.set(target.task_number, [target])
+    if (!group) { groups.set(target.task_number, [{ ...target }]); continue }
+    const card = group.find(item => item.craft_id === target.craft_id && item.scheme?.id === target.scheme?.id)
+    if (!card) group.push({ ...target })
+    else {
+      card.product_color = [...new Set([...card.product_color.split('、'), target.product_color].filter(Boolean))].join('、')
+      card.product_name = [...new Set([...card.product_name.split('、'), target.product_name].filter(Boolean))].join('、')
+    }
   }
   return [...groups].map(([taskNumber, cards]) => ({ taskNumber, cards }))
 })
@@ -195,6 +201,7 @@ onBeforeUnmount(() => { request?.abort(); detailRequest?.abort() })
       <section v-if="view === 'pending' && targets.length" class="wage-targets" :aria-label="searched ? '查询结果' : '待填工价的生产任务'">
         <div v-for="group in taskGroups" :key="group.taskNumber" class="wage-task">
           <article v-for="target in group.cards" :key="`${target.schedule_product_id}:${target.craft_id}`"
+            :data-task-number="target.task_number" :data-craft="target.craft_name" :data-craft-id="target.craft_id"
             class="section-card wage-target" :class="{ 'wage-target-editable': cardAction(target) }" @click="openTarget(target)">
             <header class="wage-target-context">
               <h2><small>生产任务单号</small><strong class="wage-task-number">{{ target.task_number }}</strong></h2>
@@ -241,8 +248,9 @@ onBeforeUnmount(() => { request?.abort(); detailRequest?.abort() })
             <VanLoading v-else-if="!submissionDetail.scheme" size="20">正在读取工价明细</VanLoading>
             <ul v-else class="wage-submission-lines">
               <li v-for="line in submissionDetail.scheme.lines" :key="line.work_item_id">
-                <span v-if="line.cutting_components?.length">{{ line.operation_name }} · {{ line.cutting_components.map(item => `${item.name} ${item.quantity_per_group}${item.unit}`).join('、') }}</span>
+                <div><span v-if="line.cutting_components?.length">{{ line.operation_name }} · {{ (line.cutting_summary ?? line.cutting_components).map(item => `${cuttingPartName(item)} ${cuttingPartQuantity(item)}`).join('、') }}</span>
                 <span v-else>{{ line.display_name === line.operation_name ? line.display_name : `${line.display_name} · ${line.operation_name}` }}</span>
+                <div class="muted">订单量 {{ wageOrderQuantity(line) }}</div></div>
                 <strong>{{ line.status === 'VOID' ? '已作废' : `${displayQuantity(line.declared_price)} ${line.counting_mode === 'GROUP' ? '元/套' : '元/次'}` }}</strong>
               </li>
             </ul>

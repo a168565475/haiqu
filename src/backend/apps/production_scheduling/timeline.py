@@ -147,7 +147,7 @@ def production_timeline(request, schedule, *, include_audit_changes=True):
         register("PURCHASE_RETURN", "采购退货", PurchaseReturn.objects.filter(purchase_order__in=orders), "return_number")
     if task_allowed("inventory.view_materialinbound"):
         register("MATERIAL_INBOUND", "采购入库", MaterialInbound.objects.filter(purchase_order__in=orders), "inbound_number",
-                 lambda item: f"/purchase-inbound/{item.pk}/details")
+                 lambda item: f"/purchase-inbound/{task_id}/details?task_receipts=1")
     if task_allowed("inventory.view_finishedgoodsreceipt"):
         register("FINISHED_GOODS_RECEIPT", "成品入库", FinishedGoodsReceipt.objects.filter(
             production_task_product_id__in=product_ids), "receipt_number")

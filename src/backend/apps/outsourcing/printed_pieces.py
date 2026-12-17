@@ -34,7 +34,7 @@ def processor_transfer_quantities(print_order_ids):
 
 
 def _reported_cut_pieces(product_line_id):
-    from apps.workshop_reporting.models import WageSchemeLine, WorkReportLine
+    from apps.workshop_reporting.models import WageSchemeLine
     today = timezone.localdate()
     lines = list(WageSchemeLine.objects.filter(scheme__product_line_id=product_line_id,
         scheme__scope_craft__plan_category='CUTTING', scheme__status__in=['APPROVED', 'SUPERSEDED'],
@@ -44,7 +44,8 @@ def _reported_cut_pieces(product_line_id):
         # 单裁片报工的旧版本没有组明细表，也不会保存 GROUP 记录。
         from apps.workshop_reporting.models import WageSchemeLineCuttingGroup
         groups = dict(WageSchemeLineCuttingGroup.objects.filter(line__in=lines).values_list('line_id', 'components'))
-    reports = dict(WorkReportLine.objects.filter(scheme_line_id__in=[row.pk for row in lines],
+    from apps.workshop_reporting.task_wages import actual_product_reports
+    reports = dict(actual_product_reports([product_line_id]).filter(scheme_line_id__in=[row.pk for row in lines],
         report__production_date__lte=today).values('scheme_line_id').annotate(total=Sum('quantity'))
         .values_list('scheme_line_id', 'total'))
     totals = defaultdict(lambda: defaultdict(Decimal))
@@ -77,6 +78,7 @@ def printed_pieces_for_sewing(product_line_id):
     lines = list(planned_print_lines(product_line_id).values('component_identity', 'snapshot', 'pk'))
     if not lines:
         return {}
+    from apps.material_issues.models import OrderSemiFinishedRequirement
     from .models import TubePlanReceiptLine
     from .quality_models import OutsourcingQualityLine
     from .quality_schema import quality_schema_ready
@@ -91,9 +93,16 @@ def printed_pieces_for_sewing(product_line_id):
     sent = dict(TubeOutsourcingInput.objects.filter(order__product_line_id=product_line_id,
         order__status__in=['PROCESSING', 'COMPLETED'], source_kind='PUBLIC_PIECE', snapshot__screen_print_required=True)
         .values('component_identity').annotate(total=Sum('quantity')).values_list('component_identity', 'total'))
-    return {str(line['component_identity']): (
-        line['snapshot']['public_output_identity'], max(int(received.get(line['pk'], 0)) - sent.get(line['component_identity'], 0), 0)
-    ) for line in lines}
+    # 本厂领料、退料按丝印库存身份记净领用，不能把此前领的普通裁片再扣一次。
+    internal = dict(OrderSemiFinishedRequirement.objects.filter(product_line_id=product_line_id,
+        identity_key__in=[line['snapshot']['public_output_identity']['identity_key'] for line in lines]
+    ).values_list('identity_key', 'internal_issued_quantity'))
+    result = {}
+    for line in lines:
+        identity = line['snapshot']['public_output_identity']
+        used = sent.get(line['component_identity'], 0) + internal.get(identity['identity_key'], 0)
+        result[str(line['component_identity'])] = (identity, max(int(received.get(line['pk'], 0) - used), 0))
+    return result
 
 
 def processor_sources(product_line_id, request):

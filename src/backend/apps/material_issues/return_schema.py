@@ -6,6 +6,10 @@ def return_schema_ready(using=DEFAULT_DB_ALIAS):
     return MigrationRecorder(connections[using]).migration_qs.filter(app="material_issues", name="0020_production_material_returns").exists()
 
 
+def registration_schema_ready(using=DEFAULT_DB_ALIAS):
+    return MigrationRecorder(connections[using]).migration_qs.filter(app="material_issues", name="0023_warehouse_return_registration").exists()
+
+
 def protect_return_source(collector, field, rows, using):
     if return_schema_ready(using) and rows:
         models.PROTECT(collector, field, rows, using)

@@ -76,7 +76,7 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks() })
 
 describe('管材外发详情与整单动作', () => {
-  it.each(['warehouse', 'workshop'])('%s 管材合单详情直接看各款并预览整单喷塑计划', async workspace => {
+  it.each(['warehouse', 'workshop'])('%s 管材合单详情直接看各款，仅车间可预览整单喷塑计划', async workspace => {
     routing.route.meta.outsourcingWorkspace = workspace
     const members = ['湖蓝', '卡其'].map((color, i) => ({
       ...structuredClone(base), id: 'order-' + (i + 1), product_line_id: 'product-' + i,
@@ -115,18 +115,32 @@ describe('管材外发详情与整单动作', () => {
     }
     expect(details.text()).toContain('行军床 · 湖蓝')
     expect(details.text()).toContain('行军床 · 卡其')
+    if (workspace === 'warehouse') {
+      expect(wrapper.find('button[aria-label="打印喷塑计划"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="outsourcing-pdf-download"]').exists()).toBe(false)
+      return
+    }
     await wrapper.get('button[aria-label="打印喷塑计划"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-section="spray"]').findAll('[data-spray-row]')).toHaveLength(1)
     expect(wrapper.get('[data-spray-row]').findAll('td')[6]!.text()).toBe('30')
     expect(wrapper.find('[data-testid="outsourcing-pdf-download"]').exists()).toBe(true)
   })
-  it('合单展示每种颜色自己的状态和数量，取消确认列出本次取消的全部产品', async () => {
+  it('车间车缝合单显示总量和各色，本厂部位按材质和单价合计，取消仍列出全部产品', async () => {
     routing.route.meta.outsourcingWorkspace = 'workshop'
     const members = ['湖蓝', '卡其'].map((color, i) => ({
       ...structuredClone(base), id: 'order-' + (i + 1), status: i === 0 ? 'COMPLETED' : 'PROCESSING',
       sewing_group_id: base.id, is_plan: true, sewing_inputs: true, part_flow: true, category: 'cutting' as const,
       source_kind: 'CUTTING' as const, craft_name: '车缝', color, product_name: '空心椅',
+      lines: [], inputs: [], internal_sewing_parts: [
+        { component_identity: 'seat-' + i, fabric_plan_part_key: 'seat', part_name: '椅面', specification: '46×46', unit: '套',
+          bom_quantity: '20', quantity: 20, unit_price: '0.20', factory_name: '本厂',
+          pieces: [{ component_identity: 'piece-' + i, bom_line_id: 'bom-' + i, parent_component_identity: 'seat-' + i,
+            parent_name: '椅面', part_name: '中贴', specification: '20×10', unit: '片', pieces_per_part: 2,
+            target_quantity: '40', dispatched_quantity: null, factory_id: 'own', factory_name: '本厂' }] },
+        ...(i ? [{ component_identity: 'bag', fabric_plan_part_key: 'bag', part_name: '外袋', specification: '10×10', unit: '套',
+          bom_quantity: '20', quantity: 20, unit_price: '0.30', factory_name: '本厂' }] : []),
+      ],
       permissions: { ...base.permissions, can_edit_quantity: true },
       plan_summary: { bom_quantity: '20', planned_quantity: '20', dispatched_quantity: null,
         received_quantity: String(20 - i * 10), dispatch_progress: null, receipt_progress: i === 0 ? 100 : 50,
@@ -139,25 +153,21 @@ describe('管材外发详情与整单动作', () => {
     expect(wrapper.find('button[aria-label="打印喷塑计划"]').exists()).toBe(false)
     expect(wrapper.get('.page-heading').text()).not.toContain('入库达标')
     expect(wrapper.get('.page-heading').text()).not.toContain('车间裁片直发')
-    const labels = ['空心椅 · 湖蓝', '空心椅 · 卡其']
-    for (const [i, label] of labels.entries()) {
-      const selector = wrapper.get('[role="combobox"][aria-label="详情产品颜色"]')
-      const field = selector.element.closest<HTMLElement>('.el-select')!
-      const edit = wrapper.findAll('button').find(button => button.text() === '编辑计划数量与单价')!.element
-      expect(field.nextElementSibling).toBe(edit)
-      field.querySelector<HTMLElement>('.el-select__wrapper')!.click()
-      await flushPromises()
-      const list = document.getElementById(selector.attributes('aria-controls')!)!
-      const options = [...list.querySelectorAll<HTMLElement>('[role="option"]')]
-      expect(options.map(option => option.textContent?.trim())).toEqual(labels)
-      options.find(option => option.textContent?.trim() === label)!.click()
-      await flushPromises()
-      const products = wrapper.findAll('.group-member').filter(product => product.isVisible())
-      expect(products).toHaveLength(1)
-      expect(products[0]!.attributes('aria-label')).toBe(labels[i])
-      expect(products[0]!.text()).toContain(i === 0 ? '入库达标' : '加工中')
-      expect(products[0]!.get('.plan-summary').text()).toContain(i === 0 ? '累计入库20' : '累计入库10')
-    }
+    expect(wrapper.find('[aria-label="详情产品颜色"]').exists()).toBe(false)
+    expect(wrapper.get('.plan-summary').text()).toContain('累计入库30 套')
+    expect(wrapper.get('.group-member').text()).toContain('湖蓝')
+    expect(wrapper.get('.group-member').text()).toContain('卡其')
+    const rows = wrapper.get('.plan-parts-table').findAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.text()).toContain('椅面')
+    expect(rows[0]!.text()).toContain('40')
+    expect(rows[1]!.text()).toContain('外袋')
+    expect(rows[1]!.text()).toContain('20')
+    expect(wrapper.findAll('h2').map(h => h.text())).not.toContain('委外部位')
+    const pieces = wrapper.get('.plan-input-table').findAll('tbody tr')
+    expect(pieces).toHaveLength(1)
+    expect(pieces[0]!.findAll('td').slice(-2).map(cell => cell.text())).toEqual(['80', '—'])
+    expect(pieces[0]!.text()).toContain('中贴')
     for (const order of orders) order.status = 'PENDING_DISPATCH'
     await vm.loadDetail(); await flushPromises()
     await wrapper.findAll('button').find(b => b.text() === '取消委外总单')!.trigger('click')

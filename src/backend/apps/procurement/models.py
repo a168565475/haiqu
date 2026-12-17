@@ -38,6 +38,8 @@ class SupplierPaymentTermMonths(models.IntegerChoices):
 
 
 class PurchaseOrderStatus(models.TextChoices):
+    # 只冻结直收的供应商、物料及计量依据，不能作为采购批次履约。
+    RECEIPT_ONLY = "RECEIPT_ONLY", "仓库直收"
     DRAFT = "DRAFT", "草稿"
     # 保留已投入使用的数据库值，业务界面统一称为“已确认”。
     SUBMITTED = "SUBMITTED", "已确认"
@@ -290,8 +292,8 @@ class PurchaseOrder(ArchivableModel):
     )
     completion_remark = models.TextField(blank=True, max_length=2000)
     order_number = models.CharField(max_length=50, unique=True, validators=[RegexValidator(
-        regex=r"^CGDD(?:[0-9]{6}[0-9]{3,40}|[0-9]{8}[0-9]{2,38})$",
-        message="采购订单号必须是 CGDD 加 6 位日期和至少 3 位流水，兼容历史 8 位日期和至少 2 位流水，总长不超过 50 位。",
+        regex=r"^(?:CGDD|CLRK)(?:[0-9]{6}[0-9]{3,40}|[0-9]{8}[0-9]{2,38})$",
+        message="采购单使用 CGDD 编号，仓库直收来源沿用 CLRK 入库单号。",
     )])
     production_task = models.ForeignKey(
         "production_tasks.ProductionTask",
@@ -357,7 +359,11 @@ class PurchaseOrder(ArchivableModel):
                 name="purchase_order_source_valid",
             ),
             models.CheckConstraint(
-                condition=Q(status__in=PurchaseOrderStatus.values),
+                condition=(Q(status__in=PurchaseOrderStatus.values) & (
+                    Q(status="RECEIPT_ONLY", source_type="PRODUCTION", purchase_group__isnull=True,
+                      order_number__startswith="CLRK", total_amount__isnull=True)
+                    | (~Q(status="RECEIPT_ONLY") & ~Q(order_number__startswith="CLRK"))
+                )),
                 name="purchase_order_status_valid",
             ),
             models.CheckConstraint(

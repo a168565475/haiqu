@@ -62,6 +62,14 @@ describe('排产金额字符串展示', () => {
 })
 
 describe('本产品外发单归并', () => {
+  it('丝印回仓和直送车缝单列统计，同一行只算一次', () => {
+    const summary = fixture()
+    const first = { ...summary.outsourcing.records[0]!, craft_name: '丝印', received_unit: '片', received_quantity: '30', transferred_quantity: '50' }
+    summary.outsourcing.records = [first, { ...first }, { ...first, id: 'piece-2', received_quantity: '0', transferred_quantity: '10' }]
+    const table = createView(summary).get('[data-testid="outsourcing-records-table"]')
+    expect(table.get('[data-field="received_quantity"]').text()).toBe('30 片')
+    expect(table.get('[data-field="transferred_quantity"]').text()).toBe('60 片')
+  })
   it('一张单多条明细合并一行、工厂去重，部位不再成为表格列', () => {
     const summary = fixture()
     const first = summary.outsourcing.records[0]!

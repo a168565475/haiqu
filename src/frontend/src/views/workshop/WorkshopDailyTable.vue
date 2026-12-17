@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import TaskColorSummary from '@/components/common/TaskColorSummary.vue'
 import { fetchWorkshopDailyReport } from '@/api/workshopDailyReport'
 import type { WorkshopDailyPage, WorkshopDailyRow, WorkshopDailyTable } from '@/types/workshopDailyReport'
 import { workbenchErrorMessage } from '@/utils/workbench'
 
 const props = defineProps<{ report: WorkshopDailyTable; date: string; taskNumber: string }>()
 
-type Column = { field: keyof WorkshopDailyRow | 'product_color'; label: string; numeric?: boolean }
+type Column = { field: Exclude<keyof WorkshopDailyRow, 'products'>; label: string; numeric?: boolean }
 const task: Column = { field: 'task_number', label: '生产任务单号' }
 const product: Column = { field: 'product_name', label: '产品名称' }
 const color: Column = { field: 'color', label: '颜色' }
@@ -15,16 +16,15 @@ const today: Column = { field: 'today', label: '当日完成', numeric: true }
 const cumulative: Column = { field: 'cumulative', label: '累计完成', numeric: true }
 const remaining: Column = { field: 'remaining', label: '还差', numeric: true }
 const tables: Record<WorkshopDailyTable, { title: string; minWidth: number; widths: number[]; columns: Column[]; note?: string }> = {
-  metal: { title: '管件完成进度', minWidth: 825, widths: [14, 16, 14, 17, 9, 11, 10, 9], columns: [task, product,
+  metal: { title: '管件完成进度', minWidth: 1060, widths: [12, 12, 15, 12, 15, 8, 9, 9, 8], columns: [task, product, color,
     { field: 'part_name', label: '管件名称' }, { field: 'specification', label: '管子规格（mm）' },
     { ...orderQuantity, label: '应做' }, today, cumulative, remaining] },
-  'sewing-detail': { title: '员工工序明细', minWidth: 626, widths: [18, 20, 10, 13, 21, 18], columns: [task, product, color,
+  'sewing-detail': { title: '员工工序明细', minWidth: 728, widths: [16, 17, 21, 12, 17, 17], columns: [task, product, color,
     { field: 'employee', label: '员工' }, { field: 'operation', label: '工序' },
     { ...today, label: '当日工序数量' }] },
-  'sewing-orders': { title: '订单进度', minWidth: 525, widths: [22, 29, 17, 17, 15], columns: [task,
-    { field: 'product_color', label: '产品 / 颜色' }, orderQuantity, cumulative, remaining],
+  'sewing-orders': { title: '订单进度', minWidth: 694, widths: [17, 18, 22, 15, 14, 14], columns: [task, product, color, orderQuantity, cumulative, remaining],
     note: '“累计完成”和“还差”的统计方式待核对。' },
-  assembly: { title: '产品装配进度', minWidth: 740, widths: [16, 23, 13, 12, 12, 12, 12],
+  assembly: { title: '产品装配进度', minWidth: 880, widths: [16, 18, 18, 12, 12, 12, 12],
     columns: [task, product, color, orderQuantity, today, cumulative, remaining],
     note: '按车间提交成品入库申请的日期统计。' },
 }
@@ -59,7 +59,6 @@ async function load(page = 1) {
 }
 
 function display(row: WorkshopDailyRow, column: Column) {
-  if (column.field === 'product_color') return [row.product_name, row.color].filter(Boolean).join(' / ')
   const value = row[column.field]
   if (!column.numeric) return value || '—'
   if (value == null) return props.report === 'sewing-orders' ? '待定' : props.report === 'assembly' ? '无查看权限' : '—'
@@ -91,11 +90,15 @@ onBeforeUnmount(() => controller?.abort())
           </thead>
           <tbody>
             <tr v-for="row in rows" :key="row.id">
-              <td v-for="column in table.columns" :key="column.field" :title="display(row, column)" :class="{
+              <td v-for="column in table.columns" :key="column.field" :title="column.field === 'color' && row.products?.length ? undefined : display(row, column)" :class="{
                 num: column.numeric, 'daily-table__task': column.field === 'task_number',
                 'daily-table__today': column.field === 'today' && row.today !== undefined,
-                'daily-table__pending': column.numeric && column.field !== 'product_color' && row[column.field] == null,
-              }">{{ display(row, column) }}</td>
+                'daily-table__pending': column.numeric && row[column.field] == null,
+              }">
+                <TaskColorSummary v-if="column.field === 'color' && row.products?.length" :products="row.products"
+                  :quantity-label="report === 'metal' ? '应做' : '订单量'" />
+                <template v-else>{{ display(row, column) }}</template>
+              </td>
             </tr>
             <tr v-if="rows.length === 0">
               <td class="empty" :colspan="table.columns.length">

@@ -5,7 +5,8 @@ import * as api from '@/api/inventory'
 import MaterialPurchaseInboundView from './MaterialPurchaseInboundView.vue'
 import PurchaseInboundListView from '../procurement/PurchaseInboundListView.vue'
 
-vi.mock('vue-router', () => ({ useRoute: () => ({ params: { purchaseOrderId: 'order-1' } }), useRouter: () => ({ push: vi.fn() }) }))
+const route = vi.hoisted(() => ({ params: { purchaseOrderId: 'order-1' }, query: {} as { material_section?: string } }))
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn() }) }))
 const identity = vi.hoisted(() => ({ user: { id: 7 }, initialized: true, identityReady: true, identityGeneration: 0, identityRequestGeneration: 0, hasPermission: () => true }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => identity }))
 vi.mock('@/api/inventory', async original => ({ ...await original<typeof import('@/api/inventory')>(),
@@ -32,12 +33,37 @@ const mount = (component: typeof MaterialPurchaseInboundView | typeof PurchaseIn
 describe('采购入库读取', () => {
   beforeEach(() => {
     vi.clearAllMocks(); localStorage.clear()
+    route.query = {}
     Object.assign(identity, { user: { id: 7 }, initialized: true, identityReady: true, identityGeneration: 0, identityRequestGeneration: 0 })
     vi.mocked(api.fetchMaterialInventoryOptions).mockResolvedValue({ ...options, locations: [], sections: [], production_orders: [] } as never)
     vi.mocked(api.fetchMaterialReceivingOptions).mockResolvedValue(options)
     vi.mocked(api.fetchEligibleMaterialPurchaseOrders).mockResolvedValue([order] as never)
     vi.mocked(api.fetchEligibleMaterialLinesWithVersion).mockResolvedValue({ data: [line], etag: '"receiving-v1"' } as never)
     vi.mocked(api.fetchProcurementInboundOrders).mockResolvedValue([])
+  })
+  it('采购入库可用回车跨分类填写同列，末行不提交，不显示生产套数', async () => {
+    vi.mocked(api.fetchEligibleMaterialLinesWithVersion).mockResolvedValue({
+      data: [{ ...line, category: '管材' }, { ...line, id: 'fabric', category: '面料', part_name: '面布', unit: '米' }],
+      etag: '"receiving-v1"',
+    } as never)
+    const wrapper = shallowMount(MaterialPurchaseInboundView, {
+      attachTo: document.body, global: { plugins: [ElementPlus], stubs: { ElInput: false } },
+    })
+    try {
+      await flushPromises()
+      expect(wrapper.find('input[aria-label="订单套数"]').exists()).toBe(false)
+      expect(wrapper.findAll('.receipt-material-group')).toHaveLength(2)
+      for (const selector of ['.quantity-input input', '.remark-cell input']) {
+        const fields = wrapper.findAll<HTMLInputElement>(selector)
+        expect(fields).toHaveLength(2)
+        fields[0]!.element.focus()
+        await fields[0]!.trigger('keydown', { key: 'Enter' })
+        expect(document.activeElement).toBe(fields[1]!.element)
+        await fields[1]!.trigger('keydown', { key: 'Enter' })
+        expect(document.activeElement).toBe(fields[1]!.element)
+      }
+      expect(api.createMaterialReceiving).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
   })
   it('米制管材按采购米显示和录入，只将原长整数倍精确转换为原接口根数', async () => {
     vi.mocked(api.fetchEligibleMaterialLinesWithVersion).mockResolvedValue({ data: [{ ...line, unit: '米', purchased_quantity: '33.5', remaining_quantity: '20.1', raw_bar_length_m: '3.35', actual_bar_count: 10, remaining_bar_count: 6 }], etag: '"receiving-v1"' } as never)
@@ -73,9 +99,10 @@ describe('采购入库读取', () => {
     for (const invalid of ['0', '1.5', '7']) { row.receivedQuantity = invalid; expect(vm.readyToSubmit).toBe(false) }
     row.receivedQuantity = '2'
     await flushPromises()
+    const headers = wrapper.findAll('thead th').map(th => th.text())
+    const purchaseIndex = headers.indexOf('采购数量')
+    expect(headers.slice(purchaseIndex, purchaseIndex + 4)).toEqual(['采购数量', '合格及待检', '待收数量', '本次到货数量'])
     expect(cell.element.nextElementSibling?.nextElementSibling?.textContent).toBe('6 根')
-    expect(wrapper.get('thead').text()).toContain('待收数量')
-    expect(wrapper.get('thead').text()).toContain('合格及待检')
     expect(vm.readyToSubmit).toBe(true)
     await vm.submitReceiving()
     expect(vi.mocked(api.createMaterialReceiving).mock.calls[0]![0].items).toEqual([{
@@ -319,7 +346,49 @@ describe('采购入库读取', () => {
     expect(api.createMaterialReceiving).toHaveBeenCalledWith(expect.objectContaining({ items: [expect.objectContaining({ zone_id: zoneId, received_quantity: '6' })] }))
     wrapper.unmount()
   })
+  it.each([
+    ['TUBE', '原料管材仓'], ['FABRIC', '原料布面仓'], ['HARDWARE', '五金仓'],
+    ['PLASTIC', '五金仓'], ['AUXILIARY', '辅料仓'], ['PACKAGING', '包材仓'],
+  ])('%s 入库的批量设置跟随明细共同的%s，保留手动改选', async (section, name) => {
+    route.query.material_section = section
+    vi.mocked(api.fetchMaterialReceivingOptions).mockResolvedValue({
+      warehouses: [...typedWarehouseOptions.warehouses, { id: 'target', warehouse_number: 'CK07', warehouse_name: name, warehouse_type: 'MATERIAL' }],
+      zones: [...typedWarehouseOptions.zones, { id: 'target-zone', warehouse: 'target', zone_name: '一楼' }],
+    })
+    vi.mocked(api.fetchEligibleMaterialLinesWithVersion).mockResolvedValue({ data: ['one', 'two'].map(id => ({
+      ...line, id, suggested_warehouse_id: 'target', material_selection_snapshot: { category_key: section, processing_state: 'RAW' },
+    })), etag: 'v1' } as never)
+    const wrapper = mount(MaterialPurchaseInboundView); await flushPromises()
+    const vm = wrapper.vm as unknown as WarehouseView
+    expect(vm.bulk).toMatchObject({ warehouseId: 'target', zoneId: 'target-zone' })
+    expect(vm.bulkReadyToApply).toBe(true)
+    vm.bulk.warehouseId = 'raw'; vm.bulk.zoneId = 'raw-zone'
+    await vm.loadBase()
+    expect(vm.bulk).toMatchObject({ warehouseId: 'raw', zoneId: 'raw-zone' })
+    expect(vm.rows.map(row => row.warehouseId)).toEqual(['target', 'target'])
+    wrapper.unmount()
+  })
+  it('同一入库分类的仓库不同时不代选，只勾选同仓明细后带出该仓', async () => {
+    route.query.material_section = 'FABRIC'
+    vi.mocked(api.fetchMaterialReceivingOptions).mockResolvedValue({
+      warehouses: [...typedWarehouseOptions.warehouses, { id: 'aux', warehouse_number: 'CK10', warehouse_name: '辅料仓', warehouse_type: 'MATERIAL' }],
+      zones: [...typedWarehouseOptions.zones, { id: 'aux-zone', warehouse: 'aux', zone_name: '一楼' }],
+    })
+    vi.mocked(api.fetchEligibleMaterialLinesWithVersion).mockResolvedValue({ data: [
+      { ...line, id: 'one', suggested_warehouse_id: 'raw' }, { ...line, id: 'two', suggested_warehouse_id: 'aux' },
+    ], etag: 'v1' } as never)
+    const wrapper = mount(MaterialPurchaseInboundView); await flushPromises()
+    const vm = wrapper.vm as unknown as WarehouseView
+    expect(vm.bulk.warehouseId).toBe('')
+    vm.rows[0]!.included = false; await flushPromises()
+    expect(vm.bulk).toMatchObject({ warehouseId: 'aux', zoneId: 'aux-zone' })
+    vm.rows[0]!.included = true; await flushPromises()
+    expect(vm.bulk).toMatchObject({ warehouseId: '', zoneId: '' })
+    expect(vm.rows.map(row => row.warehouseId)).toEqual(['raw', 'aux'])
+    wrapper.unmount()
+  })
   it('建议仓有多个有效库区时仅填仓库，库区仍需选择', async () => {
+    route.query.material_section = 'TUBE'
     vi.mocked(api.fetchMaterialReceivingOptions).mockResolvedValue({ ...typedWarehouseOptions,
       zones: [...typedWarehouseOptions.zones, { id: 'raw-zone-2', warehouse: 'raw', zone_name: '原料二区' }],
     })
@@ -327,6 +396,9 @@ describe('采购入库读取', () => {
     const wrapper = mount(MaterialPurchaseInboundView); await flushPromises()
     const vm = wrapper.vm as unknown as WarehouseView
     expect(vm.rows[0]).toMatchObject({ warehouseId: 'raw', zoneId: '' })
+    expect(vm.bulk).toMatchObject({ warehouseId: 'raw', zoneId: '' })
+    await vm.loadBase()
+    expect(vm.bulk).toMatchObject({ warehouseId: 'raw', zoneId: '' })
     expect(vm.readyToSubmit).toBe(false)
     vm.rows[0]!.zoneId = 'raw-zone-2'
     expect(vm.readyToSubmit).toBe(true)

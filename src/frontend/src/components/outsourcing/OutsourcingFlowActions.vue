@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { focusTableInputBelow } from '@/utils/tableInputFocus'
 import { computed, ref, watch } from 'vue'
 import { AxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
@@ -287,7 +288,7 @@ async function submit() {
             </template>
           </ElDropdown>
         </div>
-        <ElTable :data="dispatchRows" row-key="row_key" border max-height="540" :scrollbar-always-on="!warehouseWorkspace" empty-text="当前没有可发料明细" class="dispatch-table" :class="{ 'warehouse-dispatch-table': warehouseWorkspace }">
+        <ElTable :data="dispatchRows" row-key="row_key" border max-height="540" :scrollbar-always-on="!warehouseWorkspace" empty-text="当前没有可发料明细" class="dispatch-table" :class="{ 'warehouse-dispatch-table': warehouseWorkspace }" @keydown.down.enter="focusTableInputBelow">
           <ElTableColumn label="加工厂" :width="warehouseWorkspace ? 110 : 200" show-overflow-tooltip><template #default="{ row }">{{ row.material.factory_name }}</template></ElTableColumn>
           <ElTableColumn label="原料" :width="warehouseWorkspace ? 90 : 130" show-overflow-tooltip><template #default="{ row }"><BomAttributesTooltip :fields="row.material.bom_attributes" :hide-keys="tooltipKeys">{{ row.material.material_name }}</BomAttributesTooltip></template></ElTableColumn>
           <ElTableColumn label="材质" :width="warehouseWorkspace ? 60 : 110" show-overflow-tooltip><template #default="{ row }">{{ materialValue(row.material) }}</template></ElTableColumn>
@@ -320,7 +321,7 @@ async function submit() {
             <label>送货单号<ElInput v-model="receipt.delivery" /></label>
           </div>
           <h3>本次回货</h3>
-          <ElTable :data="outputRows" border empty-text="本厂没有加工明细">
+          <ElTable :data="outputRows" @keydown.down.enter="focusTableInputBelow" border empty-text="本厂没有加工明细">
             <ElTableColumn label="部位" min-width="180"><template #default="{ row }"><BomAttributesTooltip :fields="row.bom_attributes" :hide-keys="tooltipKeys">{{ row.component }}</BomAttributesTooltip></template></ElTableColumn>
             <ElTableColumn label="材质" min-width="110"><template #default="{ row }">{{ materialValue(row) }}</template></ElTableColumn>
             <ElTableColumn label="规格" min-width="140"><template #default="{ row }">{{ specificationValue(row) }}</template></ElTableColumn>

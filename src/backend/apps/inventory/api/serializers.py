@@ -16,6 +16,7 @@ from ..models import (
     MaterialInboundLine,
     MaterialInboundStatus,
     PURCHASE_INBOUND_SECTION_NAMES,
+    PURCHASE_RECEIVING_SECTION_NAMES,
     RecordStatus,
     Warehouse,
     WarehouseLocation,
@@ -129,6 +130,31 @@ class FinishedGoodsInventoryScopeSerializer(serializers.Serializer):
     production_task_id = serializers.UUIDField(required=False, allow_null=True)
 
 
+class FinishedGoodsInventoryQuery(FinishedGoodsInventoryScopeSerializer):
+    page_by = serializers.ChoiceField(choices=['product', 'task'], default='product',
+                                      help_text='task 按任务分页，命中任一款返回当前仓、库区内的可见库存。')
+    warehouse_id = serializers.UUIDField(required=False)
+    zone_id = serializers.UUIDField(required=False)
+    q = serializers.CharField(required=False, allow_blank=True)
+    category = serializers.CharField(required=False, allow_blank=True)
+    page = serializers.IntegerField(min_value=1, default=1)
+    page_size = serializers.IntegerField(min_value=1, default=20)
+
+
+class FinishedStockBatchQuery(serializers.Serializer):
+    receipt_ids = serializers.CharField(required=False, allow_blank=True, help_text='原库存链接，多个入库单 ID 用逗号分隔。')
+    production_task_id = serializers.UUIDField(required=False, help_text='按任务读取已确认且仍有库存的非样品批次。')
+    warehouse_id = serializers.UUIDField(required=False)
+    zone_id = serializers.UUIDField(required=False)
+
+    def validate(self, data):
+        if data.get('receipt_ids') and data.get('production_task_id'):
+            raise serializers.ValidationError('请按任务或按原入库批次查询。')
+        if not data.get('production_task_id') and ('warehouse_id' in data or 'zone_id' in data):
+            raise serializers.ValidationError('按库区查看任务库存时须指定生产任务单。')
+        return data
+
+
 class FinishedGoodsReceiptSerializer(serializers.ModelSerializer):
     material_snapshot = serializers.SerializerMethodField()
 
@@ -196,6 +222,8 @@ class FinishedGoodsOutboundInputSerializer(serializers.Serializer):
 
 
 class FinishedGoodsOutboundLineSerializer(serializers.ModelSerializer):
+    production_task_product_id = serializers.UUIDField(source="receipt.production_task_product_id", allow_null=True, read_only=True)
+    zone_name = serializers.CharField(source="receipt.location.zone.zone_name", read_only=True)
     receipt_number = serializers.CharField(source="receipt.receipt_number", read_only=True)
     task_number_snapshot = serializers.CharField(source="receipt.task_number_snapshot", read_only=True)
     product_code_snapshot = serializers.CharField(source="receipt.product_code_snapshot", read_only=True)
@@ -218,7 +246,8 @@ class FinishedGoodsOutboundLineSerializer(serializers.ModelSerializer):
         fields = [
             "id", "receipt_id", "receipt_number", "task_number_snapshot", "product_code_snapshot", "product_number_snapshot", "product_name_snapshot",
             "item_number_snapshot", "specification_snapshot", "actual_color", "material_snapshot", "unit_code", "unit_name", "warehouse_name", "location_number",
-            "order_quantity", "received_quantity", "warehouse_id", "outbound_quantity", "quantity_per_box", "box_count",
+            "production_task_product_id", "zone_name", "order_quantity", "received_quantity", "warehouse_id",
+            "outbound_quantity", "quantity_per_box", "box_count",
             "tail_quantity", "before_quantity", "after_quantity",
         ]
         read_only_fields = fields
@@ -303,6 +332,47 @@ class MaterialInboundInputSerializer(serializers.Serializer):
         default="",
     )
     items = MaterialInboundLineInputSerializer(many=True, allow_empty=False, max_length=100)
+
+
+class DirectTaskSearchSerializer(serializers.Serializer):
+    search = serializers.CharField(required=False, allow_blank=True, max_length=200, default="")
+
+
+class DirectReceivingQuerySerializer(serializers.Serializer):
+    production_task_id = serializers.UUIDField()
+    material_section = serializers.ChoiceField(choices=PURCHASE_RECEIVING_SECTION_NAMES)
+
+
+class DirectReceivingItemSerializer(MaterialInboundLineInputSerializer):
+    purchase_order_line_id = None
+    expected_remaining_quantity = None
+    received_piece_count = None
+    line_key = serializers.RegexField(r"^[0-9a-f]{64}$")
+    supplier_id = serializers.UUIDField()
+
+    def validate(self, attrs):
+        if sum(field in attrs for field in ("received_quantity", "received_bar_count", "received_weight_kg")) != 1:
+            raise serializers.ValidationError("请按材料单位填写一项实际到货数量。")
+        return attrs
+
+
+class DirectReceivingInputSerializer(MaterialInboundInputSerializer, DirectReceivingQuerySerializer):
+    client_request_id = serializers.UUIDField()
+    material_section = serializers.ChoiceField(choices=PURCHASE_RECEIVING_SECTION_NAMES)
+    items = DirectReceivingItemSerializer(many=True, allow_empty=False, max_length=100)
+
+    def validate_items(self, items):
+        if len({row["line_key"] for row in items}) != len(items):
+            raise serializers.ValidationError("同一合并材料只能提交一次。")
+        return items
+
+
+class DirectReceivingTasksResponseSerializer(serializers.Serializer):
+    data = serializers.ListField(child=serializers.DictField())
+
+
+class DirectReceivingDetailsResponseSerializer(serializers.Serializer):
+    data = serializers.DictField(help_text="生产任务单、合并材料、分供应商收货量、可选供应商与分批收货记录。")
 
 
 class ReceivingSectionQuerySerializer(serializers.Serializer):
@@ -453,9 +523,19 @@ class ProcurementReceivingSectionSerializer(serializers.Serializer):
     name = serializers.CharField()
 
 
+class InboundTaskQuerySerializer(serializers.Serializer):
+    production_task_id = serializers.UUIDField()
+
+
+class InboundTaskDetailResponseSerializer(serializers.Serializer):
+    data = serializers.DictField(help_text="按生产任务合并的 BOM、累计采购与到货数量、入库记录与退货记录")
+
+
 class ProcurementInboundOrderSerializer(serializers.Serializer):
     id = serializers.UUIDField()
-    order_number = serializers.CharField()
+    order_number = serializers.CharField(allow_blank=True)
+    task_receipts = serializers.BooleanField(required=False)
+    receipt_batch_count = serializers.IntegerField(required=False)
     batch_number = serializers.IntegerField(allow_null=True, min_value=1)
     source_type = serializers.ChoiceField(choices=["PRODUCTION", "SAMPLE"])
     production_task_number = serializers.CharField(allow_blank=True)
@@ -470,8 +550,8 @@ class ProcurementInboundOrderSerializer(serializers.Serializer):
     receiving_sections = ProcurementReceivingSectionSerializer(many=True)
     pending_quality_count = serializers.IntegerField()
     confirmed_batch_count = serializers.IntegerField()
-    received_quantity = serializers.CharField()
-    return_quantity = serializers.CharField()
+    received_quantity = serializers.CharField(allow_null=True)
+    return_quantity = serializers.CharField(allow_null=True)
     received_weight_quantity = serializers.CharField(allow_null=True)
     return_weight_quantity = serializers.CharField(allow_null=True)
     weight_unit = serializers.BooleanField()
@@ -496,6 +576,7 @@ class MaterialInboundSerializer(serializers.ModelSerializer):
         allow_null=True,
     )
     status_display = serializers.CharField(source="get_status_display", read_only=True)
+    material_section = serializers.CharField(source="material_section_key", read_only=True)
     material_section_display = serializers.CharField(read_only=True)
     purchase_order_number = serializers.CharField(source="purchase_order.order_number", read_only=True, allow_null=True)
     sample_number = serializers.CharField(source="purchase_order.sample_number_snapshot", read_only=True, default="")
@@ -561,6 +642,8 @@ class MaterialInboundSerializer(serializers.ModelSerializer):
 
     @staticmethod
     def get_source_type_display(instance):
+        if instance.purchase_order_id and instance.purchase_order.status == "RECEIPT_ONLY":
+            return "仓库直收"
         return "采购入库" if instance.purchase_order_id else "额外入库"
 
 

@@ -35,6 +35,7 @@ ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,backend")
 
 INSTALLED_APPS = [
     "apps.assistant_api",
+    "apps.journal_mcp",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -91,6 +92,7 @@ ASSISTANT_RATE = os.getenv("ASSISTANT_RATE", "60/min")
 ASSISTANT_FACTORY_WRITE_OPERATIONS = frozenset(
     name.strip() for name in os.getenv("ASSISTANT_FACTORY_WRITE_OPERATIONS", "").split(",") if name.strip()
 )
+FACTORY_MCP_ORIGIN = os.getenv("FACTORY_MCP_ORIGIN", "http://127.0.0.1:8080" if DEBUG else "").rstrip("/")
 ASSISTANT_BRIEF_TIMES = {
     name: time.fromisoformat(os.environ[variable]).strftime("%H:%M") if os.getenv(variable) else None for name, variable in (
         ("morning", "ASSISTANT_BRIEF_MORNING"), ("evening", "ASSISTANT_BRIEF_EVENING"),

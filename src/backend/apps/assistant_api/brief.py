@@ -4,6 +4,7 @@ from decimal import Decimal
 import logging
 
 from django.conf import settings
+from django.contrib.postgres.aggregates import ArrayAgg
 from django.db import DatabaseError, transaction
 from django.db.models import F, Min, OuterRef, Subquery, Sum
 from rest_framework.exceptions import APIException
@@ -29,7 +30,7 @@ from apps.production_tasks.selectors import accessible_production_tasks
 from apps.samples.selectors import accessible_sample_requests
 from apps.workshop_reporting.models import WageSchemeEvent, WorkReportLine
 from apps.workshop_reporting.selectors import accessible_wage_schemes, accessible_work_reports, allowed_workshop_ids
-from apps.workshop_reporting.punch_reports import confirmable_workshops, visible_pending, TASK_NUMBER
+from apps.workshop_reporting.punch_reports import confirmable_workshops, visible_pending, TASK_ID, TASK_NUMBER
 
 logger = logging.getLogger(__name__)
 TASK = 'production_tasks.view_productiontask'
@@ -115,11 +116,11 @@ def task_summary(request, today, permissions, sources, *, days=None, with_bottle
         reason = '交期已到，完工数不足' if due <= today else (
             '可见排产无法覆盖交付量' if plans is not None and scheduled < required else '')
         if reason:
-            item = {'task_number': task.task_number, 'batch': number, 'delivery_date': due,
+            item = {'task_number': task.task_number, 'task_id': str(task.pk), 'batch': number, 'delivery_date': due,
                 'completed': done, 'required_to_date': required, 'batch_quantity': quantity, 'unit': unit,
                 'stage': task.get_status_display(), 'reason': reason,
                 'planner': task.planner.display_name if task.planner_id else None, 'products': [
-                    {'name': p.product_name_snapshot, 'color': p.color_name_snapshot} for p in products],
+                    {'id': str(p.pk), 'name': p.product_name_snapshot, 'color': p.color_name_snapshot} for p in products],
                 'href': f'/production-tasks/{task.pk}'}
             if settings.ASSISTANT_SHOW_CUSTOMER_NAME and task.customer_account_id:
                 item['customer_name'] = task.customer_account.short_name or task.customer_account.account_name
@@ -165,7 +166,7 @@ def material_shortages(request, source, notes, expected_by_line, *, limit=LIMIT)
         for key, name, unit, required, bom_lines in needs:
             gap = Decimal(required) - issued.get(key, 0)
             if gap > 0:
-                gaps.append({'task_number': task.task_number, 'material': name, 'quantity': gap, 'unit': unit,
+                gaps.append({'task_number': task.task_number, 'task_id': str(task.pk), 'material': name, 'quantity': gap, 'unit': unit,
                              'requirement_id': str(key), 'expected_arrival_dates': sorted({
                                  day for pk in bom_lines for day in expected_by_line.get((str(task.pk), str(pk)), [])}) or None})
     return {'total_lines': len(gaps), 'affected_tasks': len({r['task_number'] for r in gaps}),
@@ -231,6 +232,7 @@ def outsourced(request, today, *, classify=False):
             factories[name] += 1
         crafts[row['craft']['name']] += 1
         result['orders'].append({'number': row['order_number'], 'task_number': row['production_task_number'],
+            'id': str(row['id']), 'record_type': row['record_type'], 'is_plan': row.get('is_plan', False),
             'status': row['status_display'], 'due': row['delivery_date'], 'factories': row['factory_names'],
             'craft': row['craft']['name'], 'color': row['product'].get('color_name') if row['product_count'] == 1 else None,
             'dispatched': row['dispatched_quantities'], 'returned': row['returned_quantities']})
@@ -305,22 +307,24 @@ def action_items(request):
     result = []
     if has_permission(request, 'samples.review_sample_application'):
         samples = accessible_sample_requests(request, 'review_sample_application').filter(archived_at=None, status='DIRECTOR_REVIEW')
-        result.extend({'kind': '样品确认', 'number': s.request_number, 'waiting_since': s.updated_at,
+        result.extend({'kind': '样品确认', 'id': str(s.pk), 'number': s.request_number, 'waiting_since': s.updated_at,
                        'href': f'/samples/{s.pk}/director-review'} for s in samples)
     code = 'workshop_reporting.approve_wagescheme'
     if has_permission(request, code):
         submissions = WageSchemeEvent.objects.filter(scheme_id=OuterRef('pk'), action='SUBMITTED').order_by('-scheme_revision','-created_at','-id')
         schemes = accessible_wage_schemes(request, permission=code).filter(status='PENDING_APPROVAL').annotate(
             submitter=Subquery(submissions.values('actor_employee_id')[:1])).exclude(submitter=request.employee.pk)
-        result.extend({'kind': '工价审批', 'number': s.scheme_number, 'waiting_since': s.updated_at,
+        result.extend({'kind': '工价审批', 'id': str(s.pk), 'number': s.scheme_number, 'waiting_since': s.updated_at,
                        'href': f'/workshop/wage-schemes/{s.pk}'} for s in schemes)
     if has_permission(request, REPORT) and has_permission(request, 'workshop_reporting.add_workreport'):
         pending = visible_pending(request).filter(confirmed_at=None)
         allowed = confirmable_workshops(request)
         if allowed is not None:
             pending = pending.filter(scheme_line__scheme__workshop_id__in=allowed)
-        groups = pending.order_by().values(TASK_NUMBER, 'work_date').annotate(since=Min('created_at'))
+        groups = pending.order_by().values(TASK_ID, TASK_NUMBER, 'work_date').annotate(
+            since=Min('created_at'), row_ids=ArrayAgg('pk', order_by='pk'))
         result.extend({'kind': '报工确认', 'number': r[TASK_NUMBER], 'work_date': r['work_date'],
+                       'task_id': str(r[TASK_ID]), 'row_ids': [str(pk) for pk in r['row_ids']],
                        'waiting_since': r['since']} for r in groups)
     return sorted(result, key=lambda row: row['waiting_since'])
 

@@ -10,7 +10,7 @@ from .oauth_serializers import JOURNAL_PATH
 from .oauth_services import trusted_callbacks
 
 
-class FactoryBearerAuthentication(BaseAuthentication):
+class JournalBearerAuthentication(BaseAuthentication):
     def authenticate_header(self, request):
         return 'Bearer'
 
@@ -21,7 +21,6 @@ class FactoryBearerAuthentication(BaseAuthentication):
             raise AuthenticationFailed('请提供有效的 Muse Token。')
         secret = parts[1].decode('ascii')
         token = AssistantToken.objects.select_related('employee__user', 'role').filter(
-            Q(purpose=AssistantToken.FACTORY, digest=AssistantToken.hash_secret(secret)) |
             Q(purpose=AssistantToken.JOURNAL, digest=AssistantToken.hash_secret(secret, AssistantToken.JOURNAL),
               role__role_code='GENERAL_MANAGER'),
             revoked_at=None,
@@ -45,8 +44,8 @@ class FactoryBearerAuthentication(BaseAuthentication):
 
 
 class BearerSchema(OpenApiAuthenticationExtension):
-    target_class = FactoryBearerAuthentication
-    name = 'factoryBearer'
+    target_class = JournalBearerAuthentication
+    name = 'journalBearer'
 
     def get_security_definition(self, auto_schema):
         return {'type': 'http', 'scheme': 'bearer'}

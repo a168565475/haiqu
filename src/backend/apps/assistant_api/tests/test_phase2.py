@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from uuid import uuid4
 
@@ -8,7 +9,7 @@ from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from rest_framework.test import APIClient, APITestCase
+from rest_framework.test import APITestCase
 
 from apps.access_control.models import RoleActionGrant
 from apps.audit.models import AuditLog
@@ -17,10 +18,11 @@ from apps.outsourcing.models import TubeOutsourcingOrder
 from apps.outsourcing.tests.test_plan_orders_api import PlanApiFixture
 from apps.samples.models import SampleRequest
 from ..models import ActionReceipt, AssistantToken, SampleFollowUp
-from .test_factory import BASE, CACHES
+from .mcp_client import FactoryMcpClient
+from .test_factory import CACHES
 
 
-@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={"ack", "assign", "snooze"},
+@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={'ack', 'assign', 'snooze'},
                    CACHES=CACHES, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
 class FactoryPhaseTwoTests(PlanApiFixture, APITestCase):
     def setUp(self):
@@ -56,42 +58,51 @@ class FactoryPhaseTwoTests(PlanApiFixture, APITestCase):
 
     def client_for(self, employee, role):
         EmployeeRoleAssignment.objects.create(employee=employee, role_profile=role, effective_from=timezone.now())
-        client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION='Bearer '+AssistantToken.issue(employee, role, can_act=True))
-        return client
+        return FactoryMcpClient.for_employee(employee, role)
 
     def action(self, kind, *, client=None, key='trial', phase='preview', **params):
-        return (client or self.muse).post(BASE+f'factory/action-items/{self.sample.pk}/{kind}',
-            {'phase': phase, **params}, format='json', HTTP_IDEMPOTENCY_KEY=key)
+        return (client or self.muse).tool(f'factory_{kind}', id=str(self.sample.pk), phase=phase,
+                                         idempotency_key=key, **params)
 
     @override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS=frozenset())
     def test_follow_up_closed_even_for_action_token_and_reads_remain_available(self):
-        self.assertEqual(self.muse.get(BASE+'factory/action-items').status_code, 200)
+        self.assertEqual(self.muse.tool('factory_action_items')['status'], 200)
+        visible = {t['name'] for t in self.muse.rpc('tools/list').json()['result']['tools']}
         for operation in ('ack', 'assign', 'snooze'):
             with self.subTest(operation=operation):
-                self.assertEqual(self.action(operation).status_code, 403)
-                self.assertEqual(self.action(operation, phase='execute', confirmed=True, confirmation='closed').status_code, 403)
+                self.assertNotIn(f'factory_{operation}', visible)
+                self.assertEqual(self.action(operation)['status'], 403)
+                self.assertEqual(self.action(operation, phase='execute', confirmed=True, confirmation='closed')['status'], 403)
         self.assertFalse(SampleFollowUp.objects.exists())
         self.assertFalse(ActionReceipt.objects.exists())
 
     def test_split_reads_scope_output_and_generation_time(self):
-        for section in ['overview', 'delivery-risks', 'production-progress', 'material-shortages', 'outsourcing-status',
-                        'workforce-today', 'action-items', f'tasks/{self.task.pk}']:
+        for section in ['overview', 'delivery_risks', 'production_progress', 'material_shortages', 'outsourcing_status',
+                        'workforce_today', 'action_items', 'task_detail']:
             with self.subTest(section=section):
-                response = self.muse.get(BASE+'factory/'+section)
-                self.assertEqual(response.status_code, 200, response.data)
-                self.assertIsNotNone(response.data['data'])
-                self.assertEqual(set(response.data), {'generated_at','timezone','data','warnings','links'})
-                self.assertFalse(any(x in response.content for x in (b'"unit_price"', b'"amount"', b'"customer_name"', b'"quotation"')))
-        progress = self.muse.get(BASE+'factory/production-progress').data['data']
+                args = {'id': str(self.task.pk)} if section == 'task_detail' else {}
+                response = self.muse.tool(f'factory_{section}', **args)
+                self.assertEqual(response['status'], 200, response)
+                self.assertIsNotNone(response['data'])
+                self.assertEqual(set(response), {'status','generated_at','timezone','data','warnings','links'})
+                content = json.dumps(response)
+                self.assertFalse(any(x in content for x in ('"unit_price"', '"amount"', '"customer_name"', '"quotation"')))
+                self.assertNotIn('/api/assistant/v1/', content)
+        progress = self.muse.tool('factory_production_progress')['data']
         self.assertEqual(progress[0]['id'], str(self.task.pk))
         self.assertTrue(progress[0]['products'][0]['operations'])
         self.assertIn('today_output_by_unit', progress[0]['products'][0])
-        self.assertEqual(self.muse.get(BASE+'factory/delivery-risks?days=-1').status_code, 400)
-        self.assertEqual(self.muse.get(BASE+f'factory/tasks/{uuid4()}').status_code, 404)
-        self.assertEqual(self.owner_client.get(BASE+'factory/outsourcing-status').status_code, 403)
-        self.assertEqual(self.owner_client.get(BASE+'factory/action-items').data['data']['items'], [])
-        self.assertIsNone(self.owner_client.get(BASE+'factory/overview').data['data']['delivery_risk_tasks'])
+        self.assertEqual(self.muse.tool('factory_delivery_risks', days=-1)['status'], 400)
+        self.assertEqual(self.muse.tool('factory_task_detail', id=str(uuid4()))['status'], 404)
+        by_number = self.muse.tool('factory_task_detail', task_number=self.task.task_number)
+        self.assertEqual(by_number['status'], 200, by_number)
+        self.assertEqual(by_number['data']['id'], str(self.task.pk))
+        self.assertEqual(self.muse.tool('factory_task_detail')['status'], 400)
+        self.assertEqual(self.muse.tool('factory_task_detail', id=str(self.task.pk),
+                                        task_number=self.task.task_number)['status'], 400)
+        self.assertEqual(self.owner_client.tool('factory_outsourcing_status')['status'], 403)
+        self.assertEqual(self.owner_client.tool('factory_action_items')['data']['items'], [])
+        self.assertIsNone(self.owner_client.tool('factory_overview')['data']['delivery_risk_tasks'])
 
     def test_all_actions_persist_replay_and_audit(self):
         for kind, params in [('ack', {}), ('snooze', {'remind_at': (timezone.now()+timedelta(hours=2)).isoformat()}),
@@ -99,14 +110,14 @@ class FactoryPhaseTwoTests(PlanApiFixture, APITestCase):
             with self.subTest(kind=kind):
                 with CaptureQueriesContext(connection) as sql:
                     preview = self.action(kind, key=kind, **params)
-                self.assertEqual(preview.status_code, 200, preview.data)
+                self.assertEqual(preview['status'], 200, preview)
                 self.assertFalse(any(q['sql'].lstrip().upper().startswith(('INSERT ', 'UPDATE ', 'DELETE ')) for q in sql))
-                proof = preview.data['data']['confirmation']
-                self.assertEqual(self.action(kind, key=kind, phase='execute', confirmed=False, confirmation=proof, **params).status_code, 400)
+                proof = preview['data']['confirmation']
+                self.assertEqual(self.action(kind, key=kind, phase='execute', confirmed=False, confirmation=proof, **params)['status'], 400)
                 args = dict(key=kind, phase='execute', confirmed=True, confirmation=proof, **params)
                 result = self.action(kind, **args)
-                self.assertEqual(result.status_code, 200, result.data)
-                receipt = result.data['data']
+                self.assertEqual(result['status'], 200, result)
+                receipt = result['data']
                 follow = SampleFollowUp.objects.get(sample=self.sample)
                 if kind == 'ack':
                     self.assertEqual(follow.acknowledged_by, self.employee)
@@ -118,17 +129,17 @@ class FactoryPhaseTwoTests(PlanApiFixture, APITestCase):
                     self.assertEqual(follow.assignee, self.recipient)
                     self.assertIsNone(follow.remind_at)
                 replay = self.action(kind, **args)
-                self.assertTrue(replay.data['data']['replayed'])
-                self.assertEqual(replay.data['data']['audit_id'], receipt['audit_id'])
+                self.assertTrue(replay['data']['replayed'])
+                self.assertEqual(replay['data']['audit_id'], receipt['audit_id'])
                 log = AuditLog.objects.get(pk=receipt['audit_id'], actor_employee=self.employee, action='ASSISTANT_'+kind.upper())
-                self.assertEqual(log.after_data['source'], 'assistant_api')
+                self.assertEqual(log.after_data['source'], 'factory_mcp')
                 self.assertEqual(log.after_data['revision'], log.before_data['revision']+1)
-                self.assertEqual(self.muse.get(BASE+'factory/action-items?remind_only=true').data['data']['count'], 0)
+                self.assertEqual(self.muse.tool('factory_action_items', remind_only=True)['data']['count'], 0)
         follow = SampleFollowUp.objects.get(sample=self.sample)
         self.assertEqual(follow.assignee, self.recipient)
         self.assertEqual(follow.revision, 3)
         self.assertEqual(ActionReceipt.objects.count(), 3)
-        self.assertEqual(self.receiver.get(BASE+'factory/action-items?remind_only=true').data['data']['count'], 1)
+        self.assertEqual(self.receiver.tool('factory_action_items', remind_only=True)['data']['count'], 1)
         self.sample.refresh_from_db()
         self.assertEqual(self.sample.status, 'DIRECTOR_REVIEW')
 
@@ -136,9 +147,10 @@ class FactoryPhaseTwoTests(PlanApiFixture, APITestCase):
         grant = RoleActionGrant.objects.get(role__role_code='MUSE_PHASE2_OWNER')
         grant.scope = 'FOLLOWED'
         grant.save(update_fields=['scope'])
-        self.assertEqual(self.owner_client.get(BASE+'factory/production-progress').data['data'], [])
-        self.assertEqual(self.owner_client.get(BASE+f'factory/tasks/{self.task.pk}').status_code, 404)
-        self.assertEqual(self.owner_client.get(BASE+'factory/overview').data['data']['in_production'], 0)
+        self.assertEqual(self.owner_client.tool('factory_production_progress')['data'], [])
+        self.assertEqual(self.owner_client.tool('factory_task_detail', id=str(self.task.pk))['status'], 404)
+        self.assertEqual(self.owner_client.tool('factory_task_detail', task_number=self.task.task_number)['status'], 404)
+        self.assertEqual(self.owner_client.tool('factory_overview')['data']['in_production'], 0)
 
     @override_settings(TUBE_OUTSOURCING_ENABLED=True)
     def test_external_step_uses_authorized_order_and_risk_explains_quantity(self):
@@ -151,11 +163,15 @@ class FactoryPhaseTwoTests(PlanApiFixture, APITestCase):
             source_kind='METAL', planned_dispatch_date=self.today, expected_return_date=self.today,
             client_request_id=uuid4(), request_payload_hash='a'*64, source_revision_hash='b'*64,
             created_by_employee=self.employee, updated_by_employee=self.employee)
-        products = self.muse.get(BASE+f'factory/tasks/{self.task.pk}').data['data']['products']
+        products = self.muse.tool('factory_task_detail', id=str(self.task.pk))['data']['products']
         step = next(s for p in products for s in p['operations'] if s['craft'] == self.spray.name)
-        self.assertEqual(step['orders'], [{'number': order.order_number, 'status': '待外发'}])
-        risk = self.muse.get(BASE+'factory/delivery-risks?days=0').data['data']['items'][0]
+        self.assertEqual(step['orders'], [{'id': str(order.pk), 'number': order.order_number, 'status': '待外发'}])
+        self.assertEqual(step['schedule_product_id'], str(self.schedule_product.pk))
+        self.assertEqual(step['schedule_id'], str(self.schedule_product.schedule_id))
+        self.assertEqual(step['craft_id'], str(self.spray.pk))
+        risk = self.muse.tool('factory_delivery_risks', days=0)['data']['items'][0]
         self.assertEqual(risk['overdue_days'], 2)
+        self.assertEqual(risk['task_id'], str(self.task.pk))
         self.assertTrue(any(b['stage'] == '成品入库' and b['missing'] > 0 for b in risk['bottlenecks']))
         order.status = 'PROCESSING'
         order.save(update_fields=['status'])
@@ -163,42 +179,43 @@ class FactoryPhaseTwoTests(PlanApiFixture, APITestCase):
             order.planned_dispatch_date = self.task.order_date
             order.expected_return_date = due
             order.save(update_fields=['planned_dispatch_date', 'expected_return_date'])
-            summary = self.muse.get(BASE+'factory/outsourcing-status').data['data']
+            summary = self.muse.tool('factory_outsourcing_status')['data']
             self.assertEqual(summary['outside'], 1)
             self.assertEqual(summary[group], 1)
             self.assertEqual(summary['orders'][0]['due_group'], group)
+            self.assertEqual(summary['orders'][0]['id'], str(order.pk))
 
     def test_archived_customer_sample_is_not_actionable(self):
         customer = self.task.customer_account
         self.sample.customer_account = customer
         self.sample.save(update_fields=['customer_account'])
-        self.assertEqual(self.action('ack').status_code, 200)
+        self.assertEqual(self.action('ack')['status'], 200)
         customer.archived_at = timezone.now()
         customer.save(update_fields=['archived_at'])
-        self.assertEqual(self.muse.get(BASE+'factory/action-items').data['data']['count'], 0)
-        self.assertEqual(self.action('ack').status_code, 404)
+        self.assertEqual(self.muse.tool('factory_action_items')['data']['count'], 0)
+        self.assertEqual(self.action('ack')['status'], 404)
 
     def test_refuses_wrong_scope_ineligible_recipient_and_stale_confirmation(self):
-        self.assertEqual(self.action('ack', client=self.owner_client).status_code, 403)
-        self.assertEqual(self.action('assign', assignee_id=str(self.owner.pk)).status_code, 400)
-        self.assertEqual(self.action('snooze', remind_at=(timezone.now()-timedelta(minutes=1)).isoformat()).status_code, 400)
-        preview = self.action('ack').data['data']['confirmation']
-        self.assertEqual(self.action('ack', key='other', phase='execute', confirmed=True, confirmation=preview).status_code, 409)
-        self.assertEqual(self.action('ack', client=self.receiver, phase='execute', confirmed=True, confirmation=preview).status_code, 409)
+        self.assertEqual(self.action('ack', client=self.owner_client)['status'], 403)
+        self.assertEqual(self.action('assign', assignee_id=str(self.owner.pk))['status'], 400)
+        self.assertEqual(self.action('snooze', remind_at=(timezone.now()-timedelta(minutes=1)).isoformat())['status'], 400)
+        preview = self.action('ack')['data']['confirmation']
+        self.assertEqual(self.action('ack', key='other', phase='execute', confirmed=True, confirmation=preview)['status'], 409)
+        self.assertEqual(self.action('ack', client=self.receiver, phase='execute', confirmed=True, confirmation=preview)['status'], 409)
         self.sample.save(update_fields=['updated_at'])
-        self.assertEqual(self.action('ack', phase='execute', confirmed=True, confirmation=preview).status_code, 409)
+        self.assertEqual(self.action('ack', phase='execute', confirmed=True, confirmation=preview)['status'], 409)
         self.assertFalse(ActionReceipt.objects.exists())
         AssistantToken.objects.filter(employee=self.employee).update(can_act=False)
-        self.assertEqual(self.action('ack').status_code, 403)
+        self.assertEqual(self.action('ack')['status'], 403)
 
     def test_key_conflict_stale_follow_up_and_reminder_expiry(self):
         future = timezone.now()+timedelta(hours=1)
         params = {'remind_at': future.isoformat()}
-        snooze = self.action('snooze', **params).data['data']['confirmation']
-        ack = self.action('ack', key='ack').data['data']['confirmation']
-        self.assertEqual(self.action('snooze', phase='execute', confirmed=True, confirmation=snooze, **params).status_code, 200)
-        self.assertEqual(self.action('ack', key='ack', phase='execute', confirmed=True, confirmation=ack).status_code, 409)
-        changed = self.action('ack').data['data']['confirmation']
-        self.assertEqual(self.action('ack', phase='execute', confirmed=True, confirmation=changed).status_code, 409)
+        snooze = self.action('snooze', **params)['data']['confirmation']
+        ack = self.action('ack', key='ack')['data']['confirmation']
+        self.assertEqual(self.action('snooze', phase='execute', confirmed=True, confirmation=snooze, **params)['status'], 200)
+        self.assertEqual(self.action('ack', key='ack', phase='execute', confirmed=True, confirmation=ack)['status'], 409)
+        changed = self.action('ack')['data']['confirmation']
+        self.assertEqual(self.action('ack', phase='execute', confirmed=True, confirmation=changed)['status'], 409)
         SampleFollowUp.objects.filter(sample=self.sample).update(remind_at=timezone.now()-timedelta(seconds=1))
-        self.assertEqual(self.muse.get(BASE+'factory/action-items?remind_only=true').data['data']['count'], 1)
+        self.assertEqual(self.muse.tool('factory_action_items', remind_only=True)['data']['count'], 1)

@@ -85,7 +85,7 @@ def api_exception_handler(exc, context):
     response = exception_handler(exc, context)
     request = context.get("request")
 
-    if request is None or not request.path.startswith(("/api/v1/", "/api/assistant/v1/")):
+    if request is None or not request.path.startswith(("/api/v1/", "/api/assistant/v1/", "/mcp/factory")):
         return response
     if response is None:
         return None

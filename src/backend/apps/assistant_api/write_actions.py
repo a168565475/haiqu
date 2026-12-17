@@ -11,8 +11,6 @@ from django.core import signing
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection, transaction
 from django.shortcuts import get_object_or_404
-from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
 
@@ -20,11 +18,10 @@ from apps.access_control.module_policy import has_permission
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
-from .models import ACT, ActionReceipt, AssistantToken
+from .models import ActionReceipt, AssistantToken
 from .orders import StrictInput
-from .views import FactoryView
 
-SALT = 'assistant-api.factory.phase3'
+SALT = 'factory-mcp.operation'
 
 
 class WriteInput(StrictInput):
@@ -86,16 +83,12 @@ def preview_query(execute, sql, params, many, context):
     return execute(sql, params, many, context)
 
 
-def require_factory_operation(action):
-    enabled = settings.ASSISTANT_FACTORY_WRITE_OPERATIONS
-    if '*' not in enabled and action not in enabled:
-        raise PermissionDenied('本环境尚未开放该操作。')
-
-
 @transaction.atomic
 def perform(request, action, pk, form, key):
     from .write_catalog import OPERATIONS
-    require_factory_operation(action)
+    enabled = settings.ASSISTANT_FACTORY_WRITE_OPERATIONS
+    if '*' not in enabled and action not in enabled:
+        raise PermissionDenied('本环境尚未开放该操作。')
     permission, bind = OPERATIONS[action]
     if not has_permission(request, permission):
         raise PermissionDenied('本人没有该 ERP 操作权限。')
@@ -138,20 +131,8 @@ def perform(request, action, pk, form, key):
     outcome = entry.run(preview=False)
     log = write_audit_log(object_type='MUSE_FACTORY_OPERATION', object_id=pk, action=action,
         actor_employee=request.employee, before_data=entry.before,
-        after_data={'source': 'assistant_api', 'parameters': params, 'result': outcome}, request=request)
+        after_data={'source': 'factory_mcp', 'parameters': params, 'result': outcome}, request=request)
     receipt = {'operation': action, 'target_id': str(pk), 'applied': True, 'replayed': False,
                'audit_id': str(log.pk), 'executed_at': log.occurred_at.isoformat(), 'result': outcome}
     ActionReceipt.objects.create(actor=request.employee, key=key, confirmation_hash=digest(proof), receipt=receipt)
     return receipt
-
-
-class WriteView(FactoryView):
-    operation = ''
-    required_scope = ACT
-
-    @extend_schema(request=WriteInput, responses=OpenApiTypes.OBJECT,
-                   parameters=[OpenApiParameter('Idempotency-Key', str, OpenApiParameter.HEADER, required=True)])
-    def post(self, request, pk):
-        key = serializers.CharField(max_length=128).run_validation(request.headers.get('Idempotency-Key'))
-        data = validated(WriteInput, request.data)
-        return self.envelope(perform(request, self.operation, pk, data, key))

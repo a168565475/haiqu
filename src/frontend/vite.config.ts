@@ -45,7 +45,7 @@ export default defineConfig({
     },
     allowedHosts: ['.trycloudflare.com'],
     proxy: {
-      '^/(oauth/|\\.well-known/oauth-authorization-server$)': {
+      '^/(mcp/factory(?:/|$)|\\.well-known/oauth-(?:protected-resource|authorization-server)/mcp/factory$|oauth/|\\.well-known/oauth-authorization-server$)': {
         target: proxyTransport.target,
         agent: proxyTransport.agent,
       },

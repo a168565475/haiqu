@@ -40,14 +40,15 @@ class AssistantToken(models.Model):
         return [READ, ACT] if self.can_act else [READ]
 
     @staticmethod
-    def hash_secret(secret, purpose=FACTORY):
-        # 与旧版厂长凭据摘要隔离，回退应用时也不会把日报 Token 当作厂长 Token。
-        material = secret if purpose == AssistantToken.FACTORY else f'{purpose}:{secret}'
+    def hash_secret(secret, purpose):
+        material = f'{purpose}:{secret}'
         return hashlib.sha256(material.encode('ascii')).hexdigest()
 
     @classmethod
-    def issue(cls, employee, role, *, can_act=False, purpose=FACTORY):
-        if purpose == cls.JOURNAL and (can_act or role.role_code != 'GENERAL_MANAGER'):
+    def issue(cls, employee, role, *, purpose, can_act=False):
+        if purpose != cls.JOURNAL:
+            raise ValueError('厂长连接使用一次性 MCP 配对。')
+        if can_act or role.role_code != 'GENERAL_MANAGER':
             raise ValueError('工作日报凭据只能绑定总经理岗位并保持只读。')
         secret = secrets.token_urlsafe(48)
         cls.objects.update_or_create(employee=employee, purpose=purpose, defaults={

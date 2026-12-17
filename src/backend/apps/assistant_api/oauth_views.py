@@ -30,7 +30,7 @@ from .oauth_serializers import (
 )
 from .journal_binding import binding_role, invite_digest, is_preauthorized, open_invitation
 from .oauth_services import bound_client, exchange_code, issue_code, register_client
-from .views import FactoryThrottle
+from .views import AssistantThrottle
 
 
 FLOW_KEY = "muse_journal_consent"
@@ -53,7 +53,7 @@ def metadata(request):
     })
 
 
-class OAuthThrottle(FactoryThrottle):
+class OAuthThrottle(AssistantThrottle):
     def get_cache_key(self, request, view):
         return f"muse:oauth:{request.path}:{request.META.get('REMOTE_ADDR', 'unknown')}"
 

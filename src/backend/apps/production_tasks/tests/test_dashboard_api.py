@@ -17,7 +17,8 @@ from apps.production_scheduling.models import ProductionSchedule, ProductionSche
 from apps.reference_data.models import Currency, ProductionUnit
 from apps.workshop_config.models import Craft, Operation, Workshop
 from apps.workshop_reporting.models import (
-    WageScheme, WageSchemeLine, WorkItem, WorkReport, WorkReportLine, WorkshopReportingScope,
+    WageScheme, WageSchemeLine, WageTaskGroupColumn, WageTaskLineColumn, WorkItem, WorkReport, WorkReportLine,
+    WorkshopReportingScope,
 )
 
 from ..models import DeliveryMethod, OrderSource, ProductionTask, ProductionTaskProduct, ProductionTaskStatus
@@ -114,6 +115,13 @@ class ProductionDashboardApiTests(DashboardFixture, APITestCase):
                          {"DASH-OLD", "DASH-PAUSE", "DASH-SOON", "DASH-DONE"})
         self.assertTrue(all(row["stages"]["metal"]["state"] == "FORBIDDEN" for row in result["items"]))
         self.assertEqual(len(result["due_series"]), 3)
+
+    def test_only_exact_task_lookup_finds_later_order_within_scope(self):
+        self.task("FUTURE", 31)
+        self.task("FUTURE-2", 32)
+        self.assertEqual(self.payload(q="FUTURE")["sections"]["tasks"]["data"]["total"], 0)
+        result = self.payload(q="DASH-FUTURE")["sections"]["tasks"]["data"]
+        self.assertEqual([item["task_number"] for item in result["items"]], ["DASH-FUTURE"])
 
     def test_focus_changes_rows_without_changing_counts_or_due_series(self):
         self.grant("production_scheduling.view_productionschedule")
@@ -264,6 +272,21 @@ class ProductionDashboardApiTests(DashboardFixture, APITestCase):
         self.assertEqual(payload["sections"]["tasks"]["data"]["items"][0]["stages"]["assembly"]["percent"], 25)
         self.assertEqual(self.payload()["sections"]["receipts"]["data"]["today_count"], 0)
 
+    def test_same_unit_receipts_use_order_quantities_and_keep_report_access_separate(self):
+        self.grant("inventory.view_finishedgoodsreceipt", "production_scheduling.view_productionschedule")
+        task = self.task("MERGE")
+        other = ProductionTaskProduct.objects.create(
+            production_task=task, line_number=2, product_name_snapshot="第二产品", color_name_snapshot="蓝色",
+            quantity=300, unit=self.unit, currency=self.currency, unit_price=1, total_amount=300, exchange_rate=1,
+        )
+        self.schedule(task)
+        self.receipt(other, "DASH-MERGED", 200)
+        row, = self.payload()["sections"]["tasks"]["data"]["items"]
+        self.assertEqual(row["stages"]["assembly"]["percent"], 50)
+        self.assertEqual(row["stages"]["assembly_report"]["state"], "FORBIDDEN")
+        self.assertEqual(row["stages"]["cutting"]["state"], "FORBIDDEN")
+        self.assertEqual(row["products"][1]["color"], "蓝色")
+
     def test_receipt_only_reader_does_not_get_task_gap_or_task_section(self):
         self.receipt(self.task("R-ONLY").products.get(), "DASH-R2")
         self.user.user_permissions.clear()
@@ -331,10 +354,12 @@ class ProductionDashboardApiTests(DashboardFixture, APITestCase):
         workshop = self.reporting_data()
         sections = self.payload()["sections"]
         self.assertEqual(sections["reports"]["data"]["report_count"], 0)
+        self.assertEqual(sections["tasks"]["data"]["items"][0]["stages"]["metal"]["state"], "FORBIDDEN")
         self.assertEqual(sections["workshop"]["data"]["items"][0]["progress"]["state"], "FORBIDDEN")
         WorkshopReportingScope.objects.create(employee=self.employee, workshop=workshop, created_by_employee=self.employee)
         sections = self.payload()["sections"]
         self.assertEqual(sections["reports"]["data"]["report_count"], 1)
+        self.assertEqual(sections["tasks"]["data"]["items"][0]["stages"]["metal"]["percent"], 25)
         self.assertEqual(sections["reports"]["data"]["employee_count"], 1)
         job = sections["workshop"]["data"]["items"][0]
         self.assertEqual((job["today"], job["cumulative"], job["remaining"]), ("15", "25", "75"))
@@ -342,6 +367,60 @@ class ProductionDashboardApiTests(DashboardFixture, APITestCase):
         self.assertEqual(job["status"], "UNKNOWN")
         self.assertEqual(sections["tasks"]["data"]["items"][0]["stages"]["metal"]["percent"], 25)
         self.assertEqual(sections["receipts"]["state"], "FORBIDDEN")
+
+    def test_grouped_progress_uses_all_members_once_and_refuses_a_partial_group(self):
+        self.grant("production_scheduling.view_productionschedule", "workshop_reporting.view_workreport")
+        workshop = self.reporting_data()
+        WorkshopReportingScope.objects.create(employee=self.employee, workshop=workshop, created_by_employee=self.employee)
+        leader = WageScheme.objects.get(scheme_number="DASH-SCHEME")
+        first = leader.lines.get()
+        craft = leader.scope_craft
+        product = ProductionTaskProduct.objects.create(
+            production_task=leader.product_line.production_task, line_number=2, product_name_snapshot="第二款",
+            quantity=100, unit=self.unit, currency=self.currency, unit_price=1, total_amount=100, exchange_rate=1,
+        )
+        plan = ProductionScheduleProduct.objects.create(
+            schedule=leader.schedule_product.schedule, product_line=product, line_number=2, planned_quantity=100,
+            source_quantity_snapshot=100, unit=self.unit, unit_name_snapshot=self.unit.unit_name,
+            material_inbound_date=self.today, metal_return_date=self.today, sewing_return_date=self.today,
+            finished_inbound_date=self.today, source_revision_hash="test",
+        )
+        link = ProductionScheduleProductCraft.objects.create(
+            schedule_product=plan, craft=craft, craft_type_snapshot="INTERNAL", craft_name_snapshot=craft.name,
+            plan_category="METAL",
+        )
+        work_item = WorkItem.objects.create(
+            product_line=product, workshop=workshop, craft=craft, operation=first.work_item.operation,
+            unit=self.unit, identity_key="dashboard-second", display_name="切管",
+        )
+        member = WageScheme.objects.create(
+            scheme_number="DASH-SCHEME-SECOND", product_line=product, workshop=workshop, scope_craft=craft,
+            schedule_product=plan, status="APPROVED", effective_from=leader.effective_from,
+            approved_at=timezone.now(), approved_by_employee=self.employee, created_by_employee=self.employee,
+            updated_by_employee=self.employee,
+        )
+        second = WageSchemeLine.objects.create(
+            scheme=member, work_item=work_item, line_number=1, display_name_snapshot="切管",
+            craft_name_snapshot=craft.name, operation_name_snapshot="切管", operation_number_snapshot="DASH-OP",
+            unit_name_snapshot=self.unit.unit_name, required_quantity_snapshot=100, declared_price=1,
+        )
+        WageTaskGroupColumn.objects.filter(pk__in=[leader.pk, member.pk]).update(group_id=leader.pk)
+        WageTaskLineColumn.objects.filter(pk__in=[first.pk, second.pk]).update(number=1)
+
+        def stage():
+            return self.payload()["sections"]["tasks"]["data"]["items"][0]["stages"]["metal"]
+
+        self.assertEqual(stage()["percent"], 12.5)
+        # 第二款改走外协。有效排产必须保留一道有效工艺。
+        external = leader.schedule_product.crafts.get(craft_type_snapshot="EXTERNAL")
+        ProductionScheduleProductCraft.objects.create(
+            schedule_product=plan, craft=external.craft, craft_type_snapshot="EXTERNAL",
+            craft_name_snapshot=external.craft_name_snapshot,
+        )
+        link.removed_at = timezone.now()
+        link.removed_by_employee = self.employee
+        link.save(update_fields=["removed_at", "removed_by_employee", "updated_at"])
+        self.assertIsNone(stage()["percent"])
 
     def test_distinct_operations_do_not_become_one_quantity_even_when_unit_matches(self):
         self.grant("production_scheduling.view_productionschedule", "workshop_reporting.view_workreport")

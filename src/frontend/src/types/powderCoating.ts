@@ -1,8 +1,10 @@
+import type { TaskProductDetail } from './taskProducts'
 import type { DeliveryReminder, ReminderFilters } from './deliveryReminders'
 
 export type PowderCoatingDirection = 'dispatch' | 'receipt'
 
 export interface PowderCoatingRow {
+  products?: TaskProductDetail[]
   id: string
   task_number: string
   factory_name: string

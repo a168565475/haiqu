@@ -60,8 +60,20 @@ class MobilePlanListView(generics.GenericAPIView):
         require_mobile_access(request)
         query = MobilePlanQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        page = list(self.paginate_queryset(filtered_plan_keys(request, query.validated_data)))
-        return self.get_paginated_response(mobile_plan_data(request, page, production_date=query.validated_data.get("production_date")))
+        filters = query.validated_data
+        keys = filtered_plan_keys(request, filters)
+        if filters["page_by"] == "task":
+            task = "schedule_product__schedule__production_task"
+            tasks = keys.order_by(f"{task}__task_number").values_list(f"{task}_id", flat=True).distinct()
+            page_ids = self.paginate_queryset(tasks)
+            members = filtered_plan_keys(request, {**filters, "search": ""}) if filters.get("search") else keys
+            page = list(members.filter(**{f"{task}_id__in": page_ids}).order_by(
+                f"{task}__task_number", "schedule_product__schedule__schedule_number", "schedule_product__line_number",
+                "schedule_product_id", "plan_category", "craft__workshop_id",
+            ))
+        else:
+            page = list(self.paginate_queryset(keys))
+        return self.get_paginated_response(mobile_plan_data(request, page, production_date=filters.get("production_date")))
 
 
 class MobilePlanDetailView(generics.GenericAPIView):

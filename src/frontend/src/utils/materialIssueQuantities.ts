@@ -8,10 +8,39 @@ function scaledQuantityText(amount: bigint) {
   return issueQuantityText(`${amount / 10000n}.${String(amount % 10000n).padStart(4, '0')}`)
 }
 
-export function issueSetQuantity(row: Pick<MaterialRequirement, 'quantity_per_set' | 'packaging_sets_per_unit'>, sets: number | null): string | null {
-  if (sets === null || !row.quantity_per_set || !/^\d+(?:\.\d+)?$/.test(row.quantity_per_set)) return null
+// 管材按实物和喷塑色领取，车缝部位才按产品颜色填写。
+export function assemblySection(row: MaterialRequirement) {
+  if (row.line_type === 'RAW') return 'RAW'
+  const snapshot = row.conversion_snapshot
+  const kind = snapshot?.public_identity?.identity_snapshot?.semi_kind || row.component_kind
+  if (kind === 'PIPE' || snapshot?.kind === 'SEMI_PIPE_PIECES') return 'PIPE'
+  if (kind) return kind === 'SEWN_PART' ? 'SEWN_PART' : 'OTHER'
+  return row.product_color_option ? 'SEWN_PART' : 'PIPE'
+}
+
+export function validSetCount(value: string): boolean {
+  return /^\d{1,10}$/.test(value) && Number(value) > 0 && Number(value) <= 2147483647
+}
+
+// 整单共用的实物仍只有一行。指定产品色后，只用该产品的 BOM 单耗。
+export function issueSetUsage(row: Pick<MaterialRequirement, 'quantity_per_set' | 'product_color_options'>, productId?: string) {
+  if (!productId || !row.product_color_options) return row.quantity_per_set
+  return row.product_color_options.find(option => option.id === productId)?.quantity_per_set
+}
+
+// 共用管材不参与判断。已选物料只有一个共同适用的产品时，才按该款单耗计算。
+export function uniqueIssueColor(rows: MaterialRequirement[]) {
+  const scoped = rows.filter(row => row.product_color_options?.length)
+  const options = scoped[0]?.product_color_options?.filter(option =>
+    scoped.every(row => row.product_color_options?.some(item => item.id === option.id)))
+  return options?.length === 1 ? options[0]!.id : ''
+}
+
+export function issueSetQuantity(row: Pick<MaterialRequirement, 'quantity_per_set' | 'packaging_sets_per_unit' | 'product_color_options'>, sets: number | null, productId?: string): string | null {
+  const usage = issueSetUsage(row, productId)
+  if (sets === null || !usage || !/^\d+(?:\.\d+)?$/.test(usage)) return null
   const count = BigInt(sets)
-  const [whole, fraction = ''] = row.quantity_per_set.split('.')
+  const [whole, fraction = ''] = usage.split('.')
   const scale = 10n ** BigInt(fraction.length)
   // 单耗可超过四位小数，先按原精度乘套数，再按申请数量精度取舍。
   let quantity = (BigInt(whole + fraction) * count * 10000n + scale / 2n) / scale
@@ -26,6 +55,23 @@ export function issueSetQuantity(row: Pick<MaterialRequirement, 'quantity_per_se
 
 export function isRawIssuePipe(row: IssueQuantityRow) {
   return row.line_type === 'RAW' && row.conversion_snapshot?.kind === 'PIPE'
+}
+
+// 接口已汇总同色各部位单耗。逐色换算到领料精度，再合计同一种实物。
+export function sewingSetQuantity(row: MaterialRequirement, counts: Record<string, string>) {
+  const colors = row.product_color_options?.filter(option => option.id in counts)
+  if (!colors?.length) return null
+  let total = 0n
+  for (const { id } of colors) {
+    const value = counts[id]!
+    if (!validSetCount(value)) return null
+    const quantity = issueSetQuantity(row, Number(value), id)
+    if (quantity === null) return null
+    const units = decimalUnits(quantity)
+    if (units === null) return null
+    total += units
+  }
+  return scaledQuantityText(total)
 }
 
 export function issueQuantityUnit(row: IssueQuantityRow, pipeInRoots: boolean) {
@@ -77,6 +123,8 @@ export function issueMeterText(value: unknown): string {
 export function issueOrderOverages(rows: MaterialRequirement[], selected: Record<string, string>, pipeInRoots = false) {
   const totals = new Map<string, { row: MaterialRequirement; requested: bigint; remaining: bigint }>()
   for (const row of rows) {
+    // 包材的剩余需求是可领上限，不提供普通原料的超领确认。
+    if (row.section_code === 'PACKAGING') continue
     const requested = decimalUnits(issueRequestedQuantity(selected[row.requirement_id] || '', row, pipeInRoots))
     if (!requested || row.product_order_remaining === null) continue
     // 旧半成品只有库存余额。公共半成品的不同工艺行共享同一部位的订单用量。
@@ -90,10 +138,8 @@ export function issueOrderOverages(rows: MaterialRequirement[], selected: Record
     else totals.set(key, { row, requested, remaining })
   }
   return [...totals.values()].filter(item => item.requested > item.remaining).map(({ row, requested, remaining }) => {
-    const part = row.conversion_snapshot?.public_bom_snapshot?.line?.part_name || row.conversion_snapshot?.part_name || row.part_names?.join('、')
-    const name = [...new Set([row.material_name, part, row.specification, row.line_type === 'RAW' ? row.color : ''].filter(Boolean))].join(' · ')
     const quantity = (amount: bigint) => issueLineQuantityText(scaledQuantityText(amount), row, pipeInRoots, true)
-    return `${name}\n剩余需求 ${quantity(remaining)}，本次领 ${quantity(requested)}，超出 ${quantity(requested - remaining)}`
+    return { material: row, remaining: quantity(remaining), requested: quantity(requested), excess: quantity(requested - remaining) }
   })
 }
 
@@ -119,8 +165,10 @@ export function issueQuantityError(value: string, row: MaterialRequirement, pipe
   if (amount === null || amount <= 0n) {
     return pipeInRoots && isRawIssuePipe(row) ? '请填写有效的整根数。' : '请输入大于零的数量，最多四位小数。'
   }
-  if (row.section_code === 'PACKAGING' && row.conversion_snapshot?.integer_required && amount % 10000n) {
-    return '该包材按整数领用。'
+  if (row.section_code === 'PACKAGING') {
+    if (row.conversion_snapshot?.integer_required && amount % 10000n) return '该包材按整数领用。'
+    const remaining = decimalUnits(row.order_remaining)
+    if (remaining !== null && amount > remaining) return `超过本任务包材剩余需求，剩余 ${scaledQuantityText(remaining)} ${row.unit}。`
   }
   const integerSemi = row.line_type === 'SEMI' && (
     ['支', '套', '片'].includes(row.unit) || Boolean(row.component_kind) || ['SEMI_PIPE', 'SEMI_PIPE_PIECES'].includes(row.conversion_snapshot?.kind || '')

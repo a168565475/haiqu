@@ -7,7 +7,7 @@ from rest_framework import serializers
 from apps.core.api.fields import CalendarMonthField
 from apps.sales_orders.presentation import specification_display
 
-from ..selectors import purchase_line_products
+from ..selectors import purchase_direct_allocations, purchase_line_products
 from ..models import (
     PurchaseContractTemplate,
     PurchaseContractTemplateStatus,
@@ -258,7 +258,8 @@ class PurchaseSetPricingSerializer(serializers.Serializer):
 class PurchaseOrderUpdateLineSerializer(serializers.Serializer):
     set_pricing = PurchaseSetPricingSerializer(required=False, allow_null=True)
     actual_bar_count = serializers.IntegerField(min_value=1, max_value=99999999999999, required=False, allow_null=True, default=None)
-    raw_bar_length_m = serializers.DecimalField(max_digits=19, decimal_places=3, min_value=Decimal("0.01"), required=False, allow_null=True, default=None)
+    # 不设 default：打样重量采购按“未传=沿用已存、显式 null=清空”区分，默认值会把未传变成清空。
+    raw_bar_length_m = serializers.DecimalField(max_digits=19, decimal_places=3, min_value=Decimal("0.01"), required=False, allow_null=True)
     raw_bar_weight_kg = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0.0001"), required=False, allow_null=True)
     quantity_difference_reason = serializers.CharField(max_length=2000, required=False, allow_blank=True)
     id = serializers.UUIDField()
@@ -270,7 +271,6 @@ class PurchaseOrderUpdateLineSerializer(serializers.Serializer):
         min_value=Decimal("0.0001"),
         required=False,
         allow_null=True,
-        default=None,
     )
     actual_purchase_weight_kg = serializers.DecimalField(
         max_digits=18,
@@ -445,7 +445,10 @@ class PurchaseOrderListSerializer(serializers.ModelSerializer):
 
     def get_completion(self, instance):
         from ..completion_services import purchase_completion_summary
-        return purchase_completion_summary(instance)
+        if "direct_allocations" not in self.context:
+            orders = self.parent.instance if isinstance(self.parent, serializers.ListSerializer) else [instance]
+            self.context["direct_allocations"] = purchase_direct_allocations(orders)
+        return purchase_completion_summary(instance, allocations=self.context["direct_allocations"])
 
     def get_line_count(self, instance):
         return len(self._lines(instance))

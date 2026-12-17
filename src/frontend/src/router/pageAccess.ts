@@ -65,6 +65,7 @@ const pagePermissions: Record<string, string[]> = {
   'purchase-alerts': ['procurement.view_purchaseorder', 'procurement.manage_packagingpurchase'],
   'purchase-inbound-detail': ['inventory.receive_material', 'inventory.quality_confirm_material'],
   'material-purchase-inbound': ['inventory.receive_material'],
+  'material-purchase-direct-inbound': ['inventory.receive_material'],
   'manual-material-inbound': ['inventory.receive_material'],
   'material-inbound-details': ['inventory.view_material_receipt'],
   'material-inbound-records': ['inventory.view_material_receipt'],
@@ -90,6 +91,14 @@ export function canOpenPage(name: unknown, auth: PageAccessReader): boolean {
   if (typeof name !== 'string') return true
   if (auth.user?.is_superuser) return true
   if (name === 'workshop-training-data') return false
+  if (name === 'direct-semi-receipt') {
+    return auth.hasPermission('inventory.direct_internalsemifinishedreceipt')
+      && auth.hasPermission('inventory.confirm_internalsemifinishedreceipt')
+      && auth.hasPermission('inventory.view_internalsemifinishedreceipt')
+  }
+  if (name === 'material-issue-direct-new') {
+    return auth.hasPermission('material_issues.direct_materialissue') && canOpenPage('material-issues', auth)
+  }
   const permissions = pagePermissions[name]
   if (permissions) return permissions.some(permission => auth.hasPermission(permission))
   const menu = menuByRoute.get(name === 'warehouse-webview' ? 'warehouse-workbench' : name)

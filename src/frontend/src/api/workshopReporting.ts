@@ -36,9 +36,9 @@ const versioned = <T>(response: AxiosResponse<DataResponse<T>>): Versioned<T> =>
   etag: typeof response.headers.etag === 'string' ? response.headers.etag : '',
 })
 
-export async function fetchReportingContext(scheduleProductId?: string, purpose: 'wage_scheme' | 'work_report' = 'wage_scheme'): Promise<ReportingContext> {
+export async function fetchReportingContext(scheduleProductId?: string, purpose: 'wage_scheme' | 'work_report' = 'wage_scheme', task?: { craft_id?: string; group_id?: string }): Promise<ReportingContext> {
   const { data } = await apiClient.get<DataResponse<ReportingContext>>(`${basePath}context/`, {
-    params: { schedule_product_id: scheduleProductId || undefined, purpose },
+    params: { schedule_product_id: scheduleProductId || undefined, purpose, ...(task ? { task_scope: 1, ...task } : {}) },
   })
   return data.data
 }

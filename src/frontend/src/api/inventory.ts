@@ -1,6 +1,8 @@
 import type { AxiosResponse } from 'axios'
+import type { FinishedStockScope } from '@/types/inventory'
 import { apiClient } from './request'
 import type { DataResponse } from '@/types/referenceData'
+import type { DirectMaterialReceivingPayload, DirectReceivingDetails, DirectReceivingTask } from '@/types/inventory'
 import type { PurchaseReceiptRecordsPage, PurchaseReceiptStatus, ReceiptRecordDetail, ReceiptRecordSource } from '@/types/inventory'
 import type { EligibleMaterialLinesResponse, MaterialInventorySummary, MaterialOrderIssue, MaterialOrderPurchase, MaterialReceivingOptions, MaterialFilterOptions } from '@/types/inventory'
 import type { ManualMaterialReceivingPayload, MaterialTransferPayload, MaterialTransferRecord, SampleMaterialReceivingPayload } from '@/types/inventory'
@@ -10,8 +12,17 @@ const root = '/api/v1/'
 function versioned<T>(response: AxiosResponse<DataResponse<T>>) { return { data: response.data.data, etag: String(response.headers.etag || '') } }
 export async function fetchFinishedGoodsInventory(params: Record<string, unknown>) { const { data } = await apiClient.get<PaginatedInventory>(`${root}finished-goods-inventory/`, { params }); return data }
 export async function fetchInventoryOptions() { const { data } = await apiClient.get<DataResponse<InventoryOptions>>(`${root}finished-goods-inventory/options/`); return data.data }
-export async function fetchReceipts(receiptIds?: string[]) { const { data } = await apiClient.get<DataResponse<FinishedGoodsReceipt[]>>(`${root}finished-goods-inventory/receipts/`, { params: receiptIds?.length ? { receipt_ids: receiptIds.join(',') } : {} }); return data.data }
-export async function fetchOutboundBatches(receiptIds: string[]) { const { data } = await apiClient.get<DataResponse<FinishedGoodsReceipt[]>>(`${root}finished-goods-inventory/outbound-batches/`, { params: { receipt_ids: receiptIds.join(',') } }); return data.data }
+function stockParams(scope?: string[] | FinishedStockScope) {
+  return Array.isArray(scope) ? (scope.length ? { receipt_ids: scope.join(',') } : {}) : scope || {}
+}
+export async function fetchReceipts(scope?: string[] | FinishedStockScope) {
+  const { data } = await apiClient.get<DataResponse<FinishedGoodsReceipt[]>>(`${root}finished-goods-inventory/receipts/`, { params: stockParams(scope) })
+  return data.data
+}
+export async function fetchOutboundBatches(scope: string[] | FinishedStockScope) {
+  const { data } = await apiClient.get<DataResponse<FinishedGoodsReceipt[]>>(`${root}finished-goods-inventory/outbound-batches/`, { params: stockParams(scope) })
+  return data.data
+}
 export async function createFinishedGoodsOutbound(payload: Record<string, unknown>, loadingImages: File[] = []) {
   if (!loadingImages.length) {
     const { data } = await apiClient.post<DataResponse<FinishedGoodsOutboundDetail>>(`${root}finished-goods-inventory/outbounds/`, payload)
@@ -41,6 +52,21 @@ export async function fetchMaterialOrderIssues(stockItemId: string, identityKey?
 export async function fetchMaterialInventoryOptions() { const { data } = await apiClient.get<DataResponse<MaterialInventoryOptions>>(`${root}material-inventory/options/`); return data.data }
 export async function fetchMaterialReceivingOptions() {
   const { data } = await apiClient.get<DataResponse<MaterialReceivingOptions>>(`${root}material-inventory/options/`, { params: { scope: 'receiving', include_catalog_semi: true } })
+  return data.data
+}
+export async function fetchDirectReceivingTasks(search = '') {
+  const { data } = await apiClient.get<DataResponse<DirectReceivingTask[]>>(`${root}material-inventory/direct-tasks/`, { params: { search } })
+  return data.data
+}
+export async function fetchDirectReceivingLines(taskId: string, section: string) {
+  return versioned(await apiClient.get<DataResponse<DirectReceivingDetails>>(`${root}material-inventory/direct-lines/`, {
+    params: { production_task_id: taskId, material_section: section },
+  }))
+}
+export async function createDirectMaterialReceiving(payload: DirectMaterialReceivingPayload, etag: string) {
+  const { data } = await apiClient.post<DataResponse<MaterialInbound>>(`${root}material-inventory/direct-receivings/`, payload, {
+    headers: { 'If-Match': etag }, timeout: 20000,
+  })
   return data.data
 }
 export async function fetchMaterialFilterOptions() {

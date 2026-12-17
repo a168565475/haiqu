@@ -11,7 +11,7 @@ from apps.outsourcing.models import (
 )
 from apps.outsourcing.plan_selectors import plan_quantities
 from apps.outsourcing.source_access import STOCK_SOURCES
-from apps.outsourcing.tube_selectors import product_color_display
+from apps.outsourcing.tube_selectors import powder_stock_fields, product_color_display
 from apps.outsourcing.plan_models import SewingGroupRecord
 from apps.outsourcing.tube_kinds import output_unit
 from apps.outsourcing.warehouse_access import DISPATCH_PERMISSION, RETURN_PERMISSION, warehouse_tube_orders
@@ -56,6 +56,33 @@ def _dispatched_line(name, unit, required, sent, direct, factory):
     return quantity(name, unit, max(required - direct, 0), sent - direct, factory=factory)
 
 
+def _powder_group(groups, line, plan, *, source=None):
+    identity = line.snapshot.get('public_output_identity')
+    stock_key = powder_stock_fields(identity).get('powder_stock_key')
+    if not stock_key:
+        return None
+    # 沿用委外总单的实物和加工约定。分批凭证还要区分实际料源和库区。
+    color = line.snapshot.get('spray_color') or identity['identity_snapshot'].get('color')
+    key = (stock_key, color, line.factory_id, line.expected_return_date or plan.expected_return_date,
+           line.price_unit, line.unit_price, line.unit_area_sqm if line.price_unit == 'SQUARE_METER' else None, source)
+    group = groups.setdefault(key, {
+        'parts': {}, 'color': color,
+        'factory': line.snapshot.get('factory_name') or line.factory.name,
+        'required': 0, 'done': 0, 'remaining': 0, 'direct': 0,
+    })
+    group['parts'][line.snapshot.get('part_name') or '管件'] = None
+    return group
+
+
+def _powder_name(group):
+    name = '、'.join(group['parts'])
+    if group['color']:
+        name += f" · {group['color']}"
+    if group['direct']:
+        name += f"（另有直发 {number(group['direct'])} 支）"
+    return name
+
+
 def tube_documents(request, key, pk=None):
     roots = _roots(_visible(request, key), pk).filter(status__in=['PENDING_DISPATCH', 'PROCESSING', 'COMPLETED'])
     grouped = Q(has_members=True) | Q(sewing_group_id__isnull=False)
@@ -94,6 +121,10 @@ def tube_documents(request, key, pk=None):
         if key == 'dispatch' and not order.is_plan and order.status != 'PENDING_DISPATCH':
             continue
         lines, factories, pending_dates = [], set(), []
+        if is_group:
+            primary = order.sewing_group_id or order.pk
+            bucket = groups.setdefault(primary, {'order': order, 'products': [], 'factories': set(),
+                                                 'lines': [], 'dates': [], 'powder': {}})
         main_stock = is_group or order.source_kind in STOCK_SOURCES or order.source_snapshot.get('screen_print_pieces')
         sewing = order.is_plan and order.source_snapshot.get('sewing_inputs')
         for line in order.lines.all():
@@ -105,6 +136,24 @@ def tube_documents(request, key, pk=None):
             counts = progress[str(order.pk)]['lines'][str(line.pk)] if key == 'returns' and order.is_plan else {}
             name = s.get('part_name') or s.get('name') or s.get('specification') or '加工件'
             unit = s.get('unit') or output_unit(order.source_kind)
+            if is_group and output_unit(order.source_kind) == '支':
+                if key == 'dispatch':
+                    sent, direct = main_batches.get((order.pk, line.component_identity), (0, 0))
+                    required, done = max(line.quantity - direct, 0), sent - direct
+                else:
+                    required, done, direct = int(counts['dispatched_quantity']), int(counts['received_quantity']), 0
+                    if not required and not done:
+                        continue
+                group = _powder_group(bucket['powder'], line, order)
+                if group:
+                    group['required'] += required
+                    group['done'] += done
+                    group['direct'] += direct
+                    # 分款计算未收数量后再加总，某款超收不能抵掉另一款欠收。
+                    group['remaining'] += max(required - done, 0)
+                    if key == 'returns' and required > done:
+                        pending_dates.append(line.expected_return_date or order.expected_return_date)
+                    continue
             if sewing:
                 sent = 0
                 for piece in s.get('pieces', []):
@@ -145,8 +194,6 @@ def tube_documents(request, key, pk=None):
         if key == 'dispatch':
             pending_dates.append(order.planned_dispatch_date)
         if is_group:
-            primary = order.sewing_group_id or order.pk
-            bucket = groups.setdefault(primary, {'order': order, 'products': [], 'factories': set(), 'lines': [], 'dates': []})
             if order.pk == primary:
                 bucket['order'] = order
             label = _product(order)
@@ -161,6 +208,12 @@ def tube_documents(request, key, pk=None):
                 min(pending_dates), partial, lines)
     for bucket in groups.values():
         lines, order = bucket['lines'], bucket['order']
+        for group in bucket['powder'].values():
+            line = quantity(_powder_name(group), '支', group['required'], group['done'], factory=group['factory'])
+            line['remaining'] = number(group['remaining'])
+            if key == 'returns':
+                line['basis_label'] = '已发应回仓'
+            lines.append(line)
         if not any(Decimal(line['remaining']) > 0 for line in lines):
             continue
         row, lines = document(order, 'tube', key, order.product_line.production_task.task_number,
@@ -223,19 +276,34 @@ def _group_events(roots, key, period, maximum):
         total += 1
         if maximum is not None and len(rows) >= maximum:
             continue
-        parties, details = set(), []
+        parties, details, powder = set(), [], {}
         for link in links:
             actual = actuals[link['record_id']]
             if dispatch:
                 lines = list(actual.inputs.all() if actual.source_snapshot.get('sewing_inputs') else actual.lines.all())
                 parties.update(l.factory.name for l in lines)
-                description = _description(lines, 'quantity', output_unit(actual.source_kind))
             else:
                 lines = [l for l in actual.lines.all() if l.received_quantity]
                 parties.update(l.order_line.factory.name for l in lines)
-                description = _description(lines, 'received_quantity', '件')
+            plan = visible[link['plan_id']]
+            pipe = output_unit(plan.source_kind) == '支'
+            if pipe:
+                separate = []
+                for item in lines:
+                    line = item if dispatch else item.order_line
+                    source = ((actual.source_kind, actual.zone_id, line.input_identity.get('identity_key'))
+                              if dispatch else item.zone_id)
+                    group = _powder_group(powder, line, plan, source=source)
+                    if group:
+                        group['done'] += item.quantity if dispatch else item.received_quantity
+                    else:
+                        separate.append(item)
+                lines = separate
+            description = (_description(lines, 'quantity', output_unit(actual.source_kind)) if dispatch
+                           else _description(lines, 'received_quantity', '支' if pipe else '件'))
             if description:
-                details.append(f"{_product(visible[link['plan_id']])} · {description}")
+                details.append(f"{_product(plan)} · {description}")
+        details.extend(f"{_powder_name(group)} {number(group['done'])} 支" for group in powder.values())
         for m in accessories:
             parties.add(m['factory_name'])
             details.append(f"{m['name']} {number(m['quantity'])} {m['unit']}")

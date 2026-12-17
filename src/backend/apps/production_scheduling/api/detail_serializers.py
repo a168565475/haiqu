@@ -38,6 +38,7 @@ class OutsourcingSummaryRecordSerializer(serializers.Serializer):
     dispatched_quantity = serializers.CharField(allow_null=True)
     dispatched_unit = serializers.CharField(allow_null=True, allow_blank=True)
     received_quantity = serializers.CharField(allow_null=True)
+    transferred_quantity = serializers.CharField(required=False, help_text="丝印厂直送车缝厂的有效数量，不含实际回仓。")
     received_unit = serializers.CharField(allow_blank=True)
     shortage_quantity = serializers.CharField(allow_null=True)
     unit_price = serializers.CharField(allow_null=True)

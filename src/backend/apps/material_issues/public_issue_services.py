@@ -26,9 +26,9 @@ from .models import (
 from .material_flow import allocation_plan, pipe_line_snapshot, pipe_specs, sync_selected_pipes
 from .public_semi_requirements import (
     build_public_semi_specs, legacy_pending_semi_quantities,
-    public_semi_identity, sync_public_semi_requirements,
+    public_semi_identity, sewing_print_limits, sync_public_semi_requirements,
 )
-from .requirements import build_requirement_specs, sync_order_requirements
+from .requirements import build_requirement_specs, issue_raw_sources, sync_order_requirements
 from .catalog_requirements import catalog_issue_line_values, sync_catalog_requirements
 from .scopes import filter_blockers_for_scope, material_section_codes_for_issue
 
@@ -76,6 +76,8 @@ def _validate_direct_source(issue, requirement):
     if (requirement is None or requirement.bom_line.component_kind != 'CUT_PIECE'
             or semi_plan_category(issue.workshop.name, issue_plan_category(issue)) != 'SEWING'):
         _fail('DIRECT_SOURCE_INVALID', '只有车缝计划的裁片可以从裁剪车间直接交接。')
+    if requirement.identity_snapshot['completed_craft']['code'] != 'CUTTING':
+        _fail('DIRECT_SOURCE_INVALID', '已安排丝印的裁片只能从仓库领取丝印完成的裁片。')
 
 
 def _frozen_requirement_bom(requirement):
@@ -84,6 +86,15 @@ def _frozen_requirement_bom(requirement):
     if source is None:
         _fail("SOURCE_CHANGED", "管材的 BOM 部位来源已失效。")
     return freeze_bom_line(source.bom_line)
+
+
+def _pipe_bom_error(line, current_bom):
+    frozen = line.conversion_snapshot.get("public_bom_snapshot")
+    if frozen is None:
+        return "该待审管材单缺少加工实物属性快照，请退回并刷新明细后重新提交。" if public_flow_enabled() else ""
+    if frozen != current_bom:
+        return "管材 BOM 实物属性已变化，请刷新明细后重新领料。"
+    return ""
 
 
 def _pool(line):
@@ -237,7 +248,9 @@ def public_issue_quantity_context(issue, *, exclude_issue_id=None, lines=None, e
     if issue.issue_scope == "TASK_PACKAGING":
         from .task_packaging import task_usage
         task_packaging_usage = task_usage(issue.production_task_id, exclude_issue_id)
+    print_limits = sewing_print_limits(issue.product_line_id, identities.values()) if semi_requirements else {}
     return {"task_packaging_usage": task_packaging_usage, "lines": lines, "identities": identities, "stock": stock, "balances": by_pool,
+            "print_limits": print_limits,
             "pending_stock": stock_pending, "pending_raw": raw_pending, "pending_semi": semi_pending,
             "all_semi_requirements": all_semi_requirements,
             "semi_component_allowances": semi_component_allowances,
@@ -247,6 +260,12 @@ def public_issue_quantity_context(issue, *, exclude_issue_id=None, lines=None, e
 
 def _semi_component_key(requirement):
     return str(requirement.component_identity), str(requirement.unit_id)
+
+
+def _free_stock(context, pool):
+    stock = context["stock"][pool]
+    limit = context["print_limits"].get(pool[1], stock)
+    return max(min(stock, limit) - context["pending_stock"][pool], Decimal(0))
 
 
 def _semi_component_allowances(requirements, pending_by_requirement):
@@ -297,7 +316,7 @@ def public_line_quantities(line, *, exclude_issue_id=None, context=None, limit_t
         limit_to_order = True
     available = _issue_quantity(line, context["stock"][pool])
     public_pending = _issue_quantity(line, context["pending_stock"][pool])
-    free = max(available - public_pending, Decimal(0))
+    free = _issue_quantity(line, _free_stock(context, pool))
     result = {
         "required_quantity": str(required_quantity),
         "internal_issued_quantity": str(issued_quantity),
@@ -306,7 +325,8 @@ def public_line_quantities(line, *, exclude_issue_id=None, context=None, limit_t
         "order_remaining": str(remaining), "available_stock": str(available),
         "max_issue_quantity": str(max(min(remaining, free) if limit_to_order else free, Decimal(0))),
     }
-    if _cutting_direct(line) or line.conversion_snapshot.get('component_kind') == 'CUT_PIECE':
+    if _cutting_direct(line) or (semi and line.conversion_snapshot.get('component_kind') == 'CUT_PIECE'
+            and line.semi_requirement.identity_snapshot['completed_craft']['code'] == 'CUTTING'):
         direct = _direct_available(line, exclude_issue_id=exclude_issue_id or line.issue_id)
         result['direct_available_quantity'] = str(direct)
         if _cutting_direct(line):
@@ -370,7 +390,8 @@ def replace_public_issue_lines(issue, inputs, *, saved_packaging=frozenset()):
     semi_map = sync_public_semi_requirements(issue, ids)
     raw_map, revision = {}, ""
     if ids - semi_map.keys():
-        _, requirements, _, revision = sync_order_requirements(issue.production_task_id, allow_excess_issue=True)
+        _, requirements, _, revision = sync_order_requirements(
+            issue.production_task_id, allow_excess_issue=True, issue=issue, selected_ids=ids - semi_map.keys())
         requirements += sync_selected_pipes(issue, ids)
         requirements += sync_catalog_requirements(issue, ids)
         raw_map = {item.pk: item for item in requirements}
@@ -385,7 +406,7 @@ def replace_public_issue_lines(issue, inputs, *, saved_packaging=frozenset()):
             _fail("SOURCE_CHANGED", f"第 {index} 行需求不存在或已失效。")
         section = "SEMI" if semi else raw.section_code
         if section == "PACKAGING" and raw.pk not in saved_packaging:
-            _fail("TASK_PACKAGING_REQUIRED", "新增包材请从整单包材领料入口办理。")
+            _fail("TASK_PACKAGING_REQUIRED", "新增包材请在装配整单领料中办理。")
         if section not in allowed:
             _fail("WORKSHOP_MATERIAL_SCOPE_INVALID", f"第 {index} 行不属于所选车间。")
         if raw:
@@ -475,8 +496,10 @@ def sync_public_issue_sources(issue):
     blockers, revision = [], issue.source_revision_hash
     raw_lines = [line for line in lines if line.requirement_id]
     if raw_lines:
-        _, _, blockers, revision = sync_order_requirements(issue.production_task_id, allow_excess_issue=True)
-        pipes = {item.pk: item for item in sync_selected_pipes(issue, {line.requirement_id for line in raw_lines})}
+        selected_ids = {line.requirement_id for line in raw_lines}
+        _, _, blockers, revision = sync_order_requirements(
+            issue.production_task_id, allow_excess_issue=True, issue=issue, selected_ids=selected_ids)
+        pipes = {item.pk: item for item in sync_selected_pipes(issue, selected_ids)}
         catalogs = {item.pk: item for item in sync_catalog_requirements(issue, {line.requirement_id for line in raw_lines if line.material_catalog_id})}
         for line in raw_lines:
             if line.material_catalog_id:
@@ -488,19 +511,19 @@ def sync_public_issue_sources(issue):
                 current = pipes.get(line.requirement_id)
                 if current is None or current.source_revision_hash != line.conversion_snapshot.get("source_revision_hash"):
                     raise MaterialIssueConflict("管材部位或切割参数已变化，请刷新明细。", code="SOURCE_CHANGED")
-                frozen_bom = line.conversion_snapshot.get("public_bom_snapshot")
-                if public_flow_enabled() and frozen_bom is None:
-                    raise MaterialIssueConflict("该待审管材单缺少加工实物属性快照，请退回并刷新明细后重新提交。", code="SOURCE_CHANGED")
-                if frozen_bom is not None and frozen_bom != _frozen_requirement_bom(current):
-                    raise MaterialIssueConflict("管材 BOM 实物属性已变化，请刷新明细后重新领料。", code="SOURCE_CHANGED")
+                problem = _pipe_bom_error(line, _frozen_requirement_bom(current))
+                if problem:
+                    raise MaterialIssueConflict(problem, code="SOURCE_CHANGED")
     semi_lines = [line for line in lines if line.semi_requirement_id]
     current_semi = sync_public_semi_requirements(issue, {line.semi_requirement_id for line in semi_lines}) if semi_lines else {}
     for line in semi_lines:
         current = current_semi.get(line.semi_requirement_id)
+        if current is None and line.conversion_snapshot.get('component_kind') == 'CUT_PIECE':
+            raise MaterialIssueConflict("裁片的车缝分工或加工状态已变化，请按产品颜色重新选择裁片。", code="SOURCE_CHANGED")
         if (current is None or current.source_revision_hash != line.conversion_snapshot.get("source_revision_hash")
                 or public_semi_identity(current) != _identity(line)):
             raise MaterialIssueConflict("半成品 BOM 身份或订单需求已变化，请刷新明细。", code="SOURCE_CHANGED")
-    return [item for item in blockers if item["code"] != "PIPE_SERVICE_REQUIRED"], revision
+    return blockers, revision
 
 
 def _allocation_id(line_id, balance_id):
@@ -611,7 +634,7 @@ def validate_public_issue(issue, *, include_pending=True, lock=False):
             continue
     for pool, needed in required_stock.items():
         pending = context["pending_stock"][pool]
-        if needed > max(context["stock"][pool] - pending, Decimal(0)):
+        if needed > _free_stock(context, pool):
             errors.append({"code": "PENDING_ISSUE_CONFLICT" if pending else "STOCK_INSUFFICIENT",
                            "detail": "相同物料公共库存不足，已合计本单各部位及其他待审核占用。"})
     if errors:
@@ -749,23 +772,29 @@ def preview_public_issue(issue):
         except MaterialIssueConflict as exc:
             errors.append({"code": "SOURCE_CHANGED", "detail": str(exc.detail)})
     elif any(line.requirement_id for line in context["lines"]):
-        _, _, blockers, revision = build_requirement_specs(issue.production_task_id)
-        errors.extend(filter_blockers_for_scope([row for row in blockers if row["code"] != "PIPE_SERVICE_REQUIRED"],
+        _, specs, blockers, revision = build_requirement_specs(issue.production_task_id)
+        selected_ids = {line.requirement_id for line in context["lines"] if line.requirement_id}
+        blockers, revision = issue_raw_sources(issue, selected_ids, specs, blockers, revision)
+        errors.extend(filter_blockers_for_scope(blockers,
             product_line_id=issue.product_line_id, section_codes=material_section_codes_for_issue(issue) or ()))
         if revision != issue.source_revision_hash:
             errors.append({"code": "SOURCE_CHANGED", "detail": "BOM 来源已变化。"})
         specs, _ = pipe_specs(issue.production_task_id, issue.product_line_id)
         current = {row["id"]: row for row in specs}
         for line in context["lines"]:
-            if not line.material_catalog_id and line.conversion_snapshot.get("kind") == "PIPE" and (
-                line.requirement_id not in current or current[line.requirement_id]["revision"] != line.conversion_snapshot.get("source_revision_hash")):
+            if line.material_catalog_id or line.conversion_snapshot.get("kind") != "PIPE":
+                continue
+            spec = current.get(line.requirement_id)
+            if not spec or spec["revision"] != line.conversion_snapshot.get("source_revision_hash"):
                 errors.append({"code": "SOURCE_CHANGED", "detail": "管材切割来源已变化。"})
+                continue
+            problem = _pipe_bom_error(line, freeze_bom_line(spec["line"]))
+            if problem:
+                errors.append({"code": "SOURCE_CHANGED", "detail": problem})
         if any(line.material_catalog_id for line in context["lines"]):
             from .catalog_requirements import catalog_requirement_specs
-            specs, blockers = catalog_requirement_specs(issue.production_task_id, issue.product_line_id)
+            specs, _ = catalog_requirement_specs(issue.production_task_id, issue.product_line_id)
             current = {row["id"]: row for row in specs}
-            errors.extend(filter_blockers_for_scope(blockers, product_line_id=issue.product_line_id,
-                section_codes=material_section_codes_for_issue(issue) or ()))
             for line in context["lines"]:
                 if line.material_catalog_id and (line.requirement_id not in current or
                         current[line.requirement_id]["revision"] != line.conversion_snapshot.get("source_revision_hash")):

@@ -32,7 +32,9 @@ const wrappers: ReturnType<typeof mount>[] = []
 function render(role: 'owner' | 'executive' | 'workshop' = 'owner') {
   const wrapper = mount(ProductionDashboardView, {
     props: { role },
-    global: { plugins: [createPinia()], stubs: { RouterLink: RouterLinkStub, AppWindowDialog: { props: ['modelValue'], template: '<section v-if="modelValue"><slot /><slot name="footer" /></section>' } } },
+    global: { plugins: [createPinia()], stubs: { RouterLink: RouterLinkStub,
+      ElTooltip: { template: '<div><slot /></div>' }, ElTag: { template: '<span><slot /></span>' },
+      AppWindowDialog: { props: ['modelValue'], template: '<section v-if="modelValue"><slot /><slot name="footer" /></section>' } } },
   })
   wrappers.push(wrapper)
   return wrapper
@@ -56,6 +58,23 @@ afterEach(() => {
 })
 
 describe('生产工作台真实数据和状态', () => {
+  it('任务进度拆开裁剪和车缝，装配报工与实收各自显示，产品不同单位分列汇总', async () => {
+    const data = payload()
+    const task = data.sections.tasks.data!.items[0]!
+    task.stages.cutting = { state: 'READY', percent: 0.3, label: '0.3%' }
+    task.stages.assembly_report = { state: 'READY', percent: 100, label: '100%' }
+    fetchDashboard.mockResolvedValueOnce(data)
+    const wrapper = render('owner')
+    await flushPromises()
+    const row = wrapper.get('.pd-task-table tbody tr')
+    expect(row.findAll('.pd-progress').map(cell => cell.text())).toEqual([
+      '金工60%', '裁剪0.3%', '车缝待配置工价', '装配报工100%', '成品入库0%',
+    ])
+    expect(row.get('.product-list-summary__count').text()).toBe('+1')
+    expect(row.text()).toContain('120 把')
+    expect(row.text()).toContain('40 张')
+  })
+
   it('负责人展开后显示已加载任务，缩略切换和收起保留业务链接及权限说明', async () => {
     const result = payload()
     const task = result.sections.tasks.data!.items[0]!
@@ -134,6 +153,23 @@ describe('生产工作台真实数据和状态', () => {
     expect(output.text()).not.toContain('BG-TEST-')
     expect(output.text()).not.toContain('弯管 20 支')
     expect(output.findAllComponents(RouterLinkStub).some((link: RouterLinkWrapper) => link.props('to') === '/inventory/finished-goods/receipt-6')).toBe(true)
+  })
+
+  it('总览首色旁保留其余款数，点击颜色仍展开厂内进度', async () => {
+    const data = payload()
+    const task = data.sections.tasks.data!.items[0]!
+    task.products[0]!.color = '藏青'
+    task.products[1]!.color = '深灰'
+    fetchDashboard.mockResolvedValueOnce(data)
+    const wrapper = render('executive')
+    await flushPromises()
+    const summary = wrapper.get('.po-task-quantity .product-list-summary')
+    expect(summary.get('.product-list-summary__label').text()).toBe('藏青')
+    expect(summary.get('.product-list-summary__count').text()).toBe('+1')
+    await summary.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="production-overview"]').attributes('data-active-module')).toBe('production')
+    expect(wrapper.text()).not.toContain('裁缝汇总含裁剪')
   })
 
   it('总览五模块原位展开、切换和Esc归位，保留模块DOM与权限原因', async () => {

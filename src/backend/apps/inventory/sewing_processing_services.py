@@ -13,7 +13,7 @@ from apps.material_issues.processing_selectors import digest
 from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.production_tasks.models import ProductionTaskProduct
 from apps.workshop_config.models import Craft
-from apps.workshop_reporting.models import WageScheme, WageSchemeLine, WorkReportLine
+from apps.workshop_reporting.models import WageScheme, WageSchemeLine
 from .models import InternalSemiFinishedReceiptLine, PublicStockMovement
 from .tube_processing_services import lock_tube_product_scope
 
@@ -109,8 +109,9 @@ def sewing_component_limits(product_line, *, as_of=None, exclude_tube_order_id=N
     for line in active:
         operations[str(line.bom_component_identity_snapshot)].append(line)
     reports = defaultdict(list)
-    for row in WorkReportLine.objects.filter(
-        report__product_line=product_line, report__production_date__lte=as_of,
+    from apps.workshop_reporting.task_wages import actual_product_reports
+    for row in actual_product_reports([product_line.pk]).filter(
+        report__production_date__lte=as_of,
         work_item_id__in=[line.work_item_id for line in active],
     ).select_related('scheme_line', 'report'):
         reports[row.work_item_id].append(row)

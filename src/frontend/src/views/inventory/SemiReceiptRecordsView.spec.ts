@@ -1,4 +1,4 @@
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus, { ElButton, ElMessageBox, ElOption, ElSelect } from 'element-plus'
 import { AxiosError } from 'axios'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,7 +10,7 @@ const route = vi.hoisted(() => ({ name: 'semi-receipt-records', query: {} }))
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn() }) }))
 const confirm = vi.hoisted(() => vi.fn())
 const permissions = vi.hoisted(() => new Set<string>())
-vi.mock('@/api/internalReceipts', () => ({ fetchSemiReceiptRecords: vi.fn(), fetchSemiReceiptRecord: vi.fn(), confirmInternalReceiptRecord: confirm, deleteInternalReceiptRecord: vi.fn() }))
+vi.mock('@/api/internalReceipts', () => ({ fetchSemiReceiptRecords: vi.fn(), fetchSemiReceiptRecord: vi.fn(), confirmInternalReceiptRecord: confirm, confirmInternalReceiptBatch: vi.fn(), deleteInternalReceiptRecord: vi.fn() }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { is_superuser: false }, hasPermission: (permission: string) => permissions.has(permission) }) }))
 vi.mock('@/directives/glassSpotlight', () => ({ vGlassSpotlight: {} }))
 vi.mock('@/directives/horizontalOverflow', () => ({ vHorizontalOverflow: {} }))
@@ -47,6 +47,27 @@ function mountRecords(readOnly = false) {
   })
 }
 
+it('仅授予直接入库的仓管在车间入库看见入口，车间记录和出库记录不显示', async () => {
+  permissions.add('inventory.view_internalsemifinishedreceipt')
+  const ordinary = mountRecords()
+  expect(ordinary.text()).not.toContain('直接入库')
+  ordinary.unmount()
+  permissions.add('inventory.direct_internalsemifinishedreceipt')
+  const warehouse = mountRecords()
+  const button = warehouse.findAllComponents(ElButton).find(item => item.text() === '直接入库')!
+  button.vm.$emit('click')
+  await flushPromises()
+  expect(warehouse.findComponent({ name: 'DirectSemiReceiptPicker' }).exists()).toBe(true)
+  warehouse.unmount()
+  const workshop = mountRecords(true)
+  expect(workshop.text()).not.toContain('直接入库')
+  workshop.unmount()
+  route.name = 'semi-outbound-records'
+  const outbound = mountRecords()
+  expect(outbound.text()).not.toContain('直接入库')
+  outbound.unmount()
+})
+
 it('车间入口以厂内入库记录为来源，只显示查看操作', async () => {
   vi.mocked(api.fetchSemiReceiptRecords).mockResolvedValue({
     items: [{ ...record, status: 'PENDING', can_delete: true }], total: 1,
@@ -77,22 +98,50 @@ it('车间入库显示原提交人，隐藏标注的列、头部附加项和底�
     expect(wrapper.findAll('tbody tr').map(row => row.findAll('td')[submitterIndex]?.text())).toEqual(['车间提交人', '—'])
     expect(wrapper.get('header').text()).toBe('车间入库')
     expect(wrapper.find('footer').exists()).toBe(false)
-    expect(wrapper.find('.receipt-page-controls').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'ElPagination' }).exists()).toBe(false)
     expect(wrapper.get('tbody .scroll-actions-cell').text()).toContain('选择')
   } finally { wrapper.unmount() }
 })
 
-it('车间入库超过一页时可从筛选区翻到第二页', async () => {
+it.each([false, true])('入库记录在表格底部翻页，切换每页条数回到首页（只读 %s）', async readOnly => {
   vi.mocked(api.fetchSemiReceiptRecords).mockResolvedValue({ items: [record], total: 21 })
+  const wrapper = mountRecords(readOnly)
+  try {
+    await flushPromises()
+    expect(wrapper.get('.erp-list-filter').findComponent({ name: 'ElPagination' }).exists()).toBe(false)
+    const footer = wrapper.get('.erp-list-data > .erp-list-table-frame + footer.erp-list-footer')
+    expect(footer.text()).toContain('共 21 条')
+    const pagination = footer.getComponent({ name: 'ElPagination' })
+    expect(pagination.props('layout')).toBe('sizes, prev, pager, next')
+    expect(pagination.props('pageSizes')).toEqual([20, 50, 100])
+    pagination.vm.$emit('update:current-page', 2)
+    pagination.vm.$emit('current-change', 2)
+    await flushPromises()
+    expect(api.fetchSemiReceiptRecords).toHaveBeenLastCalledWith(expect.objectContaining({
+      page: 2, page_size: 20, source: readOnly ? 'INTERNAL' : '',
+    }))
+    pagination.vm.$emit('update:page-size', 50)
+    pagination.vm.$emit('size-change', 50)
+    await flushPromises()
+    expect(api.fetchSemiReceiptRecords).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, page_size: 50 }))
+    expect(wrapper.get('footer').getComponent({ name: 'ElPagination' }).props('pageSize')).toBe(50)
+  } finally { wrapper.unmount() }
+})
+
+it('入库记录刷新后末页已空时回到第一页', async () => {
+  vi.mocked(api.fetchSemiReceiptRecords)
+    .mockResolvedValueOnce({ items: [record], total: 21 })
+    .mockResolvedValueOnce({ items: [], total: 20 })
+    .mockResolvedValueOnce({ items: [record], total: 20 })
   const wrapper = mountRecords()
   try {
     await flushPromises()
     const pagination = wrapper.getComponent({ name: 'ElPagination' })
-    expect(wrapper.get('.erp-list-filter').find('.receipt-page-controls').exists()).toBe(true)
     pagination.vm.$emit('update:current-page', 2)
     pagination.vm.$emit('current-change', 2)
     await flushPromises()
-    expect(api.fetchSemiReceiptRecords).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, page_size: 20 }))
+    expect(vi.mocked(api.fetchSemiReceiptRecords).mock.calls.map(([query]) => query.page)).toEqual([1, 2, 1])
+    expect(wrapper.get('tbody').text()).toContain('RK-001')
     expect(wrapper.find('footer').exists()).toBe(false)
   } finally { wrapper.unmount() }
 })
@@ -113,6 +162,32 @@ it('半成品出库沿用原列表与独立查看入口', async () => {
     expect(wrapper.get('[role="dialog"]').attributes('width')).toBe('1180')
     expect(wrapper.get('.receipt-detail-title h2').text()).toBe('HT-001')
     expect(wrapper.get('.receipt-detail-grid label').text()).toBe('出库单号RK-001')
+  } finally { wrapper.unmount() }
+})
+
+it('整单出库一行按单位显示数量，选择打开分组明细，不提供入库操作', async () => {
+  route.name = 'semi-outbound-records'
+  const totals = [{ quantity: '30000', unit: '支' }, { quantity: '5000', unit: '个' }]
+  const lines = ['PIPE', 'SEWN_PART', 'SEWN_PART'].map((kind, i) => ({
+    kind, item_name: i ? '椅面' : '交叉管', unit: i ? '个' : '支', quantity: ['30000', '1800', '3200'][i],
+    warehouse: '半成品仓', zone: '一楼', specification: '', color: ['银色', '藏青', '深灰'][i], movements: [],
+  }))
+  const issued = { ...record, receipt_number: 'LL015', quantity: '', unit: '', quantity_totals: totals,
+    outbound: { number: 'LL015', workshop: '装配车间', lines, products: ['藏青', '深灰'].map(color => ({
+      name: '椅子', color, material: '', specification: '', voucher: 'LL016', totals,
+    })) } }
+  vi.mocked(api.fetchSemiReceiptRecords).mockResolvedValue({ items: [issued], total: 1 })
+  vi.mocked(api.fetchSemiReceiptRecord).mockResolvedValue(issued)
+  const wrapper = mountRecords()
+  try {
+    await flushPromises()
+    expect(wrapper.get('tbody').text()).toContain('30,000 支、5,000 个')
+    expect(wrapper.findComponent({ name: 'ReceiptBatchColors' }).props('products')).toHaveLength(2)
+    await wrapper.get('tbody .action-select-button').trigger('click')
+    await flushPromises()
+    expect(api.fetchSemiReceiptRecord).toHaveBeenCalledWith('record-1', 'OUT')
+    expect(wrapper.getComponent({ name: 'OutboundDocumentLines' }).props('document')).toEqual(issued.outbound)
+    expect(wrapper.get('[role="dialog"]').text()).not.toContain('确认入库')
   } finally { wrapper.unmount() }
 })
 
@@ -181,6 +256,8 @@ it('已入库详情按单据的实际属性分列，数量取每条明细', asyn
     await wrapper.get('[data-testid="view-semi-receipt"]').trigger('click')
     await flushPromises()
     const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.get('.workshop-receipt-info').text()).toContain('半成品仓 / 一楼')
+    expect(dialog.find('.receipt-placement').exists()).toBe(false)
     const headers = dialog.findAll('th').map(cell => cell.text())
     const lines = dialog.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))
     expect(headers).toEqual(expect.arrayContaining(['截面形状', '截面尺寸', '厚度', '下料长度', '部位规格', '数量', '单位']))
@@ -237,6 +314,11 @@ it.each(['METAL', 'SEWING'] as const)('仓管为 %s 待入库单选择半成品�
     const selects = wrapper.findAllComponents(ElSelect)
     const warehouse = selects.find(select => select.attributes('aria-label') === '半成品仓')!
     const zone = selects.find(select => select.attributes('aria-label') === '库区')!
+    const info = wrapper.get('.workshop-receipt-info')
+    expect(info.findAll(':scope > label').map(field => field.get('strong').text())).toEqual([
+      pending.receipt_number, pending.product, '—', pending.receipt_date, pending.actor,
+    ])
+    expect(info.findAll('.receipt-placement [aria-label]').map(field => field.attributes('aria-label'))).toEqual(['半成品仓', '库区'])
     expect(button.props('disabled')).toBe(true)
     warehouse.vm.$emit('update:modelValue', 'warehouse-b')
     warehouse.vm.$emit('change', 'warehouse-b')
@@ -247,6 +329,121 @@ it.each(['METAL', 'SEWING'] as const)('仓管为 %s 待入库单选择半成品�
     expect(button.props('disabled')).toBe(false)
     await button.trigger('click')
     expect(confirm).toHaveBeenCalledExactlyOnceWith(pending.id, pending.etag, 'zone-b')
+  } finally { wrapper.unmount() }
+})
+
+it.each([true, false])('已入库的两色打开同批明细，原单和库区分行且不能再确认，车间入口 %s', async readOnly => {
+  const parts = ['藏青', '深灰'].map((product_color, index) => ({
+    ...record, id: 'doc-' + index, receipt_number: 'RK-' + index, product_color, quantity: '10',
+    zone: index ? '二楼' : '一楼',
+  }))
+  const batch: SemiReceiptRecord = { ...parts[0]!, plan_category: 'SEWING', quantity: '20', batch_items: parts, lines: parts }
+  vi.mocked(api.fetchSemiReceiptRecords).mockResolvedValue({ items: [batch], total: 1 })
+  vi.mocked(api.fetchSemiReceiptRecord).mockResolvedValue(batch)
+  const wrapper = mountRecords(readOnly)
+  try {
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    await wrapper.get('[data-testid="view-semi-receipt"]').trigger('click')
+    await flushPromises()
+    const docs = wrapper.findAll('.receipt-batch-table tbody tr')
+    expect(docs).toHaveLength(2)
+    for (const text of ['RK-0', '藏青', '一楼']) expect(docs[0]!.text()).toContain(text)
+    for (const text of ['RK-1', '深灰', '二楼']) expect(docs[1]!.text()).toContain(text)
+    expect(wrapper.find('[data-testid="confirm-receipt-in-detail"]').exists()).toBe(false)
+  } finally { wrapper.unmount() }
+})
+
+it.each([
+  { first: null, second: null, warehouse: '', zone: '' },
+  { first: 'z0', second: 'z0', warehouse: 'w0', zone: 'z0' },
+  { first: 'z0', second: 'z1', warehouse: 'w0', zone: '' },
+  { first: 'z0', second: 'z2', warehouse: '', zone: '' },
+  { first: 'z0', second: null, warehouse: '', zone: '' },
+])('待确认车缝两色原库区 $first 和 $second，顶部统一选择后逐单带版本确认', async ({ first, second, warehouse, zone }) => {
+  const parts: SemiReceiptRecord[] = ['藏青', '深灰'].map((product_color, i) => ({
+    ...record, id: 'row-' + i, receipt_id: 'original-' + i, receipt_number: 'RK-' + i, status: 'PENDING',
+    plan_category: 'SEWING', product_color, quantity: '10', etag: 'version-' + i, zone_id: i ? second : first,
+  }))
+  const batch: SemiReceiptRecord = { ...parts[0]!, quantity: '20', batch_items: parts, lines: parts,
+    zones: [
+      { id: 'z0', warehouse_id: 'w0', warehouse: '一仓', name: '一楼' },
+      { id: 'z1', warehouse_id: 'w0', warehouse: '一仓', name: '二楼' },
+      { id: 'z2', warehouse_id: 'w1', warehouse: '二仓', name: '三楼' },
+    ] }
+  vi.mocked(api.fetchSemiReceiptRecords).mockResolvedValue({ items: [batch], total: 1 })
+  vi.mocked(api.fetchSemiReceiptRecord).mockResolvedValue(batch)
+  const wrapper = mountRecords()
+  try {
+    await flushPromises()
+    await wrapper.get('[data-testid="confirm-semi-receipt"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.get('[role="dialog"]')
+    const table = dialog.get('.receipt-batch-table')
+    expect(table.findAll('th').map(cell => cell.text())).toEqual(['入库单号', '产品', '产品颜色', '本次入库', '备注'])
+    expect(table.findAll('tbody tr').map(tr => tr.findAll('td')[2]!.text())).toEqual(['藏青', '深灰'])
+    expect(table.findAllComponents(ElSelect)).toHaveLength(0)
+    const selects = dialog.findAllComponents(ElSelect)
+    expect(selects.map((field: VueWrapper) => field.attributes('aria-label'))).toEqual(['半成品仓', '库区'])
+    expect(selects[0]!.props('modelValue')).toBe(warehouse)
+    expect(selects[1]!.props('modelValue')).toBe(zone)
+    const button = dialog.findAllComponents(ElButton).find((item: VueWrapper) => item.attributes('data-testid') === 'confirm-receipt-in-detail')!
+    expect(button.props('disabled')).toBe(!zone)
+    if (!zone) {
+      await button.trigger('click')
+      expect(api.confirmInternalReceiptBatch).not.toHaveBeenCalled()
+      if (first !== second) expect(selects[1]!.props('placeholder')).toContain('原库区不同')
+    }
+    selects[0]!.vm.$emit('change', 'w1')
+    await flushPromises()
+    expect(button.props('disabled')).toBe(true)
+    selects[1]!.vm.$emit('change', 'z2')
+    await flushPromises()
+    expect(button.props('disabled')).toBe(false)
+    await button.trigger('click')
+    await flushPromises()
+    expect(api.confirmInternalReceiptBatch).toHaveBeenCalledExactlyOnceWith([
+      { id: 'original-0', etag: 'version-0', zone_id: 'z2' },
+      { id: 'original-1', etag: 'version-1', zone_id: 'z2' },
+    ])
+    expect(confirm).not.toHaveBeenCalled()
+  } finally { wrapper.unmount() }
+})
+
+it('裁剪同批两色先统一指定库区，再单改一色，按两个原单及版本一次确认', async () => {
+  const parts = ['藏青', '深灰'].map((product_color, index) => ({
+    ...record, id: 'r' + index, receipt_number: 'RK-' + index, status: 'PENDING', product_color, etag: 'etag-' + index,
+    can_delete: index === 1, quantity: '10', zone: '', warehouse: '', zone_id: null,
+  }))
+  const batch: SemiReceiptRecord = { ...parts[0]!, plan_category: 'CUTTING', can_delete: false, quantity: '20',
+    batch_items: parts, lines: parts, zones: ['一楼', '二楼'].map((name, index) => ({
+      id: 'zone-' + index, warehouse_id: 'w', warehouse: '裁剪布面仓', name,
+    })) }
+  vi.mocked(api.fetchSemiReceiptRecords).mockResolvedValue({ items: [batch], total: 1 })
+  vi.mocked(api.fetchSemiReceiptRecord).mockResolvedValue(batch)
+  const wrapper = mountRecords()
+  try {
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    await wrapper.get('[data-testid="confirm-semi-receipt"]').trigger('click')
+    await flushPromises()
+    const button = wrapper.findAllComponents(ElButton).find(item => item.attributes('data-testid') === 'confirm-receipt-in-detail')!
+    expect(button.props('disabled')).toBe(true)
+    expect(wrapper.get('.receipt-batch-table').text()).toContain('深灰')
+    expect(wrapper.get('.receipt-batch-table').findAllComponents(ElButton)).toHaveLength(1)
+    const select = (name: string) => wrapper.findAllComponents(ElSelect).find(item => item.attributes('aria-label') === name)!
+    select('库区').vm.$emit('change', 'zone-0')
+    await flushPromises()
+    expect(select('深灰库区').props('modelValue')).toBe('zone-0')
+    select('深灰库区').vm.$emit('update:modelValue', 'zone-1')
+    await flushPromises()
+    expect(button.props('disabled')).toBe(false)
+    await button.trigger('click')
+    await flushPromises()
+    expect(api.confirmInternalReceiptBatch).toHaveBeenCalledExactlyOnceWith([
+      { id: 'r0', etag: 'etag-0', zone_id: 'zone-0' }, { id: 'r1', etag: 'etag-1', zone_id: 'zone-1' },
+    ])
+    expect(confirm).not.toHaveBeenCalled()
   } finally { wrapper.unmount() }
 })
 

@@ -40,6 +40,9 @@ def root_receipt_values(purchase, item):
 def allocated_order_kg(purchase_line, roots):
     with localcontext() as context:
         context.prec = 64
+        if purchase_line.calculation_snapshot.get("warehouse_direct"):
+            # 直收没有采购公斤数，以收货时冻结的 BOM 每根单重计价。
+            return (purchase_line.raw_bar_weight_kg * roots).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
         return (purchase_line.actual_purchase_quantity * roots / purchase_line.actual_bar_count).quantize(
             Decimal("0.0001"), rounding=ROUND_HALF_UP)
 

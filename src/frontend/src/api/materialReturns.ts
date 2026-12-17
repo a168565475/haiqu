@@ -15,11 +15,11 @@ export async function fetchReturnTasks(search: string) {
 }
 
 export async function fetchReturnSources(taskId: string) {
-  const response = await apiClient.get<DataResponse<ReturnSource[]>>(`${root}candidates/`, { params: { task_id: taskId }, timeout: 15000 })
+  const response = await apiClient.get<DataResponse<ReturnSource[]>>(`${root}candidates/`, { params: { task_id: taskId, grouped: true }, timeout: 15000 })
   return { rows: response.data.data, etag: String(response.headers.etag || '') }
 }
 
 export async function registerMaterialReturn(payload: ReturnRegistration, etag: string) {
-  const response = await apiClient.post<DataResponse<MaterialReturnRecord>>(root, payload, { headers: { 'If-Match': etag }, timeout: 30000 })
+  const response = await apiClient.post<DataResponse<MaterialReturnRecord>>(root, { ...payload, grouped: true }, { headers: { 'If-Match': etag }, timeout: 30000 })
   return response.data.data
 }

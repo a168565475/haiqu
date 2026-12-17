@@ -73,12 +73,13 @@ watch([() => auth.identityGeneration, requested, retry], async ([, workshop], _,
     <p v-else-if="!overview" role="status" class="glass state">正在加载车间排产…</p>
     <template v-else>
       <section aria-label="当前在制" class="jobs-section">
-        <header class="lead"><div class="section-heading"><h2><OfficeBuilding />当前在制</h2><span v-if="overview.counts.working !== null" class="count-label">{{ overview.counts.working }} 项产品计划</span></div>
-          <div class="lead-actions"><button v-if="overview.counts.working !== null && overview.counts.working > overview.jobs.length" class="action" @click="selection = { kind: 'items', category: 'working', title: '全部在制产品计划' }">查看全部在制 ›</button>
+        <header class="lead"><div class="section-heading"><h2><OfficeBuilding />当前在制</h2><span v-if="overview.counts.working !== null" class="count-label">{{ overview.counts.working }} 项作业计划</span></div>
+          <div class="lead-actions"><button v-if="overview.counts.working !== null && overview.counts.working > overview.jobs.length" class="action" @click="selection = { kind: 'items', category: 'working', title: '全部在制作业计划' }">查看全部在制 ›</button>
+            <button v-if="overview.counts.completed !== null" class="action" @click="selection = { kind: 'items', category: 'completed', title: '已完成作业计划' }">已完成 {{ overview.counts.completed }} 项 ›</button>
             <button class="sort-note" title="查看在制和期限口径" @click="showRule = true">按排产期限排序 <InfoFilled /></button></div>
         </header>
         <div v-if="overview.jobs.length" class="job-grid"><WorkshopDirectorJobCard v-for="job in overview.jobs" :key="job.id" :job="job" :workshop="overview.workshop" :today="overview.as_of" @click="selection = { kind: 'detail', id: job.id }" /></div>
-        <p v-else class="glass empty-jobs">{{ overview.counts.working === null ? '当前账号无法查看本车间的在制进度。' : '当前没有在制的产品计划。' }}</p>
+        <p v-else class="glass empty-jobs">{{ overview.counts.working === null ? '当前账号无法查看本车间的在制进度。' : '当前没有在制的作业计划。' }}</p>
       </section>
       <div :key="overview.workshop" class="director-lower">
         <WorkshopDirectorCalendar :overview="overview" @select="selection = $event" />
@@ -91,7 +92,7 @@ watch([() => auth.identityGeneration, requested, retry], async ([, workshop], _,
       </div>
       <WorkshopDirectorDetails v-if="selection" :selection="selection" :workshop="overview.workshop" @close="selection = null" />
       <AppWindowDialog v-if="showRule" v-model="showRule" title="在制和排产期限" :width="560" :min-width="300" :minimizable="false">
-        <p>当前在制显示本车间已报工、仍未完成的产品计划。“排产已超期”和“今天到期”都按在制计划统计。已排产但还没有报工的计划列在“待确认开工”。</p>
+        <p>同一生产任务单的同一工艺合为一项，完成进度按作业计划的报工次数计算，成品入库数量单独统计。当前在制显示已报工、仍未完成的计划。“排产已超期”和“今天到期”都按在制计划统计。已排产但还没有报工的计划列在“待确认开工”。</p>
         <p>完工期限取排产的{{ deadlineLabel[overview.workshop] }}。当天显示“今天到期”，超过期限按自然日计数。</p>
       </AppWindowDialog>
     </template>

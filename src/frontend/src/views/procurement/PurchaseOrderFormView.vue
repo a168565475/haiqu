@@ -2223,7 +2223,8 @@ onBeforeUnmount(() => {
 .purchase-form-page > :deep(.el-alert) { flex: none; margin-bottom: 10px; }
 .task-card, .detail-card { @include detail.surface; }
 .task-card { flex: 0 0 292px; min-height: 0; margin-bottom: 14px; padding: 10px 17px 12px; overflow: hidden; }
-.task-card.with-unstarted-purchases { flex-basis: auto; min-height: 292px; }
+.task-card.with-unstarted-purchases,
+.task-card:has(.selected-product-list) { flex-basis: auto; min-height: 292px; }
 .unstarted-purchase-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .unstarted-purchase-links :deep(.el-button) { max-width: 100%; min-height: 32px; height: auto; margin: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .task-card > header { height: 33px; }
@@ -2258,7 +2259,7 @@ onBeforeUnmount(() => {
 .selected-order-overview > div { display: flex; gap: 14px; min-width: 0; }
 .selected-order-overview dt, .selected-order-overview dd { margin: 0; white-space: nowrap; }
 .selected-order-overview dd { max-width: 400px; overflow: hidden; text-overflow: ellipsis; }
-.selected-product-list { margin: 0 -4px; max-height: 128px; overflow-y: auto; border-radius: 5px; }
+.selected-product-list { margin: 0 -4px; overflow-x: auto; border-radius: 5px; }
 .selected-product-row { display: grid; grid-template-columns: 48px minmax(90px, 1fr) minmax(80px, .85fr) minmax(140px, 1.5fr) minmax(110px, 1.15fr) minmax(80px, .85fr) minmax(64px, .7fr) 106px 82px; align-items: center; min-height: 43px; }
 .selected-product-row > span { min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .selected-product-row--heading { min-height: 42px; background: crm.$crm-color-subtle; color: crm.$crm-text-secondary; font-size: 13px; }

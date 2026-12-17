@@ -38,7 +38,7 @@ def validate_combined_output(*, source, identity, quantity, quality):
         from apps.outsourcing.models import TubeOutsourcingLine
         pending = TubeOutsourcingLine.objects.filter(order__product_line=product,
                 order__source_kind='METAL', order__is_plan=False, order__status__in=['PENDING_DISPATCH', 'PROCESSING', 'COMPLETED']).exists()
-        report_based = InternalSemiFinishedReceipt.objects.filter(schedule_product__product_line=product,
+        report_based = InternalSemiFinishedReceipt.objects.filter(lines__bom_line__section__bom__product_line=product,
             source_snapshot__quantity_basis='WORK_REPORT_MINIMUM').exists()
         if pending or report_based:
             # 这里已经持有父对象锁，仅只读复核，不能反向取得领料/计划锁。
@@ -47,7 +47,7 @@ def validate_combined_output(*, source, identity, quantity, quality):
             exclude_receipt_id = InternalSemiFinishedReceiptLine.objects.filter(
                 pk=source['source_line_id'], receipt_id=source['source_id'],
                 receipt__status=InternalReceiptStatus.PENDING,
-                receipt__schedule_product__product_line=product,
+                bom_line__section__bom__product_line=product,
                 bom_line=line, component_identity=line.component_identity,
                 quantity=quantity, stock_movement__isnull=True,
             ).values_list('receipt_id', flat=True).first()
@@ -70,7 +70,7 @@ def validate_combined_output(*, source, identity, quantity, quality):
             if not basis or not basis['basis_ready'] or quantity > remaining:
                 raise InventoryStockValidationError({'detail':'本次入库超过报工、有效投入和已处理预留共同支持的剩余额度，请刷新核对。'},
                     code='TUBE_OUTSOURCING_OUTPUT_RESERVED' if pending else 'TUBE_REPORT_OUTPUT_LIMIT')
-    internal = InternalSemiFinishedReceiptLine.objects.filter(receipt__schedule_product__product_line=product,
+    internal = InternalSemiFinishedReceiptLine.objects.filter(bom_line__section__bom__product_line=product,
         component_identity=line.component_identity,attribute_snapshot__completed_craft__code=stage)
     if source['source_type'] != 'INTERNAL_SEMI_RECEIPT' and not internal.exists() and not direct_committed:
         return  # 尚未使用厂内新流程的旧外发单继续原有数量门禁。

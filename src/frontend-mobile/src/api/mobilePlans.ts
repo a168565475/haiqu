@@ -6,7 +6,7 @@ export async function fetchMobileContext(signal?: AbortSignal) {
   const { data } = await apiClient.get<{ data: MobileContext }>('/api/v1/workshop-mobile/context/', { signal })
   return data.data
 }
-export async function fetchMobilePlans(params: { page?: number; page_size?: number; search?: string; plan_category?: string; workshop_id?: string }, signal?: AbortSignal) {
+export async function fetchMobilePlans(params: { page?: number; page_size?: number; page_by?: 'task'; search?: string; production_task_id?: string; plan_category?: string; workshop_id?: string }, signal?: AbortSignal) {
   const { data } = await apiClient.get<MobilePlanList>(path, { params, signal })
   return data
 }

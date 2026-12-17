@@ -7,7 +7,9 @@ import { Search } from '@element-plus/icons-vue'
 import { fetchProcurementInboundOrders } from '@/api/inventory'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { onPageReturn } from '@/composables/usePageActive'
 import SupplierAmountPopover from '@/components/procurement/SupplierAmountPopover.vue'
+import DirectReceivingPicker from '../inventory/DirectReceivingPicker.vue'
 import type { ProcurementInboundOrder, ProcurementInboundProductSummary } from '@/types/inventory'
 import { formatInboundProductField } from './purchaseOrderDetailDisplay'
 
@@ -16,6 +18,7 @@ const router = useRouter()
 const canReceive = computed(() => auth.user?.is_superuser === true || auth.hasPermission('inventory.receive_material'))
 const canQuality = computed(() => auth.user?.is_superuser === true || auth.hasPermission('inventory.quality_confirm_material'))
 const canView = computed(() => canReceive.value || canQuality.value)
+const directPicker = ref(false)
 const rows = ref<ProcurementInboundOrder[]>([])
 const loading = ref(false)
 const listReady = ref(false)
@@ -39,6 +42,8 @@ const filteredRows = computed(() => {
     default: return rows.value.filter(row => row.receiving_status === workflowStatus.value)
   }
 })
+
+const showPurchaseNumber = computed(() => filteredRows.value.some(row => !row.task_receipts))
 
 function receivingState(row: ProcurementInboundOrder) {
   return receivingStates[row.receiving_status]
@@ -84,13 +89,15 @@ function hasOpenReturn(row: ProcurementInboundOrder): boolean {
   return row.return_status === 'QUALITY_GENERATED' || row.return_status === 'PROCUREMENT_CONFIRMED'
 }
 function canOpenReceiving(row: ProcurementInboundOrder): boolean {
+  if (row.task_receipts) return canReceive.value && Boolean(row.receiving_sections?.length)
   return canReceive.value && row.workflow_status !== 'COMPLETED' && row.remaining_line_count > 0 && !hasOpenReturn(row)
 }
 function canOpenReturns(row: ProcurementInboundOrder): boolean {
-  return row.workflow_status !== 'COMPLETED' && Boolean(returnActionLabel(row))
+  return (row.task_receipts || row.workflow_status !== 'COMPLETED') && Boolean(returnActionLabel(row))
 }
-function openDetails(row: ProcurementInboundOrder) {
-  void router.push({ name: 'purchase-inbound-detail', params: { id: row.id } })
+function openDetails(row: ProcurementInboundOrder, tab?: 'returns') {
+  void router.push({ name: 'purchase-inbound-detail', params: { id: row.id },
+    ...(row.task_receipts ? { query: { task_receipts: '1', ...(tab ? { tab } : {}) } } : {}) })
 }
 function receivingActionLabel(row: ProcurementInboundOrder): string {
   return row.pending_quality_count || row.confirmed_batch_count || Number(row.received_quantity) > 0 ? '再次入库' : '办理入库'
@@ -105,16 +112,22 @@ function displayProductField(row: ProcurementInboundOrder, field: keyof Omit<Pro
   return formatInboundProductField(row.product_summary ?? [], field)
 }
 function returnActionLabel(row: ProcurementInboundOrder): string {
+  if (row.task_receipts) return row.return_status === 'NONE' ? '' : '查看退货明细'
   if (row.return_status === 'QUALITY_GENERATED') return '查看品质情况'
   if (row.return_status === 'PROCUREMENT_CONFIRMED' || row.return_status === 'COMPLETED') return '查看退货明细'
   return ''
 }
 function openReturns(row: ProcurementInboundOrder) {
-  if (!returnActionLabel(row)) return
+  if (row.task_receipts) return openDetails(row, 'returns')
   void router.push({ name: 'purchase-returns', query: { purchase_order_id: row.id, from: 'inbound' } })
 }
 function openReceiving(row: ProcurementInboundOrder, section?: string) {
   if (!canOpenReceiving(row)) return
+  if (row.task_receipts) {
+    if (!row.receiving_sections?.some(item => item.id === section)) return
+    void router.push({ name: 'material-purchase-direct-inbound', params: { taskId: row.id }, query: { material_section: section } })
+    return
+  }
   void router.push({ name: 'material-purchase-inbound', params: { purchaseOrderId: row.id },
     ...(section ? { query: { material_section: section } } : {}) })
 }
@@ -123,7 +136,8 @@ function rowClicked(row: ProcurementInboundOrder) {
   else openReceiving(row)
 }
 
-onMounted(() => { if (canView.value) void loadRows() })
+onMounted(loadRows)
+onPageReturn(loadRows)
 </script>
 
 <template>
@@ -132,11 +146,12 @@ onMounted(() => { if (canView.value) void loadRows() })
     <template v-else>
       <section v-glass-spotlight class="erp-list-filter">
       <header class="page-head erp-list-heading">
-        <div><h1>采购入库</h1><p>采购订单 · 仓库入库与品质进度</p></div>
+        <div><h1>采购入库</h1><p>生产任务与打样单 · 仓库入库与品质进度</p></div>
+        <ElButton v-if="canReceive" type="primary" class="erp-button-motion" @click="directPicker = true">直接入库</ElButton>
       </header>
 
       <form class="filters erp-list-filters" @submit.prevent="loadRows">
-        <ElInput v-model="keyword" class="inbound-search" aria-label="搜索采购入库" clearable maxlength="200" placeholder="生产任务单号 / 采购单号" title="支持生产任务单号、采购单号、销售单、打样单或供应商名称" @keydown.enter="handleSearchEnter" @clear="loadRows">
+        <ElInput v-model="keyword" class="inbound-search" aria-label="搜索采购入库" clearable maxlength="200" placeholder="生产任务单号 / 采购单号 / 入库单号" title="支持生产任务单号、采购单号、入库单号、销售单、打样单或供应商名称" @keydown.enter="handleSearchEnter" @clear="loadRows">
           <template #suffix><button type="button" class="erp-list-search-button" aria-label="搜索采购入库列表" @click="loadRows"><ElIcon><Search /></ElIcon></button></template>
         </ElInput>
         <ElSelect v-model="workflowStatus" clearable aria-label="采购入库状态" placeholder="入库状态：全部">
@@ -149,15 +164,17 @@ onMounted(() => { if (canView.value) void loadRows() })
       </form>
       </section>
 
+      <DirectReceivingPicker v-if="canReceive && directPicker" v-model="directPicker" />
       <ElAlert v-if="loadError" type="error" :title="loadError" :closable="false" show-icon>
         <ElButton link @click="loadRows">重新加载</ElButton>
       </ElAlert>
       <section class="list-card erp-list-data" aria-label="采购入库列表">
         <div class="erp-list-table-frame">
         <ElTable v-loading="loading" :data="filteredRows" height="100%" class="purchase-table" row-key="id" :empty-text="loadError ? '采购入库列表加载失败' : loading ? '正在加载采购入库…' : '暂无采购入库订单'" @row-click="rowClicked">
-          <ElTableColumn label="生产任务/打样单号" min-width="150" show-overflow-tooltip><template #default="{ row }"><strong>{{ (row.source_type === 'SAMPLE' ? row.source_number : row.production_task_number) || '—' }}</strong></template></ElTableColumn>
-          <ElTableColumn label="采购单号" min-width="174" show-overflow-tooltip><template #default="{ row }"><span class="purchase-number">{{ row.order_number }}</span></template></ElTableColumn>
-          <ElTableColumn label="采购批次" width="96"><template #default="{ row }">{{ row.batch_number ? `第 ${row.batch_number} 批` : '—' }}</template></ElTableColumn>
+          <ElTableColumn label="生产任务/打样单号" min-width="150" show-overflow-tooltip><template #default="{ row }">
+            <strong>{{ (row.source_type === 'SAMPLE' ? row.source_number : row.production_task_number) || '—' }}</strong>
+          </template></ElTableColumn>
+          <ElTableColumn v-if="showPurchaseNumber" label="采购单号" min-width="174" show-overflow-tooltip><template #default="{ row }"><span class="purchase-number">{{ row.task_receipts ? '—' : row.order_number || '—' }}</span></template></ElTableColumn>
           <ElTableColumn label="品名" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ displayProductField(row, 'product_name') }}</template></ElTableColumn>
           <ElTableColumn label="货号" min-width="110" show-overflow-tooltip><template #default="{ row }">{{ displayProductField(row, 'item_number') }}</template></ElTableColumn>
           <ElTableColumn label="规格" min-width="148" show-overflow-tooltip><template #default="{ row }">{{ displayProductField(row, 'specification') }}</template></ElTableColumn>
@@ -167,7 +184,7 @@ onMounted(() => { if (canView.value) void loadRows() })
             <SupplierAmountPopover v-if="row.supplier_summary?.length" :suppliers="row.supplier_summary" :currency="row.currency_code" />
             <span v-else>{{ row.supplier_names.length > 1 ? `共 ${row.supplier_names.length} 家供应商` : row.supplier_names[0] || '—' }}</span>
           </template></ElTableColumn>
-          <ElTableColumn label="采购明细" width="100" align="center"><template #default="{ row }">{{ row.line_count }} 项</template></ElTableColumn>
+          <ElTableColumn label="材料明细" width="100" align="center"><template #default="{ row }">{{ row.line_count }} 项</template></ElTableColumn>
           <ElTableColumn label="待收项数" width="92" align="center"><template #default="{ row }"><span data-testid="remaining-receipt-lines">{{ row.remaining_line_count }} 项</span></template></ElTableColumn>
           <ElTableColumn label="到货进度" width="160"><template #default="{ row }"><div v-if="receiptProgress(row) !== null" class="receipt-progress" data-testid="receipt-progress"><ElProgress :percentage="receiptProgress(row) ?? 0" :show-text="false" :stroke-width="10" :status="receiptProgress(row) === 100 ? 'success' : undefined" :aria-label="`到货进度 ${receiptProgress(row)}%`" /><span>{{ receiptProgress(row) }}%</span></div><span v-else class="muted" data-testid="receipt-progress-unknown">待核对</span></template></ElTableColumn>
           <ElTableColumn label="收货状态" width="132" align="center"><template #default="{ row }">
@@ -176,13 +193,13 @@ onMounted(() => { if (canView.value) void loadRows() })
             <small v-else-if="row.return_status === 'PROCUREMENT_CONFIRMED'" class="return-note">等待退货完成</small>
           </template></ElTableColumn>
           <ElTableColumn label="待质检" width="88" align="center"><template #default="{ row }">
-            <span data-testid="pending-quality-batches" :class="row.pending_quality_count > 0 ? 'erp-list-tag erp-list-tag--warning' : 'muted'">{{ row.pending_quality_count > 0 ? `${row.pending_quality_count} 批` : '—' }}</span>
+            <span data-testid="pending-quality-batches" :class="row.pending_quality_count > 0 ? 'erp-list-tag erp-list-tag--warning' : 'muted'">{{ row.pending_quality_count > 0 ? `${row.pending_quality_count} ${row.task_receipts ? '单' : '批'}` : '—' }}</span>
           </template></ElTableColumn>
           <ElTableColumn label="更新时间" width="150"><template #default="{ row }">{{ formatTime(row.updated_at) }}</template></ElTableColumn>
           <ElTableColumn label="操作" width="72" fixed="right" align="center"><template #default="{ row }">
             <span class="more-action" @click.stop>
               <ElDropdown :persistent="false" trigger="click" placement="bottom-end">
-                <ActionSelectButton :aria-label="`${row.order_number} 选择操作`" />
+                <ActionSelectButton :aria-label="`${row.task_receipts ? row.production_task_number : row.order_number} 选择操作`" />
                 <template #dropdown><ElDropdownMenu>
                   <ElDropdownItem @click="openDetails(row)">查看详情</ElDropdownItem>
                   <template v-if="canOpenReceiving(row)">

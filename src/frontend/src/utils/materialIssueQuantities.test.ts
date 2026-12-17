@@ -1,10 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { issuePipePlan, issueQuantityError, issueSelectedQuantityError, issueSetQuantity } from './materialIssueQuantities'
+import { issuePipePlan, issueQuantityError, issueSelectedQuantityError, issueSetQuantity, sewingSetQuantity } from './materialIssueQuantities'
 import type { MaterialRequirement } from '@/types/materialIssue'
 
 const pipe = { line_type: 'RAW', unit: '支', max_issue_quantity: '99999999999999',
   conversion_snapshot: { kind: 'PIPE', pieces_per_bar: 6, raw_bar_length_m: '3.05' } } as MaterialRequirement
 describe('生产领料计量', () => {
+  it('分色单耗先换算再相加，缺张数或用量时不把部分结果当成合计', () => {
+    const row = { ...pipe, unit: '米', product_color_options: [
+      { id: 'a', label: '深灰', quantity_per_set: '0.11115' },
+      { id: 'b', label: '藏青', quantity_per_set: '0.21005' },
+      { id: 'c', label: '宝蓝', quantity_per_set: null },
+    ] }
+    expect(sewingSetQuantity(row, { a: '1', b: '1' })).toBe('0.3213')
+    expect(sewingSetQuantity(row, { a: '1', b: '' })).toBeNull()
+    expect(sewingSetQuantity(row, { b: '2', c: '10' })).toBeNull()
+    expect(sewingSetQuantity(row, { a: '10' })).toBe('1.1115')
+  })
   it('包材按实际单位领用，整件规格不允许小数，计长规格可部分领取', () => {
     const item = { ...pipe, section_code: 'PACKAGING', unit: '个', conversion_snapshot: { kind: 'PACKAGING', integer_required: true } }
     expect(issueQuantityError('1.5', item)).toContain('整数')

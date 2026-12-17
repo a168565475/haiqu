@@ -63,7 +63,7 @@ class PurchaseReceivingSectionTests(ScopedActorMixin, APITestCase):
         self.assertEqual(self.client.get(self.root + 'options/').status_code, 403)
         rows = self.get('procurement-inbound-orders').data['data']
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]['receiving_sections'], [{'id': 'A', 'name': '管材'}])
+        self.assertEqual(rows[0]['receiving_sections'], [{'id': 'TUBE', 'name': '管材'}])
         self.assertEqual(rows[0]['line_count'], 1)
         self.assertFalse(self.get('procurement-inbound-orders', {'q': '五金专用供应商'}).data['data'])
         params = {'purchase_order_id': str(self.order.pk)}
@@ -124,7 +124,7 @@ class PurchaseReceivingSectionTests(ScopedActorMixin, APITestCase):
         self.assertEqual([row['purchase_order_line_id'] for row in detail['inbounds'][0]['lines']], [str(self.line.pk)])
         self.assertEqual(self.get('procurement-inbound-orders').data['data'][0]['received_quantity'], '2.0000')
         records = self.get('purchase-receipt-records', {'section': 'UNASSIGNED'}).data
-        self.assertEqual([item['id'] for item in records['sections']], ['A', 'UNASSIGNED'])
+        self.assertEqual([item['id'] for item in records['sections']], ['A', 'TUBE', 'UNASSIGNED'])
         self.assertEqual(records['data'][0]['line_count'], 1)
         self.assertFalse(records['data'][0]['can_quality_confirm'])
         self.assertEqual(records['data'][0]['supplier_names'], ['型材供应商'])
@@ -151,8 +151,8 @@ class PurchaseReceivingSectionTests(ScopedActorMixin, APITestCase):
         self.selection.save(update_fields=['sections'])
         rows = self.get('procurement-inbound-orders').data['data']
         self.assertEqual(rows[0]['receiving_sections'], [
-            {'id': 'A', 'name': '管材'}, {'id': 'B', 'name': '五金件、塑料件'}, {'id': 'C', 'name': '面料、辅料'},
-            {'id': 'D', 'name': '包材'},
+            {'id': 'TUBE', 'name': '管材'}, {'id': 'FABRIC', 'name': '布面'},
+            {'id': 'HARDWARE', 'name': '五金'}, {'id': 'PACKAGING', 'name': '包材'},
         ])
         eligible = self.get('eligible-lines', {'purchase_order_id': self.order.pk, 'material_section': 'B'}).json()
         self.assertEqual(eligible['material_section_display'], '五金件、塑料件')
@@ -239,7 +239,8 @@ class AuthorizedSectionReceiptTests(ScopedActorMixin, APITestCase):
         self.assertEqual(record.purchase_order_id, self.purchase_line.purchase_order_id)
         self.assertEqual(record.received_by_employee, self.scope_employee)
         self.assertEqual(record.status, 'PENDING_QUALITY')
-        self.assertEqual(record.material_section, 'D')
+        self.assertEqual(record.material_section, 'K')
+        self.assertEqual(response.data['data']['material_section'], 'PACKAGING')
         self.assertEqual(set(record.lines.values_list('purchase_order_line_id', flat=True)), {packaging.pk})
         detail = self.client.get(f'/api/v1/purchase-orders/{record.purchase_order_id}/details/', {'receiving': '1'})
         self.assertEqual(detail.status_code, 200, detail.data)

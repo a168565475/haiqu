@@ -17,6 +17,25 @@ from apps.workshop_config.models import Workshop
 
 from ..models import MaterialIssue, OrderMaterialRequirement
 from . import test_material_issue_api as fixture
+from .factories import ensure_stock_test_references
+
+
+def add_task_cartons(boms, unit, zone, employee, *, stock):
+    """各款共用同一规格外箱，库存只入账一次。"""
+    catalog = MaterialCatalog.objects.create(category_key="PACKAGING", template_key="CARTON", name="整单纸箱")
+    catalog.allowed_units.create(unit=unit, scope="BASE")
+    catalog.attribute_values.create(scope="BASE", field_key="size", value="20x30")
+    selected = build_material_snapshot(catalog=catalog, scope="BASE", processing_state="RAW",
+        attributes={"size": "20x30"}, unit_id=unit.pk, required_fields=("size",))
+    lines = []
+    for bom in boms:
+        section = bom.sections.create(line_number=2, section_type=BomSectionType.ACCESSORY, title="包材类")
+        lines.append(section.lines.create(line_number=1, part_name=catalog.name, category="包材", unit=unit.unit_name,
+            material_catalog=catalog, material_selection_snapshot=selected, raw_values={"units_per_box": "100"}))
+    identity = build_catalog_stock_identity(material_catalog_id=catalog.pk, material_selection_snapshot=selected)
+    credit_public_stock(identity=identity, zone=zone, quantity=stock, source_type="PACKAGING_TEST",
+        source_id=uuid4(), source_line_id=uuid4(), actor_employee=employee)
+    return lines
 
 
 @override_settings(PUBLIC_STOCK_ISSUES_ENABLED=True)
@@ -24,6 +43,7 @@ class TaskPackagingTests(APITestCase):
     url = "/api/v1/material-issues/"
 
     def setUp(self):
+        ensure_stock_test_references()
         fixture.MaterialIssueApiTests.setUp(self)
         self.assembly = Workshop.objects.get(name="装配车间")
         self.recipient.workshop = self.assembly
@@ -32,18 +52,8 @@ class TaskPackagingTests(APITestCase):
         Employee.objects.create(user=self.reviewer, employee_code="PACK-REVIEW", display_name="包材仓管")
         self.review = APIClient()
         self.review.force_authenticate(self.reviewer)
-        self.catalog = MaterialCatalog.objects.create(category_key="PACKAGING", template_key="CARTON", name="整单纸箱")
-        unit = self.raw_material.unit
-        self.catalog.allowed_units.create(unit=unit, scope="BASE")
-        self.catalog.attribute_values.create(scope="BASE", field_key="size", value="20x30")
-        selected = build_material_snapshot(catalog=self.catalog, scope="BASE", processing_state="RAW",
-            attributes={"size": "20x30"}, unit_id=unit.pk, required_fields=("size",))
-        section = self.bom.sections.create(line_number=2, section_type=BomSectionType.ACCESSORY, title="包材类")
-        self.pack = section.lines.create(line_number=1, part_name=self.catalog.name, category="包材", unit=unit.unit_name,
-            material_catalog=self.catalog, material_selection_snapshot=selected, raw_values={"units_per_box": "100"})
-        identity = build_catalog_stock_identity(material_catalog_id=self.catalog.pk, material_selection_snapshot=selected)
-        credit_public_stock(identity=identity, zone=self.zone, quantity=8, source_type="PACKAGING_TEST",
-            source_id=uuid4(), source_line_id=uuid4(), actor_employee=self.employee)
+        self.pack, = add_task_cartons([self.bom], self.raw_material.unit, self.zone, self.employee, stock=8)
+        self.catalog = self.pack.material_catalog
         self.scope = {"issue_scope": "TASK_PACKAGING", "production_task_id": str(self.task.pk), "workshop_id": str(self.assembly.pk)}
 
     def row(self):
@@ -53,10 +63,18 @@ class TaskPackagingTests(APITestCase):
         row, = response.data["data"]["items"]
         return row
 
-    def create(self, qty, status=201):
-        response = self.client.post(self.url, {**self.scope, "issue_at": timezone.now().isoformat(),
-            "recipient_workshop_employee_id": str(self.recipient.pk), "client_request_id": str(uuid4()),
-            "lines": [{"requirement_id": self.row()["requirement_id"], "requested_quantity": qty}]}, format="json")
+    def edit_legacy(self, qty, status=200, *, row=None):
+        # 只构造旧版的包材草稿头，编辑、审核、扣库、退料仍通过真实接口办理。
+        issue = MaterialIssue.objects.create(issue_number=f"OLD-{uuid4()}", client_request_id=uuid4(),
+            request_payload_hash="a" * 64, stock_mode="PUBLIC_V2", issue_scope="TASK_PACKAGING",
+            production_task=self.task, workshop=self.assembly, recipient_workshop_employee=self.recipient,
+            recipient_name_snapshot=self.recipient.display_name, issue_at=timezone.now(),
+            created_by_employee=self.employee, updated_by_employee=self.employee)
+        endpoint = f"{self.url}{issue.pk}/"
+        old = self.client.get(endpoint)
+        self.assertEqual(old.status_code, 200, old.data)
+        line = {"requirement_id": (row or self.row())["requirement_id"], "requested_quantity": qty}
+        response = self.client.patch(endpoint, {**self.scope, "lines": [line]}, format="json", HTTP_IF_MATCH=old["ETag"])
         self.assertEqual(response.status_code, status, response.data)
         return response
 
@@ -66,15 +84,24 @@ class TaskPackagingTests(APITestCase):
         self.assertEqual(pending.status_code, 200, pending.data)
         return issue_url, pending
 
+    def test_no_new_independent_packaging_issue(self):
+        payload = {**self.scope, "issue_at": timezone.now(), "client_request_id": uuid4(),
+            "recipient_workshop_employee_id": self.recipient.pk,
+            "lines": [{"requirement_id": self.row()["requirement_id"], "requested_quantity": 1}]}
+        rejected = self.client.post(self.url, payload, format="json")
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertFalse(MaterialIssue.objects.exists())
+        self.assertFalse(PublicStockMovement.objects.filter(direction="OUT").exists())
+
     def test_partial_issue_and_return_updates_physical_stock_and_whole_task_quota(self):
         self.assertEqual(Decimal(self.row()["max_issue_quantity"]), 5)
         self.assertFalse(OrderMaterialRequirement.objects.filter(measurement_kind="PACKAGING").exists())
-        created = self.create(3)
+        created = self.edit_legacy(3)
         self.assertIsNone(created.data["data"]["product"])
         self.assertEqual(created.data["data"]["issue_scope"], "TASK_PACKAGING")
         issue_url, pending = self.submit(created)
         self.assertEqual(Decimal(self.row()["max_issue_quantity"]), 2)
-        self.create(3, 400)
+        self.edit_legacy(3, 400)
         preview = self.review.post(issue_url + "preview-issue/", {})
         self.assertTrue(preview.data["data"]["can_confirm"], preview.data)
         confirmed = self.review.post(issue_url + "confirm-issue/", {"request_id": str(uuid4())},
@@ -95,12 +122,12 @@ class TaskPackagingTests(APITestCase):
         self.assertEqual(PublicStockBalance.objects.get().quantity, 7)
         row = self.row()
         self.assertEqual((Decimal(row["internal_issued_quantity"]), Decimal(row["max_issue_quantity"])), (1, 4))
-        self.submit(self.create(4))
+        self.submit(self.edit_legacy(4))
 
     def test_scope_workshop_and_stale_actual_spec(self):
         invalid = self.client.get(self.url + "requirements/", {**self.scope, "workshop_id": self.workshop.pk})
         self.assertEqual(invalid.status_code, 400)
-        issue_url, pending = self.submit(self.create(1))
+        issue_url, pending = self.submit(self.edit_legacy(1))
         self.pack.raw_values = {"units_per_box": "50"}
         self.pack.save(update_fields=["raw_values"])
         preview = self.review.post(issue_url + "preview-issue/", {})
@@ -141,7 +168,7 @@ class TaskPackagingTests(APITestCase):
         old, payload = self.legacy_product_draft()
         old_url, pending = self.submit(old)
         self.assertEqual(Decimal(self.row()["max_issue_quantity"]), 2)
-        self.submit(self.create(2))
+        self.submit(self.edit_legacy(2))
         self.assertEqual(Decimal(self.row()["max_issue_quantity"]), 0)
         confirmed = self.review.post(old_url + "confirm-issue/", {"request_id": uuid4()}, format="json", HTTP_IF_MATCH=pending["ETag"])
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
@@ -185,9 +212,7 @@ class TaskPackagingTests(APITestCase):
         self.assertEqual(response.data["data"]["blockers"], [])
         row = next(r for r in response.data["data"]["items"] if not r["material_catalog_id"])
         self.assertEqual(Decimal(row["required_quantity"]), 2)
-        created = self.client.post(self.url, {**self.scope, "issue_at": timezone.now(), "client_request_id": uuid4(),
-            "recipient_workshop_employee_id": self.recipient.pk, "lines": [{"requirement_id": row["requirement_id"], "requested_quantity": 1}]}, format="json")
-        self.assertEqual(created.status_code, 201, created.data)
+        created = self.edit_legacy(1, row=row)
         url, pending = self.submit(created)
         result = self.review.post(url + "confirm-issue/", {"request_id": uuid4()}, format="json", HTTP_IF_MATCH=pending["ETag"])
         self.assertEqual(result.status_code, 200, result.data)
@@ -202,7 +227,7 @@ class TaskPackagingTests(APITestCase):
         candidate = self.client.get(self.url + "requirements/", self.scope)
         self.assertEqual(candidate.data["data"]["items"], [])
         self.assertEqual(candidate.data["data"]["blockers"][0]["code"], "PUBLIC_STOCK_FLOW_DISABLED")
-        rejected = self.client.post(self.url, {**self.scope, "issue_at": timezone.now(), "client_request_id": uuid4(),
+        rejected = self.client.post(self.url, {**self.scope, "issue_scope": "TASK_ASSEMBLY", "issue_at": timezone.now(), "client_request_id": uuid4(),
             "recipient_workshop_employee_id": self.recipient.pk, "lines": [{"requirement_id": specs[0]["id"], "requested_quantity": 1}]}, format="json")
         self.assertEqual(rejected.status_code, 400, rejected.data)
         self.assertFalse(MaterialIssue.objects.exists())
@@ -220,10 +245,8 @@ class TaskPackagingTests(APITestCase):
         self.assertEqual(Decimal(source["required_quantity"]), 5)
         self.assertEqual(source["conversion_snapshot"]["product_line_ids"], [str(self.product_line.pk)])
         self.assertEqual({r["product_line_id"] for r in page.data["data"]["blockers"]}, {str(extra.pk)})
-        payload = {**self.scope, "client_request_id": uuid4(), "issue_at": timezone.now(),
-            "recipient_workshop_employee_id": self.recipient.pk, "lines": [{"requirement_id": source["requirement_id"], "requested_quantity": 2}]}
-        created = self.client.post(self.url, payload, format="json")
-        self.assertEqual(created.status_code, 201, created.data)
+        self.assertTrue(page.data["data"]["blockers"][0]["excluded_from_issue"])
+        created = self.edit_legacy(2, row=source)
         url, pending = self.submit(created)
         confirmed = self.review.post(url + "confirm-issue/", {"request_id": uuid4()}, format="json", HTTP_IF_MATCH=pending["ETag"])
         self.assertEqual(confirmed.status_code, 200, confirmed.data)

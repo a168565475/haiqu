@@ -1,3 +1,4 @@
+from apps.core.api.task_products import TaskProductDetailSerializer
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.views import APIView
@@ -9,6 +10,7 @@ from ..movements import TRACKED_CRAFTS, movement_rows
 
 
 class OutsourcingMovementQuery(serializers.Serializer):
+    by_task = serializers.BooleanField(default=False, help_text="按整单展示并返回各款数量。")
     task_number = serializers.CharField(max_length=50, allow_blank=True, default="")
     direction = serializers.ChoiceField(choices=("dispatch", "receipt"), default="dispatch")
     process = serializers.ChoiceField(choices=TRACKED_CRAFTS, allow_blank=True, default="")
@@ -17,6 +19,7 @@ class OutsourcingMovementQuery(serializers.Serializer):
 
 
 class OutsourcingMovementRow(serializers.Serializer):
+    products = TaskProductDetailSerializer(many=True, required=False)
     id = serializers.CharField()
     task_number = serializers.CharField()
     business_date = serializers.DateField()
@@ -25,6 +28,8 @@ class OutsourcingMovementRow(serializers.Serializer):
     item_name = serializers.CharField()
     quantity = serializers.CharField()
     unit = serializers.CharField()
+    order_number = serializers.CharField(required=False)
+    shared_color = serializers.CharField(required=False)
     voucher_number = serializers.CharField()
     direct_transfer = serializers.BooleanField()
 
@@ -43,7 +48,7 @@ class OutsourcingMovementsView(APIView):
         query.is_valid(raise_exception=True)
         filters = query.validated_data
         rows = movement_rows(request, task_number=filters["task_number"],
-                             direction=filters["direction"], process=filters["process"])
+                             direction=filters["direction"], process=filters["process"], by_task=filters["by_task"])
         paginator = StandardPageNumberPagination()
         page = paginator.paginate_queryset(rows, request)
         return paginator.get_paginated_response(OutsourcingMovementRow(page, many=True).data)

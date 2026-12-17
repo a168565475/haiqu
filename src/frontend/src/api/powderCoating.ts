@@ -6,7 +6,7 @@ export async function fetchPowderCoatingMovements(
   params: PowderCoatingQuery, signal: AbortSignal,
 ) {
   const { data } = await apiClient.get<PaginatedReferenceData<PowderCoatingRow>>(
-    '/api/v1/powder-coating-movements/', { params, signal },
+    '/api/v1/powder-coating-movements/', { params: { ...params, by_task: true }, signal },
   )
   return data
 }

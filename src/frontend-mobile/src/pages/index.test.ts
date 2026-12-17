@@ -75,6 +75,16 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); wrapper = undefined })
 
 describe('首页生产分类与生产计划视图切换', () => {
+  it('装配生产领料传任务和车间，避免绑到其中一款', async () => {
+    const assembly = { ...plan('red'), plan_category: 'ASSEMBLY', workshop: { id: 'assembly', name: '装配车间' } }
+    const view = await openPage('issue')
+    expect(view.text()).not.toContain('整单包材领料')
+    child(view).vm.$emit('issue', assembly)
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith({ path: '/issue', query: {
+      production_task_id: assembly.production_task_id, workshop_id: 'assembly', plan_category: 'ASSEMBLY', issue_scope: 'TASK_ASSEMBLY',
+    } })
+  })
+
   it('无模块权限时显示无权限提示且不请求接口', async () => {
     mocks.permission.mockReturnValue(false)
     const view = await openPage('issue')
@@ -83,13 +93,21 @@ describe('首页生产分类与生产计划视图切换', () => {
     expect(view.text()).toContain('当前账号没有查看生产领料的权限')
   })
 
+  it('金工整单入库只传任务和车间类别，不带首款排产产品', async () => {
+    const view = await openPage('receipt')
+    const item = { ...plan('semi'), can_receive_semi: true }
+    child(view).vm.$emit('receiveSemi', item, true)
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith({ path: '/semi-receipt', query: { production_task_id: item.production_task_id, plan_category: 'METAL' } })
+  })
+
   it('半成品入库导航保留金工/裁剪/车缝类别，拒绝装配类别与无权限入口', async () => {
     const view = await openPage('receipt')
     for (const category of ['METAL', 'CUTTING', 'SEWING']) {
       const item = { ...plan('semi'), plan_category: category, can_receive_semi: true }
       child(view).vm.$emit('receiveSemi', item)
       await flushPromises()
-      expect(mocks.push).toHaveBeenLastCalledWith({ path: '/semi-receipt', query: { schedule_product_id: item.schedule_product_id, plan_category: category } })
+      const source = category === 'METAL' ? { schedule_product_id: item.schedule_product_id } : { production_task_id: item.production_task_id }
+      expect(mocks.push).toHaveBeenLastCalledWith({ path: '/semi-receipt', query: { ...source, plan_category: category } })
     }
     mocks.push.mockClear()
     for (const item of [{ ...plan('semi'), can_receive_semi: false }, { ...plan('semi'), can_receive_semi: true, plan_category: 'ASSEMBLY' }]) child(view).vm.$emit('receiveSemi', item)
@@ -129,15 +147,15 @@ describe('首页生产分类与生产计划视图切换', () => {
     mocks.fetch.mockImplementation(async ({ plan_category }) => ({ data: plan_category === 'ASSEMBLY' ? [] : [plan('one')], meta: { page: 1, page_size: 12, total: plan_category === 'ASSEMBLY' ? 0 : 1, total_pages: 1 } }))
     const view = await openPage()
     expect(mocks.context).toHaveBeenCalledWith(expect.any(AbortSignal))
-    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, search: undefined, plan_category: 'METAL' }, expect.any(AbortSignal))
+    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, page_by: 'task', search: undefined, plan_category: 'METAL' }, expect.any(AbortSignal))
     expect(view.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['金工', '裁剪', '车缝', '装配'])
     expect(view.findAll('[role="tab"]').some(tab => ['全部', '敲布孔'].includes(tab.text()))).toBe(false)
     await switchCategory(view, '裁剪')
-    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, search: undefined, plan_category: 'CUTTING' }, expect.any(AbortSignal))
+    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, page_by: 'task', search: undefined, plan_category: 'CUTTING' }, expect.any(AbortSignal))
     await switchCategory(view, '车缝')
-    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, search: undefined, plan_category: 'SEWING' }, expect.any(AbortSignal))
+    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, page_by: 'task', search: undefined, plan_category: 'SEWING' }, expect.any(AbortSignal))
     await switchCategory(view, '装配')
-    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, search: undefined, plan_category: 'ASSEMBLY' }, expect.any(AbortSignal))
+    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, page_by: 'task', search: undefined, plan_category: 'ASSEMBLY' }, expect.any(AbortSignal))
     expect(view.text()).toContain('暂无可查看的生产计划')
     expect(view.findAll('[role="tab"]')).toHaveLength(4)
     for (const [params] of mocks.fetch.mock.calls) expect(params).not.toHaveProperty('workshop_id')
@@ -150,10 +168,10 @@ describe('首页生产分类与生产计划视图切换', () => {
     search.vm.$emit('update:modelValue', '椅子')
     await flushPromises()
     search.vm.$emit('search', '椅子'); await flushPromises()
-    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, search: '椅子', plan_category: 'SEWING' }, expect.any(AbortSignal))
+    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, page_by: 'task', search: '椅子', plan_category: 'SEWING' }, expect.any(AbortSignal))
     const contextCount = mocks.context.mock.calls.length
     view.getComponent({ name: 'VanList' }).vm.$emit('load'); await flushPromises()
-    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 2, page_size: 12, search: '椅子', plan_category: 'SEWING' }, expect.any(AbortSignal))
+    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 2, page_size: 12, page_by: 'task', search: '椅子', plan_category: 'SEWING' }, expect.any(AbortSignal))
     expect(mocks.context).toHaveBeenCalledTimes(contextCount)
     expect(child(view).props('plans')).toHaveLength(2)
     const requestCount = mocks.fetch.mock.calls.length
@@ -164,14 +182,14 @@ describe('首页生产分类与生产计划视图切换', () => {
     expect(mocks.fetch).toHaveBeenCalledTimes(requestCount)
     expect(mocks.context).toHaveBeenCalledTimes(contextCount)
     view.getComponent({ name: 'VanList' }).vm.$emit('load'); await flushPromises()
-    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 3, page_size: 12, search: '椅子', plan_category: 'SEWING' }, expect.any(AbortSignal))
+    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 3, page_size: 12, page_by: 'task', search: '椅子', plan_category: 'SEWING' }, expect.any(AbortSignal))
     await switchMode(view, '切换为清单式')
     expect(child(view).props('mode')).toBe('list')
     expect(child(view).props('plans')).toHaveLength(3)
     expect(mocks.fetch).toHaveBeenCalledTimes(requestCount + 1)
     expect(mocks.context).toHaveBeenCalledTimes(contextCount)
     await clickButton(view, '刷新')
-    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, search: '椅子', plan_category: 'SEWING' }, expect.any(AbortSignal))
+    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, page_by: 'task', search: '椅子', plan_category: 'SEWING' }, expect.any(AbortSignal))
     expect(mocks.context).toHaveBeenCalledTimes(contextCount + 1)
     expect(child(view).props('plans')).toHaveLength(1)
   })
@@ -223,7 +241,7 @@ describe('首页生产分类与生产计划视图切换', () => {
     await clickButton(view, '刷新')
     expect(mocks.context).toHaveBeenCalledTimes(contextCount + 1)
     expect(view.find('[role="tablist"]').exists()).toBe(false)
-    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, search: undefined }, expect.any(AbortSignal))
+    expect(mocks.fetch).toHaveBeenLastCalledWith({ page: 1, page_size: 12, page_by: 'task', search: undefined }, expect.any(AbortSignal))
     expect(mocks.fetch.mock.calls.at(-1)![0]).not.toHaveProperty('workshop_id')
     expect(mocks.fetch.mock.calls.at(-1)![0]).not.toHaveProperty('plan_category')
     expect(child(view).props('plans')).toHaveLength(1)
@@ -260,7 +278,10 @@ describe('首页生产分类与生产计划视图切换', () => {
       child(view).vm.$emit('open', selected)
       expect(mocks.push).toHaveBeenLastCalledWith({ path: '/plan', query: expectedQuery })
       child(view).vm.$emit('issue', selected)
-      expect(mocks.push).toHaveBeenLastCalledWith({ path: '/issue', query: expectedQuery })
+      const issueQuery = selected.plan_category === 'SEWING'
+        ? { production_task_id: selected.production_task_id, plan_category: 'SEWING', workshop_id: selected.workshop.id, issue_scope: 'TASK_SEWING' }
+        : expectedQuery
+      expect(mocks.push).toHaveBeenLastCalledWith({ path: '/issue', query: issueQuery })
       await view.setProps({ section: 'report' })
       child(view).vm.$emit('report', selected)
       expect(mocks.push).toHaveBeenLastCalledWith({ path: '/report', query: { ...expectedQuery, section: 'report', craft_id: 'craft-one' } })

@@ -34,6 +34,8 @@ export interface SewingProductMember {
 }
 
 export interface OutsourcingPlanSummary {
+  dispatch_progress?: number | string | null
+  receipt_progress?: number | string | null
   transferred_quantity?: string
   bom_quantity?: string
   planned_quantity?: string
@@ -63,6 +65,7 @@ export interface MobileOutsourcingRow {
   status: string
   status_display: string
   is_plan?: boolean
+  dispatch_required?: boolean
   delivery_date: string | null
   factory_names: string[]
   product?: {

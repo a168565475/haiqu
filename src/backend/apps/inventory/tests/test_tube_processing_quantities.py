@@ -6,12 +6,22 @@ from decimal import Decimal, localcontext
 
 from apps.inventory.tube_processing_quantities import (
     TubeQuantityError,
+    allocate_shared_reports,
     assert_report_basis,
     calculate_tube_allowance,
 )
 
 
 class TubeProcessingQuantityTests(unittest.TestCase):
+    def test_unavailable_product_does_not_return_sent_pieces_to_shared_pool(self):
+        sent = dict(basis_ready=False, operations=[dict(work_item_id='blue', quantity='0')],
+                    usage=dict(received='10', dispatched='40', reserved='0', legacy_dispatched='40'))
+        waiting = dict(basis_ready=True, required=100, issued=100, allowance={'used': 0},
+                       operations=[dict(work_item_id='red', quantity='0')],
+                       usage=dict(received='0', dispatched='0', reserved='0', legacy_dispatched='0'))
+        allocate_shared_reports([waiting, sent], {('red', 'blue'): 100})
+        self.assertEqual(waiting['operations'][0]['shared_quantity'], '50')
+
     def calculate(self, **changes):
         arguments = {
             "order_required": 200,

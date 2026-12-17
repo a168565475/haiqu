@@ -4,7 +4,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElTooltip } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
-import { fetchPurchaseOrderReadDetail } from '@/api/purchaseOrderReadDetail'
+import { fetchInboundTaskDetail, fetchPurchaseOrderReadDetail } from '@/api/purchaseOrderReadDetail'
+import { onPageReturn } from '@/composables/usePageActive'
 import { fetchVersionedPurchaseGroup } from '@/api/purchaseGroups'
 import { useAuthStore } from '@/stores/auth'
 import { usePageTabsStore } from '@/stores/pageTabs'
@@ -29,13 +30,17 @@ const can = (permission: string) => auth.user?.is_superuser === true || auth.has
 const canRead = computed(() => ['procurement.view_purchaseorder', 'inventory.receive_material', 'inventory.quality_confirm_material', 'procurement.manage_packagingpurchase'].some(can))
 const canReadSheets = computed(() => packaging.value ? can('procurement.manage_packagingpurchase') : auth.user?.is_superuser === true || auth.moduleCan('procurement.view_supplierpurchasesheet', 'procurement.view_purchaseorder'))
 const fromInbound = computed(() => route.name === 'purchase-inbound-detail')
+const taskReceipts = computed(() => fromInbound.value && route.query?.task_receipts === '1')
 const canReadGroup = computed(() => packaging.value ? can('procurement.manage_packagingpurchase') : can('procurement.view_purchaseorder'))
 const groupNumber = ref('')
 const groupError = ref('')
 const order = ref<PurchaseOrderReadDetail | null>(null)
 const packaging = computed(() => order.value?.purchase_scope === 'PACKAGING')
-const inboundColors = computed(() => Object.fromEntries((order.value?.lines ?? []).map(line => [line.id, line.color])))
-const headerStatus = computed(() => order.value?.purchase_group_id ? order.value.display_status ?? order.value.status : order.value?.status || '')
+const inboundColors = computed(() => order.value?.inbound_colors ?? Object.fromEntries((order.value?.lines ?? []).map(line => [line.id, line.color])))
+const headerStatus = computed(() => {
+  if (taskReceipts.value) return order.value?.receiving_status || ''
+  return order.value?.purchase_group_id ? order.value.display_status ?? order.value.status : order.value?.status || ''
+})
 const headerStatusLabel = computed(() => order.value?.purchase_group_id && headerStatus.value === 'COMPLETED' ? '采购完成' : order.value?.status_display || '')
 const loading = ref(false)
 const errorMessage = ref('')
@@ -53,7 +58,7 @@ const productLabel = computed(() => {
   return [...new Set((order.value?.lines ?? []).map(line => line.product_name).filter(Boolean))].join('；') || '—'
 })
 const deliveryLabel = computed(() => {
-  const dates = [...new Set((order.value?.lines ?? []).map(line => line.delivery_date).filter((date): date is string => Boolean(date)))].sort()
+  const dates = [...new Set(order.value?.delivery_dates ?? (order.value?.lines ?? []).map(line => line.delivery_date).filter((date): date is string => Boolean(date)))].sort()
   if (!dates.length) return '—'
   return dates.length === 1 ? dates[0] : `${dates[0]} ～ ${dates[dates.length - 1]}`
 })
@@ -61,7 +66,7 @@ const tabs = computed<{ key: Tab; label: string; count?: number }[]>(() => [
   { key: 'materials', label: '材料明细', count: order.value?.lines.length },
   { key: 'inbounds', label: '入库记录', count: order.value?.inbounds.length },
   { key: 'returns', label: '退货记录', count: order.value?.returns.length },
-  { key: 'completion', label: '完成记录' },
+  ...(taskReceipts.value ? [] : [{ key: 'completion' as const, label: '完成记录' }]),
 ])
 const materialColumns: Column[] = [
   { key: 'index', label: '序号', width: 64 }, { key: 'name', label: '物料名称', width: 200 },
@@ -152,8 +157,12 @@ function receiptText(line: PurchaseReadLine | PurchaseReadInboundLine, kind: 're
 function orderQuantityText(line: PurchaseReadLine) {
   return purchaseQuantityText(line.actual_purchase_weight_kg ?? line.actual_purchase_quantity, line.source_unit_text, line.raw_bar_length_m, line.actual_bar_count)
 }
+const taskQuantityFields = ['demand_quantity', 'actual_purchase_quantity', 'received_quantity', 'return_quantity', 'accepted_quantity'] as const
 function warehouseMaterialQuantities(line: PurchaseReadLine) {
-  return [orderQuantityText(line), receiptText(line, 'received'), receiptText(line, 'return'), receiptText(line, 'accepted')]
+  if (taskReceipts.value) return taskQuantityFields.map(field => quantityWithUnit(line[field], line.quantity_unit ?? line.source_unit_text))
+  const unit = line.receipt_quantity_mode === 'ROOTS' ? '根' : line.source_unit_text
+  const credit = line.direct_received_quantity ? `（含直收 ${quantityWithUnit(line.direct_received_quantity, unit)}）` : ''
+  return [orderQuantityText(line), receiptText(line, 'received') + credit, receiptText(line, 'return'), receiptText(line, 'accepted')]
 }
 const rows = computed<RecordRow[]>(() => {
   if (!order.value) return []
@@ -193,6 +202,12 @@ const totals = computed<Record<string, string>>(() => {
     accepted: receivedTotal('accepted'), returned: receivedTotal('return') }
   return result
 })
+const warehouseTotals = computed(() => {
+  if (!taskReceipts.value) return [totals.value.purchase, totals.value.received, totals.value.returned, totals.value.accepted]
+  const lines = order.value?.lines ?? []
+  const units = lines.map(line => ({ source_unit_text: line.quantity_unit ?? line.source_unit_text }))
+  return taskQuantityFields.map(field => quantityTotal(units, lines.map(line => line[field])))
+})
 function statusTone(status: string) {
   return ['COMPLETED', 'CONFIRMED'].includes(status) ? 'success' : ['DRAFT', 'PENDING_QUALITY', 'QUALITY_GENERATED'].includes(status) ? 'warning' : 'info'
 }
@@ -206,7 +221,8 @@ function openSheets() { if (order.value && canReadSheets.value) void router.push
 function switchTab(event: KeyboardEvent, index: number) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? 3 : (index + (event.key === 'ArrowRight' ? 1 : -1) + 4) % 4
+  const count = tabs.value.length
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + count) % count
   activeTab.value = tabs.value[next]!.key
   document.getElementById(`purchase-detail-tab-${activeTab.value}`)?.focus()
 }
@@ -221,19 +237,20 @@ async function load() {
   loading.value = true
   try {
     const id = String(route.params.id || '')
-    const result = fromInbound.value
-      ? await fetchPurchaseOrderReadDetail(id, { receiving: true })
-      : await fetchPurchaseOrderReadDetail(id)
+    const result = taskReceipts.value ? await fetchInboundTaskDetail(id)
+      : fromInbound.value ? await fetchPurchaseOrderReadDetail(id, { receiving: true })
+        : await fetchPurchaseOrderReadDetail(id)
     if (disposed || version !== requestVersion) return
     order.value = result
-    if (result.purchase_group_id && canReadGroup.value) void loadGroupNumber(result.purchase_group_id, version)
+    if (!taskReceipts.value && result.purchase_group_id && canReadGroup.value) void loadGroupNumber(result.purchase_group_id, version)
     if (pageTabs.accountId === String(auth.user?.id)) {
       pageTabs.setTabTitle(route, fromInbound.value ? '采购入库明细' : '采购明细')
     }
   } catch (error) {
     if (disposed || version !== requestVersion) return
     const response = (error as { response?: { status?: number; data?: { error?: { message?: string } } } }).response
-    errorMessage.value = response?.status === 404 ? '采购订单不存在或不在可查看范围内。' : response?.status === 403 ? '当前账号无权查看此采购订单。' : response?.data?.error?.message || (error instanceof Error ? error.message : '明细加载失败，请重试。')
+    const subject = taskReceipts.value ? '任务入库记录' : '采购订单'
+    errorMessage.value = response?.status === 404 ? `${subject}不存在或不在可查看范围内。` : response?.status === 403 ? `当前账号无权查看此${subject}。` : response?.data?.error?.message || (error instanceof Error ? error.message : '明细加载失败，请重试。')
   } finally {
     if (!disposed && version === requestVersion) loading.value = false
   }
@@ -246,10 +263,17 @@ async function loadGroupNumber(id: string, version: number): Promise<void> {
     if (!disposed && version === requestVersion) groupError.value = '采购需求信息暂不可读，批次明细仍可查看。'
   }
 }
-watch([() => route.params.id, canRead, fromInbound], () => {
-  activeTab.value = fromInbound.value ? 'inbounds' : 'materials'
+const requestedTab = computed<Tab>(() => taskReceipts.value && route.query?.tab === 'returns' ? 'returns' : 'inbounds')
+watch([() => route.params.id, canRead, fromInbound, taskReceipts], () => {
+  activeTab.value = fromInbound.value ? requestedTab.value : 'materials'
   void load()
 }, { immediate: true })
+watch(requestedTab, tab => { if (taskReceipts.value) activeTab.value = tab })
+onPageReturn(() => {
+  if (!fromInbound.value) return
+  if (requestedTab.value === 'returns') activeTab.value = 'returns'
+  void load()
+})
 onBeforeUnmount(() => { disposed = true; requestVersion++ })
 </script>
 
@@ -267,12 +291,16 @@ onBeforeUnmount(() => { disposed = true; requestVersion++ })
     <div v-else-if="errorMessage" class="detail-state error-state" role="alert"><p>{{ errorMessage }}</p><button class="detail-button erp-list-button erp-button-motion" @click="load">重新加载</button></div>
     <template v-else-if="order">
       <ElAlert v-if="groupError" :title="groupError" type="warning" :closable="false" />
+      <details v-if="taskReceipts && order.warnings?.length" class="bom-warnings">
+        <summary>有 {{ order.warnings.length }} 条 BOM 明细暂时不能入库，点击查看原因</summary>
+        <div v-for="(warning, index) in order.warnings" :key="index">{{ warning }}</div>
+      </details>
       <dl class="order-metadata">
         <div v-if="order.source_type === 'SAMPLE'"><dt>打样单号</dt><dd :title="order.source_number"><strong>{{ order.source_number || '—' }}</strong></dd></div>
         <div v-else><dt>生产任务单号</dt><dd :title="order.production_task_number"><strong>{{ order.production_task_number || '—' }}</strong></dd></div>
-        <div><dt>采购单号</dt><dd :title="order.order_number">{{ order.order_number }}</dd></div>
-        <div v-if="order.purchase_group_id"><dt>所属采购需求 / 批次</dt><dd>{{ groupNumber || '已关联采购需求' }} · 第 {{ order.batch_number }} 批 · {{ order.batch_type === 'SUPPLEMENT' ? '补料' : '正常采购' }}</dd></div>
-        <div><dt>采购来源</dt><dd>{{ order.source_type_display || (order.source_type === 'SAMPLE' ? '打样采购' : '生产订单') }}</dd></div>
+        <div v-if="!taskReceipts"><dt>采购单号</dt><dd :title="order.order_number">{{ order.order_number || '—' }}</dd></div>
+        <div v-if="!taskReceipts && order.purchase_group_id"><dt>所属采购需求 / 批次</dt><dd>{{ groupNumber || '已关联采购需求' }} · 第 {{ order.batch_number }} 批 · {{ order.batch_type === 'SUPPLEMENT' ? '补料' : '正常采购' }}</dd></div>
+        <div><dt>{{ taskReceipts ? '入库来源' : '采购来源' }}</dt><dd>{{ order.source_type_display || (order.source_type === 'SAMPLE' ? '打样采购' : '生产订单') }}</dd></div>
         <div><dt>关联订单</dt><dd :title="order.sales_order_number">{{ order.sales_order_number || '—' }}</dd></div>
         <div><dt>产品</dt><dd :title="productLabel">{{ productLabel }}</dd></div>
         <div><dt>下单日期</dt><dd>{{ formatTime(order.created_at, true) }}</dd></div>
@@ -292,16 +320,23 @@ onBeforeUnmount(() => { disposed = true; requestVersion++ })
       </nav>
       <div :id="`purchase-detail-panel-${activeTab}`" role="tabpanel" :aria-labelledby="`purchase-detail-tab-${activeTab}`">
         <div v-if="activeTab === 'completion'" class="completion-record">
-          <template v-if="order.completed_at"><dl><div><dt>采购状态</dt><dd><span class="detail-tag" :class="statusTone(order.status)">{{ order.status_display }}</span></dd></div><div><dt>完成人</dt><dd>{{ order.completed_by_name || '—' }}</dd></div><div><dt>完成时间</dt><dd>{{ formatTime(order.completed_at) }}</dd></div></dl><p><span>完成备注</span>{{ order.completion_remark || '—' }}</p></template>
+          <template v-if="order.completed_at">
+            <dl>
+              <div><dt>采购状态</dt><dd><span class="detail-tag" :class="statusTone(order.status)">{{ order.status_display }}</span></dd></div>
+              <div><dt>完成人</dt><dd>{{ order.completed_by_name || '—' }}</dd></div>
+              <div><dt>完成时间</dt><dd>{{ formatTime(order.completed_at) }}</dd></div>
+            </dl>
+            <p><span>完成备注</span>{{ order.completion_remark || '—' }}</p>
+          </template>
           <p v-else class="empty-record">暂无完成记录</p>
         </div>
-        <PurchaseInboundHistory v-else-if="fromInbound && activeTab === 'inbounds'" :purchase-order-id="order.id" :inbounds="order.inbounds" :hide-material-section="order.source_type === 'SAMPLE'" embedded>
+        <PurchaseInboundHistory v-else-if="fromInbound && activeTab === 'inbounds'" :purchase-order-id="taskReceipts ? undefined : order.id" :inbounds="order.inbounds" :hide-material-section="order.source_type === 'SAMPLE'" embedded>
           <template #material-details="{ record, quantity }">
             <ReceiptRecordMaterialTables :receipt="{ source: 'PURCHASE', data: record, productionTaskNumber: order.production_task_number, fallbackColors: inboundColors, formatQuantity: quantity }" />
           </template>
         </PurchaseInboundHistory>
         <ReceiptRecordMaterialTables v-else-if="fromInbound && activeTab === 'materials'"
-          :receipt="{ source: 'ORDER', data: { lines: order.lines }, formatQuantities: warehouseMaterialQuantities, totals: [totals.purchase, totals.received, totals.returned, totals.accepted] }" />
+          :receipt="{ source: 'ORDER', data: { lines: order.lines }, showDemand: taskReceipts, formatQuantities: warehouseMaterialQuantities, totals: warehouseTotals }" />
         <div v-else class="detail-table-scroll" tabindex="0" :aria-label="`${tabs.find(tab => tab.key === activeTab)?.label}表格`">
           <table class="detail-table" :style="{ minWidth: `${tableWidth}px` }" :data-testid="`detail-table-${activeTab}`">
             <colgroup><col v-for="column in columns" :key="column.key" :style="{ width: `${column.width}px` }" /></colgroup>
@@ -318,7 +353,7 @@ onBeforeUnmount(() => { disposed = true; requestVersion++ })
           </p>
         </template>
       </div>
-      <footer v-if="activeTab !== 'completion'" class="completion-note"><div><strong>完成备注：</strong><span>{{ order.completion_remark || '—' }}</span></div><div><strong>完成人：</strong><span>{{ order.completed_by_name || '—' }}</span><span>{{ formatTime(order.completed_at) }}</span></div></footer>
+      <footer v-if="!taskReceipts && activeTab !== 'completion'" class="completion-note"><div><strong>完成备注：</strong><span>{{ order.completion_remark || '—' }}</span></div><div><strong>完成人：</strong><span>{{ order.completed_by_name || '—' }}</span><span>{{ formatTime(order.completed_at) }}</span></div></footer>
       </section>
     </template>
   </section>
@@ -379,6 +414,8 @@ dt { color: token.$crm-text-secondary; font-size: 12px; line-height: 18px; }
 .completion-record p:not(.empty-record) { display: flex; gap: 24px; margin: 16px 0 0; padding-top: 16px; border-top: 1px solid token.$crm-border-default; white-space: pre-wrap; overflow-wrap: anywhere; }
 .completion-record p > span { flex-shrink: 0; color: token.$crm-text-secondary; }
 .detail-state { @include detail.surface; padding: 32px; text-align: center; color: token.$crm-text-secondary; }
+.bom-warnings { margin-bottom: 14px; color: var(--el-color-warning-dark-2); }
+.bom-warnings summary { cursor: pointer; }
 .error-state { color: token.$crm-danger; } .empty-record { text-align: center; color: token.$crm-text-secondary; }
 .supplier-tooltip-content { max-width: 460px; max-height: 320px; overflow: auto; font: 12px/22px token.$crm-font-body; color: token.$crm-text-primary; }
 .supplier-tooltip-content ul { margin: 6px 0 0; padding: 0 0 0 18px; } .supplier-tooltip-content li { overflow-wrap: anywhere; }

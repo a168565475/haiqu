@@ -1,6 +1,6 @@
-"""车间主管工作台。每项计划是一条排产产品工艺，车间、报工与入库分别取授权交集。"""
+"""车间主管工作台。同一任务、车间工艺按授权范围汇总，车间、报工与入库分别取授权交集。"""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import timedelta
 
 from django.db.models import Case, CharField, Count, Exists, F, OuterRef, Q, Subquery, Sum, Value, When
@@ -16,8 +16,11 @@ from apps.inventory.api.finished_receipts import record_queryset
 from apps.inventory.models import FinishedGoodsReceipt
 from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.production_scheduling.selectors import accessible_production_schedules
-from apps.workshop_reporting.models import WageSchemeLine, WorkReportLine, WorkshopPlanExecution
-from apps.workshop_reporting.selectors import accessible_wage_schemes, accessible_work_reports, allowed_workshop_ids
+from apps.outsourcing.sewing_assignments import sewing_part_scopes
+from apps.workshop_reporting.models import WageScheme, WorkReportLine, WorkshopPlanExecution, task_wage_columns_available
+from apps.workshop_reporting.services import active_report_requirements, plan_progress_percent, report_requirements_progress
+from apps.workshop_reporting.task_wages import available_task_requirements
+from apps.workshop_reporting.selectors import accessible_work_reports, allowed_workshop_ids
 
 from .dashboard import CATEGORY_GROUPS, REPORT_PERMISSION, decimal_string
 
@@ -57,10 +60,65 @@ def quantity(target=None, done=None, unit="", reason=""):
 
 
 def page_of(rows, params):
-    total = rows.count()
+    total = len(rows) if isinstance(rows, list) else rows.count()
     page, size = params["page"], params["page_size"]
     start = (page - 1) * size
     return rows[start:start + size], {"page": page, "page_size": size, "total": total, "total_pages": (total + size - 1) // size}
+
+
+def group_stage(members):
+    stages = {row.stage for row in members}
+    if len(stages) == 1:
+        return stages.pop()
+    if "unknown" in stages:
+        return "unknown"
+    return "working"
+
+
+def in_category(row, key, today, date=None):
+    stage, due = row["stage"], row["due_date"]
+    if key == "today":
+        return stage == "working" and due == today
+    if key == "late":
+        return stage == "working" and due < today
+    if key == "day":
+        return stage in OPEN_STAGES and due == date
+    if key == "week":
+        return stage in OPEN_STAGES and today <= due <= today + timedelta(days=6)
+    return stage == key
+
+
+def group_progress(plans, craft, shop, schemes, sewing, totals, last, today):
+    # 共用方案的同一工序可能属于多款，但报工只落在代表行。先按方案合并要求，再核对授权范围内的实报数。
+    requirements, counted, amounts = [], set(), Counter()
+    complete_basis = True
+    for plan in plans:
+        amounts.update(totals[plan.pk, craft, shop])
+        matches = schemes[plan.product_line_id, craft, shop]
+        if len(matches) != 1:
+            complete_basis = False
+            continue
+        scheme = matches[0]
+        if scheme.task_group_id:
+            if scheme.task_group_id in counted:
+                continue
+            counted.add(scheme.task_group_id)
+            lines = available_task_requirements(scheme, today)
+        else:
+            lines = active_report_requirements(scheme.lines.all(), sewing.get(plan.pk))
+        if not lines:
+            complete_basis = False
+        requirements.extend(lines)
+    actual = {line.work_item_id: amounts[line.work_item_id, line.unit_name_snapshot] for line, _ in requirements}
+    progress = report_requirements_progress(requirements, actual) if complete_basis else None
+    operations, current = [], None
+    for line, required in requirements:
+        unit = line.unit_name_snapshot
+        value = quantity(required, actual[line.work_item_id], unit, "缺少工序要求数量" if required is None else "")
+        operations.append({"name": operation_name(line), **value})
+        if (last and (line.work_item_id, unit) == (last.work_item_id, last.unit_name_snapshot)) or (not last and len(requirements) == 1):
+            current = value
+    return progress, bool(counted), operations, current
 
 
 class DirectorWorkbench:
@@ -106,7 +164,7 @@ class DirectorWorkbench:
             status="CONFIRMED", source_type="PRODUCTION_ORDER", business_date__lte=today,
         ) if self.can_receipt else None
 
-    def plans(self):
+    def _links_with_status(self):
         links = self.links.filter(**{f"{TASK}__archived_at__isnull": True, f"{TASK}__status__in":
                                    ("READY", "IN_PRODUCTION", "COMPLETED", "PENDING_VALIDATION")})
         reported = self.report_lines.filter(report__schedule_product_id=OuterRef("schedule_product_id"),
@@ -140,113 +198,128 @@ class DirectorWorkbench:
             due_date=F("schedule_product__" + DUE_FIELDS[self.workshop]),
         ).order_by("due_date", f"{TASK}__task_number", "schedule_product__line_number", "craft_name_snapshot", "pk")
 
-    def select_items(self, key, date=None):
-        plans = self.plans()
-        if key in ("working", "planned", "today", "late"):
-            if not self.can_report:
-                raise PermissionDenied("当前岗位无权查看本车间报工。")
-            plans = plans.filter(stage="planned" if key == "planned" else "working")
-            if key == "late":
-                return plans.filter(due_date__lt=self.today)
-            if key == "today":
-                return plans.filter(due_date=self.today)
-            return plans
-        plans = plans.filter(stage__in=OPEN_STAGES)
-        return plans.filter(due_date=date) if key == "day" else plans.filter(due_date__range=(self.today, self.today + timedelta(days=6)))
-
-    def overview(self):
-        plans = self.plans()
-        counts = plans.aggregate(working=Count("pk", filter=Q(stage="working")),
-                                 late=Count("pk", filter=Q(stage="working", due_date__lt=self.today)),
-                                 today=Count("pk", filter=Q(stage="working", due_date=self.today)),
-                                 planned=Count("pk", filter=Q(stage="planned")))
-        if not self.can_report:
-            counts = dict.fromkeys(counts)
-        days = [self.today + timedelta(days=i) for i in range(7)]
-        daily = dict(plans.filter(stage__in=OPEN_STAGES, due_date__range=(days[0], days[-1])).order_by()
-                     .values("due_date").annotate(n=Count("pk")).values_list("due_date", "n"))
-        cards = self.jobs(plans.filter(stage="working")[:3])
-        return {"as_of": self.today, "workshop": self.workshop, "workshops": self.workshops, "counts": counts,
-                "upcoming": [{"date": date, "count": daily.get(date, 0)} for date in days], "jobs": cards}
-
-    def jobs(self, queryset, *, detail=False):
-        links = list(queryset.select_related("craft", "schedule_product__product_line__unit", "schedule_product__schedule__production_task"))
+    def plans(self, *, detail_id=None):
+        links = self._links_with_status()
+        if detail_id is not None:
+            # 历史报工、成品入库带入的编号可以是同组任意一个有权限的排产行。
+            target = links.filter(pk=detail_id).values("schedule_product__schedule_id", "craft_id", "plan_category").first()
+            if not target:
+                return []
+            links = links.filter(**target)
+        links = list(links.select_related("craft", "schedule_product__product_line__unit", TASK))
         if not links:
             return []
-        reports = self.report_lines.filter(report__schedule_product_id__in={link.schedule_product_id for link in links},
-                                          report__scheme__scope_craft_id__in={link.craft_id for link in links})
-        report_keys = ("report__schedule_product_id", "report__scheme__scope_craft_id", "report__workshop_id")
+        sewing = sewing_part_scopes([row.schedule_product_id for row in links if row.plan_category == "SEWING"]) \
+            if self.workshop == "SEWING" else {}
+        groups = defaultdict(list)
+        for row in links:
+            if row.plan_category == "SEWING" and sewing.get(row.schedule_product_id) == {}:
+                continue
+            groups[(row.schedule_product.schedule_id, row.craft_id, row.plan_category)].append(row)
+
+        reports = self.report_lines.filter(report__schedule_product_id__in={row.schedule_product_id for row in links},
+                                           report__scheme__scope_craft_id__in={row.craft_id for row in links})
+        keys = ("report__schedule_product_id", "report__scheme__scope_craft_id", "report__workshop_id")
         latest = {(row.plan_key, row.craft_key, row.shop_key): row for row in
-                  reports.annotate(plan_key=F(report_keys[0]), craft_key=F(report_keys[1]), shop_key=F(report_keys[2]))
-                  .select_related("report").order_by(*report_keys, *REPORT_ORDER).distinct(*report_keys)}
-        totals = {(plan, craft, shop, item, unit): total for plan, craft, shop, item, unit, total in
-                  reports.order_by().values(*report_keys, "work_item_id", "unit_name_snapshot").annotate(n=Sum("quantity"))
-                  .values_list(*report_keys, "work_item_id", "unit_name_snapshot", "n")}
-        operations = defaultdict(list)
-        product_ids = {link.schedule_product.product_line_id for link in links}
-        if self.workshop != "ASSEMBLY" and has_permission(self.request, SCHEME_PERMISSION):
-            schemes = accessible_wage_schemes(self.request, permission=SCHEME_PERMISSION).filter(
-                product_line_id__in=product_ids, scope_craft_id__in={link.craft_id for link in links},
-                status="APPROVED", effective_from__lte=self.today,
-            ).filter(Q(effective_to__gte=self.today) | Q(effective_to__isnull=True))
-            for line in WageSchemeLine.objects.filter(scheme__in=schemes, status="ACTIVE").select_related("scheme").order_by("line_number", "id"):
-                operations[(line.scheme.product_line_id, line.scheme.scope_craft_id, line.scheme.workshop_id)].append(line)
+                  reports.annotate(plan_key=F(keys[0]), craft_key=F(keys[1]), shop_key=F(keys[2]))
+                  .select_related("report").order_by(*keys, *REPORT_ORDER).distinct(*keys)}
+        totals = defaultdict(dict)
+        for plan, craft, shop, item, unit, amount in reports.order_by().values(*keys, "work_item_id", "unit_name_snapshot").annotate(
+                n=Sum("quantity")).values_list(*keys, "work_item_id", "unit_name_snapshot", "n"):
+            totals[plan, craft, shop][item, unit] = amount
+
+        product_ids = {row.schedule_product.product_line_id for row in links}
+        schemes = defaultdict(list)
+        if self.can_report:
+            # 和作业计划一样，报工权限只用于计算进度，不返回价格。工序明细仍单独按工价权限过滤。
+            rows = WageScheme.objects.filter(product_line_id__in=product_ids, scope_craft_id__in={r.craft_id for r in links},
+                status="APPROVED", effective_from__lte=self.today).filter(Q(effective_to__gte=self.today) | Q(effective_to__isnull=True))
+            if self.report_shops is not None:
+                rows = rows.filter(workshop_id__in=self.report_shops)
+            if task_wage_columns_available():
+                rows = rows.select_related("task_column")
+            for scheme in rows.prefetch_related("lines"):
+                schemes[scheme.product_line_id, scheme.scope_craft_id, scheme.workshop_id].append(scheme)
+        scheme_shops = allowed_workshop_ids(self.request, permission=SCHEME_PERMISSION) if has_permission(self.request, SCHEME_PERMISSION) else []
         receipt_totals = defaultdict(dict)
         if self.can_receipt:
-            for prod, unit, total in self.receipts.filter(production_task_product_id__in=product_ids).order_by().values(
+            for prod, unit, amount in self.receipts.filter(production_task_product_id__in=product_ids).order_by().values(
                     "production_task_product_id", "unit_id").annotate(n=Sum("received_quantity")).values_list("production_task_product_id", "unit_id", "n"):
-                receipt_totals[prod][unit] = total
+                receipt_totals[prod][unit] = amount
 
         result = []
-        for link in links:
+        for members in groups.values():
+            link = members[0]
             plan = link.schedule_product
-            product = plan.product_line
             task = plan.schedule.production_task
-            key = (plan.pk, link.craft_id, link.craft.workshop_id)
-            last = latest.get(key)
-            readable = self.can_report and (self.report_shops is None or str(key[2]) in self.report_shops)
-            receipt_readable = self.can_receipt and (self.receipt_shops is None or str(key[2]) in self.receipt_shops)
-            operation_rows = []
-            metric = quantity(reason="暂无可核对的工序数量")
+            craft, shop = link.craft_id, link.craft.workshop_id
+            readable = self.can_report and (self.report_shops is None or str(shop) in self.report_shops)
+            receipt_readable = self.can_receipt and (self.receipt_shops is None or str(shop) in self.receipt_shops)
+            show_operations = readable and (scheme_shops is None or shop in scheme_shops)
+            plans = [member.schedule_product for member in members]
+            products = [p.product_line for p in plans]
+            order = Counter()
+            for product in products:
+                order[product.unit_name] += product.quantity
+            last = max((latest[p.pk, craft, shop] for p in plans if (p.pk, craft, shop) in latest),
+                       key=lambda line: (line.report.production_date, line.report.created_at, line.report_id, -line.line_number), default=None)
+            stage = group_stage(members)
+            progress, operations = None, []
+            metric = quantity(reason="暂无可核对的工序数量" if readable else "无本车间报工查看权限")
+            if readable:
+                progress, shared, operations, current = group_progress(
+                    plans, craft, shop, schemes, sewing if link.plan_category == "SEWING" else {}, totals, last, self.today)
+                if shared and progress and task.status != "COMPLETED":
+                    stage = ("completed" if progress["reported_total"] >= progress["required_total"]
+                             else "working" if last else "planned")
+                if show_operations and current:
+                    metric = current
+                elif last:
+                    unit = last.unit_name_snapshot
+                    metric = quantity(None, sum(totals[p.pk, craft, shop].get((last.work_item_id, unit), 0) for p in plans),
+                                      unit, "缺少当前有效的工序要求数量" if show_operations else "无工价明细查看权限")
             if self.workshop == "ASSEMBLY":
-                received = receipt_totals[product.pk]
                 if not receipt_readable:
                     metric = quantity(reason="无成品入库查看权限")
-                elif received.keys() - {product.unit_id}:
-                    metric = quantity(reason="入库单位与产品单位不一致")
+                elif len(order) != 1 or any(receipt_totals[p.pk].keys() - {p.unit_id} for p in products):
+                    metric = quantity(reason="入库单位不一致，请按产品查看入库记录")
                 else:
-                    metric = quantity(product.quantity, received.get(product.unit_id, 0), product.unit_name)
-            elif readable:
-                lines = operations[(product.pk, key[1], key[2])]
-                if len({line.scheme_id for line in lines}) == 1:
-                    for line in lines:
-                        unit = line.unit_name_snapshot
-                        count = totals.get((*key, line.work_item_id, unit), 0)
-                        item = quantity(line.required_quantity_snapshot, count, unit,
-                                        "缺少工序要求数量" if line.required_quantity_snapshot is None else "")
-                        operation_rows.append({"name": operation_name(line), **item})
-                        if (last and (line.work_item_id, unit) == (last.work_item_id, last.unit_name_snapshot)) or (not last and len(lines) == 1):
-                            metric = item
-                if last and metric["done"] is None:
-                    unit = last.unit_name_snapshot
-                    metric = quantity(None, totals[(*key, last.work_item_id, unit)], unit, "缺少当前有效的工序要求数量")
-            else:
-                metric = quantity(reason="无本车间报工查看权限")
+                    metric = quantity(sum(order.values()), sum(receipt_totals[p.pk].get(p.unit_id, 0) for p in products), products[0].unit_name)
+            due = min(row.due_date for row in members)
             item = {"id": link.pk, "task_id": task.pk, "task_number": task.task_number,
-                    "schedule_number": plan.schedule.schedule_number, "product_name": product.product_name_snapshot,
-                    "craft_name": link.craft_name_snapshot, "category": link.plan_category, "stage": link.stage,
-                    "due_date": link.due_date, "days_remaining": (link.due_date - self.today).days,
+                    "schedule_number": plan.schedule.schedule_number,
+                    "product_name": "、".join(dict.fromkeys(p.product_name_snapshot for p in products)),
+                    "order_quantities": [{"quantity": decimal_string(value), "unit": unit} for unit, value in order.items()],
+                    "progress_percent": plan_progress_percent(progress),
+                    "craft_name": link.craft_name_snapshot, "category": link.plan_category, "stage": stage,
+                    "due_date": due, "days_remaining": (due - self.today).days,
                     "latest_date": last.report.production_date if last else None,
                     "latest_operation": operation_name(last) if last else "", "quantity": metric}
-            if detail:
-                record_rows = reports.filter(report__schedule_product_id=key[0], report__scheme__scope_craft_id=key[1], report__workshop_id=key[2])
-                result.append({"job": item, "operations": operation_rows,
-                               "reports": [report_record(row, link.pk) for row in record_rows.select_related(REPORT_CONTEXT).order_by(*REPORT_ORDER)] if readable else None,
-                               "receipts": [receipt_record(row, link.pk) for row in self.receipts.filter(production_task_product_id=product.pk)
+            if detail_id is not None:
+                records = reports.filter(report__schedule_product_id__in=[p.pk for p in plans],
+                                         report__scheme__scope_craft_id=craft, report__workshop_id=shop)
+                result.append({"job": item, "operations": operations if show_operations and self.workshop != "ASSEMBLY" else [],
+                               "reports": [report_record(row, link.pk) for row in records.select_related(REPORT_CONTEXT).order_by(*REPORT_ORDER)] if readable else None,
+                               "receipts": [receipt_record(row, link.pk) for row in self.receipts.filter(production_task_product_id__in=[p.pk for p in products])
                                             .select_related("unit", RECEIPT_CONTEXT).order_by("-business_date", "-received_at", "pk")] if receipt_readable else None})
             else:
                 result.append(item)
         return result
+
+    def select_items(self, key, date=None):
+        if key in ("working", "planned", "completed", "today", "late") and not self.can_report:
+            raise PermissionDenied("当前岗位无权查看本车间报工。")
+        return [row for row in self.plans() if in_category(row, key, self.today, date)]
+
+    def overview(self):
+        plans = self.plans()
+        counts = {key: sum(in_category(row, key, self.today) for row in plans) if self.can_report else None
+                  for key in ("working", "late", "today", "planned", "completed")}
+        days = [self.today + timedelta(days=i) for i in range(7)]
+        daily = Counter(row["due_date"] for row in plans if row["stage"] in OPEN_STAGES)
+        cards = [row for row in plans if row["stage"] == "working"][:3]
+        return {"as_of": self.today, "workshop": self.workshop, "workshops": self.workshops, "counts": counts,
+                "upcoming": [{"date": date, "count": daily[date]} for date in days], "jobs": cards}
 
     def activity(self, params):
         month = {"month": self.today.month, "quarter": (self.today.month - 1) // 3 * 3 + 1, "year": 1}[params["period"]]

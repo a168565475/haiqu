@@ -143,7 +143,10 @@ def _build_review(line, batch, earlier, history, *, multiple_batches):
                           if row.payable.material_inbound_id in earlier_ids)
     limit = (max(min(usable, ordered - reserved - used_later), ZERO)
              if None not in (expected, usable, ordered, reserved, used_later) else None)
-    known = None not in (limit, gross, expected, returned, usable)
+    direct = purchase.calculation_snapshot.get("warehouse_direct", False)
+    # 仓库直收只按实际数量结算。后补采购不回写原单的应收量或已结算金额。
+    known = (None not in (gross, returned, usable) if direct else
+             None not in (limit, gross, expected, returned, usable))
     return QuantityReview(batch, {
         "order_quantity": ordered,
         "expected_quantity": expected,
@@ -158,10 +161,10 @@ def _build_review(line, batch, earlier, history, *, multiple_batches):
         "by_roots": roots,
         "multiple_batches": multiple_batches,
         "quantity_known": known,
-        "selection_required": bool(known and not actual_weight and usable > ZERO
+        "selection_required": bool(known and not direct and not actual_weight and usable > ZERO
                                    and (gross != expected or returned or limit != usable)),
     }, confirmed_roots=_known_sum(_settled_in_receipt_units(row, True) for row in history) if roots else None,
-       actual_weight=actual_weight)
+       actual_weight=actual_weight or direct)
 
 
 def quantity_reviews(lines):

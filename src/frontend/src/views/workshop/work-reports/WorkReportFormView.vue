@@ -5,17 +5,24 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { createWorkReport, fetchPriceContext, fetchReportingContext, fetchWorkReport, updateWorkReport } from '@/api/workshopReporting'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import FabricPlanColors from '@/components/outsourcing/FabricPlanColors.vue'
 import CuttingGroupCell from '@/components/workshop/CuttingGroupCell.vue'
+import WageLineColorCell from '@/components/workshop/WageLineColorCell.vue'
 import WorkshopConfigManager from '@/components/workshop/WorkshopConfigManager.vue'
 import { useAuthStore } from '@/stores/auth'
-import type { ReportingContext, WageScheme, WorkReportEmployee } from '@/types/workshopReporting'
-import { focusTableInputBelow } from '@/utils/tableInputFocus'
+import type { ReportingContext, WageScheme, WageSchemeLine, WorkReportEmployee } from '@/types/workshopReporting'
+import type { ColorCount } from '@/utils/fabricPlanGroups'
+import { focusTableInputBelow, inputBelow } from '@/utils/tableInputFocus'
 import { formatWageMoney, reportLineAmount, sumWageAmounts } from '@/utils/wageMoney'
+import { wageOrderQuantity } from '@/utils/wageOrderQuantity'
 
 interface EntryLine { key: number; scheme_line_id: string; workshop_employee_id: string; production_line: number | null; quantity: string }
 interface ReportRow {
   key: string | number
   scheme_line_id: string
+  line?: WageSchemeLine
+  colorInfo?: { colors: ColorCount[]; unit: string }
+  multiple: boolean
   entries: EntryLine[]
   employeeIds: string[]
   employees: { id: string; entries: EntryLine[] }[]
@@ -47,9 +54,13 @@ const scheduleProduct = computed(() => {
 })
 const employeeOptions = computed(() => context.value?.employees.filter(item => item.workshop_id === form.workshopId) || [])
 const craftOptions = computed(() => context.value?.crafts.filter(item => item.workshop_id === form.workshopId) || [])
-const isAssembly = computed(() => route.query.plan_category === 'ASSEMBLY'
+const isAssembly = computed(() => scheme.value?.scope_craft.plan_category === 'ASSEMBLY'
+  || route.query.plan_category === 'ASSEMBLY'
   || craftOptions.value.some(item => item.id === form.craftId && item.plan_category === 'ASSEMBLY')
   || context.value?.workshops.find(item => item.id === form.workshopId)?.name === '装配车间')
+const reportCategory = computed(() => scheme.value?.scope_craft.plan_category
+  ?? craftOptions.value.find(item => item.id === form.craftId)?.plan_category ?? route.query.plan_category)
+const isSewing = computed(() => reportCategory.value === 'SEWING')
 const canManageEmployees = computed(() => !isEdit.value && !!form.workshopId
   && (auth.user?.is_superuser || auth.hasPermission('workshop_config.view_workshopemployee')))
 const quantityText = (value: string | number | null | undefined) => {
@@ -61,6 +72,27 @@ function lineAmount(row: EntryLine) { return reportLineAmount(schemeLine(row.sch
 const total = computed(() => sumWageAmounts(form.lines.map(lineAmount)))
 const errorText = (error: unknown) => (error as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || '操作失败。'
 function schemeLine(id: string) { return scheme.value?.lines.find(item => item.id === id) }
+function allowsMultipleEmployees(line?: WageSchemeLine) {
+  return isAssembly.value || (reportCategory.value === 'CUTTING' && line?.counting_mode === 'GROUP')
+}
+function reportColorInfo(line?: WageSchemeLine) {
+  const products = line?.source_products
+  if (!products?.[0]) return
+  const unit = products[0].unit
+  const colors = new Map<string, ColorCount>()
+  for (const product of products) {
+    if (product.unit !== unit || product.quantity == null) return
+    const label = product.color || '颜色未填'
+    const color = colors.get(label) ?? { label, quantity: 0, fabrics: new Set<string>() }
+    color.quantity += product.quantity
+    colors.set(label, color)
+  }
+  return { colors: [...colors.values()], unit }
+}
+function orderQuantity(line?: WageSchemeLine) {
+  if (line && (line.source_products?.length || line.order_quantity != null)) return wageOrderQuantity(line)
+  return quantityText(scheduleProduct.value?.order_quantity)
+}
 function buildInitialLines(value: WageScheme) {
   bulkAssemblyLine.value = null
   originalQuantityBySchemeLine.value = {}
@@ -68,7 +100,12 @@ function buildInitialLines(value: WageScheme) {
     const roster = item.assigned_employees ?? item.last_employees ?? (item.last_workshop_employee_id
       ? [{ workshop_employee_id: item.last_workshop_employee_id, production_line: null }] : [])
     const available = roster.filter(member => employeeOptions.value.some(employee => employee.id === member.workshop_employee_id))
-    const selected = isAssembly.value || item.assigned_employees !== undefined ? available : available.slice(0, 1)
+    if (isSewing.value && available.length > 1) {
+      const last = item.last_employees?.length === 1 ? item.last_employees[0] : undefined
+      const employee = available.find(member => member.workshop_employee_id === last?.workshop_employee_id)
+      return [emptyEntry(item.id, employee?.workshop_employee_id)]
+    }
+    const selected = allowsMultipleEmployees(item) || item.assigned_employees !== undefined ? available : available.slice(0, 1)
     return selected.length
       ? selected.map(member => emptyEntry(item.id, member.workshop_employee_id, isAssembly.value ? member.production_line : null))
       : [emptyEntry(item.id)]
@@ -86,22 +123,19 @@ const rowsByOperation = computed(() => {
   }
   return grouped
 })
-const reportRows = computed<ReportRow[]>(() => {
-  if (!isAssembly.value) {
-    return form.lines.map(entry => ({
-      key: entry.key, scheme_line_id: entry.scheme_line_id, entries: [entry],
-      employeeIds: entry.workshop_employee_id ? [entry.workshop_employee_id] : [], employees: [],
-    }))
-  }
-  return Array.from(rowsByOperation.value, ([schemeLineId, entries]) => {
-    const employeeIds = [...new Set(entries.map(entry => entry.workshop_employee_id))]
-    const employees = employeeIds.map(id => ({ id, entries: entries.filter(entry => entry.workshop_employee_id === id) }))
-    return {
-      key: schemeLineId, scheme_line_id: schemeLineId, entries: employees.flatMap(employee => employee.entries),
-      employeeIds: employeeIds.filter(Boolean), employees,
-    }
-  })
-})
+const reportRows = computed(() => form.lines.flatMap<ReportRow>(entry => {
+  const schemeLineId = entry.scheme_line_id
+  const line = schemeLine(schemeLineId)
+  const multiple = allowsMultipleEmployees(line)
+  const entries = multiple ? rowsByOperation.value.get(schemeLineId)! : [entry]
+  if (entries[0] !== entry) return []
+  const employeeIds = [...new Set(entries.map(item => item.workshop_employee_id))]
+  const employees = employeeIds.map(id => ({ id, entries: entries.filter(item => item.workshop_employee_id === id) }))
+  return [{
+    key: multiple ? schemeLineId : entry.key, scheme_line_id: schemeLineId, line, colorInfo: reportColorInfo(line), multiple,
+    entries: employees.flatMap(employee => employee.entries), employeeIds: employeeIds.filter(Boolean), employees,
+  }]
+}))
 function selectEmployees(row: ReportRow, employeeIds: string | string[]) {
   if (typeof employeeIds === 'string') {
     row.entries[0]!.workshop_employee_id = employeeIds
@@ -139,6 +173,13 @@ function productionLineSummary(row: ReportRow) {
 function focusEmployeeField(id: string) {
   document.getElementById(id)?.querySelector<HTMLElement>('input, select')?.focus()
 }
+function moveEmployeeQuantity(event: KeyboardEvent, row: ReportRow, hide: () => void) {
+  focusTableInputBelow(event, 'input', () => {
+    const next = inputBelow(document.getElementById(`wr-quantity-summary-${row.key}`))
+    if (next) hide()
+    return next
+  })
+}
 async function refreshEmployees() {
   const current = context.value
   if (!current) return
@@ -165,7 +206,8 @@ function overReportMessage(row: ReportRow) {
   if (!Number.isFinite(required) || required <= 0) return ''
   if (currentSubmitted(row.scheme_line_id) <= remainingQuantity(row.scheme_line_id)) return ''
   const remaining = remainingQuantity(row.scheme_line_id)
-  return `当前最多可报 ${quantityText(remaining)}，超出 ${quantityText(currentSubmitted(row.scheme_line_id) - remaining)} 次`
+  const unit = schemeLine(row.scheme_line_id)?.counting_mode === 'GROUP' ? '套' : '次'
+  return `当前最多可报 ${quantityText(remaining)}，超出 ${quantityText(currentSubmitted(row.scheme_line_id) - remaining)} ${unit}`
 }
 function progressPercent(schemeLineId: string) {
   const required = Number(schemeLine(schemeLineId)?.required_quantity)
@@ -229,6 +271,8 @@ function assignmentChanges() {
   return (scheme.value?.lines || []).flatMap(item => {
     const previous = item.assigned_employees
     if (item.status !== 'ACTIVE' || !previous) return []
+    // 车缝只选本次报工人，不能据此移除其他已派工员工。
+    if (isSewing.value && previous.length > 1) return []
     const selected = new Map<string, WorkReportEmployee>()
     for (const { workshop_employee_id, production_line } of rowsByOperation.value.get(item.id) || []) {
       if (employeeIds.has(workshop_employee_id)) selected.set(workshop_employee_id, { workshop_employee_id, production_line })
@@ -252,7 +296,8 @@ async function save() {
     const remaining = required - baseCumulative(schemeLineId)
     if (!Number.isFinite(required) || required <= 0) return ElMessage.warning('工价方案缺少需完成次数，请先变更并重新批准。')
     if (currentSubmitted(schemeLineId) > remaining) {
-      return ElMessage.warning(`本次合计 ${quantityText(currentSubmitted(schemeLineId))} 次，超出 ${quantityText(currentSubmitted(schemeLineId) - Math.max(0, remaining))} 次。`)
+      const unit = schemeLine(schemeLineId)?.counting_mode === 'GROUP' ? '套' : '次'
+      return ElMessage.warning(`本次合计 ${quantityText(currentSubmitted(schemeLineId))} ${unit}，超出 ${quantityText(currentSubmitted(schemeLineId) - Math.max(0, remaining))} ${unit}。`)
     }
   }
   let confirmPlanCompletion = false
@@ -308,7 +353,8 @@ onMounted(load)
       <div class="wr-report-basic-grid">
         <div>
           <ElFormItem label="生产日期" required><ElDatePicker v-model="form.productionDate" type="date" value-format="YYYY-MM-DD" /></ElFormItem>
-          <ElFormItem label="所属产品" required><ElSelect v-model="form.scheduleProductId" filterable :disabled="isEdit"><ElOption v-for="item in context?.schedule_products || []" :key="item.id" :label="`${item.product_number} · ${item.product_name}`" :value="item.id" /></ElSelect></ElFormItem>
+          <ElFormItem v-if="scheme?.task_member_ids?.length" label="生产任务单"><ElInput :model-value="`${scheme.production_task.task_number} · 整单报工`" readonly /></ElFormItem>
+          <ElFormItem v-else label="所属产品" required><ElSelect v-model="form.scheduleProductId" filterable :disabled="isEdit"><ElOption v-for="item in context?.schedule_products || []" :key="item.id" :label="`${item.product_number} · ${item.product_name}`" :value="item.id" /></ElSelect></ElFormItem>
         </div>
         <div>
           <ElFormItem label="生产任务单" required><ElInput :model-value="scheduleProduct?.task_number || ''" readonly /></ElFormItem>
@@ -323,21 +369,25 @@ onMounted(load)
 
     <section class="wr-card wr-report-detail-card">
       <div class="wr-card-title"><h2>报工明细</h2><ElButton v-if="canManageEmployees" @click="managerVisible = true">员工管理</ElButton></div>
-      <ElTable class="erp-table-editor wr-work-report-table" :data="reportRows" row-key="key" border empty-text="请先选择范围并取得工价方案" @keydown.down="focusTableInputBelow">
+      <ElTable class="erp-table-editor wr-work-report-table" :class="{ 'wr-assembly-report': isAssembly }" :data="reportRows" row-key="key" border empty-text="请先选择范围并取得工价方案" @keydown.down.enter="focusTableInputBelow">
         <ElTableColumn type="index" label="#" width="48" />
-        <ElTableColumn label="名称 / 部位" min-width="180"><template #default="{ row }">
-          <CuttingGroupCell :label="schemeLine(row.scheme_line_id)?.display_name || '—'"
-            :components="schemeLine(row.scheme_line_id)?.cutting_components" />
+        <ElTableColumn label="名称 / 部位" :min-width="isAssembly ? 152 : 200"><template #default="{ row }">
+          <CuttingGroupCell :label="row.line?.display_name || '—'" single-line :components="row.line?.cutting_summary ?? row.line?.cutting_components" />
         </template></ElTableColumn>
-        <ElTableColumn label="工序" min-width="140"><template #default="{ row }">{{ schemeLine(row.scheme_line_id)?.operation_name || '—' }}</template></ElTableColumn>
-        <ElTableColumn label="制作工序描述" min-width="180"><template #default="{ row }">{{ schemeLine(row.scheme_line_id)?.production_description || '—' }}</template></ElTableColumn>
-        <ElTableColumn label="员工" :min-width="isAssembly ? 180 : 150"><template #default="{ row }">
-          <ElSelect :model-value="isAssembly ? row.employeeIds : row.entries[0].workshop_employee_id" filterable
-            :multiple="isAssembly" :collapse-tags="isAssembly" :collapse-tags-tooltip="isAssembly"
+        <ElTableColumn label="颜色" :width="isAssembly ? 100 : 120"><template #default="{ row }">
+          <FabricPlanColors v-if="row.colorInfo" v-bind="row.colorInfo" label="产品颜色" />
+          <WageLineColorCell v-else-if="row.line" :line="row.line" />
+          <span v-else>—</span>
+        </template></ElTableColumn>
+        <ElTableColumn label="工序" :min-width="isAssembly ? 84 : 100" class-name="wr-report-operation" show-overflow-tooltip><template #default="{ row }"><span :data-operation="row.line?.operation_name">{{ row.line?.operation_name || '—' }}</span></template></ElTableColumn>
+        <ElTableColumn label="制作工序描述" :min-width="isAssembly ? 115 : 136"><template #default="{ row }">{{ row.line?.production_description || '—' }}</template></ElTableColumn>
+        <ElTableColumn label="员工" :min-width="isAssembly ? 180 : 200" class-name="wr-report-employees"><template #default="{ row }">
+          <ElSelect :model-value="row.multiple ? row.employeeIds : row.entries[0].workshop_employee_id" aria-label="选择报工员工" filterable popper-class="wr-report-employee-options"
+            :multiple="row.multiple" :collapse-tags="row.multiple" :collapse-tags-tooltip="row.multiple"
             @update:model-value="selectEmployees(row, $event)">
             <template v-for="id in row.employeeIds" :key="id">
               <ElOption v-if="inactiveEmployeeNames[id] && !employeeOptions.some(employee => employee.id === id)"
-                :label="`${inactiveEmployeeNames[id]}（已不可用）`" :value="id" :disabled="!isAssembly" />
+                :label="`${inactiveEmployeeNames[id]}（已不可用）`" :value="id" :disabled="!row.multiple" />
             </template>
             <ElOption v-for="item in employeeOptions" :key="item.id" :label="item.name" :value="item.id" />
           </ElSelect>
@@ -377,37 +427,40 @@ onMounted(load)
             </ElSelect>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="工价" width="105"><template #default="{ row }">{{ formatWageMoney(schemeLine(row.scheme_line_id)?.declared_price) }}</template></ElTableColumn>
-        <ElTableColumn label="订单数量" width="100"><template #default>{{ quantityText(scheduleProduct?.order_quantity) }}</template></ElTableColumn>
-        <ElTableColumn label="需完成次数" width="110"><template #default="{ row }">{{ quantityText(schemeLine(row.scheme_line_id)?.required_quantity) }}</template></ElTableColumn>
-        <ElTableColumn label="累计报工" width="105"><template #default="{ row }">{{ quantityText(schemeLine(row.scheme_line_id)?.cumulative_quantity || '0') }}</template></ElTableColumn>
-        <ElTableColumn label="本次报工" width="158"><template #default="{ row }">
+        <ElTableColumn label="工价" width="86"><template #default="{ row }">{{ formatWageMoney(row.line?.declared_price) }}</template></ElTableColumn>
+        <ElTableColumn label="订单数量" width="110"><template #default="{ row }">{{ orderQuantity(row.line) }}</template></ElTableColumn>
+        <ElTableColumn label="需完成次数" width="110"><template #default="{ row }">{{ quantityText(row.line?.required_quantity) }}</template></ElTableColumn>
+        <ElTableColumn label="累计报工" width="98"><template #default="{ row }">{{ quantityText(row.line?.cumulative_quantity || '0') }}</template></ElTableColumn>
+        <ElTableColumn label="本次报工" :width="isAssembly ? 150 : 174"><template #default="{ row }">
           <div class="wr-quantity-field" :class="{ 'is-error': overReportMessage(row) }">
             <ElPopover v-if="row.entries.length > 1" trigger="click" placement="bottom-end" width="max-content"
               :persistent="false" popper-class="wr-report-employee-popover wr-report-quantity-popover"
               @after-enter="focusEmployeeField(`wr-report-quantities-${row.key}`)">
               <template #reference>
-                <ElInput class="wr-report-quantity-summary" :model-value="quantitySummary(row)" readonly data-table-focus
+                <ElInput :id="`wr-quantity-summary-${row.key}`" class="wr-report-quantity-summary" :model-value="quantitySummary(row)" readonly data-table-focus
                   placeholder="填写数量" aria-label="填写员工报工数量" :title="quantitySummary(row)" :aria-invalid="Boolean(overReportMessage(row))">
-                  <template v-if="schemeLine(row.scheme_line_id)?.counting_mode === 'GROUP'" #append>套</template>
+                  <template v-if="row.line?.counting_mode === 'GROUP'" #append>套</template>
                 </ElInput>
               </template>
-              <div :id="`wr-report-quantities-${row.key}`" class="wr-report-employee-columns erp-flat-form">
-                <div v-for="employee in row.employees" :key="employee.id" class="wr-report-employee-column">
-                  <strong :title="employeeName(employee.id)">{{ employeeName(employee.id) }}</strong>
-                  <ElInput v-for="entry in employee.entries" :key="entry.key" v-model="entry.quantity"
-                    inputmode="numeric" placeholder="数量" :aria-label="`${employeeName(employee.id)}报工数量`" />
+              <template #default="{ hide }">
+                <div :id="`wr-report-quantities-${row.key}`" class="wr-report-employee-columns erp-flat-form"
+                  @keydown.down.enter="moveEmployeeQuantity($event, row, hide)" @hq-guide-leave-quantities="hide()">
+                  <div v-for="employee in row.employees" :key="employee.id" class="wr-report-employee-column">
+                    <strong :title="employeeName(employee.id)">{{ employeeName(employee.id) }}</strong>
+                    <ElInput v-for="entry in employee.entries" :key="entry.key" v-model="entry.quantity"
+                      inputmode="numeric" placeholder="数量" :aria-label="`${employeeName(employee.id)}报工数量`" />
+                  </div>
                 </div>
-              </div>
+              </template>
             </ElPopover>
-            <ElInput v-else v-model="row.entries[0].quantity" inputmode="numeric" :aria-invalid="Boolean(overReportMessage(row))">
-              <template v-if="schemeLine(row.scheme_line_id)?.counting_mode === 'GROUP'" #append>套</template>
+            <ElInput v-else v-model="row.entries[0].quantity" aria-label="本次报工数量" inputmode="numeric" :aria-invalid="Boolean(overReportMessage(row))">
+              <template v-if="row.line?.counting_mode === 'GROUP'" #append>套</template>
             </ElInput>
             <p v-if="overReportMessage(row)" class="wr-quantity-error">{{ overReportMessage(row) }}</p>
           </div>
         </template></ElTableColumn>
-        <ElTableColumn label="进度" width="82" align="center"><template #default="{ row }">{{ progressPercent(row.scheme_line_id) }}%</template></ElTableColumn>
-        <ElTableColumn label="金额" width="115"><template #default="{ row }"><strong>{{ formatWageMoney(sumWageAmounts(row.entries.map(lineAmount))) }}</strong></template></ElTableColumn>
+        <ElTableColumn label="进度" :width="isAssembly ? 72 : 82" align="center"><template #default="{ row }">{{ progressPercent(row.scheme_line_id) }}%</template></ElTableColumn>
+        <ElTableColumn label="金额" width="102"><template #default="{ row }"><strong>{{ formatWageMoney(sumWageAmounts(row.entries.map(lineAmount))) }}</strong></template></ElTableColumn>
       </ElTable>
       <footer class="wr-total">本次工费合计：<strong>{{ formatWageMoney(total) }}</strong></footer>
       <footer class="wr-report-actions">
@@ -438,6 +491,8 @@ onMounted(load)
 .wr-report-detail-card { padding: 0; }
 .wr-report-detail-card .wr-card-title { min-height: 36px; margin-bottom: 0; padding: 0 12px; }
 .wr-work-report-table { width: 100%; }
+.wr-report-form-page .wr-work-report-table.wr-assembly-report .el-table__cell .cell,
+.wr-report-form-page .wr-work-report-table .wr-report-operation .cell { padding-inline: 8px; }
 .wr-report-form-page .wr-work-report-table .el-table__header th.el-table__cell { height: 44px !important; padding: 0 !important; }
 .wr-report-form-page .wr-work-report-table .el-table__body td.el-table__cell { height: 40px !important; padding: 0 !important; }
 .wr-quantity-field { padding: 4px 0; }
@@ -448,6 +503,8 @@ onMounted(load)
 .wr-report-line-summary { max-width: 100%; }
 .wr-report-line-summary > span, .wr-report-employee-column > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wr-report-quantity-summary .el-input__inner { cursor: pointer; }
+.wr-work-report-table .wr-report-employees .el-select .el-tag { min-width: 0; }
+.wr-report-quantity-summary .el-input-group__append { padding: 0 8px; }
 .el-popover.el-popper.wr-report-employee-popover {
   max-width: calc(100vw - 32px);
   box-sizing: border-box;

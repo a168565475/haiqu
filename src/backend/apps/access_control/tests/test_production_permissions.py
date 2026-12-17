@@ -149,13 +149,42 @@ class ProductionPermissionTests(ScopedActorMixin, APITestCase):
         self.grant(code, 'WORKSHOP', [self.sewing])
         require_source(self.scoped_request(), code, 'SEWING')
 
+    def test_direct_warehouse_actions_do_not_follow_review_or_confirmation(self):
+        from apps.access_control.catalog import scopes_for
+        from apps.access_control.module_policy import has_permission
+
+        issue = 'material_issues.direct_materialissue'
+        self.assertEqual(scopes_for(issue), ('MODULE', 'WORKSHOP'))
+        self.grant('material_issues.review_materialissue')
+        self.assertFalse(has_permission(self.scoped_request(), issue))
+        self.grant(issue, 'WORKSHOP', [self.metal])
+        require_workshop(self.scoped_request(), issue, self.metal.pk)
+        with self.assertRaises(PermissionDenied):
+            require_workshop(self.scoped_request(), issue, self.sewing.pk)
+        for model in ('finishedgoodsreceipt', 'internalsemifinishedreceipt'):
+            direct = f'inventory.direct_{model}'
+            self.assertEqual(scopes_for(direct), ('MODULE',))
+            self.grant(f'inventory.confirm_{model}')
+            self.assertFalse(has_permission(self.scoped_request(), direct))
+            self.grant(direct)
+            self.assertTrue(has_permission(self.scoped_request(), direct))
+
     def test_full_template_tracks_catalog_and_keeps_private_preferences_own(self):
         from apps.access_control.catalog import PERMISSION_CODES, validate_grants
         ids = dict(Workshop.objects.values_list('name', 'pk'))
         rows = templates(ids)
         self.assertEqual(len(rows), 25)
+        manual = {
+            'material_issues.direct_materialissue', 'inventory.direct_finishedgoodsreceipt',
+            'inventory.direct_internalsemifinishedreceipt',
+        }
+        self.assertTrue(manual.issubset(PERMISSION_CODES))
+        for role, grants in rows.items():
+            with self.subTest(role=role):
+                self.assertFalse(manual.intersection(row['permission'] for row in grants))
+        validate_grants([{'permission': code, 'scope': 'MODULE'} for code in manual])
         for role in ('ROLE_C13D18A990C54B1CB0561F0E3C1B09D4', 'GENERAL_MANAGER'):
-            self.assertEqual({row['permission'] for row in rows[role]}, set(PERMISSION_CODES))
+            self.assertEqual({row['permission'] for row in rows[role]}, set(PERMISSION_CODES) - manual)
             validate_grants(rows[role])
             self.assertTrue(all(row['scope'] == 'OWN' for row in rows[role] if row['permission'].startswith('preferences.')))
         attendance = {row['permission'] for row in rows['ADMINISTRATION'] if row['permission'].startswith('attendance.')}

@@ -75,6 +75,14 @@ const changes = computed(() => groups.filter(group => !committed.value.includes(
 }))
 const needsLine = computed(() => changes.value.some(group => group.category === 'ASSEMBLY'
   && group.changes.some(change => change.add.some(item => !item.production_line))))
+const savedAssignmentTask = computed(() => {
+  if (!operations.value.length || loadState.value || changes.value.length || lookupError.value || saveError.value) return undefined
+  const group = groups.find(item => item.category === category.value)
+  const allSaved = group && operations.value.every(op => op.schedule_product_id === product.value?.schedule_product_id &&
+    group.employees.every(person => person.assignments.some(item => same(item, op) &&
+      (category.value !== 'ASSEMBLY' || item.production_line !== null))))
+  return allSaved ? product.value?.task_number : undefined
+})
 
 function showProducts(next = category.value) {
   sequence++
@@ -178,7 +186,7 @@ async function save() {
         <p v-if="hasMore" class="muted">输入任务单号或产品名可查找更多订单</p>
       </template>
       <template v-else-if="step === 'operations'">
-        <p><strong>{{ product?.task_number }}</strong> · {{ product?.product_name }}</p>
+        <p :data-saved-assignment-task="savedAssignmentTask"><strong>{{ product?.task_number }}</strong> · {{ product?.product_name }}</p>
         <label v-for="op in operations" :key="op.work_item_id" class="operation">
           <input v-if="people.every(person => hasOperation(person.id, op))" type="checkbox" checked disabled>
           <input v-else v-model="picked" type="checkbox" :value="op.work_item_id">

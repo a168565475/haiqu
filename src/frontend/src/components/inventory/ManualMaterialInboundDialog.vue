@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { focusTableInputBelow } from '@/utils/tableInputFocus'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { isCancel } from 'axios'
@@ -272,7 +273,7 @@ onMounted(() => { restorePending(); if (canReceive.value && !storageError.value)
           <ElFormItem label="入库备注" required><ElInput v-model="form.remark" aria-label="入库备注" maxlength="3000" placeholder="请填写额外入库的真实来源或原因" /></ElFormItem>
         </div>
         <div class="inbound-table-scroll">
-          <table class="inbound-table" aria-label="材料入库明细">
+          <table class="inbound-table" @keydown.down.enter="focusTableInputBelow" aria-label="材料入库明细">
             <colgroup><col style="width: 44px"><col style="width: 122px"><col style="width: 250px"><col style="width: 80px"><col style="width: 160px"><col style="width: 130px"><col style="width: 126px"><col style="width: 150px"><col style="width: 174px"><col style="width: 60px"></colgroup>
             <thead><tr><th>序号</th><th>品类 *</th><th>材料及规格 *</th><th>单位</th><th>材料仓 *</th><th>库区 *</th><th>入库数量 *</th><th>管材实收重量（kg）*</th><th>管材单根原长</th><th>操作</th></tr></thead>
             <tbody><tr v-for="(row, index) in rows" :key="row.key" :data-row-key="row.key">

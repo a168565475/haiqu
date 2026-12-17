@@ -7,9 +7,11 @@ from rest_framework.generics import GenericAPIView
 from apps.access_control.module_policy import has_permission
 from apps.core.api.pagination import StandardPageNumberPagination
 from apps.core.api.permissions import HasActiveEmployee
+from apps.core.api.task_products import TaskProductDetailSerializer
 
 from ..daily_reports import (
-    METAL_PERMISSION, REPORT_PERMISSION, assembly_rows, metal_rows, sewing_detail_rows, sewing_order_rows,
+    METAL_PERMISSION, PLAN_PERMISSION, REPORT_PERMISSION, assembly_rows, metal_rows, reported_metal_rows,
+    sewing_detail_rows, sewing_order_rows, task_daily_rows,
 )
 
 
@@ -22,6 +24,7 @@ REPORTS = {
 
 
 class DailyReportQuery(serializers.Serializer):
+    by_task = serializers.BooleanField(default=False, help_text="按任务汇总。金工整单按排产和报工核算，原明细沿用历史金工完工记录。")
     report = serializers.ChoiceField(choices=tuple(REPORTS), default="metal")
     date = serializers.DateField(default=timezone.localdate)
     task_number = serializers.CharField(max_length=50, allow_blank=True, default="")
@@ -33,6 +36,7 @@ class DailyReportRow(serializers.Serializer):
     id = serializers.CharField()
     task_number = serializers.CharField()
     product_name = serializers.CharField()
+    products = TaskProductDetailSerializer(many=True, required=False)
     part_name = serializers.CharField(required=False)
     specification = serializers.CharField(required=False)
     color = serializers.CharField(required=False)
@@ -62,7 +66,16 @@ class DailyReportView(GenericAPIView):
         query.is_valid(raise_exception=True)
         filters = query.validated_data
         permission, read_rows = REPORTS[filters["report"]]
-        if not has_permission(request, permission):
+        task_metal = filters["report"] == "metal" and filters["by_task"]
+        if task_metal:
+            permission, read_rows = REPORT_PERMISSION, reported_metal_rows
+        if not has_permission(request, permission) or (task_metal and not has_permission(request, PLAN_PERMISSION)):
             raise PermissionDenied("当前岗位没有这张日报的查看权限。")
-        page = self.paginate_queryset(read_rows(request, filters["date"], filters["task_number"]))
+        if filters["report"] == "sewing-detail":
+            rows = sewing_detail_rows(request, filters["date"], filters["task_number"], by_task=filters["by_task"])
+        else:
+            rows = read_rows(request, filters["date"], filters["task_number"])
+            if filters["by_task"]:
+                rows = list(task_daily_rows(rows))
+        page = self.paginate_queryset(rows)
         return self.get_paginated_response(self.get_serializer(page, many=True).data)

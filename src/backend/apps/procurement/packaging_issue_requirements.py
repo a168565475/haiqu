@@ -11,7 +11,7 @@ from rest_framework.exceptions import ValidationError
 from apps.audit.models import AuditLog
 from apps.boms.material_attributes import bom_attribute_fields, merge_bom_attribute_fields
 from apps.boms.models import Bom
-from apps.core.api.exceptions import Conflict
+from apps.core.api.exceptions import Conflict, _first_message
 from apps.inventory.catalog_stock_identity import build_catalog_stock_identity
 from apps.material_catalog.saved_selection import validate_saved_material
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
@@ -84,7 +84,8 @@ def _add_source(demands, task_id, saved, quantity, unit_name, *, source):
 
 
 def _blocker(detail, *, product_id=None, bom_line_id=None, purchase_line_id=None):
-    return {"code": "PACKAGING_ISSUE_SOURCE_INVALID", "detail": str(detail), "section_code": "PACKAGING",
+    return {"code": "PACKAGING_ISSUE_SOURCE_INVALID", "detail": _first_message(detail), "section_code": "PACKAGING",
+            "excluded_from_issue": bool(product_id or bom_line_id or purchase_line_id),
             "product_line_id": str(product_id) if product_id else None,
             "bom_line_id": str(bom_line_id) if bom_line_id else None,
             "purchase_group_line_id": str(purchase_line_id) if purchase_line_id else None}

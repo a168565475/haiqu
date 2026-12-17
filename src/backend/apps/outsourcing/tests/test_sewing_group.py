@@ -8,6 +8,7 @@ from rest_framework.test import APITestCase
 
 from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.workshop_config.models import Craft
+from ..fabric_plan_groups import _sewing_part_key
 from ..models import OutsourcingFactoryCraft, TubeOutsourcingOrder
 from .test_part_flow_plan_api import BASE, PartFlowPlanFixture
 
@@ -54,6 +55,42 @@ class SewingGroupFixture(PartFlowPlanFixture):
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True,
     MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=False)
 class SewingGroupTests(SewingGroupFixture, APITestCase):
+    def test_old_blank_spec_in_saved_group_matches_unknown_only_with_original_processing_details(self):
+        # 两款都选只有同一张裁片的部位，一款规格留空，一款明确写了未知。
+        self.part = self.duplicate(self.part, component_identity=uuid4(), line_number=5)
+        self.duplicate(self.parts[0], parent_part=self.part, component_identity=uuid4(), line_number=6)
+        self.second_part.specification = '未知'
+        self.second_part.save(update_fields=['specification'])
+        old_key = _sewing_part_key(self.part, normalize=False)
+        response = self.client.post(BASE, self.group_payload(), format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        plan = TubeOutsourcingOrder.objects.get(product_line=self.product_line, is_plan=True)
+        url = f'{BASE}{plan.pk}/'
+        saved = self.client.get(url).data['data']['lines'][0]
+        self.assertEqual(saved['specification'], '未知')
+        self.assertNotEqual(saved['fabric_plan_part_key'], old_key)
+        other = TubeOutsourcingOrder.objects.get(product_line=self.second_line, is_plan=True)
+        other_line = self.client.get(f'{BASE}{other.pk}/').data['data']['lines'][0]
+        self.assertEqual(saved['fabric_plan_part_key'], other_line['fabric_plan_part_key'])
+        self.assertNotEqual(saved['component_identity'], other_line['component_identity'])
+
+        row = next(r for r in plan.source_snapshot['rows'] if r['component_identity'] == str(self.part.component_identity))
+        row.update(specification='', fabric_plan_part_key=old_key)
+        plan.save(update_fields=['source_snapshot'])
+        line = plan.lines.get(component_identity=self.part.component_identity)
+        self.assertEqual(line.snapshot['public_output_identity']['identity_snapshot']['specification'], '')
+        line.snapshot['specification'] = ''
+        line.save(update_fields=['snapshot'])
+        historical = self.client.get(url).data['data']['lines'][0]
+        self.assertEqual(historical['specification'], '未知')
+        self.assertEqual(historical['fabric_plan_part_key'], saved['fabric_plan_part_key'])
+        line.refresh_from_db()
+        self.assertEqual(line.snapshot['specification'], '')
+
+        self.part.notes = '后来更改的车缝要求'
+        self.part.save(update_fields=['notes'])
+        self.assertEqual(self.client.get(url).data['data']['lines'][0]['fabric_plan_part_key'], old_key)
+
     def test_creation_options_keep_only_unplanned_colors_for_the_entry(self):
         url = BASE + 'options/'
         query = {'category': 'cutting', 'for_creation': 'true'}
@@ -161,10 +198,18 @@ class SewingGroupTests(SewingGroupFixture, APITestCase):
         group = response.data['data']
         self.assertEqual(group['internal_sewing_parts'][0]['expected_return_date'], internal_due)
         visible = group['sewing_products'][1]['id']
+        workshop = self.client.get('/api/v1/unified-outsourcing-orders/', {'search': group['order_number']})
+        self.assertEqual(workshop.status_code, 200, workshop.data)
+        combined, = workshop.data['data']
+        self.assertEqual(combined['planned_amount'], '400.00')
+        self.assertEqual(combined['bom_quantities'], [{'unit': self.part.unit, 'quantity': '200'}])
+        self.assertTrue(combined['dispatch_required'])
         warehouse = {'warehouse_stage': 'all'}
         result = self.client.get('/api/v1/unified-outsourcing-orders/', warehouse)
         self.assertEqual(result.data['meta']['total'], 1)
         row = result.data['data'][0]
+        self.assertEqual(row['planned_amount'], '200.00')
+        self.assertEqual(row['bom_quantities'], [{'unit': self.part.unit, 'quantity': '100'}])
         self.assertEqual((row['id'], row['product_count'], row['order_number']), (visible, 1, group['order_number']))
         self.assertEqual([p['id'] for p in row['sewing_products']], [visible])
         self.assertEqual(row['sewing_products'][0]['planned_quantities'], [

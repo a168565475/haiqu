@@ -200,3 +200,27 @@ class ScheduleOutsourcingStatusTests(SimpleTestCase):
         order = outsourcing_order_statuses([row])[0]
         self.assertEqual(order["progress_percent"], 100)
         self.assertEqual(order["received_quantity"], "110")
+
+    def test_printing_direct_delivery_clears_deadline_without_a_warehouse_receipt(self):
+        row = self.order_line(is_plan=True, craft_name="丝印", quantity_unit="片", days=-3,
+                              bom_quantity="100", transferred_quantity="100", status="COMPLETED")
+        order, = outsourcing_order_statuses([row])
+        stage = outsourcing_stage_status([order])
+        for item in (row, order, stage):
+            self.assertEqual((item["state"], item["risk"]), ("RETURNED", "normal"))
+            self.assertEqual((item["received_quantity"], item["transferred_quantity"]), ("0", "100"))
+            self.assertIn("交付达标", item["description"])
+        self.assertEqual((order["remaining_display"], stage["progress_percent"]), ("0 片", 100))
+
+    def test_printing_deliveries_are_capped_per_piece_before_order_and_stage_totals(self):
+        plan = dict(is_plan=True, craft_name="丝印", quantity_unit="片", bom_quantity="100")
+        rows = [self.order_line(**plan, returned="70", transferred_quantity="50"),
+                self.order_line(**plan, returned="10", transferred_quantity="40", days=0)]
+        order, = outsourcing_order_statuses(rows)
+        stage = outsourcing_stage_status([order])
+        self.assertEqual(order["remaining_display"], "50 片")
+        for item in (order, stage):
+            self.assertEqual((item["received_quantity"], item["transferred_quantity"]), ("80", "90"))
+            self.assertEqual((item["covered_quantity"], item["progress_percent"]), ("150", 75))
+            self.assertEqual((item["state"], item["risk"]), ("IN_PROGRESS", "urgent"))
+            self.assertIn("尚未交齐", item["description"])

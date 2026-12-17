@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TaskColorSummary from '@/components/common/TaskColorSummary.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import { fetchPowderCoatingMovements } from '@/api/powderCoating'
@@ -126,10 +127,13 @@ onBeforeUnmount(() => request?.abort())
           <ElTableColumn label="约定回厂日" width="114" class-name="movement-deadline-column">
             <template #default="{ row }">{{ row.expected_return_date || '—' }}</template>
           </ElTableColumn>
-          <ElTableColumn prop="factory_name" label="喷塑厂" min-width="128" show-overflow-tooltip />
+          <ElTableColumn prop="factory_name" label="喷塑厂" min-width="176" show-overflow-tooltip />
           <ElTableColumn prop="part_name" label="管件名称" min-width="128" show-overflow-tooltip />
-          <ElTableColumn prop="specification" label="规格" min-width="128" show-overflow-tooltip>
+          <ElTableColumn prop="specification" label="规格" min-width="100" show-overflow-tooltip>
             <template #default="{ row }">{{ row.specification || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="产品颜色" min-width="162">
+            <template #default="{ row }"><TaskColorSummary :products="row.products" /></template>
           </ElTableColumn>
           <ElTableColumn prop="spray_color" label="喷塑颜色" min-width="104" show-overflow-tooltip>
             <template #default="{ row }">{{ row.spray_color || '—' }}</template>

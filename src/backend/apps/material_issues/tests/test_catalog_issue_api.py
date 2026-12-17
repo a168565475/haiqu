@@ -11,6 +11,9 @@ from apps.inventory.catalog_stock_identity import build_catalog_stock_identity
 from apps.inventory.models import PublicStockBalance, PublicStockMovement
 from apps.material_catalog.models import MaterialCatalog
 from apps.organizations.models import Employee
+from apps.reference_data.models import ProductionUnit
+from apps.workshop_config.models import Craft, Workshop
+from apps.workshop_config.tests.factories import production_employee
 from ..catalog_requirements import catalog_requirement_specs
 from ..models import MaterialIssue, OrderMaterialRequirement
 
@@ -91,6 +94,86 @@ class CatalogIssueApiTests(PublicStockFixture, APITestCase):
         self.assertEqual(Decimal(line.conversion_snapshot["physical_issued_quantity"]), 2)
         self.assertEqual(line.public_stock_allocations.get().stock_quantity, 2)
         self.assertEqual(PublicStockBalance.objects.get().quantity, 8)
+
+    def assembly_hardware(self):
+        assembly = Workshop.objects.get(name="装配车间")
+        employee = production_employee(workshop=assembly, name="五金领料员", position="领料员")
+        craft = Craft.objects.create(name="五金领料装配", craft_type="INTERNAL", workshop=assembly, plan_category="ASSEMBLY")
+        self.schedule_product.crafts.create(craft=craft, craft_type_snapshot="INTERNAL",
+            craft_name_snapshot=craft.name, plan_category="ASSEMBLY")
+        unit, _ = ProductionUnit.objects.get_or_create(unit_name="个", defaults={"unit_code": "ISSUE-EACH"})
+        section = self.bom.sections.create(line_number=2, section_type="ACCESSORY", title="五金件")
+        rows = []
+        for index, (name, spec) in enumerate((("长铁片", "450*15*1.5"), ("三角铁片", "厚2MM")), 1):
+            catalog = MaterialCatalog.objects.create(category_key="HARDWARE", template_key="HARDWARE", name=name)
+            saved = {**self.saved, "catalog_id": str(catalog.pk), "catalog_version": catalog.updated_at.isoformat(),
+                     "category_key": "HARDWARE", "template_key": "HARDWARE", "name": name,
+                     "attributes": {"specification": spec}, "unit_id": str(unit.pk), "unit_name": "个",
+                     "display_name": name}
+            line = section.lines.create(line_number=index, part_name=name, specification=spec, unit="个",
+                unit_consumption="2", material_catalog=catalog, material_selection_snapshot=saved)
+            identity = build_catalog_stock_identity(material_catalog_id=catalog.pk, material_selection_snapshot=saved)
+            rows.append((line, self.credit(20, identity=identity).balance))
+        scope = {"production_task_id": self.task.pk, "product_line_id": self.product_line.pk,
+                 "plan_category": "ASSEMBLY", "workshop_id": assembly.pk}
+        payload = {**self.payload(), **scope, "recipient_workshop_employee_id": employee.pk}
+        return scope, payload, rows
+
+    def test_missing_usage_excludes_only_that_hardware_from_assembly_issue(self):
+        scope, payload, ((bad, untouched), (_, stock)) = self.assembly_hardware()
+        url = "/api/v1/material-issues/"
+        before = self.client.get(url + "requirements/", scope)
+        self.assertEqual(before.status_code, 200, before.data)
+        old_id = next(row["requirement_id"] for row in before.data["data"]["items"] if row["material_name"] == "长铁片")
+        bad.unit_consumption = ""
+        bad.save(update_fields=["unit_consumption"])
+        response = self.client.get(url + "requirements/", scope)
+        self.assertEqual(response.status_code, 200, response.data)
+        rows = response.data["data"]["items"]
+        warning, = response.data["data"]["blockers"]
+        self.assertTrue(warning["excluded_from_issue"])
+        self.assertEqual(warning["bom_line_id"], str(bad.pk))
+        for word in ("长铁片", "450*15*1.5", "用量"):
+            self.assertIn(word, warning["detail"])
+        self.assertNotIn("ErrorDetail", warning["detail"])
+        good, = [row for row in rows if row["section_code"] == "HARDWARE"]
+        self.assertEqual(good["material_name"], "三角铁片")
+        valid = {"requirement_id": good["requirement_id"], "requested_quantity": "4"}
+        invalid = {"requirement_id": old_id, "requested_quantity": "2"}
+        stale = self.client.post(url, {**payload, "lines": [valid, invalid]}, format="json")
+        self.assertEqual(stale.status_code, 400, stale.data)
+        self.assertFalse(MaterialIssue.objects.exists())
+        created = self.client.post(url, {**payload, "lines": [valid], "client_request_id": uuid4()}, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        issue, _ = self.issue(created)
+        stock.refresh_from_db()
+        untouched.refresh_from_db()
+        self.assertEqual((stock.quantity, untouched.quantity), (16, 20))
+        self.assertEqual(issue.lines.count(), 1)
+        self.assertEqual(PublicStockMovement.objects.filter(direction="OUT").count(), 1)
+
+    def test_selected_hardware_losing_usage_after_submit_blocks_preview_and_confirmation(self):
+        scope, payload, ((selected, stock), _) = self.assembly_hardware()
+        url = "/api/v1/material-issues/"
+        page = self.client.get(url + "requirements/", scope)
+        row = next(r for r in page.data["data"]["items"] if r["material_name"] == "长铁片")
+        payload["lines"] = [{"requirement_id": row["requirement_id"], "requested_quantity": "2"}]
+        created = self.client.post(url, payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        path = url + created.data["data"]["id"] + "/"
+        pending = self.client.post(path + "submit/", {}, HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(pending.status_code, 200, pending.data)
+        selected.unit_consumption = ""
+        selected.save(update_fields=["unit_consumption"])
+        preview = self.reviewer_client.post(path + "preview-issue/", {}, format="json")
+        self.assertFalse(preview.data["data"]["can_confirm"], preview.data)
+        denied = self.reviewer_client.post(path + "confirm-issue/", {"request_id": uuid4()},
+                                           format="json", HTTP_IF_MATCH=pending["ETag"])
+        self.assertEqual(denied.status_code, 409, denied.data)
+        self.assertEqual(denied.data["error"]["code"], "SOURCE_CHANGED")
+        stock.refresh_from_db()
+        self.assertEqual(stock.quantity, 20)
+        self.assertFalse(PublicStockMovement.objects.filter(direction="OUT").exists())
 
     def test_candidates_do_not_create_requirements_and_preserve_piece_unit(self):
         self.credit(3, identity=self.identity)

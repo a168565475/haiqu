@@ -1,3 +1,11 @@
+@mixin partition-layout {
+  .issue-partitions { display: grid; gap: 16px; }
+  .partition { overflow: hidden; background: var(--erp-color-subtle); border: 1px solid var(--erp-color-border); border-radius: 6px; }
+  .partition header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; gap: 16px; }
+  .partition header > div { display: flex; align-items: baseline; gap: 18px; }
+  h2 { margin: 0; font-size: 18px; color: var(--erp-color-text-primary); }
+}
+
 .partition :deep(.el-table th.el-table__cell), .selector-content :deep(.el-table th.el-table__cell) { background: var(--erp-table-header-fill); color: var(--erp-table-header-text); height: 44px; padding: 0; font-weight: 500; }
 .partition :deep(.el-table td.el-table__cell), .selector-content :deep(.candidate-table td.el-table__cell) { height: 40px; padding: 0; }
 .selector-content { display: grid; gap: 12px; }

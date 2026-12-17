@@ -10,6 +10,7 @@ from ..employee_assignment_services import adjust_employee_assignments, require_
 
 
 class AssignmentQuery(serializers.Serializer):
+    by_task = serializers.BooleanField(required=False, default=False)
     category = serializers.ChoiceField(choices=PlanCategory.choices)
     search = serializers.CharField(required=False, allow_blank=True, max_length=200)
     schedule_product_id = serializers.UUIDField(required=False)

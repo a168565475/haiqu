@@ -237,6 +237,25 @@ class PurchaseOrderApiTests(APITestCase):
             line.save(update_fields=["raw_values", "updated_at"])
         return bom, line
 
+    def make_catalog_hardware_bom(self, task, name, *, status=BomStatus.VERIFIED, unit_name="个"):
+        from apps.material_catalog.models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog
+        from apps.material_catalog.snapshots import build_material_snapshot
+
+        catalog = MaterialCatalog.objects.create(category_key="HARDWARE", template_key="HARDWARE", name=name)
+        unit, _ = ProductionUnit.objects.get_or_create(unit_name=unit_name, defaults={"unit_code": f"QA-{unit_name}"})
+        MaterialAllowedUnit.objects.create(catalog=catalog, scope="BASE", unit=unit)
+        MaterialAttributeValue.objects.create(catalog=catalog, scope="BASE", field_key="specification", value="M8")
+        selected = build_material_snapshot(catalog=catalog, scope="BASE", processing_state="RAW",
+            attributes={"specification": "M8"}, unit_id=unit.pk, required_fields=["specification"])
+        bom, line = self.make_bom(self.make_product_line(task), status=status, section_type=BomSectionType.ACCESSORY,
+            part_name=name, material_catalog=catalog, material_selection_snapshot=selected, unit=unit_name, budget_quantity="12")
+        line.section.title = "五金件"
+        line.section.save(update_fields=["title"])
+        line.line_number = 7
+        line.raw_values = {}
+        line.save(update_fields=["line_number", "raw_values"])
+        return bom, line
+
     def get_source(self, task, bom=None):
         params = {"production_task_id": str(task.pk)}
         if bom is not None:

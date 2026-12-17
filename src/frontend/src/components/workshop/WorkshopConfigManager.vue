@@ -640,10 +640,13 @@ onMounted(() => { void reloadAll() })
           <template #empty><ElEmpty description="暂无工艺资料" /></template>
         </ElTable>
 
-        <div v-else-if="isTagOperationView" ref="operationTagRegion" v-loading="loading" class="operation-tag-region"
-          :class="{ 'operation-tag-region--schemes': isGroupedOperationView }">
+        <div v-else-if="isTagOperationView" ref="operationTagRegion" v-loading="loading" class="operation-tag-region">
           <ElEmpty v-if="!loading && !operationRows.length" description="暂无工序资料" />
-          <template v-else>
+          <div v-else :class="{
+            'operation-scheme-grid': isGroupedOperationView,
+            'operation-scheme-grid--picker': selectableSchemeNames !== undefined,
+            'operation-scheme-grid--cutting': selectedOperationCraft?.plan_category === 'CUTTING',
+          }">
             <div v-for="group in operationTagGroups" :key="group.name" :class="{
               'operation-scheme-card': isGroupedOperationView,
               'operation-scheme-card--selected': selectedSchemeName === group.name,
@@ -670,7 +673,7 @@ onMounted(() => { void reloadAll() })
                 </li>
               </ul>
             </div>
-          </template>
+          </div>
         </div>
 
         <ElTable v-else v-loading="loading" :data="operationRows" row-key="id" height="100%">
@@ -823,21 +826,24 @@ onMounted(() => { void reloadAll() })
   padding: 14px 16px;
   overflow: auto;
 }
-.operation-tag-region--schemes {
+.operation-scheme-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
-  grid-auto-rows: max-content;
-  align-content: start;
-  align-items: start;
+  grid-auto-rows: 384px;
   gap: 14px;
+}
+.operation-scheme-grid--picker {
+  /* 外层负责滚动，内层按最高卡片统一行高，少量搜索结果也不拉满整屏。 */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--scheme-card-width, 400px)), 1fr));
+  grid-auto-rows: 1fr;
 
-  > :deep(.el-empty) { grid-column: 1 / -1; }
+  &.operation-scheme-grid--cutting { --scheme-card-width: 320px; }
 }
 .operation-scheme-card {
   box-sizing: border-box;
   display: flex;
   min-width: 0;
-  height: 384px;
+  max-height: 384px;
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--erp-color-border);

@@ -120,15 +120,9 @@ def delete_work_report(*, report_id, reason, actor, request):
     history = remember_report(report)
     before = _deletion_summary(report)
     report.lines.all().delete()
-    from apps.inventory.assembly_reporting_limits import is_assembly_report, assert_reports_cover_receipts
-    if is_assembly_report(report):
-        assert_reports_cover_receipts(report.product_line)
-    if tube_scope:
-        from apps.inventory.tube_processing_services import assert_tube_reports_cover_usage
-        assert_tube_reports_cover_usage(report.product_line_id)
-    if sewing_scope:
-        from apps.inventory.sewing_processing_services import assert_sewing_reports_cover_usage
-        assert_sewing_reports_cover_usage(report.product_line_id)
+    from apps.inventory.assembly_reporting_limits import is_assembly_report
+    from .task_wages import check_report_stock_usage
+    check_report_stock_usage(report.scheme, assembly=is_assembly_report(report), tube=tube_scope, sewing=sewing_scope)
     changes = _reopen_incomplete_plans(report)
     history.deleted_at = timezone.now()
     history.deleted_by_employee_id = actor.pk

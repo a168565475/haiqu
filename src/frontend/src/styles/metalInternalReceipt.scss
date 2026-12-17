@@ -5,7 +5,6 @@
 // 外框 1px #ddd6c9，内部网格 1px #eae4da；表头 44px / #eee8dc、行 40px、控件 32px。
 // 字体 12/18、表头 11/16、标题 34/44；悬停 #fff6ea、禁用 #e8e1d5、标签高 24px。
 // 表格容器独占四边，单元格只画内部右/下边。仅表格在溢出时滚动，备注和底栏保留。
-// 15 列宽依次为 90/60/120/70/100/85/80/90/90/100/80/80/90/90/140px。
 .metal-receipt-page,
 .sewing-receipt-page,
 .metal-receipt-dialog {
@@ -88,23 +87,51 @@
   .form-field.required > span::before { content: '* '; color: var(--erp-color-danger); }
   .field-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 24px; }
   .field-grid .el-date-editor, .field-grid .el-input, .field-grid .el-select { width: 100%; }
-  .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 32px; flex-shrink: 0; }
-  .section-heading > div { display: flex; align-items: center; gap: 14px; }
   .d1-workspace { display: flex; flex-direction: column; gap: 14px; min-height: 0; flex: 1; overflow: hidden; }
-  .d1-workspace > .d1-lines { flex: 0 1 auto; min-height: 86px; }
+  .d1-entry { position: relative; isolation: isolate; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .d1-lines { flex: 0 1 auto; min-height: 86px; }
   .d1-fields { display: flex; flex-wrap: wrap; flex-shrink: 0; gap: 14px 24px; }
   .d1-fields .form-field { flex-direction: row; align-items: center; flex: 0 0 auto; }
   .d1-fields .form-field > span { flex: 0 0 64px; width: 64px; white-space: nowrap; }
   .d1-fields .el-date-editor, .d1-fields .el-input, .d1-fields .el-select { flex: 0 0 220px; width: 220px; }
+  .d1-fields > .d1-refresh, .d1-actions { margin-left: auto; }
+  .d1-actions { display: flex; gap: 8px; }
   .d1-lines .metal-receipt-table th, .d1-lines .metal-receipt-table td { padding-left: 8px; padding-right: 8px; }
+  // 窄屏自动滚到本次入库时，左侧仍能对照裁片或部位名称。
+  .d1-lines th:first-child, .d1-lines td:first-child:not(.empty-cell) { position: sticky; left: 0; z-index: 1; }
+  .d1-lines td:first-child { background: var(--erp-table-body-fill); }
   .d1-lines strong { font-weight: 500; }
+  .d1-lines .d1-set-input, .d1-fields .receipt-color-fields .d1-set-input {
+    width: 106px;
+    margin-left: 8px;
+    vertical-align: middle;
+    transform-origin: left center;
+    @media (prefers-reduced-motion: no-preference) { transition: transform 140ms ease-out; }
+    &:focus-within {
+      transform: scale(1.08);
+      .el-input__wrapper {
+        outline: 1px solid var(--erp-dialog-input-focus-border);
+        outline-offset: 0;
+        filter: drop-shadow(0 0 3px color-mix(in srgb, var(--erp-dialog-input-focus-border) 40%, transparent));
+      }
+      input { font-weight: 600; }
+    }
+  }
+  .d1-fields .receipt-color-fields .d1-set-input { flex: 0 0 106px; margin-left: 0; }
   .d1-unit { margin-left: 4px; }
-  .d1-remark { flex-shrink: 0; }
-  .d1-remark small { margin-left: 8px; font-size: 11px; }
   .footer-bar { @include detail.surface; display: flex; align-items: center; gap: 14px; min-height: 68px; padding: 12px 16px; flex-shrink: 0; }
   .footer-bar > div:first-child { margin-right: auto; }
   .footer-bar strong { font-size: 18px; color: crm.$crm-primary; margin: 0 5px; }
   .footer-bar small { display: block; color: var(--erp-color-text-muted); margin-top: 4px; font-size: 11px; }
+  .footer-actions { display: flex; gap: 14px; }
+  .d1-remark { flex: 0 1 340px; min-width: 180px; }
+  .d1-remark .el-textarea__inner { min-height: 0 !important; height: 42px; padding: 4px 10px; line-height: 17px; }
+  @media (max-width: 960px) {
+    .footer-bar { flex-wrap: wrap; gap: 8px; }
+    .footer-bar > div:first-child { flex-basis: 100%; }
+    .footer-actions { gap: 8px; margin-left: auto; }
+    .d1-remark { flex: 1 1 180px; max-width: 340px; }
+  }
   .d1-fallback { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
   .el-skeleton { padding: 20px; }
   > .el-alert { flex-shrink: 0; }
@@ -112,13 +139,9 @@
 
 .sewing-receipt-page {
   min-width: 0;
-  .section-heading > div { flex-wrap: wrap; gap: 8px 14px; }
   .d1-lines input[type='number'] { appearance: textfield; }
   .d1-lines input[type='number']::-webkit-inner-spin-button,
   .d1-lines input[type='number']::-webkit-outer-spin-button { appearance: none; margin: 0; }
-  @media (max-width: 800px) {
-    .footer-bar { flex-wrap: wrap; }
-  }
 }
 
 .metal-receipt-dialog {

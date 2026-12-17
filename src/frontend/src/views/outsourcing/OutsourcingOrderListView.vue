@@ -16,9 +16,13 @@ import { useAuthStore } from '@/stores/auth'
 import type { UnifiedOutsourcingOptions, UnifiedOutsourcingOrder, UnifiedOutsourcingStatus } from '@/types/unifiedOutsourcing'
 import type { OutsourcingPrintKind } from '@/types/outsourcingPrint'
 import { createClientUuid } from '@/utils/clientUuid'
-import { unifiedProductAttribute, unifiedQuantityText } from '@/utils/unifiedOutsourcingDisplay'
+import { unifiedPlanProgress, unifiedProductAttribute } from '@/utils/unifiedOutsourcingDisplay'
 
 const rows = ref<UnifiedOutsourcingOrder[]>([])
+const progressColumns = [
+  { field: 'dispatch_progress', label: '外发进度', hint: '车缝按应发裁片计算，外发部位所需的裁片按实际发出量计入。' },
+  { field: 'receipt_progress', label: '入库进度', hint: '车缝按部位入库计算。丝印包括回仓和直送车缝，直送不增加仓库库存。' },
+] as const
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
@@ -74,10 +78,6 @@ function productName(row: UnifiedOutsourcingOrder): string {
 function factoryName(row: UnifiedOutsourcingOrder): string {
   const name = row.factory_names[0] || '—'
   return row.factory_count > 1 ? `${name}等${row.factory_count}家` : name
-}
-
-function hasShortage(row: UnifiedOutsourcingOrder): boolean {
-  return row.record_type === 'TUBE' && row.receipt_state === 'RECORDED' && Boolean(row.shortage_quantities?.some(amount => Number(amount.quantity) > 0))
 }
 
 function openTubeCreate(category?: 'cutting'): void {
@@ -154,7 +154,7 @@ function openWarehouseAction(row: UnifiedOutsourcingOrder, action: 'dispatch' | 
 }
 
 function canPrintRow(row: UnifiedOutsourcingOrder): boolean {
-  return canViewOrders.value && row.detail_access !== 'CUT_PIECE_PRINTING' && (row.record_type === 'TUBE' || (row.record_type === 'ORIGINAL' && row.detail_access === 'REGULAR'))
+  return !warehouseWorkspace.value && canViewOrders.value && row.detail_access !== 'CUT_PIECE_PRINTING' && (row.record_type === 'TUBE' || (row.record_type === 'ORIGINAL' && row.detail_access === 'REGULAR'))
 }
 
 function canPrintSpray(row: UnifiedOutsourcingOrder): boolean {
@@ -262,12 +262,23 @@ watch([canViewOrders, warehouseWorkspace], () => {
         <ElTableColumn label="材料来源" width="150"><template #default="{ row }"><span class="unified-source-tag erp-list-tag" :class="row.source_kind === 'RAW' ? 'erp-list-tag--info' : row.source_kind === 'METAL' ? 'erp-list-tag--success' : 'erp-list-tag--warning'" :title="sourceLabel(row)">{{ sourceLabel(row) }}</span></template></ElTableColumn>
         <ElTableColumn label="加工工艺" width="96"><template #default="{ row }"><span v-if="row.craft.name" class="craft-tag erp-list-tag" :class="[`craft-${craftTone(row.craft.name)}`, row.craft.name === '车缝' ? 'erp-list-tag--brand' : row.craft.name === '裁剪' ? 'erp-list-tag--info' : row.craft.name === '喷塑' ? 'erp-list-tag--success' : row.craft.name === '丝印' ? 'erp-list-tag--warning' : 'erp-list-tag--neutral']">{{ row.craft.name }}</span><span v-else>—</span></template></ElTableColumn>
         <ElTableColumn label="加工厂" width="135" show-overflow-tooltip><template #default="{ row }"><span :title="row.factory_names.join('、')">{{ factoryName(row) }}</span></template></ElTableColumn>
-        <ElTableColumn v-if="!warehouseWorkspace" label="计划加工金额（元）" width="155" align="right" class-name="outsourcing-planned-amount num"><template #default="{ row }">{{ row.fees_deferred ? '暂缓' : row.detail_access === 'METAL' ? '—' : formatOutsourcingMoney(row.planned_amount) }}</template></ElTableColumn>
-        <ElTableColumn align="center" header-align="center" label="BOM数量" width="130" class-name="num"><template #default="{ row }">{{ row.part_flow ? (row.plan_summary?.quantity_totals || []).map((value: { bom_quantity: string; unit: string }) => `${value.bom_quantity} ${value.unit}`).join(' / ') : row.is_plan ? row.plan_summary?.bom_quantity ?? '—' : '—' }}</template></ElTableColumn>
-        <ElTableColumn align="center" header-align="center" label="发出数量" width="95" class-name="num" show-overflow-tooltip><template #default="{ row }">{{ unifiedQuantityText(row, 'sent') }}</template></ElTableColumn>
-        <ElTableColumn align="center" header-align="center" label="回货数量" width="95" class-name="num" show-overflow-tooltip><template #header><ElTooltip content="委外总单按累计实际入库；历史管材按最终实收，其他外发沿用原合格回货口径。" placement="top"><span>回货数量</span></ElTooltip></template><template #default="{ row }"><ElTooltip v-if="row.receipt_state === 'MISSING'" content="已结束，但最终凭证尚无法核对；不当作0回货。" placement="top"><span>—</span></ElTooltip><span v-else>{{ unifiedQuantityText(row, 'received') }}</span></template></ElTableColumn>
-        <ElTableColumn label="入库进度" width="125"><template #default="{ row }"><ElProgress v-if="row.is_plan && row.plan_summary" :percentage="Math.round(Math.min(100, Math.max(0, Number(row.plan_summary.receipt_progress))) * 10) / 10" :stroke-width="5" /><span v-else>—</span></template></ElTableColumn>
-        <ElTableColumn align="center" header-align="center" label="管材差额" width="90" class-name="num" show-overflow-tooltip><template #header><ElTooltip content="只显示旧流程管材最终登记后的实发减实收。委外总单的收发差额不自动认定为损耗。" placement="top"><span>管材差额</span></ElTooltip></template><template #default="{ row }"><span :class="{ brand: hasShortage(row) }">{{ row.is_plan ? '—' : unifiedQuantityText(row, 'shortage') }}</span></template></ElTableColumn>
+        <ElTableColumn v-if="!warehouseWorkspace" label="计划加工金额（元）" width="155" align="right" class-name="outsourcing-planned-amount num"><template #default="{ row }">{{ row.detail_access === 'METAL' ? '—' : formatOutsourcingMoney(row.planned_amount, row.fees_deferred ? '暂缓' : '未录入') }}</template></ElTableColumn>
+        <ElTableColumn v-for="column in progressColumns" :key="column.field" :label="column.label" width="140">
+          <template #header>
+            <ElTooltip :content="column.hint" placement="top"><span>{{ column.label }}</span></ElTooltip>
+          </template>
+          <template #default="{ row }">
+            <span v-if="column.field === 'dispatch_progress' && row.dispatch_required === false">无需外发</span>
+            <ElProgress v-else-if="unifiedPlanProgress(row, column.field) !== null"
+              class="order-progress" :aria-label="column.label" text-inside :stroke-width="22"
+              :percentage="unifiedPlanProgress(row, column.field) ?? 0">
+              <template #default="{ percentage }">
+                <span class="progress-value" :style="{ '--progress': percentage + '%' }">{{ percentage }}%</span>
+              </template>
+            </ElProgress>
+            <span v-else>—</span>
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="预计回货日" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.delivery_date || '—' }}</template></ElTableColumn>
         <ElTableColumn label="状态" width="90" align="center" header-align="center" class-name="outsourcing-status-column"><template #default="{ row }"><span class="status-tag erp-list-tag" :class="[`status-${statusTone(row.status)}`, row.status === 'COMPLETED' ? 'erp-list-tag--success' : row.status === 'PROCESSING' ? 'erp-list-tag--info' : row.status === 'PARTIAL_RETURN' ? 'erp-list-tag--warning' : 'erp-list-tag--neutral']">{{ row.status_display }}</span></template></ElTableColumn>
         <ElTableColumn label="操作" width="72" fixed="right" align="center">
@@ -296,13 +307,31 @@ watch([canViewOrders, warehouseWorkspace], () => {
       <footer class="outsourcing-pagination erp-list-footer"><span>{{ total === null ? '数量待读取' : `共 ${total} 条` }}</span><div v-if="total !== null" class="pagination"><ElSelect v-model="pageSize" class="page-size-picker" aria-label="每页条数" @change="page = 1; load()"><ElOption :value="20" label="20 条 / 页"/><ElOption :value="50" label="50 条 / 页"/></ElSelect><ElPagination v-model:current-page="page" :page-size="pageSize" :total="total" layout="prev, pager, next" background @current-change="load" /></div><span v-else>页数 —</span></footer>
     </section>
     <ElResult v-if="!canViewOrders" icon="warning" :title="warehouseWorkspace ? '暂无委外管理操作权限' : '暂无委外加工查看权限'" />
-    <OutsourcingPrintDialog v-if="printRequest" :record="printRequest.row" :kind="printRequest.kind" :warehouse="warehouseWorkspace" :preview-only="printRequest.previewOnly" @close="printRequest = null" />
+    <OutsourcingPrintDialog v-if="printRequest && !warehouseWorkspace" :record="printRequest.row" :kind="printRequest.kind" :warehouse="warehouseWorkspace" :preview-only="printRequest.previewOnly" @close="printRequest = null" />
     <WarehouseOutsourcingActionDialog v-if="warehouseAction" :key="`${warehouseAction.row.row_key}:${warehouseAction.action}`" :record="warehouseAction.row" :action="warehouseAction.action" @closed="warehouseAction = null" @updated="load" />
   </section>
 </template>
 
 <style lang="scss">@use '@/styles/outsourcing.scss'; @use '@/styles/unifiedOutsourcingList.scss';</style>
 <style scoped lang="scss">
+.order-progress {
+  :deep(.el-progress-bar__outer) { background: var(--erp-color-brand-light-8); }
+  // 数字以整个胶囊为定位基准，0% 时也保持居中。
+  :deep(.el-progress-bar__inner) { position: static; border-radius: 0; transition: none; }
+  :deep(.el-progress-bar__innerText) { margin: 0; }
+  .progress-value {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background: linear-gradient(to right, var(--erp-color-text-inverse) var(--progress), var(--erp-color-brand-pressed) var(--progress));
+    background-clip: text;
+    color: transparent;
+  }
+}
 .row-actions { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .row-actions > .el-button + .el-button { margin-left: 0; }
 </style>

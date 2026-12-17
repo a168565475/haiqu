@@ -38,6 +38,83 @@ function expectDetails(view: VueWrapper, item: MobilePlan) {
 afterEach(() => { wrapper?.unmount(); wrapper = undefined })
 
 describe('生产计划清单与摘要', () => {
+  it.each(['list', 'summary'] as const)('%s 装配只提供一个整单申请入口，进单后再选车缝颜色', async mode => {
+    const red = { ...plan('red'), plan_category: 'ASSEMBLY', plan_category_label: '装配' }
+    const blue = { ...red, key: 'blue', schedule_product_id: 'blue', product: plan('blue').product }
+    const view = await openList([red, blue], mode, 'issue')
+    await action(view, '选择').trigger('click')
+    expect(view.text()).not.toContain('合并领管材')
+    expect(view.findAll('button').filter(button => button.text() === '申请领料')).toHaveLength(1)
+    await action(view, '申请领料').trigger('click')
+    expect(view.findAll('button').some(button => button.text().includes('颜色-blue'))).toBe(false)
+    expect(view.emitted('issue')).toEqual([[red]])
+  })
+
+  it.each(['list', 'summary'] as const)('%s 跨车间不重复加套数，裁剪和装配各选一次整单', async mode => {
+    const workshop = { id: 'sewing', name: '车缝车间' }
+    const black = { ...plan('black'), workshop, plan_category: 'CUTTING', plan_category_label: '裁剪' }
+    const navy = { ...plan('navy'), workshop, plan_category: 'CUTTING', plan_category_label: '裁剪', production_task_id: black.production_task_id, task_number: black.task_number }
+    const assembly = { ...black, key: 'black-assembly', workshop: { id: 'assembly', name: '装配车间' }, plan_category: 'ASSEMBLY', plan_category_label: '装配' }
+    const view = await openList([black, navy, assembly], mode, 'issue')
+    const cards = view.findAll(mode === 'list' ? '.plan-list-row' : '.plan-summary-item')
+    expect(cards).toHaveLength(1)
+    expect(cards[0]!.text()).toContain('240 件')
+    expect(cards[0]!.text()).toContain('颜色-black +1')
+    await action(view, '选择').trigger('click')
+    await flushPromises()
+    expect(view.findAll('button').some(button => button.text().includes('颜色-navy'))).toBe(false)
+    await action(view, '申请领料').trigger('click')
+    expect(view.findAll('button').some(button => button.text().includes('颜色-navy'))).toBe(false)
+    expect(view.findAll('button').map(button => button.text())).toContain('装配整单领料 · 装配车间')
+    await action(view, '裁剪整单领料 · 车缝车间').trigger('click')
+    expect(view.emitted('issue')).toEqual([[black]])
+  })
+  it.each(['list', 'summary'] as const)('%s 同一裁剪任务的两个成品色不再二次选择', async mode => {
+    const first = { ...plan('red'), plan_category: 'CUTTING', workshop: { id: 'sewing', name: '车缝车间' } }
+    const second = { ...first, key: 'blue', schedule_product_id: 'schedule-blue', product_line_id: 'product-blue', product: plan('blue').product }
+    const view = await openList([first, second], mode, 'issue')
+    await action(view, '选择').trigger('click')
+    await action(view, '申请领料').trigger('click')
+    expect(view.emitted('issue')).toEqual([[first]])
+    expect(view.findAll('button').some(button => button.text().includes('颜色-blue'))).toBe(false)
+  })
+  it.each(['list', 'summary'] as const)('%s 两色金工从整单直接领管材', async mode => {
+    const first = plan('red')
+    const second = { ...plan('blue'), production_task_id: first.production_task_id }
+    const view = await openList([first, second], mode, 'issue')
+    await action(view, '选择').trigger('click')
+    await action(view, '申请领料').trigger('click')
+    expect(view.emitted('issue')).toEqual([[first, true]])
+    expect(view.findAll('button').some(button => button.text().includes('颜色-blue'))).toBe(false)
+  })
+  it.each(['list', 'summary'] as const)('%s 金工两色只进一次整单入库，只有一款可操作时只带该款', async mode => {
+    const red = { ...plan('red'), can_receive_semi: true, can_issue: false }
+    const blue = { ...plan('blue'), production_task_id: red.production_task_id, can_receive_semi: true }
+    const view = await openList([red, blue], mode, 'receipt')
+    await action(view, '选择').trigger('click')
+    await action(view, '半成品入库').trigger('click')
+    expect(view.emitted('receiveSemi')).toEqual([[red, true]])
+    await view.setProps({ plans: [{ ...red, can_receive_semi: false }, blue] })
+    await action(view, '选择').trigger('click')
+    await action(view, '半成品入库').trigger('click')
+    expect(view.emitted('receiveSemi')![1]).toEqual([blue])
+  })
+  it.each(['list', 'summary'] as const)('%s 混合车间各有一个入口，裁剪和车缝不用在菜单里选色', async mode => {
+    const red = { ...plan('red'), can_receive_semi: true }
+    const blue = { ...plan('blue'), production_task_id: red.production_task_id, can_receive_semi: true }
+    const cuts = [red, blue].map(item => ({ ...item, key: item.key + '-cut', plan_category: 'CUTTING', plan_category_label: '裁剪' }))
+    const sewing = [red, blue].map(item => ({ ...item, key: item.key + '-sew', plan_category: 'SEWING', plan_category_label: '车缝' }))
+    const view = await openList([red, blue, ...cuts, ...sewing], mode, 'receipt')
+    await action(view, '选择').trigger('click')
+    await action(view, '半成品入库').trigger('click')
+    expect(view.emitted('receiveSemi')).toEqual([[red, true]])
+    await action(view, '选择').trigger('click')
+    await action(view, '裁片入库').trigger('click')
+    await action(view, '选择').trigger('click')
+    await action(view, '车缝入库').trigger('click')
+    expect(view.emitted('receiveSemi')).toEqual([[red, true], [cuts[0]], [sewing[0]]])
+    expect(view.find('.van-action-sheet').exists()).toBe(false)
+  })
   it.each(['list', 'summary'] as const)('%s 分开领料、报工和记录操作，记录不依赖报工新增权限', async mode => {
     const item = { ...plan('history'), can_open_report: false, can_receive_semi: true }
     const view = await openList([item], mode, 'issue')
@@ -57,6 +134,28 @@ describe('生产计划清单与摘要', () => {
     expect(view.emitted('open')).toEqual([[item]])
     await view.setProps({ plans: [{ ...item, can_view_reports: false }] })
     expect(action(view, '查看报工记录').attributes('disabled')).toBeDefined()
+  })
+  it.each(['list', 'summary'] as const)('%s 同一车间同一分类的报工记录不再选色', async mode => {
+    const red = plan('red')
+    const blue = { ...plan('blue'), production_task_id: red.production_task_id }
+    const view = await openList([red, blue], mode)
+    await view.setProps({ records: true })
+    await action(view, '选择').trigger('click')
+    await action(view, '查看报工记录').trigger('click')
+    expect(view.emitted('open')).toEqual([[red]])
+  })
+  it.each(['list', 'summary'] as const)('%s 成品入库不在菜单选颜色，直接用可操作计划打开整单', async mode => {
+    const red = { ...plan('red'), plan_category: 'ASSEMBLY', can_receive_finished: true }
+    const blue = { ...plan('blue'), plan_category: 'ASSEMBLY', production_task_id: red.production_task_id, can_receive_finished: true }
+    const view = await openList([red, blue], mode, 'receipt')
+    await action(view, '选择').trigger('click')
+    await action(view, '成品入库').trigger('click')
+    expect(view.emitted('receiveFinished')).toEqual([[red]])
+    expect(view.findAll('button').some(button => button.text().includes('颜色-blue'))).toBe(false)
+    await view.setProps({ plans: [{ ...red, can_receive_finished: false }, blue] })
+    await action(view, '选择').trigger('click')
+    await action(view, '成品入库').trigger('click')
+    expect(view.emitted('receiveFinished')![1]).toEqual([blue])
   })
   it.each(['list', 'summary'] as const)('%s 仅装配显示入库入口，使用服务端能力并保留禁用原因', async mode => {
     const item = { ...plan('assembly'), plan_category: 'ASSEMBLY', can_receive_finished: true }
@@ -78,20 +177,20 @@ describe('生产计划清单与摘要', () => {
     expect(view.emitted('receiveSemi')).toEqual([[item]])
     const sewing = { ...item, plan_category: 'SEWING' }
     await view.setProps({ plans: [sewing] })
-    await action(view, '半成品入库').trigger('click')
+    await action(view, '车缝入库').trigger('click')
     expect(view.emitted('receiveSemi')![1]).toEqual([sewing])
     await view.setProps({ plans: [{ ...sewing, can_receive_semi: false, semi_receipt_reason: '没有该车间入库权限' }] })
-    expect(action(view, '半成品入库').attributes('disabled')).toBeDefined()
+    expect(action(view, '车缝入库').attributes('disabled')).toBeDefined()
     expect(view.text()).toContain('没有该车间入库权限')
-    await action(view, '半成品入库').trigger('click')
+    await action(view, '车缝入库').trigger('click')
     expect(view.emitted('receiveSemi')).toHaveLength(2)
     const cutting = { ...item, plan_category: 'CUTTING' }
     await view.setProps({ plans: [cutting] })
-    await action(view, '半成品入库').trigger('click')
+    await action(view, '裁片入库').trigger('click')
     expect(view.emitted('receiveSemi')![2]).toEqual([cutting])
     for (const category of ['ASSEMBLY']) {
       await view.setProps({ plans: [{ ...item, plan_category: category }] })
-      expect(view.findAll('button').some(button => button.text() === '半成品入库')).toBe(false)
+      expect(view.findAll('button').some(button => ['半成品入库', '裁片入库', '车缝入库'].includes(button.text()))).toBe(false)
     }
   })
   it('清单按模块展示操作，并将当前计划传给导航事件', async () => {

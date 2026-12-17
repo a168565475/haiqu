@@ -159,6 +159,17 @@ def _public_balances():
     )
 
 
+def sewing_print_limits(product_id, identities):
+    """按本款实际丝印合格回货减去车缝净用量。待审核占用仍由公共库存统一扣。"""
+    keys = {item['identity_key'] for item in identities if item['identity_snapshot'].get('print_component_identity')}
+    if not keys:
+        return {}
+    from apps.outsourcing.printed_pieces import printed_pieces_for_sewing
+    returned = {identity['identity_key']: quantity
+                for identity, quantity in printed_pieces_for_sewing(product_id).values()}
+    return {key: Decimal(returned.get(key, 0)) for key in keys}
+
+
 def _effective_issued(current, legacy):
     if current is None:
         return legacy["issued"] - legacy["returned"]
@@ -179,7 +190,38 @@ def _effective_issued(current, legacy):
     return current.internal_issued_quantity + (legacy["issued"] - inherited) - (legacy["returned"] - returned)
 
 
-def build_public_semi_specs(task_id, product_id, *, exclude_issue_id=None, allow_excess_issue=False, plan_category=None):
+def assembly_tube_usage(root, components):
+    """同一管件各加工阶段共用订单用量，整单待审时排除自己的所有分单。"""
+    products = {UUID(product) for product, _, _ in components}
+    requirements = list(OrderSemiFinishedRequirement.objects.filter(
+        production_task_id=root.production_task_id, product_line_id__in=products,
+        component_identity__in={component for _, component, _ in components}))
+    pending = dict(MaterialIssueLine.objects.filter(
+        issue__status="PENDING_REVIEW", semi_requirement_id__in=[r.pk for r in requirements],
+    ).exclude(issue__assembly_root=root).values_list("semi_requirement_id").annotate(total=Sum("requested_quantity")))
+    histories = {}
+    for product in products:
+        histories[product], blockers = _legacy_history(root.production_task_id, product)
+        if blockers:
+            _error("SEMI_LEGACY_HISTORY_UNRESOLVED", "历史半成品领用无法可靠继承。", blockers=blockers)
+    issued, reserved = defaultdict(Decimal), defaultdict(Decimal)
+    for req in requirements:
+        key = str(req.product_line_id), str(req.component_identity), str(req.unit_id)
+        history = histories[req.product_line_id]
+        origin = req.component_identity, req.completed_craft_id
+        issued[key] += _effective_issued(req, history[origin])
+        reserved[key] += pending.get(req.pk, ZERO) + history.pop(origin)["pending"]
+    # 部分领用时，未分到数量的款可能还没有建立公共需求。
+    for product, history in histories.items():
+        for (component, _), row in history.items():
+            key = str(product), str(component), str(row["unit_id"])
+            issued[key] += row["issued"] - row["returned"]
+            reserved[key] += row["pending"]
+    return issued, reserved
+
+
+def build_public_semi_specs(task_id, product_id, *, exclude_issue_id=None, allow_excess_issue=False, plan_category=None,
+                            include_unstocked_powder=False):
     """只读构造当前接收产品的半成品需求，不因打开页面写入额度。"""
     try:
         task_id, product_id = UUID(str(task_id)), UUID(str(product_id))
@@ -211,14 +253,20 @@ def build_public_semi_specs(task_id, product_id, *, exclude_issue_id=None, allow
     # 只读公共库存的工艺/单位维度；不查来源订单，不为每一条 BOM 查询库存。
     raw_dimensions = list(_public_balances().order_by().values_list(
         "identity_snapshot__semi_kind", "identity_snapshot__completed_craft__id", "unit_id").distinct())
-    # 裁剪车间直交不要求先有仓库余额，仍用同一裁片实物身份建立领料需求。
-    if plan_category == 'SEWING' and any(line.component_kind == 'CUT_PIECE' for line in lines):
+    # 丝印按成品行和裁片安排。首批还没回仓时也要用丝印工艺，不能回退到普通裁片。
+    print_crafts = {}
+    cutting = None
+    piece_unit_names = {line.unit for line in lines if line.component_kind == 'CUT_PIECE'}
+    if plan_category == 'SEWING' and piece_unit_names:
+        from apps.outsourcing.printed_pieces import planned_print_lines
+        print_crafts = dict(planned_print_lines(product_id).values_list('component_identity', 'order__craft_id'))
         cutting = Craft.objects.filter(craft_type='INTERNAL', plan_category='CUTTING', status='ACTIVE').first()
-        piece_unit_names = {line.unit for line in lines if line.component_kind == 'CUT_PIECE'}
         piece_units = list(ProductionUnit.objects.filter(unit_name__in=piece_unit_names,
             status='ACTIVE', archived_at__isnull=True))
         if cutting:
             raw_dimensions.extend(('CUT_PIECE', str(cutting.pk), unit.pk) for unit in piece_units)
+        for craft_id in set(print_crafts.values()):
+            raw_dimensions.extend(('CUT_PIECE', str(craft_id), unit.pk) for unit in piece_units)
         if not cutting or len(piece_units) != len(piece_unit_names):
             blockers.append(_blocker('CUTTING_CONTEXT_UNAVAILABLE', '裁片交接需要有效的裁剪工艺和各裁片单位。'))
     # 旧领料历史即使所属工艺当前没有公共库存，也必须参与同部位额度。
@@ -258,6 +306,13 @@ def build_public_semi_specs(task_id, product_id, *, exclude_issue_id=None, allow
         unit = units.get(unit_id)
         if craft and unit:
             grouped_dimensions[kind].append((craft, unit))
+    # 首批喷塑回货前还没有库存记录，装配仍可按已确认 BOM 核对需求，库存按零显示。
+    if (include_unstocked_powder and 'PIPE' in kinds_by_component.values()
+            and not any(c.outsourcing_code == 'POWDER_COATING' for c, _ in grouped_dimensions['PIPE'])):
+        powder = Craft.objects.filter(craft_type='EXTERNAL', outsourcing_code='POWDER_COATING', status='ACTIVE').first()
+        piece = ProductionUnit.objects.filter(unit_name='支', status='ACTIVE', archived_at__isnull=True).first()
+        if powder and piece:
+            grouped_dimensions['PIPE'].append((powder, piece))
     counts = defaultdict(int)
     for line in lines:
         counts[line.component_identity] += 1
@@ -268,10 +323,12 @@ def build_public_semi_specs(task_id, product_id, *, exclude_issue_id=None, allow
         kind = _semi_kind(line)
         if kind is None:
             continue
-        if kind in {'CUT_PIECE', 'SEWN_PART'} and plan_category is not None:
-            required_kind = {'SEWING': 'CUT_PIECE', 'ASSEMBLY': 'SEWN_PART'}.get(plan_category)
-            if kind != required_kind:
+        if plan_category == 'SEWING':
+            # 车缝只领本厂部位下的裁片，旧版无部位的 BOM 仍取裁剪明细。
+            if kind != ('CUT_PIECE' if piece_unit_names else 'CUTTING'):
                 continue
+        elif plan_category is not None and (kind == 'CUT_PIECE' or (kind == 'SEWN_PART' and plan_category != 'ASSEMBLY')):
+            continue
         if kind == 'CUT_PIECE' and sewing_scope is not None and (
             not line.parent_part_id or str(line.parent_part.component_identity) not in sewing_scope
         ):
@@ -282,8 +339,13 @@ def build_public_semi_specs(task_id, product_id, *, exclude_issue_id=None, allow
             if kind in {'CUT_PIECE', 'SEWN_PART'} and unit.unit_name != line.unit:
                 continue
             code = craft.outsourcing_code if craft.craft_type == 'EXTERNAL' else craft.plan_category
-            if kind == 'CUT_PIECE' and code != 'CUTTING':
-                continue
+            if kind == 'CUT_PIECE':
+                print_craft_id = print_crafts.get(line.component_identity)
+                if print_craft_id:
+                    if code != 'SCREEN_PRINTING' or craft.pk != print_craft_id:
+                        continue
+                elif code != 'CUTTING':
+                    continue
             if kind == 'SEWN_PART' and code not in {'SEWING', 'SCREEN_PRINTING', 'EMBROIDERY'}:
                 continue
             requirement_id = _identifier(task_id, product_id, line.component_identity, craft.pk)
@@ -311,12 +373,19 @@ def build_public_semi_specs(task_id, product_id, *, exclude_issue_id=None, allow
                     if seen_specs[requirement_id] != identity["identity_key"]:
                         _error("SEMI_UNIT_AMBIGUOUS", "同一部位和工艺匹配到不同流转单位，不能生成重复额度。")
                     continue
-                seen_specs[requirement_id] = identity["identity_key"]
-                specs.append({"id": requirement_id, "production_task_id": task_id, "product_line_id": product_id,
+                spec = {"id": requirement_id, "production_task_id": task_id, "product_line_id": product_id,
                     "component_identity": line.component_identity, "bom_line": line, "bom": bom,
                     "completed_craft": craft, "unit": unit, "identity": identity, "source_snapshot": source,
                     "source_revision_hash": _hash(revision_source), "required_quantity": quantity,
-                    "internal_issued_quantity": issued, "legacy_pending_quantity": legacy["pending"]})
+                    "internal_issued_quantity": issued, "legacy_pending_quantity": legacy["pending"]}
+                if kind == 'CUT_PIECE' and code == 'SCREEN_PRINTING' and cutting:
+                    # 切换工艺前的领用只参与同一裁片的进度，不写进丝印额度或占用丝印库存。
+                    prior_id = _identifier(task_id, product_id, line.component_identity, cutting.pk)
+                    prior_legacy = history[(line.component_identity, cutting.pk)]
+                    prior_issued = _effective_issued(current_by_id.get(prior_id), prior_legacy)
+                    spec['prior_cutting'] = (prior_id, prior_issued, prior_legacy['pending'])
+                seen_specs[requirement_id] = identity["identity_key"]
+                specs.append(spec)
             except (InventoryStockValidationError, MaterialFlowValueError) as error:
                 blockers.append(_blocker(getattr(error, "api_error_code", getattr(error, "code", "SEMI_REQUIREMENT_INVALID")),
                                          str(error), line=line, requirement_id=requirement_id))
@@ -337,10 +406,12 @@ def build_public_semi_specs(task_id, product_id, *, exclude_issue_id=None, allow
     return specs, blockers
 
 
-def public_semi_requirement_rows(task_id, product_id, exclude_issue_id=None, plan_category=None):
+def public_semi_requirement_rows(task_id, product_id, exclude_issue_id=None, plan_category=None, *,
+                                 include_unstocked_powder=False):
     specs, blockers = build_public_semi_specs(task_id, product_id, exclude_issue_id=exclude_issue_id,
-        allow_excess_issue=True, plan_category=plan_category)
+        allow_excess_issue=True, plan_category=plan_category, include_unstocked_powder=include_unstocked_powder)
     ids = [item["id"] for item in specs]
+    ids.extend(spec['prior_cutting'][0] for spec in specs if 'prior_cutting' in spec)
     pending_query = MaterialIssueLine.objects.filter(issue__status="PENDING_REVIEW", semi_requirement_id__in=ids)
     if exclude_issue_id:
         pending_query = pending_query.exclude(issue_id=exclude_issue_id)
@@ -379,7 +450,12 @@ def public_semi_requirement_rows(task_id, product_id, exclude_issue_id=None, pla
         total["required"] = max(total["required"], spec["required_quantity"])
         total["internal_issued"] += spec["internal_issued_quantity"]
         total["pending"] += pending.get(spec["id"], ZERO) + spec["legacy_pending_quantity"]
+        if 'prior_cutting' in spec:
+            prior_id, issued, legacy_pending = spec['prior_cutting']
+            total["internal_issued"] += issued
+            total["pending"] += pending.get(prior_id, ZERO) + legacy_pending
 
+    print_limits = sewing_print_limits(product_id, (spec['identity'] for spec in specs))
     rows = []
     for spec in specs:
         identity = spec["identity"]
@@ -387,7 +463,8 @@ def public_semi_requirement_rows(task_id, product_id, exclude_issue_id=None, pla
         stock = stock_by_key[identity["identity_key"]]
         pending_quantity = pending.get(spec["id"], ZERO) + spec["legacy_pending_quantity"]
         stock_pending = public_pending.get(identity["identity_key"], ZERO)
-        available = max(stock["quantity"] - stock_pending, ZERO)
+        limit = print_limits.get(identity["identity_key"], stock["quantity"])
+        available = max(min(stock["quantity"], limit) - stock_pending, ZERO)
         component_key = (str(spec["component_identity"]), str(spec["unit"].pk))
         component_total = component_totals[component_key]
         remaining = max(component_total["required"] - component_total["internal_issued"] - component_total["pending"], ZERO)
@@ -395,6 +472,10 @@ def public_semi_requirement_rows(task_id, product_id, exclude_issue_id=None, pla
         specification = (f"{snapshot['tube_shape']} {snapshot['tube_diameter']} × {snapshot['tube_thickness']} · {snapshot['cutting_length_mm']} mm"
                          if snapshot["semi_kind"] == "PIPE" else snapshot["specification"])
         craft_code = str(snapshot.get("completed_craft", {}).get("code") or "")
+        issued_quantity = spec["internal_issued_quantity"]
+        if line.component_kind == 'CUT_PIECE' and craft_code == 'SCREEN_PRINTING':
+            issued_quantity = component_total["internal_issued"]
+            pending_quantity = component_total["pending"]
         processing_status = ("已喷塑" if craft_code == "POWDER_COATING"
                              else "未喷塑" if craft_code == "METAL" and snapshot.get("semi_kind") == "PIPE"
                              else spec["completed_craft"].name)
@@ -411,7 +492,7 @@ def public_semi_requirement_rows(task_id, product_id, exclude_issue_id=None, pla
             "material_number": "", "material_name": snapshot["part_name"], "part_names": [snapshot["part_name"]],
             "material": snapshot.get("material", ""), "specification": specification, "color": snapshot["color"], "unit": spec["unit"].unit_name,
              "bom_attributes": bom_attributes,
-            "required_quantity": str(spec["required_quantity"]), "internal_issued_quantity": str(spec["internal_issued_quantity"]),
+            "required_quantity": str(spec["required_quantity"]), "internal_issued_quantity": str(issued_quantity),
             "component_required_quantity": str(component_total["required"]),
             "component_internal_issued_quantity": str(component_total["internal_issued"]),
             "component_pending_issue_quantity": str(component_total["pending"]),
@@ -430,7 +511,7 @@ def public_semi_requirement_rows(task_id, product_id, exclude_issue_id=None, pla
         if plan_category in {"SEWING", "ASSEMBLY"}:
             # _net_quantity 只含订单数乘 BOM 净单耗，不含采购余量或包装取整。
             rows[-1]["quantity_per_set"] = format(spec["required_quantity"] / spec["bom"].order_quantity, "f")
-        if plan_category == 'SEWING' and line.component_kind == 'CUT_PIECE':
+        if plan_category == 'SEWING' and line.component_kind == 'CUT_PIECE' and craft_code == 'CUTTING':
             from apps.inventory.part_flow_quantities import first_output_available
             rows[-1]['direct_available_quantity'] = str(first_output_available(product_id, line,
                 spec['bom'].order_quantity, exclude_issue_id=exclude_issue_id))

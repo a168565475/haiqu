@@ -6,7 +6,7 @@ import WorkPage from '@/components/WorkPage.vue'
 import ProductImage from '@/components/ProductImage.vue'
 import { fetchMobilePlan } from '@/api/mobilePlans'
 import type { MobilePlan } from '@/types/mobilePlan'
-import { displayQuantity, planQuery, progressLabel } from '@/utils/planDisplay'
+import { displayQuantity, planQuery, progressLabel, semiReceiptQuery, semiReceiptTitle, taskIssueQuery, usesTaskMaterials } from '@/utils/planDisplay'
 import { errorMessage } from '@/utils/errors'
 
 const route = useRoute()
@@ -41,6 +41,16 @@ async function load() {
   finally { if (controller === current) busy.value = false }
 }
 function navigate(path: string, craftId?: string) {
+  if (path === '/semi-receipt' && plan.value && ['CUTTING', 'SEWING'].includes(plan.value.plan_category)) {
+    if (!plan.value.can_receive_semi) return
+    void router.push({ path, query: semiReceiptQuery(plan.value) })
+    return
+  }
+  if (plan.value && usesTaskMaterials(plan.value.plan_category) && (path === '/issue' || path === '/issue-records')) {
+    const query = taskIssueQuery(plan.value)
+    void router.push({ path, query: path === '/issue' ? query : { production_task_id: query.production_task_id, workshop_id: query.workshop_id } })
+    return
+  }
   if (plan.value) void router.push({ path, query: { ...planQuery(plan.value), section: section.value, ...(craftId ? { craft_id: craftId } : {}) } })
 }
 watch(() => [route.query.schedule_product_id, route.query.plan_category, route.query.workshop_id], load, { immediate: true })
@@ -75,7 +85,7 @@ onUnmounted(() => { controller?.abort(); controller = undefined })
         <h2 class="section-title">领料申请</h2>
         <p v-if="!plan.can_issue" class="permission-note">{{ plan.issue_reason }}</p>
         <van-button class="issue-button" type="primary" plain block :disabled="!plan.can_issue" @click="navigate('/issue')">申请领料</van-button>
-        <button v-if="plan.can_view_issues" class="action-link record-link" @click="navigate('/issue-records')"><span>查看本产品领料记录</span><van-icon name="arrow" aria-hidden="true" /></button>
+        <button v-if="plan.can_view_issues" class="action-link record-link" @click="navigate('/issue-records')"><span>{{ usesTaskMaterials(plan.plan_category) ? '查看本任务车间领料记录' : '查看本产品领料记录' }}</span><van-icon name="arrow" aria-hidden="true" /></button>
       </section>
       <section v-if="section === 'receipt' && plan.plan_category === 'ASSEMBLY'" class="section-card receipt-section">
         <h2 class="section-title">成品入库</h2>
@@ -83,9 +93,9 @@ onUnmounted(() => { controller?.abort(); controller = undefined })
         <van-button class="issue-button" type="primary" plain block :disabled="!plan.can_receive_finished" @click="navigate('/finished-receipt')">成品入库</van-button>
       </section>
       <section v-if="section === 'receipt' && ['METAL', 'CUTTING', 'SEWING'].includes(plan.plan_category)" class="section-card receipt-section">
-        <h2 class="section-title">半成品入库</h2>
+        <h2 class="section-title">{{ semiReceiptTitle(plan.plan_category) }}</h2>
         <p class="permission-note">{{ plan.can_receive_semi ? '提交后由仓库确认入库。' : plan.semi_receipt_reason }}</p>
-        <van-button class="issue-button" type="primary" plain block :disabled="!plan.can_receive_semi" @click="navigate('/semi-receipt')">半成品入库</van-button>
+        <van-button class="issue-button" type="primary" plain block :disabled="!plan.can_receive_semi" @click="navigate('/semi-receipt')">{{ semiReceiptTitle(plan.plan_category) }}</van-button>
       </section>
       <section v-if="section === 'report'" class="section-card report-section">
         <h2 class="section-title">选择报工工艺</h2>

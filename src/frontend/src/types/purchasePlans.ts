@@ -1,3 +1,4 @@
+import type { TaskProductDetail } from './taskProducts'
 import type { DeliveryReminder, ReminderFilters } from './deliveryReminders'
 
 export type PurchasePlanCategory = 'TUBE' | 'FABRIC'
@@ -12,7 +13,11 @@ export interface PurchasePlanRow {
   task_id: string
   task_number: string
   product_name: string
-  task_quantity: number
+  task_quantity: number | null
+  task_quantities?: PurchasePlanAmount[]
+  products?: TaskProductDetail[]
+  unpurchased?: PurchasePlanAmount | null
+  outstanding?: PurchasePlanAmount[]
   bom_number: string
   name: string
   material: string
@@ -68,7 +73,7 @@ export interface PurchasePlanBatch {
 
 export interface PurchasePlanDetail extends PurchasePlanRow {
   batches: PurchasePlanBatch[]
-  source_versions: { bom_number: string; required: PurchasePlanAmount | null }[]
+  source_versions: { bom_number: string; color?: string; name?: string; required: PurchasePlanAmount | null }[]
   purchase_reminders: DeliveryReminder[]
 }
 

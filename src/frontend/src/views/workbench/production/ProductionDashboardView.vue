@@ -12,6 +12,8 @@ import type {
 } from '@/types/productionDashboard'
 import ProductionModuleLayout from './ProductionModuleLayout.vue'
 import ProductionOverview from './ProductionOverview.vue'
+import TaskColorSummary from '@/components/common/TaskColorSummary.vue'
+import { taskName, taskProducts, taskQuantities, taskStages } from './taskProgress'
 import ProductionProgress from './ProductionProgress.vue'
 import type { OverviewModuleKey } from './useModuleFocus'
 
@@ -108,7 +110,6 @@ function quantity(value: string | number | null | undefined) {
   return Number.isFinite(number) ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 }).format(number) : '—'
 }
 function shortDate(value: string | null | undefined) { return value ? value.slice(5, 10).replace('-', ' / ') : '未设日期' }
-function taskName(task: ProductionDashboardTask) { return task.products.map(product => product.name).join('、') || task.task_number }
 function statusTone(status: string) { return status === 'COMPLETED' ? 'success' : status === 'PAUSED' ? 'warning' : ['DRAFT', 'PENDING_VALIDATION', 'READY'].includes(status) ? 'neutral' : '' }
 function dueText(task: ProductionDashboardTask) {
   if (task.days_to_due === null) return '未设交期'
@@ -320,15 +321,17 @@ onBeforeUnmount(() => {
             <div v-if="taskRows.length" class="pd-table-scroll" data-testid="production-task-list">
               <table class="pd-task-table"><thead><tr><th>生产任务</th><th>交期</th><th>阶段进度</th><th>任务状态</th><th>操作</th></tr></thead><tbody>
                 <tr v-for="task in (expanded ? tasks?.items : taskRows)" :key="task.id">
-                  <td><RouterLink v-if="safeHref(task.href)" :to="task.href" class="pd-link pd-task-title">{{ taskName(task) }}</RouterLink><strong v-else class="pd-task-title">{{ taskName(task) }}</strong><small>{{ task.task_number }}</small><small v-for="product in task.products" :key="product.id">{{ product.name }} · {{ quantity(product.quantity) }} {{ product.unit }}</small></td>
+                  <td><RouterLink v-if="safeHref(task.href)" :to="task.href" class="pd-link pd-task-title">{{ taskName(task) }}</RouterLink><strong v-else class="pd-task-title">{{ taskName(task) }}</strong><small>{{ task.task_number }}</small><TaskColorSummary v-if="task.products.length > 1 || task.products.some(item => item.color)" :products="taskProducts(task)" quantity-label="订单量" />
+                    <small v-for="[unit, total] in taskQuantities(task)" :key="unit">{{ quantity(total) }} {{ unit }}</small></td>
                   <td><strong>{{ shortDate(task.delivery_date) }}</strong><small>{{ dueText(task) }}</small></td>
-                  <td><ProductionProgress label="金工汇总" :status="task.stages.metal.state" :percentage="task.stages.metal.percent" :display="task.stages.metal.label" /><ProductionProgress label="裁缝汇总" :status="task.stages.sewing.state" :percentage="task.stages.sewing.percent" :display="task.stages.sewing.label" /><ProductionProgress label="成品入库" :status="task.stages.assembly.state" :percentage="task.stages.assembly.percent" :display="task.stages.assembly.label" receipt /></td>
+                  <td><ProductionProgress v-for="stage in taskStages(task)" :key="stage.key" :label="stage.title"
+                    :status="stage.state" :percentage="stage.percent" :display="stage.label" :receipt="stage.receipt" /></td>
                   <td><span class="pd-tag" :class="`pd-tag--${statusTone(task.status)}`">{{ task.status_display }}</span></td><td><RouterLink v-if="safeHref(task.href)" :to="task.href" class="pd-link" :aria-label="`查看任务 ${task.task_number}`">查看</RouterLink></td>
                 </tr>
               </tbody></table>
             </div>
             <p v-else class="pd-section-empty">{{ sectionMessage(data.sections.tasks, '当前筛选范围暂无生产任务') }}</p>
-            <div class="pd-panel__note"><span>{{ tasks ? `展示 ${expanded ? tasks.items.length : taskRows.length} / ${tasks.total} 单；裁缝汇总含裁剪。` : '阶段进度按可查看范围展示。' }}</span><RouterLink v-if="tasks" class="pd-link" to="/production-tasks">查看任务列表</RouterLink></div>
+            <div class="pd-panel__note"><span>{{ tasks ? `展示 ${expanded ? tasks.items.length : taskRows.length} / ${tasks.total} 单，装配报工和成品实收分开统计。` : '阶段进度按可查看范围展示。' }}</span><RouterLink v-if="tasks" class="pd-link" to="/production-tasks">查看任务列表</RouterLink></div>
           </template>
           <template #delivery>
             <div v-if="taskRows.length" class="pd-panel__body pd-timeline"><div v-for="task in taskRows" :key="task.id" class="pd-timeline__row" :class="{ 'pd-timeline__row--overdue': task.days_to_due !== null && task.days_to_due < 0 && task.status !== 'COMPLETED' }"><span class="pd-timeline__date">{{ shortDate(task.delivery_date) }}</span><span class="pd-timeline__node" /><div><RouterLink v-if="safeHref(task.href)" :to="task.href" class="pd-link"><strong>{{ taskName(task) }}</strong></RouterLink><strong v-else>{{ taskName(task) }}</strong><small>{{ task.task_number }} · {{ dueText(task) }}</small></div></div></div>

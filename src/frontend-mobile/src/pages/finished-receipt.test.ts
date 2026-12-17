@@ -53,6 +53,47 @@ afterEach(async () => {
 })
 
 describe('手机装配成品入库', () => {
+  const secondId = '22222222-2222-4222-8222-222222222222'
+  const grey = { ...preview, schedule_product_id: secondId, actual_color: '深灰', remaining_receivable: 6 }
+  it('多色直接列出，共用一个日期，回车向下、超量不提交、重开核对原批次', async () => {
+    mocks.preview.mockResolvedValue({ ...preview, other_products: [grey] })
+    const view = await openPage()
+    expect(view.findAll('.receipt-color').map(cell => cell.text())).toEqual(['订单蓝色', '深灰'])
+    expect(view.findAll('.receipt-date')).toHaveLength(1)
+    const inputs = view.findAll<HTMLInputElement>('.receipt-quantity input')
+    const focus = vi.spyOn(inputs[1]!.element, 'focus')
+    await inputs[0]!.setValue('5')
+    await inputs[0]!.trigger('keydown', { key: 'Enter' })
+    expect(focus).toHaveBeenCalledOnce()
+    await inputs[1]!.setValue('7')
+    await button(view, '提交')
+    expect(view.text()).toContain('深灰 剩余可入库 6 件')
+    expect(mocks.create).not.toHaveBeenCalled()
+    await inputs[1]!.setValue('6')
+    mocks.create.mockRejectedValueOnce(new Error('响应中断'))
+    await button(view, '提交')
+    const lines = [{ schedule_product_id: planId, received_quantity: 5 }, { schedule_product_id: secondId, received_quantity: 6 }]
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith({ request_id: expect.any(String), schedule_product_id: planId, receipt_date: preview.receipt_date, lines }, preview.etag)
+    view.unmount(); wrapper = undefined
+    const retry = await openPage()
+    expect(retry.findAll<HTMLInputElement>('.receipt-quantity input').map(field => field.element.value)).toEqual(['5', '6'])
+    mocks.create.mockResolvedValueOnce({ replayed: true, items: [saved, { ...saved, id: 'second', receipt_number: 'FG-SECOND' }] })
+    await button(retry, '核对本次提交')
+    expect(mocks.create.mock.calls[1]).toEqual(mocks.create.mock.calls[0])
+    expect(retry.text()).toContain('FG-SECOND')
+    expect(sessionStorage.getItem(storageKey())).toBeNull()
+  })
+  it('第一行没有额度时只填第二行', async () => {
+    mocks.preview.mockResolvedValue({ ...preview, reported_minimum: 0, remaining_receivable: 0, other_products: [grey] })
+    const view = await openPage()
+    const inputs = view.findAll('.receipt-quantity input')
+    expect(inputs[0]!.attributes('disabled')).toBeDefined()
+    await button(view, '提交')
+    expect(mocks.create).not.toHaveBeenCalled()
+    await inputs[1]!.setValue('3')
+    await button(view, '提交')
+    expect(mocks.create.mock.calls[0]![0].lines).toEqual([{ schedule_product_id: secondId, received_quantity: 3 }])
+  })
   it('顶部只读显示任务、产品、剩余可入，本次只需填写数量和日期', async () => {
     const view = await openPage()
     expect(view.get('.receipt-quota').text()).toContain('TASK-TEST')

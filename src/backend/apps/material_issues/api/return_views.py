@@ -10,7 +10,7 @@ from apps.production_tasks.models import ProductionTask
 
 from ..models import MaterialReturn
 from ..return_schema import return_schema_ready
-from ..return_selectors import RETURN_PERMISSION, material_return_records, returnable_issues
+from ..return_selectors import RETURN_PERMISSION, material_return_records, returnable_issues, visible_return_lines
 from ..return_services import confirm_material_return, return_candidates, return_candidates_etag
 from .return_serializers import (
     MaterialReturnListResponse, MaterialReturnReadSerializer, MaterialReturnWriteSerializer, ReturnCandidateSerializer,
@@ -34,7 +34,7 @@ class MaterialReturnViewSet(viewsets.GenericViewSet):
     def list(self, request):
         query = ReturnSearchSerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        records = material_return_records(returnable_issues(request))
+        records = material_return_records(request)
         if search := query.validated_data["search"]:
             records = records.filter(production_task__task_number__icontains=search)
         page = self.paginate_queryset(records.order_by("-created_at", "-pk"))
@@ -62,7 +62,7 @@ class MaterialReturnViewSet(viewsets.GenericViewSet):
         task_id = query.validated_data["task_id"]
         issues = returnable_issues(request)
         get_object_or_404(ProductionTask.objects.filter(pk__in=issues.order_by().values("production_task_id")), pk=task_id)
-        rows = return_candidates(issues=issues, task_id=task_id)
+        rows = return_candidates(issues=issues, **query.validated_data)
         return Response({"data": ReturnCandidateSerializer(rows, many=True).data},
                         headers={"ETag": return_candidates_etag(task_id, rows)})
 
@@ -76,7 +76,7 @@ class MaterialReturnViewSet(viewsets.GenericViewSet):
         issues = returnable_issues(request)
         document = confirm_material_return(
             **serializer.validated_data, issues=issues, actor_employee=request.employee,
-            etag=request.headers.get("If-Match"),
+            etag=request.headers.get("If-Match"), visible_lines=visible_return_lines(request),
         )
-        record = get_object_or_404(material_return_records(issues), pk=document.pk)
+        record = get_object_or_404(material_return_records(request), pk=document.pk)
         return Response({"data": self.get_serializer(record).data}, status=status.HTTP_201_CREATED)

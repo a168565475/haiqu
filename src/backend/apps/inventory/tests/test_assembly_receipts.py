@@ -402,6 +402,113 @@ class AssemblyReceiptTests(AssemblyFixture,APITestCase):
         self.assertEqual(self.post(payload,etag).status_code,404)
 
 
+class AssemblyTaskReceiptFixture(AssemblyFixture):
+    base = '/api/v1/assembly-finished-receipts/'
+
+    def setUp(self):
+        from .assembly_reporting_fixture import seed_reported_assembly
+        self.prepare(tolerance='0')
+        second = type(self.line).objects.get(pk=self.line.pk)
+        second.pk, second.line_number, second.color_name_snapshot = uuid.uuid4(), 2, '深灰'
+        second.save(force_insert=True)
+        seed_reported_assembly(second, self.employee, quantity=6)
+        self.second = ProductionScheduleProduct.objects.get(product_line=second)
+        self.batch = dict(request_id=str(uuid.uuid4()), schedule_product_id=str(self.plan.pk),
+                          receipt_date=str(timezone.localdate()), lines=[
+            {'schedule_product_id': str(self.plan.pk), 'received_quantity': 3},
+            {'schedule_product_id': str(self.second.pk), 'received_quantity': 4},
+        ])
+
+    def task_preview(self):
+        response = self.client.get(self.base + 'preview/', {'schedule_product_id': self.plan.pk, 'include_task': True})
+        self.assertEqual(response.status_code, 200, response.data)
+        data = response.data['data']
+        self.assertEqual(data['etag'], response['ETag'])
+        return data
+
+    def submit_batch(self, data, tag):
+        return self.client.post(self.base + 'batch/', data, format='json', HTTP_IF_MATCH=tag)
+
+
+class AssemblyTaskReceiptTests(AssemblyTaskReceiptFixture, APITestCase):
+    def test_warehouse_picker_pages_by_task_and_does_not_drop_other_colors_on_search(self):
+        url = self.base + 'candidates/'
+        for search in ('', '深灰', self.task.task_number):
+            response = self.client.get(url, dict(page_by='task', page_size=1, q=search))
+            self.assertEqual(response.status_code, 200, response.data)
+            data = response.data['data']
+            self.assertEqual(data['total'], 1)
+            row, = data['items']
+            self.assertEqual(row['id'], str(self.plan.pk))
+            self.assertEqual([p['color'] for p in row['products']], ['炭黑色', '深灰'])
+            self.assertEqual(sum(p['order_quantity'] for p in row['products']), 20)
+        self.assertEqual(self.client.get(url, {'page_by': 'task', 'page_size': 1, 'page': 2}).data['data']['items'], [])
+        self.assertEqual(self.client.get(url).data['data']['total'], 2)
+
+    def test_all_colors_are_separate_and_replay_does_not_duplicate_stock(self):
+        data = self.task_preview()
+        self.assertNotIn('other_products', self.preview())
+        self.assertEqual(data['production_task_id'], str(self.task.pk))
+        self.assertEqual([(r['actual_color'], r['remaining_receivable']) for r in [data, *data['other_products']]],
+                         [('炭黑色', 10), ('深灰', 6)])
+        response = self.submit_batch(self.batch, data['etag'])
+        self.assertEqual(response.status_code, 201, response.data)
+        rows = response.data['data']['items']
+        self.assertEqual([r['schedule_product_id'] for r in rows], [str(self.plan.pk), str(self.second.pk)])
+        self.assertEqual(self.submit_batch(self.batch, data['etag']).status_code, 200)
+        self.assertEqual(self.submit_batch(dict(self.batch, lines=self.batch['lines'][:1]), data['etag']).status_code, 409)
+        self.assertCountEqual(FinishedGoodsReceipt.objects.values_list('actual_color', 'received_quantity', 'remaining_quantity'),
+                              [('炭黑色', 3, 0), ('深灰', 4, 0)])
+        current = self.task_preview()
+        self.assertEqual([r['remaining_receivable'] for r in [current, *current['other_products']]], [7, 2])
+        for row in rows:
+            detail = self.client.get('/api/v1/finished-goods-records/' + row['id'] + '/')
+            self.assertEqual(detail.status_code, 200, detail.data)
+            confirmed = self.client.post(self.base + row['id'] + '/confirm/',
+                                         {'location_id': str(self.location_id)}, format='json',
+                                         HTTP_IF_MATCH=detail.data['data']['etag'])
+            self.assertEqual(confirmed.status_code, 200, confirmed.data)
+        retry = self.submit_batch(self.batch, data['etag'])
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertTrue(retry.data['data']['replayed'])
+        self.assertCountEqual(FinishedGoodsReceipt.objects.values_list('actual_color', 'remaining_quantity'),
+                              [('炭黑色', 3), ('深灰', 4)])
+
+    def test_only_filled_rows_and_stale_sibling_quota(self):
+        data = self.task_preview()
+        payload = dict(self.batch, lines=self.batch['lines'][1:])
+        result = self.submit_batch(payload, data['etag'])
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual(FinishedGoodsReceipt.objects.get().production_task_product_id, self.second.product_line_id)
+        stale = self.submit_batch(dict(self.batch, request_id=str(uuid.uuid4())), data['etag'])
+        self.assertEqual(stale.status_code, 412)
+        self.assertEqual(FinishedGoodsReceipt.objects.count(), 1)
+
+    def test_invalid_second_color_never_leaves_a_first_receipt(self):
+        first, second = self.batch['lines']
+        tag = self.task_preview()['etag']
+        for lines in ([], [first, first], [first, dict(second, received_quantity=0)],
+                      [first, dict(second, received_quantity=7)], [first, dict(second, schedule_product_id=str(uuid.uuid4()))]):
+            response = self.submit_batch(dict(self.batch, lines=lines), tag)
+            self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(self.client.post(self.base + 'batch/', self.batch, format='json').status_code, 428)
+        self.assertFalse(AssemblyReceiptSource.objects.exists())
+        self.assertFalse(FinishedGoodsReceipt.objects.exists())
+
+    def test_unrelated_employee_cannot_preview_or_replay_task(self):
+        from django.contrib.auth import get_user_model
+        from apps.organizations.models import Employee
+        tag = self.task_preview()['etag']
+        self.assertEqual(self.submit_batch(self.batch, tag).status_code, 201)
+        user = get_user_model().objects.create_user(username='other_assembly')
+        Employee.objects.create(user=user, employee_code='FG-OTHER', display_name='其他车间')
+        user.user_permissions.set(Permission.objects.filter(codename='add_finishedgoodsreceipt'))
+        self.client.force_authenticate(user)
+        self.assertEqual(self.client.get(self.base + 'preview/', {
+            'schedule_product_id': self.plan.pk, 'include_task': True}).status_code, 404)
+        self.assertEqual(self.submit_batch(self.batch, tag).status_code, 404)
+
+
 class AssemblyReceiptPlacementTests(AssemblyFixture, APITestCase):
     def setUp(self):
         self.prepare(quantity=100, tolerance='0')

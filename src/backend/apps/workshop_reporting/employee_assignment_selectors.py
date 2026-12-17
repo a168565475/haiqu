@@ -129,6 +129,9 @@ def _operation_data(products, *, category, workshop_id, active_ids, selected_ids
     )).select_related(
         "scheme", "work_item"
     ).order_by("scheme__effective_from", "scheme__version", "line_number", "id")
+    from .models import task_wage_columns_available
+    if task_wage_columns_available():
+        prices = prices.select_related("scheme__task_column")
     latest, current = {}, defaultdict(dict)
     for line in prices:
         scheme = line.scheme
@@ -136,14 +139,22 @@ def _operation_data(products, *, category, workshop_id, active_ids, selected_ids
         if scheme.status == WageSchemeStatus.APPROVED and (scheme.effective_to is None or scheme.effective_to >= today):
             current[scheme.product_line_id, scheme.scope_craft_id][line.work_item_id] = line
 
+    from .task_wages import available_task_requirements
+    task_required = {}
+    task_owners = {}
+    groups = {line.scheme.task_group_id: line.scheme for lines in current.values() for line in lines.values() if line.scheme.task_group_id}
+    for member in groups.values():
+        for line, required in available_task_requirements(member, today):
+            task_required[line.work_item_id] = required
+            task_owners[line.work_item_id] = line.scheme.schedule_product_id
     scopes = sewing_part_scopes(products) if category == PlanCategory.SEWING else {}
     details, employee_quantities, totals = {}, {}, defaultdict(Decimal)
     report_lines = WorkReportLine.objects.filter(
-        report__schedule_product_id__in=products, report__workshop_id=workshop_id,
+        report__workshop_id=workshop_id,
         work_item_id__in=latest.keys() | {key[1] for key in bindings},
-    ).values("report__schedule_product_id", "work_item_id", "workshop_employee_id").annotate(qty=Sum("quantity"))
+    ).filter(Q(report__schedule_product_id__in=products) | Q(work_item_id__in=task_required)).values("report__schedule_product_id", "work_item_id", "workshop_employee_id").annotate(qty=Sum("quantity"))
     for row in report_lines:
-        key = (row["report__schedule_product_id"], row["work_item_id"])
+        key = (task_owners.get(row["work_item_id"], row["report__schedule_product_id"]), row["work_item_id"])
         totals[key] += row["qty"]
         employee_quantities[(*key, row["workshop_employee_id"])] = row["qty"]
     completed_plans = set(WorkshopPlanExecution.objects.filter(
@@ -158,6 +169,12 @@ def _operation_data(products, *, category, workshop_id, active_ids, selected_ids
                          for pk, line in current[product.product_line_id, craft].items()}
         requirements = {line.work_item_id: required for line, required in
                         active_report_requirements(current_lines.values(), scopes.get(product_id))}
+        for pk, line in current_lines.items():
+            if line.scheme.task_group_id:
+                if pk in task_required:
+                    requirements[pk] = task_required[pk]
+                else:
+                    requirements.pop(pk, None)
         items = by_product[product_id]
         if product_id in selected_ids:
             items.update({pk: current_lines[pk].work_item for pk in requirements})
@@ -178,6 +195,8 @@ def _operation_data(products, *, category, workshop_id, active_ids, selected_ids
                 "required_quantity": str(required) if required is not None else None,
                 "reported_quantity": str(totals[key]), "status": status, "status_display": display,
             }
+            if line and line.scheme.task_group_id and pk in task_required:
+                details[key]["product_name"] = f"{product.schedule.production_task.task_number} · 整单工价"
             if punch_date and status == "IN_PROGRESS":
                 details[key].update(scheme_line_id=str(line.pk), scheme_revision=line.scheme.revision)
     return details, employee_quantities
@@ -193,13 +212,16 @@ def assignment_choices(request, *, category, employee, permission, schedule_prod
     return {key: operation["status"] != "IN_PROGRESS" for key, operation in operations.items()}
 
 
-def employee_assignment_overview(request, *, category, search=None, schedule_product_id=None):
+def employee_assignment_overview(request, *, category, search=None, schedule_product_id=None, by_task=False):
     workshop = Workshop.objects.filter(name=PLAN_WORKSHOP_NAMES[category]).first()
     if not workshop or not _has_workshop(request, workshop.pk, VIEW_PERMISSION):
         raise PermissionDenied("当前账号无权查看本车间派工。")
     visible = _products(request, category, workshop.pk)
     if schedule_product_id:
-        products = visible.filter(pk=schedule_product_id).in_bulk()
+        selected = visible.filter(pk=schedule_product_id)
+        if by_task:
+            selected = visible.filter(schedule__production_task_id__in=selected.values("schedule__production_task_id"))
+        products = selected.in_bulk()
         ids = set(products)
         operations, _ = _operation_data(products, category=category, workshop_id=workshop.pk, active_ids=ids,
                                         selected_ids=ids, assignments=[])
@@ -209,9 +231,16 @@ def employee_assignment_overview(request, *, category, search=None, schedule_pro
     if search:
         options = options.filter(Q(schedule__production_task__task_number__icontains=search)
                                  | Q(product_line__product_name_snapshot__icontains=search))
+    if by_task:
+        first_per_task = options.filter(schedule__production_task_id=OuterRef("schedule__production_task_id")).order_by(
+            "line_number", "pk").values("pk")[:1]
+        options = options.filter(pk=Subquery(first_per_task))
     options = list(options.order_by("-schedule__created_at", "line_number", "pk")[:51])
     data = {"employees": [], "products": [_product_data(product) for product in options[:50]],
             "has_more_products": len(options) > 50, "operations": []}
+    if by_task:
+        for item in data["products"]:
+            item["product_name"] = item["product_base_name"]
     if search is not None:
         return data
     can_manage = _has_workshop(request, workshop.pk, MANAGE_PERMISSION)

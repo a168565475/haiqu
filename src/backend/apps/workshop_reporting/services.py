@@ -3,6 +3,7 @@ from apps.access_control.resource_scopes import require_workshop
 import hashlib
 import json
 from datetime import timedelta
+from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.serializers.json import DjangoJSONEncoder
@@ -66,12 +67,13 @@ def bom_options_for_product_line(product_line_id, *, schedule_product_id=None):
     if not bom:
         return []
     options = []
+    pieces_by_part = {}
     lines = BomLine.objects.filter(
         section__bom=bom,
     ).filter(
         Q(section__section_type=BomSectionType.PROFILE)
         | Q(section__section_type=BomSectionType.FABRIC, section__title="裁剪明细")
-    ).select_related("section", "parent_part").order_by("section__line_number", "line_number", "id")
+    ).select_related("section", "parent_part", "fabric_source_line").order_by("section__line_number", "line_number", "id")
     for line in lines:
         name = (line.part_name or "").strip()
         material = (line.material or "").strip()
@@ -102,6 +104,10 @@ def bom_options_for_product_line(product_line_id, *, schedule_product_id=None):
             "display_label": _part_label_with_cutting_length(label, line.cutting_length_mm) if metal else label,
             "source_type": source_type,
             "component_kind": line.component_kind,
+            "parent_name": line.parent_part.part_name if line.parent_part_id else "",
+            "processing_details": [str(line.material_catalog_id or ""), line.hardness.strip(), line.notes.strip(), line.raw_material.strip(),
+                                   str(line.cutting_length_mm or "")],
+            "source_material": line.fabric_source_line.material.strip() if line.fabric_source_line_id else "",
             "pieces_per_product": line.pieces_per_product,
             "cutting_sets_per_product": line.cutting_sets_per_product,
             "cutting_pieces_per_set": line.cutting_pieces_per_set,
@@ -109,7 +115,20 @@ def bom_options_for_product_line(product_line_id, *, schedule_product_id=None):
             "pieces_per_part": line.pieces_per_part,
             "unit": line.unit,
         }
+        if line.component_kind == "CUT_PIECE" and line.fabric_source_line_id:
+            source = line.fabric_source_line
+            fabric_name = ((source.material_selection_snapshot or {}).get("name") or source.part_name).strip()
+            option["fabric_name"] = fabric_name
+            option["display_label"] = _bom_part_label(name, fabric_name, specification)
         options.append(option)
+        if line.component_kind == "CUT_PIECE" and line.parent_part_id:
+            pieces_by_part.setdefault(str(line.parent_part_id), []).append((
+                name, material, option["source_material"], specification, line.unit, line.pieces_per_part,
+                tuple(option["processing_details"]),
+            ))
+    for option in options:
+        if option["component_kind"] == "SEWN_PART":
+            option["piece_composition"] = tuple(sorted(pieces_by_part.get(option["id"], []), key=repr))
     if schedule_product_id and any(item["component_kind"] == "SEWN_PART" for item in options):
         from apps.outsourcing.sewing_assignments import sewing_part_scope
         assigned = sewing_part_scope(schedule_product_id)
@@ -302,9 +321,63 @@ def _cutting_component(option):
     if not (option.get("unit") or "").strip():
         raise ValidationError({"lines": f"裁片“{name}”缺少计数单位，请先完善 BOM。"})
     return {
-        "component_identity": option["component_identity"], "name": name,
+        "component_identity": option["component_identity"], "name": name, "part_name": option["name"],
         "quantity_per_group": parts * pieces, "unit": option["unit"],
     }
+
+
+def resolve_cutting_names(scheme, groups):
+    # 旧快照只有“名称-规格”。只在原组件和完整标签都匹配时取回名称，不能直接按横杠拆。
+    missing = [part for parts in groups.values() for part in parts if not part.get("part_name")]
+    if not missing:
+        return
+    names = defaultdict(set)
+    rows = BomLine.objects.filter(
+        section__bom__product_line_id=scheme.product_line_id, component_kind="CUT_PIECE",
+        component_identity__in={part["component_identity"] for part in missing},
+        section__bom__created_at__lte=scheme.approved_at or scheme.updated_at,
+    ).values_list("component_identity", "part_name", "specification")
+    for identity, name, spec in rows:
+        label = _bom_part_label(name.strip(), "", (spec or "").strip())
+        names[str(identity), label].add(name.strip())
+    for part in missing:
+        matches = names[part["component_identity"], part["name"]]
+        if len(matches) == 1:
+            part["part_name"] = next(iter(matches))
+
+
+def add_cutting_summary(row, members):
+    """展示时按名称合并，同款用量相加，不同款用量相同则只展示一次。"""
+    by_name = {}
+    for index, (_, parts) in enumerate(members):
+        for part in parts:
+            name = part.get("part_name") or part["name"]
+            first, amounts = by_name.setdefault(name, (part, defaultdict(int)))
+            amounts[index, part["unit"]] += part["quantity_per_group"]
+    if len(by_name) >= len(row["cutting_components"]):
+        return
+    summary = []
+    for name, (first, amounts) in by_name.items():
+        labels = defaultdict(list)
+        for (index, unit), quantity in amounts.items():
+            labels[quantity, unit].append(members[index][0])
+        item = {"name": name, "component_identity": first["component_identity"]}
+        if len(labels) == 1:
+            (quantity, unit), colors = next(iter(labels.items()))
+            item.update(quantity_per_group=quantity, unit=unit)
+            if len(colors) < len(members):
+                item["source_label"] = "、".join(dict.fromkeys(colors))
+        else:
+            item["quantity_text"] = " / ".join(
+                f'{"、".join(dict.fromkeys(colors))} {quantity}{unit}' for (quantity, unit), colors in labels.items()
+            )
+        summary.append(item)
+    row["cutting_summary"] = summary
+
+
+def cutting_group_name(components):
+    name = "、".join(component["name"] for component in components)
+    return f"{name[:199]}…" if len(name) > 200 else name
 
 
 def _line_counting_basis(*, craft, item, bom_options, order_quantity):
@@ -322,9 +395,10 @@ def _line_counting_basis(*, craft, item, bom_options, order_quantity):
         if plan_category != PlanCategory.CUTTING:
             raise ValidationError({"lines": "只有裁剪工价可以选择一组裁片。"})
         cutting_components = [_cutting_component(bom_options.get(str(line_id))) for line_id in item["bom_line_ids"]]
-        display_name = "、".join(component["name"] for component in cutting_components)
-        if len(display_name) > 200:
-            display_name = f"{display_name[:199]}…"
+        if "task_cutting_positions" in item:
+            for component, position in zip(cutting_components, item["task_cutting_positions"], strict=True):
+                component["task_position"] = position
+        display_name = cutting_group_name(cutting_components)
         counting_mode = WorkCountingMode.GROUP
         required_quantity = Decimal(order_quantity)
     elif plan_category in {PlanCategory.METAL, PlanCategory.CUTTING, PlanCategory.SEWING}:
@@ -359,6 +433,8 @@ def _line_counting_basis(*, craft, item, bom_options, order_quantity):
             counting_mode = WorkCountingMode.PIECE
             required_quantity = Decimal(order_quantity) * _cutting_component(bom_option)["quantity_per_group"]
         else:
+            if item.get("task_line_number"):
+                display_name = bom_option["name"]
             parts = bom_option["parts_per_product"]
             if parts is None or parts <= 0:
                 raise ValidationError({"lines": f"车缝部位“{display_name}”缺少每产品部位数，请先完善 BOM。"})
@@ -531,6 +607,11 @@ def _replace_scheme_lines(scheme, items, crafts, *, preview=False):
     if preview:
         return created
     WageSchemeLine.objects.bulk_create(created)
+    from .models import WageTaskLineColumn
+    positions = [WageTaskLineColumn(pk=line.pk, number=item["task_line_number"])
+                 for line, item in zip(created, items) if "task_line_number" in item]
+    if positions:
+        WageTaskLineColumn.objects.bulk_update(positions, ["number"])
     if cutting_groups:
         WageSchemeLineCuttingGroup.objects.bulk_create(cutting_groups)
 
@@ -557,15 +638,20 @@ def _refresh_scheme_required_quantities(scheme, *, preview=False):
             options_by_component.get(str(line.bom_component_identity_snapshot))
             if line.bom_component_identity_snapshot else None
         )
+        components = cutting_components.get(line.pk, [])
         group = [
             options_by_component.get(component["component_identity"], {}).get("id")
-            for component in cutting_components.get(line.pk, [])
+            for component in components
         ]
+        group_data = {"bom_line_ids": group} if group else {}
+        if components and "task_position" in components[0]:
+            group_data["task_cutting_positions"] = [part["task_position"] for part in components]
         basis = _line_counting_basis(
             craft=scheme.scope_craft,
             item={
                 "bom_line_id": bom_option["id"] if bom_option else None,
-                **({"bom_line_ids": group} if group else {}),
+                "task_line_number": line.task_line_number if bom_option and bom_option["component_kind"] == "SEWN_PART" else None,
+                **group_data,
                 "display_name": line.display_name_snapshot,
                 "counting_mode": line.counting_mode,
             },
@@ -666,14 +752,14 @@ def create_scheme(*, data, actor, parent_scheme=None, request=None, preview=Fals
 
 
 @transaction.atomic
-def update_scheme(*, scheme_id, data, actor, request):
+def update_scheme(*, scheme_id, data, actor, request, etag_owner=None):
     scheme_scope = WageScheme.objects.get(pk=scheme_id)
     _lock_tube_scheme_scope(scheme_scope)
     _lock_sewing_scheme_scope(scheme_scope)
     scheme = WageScheme.objects.select_for_update().get(pk=scheme_id)
     require_workshop(request, "workshop_reporting.change_wagescheme", scheme.workshop_id)
     require_workshop(request, "workshop_reporting.change_wagescheme", data.get("workshop_id", scheme.workshop_id))
-    require_matching_etag(request, scheme)
+    require_matching_etag(request, etag_owner or scheme)
     if scheme.status not in EDITABLE_SCHEME_STATUSES:
         raise Conflict("当前状态不允许修改工价方案。")
     from apps.access_control.sales_policy import access_for
@@ -717,7 +803,7 @@ def update_scheme(*, scheme_id, data, actor, request):
 
 
 @transaction.atomic
-def create_change_scheme(*, source_scheme_id, data, actor, request):
+def create_change_scheme(*, source_scheme_id, data, actor, request, etag_owner=None):
     source_scope = WageScheme.objects.only("product_line_id", "scope_craft_id").get(pk=source_scheme_id)
     _lock_tube_scheme_scope(source_scope)
     _lock_sewing_scheme_scope(source_scope)
@@ -725,7 +811,7 @@ def create_change_scheme(*, source_scheme_id, data, actor, request):
     source = WageScheme.objects.select_for_update().get(pk=source_scheme_id)
     require_workshop(request, "workshop_reporting.change_wagescheme", source.workshop_id)
     require_workshop(request, "workshop_reporting.submit_wagescheme", source.workshop_id)
-    require_matching_etag(request, source)
+    require_matching_etag(request, etag_owner or source)
     if source.status != WageSchemeStatus.APPROVED:
         raise Conflict("只有已批准方案可以发起变更。")
     latest_approved = WageScheme.objects.filter(
@@ -750,13 +836,13 @@ def create_change_scheme(*, source_scheme_id, data, actor, request):
 
 
 @transaction.atomic
-def submit_scheme(*, scheme_id, actor, request, comment="", preview=False):
+def submit_scheme(*, scheme_id, actor, request, comment="", etag_owner=None, preview=False):
     scheme_scope = WageScheme.objects.get(pk=scheme_id)
     _lock_tube_scheme_scope(scheme_scope)
     _lock_sewing_scheme_scope(scheme_scope)
     scheme = WageScheme.objects.select_for_update().get(pk=scheme_id)
     require_workshop(request, "workshop_reporting.submit_wagescheme", scheme.workshop_id)
-    require_matching_etag(request, scheme)
+    require_matching_etag(request, etag_owner or scheme)
     if scheme.status not in EDITABLE_SCHEME_STATUSES:
         raise Conflict("只有草稿或退回方案可以送审。")
     _refresh_scheme_required_quantities(scheme, preview=preview)
@@ -774,15 +860,16 @@ def submit_scheme(*, scheme_id, actor, request, comment="", preview=False):
     scheme.save()
     _event(scheme, WageSchemeAction.SUBMITTED, actor, comment)
     from apps.wecom.workshop_notifications import scheme_changed
-    scheme_changed(scheme, actor, submitted=True)
+    if etag_owner is None or etag_owner.pk == scheme.pk:
+        scheme_changed(scheme, actor, submitted=True)
     return scheme
 
 
 @transaction.atomic
-def withdraw_scheme(*, scheme_id, actor, request):
+def withdraw_scheme(*, scheme_id, actor, request, etag_owner=None):
     scheme = WageScheme.objects.select_for_update().get(pk=scheme_id)
     require_workshop(request, "workshop_reporting.submit_wagescheme", scheme.workshop_id)
-    require_matching_etag(request, scheme)
+    require_matching_etag(request, etag_owner or scheme)
     if scheme.status != WageSchemeStatus.PENDING_APPROVAL:
         raise Conflict("只有待审批方案可以撤回。")
     submitter = scheme.events.filter(action=WageSchemeAction.SUBMITTED).order_by(
@@ -799,7 +886,7 @@ def withdraw_scheme(*, scheme_id, actor, request):
 
 
 @transaction.atomic
-def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_to=None, comment="", preview=False):
+def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_to=None, comment="", etag_owner=None, preview=False):
     scheme_scope = WageScheme.objects.only("product_line_id", "scope_craft_id").get(pk=scheme_id)
     tube_scope = _lock_tube_scheme_scope(scheme_scope)
     sewing_scope = _lock_sewing_scheme_scope(scheme_scope)
@@ -811,7 +898,7 @@ def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_
     if enabled() and not request.user.is_superuser:
         submitter = scheme.events.filter(action=WageSchemeAction.SUBMITTED).order_by('-scheme_revision', '-created_at', '-id').values_list('actor_employee_id', flat=True).first()
         prohibit_self_approval(actor, submitter)
-    require_matching_etag(request, scheme)
+    require_matching_etag(request, etag_owner or scheme)
     if scheme.status != WageSchemeStatus.PENDING_APPROVAL:
         raise Conflict("只有待审批方案可以批准。")
     _refresh_scheme_required_quantities(scheme, preview=preview)
@@ -876,12 +963,13 @@ def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_
         from apps.inventory.sewing_processing_services import assert_sewing_reports_cover_usage
         assert_sewing_reports_cover_usage(scheme.product_line_id)
     from apps.wecom.workshop_notifications import scheme_changed
-    scheme_changed(scheme, actor)
+    if etag_owner is None or etag_owner.pk == scheme.pk:
+        scheme_changed(scheme, actor)
     return scheme
 
 
 @transaction.atomic
-def return_scheme(*, scheme_id, actor, request, comment=""):
+def return_scheme(*, scheme_id, actor, request, comment="", etag_owner=None):
     scheme_scope = WageScheme.objects.get(pk=scheme_id)
     _lock_tube_scheme_scope(scheme_scope)
     _lock_sewing_scheme_scope(scheme_scope)
@@ -891,7 +979,7 @@ def return_scheme(*, scheme_id, actor, request, comment=""):
     if enabled() and not request.user.is_superuser:
         submitter = scheme.events.filter(action=WageSchemeAction.SUBMITTED).order_by('-scheme_revision', '-created_at', '-id').values_list('actor_employee_id', flat=True).first()
         prohibit_self_approval(actor, submitter)
-    require_matching_etag(request, scheme)
+    require_matching_etag(request, etag_owner or scheme)
     if scheme.status != WageSchemeStatus.PENDING_APPROVAL:
         raise Conflict("只有待审批方案可以退回。")
     scheme.status = WageSchemeStatus.RETURNED
@@ -900,7 +988,8 @@ def return_scheme(*, scheme_id, actor, request, comment=""):
     scheme.save()
     _event(scheme, WageSchemeAction.RETURNED, actor, comment)
     from apps.wecom.workshop_notifications import scheme_changed
-    scheme_changed(scheme, actor)
+    if etag_owner is None or etag_owner.pk == scheme.pk:
+        scheme_changed(scheme, actor)
     return scheme
 
 
@@ -933,9 +1022,20 @@ def active_report_requirements(lines, sewing_scope=None):
     return requirements
 
 
+def plan_progress_percent(progress):
+    if progress is None:
+        return None
+    # 作业计划从累计次数直接算到一位小数，避免沿用已取整的进度。
+    percent = progress["reported_total"] * 100 / progress["required_total"]
+    return float(max(0, min(100, percent.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))))
+
+
 def wage_scheme_progress(scheme, cumulative_by_work_item=None, *, sewing_scope=None):
-    cumulative_by_work_item = cumulative_by_work_item or {}
     requirements = active_report_requirements(scheme.lines.all(), sewing_scope)
+    return report_requirements_progress(requirements, cumulative_by_work_item or {})
+
+
+def report_requirements_progress(requirements, cumulative_by_work_item):
     if not requirements or any(required is None for _, required in requirements):
         return None
     required_total = sum((required for _, required in requirements), Decimal("0"))
@@ -971,7 +1071,13 @@ def _validated_work_report_lines(*, schedule_product, requested_scheme, data, ex
         craft_id=requested_scheme.scope_craft_id,
         production_date=data["production_date"],
     )
-    if scheme.pk != requested_scheme.pk or scheme.revision != data["scheme_revision"]:
+    if requested_scheme.task_group_id:
+        if scheme.task_group_id != requested_scheme.task_group_id:
+            raise Conflict("本款色不在本次整单工价范围内。")
+        scheme = WageScheme.objects.select_for_update().get(pk=scheme.task_group_id)
+    elif scheme.pk != requested_scheme.pk:
+        raise Conflict("适用工价版本已变化，请刷新后重新核对。")
+    if requested_scheme.revision != data["scheme_revision"]:
         raise Conflict("适用工价版本已变化，请刷新后重新核对。")
     from .tube_plan_services import is_tube_scheme, reopen_tube_plans_for_scheme
     if is_tube_scheme(scheme):
@@ -983,15 +1089,19 @@ def _validated_work_report_lines(*, schedule_product, requested_scheme, data, ex
     ).exists():
         raise ValidationError({"schedule_product_id": "当前生产计划已完成，不能继续报工。"})
     sewing_scope = None
-    if scheme.scope_craft.plan_category == PlanCategory.SEWING:
+    if not scheme.task_group_id and scheme.scope_craft.plan_category == PlanCategory.SEWING:
         from apps.outsourcing.sewing_assignments import sewing_part_scope
         sewing_scope = sewing_part_scope(schedule_product.pk)
         if sewing_scope == {}:
             raise ValidationError({"schedule_product_id": "当前车缝任务没有已分配给本厂的部位。"})
-    requirements = active_report_requirements(
-        scheme.lines.select_for_update().select_related("work_item").filter(status=WageSchemeLineStatus.ACTIVE), sewing_scope,
-    )
-    valid_lines = {item.pk: item for item, _ in requirements}
+    if scheme.task_group_id:
+        from .task_wages import task_report_requirements
+        requirements, valid_lines = task_report_requirements(scheme, data["production_date"])
+    else:
+        requirements = active_report_requirements(
+            scheme.lines.select_for_update().select_related("work_item").filter(status=WageSchemeLineStatus.ACTIVE), sewing_scope,
+        )
+        valid_lines = {item.pk: item for item, _ in requirements}
     employees = {item.pk: item for item in locked_active_employees(Employee.objects.filter(
         pk__in=[row["workshop_employee_id"] for row in data["lines"]], workshop=scheme.workshop,
     ))}
@@ -1022,11 +1132,9 @@ def _validated_work_report_lines(*, schedule_product, requested_scheme, data, ex
             raise ValidationError({"scheme_id": "工价方案缺少需完成次数，请先变更并重新批准工价方案。"})
         required_by_work_item[line.work_item_id] = required
 
-    existing_lines = WorkReportLine.objects.filter(
-        report__schedule_product_id=schedule_product.pk,
-        report__workshop_id=scheme.workshop_id,
-        work_item_id__in=required_by_work_item,
-    )
+    existing_lines = WorkReportLine.objects.filter(report__workshop_id=scheme.workshop_id, work_item_id__in=required_by_work_item)
+    if not scheme.task_group_id:
+        existing_lines = existing_lines.filter(report__schedule_product_id=schedule_product.pk)
     if exclude_report_id:
         existing_lines = existing_lines.exclude(report_id=exclude_report_id)
     existing_by_work_item = {
@@ -1067,7 +1175,7 @@ def _validated_work_report_lines(*, schedule_product, requested_scheme, data, ex
 
 def _work_report_line_instances(*, report, schedule_product, built):
     def build_line(index, row, scheme_line, employee, amount):
-        order_quantity = schedule_product.source_quantity_snapshot
+        order_quantity = scheme_line.order_quantity_snapshot if report.scheme.task_group_id else schedule_product.source_quantity_snapshot
         return WorkReportLine(
             report=report, line_number=index, scheme_line=scheme_line, work_item=scheme_line.work_item,
             workshop_employee=employee, production_line=row.get("production_line"), quantity=row["quantity"],
@@ -1131,6 +1239,13 @@ def create_work_report(*, data, actor, request=None, preview=False):
     request_id = data["client_request_id"]
     request_hash = payload_hash(data)
     requested_scope = WageScheme.objects.filter(pk=data['scheme_id']).first()
+    if requested_scope and requested_scope.task_group_id:
+        members = WageScheme.objects.filter(task_column__group_id=requested_scope.task_group_id)
+        if not members.filter(schedule_product_id=data["schedule_product_id"]).exists():
+            raise ValidationError({"schedule_product_id": "所选排产不属于这份整单工价。"})
+        group = members.get(pk=requested_scope.task_group_id)
+        data = dict(data, schedule_product_id=group.schedule_product_id)
+        requested_scope = group
     _lock_tube_report_scope(data['schedule_product_id'], requested_scope)
     _lock_sewing_report_scope(data['schedule_product_id'], requested_scope)
     # Serialize replay, edit and deletion with the existing schedule/product lock order.
@@ -1148,11 +1263,13 @@ def create_work_report(*, data, actor, request=None, preview=False):
     scheme, built, total, plan_will_complete = _validated_work_report_lines(
         schedule_product=schedule_product, requested_scheme=requested_scheme, data=data
     )
+    if scheme.task_group_id:
+        schedule_product = scheme.schedule_product
     if preview:
         return None
     if data.get("assignment_changes"):
         from .employee_assignment_services import sync_report_assignments
-        sync_report_assignments(request, schedule_product, scheme, data["assignment_changes"])
+        sync_report_assignments(request, schedule_product, scheme, data["assignment_changes"], production_date=data["production_date"])
     try:
         # 唯一键竞争只回滚到内层保存点，外层事务仍可安全读取先提交的幂等结果。
         with transaction.atomic():
@@ -1161,8 +1278,8 @@ def create_work_report(*, data, actor, request=None, preview=False):
                 production_date=data["production_date"], product_line=schedule_product.product_line,
                 task_number_snapshot=schedule_product.product_line.production_task.task_number,
                 order_number_snapshot=schedule_product.product_line.production_task.order_number,
-                product_name_snapshot=scheme.product_name_snapshot,
-                product_number_snapshot=scheme.product_number_snapshot,
+                product_name_snapshot="整单报工" if scheme.task_group_id else scheme.product_name_snapshot,
+                product_number_snapshot="" if scheme.task_group_id else scheme.product_number_snapshot,
                 recorder_name_snapshot=actor.display_name,
                 schedule_product=schedule_product, workshop=scheme.workshop, scheme=scheme,
                 scheme_version_snapshot=scheme.version, recorder_employee=actor, total_amount=total,
@@ -1236,7 +1353,7 @@ def update_work_report(*, report_id, data, actor, request):
     if scheme.workshop_id != report.workshop_id:
         raise ValidationError({"scheme_id": "编辑报工不能更换原车间。"})
     before_snapshot = _report_edit_snapshot(report)
-    from apps.inventory.assembly_reporting_limits import is_assembly_report, assert_reports_cover_receipts
+    from apps.inventory.assembly_reporting_limits import is_assembly_report
     was_assembly = is_assembly_report(report)
     report.lines.all().delete()
     report.production_date = data["production_date"]
@@ -1253,14 +1370,8 @@ def update_work_report(*, report_id, data, actor, request):
     WorkReportLine.objects.bulk_create(_work_report_line_instances(
         report=report, schedule_product=schedule_product, built=built
     ))
-    if was_assembly or is_assembly_report(report):
-        assert_reports_cover_receipts(schedule_product.product_line)
-    if tube_scope:
-        from apps.inventory.tube_processing_services import assert_tube_reports_cover_usage
-        assert_tube_reports_cover_usage(schedule_product.product_line_id)
-    if sewing_scope:
-        from apps.inventory.sewing_processing_services import assert_sewing_reports_cover_usage
-        assert_sewing_reports_cover_usage(schedule_product.product_line_id)
+    from .task_wages import check_report_stock_usage
+    check_report_stock_usage(scheme, assembly=was_assembly or is_assembly_report(report), tube=tube_scope, sewing=sewing_scope)
     remember_report(report)
     _update_plan_execution(
         schedule_product=schedule_product, scheme=scheme,

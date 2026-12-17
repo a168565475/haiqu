@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TaskColorSummary from '@/components/common/TaskColorSummary.vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 
@@ -116,7 +117,9 @@ onBeforeUnmount(() => request?.abort())
           <ElTableColumn label="已发" min-width="100" align="right" show-overflow-tooltip>
             <template #default="{ row }">{{ quantityText(row.sent) }}</template>
           </ElTableColumn>
-          <ElTableColumn prop="color" label="颜色" min-width="96" show-overflow-tooltip />
+          <ElTableColumn label="产品颜色" min-width="162">
+            <template #default="{ row }"><TaskColorSummary :products="row.products" :fallback="row.color" quantity-label="委外数量" /></template>
+          </ElTableColumn>
           <ElTableColumn prop="factory_name" label="布面加工点" min-width="128" show-overflow-tooltip />
           <ElTableColumn prop="factory_phone" label="联系电话" min-width="128" show-overflow-tooltip />
           <ElTableColumn label="单价" min-width="122" align="right" show-overflow-tooltip>

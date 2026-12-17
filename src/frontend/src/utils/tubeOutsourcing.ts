@@ -13,7 +13,8 @@ export function tubeMaterialColumn(row: ProcessingMaterialPair & { thickness?: s
 }
 
 const stateLabels: Record<string, string> = { PENDING_DISPATCH: '待外发', PROCESSING: '加工中', CANCELLED: '已取消', COMPLETED: '已结束' }
-export function tubeOrderStatusLabel(status: string, isPlan?: boolean) {
+export function tubeOrderStatusLabel(status: string, isPlan?: boolean, printing?: boolean) {
+  if (printing && isPlan && status === 'COMPLETED') return '交付达标'
   return isPlan && status === 'COMPLETED' ? '入库达标' : stateLabels[status] || '—'
 }
 

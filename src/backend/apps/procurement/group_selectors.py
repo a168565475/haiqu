@@ -48,6 +48,10 @@ def purchase_groups_with_context(queryset=None, *, include_print_files=False):
     # 删除资格必须包括已归档批次，不能由页面进度或可见批次数推断。
     all_batches = PurchaseOrder.objects.filter(purchase_group_id=OuterRef("pk"))
     queryset = queryset.annotate(
+        has_direct_receipts=Exists(PurchaseOrder.objects.filter(
+            production_task_id=OuterRef("production_task_id"), status=PurchaseOrderStatus.RECEIPT_ONLY,
+            archived_at__isnull=True,
+        )),
         delete_has_purchase=Exists(all_batches.filter(
             ~Q(status=PurchaseOrderStatus.DRAFT) | Q(completed_at__isnull=False),
         )),
@@ -125,13 +129,16 @@ def purchase_group_deletion_summary(group):
     return {"can_delete": not reason, "blocked_reason": reason}
 
 
-def purchase_batch_display_status(order):
+def purchase_batch_display_status(order, *, allocations=None):
     # 自动显示不代替手动结单：保留持久状态、完成记录及其业务权限。
     if not order.purchase_group_id or order.status not in {PurchaseOrderStatus.SUBMITTED, PurchaseOrderStatus.PURCHASING}:
         return order.status
     lines = list(order.lines.all())
     if not lines:
         return order.status
+    if allocations is None:
+        from .selectors import purchase_direct_allocations
+        allocations = purchase_direct_allocations([order])
     for line in lines:
         actual = line.actual_purchase_quantity
         if actual is None or not actual.is_finite() or actual <= 0:
@@ -152,6 +159,14 @@ def purchase_batch_display_status(order):
         if not line.source_unit_text.strip():
             return order.status
         accepted = Decimal("0")
+        credit = allocations.get(line.pk) if allocations else None
+        if credit:
+            from .completion_services import direct_returns_complete
+            if credit.pending_batches or not direct_returns_complete(credit):
+                return order.status
+            if credit.by_roots:
+                actual = line.actual_bar_count
+            accepted = credit.confirmed
         for inbound_line in line.material_inbound_lines.all():
             if (inbound_line.inbound.status != MaterialInboundStatus.CONFIRMED
                     or inbound_line.inbound.purchase_order_id != order.pk
@@ -199,12 +214,34 @@ def previous_group_lines(group):
             for line in membership.previous_group.lines.all()}
 
 
-def purchase_group_progress(group):
+def direct_receipt_progress(lines):
+    """按采购行批量取得已分配的直收净量和其中合格量，不再扣一次退货。"""
+    from apps.inventory.direct_receipt_totals import direct_allocations
+
+    ids = [line.pk for line in lines if getattr(line.purchase_order, "production_task_id", None)]
+    return {pk: (entry.received, entry.confirmed) for pk, entry in direct_allocations(ids).items()} if ids else {}
+
+
+def group_direct_allocations(group):
+    if not getattr(group, "has_direct_receipts", True):
+        return {}
+    from apps.inventory.direct_receipt_totals import direct_allocations
+    sources = [*group.lines.all(), *previous_group_lines(group).values()]
+    ids = [line.pk for source in sources for line in source.batch_lines.all()
+           if not line.purchase_order.archived_at and getattr(line.purchase_order, "production_task_id", None)
+           and line.purchase_order.status in {PurchaseOrderStatus.SUBMITTED, PurchaseOrderStatus.PURCHASING,
+                                              PurchaseOrderStatus.COMPLETED}]
+    return direct_allocations(ids, include_returns=True) if ids else {}
+
+
+def purchase_group_progress(group, *, allocations=None):
     lines = []
     external_supply_line_ids = []
     valid_statuses = {PurchaseOrderStatus.SUBMITTED, PurchaseOrderStatus.PURCHASING, PurchaseOrderStatus.COMPLETED}
     previous_lines = previous_group_lines(group)
-    root_ids = root_receipt_line_ids(line for source in [*group.lines.all(), *previous_lines.values()]
+    sources = [*group.lines.all(), *previous_lines.values()]
+    direct = group_direct_allocations(group) if allocations is None else allocations
+    root_ids = root_receipt_line_ids(line for source in sources
         if source.source_unit_text == 'KG' for line in source.batch_lines.all()
         if line.section_type_snapshot == 'PROFILE' and not line.material_inbound_lines.all())
     for source in group.lines.all():
@@ -276,6 +313,7 @@ def purchase_group_progress(group):
             is_active = order.status in {PurchaseOrderStatus.SUBMITTED, PurchaseOrderStatus.PURCHASING}
             batch_remaining = line.actual_purchase_quantity
             batch_remaining_bars = line.actual_bar_count if is_pipe else None
+            batch_accepted_roots = 0
             for inbound_line in receipts:
                 if inbound_line.inbound.status != MaterialInboundStatus.CONFIRMED:
                     if root_receipt and is_active:
@@ -288,6 +326,7 @@ def purchase_group_progress(group):
                     continue
                 if root_receipt:
                     quantity = decimal_value(inbound_line.calculation_snapshot.get('settlement_weight_kg'))
+                    batch_accepted_roots += inbound_line.accepted_bar_count
                 else:
                     quantity = inbound_line.accepted_weight_kg if is_weight else inbound_line.accepted_quantity
                 if is_weight and (quantity is None or not quantity.is_finite() or quantity < 0):
@@ -304,6 +343,21 @@ def purchase_group_progress(group):
                     if is_pipe and batch_remaining_bars is not None:
                         batch_remaining_bars = (None if inbound_line.accepted_bar_count is None
                                                 else batch_remaining_bars - inbound_line.accepted_bar_count)
+            if direct and line.pk in direct:
+                received_direct, accepted_direct = direct[line.pk].received, direct[line.pk].confirmed
+                if root_receipt:
+                    # 按已确认根数的累计差额折回本批公斤，避免多次分摊的尾差。
+                    roots = int(accepted_direct)
+                    accepted += (allocated_order_kg(line, batch_accepted_roots + roots)
+                                 - allocated_order_kg(line, batch_accepted_roots))
+                    if accepted_bars is not None:
+                        accepted_bars += roots
+                    if is_active:
+                        batch_remaining_bars -= int(received_direct)
+                else:
+                    accepted += accepted_direct
+                    if is_active:
+                        batch_remaining -= accepted_direct
             if is_active:
                 # 每批单独截零，避免某批超收入库抵消其他批尚未入库的数量。
                 if root_receipt:
@@ -372,14 +426,22 @@ def purchase_group_progress(group):
             "lines": lines, "external_supply_line_ids": external_supply_line_ids}
 
 
-def purchase_group_completion_summary(group, *, progress=None):
+def purchase_group_completion_summary(group, *, progress=None, allocations=None):
     if group.manual_completed_at:
         return {"can_complete": False, "blocked_reason": "采购需求已手动完成。"}
+    if allocations is None:
+        allocations = group_direct_allocations(group)
     if progress is None:
-        progress = purchase_group_progress(group)
+        progress = purchase_group_progress(group, allocations=allocations)
     if progress["status"] == "UNKNOWN":
         return {"can_complete": False, "blocked_reason": "采购需求来源或数量存在待核对项，请先核对。"}
-    has_inbound = False
+    has_inbound = bool(allocations)
+    if allocations:
+        from .completion_services import direct_returns_complete
+        if any(credit.pending_batches for credit in allocations.values()):
+            return {"can_complete": False, "blocked_reason": "仍有到货批次待品质确认，请先完成相应流程。"}
+        if not all(direct_returns_complete(credit) for credit in allocations.values()):
+            return {"can_complete": False, "blocked_reason": "请先核对并完成直收入库的退货明细。"}
     batch_items = [(batch, list(batch.lines.all())) for batch in group.batches.all()]
     for source in previous_group_lines(group).values():
         batch_items.extend((line.purchase_order, [line]) for line in source.batch_lines.all()

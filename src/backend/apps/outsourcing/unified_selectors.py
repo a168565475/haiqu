@@ -27,7 +27,7 @@ from .models import (
 )
 from .selectors import accessible_outsourcing_orders
 from .tube_selectors import saved_orders_for_permission
-from .tube_prices import planned_amount
+from .tube_prices import part_plan_figures, planned_amount
 from .warehouse_access import (
     DISPATCH_PERMISSION, RETURN_PERMISSION, RAW_RETURN_PERMISSION, REWORK_HANDOFF_PERMISSION, REWORK_RETURN_PERMISSION,
     warehouse_original_handoffs, warehouse_original_dispatch_orders,
@@ -392,7 +392,7 @@ def _original_quantities(rows, request, filters, regular):
 def _tube_rows(candidates, filters):
     """当页冻结摘要；查询次数不随单数变化，不读取当前BOM、报工或来源额度。"""
     if not candidates:
-        return {}
+        return {}, {}
     sources = {row["id"]: row["unified_source"] for row in candidates}
     access = {row['id']: row['unified_access'] for row in candidates}
     orders = TubeOutsourcingOrder.objects.filter(pk__in=sources).select_related(
@@ -427,10 +427,12 @@ def _tube_rows(candidates, filters):
         for line in [*lines, *materials]:
             snapshot = line.snapshot if isinstance(line.snapshot, dict) else {}
             factories[str(line.factory_id)] = snapshot.get("factory_name", "")
+        internal_parts = []
         if order.is_plan:
             factories.update(plan_factories[str(order.pk)])
             if filters.get('warehouse_stage') != 'all':
-                for part in order.source_snapshot.get('sewing_part_assignments', {}).get('internal', []):
+                internal_parts = order.source_snapshot.get('sewing_part_assignments', {}).get('internal', [])
+                for part in internal_parts:
                     factories[part['factory_id']] = part['factory_name']
             for material in order.source_snapshot.get('planned_materials', []):
                 factories[str(material['factory_id'])] = material.get('factory_name', '')
@@ -441,7 +443,7 @@ def _tube_rows(candidates, filters):
         row.update(
             is_plan=order.is_plan,
             part_flow=bool(order.source_snapshot.get('part_flow')),
-            fees_deferred=bool(order.source_snapshot.get('part_flow')),
+            fees_deferred=bool(order.source_snapshot.get('fees_deferred')),
             schedule_id=str(order.schedule_product.schedule_id) if order.schedule_product_id else "",
             schedule_number=order.schedule_product.schedule.schedule_number if order.schedule_product_id else "",
             production_task_number=order.product_line.production_task.task_number,
@@ -457,12 +459,14 @@ def _tube_rows(candidates, filters):
             row["factory_allocation_count"] = len(lines) + len(materials)
         if order.is_plan:
             summary = totals[str(order.pk)]['summary']
+            completed_label = '交付达标' if order.source_snapshot.get('screen_print_pieces') else '入库达标'
             row.update(plan_summary=summary,
                 dispatched_quantities=[{'quantity': summary['dispatched_quantity'], 'unit': unit}],
                 returned_quantities=[{'quantity': summary['received_quantity'], 'unit': unit}],
                 receipt_state='RECORDED' if Decimal(summary['received_quantity']) > 0 else 'NOT_RECEIVED',
-                status_display='入库达标' if order.status == 'COMPLETED' else row['status_display'])
+                status_display=completed_label if order.status == 'COMPLETED' else row['status_display'])
             if order.source_snapshot.get('part_flow'):
+                row.update(part_plan_figures(summary['quantity_totals'], row['planned_amount'], internal_parts))
                 if order.source_snapshot.get('sewing_part_assignments', {}).get('has_external') is False and order.status != 'CANCELLED':
                     row['status_display'] = '本厂车缝'
                 row['dispatched_quantities'] = ([{'quantity': value['dispatched_quantity'], 'unit': value['unit']}
@@ -504,10 +508,11 @@ def _tube_rows(candidates, filters):
                 if factory_id:
                     row["factory_returned_quantity"] = str(received)
         rows[row["row_key"]] = row
-    return rows
+    return rows, totals
 
 
 def _grouped_tube_rows(request, candidates, filters):
+    from .plan_selectors import sewing_dispatch_progress
     from .sewing_groups import sewing_product_summary, visible_group_plans
     if not candidates:
         return {}
@@ -516,7 +521,8 @@ def _grouped_tube_rows(request, candidates, filters):
         Q(sewing_group__isnull=False) | Exists(TubeOutsourcingOrder.objects.filter(sewing_group_id=OuterRef('pk'))))
     groups = {root or pk: by_id[pk] for pk, root in selected.values_list('pk', 'sewing_group_id')}
     if not groups:
-        return _tube_rows(candidates, filters)
+        rows, _ = _tube_rows(candidates, filters)
+        return rows
     visible = visible_group_plans(request)
     printing_groups = [pk for pk, row in groups.items() if row['unified_access'] == 'CUT_PIECE_PRINTING']
     if printing_groups:
@@ -530,10 +536,13 @@ def _grouped_tube_rows(request, candidates, filters):
         root_id = member.sewing_group_id or member.pk
         grouped[root_id].append(member)
         by_id[member.pk] = dict(groups[root_id], id=member.pk)
-    rows = _tube_rows(list(by_id.values()), filters)
+    rows, plans = _tube_rows(list(by_id.values()), filters)
     for root_id, products in grouped.items():
         representative = rows[f"TUBE:{groups[root_id]['id']}"]
         items = [rows[f'TUBE:{product.pk}'] for product in products]
+        # 合单计算期间，每款的原始摘要保持独立。
+        representative = representative.copy()
+        rows[representative['row_key']] = representative
         product_summaries = []
         for product, item in zip(products, items):
             quantities = item['plan_summary']['quantity_totals']
@@ -553,7 +562,14 @@ def _grouped_tube_rows(request, candidates, filters):
         amounts = [row['planned_amount'] for row in items]
         representative['planned_amount'] = str(sum(Decimal(amount) for amount in amounts)) if all(
             amount is not None for amount in amounts) else None
-        for field in ['dispatched_quantities', 'returned_quantities']:
+        fields = ['dispatched_quantities', 'returned_quantities']
+        if representative['part_flow']:
+            fields.append('bom_quantities')
+            representative['dispatch_required'] = any(row['dispatch_required'] for row in items)
+            representative['fees_deferred'] = any(row['fees_deferred'] and row['planned_amount'] is None for row in items)
+            if representative['dispatch_required'] and representative['status_display'] == '本厂车缝':
+                representative['status_display'] = next(row['status_display'] for row in items if row['dispatch_required'])
+        for field in fields:
             quantities = defaultdict(Decimal)
             for row in items:
                 for value in row[field]:
@@ -578,10 +594,16 @@ def _grouped_tube_rows(request, candidates, filters):
         covered = sum(Decimal(summary['bom_quantity']) * Decimal(str(summary['receipt_progress'])) for summary in summaries
                       if summary['receipt_progress'] is not None)
         inputs = [{'unit': value['unit'], 'dispatched_quantity': value['quantity']} for value in representative['dispatched_quantities']]
-        dispatched = Decimal(amount.get('dispatched_quantity', 0))
+        if products[0].source_snapshot.get('sewing_inputs'):
+            dispatch_progress = sewing_dispatch_progress(plans[str(p.pk)]['sewing_dispatch_basis'] for p in products)
+            # 入库按外厂部位数加权，裁片用量和本厂部位均不参与。
+            target = sum(Decimal(summary['bom_quantity']) for summary in summaries)
+        else:
+            dispatched = Decimal(amount.get('dispatched_quantity', 0))
+            dispatch_progress = float(dispatched * 100 / target) if target and all(
+                summary['dispatch_progress'] is not None for summary in summaries) else None
         representative['plan_summary'] = {'quantity_totals': totals, 'input_totals': inputs,
-            'dispatch_progress': float(dispatched * 100 / target) if target and all(
-                summary['dispatch_progress'] is not None for summary in summaries) else None,
+            'dispatch_progress': dispatch_progress,
             'receipt_progress': float(covered / target) if target else None,
             'dispatched_quantity': inputs[0]['dispatched_quantity'] if len(inputs) == 1 else None,
             **{key: amount.get(key) for key in ('bom_quantity', 'planned_quantity', 'received_quantity')},

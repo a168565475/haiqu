@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 from django.conf import settings
-from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models import Exists, Min, OuterRef, Q, Subquery
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
@@ -32,7 +32,7 @@ from ..selectors import (
 )
 from ..services import create_schedule, create_schedule_batch, source_revision, update_schedule, void_schedule
 from .serializers import (
-    ScheduleBatchCreateSerializer, ScheduleCreateSerializer, ScheduleItemReadSerializer, SchedulePlanCategoriesSerializer, ScheduleReadSerializer,
+    PlanPageQuerySerializer, ScheduleBatchCreateSerializer, ScheduleCreateSerializer, ScheduleItemReadSerializer, SchedulePlanCategoriesSerializer, ScheduleReadSerializer,
     ScheduleUpdateSerializer, ScheduleVoidSerializer,
 )
 from .detail_serializers import ScheduleDetailSummaryResponseSerializer
@@ -519,19 +519,14 @@ class ProductionScheduleItemViewSet(mixins.ListModelMixin, viewsets.GenericViewS
     def categories(self, request):
         return Response(SchedulePlanCategoriesSerializer({"data": schedule_plan_categories(request)}).data)
 
+    @extend_schema(parameters=[PlanPageQuerySerializer])
     def list(self, request):
         category = request.query_params.get("category", "").strip().upper()
         if category not in PlanCategory.values:
             raise ValidationError({"category": "category 必须为 METAL、CUTTING、SEWING 或 ASSEMBLY。"})
         queryset = schedule_items_for_category(request, category)
-        keyword = request.query_params.get("search", "").strip()
-        if keyword:
-            queryset = queryset.filter(
-                Q(schedule__schedule_number__icontains=keyword)
-                | Q(schedule__production_task__task_number__icontains=keyword)
-                | Q(product_snapshot__product_name__icontains=keyword)
-                | Q(product_snapshot__item_number__icontains=keyword)
-            )
+        query = PlanPageQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
         customer_id = _uuid(request.query_params.get("customer_id", "").strip(), "customer_id")
         if customer_id:
             queryset = queryset.filter(schedule__production_task__customer_account_id=customer_id)
@@ -541,6 +536,20 @@ class ProductionScheduleItemViewSet(mixins.ListModelMixin, viewsets.GenericViewS
         schedule_product_id = _uuid(request.query_params.get("schedule_product_id", "").strip(), "schedule_product_id")
         if schedule_product_id:
             queryset = queryset.filter(pk=schedule_product_id)
+        visible_members = queryset
+        keyword = request.query_params.get("search", "").strip()
+        if keyword:
+            queryset = queryset.filter(
+                Q(schedule__schedule_number__icontains=keyword)
+                | Q(schedule__production_task__task_number__icontains=keyword)
+                | Q(product_snapshot__product_name__icontains=keyword)
+                | Q(product_snapshot__item_number__icontains=keyword)
+                | Q(product_snapshot__product_number__icontains=keyword)
+                | Q(product_snapshot__color_name__icontains=keyword)
+                | Q(product_snapshot__color_code__icontains=keyword)
+                | (~Q(product_snapshot__has_key="product_name") & Q(product_line__product_name_snapshot__icontains=keyword))
+                | (~Q(product_snapshot__has_key="color_name") & Q(product_line__color_name_snapshot__icontains=keyword))
+            )
         date_from = _date(request.query_params.get("date_from", "").strip(), "date_from")
         date_to = _date(request.query_params.get("date_to", "").strip(), "date_to")
         if date_from and date_to and date_from > date_to:
@@ -550,7 +559,18 @@ class ProductionScheduleItemViewSet(mixins.ListModelMixin, viewsets.GenericViewS
             queryset = queryset.filter(**{f"{field}__gte": date_from})
         if date_to:
             queryset = queryset.filter(**{f"{field}__lte": date_to})
-        queryset = queryset.order_by(field, "schedule__schedule_number", "line_number", "id")
-        page = self.paginate_queryset(queryset)
+        if query.validated_data["page_by"] == "task":
+            task_id = "schedule__production_task_id"
+            tasks = queryset.values(task_id).annotate(first_date=Min(field)).order_by(
+                "first_date", "schedule__production_task__task_number", task_id,
+            )
+            members = {task[task_id]: [] for task in self.paginate_queryset(tasks)}
+            for product in visible_members.filter(schedule__production_task_id__in=members).order_by(
+                "schedule__schedule_number", "line_number", "id",
+            ):
+                members[product.schedule.production_task_id].append(product)
+            page = [product for products in members.values() for product in products]
+        else:
+            page = self.paginate_queryset(queryset.order_by(field, "schedule__schedule_number", "line_number", "id"))
         serializer = ScheduleItemReadSerializer(page, many=True, context={"category": category})
         return self.get_paginated_response(serializer.data)

@@ -41,6 +41,8 @@ const scheme = {
     production_description: '按定位线精准下料', unit_name: '件',
     previous_price: '2.0000', revised_price: '2.2000', declared_price: '2.2000',
     required_quantity: '10.0000', completed_quantity: '3.0000',
+    source_products: [{ color: '红色', material: '铁', quantity: 1000, unit: '张' },
+      { color: '蓝色', material: '铁', quantity: 1000, unit: '张' }],
     completed_amount: '5.5000', estimated_amount: '22.0000',
     status: 'ACTIVE', note: '首件确认后批量制作',
   }],
@@ -109,9 +111,11 @@ describe('工价详情弹窗', () => {
     expect(source).not.toContain('height="100%"')
     expect(source).not.toContain('prop="operation_number"')
     expect(source).not.toContain('prop="line_number"')
-    expect(source).toContain('prop="display_name" label="名称 / 部位" min-width="150"')
+    expect(source).toContain('prop="display_name" label="名称 / 部位" min-width="215"')
     expect(source).toContain('prop="operation_name" label="申报工序" min-width="100"')
-    expect(source).toContain('prop="production_description" label="制作工序描述" min-width="170"')
+    expect(source).toContain('label="颜色" min-width="136"')
+    expect(source).toContain('prop="order_quantity" label="订单量" min-width="110"')
+    expect(source).toContain('prop="production_description" label="制作工序描述" min-width="154"')
     expect(source).toContain('prop="note" label="备注" min-width="120"')
     expect(source).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\);/)
     expect(source).not.toMatch(/grid-template-columns:\s*minmax\(0, 1fr\) \d+px;/)
@@ -152,7 +156,7 @@ describe('工价详情弹窗', () => {
       .map(cell => cell.textContent?.trim())
       .filter(Boolean)
     expect(headers).toEqual([
-      '名称 / 部位', '申报工序', '制作工序描述', '申报工价',
+      '名称 / 部位', '颜色', '订单量', '申报工序', '制作工序描述', '申报工价',
       '需完成次数', '已完成次数', '已完成金额', '金额总计', '状态',
       '以往工价', '修改工价', '备注',
     ])
@@ -161,7 +165,8 @@ describe('工价详情弹窗', () => {
     expect(nameCell?.classList.contains('el-tooltip')).toBe(false)
     const rowCells = Array.from(dialog?.querySelectorAll('.el-table__body tbody tr:first-child td') || [])
       .map(cell => cell.textContent?.trim())
-    expect(rowCells.slice(4, 8)).toEqual(['10', '3', '¥5.5', '¥22'])
+    expect(rowCells.slice(1, 3)).toEqual(['红色 +1', '2,000 张'])
+    expect(rowCells.slice(6, 10)).toEqual(['10', '3', '¥5.5', '¥22'])
     expect(dialog?.textContent).toContain('¥2.2')
     expect(dialog?.textContent).not.toContain('¥2.2000')
 
@@ -233,9 +238,9 @@ describe('工价详情弹窗', () => {
     await flushPromises()
 
     const rows = document.body.querySelectorAll('.wage-detail-dialog__table .el-table__body tbody tr')
-    expect(Array.from(rows[0]!.querySelectorAll('td')).slice(5, 8).map(cell => cell.textContent?.trim()))
+    expect(Array.from(rows[0]!.querySelectorAll('td')).slice(7, 10).map(cell => cell.textContent?.trim()))
       .toEqual(['—', '—', '—'])
-    expect(Array.from(rows[1]!.querySelectorAll('td')).slice(5, 8).map(cell => cell.textContent?.trim()))
+    expect(Array.from(rows[1]!.querySelectorAll('td')).slice(7, 10).map(cell => cell.textContent?.trim()))
       .toEqual(['0', '¥0', '¥0'])
 
     wrapper.unmount()

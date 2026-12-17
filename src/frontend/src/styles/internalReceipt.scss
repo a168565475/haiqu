@@ -67,6 +67,16 @@
   .receipt-detail-progress { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .receipt-detail-grid label { display:flex; flex-direction:column; gap:8px; color:var(--erp-color-text-muted); }
   .receipt-detail-grid strong { color:var(--erp-color-text-primary); font-weight:500; font-size:13px; }
+  .workshop-receipt-info {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 32px;
+    padding-block: 12px;
+    label { flex-direction: row; align-items: center; max-width: 100%; white-space: nowrap; }
+    strong { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    .receipt-placement { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 12px 24px; }
+    .el-select { width: 220px; min-width: 0; }
+  }
   h3 { font-size:14px; margin:20px 0 12px; }
   .receipt-detail-remark { margin-top:20px; white-space:pre-wrap; }
   .el-button { height:32px; border-radius:5px; }

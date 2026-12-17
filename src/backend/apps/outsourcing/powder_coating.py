@@ -17,6 +17,7 @@ from apps.material_issues.p4_access import scoped_records
 from apps.material_issues.processing_selectors import processing_lines
 from apps.workshop_config.models import OutsourcingCode
 
+from .movement_groups import grouped_movements, movement_source
 from .legacy_raw_returns import raw_returns_by_dispatch
 from .models import (
     OutsourcingDispatchLine, OutsourcingFactoryAllocation, OutsourcingOrder, OutsourcingReturnLine,
@@ -59,7 +60,7 @@ def _tube_movements(orders, direction):
             Q(order__plan_id__in=plans.values("pk")) | Q(order_id__in=independent.values("pk")),
             order__is_plan=False, order__craft__outsourcing_code=POWDER, order__source_kind__in=TUBE_SOURCES,
             order__status__in=("PROCESSING", "COMPLETED"), order__actions__kind="DISPATCH",
-        ).select_related("order__plan__sewing_group", "order__product_line__production_task", "factory").annotate(
+        ).select_related("order__plan__sewing_group", "order__plan__product_line", "order__product_line__production_task", "factory").annotate(
             business_date=F("order__actions__actual_dispatch_date"), dispatched_at=F("order__actions__created_at"),
         )
         for line in lines:
@@ -70,6 +71,8 @@ def _tube_movements(orders, direction):
                             quantity=line.quantity, unit=line.snapshot.get("unit") or "支",
                             factory_name=line.snapshot.get("factory_name") or line.factory.name, part=line.snapshot,
                             responsibility=(batch.plan_id or batch.pk, line.factory_id, line.component_identity))
+            if batch.plan_id:
+                row.update(movement_source(batch.plan, batch, line.factory_id, line.snapshot, "TUBE"))
             row["created_at"] = line.dispatched_at
             if line.expected_return_date:
                 row["_deadline"] = line.expected_return_date
@@ -92,6 +95,8 @@ def _tube_movements(orders, direction):
                             quantity=line.received_quantity, unit=part.get("unit") or "支",
                             factory_name=ordered.snapshot.get("factory_name") or ordered.factory.name, part=part,
                             responsibility=(receipt.order_id, ordered.factory_id, ordered.component_identity))
+            if receipt.order.is_plan:
+                row.update(movement_source(receipt.order, receipt, ordered.factory_id, part, "TUBE"))
             if ordered.expected_return_date:
                 row["_deadline"] = ordered.expected_return_date
             yield row
@@ -316,12 +321,13 @@ def _powder_movements(sources, direction, *, net_of_raw_returns=False):
         yield from _legacy_receipts(regular_orders, handoffs)
 
 
-def powder_coating_rows(request, task_number, direction, *, regular, metal, follow_up, owner, order_id=None):
+def powder_coating_rows(request, task_number, direction, *, regular, metal, follow_up, owner, order_id=None, by_task=False):
     sources = _powder_sources(request, task_number, regular=regular, metal=metal)
     factory = owner.casefold()
     rows = [
         row for row in _powder_movements(sources, direction)
-        if (order_id is None or row["order_id"] == order_id) and factory in row["factory_name"].casefold()
+        if (order_id is None or row["order_id"] == order_id or (by_task and row.get("_root") == order_id))
+        and factory in row["factory_name"].casefold()
     ]
     order_ids = {row["order_id"] for row in rows if row["_open"]}
     current = {}
@@ -341,6 +347,8 @@ def powder_coating_rows(request, task_number, direction, *, regular, metal, foll
         if reminder_matches(reminder, follow_up, ""):
             row["reminder"] = reminder
             matches.append(row)
+    if by_task:
+        matches = grouped_movements(matches, direction, powder=True)
     matches.sort(key=lambda row: (row["business_date"], row["created_at"], row["id"]), reverse=True)
     if follow_up == "FOLLOW_UP":
         matches.sort(key=lambda row: reminder_order(row["reminder"]))

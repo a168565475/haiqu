@@ -50,15 +50,16 @@ watch(() => route.params.outboundId, () => { void load() }, { immediate: true })
         <h2>出库明细</h2>
         <div class="table-wrap" tabindex="0" aria-label="出库明细表格">
           <table class="detail-table">
-            <colgroup><col style="width:154px" /><col style="width:136px" /><col style="width:128px" /><col style="width:100px" /><col style="width:80px" /><col style="width:140px" /><col style="width:94px" /><col style="width:110px" /><col style="width:110px" /><col style="width:110px" /><col style="width:180px" /><col style="width:114px" /><col style="width:128px" /></colgroup>
-            <thead><tr><th scope="col">生产任务单号</th><th scope="col">产品编码</th><th scope="col">产品名称</th><th scope="col">货号</th><th scope="col">材质</th><th scope="col">规格</th><th scope="col">颜色</th><th scope="col" class="numeric">订单数量</th><th scope="col" class="numeric">入库数量</th><th scope="col" class="numeric">出库数量</th><th scope="col">仓库 / 库位</th><th scope="col" class="numeric">每箱数量</th><th scope="col" class="numeric">箱数 / 尾数</th></tr></thead>
+            <colgroup><col style="width:154px" /><col style="width:136px" /><col style="width:128px" /><col style="width:100px" /><col style="width:80px" /><col style="width:140px" /><col style="width:94px" /><col style="width:110px" /><col style="width:110px" /><col style="width:110px" /><col style="width:235px" /><col style="width:160px" /><col style="width:114px" /><col style="width:128px" /></colgroup>
+            <thead><tr><th scope="col">生产任务单号</th><th scope="col">产品编码</th><th scope="col">产品名称</th><th scope="col">货号</th><th scope="col">材质</th><th scope="col">规格</th><th scope="col">颜色</th><th scope="col" class="numeric">订单数量</th><th scope="col" class="numeric">入库数量</th><th scope="col" class="numeric">出库数量</th><th scope="col">仓库 / 库区 / 库位</th><th scope="col">来源入库批次</th><th scope="col" class="numeric">每箱数量</th><th scope="col" class="numeric">箱数 / 尾数</th></tr></thead>
             <tbody>
               <tr v-for="line in detail.lines" :key="line.id">
                 <td>{{ line.task_number_snapshot || '—' }}</td><td>{{ line.product_code_snapshot || '—' }}</td><td>{{ line.product_name_snapshot || '—' }}</td><td>{{ line.item_number_snapshot || '—' }}</td><td>{{ line.material_snapshot || '—' }}</td><td>{{ line.specification_snapshot || '—' }}</td><td>{{ line.actual_color || '—' }}</td>
                 <td class="numeric">{{ quantity(line.order_quantity, line.unit_name) }}</td><td class="numeric">{{ quantity(line.received_quantity, line.unit_name) }}</td><td class="numeric">{{ quantity(line.outbound_quantity, line.unit_name) }}</td>
-                <td>{{ line.warehouse_name || '—' }} / {{ line.location_number || '—' }}</td><td class="numeric">{{ compactDecimal(line.quantity_per_box) }}</td><td class="numeric">{{ line.box_count }} / {{ compactDecimal(line.tail_quantity) }}</td>
+                <td :title="[line.warehouse_name, line.zone_name, line.location_number].filter(Boolean).join(' / ')">{{ line.warehouse_name || '—' }} / {{ line.zone_name ? line.zone_name + ' / ' : '' }}{{ line.location_number || '—' }}</td>
+                <td :title="line.receipt_number">{{ line.receipt_number || '—' }}</td><td class="numeric">{{ compactDecimal(line.quantity_per_box) }}</td><td class="numeric">{{ line.box_count }} / {{ compactDecimal(line.tail_quantity) }}</td>
               </tr>
-              <tr v-if="!detail.lines.length"><td colspan="13" class="empty-record">暂无出库明细</td></tr>
+              <tr v-if="!detail.lines.length"><td colspan="14" class="empty-record">暂无出库明细</td></tr>
             </tbody>
           </table>
         </div>
@@ -91,7 +92,7 @@ watch(() => route.params.outboundId, () => { void load() }, { immediate: true })
 .images-card { margin-top: 14px; }
 h2 { margin: 0 0 14px; font-size: 15px; font-weight: 600; line-height: 24px; }
 .table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--erp-table-grid); border-radius: var(--erp-radius-control); background: var(--erp-table-body-fill); }
-.detail-table { width: 100%; min-width: 1584px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.detail-table { width: 100%; min-width: 1799px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
 .detail-table th, .detail-table td { box-sizing: border-box; padding: 0 16px; text-align: left; border-right: 1px solid var(--erp-table-grid); border-bottom: 1px solid var(--erp-table-grid); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .detail-table th:last-child, .detail-table td:last-child { border-right: 0; }
 .detail-table thead tr, .detail-table th { height: 44px; }

@@ -40,6 +40,20 @@ def create_reservation(*, schedule_product, bom_line, craft, factory, employee, 
     return order
 
 
+def create_metal_reservation(fixture, quantity, *, status='PENDING_DISPATCH'):
+    factory = OutsourcingFactory.objects.create(
+        factory_number=f'TUBE-{uuid.uuid4().hex.upper()}', name='管材测试加工厂', processing_type='喷塑',
+        created_by_employee=fixture.employee, updated_by_employee=fixture.employee)
+    order = create_reservation(
+        schedule_product=fixture.schedule_product, bom_line=fixture.metal_bom_line, craft=fixture.craft,
+        factory=factory, employee=fixture.employee, source_kind='METAL', zone=None, identity={},
+        quantity=quantity, stock_quantity=quantity)
+    if status != order.status:
+        order.status = status
+        order.save(update_fields=['status'])
+    return order
+
+
 @override_settings(PUBLIC_STOCK_ISSUES_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=False)
 class TubeReservationStockTests(PublicIssueFixture, TestCase):
     def setUp(self):

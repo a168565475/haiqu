@@ -15,7 +15,7 @@ from rest_framework.exceptions import ValidationError
 from apps.boms.models import Bom, BomLine, BomSection
 from apps.boms.material_flow_calculations import pipe_plan
 from apps.core.api.concurrency import etag_for_instance
-from apps.inventory.models import PublicStockBalance, PublicStockMovement, Warehouse, WarehouseZone
+from apps.inventory.models import PublicStockMovement, Warehouse, WarehouseZone
 from apps.inventory.public_stock_identity import build_pipe_stock_identity, build_semi_finished_identity
 from apps.inventory.public_stock_services import credit_public_stock
 from apps.inventory.tests.test_pipe_stock_foundation import PipeFixture
@@ -32,6 +32,7 @@ from ..models import MaterialIssue, MaterialIssueBatchAllocation, MaterialIssueP
 from ..public_issue_services import public_issue_quantity_context, public_line_quantities, public_pipe_requirement_rows
 from ..public_semi_requirements import build_public_semi_specs
 from ..services import confirm_issue, create_issue, preview_issue, return_issue, submit_issue
+from .factories import ensure_stock_test_references
 
 
 class PublicIssueFixture(PipeFixture):
@@ -128,6 +129,33 @@ class PublicIssueFixture(PipeFixture):
 
 @override_settings(PUBLIC_STOCK_ISSUES_ENABLED=True)
 class PublicIssueServiceTests(PublicIssueFixture, TestCase):
+    def test_metal_input_uses_frozen_allocation_and_rejects_another_issue_movement(self):
+        from apps.material_issues.processing_selectors import frozen_source
+        line = self.confirm(self.submit(self.create("12"))).lines.get()
+        snapshot = frozen_source(line)
+        self.assertEqual(snapshot["stock_mode"], "PUBLIC_V2")
+        self.assertEqual((snapshot["issued_pieces"], snapshot["bar_count"], Decimal(snapshot["meters"])),
+                         (12, 2, Decimal("6.10")))
+        self.assertEqual(snapshot["batches"], [])
+        self.assertEqual(len(snapshot["public_stock_allocations"]), 1)
+        self.assertFalse(line.batch_allocations.exists())
+        self.credit(self.pipe_identity, self.zone, 1)
+        self.assertEqual(frozen_source(line), snapshot)
+        row = line.public_stock_allocations.get()
+        row.movement.source_id = uuid.uuid4()
+        row.movement.save(update_fields=["source_id"])
+        with self.assertRaises(ValidationError):
+            frozen_source(line)
+
+    def test_metal_input_rejects_mismatched_allocation_identity(self):
+        from apps.material_issues.processing_selectors import frozen_source
+        line = self.confirm(self.submit(self.create("12"))).lines.get()
+        row = line.public_stock_allocations.get()
+        row.snapshot = {**row.snapshot, "identity_key": "0" * 64}
+        row.save(update_fields=["snapshot"])
+        with self.assertRaises(ValidationError):
+            frozen_source(line)
+
     def test_pipe_candidates_use_current_confirmed_bom_allowance_without_writing_requirement(self):
         self.requirement.internal_issued_quantity = 12
         self.requirement.outsourcing_issued_quantity = 6
@@ -337,7 +365,9 @@ class PublicIssueServiceTests(PublicIssueFixture, TestCase):
 
 @override_settings(PUBLIC_STOCK_ISSUES_ENABLED=True)
 class PublicIssueConcurrencyTests(PublicIssueFixture, TransactionTestCase):
-    serialized_rollback = True
+    def setUp(self):
+        ensure_stock_test_references()
+        super().setUp()
 
     def together(self, calls):
         barrier, results = threading.Barrier(len(calls)), []

@@ -179,6 +179,61 @@ describe('手机工价方案', () => {
     expect(wrapper.get('.wage-price').text()).toContain('元/套')
   })
 
+  it('共用裁片与不同颜色专用裁片混选，按涉及的订单产品各计一次', async () => {
+    const piece = form.bom_options![0]!
+    api.fetchWageForm.mockResolvedValueOnce({
+      ...form, plan_category: 'CUTTING', requires_product_name: true,
+      operations: [{ ...form.operations[0], product_name: '整套方案' }],
+      target: { ...target, product_color: '藏青、深灰、黑色' },
+      task_member_ids: ['navy', 'gray', 'other'], order_quantity: '5100',
+      bom_options: [
+        { ...piece, id: 'seat', name: '布面', task_quantities: { navy: 1800, gray: 3200 } },
+        { ...piece, id: 'lining', name: '藏青内衬', task_quantities: { navy: 1800 } },
+        { ...piece, id: 'foam', name: '深灰珍珠棉', task_quantities: { gray: 3200 } },
+      ],
+    })
+    await openPage()
+    await openForm()
+    expect(wrapper.get('.wage-summary').text()).toContain('藏青、深灰、黑色')
+    await choiceTrigger('裁片').trigger('click')
+    const [seat, lining, foam] = picker('裁片').findAll('.wage-picker-option')
+    await lining!.trigger('click')
+    expect(wrapper.get('.wage-quantity').text()).toBe('需做 1800 套')
+    await seat!.trigger('click')
+    expect(wrapper.get('.wage-quantity').text()).toBe('需做 5000 套')
+    await foam!.trigger('click')
+    await seat!.trigger('click')
+    expect(wrapper.get('.wage-quantity').text()).toBe('需做 5000 套')
+  })
+
+  it('同名裁片合成一个勾选项，按两色总量显示并提交所有来源', async () => {
+    const choice = { label: '扶手杯圈网-网布（藏青、深灰）', ids: ['navy-net', 'gray-net'] }
+    const piece = { ...form.bom_options![0]!, cutting_choice: choice }
+    api.fetchWageForm.mockResolvedValueOnce({
+      ...form, plan_category: 'CUTTING', requires_product_name: true,
+      operations: [{ ...form.operations[0], product_name: '整套方案' }],
+      task_member_ids: ['navy', 'gray'], order_quantity: '5000',
+      bom_options: [
+        { ...piece, id: 'navy-net', identity: 'navy-piece', name: '扶手杯圈网-大', task_quantities: { navy: 1800 } },
+        { ...piece, id: 'gray-net', identity: 'gray-piece', name: '扶手杯圈网-小', task_quantities: { gray: 3200 } },
+      ],
+    })
+    await openPage()
+    await openForm()
+    await choiceTrigger('裁片').trigger('click')
+    const items = picker('裁片').findAll('.wage-picker-option')
+    expect(items.map(item => item.text())).toEqual([choice.label])
+    await items[0]!.trigger('click')
+    await picker('裁片').get('.wage-picker-done').trigger('click')
+    expect(wrapper.get('.wage-quantity').text()).toBe('需做 5000 套')
+    await wrapper.get('.wage-price input').setValue('0.5')
+    await wrapper.get('footer button').trigger('click')
+    await flushPromises()
+    expect(api.saveWageScheme).toHaveBeenCalledWith(expect.objectContaining({
+      task_scope: true, lines: [expect.objectContaining({ bom_line_ids: choice.ids })],
+    }), null)
+  })
+
   it('从报工跳转时打开对应工艺的工价表单', async () => {
     api.fetchWageTargets.mockResolvedValueOnce({ data: [{ ...target, craft_id: 'other-craft' }, target] })
     await openPage({ task_number: 'HT001', schedule_product_id: 'plan', craft_id: 'craft' })

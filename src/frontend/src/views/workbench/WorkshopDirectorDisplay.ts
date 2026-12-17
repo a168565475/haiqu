@@ -6,5 +6,6 @@ export const stageLabel: Record<DirectorJob['stage'], string> = { working: '在�
 export const shortDate = (date: string) => date.slice(5, 10).replace('-', '/')
 const numberFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 8 })
 export const amount = (n: string | null, unit = '') => n === null ? '—' : (numberFormat.format(Number(n)) + (unit ? ' ' + unit : ''))
+export const orderAmounts = (job: DirectorJob) => job.order_quantities.map(row => amount(row.quantity, row.unit)).join('、')
 export const countdown = (days: number) => days < 0 ? '已超 ' + Math.abs(days) + ' 天' : days === 0 ? '今天到期' : '还剩 ' + days + ' 天'
 export const dueTone = (days: number) => days < 0 ? 'late' : days === 0 ? 'today' : 'clear'

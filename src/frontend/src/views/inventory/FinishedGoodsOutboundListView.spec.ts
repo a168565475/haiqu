@@ -23,6 +23,37 @@ beforeEach(() => {
 })
 afterEach(() => wrapper?.unmount())
 
+it('同一任务多色只列一张出货单，同款跨库位按原款计订单量，分批计入库和出库', async () => {
+  const data = fixture()
+  const lines = data.items[0]!.lines
+  Object.assign(lines[0]!, { production_task_product_id: 'p1', receipt_id: 'r1', location_number: 'A1' })
+  Object.assign(lines[1]!, { task_number_snapshot: 'HT-001', unit_name: '箱', production_task_product_id: 'p2',
+    receipt_number: 'CPRK-002', receipt_id: 'r2', location_number: 'A2' })
+  lines.push({ ...lines[0]!, id: 'line-3', ...{ receipt_id: 'r3', receipt_number: 'CPRK-003', location_number: 'A3' },
+    received_quantity: 100, outbound_quantity: 60 })
+  api.list.mockResolvedValue(data)
+  wrapper = mount(FinishedGoodsOutboundListView, { global: { plugins: [ElementPlus] } })
+  await flushPromises()
+  expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+  const cells = wrapper.get('tbody tr').findAll('td').map(cell => cell.text())
+  expect(cells[7]).toContain('+1')
+  expect(cells.slice(8, 13)).toEqual(['CPRK-001、CPRK-002、CPRK-003', '3,500', '1,500', '560', '箱'])
+  expect(cells[14]).toBe('A1、A2、A3')
+  expect(cells.filter(value => value === '12.5')).toHaveLength(1)
+  const colors = wrapper.getComponent({ name: 'ReceiptBatchColors' })
+  expect(colors.props('products')).toMatchObject([{ color: '红', quantity: '360 箱' }, { color: '蓝', quantity: '200 箱' }])
+})
+
+it('同一任务的不同单位各算各的，不把箱和个相加', async () => {
+  const data = fixture()
+  data.items[0]!.lines[1]!.task_number_snapshot = 'HT-001'
+  api.list.mockResolvedValue(data)
+  wrapper = mount(FinishedGoodsOutboundListView, { global: { plugins: [ElementPlus] } })
+  await flushPromises()
+  expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+  expect(wrapper.findAll('tbody td')[11]!.text()).toBe('300 箱、200 个')
+})
+
 it('同单不同产品逐行保留各自数量、单位和仓库，整单费用及分页不重复', async () => {
   wrapper = mount(FinishedGoodsOutboundListView, { global: { plugins: [ElementPlus] } })
   await flushPromises()

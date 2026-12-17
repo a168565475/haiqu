@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -351,6 +352,58 @@ class MobilePlanApiTests(APITestCase):
         self.schedule.voided_by_employee = self.employee
         self.schedule.save()
         self.assertEqual(self.client.get(self.detail_url(), self.detail_params()).status_code, 404)
+
+    def test_desktop_and_mobile_page_by_task_and_return_all_matching_task_members(self):
+        _, second = self.add_product(self.task, self.schedule, 2)
+        second.product_snapshot = {**second.product_snapshot, "product_name": "折叠凳", "color_name": "藏青"}
+        second.save(update_fields=["product_snapshot"])
+        other_task, _, _, _ = self.add_task()
+        for url, category, member_id in (
+            (self.url, "plan_category", "schedule_product_id"),
+            ("/api/v1/production-schedule-items/", "category", "id"),
+        ):
+            with self.subTest(url=url):
+                filters = {category: "METAL", "page_by": "task", "page_size": 1}
+                for term in ("藏青", "折叠凳", self.task.task_number):
+                    response = self.client.get(url, {**filters, "search": term})
+                    self.assertEqual(response.status_code, 200, response.data)
+                    self.assertEqual(response.data["meta"]["total"], 1)
+                    self.assertEqual([row[member_id] for row in response.data["data"]],
+                                     [str(self.schedule_product.pk), str(second.pk)])
+                pages = [self.client.get(url, {**filters, "page": n}).data for n in (1, 2)]
+                self.assertEqual([page["meta"]["total"] for page in pages], [2, 2])
+                self.assertCountEqual([{r["production_task_id"] for r in page["data"]} for page in pages],
+                                      [{str(self.task.pk)}, {str(other_task.pk)}])
+                self.assertEqual(self.client.get(url, {category: "METAL"}).data["meta"]["total"], 3)
+                self.assertEqual(self.client.get(url, {category: "METAL", "page_by": "invalid"}).status_code, 400)
+
+        second.metal_return_date = self.schedule_product.metal_return_date + timedelta(days=2)
+        second.save(update_fields=["metal_return_date"])
+        desktop = "/api/v1/production-schedule-items/"
+        query = {"page_by": "task", "category": "METAL", "search": self.task.task_number}
+        matching_date = self.client.get(desktop, {**query, "date_from": second.metal_return_date}).data
+        self.assertEqual([row["id"] for row in matching_date["data"]], [str(self.schedule_product.pk), str(second.pk)])
+        exact_plan = self.client.get(desktop, {**query, "schedule_product_id": second.pk}).data
+        self.assertEqual([row["id"] for row in exact_plan["data"]], [str(second.pk)])
+
+    def test_task_group_never_returns_or_matches_a_hidden_member(self):
+        _, second = self.add_product(self.task, self.schedule, 2)
+        second.product_snapshot = {**second.product_snapshot, "color_name": "仓蓝"}
+        second.save(update_fields=["product_snapshot"])
+        _, craft = self.add_workshop()
+        second.crafts.update(craft=craft, craft_name_snapshot=craft.name, plan_category="ASSEMBLY")
+        client, _ = self.scoped_client({REPORT_VIEW: [self.workshop],
+                                        "production_scheduling.view_productionschedule": [self.workshop]})
+        for url, params, member_id in (
+            (self.url, {}, "schedule_product_id"),
+            ("/api/v1/production-schedule-items/", {"category": "METAL"}, "id"),
+        ):
+            with self.subTest(url=url):
+                filters = {**params, "page_by": "task"}
+                found = client.get(url, {**filters, "search": self.task.task_number})
+                self.assertEqual(found.status_code, 200, found.data)
+                self.assertEqual([row[member_id] for row in found.data["data"]], [str(self.schedule_product.pk)])
+                self.assertEqual(client.get(url, {**filters, "search": "仓蓝"}).data["meta"]["total"], 0)
 
     def test_input_and_authentication_boundaries(self):
         anonymous = APIClient()

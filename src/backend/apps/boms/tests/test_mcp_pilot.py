@@ -33,8 +33,7 @@ class McpPilotTests(DraftFixtures, APITestCase):
         self.policy, _ = BomImportPolicy.objects.get_or_create(singleton=True)
         self.policy.allowed_employees.clear()
         self.policy.ai_create_enabled = False
-        self.policy.draft_only = True
-        self.policy.save(update_fields=["ai_create_enabled", "draft_only"])
+        self.policy.save(update_fields=["ai_create_enabled"])
         self.assignment = mcp.assign(self.employee, "PILOT_OPERATOR")
         # 不沿用 DraftFixtures 的强制登录，MCP 每次都须实际认证。
         self.client = APIClient(enforce_csrf_checks=True)
@@ -121,7 +120,8 @@ class McpPilotTests(DraftFixtures, APITestCase):
         self.assertFalse(Bom.objects.filter(production_task=self.task).exists())
         self.assertFalse(BomImportDraftReceipt.objects.exists())
 
-    def test_draft_only_rejects_confirmation_tools_and_extra_fields_including_additional_tickets(self):
+    def test_import_token_rejects_confirmation_tools_and_extra_fields_with_pause_off(self):
+        self.assertFalse(self.policy.draft_only)
         self.authorize()
         self.enable_auto()
         ticket = self.checked()

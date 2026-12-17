@@ -1,4 +1,4 @@
-"""试点期间，确认限制跟随导入来源，不取决于当前操作者或可编辑的行数据。"""
+"""应急暂停期间，确认限制跟随导入来源，不取决于当前操作者或可编辑的行数据。"""
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -42,6 +42,7 @@ class ImportDraftLockTests(PendingDraftFixtures, APITestCase):
         headers["HTTP_IF_MATCH"] = saved["ETag"]
         denied = self.client.post(self.url + "verify/", {}, **headers)
         self.assertEqual(denied.status_code, 403, denied.data)
+        self.assertIn("已暂停确认导入单", str(denied.data))
         self.policy.draft_only = False
         self.policy.save()
         incomplete = self.client.post(self.url + "verify/", {}, **headers)
@@ -75,6 +76,12 @@ class WorkbookDraftLockTests(APITestCase):
 
     def test_legacy_upload_cannot_create_a_bom_outside_the_pilot(self):
         BomImportPolicy.objects.get().allowed_employees.clear()
+        preview = self.client.post("/api/v1/boms/preview-import/", {
+            "production_task_product_id": str(self.product_line.pk),
+            "workbook": fixtures.BomApiTests.workbook_bytes(self, cutting=False, line_quantity=10),
+        }, format="multipart")
+        self.assertEqual(preview.status_code, 403, preview.data)
+        self.assertIn("试点", str(preview.data))
         response = self.client.post("/api/v1/boms/", {
             "production_task_product_id": str(self.product_line.pk), "creation_method": "IMPORT",
             "workbook": fixtures.BomApiTests.workbook_bytes(self, cutting=False, line_quantity=10),

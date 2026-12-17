@@ -5,7 +5,9 @@ from uuid import uuid4
 
 from django.contrib.auth.models import Permission
 from django.utils import timezone
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
+
+from apps.assistant_api.models import AssistantToken
 
 from ..mcp.queries import catalog_suggestions
 from ..models import Bom, BomImportPolicy, BomLine
@@ -24,7 +26,7 @@ class PendingHistoryTests(PendingDraftFixtures, APITestCase):
         args = dict(text=self.source["name"], category="五金件", specification="小号", unit="个")
         return catalog_suggestions(request, {**args, **changes})
 
-    def test_verify_endpoint_requires_resolution_and_activates_choice(self):
+    def review_product(self):
         self.user.user_permissions.add(Permission.objects.get(content_type__app_label="boms", codename="verify_bom"))
         self.user = self.user.__class__.objects.get(pk=self.user.pk)
         self.client.force_authenticate(self.user)
@@ -40,26 +42,53 @@ class PendingHistoryTests(PendingDraftFixtures, APITestCase):
         reviewed = self.client.post(self.url + "confirm-product/", product, format="json",
                                     HTTP_IF_MATCH=self.client.get(self.url)["ETag"])
         self.assertEqual(reviewed.status_code, 200, reviewed.data)
-        # 经办人已有确认权限且已核对产品，试点只建草稿仍优先于常规确认校验。
-        blocked = self.client.post(self.url + "verify/", {}, format="json", HTTP_IF_MATCH=reviewed["ETag"])
-        self.assertEqual(blocked.status_code, 403, blocked.data)
-        self.assertIn("只允许保存导入草稿", str(blocked.data))
-        policy = BomImportPolicy.objects.get()
-        policy.draft_only = False
-        policy.save()
-        refused = self.client.post(self.url + "verify/", {}, format="json", HTTP_IF_MATCH=reviewed["ETag"])
+        return reviewed["ETag"]
+
+    def test_default_allows_only_manual_confirmation_after_review_and_activates_choice(self):
+        etag = self.review_product()
+        self.assertFalse(BomImportPolicy.objects.get().draft_only)
+        refused = self.client.post(self.url + "verify/", {}, format="json", HTTP_IF_MATCH=etag)
         self.assertEqual(refused.status_code, 400, refused.data)
         self.assertIn("尚未核对", str(refused.data))
         self.select(self.item)
         self.assertEqual(self.search()["items"], [])
-        verified = self.client.post(self.url + "verify/", {}, format="json",
-                                    HTTP_IF_MATCH=self.client.get(self.url)["ETag"])
+        # 让已通过身份校验的导入令牌进入业务层，排除普通接口未登录导致的拒绝。
+        headers = {"format": "json", "HTTP_IF_MATCH": self.client.get(self.url)["ETag"]}
+        importer = APIClient()
+        token = AssistantToken(employee=self.employee, purpose=AssistantToken.BOM_IMPORT, can_act=True)
+        importer.force_authenticate(self.user, token=token)
+        blocked = importer.post(self.url + "verify/", {}, **headers)
+        self.assertEqual(blocked.status_code, 403, blocked.data)
+        self.assertIn("导入令牌只能保存草稿", str(blocked.data))
+        self.assertIsNone(self.header.get().confirmed_at)
+        self.assertEqual(self.search()["items"], [])
+
+        # 同一经办人核对同一版本，用 ERP 会话完成确认，写法才进入历史。
+        employee = APIClient()
+        employee.force_login(self.user)
+        verified = employee.post(self.url + "verify/", {}, **headers)
         self.assertEqual(verified.status_code, 200, verified.data)
         self.assertEqual(verified.data["data"]["status"], "VERIFIED")
+        self.assertEqual(self.header.get().confirmed_by_employee_id, self.employee.pk)
         result = self.search()
         self.assertEqual(result["decision"], "review")
         self.assertEqual(result["top3"][0]["id"], self.item["material_catalog_id"])
         self.assertEqual(result["top3"][0]["confirmed_bom_count"], 1)
+
+    def test_pause_blocks_manual_confirmation_of_an_already_reviewed_draft(self):
+        self.review_product()
+        self.select(self.item)
+        etag = self.client.get(self.url)["ETag"]
+        policy = BomImportPolicy.objects.get()
+        policy.draft_only = True
+        policy.save()
+        employee = APIClient()
+        employee.force_login(self.user)
+        blocked = employee.post(self.url + "verify/", {}, format="json", HTTP_IF_MATCH=etag)
+        self.assertEqual(blocked.status_code, 403, blocked.data)
+        self.assertIn("已暂停确认导入单", str(blocked.data))
+        self.assertIsNone(self.header.get().confirmed_at)
+        self.assertEqual(self.search()["items"], [])
 
     def test_only_final_choice_ranks_after_confirmation_and_never_as_auto_alias(self):
         literal = directory("HARDWARE", "HARDWARE", "现场旧称", {"specification": "小号"}, "个")

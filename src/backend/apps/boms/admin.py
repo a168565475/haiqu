@@ -23,7 +23,7 @@ class ImportPolicyForm(forms.Form):
         ).only("employee_code", "display_name"),
         error_messages={"invalid_choice": "名单里有不可选的员工，请刷新后重新核对。"},
     )
-    draft_only = forms.BooleanField(label="只建草稿", required=False)
+    draft_only = forms.BooleanField(label="暂停确认导入单", required=False)
     ai_create_enabled = forms.BooleanField(label="允许 AI 新建品名和属性选项", required=False)
     revision = forms.CharField(widget=forms.HiddenInput, strip=False)
 

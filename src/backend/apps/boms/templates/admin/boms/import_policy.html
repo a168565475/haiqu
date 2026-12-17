@@ -28,7 +28,7 @@
   <fieldset class="module">
     <h2>{{ form.allowed_employees.label }}</h2>
     <div class="section">
-      <p>仅勾选的员工能通过 WorkBuddy 导入。名单留空并保存即可关闭导入。员工仍须具备相应的 ERP 权限。</p>
+      <p>只有名单内的员工能使用 WorkBuddy 和网页“从 Excel BOM 导入”。名单留空并保存即可关闭两种导入。员工仍须具备相应的 ERP 权限。</p>
       {{ form.allowed_employees.errors }}
       <div class="filter" id="employee-filter" hidden>
         <label for="employee-search">查找员工</label>
@@ -49,7 +49,7 @@
     <h2>导入限制</h2>
     <div class="section setting">
       <label>{{ form.draft_only }} {{ form.draft_only.label }}</label>
-      <p>勾选后，新导入的草稿在 ERP 里也不能确认。关闭后须由经办人按原流程手动确认。WorkBuddy 始终不能确认 BOM。</p>
+      <p>试点时保持关闭，有确认权限的经办人核对后可在 ERP 手动确认。仅在出现问题时勾选，暂停确认本版导入的 BOM 及其复制件。WorkBuddy 始终不能确认 BOM。</p>
       <label>{{ form.ai_create_enabled }} {{ form.ai_create_enabled.label }}</label>
       <p>勾选后，AI 仍须先查全目录，遇到相近档案交给人工。新建项会标记来源，列入核查清单。关闭后由经办人处理缺少的品名和选项。</p>
     </div>

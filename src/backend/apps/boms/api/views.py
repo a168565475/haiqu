@@ -425,7 +425,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             if creation_method == BomCreationMethod.IMPORT:
                 policy = require_import_access(request.employee, lock=True)
                 if product_update and policy.draft_only:
-                    raise PermissionDenied("试点只允许保存导入草稿，不能同时修改生产任务。")
+                    raise PermissionDenied("已暂停确认导入单，导入时不能同时修改生产任务。")
             locked_task = ProductionTask.objects.select_for_update().get(pk=product_line.production_task_id)
             if locked_task.status not in BOM_CREATION_TASK_STATUSES:
                 raise Conflict(f"生产任务单{locked_task.get_status_display()}，不能创建 BOM。")

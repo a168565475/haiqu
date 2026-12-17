@@ -25,7 +25,7 @@ def require_import_access(employee, *, lock=False):
     return policy
 
 
-def draft_only_enabled():
+def import_confirmation_paused():
     return current_policy().draft_only
 
 
@@ -37,7 +37,7 @@ def require_manual_confirmation(bom, request, *, lock=False):
     if getattr(getattr(request, "auth", None), "purpose", None) == AssistantToken.BOM_IMPORT:
         raise PermissionDenied("导入令牌只能保存草稿，不能确认 BOM。")
     if is_import_draft(bom) and current_policy(lock=lock).draft_only:
-        raise PermissionDenied("当前试点只允许保存导入草稿，不能确认 BOM。请联系 ERP 管理员。")
+        raise PermissionDenied("已暂停确认导入单。仍可保存草稿，请联系 ERP 管理员。")
 
 
 def _snapshot(policy, employee_ids):

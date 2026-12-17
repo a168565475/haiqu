@@ -32,7 +32,8 @@ class BomImportPolicy(TimeStampedModel):
     """全站共用一份试点策略。未设置和空名单均不允许导入。"""
     singleton = models.BooleanField(default=True, unique=True, editable=False)
     allowed_employees = models.ManyToManyField("organizations.Employee", blank=True, related_name="+")
-    draft_only = models.BooleanField(default=True)
+    # 仅暂停人工确认导入单。导入令牌始终不能确认。
+    draft_only = models.BooleanField(default=False)
     ai_create_enabled = models.BooleanField(default=True)
 
     class Meta:

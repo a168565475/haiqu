@@ -19,7 +19,7 @@ class Migration(migrations.Migration):
                 ('created_at', models.DateTimeField(auto_now_add=True)),
                 ('updated_at', models.DateTimeField(auto_now=True)),
                 ('singleton', models.BooleanField(default=True, editable=False, unique=True)),
-                ('draft_only', models.BooleanField(default=True)),
+                ('draft_only', models.BooleanField(default=False)),
                 ('ai_create_enabled', models.BooleanField(default=True)),
                 ('allowed_employees', models.ManyToManyField(blank=True, related_name='+', to='organizations.employee')),
             ],

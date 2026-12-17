@@ -9,10 +9,13 @@ from apps.access_control.module_policy import has_permission
 from apps.access_control.sales_policy import access_for
 from apps.outsourcing.tube_selectors import CREATE_PERMISSION
 from apps.production_tasks.dashboard import source_permissions
+from apps.workflow.factory_access import is_manager
+from apps.workflow.factory_selectors import work_summary
 
 from . import brief, orders
-from .factory_schemas import LIGHT, READS, catalog
-from .factory_sections import logger, read_section
+from .factory_schemas import LIGHT, READS, WORK_OPERATIONS, WORK_READS, catalog
+from .factory_sections import available, logger, read_section
+from .factory_work import perform_work, read_work
 from .follow_up import LightActionInput, can_review, handle_action
 from .models import ACT, PLAN_CREATE, READ
 from .write_actions import WriteInput, perform, validated
@@ -31,6 +34,8 @@ def _visible_reads(request):
         actions.add('outsourcing-status')
     if permissions['reports'] or has_permission(request, 'attendance.view_attendance'):
         actions.add('workforce-today')
+    if is_manager(request):
+        actions.update(WORK_READS)
     return actions
 
 
@@ -39,6 +44,8 @@ def _can_write(request, action):
         return False
     if action == 'tube-create':
         return has_permission(request, CREATE_PERMISSION) or has_permission(request, PLAN_CREATE)
+    if action in WORK_OPERATIONS:
+        return is_manager(request, write=True)
     enabled = settings.ASSISTANT_FACTORY_WRITE_OPERATIONS
     if action not in enabled and '*' not in enabled:
         return False
@@ -82,14 +89,23 @@ def _result(data, warnings=(), links=None, *, status=200):
 def _read(request, action, args):
     if action == 'me':
         return _result(_identity(request))
-    if action == 'daily-brief':
-        return _result(*brief.daily_brief(request))
+    if action in WORK_READS:
+        return _result(read_work(request, action, args))
     pk = serializers.UUIDField().run_validation(args.pop('id')) if 'id' in args else None
     try:
-        return _result(*read_section(request, action, args, pk))
+        if action == 'daily-brief':
+            data, warnings, links = brief.daily_brief(request)
+        else:
+            data, warnings, links = read_section(request, action, args, pk)
     except DatabaseError as exc:
         logger.warning('section=%s error=%s', action, type(exc).__name__)
         return _result(None, ['来源数据暂不可用。'])
+    if (data is not None and action in ('daily-brief', 'overview', 'action-items')
+            and not args.get('remind_only') and is_manager(request)):
+        data['work_summary'] = available('厂长工作安排', warnings,
+                                         lambda: work_summary(request, include_items=action != 'overview'))
+        links.update(work_list='factory_work_list', work_detail='factory_work_detail')
+    return _result(data, warnings, links)
 
 
 def _tube_create(request, args, key):
@@ -128,6 +144,8 @@ def call_tool(request, name, arguments):
     key = args.pop('idempotency_key')
     if action == 'tube-create':
         return _tube_create(request, args, key)
+    if action in WORK_OPERATIONS:
+        return _result(perform_work(request, action, args, key))
     pk = serializers.UUIDField().run_validation(args.pop('id'))
     if action in LIGHT:
         form = validated(LightActionInput, args, context={'action': action})

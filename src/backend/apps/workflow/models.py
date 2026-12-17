@@ -136,6 +136,27 @@ class BusinessTask(ArchivableModel):
         ]
 
 
+FACTORY_WORK_ORIGIN = "FACTORY_WORK"
+
+
+class FactoryWork(models.Model):
+    """工作安排沿用任务编号、责任人、版本、事件和提醒，验收与生产单据分开。"""
+
+    task = models.OneToOneField(
+        BusinessTask, primary_key=True, related_name="factory_work", on_delete=models.PROTECT,
+    )
+    production_task = models.ForeignKey(
+        "production_tasks.ProductionTask", null=True, blank=True, related_name="factory_work_items",
+        on_delete=models.PROTECT,
+    )
+    criteria = models.CharField(max_length=500)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "factory_work"
+        default_permissions = ()
+
+
 class TaskReminderStatus(models.TextChoices):
     SCHEDULED = "SCHEDULED", "待执行"
     SENT = "SENT", "已发送"

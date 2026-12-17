@@ -11,6 +11,11 @@ from .notification_access import EVENT_OBJECT_PERMISSIONS, UNAVAILABLE_EVENT_OBJ
 from . import outreach_notifications as replies
 
 
+# 厂长工作由当前指派关系精确收件，不能在通用通知规则中改成按岗位广播。
+FACTORY_WORK = "FACTORY_WORK"
+FACTORY_WORK_NAME = "厂长工作安排"
+
+
 RECIPIENT_SCOPES = {
     replies.OWNER_SCOPE: "仅回信负责业务员",
     "ROLE_MEMBERS": "所选角色的合法成员",

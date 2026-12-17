@@ -15,6 +15,7 @@ export const glassDetailRouteNames = [
   'sample-material-detail',
   'sample-detail',
   'task-detail',
+  'factory-work-detail',
   'wage-scheme-detail',
   'work-report-day-detail',
   'material-issue-detail',

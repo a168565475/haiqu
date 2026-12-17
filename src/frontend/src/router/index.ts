@@ -1133,6 +1133,18 @@ export const router = createRouter({
       },
     },
     {
+      path: '/factory-work',
+      name: 'factory-work',
+      component: () => import('@/views/tasks/FactoryWorkListView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', headerTitle: '我的工作', breadcrumbs: [{ label: '我的工作' }], pageWidth: 'fluid' },
+    },
+    {
+      path: '/factory-work/:id',
+      name: 'factory-work-detail',
+      component: () => import('@/views/tasks/FactoryWorkDetailView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', headerTitle: '工作详情', breadcrumbs: [{ label: '我的工作', to: '/factory-work' }, { label: '工作详情' }], pageWidth: 'fluid' },
+    },
+    {
       path: '/tasks',
       name: 'tasks',
       component: TaskCenterView,

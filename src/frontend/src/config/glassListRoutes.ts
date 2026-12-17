@@ -9,7 +9,7 @@ export const glassListRouteNames = [
   'finance-supplier-ledger',
   'finance-supplier-payments',
   'finance-receipts',
-  'inquiries', 'quotations', 'sales-orders', 'tasks',
+  'inquiries', 'quotations', 'sales-orders', 'tasks', 'factory-work',
   'contacts', 'complaints', 'samples', 'sample-inventory', 'sample-outbound', 'sample-loans',
   'products', 'raw-materials', 'product-catalog', 'material-catalog', 'boms',
   'suppliers', 'purchase-orders', 'purchase-tracking', 'purchase-alerts', 'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'purchase-return-records', 'supplier-purchase-sheets', 'purchase-contract-templates',

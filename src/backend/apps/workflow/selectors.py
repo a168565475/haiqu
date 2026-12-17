@@ -10,7 +10,7 @@ from apps.organizations.models import Employee, EmployeeOrganizationAssignment, 
 from apps.quotations.models import QuotationVersionTaskLink
 from apps.samples.models import SampleTaskLink
 
-from .models import ApprovalRequest, BusinessTask, SlaTracking
+from .models import FACTORY_WORK_ORIGIN, ApprovalRequest, BusinessTask, SlaTracking
 
 
 OPEN_TASK_STATUSES = ["PENDING", "IN_PROGRESS"]
@@ -84,9 +84,10 @@ def filter_tasks_by_customer_access(queryset, request):
 
 def accessible_tasks(request, scope="ME", permission='workflow.view_businesstask'):
     from apps.access_control import module_policy
+    # 通用任务的完成、批量处理和删除不适用于厂长验收流程。
     if module_policy.enabled():
-        return _scoped_tasks(request, scope, permission)
-    queryset = BusinessTask.objects.all()
+        return _scoped_tasks(request, scope, permission).exclude(origin_code=FACTORY_WORK_ORIGIN)
+    queryset = BusinessTask.objects.exclude(origin_code=FACTORY_WORK_ORIGIN)
     employee = getattr(request, "employee", None)
     if not request.user.is_superuser and employee is None:
         return queryset.none()

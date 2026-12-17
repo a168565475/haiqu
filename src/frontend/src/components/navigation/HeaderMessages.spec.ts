@@ -12,7 +12,9 @@ import type { NotificationItem } from '@/types/notifications'
 const api = vi.hoisted(() => ({ inbox: vi.fn(), count: vi.fn(), read: vi.fn(), target: vi.fn(), detail: vi.fn() }))
 const router = vi.hoisted(() => ({ push: vi.fn(), hasRoute: vi.fn() }))
 const route = reactive<{ path: string; query: { notification?: string | string[] } }>({ path: '/', query: {} })
-vi.mock('vue-router', () => ({ useRouter: () => router, useRoute: () => route }))
+vi.mock('vue-router', async original => ({
+  ...await original<typeof import('vue-router')>(), useRouter: () => router, useRoute: () => route,
+}))
 vi.mock('@/api/notifications', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/notifications')>(),
   getNotificationInbox: api.inbox, getNotificationUnreadCount: api.count,
@@ -40,6 +42,19 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; document.body.innerHTML = ''; vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('页头消息组件（隔离替身）', () => {
+  it('绑定员工可从铃铛打开我的工作，不会标记消息已读', async () => {
+    const auth = useAuthStore()
+    auth.applyAuthResponse({ authenticated: true, user: { ...auth.user!, factory_work_enabled: true,
+      employee: { id, display_name: '员工', employee_code: '001', status: 'ACTIVE' } } })
+    const view = render()
+    await view.get('[data-message-toggle]').trigger('click')
+    await flushPromises()
+    ;(document.querySelector('.header-message-panel .my-work') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(router.push).toHaveBeenCalledWith({ name: 'factory-work' })
+    expect(api.read).not.toHaveBeenCalled()
+    expect(useNotificationsStore().opened).toBe(false)
+  })
   it.each(['/workbench/production-overview', '/workbench/workshop', '/workbench/purchase', '/workbench/sewing-outsourcing', '/workbench/merchandiser', '/workbench/warehouse'])('岗位首页 %s 能打开原卡片通知，仍只读加载正文', async path => {
     route.path = path; route.query = { notification: id }
     render(); await flushPromises()
@@ -55,8 +70,8 @@ describe('页头消息组件（隔离替身）', () => {
   })
   it('冷启动页面容器自动聚焦后，卡片链接仍保持消息面板打开', async () => {
     route.query = { notification: id }
-    wrapper = mount({ components: { HeaderMessages, PageContainer },
-      template: '<div><HeaderMessages /><main id="erp-main-content" tabindex="-1"><PageContainer>工作台</PageContainer></main></div>',
+    wrapper = mount({ components: { HeaderMessages, PageContainer }, setup: () => ({ route }),
+      template: '<div><HeaderMessages /><main id="erp-main-content" tabindex="-1"><PageContainer :route="route" /></main></div>',
     }, { attachTo: document.body })
     ;(document.querySelector('#erp-main-content') as HTMLElement).scrollTo = vi.fn()
     await flushPromises()

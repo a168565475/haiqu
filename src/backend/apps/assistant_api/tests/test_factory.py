@@ -53,7 +53,7 @@ class FactoryMcpTests(PlanApiFixture, APITestCase):
         self.assignment.delete()
         self.assertEqual(self.muse.rpc('tools/call', params).status_code, 401)
 
-    @override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={'*'})
+    @override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={'*'}, FACTORY_WORK_ENABLED=False)
     def test_tool_discovery_tracks_connection_scope(self):
         reads = {
             'factory_me', 'factory_daily_brief', 'factory_overview', 'factory_delivery_risks',

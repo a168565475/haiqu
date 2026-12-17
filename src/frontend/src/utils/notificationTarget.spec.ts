@@ -4,6 +4,13 @@ import { notificationRoute } from './notificationTarget'
 const id = '12345678-1234-1234-1234-123456789abc'
 const target = { object_id: id, target_key: 'bom-detail', route_name: 'bom-preview', params: { bomId: id } }
 describe('通知命名路由白名单', () => {
+  it('厂长工作通知只进入对应的工作详情', () => {
+    const work = { object_id: id, target_key: 'factory-work-detail', route_name: 'factory-work-detail', params: { id } }
+    expect(notificationRoute('FACTORY_WORK', work)).toEqual({ name: 'factory-work-detail', params: { id } })
+    expect(() => notificationRoute('FACTORY_WORK', { ...work, route_name: 'task-detail' })).toThrow()
+    expect(() => notificationRoute('FACTORY_WORK', { ...work, object_id: '22222222-2222-2222-2222-222222222222' })).toThrow()
+    expect(() => notificationRoute('FACTORY_WORK', { ...work, query: { redirect: '/settings' } })).toThrow()
+  })
   it('客户回信只允许打开收到的邮件列表', () => {
     const reply = { ...target, target_key: 'outreach-inbound', route_name: 'outreach-inbound', params: {} }
     const code = 'OUTREACH_CUSTOMER_REPLIED'

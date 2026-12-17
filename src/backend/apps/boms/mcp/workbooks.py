@@ -34,6 +34,7 @@ from .state import retrieve, store
 BOM_KINDS = ("bom_lines", "bom_review")
 KINDS = ("cells", "merged_cells", "comments", "pictures", "images", "cell_images", *BOM_KINDS)
 INLINE_BYTES = 1024 * 1024
+SCAN_SKIPPED_MESSAGE = "未做病毒扫描"
 UPLOAD_LIMITS_MIB = {"xlsx": BOM_XLSX_LIMITS["file_bytes"] // MIB, "xls": LIMITS["file_bytes"] // MIB}
 
 
@@ -54,8 +55,8 @@ def load_book(employee, filename, chunks):
         f.flush()
         path = Path(f.name)
         status, _ = scan_upload(path)
-        local_skip = status == FileScanStatus.SKIPPED and settings.DEBUG and not settings.FILE_VIRUS_SCAN_ENABLED
-        if status != FileScanStatus.CLEAN and not local_skip:
+        skipped = status == FileScanStatus.SKIPPED and not settings.FILE_VIRUS_SCAN_ENABLED
+        if status != FileScanStatus.CLEAN and not skipped:
             raise ValidationError("附件未通过病毒扫描。")
         try:
             book = read_xlsx(path, bom_upload=True) if suffix == ".xlsx" else read_xls(path)
@@ -71,8 +72,8 @@ def load_book(employee, filename, chunks):
                 ValueError, KeyError, IndexError, OverflowError) as exc:
             raise ValidationError("工作簿内容或格式无效，或超过读取限制，请核对 Excel 原件。") from exc
     book.update(name=filename, size=size, scan_status=status)
-    if local_skip:
-        book["limitations"].append("本机开发环境未启用病毒扫描。")
+    if skipped:
+        book["limitations"].append(SCAN_SKIPPED_MESSAGE)
     handle = store(employee, "workbook", book)
     return listing(handle, book)
 

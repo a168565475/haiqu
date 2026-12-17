@@ -17,7 +17,9 @@ class AuthPayloadQueryTests(SimpleTestCase):
     def setUp(self):
         employee = SimpleNamespace(
             pk=1, employee_code="AUTH-PAYLOAD", display_name="权限测试员工", status="ACTIVE",
+            workshop_id=None,
         )
+        self.enterContext(patch("apps.organizations.selectors.primary_department_code", return_value="QA"))
         self.user = SimpleNamespace(
             pk=2, is_authenticated=True, is_active=True, is_superuser=False,
             employee_profile=employee,
@@ -81,6 +83,14 @@ class AuthPayloadQueryTests(SimpleTestCase):
                     self.assertNotIn("effective_access", payload)
                 self.assertFalse(payload["waiting_for_role"])
                 self.waiting_for_role.assert_called_once_with(self.user)
+
+    def test_factory_work_flag_follows_settings_without_changing_employee_identity(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), override_settings(FACTORY_WORK_ENABLED=enabled):
+                payload = user_payload(self.user)
+                self.assertIs(payload["factory_work_enabled"], enabled)
+                self.assertEqual(payload["employee"]["primary_department_code"], "QA")
+                self.assertFalse(payload["employee"]["in_workshop"])
 
     @override_settings(
         ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True, SALES_ACCESS_ENABLED=True,

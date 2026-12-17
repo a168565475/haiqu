@@ -176,7 +176,7 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         self.assertEqual(self.browser.get(AUTHORIZE, self.query).status_code, 400)
         self.binding.refresh_from_db()
         self.assertIsNone(self.binding.invite_digest)
-        self.assertEqual(self.client.get("/api/assistant/v1/me", HTTP_AUTHORIZATION="Bearer " + token).status_code, 401)
+        self.assertEqual(self.client.post("/mcp/factory", {}, format="json", HTTP_AUTHORIZATION="Bearer " + token).status_code, 401)
         self.assertTrue(AuditLog.objects.filter(object_type="MUSE_JOURNAL_BINDING", object_id=self.binding.pk,
                                                actor_employee=self.operator, action="PREAUTHORIZED").exists())
         logs = AuditLog.objects.filter(object_type="MUSE_JOURNAL_OAUTH", object_id=self.binding.grant_id)
@@ -561,8 +561,9 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         response = self.read(secret)
         self.assertIn("测试日报正文", json.dumps(response.json(), ensure_ascii=False))
         headers = {"HTTP_AUTHORIZATION": "Bearer " + secret}
-        for path in ["/api/assistant/v1/me", "/api/assistant/v1/factory/daily-brief"]:
-            self.assertEqual(self.client.get(path, **headers).status_code, 401)
+        for name in ["factory_me", "factory_daily_brief"]:
+            message = {"jsonrpc": "2.0", "method": "tools/call", "id": 1, "params": {"name": name}}
+            self.assertEqual(self.client.post("/mcp/factory", message, format="json", **headers).status_code, 401)
         self.assertIn(self.client.post(PATH, {}, **headers).status_code, (401, 405))
         output = StringIO()
         call_command("muse_journal_oauth", "list", "--employee-code", self.scope_employee.employee_code, stdout=output)
@@ -822,7 +823,7 @@ class JournalOAuthTests(ScopedActorMixin, APITestCase):
         test_secret = self.connect()
         self.read(test_secret)
         self.assertContains(self.admin.get(ADMIN), "已连接")
-        self.assertEqual(self.client.get("/api/assistant/v1/me",
+        self.assertEqual(self.client.post("/mcp/factory", {}, format="json",
                          HTTP_AUTHORIZATION="Bearer " + test_secret).status_code, 401)
         self.assertEqual(self.client.post(PATH, {}, HTTP_AUTHORIZATION="Bearer " + test_secret).status_code, 401)
         self.binding.refresh_from_db()

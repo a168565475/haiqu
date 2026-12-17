@@ -1,0 +1,12 @@
+[Unit]
+Description=Haiqu ERP silent factory inspection
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker exec -e FACTORY_INSPECTION_SILENT=true haiqu-erp-server-backend-1 python -B manage.py process_factory_inspections --once
+TimeoutStartSec=8min
+StandardOutput=null
+StandardError=journal
+NoNewPrivileges=true

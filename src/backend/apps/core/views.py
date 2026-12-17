@@ -61,6 +61,7 @@ def user_payload(user):
         "permissions": sorted(user.get_all_permissions()),
         "data_scope": data_scope,
         "production_task_pmc_approval_enabled": settings.PRODUCTION_TASK_PMC_APPROVAL_ENABLED,
+        "factory_work_enabled": settings.FACTORY_WORK_ENABLED,
     }
     # 身份输出和兼容权限共用本次计算；下次调用仍重新检查授权。
     request = SimpleNamespace(user=user, employee=employee)

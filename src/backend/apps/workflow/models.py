@@ -136,6 +136,106 @@ class BusinessTask(ArchivableModel):
         ]
 
 
+FACTORY_WORK_ORIGIN = "FACTORY_WORK"
+
+
+class FactoryWork(models.Model):
+    """工作安排沿用任务编号、责任人、版本、事件和提醒，验收与生产单据分开。"""
+
+    task = models.OneToOneField(
+        BusinessTask, primary_key=True, related_name="factory_work", on_delete=models.PROTECT,
+    )
+    production_task = models.ForeignKey(
+        "production_tasks.ProductionTask", null=True, blank=True, related_name="factory_work_items",
+        on_delete=models.PROTECT,
+    )
+    criteria = models.CharField(max_length=500)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "factory_work"
+        default_permissions = ()
+
+
+class FactoryInspection(models.Model):
+    """每位厂长最后一轮巡检。与本轮异常在同一事务内提交。"""
+
+    manager = models.OneToOneField("organizations.Employee", on_delete=models.PROTECT, primary_key=True)
+    scope = models.CharField(max_length=64)
+    checked_at = models.DateTimeField()
+    warnings = models.JSONField(default=list, blank=True)
+    counters = models.JSONField(default=dict)
+
+    class Meta:
+        db_table = "factory_inspection"
+        default_permissions = ()
+
+
+class FactoryIssue(TimeStampedModel):
+    """同一来源问题只保留一个跟踪编号，历次变化写入审计记录。"""
+
+    manager = models.ForeignKey("organizations.Employee", on_delete=models.PROTECT)
+    scope = models.CharField(max_length=64)
+    domain = models.CharField(max_length=32)
+    rule = models.CharField(max_length=60)
+    key = models.CharField(max_length=200)
+    title = models.CharField(max_length=512)
+    task_number = models.CharField(max_length=100, blank=True)
+    href = models.CharField(max_length=512, blank=True)
+    evidence = models.JSONField(default=dict)
+    severity = models.CharField(max_length=12)
+    status = models.CharField(max_length=12, default="NEW")
+    version = models.PositiveIntegerField(default=1)
+    first_seen_at = models.DateTimeField()
+    checked_at = models.DateTimeField()
+    attention_at = models.DateTimeField(null=True, blank=True)
+    due_at = models.DateTimeField(null=True, blank=True)
+    escalated_at = models.DateTimeField(null=True, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    delay_count = models.PositiveIntegerField(default=0)
+    work = models.ForeignKey(FactoryWork, null=True, blank=True, on_delete=models.PROTECT)
+    work_status = models.CharField(max_length=20, blank=True)
+
+    class Meta:
+        db_table = "factory_issue"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["manager", "domain", "rule", "key"], name="factory_issue_source_unique"),
+            models.CheckConstraint(condition=Q(severity__in=["URGENT", "IMPORTANT", "NORMAL"]),
+                                   name="factory_issue_severity"),
+            models.CheckConstraint(condition=(
+                Q(status="RESOLVED", resolved_at__isnull=False, attention_at__isnull=True)
+                | Q(status__in=["NEW", "TRACKING"], resolved_at__isnull=True)
+            ), name="factory_issue_state"),
+        ]
+        indexes = [models.Index(fields=["manager", "status", "due_at"], name="factory_issue_manager_idx")]
+
+
+class FactoryCoordination(TimeStampedModel):
+    """一张生产任务在同一厂长下只保留一项进行中的协调。工作和异常仍归原模块管理。"""
+
+    manager = models.ForeignKey("organizations.Employee", on_delete=models.PROTECT)
+    production_task = models.ForeignKey("production_tasks.ProductionTask", on_delete=models.PROTECT)
+    goal = models.CharField(max_length=500)
+    review_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=12, default="ACTIVE")
+    baseline = models.JSONField(default=dict)
+    version = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "factory_coordination"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=("manager", "production_task"), condition=Q(status="ACTIVE"),
+                                    name="factory_coord_active_unique"),
+            models.CheckConstraint(condition=(
+                Q(status="ACTIVE", review_at__isnull=False)
+                | Q(status__in=["COMPLETED", "STOPPED"], review_at__isnull=True)
+            ), name="factory_coord_valid_state"),
+        ]
+        indexes = [models.Index(fields=["manager", "status", "review_at"], name="factory_coord_review_idx")]
+
+
 class TaskReminderStatus(models.TextChoices):
     SCHEDULED = "SCHEDULED", "待执行"
     SENT = "SENT", "已发送"

@@ -175,6 +175,8 @@ onBeforeUnmount(() => {
         <header class="header-message-panel__header">
           <strong id="header-message-title">消息</strong>
           <span>{{ store.unread === null ? '未读数量未知' : `${store.unread} 条未读` }}</span>
+          <button v-if="auth.user?.factory_work_enabled && auth.user.employee && !auth.waitingForRole" type="button" class="my-work"
+            :disabled="!!store.actionId" @click="close(); router.push({ name: 'factory-work' })">我的工作</button>
           <button ref="closeButton" type="button" aria-label="关闭消息" @click="close()"><Close aria-hidden="true" /></button>
         </header>
         <div v-if="store.countError" class="header-message-panel__notice" role="alert">
@@ -260,6 +262,8 @@ onBeforeUnmount(() => {
   strong { font-size: 14px; font-weight: 600; }
   span { color: var(--erp-color-text-secondary); }
   button { width: 32px; margin-left: auto; padding: 8px; svg { width: 16px; height: 16px; } }
+  button.my-work { width: auto; color: var(--erp-color-brand); white-space: nowrap; }
+  .my-work + button { margin-left: 0; }
 }
 .header-message-panel__list { min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--erp-scrollbar-thumb) var(--erp-scrollbar-track); }
 .header-message-panel__item {

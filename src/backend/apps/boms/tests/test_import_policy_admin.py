@@ -3,11 +3,12 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
 from apps.assistant_api.models import AssistantToken
+from apps.assistant_api.tests.mcp_client import FactoryMcpClient
 from apps.audit.models import AuditLog
 from apps.core.identity_switch_services import MARKER
 from apps.organizations.models import Employee
@@ -32,6 +33,7 @@ class ImportPolicyAdminTests(TestCase):
             "revision": revision, "allowed_employees": [str(e.pk) for e in employees], **flags,
         }, HTTP_X_CSRFTOKEN=self.client.cookies[settings.CSRF_COOKIE_NAME].value)
 
+    @override_settings(FACTORY_MCP_ORIGIN="http://127.0.0.1:8080")
     def test_defaults_edit_revoke_only_import_token_and_require_fresh_issuance(self):
         self.assertContains(self.client.get(reverse("admin:index")), self.url)
         page = self.client.get(self.url)
@@ -48,13 +50,15 @@ class ImportPolicyAdminTests(TestCase):
         self.assertIn(self.worker.pk, current.initial["allowed_employees"])
         self.assertEqual(self.post(revision).status_code, 409)
         active = AssistantToken.issue(self.worker, self.role, purpose=mcp.PURPOSE, can_act=True)
-        AssistantToken.issue(self.worker, self.role)
+        factory = FactoryMcpClient.for_employee(self.worker, self.role, can_act=False)
+        self.assertEqual(factory.rpc("ping").status_code, 200)
         self.assertEqual(self.post(current.initial["revision"]).status_code, 302)
         policy = BomImportPolicy.objects.get()
         self.assertFalse(policy.allowed_employees.exists())
         self.assertFalse(policy.draft_only or policy.ai_create_enabled)
         self.assertTrue(AssistantToken.objects.filter(purpose=mcp.PURPOSE, revoked_at__isnull=False).exists())
         self.assertTrue(AssistantToken.objects.filter(purpose=AssistantToken.FACTORY, revoked_at=None).exists())
+        self.assertEqual(factory.rpc("ping").status_code, 200)
         logs = AuditLog.objects.filter(object_type="BOM_IMPORT_POLICY").order_by("occurred_at")
         self.assertEqual(logs.count(), 2)
         self.assertFalse(logs.first().before_data["draft_only"])

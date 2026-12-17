@@ -17,28 +17,31 @@
 
 ## 二、发布前检查及迁移
 
+**厂长和日报功能合入后，请改用本节的迁移目标。** 原单人试点清单只列了 BOM 的六项。已上线厂长功能的环境还要核对一个合并节点。发布前请先看[厂长、日报与 BOM 并行使用及扫描恢复评估](deployment/factory_bom_compatibility.md)，保持导入名单为空，直到确认真实扫描可用。
+
 1. 先获得正式发布和迁移授权。冻结审核通过的合并版本，记录当前后端、前端、Web 代理及外层访问策略版本、数据库迁移状态、可恢复备份与回退负责人。不要把本机验收数据、目录副本、个人配置或令牌带上服务器。
 2. 核对正式环境已具有本次 master 所需前置迁移。确认新镜像已按[采购合同模板部署说明](deployment/update_20261026_213656.md)保留 5 份私有 XLSX 模板。只从经授权的部署资源补齐，不能把含样例的原件打入 Git 或给试点员工的技能包。保持新入口关闭。准备与发布版本一致的后端、前端产物和 Web 路由。按实际部署方式在新版本后端运行下列预检，逐项看计划，遇到本清单外的待执行依赖、分叉、反向迁移或业务数据回填即停。
 
 ```sh
 python manage.py check
-python manage.py showmigrations assistant_api boms material_catalog organizations
-python manage.py migrate assistant_api 0010_bom_import_mcp --plan
+python manage.py showmigrations assistant_api boms material_catalog organizations journal_mcp workflow
+python manage.py migrate --plan
+python manage.py migrate assistant_api 0012_merge_bom_import_factory_reader --plan
 python manage.py migrate material_catalog 0009_ai_catalog_origin --plan
 python manage.py migrate boms 0025_bom_import_policy --plan
 ```
 
-3. 计划应仅包含 [六个新增迁移](BOM导入_PR说明与审查清单.md#迁移和回退风险) 中尚未应用的部分。确认没有更高版本后再执行。若某个应用已迁到更高版本，不能直接指定旧目标。令牌表改约束会持锁，应在低峰执行并观察等待时间。不要使用 `--fake`。
+3. 本次基线应已应用 `assistant_api.0011`、`journal_mcp.0001–0002` 和 `workflow.0004–0006`。这六项不能重复执行。首次上 BOM 时，计划应只有 [BOM 六项](BOM导入_PR说明与审查清单.md#迁移和回退风险) 和 `assistant_api.0012_merge_bom_import_factory_reader`，共七项。0010 和 0011 都接在 0009 后，0012 只合并两条依赖，不执行建表或数据操作。任一状态与计划不符就停下复核。不要指定旧目标、修改历史文件或使用 `--fake`。令牌表改约束会持锁，应在低峰执行并观察等待时间。
 
 ```sh
-python manage.py migrate assistant_api 0010_bom_import_mcp --noinput
+python manage.py migrate assistant_api 0012_merge_bom_import_factory_reader --noinput
 python manage.py migrate material_catalog 0009_ai_catalog_origin --noinput
 python manage.py migrate boms 0025_bom_import_policy --noinput
-python manage.py showmigrations assistant_api boms material_catalog
+python manage.py showmigrations assistant_api boms material_catalog journal_mcp workflow
 python manage.py migrate --check
 ```
 
-4. 切换匹配的新后端和 Web 版本，检查路由、TLS、原始主机和协议转发、登录、CSRF 及静态文件版本。保留现有业务开关。核对 Redis 的 `bom_import` 独立前缀和 1 小时有效期，禁止清空共享缓存。检查病毒扫描可用，外层代理、Web、应用及扫描器都能接收目标工作簿。应用上限为 XLSX 64 MiB、XLS 25 MiB，上传表单还需额外空间，图片和解压内容另有限制。不要为通过而关闭扫描。
+4. 确认七项均显示 `[X]`，已有六项仍为 `[X]`，且 `migrate --check` 退出码为 0。切换匹配的新后端和 Web 版本，检查路由、TLS、原始主机和协议转发、登录、CSRF 及静态文件版本。保留现有业务开关。核对 Redis 的 `bom_import` 独立前缀和 1 小时有效期，禁止清空共享缓存。检查病毒扫描可用，外层代理、Web、应用及扫描器都能接收目标工作簿。应用上限为 XLSX 64 MiB、XLS 25 MiB，上传表单还需额外空间，图片和解压内容另有限制。不要为通过而关闭扫描。
 5. 先在隔离环境用虚构员工做第五节的拒绝测试。正式环境仅在审批范围内核验，保留拒绝状态、版本和时间，不记录 Authorization、请求体、工作簿或令牌。无需启动企微导入、生产任务导入、自动采购或发信服务。
 
 ## 三、只把一位经办人加进名单

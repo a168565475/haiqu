@@ -4,7 +4,7 @@ from django.db.models import Case, CharField, F, Value, When
 from django.utils import timezone
 
 from .models import NotificationDelivery, NotificationPreviewAttempt, WeComMessageAttempt
-from .notification_catalog import EVENTS
+from .notification_catalog import EVENTS, FACTORY_WORK, FACTORY_WORK_NAME
 
 
 def send_records_queryset(source, employee_id, status=None):
@@ -31,6 +31,8 @@ def send_record_payload(record, source):
         event = record.recipient.event
         recipient_name, event_code = record.recipient.employee_name, event.event_code
         title, body = event.rendered_title, event.rendered_body
+        if event_code == FACTORY_WORK:
+            title, body = FACTORY_WORK_NAME, "工作内容仅向安排人和当前负责人展示。"
         if event_code in {'PURCHASE_TRACKING_RISK', 'PURCHASE_TRACKING_DIGEST'}:
             from apps.procurement.tracking_notifications import saved_content
             content = saved_content(record)
@@ -44,6 +46,7 @@ def send_record_payload(record, source):
         body = record.rendered_body
         sent_at, attempt_count, status = record.created_at, 1, record.record_status
     event_name = ("人工消息测试" if source == "MESSAGE_TEST"
+                  else FACTORY_WORK_NAME if event_code == FACTORY_WORK
                   else EVENTS.get(event_code, {}).get("display_name", event_code))
     return {
         "id": record.pk, "source": source, "recipient_name": recipient_name,

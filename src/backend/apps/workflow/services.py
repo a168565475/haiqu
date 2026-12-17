@@ -20,6 +20,7 @@ from apps.quotations.models import QuotationVersion, QuotationVersionTaskLink
 from apps.samples.models import SampleRequest, SampleTaskLink
 
 from .models import (
+    FACTORY_WORK_ORIGIN,
     ApprovalRequest,
     ApprovalStatus,
     BusinessTask,
@@ -372,7 +373,7 @@ def reschedule_conflicts(task, new_due_at):
         due_at__gte=hour_start,
         due_at__lt=hour_end,
         archived_at__isnull=True,
-    ).exclude(pk=task.pk).order_by("due_at", "id")
+    ).exclude(origin_code=FACTORY_WORK_ORIGIN).exclude(pk=task.pk).order_by("due_at", "id")
 
 
 @transaction.atomic
@@ -452,7 +453,7 @@ def execute_batch(*, action, items, event_id, actor_employee, request, assignee_
     ids = [item["id"] for item in items]
     if len(set(ids)) != len(ids):
         raise ValidationError({"items": ["任务不能重复提交。"]})
-    tasks = {task.pk: task for task in BusinessTask.objects.select_for_update().filter(pk__in=ids)}
+    tasks = {task.pk: task for task in BusinessTask.objects.select_for_update().filter(pk__in=ids).exclude(origin_code=FACTORY_WORK_ORIGIN)}
     if len(tasks) != len(ids):
         raise ValidationError({"items": ["存在不可访问或已删除的任务。"]})
     operation = TaskBatchOperation.objects.create(

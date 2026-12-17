@@ -14,6 +14,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
+from apps.assistant_api.factory_access import fingerprint, identity_digest
+from apps.assistant_api.tests.mcp_client import issue_connection
 from apps.assistant_api.models import AssistantToken
 from apps.audit.models import AuditLog
 from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
@@ -99,28 +101,29 @@ class ManagerJournalsTests(ScopedActorMixin, APITestCase):
         session.force_login(self.scope_user)
         self.assertEqual(session.get(PATH, PARAMS).status_code, 401)
         self.assertEqual(self.client.post(PATH, PARAMS, format="json").status_code, 405)
-        self.assertEqual(self.client.get("/api/assistant/v1/factory/daily-brief").status_code, 403)
-        self.assertEqual(self.client.post("/api/assistant/v1/outsourcing/tube-powder-coating", {}).status_code, 403)
-        factory = AssistantToken.issue(self.scope_employee, self.role, can_act=True)
+        for name in ("factory_daily_brief", "factory_tube_create"):
+            message = {"jsonrpc": "2.0", "method": "tools/call", "id": 1, "params": {"name": name}}
+            self.assertEqual(self.client.post("/mcp/factory", message, format="json").status_code, 401)
+        factory = issue_connection(self.scope_employee, self.role, can_act=True)
         other = APIClient()
         other.credentials(HTTP_AUTHORIZATION="Bearer " + factory)
-        self.assertEqual(other.get(PATH, PARAMS).status_code, 403)
+        self.assertEqual(other.get(PATH, PARAMS).status_code, 401)
         self.assertEqual(AssistantToken.objects.filter(employee=self.scope_employee).count(), 2)
         self.grant_row.role.employee_assignments.all().delete()
         self.fetch(status=403)
-        self.assertEqual(AuditLog.objects.filter(object_type="MUSE_WORK_JOURNALS", after_data__status=403).count(), 2)
+        self.assertEqual(AuditLog.objects.filter(object_type="MUSE_WORK_JOURNALS", after_data__status=403).count(), 1)
         self.assignment.delete()
         self.fetch(status=401)
         self.upstream.assert_not_called()
 
     def test_revocation_preempts_fresh_snapshot_and_preserves_factory(self):
-        factory = AssistantToken.issue(self.scope_employee, self.role)
+        factory = issue_connection(self.scope_employee, self.role)
         self.fetch()
         self.upstream.reset_mock()
         call_command("manager_journal_token", "revoke", self.scope_employee.employee_code, stdout=StringIO())
         self.fetch(status=401)
         self.upstream.assert_not_called()
-        self.assertTrue(AssistantToken.objects.filter(digest=AssistantToken.hash_secret(factory), revoked_at=None).exists())
+        self.assertTrue(AssistantToken.objects.filter(digest=identity_digest(fingerprint(factory), self.scope_employee.user_id), revoked_at=None).exists())
 
     def test_revoked_or_permission_removed_during_read_cannot_publish_snapshot(self):
         def revoke(*args):
@@ -359,7 +362,8 @@ class ManagerJournalsTests(ScopedActorMixin, APITestCase):
         web = APIClient()
         web.force_login(self.scope_user)
         self.assertEqual(web.get(CLAIM).status_code, 200)
-        call_command("assistant_token", "revoke", self.scope_employee.employee_code, stdout=out)
+        issue_connection(self.scope_employee, self.role)
+        call_command("factory_mcp", "revoke", self.scope_employee.employee_code, stdout=out)
         self.assertEqual(web.get(CLAIM).status_code, 200)
         AssistantToken.objects.filter(pk=self.token.pk).update(issued_at=timezone.now() - timedelta(hours=72))
         self.assertEqual(web.get(CLAIM).status_code, 404)

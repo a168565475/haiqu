@@ -52,6 +52,30 @@ class WorkbookReviewTests(SimpleTestCase):
         self.assertEqual((row["unit"], row["specification"]), ("箱", "亮光喷塑"))
         self.assertIn("P9 箱", row["source_text"])
 
+    def test_tube_search_uses_the_explicit_bar_unit_only_and_keeps_hardness(self):
+        from ..mcp.workbooks import _catalog_rows
+        cells = {"A6": "型材清单", "A7": "序号", "B7": "类别", "C7": "材质", "D7": "配件名称",
+                 "E7": "规格/厚度", "H7": "长度", "I7": "单耗", "J7": "总耗", "K7": "单位",
+                 "L7": "材料硬度", "M7": "原材料长度(M)", "Q7": "支数", "A8": 1, "B8": "型材", "C8": "铁",
+                 "D8": "支撑管", "E8": "Φ", "F8": 16, "G8": "0.8", "H8": 500, "I8": 2, "J8": 404,
+                 "K8": "PCS", "L8": "硬管", "M8": 6, "O8": 12, "P8": "支", "Q8": 34}
+        src = _catalog_rows(self.book, sheet("用料", cells), {})["D8"]
+        self.assertEqual(src["unit"], "支")
+        self.assertIn("铁-硬管", src["specification"])
+        self.assertIn("P8 支", src["source_text"])
+        del cells["P8"]
+        self.assertEqual(_catalog_rows(self.book, sheet("用料", cells), {})["D8"]["unit"], "PCS")
+
+    def test_new_material_requirement_in_remark_is_not_lost(self):
+        from ..mcp.workbooks import _catalog_rows
+        page = sheet("用料", {"A7": "配件清单", "A8": "序号", "B8": "类别", "D8": "配件名称",
+                            "E8": "规格", "I8": "单耗", "J8": "订单量", "K8": "单位", "Q8": "备注",
+                            "A9": 1, "B9": "塑料件", "D9": "胶圈", "E9": "Φ16/PVC/黑色",
+                            "I9": 1, "J9": 10, "K9": "PCS", "Q9": "全新料过新欧标"})
+        src = _catalog_rows(self.book, page, {})["D9"]
+        self.assertIn("全新料", src["specification"])
+        self.assertIn("Q9 全新料", src["source_text"])
+
     def test_selected_sheet_lines_and_ai_review_keep_source_evidence(self):
         self.assertIn("bom_review", self.read()["bom_instructions"])
         preview = self.read(sheet=" 用料 ", kind="bom_lines")

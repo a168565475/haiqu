@@ -58,7 +58,7 @@ def _source(request, args):
         raise ValidationError("请指定本次已提交、尚未选档的物料品名格。")
     src = rows[0][1]
     category = SECTION_CATEGORIES.get(src["category"])
-    if (not src["verified"] or not category or category == "FABRIC_SEMI" or not src["unit"]
+    if (not src["verified"] or src.get("lookup_only") or not category or category == "FABRIC_SEMI" or not src["unit"]
             or not name_stem(src["name"]) or len(src["name"]) > 200
             or not all(other == src and row["category"] == src["category"]
                        and name_key(row["name"]) == name_key(src["name"])

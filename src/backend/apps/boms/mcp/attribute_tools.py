@@ -69,6 +69,8 @@ def _proposal(request, args):
     meaning = args["meaning"].strip()
     row = next((s for s in entry["catalog_sources"] if s["sheet"] == args["sheet"] and s["cell"] == args["cell"]), None)
     if (not source or not meaning or not row or not row["verified"] or len(name_key(source)) > 300
+            or row.get("lookup_only") or row.get("role") in ("CUT_PIECE", "SEWN_PART")
+            or source not in row["source_text"]
             or source not in [part.strip() for part in row["specification"].split("/")]):
         raise ValidationError("请提供原表品名格、完整独立属性原文及写法含义，不能截取部分文字。")
     try:

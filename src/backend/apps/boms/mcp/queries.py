@@ -12,6 +12,8 @@ from ..import_plan.selectors import importable_tasks
 from ..selectors import accessible_boms
 from .attribute_tools import aliases_for_search
 from .catalog_choices import name_stem, rank_candidates, similar_name
+from .confirmed_choices import fastener_family, review_history, source_specification
+from .duplicate_names import duplicate_key
 from .identity import require_access
 from .knowledge import alias_hints
 from .material_aliases import confirmed_history
@@ -72,11 +74,12 @@ def _nearby_ids(request, category, query):
         return local, other
     if not hasattr(request, "_bom_search_names"):
         request._bom_search_names = [
-            (pk, key, name_stem(name))
+            (pk, key, name_stem(name), duplicate_key(name, key), fastener_family(name))
             for pk, key, name in catalog_list().order_by().values_list("pk", "category_key", "name")
         ]
-    for pk, key, name in request._bom_search_names:
-        if similar_name(stem, name):
+    target, family = duplicate_key(query, category), fastener_family(query)
+    for pk, key, name, normalized, near in request._bom_search_names:
+        if similar_name(stem, name) or target == normalized or (category == "HARDWARE" and family == near):
             (local if key == category else other).add(pk)
     return local, other
 
@@ -112,8 +115,8 @@ def catalog_suggestions(request, args):
     if category and not by_size and specification and unit:
         nearby, outside = _nearby_ids(request, category, query)
         searched_ids = searched_ids | nearby
-    manual = {}
-    aliases, usage = confirmed_history(request, query, searched_ids | outside, manual=manual,
+    manual, evidence = {}, {}
+    aliases, usage = confirmed_history(request, query, searched_ids | outside, manual=manual, evidence=evidence,
                                        specification=specification, unit=unit, category=category)
     if not by_size:
         catalogs = catalogs.filter(Q(pk__in=searched_ids) | Q(pk__in=aliases) | Q(pk__in=manual))
@@ -126,6 +129,7 @@ def catalog_suggestions(request, args):
         Prefetch("attribute_values", queryset=values.select_related("product_color"), to_attr="import_values"),
         Prefetch("allowed_units", queryset=units.select_related("unit"), to_attr="import_units"),
     )
+    specification = source_specification(specification, category)
     spellings = aliases_for_search(specification) if specification else {}
     results = []
     for item in catalogs.iterator(chunk_size=100):
@@ -140,6 +144,9 @@ def catalog_suggestions(request, args):
                 continue
             candidate["spec_match"] = comparison
         results.append(candidate)
+    cross_conflict = any(usage.get(str(pk)) for pk in outside)
     choice = rank_candidates(results, query=query, category=category, unit=unit, by_size=by_size,
-                             aliases=aliases, manual=manual, cross_conflict=any(usage.get(str(pk)) for pk in outside))
+                             aliases=aliases, manual=manual, cross_conflict=cross_conflict)
+    if category and specification and unit and not by_size:
+        choice = review_history(results, query, category, unit, evidence, manual, choice, cross_conflict=cross_conflict)
     return {"count": len(results), "items": results, "alias_hints": alias_hints(category, query), **choice}

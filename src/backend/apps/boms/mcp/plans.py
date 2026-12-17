@@ -8,6 +8,7 @@ from ..import_plan.draft_serializers import ImportDraftKeySerializer
 from ..import_plan.drafts import VERSION_CONFLICT, build_for_import, digest, save_import_draft
 from ..import_plan.selectors import task_context
 from . import color_plan
+from .confirmed_choices import selection_for
 from .identity import lock_valid_token, require_access
 from .report import render, review
 from .state import retrieve, store
@@ -85,7 +86,7 @@ def build_import_plan(request, args):
 
 
 def _verify_choices(request, data, sources):
-    """MCP 只能采用当前原格的 ERP 决策。职员手选通过登录后的 BOM 编辑页单独保存。"""
+    """只接受从本次原表重算的 ERP 自动建议。"""
     if not sources or len(sources) != len(data["rows"]):
         raise ValidationError({"rows": "旧计划缺少选档依据，请重新提交原表。"})
     cache, errors = {}, []
@@ -117,6 +118,15 @@ def _verify_choices(request, data, sources):
                                   and unit_key(u["unit_name"], src["category"]) == unit_key(src["unit"], src["category"])
                                   for u in match["units"])
                     if unit_ok and all(attrs.get(k) == v for k, v in expected.items()):
+                        if result.get("history_match"):
+                            proposal = selection_for(row, src, match)
+                            if not proposal or any(selection.get(k) != proposal.get(k) for k in (
+                                "attributes", "unit_id", "scope", "processing_state", "product_color_id", "color_card", "color_code",
+                            )):
+                                errors.append(f'{src["sheet"]}!{src["cell"]} 不得自行改动已核对的单位和规格属性')
+                                continue
+                        if result.get("has_duplicates"):
+                            row["source_catalog"] = {**src, "has_duplicates": True, "reason": result["reason"]}
                         continue
         errors.append(f'{src["sheet"]}!{src["cell"]} {reason}')
     if errors:

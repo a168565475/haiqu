@@ -175,6 +175,7 @@ def _bom_items(book, sheet, kind, categories):
     if kind == "bom_review":
         return [{**issue, "source_cells": [grid.cells[ref] for ref in issue["cells"]]} for issue in reviews], info
 
+    sources = _catalog_rows(book, sheet, categories, grid=grid, parsed=plan)
     pending = {issue["row"] for issue in reviews}
     items = []
     for section in plan["sections"]:
@@ -195,6 +196,11 @@ def _bom_items(book, sheet, kind, categories):
                 if value:
                     item[key] = value
             item.update(section=title, requires_review=row in pending, cells=grid.row_refs[row])
+            ref = line["raw_values"].get("workbook_name_cell")
+            if not line.get("component_kind") and ref in sources:
+                src = sources[ref]
+                item["catalog_query"] = {"text": src["name"], **{k: src[k] for k in ("category", "specification", "unit")
+                                                               if src[k]}}
             items.append(item)
     return items, info
 
@@ -286,12 +292,13 @@ def verify_sources(book, data):
             raise ValidationError({"products": "成品所引单元格不在本次工作簿中。"})
 
 
-def _catalog_rows(book, sheet, categories):
+def _catalog_rows(book, sheet, categories, *, grid=None, parsed=None, components=None):
     """用与读表预览相同的分区、表头、偏移和合并格定位，保留规格拆分前的原文。"""
     from ..workbook_import import _column_letter, _merged_value, _section_columns, parse_bom_grid
 
-    grid = _ManifestGrid(sheet, book["date1904"])
-    parsed = parse_bom_grid(grid, book["name"], sheet_name=sheet["name"], catalog_categories=categories)
+    if parsed is None:
+        grid = _ManifestGrid(sheet, book["date1904"])
+        parsed = parse_bom_grid(grid, book["name"], sheet_name=sheet["name"], catalog_categories=categories)
     sections = iter(parsed["calculation_summary"]["source_sections"])
     block = next(sections, None)
     columns, extra = {}, []
@@ -316,6 +323,20 @@ def _catalog_rows(book, sheet, categories):
                 extra.extend(c for c in (spec_col + 1, spec_col + 2) if c < end and not grid.value(header, c))
             block = next(sections, None)
         ref = line["raw_values"].get("workbook_name_cell")
+        role = line.get("component_kind")
+        if components is not None and role and columns and kind == "FABRIC":
+            # 同一行可能同时是部位、裁片和原料。只在对应列有独立原文时允许按角色引用。
+            col = columns["part_name"]
+            if role == "SEWN_PART":
+                col = next((c for c in range(1, col) if grid.value(header, c).strip() == "配件名称"), 0)
+            value = grid.value(number, col).strip() if col else ""
+            if line["part_name"] and value.startswith(line["part_name"]):
+                point = f"{_column_letter(col)}{number}"
+                components[point, role] = {
+                    "name": line["part_name"], "specification": line.get("specification", ""),
+                    "unit": line["unit"], "category": category, "source_text": f"{point} {value}",
+                    "verified": True, "role": role,
+                }
         if not ref or not columns or _position(ref)[0] != number:
             continue
         # 同格可同时产生原料与裁片。裁片不能覆盖原料的分区证据。
@@ -337,6 +358,25 @@ def _catalog_rows(book, sheet, categories):
         if notes and grid.value(number, notes):
             evidence.append(f"{_column_letter(notes)}{number} {grid.value(number, notes)}")
         unit = _merged_value(grid, number, columns["unit"]).strip()
+        # K 列 PCS 是切件单位。仅在支数标题前有独立原管单位时用于查档，绝不改采购算法。
+        if category == "管材类" and kind == "PROFILE" and line.get("branch_count"):
+            count = columns["branch_count"]
+            hardness = line.get("hardness", "").strip()
+            material = line.get("material", "").strip()
+            bar = grid.value(number, count - 1).strip() if count > 1 else ""
+            if (bar in ("支", "根") and material in ("铁", "铁管", "铝", "铝管")
+                    and hardness and line.get("specification") and len(parts) == 4
+                    and parts[0] in ("Φ", "Ф", "φ") and parts[1] == material
+                    and re.fullmatch(r"[0-9]+(?:[.][0-9]+)?(?:[*×][0-9]+(?:[.][0-9]+)?)?", parts[2])
+                    and re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", parts[3])):
+                unit = bar
+                spec = line["specification"]
+                # 个别型材页省略方管字样。只认明确相等的双边尺寸，异形和扁管不推断。
+                if re.fullmatch(r"([0-9]+)[*×]\1", parts[2]) and spec.startswith(parts[2]):
+                    spec = "方管 " + spec
+                parts = [spec, material.removesuffix("管") + "-" + hardness]
+                evidence.extend([f"{_column_letter(columns['hardness'])}{number} {hardness}",
+                                 f"{_column_letter(count - 1)}{number} {bar}"])
         if powder:
             explicit = [(col, value) for col, value in line["raw_values"].items()
                         if re.fullmatch("[A-Z]", col) and value in ("箱", "公斤", "千克", "kg", "KG")]
@@ -344,6 +384,18 @@ def _catalog_rows(book, sheet, categories):
             if len(explicit) == 1 and explicit[0][1] == line["unit"]:
                 col, unit = explicit[0]
                 evidence.append(f"{col}{number} {unit}")
+        note = grid.value(number, notes).strip() if notes else ""
+        if note and re.search("全新料|回收料|再生|加密|平纹|斜纹|开口|双面夹|盖型|全盖|半盖|镀|左右|加厚|带孔", note):
+            # 备注中另有限定时带入检索，不能仅凭主规格选到普通款。
+            parts.append(note)
+        if kind == "FABRIC" and category == "面料类" and not role:
+            material_ref = f"{_column_letter(columns['raw_material'])}{number}"
+            if grid.value(number, columns["raw_material"]).strip() and material_ref != ref:
+                records[material_ref] = {
+                    "name": line["part_name"], "specification": "/".join(parts), "unit": unit,
+                    "category": category, "source_text": "  ".join(evidence), "verified": True,
+                    "lookup_only": True,  # 原材料描述格用于找候选，不能代替新建档案的原品名格。
+                }
         records[ref] = {"name": name, "specification": "/".join(parts), "category": category, "unit": unit,
                         "source_text": "  ".join(evidence), "verified": True}
     return records
@@ -359,18 +411,21 @@ def catalog_sources(request, book, rows):
         if sheet["name"] not in wanted:
             continue
         try:
-            parsed = _catalog_rows(book, sheet, categories)
+            components = {}
+            parsed = _catalog_rows(book, sheet, categories, components=components)
         except (ValueError, OverflowError):
             # 无标准表头时保留原格给员工，不能把 AI 的补辨当成已解析的完整规格。
-            parsed = {}
-        sources[sheet["name"]] = parsed, {c["ref"]: c for c in sheet["cells"]}
+            parsed, components = {}, {}
+        sources[sheet["name"]] = parsed, components, {c["ref"]: c for c in sheet["cells"]}
     result = []
     for row in rows:
         name, ref = row["sheet"], row["cell"]
-        parsed, cells = sources[name]
+        parsed, components, cells = sources[name]
         cell = cells[ref]
         original = str(cell.get("text") or cell.get("formula") or "").strip()
-        source = parsed.get(ref) or {"name": original, "specification": "", "category": "", "unit": "",
+        role = row.get("role", "MATERIAL")
+        matched = parsed.get(ref) if role == "MATERIAL" else components.get((ref, role))
+        source = matched or {"name": original, "specification": "", "category": "", "unit": "",
                                      "source_text": f"{ref} {original}", "verified": False}
         result.append({"sheet": name, "cell": ref, "workbook_sha256": book["sha256"], **source})
     return result

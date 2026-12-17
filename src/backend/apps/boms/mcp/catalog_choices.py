@@ -35,7 +35,7 @@ def _candidate(row):
     return {
         "id": row["id"], "name": row["name"], "category": row["category"], "units": _units(row),
         "confirmed_bom_count": row["confirmed_bom_count"], "confirmed_alias": row["confirmed_alias"],
-        "specification": display_specification(row),
+        "specification": display_specification(row), "has_duplicates": row.get("has_duplicates", False),
         "spec_status": match.get("status"), "spec_reason": match.get("reason"), "options": match.get("options", []),
     }
 

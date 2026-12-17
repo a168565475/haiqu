@@ -70,7 +70,7 @@ def _manual_match(plan, line_id, bom_id, catalog_id, *, query, specification, un
     ))
 
 
-def confirmed_history(request, query, catalog_ids, *, manual=None, specification="", unit="", category=""):
+def confirmed_history(request, query, catalog_ids, *, manual=None, evidence=None, specification="", unit="", category=""):
     """别名按任务去重，使用次数按可见的已确认 BOM 去重。人工写法单独返回，只参与排序。"""
     if not module_policy.has_permission(request, "boms.view_bom"):
         return {}, {}
@@ -99,9 +99,10 @@ def confirmed_history(request, query, catalog_ids, *, manual=None, specification
     ).exclude(notes__iregex="试选|模拟[用数]|演练|暂选|待确认|试用档案|临时选|待选档").order_by().values_list(
         "pk", "material_catalog_id", "section__bom_id", "section__bom__confirmed_at",
         "section__bom__production_task_id", "raw_values", "material_selection_snapshot", "section__bom__source_metadata",
+        "section__title", "part_name", "specification", "unit",
     )
     tasks, uses, chosen_tasks = defaultdict(set), defaultdict(set), defaultdict(set)
-    for line_id, catalog_id, bom_id, when, task, raw, selection, metadata in lines.iterator():
+    for line_id, catalog_id, bom_id, when, task, raw, selection, metadata, section, name, spec, measure in lines.iterator():
         if not all(isinstance(item, dict) for item in (raw, selection, metadata)):
             continue
         if selection.get("catalog_id") != str(catalog_id):
@@ -112,6 +113,12 @@ def confirmed_history(request, query, catalog_ids, *, manual=None, specification
         ):
             continue
         uses[str(catalog_id)].add(bom_id)
+        if (evidence is not None and SECTION_CATEGORIES.get(section) == category
+                and selection.get("scope") == "BASE" and selection.get("processing_state") == "RAW"
+                and selection.get("name") == name and selection.get("category_key") == category
+                and selection.get("unit_name") == measure and unit_key(measure, category) == unit_key(unit, category)
+                and isinstance(selection.get("attributes"), dict)):
+            evidence.setdefault(str(catalog_id), []).append((name, spec, selection["attributes"]))
         if (line_id, catalog_id, when) in links:
             tasks[str(catalog_id)].add(task)
         if manual is not None and _manual_match(

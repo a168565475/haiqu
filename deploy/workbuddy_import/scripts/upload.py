@@ -80,7 +80,13 @@ def upload(path):
     if (not isinstance(data, dict) or not re.fullmatch("[0-9a-f]{32}", str(data.get("workbook_id")))
             or data.get("size") != size or data.get("sha256") != checksum.hexdigest()):
         raise UploadError("工作簿回执不符，请重新核对原件。")
-    return {key: data[key] for key in ("workbook_id", "size", "sha256")}
+    receipt = {key: data[key] for key in ("workbook_id", "size", "sha256")}
+    # 兼容旧版三字段回执，提示只使用固定文案，不输出服务端任意文本。
+    if data.get("scan_status") in ("CLEAN", "SKIPPED"):
+        receipt["scan_status"] = data["scan_status"]
+        if data["scan_status"] == "SKIPPED":
+            receipt["scan_message"] = "未做病毒扫描"
+    return receipt
 
 
 def main():
@@ -95,7 +101,7 @@ def main():
     except (OSError, ValueError, http.client.HTTPException):
         print("无法读取原件或取得有效回执，请核对文件、网络和海趣 BOM 配置。", file=sys.stderr)
         return 1
-    print(json.dumps(result))
+    print(json.dumps(result, ensure_ascii=False))
     return 0
 
 

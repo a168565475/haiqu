@@ -22,6 +22,7 @@ from apps.assistant_api.models import AssistantToken
 from apps.assistant_api.tests.mcp_client import FactoryMcpClient, issue_connection
 from apps.audit.models import AuditLog
 from apps.files.models import FileScanStatus
+from apps.imports.security import InfectedFile, ScannerUnavailable
 from apps.material_catalog.models import MaterialCatalog
 from apps.organizations.models import EmployeeRoleAssignment, RoleProfile
 from apps.production_tasks.models import ProductionDeliveryBatch
@@ -552,10 +553,14 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.user.save(update_fields=["is_active"])
         self.rpc("tools/list", status=401)
 
+    @override_settings(DEBUG=False, FILE_VIRUS_SCAN_ENABLED=False)
     def test_excel_content_and_pagination_from_real_sheet(self):
-        book = self.book()
+        with patch("apps.imports.security._clamav_scan") as scanner:
+            book = self.book()
+            scanner.assert_not_called()
         self.assertEqual([s["state"] for s in book["sheets"]], ["visible", "hidden"])
         self.assertEqual(book["scan_status"], "SKIPPED")
+        self.assertIn("未做病毒扫描", book["limitations"])
         args = {"workbook_id": book["workbook_id"], "sheet": "用料"}
         self.assertEqual(self.tool("read_workbook", {**args, "kind": "merged_cells"})["items"], ["A1:C1"])
         cells = self.tool("read_workbook", {**args, "limit": 2})
@@ -565,9 +570,8 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.assertEqual(self.tool("read_workbook", {**args, "sheet": "参考表"})["items"][0]["ref"], "B3")
         self.tool("read_workbook", {"path": "/not-a-workbook"}, error=400)
         self.tool("read_workbook", {"filename": "坏.xlsx", "content_base64": "AAAA"}, error=400)
-        with self.settings(DEBUG=False):
-            self.tool("read_workbook", {"filename": "合成.xlsx", "content_base64": base64.b64encode(workbook()).decode()}, error=400)
 
+    @override_settings(FILE_VIRUS_SCAN_ENABLED=True)
     def test_upload_checks_chunks_before_scanning_and_keeps_scan_gate(self):
         self.assertEqual(UPLOAD_LIMITS_MIB, {"xlsx": 64, "xls": 25})
         with patch("apps.boms.mcp.workbooks.MIB", 1), patch("apps.boms.mcp.workbooks.scan_upload") as scan:
@@ -576,11 +580,37 @@ class BomMcpTests(DraftFixtures, APITestCase):
                 with self.subTest(ext=ext), self.assertRaisesRegex(ValidationError, f"超过 {size} MiB"):
                     load_book(self.employee, "表." + ext, [b"x" * size, b"y"])
             scan.assert_not_called()
-            with override_settings(DEBUG=False), self.assertRaisesRegex(ValidationError, "未通过病毒扫描"):
+            with self.assertRaisesRegex(ValidationError, "未通过病毒扫描"):
                 load_book(self.employee, "表.XLSX", [b"x" * 63, b"y"])
             scan.assert_called_once()
 
-    def test_workbuddy_upload_uses_only_employee_token_and_scanned_workbook(self):
+    @override_settings(DEBUG=False, FILE_VIRUS_SCAN_ENABLED=True)
+    def test_enabled_scan_requires_clean_file_before_parsing_or_caching(self):
+        raw = workbook()
+        args = {"filename": "合成.xlsx", "content_base64": base64.b64encode(raw).decode()}
+        for error in (ScannerUnavailable(), InfectedFile()):
+            with self.subTest(error=type(error).__name__), \
+                    patch("apps.imports.security._clamav_scan", side_effect=error) as scanner, \
+                    patch("apps.boms.mcp.workbooks.read_xlsx") as parser, \
+                    patch("apps.boms.mcp.workbooks.store") as store:
+                response = self.client.post(ENDPOINT + "/upload", {
+                    "workbook": SimpleUploadedFile("合成.xlsx", raw),
+                }, format="multipart")
+                self.assertEqual(response.status_code, error.status_code)
+                self.tool("read_workbook", args, error=error.status_code)
+                self.assertEqual(scanner.call_count, 2)
+                for call in scanner.call_args_list:
+                    self.assertFalse(call.args[0].exists())
+                parser.assert_not_called()
+                store.assert_not_called()
+        with patch("apps.imports.security._clamav_scan", return_value="stream: OK") as scanner:
+            book = self.tool("read_workbook", args)
+            scanner.assert_called_once()
+            self.assertEqual(book["scan_status"], "CLEAN")
+            self.assertNotIn("未做病毒扫描", book["limitations"])
+
+    @override_settings(DEBUG=False, FILE_VIRUS_SCAN_ENABLED=False)
+    def test_workbuddy_upload_uses_only_employee_token_and_reports_skipped_scan(self):
         from hashlib import sha256
         from zipfile import ZipFile
 
@@ -601,14 +631,20 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.assertEqual(submit(unrelated, workbook=file()).status_code, 401)
         self.assertEqual(submit(self.client, workbook=[file(), file()]).status_code, 400)
         self.assertEqual(submit(self.client, workbook=file(), other="1").status_code, 400)
-        with self.settings(DEBUG=False):
-            self.assertEqual(submit(self.client, workbook=file()).status_code, 400)
-        response = submit(self.client, workbook=file())
+        with patch("apps.imports.security._clamav_scan") as scanner:
+            response = submit(self.client, workbook=file())
+            scanner.assert_not_called()
         self.assertEqual(response.status_code, 200, response.content[:120])
         handle = response.json()["workbook_id"]
-        self.assertEqual(response.json(), {"workbook_id": handle, "size": len(raw), "sha256": sha256(raw).hexdigest()})
+        self.assertEqual(response.json(), {"workbook_id": handle, "size": len(raw), "sha256": sha256(raw).hexdigest(),
+                                           "scan_status": "SKIPPED", "scan_message": "未做病毒扫描"})
         self.assertIn("no-store", response["Cache-Control"])
-        self.assertEqual(self.tool("read_workbook", {"workbook_id": handle})["name"], "合成大表.xlsx")
+        book = self.tool("read_workbook", {"workbook_id": handle})
+        self.assertEqual(book["name"], "合成大表.xlsx")
+        self.assertEqual(book["scan_status"], "SKIPPED")
+        self.assertIn("未做病毒扫描", book["limitations"])
+        cells = self.tool("read_workbook", {"workbook_id": handle, "sheet": "用料"})
+        self.assertEqual(cells["items"][0]["text"], "合成测试")
         other = self.employee_user("OTHER").employee_profile
         self.use(issue(other, assign(other, "OTHER_ROLE")))
         self.tool("read_workbook", {"workbook_id": handle}, error=404)

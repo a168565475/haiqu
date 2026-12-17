@@ -10,11 +10,12 @@ from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
+from apps.files.models import FileScanStatus
 from apps.wecom.middleware import WeComExceptionReporterFilter
 from .identity import BomBearerAuthentication, require_access
 from .report import render
 from .tools import definitions, execute
-from .workbooks import UPLOAD_LIMITS_MIB, load_book
+from .workbooks import SCAN_SKIPPED_MESSAGE, UPLOAD_LIMITS_MIB, load_book
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 SERVER = "haiqu-bom-import"
@@ -153,4 +154,7 @@ class BomImportUpload(BomImportMcp):
         if set(request.data) != {"workbook"} or len(request.data.getlist("workbook")) != 1 or len(files) != 1:
             raise ParseError("请一次只上传一份 Excel 用料表。")
         book = load_book(request.employee, files[0].name, files[0].chunks())
-        return JsonResponse({key: book[key] for key in ("workbook_id", "sha256", "size")})
+        receipt = {key: book[key] for key in ("workbook_id", "sha256", "size", "scan_status")}
+        if book["scan_status"] == FileScanStatus.SKIPPED:
+            receipt["scan_message"] = SCAN_SKIPPED_MESSAGE
+        return JsonResponse(receipt)

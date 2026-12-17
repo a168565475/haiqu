@@ -32,6 +32,7 @@ class WorkBuddyRequests(unittest.TestCase):
                 self.assertIn(name, guide)
             self.assertIn("任务号、BOM 号、版本、已保存行数、检查退出码、违规项、资料不足项、待经办人回答的问题", guide)
             self.assertIn("经办人明确同意", guide)
+            self.assertIn("未做病毒扫描", guide)
             self.assertIn("先只传 `text` 查全部分区", guide)
             for term in ("specification", "spec_match", "confirmed_alias", "不能按排名自动选档",
                          "confirmed_bom_count", "unit", "decision=auto", "auto_selected_id", "top3", "经办人选"):
@@ -83,6 +84,12 @@ class WorkBuddyRequests(unittest.TestCase):
             local.assert_called_once_with("127.0.0.1", 19290, timeout=120)
             args = local.return_value.putheader.call_args_list
             self.assertEqual([c.args[0] for c in args], ["Authorization", "Content-Type", "Content-Length"])
+            for status in ("SKIPPED", "CLEAN"):
+                response.read.return_value = json.dumps({**receipt, "scan_status": status, "scan_message": secret}).encode()
+                expected = {**receipt, "scan_status": status}
+                if status == "SKIPPED":
+                    expected["scan_message"] = "未做病毒扫描"
+                self.assertEqual(script["upload"](path), expected)
             response.read.return_value = json.dumps({**receipt, "size": 3}).encode()
             with self.assertRaises(script["UploadError"]):
                 script["upload"](path)

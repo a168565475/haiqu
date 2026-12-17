@@ -44,13 +44,14 @@ class AssistantToken(models.Model):
         return [READ, ACT] if self.can_act else [READ]
 
     @staticmethod
-    def hash_secret(secret, purpose=FACTORY):
-        # 与旧版厂长凭据摘要隔离，回退应用时也不会把日报 Token 当作厂长 Token。
-        material = secret if purpose == AssistantToken.FACTORY else f'{purpose}:{secret}'
+    def hash_secret(secret, purpose):
+        material = f'{purpose}:{secret}'
         return hashlib.sha256(material.encode('ascii')).hexdigest()
 
     @classmethod
-    def issue(cls, employee, role, *, can_act=False, purpose=FACTORY):
+    def issue(cls, employee, role, *, purpose, can_act=False):
+        if purpose not in (cls.JOURNAL, cls.BOM_IMPORT):
+            raise ValueError('厂长连接使用一次性 MCP 配对。')
         if purpose == cls.BOM_IMPORT and not can_act:
             raise ValueError('BOM 导入令牌仅用于导入工具和保存草稿。')
         if purpose == cls.JOURNAL and (can_act or role.role_code != 'GENERAL_MANAGER'):
@@ -163,3 +164,22 @@ class MuseJournalBinding(UUIDPrimaryKeyModel):
     @property
     def user_id(self):
         return self.test_user_id if self.testing else self.manager_user_id
+
+
+class FactoryMcpReader(models.Model):
+    """独立只读连接。无需改动已有厂长凭据，也没有可提升写权限的列。"""
+    employee = models.OneToOneField('organizations.Employee', primary_key=True, on_delete=models.CASCADE,
+                                   related_name='factory_mcp_reader')
+    role = models.ForeignKey('organizations.RoleProfile', on_delete=models.PROTECT, related_name='+')
+    digest = models.CharField(max_length=64, unique=True, editable=False)
+    revoked_at = models.DateTimeField(null=True)
+    issued_at = models.DateTimeField(default=timezone.now)
+    can_act = False
+
+    @property
+    def scopes(self):
+        return [READ]
+
+    class Meta:
+        db_table = 'factory_mcp_reader'
+        default_permissions = ()

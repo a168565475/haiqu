@@ -8,6 +8,7 @@ urlpatterns = [
     path("mcp/bom-import", BomImportMcp.as_view(), name="bom-import-mcp"),
     path("mcp/bom-import/upload", BomImportUpload.as_view(), name="bom-import-upload"),
     path("mcp/bom-import/setup/", bom_import_setup, name="bom-import-setup"),
+    path("", include("apps.assistant_api.factory_urls")),
     path("", include("apps.assistant_api.oauth_urls")),
     path("api/assistant/v1/", include("apps.assistant_api.urls")),
     path("api/workshop-training/", include("apps.workshop_reporting.training_urls")),

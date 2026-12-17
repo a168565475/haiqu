@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Haiqu ERP factory inspection every ten minutes
+
+[Timer]
+OnActiveSec=5s
+OnUnitActiveSec=10min
+AccuracySec=1s
+Unit=haiqu-erp-factory-inspection.service
+
+[Install]
+WantedBy=timers.target

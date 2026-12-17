@@ -74,7 +74,7 @@ class NotificationTimeDisplayTests(SimpleTestCase):
         original = render_notification_template(definition["default_body"], context, format_times=False)
         event = SimpleNamespace(event_code="PRODUCTION_TASK_CONFIRMED", rendered_title="生产任务确认", rendered_body=original,
                                 target={"key": "production-task-detail"}, context=context)
-        recipient = SimpleNamespace(pk=uuid4(), event=event, created_at=None, read_at=None)
+        recipient = SimpleNamespace(pk=uuid4(), event=event, scope="ROLE_MEMBERS", created_at=None, read_at=None)
         with patch("apps.wecom.notification_selectors.content_accessible", return_value=True), \
                 patch("apps.wecom.notification_selectors.delivery_statuses", return_value={}):
             payload = recipient_payload(recipient, object())

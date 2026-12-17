@@ -22,7 +22,7 @@ from . import outreach_notifications as replies
 from .message_serializers import validate_plain_text
 from .models import NotificationDelivery, NotificationEvent, NotificationRecipient, NotificationRule, WeComBinding, WeComConfig
 from .notification_access import EVENT_OBJECT_PERMISSIONS, UNAVAILABLE_EVENT_OBJECTS, event_object_accessible, plan_workshop_ids
-from .notification_catalog import RECIPIENT_SCOPES, VARIABLE, current_body_template, get_event, target_for
+from .notification_catalog import FACTORY_WORK, RECIPIENT_SCOPES, VARIABLE, current_body_template, get_event, target_for
 from .notification_display import render_notification_template
 from .notification_selectors import rule_etag, rule_warnings
 from .selectors import configuration_complete
@@ -370,6 +370,13 @@ def register_business_event(*, event_code, idempotency_key, object_type, object_
         template_name=rule.name if rule else "", rendered_title=title, rendered_body=body,
         target=target_for(event_code, object_id), status=status,
     )
+    create_recipient_deliveries(notification, recipients, scope=rule.recipient_scope if rule else "",
+                                permissions=EVENT_OBJECT_PERMISSIONS[event_code])
+    return notification
+
+
+def create_recipient_deliveries(notification, recipients, *, scope, permissions, wecom_skip=""):
+    """业务事务内保存接收人、站内信和企微投递快照，绝不在这里调用外部接口。"""
     config = WeComConfig.objects.first()
     bindings = dict(WeComBinding.objects.filter(
         employee_id__in=[item["employee"].pk for item in recipients],
@@ -379,8 +386,8 @@ def register_business_event(*, event_code, idempotency_key, object_type, object_
         employee = item["employee"]
         recipient_rows.append(NotificationRecipient(
             event=notification, employee=employee, employee_name=employee.display_name,
-            role_codes=sorted(set(item["roles"])), scope=rule.recipient_scope,
-            eligibility_snapshot={"required_permissions": list(EVENT_OBJECT_PERMISSIONS[event_code]),
+            role_codes=sorted(set(item["roles"])), scope=scope,
+            eligibility_snapshot={"required_permissions": list(permissions),
                                   "corp_id": config.corp_id if config else "", "agent_id": config.agent_id if config else "",
                                   **({'target': item['target'], 'policy_version': '20261102'} if 'target' in item else {})},
         ))
@@ -391,14 +398,12 @@ def register_business_event(*, event_code, idempotency_key, object_type, object_
         employee = recipient.employee
         deliveries.append(NotificationDelivery(recipient=recipient, channel="IN_APP",
             idempotency_key=f"{notification.pk}:{employee.pk}:IN_APP", status="ACCEPTED", finished_at=timezone.now()))
-        admin_in_app_only = _admin_uses_in_app_only(employee, recipient.scope)
+        skip = wecom_skip or ("ADMIN_IN_APP_ONLY" if _admin_uses_in_app_only(employee, recipient.scope) else "")
         deliveries.append(NotificationDelivery(recipient=recipient, channel="WECOM",
             idempotency_key=f"{notification.pk}:{employee.pk}:WECOM", user_id_snapshot=bindings.get(employee.pk, ""),
-            status="SKIPPED" if admin_in_app_only else "PENDING",
-            error_code="ADMIN_IN_APP_ONLY" if admin_in_app_only else "",
-            finished_at=timezone.now() if admin_in_app_only else None))
+            status="SKIPPED" if skip else "PENDING", error_code=skip,
+            finished_at=timezone.now() if skip else None))
     NotificationDelivery.objects.bulk_create(deliveries, batch_size=500)
-    return notification
 
 
 def _admin_uses_in_app_only(employee, scope=None):
@@ -434,8 +439,18 @@ def process_delivery(delivery, *, allow_uncertain=False, allow_failed=False, def
             status="ACTIVE", archived_at__isnull=True, user__is_active=True).first()
         if employee is None:
             return _fail_delivery(locked, "RECIPIENT_INACTIVE")
-        snapshot = SimpleNamespace(recipient_role_codes=recipient.role_codes, recipient_scope=recipient.scope)
-        if not _eligible_employees(get_event(event.event_code), snapshot, event.context, event.object_id, employee_id=employee.pk):
+        if event.event_code == FACTORY_WORK:
+            from apps.workflow.factory_notifications import work_recipient_accessible, work_wecom_enabled
+            if not work_wecom_enabled():
+                locked.status, locked.error_code, locked.finished_at = "SKIPPED", "FACTORY_WORK_WECOM_DISABLED", timezone.now()
+                locked.save(update_fields=["status", "error_code", "finished_at", "updated_at"])
+                return locked
+            eligible = work_recipient_accessible(recipient, employee.user, for_delivery=True)
+        else:
+            snapshot = SimpleNamespace(recipient_role_codes=recipient.role_codes, recipient_scope=recipient.scope)
+            eligible = _eligible_employees(get_event(event.event_code), snapshot, event.context,
+                                           event.object_id, employee_id=employee.pk)
+        if not eligible:
             return _fail_delivery(locked, "RECIPIENT_NOT_ELIGIBLE")
         if _admin_uses_in_app_only(employee, recipient.scope):
             locked.status, locked.error_code, locked.finished_at = "SKIPPED", "ADMIN_IN_APP_ONLY", timezone.now()
@@ -465,10 +480,10 @@ def process_delivery(delivery, *, allow_uncertain=False, allow_failed=False, def
         locked.save(update_fields=["status", "error_code", "attempt_count", "last_attempt_at", "user_id_snapshot", "updated_at"])
     try:
         body = event.rendered_body
-        definition = get_event(event.event_code)
+        definition = get_event(event.event_code) if event.event_code != FACTORY_WORK else None
         # 未投递的旧默认快照只调整排版；自定义正文、历史快照及站内记录不重写。
-        if all(event.context.get(name) is not None and str(event.context[name]).strip()
-               for name in VARIABLE.findall(definition["legacy_default_body"])):
+        if definition and all(event.context.get(name) is not None and str(event.context[name]).strip()
+                              for name in VARIABLE.findall(definition["legacy_default_body"])):
             legacy = _render(definition["legacy_default_body"], definition["allowed_variables"], event.context, format_times=False)
             if body == legacy:
                 body = _render(definition["default_body"], definition["allowed_variables"], event.context)

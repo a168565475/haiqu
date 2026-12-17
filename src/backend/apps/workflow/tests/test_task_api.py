@@ -6,7 +6,7 @@ from rest_framework.test import APIClient, APITestCase
 from apps.audit.models import AuditLog
 from apps.crm.models import CustomerTimelineEvent
 from apps.customers.models import CustomerAccount, CustomerAssignment, CustomerTaskLink
-from apps.organizations.models import Employee
+from apps.organizations.models import Employee, EmployeeOrganizationAssignment, OrganizationUnit
 
 from ..models import BusinessTask, TaskReminder
 
@@ -26,6 +26,14 @@ class TaskApiTests(APITestCase):
             employee_code="TASK_API_OTHER",
             display_name="其他任务测试员工",
         )
+        # 通用客户任务只允许指派或转交给当前业务部员工。
+        department, _ = OrganizationUnit.objects.get_or_create(
+            unit_code="DEPT_BUSINESS", defaults={"unit_name": "业务部"},
+        )
+        for employee in (self.employee, self.other_employee):
+            EmployeeOrganizationAssignment.objects.create(
+                employee=employee, organization_unit=department, is_primary=True, effective_from=timezone.now(),
+            )
         self.user.user_permissions.set(
             Permission.objects.filter(content_type__app_label="workflow")
         )

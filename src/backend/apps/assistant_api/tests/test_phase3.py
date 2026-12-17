@@ -19,7 +19,8 @@ from apps.workshop_reporting.tests import test_punch_report_groups, test_worksho
 from ..models import ActionReceipt
 from ..write_catalog import OPERATIONS
 from . import test_phase2
-from .test_factory import BASE, CACHES
+from .mcp_client import FactoryMcpClient
+from .test_factory import CACHES
 
 
 class ActionChecks:
@@ -40,35 +41,35 @@ class ActionChecks:
         caches['configuration'].delete('assistant:ip:127.0.0.1')
 
     def call(self, action, pk, params, key, index=0, **confirmation):
-        return self.clients[index].post(BASE+f'factory/operations/{action}/{pk}', {
-            'phase':'execute' if confirmation else 'preview', 'parameters': params, **confirmation},
-            format='json', HTTP_IDEMPOTENCY_KEY=key)
+        name = 'factory_' + action.replace('-', '_')
+        return self.clients[index].tool(name, id=str(pk), idempotency_key=key, parameters=params,
+                                        phase='execute' if confirmation else 'preview', **confirmation)
 
     def apply(self, action, pk, params, index=0):
         key = str(uuid4())
         before = ActionReceipt.objects.count()
         with CaptureQueriesContext(connection) as queries:
             preview = self.call(action, pk, params, key, index)
-        self.assertEqual(preview.status_code, 200, (action,preview.data))
+        self.assertEqual(preview['status'], 200, (action,preview))
         self.assertFalse(any(q['sql'].lstrip().upper().startswith(('INSERT ', 'UPDATE ', 'DELETE ')) or
                              'nextval(' in q['sql'].lower() for q in queries))
         if action == 'wage-create':
-            self.assertGreater(Decimal(preview.data['data']['after']['lines'][0]['required_quantity']), 0)
-        proof = preview.data['data']['confirmation']
-        self.assertEqual(self.call(action,pk,params,key,index,confirmation=proof,confirmed=False).status_code,400)
+            self.assertGreater(Decimal(preview['data']['after']['lines'][0]['required_quantity']), 0)
+        proof = preview['data']['confirmation']
+        self.assertEqual(self.call(action,pk,params,key,index,confirmation=proof,confirmed=False)['status'],400)
         first = self.call(action,pk,params,key,index,confirmation=proof,confirmed=True)
-        self.assertEqual(first.status_code,200,(action,first.data))
-        receipt = first.data['data']
+        self.assertEqual(first['status'],200,(action,first))
+        receipt = first['data']
         self.assertTrue(receipt['applied'])
         replay = self.call(action,pk,params,key,index,confirmation=proof,confirmed=True)
-        self.assertEqual(replay.status_code,200,(action,replay.data))
-        self.assertEqual(replay.data['data'],{**receipt,'replayed':True})
+        self.assertEqual(replay['status'],200,(action,replay))
+        self.assertEqual(replay['data'],{**receipt,'replayed':True})
         self.assertEqual(ActionReceipt.objects.count(),before+1)
-        self.assertEqual(AuditLog.objects.get(pk=receipt['audit_id']).after_data['source'],'assistant_api')
+        self.assertEqual(AuditLog.objects.get(pk=receipt['audit_id']).after_data['source'],'factory_mcp')
         return receipt['result']
 
 
-@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={"*"},
+@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={'*'},
                    CACHES=CACHES, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True,
                    TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True)
 class FactoryWriteTests(ActionChecks, PlanApiFixture, APITestCase):
@@ -78,24 +79,24 @@ class FactoryWriteTests(ActionChecks, PlanApiFixture, APITestCase):
 
     @override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS=frozenset())
     def test_closed_environment_rejects_action_token_even_with_erp_permissions(self):
-        self.assertEqual(self.call('task-pause', self.task.pk, {'reason':'停机'}, 'closed').status_code, 403)
+        self.assertEqual(self.call('task-pause', self.task.pk, {'reason':'停机'}, 'closed')['status'], 403)
         self.assertEqual(self.call('task-pause', self.task.pk, {'reason':'停机'}, 'closed',
-                                   confirmed=True, confirmation='closed').status_code, 403)
+                                   confirmed=True, confirmation='closed')['status'], 403)
         self.assertFalse(ActionReceipt.objects.exists())
 
     def test_each_operation_requires_erp_permission(self):
         for action in OPERATIONS:
             with self.subTest(action=action):
-                self.assertEqual(self.call(action,uuid4(),{},str(uuid4()),2).status_code,403)
+                self.assertEqual(self.call(action,uuid4(),{},str(uuid4()),2)['status'],403)
         self.assertEqual(ActionReceipt.objects.count(),0)
 
     def test_stale_version_and_altered_params(self):
         pk = self.task.pk
         params = {'reason':'设备检修'}
-        proof = self.call('task-pause',pk,params,'v').data['data']['confirmation']
-        self.assertEqual(self.call('task-pause',pk,{'reason':'换班'},'v',confirmation=proof,confirmed=True).status_code,409)
+        proof = self.call('task-pause',pk,params,'v')['data']['confirmation']
+        self.assertEqual(self.call('task-pause',pk,{'reason':'换班'},'v',confirmation=proof,confirmed=True)['status'],409)
         self.task.save(update_fields=['updated_at'])
-        self.assertEqual(self.call('task-pause',pk,params,'v',confirmation=proof,confirmed=True).status_code,409)
+        self.assertEqual(self.call('task-pause',pk,params,'v',confirmation=proof,confirmed=True)['status'],409)
         self.assertFalse(ActionReceipt.objects.exists())
 
     def test_task_start_pause_resume_finish(self):
@@ -109,7 +110,7 @@ class FactoryWriteTests(ActionChecks, PlanApiFixture, APITestCase):
 
     @override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={'task-resume'})
     def test_operation_switch(self):
-        self.assertEqual(self.call('task-pause', self.task.pk, {'reason':'停机'}, 'closed').status_code, 403)
+        self.assertEqual(self.call('task-pause', self.task.pk, {'reason':'停机'}, 'closed')['status'], 403)
         self.assertFalse(ActionReceipt.objects.exists())
 
     def test_start_needs_schedule_verified_bom_and_deposit_waiver(self):
@@ -121,8 +122,8 @@ class FactoryWriteTests(ActionChecks, PlanApiFixture, APITestCase):
         self.task.save()
         def denied(text):
             response = self.call('task-start', self.task.pk, {}, 'invalid')
-            self.assertIn(response.status_code, (400,409))
-            self.assertIn(text,str(response.data))
+            self.assertIn(response['status'], (400,409))
+            self.assertIn(text,str(response))
             self.assertFalse(ActionReceipt.objects.exists())
         from django.db import transaction
         with transaction.atomic():
@@ -150,9 +151,9 @@ class FactoryWriteTests(ActionChecks, PlanApiFixture, APITestCase):
         form['lines'][0].pop('unit_price')
         def blocked():
             response = self.call('tube-dispatch',order['id'],form,'raw')
-            self.assertIn(response.status_code,(400,409),response.data)
+            self.assertIn(response['status'],(400,409),response)
             self.assertFalse(TubeOutsourcingOrder.objects.filter(plan_id=order['id']).exists())
-            return str(response.data)
+            return str(response)
         message = blocked()
         self.assertTrue(any(word in message for word in ('整数倍','整根','整除')), message)
         form['lines'][0]['quantity'] = '20001'
@@ -172,7 +173,7 @@ class FactoryWriteTests(ActionChecks, PlanApiFixture, APITestCase):
         self.receive(30)
         order = self.plan('RAW_PIPE', '200')
         invalid = {'lines': [{'order_line_id': order['lines'][0]['id'], 'quantity': '19'}]}
-        self.assertEqual(self.call('tube-quantity',order['id'],invalid,'fraction').status_code,400)
+        self.assertEqual(self.call('tube-quantity',order['id'],invalid,'fraction')['status'],400)
         for source in ('RAW_PIPE','PUBLIC_SEMI'):
             payload = self.dispatch_payload(source, '20')
             payload.pop('client_request_id')
@@ -201,8 +202,8 @@ class FactoryWriteTests(ActionChecks, PlanApiFixture, APITestCase):
         self.apply('task-submit', self.task.pk, {})
         params={'follower_ids':[str(self.employee.pk)]}
         failed = self.call('task-pmc', self.task.pk, params, 'missing-tax', 1)
-        self.assertEqual(failed.status_code, 400)
-        self.assertIn('tax_rate', failed.data['error']['field_errors'])
+        self.assertEqual(failed['status'], 400)
+        self.assertIn('tax_rate', failed['error']['field_errors'])
         self.task.refresh_from_db()
         self.assertEqual(self.task.status, 'PENDING_VALIDATION')
         self.task.tax_rate = 3
@@ -233,7 +234,12 @@ class FactoryWriteTests(ActionChecks, PlanApiFixture, APITestCase):
         self.apply('tube-receive',order['id'],receipt)
         self.assertEqual(TubePlanReceipt.objects.filter(order_id=order['id']).count(),1)
         self.assertEqual(TubeOutsourcingOrder.objects.get(pk=order['id']).status,'COMPLETED')
-        self.assertEqual(self.call('tube-final-receive',order['id'],receipt,'total-final').status_code,404)
+        unavailable = self.clients[0].rpc('tools/call', {
+            'name': 'factory_tube_final_receive',
+            'arguments': {'id': order['id'], 'phase': 'preview', 'parameters': receipt, 'idempotency_key': 'total-final'},
+        })
+        self.assertEqual(unavailable.json()['error']['code'], -32602)
+        self.assertEqual(TubePlanReceipt.objects.filter(order_id=order['id']).count(), 1)
 
     def test_schedule_update_void_create(self):
         row={'product_line_id':str(self.product_line.pk),'planned_quantity':10,'craft_ids':[str(self.craft.pk)]}
@@ -255,19 +261,26 @@ class FactoryWriteTests(ActionChecks, PlanApiFixture, APITestCase):
             self.assertIsNotNone(row.confirmed_at)
 
 
-class TubeOperationRouteTests(SimpleTestCase):
-    def test_final_receipt_removed_and_plan_operations_registered(self):
+class RetiredFactoryRouteTests(SimpleTestCase):
+    def test_factory_rest_routes_are_removed(self):
+        target = uuid4()
+        paths = [
+            'me', 'outsourcing/tube-powder-coating', 'outsourcing/tube-powder-coating/preview',
+            'factory/daily-brief', 'factory/overview', 'factory/delivery-risks', 'factory/production-progress',
+            'factory/material-shortages', 'factory/outsourcing-status', 'factory/workforce-today',
+            'factory/action-items', f'factory/tasks/{target}',
+        ]
+        paths.extend(f'factory/action-items/{target}/{action}' for action in ('ack', 'snooze', 'assign'))
+        paths.extend(f'factory/operations/{action}/{target}' for action in [*OPERATIONS, 'tube-final-receive'])
+        for path in paths:
+            with self.subTest(path=path), self.assertRaises(Resolver404):
+                resolve('/api/assistant/v1/' + path)
         self.assertNotIn('tube-final-receive', OPERATIONS)
-        with self.assertRaises(Resolver404):
-            resolve(BASE + f'factory/operations/tube-final-receive/{uuid4()}')
         for action in ('tube-dispatch', 'tube-receive', 'tube-quantity'):
             self.assertIn(action, OPERATIONS)
-            match = resolve(BASE + f'factory/operations/{action}/{uuid4()}')
-            self.assertEqual(match.func.view_initkwargs['operation'], action)
 
 
-@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={"*"},
-                   CACHES=CACHES, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
+@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={'*'}, CACHES=CACHES, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
 class WageTests(ActionChecks, APITestCase):
     def setUp(self):
         test_workshop_reporting_api.WorkshopReportingApiTests.setUp(self)
@@ -280,14 +293,13 @@ class WageTests(ActionChecks, APITestCase):
             form['lines'][0].pop(key)
         result=self.apply('wage-create',self.product_line.pk,form)
         pk=result['id']
-        self.assertEqual(self.call('wage-submit',pk,{'declared_price':'2'},'edit-price').status_code,400)
+        self.assertEqual(self.call('wage-submit',pk,{'declared_price':'2'},'edit-price')['status'],400)
         self.apply('wage-submit',pk,{})
-        self.assertEqual(self.call('wage-approve',pk,{},'self').status_code,403)
+        self.assertEqual(self.call('wage-approve',pk,{},'self')['status'],403)
         self.apply('wage-approve',pk,{},1)
 
 
-@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={"*"},
-                   CACHES=CACHES, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
+@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={'*'}, CACHES=CACHES, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
 class AssignmentTests(ActionChecks, APITestCase):
     from apps.workshop_reporting.tests.test_employee_assignment_writes import EmployeeAssignmentWriteTests as source
     create_approved_scheme = source.create_approved_scheme
@@ -306,11 +318,10 @@ class AssignmentTests(ActionChecks, APITestCase):
         actor.workshop = self.workshop
         actor.save(update_fields=['workshop'])
         response = self.call('assignment-adjust',employee.pk,{'category':'ASSEMBLY','add':[{**self.item,'production_line':1}]},'other')
-        self.assertEqual(response.status_code,403)
+        self.assertEqual(response['status'],403)
 
 
-@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={"*"},
-                   CACHES=CACHES, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
+@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={'*'}, CACHES=CACHES, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
 class ScheduleCompletionTests(ActionChecks, APITestCase):
     from apps.production_scheduling.tests.test_schedule_complete_api import ScheduleCompleteApiTests as source
     authenticate = source.authenticate
@@ -319,48 +330,44 @@ class ScheduleCompletionTests(ActionChecks, APITestCase):
     def test_complete(self):
         self.source.setUp(self)
         self.setup_actors()
-        self.assertEqual(self.call('schedule-complete',self.schedule.pk,{'reason':'核实进度'},'incomplete').status_code,409)
+        self.assertEqual(self.call('schedule-complete',self.schedule.pk,{'reason':'核实进度'},'incomplete')['status'],409)
         self.source.seed_completed_progress(self)
         self.apply('schedule-complete',self.schedule.pk,{'reason':'四项完成'})
         self.task.refresh_from_db()
         self.assertEqual(self.task.status,'COMPLETED')
 
 
-@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={"*"},
-                   CACHES=CACHES, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
+@override_settings(ASSISTANT_FACTORY_WRITE_OPERATIONS={'*'}, CACHES=CACHES, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
 class ConcurrentWriteTests(ActionChecks, PlanApiFixture, TransactionTestCase):
     def test_same_confirmation_commits_once(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
         from django.db import close_old_connections, connections
-        from rest_framework.test import APIClient
 
         self.setup_actors()
         sample = SampleRequest.objects.create(request_number='P3-CONCURRENT', requested_at=timezone.now(),
             requested_by_employee=self.employee, owner_employee=self.employee, status='DIRECTOR_REVIEW')
         action, params, key = 'sample-review', {'decision':'approve','note':'确认'}, str(uuid4())
         preview = self.call(action,sample.pk,params,key)
-        self.assertEqual(preview.status_code,200,preview.data)
-        data = {'phase':'execute','confirmed':True,'confirmation':preview.data['data']['confirmation'],'parameters':params}
+        self.assertEqual(preview['status'],200,preview)
+        data = {'phase':'execute','confirmed':True,'confirmation':preview['data']['confirmation'],'parameters':params}
         barrier = Barrier(2)
         credentials = self.clients[0]._credentials.copy()
 
         def submit(_):
             close_old_connections()
             try:
-                client = APIClient()
+                client = FactoryMcpClient()
                 client.credentials(**credentials)
                 barrier.wait(timeout=10)
-                response = client.post(BASE+f'factory/operations/{action}/{sample.pk}',data,
-                    format='json',HTTP_IDEMPOTENCY_KEY=key)
-                return response.status_code, response.data
+                return client.tool('factory_sample_review', id=str(sample.pk), idempotency_key=key, **data)
             finally:
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as workers:
             outcomes = list(workers.map(submit, range(2)))
-        self.assertEqual([status for status, _ in outcomes],[200,200],outcomes)
-        receipts = [outcome['data'] for _, outcome in outcomes]
+        self.assertEqual([outcome['status'] for outcome in outcomes], [200, 200], outcomes)
+        receipts = [outcome['data'] for outcome in outcomes]
         self.assertEqual({r['replayed'] for r in receipts},{False,True})
         self.assertEqual(receipts[0]['audit_id'],receipts[1]['audit_id'])
         self.assertEqual(ActionReceipt.objects.filter(key=key).count(),1)

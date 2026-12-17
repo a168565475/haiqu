@@ -9,10 +9,10 @@ from apps.wecom.middleware import WeComExceptionReporterFilter
 from .manager_serializers import ManagerJournalQuery, ManagerJournalResponse
 from .manager_services import manager_journals, require_manager_access
 from .models import JOURNAL_READ
-from .views import FactoryView
+from .views import JournalBaseView
 
 
-class ManagerJournalsView(FactoryView):
+class ManagerJournalsView(JournalBaseView):
     required_scope = JOURNAL_READ
     http_method_names = ["get", "options"]
 

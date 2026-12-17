@@ -42,28 +42,30 @@ def external_order_states(request, product_ids):
     handoffs = MetalProcessingOriginalHandoff.objects.filter(original_order__in=originals.filter(unified_access='METAL'),
         source__issue_line__in=processing_lines(request), source__issue_line__issue__product_line_id__in=product_ids)
     groups = [
-        (regular.values_list('products__schedule_product__product_line_id', 'craft_id', 'order_number', 'status'), dict(OutsourcingOrderStatus.choices)),
+        (regular.values_list('products__schedule_product__product_line_id', 'craft_id', 'pk', 'order_number', 'status'), dict(OutsourcingOrderStatus.choices)),
         (handoffs.values_list('source__issue_line__issue__product_line_id', 'original_order__craft_id',
-                              'original_order__order_number', 'original_order__status'), dict(OutsourcingOrderStatus.choices)),
+                              'original_order__pk', 'original_order__order_number', 'original_order__status'), dict(OutsourcingOrderStatus.choices)),
         (reworks.filter(source__issue_line__issue__product_line_id__in=product_ids).values_list(
-            'source__issue_line__issue__product_line_id', 'craft_id', 'order_number', 'status'), dict(MetalProcessingExternalOrderStatus.choices)),
+            'source__issue_line__issue__product_line_id', 'craft_id', 'pk', 'order_number', 'status'), dict(MetalProcessingExternalOrderStatus.choices)),
         (tubes.filter(product_line_id__in=product_ids, plan__isnull=True).values_list(
-            'product_line_id', 'craft_id', 'order_number', 'status'), TUBE_STATUS_LABELS),
+            'product_line_id', 'craft_id', 'pk', 'order_number', 'status'), TUBE_STATUS_LABELS),
     ]
     for rows, labels in groups:
-        for product, craft, number, status in rows.order_by().distinct():
-            states[product, craft].append({'number': number, 'status': labels.get(status, status)})
+        for product, craft, pk, number, status in rows.order_by().distinct():
+            states[product, craft].append({'id': str(pk), 'number': number, 'status': labels.get(status, status)})
     for orders in states.values():
         orders.sort(key=lambda order: order['number'])
     return states
 
 
-def task_rows(request, sources, permissions, today, *, pk=None):
+def task_rows(request, sources, permissions, today, *, pk=None, task_number=None):
+    single = pk is not None or task_number is not None
     with source_context(request, sources['tasks']):
         tasks = accessible_production_tasks(request, brief.TASK).filter(archived_at=None).select_related(
             'customer_account').prefetch_related('products__unit').order_by('delivery_date', 'task_number', 'pk')
-        if pk is not None:
-            tasks = [get_object_or_404(tasks.prefetch_related('delivery_batches'), pk=pk)]
+        if single:
+            lookup = {'pk': pk} if pk is not None else {'task_number': task_number.strip().upper()}
+            tasks = [get_object_or_404(tasks.prefetch_related('delivery_batches'), **lookup)]
         else:
             tasks = list(tasks.filter(status='IN_PRODUCTION'))
     ids = [t.pk for t in tasks]
@@ -98,7 +100,7 @@ def task_rows(request, sources, permissions, today, *, pk=None):
                'delivery_date': task.delivery_date, 'href': f'/production-tasks/{task.pk}', 'products': []}
         if settings.ASSISTANT_SHOW_CUSTOMER_NAME and task.customer_account_id:
             row['customer_name'] = task.customer_account.short_name or task.customer_account.account_name
-        if pk is not None:
+        if single:
             row.update(delivery_method=task.delivery_method, planned_start_date=task.planned_start_date,
                        planned_end_date=task.planned_end_date, batches=[{'number': b.line_number,
                        'due': b.delivery_date, 'quantity': b.quantity} for b in task.delivery_batches.all()])
@@ -106,7 +108,8 @@ def task_rows(request, sources, permissions, today, *, pk=None):
             steps = []
             for plan in plans[line.pk]:
                 for craft in plan.active_crafts:
-                    step = {'craft': craft.craft_name_snapshot, 'category': craft.plan_category, 'type': craft.craft_type_snapshot}
+                    step = {'craft': craft.craft_name_snapshot, 'category': craft.plan_category, 'type': craft.craft_type_snapshot,
+                            'craft_id': str(craft.craft_id), 'schedule_id': str(plan.schedule_id), 'schedule_product_id': str(plan.pk)}
                     if craft.craft_type_snapshot == 'INTERNAL':
                         step.update(metrics[(plan.pk, craft.craft_id)])
                     else:
@@ -122,7 +125,7 @@ def task_rows(request, sources, permissions, today, *, pk=None):
                 'today_output_by_unit': output[line.pk] if permissions['receipts'] else None,
                 'operations': steps if permissions['schedules'] else None})
         rows.append(row)
-    return rows[0] if pk is not None else rows
+    return rows[0] if single else rows
 
 
 def read_section(request, name, params, pk=None):
@@ -146,8 +149,8 @@ def read_section(request, name, params, pk=None):
                     notes.extend(pending[1])
                 data = {**overview, 'delivery_risk_tasks': len({r['task_number'] for r in risks}) if permissions['receipts'] else None,
                         'pending_action_count': pending[0]['count'] if pending and can_review(request) else None}
-                links['risks'] = '/api/assistant/v1/factory/delivery-risks'
-                links['actions'] = '/api/assistant/v1/factory/action-items'
+                links['risks'] = 'factory_delivery_risks'
+                links['actions'] = 'factory_action_items'
             else:
                 for row in risks:
                     row['overdue_days'] = max((today - row['delivery_date']).days, 0)
@@ -162,7 +165,7 @@ def read_section(request, name, params, pk=None):
         for flag, title in [('schedules', '排产'), ('receipts', '成品入库'), ('reports', '报工')]:
             if not permissions[flag]:
                 notes.append(f'缺少{title}读取权限，相应的进度或产量未知。')
-        data = task_rows(request, sources, permissions, today, pk=pk)
+        data = task_rows(request, sources, permissions, today, pk=pk, task_number=params.get('task_number'))
     elif name == 'material-shortages':
         dates = defaultdict(set)
         incoming = available('采购到料', notes, lambda: brief.arrivals(request, today, dates))

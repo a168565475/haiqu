@@ -3,7 +3,10 @@ from apps.access_control.models import RoleActionGrant
 from apps.organizations.models import RoleProfile
 from .models import NotificationDelivery, NotificationRecipient, NotificationRule
 from .notification_access import EVENT_OBJECT_PERMISSIONS, UNAVAILABLE_EVENT_OBJECTS, event_object_accessible
-from .notification_catalog import RECIPIENT_SCOPES, all_events, current_body_template, get_event
+from .notification_catalog import (
+    FACTORY_INSPECTION, FACTORY_INSPECTION_NAME, FACTORY_WORK, FACTORY_WORK_NAME, RECIPIENT_SCOPES,
+    all_events, current_body_template, get_event,
+)
 from .notification_display import saved_notification_body
 
 
@@ -107,6 +110,12 @@ def content_accessible(recipient, user, *, permission_snapshots=None):
         return tracking_recipient_payload(recipient, user, qualification_cache=permission_snapshots)['target_accessible']
     if recipient.event.status == "STALE":
         return False
+    if recipient.event.event_code == FACTORY_INSPECTION:
+        from apps.assistant_api.inspection_notices import accessible
+        return accessible(recipient, user, permission_snapshots)
+    if recipient.event.event_code == FACTORY_WORK:
+        from apps.workflow.factory_notifications import work_recipient_accessible
+        return work_recipient_accessible(recipient, user, cache=permission_snapshots)
     if recipient.scope == 'ROLE_POLICY':
         return bool(current_policy_recipient(recipient, user))
     return event_object_accessible(recipient.event.event_code, recipient.event.object_id, user,
@@ -146,12 +155,14 @@ def recipient_payload(recipient, user, *, permission_snapshots=None):
         from apps.procurement.tracking_notifications import tracking_recipient_payload
         return tracking_recipient_payload(recipient, user, qualification_cache=permission_snapshots)
     accessible = content_accessible(recipient, user, permission_snapshots=permission_snapshots)
-    event = get_event(recipient.event.event_code)
+    special = {FACTORY_WORK: FACTORY_WORK_NAME, FACTORY_INSPECTION: FACTORY_INSPECTION_NAME}
+    event = get_event(recipient.event.event_code) if recipient.event.event_code not in special else None
     if accessible:
         title, body, target = recipient.event.rendered_title, recipient.event.rendered_body, recipient.event.target
         if recipient.scope == 'ROLE_POLICY':
             target = recipient_target(recipient, user)
-        body = saved_notification_body(body, event, recipient.event.context)
+        if event:
+            body = saved_notification_body(body, event, recipient.event.context)
     else:
         title, body, target = "通知内容不可访问", "该业务内容当前不可访问。", None
         from apps.inventory.notification_events import INVENTORY_EVENTS, current_inventory_object
@@ -179,14 +190,15 @@ def recipient_payload(recipient, user, *, permission_snapshots=None):
         ) is None:
             title, body = "通知已过期", "打样状态、版本或材料可领条件已变化，请查看当前业务资料。"
     return {
-        "id": recipient.pk, "event_code": recipient.event.event_code, "event_name": event["display_name"],
+        "id": recipient.pk, "event_code": recipient.event.event_code,
+        "event_name": event["display_name"] if event else special[recipient.event.event_code],
         "title": title, "body": body, "created_at": recipient.created_at, "read_at": recipient.read_at,
         "target": target, "target_accessible": accessible and target is not None, "channel_status": delivery_statuses(recipient),
     }
 
 
 def _unread_queryset(employee_id):
-    tracking_codes = {'PURCHASE_TRACKING_RISK', 'PURCHASE_TRACKING_DIGEST'}
+    tracking_codes = {'PURCHASE_TRACKING_RISK', 'PURCHASE_TRACKING_DIGEST', FACTORY_WORK, FACTORY_INSPECTION}
     unread = NotificationRecipient.objects.filter(employee_id=employee_id, read_at__isnull=True)
     tracking = unread.filter(event__event_code__in=tracking_codes).select_related('event', 'employee__user')
     qualification_cache = {}

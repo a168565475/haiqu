@@ -18,7 +18,7 @@ from .models import ActionReceipt, AssistantToken, SampleFollowUp
 from .orders import StrictInput
 
 REVIEW = 'samples.review_sample_application'
-SALT = 'assistant.factory.sample-follow-up.v1'
+SALT = 'factory-mcp.sample-follow-up'
 UNAVAILABLE = {'material_return': '来源未提供：ERP 退料确认时直接入库。',
                'schedule': '来源未提供：ERP 排产保存后直接生效。'}
 
@@ -36,7 +36,7 @@ class LightActionInput(StrictInput):
             if (name in attrs) != needed:
                 raise ValidationError({name: '此操作需要该参数。' if needed else '此操作不接受该参数。'})
         if attrs['phase'] == 'execute':
-            if attrs.get('confirmed') is not True or not attrs.get('confirmation'):
+            if self.initial_data.get('confirmed') is not True or not attrs.get('confirmation'):
                 raise ValidationError('请先预览，再明确确认本次操作。')
         elif 'confirmed' in attrs or 'confirmation' in attrs:
             raise ValidationError('预览仅接受拟变更参数。')
@@ -160,7 +160,7 @@ def handle_action(request, pk, action, args, key):
         after = state(sample)
         log = write_audit_log(object_type='MUSE_SAMPLE_FOLLOW_UP', object_id=pk,
             action='ASSISTANT_' + action.upper(), actor_employee=request.employee, request=request,
-            before_data=before, after_data={**after, 'source': 'assistant_api', 'item_number': sample.request_number})
+            before_data=before, after_data={**after, 'source': 'factory_mcp', 'item_number': sample.request_number})
         receipt = {'item_id': str(pk), 'operation': action, 'applied': True, 'replayed': False,
                    'state': after, 'audit_id': str(log.pk), 'executed_at': log.occurred_at.isoformat()}
         ActionReceipt.objects.create(actor=request.employee, key=key, confirmation_hash=fingerprint, receipt=receipt)

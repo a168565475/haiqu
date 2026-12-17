@@ -19,6 +19,7 @@ from rest_framework.test import APIClient, APITestCase
 from rest_framework.exceptions import ValidationError
 
 from apps.assistant_api.models import AssistantToken
+from apps.assistant_api.tests.mcp_client import FactoryMcpClient, issue_connection
 from apps.audit.models import AuditLog
 from apps.files.models import FileScanStatus
 from apps.material_catalog.models import MaterialCatalog
@@ -494,8 +495,11 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.assertEqual(set(audit.values_list("action", flat=True)), {"ISSUE", "REVOKE"})
         self.assertNotIn(secret, str(list(audit.values())))
 
+    @override_settings(FACTORY_MCP_ORIGIN="http://127.0.0.1:8080")
     def test_no_bom_permission_other_token_or_expired_identity(self):
-        self.assertEqual(self.client.get("/api/assistant/v1/me").status_code, 401)
+        factory = FactoryMcpClient()
+        factory.credentials(HTTP_AUTHORIZATION="Bearer " + self.token)
+        self.assertEqual(factory.rpc("tools/list").status_code, 401)
         self.assertEqual(self.client.get("/api/assistant/v1/manager/work-journals").status_code, 401)
         self.client.credentials()
         self.rpc("tools/list", status=401)
@@ -504,13 +508,34 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.use(issue(user.employee_profile, role))
         self.rpc("tools/list", status=403)
         self.rpc("tools/call", {"name": "get_task_context", "arguments": {"task_number": self.task.task_number}}, status=403)
-        self.use(AssistantToken.issue(self.employee, self.assignment.role_profile, can_act=True))
+        self.use(issue_connection(self.employee, self.assignment.role_profile, can_act=True))
         self.rpc("tools/list", status=401)
         self.use(self.token)
         self.assignment.effective_to = timezone.now()
         self.assignment.save(update_fields=["effective_to"])
         self.rpc("ping", status=401)
         self.assertFalse(Bom.objects.exists())
+
+    @override_settings(FACTORY_MCP_ORIGIN="http://127.0.0.1:8080")
+    def test_journal_cannot_access_import_or_factory_and_purposes_cannot_escalate(self):
+        role = self.assignment.role_profile
+        for purpose, can_act in ((AssistantToken.FACTORY, True), (AssistantToken.JOURNAL, False),
+                                 (PURPOSE, False), ("unknown", True)):
+            with self.subTest(purpose=purpose), self.assertRaises(ValueError):
+                AssistantToken.issue(self.employee, role, purpose=purpose, can_act=can_act)
+        manager, _ = RoleProfile.objects.get_or_create(role_code="GENERAL_MANAGER", defaults={
+            "display_name": "总经理", "auth_group": Group.objects.create(name="试点令牌隔离测试")})
+        EmployeeRoleAssignment.objects.create(employee=self.employee, role_profile=manager, effective_from=timezone.now())
+        with self.assertRaises(ValueError):
+            AssistantToken.issue(self.employee, manager, purpose=AssistantToken.JOURNAL, can_act=True)
+        journal = AssistantToken.issue(self.employee, manager, purpose=AssistantToken.JOURNAL)
+        self.use(journal)
+        self.rpc("tools/list", status=401)
+        factory = FactoryMcpClient()
+        factory.credentials(HTTP_AUTHORIZATION="Bearer " + journal)
+        self.assertEqual(factory.rpc("tools/list").status_code, 401)
+        self.use(self.token)
+        self.rpc("ping")
 
     def test_latest_draft_and_live_account_permissions(self):
         self.enable_auto()

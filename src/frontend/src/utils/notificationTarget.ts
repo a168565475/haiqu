@@ -3,6 +3,7 @@ import type { NotificationTarget } from '@/types/notifications'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // 和后端固定事件登记表对应；target_key 是语义标识，不能当作路由名。
 const routes: Record<string, [string, string?]> = {
+  FACTORY_WORK: ['factory-work-detail', 'id'],
   OUTREACH_CUSTOMER_REPLIED: ['outreach-inbound'],
   PRODUCTION_TASK_CONFIRMED: ['production-task-detail', 'taskId'],
   BOM_CONFIRMED: ['bom-preview', 'bomId'],
@@ -131,6 +132,9 @@ export function notificationRoute(eventCode: string, target: NotificationTarget)
       && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
     : typeof value === 'string' && uuid.test(value)
   if (keys.length !== 1 || !valid) throw new Error('通知跳转参数无效。')
+  if (eventCode === 'FACTORY_WORK' && (target.target_key !== 'factory-work-detail' || value !== target.object_id)) {
+    throw new Error('工作通知与目标不一致，请刷新消息。')
+  }
   const name = eventCode === 'TUBE_OUTSOURCING_ORDER_CREATED' && target.route_name === compatibleRoute
     ? target.route_name : allowed[0]
   return { name, params: { [parameter]: value! } }

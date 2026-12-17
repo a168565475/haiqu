@@ -348,7 +348,9 @@ class CatalogSelectionTests(TestCase):
         self.assertEqual(saved.material_selection_snapshot["processing_stage"], "CUTTING")
         self.assertEqual(saved.material_selection_snapshot["completed_craft"], selected["completed_craft"])
         self.assertEqual(saved.unit, "套")
-        self.assertEqual(saved.specification, "600D")
+        # 用户决定（推翻 a6974da4）：保存后不再用原布行规格改写裁剪行规格。本行未提交裁片尺寸，
+        # 规格为自身选料（继承原布属性 600D、门幅 1.5）生成的显示值，伪造规格不被采用。
+        self.assertEqual(saved.specification, "600D / 1.5")
         self.assertEqual(saved.raw_values["cutting_color"], "蓝色")
         self.assertEqual(saved.material, "涤纶")
         self.assertEqual(saved.raw_values["fabric_width"], "1.5")
@@ -369,7 +371,7 @@ class CatalogSelectionTests(TestCase):
         changed = self.save(payload)
         self.assertEqual(changed.status_code, 200, changed.data)
         saved.refresh_from_db()
-        self.assertEqual(saved.specification, "400D")
+        self.assertEqual(saved.specification, "400D / 1.8")  # 同上：随自身选料继承的属性重新生成，不取原布行规格。
         self.assertEqual(saved.material, "锦纶")
         self.assertEqual(saved.raw_values["fabric_width"], "1.8")
         self.assertEqual(saved.material_selection_snapshot["attributes"], {"material": "锦纶", "width": "1.8", "specification": "400D", "color": "蓝色"})

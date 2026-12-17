@@ -27,10 +27,15 @@ def label(origin):
 
 
 def mark_lines(lines, task_number):
-    """每次 BOM 详情只查一次。其他单据的来源单号和人员不返回给当前员工。"""
+    """每份详情至多查一次。其他单据的来源单号和人员不返回给当前员工。"""
     catalog_ids = {line.material_catalog_id for line in lines if line.material_catalog_id}
+    lookup = Q(catalog_id__in=catalog_ids)
+    # 只有未选档的待核物料才按本单原格找提示。空的目录集合不会触发查询。
+    if any(not line.material_catalog_id and not line.component_kind
+           and ((line.raw_values or {}).get("import_plan") or {}).get("pending_new") for line in lines):
+        lookup |= Q(task_number=task_number)
     indexed, original = defaultdict(list), defaultdict(list)
-    for origin in AiCatalogOrigin.objects.filter(Q(catalog_id__in=catalog_ids) | Q(task_number=task_number)):
+    for origin in AiCatalogOrigin.objects.filter(lookup):
         indexed[origin.catalog_id].append(origin)
         if origin.task_number == task_number:
             original[origin.source_sha256, origin.sheet, origin.name_cell].append(origin)

@@ -71,10 +71,13 @@ class U1ContractTests(TestCase):
         self.assertEqual(self.client.get("/api/v1/warehouses/").status_code, 403)
 
     def test_input_units_reuse_ids_without_sharing_candidates_or_duplicate_rows(self):
+        # 跨品名只能复用已有公共单位。未登记的名称应产生各自的私有单位，见下一用例。
+        public = ProductionUnit.objects.create(unit_name="U1独立单位", unit_code="U1_SHARED")
         a = self.create_catalog(name="U1品名A")
         b = self.create_catalog(name="U1品名B")
         a = self.assert_write(self.write(a, "post", "units/", {"scope": "BASE", "unit_name": " U1独立单位 "}))
         unit = a.data["data"]["units"][0]
+        self.assertEqual(unit["unit_id"], str(public.pk))
         self.assertEqual(ProductionUnit.objects.filter(unit_name="U1独立单位").count(), 1)
         self.assertEqual(self.client.get(f"{ROOT}{b.data['data']['id']}/").data["data"]["units"], [])
         self.assertEqual(self.write(a, "post", "units/", {"scope": "BASE", "unit_name": "U1独立单位"}).status_code, 400)

@@ -157,6 +157,10 @@ class BomApiTests(APITestCase):
             line.raw_values = {**line.raw_values, "source_inventory_material_id": str(source.pk), "tube_cut_piece_count": "10"}
             line.specification = source.specification
             line.save()
+        # 铆钉现按五金分区导入，确认前须有单重。这里只给合成用料表的铆钉补人工称重值。
+        for line in BomLine.objects.filter(section__bom_id=bom_id, section__title="五金件", part_name="铆钉"):
+            line.raw_values = {**line.raw_values, "hardware_weight_mode": "MANUAL", "unit_material_weight_kg": "0.0042"}
+            line.save(update_fields=["raw_values"])
         meter, _ = ProductionUnit.objects.get_or_create(unit_name="米", defaults={"unit_code": "S4LEGMETER"})
         fabric, _ = RawMaterialInformation.objects.get_or_create(material_name="S4LEGFABRIC", defaults={
             "unit": meter, "item_type": "MATERIAL",
@@ -261,6 +265,7 @@ class BomApiTests(APITestCase):
         product_name=None,
         product=None,
         cutting=True,
+        line_quantity=11,
     ):
         workbook_product = product or self.product
         workbook = Workbook()
@@ -277,6 +282,7 @@ class BomApiTests(APITestCase):
         sheet["E4"] = "生产单号"
         sheet["H4"] = task_number or self.task.task_number
         sheet["A5"] = quantity_label
+        # 表头保留 11 件，以便校验与任务 10 件、交货批次合计 12 件的差异。
         sheet["C5"] = 11
 
         sheet["A8"] = "型材清单"
@@ -288,7 +294,7 @@ class BomApiTests(APITestCase):
         sheet["A12"] = "配件清单"
         for column, value in {"A13": "序号", "B13": "类别", "C13": "材质", "D13": "配件名称", "E13": "规格(MM)", "I13": "单耗", "J13": "订单量", "K13": "单位"}.items():
             sheet[column] = value
-        for column, value in {"A14": 1, "B14": "五金件", "C14": "标准件", "D14": "铆钉", "E14": "Φ4×35", "I14": 4, "J14": 11, "K14": "PCS"}.items():
+        for column, value in {"A14": 1, "B14": "五金件", "C14": "标准件", "D14": "铆钉", "E14": "Φ4×35", "I14": 4, "J14": line_quantity, "K14": "PCS"}.items():
             sheet[column] = value
         sheet["D15"] = "型号"
         sheet["A16"] = "Q235铆钉"
@@ -297,14 +303,14 @@ class BomApiTests(APITestCase):
         sheet["A18"] = "绿色面辅料清单"
         for column, value in {"A19": "序号", "B19": "配件名称", "D19": "裁片名称", "G19": "裁片量", "H19": "原材料", "K19": "单位", "L19": "单采购量", "M19": "订单量", "N19": "总采购量"}.items():
             sheet[column] = value
-        for column, value in {"A20": 1, "B20": "椅面", "D20": "椅面大片", "G20": 1, "H20": "300D/1.5M门幅", "K20": "M", "L20": 0.5, "M20": 11, "N20": 5.5}.items():
+        for column, value in {"A20": 1, "B20": "椅面", "D20": "椅面大片", "G20": 1, "H20": "300D/1.5M门幅", "K20": "M", "L20": 0.5, "M20": line_quantity, "N20": 0.5 * line_quantity}.items():
             sheet[column] = value
         if not cutting:
             # 不带裁片列内容：只有面辅料原料行，新建 BOM 无需整理部位与裁片即可确认。
             sheet["D19"] = "材料名称"
             sheet["G20"] = None
         sheet["A21"] = "总共"
-        sheet["N21"] = 5.5
+        sheet["N21"] = sheet["N20"].value
 
         output = BytesIO()
         workbook.save(output)
@@ -634,6 +640,28 @@ class BomApiTests(APITestCase):
         self.assertEqual(bom.quantity_difference_reason, reason)
         self.assertEqual(response.data["data"]["quantity_difference_reason"], reason)
 
+    def test_quantity_reason_cannot_override_material_rows_exceeding_order(self):
+        created = self.client.post(
+            "/api/v1/boms/",
+            {
+                "production_task_product_id": str(self.product_line.pk),
+                "creation_method": "IMPORT",
+                "workbook": self.workbook_bytes(cutting=False, line_quantity=11),
+                "quantity_difference_reason": "只解释表头差异，不能放行超出本款的用料。",
+            },
+            format="multipart",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        bom_id = created.data["data"]["id"]
+        self.complete_pipe_sources(bom_id)
+        reviewed = self.review_product_information(bom_id, created.headers["ETag"])
+        response = self.client.post(
+            f"/api/v1/boms/{bom_id}/verify/", {}, format="json", HTTP_IF_MATCH=reviewed.headers["ETag"],
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("适用件数", str(response.data))
+        self.assertEqual(Bom.objects.get(pk=bom_id).status, "PENDING_CONFIRMATION")
+
     def test_verify_uses_quantity_difference_reason_saved_with_draft(self):
         reason = "Excel数量仅供参考，按当前生产任务数量执行。"
         created = self.client.post(
@@ -641,7 +669,7 @@ class BomApiTests(APITestCase):
             {
                 "production_task_product_id": str(self.product_line.pk),
                 "creation_method": "IMPORT",
-                "workbook": self.workbook_bytes(cutting=False),
+                "workbook": self.workbook_bytes(cutting=False, line_quantity=self.product_line.quantity),
                 "quantity_difference_reason": reason,
             },
             format="multipart",
@@ -1886,7 +1914,7 @@ class BomApiTests(APITestCase):
             {
                 "production_task_product_id": str(self.product_line.pk),
                 "creation_method": "IMPORT",
-                "workbook": self.workbook_bytes(cutting=False),
+                "workbook": self.workbook_bytes(cutting=False, line_quantity=self.product_line.quantity),
             },
             format="multipart",
         )
@@ -2135,7 +2163,7 @@ class BomApiTests(APITestCase):
                     {
                         "production_task_product_id": str(self.product_line.pk),
                         "creation_method": "IMPORT",
-                        "workbook": self.workbook_bytes(cutting=False),
+                        "workbook": self.workbook_bytes(cutting=False, line_quantity=self.product_line.quantity),
                     },
                     format="multipart",
                 )

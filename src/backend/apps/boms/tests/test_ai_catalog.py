@@ -10,9 +10,10 @@ from openpyxl import load_workbook
 from rest_framework.test import APIClient, APITestCase
 
 from apps.material_catalog.models import AiCatalogOrigin, MaterialCatalog
+from apps.reference_data.models import ProductionUnit, ReferenceStatus
 from ..models import BomAttributeAlias
 from . import test_bom_mcp as mcp
-from .test_import_plan_drafts import DraftFixtures, directory
+from .test_import_plan_drafts import DraftFixtures, directory, unit
 
 
 class SimilarityOrderTests(SimpleTestCase):
@@ -69,13 +70,17 @@ class AiCatalogTests(DraftFixtures, APITestCase):
 
     def test_create_and_retry_with_source_and_review_gate(self):
         self.grant("add", "change")
+        # 原格为 PCS，提取行用“个”。两种公共单位都启用时必须采用原格的精确名称。
+        pcs, _ = ProductionUnit.objects.get_or_create(
+            unit_name="PCS", catalog_owner=None, defaults={"unit_code": "AI_CATALOG_PCS"},
+        )
         source = self.source()
         name = {**source, "template_key": "HARDWARE"}
         result = self.tool("create_material_entry", name)
         self.assertEqual(result["decision"], "created", result)
         catalog = MaterialCatalog.objects.get(pk=result["catalog_id"])
         self.assertEqual(catalog.name, "特制定位销")
-        self.assertEqual(catalog.allowed_units.get().unit.unit_name, "个")
+        self.assertEqual(catalog.allowed_units.get().unit_id, pcs.pk)
         self.assertEqual(self.tool("create_material_entry", name)["decision"], "existing")
         args = {**source, "catalog_id": str(catalog.pk), "field_key": "specification", "value": "M8×18"}
         result = self.tool("create_material_entry", args)
@@ -91,6 +96,14 @@ class AiCatalogTests(DraftFixtures, APITestCase):
         search = self.tool("search_catalog", {"text": catalog.name, "category": "五金件",
                                             "specification": "M8×18", "unit": "个"})
         self.assertNotEqual(search["decision"], "auto")
+
+    def test_falls_back_to_the_only_active_equivalent_unit(self):
+        self.grant("add")
+        ProductionUnit.objects.filter(unit_name="PCS", catalog_owner=None).update(status=ReferenceStatus.INACTIVE)
+        result = self.tool("create_material_entry", {**self.source(), "template_key": "HARDWARE"})
+        self.assertEqual(result["decision"], "created", result)
+        catalog = MaterialCatalog.objects.get(pk=result["catalog_id"])
+        self.assertEqual(catalog.allowed_units.get().unit_id, unit("个").pk)
 
     def test_add_and_change_are_separate_permissions_and_employee_scoped(self):
         source = self.source()

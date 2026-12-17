@@ -519,6 +519,54 @@ class BomProductWritebackTests(APITestCase):
         self.assertFalse(AuditLog.objects.filter(object_type="BOM", action="VERIFY").exists())
         self.assertFalse(AuditLog.objects.filter(object_type="BOM", action="CONFIRM_PRODUCT").exists())
 
+    def test_review_preserves_existing_product_and_text_color_until_explicit_color_selection(self):
+        ProductColor.objects.create(color_card="另一色卡", color_code="B", color_name=self.old_color.color_name)
+        self.bom.product_color = None
+        self.bom.product_color_name_snapshot = self.old_color.color_name
+        self.bom.product_color_code_snapshot = "原色号"
+        self.bom.product_color_card_snapshot = "原表色卡"
+        self.bom.save()
+        url = f"/api/v1/boms/{self.bom.pk}/"
+        payload = {"product_id": str(self.bom.product_id), "color_code": "原色号"}
+        source = self.chain_snapshot()
+        for changes, expected_material in [({}, self.bom.material_snapshot), ({"material": "新版面料"}, "新版面料")]:
+            reviewed = self.client.post(url + "confirm-product/", {**payload, **changes}, format="json",
+                                        HTTP_IF_MATCH=self.client.get(url)["ETag"])
+            self.assertEqual(reviewed.status_code, 200, reviewed.data)
+            data = self.client.get(url).data["data"]
+            self.assertTrue(data["product_information_confirmed"])
+            self.assertEqual(data["product_master_id"], str(self.old_product.pk))
+            self.assertIsNone(data["product_color_id"])
+            self.assertEqual(data["product_color_snapshot"], self.old_color.color_name)
+            self.assertEqual(data["product_color_code_snapshot"], "原色号")
+            self.assertEqual(data["product_color_card_snapshot"], "原表色卡")
+            self.assertEqual(data["material_snapshot"], expected_material)
+        blocked = self.verify(etag=reviewed["ETag"])
+        self.assertEqual(blocked.status_code, 400, blocked.data)
+        self.assertIn("product_color_id", blocked.data["error"]["field_errors"])
+        self.assertEqual(self.chain_snapshot()["production_tasks.ProductionTaskProduct"],
+                         source["production_tasks.ProductionTaskProduct"])
+        chosen = self.review(product=self.old_product, color=self.new_color, etag=reviewed["ETag"])
+        self.assertEqual(chosen.status_code, 200, chosen.data)
+        self.assertEqual(chosen.data["data"]["product_color_id"], str(self.new_color.pk))
+        self.assertEqual(chosen.data["data"]["material_snapshot"], "新版面料")
+
+    def test_review_without_color_cannot_change_product_color_code_or_verified_bom(self):
+        self.bom.product_color = None
+        self.bom.product_color_name_snapshot = "原表色名"
+        self.bom.save()
+        url = f"/api/v1/boms/{self.bom.pk}/confirm-product/"
+        for payload in [{"product_id": str(self.new_product.pk)},
+                        {"product_id": str(self.old_product.pk), "color_code": "不同色号"}]:
+            response = self.client.post(url, payload, format="json", HTTP_IF_MATCH=etag_for_instance(self.bom))
+            self.assertEqual(response.status_code, 400, response.data)
+        self.bom.status = "VERIFIED"
+        self.bom.save()
+        response = self.client.post(url, {"product_id": str(self.old_product.pk)}, format="json",
+                                    HTTP_IF_MATCH=etag_for_instance(self.bom))
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(AuditLog.objects.filter(object_id=self.bom.pk, action="REVIEW_PRODUCT").exists())
+
     def test_existing_product_id_does_not_count_as_product_review(self):
         self.assertIsNotNone(self.bom.product_id)
         self.assertIsNone(self.bom.product_information_confirmed_at)
@@ -581,66 +629,31 @@ class BomProductWritebackTests(APITestCase):
         with self.assertRaises(DatabaseError), transaction.atomic():
             QuotationLine.objects.filter(pk=self.unrelated_quote_line.pk).update(product_description_snapshot="其他行不能回写")
 
-    def test_new_product_review_creates_and_links_only_bom_and_filters_by_reviewed_category(self):
+    def test_legacy_new_product_review_is_rejected_without_writes(self):
+        # a6974da4 起产品核对不再即时建档：新产品只在最终确认 BOM 时按逐项选填草稿建档
+        # （见 test_product_entry_draft 与 product_catalog.tests.test_entry_finalization）。
+        # 原“核对即建档/审计失败回滚/过期重试/建档权限”四项改为断言旧入口被拒且不写任何数据。
         category = ProductCategory.objects.create(item_type="FINISHED", category_name="BOM 新建产品类别")
         item = ProductItem.objects.create(item_number="WB-CREATED-ITEM", category=category)
-        before = self.chain_snapshot()
-        count = ProductInformation.objects.count()
-
-        response = self.review_new_product(self.new_product_payload(category=str(category.pk), product_item=str(item.pk)))
-
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(ProductInformation.objects.count(), count + 1)
-        created = ProductInformation.objects.get(product_number="WB-CREATED")
-        self.bom.refresh_from_db()
-        self.assertEqual(self.bom.product_id, created.pk)
-        self.assertEqual(self.bom.product_category_id, category.pk)
-        self.assertEqual(self.bom.material_snapshot, "新建产品确认材质")
-        self.assertFalse(response.data["data"]["is_order_product_outdated"])
-        self.assertFalse(response.data["data"]["quantity_requires_confirmation"])
-        after = self.chain_snapshot()
-        for model, snapshot in before.items():
-            if model != "boms.Bom":
-                self.assertEqual(after[model], snapshot, model)
-        current_category = self.client.get("/api/v1/boms/", {"product_category_id": str(category.pk)})
-        old_category = self.client.get("/api/v1/boms/", {"product_category_id": str(self.category.pk)})
-        self.assertEqual(current_category.status_code, 200, current_category.data)
-        self.assertEqual(old_category.status_code, 200, old_category.data)
-        self.assertIn(str(self.bom.pk), [str(row["id"]) for row in current_category.data["data"]])
-        self.assertNotIn(str(self.bom.pk), [str(row["id"]) for row in old_category.data["data"]])
-
-    def test_new_product_review_audit_failure_rolls_back_product_and_bom(self):
-        before = self.chain_snapshot()
-        product_count, audit_count = ProductInformation.objects.count(), AuditLog.objects.count()
-        real_audit = bom_services.write_audit_log
-
-        def fail_review_audit(**values):
-            if values["action"] == "REVIEW_PRODUCT":
-                raise RuntimeError("产品核对审计失败")
-            return real_audit(**values)
-
-        with patch("apps.boms.services.write_audit_log", side_effect=fail_review_audit):
-            with self.assertRaisesMessage(RuntimeError, "产品核对审计失败"):
-                self.review_new_product()
-
-        self.assertEqual(self.chain_snapshot(), before)
-        self.assertEqual(ProductInformation.objects.count(), product_count)
-        self.assertEqual(AuditLog.objects.count(), audit_count)
-        self.assertFalse(ProductInformation.objects.filter(product_number="WB-CREATED").exists())
-
-    def test_new_product_stale_retry_does_not_create_duplicate_product(self):
-        stale_etag = etag_for_instance(self.bom)
-        product_count = ProductInformation.objects.count()
-        saved = self.review_new_product(etag=stale_etag)
-        self.assertEqual(saved.status_code, 200, saved.data)
-        before_retry = self.chain_snapshot()
-
-        retry = self.review_new_product(etag=stale_etag)
-
-        self.assertEqual(retry.status_code, 412, retry.data)
-        self.assertEqual(ProductInformation.objects.count(), product_count + 1)
-        self.assertEqual(self.chain_snapshot(), before_retry)
-        self.assertEqual(AuditLog.objects.filter(object_type="BOM", object_id=self.bom.pk, action="REVIEW_PRODUCT").count(), 1)
+        no_create = get_user_model().objects.create_user(username="bom_review_without_product_permission")
+        Employee.objects.create(user=no_create, employee_code="WB_NO_CREATE", display_name="只能核对员工")
+        no_create.user_permissions.set(Permission.objects.filter(content_type__app_label="boms"))
+        for label, user, payload in (
+            ("有建档权限", None, self.new_product_payload(category=str(category.pk), product_item=str(item.pk))),
+            ("无建档权限", no_create, None),
+        ):
+            with self.subTest(label):
+                if user is not None:
+                    self.client.force_authenticate(user)
+                before = self.chain_snapshot()
+                product_count, audit_count = ProductInformation.objects.count(), AuditLog.objects.count()
+                response = self.review_new_product(payload)
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn("新产品在最终确认 BOM 时建档", str(response.data["error"]["field_errors"]["new_product"]))
+                self.assertEqual(ProductInformation.objects.count(), product_count)
+                self.assertFalse(ProductInformation.objects.filter(product_number="WB-CREATED").exists())
+                self.assertEqual(AuditLog.objects.count(), audit_count)
+                self.assertEqual(self.chain_snapshot(), before)
 
     def test_new_product_duplicate_number_and_conflicting_modes_are_rejected(self):
         before = self.chain_snapshot()
@@ -658,21 +671,6 @@ class BomProductWritebackTests(APITestCase):
                     format="json", HTTP_IF_MATCH=etag_for_instance(self.bom),
                 )
                 self.assertEqual(response.status_code, 400, response.data)
-        self.assertEqual(ProductInformation.objects.count(), product_count)
-        self.assertEqual(self.chain_snapshot(), before)
-
-    def test_new_product_requires_product_creation_permission(self):
-        user = get_user_model().objects.create_user(username="bom_review_without_product_permission")
-        Employee.objects.create(user=user, employee_code="WB_NO_CREATE", display_name="只能核对员工")
-        user.user_permissions.set(Permission.objects.filter(content_type__app_label="boms"))
-        self.client.force_authenticate(user)
-        before = self.chain_snapshot()
-        product_count = ProductInformation.objects.count()
-
-        response = self.review_new_product()
-
-        self.assertEqual(response.status_code, 403, response.data)
-        self.assertIn("新增产品信息", str(response.data))
         self.assertEqual(ProductInformation.objects.count(), product_count)
         self.assertEqual(self.chain_snapshot(), before)
 

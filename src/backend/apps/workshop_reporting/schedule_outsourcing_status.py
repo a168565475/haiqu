@@ -19,12 +19,18 @@ def _plan_progress(records):
         return {}
     result = {"is_plan": True, "progress_percent": None, "bom_quantity": None,
               "received_quantity": None, "covered_quantity": None}
+    printing = any("transferred_quantity" in row for row in plans)
+    if printing:
+        result["transferred_quantity"] = None
     if len({row["quantity_unit"] for row in plans}) != 1 or any(
         row.get(key) is None for row in plans for key in ("bom_quantity", "received_quantity", "covered_quantity")
     ):
         return result
     target = sum((Decimal(row["bom_quantity"]) for row in plans), Decimal(0))
     received = sum((Decimal(row["received_quantity"]) for row in plans), Decimal(0))
+    if printing:
+        transferred = sum((Decimal(row.get("transferred_quantity", 0)) for row in plans), Decimal(0))
+        result["transferred_quantity"] = format(transferred, "f")
     covered = sum((Decimal(row["covered_quantity"]) for row in plans), Decimal(0))
     result.update(bom_quantity=format(target, "f"), received_quantity=format(received, "f"),
                   covered_quantity=format(covered, "f"),
@@ -36,7 +42,10 @@ def outsourcing_record_status(record, as_of_date):
     target = record.get("bom_quantity") if record.get("is_plan") else record["planned_quantity"]
     planned = Decimal(target) if target is not None else None
     received = Decimal(record["received_quantity"]) if record["received_quantity"] is not None else None
-    remaining = max(Decimal(0), planned - received) if planned is not None and received is not None else None
+    # 直送算丝印交付，不能计入实收，也不能用某裁片多交的数量抵另一行欠量。
+    printing = "transferred_quantity" in record
+    delivered = received + Decimal(record.get("transferred_quantity", 0)) if received is not None else None
+    remaining = max(Decimal(0), planned - delivered) if planned is not None and delivered is not None else None
     due = record["expected_return_date"]
     result = {key: record[key] for key in ("id", "order_number", "craft_name", "part_name", "factory_name", "quantity_unit")}
     result.update(expected_return_date=due.isoformat() if due else None,
@@ -44,12 +53,15 @@ def outsourcing_record_status(record, as_of_date):
                   state="UNKNOWN", risk="unknown", description="回货数量或交期暂不可核对")
     if record.get("is_plan"):
         result.update(is_plan=True, bom_quantity=target, received_quantity=record["received_quantity"],
-                      covered_quantity=format(min(planned, received), "f")
-                      if planned is not None and received is not None else None)
+                      covered_quantity=format(min(planned, delivered), "f")
+                      if planned is not None and delivered is not None else None)
+        if printing:
+            result["transferred_quantity"] = record["transferred_quantity"]
     if remaining is None or planned <= 0:
         return result
     if remaining == 0:
-        result.update(state="RETURNED", risk="normal", description="入库达标" if record.get("is_plan") else "已全部回齐")
+        description = "入库达标" if record.get("is_plan") else "已全部回齐"
+        result.update(state="RETURNED", risk="normal", description="交付达标" if printing else description)
         return result
     # 已结束但短缺的单据不能显示回齐，也不再假设加工厂还会继续回货。
     if not record.get("is_plan") and record["status"] in {"COMPLETED", "CLOSED"}:
@@ -64,6 +76,8 @@ def outsourcing_record_status(record, as_of_date):
     risk = "urgent" if days <= 1 else "slow" if days <= 3 else "attention" if days <= 7 else "normal"
     deadline = f"逾期 {-days} 天" if days < 0 else "今日交期" if days == 0 else f"距交期 {days} 天"
     state = "尚未发出" if pending else "尚未入库达标" if record.get("is_plan") else "尚未回齐"
+    if printing and not pending:
+        state = "尚未交齐"
     result.update(risk=risk, description=f"{deadline}，{state}" + ("，后续工序有阻塞风险" if risk == "urgent" else ""))
     return result
 
@@ -75,8 +89,10 @@ def outsourcing_stage_status(records, *, allowed=True, complete_scope=True):
         return {"state": "NONE", "risk": "none", "description": "暂无可查看的有效外发单", "records": []}
     pending = [record for record in records if record["state"] != "RETURNED"]
     if not pending:
-        return {"state": "RETURNED", "risk": "normal", "description": "关联总单已入库达标" if any(
-            row.get("is_plan") for row in records) else "关联外发已全部回齐", "records": records,
+        description = "关联总单已入库达标" if any(row.get("is_plan") for row in records) else "关联外发已全部回齐"
+        if any("transferred_quantity" in row for row in records):
+            description = "关联总单已交付达标"
+        return {"state": "RETURNED", "risk": "normal", "description": description, "records": records,
             **_plan_progress(records)}
     pending.sort(key=lambda row: (-RISK_RANK[row["risk"]], row["expected_return_date"] or "9999-12-31", row["id"]))
     worst = pending[0]
@@ -107,7 +123,7 @@ def outsourcing_order_statuses(records):
             "id": f"{kind}:{order_id}", "order_number": lines[0]["order_number"],
             "craft_name": lines[0]["craft_name"],
             "factory_name": "、".join(dict.fromkeys(line["factory_name"] or "加工厂未填写" for line in lines)),
-            "expected_return_date": lines[0]["expected_return_date"],
+            "expected_return_date": status["records"][0]["expected_return_date"],
             "remaining_quantity": remaining[units[0]] if len(units) == 1 else None,
             "quantity_unit": units[0] if len(units) == 1 else "",
             "remaining_display": " / ".join(f"{quantity if quantity is not None else '—'} {unit}".strip()

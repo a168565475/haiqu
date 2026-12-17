@@ -47,6 +47,17 @@ class MaterialIssueFlowTests(MaterialFlowFixture, APITestCase):
         self.assertEqual(response.data['data']['blockers'], [])
         return response.data['data']['items']
 
+    def test_rivet_issue_uses_piece_consumption_even_without_purchase_weight(self):
+        rivet = self.f.hardware
+        self.assertEqual((rivet.unit, rivet.unit_consumption, rivet.total_consumption), ("个", "8", ""))
+        for mode in (None, "AUTO", "MANUAL"):
+            with self.subTest(mode=mode):
+                if mode:
+                    rivet.raw_values.update(hardware_weight_mode=mode, unit_material_weight_kg="0.001")
+                    rivet.save(update_fields=["raw_values"])
+                row, = [item for item in self.requirements() if item["section_code"] == "HARDWARE"]
+                self.assertEqual((row["unit"], Decimal(row["required_quantity"])), ("个", 800))
+
     def test_plan_material_scopes_follow_confirmed_workshop_rules(self):
         self.assertEqual(
             material_section_codes_for_workshop("金工车间", "METAL"),
@@ -120,7 +131,7 @@ class MaterialIssueFlowTests(MaterialFlowFixture, APITestCase):
         key = self.pending(); request = {"request_id": str(uuid.uuid4())}
         result = self.action(key, 'confirm-issue', request)
         line = result.data['data']['lines'][0]
-        self.assertEqual((line['requested_quantity'], line['bar_count'], line['meters']), ('12.0000', '2', '6.10'))
+        self.assertEqual((line['requested_quantity'], line['bar_count'], line['meters']), ('12.0000', '2', '6.100'))
         self.action(key, 'confirm-issue', request)
         self.pipe_balance.refresh_from_db()
         self.assertEqual((self.pipe_balance.quantity, self.pipe_balance.meter_quantity), (98, Decimal('298.90')))
@@ -150,7 +161,7 @@ class MaterialIssueFlowTests(MaterialFlowFixture, APITestCase):
         key = self.pending(payload)
         result = self.action(key, 'confirm-issue', {"request_id": str(uuid.uuid4())})
         line = result.data['data']['lines'][0]
-        self.assertEqual((line['requested_quantity'], line['bar_count'], line['meters']), ('12.0000', '2', '6.10'))
+        self.assertEqual((line['requested_quantity'], line['bar_count'], line['meters']), ('12.0000', '2', '6.100'))
         self.assertEqual(len(line['batch_allocations']), 1)
         self.assertEqual(line['batch_allocations'][0]['inbound_line_id'], str(self.pipe_batch.pk))
 

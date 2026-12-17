@@ -1,13 +1,17 @@
 <script setup lang="ts">
 defineProps<{
   products: {
-    name: string
-    specification: string
+    name?: string
+    specification?: string
     color: string
     material: string
     quantity?: string
+    voucher?: string
   }[]
   showQuantity?: boolean
+  quantityLabel?: string
+  showVoucher?: boolean
+  colorMaterialOnly?: boolean
 }>()
 </script>
 
@@ -16,20 +20,22 @@ defineProps<{
     <table aria-label="产品明细">
       <thead>
         <tr>
-          <th scope="col">产品</th>
-          <th scope="col">规格</th>
+          <th v-if="!colorMaterialOnly" scope="col">产品</th>
+          <th v-if="!colorMaterialOnly" scope="col">规格</th>
           <th scope="col">颜色</th>
           <th scope="col">材质</th>
-          <th v-if="showQuantity" scope="col">订单量</th>
+          <th v-if="showQuantity" scope="col" :class="{ numeric: colorMaterialOnly || quantityLabel }">{{ quantityLabel || (colorMaterialOnly ? '数量' : '订单量') }}</th>
+          <th v-if="showVoucher" scope="col">分款凭证号</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="(product, index) in products" :key="index">
-          <td>{{ product.name || '—' }}</td>
-          <td>{{ product.specification || '—' }}</td>
+          <td v-if="!colorMaterialOnly">{{ product.name || '—' }}</td>
+          <td v-if="!colorMaterialOnly">{{ product.specification || '—' }}</td>
           <td>{{ product.color || '—' }}</td>
           <td>{{ product.material || '—' }}</td>
-          <td v-if="showQuantity">{{ product.quantity || '—' }}</td>
+          <td v-if="showQuantity" :class="{ numeric: colorMaterialOnly || quantityLabel }">{{ product.quantity || '—' }}</td>
+          <td v-if="showVoucher">{{ product.voucher || '—' }}</td>
         </tr>
       </tbody>
     </table>
@@ -52,6 +58,7 @@ table {
 }
 th, td { padding: 3px 16px 3px 0; }
 th:last-child, td:last-child { padding-right: 0; }
+.numeric { text-align: right; font-variant-numeric: tabular-nums; }
 th {
   position: sticky;
   top: 0;

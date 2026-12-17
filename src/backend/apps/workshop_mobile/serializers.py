@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from apps.inventory.api.serializers import WarehouseLocationSerializer
+from apps.production_scheduling.api.serializers import PlanPageQuerySerializer
 from apps.production_tasks.models import ProductionTaskStatus
 from apps.workshop_config.models import PlanCategory
 
@@ -24,7 +25,7 @@ class MobileContextResponseSerializer(serializers.Serializer):
     data = MobileContextSerializer()
 
 
-class MobilePlanQuerySerializer(serializers.Serializer):
+class MobilePlanQuerySerializer(PlanPageQuerySerializer):
     search = serializers.CharField(required=False, allow_blank=True, max_length=200)
     plan_category = serializers.ChoiceField(choices=PlanCategory.choices, required=False)
     workshop_id = serializers.UUIDField(required=False)

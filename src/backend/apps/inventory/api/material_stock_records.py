@@ -7,12 +7,16 @@ from rest_framework.views import APIView
 from apps.core.api.permissions import HasActiveEmployee
 
 from ..material_stock_records import MOVEMENT_LABELS, material_stock_record_page
-from ..models import LEGACY_PACKAGING_RECEIPT_NAME, PURCHASE_INBOUND_SECTION_NAMES
+from ..models import (
+    LEGACY_PACKAGING_RECEIPT_NAME, PURCHASE_INBOUND_SECTION_NAMES, PURCHASE_RECEIVING_SECTION_NAMES,
+    purchase_receipt_section_key,
+)
 from ..purchase_receipt_records import RECEIPT_PERMISSIONS, receipt_record_permissions
-from ..purchase_receiving_sections import MATERIAL_SECTIONS, OTHER_SECTION
+from ..purchase_receiving_sections import OTHER_SECTION
+from .outbound_documents import OutboundDocumentSerializer
 
 
-SECTION_LABELS = {**MATERIAL_SECTIONS, OTHER_SECTION: "其他材料"}
+SECTION_LABELS = {**PURCHASE_RECEIVING_SECTION_NAMES, OTHER_SECTION: "其他材料"}
 
 
 class MaterialStockRecordQuery(serializers.Serializer):
@@ -51,6 +55,7 @@ class MaterialStockRecordSerializer(serializers.Serializer):
     recipient_name = serializers.CharField()
     counterparty = serializers.CharField()
     note = serializers.CharField()
+    outbound = OutboundDocumentSerializer(required=False)
 
     def get_movement_label(self, row) -> str:
         return MOVEMENT_LABELS[row["record_kind"]]
@@ -58,7 +63,7 @@ class MaterialStockRecordSerializer(serializers.Serializer):
     def get_origin_section_display(self, row) -> str:
         if row["legacy_packaging"]:
             return LEGACY_PACKAGING_RECEIPT_NAME
-        return PURCHASE_INBOUND_SECTION_NAMES.get(row["origin_section"], "")
+        return PURCHASE_INBOUND_SECTION_NAMES.get(purchase_receipt_section_key(row["origin_section"]), "")
 
 
 class MaterialStockRecordResponse(serializers.Serializer):

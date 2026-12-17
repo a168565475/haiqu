@@ -49,7 +49,7 @@ class AuxiliarySourceQuantityTests(SimpleTestCase):
         self.assertEqual(self.quantity()[-1], "MISSING")
 
     def test_legacy_consumption_and_other_sections_keep_existing_rules(self):
-        for title, unit_consumption in [("辅料类", ""), ("面料类", "2"), ("包材类", "2"), ("裁剪明细", "2")]:
+        for title, unit_consumption in [("辅料类", ""), ("面料类", "2"), ("裁剪明细", "2")]:
             with self.subTest(title=title):
                 value, field, _, _, status = self.quantity(
                     title=title, unit_consumption=unit_consumption, purchase_consumption="3",
@@ -57,3 +57,12 @@ class AuxiliarySourceQuantityTests(SimpleTestCase):
                 self.assertEqual(value, Decimal("15000"))
                 self.assertEqual(field, "purchase_consumption*order_quantity")
                 self.assertEqual(status, "READY")
+
+    def test_packaging_section_uses_units_per_box_instead_of_consumption(self):
+        # a6974da4 起包材类按“订单数 ÷ 每箱数量，向上取整”计算，不再沿用采购单耗。
+        value, field, text, _, status = self.quantity(
+            title="包材类", unit_consumption="2", purchase_consumption="3", raw_values={"units_per_box": "300"},
+        )
+        self.assertEqual((value, field, text, status), (Decimal("17"), "units_per_box", "300", "READY"))
+        value, field, _, _, status = self.quantity(title="包材类", unit_consumption="2", purchase_consumption="3")
+        self.assertEqual((value, field, status), (None, "units_per_box", "MISSING"))

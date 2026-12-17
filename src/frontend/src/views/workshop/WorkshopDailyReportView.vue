@@ -5,13 +5,14 @@ import WorkshopDailyTable from './WorkshopDailyTable.vue'
 
 const auth = useAuthStore()
 const tabs = [
-  { key: 'metal', label: '金工日报', permission: 'material_issues.view_metalprocessingsource' },
+  { key: 'metal', label: '金工日报', permission: 'workshop_reporting.view_workreport' },
   { key: 'sewing', label: '缝纫日报', permission: 'workshop_reporting.view_workreport' },
   { key: 'assembly', label: '装配日报', permission: 'workshop_reporting.view_workreport' },
 ] as const
 type ReportTab = typeof tabs[number]
 function canRead(tab: ReportTab) {
-  return auth.user?.is_superuser === true || auth.hasPermission(tab.permission)
+  return auth.user?.is_superuser === true || (auth.hasPermission(tab.permission)
+    && (tab.key !== 'metal' || auth.hasPermission('production_scheduling.view_productionschedule')))
 }
 const active = ref<ReportTab['key']>(canRead(tabs[0]) ? 'metal' : 'sewing')
 const date = ref(new Intl.DateTimeFormat('sv-SE', {

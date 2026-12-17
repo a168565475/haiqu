@@ -1014,7 +1014,10 @@ class BomDetailSerializer(BomListSerializer):
         return component_structure_data(obj)
 
     def get_product_information_confirmed(self, obj) -> bool:
-        return bool(obj.product_information_confirmed_at and (is_product_entry_snapshot(obj.product_selection_snapshot) or obj.product_catalog_id or (obj.product_id and obj.product_color_id)))
+        return bool(obj.product_information_confirmed_at and (
+            is_product_entry_snapshot(obj.product_selection_snapshot) or obj.product_catalog_id
+            or (obj.product_id and obj.product_color_id) or obj.has_pending_legacy_product_color
+        ))
 
 
 class BomProductConfirmationSerializer(serializers.Serializer):

@@ -8,6 +8,7 @@ from apps.access_control.module_policy import has_permission
 from apps.boms.models import BomLine
 from apps.core.api.delivery_reminders import DeliveryReminderSerializer, ReminderFilter
 from apps.core.api.permissions import HasActiveEmployee
+from apps.core.api.task_products import TaskProductDetailSerializer
 from ..purchase_plan_selectors import purchase_plan
 from ..tracking_permissions import VIEW_PERMISSION, accessible_tracking_task_ids
 
@@ -20,6 +21,7 @@ class CanViewPurchasePlan(BasePermission):
 
 
 class PurchasePlanFilter(ReminderFilter):
+    by_task = serializers.BooleanField(default=False)
     category = serializers.ChoiceField(choices=("TUBE", "FABRIC"), default="TUBE")
     task_number = serializers.CharField(max_length=50, allow_blank=True, default="")
     q = serializers.CharField(max_length=200, allow_blank=True, default="")
@@ -28,6 +30,7 @@ class PurchasePlanFilter(ReminderFilter):
 
 
 class PurchasePlanDetailFilter(serializers.Serializer):
+    by_task = serializers.BooleanField(default=False)
     category = serializers.ChoiceField(choices=("TUBE", "FABRIC"))
     task_id = serializers.UUIDField()
 
@@ -42,7 +45,11 @@ class PurchasePlanRow(serializers.Serializer):
     task_id = serializers.UUIDField()
     task_number = serializers.CharField()
     product_name = serializers.CharField()
-    task_quantity = serializers.IntegerField()
+    task_quantity = serializers.IntegerField(allow_null=True)
+    task_quantities = PurchasePlanAmount(many=True, required=False)
+    products = TaskProductDetailSerializer(many=True, required=False)
+    unpurchased = PurchasePlanAmount(allow_null=True, required=False)
+    outstanding = PurchasePlanAmount(many=True, required=False)
     bom_number = serializers.CharField()
     name = serializers.CharField()
     material = serializers.CharField()
@@ -97,6 +104,8 @@ class PurchasePlanBatch(serializers.Serializer):
 
 
 class PurchasePlanSourceVersion(serializers.Serializer):
+    color = serializers.CharField(required=False)
+    name = serializers.CharField(required=False)
     bom_number = serializers.CharField()
     required = PurchasePlanAmount(allow_null=True)
 
@@ -135,7 +144,8 @@ class PurchasePlanViewSet(viewsets.GenericViewSet):
         query.is_valid(raise_exception=True)
         identifier = serializers.UUIDField().run_validation(pk)
         tasks = accessible_tracking_task_ids(request).filter(pk=query.validated_data["task_id"])
-        rows, _ = purchase_plan(task_ids=tasks, category=query.validated_data["category"], line_id=identifier)
+        rows, _ = purchase_plan(task_ids=tasks, category=query.validated_data["category"], line_id=identifier,
+                                by_task=query.validated_data["by_task"])
         if not rows:
             raise NotFound("未找到该采购需求。")
         return Response({"data": PurchasePlanDetail(rows[0]).data})

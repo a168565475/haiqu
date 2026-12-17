@@ -84,9 +84,11 @@ class PreviewFixture:
 
 @override_settings(**SETTINGS)
 class NotificationPreviewTests(PreviewFixture, TestCase):
+    @override_settings(CONFIRMED_ROLE_POLICY_ENABLED=False)
     def test_catalog_definitions_cover_all_events_without_changing_string_arrays(self):
         events = all_events()
-        self.assertEqual(len(events), 35)
+        self.assertEqual(len(events), 38)
+        self.assertIn("OUTREACH_CUSTOMER_REPLIED", {event["event_code"] for event in events})
         for event in events:
             with self.subTest(event=event["event_code"]):
                 definitions = event["variable_definitions"]
@@ -221,7 +223,8 @@ class NotificationPreviewTests(PreviewFixture, TestCase):
         with patch("apps.wecom.client.WeComClient.send_text_notice") as send:
             for event in all_events():
                 with self.subTest(event=event["event_code"]):
-                    draft = {**rule_data(event["event_code"], [self.role.role_code]),
+                    roles = [] if event["event_code"] == "OUTREACH_CUSTOMER_REPLIED" else [self.role.role_code]
+                    draft = {**rule_data(event["event_code"], roles),
                         "enabled": False, "body_template": event["legacy_default_body"],
                         "variables": {item["name"]: item["example"] for item in event["variable_definitions"]}}
                     response = self.client.post(f'{ROOT}rules/{event["event_code"]}/preview/', draft,

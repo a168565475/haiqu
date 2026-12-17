@@ -15,6 +15,7 @@ from apps.inventory.tests.test_pipe_stock_foundation import PipeFixture
 from apps.organizations.models import Employee
 from apps.material_issues.models import MaterialIssue, MaterialIssueBatchAllocation, OrderSemiFinishedRequirement
 from apps.material_issues.tests import test_material_issue_api as ordinary_fixture
+from .factories import issue_review_client
 
 
 @override_settings(PUBLIC_STOCK_ISSUES_ENABLED=True)
@@ -82,7 +83,7 @@ class PublicIssueApiTests(PipeFixture, APITestCase):
         self.assertEqual(Decimal(row["meters"]), Decimal("305.00"))
         self.assertEqual(row["line_id"], created.data["data"]["lines"][0]["id"])
         request_id = str(uuid.uuid4())
-        confirmed = self.client.post(f"/api/v1/material-issues/{identifier}/confirm-issue/", {"request_id": request_id},
+        confirmed = issue_review_client().post(f"/api/v1/material-issues/{identifier}/confirm-issue/", {"request_id": request_id},
                                      format="json", HTTP_IF_MATCH=pending["ETag"])
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         self.assertEqual(PublicStockBalance.objects.get().quantity, 240)

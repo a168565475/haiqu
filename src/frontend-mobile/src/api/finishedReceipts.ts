@@ -1,17 +1,25 @@
 import { apiClient } from '@/utils/request'
-import type { FinishedReceiptOptions, FinishedReceiptPayload, FinishedReceiptPreview, FinishedReceiptResult } from '@/types/finishedReceipts'
+import type { FinishedReceiptBatchResult, FinishedReceiptOptions, FinishedReceiptSubmission, FinishedReceiptPreview, FinishedReceiptResult } from '@/types/finishedReceipts'
 import { validProductionDate } from '@/utils/reporting'
 
 const base = '/api/v1/assembly-finished-receipts/'
+function validPreview(row: FinishedReceiptPreview) {
+  if (!row?.schedule_product_id || typeof row.etag !== 'string' || !row.etag) return false
+  const amounts = [row.order_quantity, row.maximum_receivable, row.received_total, row.remaining_receivable, row.order_maximum, row.reported_minimum]
+  return amounts.every(value => Number.isSafeInteger(value) && value >= 0)
+    && validProductionDate(row.receipt_date) && typeof row.actual_color === 'string'
+    && typeof row.unit_name === 'string' && !!row.unit_name && typeof row.reporting_basis_ready === 'boolean'
+    && Array.isArray(row.reporting_operations)
+}
 export async function fetchFinishedReceiptPreview(planId: string, signal?: AbortSignal): Promise<FinishedReceiptPreview> {
-  const { data } = await apiClient.get<{ data: FinishedReceiptPreview }>(`${base}preview/`, { params: { schedule_product_id: planId }, signal })
+  const { data } = await apiClient.get<{ data: FinishedReceiptPreview }>(`${base}preview/`, { params: { schedule_product_id: planId, include_task: true }, signal })
   const preview = data.data
-  const amounts = preview && [preview.order_quantity, preview.maximum_receivable, preview.received_total, preview.remaining_receivable, preview.order_maximum, preview.reported_minimum]
-  if (!preview || preview.schedule_product_id !== planId || typeof preview.etag !== 'string' || !preview.etag
-    || !amounts?.every(value => Number.isSafeInteger(value) && value >= 0)
-    || !validProductionDate(preview.receipt_date) || typeof preview.actual_color !== 'string'
-    || typeof preview.unit_name !== 'string' || !preview.unit_name || typeof preview.reporting_basis_ready !== 'boolean'
-    || !Array.isArray(preview.reporting_operations)) throw new Error('入库预览不完整，请重新读取并核对。')
+  const others = preview?.other_products ?? []
+  if (preview?.schedule_product_id !== planId || !validPreview(preview)
+    || !Array.isArray(others) || !others.every(validPreview)
+    || new Set([planId, ...others.map(row => row.schedule_product_id)]).size !== 1 + others.length) {
+    throw new Error('入库预览不完整，请重新读取并核对。')
+  }
   return preview
 }
 export async function fetchFinishedReceiptOptions(planId: string, signal?: AbortSignal): Promise<FinishedReceiptOptions> {
@@ -26,8 +34,19 @@ export async function fetchFinishedReceiptOptions(planId: string, signal?: Abort
   }
   return options
 }
-export async function createFinishedReceipt(payload: FinishedReceiptPayload, etag: string): Promise<FinishedReceiptResult> {
-  const { data } = await apiClient.post<{ data: FinishedReceiptResult }>(base, payload, { headers: { 'If-Match': etag }, timeout: 30000 })
+export async function createFinishedReceipt(payload: FinishedReceiptSubmission, etag: string): Promise<FinishedReceiptResult | FinishedReceiptBatchResult> {
+  const config = { headers: { 'If-Match': etag }, timeout: 30000 }
+  if ('lines' in payload) {
+    const { data } = await apiClient.post<{ data: FinishedReceiptBatchResult }>(base + 'batch/', payload, config)
+    const batch = data.data
+    if (typeof batch?.replayed !== 'boolean' || !Array.isArray(batch.items) || batch.items.length !== payload.lines.length
+      || !batch.items.every((row, index) => row?.id && row.schedule_product_id === payload.lines[index]?.schedule_product_id
+        && typeof row.receipt_number === 'string' && row.receipt_number && ['PENDING', 'CONFIRMED'].includes(row.status))) {
+      throw new Error('未收到完整入库结果，请使用原编号核对本次提交。')
+    }
+    return batch
+  }
+  const { data } = await apiClient.post<{ data: FinishedReceiptResult }>(base, payload, config)
   const result = data.data
   if (!result?.id || typeof result.receipt_number !== 'string' || !result.receipt_number
     || !['PENDING', 'CONFIRMED'].includes(result.status) || typeof result.replayed !== 'boolean') {

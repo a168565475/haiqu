@@ -240,6 +240,13 @@ class Bom(ArchivableModel):
             models.Index(fields=["product", "status", "-updated_at"], name="bom_master_status_idx"),
         ]
 
+    @property
+    def has_pending_legacy_product_color(self):
+        return bool(
+            self.status == BomStatus.PENDING_CONFIRMATION and self.product_id and not self.product_color_id
+            and not self.product_selection_snapshot and self.product_color_name_snapshot.strip()
+        )
+
     def __str__(self):
         return self.bom_number
 

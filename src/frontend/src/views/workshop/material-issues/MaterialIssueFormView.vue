@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import AssemblyTubePicker from '@/components/workshop/AssemblyTubePicker.vue'
+import ProductDetailsTable from '@/components/common/ProductDetailsTable.vue'
+import ProductListSummary from '@/components/common/ProductListSummary.vue'
 import ProtectedImage from '@/components/common/ProtectedImage.vue'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, Check, DocumentChecked } from '@element-plus/icons-vue'
@@ -9,26 +10,48 @@ import { useRoute, useRouter } from 'vue-router'
 
 import {
   createMaterialIssue, fetchEligibleMaterialIssueProducts, fetchMaterialIssue, fetchMaterialIssueOptions,
-  fetchMaterialRequirements, materialIssueProductImageUrl, submitMaterialIssue, updateMaterialIssue,
+  fetchMaterialRequirements, issueMaterialsDirectly, materialIssueProductImageUrl, submitMaterialIssue, updateMaterialIssue,
 } from '@/api/materialIssues'
+import { usePageActive } from '@/composables/usePageActive'
+import MaterialIssueConfirmation from './MaterialIssueConfirmation.vue'
+import MaterialIssueOverageDialog from './MaterialIssueOverageDialog.vue'
+import { useAssemblySetCounts } from '@/utils/useAssemblySetCounts'
 import MaterialIssuePartitions from '@/components/workshop/MaterialIssuePartitions.vue'
-import { isRawIssuePipe, issueOrderOverages, issuePipeRootCount, issueQuantityError, issueRequestedQuantity, issueSelectedQuantityError, issueSetQuantity } from '@/utils/materialIssueQuantities'
+import SewingColorQuantities from '@/components/workshop/SewingColorQuantities.vue'
+import { isRawIssuePipe, issueOrderOverages, issuePipeRootCount, issueQuantityError, issueRequestedQuantity, issueSelectedQuantityError, issueSetQuantity, sewingSetQuantity, uniqueIssueColor, validSetCount } from '@/utils/materialIssueQuantities'
 import { decimalUnits } from '@/utils/outsourcingQuantities'
-import type { MaterialIssueBatch } from '@/types/materialIssue'
+import type { MaterialIssueBatch, MaterialIssueLineType, SewingSetInputs } from '@/types/materialIssue'
 import productImagePlaceholder from '@/assets/productionScheduling/product-image-placeholder.png'
 import { useAuthStore } from '@/stores/auth'
-import type { MaterialIssueOptions, MaterialIssueProduct, MaterialRequirement, MaterialRequirementBlocker } from '@/types/materialIssue'
+import { isTaskIssueScope, taskIssueLabels } from '@/types/materialIssue'
+import type { MaterialIssueOptions, MaterialIssueProduct, MaterialRequirement, MaterialRequirementBlocker, TaskIssueScope } from '@/types/materialIssue'
+import { compactValues } from '../workshopPlanTasks'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const warehouseDirect = route.name === 'material-issue-direct-new'
+const pageActive = usePageActive()
+const directPreview = ref(false)
+const directError = ref('')
+const directResultId = ref('')
 const issueId = computed(() => String(route.params.issueId || ''))
 const editing = computed(() => Boolean(issueId.value))
 const loading = ref(false)
 const saving = ref(false)
-const mergeTubes = ref(route.query.assembly_tubes === '1')
+const partitions = ref<InstanceType<typeof MaterialIssuePartitions> | null>(null)
 const loadError = ref('')
-const taskPackaging = ref(route.query.issue_scope === 'TASK_PACKAGING')
+// 旧的包材新建链接进入装配领料。历史草稿仍从原单读取领料方式。
+const legacyPackagingLink = !editing.value && route.query.issue_scope === 'TASK_PACKAGING'
+const scope = legacyPackagingLink ? 'TASK_ASSEMBLY' : route.query.issue_scope
+  ?? (route.query.assembly_tubes === '1' && route.query.plan_category === 'ASSEMBLY' ? 'TASK_ASSEMBLY' : undefined)
+const taskScope = ref<TaskIssueScope | undefined>(isTaskIssueScope(scope) ? scope : undefined)
+const taskPackaging = computed(() => taskScope.value === 'TASK_PACKAGING')
+const taskMetal = computed(() => taskScope.value === 'TASK_METAL')
+const taskWithSemi = computed(() => taskScope.value === 'TASK_SEWING' || taskScope.value === 'TASK_ASSEMBLY')
+const semiLabel = computed(() => taskScope.value === 'TASK_SEWING' ? '裁片' : '半成品')
+const taskRaw = computed(() => Boolean(taskScope.value) && !taskPackaging.value)
+const taskScoped = computed(() => Boolean(taskScope.value))
 const canSavePackaging = computed(() => auth.user?.is_superuser || auth.hasPermission(editing.value ? 'material_issues.change_materialissue' : 'material_issues.add_materialissue'))
 const canSubmitPackaging = computed(() => canSavePackaging.value && (auth.user?.is_superuser || auth.hasPermission('material_issues.submit_materialissue')))
 const editLoadComplete = ref(false)
@@ -47,10 +70,12 @@ const loadedIssueId = ref('')
 const savedWorkshopName = ref('')
 const savedPlanCategory = ref('')
 const referenceSetInput = ref('')
-const referenceSets = computed(() => {
-  const value = Number(referenceSetInput.value)
-  return /^\d+$/.test(referenceSetInput.value) && value > 0 && value <= 2147483647 ? value : null
-})
+const sewingCounts = reactive<SewingSetInputs>({ RAW: {}, SEMI: {} })
+const orderCounts = computed(() => new Map(products.value.map(product => [product.id, product.quantity || ''])))
+const productUnits = computed(() => new Map(products.value.map(product => [product.id, product.unit || ''])))
+const invalidSewingCount = computed(() => Object.values(sewingCounts).some(group =>
+  Object.values(group).some(value => value && !validSetCount(value))))
+const referenceSets = computed(() => validSetCount(referenceSetInput.value) ? Number(referenceSetInput.value) : null)
 function currentMinuteValue() {
   const now = new Date()
   now.setSeconds(0, 0)
@@ -62,7 +87,7 @@ function currentMinuteValue() {
 }
 const form = reactive({ production_task_id: '', product_line_id: '', workshop_id: '', recipient_workshop_employee_id: '', issue_at: currentMinuteValue(), remark: '' })
 const contextError = ref('')
-const planCategory = computed(() => String(route.query.plan_category || '').toUpperCase())
+const planCategory = computed(() => legacyPackagingLink ? 'ASSEMBLY' : String(route.query.plan_category || '').toUpperCase())
 const useReferenceSets = computed(() => ['SEWING', 'ASSEMBLY'].includes(editing.value ? savedPlanCategory.value : planCategory.value))
 const scheduleProductId = computed(() => String(route.query.schedule_product_id || ''))
 const planWorkshopNames: Record<string, string> = {
@@ -72,19 +97,35 @@ const planCategoryLabels: Record<string, string> = {
   METAL: '金工计划', CUTTING: '裁剪计划', SEWING: '车缝计划', ASSEMBLY: '装配计划',
 }
 const planContextActive = computed(() => !editing.value && Boolean(planWorkshopNames[planCategory.value]))
-const showSemiPartition = computed(() => !taskPackaging.value && (editing.value || !['METAL', 'CUTTING'].includes(planCategory.value)))
+const showSemiPartition = computed(() => taskWithSemi.value
+  || (!taskScoped.value && (editing.value || !['METAL', 'CUTTING'].includes(planCategory.value))))
 const workshopName = computed(() => savedWorkshopName.value || options.value.workshops.find(item => item.id === form.workshop_id)?.name)
 const isAssemblyIssue = computed(() => planCategory.value === 'ASSEMBLY' || workshopName.value === '装配车间')
 const pipeInRoots = computed(() => !taskPackaging.value && workshopName.value === '金工车间')
 
 const recipients = computed(() => options.value.recipients.filter((item) => !form.workshop_id || item.workshop_id === form.workshop_id))
 const selectedRows = computed(() => requirements.value.filter((item) => item.requirement_id in selected))
+function confirmColors(type: MaterialIssueLineType, counts: Record<string, string>) {
+  const previous = sewingCounts[type]
+  for (const row of selectedRows.value) {
+    // 不覆盖未改色的实领量，尤其是再次打开弹窗、从辅料切到裁片时。
+    if (row.line_type !== type || !row.product_color_options?.some(({ id }) => counts[id] !== previous[id])) continue
+    const suggestion = sewingSetQuantity(row, counts)
+    if (suggestion !== null) selected[row.requirement_id] = suggestion
+    else if (selected[row.requirement_id] === sewingSetQuantity(row, previous)) selected[row.requirement_id] = ''
+  }
+  sewingCounts[type] = counts
+  referenceSetInput.value = ''
+}
+const taskAssembly = computed(() => taskScope.value === 'TASK_ASSEMBLY')
+const assembly = useAssemblySetCounts(computed(() => taskAssembly.value ? selectedRows.value : []), selected, referenceSetInput)
+const referenceColorId = computed(() => taskAssembly.value ? assembly.rawColor : '')
 function changeReferenceSets(value: string) {
   const previous = referenceSets.value
   referenceSetInput.value = value.trim()
   if (!referenceSets.value || referenceSets.value === previous) return
-  for (const row of selectedRows.value) {
-    const suggested = issueSetQuantity(row, referenceSets.value)
+  for (const row of taskAssembly.value ? assembly.raw : selectedRows.value) {
+    const suggested = issueSetQuantity(row, referenceSets.value, referenceColorId.value)
     if (suggested !== null) selected[row.requirement_id] = suggested
   }
 }
@@ -93,17 +134,49 @@ function omittedQuantity(value: string | undefined): boolean {
   return text === '' || decimalUnits(text) === 0n
 }
 const recordedRows = computed(() => selectedRows.value.filter((item) => !omittedQuantity(selected[item.requirement_id])))
+const directRows = computed(() => recordedRows.value.map(item => {
+  const requested = issueRequestedQuantity(selected[item.requirement_id] || '', item, pipeInRoots.value)
+  return {
+    ...item, requested_quantity: requested,
+    bar_count: isRawIssuePipe(item) ? issuePipeRootCount(requested, item) ?? undefined : undefined,
+  }
+}))
+const taskNumber = computed(() => options.value.production_tasks.find(task => task.id === form.production_task_id)?.task_number)
+const directSummary = computed(() => [
+  taskNumber.value,
+  workshopName.value, recipients.value.find(person => person.id === form.recipient_workshop_employee_id)?.name,
+  form.issue_at && new Date(form.issue_at).toLocaleString('zh-CN', { hour12: false }),
+].filter(Boolean).join('　·　'))
 const incompleteSetMessage = computed(() => {
   const row = useReferenceSets.value && selectedRows.value.find(row => omittedQuantity(selected[row.requirement_id]))
   return row ? `${row.material_name}：请填写大于零的申请数量，或移除这一项。` : ''
 })
-const currentProduct = computed(() => products.value.find((item) => item.id === form.product_line_id))
+const currentProduct = computed(() => taskRaw.value ? products.value[0] : products.value.find(item => item.id === form.product_line_id))
+const commonOrderUnit = computed(() => taskRaw.value && products.value.some(item => item.unit !== currentProduct.value?.unit)
+  ? '' : currentProduct.value?.unit)
+const orderUnit = computed(() => products.value.find(item => item.id === referenceColorId.value)?.unit || commonOrderUnit.value)
+const taskProducts = computed(() => products.value.map(item => ({
+  name: [item.product_number, item.product_name].filter(Boolean).join('　'),
+  specification: item.specification_display ?? item.specification,
+  color: item.color, material: item.material || '',
+  quantity: item.quantity ? [quantity(item.quantity), item.unit].filter(Boolean).join(' ') : '—',
+})))
+const taskOrderQuantity = computed(() => {
+  const totals = new Map<string, number>()
+  for (const item of products.value) {
+    if (!item.quantity) return '—'
+    const unit = item.unit || ''
+    totals.set(unit, (totals.get(unit) || 0) + Number(item.quantity))
+  }
+  return Array.from(totals, ([unit, count]) => `${count.toLocaleString('zh-CN')} ${unit}`.trim()).join(' / ')
+})
 const productImageUrl = computed(() => {
   const imageId = currentProduct.value?.image_file_id
   return imageId && form.production_task_id
     ? materialIssueProductImageUrl(form.production_task_id, imageId)
     : productImagePlaceholder
 })
+const onlyExcludedMaterials = computed(() => blockers.value.every(item => item.excluded_from_issue))
 const blockerSummary = computed(() => {
   const groups = new Map<string, { detail: string; count: number }>()
   for (const blocker of blockers.value) {
@@ -135,16 +208,17 @@ async function loadProducts(clear = true) {
   products.value = form.production_task_id ? await fetchEligibleMaterialIssueProducts(form.production_task_id) : []
 }
 function readRequirements() {
-  if (taskPackaging.value) return fetchMaterialRequirements(form.production_task_id, '', form.workshop_id, loadedIssueId.value || undefined, undefined, 'TASK_PACKAGING')
+  if (taskScope.value) return fetchMaterialRequirements(form.production_task_id, '', form.workshop_id, loadedIssueId.value || undefined, undefined, taskScope.value)
   return fetchMaterialRequirements(form.production_task_id, form.product_line_id, form.workshop_id, loadedIssueId.value || undefined, planCategory.value || undefined)
 }
 async function loadRequirements(restore?: Map<string, string>) {
   requirements.value = []; blockers.value = []
   const { production_task_id, workshop_id, product_line_id } = form
-  if (!form.production_task_id || (!taskPackaging.value && !form.product_line_id) || !form.workshop_id) return
+  if (!form.production_task_id || (!taskScoped.value && !form.product_line_id) || !form.workshop_id) return
   const data = await readRequirements()
   if (production_task_id !== form.production_task_id || workshop_id !== form.workshop_id || product_line_id !== form.product_line_id) return
   requirements.value = data.items; blockers.value = data.blockers
+  if (taskRaw.value) products.value = data.products ?? []
   Object.keys(selected).forEach((key) => delete selected[key])
   if (taskPackaging.value) for (const item of data.items) selected[item.requirement_id] = ''
   if (restore) {
@@ -169,13 +243,17 @@ async function changeTask(value: string) {
 }
 function validate(): string {
   if (!form.production_task_id) return '请选择生产订单。'
-  if (!taskPackaging.value && !form.product_line_id) return '请选择订单产品。'
+  if (!taskScoped.value && !form.product_line_id) return '请选择订单产品。'
   if (!form.workshop_id) return '请选择领料车间。'
   if (!form.recipient_workshop_employee_id) return '请选择领料人。'
   if (!form.issue_at) return '请选择领料时间。'
   if (incompleteSetMessage.value) return incompleteSetMessage.value
   if (!recordedRows.value.length) return '请至少填写一项大于 0 的领料数量。'
-  if (blockers.value.some((item) => item.section_code !== 'SEMI') && recordedRows.value.some((item) => item.line_type === 'RAW')) return '当前 BOM 存在未解析原材料，请先处理页面提示；仅领取已回库半成品不受此项影响。'
+  const blocked = blockers.value.find(item => !item.excluded_from_issue && item.section_code !== 'SEMI'
+    && recordedRows.value.some(row => row.line_type === 'RAW'
+      && (!taskAssembly.value || (item.section_code === 'PACKAGING') === (row.section_code === 'PACKAGING'))))
+  if (blocked) return blocked.detail && blocked.section_code === 'PACKAGING'
+    ? blocked.detail : '当前 BOM 存在未解析原材料，请先核对页面提示。'
   for (const item of recordedRows.value) {
     const error = issueSelectedQuantityError(selected[item.requirement_id] || '', item, requirements.value, selected, pipeInRoots.value)
     if (error) return `${item.material_name}：${error}`
@@ -207,17 +285,36 @@ function payload() {
     recipient_workshop_employee_id: form.recipient_workshop_employee_id || null,
     issue_at: form.issue_at || null,
     ...(useReferenceSets.value ? { reference_set_count: referenceSets.value } : {}),
+    ...(taskAssembly.value ? { assembly_set_counts: assembly.payload } : {}),
     lines: issueLines,
   }
-  if (taskPackaging.value) {
-    data.issue_scope = 'TASK_PACKAGING'
+  if (taskScoped.value) {
+    data.issue_scope = taskScope.value
     delete data.product_line_id
   } else if (!editing.value) {
     data.schedule_product_id = scheduleProductId.value
     data.plan_category = planCategory.value
   }
+  if (taskScope.value === 'TASK_SEWING' && Object.values(sewingCounts).some(group => Object.keys(group).length)) {
+    const groupCounts = (type: MaterialIssueLineType) => {
+      const ids = new Set(recordedRows.value.filter(row => row.line_type === type)
+        .flatMap(row => row.product_color_options?.map(option => option.id) || []))
+      return Object.entries(sewingCounts[type]).filter(([id]) => ids.has(id))
+        .map(([product_line_id, count]) => ({ product_line_id, count: count ? Number(count) : null }))
+    }
+    data.sewing_set_counts = groupCounts('RAW')
+    data.sewing_piece_set_counts = groupCounts('SEMI')
+    data.reference_set_count = null
+  }
   return data
 }
+const overageReview = shallowRef<{ rows: ReturnType<typeof issueOrderOverages>; resolve: (confirmed: boolean) => void }>()
+function finishOverageReview(confirmed: boolean) {
+  overageReview.value?.resolve(confirmed)
+  overageReview.value = undefined
+}
+onBeforeUnmount(() => finishOverageReview(false))
+
 async function confirmOrderQuantities() {
   const { items, blockers: latestBlockers } = await readRequirements()
   const currentIds = new Set(items.map(item => item.requirement_id))
@@ -230,29 +327,39 @@ async function confirmOrderQuantities() {
   blockers.value = latestBlockers
   const message = validate()
   if (message) { ElMessage.warning(message); return false }
-  const overages = issueOrderOverages(items, selected, pipeInRoots.value)
-  if (!overages.length) return true
+  const rows = issueOrderOverages(items, selected, pipeInRoots.value)
+  if (!rows.length) return true
+  return new Promise<boolean>(resolve => { overageReview.value = { rows, resolve } })
+}
+async function confirmDirectIssue() {
+  if (!warehouseDirect || saving.value || !directPreview.value || directResultId.value || directError.value) return
+  saving.value = true
   try {
-    await ElMessageBox.confirm(overages.join('\n\n'), '领料超出本产品需求', {
-      type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '返回修改',
-      customClass: 'material-issue-overage-dialog', closeOnClickModal: false,
-    })
-    return true
-  } catch (reason) {
-    if (reason === 'cancel' || reason === 'close') return false
-    throw reason
-  }
+    const result = await issueMaterialsDirectly({ ...payload(), client_request_id: clientRequestId })
+    directResultId.value = result.data.id
+    directPreview.value = false
+    ElMessage.success(`领料单 ${result.data.issue_number} 已确认出库。`)
+    if (pageActive.value) await openDirectResult()
+  } catch (error) {
+    directError.value = apiMessage(error)
+    ElMessage.error(directError.value)
+  } finally { saving.value = false }
+}
+function openDirectResult() {
+  return router.replace({ name: 'material-issue-detail', params: { issueId: directResultId.value } })
 }
 async function save(submit: boolean) {
-  if (saving.value) return
-  if (taskPackaging.value && (!form.production_task_id || !form.workshop_id)) {
+  if (saving.value || directResultId.value) return
+  if (warehouseDirect) directPreview.value = false
+  if (taskScoped.value && (!form.production_task_id || !form.workshop_id)) {
     ElMessage.warning('请选择生产任务单和领料车间。')
     return
   }
-  if (useReferenceSets.value && referenceSetInput.value && !referenceSets.value) {
+  if (useReferenceSets.value && ((referenceSetInput.value && !referenceSets.value) || invalidSewingCount.value)) {
     ElMessage.warning('按订单填写的数量须为 1 至 2147483647 的整数。')
     return
   }
+  if (taskAssembly.value && assembly.error) { ElMessage.warning(assembly.error); return }
   if (!submit && incompleteSetMessage.value) { ElMessage.warning(incompleteSetMessage.value); return }
   if (editing.value && !editLoadComplete.value) { ElMessage.warning('编辑数据尚未完整加载，请先重试。'); return }
   if (submit) { const message = validate(); if (message) { ElMessage.warning(message); return } }
@@ -272,6 +379,11 @@ async function save(submit: boolean) {
   saving.value = true
   try {
     if (submit && !await confirmOrderQuantities()) return
+    if (warehouseDirect) {
+      directError.value = ''
+      directPreview.value = true
+      return
+    }
     const targetId = issueId.value || persistedIssueId.value
     const targetEtag = etag.value || persistedEtag.value
     const result = targetId
@@ -309,7 +421,7 @@ async function loadEdit() {
     const result = await fetchMaterialIssue(issueId.value)
     if (!['DRAFT', 'RETURNED'].includes(result.data.status)) { ElMessage.warning('当前状态不允许修改。'); await router.replace({ name: 'material-issue-detail', params: { issueId: issueId.value } }); return }
     etag.value = result.etag
-    taskPackaging.value = result.data.issue_scope === 'TASK_PACKAGING'
+    taskScope.value = result.data.issue_scope === 'PRODUCT' ? undefined : result.data.issue_scope
     if (taskPackaging.value) options.value = await fetchMaterialIssueOptions(result.data.production_task?.id, 'TASK_PACKAGING')
     savedWorkshopName.value = result.data.workshop?.name || ''
     savedPlanCategory.value = result.data.plan_category || ''
@@ -321,7 +433,7 @@ async function loadEdit() {
     })
     originalTaskId.value = form.production_task_id
     loadedIssueId.value = result.data.id
-    if (!taskPackaging.value) await loadProducts(false)
+    if (!taskScoped.value) await loadProducts(false)
     await loadRequirements()
     const restored = new Map<string, string>()
     for (const line of result.data.lines) {
@@ -344,6 +456,23 @@ async function loadEdit() {
       restored.set(key, `${scaled / 10000n}.${String(scaled % 10000n).padStart(4, '0')}`.replace(/\.?0+$/, '') || '0')
     }
     for (const [key, value] of restored) selected[key] = value
+    if (taskAssembly.value) assembly.restore(result.data)
+    else if (taskScope.value === 'TASK_SEWING') {
+      for (const type of ['RAW', 'SEMI'] as const) {
+        const rows = selectedRows.value.filter(row => row.line_type === type)
+        const saved = type === 'SEMI' ? result.data.sewing_piece_set_counts ?? result.data.sewing_set_counts : result.data.sewing_set_counts
+        const ids = new Set(rows.flatMap(row => row.product_color_options?.map(option => option.id) || []))
+        if (saved) {
+          sewingCounts[type] = Object.fromEntries(saved.filter(item => ids.has(item.product_line_id))
+            .map(item => [item.product_line_id, String(item.count ?? '')]))
+        } else {
+          // 旧单没有分组张数。多色只恢复可识别的颜色，保留每行实领，不把整单参考数重复带给每个颜色。
+          const color = uniqueIssueColor(rows)
+          sewingCounts[type] = color ? { [color]: referenceSetInput.value }
+            : Object.fromEntries([...ids].map(id => [id, '']))
+        }
+      }
+    }
     for (const line of result.data.lines) {
       if (result.data.stock_mode !== 'PUBLIC_V2' && line.stock_mode !== 'PUBLIC_V2' && line.batch_allocations?.length) allocations[line.requirement_id] = line.batch_allocations.map(batch => {
         const current = requirements.value.find(r => r.requirement_id === line.requirement_id)?.batch_candidates?.find(b => b.inbound_line_id === batch.inbound_line_id)
@@ -368,21 +497,24 @@ async function loadPlanContext() {
   const taskId = String(route.query.production_task_id || '')
   const productLineId = String(route.query.product_line_id || '')
   const workshopName = planWorkshopNames[planCategory.value]
-  if (!taskId || !productLineId || !scheduleProductId.value || !workshopName) {
+  const missingSource = taskRaw.value ? taskScope.value !== `TASK_${planCategory.value}`
+    : !productLineId || !scheduleProductId.value
+  if (!taskId || !workshopName || missingSource) {
     contextError.value = '请从金工、裁剪、车缝或装配作业计划中发起生产领料。'
     return
   }
   const workshop = options.value.workshops.find((item) => item.name === workshopName)
   const task = options.value.production_tasks.find((item) => item.id === taskId)
-  if (!workshop || !task) {
+  if (!workshop || !task || (warehouseDirect && route.query.workshop_id !== workshop.id)) {
     contextError.value = '作业计划对应的生产订单或领料车间当前不可用，请返回作业计划刷新后重试。'
     return
   }
   Object.assign(form, { production_task_id: taskId, product_line_id: productLineId, workshop_id: workshop.id })
-  if (!form.recipient_workshop_employee_id) {
+  if (!warehouseDirect && !form.recipient_workshop_employee_id) {
     form.recipient_workshop_employee_id = recipients.value.find(item => item.id === auth.user?.employee?.id)?.id || ''
   }
   originalTaskId.value = taskId
+  if (taskRaw.value) { await loadRequirements(); return }
   await loadProducts(false)
   if (!products.value.some((item) => item.id === productLineId)) {
     contextError.value = '作业计划中的产品当前不可领料，请返回作业计划刷新后重试。'
@@ -395,18 +527,17 @@ async function initialize() {
   loadError.value = ''
   contextError.value = ''
   try {
-    options.value = taskPackaging.value ? await fetchMaterialIssueOptions(String(route.query.production_task_id || ''), 'TASK_PACKAGING')
-      : await fetchMaterialIssueOptions(String(route.query.production_task_id || ''))
+    if (legacyPackagingLink && !route.query.production_task_id) {
+      contextError.value = '请从装配作业计划的生产领料中选择包材。'
+      return
+    }
+    options.value = await fetchMaterialIssueOptions(String(route.query.production_task_id || ''))
     if (editing.value) await loadEdit()
-    else if (taskPackaging.value) {
-      form.production_task_id = String(route.query.production_task_id || '')
-      if (options.value.workshops.length === 1) {
-        form.workshop_id = options.value.workshops[0]!.id
-        form.recipient_workshop_employee_id = recipients.value.find(person => person.id === auth.user?.employee?.id)?.id || ''
-      }
-      originalTaskId.value = form.production_task_id
-      await loadRequirements()
-    } else await loadPlanContext()
+    else {
+      await loadPlanContext()
+      await nextTick()
+      partitions.value?.openInitialRawPicker()
+    }
   } catch (error) {
     const message = apiMessage(error, true)
     loadError.value = message
@@ -419,100 +550,142 @@ onMounted(initialize)
 
 <template>
   <section v-loading="loading" class="material-issue-page material-issue-form erp-glass-form" data-testid="material-issue-form">
-    <section v-if="loadError" class="mi-surface invalid-context">
+    <section v-if="directResultId" class="mi-surface">
+      <ElResult icon="success" title="已确认出库"><template #extra><ElButton type="primary" @click="openDirectResult">查看领料单</ElButton></template></ElResult>
+    </section>
+    <section v-else-if="loadError" class="mi-surface invalid-context">
       <ElResult icon="error" title="领料单数据未完整加载" :sub-title="loadError">
         <template #extra><div class="load-error-actions"><ElButton @click="router.back()">返回</ElButton><ElButton type="primary" @click="initialize">重试加载</ElButton></div></template>
       </ElResult>
     </section>
     <section v-else-if="contextError" class="mi-surface invalid-context">
-      <ElEmpty :description="contextError"><ElButton type="primary" @click="router.push({ name: 'workshop-metalworking-plan' })">返回作业计划</ElButton></ElEmpty>
+      <ElEmpty :description="warehouseDirect ? '请从车间领料重新选择可办理的生产任务和作业。' : contextError">
+        <ElButton v-if="warehouseDirect" type="primary" @click="router.push({ name: 'material-issues' })">返回车间领料</ElButton>
+        <ElButton v-else type="primary" @click="router.push({ name: taskAssembly ? 'workshop-assembly-plan' : 'workshop-metalworking-plan' })">返回作业计划</ElButton>
+      </ElEmpty>
     </section>
     <template v-else>
-      <div class="material-issue-scroll" :inert="saving">
+      <div class="material-issue-scroll" :inert="saving || directPreview">
         <header class="form-titlebar">
           <div class="form-title-copy">
-            <h1>{{ taskPackaging ? '整单包材领料' : editing ? '修改车间领料单' : '新增车间领料单' }}</h1>
+            <h1>{{ taskPackaging ? '整单包材领料' : taskMetal ? '整单管材领料' : taskScope ? taskIssueLabels[taskScope] : editing ? '修改车间领料单' : '新增车间领料单' }}</h1>
             <span v-if="planContextActive" class="plan-label">{{ planCategoryLabels[planCategory] }}</span>
           </div>
         </header>
 
         <section class="mi-surface form-basic basic-card">
           <h2>基本信息</h2>
-          <div class="basic-row basic-row--top">
+          <div class="basic-row basic-row--top" :class="{ 'basic-row--task': taskRaw }">
             <div class="inline-field">
-              <label>{{ taskPackaging ? '生产任务单号' : '生产订单' }} <em>*</em></label>
-              <ElSelect v-model="form.production_task_id" :aria-label="taskPackaging ? '生产任务单号' : '生产订单'" filterable :disabled="planContextActive || editing" placeholder="选择可领料的生产订单" @change="changeTask"><ElOption v-for="item in options.production_tasks" :key="item.id" :label="`${item.task_number} · ${item.customer_name}`" :value="item.id" /></ElSelect>
+              <label>{{ taskScoped ? '生产任务单号' : '生产订单' }} <em>*</em></label>
+              <ElSelect v-model="form.production_task_id" :aria-label="taskScoped ? '生产任务单号' : '生产订单'" filterable :disabled="planContextActive || editing || warehouseDirect" placeholder="选择可领料的生产订单" @change="changeTask"><ElOption v-for="item in options.production_tasks" :key="item.id" :label="[item.task_number, item.customer_name].filter(Boolean).join(' · ')" :value="item.id" /></ElSelect>
             </div>
-            <div v-if="!taskPackaging" class="inline-field">
+            <div v-if="!taskScoped" class="inline-field">
               <label>选择产品 <em>*</em></label>
               <ElSelect v-model="form.product_line_id" aria-label="选择产品" filterable :disabled="planContextActive || editing || !form.production_task_id" placeholder="仅显示当前订单产品" @change="loadRequirements()"><ElOption v-for="item in products" :key="item.id" :label="`${item.product_number} · ${item.product_name}`" :value="item.id" /></ElSelect>
             </div>
             <article v-if="currentProduct" class="product-preview">
               <ProtectedImage :src="productImageUrl" :class="{ 'is-placeholder': !currentProduct.image_file_id }" :alt="`${currentProduct.product_name}图片`" @error="useProductImageFallback" />
-              <div><strong>{{ currentProduct.product_number }}　{{ currentProduct.product_name }}</strong><p>{{ currentProduct.color || '—' }}　订单数量 {{ quantity(String(currentProduct.quantity || '0')) }} {{ currentProduct.unit }}</p></div>
+              <div v-if="taskRaw">
+                <strong>{{ compactValues(taskProducts.map(item => item.name)) }}</strong>
+                <p class="task-product-summary">
+                  <ElTooltip :trigger="['hover', 'focus']" :show-after="250" placement="right" :fallback-placements="['left', 'bottom', 'top']" popper-class="product-details-popper">
+                    <template #content><ProductDetailsTable :products="taskProducts" show-quantity /></template>
+                    <ProductListSummary :label="currentProduct.color || '—'" :count="taskProducts.length" tabindex="0" />
+                  </ElTooltip>
+                  <span>订单数量 {{ taskOrderQuantity }}</span>
+                </p>
+              </div>
+              <div v-else><strong>{{ currentProduct.product_number }}　{{ currentProduct.product_name }}</strong><p>{{ currentProduct.color || '—' }}　订单数量 {{ quantity(String(currentProduct.quantity || '0')) }} {{ currentProduct.unit }}</p></div>
             </article>
           </div>
           <div class="basic-row basic-row--bottom">
-            <div class="inline-field inline-field--aligned">
+            <div class="inline-field">
               <label>领料人 <em>*</em></label>
               <ElSelect v-model="form.recipient_workshop_employee_id" aria-label="领料人" filterable :disabled="!form.workshop_id" placeholder="选择在职车间人员"><ElOption v-for="item in recipients" :key="item.id" :label="item.name" :value="item.id" /></ElSelect>
             </div>
-            <div class="inline-field inline-field--aligned">
+            <div class="inline-field">
               <label>领料车间 <em>*</em></label>
-              <ElSelect v-model="form.workshop_id" aria-label="领料车间" :disabled="planContextActive || editing" placeholder="选择车间" @change="changeWorkshop"><ElOption v-for="item in options.workshops" :key="item.id" :label="item.name" :value="item.id" /></ElSelect>
+              <ElSelect v-model="form.workshop_id" aria-label="领料车间" :disabled="planContextActive || editing || warehouseDirect" placeholder="选择车间" @change="changeWorkshop"><ElOption v-for="item in options.workshops" :key="item.id" :label="item.name" :value="item.id" /></ElSelect>
             </div>
-            <div class="inline-field inline-field--aligned">
+            <div class="inline-field">
               <label>领料时间 <em>*</em></label>
               <ElDatePicker v-model="form.issue_at" aria-label="领料时间" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DDTHH:mm:ssZ" placeholder="选择实际领料时间" />
             </div>
-            <div class="inline-field inline-field--aligned inline-field--remark">
+            <div class="inline-field">
               <label>备注</label>
               <ElInput v-model="form.remark" aria-label="备注" maxlength="2000" placeholder="备注（选填）" />
             </div>
           </div>
         </section>
 
-        <div v-if="planCategory === 'ASSEMBLY' && !editing" class="mi-surface"><ElRadioGroup v-model="mergeTubes" :disabled="saving"><ElRadioButton :value="false">按款领料</ElRadioButton><ElRadioButton :value="true">合并领管材</ElRadioButton></ElRadioGroup></div>
-        <AssemblyTubePicker v-if="mergeTubes && !editing && planCategory === 'ASSEMBLY'" :key="form.production_task_id + form.workshop_id" :task="form.production_task_id" :workshop="form.workshop_id" :issue-at="form.issue_at" :remark="form.remark" :recipient="form.recipient_workshop_employee_id" :disabled="!auth.hasPermission('material_issues.add_materialissue') || !auth.hasPermission('material_issues.submit_materialissue')" @busy="saving = $event" @saved="id => router.replace({ name: 'material-issue-detail', params: { issueId: id } })" />
-        <template v-else>
         <details v-if="blockers.length" class="requirement-warning">
-          <summary><span><strong>当前车间有 {{ blockers.length }} 项材料资料需要处理</strong><small>请先核对下方资料提示<template v-if="showSemiPartition">，系统按原材料与半成品分别校验</template>。</small></span><em>查看明细</em></summary>
+          <summary><span><strong>当前车间有 {{ blockers.length }} 项材料资料需要处理</strong><small v-if="onlyExcludedMaterials">这些材料暂不可领，其他材料可正常申请。</small><small v-else>请先核对下方资料提示<template v-if="showSemiPartition">，系统按{{ taskScope === 'TASK_SEWING' ? '辅料与裁片' : '原材料与半成品' }}分别校验</template>。</small></span><em>查看明细</em></summary>
           <ul><li v-for="item in blockerSummary" :key="item.detail"><span>{{ item.detail }}</span><b v-if="item.count > 1">{{ item.count }} 项</b></li></ul>
         </details>
 
         <MaterialIssuePartitions
-          v-if="taskPackaging ? form.production_task_id && form.workshop_id : form.product_line_id"
+          v-if="taskScoped ? form.production_task_id && form.workshop_id : form.product_line_id"
+          ref="partitions"
           :task-packaging="taskPackaging"
+          :task-metal="taskMetal"
+          :task-sewing="taskScope === 'TASK_SEWING'"
+          :task-assembly="taskAssembly"
+          :semi-set-count="assembly.countFor"
+          :task-materials="taskRaw && !taskMetal"
           :requirements="requirements"
           :selected="selected"
           :allocations="allocations"
           :pipe-in-roots="pipeInRoots"
           :use-reference-sets="useReferenceSets"
           :reference-sets="referenceSets"
+          :reference-color-id="referenceColorId"
+          :sewing-counts="sewingCounts"
+          :product-units="productUnits" :order-counts="orderCounts"
+          @confirm-colors="confirmColors"
           :show-semi-partition="showSemiPartition"
           :show-pipe-deduction-columns="!taskPackaging && !isAssemblyIssue"
         >
-          <template v-if="useReferenceSets" #order-quantity>
+          <template v-if="useReferenceSets && (!taskAssembly || assembly.raw.length)" #order-quantity="{ color }">
             <div class="reference-set-field">
-              <label for="issue-reference-sets">按订单</label>
+              <label for="issue-reference-sets">{{ color ? color + ' · ' : '' }}按订单</label>
               <ElInput id="issue-reference-sets" :model-value="referenceSetInput" aria-label="按订单" inputmode="numeric" @update:model-value="changeReferenceSets" />
-              <span v-if="currentProduct?.unit">{{ currentProduct.unit }}</span>
+              <span v-if="orderUnit">{{ orderUnit }}</span>
               <span v-if="referenceSetInput && !referenceSets" role="alert">请输入 1 至 2147483647 的整数</span>
             </div>
           </template>
+          <template v-if="taskAssembly" #section-quantity="{ section }">
+            <div v-if="section === 'PIPE'" class="reference-set-field">
+              <label for="issue-pipe-sets">按订单</label>
+              <ElInput id="issue-pipe-sets" :model-value="assembly.pipe" aria-label="管材按订单" inputmode="numeric"
+                @update:model-value="assembly.change('PIPE', $event)" />
+              <span v-if="commonOrderUnit">{{ commonOrderUnit }}</span>
+              <span v-if="assembly.pipe && !validSetCount(assembly.pipe)" role="alert">请输入 1 至 2147483647 的整数</span>
+            </div>
+            <SewingColorQuantities v-else-if="section === 'SEWN_PART' && assembly.colors.size" group="车缝"
+              :colors="assembly.colors" :units="productUnits" :order-counts="orderCounts" :model-value="assembly.sewingCounts"
+              @update:model-value="assembly.changeSewing" />
+          </template>
         </MaterialIssuePartitions>
-        <section v-else class="mi-surface mi-empty empty-requirements">{{ taskPackaging ? '请选择生产任务单和领料车间。' : '请先从作业计划带入生产订单与产品。' }}</section>
-        </template>
+        <section v-else class="mi-surface mi-empty empty-requirements">{{ taskScoped ? '请选择生产任务单和领料车间。' : '请先从作业计划带入生产订单与产品。' }}</section>
       </div>
 
-      <footer v-if="!mergeTubes || editing || planCategory !== 'ASSEMBLY'" class="form-action-footer">
-        <span><b>原材料 {{ recordedRows.filter(r => r.line_type === 'RAW').length }} 项<template v-if="showSemiPartition"> · 半成品 {{ recordedRows.filter(r => r.line_type === 'SEMI').length }} 项</template></b><i></i>不同单位的物料<template v-if="showSemiPartition"> / 半成品</template>，按各自计量单位领料</span>
+      <footer class="form-action-footer">
+        <span><b>{{ taskScope === 'TASK_SEWING' ? '辅料' : '原材料' }} {{ recordedRows.filter(r => r.line_type === 'RAW').length }} 项<template v-if="showSemiPartition"> · {{ semiLabel }} {{ recordedRows.filter(r => r.line_type === 'SEMI').length }} 项</template></b><i></i>不同单位的物料<template v-if="showSemiPartition"> / {{ semiLabel }}</template>，按各自计量单位领料</span>
         <div>
           <ElButton :icon="ArrowLeft" :disabled="saving" @click="router.back()">{{ editing ? '返回详情' : '返回' }}</ElButton>
-          <ElButton v-if="!taskPackaging || canSavePackaging" :loading="saving" :icon="DocumentChecked" @click="save(false)">保存草稿</ElButton>
-          <ElButton v-if="!taskPackaging || canSubmitPackaging" type="primary" :loading="saving" :icon="Check" @click="save(true)">{{ editing ? '重新提交审核' : '提交仓库审核' }}</ElButton>
+          <ElButton v-if="warehouseDirect" type="primary" :loading="saving" :icon="Check" @click="save(true)">出库预览</ElButton>
+          <template v-else>
+            <ElButton v-if="!taskPackaging || canSavePackaging" :loading="saving" :icon="DocumentChecked" @click="save(false)">保存草稿</ElButton>
+            <ElButton v-if="!taskPackaging || canSubmitPackaging" type="primary" :loading="saving" :icon="Check" @click="save(true)">{{ editing ? '重新提交审核' : '提交仓库审核' }}</ElButton>
+          </template>
         </div>
       </footer>
+      <MaterialIssueOverageDialog v-if="overageReview" :rows="overageReview.rows" :task-number="taskNumber"
+        :task-issue="taskRaw" :task-materials="taskRaw && !taskMetal" :direct="warehouseDirect" @decide="finishOverageReview" />
+      <MaterialIssueConfirmation v-if="warehouseDirect && directPreview" v-model="directPreview" direct
+        :rows="directRows" :pipe-in-roots="pipeInRoots" :task-issue="taskScoped" :summary="directSummary"
+        :acting="saving" :preview-error="directError" preview-ready @refresh="save(true)" @confirm="confirmDirectIssue" />
     </template>
   </section>
 </template>
@@ -520,8 +693,6 @@ onMounted(initialize)
 <style scoped lang="scss">
 @use '@/styles/materialIssue';
 @use '@/styles/theme/detail' as detail;
-:global(.material-issue-overage-dialog) { --el-messagebox-width: 520px; }
-:global(.material-issue-overage-dialog .el-message-box__message) { white-space: pre-line; max-height: 55vh; overflow-y: auto; }
 .material-issue-page.material-issue-form { --el-color-primary: var(--erp-color-brand); height: auto; min-height: 0; display: flex; flex-direction: column; overflow: visible; background: transparent; }
 .material-issue-form :deep(.mi-surface) { @include detail.surface; }
 .material-issue-scroll { flex: none; min-height: 0; overflow: visible; }
@@ -536,14 +707,13 @@ onMounted(initialize)
 .reference-set-field :deep(.el-input) { width: 108px; }
 .reference-set-field [role=alert] { color: var(--erp-color-danger); }
 .basic-row--top { grid-template-columns: repeat(2, 352px) minmax(0, 1fr); min-height: 68px; }
-.basic-row--bottom { grid-template-columns: 352px 18px 352px 26px 352px 18px 352px; column-gap: 0; }
-.basic-row--bottom > :nth-child(1) { grid-column: 1; }
-.basic-row--bottom > :nth-child(2) { grid-column: 3; }
-.basic-row--bottom > :nth-child(3) { grid-column: 5; }
-.basic-row--bottom > :nth-child(4) { grid-column: 7; }
+.basic-row--bottom { display: flex; flex-wrap: wrap; row-gap: 8px; padding-top: 4px; }
 .inline-field { display: grid; grid-template-columns: 106px 246px; align-items: center; min-width: 0; }
-.basic-row--bottom .inline-field { grid-template-columns: 106px 246px; }
-.basic-row--bottom .inline-field--aligned { grid-template-columns: 106px 246px; }
+.basic-row--bottom .inline-field {
+  flex: 1 1 264px;
+  max-width: 352px;
+  grid-template-columns: clamp(78px, 100% - 186px, 106px) minmax(0, 1fr);
+}
 .inline-field label { color: var(--erp-color-text-regular); font-size: 14px; white-space: nowrap; }
 .inline-field label em { color: var(--erp-color-brand); font-style: normal; }
 .inline-field :deep(.el-select), .inline-field :deep(.el-date-editor), .inline-field :deep(.el-input) { width: 100%; }
@@ -556,6 +726,10 @@ onMounted(initialize)
 .product-preview strong, .product-preview p { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .product-preview strong { color: var(--erp-color-text-primary); font-size: 14px; font-weight: 600; }
 .product-preview p { margin: 5px 0 0; color: var(--erp-color-text-secondary); font-size: 13px; }
+.basic-row.basic-row--task { grid-template-columns: 352px minmax(0, 1fr); }
+.basic-row--task .product-preview { grid-column: 2; margin-left: 0; }
+.product-preview .task-product-summary { display: flex; align-items: center; gap: 14px; }
+.task-product-summary .product-list-summary { width: auto; }
 .issue-workspace { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 14px; min-width: 0; }
 .category-panel { align-self: stretch; overflow: hidden; padding: 10px 0; }
 .category-panel h2 { height: 35px; padding: 0 14px; }
@@ -601,13 +775,6 @@ onMounted(initialize)
 .requirement-warning li { min-height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 16px; color: var(--erp-color-text-regular); font-size: 13px; }
 .requirement-warning li + li { border-top: 1px solid var(--erp-color-danger-border); }
 .requirement-warning li b { color: var(--erp-color-danger); font-size: 12px; font-weight: 500; white-space: nowrap; }
-@media (max-width: 1750px) {
-  .basic-row--bottom { grid-template-columns: 352px 18px 352px; justify-content: start; row-gap: 8px; padding-top: 4px; }
-  .basic-row--bottom > :nth-child(1) { grid-column: 1; grid-row: 1; }
-  .basic-row--bottom > :nth-child(2) { grid-column: 3; grid-row: 1; }
-  .basic-row--bottom > :nth-child(3) { grid-column: 1; grid-row: 2; }
-  .basic-row--bottom > :nth-child(4) { grid-column: 3; grid-row: 2; }
-}
 @media (max-width: 1400px) {
   .product-preview { align-self: center; margin-top: 0; margin-left: 0; }
   .product-preview img { width: 62px; height: 62px; }
@@ -618,7 +785,6 @@ onMounted(initialize)
   .basic-row--top { grid-template-columns: repeat(2, 352px); justify-content: space-between; }
   .product-preview { grid-column: span 2; min-height: 52px; }
   .product-preview img { width: 50px; height: 50px; }
-  .basic-row--bottom { grid-template-columns: 352px 18px 352px; }
   .form-basic { padding-bottom: 14px; }
 }
 @media (max-width: 900px) {

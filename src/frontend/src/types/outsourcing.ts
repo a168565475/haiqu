@@ -50,6 +50,7 @@ export interface OutsourcingFactoryInput {
 export interface OutsourcingFactoryOption {
   id: string
   name: string
+  remark?: string
   crafts: OutsourcingCraftOption[]
 }
 

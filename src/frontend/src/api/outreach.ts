@@ -367,9 +367,9 @@ export async function fetchSequence(id: string): Promise<Versioned<SequenceDetai
   return versioned(await apiClient.get<ApiDataResponse<SequenceDetail>>(sequenceUrl(id)))
 }
 
-export async function generateSequence(contactId: string): Promise<Versioned<SequenceDetail>> {
-  // 要调两次 AI，可能要一两分钟
-  return versioned(await apiClient.post<ApiDataResponse<SequenceDetail>>(`${base}/sequences/generate/`, { contact_id: contactId }, { timeout: 300000 }))
+/** 单个「生成开发信」：排到后台，先网上背调再写信。返回提示语。 */
+export async function queueSequence(contactId: string): Promise<string> {
+  return (await apiClient.post<{ message: string }>(`${base}/sequences/queue/`, { contact_id: contactId })).data.message
 }
 
 export async function updateSequenceValues(id: string, payload: SequenceValuesInput, etag: string): Promise<Versioned<SequenceDetail>> {

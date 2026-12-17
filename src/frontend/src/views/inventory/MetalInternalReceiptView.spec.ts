@@ -7,7 +7,8 @@ import type { InternalReceiptResult, MetalReceiptLine, MetalReceiptPayload, Meta
 import MetalInternalReceiptView from './MetalInternalReceiptView.vue'
 
 const access = vi.hoisted(() => ({ allowed: true }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: { schedule_product_id: 'plan-1', plan_category: 'METAL' } }), useRouter: () => ({ push: vi.fn(), back: vi.fn() }) }))
+const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn(), back: vi.fn() }) }))
 const identity = vi.hoisted(() => ({ user: { id: 7, is_superuser: false }, initialized: true, identityReady: true, identityGeneration: 0, identityRequestGeneration: 0, hasPermission: () => access.allowed }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => identity }))
 vi.mock('@/api/internalReceipts', () => ({ fetchMetalReceiptPreview: vi.fn(), confirmInternalReceipt: vi.fn(), findInternalReceipt: vi.fn() }))
@@ -46,8 +47,10 @@ interface ViewModel {
   confirmReceipt: () => void; save: () => Promise<void>; reset: () => void; load: (preserve?: boolean) => Promise<void>
 }
 const wrappers: ReturnType<typeof mount>[] = []
-async function mountPage() {
+async function mountPage(attachTo?: HTMLElement, warehouseDirect = false) {
   const wrapper = mount(MetalInternalReceiptView, {
+    props: { warehouseDirect },
+    attachTo,
     global: { plugins: [ElementPlus], stubs: { AppWindowDialog: { props: ['modelValue', 'title'], template: '<div v-if="modelValue" :aria-label="title"><slot /><slot name="footer" /></div>' } } },
   })
   wrappers.push(wrapper)
@@ -57,6 +60,7 @@ async function mountPage() {
 
 beforeEach(() => {
   vi.resetAllMocks(); sessionStorage.clear(); access.allowed = true
+  route.query = { schedule_product_id: 'plan-1', plan_category: 'METAL' }
   Object.assign(identity, { user: { id: 7, is_superuser: false }, initialized: true, identityReady: true, identityGeneration: 0, identityRequestGeneration: 0 })
   vi.mocked(api.fetchMetalReceiptPreview).mockResolvedValue(structuredClone(preview))
   vi.mocked(api.confirmInternalReceipt).mockResolvedValue(structuredClone(result))
@@ -65,6 +69,111 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()) })
 
 describe('金工半成品入库', () => {
+  it('仓库按整单直接入库沿用数量依据和确认框，唯一库区自动带入，断网通过直接入库编号回查', async () => {
+    route.query = { production_task_id: 'task-1', plan_category: 'METAL' }
+    const { schedule_product_id, ...base } = structuredClone(preview)
+    vi.mocked(api.fetchMetalReceiptPreview).mockResolvedValue({ ...base, production_task_id: 'task-1', zones: [base.zones[0]!] })
+    vi.mocked(api.confirmInternalReceipt).mockRejectedValueOnce(new Error('断网'))
+    vi.mocked(api.findInternalReceipt).mockResolvedValue({ ...result, status: 'CONFIRMED' })
+    const { wrapper } = await mountPage(undefined, true)
+    expect(api.fetchMetalReceiptPreview).toHaveBeenCalledWith({ production_task_id: 'task-1' }, true)
+    expect(wrapper.get('h1').text()).toBe('金工直接入库')
+    await wrapper.get('input[aria-label="前腿管本次入库"]').setValue('20')
+    await wrapper.get('.footer-actions .el-button--primary').trigger('click')
+    const dialog = wrapper.get('[aria-label="确认金工入库"]')
+    expect(dialog.text()).toContain('半成品仓 / A区')
+    await dialog.get('.el-button--primary').trigger('click')
+    await flushPromises()
+    expect(api.confirmInternalReceipt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      production_task_id: 'task-1', plan_category: 'METAL', zone_id: 'zone-1', lines: [{ bom_line_id: 'front', quantity: '20' }],
+    }), '"revision-1"', true)
+    expect(api.findInternalReceipt).toHaveBeenCalledWith(vi.mocked(api.confirmInternalReceipt).mock.calls[0]![0].request_id, true)
+    expect(sessionStorage.length).toBe(0)
+  })
+  it.each([
+    ['张', '', '单耗 支/张'],
+    ['', '2', '单耗'],
+  ])('整单隐藏原料颜色，单位为“%s”且单耗为“%s”时不推测单耗', async (unit, usage, heading) => {
+    route.query = { production_task_id: 'task-1', plan_category: 'METAL' }
+    const { schedule_product_id, ...base } = structuredClone(preview)
+    vi.mocked(api.fetchMetalReceiptPreview).mockResolvedValue({
+      ...base, production_task_id: 'task-1', product_unit: unit, product_color: '',
+      order_quantity_display: unit ? '2,000 张' : '100 张 / 20 套',
+      lines: [{ ...line, usage, attributes: { ...line.attributes, color: '' } }],
+    })
+    const { wrapper, vm } = await mountPage()
+    const headers = wrapper.findAll('.d1-lines th').map(cell => cell.text())
+    expect(headers).not.toContain('原料颜色')
+    expect(headers).toContain(heading)
+    expect(wrapper.findAll('.d1-lines tbody td')[headers.indexOf(heading)]!.text()).toBe('—')
+    expect(wrapper.get('.d1-lines th input[aria-label="订单套数"]').attributes('disabled')).toBeDefined()
+    vm.rows[0]!.quantity = '3'
+    vm.confirmReceipt()
+    await flushPromises()
+    expect(wrapper.get('.d1-confirm-lines').text()).not.toContain('原料颜色')
+  })
+  it('整单管材按单耗带出本次支数，缺单耗或报工依据不齐的行不代填，超额允许修正后确认', async () => {
+    route.query = { production_task_id: 'task-1', plan_category: 'METAL' }
+    const { schedule_product_id, ...data } = structuredClone(preview)
+    data.lines[1]!.usage = ''
+    data.lines[2]!.metal_processing.basis_ready = false
+    vi.mocked(api.fetchMetalReceiptPreview).mockResolvedValue({ ...data, production_task_id: 'task-1' })
+    const { wrapper, vm } = await mountPage(document.body)
+    const sets = wrapper.get<HTMLInputElement>('.d1-lines th:last-child input[aria-label="订单套数"]')
+    expect(document.activeElement).toBe(sets.element)
+    await sets.setValue('50')
+    expect(vm.rows.map(row => row.quantity)).toEqual(['100', '', ''])
+    expect(wrapper.find('.d1-lines tbody [role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('input[aria-label="前腿管本次入库"]').attributes('aria-invalid')).toBe('true')
+    await wrapper.get('.d1-lines tbody .el-input').trigger('mouseenter')
+    await vi.waitFor(() => expect(document.querySelector('.receipt-quantity-tip [role=alert]')?.textContent).toBe('最多 80 支'))
+    expect(wrapper.get('.footer-actions .el-button--primary').attributes('disabled')).toBeDefined()
+    await wrapper.get('input[aria-label="前腿管本次入库"]').setValue('80')
+    await wrapper.get('input[aria-label="后腿管本次入库"]').setValue('20')
+    await wrapper.get('.footer-actions .el-button--primary').trigger('click')
+    expect(vm.dialog).toBe('confirm')
+    expect(wrapper.find('.d1-confirm-lines th input').exists()).toBe(false)
+    await vm.save()
+    expect(api.confirmInternalReceipt).toHaveBeenCalledWith(expect.objectContaining({
+      production_task_id: 'task-1', lines: [{ bom_line_id: 'front', quantity: '80' }, { bom_line_id: 'rear', quantity: '20' }],
+    }), '"revision-1"')
+    expect(wrapper.get<HTMLInputElement>('.d1-lines th input').element.value).toBe('')
+  })
+  it('多色按整单读取并提交一次，超时后从原任务恢复原请求', async () => {
+    route.query = { production_task_id: 'task-1', plan_category: 'METAL' }
+    const { schedule_product_id, ...base } = structuredClone(preview)
+    const merged: MetalReceiptPreview = { ...base, production_task_id: 'task-1', product_color: '',
+      product: '双人扶手椅', order_quantity_display: '2,000 张', lines: [line] }
+    vi.mocked(api.fetchMetalReceiptPreview).mockResolvedValue(merged)
+    const { wrapper, vm } = await mountPage()
+    expect(api.fetchMetalReceiptPreview).toHaveBeenCalledWith({ production_task_id: 'task-1' })
+    expect(wrapper.get('.d1-context').text()).toContain('2,000 张')
+    expect(wrapper.findAll('[aria-label="前腿管本次入库"]')).toHaveLength(1)
+    vm.rows[0]!.quantity = '65'
+    vi.mocked(api.confirmInternalReceipt).mockRejectedValueOnce(new AxiosError('超时', 'ECONNABORTED'))
+    await vm.save()
+    const [original, version] = vi.mocked(api.confirmInternalReceipt).mock.calls[0]!
+    expect(original).toMatchObject({ plan_category: 'METAL', production_task_id: 'task-1', lines: [{ bom_line_id: 'front', quantity: '65' }] })
+    expect(original).not.toHaveProperty('schedule_product_id')
+    expect(version).toBe(merged.etag)
+    const taskKey = 'internal-receipt-pending:task:task-1:METAL:user:7'
+    expect(sessionStorage.getItem(taskKey)).toBeTruthy()
+    expect(sessionStorage.getItem(pendingKey)).toBeNull()
+    const resumed = await mountPage()
+    expect(api.findInternalReceipt).toHaveBeenLastCalledWith(original.request_id)
+    expect(api.confirmInternalReceipt).toHaveBeenCalledTimes(1)
+    await resumed.vm.save()
+    expect(api.confirmInternalReceipt).toHaveBeenLastCalledWith(original, version)
+    expect(sessionStorage.getItem(taskKey)).toBeNull()
+  })
+
+  it('整单入口拒绝单款或其他任务的预览', async () => {
+    route.query = { production_task_id: 'task-1', plan_category: 'METAL' }
+    const { vm } = await mountPage()
+    expect(vm.error).toContain('当前金工计划')
+    expect(vm.rows).toHaveLength(0)
+    expect(api.confirmInternalReceipt).not.toHaveBeenCalled()
+  })
   it.each(['', '{broken', '{"payload":{"request_id":"historical-uuid","lines":[{"quantity":2}]},"etag":"old"}'])('无主legacy原文隔离，不恢复、不回查、不允许新UUID绕过 %j', async raw => {
     const key = 'internal-receipt-pending:plan-1:METAL'; sessionStorage.setItem(key, raw)
     const { vm, wrapper } = await mountPage(); await vm.save()
@@ -104,6 +213,8 @@ describe('金工半成品入库', () => {
   it('15列无勾选，先确认正数行，空白和0不提交', async () => {
     const { wrapper, vm } = await mountPage()
     expect(wrapper.findAll('.d1-lines th')).toHaveLength(15)
+    expect(wrapper.get('.d1-lines').text()).toContain('原料颜色')
+    expect(wrapper.get('.d1-lines').text()).toContain('单耗 支/把')
     expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
     vm.confirmReceipt(); expect(vm.dialog).toBe('')
     vm.rows[0]!.quantity = '0'; vm.confirmReceipt(); expect(vm.dialog).toBe('')
@@ -148,7 +259,13 @@ describe('金工半成品入库', () => {
   })
 
   it('重填只清数量，保留备注', async () => {
-    const { vm } = await mountPage(); vm.rows[0]!.quantity = '20'; vm.remark = '放一楼右侧'
+    const { wrapper, vm } = await mountPage()
+    expect(wrapper.find('.d1-workspace h2').exists()).toBe(false)
+    expect(wrapper.get('.d1-fields .d1-refresh').text()).toBe('刷新')
+    const remark = wrapper.get('.footer-bar textarea[aria-label="入库备注"]')
+    expect(remark.attributes('rows')).toBe('2')
+    vm.rows[0]!.quantity = '20'
+    await remark.setValue('放一楼右侧')
     vm.reset(); expect(vm.rows[0]!.quantity).toBe(''); expect(vm.remark).toBe('放一楼右侧')
   })
 

@@ -5,9 +5,9 @@ from rest_framework import serializers
 
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.fields import CalendarMonthField
-from apps.inventory.models import MaterialInboundStatus
+from apps.inventory.models import MaterialInboundStatus, PURCHASE_RECEIVING_SECTION_NAMES
 from apps.inventory.pipe_receipt_basis import is_root_receipt
-from apps.inventory.purchase_receiving_sections import MATERIAL_SECTIONS, OTHER_SECTION, RECEIVING_SELECTIONS
+from apps.inventory.purchase_receiving_sections import OTHER_SECTION, RECEIVING_SELECTIONS
 from apps.procurement.models import PurchaseOrderLine
 from .purchase_payable_models import PurchasePayable, PurchasePayableLine, PurchasePayableStatus, PurchaseSettlementBasis
 from .purchase_payable_packages import NEEDS_REVIEW, legacy_package_line, package_purchase_line, payable_status_display, snapshot_color
@@ -15,9 +15,7 @@ from .purchase_payable_quantities import receipt_quantity, receipt_unit
 from .purchase_payable_services import line_amount, settlement_selection
 
 
-PURCHASE_PAYABLE_SECTIONS = {
-    **MATERIAL_SECTIONS, "PLASTIC": "塑料件", "FABRIC": "布面", OTHER_SECTION: RECEIVING_SELECTIONS[OTHER_SECTION],
-}
+PURCHASE_PAYABLE_SECTIONS = {**PURCHASE_RECEIVING_SECTION_NAMES, OTHER_SECTION: RECEIVING_SELECTIONS[OTHER_SECTION]}
 
 
 class PurchasePayableQuerySerializer(serializers.Serializer):

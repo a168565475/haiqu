@@ -17,7 +17,7 @@
 - 只在 `apps/outreach`、`apps/mailer`、`apps/ai_gateway` 内开发。
 - **不依赖、不修改** ERP 的 `customers`、`inquiries`、`crm`、`email_accounts` 等模块（甲方不打算使用客户管理和询盘）。只依赖 `organizations`（员工）、`auth`、`access_control`、`audit`、`core`。
 - 共用文件只做最小改动并在提交说明里列出：`config/settings.py`、`config/urls.py`、前端路由与菜单、`.env.example`。
-- 不引入 Celery；后台任务用 `python manage.py run_outreach_worker --watch`（数据库租约模式）。
+- 不引入 Celery；后台任务用 `python manage.py run_outreach_worker --watch`（数据库租约模式；常驻时每种任务各开线程，`register_handler(..., threads=n)`）。
 - 所有外部调用经过适配器：`ai_gateway/llm`、`ai_gateway/kb`、`mailer/transport`、`outreach/providers`；测试只用 fake。
 
 ## 3. 安全红线

@@ -34,6 +34,18 @@ function mountPurchase(lines: PurchaseReadInboundLine[], status: 'CONFIRMED' | '
 }
 
 describe('入库记录只读明细', () => {
+  it('合并入库批次中仅待检行隐藏退货和合格数量', async () => {
+    const wrapper = mountPurchase([
+      purchaseLine('已检材料', '面料', [], { inbound_status: 'CONFIRMED', inbound_number: 'RK01' }),
+      purchaseLine('待检材料', '面料', [], { inbound_status: 'PENDING_QUALITY', inbound_number: 'RK02' }),
+    ], 'PENDING_QUALITY')
+    try {
+      await flushPromises()
+      expect(wrapper.findAll('tbody td.receipt-quantity').map(cell => cell.text()))
+        .toEqual(['10 个', '2 个', '8 个', '10 个', '—', '待质检'])
+      expect(wrapper.get('tbody td.receipt-quantity span').attributes('title')).toBe('入库单号 RK01')
+    } finally { wrapper.unmount() }
+  })
   it('按材料顺序分表，颜色留宽，数量在属性后，库区和库位随表格滚动', async () => {
     const wrapper = mountPurchase([
       purchaseLine('纸箱', '包材', [['尺寸', '600×450×300'], ['箱规', '4 套/箱']], { location_number: '' }),

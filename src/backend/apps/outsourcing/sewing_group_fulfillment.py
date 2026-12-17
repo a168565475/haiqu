@@ -46,7 +46,7 @@ def shared_options(order, request):
     if not plans or order.craft.outsourcing_code != 'SEWING' or 'PUBLIC_PIECE' not in allowed_source_kinds(request, DISPATCH_PERMISSION):
         return {'material_rows': [], 'factories': []}
     rows, _ = group_material_options(plans, request)
-    return {'material_rows': list(rows.values()), 'factories': list(group_factories(plans, request).values('id', 'name'))}
+    return {'material_rows': list(rows.values()), 'factories': list(group_factories(plans, request).values('id', 'name', 'remark'))}
 
 
 def grouped_record_data(order, *, allowed_plan_ids):

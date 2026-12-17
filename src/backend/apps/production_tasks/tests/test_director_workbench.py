@@ -107,7 +107,7 @@ class DirectorWorkbenchTests(APITestCase):
         overview = viewer.get(URL)
         self.assertEqual(overview.status_code, 200, overview.data)
         data = overview.data["data"]
-        self.assertEqual(data["counts"], {"working": 1, "late": 1, "today": 0, "planned": 1})
+        self.assertEqual(data["counts"], {"working": 1, "late": 1, "today": 0, "planned": 0, "completed": 0})
         card = data["jobs"][0]
         self.assertEqual((card["task_number"], card["days_remaining"], card["latest_operation"]),
                          (self.task.task_number, -1, self.operation.name))
@@ -116,6 +116,10 @@ class DirectorWorkbenchTests(APITestCase):
         self.assertEqual(card["quantity"]["remaining"], "194")
         detail = viewer.get(URL + "detail/", {"id": card["id"]}).data["data"]
         self.assertEqual(len(detail["reports"]), 2)
+        self.assertIsNone(card["progress_percent"])  # 第二个产品缺工价，不把首款的进度当整单进度
+        other_link = planned_product.crafts.get(craft=self.craft)
+        other = viewer.get(URL + "detail/", {"id": other_link.pk}).data["data"]
+        self.assertEqual(other, detail)
         self.assertEqual(detail["operations"][0]["done"], "6")
         self.assertEqual(viewer.get(URL+"items/", {"category":"late"}).data["meta"]["total"], 1)
         self.schedule_product.metal_return_date = today
@@ -123,7 +127,7 @@ class DirectorWorkbenchTests(APITestCase):
         planned_product.metal_return_date = today
         planned_product.save(update_fields=["metal_return_date"])
         self.assertEqual(viewer.get(URL).data["data"]["counts"]["today"], 1)
-        self.assertEqual(viewer.get(URL+"items/", {"category":"day","date":today}).data["meta"]["total"], 2)
+        self.assertEqual(viewer.get(URL+"items/", {"category":"day","date":today}).data["meta"]["total"], 1)
         for period in ("month", "quarter", "year"):
             summary = viewer.get(URL + "activity/", {"period": period}).data["data"]
             self.assertEqual((summary["task_count"], summary["record_count"], summary["day_count"]), (1, 1, 1))
@@ -132,7 +136,12 @@ class DirectorWorkbenchTests(APITestCase):
             self.assertEqual(summary["records"][0]["quantity"], "2")
         WorkshopPlanExecution.objects.update_or_create(schedule_product=self.schedule_product, craft=self.craft,
                                                       defaults={"status": "COMPLETED"})
-        self.assertEqual(viewer.get(URL).data["data"]["counts"]["working"], 0)
+        self.assertEqual(viewer.get(URL).data["data"]["counts"]["working"], 1)
+        WorkshopPlanExecution.objects.update_or_create(schedule_product=planned_product, craft=self.craft,
+                                                      defaults={"status": "COMPLETED"})
+        counts = viewer.get(URL).data["data"]["counts"]
+        self.assertEqual((counts["working"], counts["completed"]), (0, 1))
+        self.assertEqual(viewer.get(URL+"items/", {"category": "completed"}).data["meta"]["total"], 1)
         self.task.status = "PAUSED"
         self.task.save(update_fields=["status"])
         self.assertEqual(viewer.get(URL+"items/", {"category":"week"}).data["meta"]["total"], 0)
@@ -162,7 +171,7 @@ class DirectorWorkbenchTests(APITestCase):
     def test_two_reported_operations_keep_their_own_requirements_and_units(self):
         report = self.create_report()
         first = report.lines.get()
-        unit = ProductionUnit.objects.get(unit_name="套")
+        unit, _ = ProductionUnit.objects.get_or_create(catalog_owner=None, unit_name="套", defaults={"unit_code": "DIRECTOR-SET"})
         operation = self.copy_row(self.operation, name="配套", operation_number="DIR-OP-02", reporting_unit_id=unit.pk)
         work_item = self.copy_row(first.work_item, identity_key="director-set", operation_id=operation.pk, unit_id=unit.pk)
         scheme_line = self.copy_row(first.scheme_line, line_number=2, work_item_id=work_item.pk,
@@ -171,6 +180,7 @@ class DirectorWorkbenchTests(APITestCase):
                       unit_name_snapshot="套", required_quantity_snapshot=8, quantity=3, operation_name_snapshot="配套")
         viewer, _, _ = director("METAL_DIRECTOR", self.workshop, [SCHEDULE, REPORT, SCHEME])
         data = viewer.get(URL).data["data"]["jobs"][0]
+        self.assertEqual(data["progress_percent"], 2.4)
         self.assertEqual((data["latest_operation"], data["quantity"]["done"]), (self.operation.name, "2"))
         ops = viewer.get(URL+"detail/", {"id":data["id"]}).data["data"]["operations"]
         self.assertEqual([(op["name"], op["target"], op["done"]) for op in ops], [(self.operation.name,"200","2"),("配套","8","3")])

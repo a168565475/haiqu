@@ -2,6 +2,9 @@ import type { PurchaseOrderDetail, PurchaseOrderStatus } from './purchaseOrder'
 import type { PurchaseReturn } from './purchaseReturn'
 
 export type PurchaseReadLine = PurchaseOrderDetail['lines'][number] & {
+  demand_quantity?: string | null
+  direct_received_quantity?: string | null
+  quantity_unit?: string
   receipt_quantity_mode?: 'ROOTS' | null
   color: string
   received_quantity: string
@@ -17,6 +20,8 @@ export type PurchaseReadLine = PurchaseOrderDetail['lines'][number] & {
 }
 
 export interface PurchaseReadInboundLine {
+  inbound_status?: PurchaseReadInbound['status']
+  inbound_number?: string
   piece_unit?: string; received_piece_count?: string | null; accepted_piece_count?: string | null; return_piece_count?: string | null
   material_catalog_id?: string | null
   material_selection_snapshot?: import('./materialCatalog').MaterialSelectionSnapshot | Record<string, never>
@@ -63,10 +68,19 @@ export interface PurchaseReadInbound {
   quality_confirmed_at: string | null
   created_at: string
   lines: PurchaseReadInboundLine[]
+  material_lines?: PurchaseReadInboundLine[]
+  material_count?: number
 }
 
-export interface PurchaseOrderReadDetail extends Omit<PurchaseOrderDetail, 'lines'> {
-  display_status?: PurchaseOrderStatus
+export interface PurchaseOrderReadDetail extends Omit<PurchaseOrderDetail, 'lines' | 'created_at' | 'status'> {
+  created_at: string | null
+  status: PurchaseOrderStatus | 'RECEIPT_ONLY'
+  task_receipts?: boolean
+  receiving_status?: import('./inventory').ProcurementInboundOrder['receiving_status']
+  delivery_dates?: string[]
+  inbound_colors?: Record<string, string>
+  warnings?: string[]
+  display_status?: PurchaseOrderReadDetail['status']
   lines: PurchaseReadLine[]
   completed_by_name: string
   inbounds: PurchaseReadInbound[]

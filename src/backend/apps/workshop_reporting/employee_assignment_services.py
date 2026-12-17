@@ -76,12 +76,17 @@ def report_assignment_rosters(request, schedule_product_id, work_item_ids, works
     return rosters
 
 
-def sync_report_assignments(request, schedule_product, scheme, changes):
+def sync_report_assignments(request, schedule_product, scheme, changes, *, production_date):
     from .employee_assignment_selectors import assignment_choices
 
     category = scheme.scope_craft.plan_category
     require_assignment_access(request, category, manage=True)
-    line_items = dict(scheme.lines.values_list("pk", "work_item_id"))
+    if scheme.task_group_id:
+        from .task_wages import task_report_requirements
+        _, lines = task_report_requirements(scheme, production_date)
+        sources = {pk: (line.scheme.schedule_product_id, line.work_item_id) for pk, line in lines.items()}
+    else:
+        sources = {pk: (schedule_product.pk, work_item) for pk, work_item in scheme.lines.values_list("pk", "work_item_id")}
     members = {member["workshop_employee_id"] for change in changes for member in
                (*change["previous"], *change["selected"])}
     employees = {employee.pk: employee for employee in locked_active_employees(
@@ -92,15 +97,16 @@ def sync_report_assignments(request, schedule_product, scheme, changes):
     if not employees:
         return
     choices = assignment_choices(request, category=category, employee=next(iter(employees.values())),
-                                 permission=MANAGE_PERMISSION, schedule_product_ids={schedule_product.pk})
+                                 permission=MANAGE_PERMISSION, schedule_product_ids={product_id for product_id, _ in sources.values()})
     for change in changes:
-        work_item = line_items.get(change["scheme_line_id"])
-        if choices.get((schedule_product.pk, work_item), True):
+        key = sources.get(change["scheme_line_id"])
+        if key is None or choices.get(key, True):
             raise ValidationError({"assignment_changes": "只能调整本车间当前可派工的工序。"})
+        product_id, work_item = key
         selected = {m["workshop_employee_id"]: m["production_line"] for m in change["selected"]}
         if any((line is not None) != (category == "ASSEMBLY") for line in selected.values()):
             raise ValidationError({"assignment_changes": "装配须指定生产线，其他车间不填生产线。"})
-        rows = EmployeeWorkAssignment.objects.filter(schedule_product=schedule_product, work_item_id=work_item,
+        rows = EmployeeWorkAssignment.objects.filter(schedule_product_id=product_id, work_item_id=work_item,
             employee__in=active_employees(Employee.objects.filter(workshop_id=scheme.workshop_id)))
         previous = {m["workshop_employee_id"]: m["production_line"] for m in change["previous"]}
         if dict(rows.values_list("employee_id", "production_line")) != previous:
@@ -109,9 +115,9 @@ def sync_report_assignments(request, schedule_product, scheme, changes):
         for employee, line in selected.items():
             if employee not in previous or previous[employee] != line:
                 EmployeeWorkAssignment.objects.update_or_create(
-                    schedule_product=schedule_product, work_item_id=work_item, employee_id=employee,
+                    schedule_product_id=product_id, work_item_id=work_item, employee_id=employee,
                     defaults={"production_line": line})
-        write_audit_log(object_type="EMPLOYEE_WORK_ASSIGNMENT", object_id=schedule_product.pk,
+        write_audit_log(object_type="EMPLOYEE_WORK_ASSIGNMENT", object_id=product_id,
                         action="UPDATED", actor_employee=request.employee, request=request,
                         after_data={"work_item_id": str(work_item), "employees": change["selected"]})
 

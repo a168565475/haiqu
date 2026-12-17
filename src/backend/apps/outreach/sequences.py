@@ -15,7 +15,7 @@ from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import queue as send_queue
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus
 
-from .generation.checks import LIMITS, banned_reasons
+from .generation.checks import LIMITS, PARAGRAPHS, banned_reasons
 from . import templates as template_rules
 from .generation import localize
 from .generation.render import RenderError, render_sequence
@@ -24,7 +24,7 @@ from .models import (
     OPEN_SEQUENCE_STATUSES, Draft, EmailStatus, LeadContact, LeadGrade, ReviewStatus, Sequence, SequenceStatus, TemplateSet,
 )
 
-EDITABLE_VALUES = ("brand", "product_category", "buyer_need", "custom_paragraph")
+EDITABLE_VALUES = ("brand", "product_category", "buyer_need", "custom_paragraph", "review_paragraph")
 
 
 def _fail(message: str):
@@ -64,6 +64,13 @@ def _check_contact(contact: LeadContact):
         _fail("这个邮箱已经有一组没结束的开发信（待审核或进行中），不能再生成。")
 
 
+def check_can_generate(contact: LeadContact, actor_employee) -> None:
+    """排队前先查一遍：没邮箱、禁止发送、没有启用的模板、没有发件地址这些，当场告诉业务员。"""
+    _check_contact(contact)
+    active_template()
+    pick_mailbox(contact.company.owner_employee or actor_employee)
+
+
 def _language_warnings(contact: LeadContact, language: str) -> list[str]:
     wanted = localize.wanted_language(contact)
     if wanted != language and wanted not in localize.LANGUAGES:
@@ -97,6 +104,16 @@ def translate(sequence: Sequence, llm: LLMClient | None, steps: list[int] | None
     sequence.generation = {**sequence.generation, "warnings": warnings}
     sequence.save(update_fields=["local_language", "generation", "updated_at"])
     return sequence
+
+
+def sent_before(message: OutboundMessage) -> list[OutboundMessage]:
+    """这封开发信之前、同一组里已经发出去的几封（发信时附在下面，见 apps.mailer.quoting）。"""
+    draft = Draft.objects.filter(outbound_message=message).only("sequence_id", "step_number").first()
+    if draft is None:
+        return []
+    return [d.outbound_message for d in Draft.objects.filter(
+        sequence_id=draft.sequence_id, step_number__lt=draft.step_number, outbound_message__status=OutboundStatus.SENT,
+    ).select_related("outbound_message")]
 
 
 def letter_for_sending(sequence: Sequence, draft: Draft) -> tuple[str, str, str]:
@@ -294,7 +311,7 @@ def update_values(*, sequence: Sequence, data: dict, actor_employee, llm: LLMCli
     for name in EDITABLE_VALUES:
         if name not in data:
             continue
-        value = " ".join((data[name] or "").replace("{", "").replace("}", "").split()) if name != "custom_paragraph" \
+        value = " ".join((data[name] or "").replace("{", "").replace("}", "").split()) if name not in PARAGRAPHS \
             else (data[name] or "").replace("{", "").replace("}", "").strip()
         if len(value) > LIMITS[name]:
             errors[name] = [f"太长了，最多 {LIMITS[name]} 个字符。"]

@@ -134,7 +134,7 @@ async function addLanguage(code: string) {
 
 function insertPlaceholder(name: string) {
   const token = `{{${name}}}`
-  const field = name === 'custom_paragraph' ? 'body' : lastFocus.value
+  const field = ['custom_paragraph', 'review_paragraph'].includes(name) ? 'body' : lastFocus.value
   const element = field === 'body' ? bodyInput.value?.textarea : subjectInput.value?.input
   const text = editor[field]
   const start = element?.selectionStart ?? text.length

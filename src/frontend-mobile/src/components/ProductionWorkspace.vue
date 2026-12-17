@@ -10,7 +10,7 @@ import { fetchMobileContext, fetchMobilePlans } from '@/api/mobilePlans'
 import { canEnterMaterialIssue, canEnterProductionReceipt, canEnterProductionReport } from '@/registry/modules'
 import { useAuthStore } from '@/stores/auth'
 import type { MobilePlan } from '@/types/mobilePlan'
-import { planQuery } from '@/utils/planDisplay'
+import { planQuery, semiReceiptQuery, taskIssueQuery, usesTaskMaterials } from '@/utils/planDisplay'
 import { errorMessage } from '@/utils/errors'
 
 const props = defineProps<{ section: 'issue' | 'report' | 'receipt' }>()
@@ -22,7 +22,7 @@ const allowed = computed(() => {
   if (props.section === 'report') return canEnterProductionReport(auth.hasPermission)
   return canEnterProductionReceipt(auth.hasPermission)
 })
-const search = ref('')
+const search = ref(typeof route.query.search === 'string' ? route.query.search : '')
 const planCategories = [
   { value: 'METAL', label: '金工' },
   { value: 'CUTTING', label: '裁剪' },
@@ -30,7 +30,7 @@ const planCategories = [
   { value: 'ASSEMBLY', label: '装配' },
 ]
 const canSwitchCategories = ref(false)
-const selectedCategory = ref('')
+const selectedCategory = ref(planCategories.find(item => item.value === route.query.plan_category)?.value || '')
 const viewMode = ref<'list' | 'summary'>('list')
 const plans = ref<MobilePlan[]>([])
 const page = ref(1)
@@ -67,7 +67,7 @@ async function load(reset = false) {
       contextLoaded = true
     }
     const response = await fetchMobilePlans({
-      page: page.value, page_size: 12, search: search.value.trim() || undefined,
+      page: page.value, page_size: 12, page_by: 'task', search: search.value.trim() || undefined,
       ...(selectedCategory.value ? { plan_category: selectedCategory.value } : {}),
     }, current.signal)
     if (controller !== current) return
@@ -82,7 +82,7 @@ async function load(reset = false) {
   }
 }
 function selectCategory(value: string) { selectedCategory.value = value; void load(true) }
-function open(plan: MobilePlan, action?: 'issue' | 'report' | 'finished-receipt' | 'semi-receipt') {
+function open(plan: MobilePlan, action?: 'issue' | 'report' | 'finished-receipt' | 'semi-receipt', taskMetal = false) {
   const query = { ...planQuery(plan), section: props.section }
   if (records.value) {
     if (plan.can_view_reports) void router.push({ path: '/report-records', query })
@@ -92,9 +92,11 @@ function open(plan: MobilePlan, action?: 'issue' | 'report' | 'finished-receipt'
     if (props.section === 'receipt' && plan.plan_category === 'ASSEMBLY' && plan.can_receive_finished) void router.push({ path: '/finished-receipt', query: { schedule_product_id: plan.schedule_product_id } })
   }
   else if (action === 'semi-receipt') {
-    if (props.section === 'receipt' && ['METAL', 'CUTTING', 'SEWING'].includes(plan.plan_category) && plan.can_receive_semi) void router.push({ path: '/semi-receipt', query: { schedule_product_id: plan.schedule_product_id, plan_category: plan.plan_category } })
+    if (props.section !== 'receipt' || !['METAL', 'CUTTING', 'SEWING'].includes(plan.plan_category) || !plan.can_receive_semi) return
+    void router.push({ path: '/semi-receipt', query: semiReceiptQuery(plan, taskMetal) })
   }
-  else if (action === 'issue') void router.push({ path: '/issue', query })
+  else if (action === 'issue') void router.push({ path: '/issue',
+    query: taskMetal || usesTaskMaterials(plan.plan_category) ? taskIssueQuery(plan) : query })
   else if (action === 'report' && plan.reporting_crafts.length === 1) void router.push({ path: '/report', query: { ...query, craft_id: plan.reporting_crafts[0]!.id } })
   else void router.push({ path: '/plan', query: { ...query, ...(action ? { action } : {}) } })
 }
@@ -110,15 +112,14 @@ onUnmounted(() => controller?.abort())
     <template v-else>
     <ProductionSectionTabs v-if="section !== 'receipt'" :section="section" :records="records" />
     <section class="task-tools" :class="{ 'has-workshops': canSwitchCategories }" aria-label="查找生产计划">
-      <div class="task-search"><van-search v-model="search" aria-label="搜索生产单号或产品" placeholder="搜索生产单号、产品" :clearable="true" @search="load(true)" @clear="load(true)" /><button class="action-link" @click="load(true)">搜索</button></div>
+      <div class="task-search"><van-search v-model="search" aria-label="搜索生产任务单号、产品或颜色" placeholder="搜任务单号、产品、颜色" :clearable="true" @search="load(true)" @clear="load(true)" /><button class="action-link" @click="load(true)">搜索</button></div>
       <van-tabs v-if="canSwitchCategories" :active="selectedCategory" class="workshop-tabs" :ellipsis="false" @change="selectCategory(String($event))">
         <van-tab v-for="category in planCategories" :key="category.value" :name="category.value" :title="category.label" />
       </van-tabs>
     </section>
     <div class="list-heading">
-      <h2>{{ records ? '选择计划查看记录' : '生产计划' }} <span>{{ total }} 项</span></h2>
+      <h2>{{ records ? '选择计划查看记录' : '生产计划' }} <span>{{ total }} 单</span></h2>
       <div class="list-actions">
-        <van-button v-if="section === 'issue' && !records && auth.hasPermission('material_issues.add_materialissue') && auth.hasPermission('material_issues.submit_materialissue')" size="small" type="primary" @click="router.push({ path: '/issue', query: { issue_scope: 'TASK_PACKAGING' } })">整单包材领料</van-button>
         <van-button class="view-switch" plain type="primary" size="small" :aria-label="viewMode === 'list' ? '切换为摘要式' : '切换为清单式'" :aria-pressed="viewMode === 'summary'" @click="viewMode = viewMode === 'list' ? 'summary' : 'list'">{{ viewMode === 'list' ? '切换摘要' : '切换清单' }}</van-button>
         <button class="action-link refresh-action" :disabled="loading" @click="load(true)"><van-icon name="replay" /> 刷新</button>
       </div>
@@ -126,7 +127,7 @@ onUnmounted(() => controller?.abort())
     <div v-if="message" class="error-panel" role="alert"><p>{{ message }}</p><van-button size="small" plain @click="load(plans.length === 0)">重新加载</van-button></div>
     <van-pull-refresh v-model="refreshing" @refresh="load(true)">
       <van-list v-model:loading="loading" :finished="finished" :immediate-check="false" :error="!!message" :finished-text="plans.length ? '已经到底了' : ''" @load="load()">
-        <ProductionPlanList :plans="plans" :mode="viewMode" :section="section" :records="records" @open="open" @issue="open($event, 'issue')" @report="open($event, 'report')" @receive-finished="open($event, 'finished-receipt')" @receive-semi="open($event, 'semi-receipt')" />
+        <ProductionPlanList :plans="plans" :mode="viewMode" :section="section" :records="records" @open="open" @issue="(plan, taskMetal) => open(plan, 'issue', taskMetal)" @report="open($event, 'report')" @receive-finished="open($event, 'finished-receipt')" @receive-semi="(plan, taskMetal) => open(plan, 'semi-receipt', taskMetal)" />
       </van-list>
       <van-empty v-if="!loading && !plans.length && !message" class="task-empty" image-size="72">
         <template #image><div class="empty-symbol"><van-icon name="orders-o" size="36" /></div></template>

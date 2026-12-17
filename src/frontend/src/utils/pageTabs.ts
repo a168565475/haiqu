@@ -1,3 +1,5 @@
+import { directReceiptTitle, internalReceiptTitle } from './internalReceipt'
+
 export const MAX_PAGE_TABS = 5
 
 export interface PageTab {
@@ -13,8 +15,8 @@ export interface PageTab {
 // 从业务按钮重新发起时按原流程获取可选项和剩余量，切回顶部标签则继续原单。
 export function startsNewEntry(name: unknown) {
   return typeof name === 'string' && (name.endsWith('-new') || name.endsWith('-create') || [
-    'purchase-order-create-details', 'packaging-purchase-batch', 'material-purchase-inbound',
-    'internal-semi-receipt', 'manual-material-inbound', 'material-quality-confirmation',
+    'purchase-order-create-details', 'packaging-purchase-batch', 'material-purchase-inbound', 'material-purchase-direct-inbound',
+    'internal-semi-receipt', 'direct-semi-receipt', 'manual-material-inbound', 'material-quality-confirmation',
   ].includes(name))
 }
 
@@ -44,9 +46,14 @@ const businessQueryKeys: Record<string, readonly string[]> = {
   'production-task-create': ['sales_order_id', 'delivery_batch_id'],
   'sample-new': ['editApplication', 'sourceType', 'sourceId', 'customer_id'],
   'purchase-order-create-details': ['source_type', 'source_id', 'bom_id'],
+  'material-purchase-direct-inbound': ['material_section'],
+  'purchase-inbound-detail': ['task_receipts'],
+  'purchase-returns': ['purchase_order_id'],
   'assembly-finished-receipt': ['schedule_product_id'],
-  'internal-semi-receipt': ['schedule_product_id', 'plan_category'],
+  'internal-semi-receipt': ['production_task_id', 'schedule_id', 'schedule_product_id', 'plan_category'],
+  'direct-semi-receipt': ['production_task_id', 'schedule_id', 'schedule_product_id', 'plan_category'],
   'material-issue-new': ['production_task_id', 'product_line_id', 'schedule_product_id', 'plan_category'],
+  'material-issue-direct-new': ['production_task_id', 'product_line_id', 'schedule_product_id', 'plan_category', 'issue_scope', 'workshop_id'],
   'wage-scheme-new': ['schedule_product_id', 'workshop_id', 'craft_id'],
   'work-report-new': ['schedule_product_id', 'workshop_id', 'craft_id'],
   'workshop-outsourcing-detail': ['view'],
@@ -74,6 +81,8 @@ function sortedIdentityEntries(values: Record<string, unknown>, keys: readonly s
 
 function pageTitle(route: PageTabRoute, name: string, customerRead: boolean): string {
   if (name === 'home') return '工作台'
+  if (name === 'internal-semi-receipt') return internalReceiptTitle(route.query?.plan_category)
+  if (name === 'direct-semi-receipt') return directReceiptTitle(route.query?.plan_category)
   const breadcrumbs = route.meta?.breadcrumbs || []
   const finalLabel = breadcrumbs.at(-1)?.label.trim() || ''
   const parentLabel = breadcrumbs.at(-2)?.label.trim() || ''

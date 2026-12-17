@@ -1,3 +1,4 @@
+from apps.core.api.task_products import TaskProductDetailSerializer
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -14,6 +15,7 @@ from ..unified_selectors import workshop_list_access
 
 
 class PowderCoatingQuery(ReminderFilter):
+    by_task = serializers.BooleanField(default=False, help_text="按整单展示并返回各款数量。")
     task_number = serializers.CharField(max_length=50, allow_blank=True, default="")
     direction = serializers.ChoiceField(choices=("dispatch", "receipt"), default="dispatch")
     page = serializers.IntegerField(min_value=1, required=False)
@@ -27,6 +29,7 @@ class PowderCoatingStatus(serializers.Serializer):
 
 
 class PowderCoatingRow(serializers.Serializer):
+    products = TaskProductDetailSerializer(many=True, required=False)
     id = serializers.CharField()
     task_number = serializers.CharField()
     business_date = serializers.DateField()
@@ -89,7 +92,7 @@ class PowderCoatingView(APIView):
         query_data = query.validated_data
         rows = powder_coating_rows(request, query_data["task_number"], query_data["direction"],
                                    follow_up=query_data["follow_up"], owner=query_data["owner"],
-                                   order_id=query_data.get("order_id"), **scope)
+                                   order_id=query_data.get("order_id"), by_task=query_data["by_task"], **scope)
         paginator = StandardPageNumberPagination()
         page = paginator.paginate_queryset(rows, request)
         return paginator.get_paginated_response(PowderCoatingRow(page, many=True).data)

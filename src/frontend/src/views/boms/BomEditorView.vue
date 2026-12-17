@@ -737,11 +737,11 @@ function openProductConfirmDialog() {
   if (!canEdit.value) { productInfoVisible.value = true; return }
   productConfirmError.value = ''
   productConfirmVisible.value = true
-
+  if (bom.value.product_master_id && !bom.value.product_catalog_id) void ensureEditorReferenceOptions()
 }
 
 async function confirmProductInformation({ item }: { item: InquiryItem }) {
-  if (!bom.value || !(item.product_selection?.draft || item.product_catalog_id || (item.product_id && item.product_color_id)) || productConfirmLoading.value) return
+  if (!bom.value || !(item.product_selection?.draft || item.product_catalog_id || item.product_id) || productConfirmLoading.value) return
   productConfirmLoading.value = true
   productConfirmError.value = ''
   try {
@@ -750,8 +750,8 @@ async function confirmProductInformation({ item }: { item: InquiryItem }) {
       {
         ...(item.product_catalog_id || item.product_selection?.draft
           ? { product_catalog_id: item.product_catalog_id || null, product_selection: item.product_selection || null }
-          : { product_id: item.product_id!, product_color_id: item.product_color_id! }),
-        color_code: bom.value.product_color_code_snapshot || '',
+          : { product_id: item.product_id!, ...(item.product_color_id ? { product_color_id: item.product_color_id } : {}) }),
+        color_code: item.product_color_id && item.product_color_id !== bom.value.product_color_id ? '' : bom.value.product_color_code_snapshot || '',
         material: item.material,
       },
       etag.value,
@@ -2298,6 +2298,7 @@ onBeforeUnmount(() => {
         :product-confirm-item="productConfirmItem"
         :product-confirm-loading="productConfirmLoading"
         :product-confirm-error="productConfirmError"
+        :colors="editorReferenceOptions?.product_colors || []"
         :format-number="number"
         @cancel="router.replace({ name: 'boms' })"
         @confirm="confirmProductInformation"

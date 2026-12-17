@@ -16,11 +16,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
+from apps.core.task_products import product_detail
+from apps.outsourcing.sewing_assignments import sewing_part_scopes
 from apps.inventory.api.finished_receipts import record_queryset
 from apps.outsourcing.unified_selectors import unified_order_rows, unified_order_sources
 from apps.production_scheduling.models import ProductionScheduleProduct, ProductionScheduleProductCraft
 from apps.production_scheduling.selectors import accessible_production_schedules
-from apps.workshop_reporting.models import WageScheme, WageSchemeLine, WorkReportLine, WorkshopPlanExecution
+from apps.workshop_reporting.models import (
+    WageScheme, WageSchemeLine, WageTaskGroupColumn, WorkReportLine, WorkshopPlanExecution, task_wage_columns_available,
+)
+from apps.workshop_reporting.services import active_report_requirements, plan_progress_percent, report_requirements_progress
 from apps.workshop_reporting.selectors import accessible_work_reports, allowed_workshop_ids
 
 from .models import ProductionTask, ProductionTaskProduct, ProductionTaskStatus
@@ -110,9 +115,10 @@ def task_scope(request, filters, today):
 def filter_tasks(queryset, filters, today):
     end = today + timedelta(days=filters["days"])
     queryset = queryset.filter(archived_at__isnull=True, status__in=TASK_STATUSES)
-    queryset = queryset.filter(delivery_date__lt=end).filter(
-        ~Q(status="COMPLETED") | Q(delivery_date__gte=today),
-    )
+    horizon = Q(delivery_date__lt=end) & (~Q(status="COMPLETED") | Q(delivery_date__gte=today))
+    if filters["q"]:
+        horizon |= Q(task_number__iexact=filters["q"])
+    queryset = queryset.filter(horizon)
     if filters["status"] != "ALL":
         queryset = queryset.filter(status=filters["status"])
     if filters["q"]:
@@ -140,24 +146,32 @@ def plan_context(queryset):
     )
 
 
-def plan_metrics(request, plans, permissions, production_date):
-    """只对当前页排产产品批量计算；不同产品、单位不生成合计百分比。"""
-    metrics, scopes, allowed_ids = {}, set(), set()
+def plan_metric_sources(request, plans, permissions, production_date, *, overview=False):
+    """当前页工价、报工和已确认入库分别按来源权限批量读取。"""
+    scopes, allowed_ids = set(), set()
     if permissions["reports"]:
         ids = allowed_workshop_ids(request, for_work_reports=True, permission=REPORT_PERMISSION)
         allowed_ids = None if ids is None else set(ids)
     for plan in plans:
         for link in plan.dashboard_crafts:
-            if link.plan_category in {"METAL", "CUTTING", "SEWING"}:
+            if link.plan_category in {"METAL", "CUTTING", "SEWING"} or (overview and link.plan_category == "ASSEMBLY"):
                 if permissions["reports"] and (allowed_ids is None or link.craft.workshop_id in allowed_ids):
                     scopes.add((plan.product_line_id, link.craft.workshop_id, link.craft_id))
     schemes_by_scope = defaultdict(list)
     if scopes:
-        schemes = WageScheme.objects.filter(
+        lines = WageSchemeLine.objects.filter(status="ACTIVE")
+        schemes = WageScheme.objects.all()
+        if overview and task_wage_columns_available():
+            member_count = WageTaskGroupColumn.objects.filter(
+                group_id=OuterRef("task_column__group_id")
+            ).order_by().values("group_id").annotate(total=Count("pk")).values("total")
+            schemes = schemes.select_related("task_column").annotate(group_size=Subquery(member_count))
+            lines = lines.select_related("task_column")
+        schemes = schemes.filter(
             product_line_id__in={key[0] for key in scopes}, workshop_id__in={key[1] for key in scopes},
             scope_craft_id__in={key[2] for key in scopes}, status="APPROVED", effective_from__lte=production_date,
         ).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=production_date)).prefetch_related(
-            Prefetch("lines", queryset=WageSchemeLine.objects.filter(status="ACTIVE"), to_attr="active_lines"),
+            Prefetch("lines", queryset=lines, to_attr="active_lines"),
         )
         for scheme in schemes:
             key = (scheme.product_line_id, scheme.workshop_id, scheme.scope_craft_id)
@@ -184,6 +198,12 @@ def plan_metrics(request, plans, permissions, production_date):
             cumulative=Sum("received_quantity"), today=Sum("received_quantity", filter=Q(business_date=production_date)),
         ):
             receipts[(row["production_task_product_id"], row["unit_id"])] = row
+    return allowed_ids, schemes_by_scope, reported, receipts
+
+
+def plan_metrics(request, plans, permissions, production_date):
+    metrics = {}
+    allowed_ids, schemes_by_scope, reported, receipts = plan_metric_sources(request, plans, permissions, production_date)
     for plan in plans:
         for link in plan.dashboard_crafts:
             item = {"required": None, "cumulative": None, "today": None, "remaining": None,
@@ -231,6 +251,92 @@ def assembly_metric(plan, receipts, allowed):
     return metric_values(plan.product_line.quantity, row.get("cumulative") or 0, row.get("today") or 0, plan.unit_name_snapshot)
 
 
+def report_stage(members, schemes, sewing, totals, allowed):
+    if not members:
+        return progress(label="未排该工序")
+    if allowed is not None and any(link.craft.workshop_id not in allowed for _, link in members):
+        return progress("FORBIDDEN", label="无报工权限")
+    if len({plan.pk for plan, _ in members}) != len(members):
+        return progress(label="需核对排产工艺")
+    # 与作业计划同一分母。整单工价按行号累计各款应做数，只取首个代表工项的实报数。
+    requirements = {}
+    missing_members = {}
+    for plan, link in sorted(members, key=lambda pair: pair[0].product_line.line_number):
+        matches = schemes[plan.product_line_id, link.craft.workshop_id, link.craft_id]
+        if len(matches) != 1:
+            return progress(label="待核对工价" if matches else "暂无有效工价")
+        scheme = matches[0]
+        scope = sewing.get(plan.pk) if link.plan_category == "SEWING" else None
+        group = scheme.task_group_id
+        if group:
+            missing_members[group] = missing_members.get(group, scheme.group_size) - 1
+        if group and (scheme.schedule_product_id != plan.pk or (scope is not None and any(
+            scope.get(str(line.bom_component_identity_snapshot)) != line.required_quantity_snapshot
+            for line in scheme.active_lines
+        ))):
+            return progress(label="需核对整单工价")
+        lines = active_report_requirements(scheme.active_lines, scope)
+        if not lines:
+            return progress(label="缺少工序要求")
+        for line, required in lines:
+            if required is None or (group and line.task_line_number is None):
+                return progress(label="缺少应做数量")
+            key = (group, line.task_line_number) if group else (None, line.pk)
+            representative, prior = requirements.get(key, (line, 0))
+            requirements[key] = representative, prior + required
+    if any(missing_members.values()):
+        # 同组有款色取消排产、工艺或工价后，不能拿整组报工量除以剩余款的应做数。
+        return progress(label="需核对整单工价")
+    percent = plan_progress_percent(report_requirements_progress(requirements.values(), totals))
+    return progress("READY", percent, f"{percent:g}%") if percent is not None else progress(label="缺少应做数量")
+
+
+def task_progress(plans, permissions, sources, sewing, products):
+    allowed, schemes, reported, receipts = sources
+    links = defaultdict(list)
+    totals = defaultdict(Decimal)
+    for plan in plans:
+        for link in plan.dashboard_crafts:
+            if link.plan_category != "SEWING" or sewing.get(plan.pk) != {}:
+                links[link.plan_category].append((plan, link))
+    plan_ids = {plan.pk for plan in plans}
+    for (plan_id, work_item), counts in reported.items():
+        if plan_id in plan_ids:
+            totals[work_item] += counts["cumulative"]
+    if not permissions["schedules"]:
+        unavailable = progress("FORBIDDEN", label="无排产读取权限")
+    elif not plans:
+        unavailable = progress(label="尚未排产")
+    else:
+        unavailable = None
+    stages = {}
+    for category in PLAN_ROUTES:
+        result = unavailable
+        if not result:
+            result = (report_stage(links[category], schemes, sewing, totals, allowed) if permissions["reports"]
+                      else progress("FORBIDDEN", label="无报工读取权限"))
+        stages["assembly_report" if category == "ASSEMBLY" else category.lower()] = result
+    # assembly 一直表示已确认成品入库。保留接口含义，另列装配报工。
+    receipt = unavailable
+    if not receipt:
+        if not permissions["receipts"]:
+            receipt = progress("FORBIDDEN", label="无成品入库读取权限")
+        elif len({p.unit_id for p in products}) != 1:
+            receipt = progress(label="入库单位不同")
+        elif len(plans) != len(products) or {p.product_line_id for p in plans} != {p.pk for p in products}:
+            receipt = progress(label="排产未覆盖全部产品")
+        else:
+            values = [assembly_metric(plan, receipts, True) for plan in plans]
+            invalid = next((v for v in values if v["cumulative"] is None), None)
+            if invalid:
+                receipt = invalid["progress"]
+            else:
+                required = sum(p.quantity for p in products)
+                received = sum(min(Decimal(v["required"]), Decimal(v["cumulative"])) for v in values)
+                receipt = quantity_progress(required, received)
+    return {**stages, "assembly": receipt}
+
+
 def task_section(request, filters, today, permissions):
     queryset = task_scope(request, filters, today)
     if permissions["schedules"]:
@@ -265,41 +371,25 @@ def task_section(request, filters, today, permissions):
         Prefetch("products", queryset=ProductionTaskProduct.objects.select_related("unit").order_by("line_number", "pk")),
     ).order_by("delivery_date", "task_number", "pk")[offset:offset + LIMIT])
     plans_by_task = defaultdict(list)
-    metrics = {}
+    plans = []
     if permissions["schedules"] and tasks:
         plans = list(plan_context(active_plans(request).filter(schedule__production_task_id__in=[task.pk for task in tasks])))
-        metrics = plan_metrics(request, plans, permissions, filters["production_date"])
         for plan in plans:
             plans_by_task[plan.schedule.production_task_id].append(plan)
+    sources = plan_metric_sources(request, plans, permissions, filters["production_date"], overview=True)
+    sewing_ids = [p.pk for p in plans if any(link.plan_category == "SEWING" for link in p.dashboard_crafts)]
+    sewing = sewing_part_scopes(sewing_ids) if sewing_ids and permissions["reports"] else {}
     items = []
     for task in tasks:
         products = list(task.products.all())
-        plans = plans_by_task[task.pk]
-        stages = {}
-        for name, categories in CATEGORY_GROUPS.items():
-            if not permissions["schedules"]:
-                result = progress("FORBIDDEN", label="无排产读取权限")
-            elif name == "ASSEMBLY" and not permissions["receipts"]:
-                result = progress("FORBIDDEN", label="无成品入库读取权限")
-            elif name != "ASSEMBLY" and not permissions["reports"]:
-                result = progress("FORBIDDEN", label="无报工读取权限")
-            elif len(products) > 1 or len(plans) > 1:
-                result = progress(label="多产品进度需逐项查看")
-            elif not plans:
-                result = progress(label="尚未排产")
-            elif name == "ASSEMBLY":
-                result = metrics[(plans[0].pk, "ASSEMBLY")]["progress"]
-            else:
-                links = [link for link in plans[0].dashboard_crafts if link.plan_category in categories]
-                result = metrics[(plans[0].pk, links[0].craft_id)]["progress"] if len(links) == 1 else progress(label="未配置或包含多个工艺，请逐项查看")
-            stages[name.lower()] = result
+        stages = task_progress(plans_by_task[task.pk], permissions, sources, sewing, products)
         items.append({
             "id": str(task.pk), "task_number": task.task_number,
             "customer_name": task.customer_account.account_name if task.customer_account_id else "",
             "delivery_date": task.delivery_date, "days_to_due": (task.delivery_date - today).days,
             "status": task.status, "status_display": task.get_status_display(), "priority": task.production_priority,
-            "products": [{"id": str(product.pk), "name": product.product_name_snapshot,
-                          "quantity": str(product.quantity), "unit": product.unit_name} for product in products],
+            "products": [{"id": str(product.pk), **product_detail(product, product.quantity, product.unit_name)}
+                         for product in products],
             "schedule_id": str(task.dashboard_schedule_id) if permissions["schedules"] and task.dashboard_schedule_id else None,
             "stages": stages, "href": f"/production-tasks/{task.pk}",
         })

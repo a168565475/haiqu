@@ -11,6 +11,7 @@ const props = defineProps<{
   selection?: ProductSelectionInput | null
   initialDraft?: Partial<ProductEntryDraft>
   units?: { id: string; unit_name: string; unit_code: string }[]
+  legacyColors?: { id: string; name: string; label: string }[]
   showIdentifiers?: boolean
   disabled?: boolean
 }>()
@@ -33,7 +34,7 @@ const names = computed(() => options.value?.names.filter(item => item.category_i
 const products = computed(() => options.value?.products.filter(item => item.name_id === entry.value.name_id) ?? [])
 const unitOptions = computed(() => options.value?.units ?? props.units ?? [])
 const readonly = computed(() => !!props.disabled)
-type Option = { value: string; label: string }
+type Option = { value: string; label: string; text?: string }
 function textOptions(values: string[]): Option[] { return [...new Set(values.filter(Boolean))].map(value => ({ value, label: value })) }
 function fieldOptions(field: ProductEntryField): Option[] {
   if (field === 'category_name') return options.value?.categories.map(item => ({ value: item.id, label: item.name })) ?? []
@@ -42,7 +43,8 @@ function fieldOptions(field: ProductEntryField): Option[] {
   if (field === 'specification') return textOptions(products.value.filter(item => !props.showIdentifiers || !entry.value.item_number || item.item_number === entry.value.item_number).map(item => item.specification))
   if (field === 'product_code') return textOptions(products.value.filter(item => (!entry.value.item_number || item.item_number === entry.value.item_number) && (!entry.value.specification || item.specification === entry.value.specification)).map(item => item.product_code))
   if (field === 'unit_name') return unitOptions.value.map(item => ({ value: item.id, label: item.unit_name }))
-  if (field === 'color_name') return product.value?.colors.map(item => ({ value: item.id, label: item.value })) ?? []
+  if (field === 'color_name') return product.value?.colors.map(item => ({ value: item.id, label: item.value }))
+    ?? props.legacyColors?.map(item => ({ value: item.id, label: item.label, text: item.name })) ?? []
   return textOptions(product.value?.materials ?? [])
 }
 function fieldValue(field: ProductEntryField) {
@@ -120,7 +122,7 @@ function setField(field: ProductEntryField, raw: string, forceTyped = false) {
   if (readonly.value) return
   delete pending.value[field]
   const option = forceTyped ? undefined : fieldOptions(field).find(item => item.value === raw)
-  const value = option?.label || raw || ''
+  const value = option?.text ?? (option?.label || raw || '')
   const previous = entry.value[field]
   entry.value[field] = value
   entry.value.sources[field] = option ? 'selected' : 'typed'

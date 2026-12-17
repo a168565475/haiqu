@@ -1,4 +1,5 @@
 from django.apps import AppConfig
+from django.conf import settings
 
 
 class OutreachConfig(AppConfig):
@@ -14,6 +15,9 @@ class OutreachConfig(AppConfig):
 
         from . import replies, sequences
 
+        from apps.mailer import quoting
+
+        quoting.register_source("outreach_draft", sequences.sent_before)  # 跟进信附上之前发过的几封
         message_finished.connect(sequences.on_message_finished, dispatch_uid="outreach_sequence_message_finished")
         inbound_received.connect(replies.on_inbound_received, dispatch_uid="outreach_inbound_received")
         post_save.connect(sequences.on_suppression_saved, sender=Suppression, dispatch_uid="outreach_sequence_suppressed")
@@ -22,20 +26,22 @@ class OutreachConfig(AppConfig):
 
         from . import verification
 
+        # 常驻时每种任务各开线程同时跑（见 apps.mailer.worker）；要等 AI 的开 2 个（搜索默认 4 个），多人同时用时不用一个等一个。
+
         if "verify_companies" not in worker.registered_handlers():
-            worker.register_handler("verify_companies", verification.process_next)
+            worker.register_handler("verify_companies", verification.process_next, threads=2)
         if "generate_sequences" not in worker.registered_handlers():
             from . import generation_queue
 
-            worker.register_handler("generate_sequences", generation_queue.process_next)
+            worker.register_handler("generate_sequences", generation_queue.process_next, threads=2)
         if "search_companies" not in worker.registered_handlers():
             from . import search
 
-            worker.register_handler("search_companies", search.process_next)
+            worker.register_handler("search_companies", search.process_next, threads=settings.OUTREACH_SEARCH_THREADS)
         if "assistant" not in worker.registered_handlers():
             from .assistant import service as assistant
 
-            worker.register_handler("assistant", assistant.process_next)
+            worker.register_handler("assistant", assistant.process_next, threads=2)
         if "find_contacts" not in worker.registered_handlers():
             from . import finders
 

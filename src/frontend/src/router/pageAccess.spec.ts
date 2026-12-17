@@ -16,6 +16,23 @@ function followedReader(permissions: string[]): PageAccessReader {
 }
 
 describe('岗位菜单与独立页面权限', () => {
+  it('车间入库只有同时具备查看、确认和直接入库权限的仓管能直接办，无需排产权限', () => {
+    const permissions = ['view', 'confirm', 'direct'].map(action => `inventory.${action}_internalsemifinishedreceipt`)
+    for (const missing of permissions) {
+      expect(canOpenPage('direct-semi-receipt', reader(permissions.filter(item => item !== missing)))).toBe(false)
+    }
+    expect(canOpenPage('direct-semi-receipt', reader(permissions))).toBe(true)
+    expect(canOpenPage('direct-semi-receipt', reader([], true))).toBe(true)
+  })
+  it('仓库直接领料要同时具备列表查看与直接发料权限，普通审核不等于直接办理', () => {
+    const view = 'material_issues.view_materialissue'
+    const direct = 'material_issues.direct_materialissue'
+    const key = 'material-issue-direct-new'
+    expect(canOpenPage(key, reader([view, 'material_issues.review_materialissue']))).toBe(false)
+    expect(canOpenPage(key, reader([direct]))).toBe(false)
+    expect(canOpenPage(key, followedReader([view, direct]))).toBe(false)
+    expect(canOpenPage(key, reader([view, direct]))).toBe(true)
+  })
   it('工作日志独立授权，不能由考勤、企微管理或报工获取', () => {
     const menu = sidebarMenuItems.find(item => item.key === 'employee-management')!.children!
       .find(item => item.key === 'work-journals')!
@@ -193,6 +210,8 @@ describe('岗位菜单与独立页面权限', () => {
   ])('采购和仓库详情及作业入口按实际权限分开：$permissions', ({ permissions, expected }) => {
     const auth = reader(permissions)
     const pages = ['purchase-order-detail', 'purchase-inbound-detail', 'material-purchase-inbound', 'material-quality-confirmation']
+    expect(canOpenPage('material-purchase-direct-inbound', auth)).toBe(expected[2])
+    expect(canOpenPage('material-purchase-direct-inbound', reader([], true))).toBe(true)
     expect(pages.map(page => canOpenPage(page, auth))).toEqual(expected)
     for (const page of pages) expect(canOpenPage(page, reader([], true)), page).toBe(true)
   })

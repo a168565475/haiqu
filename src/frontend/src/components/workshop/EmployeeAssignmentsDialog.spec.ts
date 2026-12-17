@@ -54,6 +54,22 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach(wrapper => wrapper.unmount()))
 
 describe('作业计划员工派工', () => {
+  it('只有当前产品的可派工序都已保存时才标出任务单', async () => {
+    const saved = { ...operation, employee_quantity: '0', production_line: null }
+    http.get.mockResolvedValue(wrap({ ...board, employees: [{ ...people[0]!, assignments: [saved] }], operations: [operation] }))
+    const wrapper = mountDialog('METAL')
+    await flushPromises()
+    await wrapper.get('[aria-label="调整张师傅的派工"]').trigger('click')
+    const marker = '[data-saved-assignment-task]'
+    expect(wrapper.find(marker).exists()).toBe(false)
+    await addOperations(wrapper, operation.schedule_product_id, [])
+    expect(wrapper.get(marker).attributes('data-saved-assignment-task')).toBe(operation.task_number)
+    expect(button(wrapper, '保存派工').attributes('disabled')).toBeDefined()
+    await button(wrapper, '移除').trigger('click')
+    expect(wrapper.find(marker).exists()).toBe(false)
+    expect(http.put).not.toHaveBeenCalled()
+  })
+
   it('合并已授权的裁剪和车缝，按原来正在做的类别打开，分开保存两边的改动', async () => {
     const sewing = { ...operation, work_item_id: 'sew', operation_name: '车缝上边', employee_quantity: '5', production_line: null }
     http.get.mockImplementation((_url: string, { params }: { params: { category: PlanCategory; schedule_product_id?: string } }) => {

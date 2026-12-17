@@ -1,6 +1,7 @@
 """总单真实数据库/API回归；只通过任务专用隔离测试库运行。"""
 import copy
 import uuid
+from datetime import timedelta
 
 from django.test import override_settings
 from django.utils import timezone
@@ -58,6 +59,34 @@ class PlanApiFixture(TubeApiFixture):
 
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True)
 class PlanOrdersApiTests(PlanApiFixture, APITestCase):
+    def test_tube_creation_options_exclude_product_with_powder_plan(self):
+        order = self.plan()
+        completed = self.write_plan(order, 'receipt', self.receipt_payload(order, '200'))
+        self.assertEqual(completed['status'], 'COMPLETED')
+        url = BASE + 'options/'
+        self.assertEqual(self.client.get(url, {'for_creation': 'true'}).data['data']['tasks'], [])
+        tasks = self.client.get(url, {'for_creation': 'false'}).data['data']['tasks']
+        self.assertIn(str(self.schedule_product.product_line_id), [p['id'] for t in tasks for p in t['products']])
+
+    def test_tube_plan_accepts_line_deadline_before_unified_date_and_reads_legacy_default(self):
+        today = timezone.localdate()
+        due = str(today + timedelta(days=1))
+        default = str(today + timedelta(days=7))
+        payload = {'client_request_id': str(uuid.uuid4()), 'is_plan': True, 'source_kind': 'METAL',
+            'source_revision': self.plan_context()['source_revision'], 'schedule_product_id': str(self.schedule_product.pk),
+            'planned_dispatch_date': str(today), 'expected_return_date': default,
+            'lines': [{'component_identity': self.component, 'quantity': '100', 'factory_id': str(self.factory.pk),
+                       'unit_price': '1.25', 'expected_return_date': due}]}
+        data = self.post_order(payload).data['data']
+        self.assertEqual((data['expected_return_date'], data['lines'][0]['expected_return_date']), (due, due))
+        order = TubeOutsourcingOrder.objects.get(pk=data['id'])
+        self.assertEqual(str(order.lines.get().expected_return_date), due)
+        order.lines.update(expected_return_date=None)
+        order.expected_return_date = default
+        order.save(update_fields=['expected_return_date'])
+        detail = self.client.get(BASE + data['id'] + '/').data['data']
+        self.assertEqual(detail['lines'][0]['expected_return_date'], default)
+
     def test_demand_plan_loads_and_saves_without_selecting_stock_source(self):
         from apps.inventory.models import RecordStatus, WarehouseZone
         WarehouseZone.objects.update(status=RecordStatus.DISABLED)

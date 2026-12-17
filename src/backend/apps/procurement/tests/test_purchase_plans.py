@@ -179,6 +179,38 @@ class PurchasePlanTests(ScopedActorMixin, APITestCase):
             self.assertEqual(set(detail["products"]), {self.bom.product_name_snapshot, other_bom.product_name_snapshot})
             self.assertEqual(Decimal(detail["arrivals"][0]["amount"]["quantity"]), Decimal(900))
 
+    def test_task_view_counts_joint_purchase_once_and_keeps_separate_batch_gaps(self):
+        other_product = self.make_product_line(self.task, line_number=2, quantity=25)
+        other_bom, other_fabric = self.fabric_bom(other_product, "原布", "60")
+        contributions = [
+            {"bom_id": str(bom.pk), "bom_line_id": str(line.pk), "product_line_id": str(bom.product_line_id),
+             "required_quantity": line.total_purchase_quantity, "source_unit_text": "米"}
+            for bom, line in ((self.bom, self.fabric), (other_bom, other_fabric))
+        ]
+        joint = self.order_line(self.fabric, "900", calculation_snapshot={"group_source_contributions": contributions})
+        self.arrival(joint, 920, 22)
+        self.arrival(self.order_line(other_fabric, "100"), 30, 23)
+        listing = self.listing(by_task=True, page_size=1)
+        self.assertEqual(listing["total"], 1)
+        row, = listing["data"]
+        self.assertEqual(row["task_quantity"], 1025)
+        self.assertEqual([Decimal(p["quantity"]) for p in row["products"]], [1000, 60])
+        self.assertEqual(Decimal(row["required"]["quantity"]), 1060)
+        self.assertEqual(Decimal(row["ordered"][0]["quantity"]), 1000)
+        self.assertEqual(Decimal(row["received"][0]["quantity"]), 950)
+        self.assertEqual(Decimal(row["unpurchased"]["quantity"]), 60)
+        self.assertEqual(Decimal(row["outstanding"][0]["quantity"]), 70)
+        for line in (self.fabric, other_fabric):
+            detail = self.client.get(f"{self.url}{line.pk}/", {
+                "category": "FABRIC", "task_id": self.task.pk, "by_task": True,
+            }).data["data"]
+            self.assertEqual(detail["id"], row["id"])
+            self.assertEqual(len(detail["batches"]), 2)
+            self.assertEqual(sum(len(b["arrivals"]) for b in detail["batches"]), 2)
+        other_fabric.raw_values = {**other_fabric.raw_values, "fabric_color_name": "另一种颜色"}
+        other_fabric.save(update_fields=["raw_values"])
+        self.assertEqual(self.listing(by_task=True)["total"], 2)
+
     def test_copied_component_keeps_purchases_and_identifies_quantity_or_material_changes(self):
         selection = {"category_key": "FABRIC", "processing_state": "RAW", "attributes": {"finish": "PU"}}
         self.fabric.material_selection_snapshot = selection

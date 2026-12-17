@@ -5,11 +5,11 @@ import ReceiptRecordMaterialTables from '@/components/inventory/ReceiptRecordMat
 import PurchaseOrderDetailView from './PurchaseOrderDetailView.vue'
 import PurchaseInboundHistory from '@/components/procurement/PurchaseInboundHistory.vue'
 
-const route = vi.hoisted(() => ({ params: { id: 'order-1' }, name: 'purchase-order-detail' }))
+const route = vi.hoisted(() => ({ params: { id: 'order-1' }, name: 'purchase-order-detail', query: {} as Record<string, string> }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }), useRoute: () => route }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ identityReady: true, user: { id: 'user-1', is_superuser: true }, hasPermission: () => true, moduleCan: () => true }) }))
 vi.mock('@/stores/pageTabs', () => ({ usePageTabsStore: () => ({ accountId: 'user-1', setTabTitle: vi.fn() }) }))
-vi.mock('@/api/purchaseOrderReadDetail', () => ({ fetchPurchaseOrderReadDetail: vi.fn() }))
+vi.mock('@/api/purchaseOrderReadDetail', () => ({ fetchPurchaseOrderReadDetail: vi.fn(), fetchInboundTaskDetail: vi.fn() }))
 
 const line = { id: 'line-1', part_name: '上下脚管', raw_bar_length_m: '3.35', actual_bar_count: 808,
   source_unit_text: '米', actual_purchase_quantity: '2706.8000', unit_price: '2.5000', amount: '6767.0000',
@@ -23,7 +23,95 @@ const order = { id: 'order-1', source_type: 'PRODUCTION', order_number: 'CGDD261
   returns: [{ id: 'return-1', status: 'COMPLETED', lines: [{ id: 'return-line-1', raw_bar_length_m: '3.35', quantity: '33.5000', unit: '米', return_bar_count: 10 }] }] }
 
 describe('采购详情按采购单位', () => {
-  beforeEach(() => { route.name = 'purchase-order-detail'; vi.mocked(api.fetchPurchaseOrderReadDetail).mockResolvedValue(order as never) })
+  beforeEach(() => {
+    route.name = 'purchase-order-detail'
+    route.query = {}
+    vi.mocked(api.fetchPurchaseOrderReadDetail).mockClear().mockResolvedValue(order as never)
+  })
+  it('管材首次直收展示完整任务 BOM，切回详情后补采购数量和入库批次随接口更新', async () => {
+    route.name = 'purchase-inbound-detail'
+    route.query = { task_receipts: '1' }
+    const pipe = { ...line, id: 'pipe', section_title: '管材', source_unit_text: 'KG', receipt_quantity_mode: 'ROOTS',
+      quantity_unit: '根', demand_quantity: '850', actual_purchase_quantity: null, supplier_name: '管材厂',
+      received_quantity: '800', return_quantity: '10', accepted_quantity: '790' }
+    const fabric = { id: 'fabric', part_name: '座面布', section_title: '面料', source_unit_text: '米', quantity_unit: '米',
+      demand_quantity: '125', actual_purchase_quantity: null, received_quantity: '0', return_quantity: '0', accepted_quantity: '0' }
+    const first = { ...order.inbounds[0], inbound_number: 'RK01', created_at: '2026-11-20', lines: [inboundLine] }
+    const task = { ...order, order_number: '', production_task_number: 'HT26220', source_type_display: '直接入库', lines: [pipe, fabric], inbounds: [first],
+      inbound_colors: { [inboundLine.purchase_order_line_id]: '藏青' } }
+    const request = vi.mocked(api.fetchInboundTaskDetail).mockClear().mockResolvedValueOnce(task as never)
+      .mockResolvedValueOnce({ ...task, order_number: 'CG01、CG02', source_type_display: '采购及直接入库', delivery_dates: ['2026-12-12', '2026-12-13'],
+        completed_at: '2026-12-12', completed_by_name: '采购员甲',
+        lines: [{ ...pipe, actual_purchase_quantity: '900' }, { ...fabric, received_quantity: '105' }],
+        inbounds: [first, { ...first, id: 'other', inbound_number: 'RK02', created_at: '2026-11-21', lines: [] }],
+      } as never)
+    const wrapper = mount({
+      components: { PurchaseOrderDetailView }, data: () => ({ active: true }),
+      template: '<KeepAlive><PurchaseOrderDetailView v-if="active"/></KeepAlive>',
+    }, { global: { stubs: { ElIcon: true, ElTag: true, ElTooltip: true, ElButton: true } } })
+    try {
+      await flushPromises()
+      expect(request).toHaveBeenCalledExactlyOnceWith('order-1')
+      expect(wrapper.get('.order-metadata').text()).toContain('直接入库')
+      expect(wrapper.get('details').text()).toContain('藏青')
+      await wrapper.get('#purchase-detail-tab-materials').trigger('click')
+      expect(wrapper.findAll('h3').map(heading => heading.text())).toEqual(['管材', '面料'])
+      const cells = (category: string) => wrapper.get(`[data-material-category="${category}"]`).findAll('tbody td.receipt-quantity').map(cell => cell.text())
+      expect(wrapper.findAll('thead th').map(cell => cell.text()).slice(-5)).toEqual(['需求数量', '采购数量', '累计到货', '退货数量', '合格入库数量'])
+      expect(cells('TUBE')).toEqual(['850 根', '—', '800 根', '10 根', '790 根'])
+      expect(cells('FABRIC')).toEqual(['125 米', '—', '0 米', '0 米', '0 米'])
+      await wrapper.setData({ active: false })
+      await wrapper.setData({ active: true })
+      await flushPromises()
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(wrapper.get('.order-metadata').text()).toContain('采购及直接入库')
+      expect(wrapper.html()).not.toMatch(/CG01|CG02|采购单号|采购批次|采购员甲|完成记录/)
+      expect(wrapper.get('.order-metadata').text()).toContain('2026-12-12 ～ 2026-12-13')
+      expect(cells('TUBE')).toEqual(['850 根', '900 根', '800 根', '10 根', '790 根'])
+      expect(cells('FABRIC')[2]).toBe('105 米')
+      await wrapper.get('#purchase-detail-tab-inbounds').trigger('click')
+      expect(wrapper.findAll('.batch-label').map(item => item.text())).toEqual(['第 2 批', '第 1 批'])
+      await wrapper.get('#purchase-detail-tab-inbounds').trigger('keydown', { key: 'End' })
+      expect(wrapper.get('#purchase-detail-tab-returns').attributes('aria-selected')).toBe('true')
+      await wrapper.get('#purchase-detail-tab-returns').trigger('keydown', { key: 'ArrowRight' })
+      expect(wrapper.get('#purchase-detail-tab-materials').attributes('aria-selected')).toBe('true')
+      expect(api.fetchPurchaseOrderReadDetail).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+  })
+  it('任务的退货入口按退货单号和来源入库单直接追溯，仓库无需挑选采购单', async () => {
+    route.name = 'purchase-inbound-detail'
+    route.query = { task_receipts: '1', tab: 'returns' }
+    vi.mocked(api.fetchInboundTaskDetail).mockResolvedValueOnce({ ...order, source_type_display: '采购入库',
+      production_task_number: 'HT26220', returns: [
+        { ...order.returns[0], return_number: 'TH01', inbound_number: 'RK01' },
+        { ...order.returns[0], id: 'return-2', return_number: 'TH02', inbound_number: 'RK02', lines: [{ ...order.returns[0]!.lines[0], id: 'line-2' }] },
+      ],
+    } as never)
+    const wrapper = mount(PurchaseOrderDetailView, { global: { stubs: { ElIcon: true, ElTooltip: true, ElTag: true } } })
+    try {
+      await flushPromises()
+      expect(wrapper.get('#purchase-detail-tab-returns').attributes('aria-selected')).toBe('true')
+      expect(wrapper.findAll('tbody tr').map(row => row.findAll('td').slice(0, 2).map(cell => cell.text()))).toEqual([['TH01', 'RK01'], ['TH02', 'RK02']])
+      expect(wrapper.get('.order-metadata').text()).toContain('HT26220')
+      expect(wrapper.html()).not.toContain(order.order_number)
+      expect(api.fetchPurchaseOrderReadDetail).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+  })
+  it('单独查看采购批次时标出已包含的直收，不能把根数当成公斤或再次相加', async () => {
+    route.name = 'purchase-inbound-detail'
+    vi.mocked(api.fetchPurchaseOrderReadDetail).mockResolvedValue({ ...order, lines: [{
+      ...line, source_unit_text: 'KG', receipt_quantity_mode: 'ROOTS', direct_received_quantity: '100',
+      received_quantity: '150', received_bar_count: 150,
+    }] } as never)
+    const wrapper = mount(PurchaseOrderDetailView, { global: { stubs: {
+      ElIcon: true, ElTag: true, ElTooltip: true, ElButton: true, PurchaseInboundHistory: true,
+    } } })
+    try {
+      await flushPromises()
+      await wrapper.get('#purchase-detail-tab-materials').trigger('click')
+      expect(wrapper.findAll('tbody td.receipt-quantity')[1]!.text()).toBe('150 根（含直收 100 根）')
+    } finally { wrapper.unmount() }
+  })
   it('按根点收的批次保留公斤价格，到货、合格和退货用实点根数合计', async () => {
     vi.mocked(api.fetchPurchaseOrderReadDetail).mockResolvedValue({ ...order, lines: [{
       ...line, receipt_quantity_mode: 'ROOTS', source_unit_text: 'KG', actual_purchase_weight_kg: '300',

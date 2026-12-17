@@ -17,7 +17,7 @@ from apps.boms.material_attributes import bom_attribute_fields
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.core.numbering import next_business_number
-from apps.inventory.models import MaterialStockBalance, PublicStockBalance, PublicStockMovement, WarehouseZone
+from apps.inventory.models import MaterialStockBalance, PublicStockBalance, PublicStockMovement
 from apps.inventory.public_stock_identity import build_pipe_stock_identity, validate_public_identity
 from apps.inventory.public_stock_services import _lock_source, credit_public_stock, debit_public_stock, lock_public_stock_locations
 from apps.inventory.pipe_weight_quantities import returned_pipe_weight
@@ -171,8 +171,6 @@ def _stock_rows(context, lines):
 
 def public_dispatch_context(order):
     from .dispatch_services import material_items, ready_snapshot
-    from apps.material_issues.p4_services import assert_legacy_original_route
-    assert_legacy_original_route(order)
     items = material_items(order)
     for item in items:
         ready_snapshot(item)

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { fetchPurchaseTrackingArrivals, fetchPurchaseTrackingCoverage, fetchPurchaseTrackingFilterOptions } from '@/api/purchaseTracking'
+import TaskColorSummary from '@/components/common/TaskColorSummary.vue'
 import { useAuthStore } from '@/stores/auth'
 import { materialAttributeFields, materialSpecificationValue } from '@/utils/materialAttributes'
 import { arrivalQuantity, arrivalProgressQuantity, coverageQuantity } from '@/utils/purchaseTrackingQuantities'
@@ -235,6 +236,15 @@ function localAction(action: PurchaseTrackingAction): boolean {
   return Boolean(target.matched.length && target.name !== 'not-found' && !target.matched.some(record => record.path.includes(':pathMatch')))
 }
 function actionsFor(row: PurchaseTrackingRow): PurchaseTrackingAction[] { return row.actions.filter(localAction) }
+function actionGroups(row: PurchaseTrackingRow) {
+  const groups = new Map<string, PurchaseTrackingAction[]>()
+  for (const action of actionsFor(row)) {
+    const group = groups.get(action.kind) ?? []
+    group.push(action)
+    groups.set(action.kind, group)
+  }
+  return [...groups].map(([kind, choices]) => ({ kind, choices, first: choices[0]! }))
+}
 async function openAction(action: PurchaseTrackingAction): Promise<void> {
   if (!localAction(action)) return
   actionError.value = ''
@@ -244,7 +254,8 @@ function showAction(row: PurchaseTrackingRow): boolean { return actionsFor(row).
 function showActionBlocked(row: PurchaseTrackingRow): boolean { return !showAction(row) && Boolean(row.action_blocked_reason) }
 function rowClassName({ row }: { row: PurchaseTrackingRow }): string { return row.row_key === rowKey.value ? 'is-located' : '' }
 function productionOrderGroupKey(row: PurchaseTrackingArrival | PurchaseTrackingCoverage): string {
-  return JSON.stringify([row.purchase_scope, row.production_task_id, row.product_line_id || row.row_key, row.product_name,
+  const source = row.products?.length ? row.products.map(p => [p.name, p.specification, p.color, p.material]) : row.product_line_id || row.row_key
+  return JSON.stringify([row.purchase_scope, row.production_task_id, source, row.product_name,
     'bom_created_at' in row ? row.bom_created_at : null])
 }
 function arrivalGroupKey(row: PurchaseTrackingArrival): string { return `${row.purchase_order_no}\u0000${row.supplier_name}` }
@@ -338,6 +349,9 @@ onBeforeUnmount(() => { disposed = true; requestVersion++; requestController?.ab
             <ElTableColumn label="采购批次" width="108" align="center"><template #default="{ row }"><span class="tracking-cell">{{ row.batch_number === null ? '待核对' : `第${row.batch_number}批` }}</span></template></ElTableColumn>
             <ElTableColumn label="材料" min-width="150"><template #default="{ row }"><span class="tracking-cell" tabindex="0" data-testid="arrival-material-name" :aria-label="`查看材料属性：${row.material_name || '材料待核对'}`" @focus="focusMaterialAttributes(row, $event)" @blur="hideMaterialAttributes" @keydown.esc="hideMaterialAttributes">{{ row.material_name || '材料待核对' }}</span></template></ElTableColumn>
             <ElTableColumn label="规格" width="150"><template #default="{ row }"><span class="tracking-cell" tabindex="0" data-testid="arrival-specification" :aria-label="`查看材料属性：${row.material_name || '材料待核对'}`" @focus="focusMaterialAttributes(row, $event)" @blur="hideMaterialAttributes" @keydown.esc="hideMaterialAttributes">{{ materialSpecificationValue(row) }}</span></template></ElTableColumn>
+            <ElTableColumn v-if="arrivals.some(item => item.products?.length)" label="产品颜色" min-width="162">
+              <template #default="{ row }"><TaskColorSummary :products="row.products" :quantity-label="row.quantity_label" /></template>
+            </ElTableColumn>
             <ElTableColumn label="采购数量" width="120" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number">{{ arrivalQuantity(row, 'ordered') }}</span></template></ElTableColumn>
             <ElTableColumn label="实际收货" width="120" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number">{{ arrivalQuantity(row, 'received') }}</span></template></ElTableColumn>
             <ElTableColumn label="合格数量" width="120" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number">{{ arrivalProgressQuantity(row, 'accepted') }}</span></template></ElTableColumn>
@@ -346,7 +360,21 @@ onBeforeUnmount(() => { disposed = true; requestVersion++; requestController?.ab
             <ElTableColumn label="未到数量" width="120" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number" :class="{ 'risk-danger': isDanger(row) }">{{ arrivalQuantity(row, 'unreceived') }}</span></template></ElTableColumn>
             <ElTableColumn label="采购交期" width="112" fixed="right" show-overflow-tooltip><template #default="{ row }"><span class="tracking-cell">{{ row.delivery_date || '待核对' }}</span></template></ElTableColumn>
             <ElTableColumn label="交期状态" width="150" fixed="right" show-overflow-tooltip><template #default="{ row }"><ElTag v-bind="arrivalRiskTag(row)" disable-transitions class="tracking-risk-tag" :title="arrivalRiskText(row)" data-testid="arrival-delivery-status"><span class="tracking-cell">{{ arrivalRiskText(row) }}</span></ElTag></template></ElTableColumn>
-            <ElTableColumn label="操作" width="144" fixed="right"><template #default="{ row }"><div class="tracking-actions"><ElButton v-for="action in actionsFor(row)" :key="action.kind + action.path" link type="primary" @click="openAction(action)">{{ action.label }}</ElButton><span v-if="showActionBlocked(row)" class="muted" :title="row.action_blocked_reason">受限</span><span v-if="!showAction(row) && !showActionBlocked(row)" class="muted">—</span></div></template></ElTableColumn>
+            <ElTableColumn label="操作" width="144" fixed="right"><template #default="{ row }"><div class="tracking-actions">
+              <template v-for="group in actionGroups(row)" :key="group.kind">
+                <ElButton v-if="group.choices.length === 1" link type="primary" @click="openAction(group.first)">{{ group.first.label }}</ElButton>
+                <ElDropdown v-else trigger="click" @command="openAction">
+                  <ElButton link type="primary">{{ group.first.label }}（{{ group.choices.length }}）</ElButton>
+                  <template #dropdown>
+                    <ElDropdownMenu>
+                      <ElDropdownItem v-for="action in group.choices" :key="action.path" :command="action">
+                        {{ action.source_label || action.label }}
+                      </ElDropdownItem>
+                    </ElDropdownMenu>
+                  </template>
+                </ElDropdown>
+              </template>
+              <span v-if="showActionBlocked(row)" class="muted" :title="row.action_blocked_reason">受限</span><span v-if="!showAction(row) && !showActionBlocked(row)" class="muted">—</span></div></template></ElTableColumn>
             <template #empty><div class="empty-state"><strong>{{ errorMessage ? `采购跟踪加载失败` : loading ? '正在加载采购跟踪' : emptyMessage }}</strong><p>{{ errorMessage ? '请重新加载后再试。' : '已到齐批次不会显示在这里。' }}</p><ElButton v-if="errorMessage" @click="load">重新加载</ElButton></div></template>
           </ElTable>
 
@@ -356,6 +384,9 @@ onBeforeUnmount(() => { disposed = true; requestVersion++; requestController?.ab
             <ElTableColumn label="订单交期" width="112" show-overflow-tooltip><template #default="{ row }"><span v-if="row.order_delivery_date" class="tracking-cell">{{ row.order_delivery_date }}</span><ElTag v-else type="warning" effect="dark" disable-transitions class="tracking-risk-tag" title="订单交期未填写，需核对补充" data-testid="coverage-order-date-missing">缺交期</ElTag></template></ElTableColumn>
             <ElTableColumn label="品名" min-width="150"><template #default="{ row }"><span class="tracking-cell" tabindex="0" data-testid="coverage-material-name" :aria-label="`查看材料属性：${row.material_name || '材料待核对'}`" @focus="focusMaterialAttributes(row, $event)" @blur="hideMaterialAttributes" @keydown.esc="hideMaterialAttributes">{{ row.material_name || '材料待核对' }}</span></template></ElTableColumn>
             <ElTableColumn label="规格" width="110"><template #default="{ row }"><span class="tracking-cell" tabindex="0" data-testid="coverage-specification" :aria-label="`查看材料属性：${row.material_name || '材料待核对'}`" @focus="focusMaterialAttributes(row, $event)" @blur="hideMaterialAttributes" @keydown.esc="hideMaterialAttributes">{{ materialSpecificationValue(row) }}</span></template></ElTableColumn>
+            <ElTableColumn v-if="coverage.some(item => item.products?.length)" label="产品颜色" min-width="162">
+              <template #default="{ row }"><TaskColorSummary :products="row.products" :quantity-label="row.quantity_label" /></template>
+            </ElTableColumn>
             <ElTableColumn label="需求数量" width="96" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number">{{ coverageQuantity(row, 'required') }}</span></template></ElTableColumn>
             <ElTableColumn label="已确认采购" width="104" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number">{{ coverageQuantity(row, 'purchased') }}</span></template></ElTableColumn>
             <ElTableColumn label="待采购" width="96" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number risk-danger">{{ coverageQuantity(row, 'remaining') }}</span></template></ElTableColumn>
@@ -363,7 +394,21 @@ onBeforeUnmount(() => { disposed = true; requestVersion++; requestController?.ab
             <ElTableColumn label="最晚采购日" width="112" show-overflow-tooltip><template #default="{ row }"><ElTag v-if="row.scheduled && !row.latest_purchase_date" type="warning" effect="dark" disable-transitions class="tracking-risk-tag" :title="riskText(row)" data-testid="coverage-purchase-date-missing"><span class="tracking-cell">{{ row.material_inbound_date ? '待核对' : '缺日期' }}</span></ElTag><span v-else class="tracking-cell" :class="{ 'risk-danger': row.purchase_days_remaining !== null && row.purchase_days_remaining <= 0 }">{{ row.latest_purchase_date || '未排产' }}</span></template></ElTableColumn>
             <ElTableColumn label="采购需求" width="100" show-overflow-tooltip><template #default="{ row }"><span class="tracking-cell">{{ row.group_status || '来源待核对' }}</span></template></ElTableColumn>
             <ElTableColumn label="提醒" width="180" show-overflow-tooltip><template #default="{ row }"><ElTag v-bind="coverageRiskTag(row)" disable-transitions class="tracking-risk-tag" :title="coverageRiskText(row)" data-testid="coverage-purchase-status"><span class="tracking-cell">{{ coverageRiskText(row) }}</span></ElTag></template></ElTableColumn>
-            <ElTableColumn label="操作" width="144" fixed="right"><template #default="{ row }"><div class="tracking-actions"><ElButton v-for="action in actionsFor(row)" :key="action.kind + action.path" link type="primary" @click="openAction(action)">{{ action.label }}</ElButton><span v-if="showActionBlocked(row)" class="muted" :title="row.action_blocked_reason">受限</span><span v-if="!showAction(row) && !showActionBlocked(row)" class="muted">—</span></div></template></ElTableColumn>
+            <ElTableColumn label="操作" width="144" fixed="right"><template #default="{ row }"><div class="tracking-actions">
+              <template v-for="group in actionGroups(row)" :key="group.kind">
+                <ElButton v-if="group.choices.length === 1" link type="primary" @click="openAction(group.first)">{{ group.first.label }}</ElButton>
+                <ElDropdown v-else trigger="click" @command="openAction">
+                  <ElButton link type="primary">{{ group.first.label }}（{{ group.choices.length }}）</ElButton>
+                  <template #dropdown>
+                    <ElDropdownMenu>
+                      <ElDropdownItem v-for="action in group.choices" :key="action.path" :command="action">
+                        {{ action.source_label || action.label }}
+                      </ElDropdownItem>
+                    </ElDropdownMenu>
+                  </template>
+                </ElDropdown>
+              </template>
+              <span v-if="showActionBlocked(row)" class="muted" :title="row.action_blocked_reason">受限</span><span v-if="!showAction(row) && !showActionBlocked(row)" class="muted">—</span></div></template></ElTableColumn>
             <template #empty><div class="empty-state"><strong>{{ errorMessage ? '采购提醒加载失败' : loading ? '正在加载采购提醒' : emptyMessage }}</strong><p>{{ errorMessage ? '请重新加载后再试。' : '已采购足量的物料不会显示在这里。' }}</p><ElButton v-if="errorMessage" @click="load">重新加载</ElButton></div></template>
           </ElTable>
         </div>

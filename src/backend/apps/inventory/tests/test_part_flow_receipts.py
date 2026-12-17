@@ -19,8 +19,7 @@ from .test_internal_receipt_sewing import SewingFixture
 from .test_tube_d1_receipts import D1Fixture
 
 
-@override_settings(PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True)
-class PartFlowReceiptTests(D1Fixture, APITestCase):
+class PartFlowReceiptFixture(D1Fixture):
     url = '/api/v1/semi-finished-receipts/'
 
     def setUp(self):
@@ -76,6 +75,9 @@ class PartFlowReceiptTests(D1Fixture, APITestCase):
         receipt = InternalSemiFinishedReceipt.objects.get(pk=response.data['data']['receipt_id'])
         return self.client.post(f'{self.url}{receipt.pk}/confirm/', HTTP_IF_MATCH=f'"{receipt.source_revision_hash}"')
 
+
+@override_settings(PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True)
+class PartFlowReceiptTests(PartFlowReceiptFixture, APITestCase):
     def test_cutting_and_sewing_offer_different_objects_and_units(self):
         cutting = self.preview('CUTTING')['lines']
         sewing = self.preview('SEWING')['lines']

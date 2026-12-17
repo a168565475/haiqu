@@ -31,6 +31,7 @@ class ModelPrice:
 
 # 可选型号和 OpenAI 官方单价（美元 / 百万 token，各推理强度同价）。型号只能从这里选，花费按这张表算。
 MODELS = {
+    "gpt-6.3-astra": ModelPrice("GPT-6.3 Astra", Decimal("8"), Decimal("0.40"), Decimal("40")),
     "gpt-6.2-astra": ModelPrice("GPT-6.2 Astra", Decimal("8"), Decimal("0.40"), Decimal("40")),
     "gpt-6.2-sol": ModelPrice("GPT-6.2 Sol", Decimal("2"), Decimal("0.10"), Decimal("10")),
     "gpt-6.0-astra": ModelPrice("GPT-6.0 Astra", Decimal("10"), Decimal("1.00"), Decimal("50")),

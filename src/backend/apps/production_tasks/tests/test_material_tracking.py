@@ -91,7 +91,8 @@ class FabricTrackingTests(MultiProductPurchaseFixture, APITestCase):
         sources = [{"product_line_id": str(bom.product_line_id), "bom_id": str(bom.pk),
                     "product_name": bom.product_name_snapshot, "product_specification": bom.specification_snapshot}
                    for bom in (self.red_bom, self.blue_bom)]
-        common = self.receive_fabric(self.purchase_line(additional_spec, contributions=sources), 4, 200)
+        shared_line = self.purchase_line(additional_spec, contributions=sources)
+        common = self.receive_fabric(shared_line, 4, 199)
         red, blue = self.rows()
         self.assertIsNone(red["stages"]["fabric_arrival"]["date"])
         self.assertEqual(red["stages"]["fabric_arrival"]["note"], "1/2 规格到齐")
@@ -100,6 +101,21 @@ class FabricTrackingTests(MultiProductPurchaseFixture, APITestCase):
         self.assertCountEqual([row["arrived_on"] for row in detail["fabrics"]], ["2026-11-02", None])
         shared = next(row for row in detail["batches"] if row["number"] == common)
         self.assertEqual((shared["date"], shared["quantity"], shared["note"]), (None, None, "共采待分配"))
+        merged = self.client.get(URL, {"by_task": True, "page_size": 1})
+        self.assertEqual(merged.status_code, 200, merged.data)
+        self.assertEqual(merged.data["meta"]["total"], 1)
+        task_row, = merged.data["data"]
+        self.assertEqual(len(task_row["products"]), 2)
+        self.assertIsNone(task_row["stages"]["fabric_arrival"]["date"])
+        # 两个产品各需这种面料 100 米。另一规格多收的 200 米不能抵扣这里欠的 1 米。
+        self.receive_fabric(shared_line, 5, 1)
+        complete, = self.client.get(URL, {"by_task": True}).data["data"]
+        self.assertEqual(complete["stages"]["fabric_arrival"]["date"], "2026-11-05")
+        task_detail = self.client.get(f"{URL}{self.blue.pk}/", {"by_task": True}).data["data"]
+        received, = [row for row in task_detail["batches"] if row["number"] == common]
+        self.assertEqual((received["quantity"], received["date"]), ("199", "2026-11-04"))
+        self.assertEqual(len(received["products"]), 2)
+        self.assertCountEqual([item["total_received"] for item in task_detail["fabrics"]], ["1200", "200"])
         self.receive_fabric(self.purchase_line(additional_spec), 7, 100)
         red = self.rows()[0]
         self.assertEqual(red["stages"]["fabric_arrival"]["note"], "2/2 规格到齐")
@@ -123,11 +139,38 @@ class WorkshopTrackingTests(AssemblyFixture, APITestCase):
         self.assertEqual([row["id"] for row in response.data["data"]], [str(self.line.pk)])
         self.assertEqual(viewer.get(f"{URL}{self.line.pk}/").status_code, 200)
         self.assertEqual(viewer.get(f"{URL}{other.pk}/").status_code, 404)
+        grouped, = viewer.get(URL, {"by_task": True}).data["data"]
+        self.assertEqual(len(grouped["products"]), 1)
+        self.assertNotIn("同单其他产品", str(grouped))
+        self.assertEqual(viewer.get(f"{URL}{other.pk}/", {"by_task": True}).status_code, 404)
         self.assertEqual(viewer.get(URL, {"page_size": 0}).status_code, 400)
         self.assertEqual(viewer.post(URL, {}).status_code, 405)
         restricted, _, _ = director("TRACKING_NO_PLAN", self.craft.workshop, [])
         self.assertEqual(restricted.get(URL).status_code, 403)
         self.assertEqual(APIClient().get(URL).status_code, 401)
+
+    def test_whole_order_completion_covers_only_linked_products(self):
+        from uuid import uuid4
+        from apps.inventory.tests.assembly_reporting_fixture import seed_reported_assembly
+        from apps.workshop_reporting.models import WageTaskGroupColumn, WorkReport
+
+        second = ProductionTaskProduct.objects.get(pk=self.line.pk)
+        second.pk, second.line_number, second.color_name_snapshot = uuid4(), 2, "深灰"
+        second.save(force_insert=True)
+        other = seed_reported_assembly(second, self.employee, quantity=2)
+        WorkshopPlanExecution.objects.create(
+            schedule_product=self.plan, craft=self.craft, status="COMPLETED", completed_at=timezone.now(),
+        )
+        WorkReport.objects.filter(scheme=self.assembly_scheme).update(completed_plan=True)
+        def completion():
+            row, = self.client.get(URL, {"by_task": True}).data["data"]
+            return row["stages"]["assembly_completion"]["date"]
+        self.assertIsNone(completion())
+        WageTaskGroupColumn.objects.filter(pk__in=[self.assembly_scheme.pk, other.pk]).update(
+            group_id=self.assembly_scheme.pk)
+        self.assertEqual(completion(), str(timezone.localdate()))
+        WorkReport.objects.filter(scheme=self.assembly_scheme).update(completed_plan=False)
+        self.assertIsNone(completion())
 
     def test_actual_assembly_records_and_only_confirmed_finished_quantities(self):
         historical_finished_receipt(product_line=self.line, actor=self.employee, location_id=self.location_id,

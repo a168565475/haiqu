@@ -10,8 +10,9 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => tr
 import RecordsView from './report-records.vue'
 
 const query = { schedule_product_id: '11111111-1111-4111-8111-111111111111', workshop_id: '22222222-2222-4222-8222-222222222222', craft_id: '33333333-3333-4333-8333-333333333333', plan_category: 'METAL' }
+const taskQuery = { production_task_id: '44444444-4444-4444-8444-444444444444', workshop_id: query.workshop_id, plan_category: query.plan_category, craft_id: query.craft_id }
 const context = {
-  schedule_product: { id: query.schedule_product_id, product_name: '测试产品', task_number: 'TASK-TEST', product_number: 'PRODUCT-TEST' },
+  schedule_product: { id: query.schedule_product_id, production_task_id: taskQuery.production_task_id, product_name: '测试产品', task_number: 'TASK-TEST', product_number: 'PRODUCT-TEST' },
   workshops: [{ id: query.workshop_id, name: '金工车间' }],
   crafts: [{ id: query.craft_id, workshop_id: query.workshop_id, plan_category: 'METAL', name: '加工' }], employees: [],
 }
@@ -58,9 +59,14 @@ describe('手机报工记录', () => {
     changed.crafts[0].plan_category = 'CUTTING'
     api.context.mockResolvedValueOnce(changed)
     const view = await openPage()
-    expect(api.records).toHaveBeenCalledWith(query, 1, expect.any(AbortSignal))
+    expect(api.records).toHaveBeenCalledWith(taskQuery, 1, expect.any(AbortSignal))
     expect(view.text()).toContain('WR-TEST-1')
     expect(view.text()).not.toContain('生产任务范围已经变化')
+  })
+  it('整单记录按上下文认定任务，拒绝错配的任务单', async () => {
+    const view = await openPage({ ...query, production_task_id: '55555555-5555-4555-8555-555555555555' })
+    expect(api.records).not.toHaveBeenCalled()
+    expect(view.text()).toContain('生产任务范围已经变化')
   })
   it('指定工艺仍在上下文时必须属于当前车间', async () => {
     const changed = structuredClone(context)
@@ -75,7 +81,7 @@ describe('手机报工记录', () => {
     api.records.mockRejectedValueOnce(new Error('当前账号不能查看该车间记录'))
     await view.findAllComponents(Button).find(button => button.text() === '下一页')!.trigger('click')
     await flushPromises()
-    expect(api.records).toHaveBeenLastCalledWith(query, 2, expect.any(AbortSignal))
+    expect(api.records).toHaveBeenLastCalledWith(taskQuery, 2, expect.any(AbortSignal))
     expect(view.text()).toContain('当前账号不能查看该车间记录')
     expect(view.text()).not.toContain('WR-TEST-1')
     expect(view.text()).not.toContain('暂时没有报工记录')
@@ -97,8 +103,8 @@ describe('手机报工记录', () => {
     const second = { ...structuredClone(record), id: 'report-b', report_number: 'WR-TEST-2', scope_craft: { id: '44444444-4444-4444-8444-444444444444', name: '焊接加工' } }
     api.records.mockResolvedValueOnce({ data: [structuredClone(record), second], meta: { page: 1, page_size: 20, total: 2, total_pages: 1 } })
     const view = await openPage(planQuery)
-    expect(api.records).toHaveBeenLastCalledWith(planQuery, 1, expect.any(AbortSignal))
-    expect(view.text()).toContain('本计划全部工艺')
+    expect(api.records).toHaveBeenLastCalledWith({ ...taskQuery, craft_id: undefined }, 1, expect.any(AbortSignal))
+    expect(view.text()).toContain('本单全部工艺')
     expect(view.text()).toContain('金工车间 · 切割加工')
     expect(view.text()).toContain('金工车间 · 焊接加工')
     await view.findAllComponents(Button).find(button => button.text() === '选择工艺并报工')!.trigger('click')

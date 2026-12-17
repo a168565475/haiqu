@@ -4,6 +4,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.utils import timezone
+from django.test import override_settings
 from rest_framework.test import APIClient, APITestCase
 
 from apps.boms.models import Bom, BomCreationMethod, BomLine, BomSection, BomStatus
@@ -22,6 +23,8 @@ from apps.products.models import ProductInformation
 from apps.production_tasks.cost_selectors import task_cost_summary
 
 
+# ced5e0c1 起默认直接排产；本用例走 PMC 确认后采购的原链路，按该提交的做法显式开启 PMC 审批。
+@override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
 class PurchaseRequestFlowApiTests(APITestCase):
     def setUp(self):
         user_model = get_user_model()

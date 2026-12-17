@@ -101,7 +101,7 @@ def _target_data(link, scheme, *, can_edit, can_change):
         "craft_id": str(craft.pk),
         "craft_name": craft.name,
         "scheme": {
-            "id": str(scheme.pk), "number": scheme.scheme_number, "status": scheme.status,
+            "id": str(scheme.task_group_id or scheme.pk), "number": scheme.scheme_number, "status": scheme.status,
             "status_display": scheme.get_status_display(), "can_edit": can_edit, "can_change": can_change,
             "is_change": scheme.parent_scheme_id is not None,
         } if scheme else None,
@@ -163,14 +163,27 @@ def mobile_wage_form(request, schedule_product_id, craft_id):
     craft = link.craft
     product = link.schedule_product
     target, = mobile_wage_target_data(request, [link])
-    order_quantity = product.source_quantity_snapshot
+    from .task_wages import cutting_choices, task_bom_options, task_wage_products
+    existing = WageScheme.objects.filter(pk=link.latest_scheme_id).first() if link.latest_scheme_id else None
+    products = task_wage_products(request, product.schedule.production_task_id, craft.pk,
+                                 group=existing.task_group_id if existing else None) if not existing or existing.task_group_id else []
+    grouped = len(products) > 1 or bool(products and craft.plan_category == PlanCategory.SEWING)
+    if grouped:
+        if existing:
+            leader = WageScheme.objects.get(pk=existing.task_group_id)
+            target.update(schedule_product_id=str(leader.schedule_product_id), product_line_id=str(leader.product_line_id))
+        target["product_color"] = "、".join(dict.fromkeys(p.product_line.color_name_snapshot for p in products))
+        target["product_name"] = "、".join(dict.fromkeys(p.product_line.product_name_snapshot for p in products))
+    order_quantity = sum(p.source_quantity_snapshot for p in products) if grouped else product.source_quantity_snapshot
     metal = craft.workshop.name == METAL_WORKSHOP_NAME
     category = PlanCategory.METAL if metal else craft.plan_category
     kinds = {PlanCategory.CUTTING: "CUT_PIECE", PlanCategory.SEWING: "SEWN_PART"}
     options = None
     if category == PlanCategory.METAL or category in kinds:
         options = []
-        for item in bom_options_for_product_line(product.product_line_id, schedule_product_id=product.pk):
+        catalog = (task_bom_options(products)[0] if grouped else
+                   cutting_choices(bom_options_for_product_line(product.product_line_id, schedule_product_id=product.pk)))
+        for item in catalog:
             belongs = item["source_type"] == PlanCategory.METAL if category == PlanCategory.METAL else (
                 item["source_type"] == PlanCategory.CUTTING and item["component_kind"] == kinds[category]
             )
@@ -180,19 +193,22 @@ def mobile_wage_form(request, schedule_product_id, craft_id):
             try:
                 basis = _line_counting_basis(
                     craft=craft, item={"bom_line_id": item["id"]},
-                    bom_options={item["id"]: item}, order_quantity=order_quantity,
+                    bom_options={item["id"]: item}, order_quantity=sum(item["task_quantities"].values()) if grouped else order_quantity,
                 )
                 quantity = str(basis["required_quantity"])
             except ValidationError as exc:
                 problem = str(exc.detail["lines"])
             options.append({
-                "id": item["id"], "identity": item["component_identity"], "name": item["label"],
+                "id": item["id"], "identity": item["component_identity"], "name": item["display_label"] if grouped else item["label"],
+                **({"task_quantities": item["task_quantities"]} if grouped else {}),
+                **({"cutting_choice": item["cutting_choice"]} if "cutting_choice" in item else {}),
                 "required_quantity": quantity, "problem": problem,
             })
     operations = Operation.objects.filter(craft=craft, status=RecordStatus.ACTIVE).select_related(
         "reporting_unit",
     ).order_by("product_name", "name", "pk")
     return {
+        **({"task_member_ids": [str(p.pk) for p in products]} if grouped else {}),
         "target": target,
         "plan_category": category,
         "order_quantity": str(order_quantity),

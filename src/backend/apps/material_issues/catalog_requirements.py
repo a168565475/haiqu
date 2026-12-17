@@ -29,7 +29,7 @@ def _json(value):
 
 
 def catalog_requirement_specs(task_id, product_id, *, lock=False):
-    from .requirements import _bom_line_section_code, inventory_source_quantity
+    from .requirements import _bom_line_section_code, excluded_material, inventory_source_quantity
 
     boms = Bom.objects.filter(production_task_id=task_id, product_line_id=product_id, archived_at__isnull=True)
     if lock:
@@ -59,8 +59,10 @@ def catalog_requirement_specs(task_id, product_id, *, lock=False):
                     quantity = Decimal(plan["allowance_pieces"])
                 else:
                     quantity, _, _, unit_name, status = inventory_source_quantity(line, bom)
-                    if status != "READY" or quantity is None or quantity <= 0 or unit_name != selected["unit_name"]:
-                        raise ValidationError("缺少所选材料单位下的明确需求数量。")
+                    if status != "READY" or quantity is None or quantity <= 0:
+                        raise ValidationError("缺少用量。" if status == "MISSING" else "用量无效。")
+                    if unit_name != selected["unit_name"]:
+                        raise ValidationError("BOM 的用量单位与所选材料的库存单位不一致。")
                     unit = ProductionUnit.for_catalog(line.material_catalog_id).filter(pk=unit_id, status="ACTIVE", archived_at__isnull=True).first()
                 if unit is None:
                     raise ValidationError("需求数量单位不存在、已停用或归档。")
@@ -77,8 +79,8 @@ def catalog_requirement_specs(task_id, product_id, *, lock=False):
                     "line": line, "unit": unit, "quantity": quantity, "section_code": section_code,
                     "selected": selected, "snapshot": snapshot, "revision": revision})
             except (ValidationError, Conflict) as error:
-                blockers.append({"code": "CATALOG_SOURCE_INVALID", "detail": str(error.detail),
-                    "product_line_id": str(product_id), "bom_line_id": str(line.pk), "section_code": section_code})
+                blockers.append({"code": "CATALOG_SOURCE_INVALID", **excluded_material(line, error.detail),
+                    "product_line_id": str(product_id), "section_code": section_code})
     return specs, blockers
 
 

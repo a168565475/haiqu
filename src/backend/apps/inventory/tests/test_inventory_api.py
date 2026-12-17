@@ -508,7 +508,8 @@ class MaterialInventoryApiTests(APITestCase):
         after = self.client.get("/api/v1/material-inventory/eligible-lines/", {"purchase_order_id": str(self.order.pk)})
         self.assertEqual(after.data["data"][0]["remaining_quantity"], "6.2500")
         before_quality = self.client.get("/api/v1/material-inventory/")
-        self.assertEqual(before_quality.data["count"], 0)
+        # f17e0299 起采购收货先入账，待质检数量已计入库存。
+        self.assertEqual(before_quality.data["count"], 1)
         confirmed = self.confirm_quality(created)
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         self.assertEqual(confirmed.data["data"]["status"], MaterialInboundStatus.CONFIRMED)
@@ -870,6 +871,10 @@ class MaterialInventoryApiTests(APITestCase):
         self.assertEqual(replacement.status_code, 201, replacement.data)
         status_before_completion = self.client.get("/api/v1/material-inventory/procurement-inbound-orders/")
         self.assertEqual(status_before_completion.data["data"][0]["workflow_status"], "PENDING_QUALITY")
+        # f17e0299 起收货即生成应付；模拟撤销待检批次时先移除其应付单及明细。
+        from apps.finance.purchase_payable_models import PurchasePayable, PurchasePayableLine
+        PurchasePayableLine.objects.filter(material_inbound_line__inbound_id=replacement.data["data"]["id"]).delete()
+        PurchasePayable.objects.filter(material_inbound_id=replacement.data["data"]["id"]).delete()
         MaterialInboundLine.objects.filter(inbound_id=replacement.data["data"]["id"]).delete()
         MaterialInbound.objects.filter(pk=replacement.data["data"]["id"]).delete()
         status_after_completion = self.client.get("/api/v1/material-inventory/procurement-inbound-orders/")

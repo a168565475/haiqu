@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Case, IntegerField, Sum, Value, When
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -38,6 +38,7 @@ OPENAI_WEB = "openai_web"
 AUTOMATED = {OPENAI_WEB}  # 已经接好、系统能自己调用的渠道
 SEARCH_TASK = "outreach.search"
 PEOPLE_TASK = "outreach.find_people"  # 查联系人里的「AI 找关键人」，也算这个渠道的搜索次数
+RESEARCH_TASK = "outreach.online_research"  # 批量生成开发信前的网上背调（online_research.py），也算
 SEARCH_VERSION = "search-1"
 STUCK_AFTER = timedelta(minutes=15)
 PAUSE_ERRORS = {"QUOTA_EXCEEDED", "AUTH_FAILED", "KEY_DECRYPT_FAILED", "NOT_CONFIGURED", "MODEL_NOT_FOUND", "SEARCH_UNSUPPORTED"}
@@ -118,7 +119,7 @@ def usage(channel: SearchChannel, now=None) -> dict:
         return {**finders.usage(channel, now), "month_cost_usd": None}
     if channel.code not in AUTOMATED:
         return {"today": 0, "month": 0, "month_cost_usd": None}
-    logs = LLMCallLog.objects.filter(task__in=[SEARCH_TASK, PEOPLE_TASK])
+    logs = LLMCallLog.objects.filter(task__in=[SEARCH_TASK, PEOPLE_TASK, RESEARCH_TASK])
     month_logs = logs.filter(created_at__gte=month).aggregate(calls=Sum("search_calls"), cost=Sum("cost_usd"))
     return {
         "today": logs.filter(created_at__gte=today).aggregate(calls=Sum("search_calls"))["calls"] or 0,
@@ -279,10 +280,13 @@ def queue_lookalike(*, seed_ids: list, market: str = "", dimensions: list | None
     )
 
 
+@transaction.atomic
 def schedule_auto(now=None) -> SearchRun | None:
-    """自动搜索：每天最多 auto_searches_per_day 次，一次一个组合，前一次搜完再排下一次。"""
+    """自动搜索：每天最多 auto_searches_per_day 次，一次一个组合，前一次搜完再排下一次。
+    几个搜索线程同时来排时锁住设置行，一个一个看，不会排出两次。"""
     now = now or timezone.now()
-    config = SearchSettings.load()
+    SearchSettings.load()
+    config = SearchSettings.objects.select_for_update().get(singleton=True)
     if not config.auto_enabled or SearchRun.objects.filter(status__in=OPEN_STATUSES).exists():
         return None
     today = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -304,7 +308,10 @@ def schedule_auto(now=None) -> SearchRun | None:
 def claim_next(now) -> SearchRun | None:
     SearchRun.objects.filter(status=SearchRunStatus.RUNNING, started_at__lt=now - STUCK_AFTER).update(
         status=SearchRunStatus.FAILED, finished_at=now, error="搜索超时没有完成")
-    for run in SearchRun.objects.filter(status=SearchRunStatus.QUEUED).order_by("created_at")[:3]:
+    # 业务员自己点的搜索排在自动搜索前面
+    queued = SearchRun.objects.filter(status=SearchRunStatus.QUEUED).annotate(
+        auto=Case(When(trigger=SearchTrigger.AUTO, then=Value(1)), default=Value(0), output_field=IntegerField()))
+    for run in queued.order_by("auto", "created_at")[:3]:
         if SearchRun.objects.filter(pk=run.pk, status=SearchRunStatus.QUEUED).update(status=SearchRunStatus.RUNNING, started_at=now):
             return SearchRun.objects.select_related("channel").get(pk=run.pk)
     return None

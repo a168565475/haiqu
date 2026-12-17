@@ -4,7 +4,7 @@ import { getDirectorActivity, getDirectorDetail, getDirectorItems } from '@/api/
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import type { DirectorActivity, DirectorDetail, DirectorJob, DirectorPage, DirectorSelection, DirectorWorkshop } from '@/types/workshopDirectorWorkbench'
 import { workbenchErrorMessage } from '@/utils/workbench'
-import { amount, countdown, deadlineLabel, dueTone, stageLabel, workshopName } from './WorkshopDirectorDisplay'
+import { amount, countdown, deadlineLabel, dueTone, orderAmounts, stageLabel, workshopName } from './WorkshopDirectorDisplay'
 import WorkshopDirectorRecords from './WorkshopDirectorRecords.vue'
 
 const props = defineProps<{ workshop: DirectorWorkshop; selection: DirectorSelection }>()
@@ -13,7 +13,7 @@ const page = ref(1), retry = ref(0), selectedJob = ref<string | null>(null)
 const jobs = ref<DirectorPage<DirectorJob[]> | null>(null), records = ref<DirectorPage<DirectorActivity> | null>(null)
 const detail = ref<DirectorDetail | null>(null), error = ref('')
 const detailId = computed(() => selectedJob.value ?? (props.selection.kind === 'detail' ? props.selection.id : null))
-const title = computed(() => detailId.value ? workshopName[props.workshop] + '产品计划明细' : props.selection.kind !== 'detail' ? props.selection.title : '')
+const title = computed(() => detailId.value ? workshopName[props.workshop] + '作业计划明细' : props.selection.kind !== 'detail' ? props.selection.title : '')
 const meta = computed(() => jobs.value?.meta ?? records.value?.meta)
 
 watch([() => props.selection, detailId, page, retry], async ([selection, id, currentPage], _, cleanup) => {
@@ -47,8 +47,8 @@ watch([() => props.selection, detailId, page, retry], async ([selection, id, cur
       <p v-if="error" role="alert">{{ error }} <button class="action" @click="retry++">重试</button></p>
       <template v-else-if="detail">
         <header class="detail-head"><strong>{{ detail.job.task_number }}</strong><span>{{ stageLabel[detail.job.stage] }}</span></header>
-        <h3>{{ detail.job.product_name }}</h3>
-        <p class="detail-meta">排产单 {{ detail.job.schedule_number }}<template v-if="detail.job.craft_name"> · {{ detail.job.craft_name }}</template></p>
+        <h3>{{ detail.job.product_name }} · {{ orderAmounts(detail.job) }}</h3>
+        <p class="detail-meta">排产单 {{ detail.job.schedule_number }}<template v-if="detail.job.craft_name"> · {{ detail.job.craft_name }}</template><template v-if="detail.job.progress_percent !== null"> · 完成进度 {{ detail.job.progress_percent }}%</template></p>
         <div class="detail-due"><span>{{ deadlineLabel[workshop] }} <b>{{ detail.job.due_date }}</b></span><b v-if="detail.job.stage !== 'completed'" :class="dueTone(detail.job.days_remaining)">{{ countdown(detail.job.days_remaining) }}</b></div>
         <p v-if="detail.job.quantity.reason" class="detail-meta">{{ detail.job.quantity.reason }}</p>
         <div v-if="detail.job.quantity.target !== null || detail.job.quantity.done !== null" class="detail-qty">
@@ -66,16 +66,17 @@ watch([() => props.selection, detailId, page, retry], async ([selection, id, cur
           <p v-if="detail.receipts === null">当前账号没有查看成品入库记录的权限。</p><p v-else-if="!detail.receipts.length">暂无成品入库记录。</p><WorkshopDirectorRecords v-else :records="detail.receipts" />
         </template>
       </template>
-      <template v-else-if="jobs"><p v-if="!jobs.data.length">当前没有符合条件的产品计划。</p>
+      <template v-else-if="jobs"><p v-if="!jobs.data.length">当前没有符合条件的作业计划。</p>
         <div v-else class="director-table-scroll"><table><thead><tr><th>生产任务单号</th><th>产品</th><th>{{ deadlineLabel[workshop] }}</th><th>离排产期限</th><th>进度</th></tr></thead>
-          <tbody><tr v-for="job in jobs.data" :key="job.id"><td><button class="action" @click="selectedJob = job.id">{{ job.task_number }}</button></td><td>{{ job.product_name }}<small>{{ job.craft_name }}</small></td>
-            <td>{{ job.due_date }}</td><td :class="dueTone(job.days_remaining)">{{ countdown(job.days_remaining) }}</td><td>{{ stageLabel[job.stage] }}</td></tr></tbody></table>
+          <tbody><tr v-for="job in jobs.data" :key="job.id"><td><button class="action" @click="selectedJob = job.id">{{ job.task_number }}</button></td><td>{{ job.product_name }}<small>{{ job.craft_name }} · {{ orderAmounts(job) }}</small></td>
+            <td>{{ job.due_date }}</td><td v-if="job.stage === 'completed'">—</td><td v-else :class="dueTone(job.days_remaining)">{{ countdown(job.days_remaining) }}</td>
+            <td>{{ stageLabel[job.stage] }}<template v-if="job.progress_percent !== null"> {{ job.progress_percent }}%</template></td></tr></tbody></table>
         </div>
       </template>
       <template v-else-if="records"><p v-if="!records.data.available">当前账号没有查看记录的权限。</p><p v-else-if="!records.data.records.length">本期没有记录。</p>
         <WorkshopDirectorRecords v-else :records="records.data.records" drill @open="selectedJob = $event" /></template>
       <p v-else role="status">正在加载明细…</p>
-      <footer v-if="meta && (jobs || records?.data.available)">共 {{ meta.total }} {{ jobs ? '项产品计划' : '条明细' }}
+      <footer v-if="meta && (jobs || records?.data.available)">共 {{ meta.total }} {{ jobs ? '项作业计划' : '条明细' }}
         <ElPagination v-if="meta.total_pages > 1" v-model:current-page="page" :total="meta.total" :page-size="meta.page_size" layout="prev, pager, next" background />
       </footer>
     </div>

@@ -1,3 +1,4 @@
+from decimal import Decimal
 from uuid import uuid4
 
 from django.test import override_settings
@@ -79,6 +80,11 @@ class SewingGroupFulfillmentTests(SewingGroupFixture, APITestCase):
         self.assertEqual(self.balance.quantity, 5)
         self.assertFalse(TubeOutsourcingOrder.objects.filter(plan_id__in=self.ids, materials__isnull=False).exists())
         verify_group_warehouse(self, 'sent')
+        movements = self.client.get('/api/v1/outsourcing-movements/', {'by_task': True, 'direction': 'dispatch'})
+        self.assertEqual(movements.status_code, 200, movements.data)
+        shared, = [r for r in movements.data['data'] if 'shared_color' in r]
+        self.assertEqual((shared['item_name'], Decimal(shared['quantity'])), ('共用扣件', 3))
+        self.assertNotIn('products', shared)
         for pk, count in zip(self.ids, [4, 7]):
             line = TubeOutsourcingLine.objects.get(order=pk)
             receipt = {'client_request_id': str(uuid4()), 'receipt_date': self.today,
@@ -90,6 +96,10 @@ class SewingGroupFulfillmentTests(SewingGroupFixture, APITestCase):
             verify_group_warehouse(self, 'first' if count == 4 else 'last')
             listing = self.client.get('/api/v1/unified-outsourcing-orders/', {'warehouse_stage': 'all'})
             self.assertEqual(listing.status_code, 200, listing.data)
+            summary = listing.data['data'][0]['plan_summary']
+            # 两款每个部位分别需 5 片和 2 片。按 34 / 700 计算，不能把 4% 和 7% 平均。
+            self.assertAlmostEqual(summary['dispatch_progress'], 34 * 100 / 700)
+            self.assertEqual(summary['receipt_progress'], 2 if count == 4 else 5.5)
             members = listing.data['data'][0]['sewing_products']
             self.assertEqual([row['id'] for row in members], self.ids)
             for member, returned in zip(members, [4, 0 if count == 4 else 7]):
@@ -99,6 +109,9 @@ class SewingGroupFulfillmentTests(SewingGroupFixture, APITestCase):
                     {'unit': q['unit'], 'quantity': q['dispatched_quantity']} for q in plan['input_totals']])
                 self.assertCountEqual(member['planned_quantities'], [
                     {'unit': q['unit'], 'quantity': q['planned_quantity']} for q in plan['quantity_totals']])
+        received = self.client.get('/api/v1/outsourcing-movements/', {'by_task': True, 'direction': 'receipt'})
+        self.assertEqual(received.status_code, 200, received.data)
+        self.assertEqual(len({r['voucher_number'] for r in received.data['data']}), 2)
         saved = SewingGroupRecord.objects.get(kind='DISPATCH')
         void = {'client_request_id': str(uuid4()), 'record_kind': 'DISPATCH',
                 'record_id': str(saved.pk), 'operation': 'DELETE'}
@@ -107,6 +120,11 @@ class SewingGroupFulfillmentTests(SewingGroupFixture, APITestCase):
         self.balance.refresh_from_db()
         self.assertEqual(self.balance.quantity, 8)
         self.assertEqual(MaterialStockMovement.objects.filter(source_type=GROUP_MATERIAL_REVERSAL).count(), 1)
+        listing = self.client.get('/api/v1/unified-outsourcing-orders/')
+        self.assertEqual(listing.status_code, 200, listing.data)
+        summary = listing.data['data'][0]['plan_summary']
+        self.assertEqual(summary['dispatch_progress'], 0)
+        self.assertEqual(summary['receipt_progress'], 5.5)
 
     def test_whole_batch_rolls_back_and_auxiliary_only_can_ship(self):
         self.write('plan-dispatch', {**self.dispatch, 'materials': [{**self.material, 'quantity': '9'}]}, 409)
@@ -116,8 +134,31 @@ class SewingGroupFulfillmentTests(SewingGroupFixture, APITestCase):
         self.balance.refresh_from_db()
         self.assertEqual(self.balance.quantity, 5)
         self.assertFalse(TubeOutsourcingInput.objects.filter(order__plan_id__in=self.ids).exists())
+        listing = self.client.get('/api/v1/unified-outsourcing-orders/')
+        self.assertEqual(listing.status_code, 200, listing.data)
+        self.assertEqual(listing.data['data'][0]['plan_summary']['dispatch_progress'], 0)
         self.write('plan-dispatch', {**self.dispatch, 'products': [],
             'materials': [{**self.material, 'quantity': '1'}]}, 409)
+
+    def test_child_number_finds_only_its_own_shared_material_dispatch(self):
+        for product, materials in zip(self.rows, ([self.material], [])):
+            self.write('plan-dispatch', {**self.dispatch, 'products': [product], 'materials': materials,
+                                         'client_request_id': str(uuid4())})
+        sent, other = SewingGroupRecord.objects.filter(kind='DISPATCH')
+        for batch, expected in [(sent, 1), (other, 0)]:
+            child, = batch.product_records
+            number = TubeOutsourcingOrder.objects.get(pk=child['record_id']).order_number
+            response = self.client.get('/api/v1/material-stock-records/', {
+                'direction': 'OUT', 'section': 'AUXILIARY', 'q': number,
+            })
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data['total'], expected)
+            if expected:
+                row, = response.data['data']
+                self.assertEqual(row['outbound']['number'], sent.record_number)
+                self.assertEqual(Decimal(row['actual_quantity']), 3)
+        self.balance.refresh_from_db()
+        self.assertEqual(self.balance.quantity, 5)
 
     def test_unknown_members_and_legacy_material_payload_are_rejected(self):
         self.write('plan-dispatch', {**self.dispatch, 'products': [{**self.rows[0], 'plan_id': str(uuid4())}]}, 400)

@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   confirmMaterialQuality,
   createMaterialReceiving,
+  fetchOutboundBatches,
+  fetchReceipts,
   fetchMaterialInboundDetails,
   fetchMaterialQualityBatch,
   fetchMaterialQualityBatches,
@@ -13,6 +15,21 @@ vi.mock('@/api/request', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }))
 
 const mockedGet = vi.mocked(apiClient.get)
 const mockedPost = vi.mocked(apiClient.post)
+
+describe('成品库存按任务或原批次读取', () => {
+  beforeEach(() => { mockedGet.mockReset() })
+
+  it.each([['receipts', fetchReceipts], ['outbound-batches', fetchOutboundBatches]] as const)(
+    '%s 传递整单和库区范围，原批次链接仍然有效', async (route, load) => {
+      const endpoint = '/api/v1/finished-goods-inventory/' + route + '/'
+      const scope = { production_task_id: 'task', warehouse_id: 'warehouse', zone_id: 'zone' }
+      mockedGet.mockResolvedValue({ data: { data: [{ id: 'A' }, { id: 'B' }] } })
+      expect(await load(scope)).toEqual([{ id: 'A' }, { id: 'B' }])
+      expect(mockedGet).toHaveBeenLastCalledWith(endpoint, { params: scope })
+      await load(['A', 'B'])
+      expect(mockedGet).toHaveBeenLastCalledWith(endpoint, { params: { receipt_ids: 'A,B' } })
+    })
+})
 
 describe('材料采购入库 API', () => {
   beforeEach(() => { mockedGet.mockReset(); mockedPost.mockReset() })

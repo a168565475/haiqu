@@ -59,7 +59,9 @@ class PurchaseSheetExcelDownloadTests(SimpleTestCase):
                     resolve(f"/api/v1/supplier-purchase-sheets/{self.sheet.pk}/{path}/")
         self.assertIn("download_xlsx", actions)
         self.assertIn("batch_download", actions)
-        self.assertEqual(self.view.action_permission_map["batch_download"], "procurement.view_purchaseorder")
+        # 62288d5a 起包材采购也可下载合同：任一权限即可。
+        self.assertEqual(self.view.action_permission_map["batch_download"],
+                         ("procurement.view_purchaseorder", "procurement.manage_packagingpurchase"))
         self.assertFalse(hasattr(self.view, "_use_current_pdf_layout"))
         self.assertNotIn("schema", self.view.batch_download.kwargs)
 

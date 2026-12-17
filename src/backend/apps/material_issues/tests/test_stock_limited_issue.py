@@ -5,7 +5,6 @@ import uuid
 from decimal import Decimal
 from types import SimpleNamespace
 
-from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connections, transaction
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
@@ -18,12 +17,10 @@ from apps.core.api.concurrency import etag_for_instance
 from apps.inventory.models import MaterialInboundLine, MaterialStockBalance, MaterialStockMovement, PublicStockMovement, Warehouse, WarehouseZone
 from apps.inventory.pipe_stock_services import credit_pipe_inbound, issue_pipe_material
 from apps.inventory.stock_services import credit_confirmed_inbound_line
-from apps.organizations.models import Employee
 from apps.outsourcing.models import OutsourcingDispatchLine, OutsourcingMaterialItem
 from apps.outsourcing.tests import test_material_flow as outsourcing_fixtures
 from apps.products.models import RawMaterialInformation
 from apps.production_scheduling.models import ProductionScheduleProductCraft
-from apps.production_scheduling.tests import test_production_scheduling_api as schedule_fixtures
 from apps.production_tasks.models import ProductionTaskProduct
 from apps.reference_data.models import ProductCategory, ProductionUnit
 from apps.workshop_config.models import Craft, Workshop
@@ -33,21 +30,21 @@ from ..models import MaterialIssue, OrderMaterialRequirement
 from ..pipe_requirements import sync_pipe_requirement
 from ..public_issue_services import public_line_quantities
 from ..public_semi_requirements import build_public_semi_specs
-from ..requirements import sync_order_requirements
+from ..requirements import build_requirement_specs, sync_order_requirements
 from ..services import submit_issue
 from . import test_material_issue_api as ordinary_fixtures
 from . import test_public_issue_services as public_fixtures
-
-
-def ensure_stock_test_references():
-    schedule_fixtures.ensure_schedule_test_references()
-    ProductionUnit.objects.get_or_create(unit_name="PCS", defaults={"unit_code": "U3-PCS"})
-    ProductCategory.objects.get_or_create(category_name="管材", item_type="MATERIAL")
-    for name in ("金工车间", "车缝车间", "装配车间"):
-        Workshop.objects.get_or_create(name=name, defaults={"status": "ACTIVE"})
+from .factories import ensure_stock_test_references, issue_review_client
 
 
 class StockLimitedApiMixin:
+    def setUp(self):
+        super().setUp()
+        self.review_client = issue_review_client(getattr(self, "reviewer_user", None))
+
+    def action_client(self, action):
+        return self.review_client if action in {"preview-issue", "confirm-issue", "return"} else self.client
+
     def scope(self):
         return SimpleNamespace(task=self.task, product_line=self.product_line,
                                bom_line=self.bom_line, schedule_product=self.schedule_product)
@@ -90,7 +87,7 @@ class StockLimitedApiMixin:
         path = f"/api/v1/material-issues/{issue.pk}/"
         detail = self.client.get(path)
         self.assertEqual(detail.status_code, 200, detail.data)
-        response = self.client.post(path + action + "/", payload or {}, format="json", HTTP_IF_MATCH=detail["ETag"])
+        response = self.action_client(action).post(path + action + "/", payload or {}, format="json", HTTP_IF_MATCH=detail["ETag"])
         self.assertEqual(response.status_code, 200, response.data)
         return response
 
@@ -278,6 +275,7 @@ class OrdinaryStockFixture(StockLimitedApiMixin):
     def setUp(self):
         ensure_stock_test_references()
         ordinary_fixtures.MaterialIssueApiTests.setUp(self)
+        self.review_client = issue_review_client()
         # 克隆另一任务只需原金工工艺；不引入额外排产或装配业务。
         self.assembly_craft = self.plan_craft
 
@@ -288,6 +286,106 @@ class OrdinaryStockFixture(StockLimitedApiMixin):
 
 
 class OrdinaryStockLimitedIssueTests(OrdinaryStockFixture, APITestCase):
+    def assert_unselected_material_isolated(self):
+        valid = self.rows()[0]
+        other = RawMaterialInformation.objects.create(item_type="MATERIAL", category=self.raw_material.category,
+            material_name="另一项未填用量的原料", unit=self.raw_material.unit)
+        wrong = BomLine.objects.create(section=self.bom_line.section, line_number=2, unit=self.bom_line.unit,
+            part_name=other.material_name, raw_values={"source_raw_material_id": str(other.pk)})
+        query = {"production_task_id": self.task.pk, "product_line_id": self.product_line.pk,
+                 "workshop_id": self.workshop.pk, "plan_category": "METAL"}
+        response = self.client.get("/api/v1/material-issues/requirements/", query)
+        self.assertEqual(response.status_code, 200, response.data)
+        warning, = response.data["data"]["blockers"]
+        self.assertTrue(warning["excluded_from_issue"])
+        self.assertEqual(warning["code"], "REQUIREMENT_UNRESOLVED")
+        self.assertEqual([row["requirement_id"] for row in response.data["data"]["items"]], [valid["requirement_id"]])
+        issue = self.create_api(15, row=valid)
+        self.action_api(issue, "submit")
+        # 仓库审核前只修改另一项原料，当前申请的库存来源和用量没有变。
+        wrong.raw_values = {}
+        wrong.save(update_fields=["raw_values"])
+        self.bom.save(update_fields=["updated_at"])
+        preview = self.action_api(issue, "preview-issue")
+        self.assertTrue(preview.data["data"]["can_confirm"], preview.data)
+        self.action_api(issue, "confirm-issue", {"request_id": str(uuid.uuid4())})
+        self.assertEqual(self.ordinary_balance().quantity, 585)
+        self.assertEqual(MaterialStockMovement.objects.filter(direction="OUT").count(), 1)
+        self.assertFalse(OrderMaterialRequirement.objects.filter(raw_material=other).exists())
+
+    @override_settings(PUBLIC_STOCK_ISSUES_ENABLED=True)
+    def test_public_ordinary_issue_ignores_only_unselected_material_errors(self):
+        self.assert_unselected_material_isolated()
+
+    @override_settings(PUBLIC_STOCK_ISSUES_ENABLED=False)
+    def test_legacy_ordinary_issue_ignores_only_unselected_material_errors(self):
+        self.assert_unselected_material_isolated()
+
+    def test_older_pending_issue_still_rejects_invalid_selected_material(self):
+        pending = self.create_api(3)
+        self.action_api(pending, "submit")
+        _, _, _, old_revision = build_requirement_specs(self.task.pk)
+        MaterialIssue.objects.filter(pk=pending.pk).update(source_revision_hash=old_revision)
+        self.bom_line.budget_quantity = ""
+        self.bom_line.save(update_fields=["budget_quantity"])
+        preview = self.action_api(pending, "preview-issue")
+        self.assertFalse(preview.data["data"]["can_confirm"], preview.data)
+        self.assertIn("REQUIREMENT_UNRESOLVED", {item["code"] for item in preview.data["data"]["errors"]})
+        path = f"/api/v1/material-issues/{pending.pk}/"
+        rejected = self.review_client.post(path + "confirm-issue/", {"request_id": str(uuid.uuid4())},
+            format="json", HTTP_IF_MATCH=self.review_client.get(path)["ETag"])
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertEqual(rejected.data["error"]["code"], "REQUIREMENT_UNRESOLVED")
+        self.assertEqual(self.ordinary_balance().quantity, 600)
+
+    def test_selected_material_colour_change_requires_refresh(self):
+        issue = self.create_api(3)
+        self.bom_line.raw_values["tube_coating_color"] = "新颜色"
+        self.bom_line.save(update_fields=["raw_values"])
+        path = f"/api/v1/material-issues/{issue.pk}/"
+        denied = self.client.post(path + "submit/", {}, format="json", HTTP_IF_MATCH=self.client.get(path)["ETag"])
+        self.assertEqual(denied.status_code, 409, denied.data)
+        self.assertEqual(denied.data["error"]["code"], "SOURCE_CHANGED")
+        self.assertEqual(self.ordinary_balance().quantity, 600)
+
+    def test_missing_usage_for_previously_issued_line_keeps_history_and_allows_another_material(self):
+        old = self.issue_api(3).lines.get().requirement
+        self.bom_line.budget_quantity = ""
+        self.bom_line.save(update_fields=["budget_quantity"])
+        other = RawMaterialInformation.objects.create(item_type="MATERIAL", category=self.raw_material.category,
+            material_name="仍可领取的材料", unit=self.raw_material.unit)
+        BomLine.objects.create(section=self.bom_line.section, line_number=2, unit=self.bom_line.unit,
+            part_name=other.material_name, budget_quantity="8", raw_values={"source_raw_material_id": str(other.pk)})
+        balance = MaterialStockBalance.objects.create(raw_material=other, unit=other.unit,
+            zone=self.zone, quality="AVAILABLE", quantity=8)
+        response = self.client.get("/api/v1/material-issues/requirements/", {
+            "production_task_id": self.task.pk, "product_line_id": self.product_line.pk,
+            "workshop_id": self.workshop.pk, "plan_category": "METAL",
+        })
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual([e["code"] for e in response.data["data"]["blockers"]], ["REQUIREMENT_UNRESOLVED"])
+        row, = response.data["data"]["items"]
+        self.assertEqual(row["stock_item_id"], str(other.pk))
+        self.issue_api(2, row=row)
+        old.refresh_from_db()
+        balance.refresh_from_db()
+        self.assertEqual((old.internal_issued_quantity, self.ordinary_balance().quantity, balance.quantity), (3, 597, 6))
+
+    def test_selected_material_losing_usage_cannot_be_issued(self):
+        pending = self.create_api(3)
+        submitted = self.action_api(pending, "submit")
+        self.bom_line.budget_quantity = ""
+        self.bom_line.save(update_fields=["budget_quantity"])
+        preview = self.action_api(pending, "preview-issue")
+        self.assertFalse(preview.data["data"]["can_confirm"], preview.data)
+        self.assertIn("SOURCE_CHANGED", {item["code"] for item in preview.data["data"]["errors"]})
+        rejected = self.review_client.post(f"/api/v1/material-issues/{pending.pk}/confirm-issue/",
+            {"request_id": str(uuid.uuid4())}, format="json", HTTP_IF_MATCH=submitted["ETag"])
+        self.assertEqual(rejected.status_code, 409, rejected.data)
+        self.assertEqual(rejected.data["error"]["code"], "SOURCE_CHANGED")
+        self.assertEqual(self.ordinary_balance().quantity, 600)
+        self.assertFalse(MaterialStockMovement.objects.filter(direction="OUT").exists())
+
     def test_shared_material_remaining_belongs_to_the_selected_product(self):
         product = ProductionTaskProduct.objects.get(pk=self.product_line.pk)
         product.pk, product.line_number = None, 2
@@ -304,12 +402,7 @@ class OrdinaryStockLimitedIssueTests(OrdinaryStockFixture, APITestCase):
 
         issued = self.create_api(100)
         self.action_api(issued, "submit")
-        reviewer = get_user_model().objects.create_user(username="issue_remaining_reviewer")
-        Employee.objects.create(user=reviewer, employee_code="ISSUE_REMAINING_REVIEWER", display_name="仓库审核员")
-        reviewer.user_permissions.set(self.user.user_permissions.all())
-        self.client.force_authenticate(reviewer)
         self.action_api(issued, "confirm-issue", {"request_id": str(uuid.uuid4())})
-        self.client.force_authenticate(self.user)
         pending = self.create_api(30)
         self.action_api(pending, "submit")
         row = self.rows()[0]
@@ -339,7 +432,7 @@ class OrdinaryStockLimitedIssueTests(OrdinaryStockFixture, APITestCase):
                         detail = self.client.get(f"/api/v1/material-issues/{issue.pk}/")
                         self.assertEqual(detail.status_code, 200, detail.data)
                         self.assertEqual(Decimal(detail.data["data"]["lines"][0]["max_issue_quantity"]), 0)
-                        response = self.client.post(f"/api/v1/material-issues/{issue.pk}/{action}/",
+                        response = self.action_client(action).post(f"/api/v1/material-issues/{issue.pk}/{action}/",
                             payload, format="json", HTTP_IF_MATCH=detail["ETag"])
                         self.assertEqual(response.status_code, 400, response.data)
                         self.assertEqual(response.data["error"]["code"], expected_code, response.data)

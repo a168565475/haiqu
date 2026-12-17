@@ -8,6 +8,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.db import connections, transaction
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase, APITransactionTestCase
 
@@ -39,6 +40,7 @@ from apps.workshop_config.models import (
 )
 
 from ..models import MaterialIssue, MaterialIssueAction, MaterialIssueStatus, OrderMaterialRequirement
+from .factories import ensure_stock_test_references, issue_review_client
 
 
 class MaterialIssueApiTests(APITestCase):
@@ -467,12 +469,14 @@ class MaterialIssueApiTests(APITestCase):
 
         def worker():
             connections.close_all()
-            client = APIClient()
-            client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
-            barrier.wait(timeout=5)
-            response = client.post("/api/v1/material-issues/", payload, format="json")
-            results.append((response.status_code, response.data.get("data", {}).get("id")))
-            connections.close_all()
+            try:
+                client = APIClient()
+                client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
+                barrier.wait(timeout=5)
+                response = client.post("/api/v1/material-issues/", payload, format="json")
+                results.append((response.status_code, response.data.get("data", {}).get("id")))
+            finally:
+                connections.close_all()
 
         threads = [threading.Thread(target=worker) for _ in range(2)]
         for thread in threads:
@@ -503,16 +507,18 @@ class MaterialIssueApiTests(APITestCase):
 
         def worker(remark):
             connections.close_all()
-            client = APIClient()
-            client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
-            barrier.wait(timeout=5)
-            response = client.post(
-                "/api/v1/material-issues/",
-                {**base_payload, "remark": remark},
-                format="json",
-            )
-            results.append(response.status_code)
-            connections.close_all()
+            try:
+                client = APIClient()
+                client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
+                barrier.wait(timeout=5)
+                response = client.post(
+                    "/api/v1/material-issues/",
+                    {**base_payload, "remark": remark},
+                    format="json",
+                )
+                results.append(response.status_code)
+            finally:
+                connections.close_all()
 
         threads = [
             threading.Thread(target=worker, args=("并发内容甲",)),
@@ -567,28 +573,32 @@ class MaterialIssueApiTests(APITestCase):
 
         def edit_bom():
             connections.close_all()
-            with transaction.atomic():
-                bom = Bom.objects.select_for_update().get(pk=self.bom.pk)
-                bom.status = BomStatus.PENDING_CONFIRMATION
-                bom.save(update_fields=["status", "updated_at"])
-                bom_locked.set()
-                release_bom.wait(timeout=5)
-            connections.close_all()
+            try:
+                with transaction.atomic():
+                    bom = Bom.objects.select_for_update().get(pk=self.bom.pk)
+                    bom.status = BomStatus.PENDING_CONFIRMATION
+                    bom.save(update_fields=["status", "updated_at"])
+                    bom_locked.set()
+                    release_bom.wait(timeout=5)
+            finally:
+                connections.close_all()
+
+        client = issue_review_client()
 
         def confirm():
             connections.close_all()
-            client = APIClient()
-            client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
-            confirm_started.set()
-            response = client.post(
-                f"/api/v1/material-issues/{created.data['data']['id']}/confirm-issue/",
-                {"request_id": str(uuid.uuid4())},
-                format="json",
-                HTTP_IF_MATCH=submitted["ETag"],
-            )
-            result["status"] = response.status_code
-            result["data"] = response.data
-            connections.close_all()
+            try:
+                confirm_started.set()
+                response = client.post(
+                    f"/api/v1/material-issues/{created.data['data']['id']}/confirm-issue/",
+                    {"request_id": str(uuid.uuid4())},
+                    format="json",
+                    HTTP_IF_MATCH=submitted["ETag"],
+                )
+                result["status"] = response.status_code
+                result["data"] = response.data
+            finally:
+                connections.close_all()
 
         editor = threading.Thread(target=edit_bom)
         confirmer = threading.Thread(target=confirm)
@@ -665,7 +675,7 @@ class MaterialIssueApiTests(APITestCase):
             HTTP_IF_MATCH=created["ETag"],
         )
         self.assertEqual(submitted.status_code, 200, submitted.data)
-        confirmed = self.client.post(
+        confirmed = issue_review_client().post(
             f"/api/v1/material-issues/{created.data['data']['id']}/confirm-issue/",
             {"request_id": str(uuid.uuid4())},
             format="json",
@@ -716,7 +726,7 @@ class MaterialIssueApiTests(APITestCase):
             format="json",
             HTTP_IF_MATCH=created["ETag"],
         )
-        confirmed = self.client.post(
+        confirmed = issue_review_client().post(
             f"/api/v1/material-issues/{created.data['data']['id']}/confirm-issue/",
             {"request_id": str(uuid.uuid4())},
             format="json",
@@ -919,7 +929,7 @@ class MaterialIssueApiTests(APITestCase):
         self.assertIn("PENDING_ISSUE_CONFLICT", str(duplicate_submit.data))
         self.assertEqual(MaterialIssue.objects.get(pk=duplicate.data["data"]["id"]).status, MaterialIssueStatus.DRAFT)
 
-        returned = self.client.post(
+        returned = issue_review_client().post(
             f"/api/v1/material-issues/{first_created.data['data']['id']}/return/",
             {"reason": "释放待审核领料额度"},
             format="json",
@@ -939,17 +949,19 @@ class MaterialIssueApiTests(APITestCase):
 
         def worker(issue_id, etag):
             connections.close_all()
-            client = APIClient()
-            client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
-            barrier.wait(timeout=5)
-            response = client.post(
-                f"/api/v1/material-issues/{issue_id}/submit/",
-                {},
-                format="json",
-                HTTP_IF_MATCH=etag,
-            )
-            results.append((response.status_code, str(response.data)))
-            connections.close_all()
+            try:
+                client = APIClient()
+                client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
+                barrier.wait(timeout=5)
+                response = client.post(
+                    f"/api/v1/material-issues/{issue_id}/submit/",
+                    {},
+                    format="json",
+                    HTTP_IF_MATCH=etag,
+                )
+                results.append((response.status_code, str(response.data)))
+            finally:
+                connections.close_all()
 
         threads = [
             threading.Thread(target=worker, args=(first_created.data["data"]["id"], first_created["ETag"])),
@@ -978,7 +990,7 @@ class MaterialIssueApiTests(APITestCase):
         self.recipient.status = WorkshopEmployeeStatus.LEFT
         self.recipient.save(update_fields=["status", "updated_at"])
 
-        rejected = self.client.post(
+        rejected = issue_review_client().post(
             f"/api/v1/material-issues/{issue_id}/confirm-issue/",
             {"request_id": str(uuid.uuid4())},
             format="json",
@@ -1027,7 +1039,7 @@ class MaterialIssueApiTests(APITestCase):
             format="json",
             HTTP_IF_MATCH=created["ETag"],
         )
-        confirmed = self.client.post(
+        confirmed = issue_review_client().post(
             f"/api/v1/material-issues/{created.data['data']['id']}/confirm-issue/",
             {"request_id": str(uuid.uuid4())},
             format="json",
@@ -1075,26 +1087,40 @@ class MaterialIssueApiTests(APITestCase):
             quality=MaterialStockQuality.AVAILABLE,
             quantity=Decimal("80"),
         )
+        assembly = Workshop.objects.get(name="装配车间")
+        recipient = production_employee(workshop=assembly, position="领料员", name="装配领料员",
+                                        is_supervisor=False, status=WorkshopEmployeeStatus.ACTIVE)
+        assembly_craft = Craft.objects.create(
+            craft_type=CraftType.INTERNAL, name="领料测试装配", workshop=assembly, plan_category=PlanCategory.ASSEMBLY,
+            status=RecordStatus.ACTIVE, created_by_employee=self.employee, updated_by_employee=self.employee,
+        )
+        self.schedule_product.crafts.create(
+            craft=assembly_craft, craft_type_snapshot=CraftType.INTERNAL,
+            craft_name_snapshot=assembly_craft.name, plan_category=PlanCategory.ASSEMBLY,
+        )
         requirements = self.client.get(
             "/api/v1/material-issues/requirements/",
-            {"production_task_id": str(self.task.pk), "product_line_id": str(self.product_line.pk), "workshop_id": str(self.workshop.pk)},
+            {"production_task_id": str(self.task.pk), "product_line_id": str(self.product_line.pk), "workshop_id": str(assembly.pk), "plan_category": PlanCategory.ASSEMBLY},
         )
         self.assertEqual(requirements.status_code, 200, requirements.data)
         semi = next(item for item in requirements.data["data"]["items"] if item["line_type"] == "SEMI")
-        self.assertEqual(semi["requirement_id"], str(semi_balance.pk))
+        self.assertNotEqual(semi["requirement_id"], str(semi_balance.pk))
+        allocation, = semi["semi_balance_allocations"]
+        self.assertEqual(allocation["balance_id"], str(semi_balance.pk))
+        self.assertEqual(Decimal(allocation["max_issue_quantity"]), 80)
         self.assertEqual(semi["completed_craft"], craft.name)
 
         created = self.client.post(
             "/api/v1/material-issues/",
             {
-                **self._plan_source(),
+                **self._plan_source(PlanCategory.ASSEMBLY),
                 "client_request_id": str(uuid.uuid4()),
                 "production_task_id": str(self.task.pk),
                 "product_line_id": str(self.product_line.pk),
-                "workshop_id": str(self.workshop.pk),
-                "recipient_workshop_employee_id": str(self.recipient.pk),
+                "workshop_id": str(assembly.pk),
+                "recipient_workshop_employee_id": str(recipient.pk),
                 "issue_at": timezone.now().isoformat(),
-                "lines": [{"requirement_id": str(semi_balance.pk), "requested_quantity": "30"}],
+                "lines": [{"requirement_id": allocation["balance_id"], "requested_quantity": "30"}],
             },
             format="json",
         )
@@ -1106,7 +1132,7 @@ class MaterialIssueApiTests(APITestCase):
             HTTP_IF_MATCH=created.headers["ETag"],
         )
         self.assertEqual(submitted.status_code, 200, submitted.data)
-        confirmed = self.client.post(
+        confirmed = issue_review_client().post(
             f"/api/v1/material-issues/{created.data['data']['id']}/confirm-issue/",
             {"request_id": str(uuid.uuid4())},
             format="json",
@@ -1126,14 +1152,15 @@ class MaterialIssueApiTests(APITestCase):
             format="json",
             HTTP_IF_MATCH=created["ETag"],
         )
-        invalid = self.client.post(
+        reviewer = issue_review_client()
+        invalid = reviewer.post(
             f"/api/v1/material-issues/{issue_id}/return/",
             {"reason": ""},
             format="json",
             HTTP_IF_MATCH=submitted["ETag"],
         )
         self.assertEqual(invalid.status_code, 400, invalid.data)
-        returned = self.client.post(
+        returned = reviewer.post(
             f"/api/v1/material-issues/{issue_id}/return/",
             {"reason": "请核对本次数量"},
             format="json",
@@ -1170,6 +1197,19 @@ class MaterialIssueApiTests(APITestCase):
         self.assertEqual(MaterialIssue.objects.get(pk=issue_id).status, MaterialIssueStatus.DRAFT)
         self.assertEqual(MaterialStockBalance.objects.get(raw_material=self.raw_material).quantity, Decimal("599"))
         self.assertFalse(MaterialStockMovement.objects.filter(source_type="MATERIAL_ISSUE").exists())
+
+    @override_settings(MODULE_ACCESS_ENABLED=True)
+    def test_submitter_cannot_approve_or_return_own_issue(self):
+        created = self._create_issue()
+        path = f"/api/v1/material-issues/{created.data['data']['id']}/"
+        submitted = self.client.post(path + "submit/", {}, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(submitted.status_code, 200, submitted.data)
+        for action, payload in (("return", {"reason": "修改数量"}), ("confirm-issue", {"request_id": str(uuid.uuid4())})):
+            rejected = self.client.post(path + action + "/", payload, format="json", HTTP_IF_MATCH=submitted["ETag"])
+            self.assertEqual(rejected.status_code, 403, rejected.data)
+            self.assertIn("提交人不能审批", rejected.data["error"]["message"])
+        self.assertEqual(MaterialIssue.objects.get().status, MaterialIssueStatus.PENDING_REVIEW)
+        self.assertEqual(MaterialStockBalance.objects.get(raw_material=self.raw_material).quantity, 600)
 
     def test_user_without_review_permission_cannot_confirm_issue(self):
         created = self._create_issue()
@@ -1245,8 +1285,10 @@ class MaterialIssueApiTests(APITestCase):
 
 
 class MaterialIssueConcurrencyTests(APITransactionTestCase):
-    serialized_rollback = True
-    setUp = MaterialIssueApiTests.setUp
+    def setUp(self):
+        ensure_stock_test_references()
+        MaterialIssueApiTests.setUp(self)
+
     _plan_source = MaterialIssueApiTests._plan_source
     _requirements = MaterialIssueApiTests._requirements
     _create_issue = MaterialIssueApiTests._create_issue

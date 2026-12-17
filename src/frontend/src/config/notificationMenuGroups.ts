@@ -9,6 +9,7 @@ type NotificationMenuGroup = {
 
 // 与侧边栏业务菜单保持一致；材料到货、质检和生产领料由仓库负责。
 const eventMenuKeys: Record<string, string> = {
+  OUTREACH_CUSTOMER_REPLIED: 'outreach-management',
   PRODUCTION_TASK_CONFIRMED: 'production-management',
   BOM_CONFIRMED: 'production-management',
   PRODUCTION_TASK_BOMS_CONFIRMED: 'production-management',

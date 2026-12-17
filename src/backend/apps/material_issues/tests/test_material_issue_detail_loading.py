@@ -74,14 +74,14 @@ class MaterialIssueDetailLoadingTests(APITestCase):
         self.flow.pipe_balance.save(update_fields=["quantity", "meter_quantity"])
 
         with (
-            patch("apps.material_issues.api.serializers.line_stock", side_effect=AssertionError("不应读取实时库存")),
+            patch("apps.material_issues.material_flow.line_stock", side_effect=AssertionError("不应读取实时库存")),
             patch("apps.material_issues.material_flow.batch_candidates", side_effect=AssertionError("不应扫描入库批次")),
         ):
             actual = self.detail(issue)
 
         self.assertEqual(actual, expected)
         self.assertEqual(actual["lines"][0]["bar_count"], "2")
-        self.assertEqual(actual["lines"][0]["meters"], "6.10")
+        self.assertEqual(actual["lines"][0]["meters"], "6.100")
         self.assertEqual(len(actual["lines"][0]["batch_allocations"]), 1)
 
     def test_complete_snapshot_does_not_access_live_requirement(self):
@@ -90,7 +90,7 @@ class MaterialIssueDetailLoadingTests(APITestCase):
         with (
             patch.object(MaterialIssueLine, "requirement", new_callable=PropertyMock,
                          side_effect=AssertionError("完整历史快照不应读取实时订单额度")),
-            patch("apps.material_issues.api.serializers.line_stock", side_effect=AssertionError("不应读取实时库存")),
+            patch("apps.material_issues.material_flow.line_stock", side_effect=AssertionError("不应读取实时库存")),
         ):
             actual = MaterialIssueReadSerializer(loaded).data
         self.assertEqual(actual, expected)
@@ -103,7 +103,7 @@ class MaterialIssueDetailLoadingTests(APITestCase):
                 snapshot = event.snapshot["issued_line_snapshots"][0]
                 snapshot.update({field: zero for field in QUANTITY_FIELDS})
                 event.save(update_fields=["snapshot"])
-                with patch("apps.material_issues.api.serializers.line_stock",
+                with patch("apps.material_issues.material_flow.line_stock",
                            side_effect=AssertionError("零值也是有效历史快照")):
                     row = self.detail(issue)["lines"][0]
                 self.assert_quantities(row, {field: zero for field in QUANTITY_FIELDS})
@@ -112,7 +112,7 @@ class MaterialIssueDetailLoadingTests(APITestCase):
         issue, _ = self.issue_pipe()
         expected = self.set_live_requirement(issue)
         self.issued_event(issue).delete()
-        with patch("apps.material_issues.api.serializers.line_stock", return_value=Decimal("24")) as stock:
+        with patch("apps.material_issues.material_flow.line_stock", return_value=Decimal("24")) as stock:
             row = self.detail(issue)["lines"][0]
         stock.assert_called_once()
         self.assert_quantities(row, expected)
@@ -132,7 +132,7 @@ class MaterialIssueDetailLoadingTests(APITestCase):
                 else:
                     event.snapshot["issued_line_snapshots"] = snapshots
                 event.save(update_fields=["snapshot"])
-                with patch("apps.material_issues.api.serializers.line_stock", return_value=Decimal("24")) as stock:
+                with patch("apps.material_issues.material_flow.line_stock", return_value=Decimal("24")) as stock:
                     row = self.detail(issue)["lines"][0]
                 stock.assert_called_once()
                 self.assert_quantities(row, expected)
@@ -148,7 +148,7 @@ class MaterialIssueDetailLoadingTests(APITestCase):
                 event.snapshot = copy.deepcopy(original)
                 event.snapshot["issued_line_snapshots"][0].pop(missing)
                 event.save(update_fields=["snapshot"])
-                with patch("apps.material_issues.api.serializers.line_stock", return_value=Decimal("24")):
+                with patch("apps.material_issues.material_flow.line_stock", return_value=Decimal("24")):
                     row = self.detail(issue)["lines"][0]
                 expected = {field: saved[field] for field in QUANTITY_FIELDS}
                 expected[missing] = live_values[missing]
@@ -163,7 +163,7 @@ class MaterialIssueDetailLoadingTests(APITestCase):
                     self.flow.action(issue_id, "submit")
                 elif status == MaterialIssueStatus.RETURNED:
                     self.flow.action(issue_id, "return", {"reason": "核对领料数量"})
-                with patch("apps.material_issues.api.serializers.line_stock", return_value=Decimal("24")) as stock:
+                with patch("apps.material_issues.material_flow.line_stock", return_value=Decimal("24")) as stock:
                     data = self.detail(issue)
                 stock.assert_called_once()
                 self.assertEqual(data["status"], status)
@@ -193,7 +193,7 @@ class MaterialIssueDetailLoadingTests(APITestCase):
         loaded._prefetched_objects_cache["lines"]._result_cache.reverse()
         loaded._prefetched_objects_cache["audit_events"]._result_cache.reverse()
         with (
-            patch("apps.material_issues.api.serializers.line_stock", side_effect=AssertionError("不应读取实时库存")),
+            patch("apps.material_issues.material_flow.line_stock", side_effect=AssertionError("不应读取实时库存")),
             self.assertNumQueries(0),
         ):
             actual = MaterialIssueReadSerializer(loaded).data

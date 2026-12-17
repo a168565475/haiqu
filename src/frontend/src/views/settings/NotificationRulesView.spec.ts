@@ -139,6 +139,23 @@ describe('通知规则页面', () => {
     expect(wrapper.text()).toContain('任务通知')
   })
 
+  it('客户回信只按负责人接收，不选择角色也能保存启用的规则', async () => {
+    const reply: NotificationRule = {
+      ...rule, event_code: 'OUTREACH_CUSTOMER_REPLIED', display_name: '客户回信',
+      recipient_scope: 'INBOUND_OWNER', supported_scopes: ['INBOUND_OWNER'],
+      scope_labels: { INBOUND_OWNER: '仅回信负责业务员' }, recipient_roles: [], recipient_role_codes: [],
+    }
+    api.getNotificationRules.mockResolvedValue({ data: [reply], roles: rule.recipient_roles })
+    await edit()
+    expect(document.querySelector('#notification-roles')).toBeNull()
+    expect(document.body.textContent).toContain('主管和超级管理员不接收')
+    await button('保存').trigger('click'); await flushPromises()
+    expect(api.saveNotificationRule).toHaveBeenCalledWith(reply.event_code, expect.objectContaining({
+      enabled: true, recipient_scope: 'INBOUND_OWNER', recipient_role_codes: [],
+    }), reply.etag)
+    expect(api.sendNotificationPreview).not.toHaveBeenCalled()
+  })
+
   it('首次保存使用服务端默认规则版本，重新编辑采用保存响应的新版本', async () => {
     await edit()
     await input('#notification-name').setValue(' 修改名称 ')

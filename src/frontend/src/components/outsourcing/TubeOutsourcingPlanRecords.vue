@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { receiptQualitySuffix } from '@/utils/unifiedOutsourcingDisplay'
+import { focusTableInputBelow } from '@/utils/tableInputFocus'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { isAxiosError, isCancel } from 'axios'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
@@ -345,7 +346,7 @@ onBeforeUnmount(reset)
         <span>入库单号：<strong>{{ receiptRecord.receipt_number }}{{ receiptQualitySuffix(receiptRecord.quality_status) }}</strong></span><span>入库日期：{{ receiptRecord.receipt_date || '—' }}</span><span>入库仓库：{{ receiptRecord.warehouse_name || '—' }}</span>
         <span>入库数量：<strong>{{ order.part_flow ? quantitiesText(receiptRecord.lines) : `${number(receiptRecord.total_received_quantity)} ${detailUnit}` }}</strong></span><span>经办人：{{ receiptRecord.actor_name || '—' }}</span><span>登记时间：{{ dateTime(receiptRecord.created_at) }}</span>
       </div>
-      <TubeOutsourcingDetailTable class="receipt-record-lines" :columns="detailColumns" :rows="receiptLines" empty="此入库记录没有保存部件明细">
+      <TubeOutsourcingDetailTable class="receipt-record-lines" :columns="detailColumns" :rows="receiptLines" @keydown.down.enter="focusTableInputBelow" empty="此入库记录没有保存部件明细">
         <template v-for="column in componentSourceColumns" :key="column.key" #[`cell-${column.key}`]="{ row }"><ComponentSourceMaterials :sources="row.component_source_materials" :field="column.sourceField" /></template>
         <template #cell-part_name="{ row }"><ProcessingMaterialDetails :materials="row">{{ row.part_name }}</ProcessingMaterialDetails></template>
         <template #cell-material="{ row }">{{ (detailCutting ? row.fabric_material || row.material : row.material) || '—' }}</template>

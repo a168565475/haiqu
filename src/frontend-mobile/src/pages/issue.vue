@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { focusNextQuantity } from '@/utils/quantityInputFocus'
+import { useAssemblySetCounts } from '@/utils/useAssemblySetCounts'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import type { RouteLocationNormalized } from 'vue-router'
@@ -10,19 +12,20 @@ import 'vant/es/field/style'
 import 'vant/es/picker-group/style'
 import 'vant/es/date-picker/style'
 import 'vant/es/time-picker/style'
-import AssemblyTubePicker from '@/components/AssemblyTubePicker.vue'
 import WorkPage from '@/components/WorkPage.vue'
 import IssueMaterialPicker from '@/components/IssueMaterialPicker.vue'
 import IssueMaterialCard from '@/components/IssueMaterialCard.vue'
 import { useAuthStore } from '@/stores/auth'
+import { productQuantities } from '@/utils/planDisplay'
 import { errorMessage } from '@/utils/errors'
 import { createRequestId } from '@/utils/requestId'
 import {
-  buildIssueLines, estimateIssueQuantity, issueOrderOverages, omittedQuantity, quantityText,
-  restoreIssueQuantities, restoreIssueSources, selectedQuantityError, validSetCount,
+  assemblySection, assemblySections, buildIssueLines, estimateIssueQuantity, issueOrderOverages, omittedQuantity, quantityText,
+  restoreIssueQuantities, restoreIssueSources, selectedQuantityError, uniqueIssueColor, validSetCount,
 } from '@/utils/materialQuantities'
 import { createMaterialIssue, fetchMaterialIssue, fetchMaterialIssueOptions, fetchMaterialIssueProducts, fetchMaterialRequirements, submitMaterialIssue, updateMaterialIssue } from '@/api/materialIssues'
-import type { IssueWritePayload, MaterialIssue, MaterialIssueOptions, MaterialIssueProduct, MaterialIssueSourceKind, MaterialRequirement, MaterialRequirementResponse, VersionedIssue } from '@/types/materialIssue'
+import { isTaskIssueScope, taskIssueLabels } from '@/types/materialIssue'
+import type { IssueWritePayload, MaterialIssue, MaterialIssueOptions, MaterialIssueProduct, MaterialIssueSourceKind, MaterialRequirement, MaterialRequirementResponse, TaskIssueScope, VersionedIssue } from '@/types/materialIssue'
 
 const route = useRoute()
 const router = useRouter()
@@ -30,19 +33,36 @@ const auth = useAuthStore()
 const query = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
 const loading = ref(false)
 const saving = ref(false)
-const mergeTubes = ref(query('assembly_tubes') === '1')
 const loadError = ref('')
 const actionError = ref('')
 const success = ref('')
 const ready = ref(false)
 const issue = ref<MaterialIssue | null>(null)
-const taskPackaging = computed(() => issue.value ? issue.value.issue_scope === 'TASK_PACKAGING' : query('issue_scope') === 'TASK_PACKAGING')
-const choosingPackaging = computed(() => taskPackaging.value && !query('issue_id') && (!query('production_task_id') || !query('workshop_id')))
+const taskScope = computed<TaskIssueScope | undefined>(() => {
+  const scope = issue.value ? issue.value.issue_scope : query('issue_scope')
+    || (query('assembly_tubes') === '1' && query('plan_category') === 'ASSEMBLY' ? 'TASK_ASSEMBLY' : undefined)
+  return isTaskIssueScope(scope) ? scope : undefined
+})
+const taskPackaging = computed(() => taskScope.value === 'TASK_PACKAGING')
+const taskAssembly = computed(() => taskScope.value === 'TASK_ASSEMBLY')
+const taskMetal = computed(() => taskScope.value === 'TASK_METAL')
+const taskCutting = computed(() => taskScope.value === 'TASK_CUTTING')
+const taskScoped = computed(() => Boolean(taskScope.value))
+const taskWithSemi = computed(() => taskScope.value === 'TASK_SEWING' || taskScope.value === 'TASK_ASSEMBLY')
 const persistedId = ref('')
 const etag = ref('')
 const options = ref<MaterialIssueOptions>({ production_tasks: [], workshops: [], recipients: [] })
 const product = ref<MaterialIssueProduct | null>(null)
+const taskProducts = ref<MaterialIssueProduct[]>([])
+const quantities = computed(() => productQuantities(taskProducts.value))
+const sewingColorId = ref('')
+const referenceColorId = computed(() => taskAssembly.value ? assembly.rawColor : sewingColorId.value)
+const commonOrderUnit = computed(() => product.value?.unit || (quantities.value.length === 1 ? quantities.value[0]?.unit : ''))
+const orderUnit = computed(() => taskProducts.value.find(item => item.id === referenceColorId.value)?.unit || commonOrderUnit.value)
+const sewnOrderUnit = computed(() => taskProducts.value.find(item => item.id === assembly.color)?.unit || commonOrderUnit.value)
 const requirements = ref<MaterialRequirement[]>([])
+const referenceColor = computed(() => requirements.value.flatMap(row => row.product_color_options ?? [])
+  .find(option => option.id === referenceColorId.value)?.label)
 const blockers = ref<MaterialRequirementResponse['blockers']>([])
 const selected = reactive<Record<string, string>>({})
 const showMaterialPicker = ref(false)
@@ -88,7 +108,23 @@ const usesSets = computed(() => ['SEWING', 'ASSEMBLY'].includes(planCategory.val
 const setCountError = computed(() => referenceSets.value && !validSetCount(referenceSets.value) ? '请输入 1 至 2147483647 的整数。' : '')
 const isChecked = (row: MaterialRequirement) => row.requirement_id in selected
 const selectedRows = computed(() => requirements.value.filter(isChecked))
+const assembly = useAssemblySetCounts(computed(() => taskAssembly.value ? selectedRows.value : []), selected, referenceSets)
+function focusBelow(event: KeyboardEvent) {
+  const fromSewingCount = event.target instanceof HTMLInputElement && event.target.matches('.sewn-count input')
+  focusNextQuantity(event, fromSewingCount ? '.sewn-count input, .is-current-color .request-field input' : undefined)
+}
+async function chooseAssemblyColor(event: Event) {
+  const select = event.target as HTMLSelectElement
+  assembly.chosenColor = select.value
+  await nextTick()
+  const input = select.parentElement?.querySelector('input')
+  input?.focus()
+  input?.select()
+}
 const displayedRows = computed(() => requirements.value.filter(row => isChecked(row) || skipped.has(row.requirement_id)))
+const displayedSections = computed(() => taskScope.value === 'TASK_ASSEMBLY'
+  ? assemblySections(displayedRows.value)
+  : [{ key: 'ALL', label: '', rows: displayedRows.value }])
 function skipMaterial(id: string) {
   if (!canPickMaterials.value || !(id in selected)) return
   skipped.set(id, { quantity: selected[id]!, source: sources[id] })
@@ -102,8 +138,14 @@ function undoSkip(id: string) {
   if (saved.source) sources[id] = saved.source
   skipped.delete(id)
 }
-function confirmMaterials(ids: Set<string>) {
+function confirmMaterials(ids: Set<string>, colorId: string) {
   if (!canPickMaterials.value) return
+  if (taskScope.value === 'TASK_ASSEMBLY') {
+    colorId = uniqueIssueColor(requirements.value.filter(row => assemblySection(row) === 'RAW' && ids.has(row.requirement_id)))
+  } else {
+    if (sewingColorId.value && sewingColorId.value !== colorId) referenceSets.value = ''
+    sewingColorId.value = colorId
+  }
   for (const row of requirements.value) {
     const id = row.requirement_id
     if (!ids.has(id)) {
@@ -111,15 +153,18 @@ function confirmMaterials(ids: Set<string>) {
       delete sources[id]
     } else if (!isChecked(row)) {
       skipped.delete(id)
-      selected[id] = usesSets.value ? estimateIssueQuantity(row, referenceSets.value) ?? '' : ''
+      const semi = taskAssembly.value && row.line_type === 'SEMI'
+      const sets = semi ? String(assembly.countFor(row) ?? '') : referenceSets.value
+      selected[id] = usesSets.value && row.section_code !== 'PACKAGING'
+        ? estimateIssueQuantity(row, sets, semi ? row.product_color_option?.id : colorId) ?? '' : ''
     }
   }
 }
 function changeReferenceSets(value: string) {
   referenceSets.value = value
   if (!validSetCount(value)) return
-  for (const row of selectedRows.value) {
-    const estimate = estimateIssueQuantity(row, value)
+  for (const row of taskAssembly.value ? assembly.raw : selectedRows.value) {
+    const estimate = estimateIssueQuantity(row, value, referenceColorId.value)
     if (estimate !== null) selected[row.requirement_id] = estimate
   }
 }
@@ -151,7 +196,18 @@ function formatPickerOption(type: string, option: PickerOption) {
   return { ...option, text: `${option.text}${labels[type] || ''}` }
 }
 const rowError = (row: MaterialRequirement) => selectedQuantityError(selected[row.requirement_id] || '', row, requirements.value, selected, sources, pipeInRoots.value, usesSets.value, true)
-const hasRawBlocker = computed(() => blockers.value.some(item => item.section_code !== 'SEMI'))
+const hasRawBlocker = computed(() => {
+  const rows = selectedRows.value.filter(row => row.line_type === 'RAW' && !omittedQuantity(selected[row.requirement_id]))
+  if (!rows.length) return false
+  return blockers.value.some(item => {
+    if (item.excluded_from_issue || item.section_code === 'SEMI') return false
+    if (!taskAssembly.value || !item.section_code) return true
+    // 装配中的包材按整单核算，来源异常只影响本次所领的对应组。
+    const group = item.section_code === 'PACKAGING' ? 'PACKAGING' : 'RAW'
+    return rows.some(row => assemblySection(row) === group)
+  })
+})
+const onlyExcludedMaterials = computed(() => blockers.value.every(item => item.excluded_from_issue))
 const recordQuery = () => ({ ...route.query, ...issueContext(), ...(persistedId.value ? { issue_id: persistedId.value } : {}) })
 function openRecords() { void router.push({ path: '/issue-records', query: recordQuery() }) }
 function openRecipient() {
@@ -168,27 +224,26 @@ function confirmRecipient({ selectedValues }: PickerConfirmEventParams) {
 }
 
 function issueContext() {
-  if (taskPackaging.value) return { production_task_id: context.production_task_id, workshop_id: context.workshop_id, issue_scope: 'TASK_PACKAGING' as const }
+  if (taskScope.value) return { production_task_id: context.production_task_id, workshop_id: context.workshop_id, issue_scope: taskScope.value }
   return { ...context }
-}
-function openPackagingMaterials() {
-  void router.replace({ path: '/issue', query: { ...issueContext() } })
 }
 function writePayload(): IssueWritePayload {
   if (!recipientId.value || !recipients.value.some(item => item.id === recipientId.value)) throw new Error('请选择当前车间有效的领料人。')
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(issueAt.value)) throw new Error('请填写领料时间。')
   if (usesSets.value && setCountError.value) throw new Error(setCountError.value)
+  if (taskAssembly.value && assembly.error) throw new Error(assembly.error)
   if (usesSets.value) {
     const missing = requirements.value.find(row => isChecked(row) && omittedQuantity(selected[row.requirement_id]))
     if (missing) throw new Error(`请为已选的${missing.material_name}填写大于 0 的申请数量。`)
   }
   const lines = buildIssueLines(requirements.value, selected, sources, pipeInRoots.value, usesSets.value)
   if (!lines.length) throw new Error('请至少填写一项大于 0 的申请数量。')
-  if (hasRawBlocker.value && requirements.value.some(row => row.line_type === 'RAW' && !omittedQuantity(selected[row.requirement_id]))) {
-    throw new Error('当前原材料需求存在未解析项，请先在 ERP 处理提示；可用半成品仍可单独申请。')
+  if (hasRawBlocker.value) {
+    throw new Error('当前原材料需求存在未解析项，请先核对页面提示。')
   }
   return { ...issueContext(), recipient_workshop_employee_id: recipientId.value, issue_at: `${issueAt.value}:00+08:00`, remark: remark.value,
-    ...(usesSets.value ? { reference_set_count: referenceSets.value ? Number(referenceSets.value) : null } : {}), lines }
+    ...(usesSets.value ? { reference_set_count: referenceSets.value ? Number(referenceSets.value) : null } : {}),
+    ...(taskAssembly.value ? { assembly_set_counts: assembly.payload } : {}), lines }
 }
 function readRequirements() {
   return fetchMaterialRequirements({ ...issueContext(), issue_id: persistedId.value || undefined, plan_category: query('plan_category') || undefined })
@@ -200,13 +255,14 @@ async function checkedPayload(run: number) {
   if (Object.entries(selected).some(([id, value]) => (usesSets.value || !omittedQuantity(value)) && !ids.has(id))) {
     throw new Error('已选物料的领料范围有变，请刷新页面后重新核对。')
   }
+  taskProducts.value = latest.products ?? []
   requirements.value = latest.items
   blockers.value = latest.blockers
   const payload = writePayload()
   const overages = issueOrderOverages(latest.items, selected, pipeInRoots.value)
   if (overages.length) {
     try {
-      await showConfirmDialog({ title: '领料超出本产品需求', message: overages.join('\n\n'), messageAlign: 'left',
+      await showConfirmDialog({ title: taskScoped.value && !taskPackaging.value ? '领料超出本任务需求' : '领料超出本产品需求', message: overages.join('\n\n'), messageAlign: 'left',
         confirmButtonText: '确认提交', cancelButtonText: '返回修改' })
     } catch (reason) { if (reason === 'cancel' || reason === 'close') return null; throw reason }
   }
@@ -232,8 +288,10 @@ async function initialize() {
   showRecipient.value = false
   loading.value = true
   loadError.value = ''; actionError.value = ''; success.value = ''
+  taskProducts.value = []
   issue.value = null; product.value = null; requirements.value = []; blockers.value = []
   referenceSets.value = ''
+  sewingColorId.value = ''
   persistedId.value = ''; etag.value = ''; savedContent = ''
   createAttempt.value = null; createUncertain.value = false; needsReload.value = false; requestId = createRequestId()
   Object.keys(selected).forEach(key => delete selected[key])
@@ -247,7 +305,7 @@ async function initialize() {
       if (!active || run !== generation) return
       remember(result)
       originalIssue = result.data
-      if (!result.data.production_task || (!taskPackaging.value && !result.data.product) || !result.data.workshop) throw new Error('原申请缺少生产单、产品或车间，请在 ERP 核对。')
+      if (!result.data.production_task || (!taskScoped.value && !result.data.product) || !result.data.workshop) throw new Error('原申请缺少生产单、产品或车间，请在 ERP 核对。')
       Object.assign(context, { production_task_id: result.data.production_task.id, product_line_id: result.data.product?.id || '', workshop_id: result.data.workshop.id })
       for (const key of ['production_task_id', 'product_line_id', 'workshop_id'] as const) {
         if (query(key) && query(key) !== context[key]) throw new Error('领料单与当前生产单、产品或车间不一致，请返回列表重新进入。')
@@ -258,16 +316,23 @@ async function initialize() {
       remark.value = result.data.remark
       referenceSets.value = String(result.data.reference_set_count ?? '')
       if (submitted.value) return
-    } else if (taskPackaging.value) {
-      Object.assign(context, { production_task_id: query('production_task_id'), product_line_id: '', workshop_id: query('workshop_id') })
-      recipientId.value = ''; issueAt.value = currentDateTime(); remark.value = ''
-      if (choosingPackaging.value) {
-        const choices = await fetchMaterialIssueOptions(undefined, 'TASK_PACKAGING')
-        if (!active || run !== generation) return
-        options.value = choices
-        if (choices.workshops.length === 1) context.workshop_id = choices.workshops[0]!.id
+    } else if (taskScoped.value) {
+      // 旧包材新建链接回到装配领料，已保存的包材单仍按原单读写。
+      if (taskPackaging.value) {
+        const production_task_id = query('production_task_id')
+        const workshop_id = query('workshop_id')
+        await router.replace(production_task_id && workshop_id
+          ? { path: '/issue', query: { production_task_id, workshop_id, plan_category: 'ASSEMBLY', issue_scope: 'TASK_ASSEMBLY' } }
+          : { path: '/production-issue', query: { plan_category: 'ASSEMBLY' } })
         return
       }
+      if (taskWithSemi.value && (!query('production_task_id') || !query('workshop_id') || taskScope.value !== `TASK_${planCategory.value}`)) {
+        throw new Error('领料范围不匹配，请从车缝或装配计划重新进入。')
+      }
+      if (taskCutting.value && (!query('production_task_id') || !query('workshop_id'))) throw new Error('请从裁剪计划选择生产任务和车间。')
+      if (taskMetal.value && (!query('production_task_id') || !query('workshop_id'))) throw new Error('请选择生产任务和金工车间。')
+      Object.assign(context, { production_task_id: query('production_task_id'), product_line_id: '', workshop_id: query('workshop_id') })
+      recipientId.value = ''; issueAt.value = currentDateTime(); remark.value = ''
     } else {
       const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
       const keys = ['production_task_id', 'product_line_id', 'workshop_id', 'schedule_product_id']
@@ -277,20 +342,25 @@ async function initialize() {
       Object.assign(context, { production_task_id: query('production_task_id'), product_line_id: query('product_line_id'), workshop_id: query('workshop_id') })
       recipientId.value = ''; issueAt.value = currentDateTime(); remark.value = ''
     }
+    const needsProduct = !taskScoped.value
     const [loadedOptions, products, data] = await Promise.all([
       taskPackaging.value ? fetchMaterialIssueOptions(context.production_task_id, 'TASK_PACKAGING') : fetchMaterialIssueOptions(context.production_task_id),
-      taskPackaging.value ? Promise.resolve([]) : fetchMaterialIssueProducts(context.production_task_id),
+      needsProduct ? fetchMaterialIssueProducts(context.production_task_id) : [],
       readRequirements(),
     ])
     if (!active || run !== generation) return
     options.value = loadedOptions
     product.value = product.value || products.find(item => item.id === context.product_line_id) || null
-    if ((!taskPackaging.value && !product.value) || !loadedOptions.workshops.some(item => item.id === context.workshop_id)) throw new Error('产品或车间已不可用，请返回任务列表刷新。')
+    if ((needsProduct && !product.value) || !loadedOptions.workshops.some(item => item.id === context.workshop_id)) throw new Error('产品或车间已不可用，请返回任务列表刷新。')
     if (!id && !loadedOptions.production_tasks.some(item => item.id === context.production_task_id)) throw new Error('生产单当前不可领料，请返回任务列表刷新。')
-    requirements.value = data.items; blockers.value = data.blockers
+    taskProducts.value = data.products ?? []
+    requirements.value = data.items
+    blockers.value = data.blockers
     if (originalIssue) {
       Object.assign(selected, restoreIssueQuantities(originalIssue.lines, data.items, pipeInRoots.value))
       Object.assign(sources, restoreIssueSources(originalIssue.lines, data.items))
+      if (taskAssembly.value) assembly.restore(originalIssue)
+      else sewingColorId.value = uniqueIssueColor(selectedRows.value)
     }
     if (!originalIssue) {
       recipientId.value = recipients.value.find(person => person.id === auth.user?.employee?.id)?.id || ''
@@ -300,12 +370,14 @@ async function initialize() {
     if (originalIssue) {
       // 旧数量可能已超出现有库存，仍须允许加载并调低，不能在这里执行提交校验。
       savedContent = JSON.stringify({ ...issueContext(), recipient_workshop_employee_id: recipientId.value, issue_at: `${issueAt.value}:00+08:00`, remark: remark.value,
-        ...(usesSets.value ? { reference_set_count: originalIssue.reference_set_count ?? null } : {}),
+        ...(usesSets.value ? { reference_set_count: referenceSets.value ? Number(referenceSets.value) : null } : {}),
+        ...(taskAssembly.value ? { assembly_set_counts: assembly.payload } : {}),
         lines: originalIssue.lines.map(line => ({ requirement_id: line.requirement_id, requested_quantity: quantityText(line.requested_quantity),
           ...(line.source_kind === 'CUTTING_DIRECT' ? { source_kind: line.source_kind } : {}) })) })
     }
     ready.value = true
     showMaterialPicker.value = !id && canPickMaterials.value
+      && (!(taskCutting.value || taskWithSemi.value) || requirements.value.length > 0)
   } catch (error) {
     if (active && run === generation) loadError.value = errorMessage(error, '领料数据加载失败，请重试。')
   } finally { if (active && run === generation) loading.value = false }
@@ -322,7 +394,7 @@ async function save() {
     if (!payload) return
     if (!persistedId.value) {
       if (!canCreate.value) throw new Error('当前账号没有新建领料申请权限。')
-      createAttempt.value ||= { ...payload, ...(taskPackaging.value ? {} : { schedule_product_id: query('schedule_product_id'), plan_category: query('plan_category') }), client_request_id: requestId }
+      createAttempt.value ||= { ...payload, ...(taskScoped.value ? {} : { schedule_product_id: query('schedule_product_id'), plan_category: query('plan_category') }), client_request_id: requestId }
       let created: VersionedIssue
       try { created = await createMaterialIssue(createAttempt.value) }
       catch (error) {
@@ -392,17 +464,12 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
 
 <template>
   <WorkPage class="issue-work-page" title="申请领料" :subtitle="taskNumber" section="issue" back-to="/production-issue">
-    <div class="page-stack issue-page">
+    <div class="page-stack issue-page" @keydown.down.enter="focusBelow">
       <div v-if="loading" class="section-card loading-panel"><VanLoading vertical>正在读取领料材料</VanLoading></div>
       <div v-else-if="loadError" class="error-panel" role="alert"><p>{{ loadError }}</p><VanButton block @click="initialize">重新加载</VanButton></div>
-      <section v-else-if="choosingPackaging" class="section-card packaging-choice">
-        <h2>整单包材领料</h2>
-        <label>生产任务单<select v-model="context.production_task_id"><option value="">选择生产任务单</option><option v-for="task in options.production_tasks" :key="task.id" :value="task.id">{{ task.task_number }}</option></select></label>
-        <label>领料车间<select v-model="context.workshop_id"><option value="">选择车间</option><option v-for="workshop in options.workshops" :key="workshop.id" :value="workshop.id">{{ workshop.name }}</option></select></label>
-        <VanButton type="primary" block :disabled="!context.production_task_id || !context.workshop_id || !canCreate || !canSubmit" @click="openPackagingMaterials">查看可领包材</VanButton>
-      </section>
       <template v-else>
-        <section v-if="taskPackaging" class="section-card"><h2>整单包材领料</h2><p>{{ taskNumber }} · {{ workshopName }}</p>
+        <section v-if="taskScoped" class="section-card"><h2>{{ taskMetal ? '整单管材领料' : taskScope && !taskPackaging ? taskIssueLabels[taskScope] : '整单包材领料' }}</h2><p>{{ taskNumber }} · {{ workshopName }}</p>
+          <p v-if="quantities.length" class="muted">订单数量 {{ quantities.map(q => q.quantity + ' ' + q.unit).join(' / ') }}</p>
           <button type="button" class="action-link" @click="openRecords">查看领料记录</button>
         </section>
         <details v-else :key="context.product_line_id" class="section-card product-card">
@@ -426,14 +493,13 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
           <div v-if="returnReason" class="error-panel" role="alert"><b>仓库退回原因</b><p>{{ returnReason }}</p></div>
           <div v-if="persistedId" class="section-card muted">已有申请 {{ issue?.issue_number }}，继续操作会更新这张申请。</div>
           <div v-if="createUncertain" class="error-panel" role="alert">保存结果尚未确认，已暂时锁定本次内容。请点“核对并继续提交”重试原请求，避免重复申请。</div>
-          <VanButton v-if="planCategory === 'ASSEMBLY' && !persistedId" :disabled="saving" @click="mergeTubes = !mergeTubes">{{ mergeTubes ? '返回按款领料' : '合并领管材' }}</VanButton>
-          <section v-if="!mergeTubes" class="section-card issue-selection" aria-label="领料物料">
+          <section class="section-card issue-selection" aria-label="领料物料">
             <VanButton type="primary" size="small" aria-haspopup="dialog" :aria-expanded="showMaterialPicker"
               :disabled="!canPickMaterials" @click="showMaterialPicker = true">选择物料</VanButton>
-            <VanField v-if="usesSets" class="set-count-field" :model-value="referenceSets" type="text" inputmode="numeric"
-              label="按订单" label-width="auto" placeholder="输入数量" :disabled="!canPickMaterials" :error-message="setCountError"
+            <VanField v-if="usesSets && (!taskAssembly || assembly.raw.length)" class="set-count-field" :class="{ 'assembly-raw': taskAssembly }" :model-value="referenceSets" type="text" inputmode="numeric" enterkeyhint="next"
+              :label="taskAssembly ? '原材料按订单' : referenceColor ? referenceColor + ' · 按订单' : '按订单'" label-width="auto" placeholder="输入数量" :disabled="!canPickMaterials" :error-message="setCountError"
               @update:model-value="changeReferenceSets">
-              <template v-if="product?.unit" #button>{{ product.unit }}</template>
+              <template v-if="orderUnit" #button>{{ orderUnit }}</template>
             </VanField>
           </section>
           <section class="section-card issue-fields" aria-label="领料信息">
@@ -445,15 +511,41 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
               <span>领料时间</span><span class="field-value">{{ issueAt.replace('T', ' ') || '请选择' }}<VanIcon name="arrow" aria-hidden="true" /></span>
             </button>
           </section>
-          <AssemblyTubePicker v-if="mergeTubes && planCategory === 'ASSEMBLY' && !persistedId" :key="context.production_task_id + context.workshop_id" :task="context.production_task_id" :workshop="context.workshop_id" :issue-at="issueAt ? issueAt + ':00+08:00' : ''" :remark="remark" :recipient="recipientId" :disabled="!canCreate || !canSubmit" @busy="saving = $event" @saved="id => router.replace({ path: '/issue-records', query: { issue_id: id, production_task_id: context.production_task_id } })" />
-          <template v-else>
-          <div v-if="blockers.length" class="error-panel" role="alert"><b>材料配置需要处理</b><p v-for="(blocker, index) in blockers" :key="index">{{ blocker.detail || '材料需求尚未解析，请在 ERP 核对。' }}</p></div>
-          <p v-if="!requirements.length" class="section-card">{{ taskPackaging ? '当前任务和车间没有可申请的包材。' : '当前产品、车间没有可申请的材料。' }}</p>
-          <IssueMaterialCard v-for="row in displayedRows" :key="row.requirement_id"
-            :row="row" :quantity="selected[row.requirement_id] || ''" :error="rowError(row)" :disabled="!canPickMaterials"
-            :skipped="skipped.has(row.requirement_id)" :direct="sources[row.requirement_id] === 'CUTTING_DIRECT'" :pipe-in-roots="pipeInRoots" :uses-sets="usesSets"
-            @update:quantity="selected[row.requirement_id] = $event" @source="sources[row.requirement_id] = $event"
-            @skip="skipMaterial(row.requirement_id)" @undo="undoSkip(row.requirement_id)" />
+          <div v-if="blockers.length" class="error-panel" role="alert">
+            <b>{{ onlyExcludedMaterials ? '以下材料暂不可领，其他材料可正常申请。' : '材料配置需要处理' }}</b>
+            <p v-for="(blocker, index) in blockers" :key="index">{{ blocker.detail || '材料需求尚未解析，请在 ERP 核对。' }}</p>
+          </div>
+          <p v-if="!requirements.length" class="section-card">{{ taskMetal ? '当前任务没有可申请的管材。' : taskCutting ? '当前任务没有可申请的裁剪原材料。' : taskPackaging ? '当前任务和车间没有可申请的包材。' : taskWithSemi ? '当前任务和车间没有可申请的材料。' : '当前产品、车间没有可申请的材料。' }}</p>
+          <template v-for="section in displayedSections" :key="section.key">
+            <div v-if="section.label" class="issue-section-head" :data-section="section.key">
+              <h2 class="issue-section-heading">{{ section.label }}</h2>
+              <VanField v-if="section.key === 'PIPE' && assembly.hasPipe" class="set-count-field" :model-value="assembly.pipe"
+                label="按订单" label-width="auto" aria-label="管材按订单" inputmode="numeric" enterkeyhint="next"
+                placeholder="输入数量" :disabled="!canPickMaterials" :error-message="assembly.pipe && !validSetCount(assembly.pipe) ? assembly.error : ''"
+                @update:model-value="assembly.change('PIPE', $event)">
+                <template v-if="commonOrderUnit" #button>{{ commonOrderUnit }}</template>
+              </VanField>
+              <div v-else-if="section.key === 'SEWN_PART' && assembly.colors.size" class="sewn-count">
+                <label for="issue-sewn-sets">按订单</label>
+                <select aria-label="车缝填写颜色" :value="assembly.color" :disabled="!canPickMaterials" @change="chooseAssemblyColor">
+                  <option v-for="[id, label] in assembly.colors" :key="id" :value="id">{{ label }}</option>
+                </select>
+                <VanField id="issue-sewn-sets" class="set-count-field" :model-value="assembly.sewingInput" inputmode="numeric" enterkeyhint="next"
+                  aria-label="车缝按订单" placeholder="输入数量" :disabled="!canPickMaterials"
+                  :error-message="assembly.sewingInput && !validSetCount(assembly.sewingInput) ? '请输入有效的正整数。' : ''"
+                  @update:model-value="assembly.change('SEWN_PART', $event)">
+                  <template v-if="sewnOrderUnit" #button>{{ sewnOrderUnit }}</template>
+                </VanField>
+              </div>
+            </div>
+            <IssueMaterialCard v-for="row in section.rows" :key="row.requirement_id"
+              :task-assembly="taskAssembly"
+              :class="{ 'is-current-color': assembly.color && row.product_color_option?.id === assembly.color }"
+              :reference-color-id="taskAssembly && row.line_type === 'SEMI' ? row.product_color_option?.id : referenceColorId"
+              :row="row" :quantity="selected[row.requirement_id] || ''" :error="rowError(row)" :disabled="!canPickMaterials"
+              :skipped="skipped.has(row.requirement_id)" :direct="sources[row.requirement_id] === 'CUTTING_DIRECT'" :pipe-in-roots="pipeInRoots" :uses-sets="usesSets" :task-with-semi="taskWithSemi"
+              @update:quantity="selected[row.requirement_id] = $event" @source="sources[row.requirement_id] = $event"
+              @skip="skipMaterial(row.requirement_id)" @undo="undoSkip(row.requirement_id)" />
           </template>
           <section class="section-card remark-card"><VanField v-model="remark" type="textarea" label="备注" placeholder="有特殊要求再填写" maxlength="2000" autosize :disabled="fieldsLocked" /></section>
           <div v-if="actionError" class="error-panel" role="alert"><p>{{ actionError }}</p><p v-if="persistedId">申请 {{ issue?.issue_number }} 已保留，未显示成功前请勿重复新建。</p>
@@ -463,7 +555,8 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
         </template>
       </template>
     </div>
-    <IssueMaterialPicker :task-packaging="taskPackaging" v-model:show="showMaterialPicker" :rows="requirements" :selected="selected" :pipe-in-roots="pipeInRoots" @confirm="confirmMaterials" />
+    <IssueMaterialPicker :task-packaging="taskPackaging" :task-cutting="taskCutting" :task-with-semi="taskWithSemi" :task-sewing="taskScope === 'TASK_SEWING'" v-model:show="showMaterialPicker"
+      :rows="requirements" :selected="selected" :reference-color-id="referenceColorId" :pipe-in-roots="pipeInRoots" @confirm="confirmMaterials" />
     <VanPopup v-model:show="showRecipient" position="bottom" round teleport="body" class="issue-picker-popup" close-on-popstate>
       <VanPicker v-model="pickerRecipient" title="选择领料人" :columns="recipientColumns" :visible-option-num="Math.min(5, recipients.length || 1)" @confirm="confirmRecipient" @cancel="showRecipient = false" />
     </VanPopup>
@@ -473,7 +566,7 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
         <VanTimePicker v-model="pickerTime" :formatter="formatPickerOption" />
       </VanPickerGroup>
     </VanPopup>
-    <template v-if="!mergeTubes || persistedId || planCategory !== 'ASSEMBLY'" #footer>
+    <template #footer>
       <div v-if="ready && !submitted" class="submit-bar"><span>已选 <b>{{ selectedRows.length }}</b> 项材料</span>
         <VanButton block type="primary" :loading="saving" :disabled="!canSubmit || (!persistedId && !canCreate) || !recipients.length || needsReload" @click="save">
           {{ createUncertain ? '核对并继续提交' : persistedId ? '继续提交此申请' : '提交领料申请' }}
@@ -484,10 +577,6 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
 </template>
 
 <style scoped>
-.packaging-choice { display: grid; gap: 16px; }
-.packaging-choice label { display: grid; gap: 6px; }
-.packaging-choice select { width: 100%; min-height: 44px; padding: 6px; font: inherit; }
-
 .issue-work-page :deep(.van-nav-bar) { --van-nav-bar-height: 48px; }
 .issue-work-page :deep(.work-header .van-nav-bar__title) { margin-right: 16px; }
 .issue-work-page :deep(.work-heading) { display: flex; align-items: baseline; gap: 10px; }
@@ -497,6 +586,14 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
 .issue-page { gap: 10px; color: var(--mobile-text); font-size: 16px; }
 .issue-page p { margin: 8px 0; line-height: 1.6; overflow-wrap: anywhere; }
 .issue-page .section-card { border-radius: 12px; background: var(--mobile-surface); }
+.issue-section-head, .sewn-count { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.issue-section-head { flex-wrap: wrap; }
+.issue-section-heading { margin: 4px 0 0; font-size: 16px; }
+.issue-section-head .set-count-field { width: auto; min-width: 0; max-width: 210px; padding: 0; align-items: center; background: transparent; }
+.sewn-count { flex: 1 1 240px; min-width: 0; max-width: 288px; }
+.sewn-count > label { white-space: nowrap; font-size: 14px; }
+.sewn-count select { min-width: 0; flex: 1; height: 40px; padding: 0 6px; font: inherit; border: 1px solid #9aafca; border-radius: 8px; color: var(--mobile-text); background: var(--mobile-surface); }
+.sewn-count .set-count-field { flex: 0 1 120px; }
 .issue-page .muted { color: var(--mobile-muted); }
 .loading-panel { padding: 36px 16px; }
 .issue-page .product-card { padding: 0 12px; }
@@ -525,6 +622,9 @@ onBeforeUnmount(() => { active = false; generation += 1; window.removeEventListe
 .issue-page .issue-selection { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 12px; }
 .issue-selection .set-count-field { flex: 1 1 160px; align-items: center; width: auto; padding: 0; }
 .set-count-field :deep(input) { width: 8em; max-width: 100%; min-height: 40px; padding: 0 8px; border: 1px solid #9aafca; border-radius: 8px; text-align: center; }
+.issue-selection .assembly-raw { flex-basis: 210px; }
+.issue-section-head :deep(.van-field__value), .assembly-raw :deep(.van-field__value) { min-width: 0; }
+.issue-section-head .set-count-field :deep(input), .assembly-raw :deep(input) { min-width: 0; }
 .set-count-field :deep(input:focus) { border-color: var(--mobile-primary); }
 .field-error { color: var(--van-danger-color, #b42318); font-size: 14px; }
 .remark-card :deep(.van-cell) { padding: 0; background: transparent; color: var(--mobile-text); font-size: 16px; }

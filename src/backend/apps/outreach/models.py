@@ -58,12 +58,20 @@ class LeadStatus(models.TextChoices):
 
 class LetterStage(models.TextChoices):
     """线索公司的开发信进度（按这家公司的联系人、开发信、发信、回信算出来，不存库）。"""
+    QUEUED = "QUEUED", "排队中"
+    RESEARCHING = "RESEARCHING", "背调中"
     GENERATING = "GENERATING", "生成中"
     FAILED = "FAILED", "生成失败"
     GENERATED = "GENERATED", "已生成开发信"
     SENT = "SENT", "已发送开发信"
     REPLIED = "REPLIED", "已收到回复"
     NO_EMAIL = "NO_EMAIL", "没有邮箱"
+
+
+class GenerateStep(models.TextChoices):
+    """批量生成开发信时，正在做的那家做到哪一步。"""
+    RESEARCH = "RESEARCH", "背调中"
+    WRITE = "WRITE", "生成中"
 
 
 def source_pair_constraints(prefix: str):
@@ -113,6 +121,7 @@ class LeadCompany(ArchivableModel):
     verify_status = models.CharField(max_length=10, choices=VerifyStatus.choices, blank=True)
     verify_requested_at = models.DateTimeField(null=True, blank=True)
     verified_at = models.DateTimeField(null=True, blank=True)
+    online_research_at = models.DateTimeField(null=True, blank=True)  # 上次网上背调（亚马逊、差评、领英）的时间
     verify_error = models.CharField(max_length=300, blank=True)
     verify_result = models.JSONField(default=dict, blank=True)
     # 100 分评分（M7-T4）：有证据的维度得分之和、这些维度的满分之和；明细在 verify_result["score"]。
@@ -174,6 +183,8 @@ class LeadContact(ArchivableModel):
         "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
     )
     generate_error = models.CharField(max_length=300, blank=True)
+    generate_first = models.BooleanField(default=False)  # 单个点「生成开发信」的：排在批量前面
+    generate_step = models.CharField(max_length=10, choices=GenerateStep.choices, blank=True)
     is_decision_maker = models.BooleanField(default=False)
     language_code = models.CharField(max_length=20, blank=True)
     timezone_name = models.CharField(max_length=64, blank=True)
@@ -206,6 +217,7 @@ class EvidenceSource(models.TextChoices):
     WEBSITE = "WEBSITE", "官网"
     SEARCH_SNIPPET = "SEARCH_SNIPPET", "搜索摘要"
     XFINDLY = "XFINDLY", "XFindly"
+    ONLINE = "ONLINE", "网上背调"
     MANUAL = "MANUAL", "人工"
     LEGACY = "LEGACY", "旧系统"
 
@@ -600,6 +612,9 @@ class ContactLookup(TimeStampedModel):
     xfindly_account = models.ForeignKey(XfindlyAccount, null=True, blank=True, on_delete=models.SET_NULL, related_name="lookups")
     extra = models.JSONField(default=dict, blank=True)
     auto = models.BooleanField(default=False)
+    # 自动查遇到限流、连不上：放回去排着，retry_at 之后再查；retries 是已经放回去几次
+    retry_at = models.DateTimeField(null=True, blank=True)
+    retries = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         db_table = "outreach_contact_lookup"

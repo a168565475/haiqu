@@ -40,7 +40,6 @@ def production_return_limit(line, *, returned=None):
     if line.conversion_snapshot.get('kind') == 'PIPE':
         # 同部位可能分多单领料；加工登记能追到原单，报工、直发和入库还可能只归到部位。
         from apps.inventory.tube_processing_services import _usage
-        from apps.workshop_reporting.models import WorkReportLine
         metal_origins = MaterialIssueAuditEvent.objects.filter(action='CREATED', snapshot__plan_source__plan_category='METAL')
         source = getattr(line, 'processing_source', None)
         if source and source.status == 'CLOSED':
@@ -57,8 +56,9 @@ def production_return_limit(line, *, returned=None):
         use = _usage(product_id).get(str(component), {})
         output = sum(use.get(key, 0) for key in ('received', 'dispatched', 'reserved'))
         completed_total = sources.aggregate(total=Sum('completed_pieces', default=0))['total']
-        operations = WorkReportLine.objects.filter(report__product_line_id=product_id,
-            report__workshop_id=line.issue.workshop_id, scheme_line__bom_component_identity_snapshot=component,
+        from apps.workshop_reporting.task_wages import component_reports_for_return
+        operations = component_reports_for_return(product_id, component).filter(
+            report__workshop_id=line.issue.workshop_id,
             scheme_line__counting_mode='PIECE', unit_name_snapshot__in=['', '支'],
         ).values('work_item__operation_id', 'work_item__craft_id').annotate(total=Sum('quantity'))
         closed = with_returned_quantity(lines.filter(processing_source__status='CLOSED'))

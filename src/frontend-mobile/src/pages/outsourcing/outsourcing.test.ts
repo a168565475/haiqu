@@ -5,6 +5,7 @@ import OutsourcingPrintingPage from './printing.vue'
 import OutsourcingSewingPage from './sewing.vue'
 import { List as VanList } from 'vant'
 import OutsourcingDetailPage from './detail.vue'
+import OutsourcingProgressCard from '@/components/OutsourcingProgressCard.vue'
 
 const mocks = vi.hoisted(() => ({
   permission: vi.fn<(code: string) => boolean>(),
@@ -335,7 +336,22 @@ describe('丝印外发查看与登记拉货权限分离', () => {
     }))
   })
 
-  it('丝印合单按颜色显示待交数量，登记拉货直接打开还有货的颜色', async () => {
+  it('单色卡片按百分比填充胶囊，区分小数、缺失进度和无需外发', async () => {
+    const row = {...samplePrintingRow, plan_summary: {dispatch_progress: '0.3', receipt_progress: 125}}
+    const card = mount(OutsourcingProgressCard, {props: {row, sewing: false, canPickup: false}})
+    wrapper = card
+    const bars = card.findAll('[role="progressbar"]')
+    expect(bars.map(bar => bar.attributes('aria-label'))).toEqual(['外发进度', '入库进度'])
+    expect(bars.map(bar => bar.text())).toEqual(['0.3%', '100%'])
+    expect(bars.map(bar => (bar.element as HTMLElement).style.getPropertyValue('--progress'))).toEqual(['0.3%', '100%'])
+    await card.setProps({row: {...row, dispatch_required: false, plan_summary: {receipt_progress: ' '}}})
+    expect(card.findAll('dd').map(item => item.text())).toEqual(['无需外发', '—'])
+    expect(card.find('[role="progressbar"]').exists()).toBe(false)
+    await card.setProps({row: {...row, is_plan: false}})
+    expect(card.findAll('dd').map(item => item.text())).toEqual(['—', '—'])
+  })
+
+  it('丝印合单显示整单双进度，展开可看分色待交，登记拉货直接打开还有货的颜色', async () => {
     mocks.permission.mockReturnValue(true)
     const member = (id: string, color: string, pending: number) => ({
       id, product_name: '空心椅', product_color_display: color,
@@ -343,30 +359,32 @@ describe('丝印外发查看与登记拉货权限分离', () => {
       receivable_quantities: [{quantity: String(pending), unit: '片'}],
     })
     const group = {...samplePrintingRow, sewing_group_id: 'print-root', warehouseMode: true,
-      plan_summary: {quantity_totals: [{unit: '片', receivable_quantity: '12'}]},
+      plan_summary: {dispatch_progress: 100, receipt_progress: '60.36', quantity_totals: [{unit: '片', receivable_quantity: '12'}]},
       sewing_products: [member('order-print-1', '卡其', 0), member('print-blue', '湖蓝', 12)]}
     mocks.fetchOrders.mockResolvedValue({data: [group], meta:{page:1,total:1,total_pages:1}})
     const router = makeRouter()
     await router.push('/outsourcing/printing')
     wrapper = mount({template: '<router-view />'}, {global: {plugins: [router]}})
     await flushPromises()
-    const rows = wrapper.get('article').findAll('tbody tr')
-    expect(rows.map(row => row.findAll('th,td').map(cell => cell.text()))).toEqual([
-      ['卡其','15 片','0 片'], ['湖蓝','15 片','12 片'],
-    ])
+    const card = wrapper.get('article')
+    expect(card.findAll('[role="progressbar"]').map(bar => bar.text())).toEqual(['100%', '60.4%'])
+    expect(card.text()).toContain('卡其、湖蓝')
+    expect(card.text()).not.toContain('15 片')
+    expect(card.get('details').text()).toMatch(/卡其待交0 片.*湖蓝待交12 片/)
     await wrapper.findAll('button').find(button => button.text().includes('登记拉货'))!.trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query).toMatchObject({id: 'print-blue', pickup: '1'})
   })
 
-  it('分别显示两种颜色的计划、不同单位的裁片发出和回货，返回只替换变动行', async () => {
+  it('车缝合单保留分色计划，裁片和部位单位不同仍显示整单双进度，返回只更新变动行', async () => {
     mocks.permission.mockReturnValue(true)
     const makeRow = (id: string, number: string) => ({...samplePrintingRow,
       id, row_key: 'TUBE:' + id, order_number: number, warehouseMode: true})
     const top = makeRow('unchanged', '首批单')
     const unrelated = makeRow('other', '另一张单')
     const quantity = (value: number, unit: string) => ({quantity: String(value), unit})
-    const group = {...makeRow('representative', '合单'), sewing_group_id: 'root', sewing_products: [
+    const group = {...makeRow('representative', '合单'), sewing_group_id: 'root',
+      plan_summary: {dispatch_progress: 50, receipt_progress: 0}, sewing_products: [
       {id: 'red', product_name: '折叠椅', product_color_display: '红', planned_quantities: [quantity(10, '套')],
         dispatched_quantities: [quantity(8, '片'), quantity(3, '件')], returned_quantities: [quantity(4, '套')]},
       {id: 'blue', product_name: '折叠椅', product_color_display: '蓝', planned_quantities: [quantity(20, '套')],
@@ -375,7 +393,8 @@ describe('丝印外发查看与登记拉货权限分离', () => {
     let latest = false
     let removed = false
     mocks.fetchOrders.mockImplementation(({page}) => Promise.resolve({
-      data: page === 1 ? [top] : removed ? [unrelated] : [latest ? {...group, order_number: '更新后的合单'} : group,
+      data: page === 1 ? [top] : removed ? [unrelated] : [latest ? {...group, order_number: '更新后的合单',
+        plan_summary: {dispatch_progress: 75, receipt_progress: 25}} : group,
         latest ? {...unrelated, order_number: '原页其他行不应被覆盖'} : unrelated],
       meta: {page, total: 3, total_pages: 2},
     }))
@@ -387,10 +406,9 @@ describe('丝印外发查看与登记拉货权限分离', () => {
     wrapper.getComponent(VanList).vm.$emit('load')
     await flushPromises()
     const groupCard = wrapper.findAll('article').find(card => card.text().includes('合单'))!
-    expect(groupCard.findAll('tbody tr').map(item => item.findAll('th,td').map(cell => cell.text()))).toEqual([
-      ['红', '8 片 / 3 件', '4 套'],
-      ['蓝', '3 片', '0 套'],
-    ])
+    expect(groupCard.findAll('[role="progressbar"]').map(bar => bar.attributes('aria-valuenow'))).toEqual(['50', '0'])
+    expect(groupCard.text()).toContain('红、蓝')
+    expect(groupCard.text()).not.toMatch(/8 片|3 件|4 套|裁片已发|车缝已回/)
     expect(groupCard.get('details').text()).toMatch(/红计划10 套.*蓝计划20 套/)
     await groupCard.get('.receipts-link').trigger('click')
     await flushPromises()
@@ -404,6 +422,7 @@ describe('丝印外发查看与登记拉货权限分离', () => {
     expect(wrapper.text()).toContain('首批单')
     expect(wrapper.text()).toContain('另一张单')
     expect(wrapper.text()).toContain('更新后的合单')
+    expect(wrapper.findAll('[role="progressbar"]').map(bar => bar.text())).toEqual(['75%', '25%'])
     expect(wrapper.text()).not.toContain('原页其他行不应被覆盖')
     await router.push('/')
     removed = true

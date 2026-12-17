@@ -1,10 +1,13 @@
 """仓库工作台：交仓入库、采购收货、生产发料。只读取业务原单。"""
+from decimal import Decimal
+
 from django.contrib.postgres.aggregates import StringAgg
-from django.db.models import Count, Min, Prefetch
+from django.db.models import Count, Max, Min, Prefetch
 from django.db.models.functions import Coalesce, TruncDate
 from rest_framework.exceptions import NotFound, PermissionDenied
 
 from apps.access_control.module_policy import has_permission
+from apps.material_issues.scopes import TASK_ISSUE_NAMES
 from apps.material_issues.selectors import accessible_material_issues
 
 from .hardware_receipts import is_hardware_weight
@@ -12,7 +15,7 @@ from .internal_receipt_models import InternalSemiFinishedReceipt
 from .models import FinishedGoodsReceipt
 from .pipe_receipt_basis import is_root_receipt
 from .purchase_receipt_records import purchase_receipt_scope
-from .selectors import can_read_inventory_overview, scoped_inventory_records, scoped_finished_receipts
+from .selectors import can_read_inventory_overview, scoped_inventory_records, scoped_finished_receipts, with_receipt_batch_key
 from .warehouse_workbench_internal_purchase import RECEIVE, names, purchase_source, quantities, waiting_purchases
 
 
@@ -65,23 +68,43 @@ def receipt_row(r, kind):
                 date=r.board_date.isoformat() if r.board_date else None, status='待仓库确认' if r.status == 'PENDING' else '已入库')
 
 
+def batch_receipt_row(receipts, kind):
+    row = receipt_row(receipts[0], kind)
+    if len(receipts) > 1:
+        row['product'] = names(receipt_row(r, kind)['product'] for r in receipts)
+        row['number'] = names(r.receipt_number for r in receipts)
+    return row
+
+
 def receipt_page(request, status, offset, limit, period=None):
     counts, rows = {}, []
     for kind in _receipt_kinds(request):
         qs = receipt_queryset(request, kind, status)
         if period:
             qs = qs.filter(board_date__range=period)
-        counts[kind] = qs.count()
+        qs = with_receipt_batch_key(qs)
+        order = ('-group_date', '-batch_key') if period else ('group_date', 'batch_key')
+        groups = qs.order_by().values('batch_key').annotate(
+            group_date=Max('board_date') if period else Min('board_date')).order_by(*order)
+        counts[kind] = groups.count()
         if limit:
-            order = ('-board_date', '-id') if period else ('board_date', 'id')
-            rows.extend(receipt_row(r, kind) for r in qs.order_by(*order)[:offset + limit])
-    rows.sort(key=lambda row: (row['date'] or '9999', row['id'], row['kind']), reverse=bool(period))
+            members = {g['batch_key']: [] for g in groups[:offset + limit]}
+            for r in qs.filter(batch_key__in=members.keys()).order_by(
+                    '-board_date' if period else 'board_date', 'submitted_at', 'id'):
+                members[r.batch_key].append(r)
+            rows.extend(dict(batch_receipt_row(batch, kind), sort_key=key)
+                        for key, batch in members.items() if batch)
+    rows.sort(key=lambda row: (row['date'] or '9999', row.get('sort_key', row['id']), row['kind']), reverse=bool(period))
+    for row in rows:
+        row.pop('sort_key', None)
     return counts, rows[offset:offset + limit]
 
 
 def issue_queryset(request, status):
     qs = accessible_material_issues(request, ISSUE).filter(
-        pk__in=accessible_material_issues(request, REVIEW).order_by().values('pk'), status=status)
+        pk__in=accessible_material_issues(request, REVIEW).order_by().values('pk'), status=status,
+        assembly_root__isnull=True,
+    )
     if status == 'PENDING_REVIEW':
         return qs.filter(production_task_id__isnull=False).annotate(board_date=TruncDate('submitted_at'))
     return qs.annotate(board_date=TruncDate(Coalesce('issued_at', 'issue_at')))
@@ -101,9 +124,14 @@ def issue_group_page(qs, offset, limit):
 
 
 def issue_row(issue):
+    product = issue.product_line.product_name_snapshot if issue.product_line_id else ''
+    if issue.assembly_batch.get('kind') in TASK_ISSUE_NAMES:
+        product = TASK_ISSUE_NAMES[issue.assembly_batch['kind']]
+    elif issue.assembly_batch.get('products'):
+        product = '装配管材领料'
     return dict(id=str(issue.pk), kind='issue',
                 task_number=issue.production_task.task_number if issue.production_task_id else '',
-                product=issue.product_line.product_name_snapshot if issue.product_line_id else '',
+                product=product,
                 number=issue.issue_number, party=issue.workshop.name if issue.workshop_id else '',
                 date=issue.board_date.isoformat() if issue.board_date else None, status=issue.get_status_display())
 
@@ -154,9 +182,14 @@ def _receipt_lines(receipt, kind):
     if kind == 'finished':
         return [quantities(names([receipt.product_name_snapshot, receipt.specification_snapshot, receipt.actual_color]),
                            receipt.unit.unit_name, receipt.received_quantity, receipt.received_quantity if confirmed else 0)]
-    return [quantities(line.attribute_snapshot.get('part_name') or line.bom_line.part_name,
-                       line.unit.unit_name, line.quantity, line.quantity if confirmed else 0)
-            for line in receipt.lines.select_related('unit', 'bom_line').order_by('created_at', 'id')]
+    from .task_tube_receipts import merge_receipt_rows
+    rows = merge_receipt_rows([
+        dict(id=line.pk, receipt_group_id=line.input_snapshot.get('group_id'),
+             name=line.attribute_snapshot.get('part_name') or line.bom_line.part_name,
+             unit=line.unit.unit_name, quantity=line.quantity)
+        for line in receipt.lines.select_related('unit', 'bom_line').order_by('created_at', 'id')])
+    return [quantities(row['name'], row['unit'], Decimal(row['quantity']), Decimal(row['quantity']) if confirmed else 0)
+            for row in rows]
 
 
 def _purchase_receipts(request):
@@ -207,7 +240,18 @@ def detail(request, key, kind, id):
                 break
         if not receipt:
             raise NotFound('未找到可查看的车间入库单。')
-        row, lines = receipt_row(receipt, kind), _receipt_lines(receipt, kind)
+        qs = with_receipt_batch_key(receipt_queryset(request, kind, status))
+        members = list(qs.filter(batch_key__in=qs.filter(pk=id).order_by().values('batch_key'))
+                       .order_by('submitted_at', 'id'))
+        if not members:
+            raise NotFound('该批次已变化，请刷新后查看。')
+        row, lines = batch_receipt_row(members, kind), []
+        for member in members:
+            part = _receipt_lines(member, kind)
+            if kind == 'semi' and len(members) > 1:
+                for line in part:
+                    line['name'] = names([member.source_snapshot.get('product_color'), line['name']])
+            lines.extend(part)
     elif key == 'issue' and kind == 'issue':
         for status in ('PENDING_REVIEW', 'ISSUED'):
             issue = issue_queryset(request, status).filter(pk=id).select_related('production_task', 'product_line', 'workshop').first()
@@ -216,9 +260,25 @@ def detail(request, key, kind, id):
         if not issue:
             raise NotFound('未找到可查看的领料单。')
         row = issue_row(issue)
-        lines = [quantities(names([l.material_name_snapshot, l.specification_snapshot, l.color_snapshot]), l.unit_snapshot,
-                            l.requested_quantity, l.issued_quantity if status == 'ISSUED' else 0)
-                 for l in issue.lines.order_by('line_number')]
+        if issue.assembly_batch:
+            from apps.material_issues.api.serializers import MaterialIssueReadSerializer
+            data = MaterialIssueReadSerializer(issue).data
+            if issue.assembly_batch.get('kind') == 'TASK_METAL':
+                lines = [quantities(names([line['material_name'], line['specification'], line['color']]), '根',
+                                    Decimal(line['bar_count']), Decimal(line['bar_count']) if status == 'ISSUED' else 0)
+                         for line in data['lines']]
+            elif issue.assembly_batch.get('kind') in TASK_ISSUE_NAMES:
+                lines = [quantities(names([line['material_name'], line['specification'], line['color']]), line['unit'],
+                                    Decimal(line['requested_quantity']), Decimal(line['issued_quantity']) if status == 'ISSUED' else 0)
+                         for line in data['lines']]
+            else:
+                lines = [quantities(names([line['name'], line['specification'], line['color']]), '支',
+                                    line['requested_quantity'], line['issued_quantity'])
+                         for line in data['assembly_tubes']]
+        else:
+            lines = [quantities(names([l.material_name_snapshot, l.specification_snapshot, l.color_snapshot]), l.unit_snapshot,
+                                l.requested_quantity, l.issued_quantity if status == 'ISSUED' else 0)
+                     for l in issue.lines.order_by('line_number')]
     else:
         raise NotFound('未找到对应类型的仓库单据。')
     return dict(row=row, lines=lines, movements=[], related=None)

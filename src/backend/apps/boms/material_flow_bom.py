@@ -58,8 +58,7 @@ def inherit_cutting_fabric_attributes(line):
     if is_cut_piece(line) and source is not None and not inherited.get("color"):
         inherited["color"] = str((source.raw_values or {}).get("accessory_color") or "").strip()
     line.material = inherited.get("material", "")
-    if source is not None and not is_cut_piece(line):
-        line.specification = source.specification
+    # 裁剪行只继承原布材质、颜色和门幅；规格是裁片自身尺寸，确认时由 validate_cutting_specification 要求填写，不能被原布规格覆盖。
     line.raw_values["cutting_color"] = inherited.get("color", "")
     line.raw_values["fabric_width"] = inherited.get("width", "")
     from .component_catalog import is_component_catalog_reference

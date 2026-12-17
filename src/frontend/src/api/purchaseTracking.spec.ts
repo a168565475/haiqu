@@ -16,7 +16,7 @@ describe('采购跟踪只读接口', () => {
     const query = { page: 2, page_size: 20, include_history: true, row_key: 'coverage:product:bom-line', production_task_id: 'task-1' }
     const signal = new AbortController().signal
     expect(await fetchRows(query, signal)).toEqual(body)
-    expect(apiClient.get).toHaveBeenCalledWith(`/api/v1/purchase-tracking/${resource}/`, { params: query, signal })
+    expect(apiClient.get).toHaveBeenCalledWith(`/api/v1/purchase-tracking/${resource}/`, { params: { ...query, by_task: true }, signal })
   })
 
   it('选项使用专门的可见需求接口，失败原样传给页面', async () => {

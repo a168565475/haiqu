@@ -51,7 +51,8 @@ class PackagingReceivingFlowTests(ScopedActorMixin, APITestCase):
              "unit_price": "2", "supplier_id": str(self.supplier.pk), "delivery_date": delivery}
             for row, quantity in zip(groups, ["500", "800"])
         ]}
-        result = self.client.post(PACKAGING + "confirm-page/", {**fields, "batch": batch}, format="json",
+        # 仅确认、不发布，专门验证包材在 SUBMITTED 阶段也能按任务收货。
+        result = self.client.post(PACKAGING + "confirm-page/", {**fields, "batch": batch, "publish_sheets": False}, format="json",
                                   HTTP_IF_MATCH=current["ETag"])
         self.assertEqual(result.status_code, 200, result.data)
         self.first, self.second = PurchaseOrder.objects.order_by("production_task_number_snapshot")
@@ -66,7 +67,7 @@ class PackagingReceivingFlowTests(ScopedActorMixin, APITestCase):
         grant = self.grant("inventory.receive_material", "MATERIAL")
         material_scope = MaterialSectionGrant.objects.create(grant=grant, sections=["HARDWARE"])
         first_line, second_line = self.first.lines.get(), self.second.lines.get()
-        body = {"material_section": "D", "client_request_id": str(uuid4()), "items": [{
+        body = {"material_section": "PACKAGING", "client_request_id": str(uuid4()), "items": [{
             "purchase_order_line_id": str(first_line.pk), "zone_id": str(self.zone.pk),
             "received_quantity": "100", "expected_remaining_quantity": "500",
         }]}
@@ -76,8 +77,10 @@ class PackagingReceivingFlowTests(ScopedActorMixin, APITestCase):
         material_scope.sections = ["PACKAGING"]
         material_scope.save(update_fields=["sections"])
         rows = self.section_rows()
-        self.assertEqual(rows[str(self.first.pk)]["receiving_sections"], [{"id": "D", "name": "包材"}])
-        self.assertEqual(rows[str(self.first.pk)]["workflow_status"], "PENDING_RECEIPT")
+        self.assertEqual(set(rows), {str(self.first.production_task_id), str(self.second.production_task_id)})
+        self.assertTrue(all(row["task_receipts"] for row in rows.values()))
+        self.assertEqual(rows[str(self.first.production_task_id)]["receiving_sections"], [{"id": "PACKAGING", "name": "包材"}])
+        self.assertEqual(rows[str(self.first.production_task_id)]["workflow_status"], "PENDING_RECEIPT")
         self.assertEqual(self.first.status, "SUBMITTED")
         eligible = self.client.get(INVENTORY + "eligible-lines/", {"purchase_order_id": self.first.pk, "material_section": "D"})
         self.assertEqual(eligible.status_code, 200, eligible.data)
@@ -85,8 +88,8 @@ class PackagingReceivingFlowTests(ScopedActorMixin, APITestCase):
         received = self.client.post(INVENTORY + "receivings/", body, format="json")
         self.assertEqual(received.status_code, 201, received.data)
         inbound = MaterialInbound.objects.get(pk=received.data["data"]["id"])
-        self.assertEqual(inbound.material_section, "D")
-        self.assertEqual(received.data["data"]["material_section"], "D")
+        self.assertEqual(inbound.material_section, "K")
+        self.assertEqual(received.data["data"]["material_section"], "PACKAGING")
         self.assertEqual(inbound.purchase_order_id, self.first.pk)
         replay = self.client.post(INVENTORY + "receivings/", body, format="json")
         self.assertEqual(replay.status_code, 201, replay.data)
@@ -108,9 +111,9 @@ class PackagingReceivingFlowTests(ScopedActorMixin, APITestCase):
         pending = self.client.get(INVENTORY + "purchase-receipt-records/", {"quality": "PENDING", "q": inbound.inbound_number})
         self.assertEqual(pending.data["total"], 1)
         rows = self.section_rows()
-        self.assertEqual(rows[str(self.first.pk)]["pending_quality_count"], 1)
-        self.assertEqual(rows[str(self.second.pk)]["pending_quality_count"], 0)
-        self.assertEqual(rows[str(self.second.pk)]["received_quantity"], "0.0000")
+        self.assertEqual(rows[str(self.first.production_task_id)]["pending_quality_count"], 1)
+        self.assertEqual(rows[str(self.second.production_task_id)]["pending_quality_count"], 0)
+        self.assertEqual(rows[str(self.second.production_task_id)]["received_quantity"], "0.0000")
 
         quality = get_user_model().objects.create_user("packaging-quality")
         self.scope_user = quality

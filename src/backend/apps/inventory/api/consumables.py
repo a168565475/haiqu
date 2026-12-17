@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from apps.access_control.module_operations import ACTION_OVERRIDES
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 
-from ..consumable_selectors import consumable_stock
+from ..consumable_selectors import consumable_stock, consumable_supplier_names
 from ..consumable_services import issue_consumable, receive_consumable
 from ..models import Consumable, ConsumableMovement
 
@@ -46,7 +46,9 @@ class ConsumableInboundSerializer(ConsumableQuantitySerializer):
     specification = serializers.CharField(max_length=200)
     unit = serializers.CharField(max_length=30)
     supplier_name = serializers.CharField(max_length=255)
-    unit_price = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0"))
+    unit_price = serializers.DecimalField(
+        max_digits=18, decimal_places=4, min_value=Decimal("0"), required=False, allow_null=True,
+    )
 
 
 class ConsumableOutboundSerializer(ConsumableQuantitySerializer):
@@ -56,6 +58,7 @@ class ConsumableOutboundSerializer(ConsumableQuantitySerializer):
 
 class ConsumableOptionsResponse(serializers.Serializer):
     data = ConsumableOptionSerializer(many=True)
+    supplier_names = serializers.ListField(child=serializers.CharField())
 
 
 class ConsumableMovementResponse(serializers.Serializer):
@@ -99,7 +102,10 @@ class ConsumableViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     @extend_schema(responses=ConsumableOptionsResponse, filters=False)
     @action(detail=False)
     def options(self, request):
-        return Response({"data": ConsumableOptionSerializer(self.get_queryset(), many=True).data})
+        return Response({
+            "data": ConsumableOptionSerializer(self.get_queryset(), many=True).data,
+            "supplier_names": list(consumable_supplier_names()),
+        })
 
     @extend_schema(responses=ConsumableMovementPage, parameters=PAGE_PARAMETERS, filters=False)
     @action(detail=True)

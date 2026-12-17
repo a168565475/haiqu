@@ -21,6 +21,7 @@ const permissionMenus: Record<string, string> = {
   // 领料资源同时包含金工流转权限，只有以下领料操作归仓库；后端模块名保持不变。
   'material_issues.add_materialissue': 'warehouse-management',
   'material_issues.change_materialissue': 'warehouse-management',
+  'material_issues.direct_materialissue': 'warehouse-management',
   'material_issues.review_materialissue': 'warehouse-management',
   'material_issues.submit_materialissue': 'warehouse-management',
   'material_issues.view_materialissue': 'warehouse-management',

@@ -55,13 +55,12 @@ from apps.reference_data.pinyin_search import build_pinyin_search
 from ..pipe_receipts import estimated_receipt_roots
 from ..pipe_receipt_basis import root_receipt_line_ids
 from ..purchase_receiving_sections import (
-    SECTION_BY_CATEGORY, assigned_receiving_sections, open_receiving_orders, receiving_categories,
+    assigned_receiving_sections, open_receiving_orders, receiving_categories,
     receiving_lines_in_scope, with_receiving_section,
 )
 
 from ..models import (
     FinishedGoodsReceipt,
-    FinishedGoodsReceiptStatus,
     FinishedGoodsOutbound,
     MaterialInbound,
     MaterialInboundLine,
@@ -72,6 +71,7 @@ from ..models import (
     MaterialStockQuality,
     PublicStockBalance,
     PURCHASE_INBOUND_SECTION_NAMES,
+    PURCHASE_RECEIVING_SECTION_NAMES,
     RecordStatus,
     Warehouse,
     WarehouseLocation,
@@ -84,6 +84,8 @@ from ..selectors import (
     eligible_material_lines,
     eligible_material_purchase_orders,
     finished_goods_inventory_rows,
+    finished_goods_stock,
+    finished_task_stock_page,
     finished_goods_outbounds,
     locations_with_usage,
     material_inbounds,
@@ -91,6 +93,7 @@ from ..selectors import (
     material_receipt_progress,
     material_inventory_rows,
     material_received_totals,
+    recorded_material_totals,
     material_receiving_warehouse_suggestions,
     procurement_inbound_product_summaries,
     procurement_inbound_supplier_summaries,
@@ -121,14 +124,18 @@ from .serializers import (
     FinishedGoodsOutboundResponseSerializer,
     FinishedGoodsOutboundListResponseSerializer,
     FinishedGoodsReceiptSerializer,
-    FinishedGoodsInventoryScopeSerializer,
+    FinishedGoodsInventoryQuery, FinishedStockBatchQuery,
     MaterialInboundInputSerializer,
+    DirectTaskSearchSerializer, DirectReceivingQuerySerializer, DirectReceivingInputSerializer,
+    DirectReceivingDetailsResponseSerializer, DirectReceivingTasksResponseSerializer,
     MaterialInventorySectionQuerySerializer,
     SampleMaterialInboundInputSerializer,
     SampleMaterialInboundResponseSerializer,
     ManualMaterialInboundInputSerializer,
     MaterialQualityConfirmationInputSerializer,
     MaterialInboundSerializer,
+    InboundTaskDetailResponseSerializer,
+    InboundTaskQuerySerializer,
     ProcurementInboundOrderListResponseSerializer,
     ReceivingSectionQuerySerializer,
     WarehouseLocationSerializer,
@@ -315,32 +322,24 @@ class FinishedGoodsInventoryViewSet(viewsets.ViewSet):
             }
         return super().get_permissions()
 
-    @extend_schema(parameters=[FinishedGoodsInventoryScopeSerializer])
+    @extend_schema(parameters=[FinishedGoodsInventoryQuery],
+                   responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT})
     def list(self, request):
         permission = 'inventory.view_finishedgoodsreceipt'
         if receipt_record_workshops(request, permission) is not None:
             require_inventory_overview(request, permission)
-        scope = FinishedGoodsInventoryScopeSerializer(data=request.query_params)
+        scope = FinishedGoodsInventoryQuery(data=request.query_params)
         scope.is_valid(raise_exception=True)
-        warehouse_id = request.query_params.get("warehouse_id", "").strip()
-        zone_id = request.query_params.get("zone_id", "").strip()
-        if warehouse_id:
-            warehouse_id = str(uuid_value(warehouse_id, "warehouse_id"))
-        if zone_id:
-            zone_id = str(uuid_value(zone_id, "zone_id"))
-        production_task_id = scope.validated_data.get("production_task_id")
-        rows = finished_goods_inventory_rows(
-            request=request,
-            keyword=request.query_params.get("q", "").strip(),
-            warehouse_id=warehouse_id,
-            zone_id=zone_id,
-            category=request.query_params.get("category", "").strip(),
-            production_task_id=str(production_task_id) if production_task_id else "",
-            exclude_sample=scope.validated_data["exclude_sample"],
-        )
-        page = positive_int(request.query_params.get("page"), "page", 1)
-        page_size = min(positive_int(request.query_params.get("page_size"), "page_size", 20), 100)
+        data = scope.validated_data
+        filters = dict(request=request, keyword=data.get('q', ''), warehouse_id=data.get('warehouse_id'),
+                       zone_id=data.get('zone_id'), category=data.get('category'),
+                       production_task_id=data.get('production_task_id'), exclude_sample=data['exclude_sample'])
+        page, page_size = data['page'], min(data['page_size'], 100)
         start = (page - 1) * page_size
+        if data['page_by'] == 'task':
+            count, results = finished_task_stock_page(**filters, offset=start, limit=page_size)
+            return Response({"count": count, "next": None, "previous": None, "results": results})
+        rows = finished_goods_inventory_rows(**filters)
         normalized = [self._inventory_payload(item) for item in rows[start:start + page_size]]
         return Response({"count": rows.count(), "next": None, "previous": None, "results": normalized})
 
@@ -430,24 +429,37 @@ class FinishedGoodsInventoryViewSet(viewsets.ViewSet):
                 .order_by("employee_code", "id").values("id", "employee_code", "display_name")),
         }})
 
+    @extend_schema(parameters=[FinishedStockBatchQuery],
+                   responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT})
     @action(detail=False, methods=["get"])
     def receipts(self, request):
-        queryset = scoped_finished_receipts(receipt_batches(), request)
-        receipt_ids = request.query_params.get("receipt_ids", "").strip()
-        if receipt_ids:
-            queryset = queryset.filter(pk__in=[uuid_value(item, "receipt_ids") for item in receipt_ids.split(",") if item])
-        return Response({"data": FinishedGoodsReceiptSerializer(queryset[:1000], many=True).data})
+        return self._stock_batches(request, outbound=False)
 
+    @extend_schema(parameters=[FinishedStockBatchQuery],
+                   responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT})
     @action(detail=False, methods=["get"], url_path="outbound-batches")
     def outbound_batches(self, request):
-        receipt_ids = [item for item in request.query_params.get("receipt_ids", "").split(",") if item]
-        if not receipt_ids:
-            raise ValidationError({"receipt_ids": "请至少选择一条库存。"})
-        queryset = scoped_finished_receipts(receipt_batches(FinishedGoodsReceipt.objects.filter(
-            pk__in=[uuid_value(item, "receipt_ids") for item in receipt_ids],
-            status=FinishedGoodsReceiptStatus.CONFIRMED,
-            remaining_quantity__gt=0,
-        )), request, 'inventory.add_finishedgoodsoutbound')
+        return self._stock_batches(request, outbound=True)
+
+    def _stock_batches(self, request, *, outbound):
+        params = FinishedStockBatchQuery(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        filters = dict(params.validated_data)
+        ids = [uuid_value(item, 'receipt_ids') for item in filters.pop('receipt_ids', '').split(',') if item]
+        permission = self.action_permission_map['outbound_batches' if outbound else 'receipts.GET']
+        if 'production_task_id' in filters:
+            rows = finished_goods_stock(request=request, permission=permission, exclude_sample=True, **filters)
+            queryset = receipt_batches(rows).order_by('production_task_product__line_number', 'actual_color',
+                'location__zone__warehouse_id', 'location__zone_id', 'location__location_number', 'received_at', 'pk')
+        elif outbound:
+            if not ids:
+                raise ValidationError({"receipt_ids": "请至少选择一条库存。"})
+            queryset = receipt_batches(finished_goods_stock(request=request, permission=permission).filter(pk__in=ids))
+        else:
+            queryset = scoped_finished_receipts(receipt_batches(), request)
+            if ids:
+                queryset = queryset.filter(pk__in=ids)
+            queryset = queryset[:1000]
         return Response({"data": FinishedGoodsReceiptSerializer(queryset, many=True).data})
 
     @extend_schema(methods=["GET"], operation_id="finished_goods_outbounds_list",
@@ -457,7 +469,8 @@ class FinishedGoodsInventoryViewSet(viewsets.ViewSet):
                     OpenApiParameter("page", int), OpenApiParameter("page_size", int)],
         responses=FinishedGoodsOutboundListResponseSerializer)
     @extend_schema(methods=["POST"], operation_id="finished_goods_outbounds_create",
-        request=FinishedGoodsOutboundInputSerializer, responses={201: FinishedGoodsOutboundResponseSerializer})
+        request=FinishedGoodsOutboundInputSerializer, responses={201: FinishedGoodsOutboundResponseSerializer,
+            400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT})
     @action(detail=False, methods=["get", "post"])
     def outbounds(self, request):
         if request.method == "GET":
@@ -562,9 +575,13 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         "options": "inventory.view_materialinbound",
         "eligible_purchase_orders": "inventory.receive_material",
         "procurement_inbound_orders": ("inventory.receive_material", "inventory.quality_confirm_material"),
+        "inbound_task_detail": ("inventory.receive_material", "inventory.quality_confirm_material"),
         "purchase_receipt_records": RECEIPT_PERMISSIONS,
         "purchase_receipt_record": RECEIPT_PERMISSIONS,
         "eligible_lines": "inventory.receive_material",
+        "direct_tasks": "inventory.receive_material",
+        "direct_lines": "inventory.receive_material",
+        "direct_receivings": "inventory.receive_material",
         "print_file": "inventory.receive_material",
         "manual_material_options": "inventory.receive_material",
         "manual_receipts": "inventory.receive_material",
@@ -1080,17 +1097,26 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
             })
         return Response({"data": data})
 
-    @extend_schema(responses=ProcurementInboundOrderListResponseSerializer)
+    @extend_schema(parameters=[OpenApiParameter("q", str)], responses=ProcurementInboundOrderListResponseSerializer)
     @action(detail=False, methods=["get"], url_path="procurement-inbound-orders")
     def procurement_inbound_orders(self, request):
+        from ..inbound_tasks import inbound_task_rows
+
+        task_ids = self._accessible_task_ids(request)
         sections = assigned_receiving_sections(request)
+        keyword = request.query_params.get("q", "").strip()
+        task_rows = inbound_task_rows(task_ids, sections, keyword)
         lines_in_scope = with_receiving_section(receiving_lines_in_scope(PurchaseOrderLine.objects.all(), sections))
+        visible_receipts = receiving_lines_in_scope(
+            MaterialInboundLine.objects.all(), sections, order_field="inbound__purchase_order",
+        )
         queryset = (
             PurchaseOrder.objects.filter(
-                purchase_order_access(self._accessible_task_ids(request), request),
+                purchase_order_access(task_ids, request),
                 open_receiving_orders() | Q(status=PurchaseOrderStatus.COMPLETED),
                 archived_at__isnull=True,
             )
+            .exclude(source_type="PRODUCTION", production_task_id__in=[row["id"] for row in task_rows])
             .annotate(production_task_number=Coalesce(
                 NullIf('production_task_number_snapshot', Value('')), 'production_task__task_number', Value(''),
                 output_field=CharField(),
@@ -1100,7 +1126,6 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         )
         if sections is not None:
             queryset = queryset.filter(Exists(lines_in_scope.filter(purchase_order_id=OuterRef("pk"))))
-        keyword = request.query_params.get("q", "").strip()
         if keyword:
             queryset = queryset.filter(
                 Q(order_number__icontains=keyword)
@@ -1108,16 +1133,17 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
                 | Q(sample_number_snapshot__icontains=keyword)
                 | Q(sales_order_number_snapshot__icontains=keyword)
                 | Q(Exists(lines_in_scope.filter(purchase_order_id=OuterRef("pk"), supplier_name_snapshot__icontains=keyword)))
+                | Q(Exists(visible_receipts.filter(inbound__purchase_order_id=OuterRef("pk"),
+                                                   inbound__inbound_number__icontains=keyword)))
             ).distinct()
         orders = list(queryset[:500])
         order_ids = [order.pk for order in orders]
         product_summaries = procurement_inbound_product_summaries(orders)
         purchase_lines = [line for order in orders for line in order.lines.all()]
-        received_totals = material_received_totals([line.pk for line in purchase_lines])
+        line_ids = [line.pk for line in purchase_lines]
+        received_totals = recorded_material_totals(line_ids)
         root_ids = root_receipt_line_ids(purchase_lines)
-        receipt_lines = receiving_lines_in_scope(
-            MaterialInboundLine.objects.all(), sections, order_field="inbound__purchase_order",
-        ) if sections is not None else None
+        receipt_lines = visible_receipts if sections is not None else None
         batch_totals = material_inbound_order_totals(order_ids, receipt_lines=receipt_lines)
         receipt_progress_by_order = material_receipt_progress(purchase_lines, root_ids=root_ids)
         return_statuses_by_order = {order_id: set() for order_id in order_ids}
@@ -1178,7 +1204,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
                 has_open_return=order.pk in orders_with_open_scoped_returns,
             )
             supplier_names = list(dict.fromkeys(line.supplier_name_snapshot for line in lines if line.supplier_name_snapshot))
-            remaining_sections = {SECTION_BY_CATEGORY.get(line.receiving_section) for line in remaining_lines}
+            remaining_sections = {line.receiving_section for line in remaining_lines}
             data.append({
                 "id": order.pk,
                 "order_number": order.order_number,
@@ -1193,7 +1219,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
                 "supplier_names": supplier_names,
                 "line_count": len(lines),
                 "remaining_line_count": len(remaining_lines),
-                "receiving_sections": [{"id": key, "name": name} for key, name in PURCHASE_INBOUND_SECTION_NAMES.items()
+                "receiving_sections": [{"id": key, "name": name} for key, name in PURCHASE_RECEIVING_SECTION_NAMES.items()
                     if order.source_type == "PRODUCTION" and key in remaining_sections],
                 "pending_quality_count": pending_count,
                 "confirmed_batch_count": confirmed_count,
@@ -1210,7 +1236,24 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
                 "workflow_status_display": workflow_status_display,
                 "updated_at": order.updated_at,
             })
+        if task_rows:
+            data = sorted([*task_rows, *data], key=lambda row: row["updated_at"], reverse=True)[:500]
         return Response({"data": data})
+
+    @extend_schema(parameters=[InboundTaskQuerySerializer],
+                   responses={200: InboundTaskDetailResponseSerializer, 400: OpenApiTypes.OBJECT,
+                              403: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT})
+    @action(detail=False, methods=["get"], url_path="inbound-task-detail")
+    def inbound_task_detail(self, request):
+        from ..inbound_tasks import inbound_task_rows
+
+        query = InboundTaskQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        task_ids = self._accessible_task_ids(request).filter(pk=query.validated_data["production_task_id"])
+        rows = inbound_task_rows(task_ids, assigned_receiving_sections(request), detail=True)
+        if not rows:
+            raise NotFound("未找到有权查看的任务入库记录。")
+        return Response({"data": rows[0]})
 
     @action(detail=False, methods=["get"], url_path="manual-material-options")
     def manual_material_options(self, request):
@@ -1287,6 +1330,41 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         if item is None:
             raise NotFound("收货明细附件不存在或无权访问。")
         return print_file_response(item)
+
+    @extend_schema(parameters=[DirectTaskSearchSerializer],
+                   responses={200: DirectReceivingTasksResponseSerializer, 400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT})
+    @action(detail=False, methods=["get"], url_path="direct-tasks")
+    def direct_tasks(self, request):
+        from ..direct_receiving import receiving_tasks
+        query = DirectTaskSearchSerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        return Response({"data": receiving_tasks(request, **query.validated_data)})
+
+    @extend_schema(parameters=[DirectReceivingQuerySerializer,
+                               OpenApiParameter("ETag", str, OpenApiParameter.HEADER, response=[200])],
+                   responses={200: DirectReceivingDetailsResponseSerializer, 400: OpenApiTypes.OBJECT,
+                              403: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT})
+    @action(detail=False, methods=["get"], url_path="direct-lines")
+    def direct_lines(self, request):
+        from ..direct_receiving import receiving_details
+        query = DirectReceivingQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        data, etag = receiving_details(request, **query.validated_data)
+        return Response({"data": data}, headers={"ETag": etag})
+
+    @extend_schema(request=DirectReceivingInputSerializer,
+                   parameters=[OpenApiParameter("If-Match", str, OpenApiParameter.HEADER, required=True)],
+                   responses={200: SampleMaterialInboundResponseSerializer, 201: SampleMaterialInboundResponseSerializer,
+                              400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT,
+                              409: OpenApiTypes.OBJECT, 412: OpenApiTypes.OBJECT, 428: OpenApiTypes.OBJECT})
+    @action(detail=False, methods=["post"], url_path="direct-receivings")
+    def direct_receivings(self, request):
+        from ..direct_receiving import receive_directly
+        serializer = DirectReceivingInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        inbound, created = receive_directly(request, **serializer.validated_data)
+        receipt = material_inbounds(MaterialInbound.objects.filter(pk=inbound.pk)).get()
+        return Response({"data": MaterialInboundSerializer(receipt).data}, status=201 if created else 200)
 
     @extend_schema(parameters=[ReceivingSectionQuerySerializer])
     @action(detail=False, methods=["get"], url_path="eligible-lines")

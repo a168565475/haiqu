@@ -7,7 +7,7 @@ from apps.workshop_config.models import PlanCategory
 
 from ..models import WageSchemeAction, WageSchemeLineStatus, WageSchemeStatus, WorkCountingMode
 from ..selectors import wage_line_cutting_components
-from ..services import wage_scheme_line_display_labels
+from ..services import add_cutting_summary, resolve_cutting_names, wage_scheme_line_display_labels
 
 
 class MobileWageTargetQuerySerializer(serializers.Serializer):
@@ -54,6 +54,8 @@ class WageSchemeLineWriteSerializer(serializers.Serializer):
 
 
 class WageSchemeWriteSerializer(serializers.Serializer):
+    task_scope = serializers.BooleanField(required=False)
+    task_member_ids = serializers.ListField(child=serializers.UUIDField(), required=False, allow_empty=False)
     product_line_id = serializers.UUIDField(required=False)
     workshop_id = serializers.UUIDField(required=False)
     schedule_product_id = serializers.UUIDField(required=False, allow_null=True)
@@ -189,6 +191,8 @@ def wage_scheme_data(scheme, *, detail=True, line_metrics=None, include_display_
     if detail:
         scheme_lines = list(scheme.lines.all())
         cutting_components = wage_line_cutting_components(scheme_lines)
+        if cutting_components and include_display_labels:
+            resolve_cutting_names(scheme, cutting_components)
         display_labels = wage_scheme_line_display_labels(scheme, scheme_lines) if include_display_labels else {}
         lines = [
             {
@@ -214,6 +218,13 @@ def wage_scheme_data(scheme, *, detail=True, line_metrics=None, include_display_
                 "counting_mode": line.counting_mode,
                 "counting_mode_display": line.get_counting_mode_display(),
                 "order_quantity": line.order_quantity_snapshot,
+                "source_products": [{
+                    "color": scheme.product_line.color_name_snapshot or scheme.product_line.customer_color_snapshot or scheme.product_line.color_code_snapshot,
+                    "material": scheme.product_line.material_snapshot,
+                    "quantity": line.order_quantity_snapshot,
+                    "unit": (scheme.schedule_product.unit_name_snapshot if scheme.schedule_product_id
+                             else scheme.product_line.unit.unit_name if scheme.product_line.unit_id else ""),
+                }],
                 "required_quantity": (
                     str(line.required_quantity_snapshot)
                     if line.required_quantity_snapshot is not None else None
@@ -229,6 +240,10 @@ def wage_scheme_data(scheme, *, detail=True, line_metrics=None, include_display_
             }
             for line in scheme_lines
         ]
+        if cutting_components and not scheme.task_group_id:
+            for row in lines:
+                if row["cutting_components"]:
+                    add_cutting_summary(row, [(row["source_products"][0]["color"], row["cutting_components"])])
         events = [
             {
                 "id": str(event.pk), "action": event.action,
@@ -353,7 +368,7 @@ def work_report_data(report, *, detail=True, line_metrics=None, cutting_lengths=
         "product": {
             "name": report.product_name_snapshot,
             "number": report.product_number_snapshot,
-            "code": report.product_line.product_code_snapshot,
+            "code": "" if report.scheme.task_group_id else report.product_line.product_code_snapshot,
         },
         "product_line_id": str(report.product_line_id), "schedule_product_id": str(report.schedule_product_id),
         "workshop": {"id": str(report.workshop_id), "name": report.workshop.name},

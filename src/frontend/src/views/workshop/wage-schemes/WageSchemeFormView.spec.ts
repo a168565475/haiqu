@@ -15,9 +15,10 @@ const api = vi.hoisted(() => ({
   update: vi.fn(),
 }))
 const router = vi.hoisted(() => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }))
+const route = vi.hoisted(() => ({ params: {} as Record<string, string>, query: {} as Record<string, string> }))
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: {}, query: {} }),
+  useRoute: () => route,
   useRouter: () => router,
 }))
 vi.mock('@/api/workshopReporting', () => ({
@@ -39,6 +40,7 @@ function reportingContext(productIds: string[]) {
   const scheduleProducts = productIds.map(id => ({
     id,
     task_number: `TASK-${id}`,
+    production_task_id: `task-${id}`,
     order_number: `ORDER-${id}`,
     product_name: `产品-${id}`,
     product_number: id,
@@ -204,6 +206,8 @@ function inputByTestId(wrapper: ReturnType<typeof mount>, testId: string) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  route.params = {}
+  route.query = {}
   api.context.mockResolvedValue(reportingContext(['product-a', 'product-b']))
 })
 
@@ -389,7 +393,7 @@ describe('工价方案产品上下文切换', () => {
     await flushPromises()
 
     expect(api.context).toHaveBeenNthCalledWith(1, undefined)
-    expect(api.context).toHaveBeenNthCalledWith(2, 'product-a')
+    expect(api.context).toHaveBeenNthCalledWith(2, 'product-a', 'wage_scheme', { craft_id: undefined, group_id: undefined })
     const orderInput = wrapper.findAllComponents({ name: 'ElInput' })[0]!
     expect(orderInput.props('readonly')).toBe(true)
     expect(orderInput.props('modelValue')).toBe('ORDER-product-a')
@@ -414,8 +418,8 @@ describe('工价方案产品上下文切换', () => {
     await flushPromises()
 
     const productIds = wrapper.findAllComponents({ name: 'ElOption' }).map(option => option.props('value'))
-    expect(api.context).toHaveBeenCalledWith('product-a')
-    expect(api.context).toHaveBeenCalledWith('product-b')
+    expect(api.context).toHaveBeenCalledWith('product-a', 'wage_scheme', { craft_id: undefined, group_id: undefined })
+    expect(api.context).toHaveBeenCalledWith('product-b', 'wage_scheme', { craft_id: undefined, group_id: undefined })
     expect(productIds).toContain('latest-product')
     expect(productIds).not.toContain('stale-product')
   })
@@ -483,6 +487,95 @@ describe('工价方案产品上下文切换', () => {
     expect(bomSelect.findAllComponents({ name: 'ElOption' }).map(option => option.props('label')))
       .toEqual(['前脚管-铁-20*1.0*500-500mm'])
     expect(bomSelect.props('placeholder')).toBe('选择部件、材质和规格')
+  })
+
+  it.each(['craft-1', ''])('从金工计划新建时自动打开工价选择，支持取消和补选（工艺参数 %s）', async craftId => {
+    route.query = { schedule_product_id: 'product-a', workshop_id: 'workshop-1', craft_id: craftId }
+    api.context.mockResolvedValue(metalReportingContext(['product-a']))
+    const wrapper = await render(document.body)
+    const picker = () => new DOMWrapper(document.body).find('[role="dialog"][aria-label="选择金工工序"]')
+    expect(picker().get('h3').text()).toContain('前脚管')
+    await picker().findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    expect(picker().exists()).toBe(false)
+    await wrapper.get('[data-testid="choose-metal-operations"]').trigger('click')
+    await flushPromises()
+    expect(picker().get('h3').text()).toContain('前脚管')
+  })
+
+  it.each(['CUTTING', 'SEWING', 'ASSEMBLY'] as const)('从 %s 作业计划新建时自动打开方案，选用后带出工序', async category => {
+    route.query = { schedule_product_id: 'product-a', workshop_id: 'workshop-1', craft_id: 'craft-1' }
+    const context = category === 'ASSEMBLY' ? reportingContext(['product-a']) : componentReportingContext(category)
+    context.crafts[0]!.plan_category = category
+    api.context.mockResolvedValue(context)
+    const wrapper = await render(document.body)
+    const body = new DOMWrapper(document.body)
+    const manager = body.get('[data-testid="operation-manager-stub"]')
+    expect(manager.attributes('data-initial-craft')).toBe('craft-1')
+    expect(manager.attributes('data-initial-workshop')).toBe('workshop-1')
+    expect(body.find('[aria-label="选择金工工序"]').exists()).toBe(false)
+    expect(wrapper.findAll('.wr-wage-line-table .el-table__row')).toHaveLength(0)
+    await manager.get('[data-testid="stub-select-scheme"]').trigger('click')
+    await flushPromises()
+    expect(body.find('[data-testid="operation-manager-stub"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="choose-operation-scheme"]').text()).toBe('标准工序品名')
+    expect(selectByTestId(wrapper, 'wage-operation-select').props('modelValue')).toBe('operation-1')
+  })
+
+  it('手动新建等选好任务单和唯一工艺后再弹出，关闭后可重新选择', async () => {
+    const wrapper = await render(document.body)
+    const body = new DOMWrapper(document.body)
+    const manager = () => body.find('[data-testid="operation-manager-stub"]')
+    expect(manager().exists()).toBe(false)
+    productSelect(wrapper).vm.$emit('update:modelValue', 'product-a')
+    await flushPromises()
+    expect(manager().exists()).toBe(false)
+    wrapper.findAllComponents(ElSelect)[1]!.vm.$emit('update:modelValue', 'workshop-1')
+    await flushPromises()
+    expect(manager().exists()).toBe(true)
+    await body.get('[role="dialog"] button[aria-label="关闭"]').trigger('click')
+    await flushPromises()
+    expect(manager().exists()).toBe(false)
+    expect(wrapper.findAll('.wr-wage-line-table .el-table__row')).toHaveLength(0)
+    await wrapper.get('[data-testid="choose-operation-scheme"]').trigger('click')
+    await flushPromises()
+    expect(manager().exists()).toBe(true)
+  })
+
+  it('同车间从裁剪切到车缝后，重新选用同名方案带出车缝工序', async () => {
+    route.query = { schedule_product_id: 'product-a', workshop_id: 'workshop-1' }
+    const context = componentReportingContext('CUTTING')
+    context.crafts.push({ id: 'craft-2', name: '车缝', workshop_id: 'workshop-1', plan_category: 'SEWING' })
+    context.operations.push({ ...context.operations[0]!, craft_id: 'craft-2', id: 'operation-2', name: '整套车缝' })
+    api.context.mockResolvedValue(context)
+    const wrapper = await render(document.body)
+    const body = new DOMWrapper(document.body)
+    expect(body.find('[data-testid="operation-manager-stub"]').exists()).toBe(false)
+    for (const [craftId, operationId] of [['craft-1', 'operation-1'], ['craft-2', 'operation-2']]) {
+      selectByTestId(wrapper, 'wage-craft-select').vm.$emit('update:modelValue', craftId)
+      await flushPromises()
+      const manager = body.get('[data-testid="operation-manager-stub"]')
+      expect(manager.attributes('data-initial-craft')).toBe(craftId)
+      expect(manager.attributes('data-initial-scheme')).toBe('')
+      await manager.get('[data-testid="stub-select-scheme"]').trigger('click')
+      await flushPromises()
+      expect(selectByTestId(wrapper, 'wage-operation-select').props('modelValue')).toBe(operationId)
+    }
+  })
+
+  it.each(['装配修改', '金工修改'])('%s 时两个选择窗口都保持关闭', async mode => {
+    route.query = { schedule_product_id: 'product-a', workshop_id: 'workshop-1', craft_id: 'craft-1' }
+    route.params = { schemeId: 'history-1' }
+    const context = mode === '金工修改' ? metalReportingContext(['product-a']) : reportingContext(['product-a'])
+    api.context.mockResolvedValue(context)
+    api.detail.mockResolvedValue({ data: {
+      ...historyScheme(), schedule_product_id: 'product-a', status: 'DRAFT',
+      workshop: context.workshops[0], crafts: context.crafts, operation_product_name: context.operations[0]!.product_name,
+    }, etag: 'v1' })
+    const wrapper = await render(document.body)
+    expect(wrapper.find('[data-testid="choose-metal-operations"]').exists()).toBe(mode === '金工修改')
+    expect(document.querySelector('[role="dialog"][aria-label="选择金工工序"]')).toBeNull()
+    expect(document.querySelector('[data-testid="operation-manager-stub"]')).toBeNull()
   })
 
   it('金工按各根管材的工序标签追加明细，保留原有部位和工价', async () => {
@@ -573,6 +666,78 @@ describe('工价方案产品上下文切换', () => {
     expect(wrapper.text()).toContain(expectedQuantity)
     expect(wrapper.get('.wr-fixed-counting-mode').text()).toBe('按套')
     if (category === 'SEWING') expect(wrapper.findAllComponents({ name: 'ElSelect' }).some(item => item.text().includes('按片'))).toBe(false)
+  })
+
+  it('按套混选共用和单色裁片只累加各自覆盖的订单量，缺失用量仍提示完善 BOM', async () => {
+    const context = componentReportingContext('CUTTING')
+    const piece = context.bom_items[0]!
+    api.context.mockResolvedValue({
+      ...context, task_member_ids: ['navy', 'gray', 'other'], task_quantity: 5100,
+      bom_items: [
+        { ...piece, id: 'seat', task_quantities: { navy: 1800, gray: 3200 } },
+        { ...piece, id: 'lining', component_identity: 'navy-lining', task_quantities: { navy: 1800 } },
+        { ...piece, id: 'foam', component_identity: 'gray-foam', task_quantities: { gray: 3200 } },
+        { ...piece, id: 'invalid', component_identity: 'bad', task_quantities: { gray: 3200 }, pieces_per_part: null },
+      ],
+    })
+    const wrapper = await render()
+    productSelect(wrapper).vm.$emit('update:modelValue', 'product-a')
+    await flushPromises()
+    wrapper.findAllComponents(ElSelect)[1]!.vm.$emit('update:modelValue', 'workshop-1')
+    await flushPromises()
+    await pickOperationScheme(wrapper)
+    const select = selectByTestId(wrapper, 'cutting-group-select')
+    async function quantity(ids: string[]) {
+      select.vm.$emit('update:modelValue', ids)
+      await nextTick()
+      return wrapper.get('.wr-wage-line-table tbody tr td:nth-child(4)').text()
+    }
+    expect(await quantity(['lining'])).toBe('1,800')
+    expect(await quantity(['seat', 'lining'])).toBe('5,000')
+    expect(await quantity(['lining', 'foam'])).toBe('5,000')
+    expect(await quantity(['foam', 'seat', 'lining'])).toBe('5,000')
+    expect(await quantity(['foam'])).toBe('3,200')
+    expect(await quantity(['seat', 'invalid'])).toBe('待完善 BOM')
+  })
+
+  it('同名不同规格的裁片只选一次，提交仍带齐各色的原裁片', async () => {
+    const context = componentReportingContext('CUTTING')
+    const piece = context.bom_items[0]!
+    const choice = { label: '内衬布-网布（藏青、深灰）', ids: ['navy-lining', 'gray-lining'] }
+    api.context.mockResolvedValue({
+      ...context, task_member_ids: ['navy', 'gray'], task_quantity: 5000,
+      bom_items: [
+        { ...piece, id: 'navy-lining', component_identity: 'navy-piece', task_quantities: { navy: 1800 },
+          name: '内衬布', specification: '未知', cutting_choice: choice },
+        { ...piece, id: 'gray-lining', component_identity: 'gray-piece', task_quantities: { gray: 3200 },
+          name: '内衬布', specification: '同色', cutting_choice: choice },
+      ],
+    })
+    api.create.mockResolvedValue({ data: { id: 'scheme-cut' }, etag: '"1"' })
+    api.submit.mockResolvedValue({ data: { id: 'scheme-cut' }, etag: '"2"' })
+    const wrapper = await render()
+    productSelect(wrapper).vm.$emit('update:modelValue', 'product-a')
+    await flushPromises()
+    wrapper.findAllComponents(ElSelect)[1]!.vm.$emit('update:modelValue', 'workshop-1')
+    await flushPromises()
+    await pickOperationScheme(wrapper)
+    const select = selectByTestId(wrapper, 'cutting-group-select')
+    expect(select.findAllComponents({ name: 'ElOption' }).map(option => option.props('label'))).toEqual([choice.label])
+    select.vm.$emit('update:modelValue', ['navy-lining'])
+    await nextTick()
+    expect(select.props('modelValue')).toEqual(['navy-lining'])
+    expect(wrapper.get('.wr-wage-line-table tbody tr td:nth-child(4)').text()).toBe('5,000')
+    select.vm.$emit('update:modelValue', [])
+    await nextTick()
+    expect(select.props('modelValue')).toEqual([])
+    select.vm.$emit('update:modelValue', ['navy-lining'])
+    declaredPriceInput(wrapper).vm.$emit('update:modelValue', '0.5')
+    await nextTick()
+    await wrapper.findAll('.wr-form-actions button').at(-1)!.trigger('click')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      task_scope: true, lines: [expect.objectContaining({ bom_line_ids: choice.ids, counting_mode: 'GROUP' })],
+    }))
   })
 
   it('裁片多选折叠多余标签，保留三个已选裁片', async () => {

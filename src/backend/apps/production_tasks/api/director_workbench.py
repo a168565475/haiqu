@@ -23,7 +23,7 @@ class PageQuery(WorkshopQuery):
 
 
 class DirectorItemsQuery(PageQuery):
-    category = serializers.ChoiceField(choices=("working", "late", "today", "planned", "day", "week"))
+    category = serializers.ChoiceField(choices=("working", "late", "today", "planned", "completed", "day", "week"))
     date = serializers.DateField(required=False)
 
     def validate(self, attrs):
@@ -69,6 +69,8 @@ class DirectorJob(serializers.Serializer):
     latest_date = serializers.DateField(allow_null=True)
     latest_operation = serializers.CharField()
     quantity = DirectorQuantity()
+    order_quantities = serializers.ListField(child=serializers.DictField(child=serializers.CharField()))
+    progress_percent = serializers.FloatField(allow_null=True)
 
 
 class DirectorRecord(serializers.Serializer):
@@ -157,13 +159,13 @@ class WorkshopDirectorWorkbenchViewSet(viewsets.GenericViewSet):
     def items(self, request):
         board, params = self.workbench(DirectorItemsQuery)
         items, meta = page_of(board.select_items(params["category"], params.get("date")), params)
-        return Response({"data": board.jobs(items), "meta": meta})
+        return Response({"data": items, "meta": meta})
 
     @extend_schema(parameters=[DirectorDetailQuery], responses=DirectorDetailResponse)
     @action(detail=False, methods=["get"], url_path="detail")
     def plan_detail(self, request):
         board, params = self.workbench(DirectorDetailQuery)
-        rows = board.jobs(board.plans().filter(pk=params["id"]), detail=True)
+        rows = board.plans(detail_id=params["id"])
         if not rows:
             raise NotFound("未找到可查看的本车间计划。")
         return Response({"data": rows[0]})

@@ -105,6 +105,36 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         piece.save(update_fields=['specification'])
         self.assertTrue(all(before != after for before, after in zip(usage, keys())))
 
+    def test_duplicate_saved_size_is_not_a_different_part_or_print(self):
+        from apps.outsourcing.fabric_plan_groups import fabric_plan_part_key, saved_fabric_plan_key
+        piece = self.parts[0]
+        piece.specification = '46×46'
+        piece.material_selection_snapshot = {'attributes': {}}
+        original = fabric_plan_part_key(piece)
+        row = {'part_name': piece.part_name, 'specification': piece.specification, 'unit': '片',
+               'component_source_materials': [{'name': '布料', 'material': 'PE', 'fabric_spec': '300D'}],
+               'snapshot': {'component_kind': 'CUT_PIECE'}}
+        frozen = saved_fabric_plan_key(row)
+        for attributes in ({'size': '46×46'}, {'size': '46×46', 'specification': '46×46'}):
+            piece.material_selection_snapshot = {'attributes': attributes}
+            row['component_material_selection_snapshot'] = piece.material_selection_snapshot
+            self.assertEqual(fabric_plan_part_key(piece), original)
+            self.assertEqual(saved_fabric_plan_key(row), frozen)
+        row['component_source_materials'][0]['material'] = 'PU'
+        self.assertNotEqual(saved_fabric_plan_key(row), frozen)
+
+    def test_sewing_plan_treats_missing_part_spec_as_unknown_but_keeps_known_sizes(self):
+        blank = self.part_context()['rows'][0]
+        self.part.specification = '未知'
+        self.part.save(update_fields=['specification'])
+        unknown = self.part_context()['rows'][0]
+        self.assertEqual(blank['specification'], '未知')
+        self.assertEqual(blank['fabric_plan_part_key'], unknown['fabric_plan_part_key'])
+        self.part.specification = '46×46'
+        self.part.save(update_fields=['specification'])
+        sized = self.part_context()['rows'][0]
+        self.assertEqual(sized['specification'], '46×46')
+        self.assertNotEqual(sized['fabric_plan_part_key'], unknown['fabric_plan_part_key'])
 
     def test_demand_category_loads_sewing_and_printing_targets_without_sources(self):
         for craft, source, sewing in ((self.external_sewing, 'CUTTING', True), (self.print_craft, 'SEWING', False)):
@@ -220,6 +250,16 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
             'planned_dispatch_date': str(timezone.localdate()), 'expected_return_date': str(timezone.localdate()),
             'lines': rows}, format='json')
 
+    def assert_workshop_figures(self, order, quantity, amount, *, dispatch_required):
+        listed = self.client.get('/api/v1/unified-outsourcing-orders/', {'search': order['order_number']})
+        self.assertEqual(listed.status_code, 200, listed.data)
+        row = next(item for item in listed.data['data'] if item['id'] == order['id'])
+        self.assertFalse(row['fees_deferred'])
+        for source in (row, order['plan_summary']):
+            self.assertEqual(source['bom_quantities'], [{'quantity': str(quantity), 'unit': self.part.unit}])
+            self.assertEqual(Decimal(source['planned_amount']), amount)
+            self.assertEqual(source['dispatch_required'], dispatch_required)
+
     def test_sewing_assignment_keeps_internal_price_out_of_dispatch_receipts_and_external_totals(self):
         from apps.outsourcing.sewing_assignments import internal_sewing_products, sewing_part_scope
         self.part.specification = '120×65'
@@ -230,6 +270,15 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         self.assertEqual([row['part_name'] for row in order['lines']], ['外袋'])
         self.assertEqual({row['component_identity'] for row in order['inputs']}, {str(self.parts[1].component_identity)})
         own = order['internal_sewing_parts'][0]
+        self.assertEqual({p['component_identity'] for p in own['pieces']},
+                         {str(self.parts[0].component_identity), str(self.cotton.component_identity)})
+        for piece in own['pieces']:
+            self.assertEqual(piece['target_quantity'], str(own['quantity'] * piece['pieces_per_part']))
+            self.assertIsNone(piece['dispatched_quantity'])
+            self.assertNotIn('input_identity', piece)
+        quantity = int(self.product_line.quantity)
+        self.assert_workshop_figures(order, 2 * quantity, quantity * Decimal('3.75'), dispatch_required=True)
+        self.assertEqual(Decimal(own['planned_amount']), quantity * Decimal('2.25'))
         self.assertEqual((own['part_name'], Decimal(own['unit_price'])), ('床面', Decimal('2.25')))
         self.assertEqual((own['bom_quantity'], own['specification']), (str(own['quantity']), '120×65'))
         cotton_id = str(self.cotton.fabric_source_line_id)
@@ -252,25 +301,56 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
             'source_kind': 'CUTTING', 'inputs': [{'component_identity': str(self.parts[0].component_identity), 'quantity': 1}]},
             format='json', HTTP_IF_MATCH=order['etag'])
         self.assertEqual(rejected.status_code, 400, rejected.data)
+        order, _ = self.dispatch_part(order, 20, piece=self.parts[1])
+        # 外袋每个用两片，床面及其棉片由本厂制作，不参与两个分母。
+        self.assertEqual(order['plan_summary']['dispatch_progress'], 10)
         returned = self.receive_part(order, 2)
+        self.assertEqual(returned['plan_summary']['receipt_progress'], 2)
         self.assertEqual(Decimal(returned['plan_summary']['received_amount']), Decimal('3'))
         BomLine.objects.filter(pk=self.part.pk).update(specification='改版后规格')
         BomLine.objects.filter(pk=cotton_id).update(specification='改版后棉料')
         reopened = self.client.get(BASE + order['id'] + '/')
         self.assertEqual(reopened.data['data']['internal_sewing_parts'], [own])
 
+    def active_sewing_plan(self):
+        response = self.client.get(BASE + 'options/', {'category': 'cutting'})
+        self.assertEqual(response.status_code, 200, response.data)
+        products = [product for task in response.data['data']['tasks'] for product in task['products']]
+        return next(product for product in products if product['id'] == str(self.product_line.pk))['active_sewing_plan']
+
+    @override_settings(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True,
+        SALES_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
+    def test_existing_sewing_plan_details_follow_original_order_view_scope(self):
+        order = self.create_part_plan()
+        self.scoped_actor()
+        self.grant('outsourcing.view_outsourcingorder', 'CRAFT', [self.print_craft])
+        self.assertEqual(self.active_sewing_plan(), {'id': None, 'order_number': None})
+        self.assertIn(self.client.get(BASE + order['id'] + '/').status_code, (403, 404))
+        self.grant('outsourcing.view_outsourcingorder', 'CRAFT', [self.external_sewing])
+        self.assertEqual(self.active_sewing_plan(), {'id': order['id'], 'order_number': order['order_number']})
+        self.assertEqual(self.client.get(BASE + order['id'] + '/').status_code, 200)
+
     def test_all_internal_assignment_has_no_warehouse_order(self):
+        self.assertIsNone(self.active_sewing_plan())
         response = self.sewing_assignment()
         self.assertEqual(response.status_code, 201, response.data)
         order = response.data['data']
         self.assertEqual((order['lines'], order['inputs']), ([], []))
+        self.assertIsNone(order['plan_summary']['dispatch_progress'])
+        quantity = int(self.product_line.quantity)
+        self.assert_workshop_figures(order, quantity, quantity * Decimal('2.25'), dispatch_required=False)
+        internal_pieces = order['internal_sewing_parts'][0]['pieces']
+        self.assertEqual({p['component_identity'] for p in internal_pieces},
+                         {str(piece.component_identity) for piece in [*self.parts, self.cotton]})
         self.assertFalse(order['permissions']['can_dispatch'])
         self.assertFalse(order['permissions']['can_receive'])
         self.assertEqual(len(order['internal_sewing_parts']), 1)
+        self.assertEqual(self.active_sewing_plan(), {'id': order['id'], 'order_number': order['order_number']})
         self.assertEqual(self.client.get(BASE + order['id'] + '/', {'warehouse_stage': 'all'}).status_code, 404)
         cancelled = self.client.post(BASE + order['id'] + '/cancel/', {'client_request_id': str(uuid.uuid4())},
                                      format='json', HTTP_IF_MATCH=order['etag'])
         self.assertEqual(cancelled.status_code, 200, cancelled.data)
+        self.assertIsNone(self.active_sewing_plan())
         self.assertEqual(cancelled.data['data']['status'], 'CANCELLED')
 
     def test_used_internal_sewing_assignment_cannot_cancel(self):
@@ -659,7 +739,8 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         order = response.data['data']
         self.assertEqual(order['status'], 'PROCESSING')
         self.assertIsNone(order['plan_summary']['dispatched_quantity'])
-        self.assertIsNone(order['plan_summary']['dispatch_progress'])
+        # 实发仍按单位分列，进度以每部位 2 + 2 + 1 个投入件计数。
+        self.assertEqual(order['plan_summary']['dispatch_progress'], 5)
         self.assertEqual({row['unit']: row['dispatched_quantity'] for row in order['plan_summary']['input_totals']},
                          {'片': '20', '件': '3', '个': '2'})
         self.assertEqual({row['component_identity']: row['unit'] for row in order['dispatch_records'][0]['lines']}, expected)
@@ -706,16 +787,33 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         self.assertEqual(balance.quantity, 20)
         result = response.data['data']
         self.assertEqual(result['dispatch_records'][0]['lines'][0]['unit'], '件')
+        self.assertEqual(result['plan_summary']['dispatch_progress'], 2)
         self.assertEqual({row['unit']: row['dispatched_quantity'] for row in result['plan_summary']['input_totals']},
                          {'片': '0', '件': '10'})
 
     def test_default_piece_summary_keeps_legacy_single_unit_contract(self):
         order = self.create_part_plan()
         self.assertEqual(order['plan_summary']['dispatched_quantity'], '0')
+        self.assertEqual(order['plan_summary']['dispatch_progress'], 0)
         self.assertEqual(order['plan_summary']['input_totals'], [{'unit': '片', 'dispatched_quantity': '0'}])
         order, _ = self.dispatch_part(order, 20)
         self.assertEqual(order['plan_summary']['dispatched_quantity'], '20')
         self.assertEqual(order['plan_summary']['input_totals'], [{'unit': '片', 'dispatched_quantity': '20'}])
+        self.assertEqual(order['plan_summary']['dispatch_progress'], 4)
+
+    def test_dispatch_progress_counts_partial_pieces_across_batches_without_waiting_for_sets(self):
+        order = self.create_part_plan()
+        # 100 个部位需要 A、B 各 200 片，另需棉片 100 片。只发 A 和棉片，仍能达到 50%。
+        order, _ = self.dispatch_part(order, 100)
+        order, _ = self.dispatch_part(order, 100)
+        order, _ = self.dispatch_part(order, 50, piece=self.cotton)
+        self.assertEqual(order['plan_summary']['dispatch_progress'], 50)
+        self.assertEqual(order['plan_summary']['receipt_progress'], 0)
+        listed = self.client.get('/api/v1/unified-outsourcing-orders/', {'search': order['order_number']})
+        self.assertEqual(listed.status_code, 200, listed.data)
+        row, = listed.data['data']
+        self.assertEqual(row['plan_summary']['dispatch_progress'], 50)
+        self.assertNotIn('sewing_dispatch_basis', row['plan_summary'])
 
     def create_print_plan(self, factory, *, product_ref=None):
         piece = self.parts[0]
@@ -739,6 +837,27 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         credit_public_stock(identity=unprinted, zone=self.semi_zone, quantity=100, actor_employee=self.employee,
             source_type='TEST_CUT_STOCK', source_id=uuid.uuid4(), source_line_id=uuid.uuid4())
         return printing.data['data']
+
+    def test_print_pieces_in_one_plan_can_be_due_on_different_days(self):
+        from datetime import timedelta
+        url = '/api/v1/cut-piece-printing-orders/'
+        product = {'product_line_id': str(self.product_line.pk), 'craft_id': str(self.print_craft.pk)}
+        source = self.client.get(url + 'source-context/', product).data['data']
+        rows = [r for r in source['rows'] if not r['blockers']][:2]
+        self.assertEqual(len(rows), 2)
+        today = timezone.localdate()
+        due = [str(today + timedelta(days=delta)) for delta in (1, 4)]
+        lines = [{'component_identity': r['component_identity'], 'factory_id': str(self.factory.pk),
+                  'quantity': r['order_required'], 'unit_price': '1.25', 'expected_return_date': d}
+                 for r, d in zip(rows, due, strict=True)]
+        created = self.client.post(url, {**product, 'is_plan': True, 'source_kind': 'CUTTING',
+            'client_request_id': str(uuid.uuid4()), 'source_revision': source['source_revision'],
+            'planned_dispatch_date': str(today), 'expected_return_date': str(today), 'lines': lines}, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        detail = self.client.get(url + created.data['data']['id'] + '/').data['data']
+        self.assertEqual(detail['expected_return_date'], due[1])
+        self.assertEqual({r['component_identity']: r['expected_return_date'] for r in detail['lines']},
+                         {r['component_identity']: r['expected_return_date'] for r in lines})
 
     def test_unscheduled_print_plan_uses_cut_stock_and_receives_against_original_task(self):
         schedule = self.schedule_product.schedule
@@ -848,6 +967,21 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         check_issue_ceiling(sewing, 32)
         reject_correction(printing, 'DISPATCH', printing['dispatch_records'][0]['id'], 49)
 
+    def test_printed_piece_allowance_excludes_quarantined_pieces_after_inspection(self):
+        from apps.outsourcing.printed_pieces import printed_pieces_for_sewing
+        from apps.outsourcing.quality_models import OutsourcingQualityReceipt
+
+        plan = self.receive_part(self.send_to_printer(self.create_print_plan(self.factory), self.factory, 30), 20)
+        inspection = OutsourcingQualityReceipt.objects.get(source_id=plan['receipt_records'][0]['id'])
+        component = str(self.parts[0].component_identity)
+        self.assertEqual(printed_pieces_for_sewing(self.product_line.pk)[component][1], 20)
+        line = inspection.lines.get()
+        line.accepted_quantity, line.defective_quantity = 17, 3
+        line.save()
+        inspection.status, inspection.checked_at, inspection.checked_by = 'CHECKED', timezone.now(), self.employee
+        inspection.save()
+        self.assertEqual(printed_pieces_for_sewing(self.product_line.pk)[component][1], 17)
+
     def test_sewing_dispatches_warehouse_and_processor_pieces_in_one_confirmation(self):
         sewing = self.create_part_plan()
         printing = self.receive_part(self.send_to_printer(self.create_print_plan(self.factory), self.factory, 100), 30)
@@ -943,7 +1077,10 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
             self.assertEqual([row['quantity'] for row in self.movements()], ['40'])
 
     def test_printer_transfers_and_warehouse_receipts_share_one_remaining_quantity(self):
+        from datetime import timedelta
+        from apps.finance.outsource_payable_models import OutsourcePayable
         from apps.outsourcing.models import OutsourcingFactory
+        from apps.outsourcing.quality_models import OutsourcingQualityReceipt
         from apps.production_tasks.cost_selectors import task_cost_summary
 
         printer = OutsourcingFactory.objects.create(name='直送丝印厂', factory_number='PRINT-DIRECT',
@@ -963,12 +1100,27 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         replay = self.client.post(through, payload, format='json', HTTP_IF_MATCH=sewing['etag'])
         self.assertEqual(replay.status_code, 200, replay.data)
         self.assertEqual(PublicStockMovement.objects.count(), count)
+        self.assertFalse(OutsourcingQualityReceipt.objects.exists())
         transfer = TubeOutsourcingInput.objects.get(print_order_line_id=line_id)
+        fee = OutsourcePayable.objects.get(source_kind='DIRECT', source_line_id=transfer.pk)
+        self.assertEqual((fee.source_id, fee.factory_id, fee.order_id), (transfer.order_id, printer.pk, transfer.print_order_line.order_id))
+        self.assertEqual((fee.quantity, fee.reference_unit_price, fee.business_date), (50, Decimal('.50'), timezone.localdate()))
+        self.assertEqual(fee.source_snapshot['receiver_factory_id'], str(self.factory.pk))
+        self.assertEqual(fee.source_snapshot['actor_id'], str(self.employee.pk))
         self.assertEqual((transfer.quantity, transfer.factory_id, transfer.print_order_line.factory_id),
                          (50, self.factory.pk, printer.pk))
         sewing = saved.data['data']
         print_url = BASE + printing['id'] + '/'
         printing = self.receive_part(self.client.get(print_url).data['data'], 30)
+        inspection = OutsourcingQualityReceipt.objects.get()
+        quality_line = inspection.lines.get()
+        self.assertEqual(quality_line.received_quantity, 30)
+        quality_url = f'/api/v1/outsourcing-quality-receipts/{inspection.pk}/'
+        checked = self.client.post(quality_url + 'confirm/', {'lines': [{'id': str(quality_line.pk),
+            'accepted_quantity': 30, 'defective_quantity': 0}]}, format='json', HTTP_IF_MATCH=self.client.get(quality_url)['ETag'])
+        self.assertEqual(checked.status_code, 200, checked.data)
+        self.assertCountEqual(OutsourcePayable.objects.filter(factory=printer).values_list('source_kind', 'quantity'),
+                              [('DIRECT', 50), ('QUALITY', 30)])
         self.assertEqual([printing['lines'][0][key] for key in
             ('dispatched_quantity', 'received_quantity', 'transferred_quantity', 'receivable_quantity')], ['100','30','50','20'])
         self.assertEqual(PublicStockMovement.objects.count(), count + 1)
@@ -994,15 +1146,21 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
                  if row['id'] == f'TUBE_OUTSOURCING:PRINT_TRANSFER:{transfer.pk}']
         self.assertEqual([row['amount_cny'] for row in items], ['25.00'])
 
+        prior_month_end = timezone.localdate().replace(day=1) - timedelta(days=1)
+
         def correct(quantity):
             change = {'client_request_id': str(uuid.uuid4()), 'record_kind': 'DISPATCH', 'record_id': str(transfer.order_id),
-                'operation': 'UPDATE', 'business_date': today, 'lines': [{'component_identity': component, 'quantity': quantity}]}
+                'operation': 'UPDATE', 'business_date': str(prior_month_end), 'lines': [{'component_identity': component, 'quantity': quantity}]}
             return self.client.post(BASE + sewing['id'] + '/plan-record-correction/', change, format='json', HTTP_IF_MATCH=sewing['etag'])
 
         rejected = correct(71)
         self.assertEqual(rejected.status_code, 409, rejected.data)
         updated = correct(60)
         self.assertEqual(updated.status_code, 200, updated.data)
+        fee.refresh_from_db()
+        self.assertEqual((fee.quantity, fee.business_month, fee.business_date), (60, prior_month_end.replace(day=1), prior_month_end))
+        self.assertEqual(fee.source_snapshot['dispatched_quantity'], '60')
+        self.assertEqual(OutsourcePayable.objects.filter(source_kind='DIRECT', source_line_id=transfer.pk).count(), 1)
         self.assertEqual(self.client.get(print_url).data['data']['lines'][0]['receivable_quantity'], '10')
         self.assertEqual(tracked_printing()['factory_remaining'], [{'quantity': '10', 'unit': '片'}])
         row, = self.movements('dispatch', 'SEWING')
@@ -1011,6 +1169,8 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
             'record_kind': 'DISPATCH', 'record_id': str(transfer.order_id), 'operation': 'DELETE'},
             format='json', HTTP_IF_MATCH=updated.data['data']['etag'])
         self.assertEqual(deleted.status_code, 200, deleted.data)
+        fee.refresh_from_db()
+        self.assertEqual(fee.status, 'VOID')
         self.assertEqual(self.client.get(print_url).data['data']['lines'][0]['receivable_quantity'], '70')
         tracked = tracked_printing()
         self.assertEqual(tracked['transferred'], [])

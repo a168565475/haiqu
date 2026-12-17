@@ -35,17 +35,18 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function createPlan(status: string | undefined) {
-  api.items.mockResolvedValue({ data: [{
-    id: 'plan-1', schedule_id: 'schedule-1', task_number: 'HT-001', product: {}, craft_names: [],
+async function createPlan(status: string | undefined, colors = ['红色']) {
+  api.items.mockResolvedValue({ data: colors.map((color, index) => ({
+    id: `plan-${index + 1}`, schedule_id: 'schedule-1', production_task_id: 'task-1', task_number: 'HT-001',
+    product: { color_name: color }, craft_names: [], planned_quantity: 100, unit_name: '套',
     production_task_status: status, job_status: 'IN_PROGRESS', job_status_display: '进行中',
-  }], meta: { total: 1 } })
+  })), meta: { total: 1 } })
   const wrapper = mount(WorkshopPlanListView, { global: {
     plugins: [ElementPlus], stubs: { WageSchemeDetailDialog: true, AssemblyFinishedReceiptDialog: true },
   } })
   wrappers.push(wrapper)
   await flushPromises()
-  await wrapper.findAll('button').find(button => button.text() === '选择')!.trigger('click')
+  await wrapper.get('.plan-row-actions .action-select-button').trigger('click')
   await flushPromises()
   return wrapper
 }
@@ -60,10 +61,55 @@ describe('内部计划入库入口的订单状态', () => {
     expect(wrapper.get('.internal-plan-tabs .is-active').text()).toBe('金工计划')
     expect((wrapper.get('.schedule-search input').element as HTMLInputElement).value).toBe('HT26210')
   })
-  it.each(['METAL', 'SEWING', 'ASSEMBLY'])('%s 只允许生产中任务进入入库且保持原路由参数', async category => {
+  it.each([false, true])('多色装配直接打开入库明细，优先核对其他颜色的旧请求 %s', async pending => {
+    state.route.name = 'workshop-assembly-plan'
+    if (pending) sessionStorage.setItem('assembly-receipt:plan-2:user:7', 'saved')
+    const wrapper = await createPlan('IN_PRODUCTION', ['红色', '蓝色'])
+    const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === '成品入库')!
+    await entry.get('[role="menuitem"]').trigger('click')
+    expect(wrapper.getComponent(AssemblyFinishedReceiptDialog).props('scheduleProductId')).toBe(pending ? 'plan-2' : 'plan-1')
+    expect(wrapper.findAllComponents(ElDropdownItem).some(item => item.text().includes('蓝色'))).toBe(false)
+  })
+  it('多色金工半成品直接按生产任务入库，不选颜色也不带第一款', async () => {
+    const wrapper = await createPlan('IN_PRODUCTION', ['红色', '蓝色'])
+    const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === '半成品入库')!
+    await entry.get('[role="menuitem"]').trigger('click')
+    expect(api.push).toHaveBeenCalledExactlyOnceWith({
+      name: 'internal-semi-receipt', query: { production_task_id: 'task-1', plan_category: 'METAL' },
+    })
+  })
+  it.each([['cutting', '裁片入库'], ['sewing', '车缝入库']])('多色 %s 从菜单直接进填写页，不带首款', async (workshop, title) => {
+    state.route.name = `workshop-${workshop}-plan`
+    const wrapper = await createPlan('IN_PRODUCTION', ['红色', '蓝色'])
+    const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === title)!
+    await entry.get('[role="menuitem"]').trigger('click')
+    expect(wrapper.findAllComponents(ElDropdownItem).some(item => item.text().includes('蓝色'))).toBe(false)
+    expect(api.push).toHaveBeenCalledExactlyOnceWith({
+      name: 'internal-semi-receipt', query: { schedule_id: 'schedule-1', plan_category: workshop.toUpperCase() },
+    })
+  })
+  it.each([
+    ['task:task-1', { production_task_id: 'task-1' }],
+    ['plan-2', { schedule_product_id: 'plan-2' }],
+  ])('多色金工暂停后按原请求来源 %s 核对待提交结果', async (key, source) => {
+    sessionStorage.setItem(`internal-receipt-pending:${key}:METAL:user:7`, 'saved')
+    const wrapper = await createPlan('PAUSED', ['红色', '蓝色'])
+    const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === '半成品入库')!
+    await entry.get('[role="menuitem"]').trigger('click')
+    expect(api.push).toHaveBeenCalledExactlyOnceWith({
+      name: 'internal-semi-receipt', query: { ...source, plan_category: 'METAL' },
+    })
+  })
+  it('其他人的整单金工请求不能解锁暂停任务', async () => {
+    sessionStorage.setItem('internal-receipt-pending:task:task-1:METAL:user:8', 'other-owner')
+    const wrapper = await createPlan('PAUSED', ['红色', '蓝色'])
+    const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === '半成品入库')!
+    expect(entry.props('disabled')).toBe(true)
+  })
+  it.each(['METAL', 'SEWING', 'ASSEMBLY'])('%s 生产中单色任务直接进入对应入库页', async category => {
     state.route.name = ({ METAL: 'workshop-metalworking-plan', SEWING: 'workshop-sewing-plan', ASSEMBLY: 'workshop-assembly-plan' } as Record<string, string>)[category]!
     const wrapper = await createPlan('IN_PRODUCTION')
-    const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === (category === 'ASSEMBLY' ? '成品入库' : '半成品入库'))!
+    const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === (category === 'ASSEMBLY' ? '成品入库' : category === 'SEWING' ? '车缝入库' : '半成品入库'))!
     expect(entry.props('disabled')).toBe(false)
     await entry.get('[role="menuitem"]').trigger('click')
     if (category === 'ASSEMBLY') {
@@ -75,7 +121,9 @@ describe('内部计划入库入口的订单状态', () => {
       expect(wrapper.findComponent(AssemblyFinishedReceiptDialog).exists()).toBe(false)
     } else {
       expect(api.push).toHaveBeenCalledWith({
-        name: 'internal-semi-receipt', query: { schedule_product_id: 'plan-1', plan_category: category },
+        name: 'internal-semi-receipt', query: category === 'METAL'
+          ? { schedule_product_id: 'plan-1', plan_category: category }
+          : { schedule_id: 'schedule-1', plan_category: category },
       })
     }
   })
@@ -105,7 +153,7 @@ describe('内部计划入库入口的订单状态', () => {
     const saved = JSON.stringify({ etag: '"v1"', payload: { request_id: 'original-request', schedule_product_id: 'plan-1', lines: [] } })
     sessionStorage.setItem(key, saved)
     const wrapper = await createPlan('PAUSED')
-    const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === (category === 'ASSEMBLY' ? '成品入库' : '半成品入库'))!
+    const entry = wrapper.findAllComponents(ElDropdownItem).find(item => item.text() === (category === 'ASSEMBLY' ? '成品入库' : category === 'SEWING' ? '车缝入库' : '半成品入库'))!
     expect(entry.props('disabled')).toBe(false)
     await entry.get('[role="menuitem"]').trigger('click')
     if (category === 'ASSEMBLY') {
@@ -134,17 +182,17 @@ describe('内部计划入库入口的订单状态', () => {
     expect(warning).toHaveBeenCalledWith('无法读取当前用户待核对入库标记，入口已停用。')
   })
 
-  it.each(['workshop-metalworking-plan', 'workshop-assembly-plan'])('%s 缺少权限不显示入库入口', async routeName => {
+  it.each(['workshop-metalworking-plan', 'workshop-assembly-plan', 'workshop-cutting-plan', 'workshop-sewing-plan'])('%s 缺少权限不显示入库入口', async routeName => {
     state.route.name = routeName
     state.permissions.clear()
     const wrapper = await createPlan('IN_PRODUCTION')
-    expect(wrapper.findAllComponents(ElDropdownItem).some(item => /^(半成品|成品)入库$/.test(item.text()))).toBe(false)
+    expect(wrapper.findAllComponents(ElDropdownItem).some(item => /^(半成品|成品|裁片|车缝)入库$/.test(item.text()))).toBe(false)
   })
 
-  it('裁剪计划有裁片半成品入库入口', async () => {
+  it('裁剪计划有裁片入库入口', async () => {
     state.route.name = 'workshop-cutting-plan'
     const wrapper = await createPlan('IN_PRODUCTION')
-    expect(wrapper.findAllComponents(ElDropdownItem).some(item => item.text() === '半成品入库')).toBe(true)
+    expect(wrapper.findAllComponents(ElDropdownItem).some(item => item.text() === '裁片入库')).toBe(true)
   })
 })
 
@@ -195,7 +243,7 @@ describe('内部作业计划报工记录入口', () => {
     expect(api.replace).toHaveBeenCalledWith({ name: 'workshop-cutting-plan', query: {} })
     expect(api.items).not.toHaveBeenCalled()
   })
-  it('四个计划共用的操作菜单包含按排产产品查看报工记录的入口', () => {
+  it('四个计划共用的操作菜单包含按生产任务查看报工记录的入口', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/views/workshop/WorkshopPlanListView.vue'),
       'utf8',
@@ -204,20 +252,20 @@ describe('内部作业计划报工记录入口', () => {
     expect(source).toContain("auth.hasPermission('workshop_reporting.view_workreport')")
     expect(source).toContain('if (result.data.length)')
     expect(source).toContain("if (!status && wageStatusError.value) return '加载失败'")
-    expect(source).toContain('function openWorkReportRecords(row: ScheduleItem)')
-    expect(source).toContain("if (!wageStatuses.value[row.id]?.workshop_id) return")
+    expect(source).toContain('function openWorkReportRecords(task: WorkshopPlanTask)')
+    expect(source).toContain("if (!values.length) return")
     expect(source).toContain("name: 'work-report-days'")
-    expect(source).toContain('schedule_product_id: row.id')
+    expect(source).toContain('production_task_id: row.production_task_id')
     expect(source).toContain('craft_id: wageStatuses.value[row.id]?.craft_id')
-    expect(source).toContain(':disabled="!wageStatus(row)?.workshop_id"')
-    expect(source).toContain('>查看报工记录</ElDropdownItem>')
+    expect(source).toContain("members.find(row => wageStatus(row)?.workshop_id)")
+    expect(source).toContain("label: '查看报工记录'")
     expect(source).toContain('label="完成进度"')
     expect(source).toContain('`${status.progress_percent}%`')
     expect(source).toContain('label="预计工价"')
-    expect(source).toContain('formatWageMoney(wageStatus(row)?.estimated_wage)')
+    expect(source).toContain('formatWageMoney(sumWageAmounts(amounts))')
   })
 
-  it('计划表格将任务单号、排产单号、规格和颜色拆成独立列且不显示产品图片', () => {
+  it('计划表格依次列出任务单号、排产单号、产品、规格和颜色 / 材质', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/views/workshop/WorkshopPlanListView.vue'),
       'utf8',
@@ -227,7 +275,7 @@ describe('内部作业计划报工记录入口', () => {
     const scheduleColumn = source.indexOf('label="排产单号"')
     const productColumn = source.indexOf('label="产品名称"')
     const specificationColumn = source.indexOf('label="规格"')
-    const colorColumn = source.indexOf('label="颜色"')
+    const colorColumn = source.indexOf('label="颜色 / 材质"')
     expect(taskColumn).toBeGreaterThan(-1)
     expect(scheduleColumn).toBeGreaterThan(taskColumn)
     expect(productColumn).toBeGreaterThan(scheduleColumn)

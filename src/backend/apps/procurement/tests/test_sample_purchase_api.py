@@ -355,9 +355,13 @@ from django.test import TransactionTestCase
 
 
 class SamplePurchaseConcurrencyTests(TransactionTestCase):
-    # 每个并发用例恢复迁移种子，避免 flush 清空采购跟踪策略及干扰后续序列化测试。
-    serialized_rollback = True
-    setUp = SamplePurchaseApiTests.setUp
+    # 原先用 serialized_rollback 恢复迁移种子，但在前序事务测试清库并由 post_migrate 重建
+    # content_type 后再反序列化会撞唯一约束（setUpClass 报错）；改为在用例内补齐所需种子。
+    def setUp(self):
+        from .group_test_fixtures import ensure_group_test_reference_data
+        ensure_group_test_reference_data()
+        SamplePurchaseApiTests.setUp(self)
+
     purchase_payload = SamplePurchaseApiTests.purchase_payload
 
     def test_sample_order_and_supplier_sheet_do_not_reverse_supplier_and_counter_locks(self):

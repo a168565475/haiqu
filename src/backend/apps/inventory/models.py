@@ -33,15 +33,30 @@ class PurchaseInboundSection(models.TextChoices):
     B = "B", "B区"
     C = "C", "C区"
     D = "D", "包材"
+    TUBE = "T", "管材"
+    FABRIC = "F", "布面"
+    HARDWARE = "H", "五金"
+    PLASTIC = "P", "塑料件"
+    AUXILIARY = "U", "辅料"
+    PACKAGING = "K", "包材"
 
 
+_MATERIAL_SECTION_CHOICES = tuple(section for section in PurchaseInboundSection if len(section.name) > 1)
+PURCHASE_RECEIVING_SECTION_NAMES = {section.name: section.label for section in _MATERIAL_SECTION_CHOICES}
+PURCHASE_RECEIVING_SECTION_CODES = {section.name: section.value for section in _MATERIAL_SECTION_CHOICES}
+_MATERIAL_SECTION_KEYS = {section.value: section.name for section in _MATERIAL_SECTION_CHOICES}
 PURCHASE_INBOUND_SECTION_NAMES = {
     PurchaseInboundSection.A: "管材",
     PurchaseInboundSection.B: "五金件、塑料件",
     PurchaseInboundSection.C: "面料、辅料",
     PurchaseInboundSection.D: "包材",
+    **PURCHASE_RECEIVING_SECTION_NAMES,
 }
 LEGACY_PACKAGING_RECEIPT_NAME = "五金件、塑料件、包材（历史）"
+
+
+def purchase_receipt_section_key(code):
+    return _MATERIAL_SECTION_KEYS.get(code, code)
 
 
 class MaterialTransferDirection(models.TextChoices):
@@ -228,6 +243,7 @@ class FinishedGoodsReceipt(TimeStampedModel):
         ordering = ["-received_at", "-id"]
         permissions = (
             ("confirm_finishedgoodsreceipt", "确认装配成品入库"),
+            ("direct_finishedgoodsreceipt", "仓库直接办理成品入库"),
         )
         constraints = [
             models.CheckConstraint(
@@ -329,9 +345,7 @@ class MaterialInbound(TimeStampedModel):
     )
     inbound_date = models.DateField(default=timezone.localdate)
     material_section = models.CharField(
-        max_length=1, choices=PurchaseInboundSection.choices + [
-            ("T", "管材"), ("F", "布面"), ("H", "五金"), ("P", "塑料件"), ("U", "辅料"), ("K", "包材"),
-        ], blank=True, default="", db_default="", editable=False,
+        max_length=1, choices=PurchaseInboundSection.choices, blank=True, default="", db_default="", editable=False,
     )
     status = models.CharField(
         max_length=30,
@@ -354,10 +368,14 @@ class MaterialInbound(TimeStampedModel):
     quality_confirmed_at = models.DateTimeField(null=True, blank=True)
 
     @property
+    def material_section_key(self):
+        return purchase_receipt_section_key(self.material_section)
+
+    @property
     def material_section_display(self):
         if getattr(self, "has_legacy_packaging", False):
             return LEGACY_PACKAGING_RECEIPT_NAME
-        return PURCHASE_INBOUND_SECTION_NAMES.get(self.material_section, "")
+        return PURCHASE_INBOUND_SECTION_NAMES.get(self.material_section_key, "")
 
     class Meta:
         db_table = "inventory_material_inbound"
@@ -513,7 +531,7 @@ class MaterialInboundLine(TimeStampedModel):
     raw_material_snapshot = models.TextField(blank=True)
     material_attributes_snapshot = models.JSONField(default=dict, blank=True)
     source_unit_text_snapshot = models.CharField(max_length=50)
-    purchased_quantity_snapshot = models.DecimalField(max_digits=18, decimal_places=4)
+    purchased_quantity_snapshot = models.DecimalField(max_digits=18, decimal_places=4, null=True)
     material_pinyin_search = models.TextField(blank=True)
 
     class Meta:
@@ -532,7 +550,9 @@ class MaterialInboundLine(TimeStampedModel):
                 name="inv_material_inbound_qty_positive",
             ),
             models.CheckConstraint(
-                condition=Q(purchased_quantity_snapshot__gt=0),
+                condition=Q(purchased_quantity_snapshot__isnull=False, purchased_quantity_snapshot__gt=0)
+                          | Q(purchased_quantity_snapshot__isnull=True, purchase_order_line__isnull=False,
+                              calculation_snapshot__contains={"warehouse_direct": True}),
                 name="inv_material_purchase_qty_positive",
             ),
             models.CheckConstraint(

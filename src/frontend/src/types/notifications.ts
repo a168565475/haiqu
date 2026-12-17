@@ -1,4 +1,4 @@
-export type NotificationScope = 'ROLE_MEMBERS' | 'WORKSHOP' | 'SUBMITTER' | 'ROLE_POLICY'
+export type NotificationScope = 'ROLE_MEMBERS' | 'WORKSHOP' | 'SUBMITTER' | 'ROLE_POLICY' | 'INBOUND_OWNER'
 
 export interface NotificationRoleOption {
   role_code: string

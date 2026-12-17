@@ -48,8 +48,8 @@ class ConsumableMovement(TimeStampedModel):
             models.CheckConstraint(
                 condition=(
                     Q(direction=MaterialStockDirection.IN, recipient_name="")
-                    & ((Q(unit_price__isnull=False, unit_price__gte=0) & ~Q(supplier_name=""))
-                       | (~Q(source_reference="") & (Q(unit_price__isnull=True) | Q(unit_price__gte=0))))
+                    & (Q(unit_price__isnull=True) | Q(unit_price__gte=0))
+                    & (~Q(supplier_name="") | ~Q(source_reference=""))
                     | Q(direction=MaterialStockDirection.OUT, supplier_name="", unit_price__isnull=True)
                     & (~Q(recipient_name="") | ~Q(source_reference=""))
                 ),

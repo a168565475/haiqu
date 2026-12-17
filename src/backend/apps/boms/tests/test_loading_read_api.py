@@ -26,7 +26,8 @@ class BomLoadingReadTests(APITestCase):
         self.customer = CustomerAccount.objects.create(account_code="BOM_LOAD_CUSTOMER", account_name="BOM 加载客户", primary_country_code="CN")
         self.currency, _ = Currency.objects.get_or_create(code="USD", defaults={"numeric_code": "840", "chinese_name": "美元", "english_name": "US Dollar"})
         self.category = ProductCategory.objects.create(item_type="FINISHED", category_name="加载测试成品")
-        self.unit = ProductionUnit.objects.create(unit_code="BOM_LOAD_UNIT", unit_name="个")
+        # 基础数据迁移已预置公共单位“个”，同名公共单位唯一。
+        self.unit, _ = ProductionUnit.objects.get_or_create(unit_name="个", catalog_owner=None, defaults={"unit_code": "BOM_LOAD_UNIT"})
         self.item = ProductItem.objects.create(item_number="BOM_LOAD_ITEM", category=self.category)
         self.product = ProductInformation.objects.create(product_number="BOM_LOAD_PRODUCT", product_code="BOM_LOAD_CODE", category=self.category,
                                                         product_item=self.item, unit=self.unit, product_name="加载产品", specification="测试", scale="REGULAR")
@@ -94,7 +95,12 @@ class BomLoadingReadTests(APITestCase):
             'product_categories': full.data['data']['product_categories'],
             'product_catalog_categories': full.data['data']['product_catalog_categories'],
         })
-        self.assertEqual([row['category_name'] for row in response.data['data']['product_categories']], ['加载测试成品'])
+        # 基础数据迁移已预置成品类别；只断言口径：启用且未归档的成品类别，排除原料、停用和归档类别。
+        names = [row['category_name'] for row in response.data['data']['product_categories']]
+        self.assertIn('加载测试成品', names)
+        self.assertFalse({'非成品类别', '停用类别', '归档类别'} & set(names))
+        self.assertCountEqual(names, ProductCategory.objects.filter(
+            item_type="FINISHED", status="ACTIVE", archived_at__isnull=True).values_list("category_name", flat=True))
         sql = '\n'.join(item['sql'] for item in queries)
         for table in ['bom', 'production_task', 'product_information', 'reference_currency']:
             self.assertNotIn(f'FROM "{table}"', sql)
@@ -110,11 +116,15 @@ class BomLoadingReadTests(APITestCase):
                 with CaptureQueriesContext(connection) as queries:
                     actual = serializer(after, many=True).data
                 self.assertEqual(actual, expected)
-                self.assertEqual(len(queries), 5 if include_lines else 3)
+                # 49fd0b2b 起详情需按任务内首次建 BOM 顺序计算整单原管余量，每张 BOM 多 1 次产品排序查询（两张 BOM 共 2 次）。
+                self.assertEqual(len(queries), 7 if include_lines else 3)
                 sql = queries[0]['sql']
-                self.assertNotIn('JOIN "product_information"', sql)
-                self.assertNotIn('JOIN "reference_product_category"', sql)
+                # 读取优化只去掉经产品行带出的产品档案和源文件；详情（fcf76400 起）需要 BOM 自身产品的类别与单位。
+                self.assertNotIn('"production_task_product"."product_id" = "product_information"."id"', sql)
                 self.assertNotIn('JOIN "business_file"', sql)
+                if not include_lines:
+                    self.assertNotIn('JOIN "product_information"', sql)
+                    self.assertNotIn('JOIN "reference_product_category"', sql)
         detail = BomDetailSerializer(boms_with_context(Bom.objects.filter(pk=self.current.pk), include_lines=True, read_optimized=True).get()).data
         self.assertEqual(detail['copied_from_number'], self.old.bom_number)
         self.assertTrue(detail['is_order_quantity_outdated'])

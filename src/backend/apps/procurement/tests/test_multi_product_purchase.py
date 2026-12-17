@@ -324,6 +324,26 @@ class MultiProductPurchaseTests(MultiProductPurchaseFixture, APITestCase):
             if str(row["source_snapshot"]["material_catalog_id"]) == str(fabric.pk)]
         self.assertCountEqual(codes, ["R1", "R2"])
 
+    def test_task_tracking_merges_before_paging_and_resolves_each_original_link(self):
+        api = "/api/v1/purchase-tracking/coverage/"
+        params = {"production_task_id": self.task.pk, "purchase_scope": "STANDARD"}
+        originals = self.client.get(api, params)
+        self.assertEqual(originals.status_code, 200, originals.data)
+        self.assertEqual(originals.data["meta"]["total"], 2)
+        merged = self.client.get(api, {**params, "by_task": True, "page_size": 1})
+        self.assertEqual(merged.status_code, 200, merged.data)
+        self.assertEqual(merged.data["meta"]["total"], 1)
+        row, = merged.data["data"]
+        self.assertEqual([p["color"] for p in row["products"]], ["红", "蓝"])
+        self.assertEqual([Decimal(p["quantity"]) for p in row["products"]], [1600, 400])
+        self.assertEqual(Decimal(row["remaining_quantity"]), 2000)
+        self.assertCountEqual([a["path"] for a in row["actions"]],
+                              [a["path"] for src in originals.data["data"] for a in src["actions"]])
+        for source in originals.data["data"]:
+            linked, = self.client.get(api, {**params, "by_task": True, "row_key": source["row_key"]}).data["data"]
+            self.assertEqual(linked["row_key"], source["row_key"])
+            self.assertEqual(linked["products"], row["products"])
+
     def test_tracking_counts_merged_material_once_and_detects_second_products_bom_changes(self):
         self.add_fabrics([("红", "R1"), ("蓝", "B1")])
         self.create_group()
@@ -338,12 +358,34 @@ class MultiProductPurchaseTests(MultiProductPurchaseFixture, APITestCase):
         self.assertIn("蓝", screw["product_name"])
         arrival, = arrival_rows(task_ids=[self.task.pk])
         self.assertEqual(arrival["product_name"], screw["product_name"])
+        grouped, = [r for r in coverage_rows(task_ids=[self.task.pk], by_task=True) if r["material_name"] == self.hardware.name]
+        self.assertEqual(Decimal(grouped["purchased_quantity"]), 1500)
+        self.assertEqual(Decimal(grouped["remaining_quantity"]), 500)
+        purchase, = arrival_rows(task_ids=[self.task.pk], by_task=True)
+        self.assertEqual(Decimal(purchase["ordered_quantity"]), 1500)
+        for row in (purchase, grouped):
+            self.assertEqual([Decimal(p["quantity"]) for p in row["products"]], [1600, 400])
         self.blue_screw.budget_quantity = "401"
         self.blue_screw.save(update_fields=["budget_quantity"])
         rows = coverage_rows(task_ids=[self.task.pk])
         changed, = [row for row in rows if row["material_name"] == self.hardware.name]
         self.assertIn("DEMAND_CHANGED", [risk["code"] for risk in changed["risks"]])
         self.assertIsNone(changed["remaining_quantity"])
+
+    def test_task_arrival_keeps_two_real_batches_and_counts_joint_receipt_once(self):
+        self.create_group()
+        delivered = self.batch("1500")
+        self.receive(delivered, "1500")
+        pending = self.batch("500")
+        rows = arrival_rows(task_ids=[self.task.pk], include_history=True, by_task=True)
+        self.assertEqual(len(rows), 2)
+        batches = {r["purchase_order_id"]: r for r in rows}
+        for order, expected in ((delivered, (1500, 1500, 0)), (pending, (500, 0, 500))):
+            row = batches[str(order["id"])]
+            self.assertEqual(tuple(Decimal(row[k]) for k in (
+                "ordered_quantity", "received_quantity", "unreceived_quantity",
+            )), expected)
+            self.assertEqual([p["color"] for p in row["products"]], ["红", "蓝"])
 
     def test_partial_batch_sheet_receipt_and_product_issue_balances(self):
         self.create_group()

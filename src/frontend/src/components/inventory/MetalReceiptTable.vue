@@ -16,7 +16,7 @@ function key(row: T, index: number): string | number { return String(value(row, 
   <div class="metal-receipt-table-wrap">
     <table class="metal-receipt-table" :style="{ minWidth: `${minWidth}px` }">
       <colgroup><col v-for="column in columns" :key="column.key" :style="{ width: `${column.width}px` }" /></colgroup>
-      <thead><tr><th v-for="column in columns" :key="column.key" :class="{ num: column.num }" :title="column.label">{{ column.label }}</th></tr></thead>
+      <thead><tr><th v-for="column in columns" :key="column.key" :class="{ num: column.num }" :title="column.label">{{ column.label }}<slot :name="`header-${column.key}`" /></th></tr></thead>
       <tbody>
         <tr v-for="(row, index) in rows" :key="key(row, index)">
           <td v-for="column in columns" :key="column.key" :class="{ num: column.num }">

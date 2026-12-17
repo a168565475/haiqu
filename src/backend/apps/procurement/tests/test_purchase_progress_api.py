@@ -118,6 +118,8 @@ class PurchaseProgressInventoryTests(APITestCase):
     receive = completion_tests.PurchaseCompletionApiTests.receive
     complete_order = completion_tests.PurchaseCompletionApiTests.complete_order
     advance_return = completion_tests.PurchaseCompletionApiTests.advance_return
+    # d06fc673 起复用的退货用例先切换为通用配件材料。
+    use_general_material = inventory_tests.MaterialInventoryApiTests.use_general_material
 
     def badge(self):
         response = self.client.get("/api/v1/material-inventory/options/")
@@ -125,6 +127,11 @@ class PurchaseProgressInventoryTests(APITestCase):
         return response.data["data"]["purchasing_order_count"]
 
     def test_purchasing_receiving_completion_and_badge(self):
+        # 复用的库存夹具自 4598dd92（仓库首个提交）起就建了一张“采购中”的生产采购单，本用例自那时起即失败；
+        # 先把它放回“已提交”，角标只统计本用例要验证的采购单。
+        self.order.status = "SUBMITTED"
+        self.order.save(update_fields=["status"])
+        self.use_general_material()  # d06fc673 起管材须按根米/KG 收货；本用例只验证角标与完成流程。
         self.assertEqual(self.badge(), 0)
         self.order.status = "PURCHASING"
         self.order.save()
@@ -174,6 +181,10 @@ class SampleProgressTests(APITestCase):
     create_order = sample_tests.SamplePurchaseApiTests.create_order
 
     def test_sample_publication_and_scoped_badge(self):
+        # 复用的库存夹具自 4598dd92（仓库首个提交）起就建了一张“采购中”的生产采购单，本用例自那时起即失败；
+        # 先把它放回“已提交”，角标只统计本用例要验证的采购单。
+        self.order.status = "SUBMITTED"
+        self.order.save(update_fields=["status"])
         self.create_order()
         url = self.root + self.sample_order_id + "/"
         self.assertEqual(self.client.post(url + "confirm/", {}, format="json").status_code, 200)
@@ -190,6 +201,20 @@ class SampleProgressTests(APITestCase):
 
 
 class ConcurrentPublishingTests(PublishingFixture, APITransactionTestCase):
+    def setUp(self):
+        # 前面的事务测试会清库（含迁移种子），先补齐采购夹具依赖的产品、材料、币种和权限。
+        from importlib import import_module
+        from apps.procurement.models import PurchaseContractTemplate
+        from .group_test_fixtures import ensure_group_test_reference_data
+        ensure_group_test_reference_data()
+        if not PurchaseContractTemplate.objects.exists():
+            # 合同模板也是迁移种子，按原迁移函数重建（0006 建模板，0011 命名版本，0012 同步辅助条款）。
+            for name, function in (("0006_seed_purchase_contract_templates", "seed_templates"),
+                                   ("0011_purchasecontracttemplateversion_version_name", "name_existing_versions"),
+                                   ("0012_sync_auxiliary_contract_sections", "sync_auxiliary_contract_sections")):
+                getattr(import_module(f"apps.procurement.migrations.{name}"), function)(apps, None)
+        PublishingFixture.setUp(self)
+
     def test_simultaneous_final_publications_start_purchasing_once(self):
         first, second = self.make_pair()
         gate = Barrier(2)

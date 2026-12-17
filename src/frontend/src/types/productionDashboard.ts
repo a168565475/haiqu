@@ -33,6 +33,9 @@ export interface ProductionDashboardProduct {
   name: string
   quantity: string
   unit: string
+  color?: string
+  material?: string
+  specification?: string
 }
 
 export interface ProductionDashboardTask {
@@ -46,7 +49,13 @@ export interface ProductionDashboardTask {
   priority: string
   products: ProductionDashboardProduct[]
   schedule_id: string | null
-  stages: { metal: ProductionDashboardProgress; sewing: ProductionDashboardProgress; assembly: ProductionDashboardProgress }
+  stages: {
+    metal: ProductionDashboardProgress
+    cutting?: ProductionDashboardProgress
+    sewing: ProductionDashboardProgress
+    assembly_report?: ProductionDashboardProgress
+    assembly: ProductionDashboardProgress
+  }
   href: string
 }
 

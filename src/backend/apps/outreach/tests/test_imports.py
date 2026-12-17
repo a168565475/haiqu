@@ -455,7 +455,7 @@ class LeadApiTests(APITestCase):
         self.assertEqual((response.data["count"], response.data["skipped"]), (1, 1), response.data)
         contact = company.contacts.get(full_name="Anna")
         self.assertEqual(LeadContact.objects.get(pk=contact.pk).generate_status, "PENDING")
-        self.assertEqual(self.stage(company), ("GENERATING", "生成中"))
+        self.assertEqual(self.stage(company), ("QUEUED", "排队中"))
         with patch("apps.outreach.sequences.get_llm_client", return_value=fake_llm()):
             self.assertTrue(generation_queue.process_next(uuid4(), llm=fake_llm()))
         self.assertEqual(LeadContact.objects.get(pk=contact.pk).generate_status, "DONE")

@@ -174,6 +174,12 @@ def source_factories(request, craft=None, permission=VIEW_PERMISSION, *, categor
     return OutsourcingFactory.objects.filter(status='ACTIVE', craft_links__craft__in=crafts).distinct().order_by('name', 'pk')
 
 
+def source_factory_options(request, craft=None, permission=VIEW_PERMISSION, *, category='tube'):
+    factories = source_factories(request, craft, permission, category=category)
+    return [{'id': str(factory_id), 'name': name, 'remark': remark}
+            for factory_id, name, remark in factories.values_list('id', 'name', 'remark')]
+
+
 def product_summary(product, *, product_line=None):
     line = product_line if product_line is not None else product.product_line
     task = line.production_task
@@ -309,8 +315,8 @@ def tube_options(request, *, category='tube', permission=VIEW_PERMISSION, for_cr
     kinds = [] if printing else [kind for kind in kinds if kind in allowed_source_kinds(request, permission)]
     return {'category': category, 'crafts': [{'id': str(craft.pk), 'name': craft.name,
         'outsourcing_code': craft.outsourcing_code} for craft in crafts],
-        'tasks': list(tasks.values()), 'factories': [{'id': str(factory.pk), 'name': factory.name}
-        for factory in source_factories(request, permission=permission, category=category)], 'zones': [{'id': str(zone.pk), 'name': zone.zone_name,
+        'tasks': list(tasks.values()), 'factories': source_factory_options(request, permission=permission, category=category),
+        'zones': [{'id': str(zone.pk), 'name': zone.zone_name,
         'warehouse_id': str(zone.warehouse_id), 'warehouse_name': zone.warehouse.warehouse_name,
         'warehouse_type': zone.warehouse.warehouse_type} for zone in ([] if printing else zones)],
         'source_kinds': [{'value': value, 'label': SOURCE_LABELS[value]} for value in kinds]}
@@ -401,6 +407,7 @@ def saved_order_data(order, *, created=False, request=None, action_record=None, 
             **({'price_unit': 'PIECE', 'unit_area_sqm': None, 'line_area_sqm': None,
                 'unit_price': None, 'planned_amount': None} if input_batch else {**line_area_data(line), **line_price_data(line)}),
             **{key: snapshot.get(key) for key in CUTTING_FIELDS},
+            **({'parent_name': snapshot.get('parent_name', '')} if snapshot.get('screen_print_pieces') else {}),
             'part_name': snapshot.get('part_name', ''), 'factory_id': str(line.factory_id),
             'factory_name': snapshot.get('factory_name', ''), 'quantity': str(line.quantity),
             'stock_quantity': str(line.stock_quantity) if line.stock_quantity is not None else None,

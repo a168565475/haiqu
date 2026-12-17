@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchPurchasePlanDetail, fetchPurchasePlans } from '@/api/purchasePlans'
+import TaskColorSummary from '@/components/common/TaskColorSummary.vue'
 import DeliveryStatusTag from '@/components/common/DeliveryStatusTag.vue'
 import DeliveryReminderFilters from '@/components/common/DeliveryReminderFilters.vue'
 import PurchasePlanBatchDetails from '@/components/procurement/PurchasePlanBatchDetails.vue'
@@ -151,7 +152,12 @@ onBeforeUnmount(() => { listRequest?.abort(); detailRequest?.abort() })
             <template #default="{ row }"><DeliveryStatusTag :reminder="row.reminder" /></template>
           </ElTableColumn>
           <ElTableColumn prop="product_name" label="产品名称" min-width="135" show-overflow-tooltip />
-          <ElTableColumn prop="task_quantity" label="任务数量" width="95" align="right" />
+          <ElTableColumn label="产品颜色" min-width="162">
+            <template #default="{ row }"><TaskColorSummary :products="row.products" quantity-label="需购数量" /></template>
+          </ElTableColumn>
+          <ElTableColumn label="任务数量" min-width="108" align="right" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.task_quantities?.map(formatAmount).join(' / ') || row.task_quantity }}</template>
+          </ElTableColumn>
           <ElTableColumn prop="name" :label="category === 'TUBE' ? '配件名称' : '材料名称'" min-width="125" show-overflow-tooltip />
           <ElTableColumn prop="specification" label="规格" min-width="124" show-overflow-tooltip />
           <template v-if="category === 'TUBE'">
@@ -176,6 +182,12 @@ onBeforeUnmount(() => { listRequest?.abort(); detailRequest?.abort() })
           <ElTableColumn label="实际已回厂" min-width="122" align="right">
             <template #default="{ row }">{{ row.received.map(formatAmount).join(' / ') }}</template>
           </ElTableColumn>
+          <ElTableColumn label="待采购" min-width="112" align="right">
+            <template #default="{ row }">{{ formatAmount(row.unpurchased) || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="待回厂" min-width="112" align="right" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.outstanding?.map(formatAmount).join(' / ') || '—' }}</template>
+          </ElTableColumn>
           <ElTableColumn prop="progress" label="采购到货" min-width="132" show-overflow-tooltip />
           <ElTableColumn label="跟进截止" width="106">
             <template #default="{ row }">
@@ -194,8 +206,8 @@ onBeforeUnmount(() => { listRequest?.abort(); detailRequest?.abort() })
               <template v-if="detail && detail.id === row.id">
                 <div v-if="detail.source_versions.length > 1 || !detail.batches.length || detail.note" class="plan-detail-source">
                   <template v-if="detail.source_versions.length > 1">
-                    <span v-for="source in detail.source_versions" :key="source.bom_number">
-                      {{ source.bom_number }} <template v-if="source.required">需购 {{ formatAmount(source.required) }}</template>
+                    <span v-for="(source, index) in detail.source_versions" :key="index">
+                      {{ [source.bom_number, source.color, source.name].filter(Boolean).join(' · ') }} <template v-if="source.required">需购 {{ formatAmount(source.required) }}</template>
                     </span>
                   </template>
                   <span v-else-if="!detail.batches.length">{{ detail.bom_number }}</span>

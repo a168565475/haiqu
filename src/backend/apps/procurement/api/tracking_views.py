@@ -170,12 +170,15 @@ class PurchaseTrackingViewSet(viewsets.GenericViewSet):
         filters = self._filters()
         # 必须先在数据库限定可见任务，再进行批量事实计算；分页不会影响权限边界。
         rows = [row for scope, tasks in self._task_scopes(filters).items()
-                for row in selector(task_ids=tasks, include_history=filters['include_history'], purchase_scope=scope)]
+                for row in selector(task_ids=tasks, include_history=filters['include_history'], purchase_scope=scope,
+                                    by_task=filters['by_task'])]
         rows = [row for row in rows if _arrival_is_incomplete(row)] if mode == 'arrival' else [row for row in rows if _coverage_is_incomplete(row)]
         if filters.get('risk'):
             rows = [row for row in rows if any(risk['code'] == filters['risk'] for risk in row['risks'])]
         if filters.get('row_key'):
-            rows = [row for row in rows if row['row_key'] == filters['row_key']]
+            rows = [row for row in rows if filters['row_key'] in row.get('_member_keys', [row['row_key']])]
+            for row in rows:
+                row['row_key'] = filters['row_key']
         if mode == 'arrival':
             rows.sort(key=lambda row: (
                 row['task_number'],

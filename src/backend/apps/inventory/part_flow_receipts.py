@@ -37,16 +37,16 @@ def uses_part_flow_receipt(schedule_product_id, category):
     return bool(bom and BomLine.objects.filter(section__bom=bom, component_kind='SEWN_PART').exists())
 
 
-def load_part_flow_context(request, schedule_product_id, category, *, lock=False, exclude_receipt_id=None, confirmation=False):
+def load_part_flow_context(request, schedule_product_id, category, *, lock=False, exclude_receipt_id=None, confirmation=False, warehouse_direct=False):
     from .internal_receipt_services import require_operator, _key, _receipt_frozen_identity
     require_operator(request)
     if not public_flow_enabled():
         raise ValidationError({'detail': '公共库存流程尚未启用。'})
-    plan = get_object_or_404(receipt_plans_for_category(request, category, confirmation=confirmation), pk=schedule_product_id)
+    plan = get_object_or_404(receipt_plans_for_category(request, category, confirmation=confirmation, warehouse_direct=warehouse_direct), pk=schedule_product_id)
     if lock:
         from .tube_processing_services import lock_tube_product_scope
         lock_tube_product_scope(plan.product_line_id)
-        plan = get_object_or_404(receipt_plans_for_category(request, category, confirmation=confirmation), pk=schedule_product_id)
+        plan = get_object_or_404(receipt_plans_for_category(request, category, confirmation=confirmation, warehouse_direct=warehouse_direct), pk=schedule_product_id)
     task, product = plan.schedule.production_task, plan.product_line
     if task.status != 'IN_PRODUCTION':
         raise ValidationError({'detail': '生产订单必须处于生产中。'})

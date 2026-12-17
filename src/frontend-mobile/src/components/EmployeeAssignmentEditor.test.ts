@@ -38,6 +38,24 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); document.body.innerHTML = '' })
 
 describe('手机员工派工编辑', () => {
+  it.each([1, null])('多人都派好工并选好装配线时标出任务单（第二人的产线 %s）', async line => {
+    const staff = people.map((person, index) => ({ ...person, assignments: [
+      { ...operation, employee_quantity: '0', production_line: index === 0 ? 1 : line },
+    ] }))
+    fetch.mockResolvedValue({ ...board, operations: [operation] })
+    wrapper = mount(EmployeeAssignmentEditor, { props: {
+      people: staff, categories: ['ASSEMBLY'], boards: { ASSEMBLY: { ...board, employees: staff } },
+    }, attachTo: document.body })
+    await flushPromises()
+    await button('添加工序').trigger('click')
+    await body.get('.assignment-editor button.product').trigger('click')
+    await flushPromises()
+    const task = body.get('.assignment-editor .editor-body p')
+    expect(task.attributes('data-saved-assignment-task')).toBe(line ? operation.task_number : undefined)
+    expect(button('加入派工').attributes('disabled')).toBeDefined()
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('选择两人、搜索第二单、逐人从弹层选择装配线，最后一次保存所有安排', async () => {
     wrapper = mount(EmployeeAssignmentEditor, { props: { people, categories: ['ASSEMBLY'], boards: { ASSEMBLY: board } }, attachTo: document.body })
     await flushPromises()

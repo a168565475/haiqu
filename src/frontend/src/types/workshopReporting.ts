@@ -12,6 +12,8 @@ export interface BomDisplayOption {
   material: string
   specification: string
   label: string
+  task_quantities?: Record<string, number>
+  cutting_choice?: { label: string; ids: string[] }
   display_label?: string
   source_type: 'METAL' | 'CUTTING'
   component_kind: '' | 'CUT_PIECE' | 'SEWN_PART'
@@ -31,6 +33,9 @@ export interface OperationOption extends ReportingOption {
   unit_name: string | null
 }
 export interface ReportingContext {
+  task_member_ids?: string[]
+  task_quantity?: number
+  task_members?: { color: string; name: string; quantity: number; unit: string }[]
   schedule_product: null | ReportingScheduleProduct
   schedule_products: ReportingScheduleProduct[]
   workshops: ReportingOption[]
@@ -45,6 +50,7 @@ export interface ReportingScheduleProduct {
     planned_quantity: string; order_quantity: string; unit_name: string
 }
 export interface PlanWageStatus {
+  progress_scope?: 'TASK' | 'PRODUCT'
   schedule_product_id: string
   workshop_id: string | null
   craft_id: string | null
@@ -79,6 +85,7 @@ export interface ScheduleOutsourcingRecord {
   progress_percent?: number | null
   bom_quantity?: string | null
   received_quantity?: string | null
+  transferred_quantity?: string | null
   covered_quantity?: string | null
   id: string
   order_number: string
@@ -97,6 +104,7 @@ export interface ScheduleOutsourcingStatus {
   progress_percent?: number | null
   bom_quantity?: string | null
   received_quantity?: string | null
+  transferred_quantity?: string | null
   covered_quantity?: string | null
   state: ScheduleOutsourcingState
   risk: ScheduleOutsourcingRisk
@@ -123,11 +131,17 @@ export interface ScheduleStageProgress {
 export interface CuttingGroupComponent {
   component_identity: string
   name: string
+  source_label?: string
   quantity_per_group: number
   unit: string
 }
+export type CuttingDisplayPart = CuttingGroupComponent | {
+  component_identity: string; name: string; source_label?: string; quantity_text: string
+}
 
 export interface WageSchemeLine {
+  source_products?: { color: string; material: string; quantity: number | null; unit: string }[]
+  source_colors?: string[]
   id: string
   line_number: number
   work_item_id: string
@@ -140,6 +154,7 @@ export interface WageSchemeLine {
   operation_number: string
   bom_component_identity: string | null
   cutting_components?: CuttingGroupComponent[]
+  cutting_summary?: CuttingDisplayPart[]
   counting_mode: WorkCountingMode
   counting_mode_display: string
   order_quantity: string | number | null
@@ -162,6 +177,7 @@ export interface WageSchemeLine {
 }
 
 export interface WageScheme {
+  task_member_ids?: string[]
   id: string
   scheme_number: string
   status: WageSchemeStatus
@@ -213,6 +229,8 @@ export interface WageSchemeLineInput {
   note: string
 }
 export interface WageSchemeInput {
+  task_scope?: boolean
+  task_member_ids?: string[]
   product_line_id: string
   workshop_id: string
   schedule_product_id: string | null

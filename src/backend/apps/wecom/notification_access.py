@@ -3,9 +3,12 @@
 from types import SimpleNamespace
 from uuid import UUID
 
+from . import outreach_notifications as replies
+
 
 # 办理通知检查对应动作；知悉通知检查真实读取动作。配置角色不产生权限。
 EVENT_OBJECT_PERMISSIONS = {
+    replies.EVENT_CODE: ("outreach.view_inboundlink",),
     'PURCHASE_TRACKING_RISK': ('procurement.view_purchaseorder',),
     'PURCHASE_TRACKING_DIGEST': ('procurement.view_purchaseorder',),
     "PRODUCTION_TASK_CONFIRMED": ("production_tasks.view_productiontask",),
@@ -246,6 +249,19 @@ def event_object_accessible(event_code, object_id, user, *, role_codes=None, obj
     ).first()
     if employee is None:
         return False
+    if event_code == replies.EVENT_CODE:
+        from apps.mailer.models import InboundCategory
+        from apps.outreach.models import InboundLink
+        from apps.outreach.visibility import SEE_ALL, sees_all
+
+        # 获客以“审核所有人的开发信”识别主管。登记、站内查看和投递时均重查归属。
+        permission, = EVENT_OBJECT_PERMISSIONS[event_code]
+        request = _request_for(current_user, employee, permission)
+        if current_user.is_superuser or sees_all(current_user) or sales_policy.has_permission(request, SEE_ALL):
+            return False
+        return sales_policy.has_permission(request, permission) and InboundLink.objects.filter(
+            pk=identifier, owner_employee=employee, contact_id__isnull=False, inbound__category=InboundCategory.REPLY,
+        ).exists()
     from apps.samples.notification_events import SAMPLE_EVENTS, current_sample_object, sample_for_event
     if event_code in SAMPLE_EVENTS:
         if current_sample_object(event_code, identifier, object_version) is None:

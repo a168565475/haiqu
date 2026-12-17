@@ -18,6 +18,7 @@ type PurchaseReceipt = {
 type OrderMaterials = {
   source: 'ORDER'
   data: { lines: PurchaseReadLine[] }
+  showDemand?: boolean
   formatQuantities: (line: PurchaseReadLine) => string[]
   totals: string[]
 }
@@ -25,6 +26,7 @@ type DetailReceipt = PurchaseReceipt | Extract<ReceiptRecordDetail, { source: 'T
 interface ReceiptDetailRow {
   line: DetailReceipt['data']['lines'][number] & { fallbackColor?: string }
   id: string
+  inboundNumber?: string
   name: string
   supplier: string
   quantities: string[]
@@ -40,7 +42,8 @@ const quantityColumns = {
   TRANSFER: ['入库数量', '实际重量（kg）'],
 }
 const widths = { index: 58, material: 180, supplier: 200, quantity: 124, remark: 172, warehouse: 138, zone: 126, location: 112 }
-const quantityHeadings = computed(() => quantityColumns[props.receipt.source])
+const quantityHeadings = computed(() => props.receipt.source === 'ORDER' && props.receipt.showDemand
+  ? ['需求数量', ...quantityColumns.ORDER] : quantityColumns[props.receipt.source])
 const tableLabel = computed(() => props.receipt.source === 'ORDER' ? '采购材料明细' : '入库材料明细')
 
 const rows = computed<ReceiptDetailRow[]>(() => {
@@ -59,8 +62,8 @@ const rows = computed<ReceiptDetailRow[]>(() => {
       warehouse: line.warehouse_name, zone: line.zone_name, location: '未登记', remark: '',
     }))
   }
-  const confirmed = receipt.data.status === 'CONFIRMED'
   return receipt.data.lines.map(line => {
+    const confirmed = (line.inbound_status ?? receipt.data.status) === 'CONFIRMED'
     const oldProductionPipe = weighedProductionPipe(line, receipt.productionTaskNumber)
     const quantity = (kind: QuantityKind) => {
       if (!oldProductionPipe) return receipt.formatQuantity(line, kind)
@@ -69,7 +72,7 @@ const rows = computed<ReceiptDetailRow[]>(() => {
     }
     return {
       line: { ...line, fallbackColor: receipt.fallbackColors?.[line.purchase_order_line_id] },
-      id: line.id, name: line.part_name_snapshot || line.material_snapshot || '—', supplier: line.supplier_name_snapshot,
+      id: line.id, inboundNumber: line.inbound_number, name: line.part_name_snapshot || line.material_snapshot || '—', supplier: line.supplier_name_snapshot,
       quantities: [quantity('received'), confirmed ? quantity('return') : '—', confirmed ? quantity('accepted') : '待质检'],
       warehouse: line.warehouse_name, zone: line.zone_name, location: line.location_number || '未登记', remark: line.quality_remark,
     }
@@ -118,7 +121,10 @@ const tables = computed(() => receiptMaterialTables(rows.value).map(table => ({
           <ElTableColumn v-for="(label, index) in table.quantityHeadings" :key="label" :label="label"
             :width="table.attributeColumns.length ? quantityWidths[index] : undefined"
             :min-width="table.attributeColumns.length ? undefined : quantityWidths[index]" align="right" class-name="receipt-quantity">
-            <template #default="{ row }">{{ row.row.quantities[index] }}</template>
+            <template #default="{ row }">
+              <span v-if="row.row.inboundNumber" :title="`入库单号 ${row.row.inboundNumber}`">{{ row.row.quantities[index] }}</span>
+              <template v-else>{{ row.row.quantities[index] }}</template>
+            </template>
           </ElTableColumn>
           <ElTableColumn v-if="receipt.source === 'PURCHASE'" label="退货/质检说明" :width="widths.remark">
             <template #default="{ row }">{{ row.row.remark || '—' }}</template>

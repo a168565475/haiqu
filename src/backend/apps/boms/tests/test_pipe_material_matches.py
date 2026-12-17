@@ -9,7 +9,7 @@ from rest_framework.exceptions import ValidationError
 from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import ProductionUnit
 from ..api.serializers import BomPipeMaterialMatchQuerySerializer
-from ..models import BomLine
+from ..models import BomLine, BomSection
 from ..material_flow_bom import apply_line_quantities
 from ..services import _editable_model_values
 from .. import selectors
@@ -18,12 +18,11 @@ from . import test_material_flow_bom as flow_fixtures
 
 class PipeMaterialValidationTests(SimpleTestCase):
     def test_missing_pipe_source_names_missing_link_without_claiming_unit_missing(self):
-        line = SimpleNamespace(
-            section=SimpleNamespace(title="管材类", section_type="PROFILE"),
+        # 用未保存的模型实例，避免逐项补齐后来新增的 BOM 行字段。
+        line = BomLine(
+            section=BomSection(title="管材类", section_type="PROFILE"),
             line_number=5, length_value="500", unit_consumption="2", unit="根",
             raw_values={"tube_cut_piece_count": "6"},
-            cutting_pieces_per_set=None, fabric_meters_per_piece=None,
-            cutting_sets_per_product=None,
         )
         with patch("apps.boms.material_flow_bom.resolve_bom_line_raw_material", return_value=(None, None)):
             with self.assertRaises(ValidationError) as caught:

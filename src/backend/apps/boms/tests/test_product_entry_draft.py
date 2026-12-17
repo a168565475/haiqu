@@ -120,14 +120,20 @@ class BomProductEntryDraftTests(flow.CatalogProductionBomBusinessTests):
         bom.refresh_from_db()
         self.assertEqual(bom.specification_snapshot, "60*80")
 
-    def test_product_review_rejects_removed_selected_color(self):
+    def test_selected_color_in_use_cannot_be_removed_and_review_still_accepts_it(self):
+        # ddc8b1db 起颜色删除为物理删除，且被任何单据选用的颜色不能删除，BOM 不会再遇到“已删颜色”。
         bom, reviewed = self.create_reviewed_catalog_bom()
-        self.change_catalog("delete", f"colors/{self.blue.pk}/")
+        url = f"/api/v1/product-catalog/{self.catalog.pk}/"
+        current = self.client.get(url)
+        removed = self.client.delete(f"{url}colors/{self.blue.pk}/", format="json", HTTP_IF_MATCH=current["ETag"])
+        self.assertEqual(removed.status_code, 400, removed.data)
+        self.assertIn("正在使用该选项，不能删除", str(removed.data))
+        self.assertTrue(ProductCatalogColor.objects.filter(pk=self.blue.pk).exists())
 
         response = self.client.post(f"/api/v1/boms/{bom.pk}/confirm-product/",
             {"product_catalog_id": str(self.catalog.pk)}, format="json", HTTP_IF_MATCH=reviewed["ETag"])
-        self.assertEqual(response.status_code, 400, response.data)
-        self.assertIn("product_selection", response.data["error"]["field_errors"])
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["data"]["product_selection_snapshot"]["color_id"], str(self.blue.pk))
 
     def test_review_only_saves_draft_and_verify_creates_final_catalog(self):
         _, line = self.create_catalog_task()

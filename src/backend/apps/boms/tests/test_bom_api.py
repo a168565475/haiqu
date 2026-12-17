@@ -260,6 +260,7 @@ class BomApiTests(APITestCase):
         bom_sheet_index=1,
         product_name=None,
         product=None,
+        cutting=True,
     ):
         workbook_product = product or self.product
         workbook = Workbook()
@@ -298,6 +299,10 @@ class BomApiTests(APITestCase):
             sheet[column] = value
         for column, value in {"A20": 1, "B20": "椅面", "D20": "椅面大片", "G20": 1, "H20": "300D/1.5M门幅", "K20": "M", "L20": 0.5, "M20": 11, "N20": 5.5}.items():
             sheet[column] = value
+        if not cutting:
+            # 不带裁片列内容：只有面辅料原料行，新建 BOM 无需整理部位与裁片即可确认。
+            sheet["D19"] = "材料名称"
+            sheet["G20"] = None
         sheet["A21"] = "总共"
         sheet["N21"] = 5.5
 
@@ -636,7 +641,7 @@ class BomApiTests(APITestCase):
             {
                 "production_task_product_id": str(self.product_line.pk),
                 "creation_method": "IMPORT",
-                "workbook": self.workbook_bytes(),
+                "workbook": self.workbook_bytes(cutting=False),
                 "quantity_difference_reason": reason,
             },
             format="multipart",
@@ -1289,6 +1294,7 @@ class BomApiTests(APITestCase):
                 "fabric_specifications",
                 "fabric_widths",
                 "product_colors",
+                "component_units",  # d06fc673 部位/裁片单位，内容见 test_component_parts
             },
         )
         self.assertGreater(len(options["auxiliary_products"]), 0)
@@ -1880,7 +1886,7 @@ class BomApiTests(APITestCase):
             {
                 "production_task_product_id": str(self.product_line.pk),
                 "creation_method": "IMPORT",
-                "workbook": self.workbook_bytes(),
+                "workbook": self.workbook_bytes(cutting=False),
             },
             format="multipart",
         )
@@ -1990,10 +1996,12 @@ class BomApiTests(APITestCase):
         self.assertEqual(updated.data["data"]["sections"][0]["lines"][1]["total_consumption"], "20")
         self.assertEqual(updated.data["data"]["sections"][0]["lines"][1]["tube_cut_piece_count"], "10")
         self.assertEqual(updated.data["data"]["sections"][0]["lines"][1]["tube_cut_length_m"], "5.86")
-        self.assertEqual(updated.data["data"]["sections"][0]["lines"][1]["branch_count"], "2")
+        # 49fd0b2b 起任务内首次使用的原管默认自动余量：基础 2 根 + 5 根余量。
+        self.assertEqual(updated.data["data"]["sections"][0]["lines"][1]["branch_count"], "7")
+        self.assertEqual(updated.data["data"]["sections"][0]["lines"][1]["raw_values"]["base_purchase_bar_count"], 2)
         self.assertEqual(updated.data["data"]["sections"][0]["lines"][1]["long_material_unit_weight_kg"], "4.1274")
         self.assertEqual(updated.data["data"]["sections"][0]["lines"][1]["tube_unit_weight_kg"], "0.4092")
-        self.assertEqual(updated.data["data"]["sections"][0]["lines"][1]["long_material_total_weight_kg"], "8.2548")
+        self.assertEqual(updated.data["data"]["sections"][0]["lines"][1]["long_material_total_weight_kg"], "28.8918")  # 7 根 × 4.1274
         self.assertEqual(
             updated.data["data"]["sections"][0]["lines"][1]["raw_values"]["coating_unit_area_sqm"],
             "0.0456",
@@ -2003,7 +2011,9 @@ class BomApiTests(APITestCase):
             "10",
         )
         self.assertEqual(updated.data["data"]["sections"][0]["lines"][2]["tube_cut_length_m"], "10.08")
-        self.assertEqual(updated.data["data"]["sections"][0]["lines"][2]["branch_count"], "2")
+        # 另一种原管（10.08 米）同样首次使用，基础 2 根 + 5 根自动余量。
+        self.assertEqual(updated.data["data"]["sections"][0]["lines"][2]["branch_count"], "7")
+        self.assertEqual(updated.data["data"]["sections"][0]["lines"][2]["raw_values"]["base_purchase_bar_count"], 2)
         hardware_line = updated.data["data"]["sections"][1]["lines"][0]
         self.assertEqual(hardware_line["category"], "五金")
         self.assertEqual(hardware_line["part_name"], hardware_source.material_name)
@@ -2125,7 +2135,7 @@ class BomApiTests(APITestCase):
                     {
                         "production_task_product_id": str(self.product_line.pk),
                         "creation_method": "IMPORT",
-                        "workbook": self.workbook_bytes(),
+                        "workbook": self.workbook_bytes(cutting=False),
                     },
                     format="multipart",
                 )
@@ -2322,7 +2332,8 @@ class BomApiTests(APITestCase):
 
         saved_cutting = self.section_by_title(saved.data["data"]["sections"], "裁剪明细")["lines"][0]
         self.assertEqual(saved_cutting["part_name"], cutting_source.material_name)
-        self.assertEqual(saved_cutting["material"], "BOM 自填半成品材质")
+        # 274b2bde 起裁剪行材质只取原布来源；本行未关联原布，自填材质不保留。
+        self.assertEqual(saved_cutting["material"], "")
         self.assertEqual(saved_cutting["specification"], "BOM 自填半成品规格")
         self.assertEqual(saved_cutting["unit"], "BOM 自填单位")
         self.assertEqual(saved_cutting["cutting_material_number"], "")
@@ -2350,7 +2361,7 @@ class BomApiTests(APITestCase):
         )
         self.assertEqual(edited.status_code, 200, edited.data)
         edited_cutting = self.section_by_title(edited.data["data"]["sections"], "裁剪明细")["lines"][0]
-        self.assertEqual(edited_cutting["material"], "编辑后的半成品材质")
+        self.assertEqual(edited_cutting["material"], "")  # 同上，材质仍以原布来源为准。
         self.assertEqual(edited_cutting["specification"], "编辑后的半成品规格")
         self.assertEqual(edited_cutting["unit"], "编辑单位")
         saved = edited

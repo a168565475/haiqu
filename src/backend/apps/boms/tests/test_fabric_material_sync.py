@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 from apps.audit.models import AuditLog
 from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import FabricMaterial, FabricSpecification, FabricWidth, ProductColor
-from ..models import BomLine
+from ..models import Bom, BomLine
 from ..services import create_bom
 from . import test_material_flow_bom as flow_fixtures
 
@@ -352,6 +352,10 @@ class FabricMaterialSyncApiTests(TestCase):
         self.assertEqual(RawMaterialInformation.objects.count(), before)
 
     def test_new_cutting_links_in_same_save_and_material_inheritance_is_preserved(self):
+        # 旧式裁剪行（每套片数/每片耗米）只存在于 d06fc673 之前的历史 BOM；新 BOM 须先整理部位与裁片才能确认。
+        Bom.objects.filter(pk=self.bom.pk).update(source_metadata={
+            key: value for key, value in (self.bom.source_metadata or {}).items() if key != "component_structure_version"})
+        self.bom.refresh_from_db()
         cutting = self.material("FABRIC_AUTO_CUTTING", "面料", self.meter_unit)
         cutting.item_type = "SEMI_FINISHED"
         cutting.category = flow_fixtures.ProductCategory.objects.create(item_type="SEMI_FINISHED", category_name="面料同步裁片")
@@ -366,7 +370,8 @@ class FabricMaterialSyncApiTests(TestCase):
         response = self.save(sections)
         self.assertEqual(response.status_code, 200, response.data)
         lines = list(BomLine.objects.filter(section__bom=self.bom, section__title="裁剪明细").order_by("line_number"))
-        self.assertEqual([line.material for line in lines], [self.fabric_material.material_name, "210D"])
+        # 274b2bde 起裁剪行材质一律取自关联的原布来源，手填材质不保留。
+        self.assertEqual([line.material for line in lines], [self.fabric_material.material_name] * 2)
         self.assertTrue(all(line.fabric_source_line_id == self.line().pk for line in lines))
         next_material = FabricMaterial.objects.create(material_name="FABRIC_AUTO_NEW_INHERIT")
         sections = response.data["data"]["sections"]
@@ -375,8 +380,9 @@ class FabricMaterialSyncApiTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         for line in lines:
             line.refresh_from_db()
-        self.assertEqual([line.material for line in lines], [next_material.material_name, "210D"])
-        self.assertEqual(self.verify().status_code, 200)
+        self.assertEqual([line.material for line in lines], [next_material.material_name] * 2)
+        verified = self.verify()
+        self.assertEqual(verified.status_code, 200, verified.data)
 
 
 class FabricMaterialSyncConcurrencyTests(TransactionTestCase):

@@ -26,10 +26,12 @@ class CuttingFabricInheritanceTests(SimpleTestCase):
                     "attributes": {"material": "裁片材质", "width": "1.5", "color": "伪造色", "size": "旧尺寸",
                                    "model": "旧款号", "process": "旧做法", "fabric_spec": "旧规格"}}
         cutting = BomLine(section=BomSection(title="裁剪明细", section_type="FABRIC"), fabric_source_line=source,
-                          material_catalog_id=uuid4(), material="裁片材质", raw_values={}, material_selection_snapshot=original)
+                          material_catalog_id=uuid4(), material="裁片材质", specification="50 × 40 cm", raw_values={},
+                          material_selection_snapshot=original)
         before = deepcopy(original)
         inherit_cutting_fabric_attributes(cutting)
-        self.assertEqual(cutting.specification, "600D / 1.8")
+        # 用户决定（推翻 a6974da4）：裁剪行保留自身裁片尺寸，只继承原布材质、颜色、门幅。
+        self.assertEqual(cutting.specification, "50 × 40 cm")
         self.assertEqual(cutting.raw_values["cutting_color"], "蓝色")
         self.assertEqual(cutting.material, "来源属性材质")
         self.assertEqual(cutting.raw_values["fabric_width"], "1.8")
@@ -53,7 +55,8 @@ class CuttingFabricInheritanceTests(SimpleTestCase):
         cutting = BomLine(section=BomSection(title="裁剪明细", section_type="FABRIC"),
                           fabric_source_line=source, specification="旧加工尺寸", raw_values={})
         inherit_cutting_fabric_attributes(cutting)
-        self.assertEqual((cutting.material, cutting.specification, cutting.raw_values["cutting_color"]), ("涤纶", "400D", "红色"))
+        # 用户决定（推翻 a6974da4）：旧式裁剪行继承原布材质和颜色，但保留自己的加工尺寸。
+        self.assertEqual((cutting.material, cutting.specification, cutting.raw_values["cutting_color"]), ("涤纶", "旧加工尺寸", "红色"))
         cutting.category, cutting.specification = "管材", "原管材规格"
         inherit_cutting_fabric_attributes(cutting)
         self.assertEqual(cutting.specification, "原管材规格")

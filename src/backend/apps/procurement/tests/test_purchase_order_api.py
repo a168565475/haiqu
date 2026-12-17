@@ -418,6 +418,7 @@ class PurchaseOrderApiTests(APITestCase):
                 self.assertEqual("".join(run["text"] for run in cells[address]["runs"]), value or "", address)
 
     def test_source_and_options_return_contract_and_cny_default(self):
+        # d06fc673 起新建管材采购须有已确认的长料单重，来源按 KG 给出，根数和米数作为派生快照。
         task = self.make_task("SOURCE")
         product_line = self.make_product_line(task)
         root, _ = ProductionUnit.objects.get_or_create(
@@ -428,12 +429,15 @@ class PurchaseOrderApiTests(APITestCase):
         self.inventory_material.item_type = "MATERIAL"
         self.inventory_material.save(update_fields=["unit", "category", "item_type"])
         plan = pipe_plan(cutting_length_mm=500, pieces_per_product=2, pieces_per_bar=6, order_quantity=10)
-        self.make_bom(product_line, unit="根", **{
+        _, pipe_line = self.make_bom(product_line, unit="根", **{
             field: plan[field] for field in (
                 "cutting_length_mm", "pieces_per_product", "pieces_per_bar", "raw_bar_length_m",
                 "suggested_bar_count", "suggested_purchase_meters",
             )
         })
+
+        pipe_line.raw_values.update(long_material_unit_weight_kg="2.5000", long_material_total_weight_kg="10.0000")
+        pipe_line.save(update_fields=["raw_values"])
 
         source = self.get_source(task)
         options = self.client.get("/api/v1/purchase-orders/options/")
@@ -446,11 +450,13 @@ class PurchaseOrderApiTests(APITestCase):
         self.assertEqual(source_data["selected_bom_id"], source_data["bom_options"][0]["bom_id"])
         self.assertRegex(source_data["source_revision"], r"^[0-9a-f]{64}$")
         self.assertEqual(source_data["preview_lines"], [])
-        self.assertEqual(source_data["lines"][0]["required_quantity"], "12.20")
+        self.assertEqual(Decimal(source_data["lines"][0]["required_quantity"]), Decimal("10"))
         self.assertEqual(source_data["lines"][0]["bom_status"], BomStatus.VERIFIED)
-        self.assertEqual(source_data["lines"][0]["source_quantity_field"], "suggested_purchase_meters")
-        self.assertEqual(source_data["lines"][0]["source_quantity_text"], "12.20")
-        self.assertEqual(source_data["lines"][0]["source_unit_text"], "米")
+        self.assertEqual(source_data["lines"][0]["source_quantity_field"], "suggested_purchase_weight_kg")
+        self.assertEqual(Decimal(source_data["lines"][0]["source_quantity_text"]), Decimal("10"))
+        self.assertEqual(source_data["lines"][0]["source_unit_text"], "KG")
+        self.assertEqual(Decimal(source_data["lines"][0]["raw_bar_weight_kg"]), Decimal("2.5"))
+        self.assertEqual(Decimal(source_data["lines"][0]["suggested_purchase_weight_kg"]), Decimal("10"))
         self.assertEqual(source_data["lines"][0]["raw_bar_length_m"], "3.05")
         self.assertEqual(source_data["lines"][0]["suggested_bar_count"], 4)
         self.assertEqual(source_data["lines"][0]["suggested_purchase_meters"], "12.20")
@@ -691,7 +697,7 @@ class PurchaseOrderApiTests(APITestCase):
             unit_price="2.4000",
             amount="999999.0000",
         )
-        payload.update({"currency_id": str(self.cny.pk), "is_mailed": True, "total_amount": "1"})
+        payload.update({"currency_id": str(self.cny.pk), "total_amount": "1"})
 
         created = self.client.post("/api/v1/purchase-orders/", payload, format="json")
 
@@ -720,6 +726,7 @@ class PurchaseOrderApiTests(APITestCase):
         stats = self.client.get("/api/v1/purchase-orders/stats/")
         self.assertEqual(listed.status_code, 200, listed.data)
         self.assertEqual(listed.data["meta"]["total"], 1)
+        self.assertNotIn("is_mailed", listed.data["data"][0])
         self.assertEqual(listed.data["data"][0]["supplier_assigned_line_count"], 1)
         self.assertEqual(listed.data["data"][0]["supplier_count"], 1)
         self.assertEqual(listed.data["data"][0]["order_date"], task.order_date.isoformat())
@@ -1153,7 +1160,8 @@ class PurchaseOrderApiTests(APITestCase):
                 source = self.get_source(task)
 
                 self.assertEqual(source.status_code, 200, source.data)
-                if title == "裁剪明细":
+                # 62288d5a 起“包材”归包材采购，普通采购来源与裁剪明细一样不再列出。
+                if title in {"包材", "裁剪明细"}:
                     self.assertEqual(source.data["data"]["lines"], [])
                     self.assertEqual(source.data["data"]["preview_lines"], [])
                     self.assertIn("BOM_EMPTY", [item["code"] for item in source.data["data"]["blockers"]])
@@ -1382,7 +1390,6 @@ class PurchaseOrderApiTests(APITestCase):
         edited_price = "2.5000"
         expected_delivery_date = timezone.localdate() + timedelta(days=10)
         order_update_payload = {
-            "is_mailed": True,
             "lines": [{
                 "id": confirmed_line["id"],
                 "supplier_id": str(self.supplier.pk),
@@ -1401,7 +1408,7 @@ class PurchaseOrderApiTests(APITestCase):
         self.assertEqual(edited_order.data["data"]["status"], "SUBMITTED")
         self.assertEqual(edited_order.data["data"]["lines"][0]["actual_purchase_quantity"], edited_quantity)
         self.assertEqual(edited_order.data["data"]["lines"][0]["amount"], "32.5000")
-        self.assertTrue(edited_order.data["data"]["is_mailed"])
+        self.assertNotIn("is_mailed", edited_order.data["data"])
         options = self.client.get(f"/api/v1/purchase-orders/{order_id}/sheet-options/")
         self.assertEqual(options.status_code, 200, options.data)
         self.assertEqual(len(options.data["data"]["suppliers"]), 1)
@@ -1481,12 +1488,14 @@ class PurchaseOrderApiTests(APITestCase):
         worksheet = workbook.active
         self.assertEqual(worksheet.page_setup.orientation, "portrait")
         self.assertIn("订单编号", worksheet["A1"].value)
-        self.assertEqual(worksheet["A5"].value, "序号")
-        self.assertEqual(worksheet["A6"].value, 1)
+        # c4d4725f 起通用版式去掉“序号”列，原版合同模板同样首列为产品名称。
+        self.assertEqual(worksheet["A5"].value, "产品名称")
+        self.assertEqual(worksheet["A6"].value, "采购测试物料")
         section_values = [str(worksheet.cell(row=row, column=1).value or "") for row in range(1, worksheet.max_row + 1)]
         self.assertTrue(any(value.startswith("二、支付方式和交期") for value in section_values))
         self.assertTrue(any(value.startswith("三、产品质量标准") for value in section_values))
-        self.assertTrue(any(value.startswith("七、合同生效") for value in section_values))
+        # 配置原版合同模板时第七条为“七、本合同一式二份……生效”（见 purchase_sheet_template_edits.TERM_PREFIXES）。
+        self.assertTrue(any(value.startswith("七、") and "生效" in value for value in section_values), section_values)
 
         preview = self.client.get(f"/api/v1/supplier-purchase-sheets/{sheet_id}/preview-pdf/")
         self.assertEqual(preview.status_code, 404)

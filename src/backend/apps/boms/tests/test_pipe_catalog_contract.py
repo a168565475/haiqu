@@ -102,7 +102,8 @@ class PipeCatalogContractTests(SimpleTestCase):
         request = SimpleNamespace(user=SimpleNamespace(has_perm=lambda permission: True))
         with patch("apps.boms.catalog_selection.MaterialCatalog.objects.filter") as catalogs, \
                 patch("apps.boms.catalog_selection.MaterialAttributeValue.objects.filter") as values, \
-                patch("apps.boms.catalog_selection.ProductionUnit.objects.filter") as units:
+                patch("apps.boms.catalog_selection.ProductionUnit.objects.filter") as units, \
+                patch("apps.boms.catalog_selection.ensure_public_value", return_value=None):
             catalogs.return_value.first.return_value = catalog
             values.return_value.first.return_value = SimpleNamespace(archived_at=None)
             units.return_value.first.return_value = unit_record
@@ -110,8 +111,9 @@ class PipeCatalogContractTests(SimpleTestCase):
         return line
 
     def test_new_profile_catalog_selection_rejects_non_root_unit_id(self):
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ValidationError) as caught:
             self.preview_selection(unit="公斤")
+        self.assertIn("unit_id", caught.exception.detail)
 
     def test_root_not_yet_allowed_uses_existing_preview_option_path(self):
         line = self.preview_selection(unit="根", allowed=False)

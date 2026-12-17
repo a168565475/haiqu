@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from django.test import SimpleTestCase
 
+from apps.procurement.models import PurchaseScope
 from apps.procurement.api.read_details import ReadDetailLineSerializer, ReadInboundLineSerializer
 from apps.procurement.group_selectors import purchase_batch_display_status, purchase_group_completion_summary, purchase_group_progress
 from apps.procurement.tracking_selectors import _bom_snapshot, arrival_rows
@@ -29,6 +30,7 @@ class WeightPurchaseReadContractTests(SimpleTestCase):
             required_quantity=Decimal('100'), actual_purchase_quantity=Decimal('100'), actual_bar_count=50,
             raw_bar_length_m=Decimal('6'), raw_bar_weight_kg=Decimal('2'), section_type_snapshot='PROFILE',
             raw_material_snapshot='PIPE', material_snapshot='钢', part_name_snapshot='管材',
+            section_title_snapshot='', category_snapshot='',
             product_name_snapshot='产品', specification_snapshot='', supplier_id=uuid4(),
             supplier_name_snapshot='供应商', delivery_date=date(2026, 12, 1))
         self.receipt = SimpleNamespace(inbound_id=uuid4(), inbound=SimpleNamespace(
@@ -42,7 +44,8 @@ class WeightPurchaseReadContractTests(SimpleTestCase):
             product_line_id_snapshot=self.product_id, required_quantity=Decimal('100'), source_unit_text='KG',
             compatibility_issues=[], source_snapshot={'section_type_snapshot': 'PROFILE',
                 'calculation_snapshot': {'raw_material_id': str(self.material_id)}}, batch_lines=related([self.line]))
-        self.group = SimpleNamespace(pk=self.group_id, compatibility_issues=[], lines=related([source]))
+        self.group = SimpleNamespace(pk=self.group_id, compatibility_issues=[], lines=related([source]),
+            purchase_scope=PurchaseScope.STANDARD)
 
     def test_batch_does_not_compare_theoretical_meters_with_purchase_weight(self):
         self.assertEqual(purchase_batch_display_status(self.order), 'PURCHASING')
@@ -105,6 +108,7 @@ class WeightPurchaseReadContractTests(SimpleTestCase):
     def tracking_row(self, *, missing_weight=False):
         queryset = MagicMock()
         queryset.filter.return_value = queryset
+        queryset.exclude.return_value = queryset
         queryset.select_related.return_value = queryset
         queryset.only.return_value = queryset
         queryset.order_by.return_value = queryset
@@ -143,7 +147,7 @@ class WeightPurchaseReadContractTests(SimpleTestCase):
         self.assertNotIn('ARRIVED', {risk['code'] for risk in row['risks']})
 
     def test_bom_weight_is_compared_to_roots_times_unit_weight(self):
-        line = SimpleNamespace(section=SimpleNamespace(section_type='PROFILE', title='管材'),
+        line = SimpleNamespace(section=SimpleNamespace(section_type='PROFILE', title='管材'), category='',
             raw_values={'source_raw_material_id': str(self.material_id), 'long_material_unit_weight_kg': '2',
                         'long_material_total_weight_kg': '100'}, material_catalog_id=None,
             material_selection_snapshot={}, raw_material='PIPE', part_name='管材', material='',

@@ -80,6 +80,7 @@ class CatalogPipeWeightFlowTests(APITestCase):
             'line_id': row['id'], 'expected_received_quantity': row['received_weight_kg'] if weight is not None else row['received_bar_count'],
             **({'return_weight_kg': weight} if weight is not None else {}),
             **({'return_bar_count': roots} if roots is not None else {}),
+            'quality_remark': '质检退货',  # f17e0299 起有退货数量必须填写退货原因。
         } for row in batch['lines']]}, format='json')
 
     def test_supplier_submission_keeps_pipe_remaining_weight_and_sheet_in_kg(self):
@@ -119,7 +120,8 @@ class CatalogPipeWeightFlowTests(APITestCase):
         self.assertEqual(received.material_selection_snapshot, self.saved)
         self.assertEqual((received.received_bar_count, received.received_weight_kg, received.received_quantity),
                          (2, None, Decimal('6.1')))
-        self.assertFalse(PublicStockBalance.objects.exists())
+        # f17e0299 起收货先入账，质检退货再冲减。
+        self.assertEqual(PublicStockBalance.objects.get().quantity, Decimal('2'))
         confirmed = self.quality(receipt, weight=None, roots=1)
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         balance = PublicStockBalance.objects.get()
@@ -127,8 +129,10 @@ class CatalogPipeWeightFlowTests(APITestCase):
         self.assertIsNone(balance.raw_material_id)
         self.assertEqual((balance.quantity, balance.weight_quantity, balance.meter_quantity),
                          (Decimal('1'), None, Decimal('3.05')))
-        movement = PublicStockMovement.objects.get()
-        self.assertEqual((movement.quantity, movement.weight_quantity), (Decimal('1'), None))
+        movement = PublicStockMovement.objects.get(direction='IN')
+        self.assertEqual((movement.quantity, movement.weight_quantity), (Decimal('2'), None))
+        deducted = PublicStockMovement.objects.get(source_type='PURCHASE_RETURN')
+        self.assertEqual((deducted.direction, deducted.quantity, deducted.weight_quantity), ('OUT', Decimal('1'), None))
         returned = PurchaseReturnLine.objects.get()
         self.assertEqual(returned.quantity, Decimal('1'))
         self.assertEqual(purchase_return_amount(returned.return_order), '4.1002')
@@ -177,11 +181,12 @@ class CatalogPipeWeightFlowTests(APITestCase):
         self.assertEqual(receipt.status_code, 201, receipt.data)
         invalid = self.quality(receipt, weight='1', roots=3)
         self.assertEqual(invalid.status_code, 400, invalid.data)
-        self.assertFalse(PublicStockBalance.objects.exists())
+        # f17e0299 起收货先入账；质检失败不改动已入账数量。
+        self.assertEqual(PublicStockBalance.objects.get().quantity, Decimal('3'))
         self.assertFalse(PurchaseReturnLine.objects.exclude(inbound_line=self.history).exists())
         confirmed = self.quality(receipt, weight='4.1', roots=3)
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
-        self.assertFalse(PublicStockBalance.objects.exists())
+        self.assertEqual(PublicStockBalance.objects.get().quantity, Decimal('0'))
         self.assertEqual(PurchaseReturnLine.objects.get(inbound_line__inbound_id=receipt.data['data']['id']).quantity, Decimal('4.1'))
         self.assertEqual(Decimal(self.detail().data['data']['progress']['lines'][0]['accepted_quantity']), Decimal('0'))
 
@@ -191,7 +196,8 @@ class CatalogPipeWeightFlowTests(APITestCase):
         self.assertEqual(receipt.status_code, 201, receipt.data)
         invalid = self.quality(receipt, weight='6', roots=None)
         self.assertEqual(invalid.status_code, 400, invalid.data)
-        self.assertFalse(PublicStockBalance.objects.exists())
+        # f17e0299 起收货先入账；质检失败不改动已入账数量。
+        self.assertEqual(PublicStockBalance.objects.get().quantity, Decimal('3'))
         self.assertFalse(PurchaseReturnLine.objects.exclude(inbound_line=self.history).exists())
         confirmed = self.quality(receipt, weight='3', roots=None)
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
@@ -203,17 +209,15 @@ class CatalogPipeWeightFlowTests(APITestCase):
         self.assertEqual(returned.quantity, Decimal('3'))
         self.assertEqual(purchase_return_amount(returned.return_order), '6.0000')
 
-    def test_positive_return_weight_with_zero_reference_roots_is_recorded(self):
+    def test_positive_return_weight_with_zero_reference_roots_is_rejected_for_production_purchase(self):
+        # f17e0299 起生产采购质检按真实根数冲减库存：有退货重量却折算不出退货根数时拒绝，须填写真实退货根数。
         batch = self.create_batch(weight='4', weighed_history=True)
         receipt = self.receive(batch, weight='4', roots=None)
         self.assertEqual(receipt.status_code, 201, receipt.data)
-        confirmed = self.quality(receipt, weight='0.1', roots=None)
-        self.assertEqual(confirmed.status_code, 200, confirmed.data)
+        rejected = self.quality(receipt, weight='0.1', roots=None)
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertIn('退货重量和退货根数的零值不一致', str(rejected.data))
         received = MaterialInboundLine.objects.get(inbound_id=receipt.data['data']['id'])
-        self.assertEqual((received.accepted_bar_count, received.return_bar_count), (1, 0))
-        balance = PublicStockBalance.objects.get()
-        self.assertEqual((balance.quantity, balance.weight_quantity), (Decimal('1'), Decimal('3.9')))
-        returned = PurchaseReturnLine.objects.get(inbound_line=received)
-        self.assertEqual(returned.quantity, Decimal('0.1'))
-        self.assertEqual(purchase_return_amount(returned.return_order), '0.2000')
+        self.assertFalse(PurchaseReturnLine.objects.filter(inbound_line=received).exists())
+        self.assertEqual(PublicStockBalance.objects.get().quantity, Decimal(received.received_bar_count))
 

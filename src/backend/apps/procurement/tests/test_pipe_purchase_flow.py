@@ -58,19 +58,21 @@ class PipePurchaseFlowTests(APITestCase):
                        'return_bar_count': returned, 'quality_remark': '按整根检验'} for line in data['lines']],
         }, format='json')
 
-    def test_pending_receipt_does_not_credit_and_quality_creates_root_meter_balance(self):
+    def test_pending_receipt_credits_roots_and_quality_deducts_returned_root(self):
+        # f17e0299 起采购收货先入账，质检退货再冲减库存。
         received = self.receive()
         self.assertEqual(received.status_code, 201, received.data)
-        self.assertFalse(MaterialStockBalance.objects.filter(measurement_kind='PIPE').exists())
+        pending = MaterialStockBalance.objects.get(measurement_kind='PIPE')
+        self.assertEqual((pending.quantity, pending.meter_quantity), (2, Decimal('6.10')))
         result = self.quality(received, returned=1)
         self.assertEqual(result.status_code, 200, result.data)
         balance = MaterialStockBalance.objects.get(measurement_kind='PIPE')
         self.assertEqual((balance.quantity, balance.meter_quantity), (1, Decimal('3.05')))
         self.assertEqual(PurchaseReturnLine.objects.get().quantity, Decimal('3.05'))
-        self.assertEqual(MaterialStockMovement.objects.filter(balance=balance).count(), 1)
+        self.assertEqual(MaterialStockMovement.objects.filter(balance=balance).count(), 2)
         retried = self.quality(received, returned=1)
         self.assertIn(retried.status_code, [200, 409])
-        self.assertEqual(MaterialStockMovement.objects.filter(balance=balance).count(), 1)
+        self.assertEqual(MaterialStockMovement.objects.filter(balance=balance).count(), 2)
 
     def test_read_detail_exposes_stored_roots_and_preserves_meter_amounts(self):
         first = self.receive(2)
@@ -108,7 +110,9 @@ class PipePurchaseFlowTests(APITestCase):
         first = self.receive(2)
         result = self.quality(first, 2)
         self.assertEqual(result.status_code, 200, result.data)
-        self.assertFalse(MaterialStockBalance.objects.filter(measurement_kind='PIPE').exists())
+        # f17e0299 起收货先入账，全数退货后冲减为零，不留可用库存。
+        balance = MaterialStockBalance.objects.get(measurement_kind='PIPE')
+        self.assertEqual((balance.quantity, balance.meter_quantity), (0, Decimal('0')))
         self.assertEqual(PurchaseReturnLine.objects.get().quantity, Decimal('6.10'))
 
     def test_two_confirmed_batches_are_summed_once_with_meters(self):
@@ -421,6 +425,11 @@ class PipeReceiptConcurrencyTests(TransactionTestCase):
     receive = PipePurchaseFlowTests.receive
 
     def setUp(self):
+        # 前面的事务测试会清库（含迁移种子），先补齐夹具依赖的币种、产品、材料和管材类别。
+        from apps.reference_data.models import ProductCategory
+        from .group_test_fixtures import ensure_group_test_reference_data
+        ensure_group_test_reference_data()
+        ProductCategory.objects.get_or_create(category_name='管材', item_type='MATERIAL')
         PipePurchaseFlowTests.setUp(self)
 
     def test_manual_and_quality_with_shared_unit_and_zone_do_not_deadlock(self):

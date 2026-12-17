@@ -6,6 +6,7 @@ from django.test import SimpleTestCase
 
 from apps.procurement.api.group_serializers import PurchaseGroupProgressSerializer
 from apps.procurement.group_selectors import purchase_group_progress
+from apps.procurement.models import PurchaseScope
 
 
 def related(items):
@@ -23,7 +24,8 @@ class PurchaseGroupInProgressTests(SimpleTestCase):
                              "calculation_snapshot": {"raw_material_id": str(self.material_id)}},
             batch_lines=related(self.batches),
         )
-        self.group = SimpleNamespace(pk=uuid4(), compatibility_issues=[], lines=related([self.source]))
+        self.group = SimpleNamespace(pk=uuid4(), compatibility_issues=[], lines=related([self.source]),
+                                     purchase_scope=PurchaseScope.STANDARD)
 
     def batch(self, quantity="100", roots=50, *, status="PURCHASING", archived=False):
         line = SimpleNamespace(

@@ -189,7 +189,8 @@ class MaterialFlowBomTests(TestCase):
         self.assertEqual(original.suggested_bar_count, 337)
         self.assertNotIn("pipe_plan_version", original.raw_values)
 
-    def test_legacy_parameter_change_recalculates_without_extra_allowance(self):
+    def test_legacy_parameter_change_to_new_raw_bar_recalculates_with_first_use_allowance(self):
+        # 49fd0b2b/15b4ef81 起裁切长变化使原管长 3.05→3.06 m，按新原管首次使用自动加余量（用户确认此规则）。
         line = self.legacy_pipe()
         payload = self.get().data["data"]["sections"]
         row = next(section for section in payload if section["section_type"] == "PROFILE")["lines"][0]
@@ -198,7 +199,7 @@ class MaterialFlowBomTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         line.refresh_from_db()
         self.assertEqual((line.raw_values["pipe_plan_version"], line.suggested_bar_count,
-                          line.suggested_purchase_meters), (3, 334, Decimal("1022.04")))
+                          line.suggested_purchase_meters), (5, 339, Decimal("1037.340")))
 
     def test_legacy_order_sync_changes_version_only_when_quantity_changes(self):
         from django.db import transaction
@@ -246,7 +247,15 @@ class MaterialFlowBomTests(TestCase):
         line = BomLine.objects.get(section__bom=self.bom)
         self.assertEqual((line.branch_count, line.total_purchase_quantity), ("339", "1033.95"))
 
+    def mark_historical_bom(self):
+        # 旧式裁剪行（每套耗米/每套片数、单位“套”）只存在于 d06fc673 之前建立的历史 BOM；
+        # 新建 BOM 须按部位与裁片整理后才能确认（见 test_component_structure_entry）。
+        Bom.objects.filter(pk=self.bom.pk).update(source_metadata={
+            key: value for key, value in (self.bom.source_metadata or {}).items() if key != "component_structure_version"})
+        self.bom.refresh_from_db()
+
     def add_fabric_and_cutting(self):
+        MaterialFlowBomTests.mark_historical_bom(self)
         fabric_section = BomSection.objects.filter(bom=self.bom, title="面料类").first()
         cutting_section = BomSection.objects.filter(bom=self.bom, title="裁剪明细").first()
         fabric = BomLine.objects.create(section=fabric_section, line_number=1, part_name="座布原料", unit="米", unit_consumption="2.5",
@@ -343,13 +352,13 @@ class MaterialFlowBomTests(TestCase):
                           line.suggested_bar_count), (667, 8, 675))
         self.assertEqual(Decimal(line.raw_values["long_material_total_weight_kg"]), Decimal("1218.5100"))
 
-    def imported_plan(self, *, with_cutting_header=False):
+    def imported_plan(self, *, with_cutting_header=False, cutting=True):
         from io import BytesIO
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from openpyxl import load_workbook
         from ..workbook_import import parse_bom_workbook
-        upload = fixtures.BomApiTests.workbook_bytes(self)
+        upload = fixtures.BomApiTests.workbook_bytes(self, cutting=cutting)
         workbook = load_workbook(BytesIO(upload.read()))
         if with_cutting_header:
             sheet = workbook.worksheets[1]
@@ -377,7 +386,8 @@ class MaterialFlowBomTests(TestCase):
         self.assertNotIn('tube_cut_piece_count', old_plan['sections'][0]['lines'][0]['raw_values'])
 
     def test_imported_fabric_alias_recalculates_on_sync_and_cannot_verify_without_source(self):
-        plan = self.imported_plan()
+        # 本例验证面料原料来源门禁；源表不带裁片列内容，避免先触发部位与裁片整理门禁。
+        plan = self.imported_plan(cutting=False)
         plan['sections'] = [section for section in plan['sections'] if section['section_type'] == 'FABRIC']
         self.bom.sections.all().delete()
         _create_sections(self.bom, plan)

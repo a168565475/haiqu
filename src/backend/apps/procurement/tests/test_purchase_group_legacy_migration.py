@@ -25,6 +25,13 @@ class PurchaseGroupsMigrationLoader(MigrationLoader):
         super().load_disk()
         self.disk_migrations.pop(("products", "0006_remove_semi_finished_number"))
         self.disk_migrations.pop(("products", "0005_semi_finished_number"))
+        # 068a671b 新增的克重迁移挂在 0006 之后，跳过 0005/0006 时改接到 0004。
+        gram_weight = self.disk_migrations[("products", "0007_rawmaterialinformation_gram_weight_gsm")]
+        gram_weight.dependencies = [
+            ("products", "0004_seed_raw_material_information")
+            if dependency == ("products", "0006_remove_semi_finished_number") else dependency
+            for dependency in gram_weight.dependencies
+        ]
 
 
 def purchase_group_executor():

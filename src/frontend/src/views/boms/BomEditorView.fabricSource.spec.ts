@@ -80,7 +80,13 @@ describe('BOM 面料保存时自动关联原料', () => {
       units: [{ scope: 'BASE', unit_name: '米', unit_id: 'meter' }] }
     vi.mocked(catalogApi.fetchMaterialCatalog).mockResolvedValue({ data: catalog, etag: 'v1' } as never)
     vi.mocked(catalogApi.fetchMaterialCatalogs).mockResolvedValue({ data: [catalog], meta: { total_pages: 1 } } as never)
-    vi.mocked(catalogApi.fetchMaterialCatalogOptions).mockResolvedValue({ categories: [{ templates: [{ key: 'FABRIC', fields: [{ key: 'color', label: '颜色', kind: 'text' }] }] }] } as never)
+    vi.mocked(catalogApi.fetchMaterialCatalogOptions).mockResolvedValue({
+      categories: [{
+        key: 'FABRIC', label: '面料',
+        templates: [{ key: 'FABRIC', label: '面料', supports_spray: false, fields: [{ key: 'color', label: '颜色', kind: 'text' }] }],
+      }],
+      spray_fields: [], units: [], warehouses: [],
+    })
     vi.mocked(api.saveBomDraft).mockResolvedValue(versioned as never)
     const { wrapper, vm, fabric } = await open(true)
     try {
@@ -92,6 +98,7 @@ describe('BOM 面料保存时自动关联原料', () => {
       await vm.saveAndEditNextLine()
       await flushPromises()
       const radios = () => wrapper.findAll('.line-drawer-form [data-field="color"] input[type="radio"]')
+      expect(radios()).toHaveLength(colors.length)
       await radios()[1]!.setValue(true)
       vm.editingLineDraft.unit_consumption = '0.355'
       await vm.applyLineDrawer()

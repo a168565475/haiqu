@@ -1,0 +1,596 @@
+"""新版考勤月表工作台业务服务：自动员工同步、一站式考勤同步、人工修正、薪资调整、Excel 导出与夜间日报推送。"""
+import io
+import uuid
+from datetime import date
+from decimal import Decimal
+
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from rest_framework.exceptions import PermissionDenied
+
+from apps.access_control import module_policy
+from apps.access_control.permissions import CanManageAccounts, CanManageOrganization, SuperadministratorOnly
+from apps.core.api.exceptions import Conflict
+from apps.core.audit import write_audit_log
+from apps.organizations.models import Employee, EmployeeOrganizationAssignment, OrganizationUnit
+from apps.wecom.client import WeComClient, WeComError
+from apps.wecom.department_mapping_selectors import mapping_snapshot
+from apps.wecom.directory_client import WeComDirectoryClient
+from apps.wecom.directory_selectors import directory_plan, member_rejection
+from apps.wecom.employee_department_snapshots import department_snapshot
+from apps.wecom.models import WeComBinding, WeComConfig
+from apps.wecom.selectors import get_config
+from .models import (
+    AttendanceDayOverride,
+    AttendanceMonth,
+    AttendanceSalaryAdjustment,
+    AttendanceSyncRun,
+    AttendanceWorkbenchConfig,
+)
+from .services import (
+    _fetch, _lock_run, _same_configuration, _store_result, configuration_version, require_access, valid_configuration,
+)
+from .source import BEIJING
+from .workbench_selectors import build_matrix, get_workbench_config
+
+
+def can_sync_employees(request, workbench_config):
+    return bool(
+        workbench_config["auto_sync_employees"]
+        and settings.ACCESS_MANAGEMENT_ENABLED
+        and module_policy.has_permission(request, "attendance.sync_attendance")
+        and CanManageAccounts().has_permission(request, None)
+        and CanManageOrganization().has_permission(request, None)
+    )
+
+
+def require_employee_sync(request):
+    if request is None or not can_sync_employees(request, get_workbench_config(get_config().corp_id)):
+        raise PermissionDenied("联动建档须开启自动同步员工，并具备考勤同步、账号管理和组织管理权限。")
+
+
+def _require_workbench_admin(request):
+    actor = require_access(request, sync=True, fresh=True)
+    if not SuperadministratorOnly().has_permission(request, None):
+        raise PermissionDenied(SuperadministratorOnly.message)
+    return actor
+
+
+def _assign_mapped_departments(employee, plan, actor_employee):
+    """沿用员工管理的部门匹配结果，不猜测主部门或覆盖历史。"""
+    if plan["status"] != "READY":
+        return 0
+    now = timezone.now()
+    for assignment in plan["assignments"]:
+        EmployeeOrganizationAssignment.objects.create(
+            employee=employee,
+            organization_unit_id=assignment["department_id"],
+            is_primary=assignment["is_primary"],
+            effective_from=now,
+            assigned_by_employee=actor_employee,
+        )
+    return len(plan["assignments"])
+
+
+@sensitive_variables()
+def sync_wecom_employees_auto(config, *, actor_employee=None, request=None):
+    """拉取企微通讯录并全自动建档/更新 ERP 员工与 WeComBinding（不创建登录账号、不自动授角色）。"""
+    if request is None and not (actor_employee and actor_employee.user and actor_employee.user.is_superuser):
+        raise PermissionDenied("联动建档需要已授权的经办员工。")
+    if not valid_configuration(config):
+        raise Conflict("企业微信应用未启用或配置不完整，请联系管理员。")
+
+    try:
+        directory = WeComDirectoryClient(config).read_directory()
+    except WeComError as exc:
+        raise Conflict("企业微信通讯录读取失败，请核对应用权限和联系人范围后重试。") from exc
+
+    created_names = []
+    updated_bindings = 0
+    mapped_departments = 0
+
+    with transaction.atomic():
+        locked = WeComConfig.objects.select_for_update().first()
+        if configuration_version(locked) != configuration_version(config) or directory["corp_id"] != config.corp_id:
+            raise Conflict("读取通讯录期间企业微信配置已变化，请重新同步。")
+        if request is not None:
+            actor_employee = require_access(request, sync=True, fresh=True)
+            require_employee_sync(request)
+        # 与部门管理保持相同锁顺序，先锁根组织，再锁绑定与员工。
+        OrganizationUnit.objects.select_for_update().filter(unit_code="HAIQU").first()
+        existing_by_uid = {
+            b.user_id.lower(): b
+            for b in WeComBinding.objects.select_for_update()
+            .select_related("employee")
+            .filter(corp_id=config.corp_id)
+        }
+        members = directory_plan(directory, mappings=mapping_snapshot(config.corp_id))
+        for member in members:
+            # 同名待核对、已删除、已退出或来源资料不全的成员留给员工管理处理。
+            if member["action"] not in ("CREATE", "EXISTING") or member_rejection(member):
+                continue
+            raw_uid = member["userid"]
+            uid_key = raw_uid.lower()
+            name = member["name"]
+            snap = department_snapshot(directory, member)
+            binding = existing_by_uid.get(uid_key)
+
+            if binding is not None:
+                if binding.employee.archived_at is not None or binding.employee.status != "ACTIVE":
+                    continue
+                changed_fields = []
+                if name and binding.member_name != name:
+                    binding.member_name = name
+                    changed_fields.append("member_name")
+                if binding.department_snapshot != snap:
+                    binding.department_snapshot = snap
+                    changed_fields.append("department_snapshot")
+                if changed_fields:
+                    binding.save(update_fields=[*changed_fields, "updated_at"])
+                    updated_bindings += 1
+            else:
+                employee = Employee.objects.create(
+                    user=None,
+                    employee_code="WECOM-" + uuid.uuid4().hex[:12].upper(),
+                    display_name=name,
+                )
+                binding = WeComBinding.objects.create(
+                    corp_id=config.corp_id,
+                    user_id=raw_uid,
+                    member_name=name,
+                    department_snapshot=snap,
+                    employee=employee,
+                    source="AUTO",
+                    created_account=False,
+                    created_by_employee=actor_employee,
+                )
+                existing_by_uid[uid_key] = binding
+                created_names.append(name)
+                if actor_employee is not None or request is not None:
+                    write_audit_log(
+                        object_type="WECOM_EMPLOYEE_AUTO_SYNC",
+                        object_id=employee.pk,
+                        action="AUTO_CREATE",
+                        actor_employee=actor_employee,
+                        request=request,
+                        after_data={"user_id": raw_uid, "display_name": employee.display_name},
+                    )
+            mapped_departments += _assign_mapped_departments(
+                binding.employee, member["department_plan"], actor_employee
+            )
+
+    return {
+        "total_directory_members": len(members),
+        "created_employees": len(created_names),
+        "created_names": created_names[:30],
+        "updated_bindings": updated_bindings,
+        "mapped_departments": mapped_departments,
+    }
+
+
+@sensitive_variables()
+def run_quick_sync(month, *, sync_employees=False, actor_employee=None, request=None):
+    """服务端一站式同步指定月份的企业微信考勤（可选联动自动同步员工档案）。"""
+    if request is not None:
+        actor_employee = require_access(request, sync=True, fresh=True)
+    if sync_employees:
+        require_employee_sync(request)
+    config = get_config()
+    if not valid_configuration(config):
+        raise Conflict("企业微信应用未启用或配置不完整，请联系管理员。")
+
+    employee_sync_result = None
+    if sync_employees:
+        employee_sync_result = sync_wecom_employees_auto(
+            config, actor_employee=actor_employee, request=request
+        )
+
+    # 创建一次标准 AttendanceSyncRun，保证新旧两版页面共享同一份最新快照
+    with transaction.atomic():
+        locked_config = WeComConfig.objects.select_for_update().first()
+        if configuration_version(locked_config) != configuration_version(config):
+            raise Conflict("企业微信配置已变化，请重新同步。")
+        period, _ = AttendanceMonth.objects.get_or_create(corp_id=locked_config.corp_id, month=month)
+        period = AttendanceMonth.objects.select_for_update().get(pk=period.pk)
+        run = AttendanceSyncRun.objects.create(
+            period=period,
+            idempotency_key=uuid.uuid4(),
+            config_version=configuration_version(locked_config),
+            requested_by=str(actor_employee.pk) if actor_employee else "SYSTEM_CRON",
+            status=AttendanceSyncRun.Status.RUNNING,
+            steps=[{"phase": "scope"}, {"phase": "departments"}],
+        )
+        period.current_run = run
+        period.save(update_fields=["current_run", "updated_at"])
+
+    # 逐步执行所有同步步骤（每次外部调用不持有数据库锁）
+    while run.completed_steps < len(run.steps):
+        step = run.steps[run.completed_steps]
+        try:
+            result = _fetch(config, step)
+            with transaction.atomic():
+                # 与原考勤页共用月份快照。迟到的响应不得覆盖新任务或写入其他企业。
+                current_config, period, current = _lock_run(run.pk)
+                if (period.current_run_id != run.pk or current.completed_steps != run.completed_steps
+                        or current.lease_token or current.status != AttendanceSyncRun.Status.RUNNING
+                        or not _same_configuration(current_config, current)):
+                    raise Conflict("考勤同步任务或企业微信配置已变化，请刷新核对。")
+                if request is not None:
+                    require_access(request, sync=True, fresh=True)
+                run = current
+                _store_result(run, step, result)
+                run.completed_steps += 1
+                if run.completed_steps == len(run.steps):
+                    run.status = AttendanceSyncRun.Status.SUCCESS
+                    run.finished_at = timezone.now()
+                    period.active_run = run
+                    period.save(update_fields=["active_run", "updated_at"])
+                run.save()
+        except WeComError as exc:
+            with transaction.atomic():
+                _, period, current = _lock_run(run.pk)
+                if (period.current_run_id != run.pk or current.completed_steps != run.completed_steps
+                        or current.lease_token or current.status != AttendanceSyncRun.Status.RUNNING):
+                    raise Conflict("考勤同步任务已变化，请刷新核对。") from exc
+                run = current
+                run.status = AttendanceSyncRun.Status.FAILED
+                run.error_code = exc.code or "UPSTREAM_UNAVAILABLE"
+                run.error_message = exc.message or "企业微信接口暂不可用，请稍后重试。"
+                run.save()
+            raise Conflict(f"企业微信考勤同步失败：{run.error_message}") from exc
+
+    if actor_employee is not None or request is not None:
+        write_audit_log(
+            object_type="ATTENDANCE_WORKBENCH_SYNC",
+            object_id=run.pk,
+            action="QUICK_SYNC_SUCCESS",
+            actor_employee=actor_employee,
+            request=request,
+            after_data={
+                "month": month,
+                "scanned_members": run.scanned_members,
+                "employee_sync": employee_sync_result,
+            },
+        )
+
+    counts = {"raw": 0, "daily": 0, "monthly": 0}
+    for kind in run.records.values_list("kind", flat=True):
+        if kind in counts:
+            counts[kind] += 1
+
+    return {
+        "month": month,
+        "run_id": str(run.pk),
+        "status": run.status,
+        "scanned_members": run.scanned_members,
+        "raw_count": counts["raw"],
+        "daily_count": counts["daily"],
+        "monthly_count": counts["monthly"],
+        "employee_sync": employee_sync_result,
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+    }
+
+
+@transaction.atomic
+def save_day_override(request, data):
+    actor = require_access(request, sync=True, fresh=True)
+    corp_id = get_config().corp_id
+    uid = data["user_id"].strip().lower()
+    work_date = data["work_date"]
+
+    if data.get("clear"):
+        override = AttendanceDayOverride.objects.select_for_update().filter(
+            corp_id=corp_id, user_id=uid, work_date=work_date
+        ).first()
+        if override is not None:
+            override_id = override.pk
+            override.delete()
+            write_audit_log(
+                object_type="ATTENDANCE_DAY_OVERRIDE",
+                object_id=override_id,
+                action="CLEAR",
+                actor_employee=actor,
+                request=request,
+                after_data={"user_id": uid, "work_date": work_date.isoformat(), "deleted": 1},
+            )
+        return {"cleared": True, "user_id": uid, "work_date": work_date.isoformat()}
+
+    obj, _ = AttendanceDayOverride.objects.update_or_create(
+        corp_id=corp_id,
+        user_id=uid,
+        work_date=work_date,
+        defaults={
+            "punch_in": data.get("punch_in", ""),
+            "punch_out": data.get("punch_out", ""),
+            "work_hours": data.get("work_hours"),
+            "status_override": data.get("status_override", ""),
+            "remark": data.get("remark", ""),
+            "updated_by_employee": actor,
+        },
+    )
+    write_audit_log(
+        object_type="ATTENDANCE_DAY_OVERRIDE",
+        object_id=obj.pk,
+        action="UPSERT",
+        actor_employee=actor,
+        request=request,
+        after_data={
+            "user_id": uid,
+            "work_date": work_date.isoformat(),
+            "punch_in": obj.punch_in,
+            "punch_out": obj.punch_out,
+            "status_override": obj.status_override,
+            "remark": obj.remark,
+        },
+    )
+    return {
+        "user_id": uid,
+        "work_date": work_date.isoformat(),
+        "punch_in": obj.punch_in,
+        "punch_out": obj.punch_out,
+        "work_hours": float(obj.work_hours) if obj.work_hours is not None else None,
+        "status_override": obj.status_override,
+        "remark": obj.remark,
+    }
+
+
+@transaction.atomic
+def save_salary_adjustment(request, data):
+    actor = _require_workbench_admin(request)
+    corp_id = get_config().corp_id
+    month = data["month"]
+    uid = data["user_id"].strip().lower()
+    cfg = get_workbench_config(corp_id)
+
+    existing = AttendanceSalaryAdjustment.objects.filter(
+        corp_id=corp_id, month=month, user_id=uid
+    ).first()
+    base_salary = (
+        data["base_salary"]
+        if data.get("base_salary") is not None
+        else (existing.base_salary if existing else Decimal(str(cfg["default_base_salary"])))
+    )
+    full_bonus = (
+        data["full_attendance_bonus"]
+        if data.get("full_attendance_bonus") is not None
+        else (existing.full_attendance_bonus if existing else Decimal(str(cfg["default_full_attendance_bonus"])))
+    )
+    bonus = (
+        data["bonus"]
+        if data.get("bonus") is not None
+        else (existing.bonus if existing else Decimal("0.00"))
+    )
+    remark = data.get("remark", existing.remark if existing else "")
+
+    obj, _ = AttendanceSalaryAdjustment.objects.update_or_create(
+        corp_id=corp_id,
+        month=month,
+        user_id=uid,
+        defaults={
+            "base_salary": base_salary,
+            "full_attendance_bonus": full_bonus,
+            "bonus": bonus,
+            "remark": remark,
+            "updated_by_employee": actor,
+        },
+    )
+    write_audit_log(
+        object_type="ATTENDANCE_SALARY_ADJUSTMENT",
+        object_id=obj.pk,
+        action="UPSERT",
+        actor_employee=actor,
+        request=request,
+        after_data={
+            "month": month,
+            "user_id": uid,
+            "fields": sorted(k for k in ("base_salary", "full_attendance_bonus", "bonus", "remark") if data.get(k) is not None),
+        },
+    )
+    return {
+        "month": month,
+        "user_id": uid,
+        "base_salary": float(obj.base_salary),
+        "full_attendance_bonus": float(obj.full_attendance_bonus),
+        "bonus": float(obj.bonus),
+        "remark": obj.remark,
+    }
+
+
+@transaction.atomic
+def save_workbench_config(request, data):
+    actor = _require_workbench_admin(request)
+    corp_id = get_config().corp_id
+    obj, _ = AttendanceWorkbenchConfig.objects.get_or_create(corp_id=corp_id)
+    for field in (
+        "default_base_salary",
+        "default_full_attendance_bonus",
+        "auto_sync_employees",
+        "nightly_push_enabled",
+        "nightly_push_user_ids",
+    ):
+        if field in data:
+            val = data[field]
+            if field == "nightly_push_user_ids":
+                val = [str(x).strip() for x in val if str(x).strip()]
+            setattr(obj, field, val)
+    obj.save()
+    write_audit_log(
+        object_type="ATTENDANCE_WORKBENCH_CONFIG",
+        object_id=obj.pk,
+        action="UPDATE",
+        actor_employee=actor,
+        request=request,
+        after_data={"fields": sorted(data)},
+    )
+    return get_workbench_config(corp_id)
+
+
+def build_nightly_report_text(month=None, target_date=None):
+    """生成企业微信每晚考勤统计与异常日报文本。"""
+    now = timezone.now().astimezone(BEIJING)
+    target = target_date or now.date()
+    target_month = month or target.strftime("%Y-%m")
+    target_iso = target.isoformat()
+
+    matrix = build_matrix(target_month)
+    employees = matrix["employees"]
+    summary = matrix["summary"]
+
+    punched_today = 0
+    abnormal_today = []
+    for emp in employees:
+        cell = emp["cells"].get(target_iso)
+        if cell and not cell.get("is_empty"):
+            punched_today += 1
+            if cell.get("is_abnormal"):
+                reason = cell.get("label") or (
+                    "缺卡" if cell.get("missing_punch") else "打卡异常"
+                )
+                abnormal_today.append(f"{emp['name']}({reason})")
+        elif target_iso in matrix.get("work_dates", []):
+            abnormal_today.append(f"{emp['name']}(未打卡)")
+
+    lines = [
+        f"📋 {target.month}月{target.day}日 企业微信考勤日报",
+        f"• 今日出勤：{punched_today}/{len(employees)} 人",
+    ]
+    if abnormal_today:
+        shown = "、".join(abnormal_today[:15])
+        suffix = f" 等共{len(abnormal_today)}人" if len(abnormal_today) > 15 else ""
+        lines.append(f"• 今日异常：{shown}{suffix}")
+    else:
+        lines.append("• 今日异常：无")
+
+    lines.append(
+        f"• {target_month} 累计：{summary['employee_count']} 人，"
+        f"共 {summary['total_attendance_days']} 人天 / {summary['total_hours']} 小时"
+    )
+    config = get_config()
+    origin = (config.erp_origin or "").rstrip("/")
+    if origin:
+        lines.append(f"👉 查看月表：{origin}/attendance/workbench")
+    return "\n".join(lines)
+
+
+@sensitive_variables()
+def send_nightly_attendance_push(user_ids=None, *, month=None, target_date=None):
+    config = get_config()
+    if not valid_configuration(config):
+        raise Conflict("企业微信应用未启用或配置不完整，无法发送考勤日报。")
+    wb_cfg = get_workbench_config(config.corp_id)
+    if not wb_cfg["nightly_push_enabled"]:
+        return {"sent": 0, "skipped_reason": "每晚考勤推送已关闭"}
+    recipients = user_ids if user_ids is not None else wb_cfg["nightly_push_user_ids"]
+    recipients = [str(u).strip() for u in (recipients or []) if str(u).strip()]
+    if not recipients:
+        return {"sent": 0, "skipped_reason": "未配置接收人", "preview": build_nightly_report_text(month, target_date)}
+    content = build_nightly_report_text(month, target_date)
+    client = WeComClient(config)
+    sent = []
+    failed = []
+    for uid in recipients:
+        try:
+            client.send_text(uid, content)
+            sent.append(uid)
+        except WeComError as exc:
+            failed.append({"user_id": uid, "error": exc.message})
+    return {"sent": len(sent), "recipients": sent, "failed": failed, "preview": content}
+
+
+def export_matrix_xlsx(matrix_data, *, include_salary=False):
+    """将当前筛选后的考勤月表导出为 Excel 二进制字节流。"""
+    wb = Workbook()
+    ws = wb.active
+    month = matrix_data["month"]
+    days_in_month = matrix_data["days_in_month"]
+    ws.title = f"{month}考勤月表"
+
+    thin = Side(style="thin", color="D9E1EC")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    header_fill = PatternFill("solid", fgColor="EEF3F9")
+    weekend_fill = PatternFill("solid", fgColor="F7F8FA")
+    warn_font = Font(color="DC2626", bold=True, size=10)
+    normal_font = Font(color="1E293B", size=10)
+    header_font = Font(color="0F172A", bold=True, size=10)
+    center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    weekdays = ["一", "二", "三", "四", "五", "六", "日"]
+    headers = ["姓名", "部门"]
+    y, m = int(month[:4]), int(month[5:7])
+    weekend_cols = set()
+    for d in range(1, days_in_month + 1):
+        dow = date(y, m, d).weekday()
+        headers.append(f"{d}日\n周{weekdays[dow]}")
+        if dow >= 5:
+            weekend_cols.add(d + 2)
+    headers.extend(["出勤天数", "总工时(h)"])
+    if include_salary:
+        headers.extend(["扣款天数", "估算工资(元)"])
+    ws.append(headers)
+    ws.row_dimensions[1].height = 28
+
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = center
+        cell.border = border
+
+    for emp in matrix_data["employees"]:
+        row_vals = [emp["name"], emp["department_name"] or "—"]
+        warn_flags = [False, False]
+        for d in range(1, days_in_month + 1):
+            d_iso = f"{month}-{d:02d}"
+            c = emp["cells"].get(d_iso)
+            if not c:
+                row_vals.append("—")
+                warn_flags.append(False)
+            elif c.get("label") and not (c.get("in_time") or c.get("out_time")):
+                row_vals.append(c["label"])
+                warn_flags.append(bool(c.get("is_abnormal")))
+            else:
+                top = c.get("in_time") or "—"
+                bot = c.get("out_time") or "—"
+                txt = f"{top}\n{bot}"
+                if c.get("label"):
+                    txt = f"{c['label']}\n{top}/{bot}"
+                row_vals.append(txt)
+                warn_flags.append(bool(c.get("is_abnormal")))
+
+        row_vals.extend([emp["attendance_days"], emp["total_hours"]])
+        warn_flags.extend([False, False])
+        if include_salary:
+            sal = emp["salary"]
+            row_vals.extend([sal["deduct_days"], sal["final_salary"]])
+            warn_flags.extend([sal["deduct_days"] > 0, False])
+
+        ws.append(row_vals)
+        row_idx = ws.max_row
+        ws.row_dimensions[row_idx].height = 28
+        for col_idx in range(1, len(row_vals) + 1):
+            cell = ws.cell(row=row_idx, column=col_idx)
+            if isinstance(cell.value, str):
+                cell.data_type = "s"  # 姓名、部门等外部文本按原值导出，不让 Excel 当成公式。
+            cell.alignment = center
+            cell.border = border
+            cell.font = warn_font if warn_flags[col_idx - 1] else normal_font
+            if col_idx in weekend_cols:
+                cell.fill = weekend_fill
+
+    ws.column_dimensions["A"].width = 12
+    ws.column_dimensions["B"].width = 16
+    for col_idx in range(3, days_in_month + 3):
+        ws.column_dimensions[get_column_letter(col_idx)].width = 8.5
+    widths = [10, 10, 10, 14] if include_salary else [10, 10]
+    for offset, width in enumerate(widths, start=days_in_month + 3):
+        ws.column_dimensions[get_column_letter(offset)].width = width
+    ws.freeze_panes = "C2"
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

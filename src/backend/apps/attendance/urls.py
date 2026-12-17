@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import schedule_views, views
+from . import schedule_views, views, workbench_views
 from .punch_views import PersonalPunchView
 
 
@@ -17,4 +17,11 @@ urlpatterns = [
     path("sync-runs/", views.SyncStartView.as_view(), name="attendance-sync-start"),
     path("sync-runs/<uuid:run_id>/", views.SyncDetailView.as_view(), name="attendance-sync-detail"),
     path("sync-runs/<uuid:run_id>/step/", views.SyncStepView.as_view(), name="attendance-sync-step"),
+    # 新版独立考勤月表工作台接口
+    path("matrix/", workbench_views.AttendanceMatrixView.as_view(), name="attendance-matrix"),
+    path("matrix/export/", workbench_views.AttendanceMatrixExportView.as_view(), name="attendance-matrix-export"),
+    path("matrix/override/", workbench_views.AttendanceDayOverrideView.as_view(), name="attendance-matrix-override"),
+    path("matrix/salary/", workbench_views.AttendanceSalaryAdjustmentView.as_view(), name="attendance-matrix-salary"),
+    path("quick-sync/", workbench_views.AttendanceQuickSyncView.as_view(), name="attendance-quick-sync"),
+    path("workbench-config/", workbench_views.AttendanceWorkbenchConfigView.as_view(), name="attendance-workbench-config"),
 ]

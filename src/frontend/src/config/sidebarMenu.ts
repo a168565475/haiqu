@@ -191,6 +191,7 @@ export const sidebarMenuItems: MenuItem[] = [
     label: '行政',
     children: [
       { key: 'employee-list', label: '员工管理', to: { name: 'employee-list' } },
+      { key: 'attendance-workbench', label: '考勤月表', to: { name: 'attendance-workbench' }, permission: 'attendance.view_attendance' },
       { key: 'attendance', label: '考勤管理', to: { name: 'wecom-attendance' }, permission: 'attendance.view_attendance' },
       { key: 'work-journals', label: '工作日志', to: { name: 'work-journals' }, permission: 'wecom.view_workjournal' },
     ],

@@ -46,7 +46,7 @@ const secondaryIconKeys: Record<string, string[]> = {
   'procurement-management': ['purchase-orders', 'suppliers', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts', 'purchase-return-records'],
   'workshop-management': ['workshop-scheduling', 'workshop-internal-plan', 'workshop-material-tracking', 'workshop-configuration', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'work-report-days', 'workshop-daily-report', 'wage-schemes', 'workshop-semi-receipt-records', 'workshop-finished-receipt-records'],
   'warehouse-management': ['finished-goods-inventory', 'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-inventory', 'material-receipt-records', 'material-outbound-records', 'material-transfers', 'consumable-management', 'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'material-issues', 'material-returns', 'semi-receipt-records', 'warehouse-outsourcing'],
-  'employee-management': ['employee-list', 'attendance', 'work-journals'],
+  'employee-management': ['employee-list', 'attendance-workbench', 'attendance', 'work-journals'],
   boards: boardEntries.map(([name]) => name),
 }
 
@@ -56,7 +56,7 @@ const routeNames = ['home', 'suppliers', 'manager-workbench', 'sales-workbench',
   'workshop-material-tracking', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'warehouse-outsourcing', 'material-issues', 'material-returns', 'material-returns', 'semi-receipt-records', 'wage-schemes', 'work-report-days', 'workshop-daily-report', 'finished-goods-inventory',
   'workshop-semi-receipt-records', 'workshop-finished-receipt-records',
   'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-receipt-records', 'material-outbound-records',
-  'material-inventory', 'material-transfers', 'consumable-management', 'material-inbound-records', 'material-inbound-details', 'employee-list', 'wecom-attendance', 'work-journals', 'finance-accounts', 'finance-subjects', 'finance-statements', 'finance-purchase-payables', 'finance-receipts', 'finance-outsource-payables', 'finance-supplier-ledger', 'finance-supplier-payments', ...settingsEntries.map(([name]) => name),
+  'material-inventory', 'material-transfers', 'consumable-management', 'material-inbound-records', 'material-inbound-details', 'employee-list', 'attendance-workbench', 'wecom-attendance', 'work-journals', 'finance-accounts', 'finance-subjects', 'finance-statements', 'finance-purchase-payables', 'finance-receipts', 'finance-outsource-payables', 'finance-supplier-ledger', 'finance-supplier-payments', ...settingsEntries.map(([name]) => name),
   ...boardEntries.map(([name]) => name)]
 let wrapper: VueWrapper
 
@@ -771,8 +771,8 @@ describe('全局悬停侧栏', () => {
 
   it.each([
     [true, false, ['employee-list']],
-    [false, true, ['attendance']],
-    [true, true, ['employee-list', 'attendance']],
+    [false, true, ['attendance-workbench', 'attendance']],
+    [true, true, ['employee-list', 'attendance-workbench', 'attendance']],
     [false, false, []],
   ] as const)('员工目录与考勤权限独立显示：目录%s 考勤%s', async (directory, attendance, expected) => {
     const { auth } = await setup()
@@ -833,6 +833,7 @@ describe('独立演示看板路由', () => {
 describe('员工考勤入口兼容', () => {
   it.each([
     ['/employees', 'employee-list', 'employee-list', '员工管理'],
+    ['/attendance/workbench', 'attendance-workbench', 'attendance-workbench', '考勤月表'],
     ['/attendance/wecom', 'wecom-attendance', 'attendance', '考勤管理'],
     ['/work-journals', 'work-journals', 'work-journals', '工作日志'],
     ['/settings/wecom', 'wecom-settings', 'settings', '企业微信管理'],

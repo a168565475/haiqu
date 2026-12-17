@@ -146,7 +146,7 @@ def apply_workbook_policy(plan, product):
             elif non_purchase(text):
                 raw["purchase_required"] = False
             required = raw.get("purchase_required") is not False
-            if section["title"] == "包材类" and carton(row["part_name"]):
+            if section["title"] == "包材类" and carton(row["part_name"], raw_values=raw):
                 size = packing_size((getattr(product, "packaging_method", "") or "") + " " + text)
                 if size:
                     raw["units_per_box"] = str(size)
@@ -174,7 +174,12 @@ def per_unit_import(line):
             and evidence.get("purchase_basis") == PER_UNIT_BASIS)
 
 
-def carton(name, template=""):
+def carton(name, template="", *, raw_values=None):
+    # 分款表有时把纸箱简写为“11号/半盖”。只认完整箱型，不影响历史 BOM 的采购口径。
+    if (raw_values or {}).get("color_allocation") and re.fullmatch(
+        r"\d{1,3}号\s*[/／]?\s*(?:半盖|全盖)", name.strip()
+    ):
+        return True
     # 箱唛、纸箱贴等仍是按件用的普通包材。
     return template == "CARTON" or ("箱" in name and bool(packaging_box_colors(template or "PACKAGING_GENERAL", name)))
 
@@ -199,5 +204,5 @@ def apply_unit_line(line, order_quantity, *, require_complete):
         applicable_count(line, order_quantity)
         selection = line.material_selection_snapshot or {}
         if line.purchase_required and line.section.title.strip() == "包材类" and carton(
-                selection.get("name") or line.part_name, selection.get("template_key")):
+                selection.get("name") or line.part_name, selection.get("template_key"), raw_values=line.raw_values):
             positive_integer(line.raw_values.get("units_per_box"), "units_per_box")

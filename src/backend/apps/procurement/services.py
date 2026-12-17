@@ -376,7 +376,7 @@ def _source_quantity(line, bom):
         return value, "total_purchase_quantity", text, line.unit, status
     if line.section.title.strip() == "包材类" and per_unit_import(line):
         selection = line.material_selection_snapshot or {}
-        if not carton(selection.get("name") or line.part_name, selection.get("template_key")):
+        if not carton(selection.get("name") or line.part_name, selection.get("template_key"), raw_values=line.raw_values):
             value, field, text, status = _derived_quantity(line, bom, "unit_consumption")
             return value, field, text, line.unit, status
         # 每款独立按实际装箱数向上取整，不能从近似单耗反推。

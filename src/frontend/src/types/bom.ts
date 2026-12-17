@@ -689,6 +689,42 @@ export interface BomOptions {
   updated_date_presets: Array<{ value: string; label: string }>
 }
 
+export interface BomColorLine {
+  row: number
+  section: string
+  name: string
+  specification: string
+  unit: string
+  per_unit: string
+  total: string
+  purchase: string
+  review?: string
+  by_product?: Record<string, string>
+}
+
+export interface BomColorAssignment {
+  key: string
+  product_id: string
+}
+
+export interface BomColorPlan {
+  sheet_name: string
+  task_number: string
+  token: string
+  etag: string
+  products: Array<{ id: string; name: string; color: string; code: string; quantity: number }>
+  blocks: Array<BomColorAssignment & { title: string; quantity: number; lines: BomColorLine[] }>
+  common: BomColorLine[]
+  warnings: string[]
+}
+
+export interface BomColorDraftResult {
+  drafts: Array<{ id: string; bom_number: string; product_id: string }>
+  replayed: boolean
+}
+
+export type BomImportPreview = BomWorkbookPreview | { color_plan: BomColorPlan }
+
 export interface BomWorkbookPreview {
   component_structure?: { required: boolean; pending: boolean; message: string }
   file_name: string

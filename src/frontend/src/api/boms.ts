@@ -21,7 +21,9 @@ import type {
   BomQuery,
   BomSectionInput,
   BomTaskPipePreview,
-  BomWorkbookPreview,
+  BomImportPreview,
+  BomColorAssignment,
+  BomColorDraftResult,
   PaginatedBoms,
   PaginatedBomHardwareMaterials,
   PaginatedBomPackagingMaterials,
@@ -340,13 +342,34 @@ export async function previewBomWorkbook(
   productionTaskProductId: string,
   workbook: File,
   productUpdate?: ProductionTaskProductInput | null,
-): Promise<BomWorkbookPreview> {
+): Promise<BomImportPreview> {
   const form = new FormData()
   form.append('production_task_product_id', productionTaskProductId)
   form.append('workbook', workbook)
   if (productUpdate) form.append('production_task_product_update', JSON.stringify(productUpdate))
-  const { data } = await apiClient.post<DataResponse<BomWorkbookPreview>>(`${basePath}preview-import/`, form, {
+  const { data } = await apiClient.post<DataResponse<BomImportPreview>>(`${basePath}preview-import/`, form, {
     timeout: workbookRequestTimeout,
+  })
+  return data.data
+}
+
+export async function createBomColorDrafts(input: {
+  productionTaskProductId: string
+  workbook: File
+  token: string
+  etag: string
+  confirmed: true
+  assignments: BomColorAssignment[]
+}): Promise<BomColorDraftResult> {
+  const form = new FormData()
+  form.append('production_task_product_id', input.productionTaskProductId)
+  form.append('workbook', input.workbook)
+  form.append('token', input.token)
+  form.append('confirmed', String(input.confirmed))
+  form.append('assignments', JSON.stringify(input.assignments))
+  const { data } = await apiClient.post<DataResponse<BomColorDraftResult>>(`${basePath}color-drafts/`, form, {
+    timeout: workbookRequestTimeout,
+    headers: { 'If-Match': input.etag },
   })
   return data.data
 }

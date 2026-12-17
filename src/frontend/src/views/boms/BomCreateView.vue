@@ -3,12 +3,16 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { AxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
-import type { UploadFile, UploadFiles, UploadInstance } from 'element-plus'
+import type { UploadFile, UploadFiles, UploadInstance, UploadRawFile } from 'element-plus'
 
-import { createBom, fetchBomOptions, fetchBoms, previewBomWorkbook } from '@/api/boms'
+import BomColorPlanReview from './BomColorPlanReview.vue'
+import { createBom, createBomColorDrafts, fetchBomOptions, fetchBoms, previewBomWorkbook } from '@/api/boms'
 import { productEntryUnitName } from '@/utils/productEntryDraft'
 import type {
   Bom,
+  BomColorAssignment,
+  BomColorDraftResult,
+  BomColorPlan,
   BomCreationMethod,
   BomOptions,
   BomProductionTaskProduct,
@@ -44,6 +48,10 @@ const historySearchLoading = ref(false)
 const historyHasMoreResults = ref(false)
 let historySearchRequestId = 0
 const preview = ref<BomWorkbookPreview | null>(null)
+const colorPlan = ref<BomColorPlan | null>(null)
+const approved = ref<BomColorAssignment[] | null>(null)
+const colorResult = ref<BomColorDraftResult | null>(null)
+const reviewingColors = computed(() => currentStep.value === 3 && !!colorPlan.value)
 const previewError = ref('')
 const quantityDifferenceReason = ref('')
 const methodCards: Array<{ value: BomCreationMethod; title: string; description: string }> = [
@@ -120,13 +128,13 @@ const historyBomLabels = computed(() => {
 })
 
 const sourceReady = computed(() => {
-  if (creationMethod.value === 'IMPORT') return Boolean(preview.value && !preview.value.identity_errors.length)
+  if (creationMethod.value === 'IMPORT') return Boolean(colorPlan.value || (preview.value && !preview.value.identity_errors.length))
   if (creationMethod.value === 'COPY') return Boolean(selectedHistoryBom.value)
   return Boolean(selectedProduct.value)
 })
 
 const canSubmit = computed(() => {
-  if (!selectedProduct.value || submitting.value || previewLoading.value) return false
+  if (colorPlan.value || !selectedProduct.value || submitting.value || previewLoading.value) return false
   if (creationMethod.value === 'IMPORT' && !(selectedFile.value && sourceReady.value)) return false
   if (creationMethod.value === 'COPY' && !sourceReady.value) return false
   return !quantityRequiresReason.value || Boolean(quantityDifferenceReason.value.trim())
@@ -341,13 +349,29 @@ function clearTaskSearch() {
   remoteTaskProducts.value = []
 }
 
+function resetColorPlan() {
+  colorPlan.value = null
+  approved.value = null
+  colorResult.value = null
+}
+
 function clearUpload() {
+  resetColorPlan()
   previewRequestId += 1
   selectedFile.value = null
   preview.value = null
   previewError.value = ''
   previewLoading.value = false
   uploadRef.value?.clearFiles()
+}
+
+function replaceWorkbook(files: File[]) {
+  clearUpload()
+  if (files.length !== 1) {
+    ElMessage.warning('请一次选择一份用料表。')
+    return
+  }
+  uploadRef.value?.handleStart(files[0] as UploadRawFile)
 }
 
 function chooseWorkbook() {
@@ -378,6 +402,7 @@ async function handleFileChange(uploadFile: UploadFile, _uploadFiles: UploadFile
     return
   }
 
+  resetColorPlan()
   selectedFile.value = file
   preview.value = null
   previewError.value = ''
@@ -387,6 +412,10 @@ async function handleFileChange(uploadFile: UploadFile, _uploadFiles: UploadFile
   try {
     const result = await previewBomWorkbook(productId, file)
     if (requestId !== previewRequestId || selectedFile.value !== file || selectedProductId.value !== productId) return
+    if ('color_plan' in result) {
+      colorPlan.value = result.color_plan
+      return
+    }
     preview.value = result
     if (result.identity_errors.length) {
       previewError.value = result.identity_errors.join('；')
@@ -399,6 +428,32 @@ async function handleFileChange(uploadFile: UploadFile, _uploadFiles: UploadFile
     ElMessage.error(previewError.value)
   } finally {
     if (requestId === previewRequestId) previewLoading.value = false
+  }
+}
+
+async function submitColors() {
+  const plan = colorPlan.value
+  if (!reviewingColors.value || !plan || !approved.value || submitting.value || colorResult.value
+      || creationMethod.value !== 'IMPORT' || !selectedFile.value || !selectedProduct.value) return
+  submitting.value = true
+  previewError.value = ''
+  try {
+    const result = await createBomColorDrafts({
+      productionTaskProductId: selectedProduct.value.id,
+      workbook: selectedFile.value,
+      token: plan.token,
+      etag: plan.etag,
+      assignments: approved.value,
+      confirmed: true,
+    })
+    if (colorPlan.value === plan) colorResult.value = result
+  } catch (error) {
+    if (colorPlan.value === plan) {
+      previewError.value = apiError(error)
+      ElMessage.error(previewError.value)
+    }
+  } finally {
+    submitting.value = false
   }
 }
 
@@ -430,6 +485,13 @@ function cancel() {
   void router.push({ name: 'boms' })
 }
 
+watch(currentStep, () => {
+  if (colorPlan.value) {
+    approved.value = null
+    previewError.value = ''
+  }
+})
+
 watch(selectedProductId, () => {
   clearUpload()
   selectedHistoryBom.value = null
@@ -447,6 +509,7 @@ watch(creationMethod, () => {
 
 onMounted(() => { void loadOptions() })
 onBeforeUnmount(() => {
+  previewRequestId += 1
   cancelPendingTaskSearch()
   historySearchRequestId += 1
 })
@@ -463,7 +526,7 @@ onBeforeUnmount(() => {
 
     <div class="wizard-layout">
       <nav class="wizard-steps" aria-label="BOM 建立步骤">
-        <button v-for="step in wizardSteps" :key="step" type="button" class="wizard-step" :class="{ 'is-active': currentStep === step, 'is-complete': currentStep > step }" :disabled="step > currentStep" @click="currentStep = step">
+        <button v-for="step in wizardSteps" :key="step" type="button" class="wizard-step" :class="{ 'is-active': currentStep === step, 'is-complete': currentStep > step }" :disabled="step > currentStep || submitting || !!colorResult" @click="currentStep = step">
           <i>{{ currentStep > step ? '✓' : step }}</i>
           <b>{{ step }}</b>
           <span>
@@ -473,7 +536,7 @@ onBeforeUnmount(() => {
         </button>
       </nav>
 
-      <main class="wizard-content" :class="{ 'has-aside': currentStep > 1 }">
+      <main class="wizard-content" :class="{ 'has-aside': currentStep > 1 && !reviewingColors }">
         <section v-if="currentStep === 1" class="content-card task-selection" v-loading="optionsLoading">
           <h2>选择生产任务单及产品</h2>
           <ElSelect
@@ -511,16 +574,19 @@ onBeforeUnmount(() => {
           <section class="source-section">
             <h3>{{ creationMethod === 'IMPORT' ? '导入文件与预览' : creationMethod === 'COPY' ? '选择历史BOM' : '空白BOM说明' }}</h3>
             <p v-if="creationMethod === 'IMPORT' && preview">已选择Excel文件，系统识别到{{ preview.section_count }}个分区，共{{ preview.line_count }}行数据</p>
-            <ElUpload v-if="creationMethod === 'IMPORT'" ref="uploadRef" class="source-upload" drag action="#" :auto-upload="false" :limit="1" :show-file-list="false" accept=".xls,.xlsx" :on-change="handleFileChange" :on-remove="clearUpload">
+            <ElUpload v-if="creationMethod === 'IMPORT'" ref="uploadRef" class="source-upload" drag action="#" :auto-upload="false" :limit="1" :show-file-list="false" accept=".xls,.xlsx" :on-change="handleFileChange" :on-remove="clearUpload" :on-exceed="replaceWorkbook">
               <div v-if="selectedFile || previewLoading" v-loading="previewLoading" class="file-row" @click.stop>
-                <span class="file-icon">E</span><div><strong>{{ preview?.file_name || selectedFile?.name }}</strong><small>第{{ preview?.sheet_number || 2 }}个工作表</small></div>
-                <span v-if="preview" class="strong-tag">识别完成</span>
+                <span class="file-icon">E</span><div><strong>{{ preview?.file_name || selectedFile?.name }}</strong><small v-if="colorPlan">工作表「{{ colorPlan.sheet_name }}」</small><small v-else-if="preview">第{{ preview.sheet_number }}个工作表</small></div>
+                <span v-if="colorPlan" class="strong-tag is-warning">待核对分款</span>
+                <span v-else-if="preview" class="strong-tag">识别完成</span>
+                <small v-if="colorPlan">{{ colorPlan.blocks.length }} 款 · 共用 {{ colorPlan.common.length }} 行</small>
                 <small v-if="preview">{{ preview.section_count }}个分区，{{ preview.line_count }}行明细</small>
                 <ElButton @click.stop="chooseWorkbook">重新选择文件</ElButton>
               </div>
               <div v-else class="upload-empty"><strong>点击选择或拖入 BOM Excel 文件</strong><small>支持 .xls / .xlsx，最大100 MB，优先读取第2个工作表</small></div>
             </ElUpload>
-            <p v-if="previewError" class="error-text">{{ previewError }}</p>
+            <p v-if="previewError" class="error-text" role="alert">{{ previewError }}</p>
+            <div v-if="colorPlan" class="info-strip">这张用料表涉及 {{ colorPlan.products.length }} 款。请在下一步核对每款用料和共用采购量，确认后才会建立分款草稿。</div>
             <div v-if="creationMethod === 'IMPORT' && preview" class="preview-table">
               <div class="preview-heading"><strong>数据预览（前{{ preview.preview_limit }}行）</strong><span>已显示 {{ preview.preview_row_count }} / {{ preview.line_count }} 行</span></div>
               <ElTable :data="previewRows" border size="small" max-height="360">
@@ -555,6 +621,12 @@ onBeforeUnmount(() => {
           </section>
         </section>
 
+        <template v-else-if="colorPlan">
+          <BomColorPlanReview v-model="approved" :plan="colorPlan" :file-name="selectedFile?.name || ''"
+            :busy="submitting" :result="colorResult" @edit="id => router.push({ name: 'bom-edit', params: { bomId: id } })" />
+          <p v-if="previewError" class="error-text" role="alert">{{ previewError }}</p>
+        </template>
+
         <section v-else class="content-card review-content">
           <h2>检查并创建BOM草稿</h2>
           <dl class="review-meta">
@@ -567,7 +639,7 @@ onBeforeUnmount(() => {
           <div class="info-strip">此操作只创建草稿，BOM需在编辑页单独确认。</div>
         </section>
 
-        <aside v-if="currentStep > 1" class="source-aside">
+        <aside v-if="currentStep > 1 && !reviewingColors" class="source-aside">
           <h2>来源信息</h2><p>已从生产任务单带出以下信息，不可修改</p>
           <dl class="source-list">
             <div><dt>生产任务单</dt><dd>{{ selectedProduct?.task_number || '—' }}</dd></div>
@@ -575,25 +647,47 @@ onBeforeUnmount(() => {
             <div><dt>客户名称</dt><dd>{{ selectedProduct?.customer_name || '—' }}</dd></div>
             <div><dt>产品编号</dt><dd>{{ selectedProduct?.product_code || selectedProduct?.product_number || '—' }}</dd></div>
             <div><dt>产品名称</dt><dd>{{ selectedProduct?.product_name || '—' }}</dd></div>
-            <div><dt>生产数量</dt><dd>{{ number(selectedProduct?.order_quantity) }} {{ productEntryUnitName(selectedProduct) || 'PCS' }}</dd></div>
+            <div><dt>{{ colorPlan ? '当前所选款数量' : '生产数量' }}</dt><dd>{{ number(selectedProduct?.order_quantity) }} {{ productEntryUnitName(selectedProduct) || 'PCS' }}</dd></div>
             <div><dt>任务状态</dt><dd><span class="strong-tag" :class="taskStatusTagClass(selectedProduct?.task_status || '')">{{ selectedProduct?.task_status === 'READY' ? '已接单' : selectedProduct?.task_status_display || '—' }}</span></dd></div>
             <div><dt>计划开工</dt><dd>{{ selectedProduct?.planned_start_date || '—' }}</dd></div>
             <div><dt>计划完工</dt><dd>{{ selectedProduct?.planned_end_date || selectedProduct?.delivery_date || '—' }}</dd></div>
           </dl>
           <div class="aside-divider" />
-          <h2>数据校验</h2><p>系统已对导入数据进行基础校验</p>
-          <ElAlert v-if="creationMethod === 'IMPORT' && preview?.component_structure?.pending"
-            :title="preview.component_structure.message" description="可以先创建草稿，补齐部位与裁片组成后再确认 BOM。"
-            type="warning" :closable="false" show-icon />
-          <div class="check-item is-ok"><i>✓</i><span><strong>来源任务单匹配</strong><small>BOM数据与生产任务单产品一致</small></span></div>
-          <div class="check-item" :class="{ 'is-ok': sourceReady }"><i>{{ sourceReady ? '✓' : '!' }}</i><span><strong>字段识别成功</strong><small>{{ sourceReady ? '已识别物料编码、名称、规格、单位、用量等字段' : '等待完成数据来源设置' }}</small></span></div>
-          <div class="check-item" :class="{ 'is-ok': sourceReady && !quantityRequiresReason }"><i>{{ !sourceReady ? '…' : quantityRequiresReason ? '!' : '✓' }}</i><span><strong>数量校验</strong><small>{{ quantityCheckMessage }}</small></span></div>
-          <div class="check-item" :class="{ 'is-ok': creationMethod !== 'IMPORT' || Boolean(preview) }"><i>{{ creationMethod !== 'IMPORT' || preview ? '✓' : '!' }}</i><span><strong>数据结构完整</strong><small>{{ preview ? `共${preview.section_count}个分区，${preview.line_count}行数据` : creationMethod === 'IMPORT' ? '等待解析Excel数据' : '创建后在编辑页维护结构' }}</small></span></div>
+          <template v-if="colorPlan">
+            <h2>分款方案待核对</h2>
+            <p>下一步将列出该任务的全部 {{ colorPlan.products.length }} 款和共用料。</p>
+          </template>
+          <template v-else-if="previewError">
+            <h2>请核对用料表</h2>
+            <p>{{ previewError }}</p>
+          </template>
+          <template v-else>
+            <h2>数据校验</h2><p>系统已对导入数据进行基础校验</p>
+            <ElAlert v-if="creationMethod === 'IMPORT' && preview?.component_structure?.pending"
+              :title="preview.component_structure.message" description="可以先创建草稿，补齐部位与裁片组成后再确认 BOM。"
+              type="warning" :closable="false" show-icon />
+            <div class="check-item is-ok"><i>✓</i><span><strong>来源任务单匹配</strong><small>BOM数据与生产任务单产品一致</small></span></div>
+            <div class="check-item" :class="{ 'is-ok': sourceReady }"><i>{{ sourceReady ? '✓' : '!' }}</i><span><strong>字段识别成功</strong><small>{{ sourceReady ? '已识别物料编码、名称、规格、单位、用量等字段' : '等待完成数据来源设置' }}</small></span></div>
+            <div class="check-item" :class="{ 'is-ok': sourceReady && !quantityRequiresReason }"><i>{{ !sourceReady ? '…' : quantityRequiresReason ? '!' : '✓' }}</i><span><strong>数量校验</strong><small>{{ quantityCheckMessage }}</small></span></div>
+            <div class="check-item" :class="{ 'is-ok': creationMethod !== 'IMPORT' || Boolean(preview) }"><i>{{ creationMethod !== 'IMPORT' || preview ? '✓' : '!' }}</i><span><strong>数据结构完整</strong><small>{{ preview ? `共${preview.section_count}个分区，${preview.line_count}行数据` : creationMethod === 'IMPORT' ? '等待解析Excel数据' : '创建后在编辑页维护结构' }}</small></span></div>
+          </template>
         </aside>
       </main>
     </div>
 
-    <footer v-if="currentStep > 1" class="wizard-actions"><ElButton @click="goPrevious">上一步</ElButton><ElButton v-if="currentStep === 2" type="primary" :disabled="!sourceReady" @click="goNext">下一步：检查并创建</ElButton><ElButton v-else type="primary" :loading="submitting" :disabled="!canSubmit" @click="submit">创建BOM草稿</ElButton></footer>
+    <footer v-if="currentStep > 1" class="wizard-actions">
+      <ElButton v-if="colorResult" @click="cancel">返回列表</ElButton>
+      <template v-else>
+        <ElButton :disabled="submitting" @click="goPrevious">上一步</ElButton>
+        <ElButton v-if="currentStep === 2" type="primary" :disabled="!sourceReady" @click="goNext">
+          {{ colorPlan ? '下一步：核对分款方案' : '下一步：检查并创建' }}
+        </ElButton>
+        <ElButton v-else-if="colorPlan" type="primary" :loading="submitting" :disabled="!approved" @click="submitColors">
+          创建 {{ colorPlan.products.length }} 份分款草稿
+        </ElButton>
+        <ElButton v-else type="primary" :loading="submitting" :disabled="!canSubmit" @click="submit">创建BOM草稿</ElButton>
+      </template>
+    </footer>
   </section>
 </template>
 
@@ -775,6 +869,7 @@ onBeforeUnmount(() => {
 .method-card strong { font-size: 15px; line-height: 22px; font-weight: 500; }
 .method-card small { color: var(--erp-color-text-secondary); font-size: 12px; line-height: 19px; }
 .source-section { margin-top: 18px; }
+.source-section > p.error-text { color: var(--erp-color-danger); margin-top: 8px; }
 .source-section h3 { margin: 0; font-size: 18px; line-height: 28px; font-weight: 500; }
 .source-upload { position: static; width: 100%; height: auto; display: block; margin-top: 10px; }
 .source-upload :deep(.el-upload), .source-upload :deep(.el-upload-dragger) { width: 100%; height: auto; padding: 0; border: 0; background: transparent; }

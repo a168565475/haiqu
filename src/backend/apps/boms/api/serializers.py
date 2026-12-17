@@ -1103,6 +1103,57 @@ class BomPreviewInputSerializer(serializers.Serializer):
     production_task_product_update = ProductionTaskProductUpdateField(required=False)
 
 
+class BomColorAssignmentSerializer(serializers.Serializer):
+    key = serializers.CharField(max_length=100)
+    product_id = serializers.UUIDField()
+
+    def validate(self, attrs):
+        attrs["product_id"] = str(attrs["product_id"])
+        return attrs
+
+
+class BomColorDraftInputSerializer(serializers.Serializer):
+    production_task_product_id = serializers.UUIDField()
+    workbook = serializers.FileField()
+    token = serializers.CharField(max_length=2048)
+    confirmed = serializers.BooleanField()
+    assignments = serializers.JSONField(help_text='JSON 数组，每项仅含分区 key 和任务款色 product_id。')
+
+    def validate_confirmed(self, value):
+        if not value:
+            raise serializers.ValidationError("请先核对原表版本、各款件数和共用采购量，再确认分款方案。")
+        return value
+
+    def validate_assignments(self, value):
+        if not isinstance(value, list) or not value or any(
+            not isinstance(row, dict) or set(row) != {"key", "product_id"} for row in value
+        ):
+            raise serializers.ValidationError("请逐区选择任务款色，不能直接改写原表数量或明细。")
+        rows = BomColorAssignmentSerializer(data=value, many=True)
+        rows.is_valid(raise_exception=True)
+        return sorted(rows.validated_data, key=lambda row: row["key"])
+
+    def validate(self, attrs):
+        if self.initial_data.keys() - self.fields.keys():
+            raise serializers.ValidationError({"workbook": "分款建单不能同时修改任务产品或原表明细。"})
+        return attrs
+
+
+class BomColorDraftItemSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    product_id = serializers.UUIDField()
+    bom_number = serializers.CharField()
+
+
+class BomColorDraftResultSerializer(serializers.Serializer):
+    drafts = BomColorDraftItemSerializer(many=True)
+    replayed = serializers.BooleanField()
+
+
+class BomColorDraftResponseSerializer(serializers.Serializer):
+    data = BomColorDraftResultSerializer()
+
+
 class BomCatalogSelectionSerializer(serializers.Serializer):
     catalog_version = serializers.CharField(max_length=100)
     scope = serializers.ChoiceField(choices=("BASE", "SPRAY"))
@@ -2214,7 +2265,8 @@ class BomUpdateInputSerializer(serializers.Serializer):
                 )
             units_per_box = str(line.get("units_per_box", "")).strip()
             imported_ordinary = (existing_line and per_unit_import(existing_line)
-                                 and not carton(line.get("part_name") or existing_line.part_name))
+                                 and not carton(line.get("part_name") or existing_line.part_name,
+                                                raw_values=existing_line.raw_values))
             if not units_per_box and not imported_ordinary:
                 raise serializers.ValidationError(
                     f"“包材类”第 {line_number} 行请填写用量（多少成品用一份）。"

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   confirmBomProduct,
   createBom,
+  createBomColorDrafts,
   deleteBom,
   deleteBomDraftLineImage,
   deleteBomLineImage,
@@ -216,6 +217,22 @@ describe('BOM API', () => {
       responseType: 'blob',
       timeout: 60_000,
     })
+  })
+
+  it('分款只提交原件、版本、确认和对应关系，不由浏览器填报用量', async () => {
+    const workbook = new File(['test'], '用料.xlsx')
+    const assignments = [{ key: '8', product_id: 'red' }, { key: '16', product_id: 'blue' }]
+    const result = { drafts: [], replayed: true }
+    mockedPost.mockResolvedValueOnce({ data: { data: result } })
+    expect(await createBomColorDrafts({
+      productionTaskProductId: 'red', workbook, token: 'plan', etag: '"v1"', confirmed: true, assignments,
+    })).toEqual(result)
+    const [url, body, config] = mockedPost.mock.calls[0]!
+    expect(url).toBe('/api/v1/boms/color-drafts/')
+    expect(Object.fromEntries((body as FormData).entries())).toEqual({
+      production_task_product_id: 'red', workbook, token: 'plan', confirmed: 'true', assignments: JSON.stringify(assignments),
+    })
+    expect(config?.headers).toEqual({ 'If-Match': '"v1"' })
   })
 
   it('预览与创建均以 multipart 上传原始 Excel', async () => {

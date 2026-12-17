@@ -57,6 +57,7 @@ from ..material_save_plan import material_save_preview
 from ..task_pipe_preview import task_pipe_preview
 from ..batch_quantities import compare_batches, product_batch_breakdowns
 from ..pending_catalog import pending_catalog
+from ..workbook_color_drafts import save_color_drafts
 from ..selectors import accessible_boms, boms_with_context, pipe_material_matches, search_boms
 from ..services import (
     BOM_CREATION_TASK_STATUSES,
@@ -70,6 +71,8 @@ from ..services import (
 )
 from .serializers import (
     BomCreateInputSerializer,
+    BomColorDraftInputSerializer,
+    BomColorDraftResponseSerializer,
     BomMaterialFlowPreviewInputSerializer,
     BomMaterialFlowPreviewResponseSerializer,
     BomMaterialSavePreviewResponseSerializer,
@@ -159,6 +162,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         "editor_reference_options": "boms.change_bom",
         "create": "boms.add_bom",
         "preview_import": "boms.add_bom",
+        "color_drafts": "boms.add_bom",
         "check_import_plan": "boms.add_bom",
         "build_import_plan": "boms.add_bom",
         "save_import_draft": "boms.add_bom",
@@ -563,6 +567,12 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         )
         return self._detail_response(boms_with_context(include_lines=True).get(pk=verified.pk))
 
+    @extend_schema(
+        request=BomPreviewInputSerializer, responses={200: dict, 400: dict, 403: dict, 404: dict, 409: dict},
+        parameters=[OpenApiParameter("ETag", str, OpenApiParameter.HEADER, response=[200])],
+        description="普通用料表返回单款预览。分色表仅返回 color_plan，含任务、分区、共用料、token 和 etag。"
+                    "经办人须确认分款后另行提交，预览不创建草稿。",
+    )
     @action(detail=False, methods=["post"], url_path="preview-import")
     def preview_import(self, request):
         serializer = BomPreviewInputSerializer(data=request.data)
@@ -598,8 +608,31 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             serializer.validated_data["workbook"],
             getattr(request, "employee", None),
             product_line,
+            color_request=None if product_update else request,
         )
+        if "color_plan" in preview:
+            return Response({"data": preview}, headers={"ETag": preview["color_plan"]["etag"], "Cache-Control": "no-store"})
         return Response({"data": preview})
+
+    @extend_schema(
+        request=BomColorDraftInputSerializer,
+        parameters=[OpenApiParameter("If-Match", str, OpenApiParameter.HEADER, required=True,
+                                     description="分款预览返回的 ETag")],
+        responses={200: BomColorDraftResponseSerializer, 201: BomColorDraftResponseSerializer,
+                   400: dict, 401: dict, 403: dict, 404: dict, 409: dict, 428: dict},
+        description="核对用料表原件、任务版本及每个分区的对应款色，仅创建待确认草稿。"
+                    "一次分款预览只允许提交一套方案，首次 201，相同请求重试 200。",
+    )
+    @action(detail=False, methods=["post"], url_path="color-drafts", parser_classes=[MultiPartParser])
+    def color_drafts(self, request):
+        serializer = BomColorDraftInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        params = serializer.validated_data
+        product = self._product_line(params["production_task_product_id"])
+        result, replayed = save_color_drafts(request, product, params)
+        data = BomColorDraftResponseSerializer({"data": {**result, "replayed": replayed}}).data
+        return Response(data, status=status.HTTP_200_OK if replayed else status.HTTP_201_CREATED,
+                        headers={"Idempotency-Replayed": "true" if replayed else "false", "Cache-Control": "no-store"})
 
     @staticmethod
     def _active_raw_materials(*, item_type, category_name=None):

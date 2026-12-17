@@ -181,7 +181,8 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
                     positive_integer(value, field)
             line.total_consumption = str(positive_integer(positive_integer(inputs["pieces_per_product"], "pieces_per_product") * positive_integer(order_quantity, "order_quantity"), "demand_pieces")) if str(inputs["pieces_per_product"] or "").strip() else ""
             fixed_purchase = raw_values.get("workbook_pipe_fixed_quantity")
-            purchase_needs_allocation = fixed_purchase and (
+            pending_color = raw_values.get("color_allocation") and raw_values.get("workbook_pipe_allocation_pending")
+            purchase_needs_allocation = pending_color or fixed_purchase and (
                 not line.total_consumption or Decimal(fixed_purchase["demand_pieces"]) != Decimal(line.total_consumption)
                 or not inputs["pieces_per_bar"] or Decimal(fixed_purchase["pieces_per_bar"]) != Decimal(inputs["pieces_per_bar"])
                 or not mode)
@@ -231,8 +232,12 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
                                    recalculate_total=previous_bar_count != line.suggested_bar_count,
                                    expected_formula_version=expected_tube_formula_version)
             if purchase_needs_allocation:
-                line.raw_values["workbook_pipe_allocation_pending"] = "原表采购支数与当前款的需求基数不一致，须核对分配。"
+                line.raw_values.setdefault("workbook_pipe_allocation_pending", "原表采购支数与当前款的需求基数不一致，须核对分配。")
                 line.suggested_bar_count = line.suggested_purchase_meters = None
+                if raw_values.get("color_allocation"):
+                    # 分款支数未核实时，六个计算列须同时为空。原切长、切支数保留供经办人核对。
+                    for field in PIPE_FIELDS:
+                        setattr(line, field, None)
                 line.branch_count = line.total_purchase_quantity = ""
                 for key in ("long_material_total_weight_kg", "base_purchase_bar_count", "purchase_allowance_bar_count"):
                     line.raw_values.pop(key, None)

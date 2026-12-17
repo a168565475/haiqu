@@ -300,7 +300,7 @@ def _merged_raw_values(existing_values, line_data, section_type, section_title, 
     if section_type == "PROFILE":
         from .tube_metrics import supports_tube_metrics
         if values.get("workbook_pipe_allocation_pending") and any(
-            key in line_data and str(line_data[key]) != str(values.get(key, ""))
+            line_data.get(key) not in (None, "") and str(line_data[key]) != str(values.get(key, ""))
             for key in ("purchase_allowance_mode", "purchase_allowance_rule", "purchase_allowance_custom_bar_count")
         ):
             values.pop("workbook_pipe_fixed_quantity", None)
@@ -442,9 +442,15 @@ def _safe_preview_sections(plan):
     return sections
 
 
-def preview_imported_bom(uploaded_file, actor_employee, product_line):
+def preview_imported_bom(uploaded_file, actor_employee, product_line, *, color_request=None):
     prepared = prepare_bom_upload(uploaded_file)
     try:
+        if color_request is not None:
+            from .workbook_color_drafts import preview_colors
+
+            preview = preview_colors(color_request, product_line, prepared)
+            if preview is not None:
+                return {"color_plan": preview}
         plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name, product_line=product_line)
         apply_workbook_policy(plan, product_line)
         identity_errors = validate_workbook_identity(plan, product_line)

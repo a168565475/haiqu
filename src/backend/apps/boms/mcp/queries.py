@@ -107,9 +107,11 @@ def catalog_suggestions(request, args):
     if category and not by_size and specification and unit:
         nearby, outside = _nearby_ids(request, category, query)
         searched_ids = searched_ids | nearby
-    aliases, usage = confirmed_history(request, query, searched_ids | outside)
+    manual = {}
+    aliases, usage = confirmed_history(request, query, searched_ids | outside, manual=manual,
+                                       specification=specification, unit=unit, category=category)
     if not by_size:
-        catalogs = catalogs.filter(Q(pk__in=searched_ids) | Q(pk__in=aliases))
+        catalogs = catalogs.filter(Q(pk__in=searched_ids) | Q(pk__in=aliases) | Q(pk__in=manual))
     units = MaterialAllowedUnit.objects.filter(
         Q(unit__catalog_owner__isnull=True) | Q(unit__catalog_owner_id=F("catalog_id")),
         scope="BASE", archived_at__isnull=True, unit__status="ACTIVE", unit__archived_at__isnull=True,
@@ -132,6 +134,6 @@ def catalog_suggestions(request, args):
                 continue
             candidate["spec_match"] = comparison
         results.append(candidate)
-    choice = rank_candidates(results, query=query, category=category, unit=unit, by_size=by_size, aliases=aliases,
-                             cross_conflict=any(usage.get(str(pk)) for pk in outside))
+    choice = rank_candidates(results, query=query, category=category, unit=unit, by_size=by_size,
+                             aliases=aliases, manual=manual, cross_conflict=any(usage.get(str(pk)) for pk in outside))
     return {"count": len(results), "items": results, "alias_hints": alias_hints(category, query), **choice}

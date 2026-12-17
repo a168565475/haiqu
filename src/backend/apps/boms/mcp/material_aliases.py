@@ -13,8 +13,10 @@ from rest_framework.exceptions import ValidationError
 
 from apps.access_control import module_policy
 
-from ..models import BomLine, BomStatus
+from ..catalog_selection import SECTION_CATEGORIES
+from ..models import BomCreationMethod, BomLine, BomStatus
 from ..selectors import accessible_boms
+from .specifications import unit_key
 
 EXCLUDED_MARKERS = (
     "pending_new", "trial", "is_trial", "trial_selection", "preview", "is_preview", "test", "test_only",
@@ -49,15 +51,32 @@ def _links(filename, query):
         raise ValidationError("已确认 BOM 别名索引无法读取或格式有误，请管理员核对。") from exc
 
 
-def confirmed_history(request, query, catalog_ids):
-    """别名按任务去重，使用次数按可见的已确认 BOM 去重。两者都核对当前快照。"""
+def _manual_match(plan, line_id, bom_id, catalog_id, *, query, specification, unit, category):
+    # 只收录原格有据、当前行最终保存的人工选择。复制的行、后来被改选的记录没有效力。
+    source = plan.get("source_catalog")
+    chosen = plan.get("manual_catalog")
+    if not isinstance(source, dict) or source.get("verified") is not True or not isinstance(chosen, dict):
+        return False
+    if not chosen.get("employee_id") or any(chosen.get(k) != str(v) for k, v in (
+        ("line_id", line_id), ("bom_id", bom_id), ("catalog_id", catalog_id),
+    )):
+        return False
+    if category and SECTION_CATEGORIES.get(source.get("category")) != category:
+        return False
+    if not isinstance(source.get("unit"), str) or unit_key(source["unit"], category) != unit_key(unit, category):
+        return False
+    return all(isinstance(source.get(k), str) and name_key(source[k]) == name_key(v) for k, v in (
+        ("name", query), ("specification", specification),
+    ))
+
+
+def confirmed_history(request, query, catalog_ids, *, manual=None, specification="", unit="", category=""):
+    """别名按任务去重，使用次数按可见的已确认 BOM 去重。人工写法单独返回，只参与排序。"""
     if not module_policy.has_permission(request, "boms.view_bom"):
         return {}, {}
     filename = os.environ.get("BOM_IMPORT_ALIAS_FILE")
     links = _links(filename, query) if filename else set()
     alias_ids = {catalog_id for _, catalog_id, _ in links}
-    if not catalog_ids and not alias_ids:
-        return {}, {}
     boms = accessible_boms(request, permission="boms.view_bom").filter(
         status=BomStatus.VERIFIED, confirmed_by_employee__isnull=False, confirmed_at__isnull=False,
         production_task__archived_at__isnull=True,
@@ -65,6 +84,15 @@ def confirmed_history(request, query, catalog_ids):
         Q(confirmation_reason__iregex="试选|模拟|测试|试用|演练") | Q(bom_number__iregex="TEST|SIM|TRIAL") |
         Q(production_task__task_number__iregex="TEST|SIM|TRIAL")
     )
+    if manual is not None:
+        # 同一原名可以对应目录中完全不同的品名。先找候选 ID，再统计这些 ID 的全部可见使用。
+        alias_ids.update(BomLine.objects.filter(
+            section__bom__in=boms, section__bom__creation_method=BomCreationMethod.IMPORT,
+            raw_values__import_plan__manual_catalog__isnull=False,
+            raw_values__import_plan__source_catalog__name__iexact=query.strip(), material_catalog_id__isnull=False,
+        ).order_by().values_list("material_catalog_id", flat=True).distinct())
+    if not catalog_ids and not alias_ids:
+        return {}, {}
     lines = BomLine.objects.filter(
         material_catalog_id__in=catalog_ids | alias_ids, section__bom__in=boms,
         material_catalog__archived_at__isnull=True,
@@ -72,7 +100,7 @@ def confirmed_history(request, query, catalog_ids):
         "pk", "material_catalog_id", "section__bom_id", "section__bom__confirmed_at",
         "section__bom__production_task_id", "raw_values", "material_selection_snapshot", "section__bom__source_metadata",
     )
-    tasks, uses = defaultdict(set), defaultdict(set)
+    tasks, uses, chosen_tasks = defaultdict(set), defaultdict(set), defaultdict(set)
     for line_id, catalog_id, bom_id, when, task, raw, selection, metadata in lines.iterator():
         if not all(isinstance(item, dict) for item in (raw, selection, metadata)):
             continue
@@ -86,4 +114,10 @@ def confirmed_history(request, query, catalog_ids):
         uses[str(catalog_id)].add(bom_id)
         if (line_id, catalog_id, when) in links:
             tasks[str(catalog_id)].add(task)
+        if manual is not None and _manual_match(
+            plan, line_id, bom_id, catalog_id, query=query, specification=specification, unit=unit, category=category,
+        ):
+            chosen_tasks[str(catalog_id)].add(task)
+    if manual is not None:
+        manual.update({key: len(value) for key, value in chosen_tasks.items()})
     return ({key: len(value) for key, value in tasks.items()}, {key: len(value) for key, value in uses.items()})

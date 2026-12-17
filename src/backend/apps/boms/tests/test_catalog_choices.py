@@ -71,3 +71,27 @@ class CatalogChoiceTests(DraftFixtures, APITestCase):
             result = self._query(tape["name"], text, "辅料类", "米")
             self.assertFalse(result["top3"][0]["options"])
             self.assertEqual(result["top3"][0]["specification"], "25mm")
+
+    def test_learned_choices_rank_first_without_granting_automatic_selection(self):
+        rows = []
+        for index, name in enumerate(("连接块", "固定座", "组合扣", "安装扣")):
+            rows.append({
+                "id": str(index), "name": name, "category": "五金件", "category_key": "HARDWARE",
+                "confirmed_alias": False, "confirmed_bom_count": 50 - index,
+                "spec_match": {"status": "exact", "options": [{"specification": "小号"}]},
+                "units": [{"unit_name": "个"}],
+            })
+
+        def choose(manual, candidates=rows):
+            return rank_candidates(candidates, query="连接块", category="HARDWARE", unit="个",
+                                   by_size=False, aliases={}, manual=manual)
+
+        self.assertEqual(choose({})["auto_selected_id"], "0")
+        one = choose({"2": 2})
+        self.assertEqual([c["id"] for c in one["top3"]], ["2", "0", "1"])
+        self.assertIsNone(one["auto_selected_id"])
+        multiple = choose({"2": 2, "3": 3})
+        self.assertEqual([c["id"] for c in multiple["top3"]], ["3", "2", "0"])
+        self.assertIsNone(multiple["auto_selected_id"])
+        self.assertIsNone(choose({"2": 2}, [r for r in rows if r["id"] == "2"])["auto_selected_id"])
+        self.assertIsNone(choose({"another-category": 2})["auto_selected_id"])

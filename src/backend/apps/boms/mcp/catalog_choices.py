@@ -40,18 +40,20 @@ def _candidate(row):
     }
 
 
-def rank_candidates(results, *, query, category, unit, by_size, aliases, cross_conflict=False):
+def rank_candidates(results, *, query, category, unit, by_size, aliases, cross_conflict=False, manual=None):
     """在全部命中中判断唯一性，不能在截取前三或降权后把其他可能项排除。"""
     term = name_key(query)
     stem = name_stem(query)
+    manual = manual or {}
 
     def related(row):
         return name_key(row["name"]) == term or row["confirmed_alias"]
 
     def priority(row):
-        # 次数只能在同一品名关联级别、同一规格匹配程度内影响排序。
+        # 同一原格写法的已确认人工选择排在前面，不作为自动选档的别名证据。
         fit = SPEC_RANK.get(row.get("spec_match", {}).get("status"), 0)
-        return (not (by_size or related(row)), fit, -row["confirmed_bom_count"],
+        confirmed = manual.get(row["id"], 0)
+        return (not confirmed, not (by_size or related(row)), fit, -confirmed, -row["confirmed_bom_count"],
                 name_key(row["name"]) != term, -aliases.get(row["id"], 0))
 
     results.sort(key=priority)
@@ -60,6 +62,8 @@ def rank_candidates(results, *, query, category, unit, by_size, aliases, cross_c
         reason = "没有有效候选，请核实原名或补充检索词"
     elif not category or by_size or not unit or "spec_match" not in results[0]:
         reason = "需原品名、明确分区、原格规格和单位"
+    elif len(manual) > 1:
+        reason = "同一写法曾由经办人确认过多个不同档案，请核实用途"
     elif len(matches) != 1:
         reason = "仍有多个可能档案" if matches else "没有同名或有效确认别名与规格同时匹配"
     else:
@@ -67,6 +71,8 @@ def rank_candidates(results, *, query, category, unit, by_size, aliases, cross_c
         spec = row["spec_match"]
         if cross_conflict:
             reason = "其他分区也有已确认 BOM 使用相近档案，请核对分区和用途"
+        elif manual and row["id"] not in manual:
+            reason = "匹配结果与经办人已确认的选档不同，请核对原格"
         elif name_key(row["name"]) != term and similar_name(stem, name_stem(row["name"])):
             reason = "原表品名与档案的限定不同，不能按泛名或历史别名自动选档"
         elif any(other is not row and similar_name(stem, name_stem(other["name"])) for other in results):

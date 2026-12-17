@@ -191,3 +191,124 @@ export interface AttendanceRuleOption {
   import_token: string | null
 }
 export interface AttendanceRules { rules: AttendanceRuleOption[]; fetched_at: string }
+
+export interface WorkbenchRawPunch {
+  time: string
+  type: string
+  exceptions: string[]
+  group_name: string
+}
+
+export interface WorkbenchDayOverride {
+  punch_in: string
+  punch_out: string
+  work_hours: number | null
+  status_override: '' | 'NORMAL' | 'LEAVE' | 'HALF_LEAVE' | 'OUTSIDE' | 'EXEMPT' | 'ABSENT'
+  remark: string
+}
+
+export interface WorkbenchDailySummary {
+  checkin_count: number | null
+  group_name: string
+  schedule_name: string
+  exceptions: string[]
+  sp_items: AbsenceItem[]
+  ot_info: DailyOvertime | null
+}
+
+export interface WorkbenchDayCell {
+  date: string
+  in_time: string
+  in_warn: boolean
+  out_time: string
+  out_warn: boolean
+  label: string
+  hours: number
+  is_abnormal: boolean
+  is_empty: boolean
+  has_override: boolean
+  override_status: string
+  missing_punch: boolean
+  absent_flag: boolean
+  leave_kind: string
+  override: WorkbenchDayOverride | null
+  raw_punches: WorkbenchRawPunch[]
+  daily_summary: WorkbenchDailySummary | null
+}
+
+export interface WorkbenchSalaryInfo {
+  base_salary: number
+  required_days: number
+  daily_rate: number
+  absent_days: number
+  half_deduct_days: number
+  deduct_days: number
+  deduct_amount: number
+  full_attendance_bonus_config: number
+  full_attendance_bonus: number
+  bonus: number
+  final_salary: number
+}
+
+export interface WorkbenchEmployeeRow {
+  user_id: string
+  name: string
+  department_name: string
+  employee_id: string | null
+  employee_code: string | null
+  attendance_days: number
+  total_hours: number
+  late_count: number
+  early_count: number
+  missing_count: number
+  abnormal_days: number
+  cells: Record<string, WorkbenchDayCell>
+  salary?: WorkbenchSalaryInfo
+}
+
+export interface WorkbenchConfig {
+  default_base_salary: number
+  default_full_attendance_bonus: number
+  auto_sync_employees: boolean
+  nightly_push_enabled: boolean
+  nightly_push_user_ids: string[]
+}
+
+export interface WorkbenchMatrixData {
+  month: string
+  days_in_month: number
+  work_dates: string[]
+  rest_dates: string[]
+  has_data: boolean
+  last_synced_at: string | null
+  available_months: string[]
+  departments: string[]
+  summary: {
+    employee_count: number
+    total_attendance_days: number
+    total_hours: number
+    abnormal_employees: number
+    total_salary?: number
+  }
+  can_sync_employees: boolean
+  config?: WorkbenchConfig
+  employees: WorkbenchEmployeeRow[]
+}
+
+export interface QuickSyncResult {
+  month: string
+  run_id: string
+  status: string
+  scanned_members: number
+  raw_count: number
+  daily_count: number
+  monthly_count: number
+  employee_sync: {
+    total_directory_members: number
+    created_employees: number
+    created_names: string[]
+    updated_bindings: number
+    mapped_departments: number
+  } | null
+  finished_at: string | null
+}

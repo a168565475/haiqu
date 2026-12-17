@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
@@ -134,3 +136,83 @@ class PersonalPunch(TimeStampedModel):
             condition=(Q(direction="IN", quantity__isnull=True) | Q(direction="OUT")),
             name="attendance_punch_direction_qty",
         )]
+
+
+class AttendanceDayOverride(TimeStampedModel):
+    """新版考勤月表的人工修正/补录层，不篡改企业微信原始快照。"""
+
+    class StatusOverride(models.TextChoices):
+        AUTO = "", "自动（按打卡）"
+        NORMAL = "NORMAL", "正常出勤"
+        LEAVE = "LEAVE", "请假（扣1天）"
+        HALF_LEAVE = "HALF_LEAVE", "半天请假（扣0.5天）"
+        OUTSIDE = "OUTSIDE", "外勤/出差"
+        EXEMPT = "EXEMPT", "免扣/已核准"
+        ABSENT = "ABSENT", "缺勤（扣1天）"
+
+    corp_id = models.CharField(max_length=100)
+    user_id = models.CharField(max_length=64)
+    work_date = models.DateField()
+    punch_in = models.CharField(max_length=10, blank=True)
+    punch_out = models.CharField(max_length=10, blank=True)
+    work_hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    status_override = models.CharField(max_length=20, blank=True, choices=StatusOverride.choices, default="")
+    remark = models.CharField(max_length=500, blank=True)
+    updated_by_employee = models.ForeignKey(
+        "organizations.Employee",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="attendance_overrides_updated",
+    )
+
+    class Meta:
+        db_table = "attendance_day_override"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["corp_id", "user_id", "work_date"], name="attendance_day_override_unique"),
+        ]
+        indexes = [
+            models.Index(fields=["corp_id", "work_date"], name="attendance_override_date_idx"),
+        ]
+
+
+class AttendanceSalaryAdjustment(TimeStampedModel):
+    """新版考勤月表的月度基础工资、全勤奖与奖金调整。"""
+
+    corp_id = models.CharField(max_length=100)
+    month = models.CharField(max_length=7)
+    user_id = models.CharField(max_length=64)
+    base_salary = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("3000.00"))
+    full_attendance_bonus = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("100.00"))
+    bonus = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    remark = models.CharField(max_length=250, blank=True)
+    updated_by_employee = models.ForeignKey(
+        "organizations.Employee",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="attendance_salary_adjustments_updated",
+    )
+
+    class Meta:
+        db_table = "attendance_salary_adjustment"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["corp_id", "month", "user_id"], name="attendance_salary_adj_unique"),
+        ]
+
+
+class AttendanceWorkbenchConfig(TimeStampedModel):
+    """新版考勤月表的全局计薪默认项与夜间推送配置。"""
+
+    corp_id = models.CharField(max_length=100, unique=True)
+    default_base_salary = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("3000.00"))
+    default_full_attendance_bonus = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("100.00"))
+    auto_sync_employees = models.BooleanField(default=True)
+    nightly_push_enabled = models.BooleanField(default=True)
+    nightly_push_user_ids = models.JSONField(default=list)
+
+    class Meta:
+        db_table = "attendance_workbench_config"
+        default_permissions = ()

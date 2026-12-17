@@ -7,6 +7,7 @@ from django.db.models.manager import BaseManager
 from rest_framework import serializers
 from apps.product_catalog.api.serializers import ProductSelectionSerializer
 from apps.product_catalog.selection import is_product_entry_snapshot
+from apps.boms.import_quantity_policy import carton, per_unit_import
 
 from apps.products.models import ProductInformation, RawMaterialInformation
 from apps.products.api.serializers import ProductInformationSerializer, RawMaterialInformationSerializer
@@ -49,6 +50,7 @@ FIXED_BOM_SECTIONS = (
 
 
 class BomLineSerializer(serializers.ModelSerializer):
+    ai_created = serializers.ListField(child=serializers.CharField(), read_only=True, default=list)
     specification = serializers.SerializerMethodField()
     purchase_required = serializers.BooleanField(read_only=True)
     parent_part_id = serializers.UUIDField(read_only=True, allow_null=True)
@@ -433,7 +435,7 @@ class BomLineSerializer(serializers.ModelSerializer):
         model = BomLine
         fields = [
             "id",
-            "material_catalog_id", "material_selection_snapshot", "material_quantity",
+            "material_catalog_id", "material_selection_snapshot", "material_quantity", "ai_created",
             "component_identity", "cutting_length_mm", "pieces_per_product", "pieces_per_bar",
             "component_kind", "parent_part_id", "pieces_per_part", "parts_per_product", "purchase_required",
             "raw_bar_length_m", "suggested_bar_count", "suggested_purchase_meters",
@@ -992,7 +994,10 @@ class BomDetailSerializer(BomListSerializer):
 
     def to_representation(self, instance):
         from ..pipe_allowance_defaults import order_pipe_context
+        from ..ai_origins import mark_lines
         self.pipe_order, self.prior_pipes = order_pipe_context(instance)
+        lines = [line for section in instance.sections.all() for line in section.lines.all()]
+        mark_lines(lines, instance.production_task.task_number)
         return super().to_representation(instance)
 
     def get_pipe_allowance_order(self, obj) -> dict:
@@ -1072,12 +1077,16 @@ class ProductionTaskProductUpdateField(serializers.Field):
         return value
 
 
+WEB_BOM_CREATION_METHODS = tuple(
+    (method.value, method.label) for method in (BomCreationMethod.BLANK, BomCreationMethod.COPY)
+)
+WEB_IMPORT_REMOVED = "网页已停止从 Excel 导入 BOM，请用 WorkBuddy 导入用料表。"
+
+
 class BomCreateInputSerializer(serializers.Serializer):
     production_task_product_id = serializers.UUIDField()
-    creation_method = serializers.ChoiceField(choices=BomCreationMethod.choices)
+    creation_method = serializers.ChoiceField(choices=WEB_BOM_CREATION_METHODS)
     source_bom_id = serializers.UUIDField(required=False, allow_null=True)
-    workbook = serializers.FileField(required=False)
-    defer_import_material_matching = serializers.BooleanField(required=False, default=False)
     production_task_product_update = ProductionTaskProductUpdateField(required=False)
     quantity_difference_reason = serializers.CharField(
         required=False,
@@ -1086,23 +1095,20 @@ class BomCreateInputSerializer(serializers.Serializer):
         trim_whitespace=True,
     )
 
+    def to_internal_value(self, data):
+        # 旧网页可能仍携带工作簿，不能忽略附件后误建空白单或复制单。
+        if isinstance(data, dict):
+            if data.get("creation_method") == BomCreationMethod.IMPORT:
+                raise serializers.ValidationError({"creation_method": WEB_IMPORT_REMOVED})
+            for field in ("workbook", "defer_import_material_matching"):
+                if field in data:
+                    raise serializers.ValidationError({field: WEB_IMPORT_REMOVED})
+        return super().to_internal_value(data)
+
     def validate(self, attrs):
-        method = attrs["creation_method"]
-        if attrs.get("defer_import_material_matching") and method != BomCreationMethod.IMPORT:
-            raise serializers.ValidationError({"defer_import_material_matching": "只有 Excel 导入 BOM 可以暂缓物料匹配。"})
-        if method == BomCreationMethod.IMPORT and not attrs.get("workbook"):
-            raise serializers.ValidationError({"workbook": "请选择 BOM Excel 文件。"})
-        if method == BomCreationMethod.COPY and not attrs.get("source_bom_id"):
+        if attrs["creation_method"] == BomCreationMethod.COPY and not attrs.get("source_bom_id"):
             raise serializers.ValidationError({"source_bom_id": "请选择要复制的历史 BOM。"})
-        if method != BomCreationMethod.IMPORT and attrs.get("workbook"):
-            raise serializers.ValidationError({"workbook": "当前建立方式不接收 Excel 文件。"})
         return attrs
-
-
-class BomPreviewInputSerializer(serializers.Serializer):
-    production_task_product_id = serializers.UUIDField()
-    workbook = serializers.FileField()
-    production_task_product_update = ProductionTaskProductUpdateField(required=False)
 
 
 class BomCatalogSelectionSerializer(serializers.Serializer):
@@ -1415,6 +1421,8 @@ class BomUpdateInputSerializer(serializers.Serializer):
 
     @staticmethod
     def _fixed_title_for_existing_section(section, used_titles):
+        if section.title == "待核分类":
+            return section.title
         if section.section_type == BomSectionType.PROFILE:
             return "管材类"
 
@@ -1442,14 +1450,15 @@ class BomUpdateInputSerializer(serializers.Serializer):
     def _validate_fixed_sections(cls, sections, bom):
         expected_by_title = dict(FIXED_BOM_SECTIONS)
         submitted_pairs = [(section["title"].strip(), section["section_type"]) for section in sections]
-        expected_pairs = set(FIXED_BOM_SECTIONS)
-        if len(submitted_pairs) != len(FIXED_BOM_SECTIONS) or set(submitted_pairs) != expected_pairs:
+        existing_sections = list(bom.sections.all().order_by("line_number", "id")) if bom else []
+        if any(section.title == "待核分类" for section in existing_sections):
+            expected_by_title["待核分类"] = BomSectionType.ACCESSORY
+        if len(submitted_pairs) != len(expected_by_title) or set(submitted_pairs) != set(expected_by_title.items()):
             raise serializers.ValidationError(
                 "保存时必须完整提交固定七个分区：管材类、五金件、塑料件类、辅料类、面料类、包材类、裁剪明细，且不能新增、删除或重复。"
             )
 
         if bom:
-            existing_sections = list(bom.sections.all().order_by("line_number", "id"))
             existing_by_id = {section.pk: section for section in existing_sections}
             submitted_ids = {section["id"] for section in sections if section.get("id")}
             unknown_ids = submitted_ids - set(existing_by_id)
@@ -1477,7 +1486,7 @@ class BomUpdateInputSerializer(serializers.Serializer):
                 if submitted["title"].strip() != canonical_titles[section_id]:
                     raise serializers.ValidationError("已有用料分区的名称不能修改。")
 
-        fixed_order = {title: index for index, (title, _) in enumerate(FIXED_BOM_SECTIONS)}
+        fixed_order = {title: index for index, title in enumerate(expected_by_title)}
         sections.sort(key=lambda section: fixed_order[section["title"].strip()])
         return sections
 
@@ -2212,7 +2221,10 @@ class BomUpdateInputSerializer(serializers.Serializer):
                     f"“包材类”第 {line_number} 行请先通过“选择数据”添加包材资料。"
                 )
             units_per_box = str(line.get("units_per_box", "")).strip()
-            if not units_per_box:
+            imported_ordinary = (existing_line and per_unit_import(existing_line)
+                                 and not carton(line.get("part_name") or existing_line.part_name,
+                                                raw_values=existing_line.raw_values))
+            if not units_per_box and not imported_ordinary:
                 raise serializers.ValidationError(
                     f"“包材类”第 {line_number} 行请填写用量（多少成品用一份）。"
                 )
@@ -2467,3 +2479,33 @@ class BomVerifyInputSerializer(serializers.Serializer):
         max_length=500,
         trim_whitespace=True,
     )
+
+
+class BomCatalogCandidateSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    category = serializers.CharField()
+    specification = serializers.CharField(allow_blank=True)
+    confirmed_bom_count = serializers.IntegerField()
+    selection = serializers.DictField(allow_null=True)
+
+
+class BomPendingCatalogItemSerializer(serializers.Serializer):
+    line_id = serializers.UUIDField()
+    section = serializers.CharField()
+    sheet = serializers.CharField(allow_blank=True)
+    cell = serializers.CharField(allow_blank=True)
+    source_name = serializers.CharField(allow_blank=True)
+    source_specification = serializers.CharField(allow_blank=True)
+    source_text = serializers.CharField(allow_blank=True)
+    unit = serializers.CharField(allow_blank=True)
+    reason = serializers.CharField()
+    candidates = BomCatalogCandidateSerializer(many=True)
+
+
+class BomPendingCatalogSerializer(serializers.Serializer):
+    items = BomPendingCatalogItemSerializer(many=True)
+
+
+class BomPendingCatalogResponseSerializer(serializers.Serializer):
+    data = BomPendingCatalogSerializer()

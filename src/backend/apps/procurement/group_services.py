@@ -1,3 +1,4 @@
+from apps.boms.import_quantity_policy import per_unit_import
 from .catalog_materials import purchase_catalog_selection, physical_pipe_quantity, priced_quantity
 from apps.material_catalog.saved_selection import validate_saved_material
 """生产采购总单：冻结来源，原 PurchaseOrder 继续承担批次履约。"""
@@ -507,6 +508,8 @@ def bom_group_line_snapshot(item):
     snapshot.update(bom_id=item["bom_id"], bom_line_id=item["bom_line_id"], product_line_id_snapshot=item["product_line_id"])
     if "purchase_required" in item["_bom_line"].raw_values:
         snapshot["purchase_required"] = item["_bom_line"].purchase_required
+    if item["source_quantity_field"] == "units_per_box" and per_unit_import(item["_bom_line"]):
+        snapshot["packaging_product_quantity"] = str(item["_bom_line"].source_order_quantity)
     if item["section_type"] == "PROFILE":
         calculation = pipe_source_snapshot(item["_bom_line"])
         snapshot.update({key: calculation[key] for key in ("raw_bar_length_m", "raw_bar_weight_kg", "suggested_bar_count", "suggested_purchase_meters", "suggested_purchase_weight_kg") if key in calculation})

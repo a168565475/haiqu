@@ -242,8 +242,9 @@ export function withFixedSections(sourceSections: BomSection[]) {
       lines: [...(sectionByTitle.get(fixedTitle)?.lines || [])],
     }
     sectionByTitle.set(fixedTitle, canonicalSection)
-    for (const line of section.lines) {
-      const lineTitle = fixedTitleFromLine(line, fixedTitle)
+    for (const [index, line] of section.lines.entries()) {
+      // 导入计划已明确分区。颜色、门幅等通用字段不能把带色织带等误移到面料类。
+      const lineTitle = sourceSection.lines[index]?.raw_values?.import_plan ? fixedTitle : fixedTitleFromLine(line, fixedTitle)
       const target = sectionByTitle.get(lineTitle)
       if (target) target.lines.push(line)
       else {

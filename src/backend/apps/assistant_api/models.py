@@ -16,6 +16,7 @@ PLAN_CREATE = 'assistant_api.create_powder_coating_plan'
 class AssistantToken(models.Model):
     FACTORY = 'factory'
     JOURNAL = 'manager_journal'
+    BOM_IMPORT = 'bom_import'
     employee = models.ForeignKey('organizations.Employee', on_delete=models.CASCADE, related_name='assistant_tokens')
     purpose = models.CharField(max_length=20, default=FACTORY, db_default=FACTORY)
     role = models.ForeignKey('organizations.RoleProfile', on_delete=models.PROTECT)
@@ -29,12 +30,15 @@ class AssistantToken(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['employee', 'purpose'], name='assistant_employee_purpose_unique'),
             models.CheckConstraint(condition=models.Q(purpose='factory') |
-                                   models.Q(purpose='manager_journal', can_act=False),
+                                   models.Q(purpose='manager_journal', can_act=False) |
+                                   models.Q(purpose='bom_import', can_act=True),
                                    name='assistant_valid_token_purpose'),
         ]
 
     @property
     def scopes(self):
+        if self.purpose == self.BOM_IMPORT:
+            return ['bom:import:read', 'bom:import:draft']
         if self.purpose == self.JOURNAL:
             return [JOURNAL_READ]
         return [READ, ACT] if self.can_act else [READ]
@@ -47,6 +51,8 @@ class AssistantToken(models.Model):
 
     @classmethod
     def issue(cls, employee, role, *, can_act=False, purpose=FACTORY):
+        if purpose == cls.BOM_IMPORT and not can_act:
+            raise ValueError('BOM 导入令牌仅用于导入工具和保存草稿。')
         if purpose == cls.JOURNAL and (can_act or role.role_code != 'GENERAL_MANAGER'):
             raise ValueError('工作日报凭据只能绑定总经理岗位并保持只读。')
         secret = secrets.token_urlsafe(48)

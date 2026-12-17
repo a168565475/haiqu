@@ -45,8 +45,12 @@ def catalog_summary(catalog):
     }
 
 
-def catalog_detail(catalog):
+def catalog_detail(catalog, *, values=None, units=None):
     fabric_colors = uses_product_color_identity(catalog)
+    if values is None:
+        values = catalog.attribute_values.filter(archived_at__isnull=True).select_related("product_color")
+    if units is None:
+        units = catalog.allowed_units.filter(archived_at__isnull=True).select_related("unit")
     return {
         **catalog_summary(catalog),
         "base_warehouse_id": str(catalog.base_warehouse_id) if catalog.base_warehouse_id else None,
@@ -58,12 +62,12 @@ def catalog_detail(catalog):
              **({"selectable": False} if fabric_colors and row.product_color_id and
                 (row.product_color.status != "ACTIVE" or row.product_color.archived_at) else {}),
              **(catalog_color_metadata(row) if row.scope == "BASE" and row.field_key == "color" and fabric_colors else {})}
-            for row in catalog.attribute_values.filter(archived_at__isnull=True).select_related("product_color")
+            for row in values
         ],
         "units": [
             {"id": str(row.pk), "scope": row.scope, "unit_id": str(row.unit_id), "unit_name": row.unit.unit_name,
              **({"selectable": False} if row.unit.status != "ACTIVE" or row.unit.archived_at else {})}
-            for row in catalog.allowed_units.filter(archived_at__isnull=True).select_related("unit")
+            for row in units
         ],
     }
 

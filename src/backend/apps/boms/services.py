@@ -14,19 +14,21 @@ from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.core.numbering import next_business_number
 
-from apps.production_tasks.models import ProductionTask
+from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 from apps.sales_orders.models import SalesOrder, SalesOrderLine
 from apps.quotations.product_writeback import save_bom_product_information
 from apps.products.material_identity import lock_bom_line_material_identities
 from apps.products.lineage import resolve_production_task_product_lineage
 from apps.product_catalog.selection import is_product_entry_snapshot, resolve_bom_product_selection
 from apps.product_catalog.finalization import finalize_product_entry
-from .material_flow_bom import apply_line_quantities, inherit_cutting_fabric_attributes, is_meter_fabric_section, validate_fabric_links, validate_used_components
+from .material_flow_bom import apply_line_quantities, inherit_cutting_fabric_attributes, is_meter_fabric_section, validate_fabric_links, validate_used_components, validate_workbook_pipe_shape
+from .import_policy import import_confirmation_paused, is_import_draft, require_manual_confirmation
+from .import_quantity_policy import apply_workbook_policy, per_unit_import, unit_evidence
 from .material_flow_calculations import CUTTING_QUANTITY_FIELDS, pipe_plan, MaterialFlowValueError
 from .duplicate_lines import validate_duplicate_material_lines
 from .hardware_weight_bom import validate_hardware_weights
 from .component_parts import COMPONENT_FIELDS, is_cut_piece, is_sewn_part, validate_component_parts
-from .component_structure import imported_component_structure, new_bom_source_metadata, require_component_structure
+from .component_structure import new_bom_source_metadata, require_component_structure
 
 from .image_files import delete_business_file_if_unreferenced
 from .maintenance import match_maintenance_configuration
@@ -48,7 +50,16 @@ from .pipe_allowance_defaults import (line_pipe_identity, ordered_task_products,
 from .selectors import boms_with_context
 from .notification_events import expire_task_bom_events, register_task_boms_confirmed
 from .uploads import persist_prepared_bom_upload, prepare_bom_upload
+from .workbook_components import link_workbook_components
 from .workbook_import import BomWorkbookError, parse_bom_workbook, validate_workbook_identity, workbook_product_name_warning
+
+
+BOM_CREATION_TASK_STATUSES = (
+    ProductionTaskStatus.DRAFT,
+    ProductionTaskStatus.PENDING_VALIDATION,
+    ProductionTaskStatus.READY,
+    ProductionTaskStatus.IN_PRODUCTION,
+)
 
 
 EDITABLE_LINE_FIELDS = [
@@ -289,6 +300,12 @@ def _merged_raw_values(existing_values, line_data, section_type, section_title, 
         values["source_inventory_material_id"] = str(source_id) if source_id else ""
     if section_type == "PROFILE":
         from .tube_metrics import supports_tube_metrics
+        if values.get("workbook_pipe_allocation_pending") and any(
+            line_data.get(key) not in (None, "") and str(line_data[key]) != str(values.get(key, ""))
+            for key in ("purchase_allowance_mode", "purchase_allowance_rule", "purchase_allowance_custom_bar_count")
+        ):
+            values.pop("workbook_pipe_fixed_quantity", None)
+            values.pop("workbook_pipe_allocation_pending", None)
         if values.get("purchase_allowance_mode") and line_data.get("purchase_allowance_mode") == "":
             raise ValidationError({"sections": "已启用的采购余量不能清空模式；无需余量请选择不加余量。"})
         if "manual_tube_metrics" in line_data:
@@ -364,111 +381,6 @@ def _quantity_snapshot(product_line, source_quantity):
     return order_quantity, compare_batches(breakdowns, product_line.pk, order_quantity, source_quantity)
 
 
-PREVIEW_LINE_LIMIT = 10
-
-
-def _normalized_header(value):
-    return str(value or "").replace("\n", "").replace(" ", "").replace("（", "(").replace("）", ")").lower()
-
-
-def _source_value_by_header(section, line, aliases):
-    normalized_aliases = tuple(_normalized_header(alias) for alias in aliases)
-    for column, header in (section.get("headers") or {}).items():
-        normalized = _normalized_header(header)
-        if normalized and any(alias == normalized or alias in normalized for alias in normalized_aliases):
-            return str((line.get("raw_values") or {}).get(column, "") or "")
-    return ""
-
-
-def _safe_preview_sections(plan):
-    """只返回新建页需要的白名单字段，避免原始单元格和公式进入预览接口。"""
-    remaining = PREVIEW_LINE_LIMIT
-    display_line_number = 0
-    sections = []
-    for section in plan["sections"]:
-        preview_rows = []
-        for line in section["lines"]:
-            if remaining <= 0:
-                break
-            display_line_number += 1
-            remaining -= 1
-            material_name = _source_value_by_header(
-                section,
-                line,
-                ("物料名称", "材料名称", "配件名称", "裁片名称"),
-            ) or str(line.get("part_name") or line.get("raw_material") or line.get("material") or "")
-            preview_rows.append(
-                {
-                    "line_number": display_line_number,
-                    "source_row_number": line.get("source_row_number"),
-                    "material_category": str(line.get("category") or section["title"] or ""),
-                    "material_code": _source_value_by_header(
-                        section,
-                        line,
-                        ("物料编码", "物料编号", "材料编码", "材料编号", "配件编号", "原料编号"),
-                    ),
-                    "material_name": material_name,
-                    "specification": str(line.get("specification") or ""),
-                    "unit": str(line.get("unit") or ""),
-                    "unit_consumption": str(
-                        line.get("unit_consumption") or line.get("purchase_consumption") or ""
-                    ),
-                    "section": str(section["title"] or ""),
-                    "notes": str(line.get("notes") or ""),
-                }
-            )
-        sections.append(
-            {
-                "section_type": section["section_type"],
-                "title": section["title"],
-                "line_count": section["line_count"],
-                "preview_rows": preview_rows,
-            }
-        )
-    return sections
-
-
-def preview_imported_bom(uploaded_file, actor_employee, product_line):
-    prepared = prepare_bom_upload(uploaded_file)
-    try:
-        plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name)
-        identity_errors = validate_workbook_identity(plan, product_line)
-        name_warning = workbook_product_name_warning(plan, product_line)
-        maintenance = match_maintenance_configuration(plan)
-        order_quantity, comparison = _quantity_snapshot(product_line, plan["source_quantity"])
-        return {
-            "file_name": plan["original_name"],
-            "sheet_name": plan["sheet_name"],
-            "sheet_number": plan["sheet_number"],
-            "metadata": plan["metadata"],
-            "section_count": plan["section_count"],
-            "line_count": plan["line_count"],
-            "preview_limit": PREVIEW_LINE_LIMIT,
-            "preview_row_count": min(plan["line_count"], PREVIEW_LINE_LIMIT),
-            "has_more_preview_rows": plan["line_count"] > PREVIEW_LINE_LIMIT,
-            "sections": _safe_preview_sections(plan),
-            "calculation_summary": plan["calculation_summary"],
-            "component_structure": imported_component_structure(plan),
-            "maintenance": maintenance,
-            "identity_errors": identity_errors,
-            "identity_warnings": [name_warning] if name_warning else [],
-            "quantity": {
-                "order_quantity": order_quantity,
-                "source_quantity": plan["source_quantity"],
-                "batch_quantity": comparison.total,
-                "difference": comparison.difference,
-                "requires_confirmation": any(
-                    value is not None and Decimal(value) != order_quantity
-                    for value in (plan["source_quantity"], comparison.total)
-                ),
-            },
-        }
-    except BomWorkbookError as exc:
-        raise ValidationError({"workbook": str(exc)}) from exc
-    finally:
-        prepared.cleanup()
-
-
 def _next_version(product_line):
     latest = (
         Bom.objects.select_for_update()
@@ -486,7 +398,10 @@ def _bom_number():
     return next_business_number("BOM")
 
 
-def _create_sections(bom, plan, *, defer_import_material_matching=False):
+def _create_sections(bom, plan, *, defer_import_material_matching=False, request=None):
+    from .workbook_catalog import WorkbookCatalogMatcher
+
+    matcher = WorkbookCatalogMatcher(request) if request and not defer_import_material_matching else None
     for section_index, section_data in enumerate(plan["sections"], start=1):
         section = BomSection.objects.create(
             bom=bom,
@@ -505,18 +420,22 @@ def _create_sections(bom, plan, *, defer_import_material_matching=False):
             ]
         )
 
-    for line in BomLine.objects.filter(section__bom=bom).select_related("section"):
+    link_workbook_components(bom)
+    for line in BomLine.objects.filter(section__bom=bom).select_related("section", "parent_part"):
         if defer_import_material_matching:
             line.raw_values = {**line.raw_values, "import_material_matching_deferred": True}
-        if is_meter_fabric_section(line.section) and not line.unit_consumption:
-            line.unit_consumption = line.purchase_consumption
+        else:
+            validate_workbook_pipe_shape(line)
+        apply_line_quantities(line, bom.order_quantity, tolerate_legacy=True, recalculate_pipe=True,
+                              recalculate_tube_metrics=True)
+        if matcher and "workbook_source_title" in line.raw_values:
+            matcher.match(line)
         if (line.section.section_type == BomSectionType.PROFILE and line_pipe_identity(line)
                 and not defer_import_material_matching and not line.raw_values.get("purchase_allowance_mode")
                 and line.raw_values.get("source_purchase_allowance_percent") in (None, "")
                 and not line.raw_values.get("workbook_pipe_fixed_quantity")):
             set_pipe_allowance_default(line)
-        apply_line_quantities(line, bom.order_quantity, tolerate_legacy=True, recalculate_pipe=True,
-                              recalculate_tube_metrics=True)
+            apply_line_quantities(line, bom.order_quantity, tolerate_legacy=True)
         line.save()
 
 
@@ -548,6 +467,22 @@ def _copy_sections(bom, source_bom, *, preserve_tube_formula=False):
             copied_by_source[source_line.pk] = copied_line
             links.append((source_line.fabric_source_line_id, copied_line))
             part_links.append((source_line.parent_part_id, copied_line))
+            if bom.product_line_id != source_bom.product_line_id and "workbook_quantity" in copied_line.raw_values:
+                # 跨产品复制只沿用工艺单耗；已确认的行基数和采购总量属于原单。
+                copied_line.raw_values = dict(copied_line.raw_values)
+                copied_line.raw_values.pop("workbook_quantity")
+                copied_line.source_order_quantity = copied_line.total_consumption = copied_line.total_purchase_quantity = ""
+                copied_line.budget_quantity = ""
+            if bom.product_line_id != source_bom.product_line_id and per_unit_import(source_line):
+                # 复制至其他产品时仅沿用单耗。分包装的适用件数、装箱依据须重新核定。
+                copied_line.raw_values = dict(copied_line.raw_values)
+                copied_line.raw_values.pop("units_per_box", None)
+                old = source_line.raw_values["workbook_quantity"]
+                if old["source_order_quantity"] != old["product_quantity"]:
+                    copied_line.unit_consumption = ""
+                copied_line.source_order_quantity = str(bom.order_quantity)
+                copied_line.raw_values["workbook_quantity"] = unit_evidence(
+                    copied_line.unit, copied_line.unit_consumption, bom.order_quantity, bom.order_quantity)
             if (bom.product_line_id != source_bom.product_line_id and section.section_type == BomSectionType.PROFILE
                     and line_pipe_identity(copied_line) and not copied_line.raw_values.get("workbook_pipe_fixed_quantity")
                     and (copied_line.raw_values.get("purchase_allowance_mode")
@@ -598,6 +533,7 @@ def create_bom(
     link_source=False,
     preserve_tube_formula=False,
     defer_import_material_matching=False,
+    import_draft=None,
 ):
     if defer_import_material_matching and creation_method != BomCreationMethod.IMPORT:
         raise ValidationError({"defer_import_material_matching": "只有 Excel 导入 BOM 可以暂缓物料匹配。"})
@@ -608,14 +544,22 @@ def create_bom(
     source_quantity = None
     source_file = None
     try:
-        if creation_method == BomCreationMethod.IMPORT:
+        if import_draft is not None:
+            # 只有导入计划服务会传入已展开并完成版本核对的内部对象。
+            if (creation_method != BomCreationMethod.IMPORT or uploaded_file or source_bom
+                    or import_draft.product_id != str(product_line.pk)):
+                raise ValidationError({"plan": "计划和目标产品行不一致。"})
+            plan = import_draft.header
+            source_quantity = plan["source_quantity"]
+        elif creation_method == BomCreationMethod.IMPORT:
             if uploaded_file is None:
                 raise ValidationError({"workbook": "请选择 BOM Excel 文件。"})
             prepared = prepare_bom_upload(uploaded_file)
             try:
-                plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name)
+                plan = parse_bom_workbook(prepared.temporary_path, prepared.original_name, product_line=product_line)
             except BomWorkbookError as exc:
                 raise ValidationError({"workbook": str(exc)}) from exc
+            apply_workbook_policy(plan, product_line)
             identity_errors = validate_workbook_identity(plan, product_line)
             if identity_errors:
                 raise ValidationError({"workbook": identity_errors})
@@ -651,6 +595,10 @@ def create_bom(
 
             section_count = plan["section_count"] if plan else (source_bom.section_count if source_bom else 1)
             line_count = plan["line_count"] if plan else (source_bom.line_count if source_bom else 0)
+            # 新导入只由服务端标记，复制沿用来源。历史 IMPORT 不因创建方式被追溯加锁。
+            metadata = new_bom_source_metadata(plan["metadata"] if plan else (source_bom.source_metadata if source_bom else {}))
+            if creation_method == BomCreationMethod.IMPORT:
+                metadata["import_plan_draft"] = True
             bom = Bom.objects.create(
                 bom_number=_bom_number(),
                 production_task=locked_product_line.production_task,
@@ -694,7 +642,7 @@ def create_bom(
                 source_file=source_file,
                 source_sheet_name=plan["sheet_name"] if plan else (source_bom.source_sheet_name if source_bom else ""),
                 source_original_name=plan["original_name"] if plan else (source_bom.source_original_name if source_bom else ""),
-                source_metadata=new_bom_source_metadata(plan["metadata"] if plan else (source_bom.source_metadata if source_bom else {})),
+                source_metadata=metadata,
                 calculation_summary={
                     **(plan["calculation_summary"] if plan else (source_bom.calculation_summary if source_bom else {})),
                     BREAKDOWN_KEY: comparison.snapshot(),
@@ -707,9 +655,14 @@ def create_bom(
                 created_by_employee=actor_employee,
                 updated_by_employee=actor_employee,
             )
-            _reuse_confirmed_product_review(bom, actor_employee=actor_employee, request=request)
-            if plan:
-                _create_sections(bom, plan, defer_import_material_matching=defer_import_material_matching)
+            # 计划草稿始终独立。暂停确认期间，Excel 及其复制件也不复用产品核对、联动其他款。
+            independent_draft = import_draft is not None or (is_import_draft(bom) and import_confirmation_paused())
+            if not independent_draft:
+                _reuse_confirmed_product_review(bom, actor_employee=actor_employee, request=request)
+            if import_draft is not None:
+                import_draft.persist(bom)
+            elif plan:
+                _create_sections(bom, plan, defer_import_material_matching=defer_import_material_matching, request=request)
             elif source_bom:
                 _copy_sections(bom, source_bom, preserve_tube_formula=preserve_tube_formula)
             else:
@@ -719,9 +672,10 @@ def create_bom(
                     section_type="PROFILE",
                     title="管材类",
                 )
-            if plan or source_bom:
+            if import_draft is None and (plan or source_bom):
                 refresh_saved_pipe_allowances(bom)
-            refresh_last_pipe_draft(bom)
+            if not independent_draft:
+                refresh_last_pipe_draft(bom)
             AuditLog.objects.create(
                 actor_employee=actor_employee,
                 actor_employee_code_snapshot=getattr(actor_employee, "employee_code", "") if actor_employee else "",
@@ -1307,6 +1261,9 @@ def _edit_snapshot(bom):
 @transaction.atomic
 def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", confirmation_token="",
                      quantity_confirmation_reason="", defer_import_material_matching=False):
+    # 导入来源由服务端创建后固定。先锁设置再锁任务，与导入保存顺序一致。
+    if intent == "verify":
+        require_manual_confirmation(bom, request, lock=True)
     ProductionTask.objects.select_for_update().get(pk=bom.production_task_id)
     locked = Bom.objects.select_for_update().get(pk=bom.pk)
     require_matching_etag(request, locked)
@@ -1652,6 +1609,8 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
 
 @transaction.atomic
 def verify_bom(*, bom, quantity_confirmation_reason, actor_employee, request):
+    # 导入来源由服务端创建后固定。先锁设置再锁任务，与导入保存顺序一致。
+    require_manual_confirmation(bom, request, lock=True)
     ProductionTask.objects.select_for_update().get(pk=bom.production_task_id)
     locked = Bom.objects.select_for_update().get(pk=bom.pk)
     require_matching_etag(request, locked)

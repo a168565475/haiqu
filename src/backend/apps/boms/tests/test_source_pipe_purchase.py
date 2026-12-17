@@ -7,12 +7,13 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import include, path
 from openpyxl import load_workbook
+from rest_framework.exceptions import ValidationError
 
 from apps.products.material_identity import resolve_bom_line_raw_material
 from apps.products.models import RawMaterialInformation
 from ..material_flow_calculations import MaterialFlowValueError, pipe_plan, pipe_plan_for_line
-from ..models import Bom, BomLine, BomSection
-from ..services import _sync_profile_lines_to_order_quantity
+from ..models import BomLine, BomSection
+from ..services import _sync_profile_lines_to_order_quantity, create_bom
 from . import test_material_flow_bom as fixtures
 
 urlpatterns = [path("api/v1/", include("apps.boms.api.urls"))]
@@ -251,15 +252,16 @@ class SourcePipePurchaseApiTests(TestCase):
         workbook.save(content)
         workbook.close()
         before = RawMaterialInformation.objects.count()
-        for deferred, expected_status in ((False, 400), (True, 201)):
-            upload = SimpleUploadedFile("ambiguous_pipe.xlsx", content.getvalue(),
-                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            response = self.client.post("/api/v1/boms/", {
-                "production_task_product_id": str(self.product_line.pk), "creation_method": "IMPORT",
-                "workbook": upload, "defer_import_material_matching": deferred,
-            }, format="multipart")
-            self.assertEqual(response.status_code, expected_status, response.data)
-        imported = Bom.objects.get(pk=response.data["data"]["id"])
+        def import_pipe(deferred):
+            return create_bom(
+                product_line=self.product_line, creation_method="IMPORT", actor_employee=self.employee,
+                uploaded_file=SimpleUploadedFile("ambiguous_pipe.xlsx", content.getvalue()),
+                defer_import_material_matching=deferred,
+            )
+
+        with self.assertRaises(ValidationError):
+            import_pipe(False)
+        imported = import_pipe(True)
         line = BomLine.objects.get(section__bom=imported, section__section_type="PROFILE")
         self.assertEqual(imported.status, "PENDING_CONFIRMATION")
         self.assertEqual(RawMaterialInformation.objects.count(), before)

@@ -15,6 +15,7 @@ from django.db import transaction
 from django.test import override_settings
 from django.utils import timezone
 from openpyxl import Workbook
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient, APITestCase
 
 from apps.audit.models import AuditLog
@@ -48,9 +49,11 @@ from apps.reference_data.models import (
 )
 
 from ..maintenance import match_maintenance_configuration
-from ..models import Bom, BomLine, BomSection
-from ..services import PREVIEW_LINE_LIMIT, _safe_preview_sections
-from ..workbook_import import BomWorkbookError, parse_bom_workbook
+from ..models import Bom, BomImportPolicy, BomLine, BomSection
+from ..import_quantity_policy import apply_workbook_policy
+from ..services import _create_sections, create_bom
+from ..uploads import prepare_bom_upload
+from ..workbook_import import parse_bom_workbook
 
 
 @override_settings(FILE_VIRUS_SCAN_ENABLED=False)
@@ -157,6 +160,10 @@ class BomApiTests(APITestCase):
             line.raw_values = {**line.raw_values, "source_inventory_material_id": str(source.pk), "tube_cut_piece_count": "10"}
             line.specification = source.specification
             line.save()
+        # 铆钉现按五金分区导入，确认前须有单重。这里只给合成用料表的铆钉补人工称重值。
+        for line in BomLine.objects.filter(section__bom_id=bom_id, section__title="五金件", part_name="铆钉"):
+            line.raw_values = {**line.raw_values, "hardware_weight_mode": "MANUAL", "unit_material_weight_kg": "0.0042"}
+            line.save(update_fields=["raw_values"])
         meter, _ = ProductionUnit.objects.get_or_create(unit_name="米", defaults={"unit_code": "S4LEGMETER"})
         fabric, _ = RawMaterialInformation.objects.get_or_create(material_name="S4LEGFABRIC", defaults={
             "unit": meter, "item_type": "MATERIAL",
@@ -259,24 +266,24 @@ class BomApiTests(APITestCase):
         quantity_label="产品数量",
         bom_sheet_index=1,
         product_name=None,
-        product=None,
         cutting=True,
+        line_quantity=11,
     ):
-        workbook_product = product or self.product
         workbook = Workbook()
         workbook.active.title = "生产任务单"
         while len(workbook.worksheets) < bom_sheet_index:
             workbook.create_sheet(f"产品任务单{len(workbook.worksheets)}")
         sheet = workbook.create_sheet("BOM数据")
         sheet["A2"] = "产品编号"
-        sheet["C2"] = workbook_product.product_code
+        sheet["C2"] = self.product.product_code
         sheet["A3"] = "产品名称"
-        sheet["C3"] = product_name or workbook_product.product_name
+        sheet["C3"] = product_name or self.product.product_name
         sheet["A4"] = "产品规格"
-        sheet["C4"] = workbook_product.specification
+        sheet["C4"] = self.product.specification
         sheet["E4"] = "生产单号"
         sheet["H4"] = task_number or self.task.task_number
         sheet["A5"] = quantity_label
+        # 表头保留 11 件，以便校验与任务 10 件、交货批次合计 12 件的差异。
         sheet["C5"] = 11
 
         sheet["A8"] = "型材清单"
@@ -288,7 +295,7 @@ class BomApiTests(APITestCase):
         sheet["A12"] = "配件清单"
         for column, value in {"A13": "序号", "B13": "类别", "C13": "材质", "D13": "配件名称", "E13": "规格(MM)", "I13": "单耗", "J13": "订单量", "K13": "单位"}.items():
             sheet[column] = value
-        for column, value in {"A14": 1, "B14": "五金件", "C14": "标准件", "D14": "铆钉", "E14": "Φ4×35", "I14": 4, "J14": 11, "K14": "PCS"}.items():
+        for column, value in {"A14": 1, "B14": "五金件", "C14": "标准件", "D14": "铆钉", "E14": "Φ4×35", "I14": 4, "J14": line_quantity, "K14": "PCS"}.items():
             sheet[column] = value
         sheet["D15"] = "型号"
         sheet["A16"] = "Q235铆钉"
@@ -297,14 +304,14 @@ class BomApiTests(APITestCase):
         sheet["A18"] = "绿色面辅料清单"
         for column, value in {"A19": "序号", "B19": "配件名称", "D19": "裁片名称", "G19": "裁片量", "H19": "原材料", "K19": "单位", "L19": "单采购量", "M19": "订单量", "N19": "总采购量"}.items():
             sheet[column] = value
-        for column, value in {"A20": 1, "B20": "椅面", "D20": "椅面大片", "G20": 1, "H20": "300D/1.5M门幅", "K20": "M", "L20": 0.5, "M20": 11, "N20": 5.5}.items():
+        for column, value in {"A20": 1, "B20": "椅面", "D20": "椅面大片", "G20": 1, "H20": "300D/1.5M门幅", "K20": "M", "L20": 0.5, "M20": line_quantity, "N20": 0.5 * line_quantity}.items():
             sheet[column] = value
         if not cutting:
             # 不带裁片列内容：只有面辅料原料行，新建 BOM 无需整理部位与裁片即可确认。
             sheet["D19"] = "材料名称"
             sheet["G20"] = None
         sheet["A21"] = "总共"
-        sheet["N21"] = 5.5
+        sheet["N21"] = sheet["N20"].value
 
         output = BytesIO()
         workbook.save(output)
@@ -315,13 +322,39 @@ class BomApiTests(APITestCase):
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
 
+    def parsed_workbook(self, **options):
+        upload = self.workbook_bytes(**options)
+        path = Path(self.media_dir.name) / upload.name
+        path.write_bytes(upload.read())
+        return parse_bom_workbook(path, upload.name, product_line=self.product_line)
+
+    def blank_with_materials(self, *, reason="", line_quantity=10):
+        created = self.client.post("/api/v1/boms/", {
+            "production_task_product_id": str(self.product_line.pk), "creation_method": "BLANK",
+            "quantity_difference_reason": reason,
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        bom = Bom.objects.get(pk=created.data["data"]["id"])
+        # 在空白单上准备三条合成明细，保留原表 11 件、任务 10 件和分批合计 12 件的差异。
+        plan = self.parsed_workbook(cutting=False, line_quantity=line_quantity)
+        apply_workbook_policy(plan, self.product_line)
+        bom.sections.all().delete()
+        _create_sections(bom, plan)
+        bom.source_quantity = plan["source_quantity"]
+        bom.line_count = plan["line_count"]
+        bom.section_count = plan["section_count"]
+        bom.save(update_fields=["source_quantity", "line_count", "section_count", "updated_at"])
+        detail = self.client.get(f"/api/v1/boms/{bom.pk}/")
+        self.assertEqual(detail.status_code, 200, detail.data)
+        return detail
+
+    def imported_source(self, **options):
+        # 从服务层构造历史来源，保留原文件、计算行与来源元数据，不通过网页建单。
+        return create_bom(product_line=self.product_line, creation_method="IMPORT", actor_employee=self.employee,
+                          uploaded_file=self.workbook_bytes(**options))
+
     def test_parser_reads_second_sheet_and_excludes_calculation_and_total_rows(self):
-        upload = self.workbook_bytes()
-        with TemporaryDirectory() as folder:
-            path = f"{folder}/bom.xlsx"
-            with open(path, "wb") as target:
-                target.write(upload.read())
-            plan = parse_bom_workbook(path, "bom.xlsx")
+        plan = self.parsed_workbook()
 
         self.assertEqual(plan["sheet_name"], "BOM数据")
         self.assertEqual(plan["sheet_number"], 2)
@@ -331,40 +364,6 @@ class BomApiTests(APITestCase):
         self.assertEqual(plan["sections"][1]["calculation_rows"][0]["source_row_number"], 15)
         self.assertEqual(plan["sections"][2]["calculation_rows"][0]["source_row_number"], 21)
         self.assertIn("J", plan["sections"][0]["lines"][0]["source_formulas"])
-
-    def test_safe_preview_is_capped_and_does_not_expose_raw_workbook_data(self):
-        source_lines = [
-            {
-                "source_row_number": index + 10,
-                "category": "型材",
-                "part_name": f"物料 {index + 1}",
-                "specification": "Φ16 × 0.6 mm",
-                "unit": "PCS",
-                "unit_consumption": "2",
-                "notes": "",
-                "raw_values": {"O": f"MT-{index + 1:03d}"},
-                "source_formulas": {"J": "=A1"},
-            }
-            for index in range(PREVIEW_LINE_LIMIT + 2)
-        ]
-        plan = {
-            "sections": [{
-                "section_type": "PROFILE",
-                "title": "型材清单",
-                "line_count": len(source_lines),
-                "headers": {"O": "物料编码"},
-                "lines": source_lines,
-            }],
-        }
-
-        sections = _safe_preview_sections(plan)
-        rows = sections[0]["preview_rows"]
-
-        self.assertEqual(len(rows), PREVIEW_LINE_LIMIT)
-        self.assertEqual(rows[-1]["line_number"], PREVIEW_LINE_LIMIT)
-        self.assertEqual(rows[0]["material_code"], "MT-001")
-        self.assertNotIn("raw_values", rows[0])
-        self.assertNotIn("source_formulas", rows[0])
 
     def test_sales_order_bound_product_line_cannot_be_replaced_from_bom_flow(self):
         self.product_line.sales_order_delivery_batch_line_id = uuid4()
@@ -380,12 +379,7 @@ class BomApiTests(APITestCase):
             )
 
     def test_parser_accepts_order_quantity_and_falls_back_to_named_bom_sheet(self):
-        upload = self.workbook_bytes(quantity_label="订单数量", bom_sheet_index=3)
-        with TemporaryDirectory() as folder:
-            path = f"{folder}/bom.xlsx"
-            with open(path, "wb") as target:
-                target.write(upload.read())
-            plan = parse_bom_workbook(path, "bom.xlsx")
+        plan = self.parsed_workbook(quantity_label="订单数量", bom_sheet_index=3)
 
         self.assertEqual(plan["sheet_name"], "BOM数据")
         self.assertEqual(plan["sheet_number"], 4)
@@ -394,55 +388,32 @@ class BomApiTests(APITestCase):
         self.assertEqual(plan["line_count"], 3)
 
     @patch("apps.boms.uploads._clamav_scan", side_effect=ScannerUnavailable())
-    def test_preview_accepts_order_number_reference_and_product_name_variant(self, _scan):
-        response = self.client.post(
-            "/api/v1/boms/preview-import/",
-            {
-                "production_task_product_id": str(self.product_line.pk),
-                "workbook": self.workbook_bytes(
-                    task_number=self.task.order_number,
-                    product_name=f"{self.product.product_name}（表格名称）",
-                ),
-            },
-            format="multipart",
-        )
-
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["data"]["identity_errors"], [])
-        _scan.assert_not_called()
+    def test_import_service_accepts_order_number_reference_and_product_name_variant(self, scanner):
+        bom = self.imported_source(task_number=self.task.order_number,
+                                   product_name=f"{self.product.product_name}（表格名称）")
+        self.assertIn("表格名称", bom.source_metadata["product_name_warning"])
+        scanner.assert_not_called()
 
     @override_settings(FILE_VIRUS_SCAN_ENABLED=True)
     @patch("apps.boms.uploads._clamav_scan", return_value="stream: OK")
-    def test_preview_scans_when_enabled_and_cleans_temporary_file(self, scanner):
-        response = self.client.post(
-            "/api/v1/boms/preview-import/",
-            {"production_task_product_id": str(self.product_line.pk), "workbook": self.workbook_bytes()},
-            format="multipart",
-        )
-
-        self.assertEqual(response.status_code, 200, response.data)
+    def test_import_service_scans_and_cleans_temporary_file(self, scanner):
+        self.imported_source()
         scanner.assert_called_once()
         temporary_path = scanner.call_args.args[0]
         self.assertFalse(temporary_path.exists())
         self.assertFalse(temporary_path.parent.exists())
 
     @override_settings(FILE_VIRUS_SCAN_ENABLED=True)
-    def test_preview_scan_failure_blocks_parsing_and_cleans_temporary_file(self):
+    def test_scan_failure_blocks_parsing_and_cleans_temporary_file(self):
         for error in (ScannerUnavailable(), InfectedFile()):
             with self.subTest(error=type(error).__name__):
-                with patch("apps.boms.uploads._clamav_scan", side_effect=error) as scanner, patch("apps.boms.services.parse_bom_workbook") as parser:
-                    response = self.client.post(
-                        "/api/v1/boms/preview-import/",
-                        {"production_task_product_id": str(self.product_line.pk), "workbook": self.workbook_bytes()},
-                        format="multipart",
-                    )
-
-                self.assertEqual(response.status_code, error.status_code, response.data)
+                with patch("apps.boms.uploads._clamav_scan", side_effect=error) as scanner, \
+                        patch("apps.boms.services.parse_bom_workbook") as parser, self.assertRaises(type(error)):
+                    self.imported_source()
                 scanner.assert_called_once()
                 parser.assert_not_called()
                 self.assertEqual([path for path in Path(self.media_dir.name).rglob("*") if path.is_file()], [])
-                temporary_path = scanner.call_args.args[0]
-                self.assertFalse(temporary_path.parent.exists())
+                self.assertFalse(scanner.call_args.args[0].parent.exists())
 
     def replacement_product(self):
         return ProductInformation.objects.create(
@@ -484,30 +455,6 @@ class BomApiTests(APITestCase):
                 "description": "使用新产品管材",
             }],
         }
-
-    def test_preview_replacement_uses_draft_without_writing_task(self):
-        self.task.status = ProductionTaskStatus.DRAFT
-        self.task.save(update_fields=["status", "updated_at"])
-        replacement = self.replacement_product()
-        payload = self.replacement_payload(replacement)
-
-        response = self.client.post(
-            "/api/v1/boms/preview-import/",
-            {
-                "production_task_product_id": str(self.product_line.pk),
-                "production_task_product_update": json.dumps(payload),
-                "workbook": self.workbook_bytes(product=replacement),
-            },
-            format="multipart",
-        )
-
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["data"]["identity_errors"], [])
-        self.assertEqual(response.data["data"]["quantity"]["order_quantity"], Decimal("25"))
-        self.product_line.refresh_from_db()
-        self.assertEqual(self.product_line.product_id, self.product.pk)
-        self.assertEqual(self.product_line.quantity, 10)
-        self.assertEqual(Bom.objects.count(), 0)
 
     def test_create_replacement_updates_task_and_bom_atomically(self):
         replacement = self.replacement_product()
@@ -634,19 +581,21 @@ class BomApiTests(APITestCase):
         self.assertEqual(bom.quantity_difference_reason, reason)
         self.assertEqual(response.data["data"]["quantity_difference_reason"], reason)
 
+    def test_quantity_reason_cannot_override_material_rows_exceeding_order(self):
+        created = self.blank_with_materials(reason="只解释表头差异，不能放行超出本款的用料。", line_quantity=11)
+        bom_id = created.data["data"]["id"]
+        self.complete_pipe_sources(bom_id)
+        reviewed = self.review_product_information(bom_id, created.headers["ETag"])
+        response = self.client.post(
+            f"/api/v1/boms/{bom_id}/verify/", {}, format="json", HTTP_IF_MATCH=reviewed.headers["ETag"],
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("适用件数", str(response.data))
+        self.assertEqual(Bom.objects.get(pk=bom_id).status, "PENDING_CONFIRMATION")
+
     def test_verify_uses_quantity_difference_reason_saved_with_draft(self):
         reason = "Excel数量仅供参考，按当前生产任务数量执行。"
-        created = self.client.post(
-            "/api/v1/boms/",
-            {
-                "production_task_product_id": str(self.product_line.pk),
-                "creation_method": "IMPORT",
-                "workbook": self.workbook_bytes(cutting=False),
-                "quantity_difference_reason": reason,
-            },
-            format="multipart",
-        )
-        self.assertEqual(created.status_code, 201, created.data)
+        created = self.blank_with_materials(reason=reason)
         self.complete_pipe_sources(created.data["data"]["id"])
         reviewed = self.review_product_information(created.data["data"]["id"], created.headers["ETag"])
 
@@ -742,23 +691,16 @@ class BomApiTests(APITestCase):
         self.assertEqual(self.product_line.product_id, self.product.pk)
         self.assertEqual(Bom.objects.count(), 0)
 
-    def test_create_replacement_rolls_back_when_bom_import_fails(self):
+    def test_create_replacement_rolls_back_when_bom_creation_fails(self):
         replacement = self.replacement_product()
         payload = self.replacement_payload(replacement)
         before_audits = AuditLog.objects.count()
-
-        response = self.client.post(
-            "/api/v1/boms/",
-            {
-                "production_task_product_id": str(self.product_line.pk),
-                "creation_method": "IMPORT",
+        with patch("apps.boms.api.views.create_bom", side_effect=ValidationError("新建失败")) as create:
+            response = self.client.post("/api/v1/boms/", {
+                "production_task_product_id": str(self.product_line.pk), "creation_method": "BLANK",
                 "production_task_product_update": json.dumps(payload),
-                "workbook": self.workbook_bytes(task_number="WRONG-ORDER", product=replacement),
-            },
-            format="multipart",
-            HTTP_IF_MATCH=etag_for_instance(self.task),
-        )
-
+            }, format="multipart", HTTP_IF_MATCH=etag_for_instance(self.task))
+        create.assert_called_once()
         self.assertEqual(response.status_code, 400, response.data)
         self.product_line.refresh_from_db()
         self.assertEqual(self.product_line.product_id, self.product.pk)
@@ -766,34 +708,7 @@ class BomApiTests(APITestCase):
         self.assertEqual(Bom.objects.count(), 0)
         self.assertEqual(AuditLog.objects.count(), before_audits)
 
-    def test_preview_create_list_and_stats_use_real_persisted_data(self):
-        preview = self.client.post(
-            "/api/v1/boms/preview-import/",
-            {"production_task_product_id": str(self.product_line.pk), "workbook": self.workbook_bytes()},
-            format="multipart",
-        )
-        self.assertEqual(preview.status_code, 200, preview.data)
-        self.assertEqual(preview.data["data"]["line_count"], 3)
-        self.assertEqual(preview.data["data"]["preview_limit"], PREVIEW_LINE_LIMIT)
-        self.assertEqual(preview.data["data"]["preview_row_count"], 3)
-        self.assertFalse(preview.data["data"]["has_more_preview_rows"])
-        preview_rows = [
-            row
-            for section in preview.data["data"]["sections"]
-            for row in section["preview_rows"]
-        ]
-        self.assertEqual(len(preview_rows), 3)
-        self.assertEqual(preview_rows[0]["material_code"], "MT-STEEL-001")
-        self.assertEqual(preview_rows[0]["material_name"], "交叉管")
-        self.assertEqual(preview_rows[0]["specification"], "Φ16 × 0.6 mm")
-        self.assertEqual(preview_rows[0]["unit_consumption"], "6")
-        self.assertNotIn("raw_values", preview_rows[0])
-        self.assertNotIn("source_formulas", preview_rows[0])
-        self.assertEqual(preview.data["data"]["quantity"]["order_quantity"], Decimal("10"))
-        self.assertEqual(preview.data["data"]["quantity"]["source_quantity"], Decimal("11"))
-        self.assertEqual(preview.data["data"]["quantity"]["batch_quantity"], Decimal("12"))
-        self.assertTrue(preview.data["data"]["quantity"]["requires_confirmation"])
-
+    def test_create_list_and_stats_use_real_persisted_data(self):
         options = self.client.get("/api/v1/boms/options/")
         self.assertEqual(options.status_code, 200, options.data)
         self.assertEqual(options.data["data"]["production_task_products"][0]["order_number"], "ORDER-BOM-001")
@@ -807,26 +722,14 @@ class BomApiTests(APITestCase):
         unmatched_options = self.client.get("/api/v1/boms/options/", {"task_q": "ORDER-NOT-FOUND"})
         self.assertEqual(len(matched_options.data["data"]["production_task_products"]), 1)
         self.assertEqual(unmatched_options.data["data"]["production_task_products"], [])
+        self.assertEqual([item["value"] for item in options.data["data"]["creation_methods"]], ["BLANK", "COPY"])
 
-        created = self.client.post(
-            "/api/v1/boms/",
-            {
-                "production_task_product_id": str(self.product_line.pk),
-                "creation_method": "IMPORT",
-                "workbook": self.workbook_bytes(),
-            },
-            format="multipart",
-        )
-        self.assertEqual(created.status_code, 201, created.data)
+        created = self.blank_with_materials()
         self.assertEqual(created.data["data"]["order_number"], "ORDER-BOM-001")
         self.assertRegex(created.data["data"]["bom_number"], r"^BOM[0-9]{6}[0-9]{3,}$")
         self.assertEqual(created.data["data"]["line_count"], 3)
         self.assertEqual(BomSection.objects.count(), 3)
         self.assertEqual(BomLine.objects.count(), 3)
-        source_file = Bom.objects.get().source_file
-        self.assertEqual(source_file.scan_status, FileScanStatus.SKIPPED)
-        self.assertIsNone(source_file.scanned_at)
-        self.assertEqual(source_file.scan_message, "BOM 上传已关闭病毒扫描。")
 
         listed = self.client.get("/api/v1/boms/", {"status": "PENDING_CONFIRMATION"})
         stats = self.client.get("/api/v1/boms/stats/")
@@ -878,18 +781,33 @@ class BomApiTests(APITestCase):
         self.assertEqual(invalid_range.status_code, 400, invalid_range.data)
         self.assertIn("updated_before", invalid_range.data["error"]["field_errors"])
 
-    def test_create_rejects_workbook_for_another_task(self):
-        response = self.client.post(
-            "/api/v1/boms/",
-            {
-                "production_task_product_id": str(self.product_line.pk),
-                "creation_method": "IMPORT",
-                "workbook": self.workbook_bytes(task_number="HT-OTHER-001"),
-            },
-            format="multipart",
-        )
-        self.assertEqual(response.status_code, 400, response.data)
-        self.assertEqual(Bom.objects.count(), 0)
+    def test_import_service_rejects_workbook_for_another_task(self):
+        with self.assertRaisesMessage(ValidationError, "生产单号与所选生产任务不一致"):
+            self.imported_source(task_number="HT-OTHER-001")
+        self.assertFalse(Bom.objects.exists())
+
+    def test_web_create_refuses_import_and_workbooks_even_for_pilot(self):
+        policy = BomImportPolicy.objects.create()
+        policy.allowed_employees.add(self.employee)
+        for method, with_file in (("IMPORT", False), ("IMPORT", True), ("BLANK", True), ("COPY", True)):
+            with self.subTest(method=method, with_file=with_file):
+                payload = {"production_task_product_id": str(self.product_line.pk), "creation_method": method}
+                if with_file:
+                    payload["workbook"] = self.workbook_bytes()
+                response = self.client.post("/api/v1/boms/", payload, format="multipart" if with_file else "json")
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn("WorkBuddy", str(response.data))
+        self.assertFalse(Bom.objects.exists())
+
+    def test_web_preview_and_color_routes_are_retired(self):
+        for action in ("preview-import", "color-drafts"):
+            with self.subTest(action=action):
+                response = self.client.post(f"/api/v1/boms/{action}/", {}, format="multipart")
+                # 通用详情路由把旧地址当作主键。这里没有 POST 动作，业务权限层会先拒绝。
+                self.assertEqual(response.resolver_match.url_name, "bom-detail")
+                self.assertNotIn("post", response.resolver_match.func.actions)
+                self.assertEqual(response.status_code, 403, response.data)
+        self.assertFalse(Bom.objects.exists())
 
     def test_options_hide_only_product_lines_that_already_have_a_bom(self):
         available_product_line = ProductionTaskProduct.objects.create(
@@ -936,7 +854,7 @@ class BomApiTests(APITestCase):
         self.assertEqual(candidates[0]["unit_name"], self.product.unit.unit_name)
         self.assertTrue(any(item["id"] == created.data["data"]["id"] for item in after.data["data"]["history_boms"]))
 
-    def test_bom_options_preview_and_creation_follow_task_status(self):
+    def test_bom_options_and_creation_follow_task_status(self):
         for task_status in ProductionTaskStatus:
             with self.subTest(task_status=task_status), transaction.atomic():
                 self.task.status = task_status
@@ -950,10 +868,6 @@ class BomApiTests(APITestCase):
                 self.assertEqual(options.status_code, 200, options.data)
                 selectable = [str(row["id"]) for row in options.data["data"]["production_task_products"]]
                 self.assertEqual(product_line_id in selectable, allowed)
-                preview = self.client.post("/api/v1/boms/preview-import/", {
-                    "production_task_product_id": product_line_id, "workbook": self.workbook_bytes(),
-                }, format="multipart")
-                self.assertEqual(preview.status_code, 200, preview.data)
                 self.assertFalse(Bom.objects.exists())
                 created = self.client.post("/api/v1/boms/", {
                     "production_task_product_id": product_line_id, "creation_method": "BLANK",
@@ -967,17 +881,7 @@ class BomApiTests(APITestCase):
                 transaction.set_rollback(True)
 
     def test_copy_from_a_different_product_to_an_unbound_task_line(self):
-        source = self.client.post(
-            "/api/v1/boms/",
-            {
-                "production_task_product_id": str(self.product_line.pk),
-                "creation_method": "IMPORT",
-                "workbook": self.workbook_bytes(),
-            },
-            format="multipart",
-        )
-        self.assertEqual(source.status_code, 201, source.data)
-        source_bom = source.data["data"]
+        source_bom = self.blank_with_materials().data["data"]
         target = ProductionTaskProduct.objects.create(
             production_task=self.task,
             line_number=2,
@@ -1023,17 +927,11 @@ class BomApiTests(APITestCase):
         self.assertEqual(denied.status_code, 403, denied.data)
 
     def test_copy_and_blank_creation_keep_real_source_rules(self):
-        imported = self.client.post(
-            "/api/v1/boms/",
-            {
-                "production_task_product_id": str(self.product_line.pk),
-                "creation_method": "IMPORT",
-                "workbook": self.workbook_bytes(),
-            },
-            format="multipart",
-        )
-        self.assertEqual(imported.status_code, 201, imported.data)
-        imported_number = imported.data["data"]["bom_number"]
+        imported = self.imported_source()
+        self.assertEqual(imported.source_file.scan_status, FileScanStatus.SKIPPED)
+        self.assertIsNone(imported.source_file.scanned_at)
+        self.assertEqual(imported.source_file.scan_message, "BOM 上传已关闭病毒扫描。")
+        imported_number = imported.bom_number
         self.assertRegex(imported_number, r"^BOM[0-9]{6}[0-9]{3,}$")
 
         copied = self.client.post(
@@ -1041,7 +939,7 @@ class BomApiTests(APITestCase):
             {
                 "production_task_product_id": str(self.product_line.pk),
                 "creation_method": "COPY",
-                "source_bom_id": imported.data["data"]["id"],
+                "source_bom_id": str(imported.pk),
             },
             format="json",
         )
@@ -1881,16 +1779,7 @@ class BomApiTests(APITestCase):
         self.assertEqual(no_coating.data["data"]["sections"][1]["lines"][0]["hardware_flow_unit"], "KG")
 
     def test_edit_then_verify_requires_etag_and_quantity_reason(self):
-        created = self.client.post(
-            "/api/v1/boms/",
-            {
-                "production_task_product_id": str(self.product_line.pk),
-                "creation_method": "IMPORT",
-                "workbook": self.workbook_bytes(cutting=False),
-            },
-            format="multipart",
-        )
-        self.assertEqual(created.status_code, 201, created.data)
+        created = self.blank_with_materials()
         bom_id = created.data["data"]["id"]
         pipe_source = self.complete_pipe_sources(bom_id)
         self.review_product_information(bom_id, created.headers["ETag"])
@@ -2130,16 +2019,7 @@ class BomApiTests(APITestCase):
             with self.subTest(task_status=task_status):
                 self.task.status = ProductionTaskStatus.READY
                 self.task.save(update_fields=["status", "updated_at"])
-                created = self.client.post(
-                    "/api/v1/boms/",
-                    {
-                        "production_task_product_id": str(self.product_line.pk),
-                        "creation_method": "IMPORT",
-                        "workbook": self.workbook_bytes(cutting=False),
-                    },
-                    format="multipart",
-                )
-                self.assertEqual(created.status_code, 201, created.data)
+                created = self.blank_with_materials()
                 self.complete_pipe_sources(created.data["data"]["id"])
                 reviewed = self.review_product_information(created.data["data"]["id"], created.headers["ETag"])
 
@@ -2156,16 +2036,7 @@ class BomApiTests(APITestCase):
                 self.assertEqual(verified.data["data"]["status"], "VERIFIED")
 
     def test_editor_can_sync_changed_order_quantity(self):
-        created = self.client.post(
-            "/api/v1/boms/",
-            {
-                "production_task_product_id": str(self.product_line.pk),
-                "creation_method": "IMPORT",
-                "workbook": self.workbook_bytes(),
-            },
-            format="multipart",
-        )
-        self.assertEqual(created.status_code, 201, created.data)
+        created = self.blank_with_materials()
         bom_id = created.data["data"]["id"]
 
         self.product_line.quantity = Decimal("14")
@@ -2200,16 +2071,8 @@ class BomApiTests(APITestCase):
         )
 
     def test_temporary_lock_file_is_rejected(self):
-        response = self.client.post(
-            "/api/v1/boms/preview-import/",
-            {
-                "production_task_product_id": str(self.product_line.pk),
-                "workbook": self.workbook_bytes(file_name="~$bom.xlsx"),
-            },
-            format="multipart",
-        )
-        self.assertEqual(response.status_code, 400, response.data)
-        self.assertIn("临时锁定文件", str(response.data))
+        with self.assertRaisesMessage(ValidationError, "临时锁定文件"):
+            prepare_bom_upload(self.workbook_bytes(file_name="~$bom.xlsx"))
 
     def test_list_requires_bom_permission(self):
         self.user.user_permissions.clear()

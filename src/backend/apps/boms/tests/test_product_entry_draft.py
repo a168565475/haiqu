@@ -14,6 +14,10 @@ from apps.reference_data.models import ProductionUnit
 class BomProductEntryDraftTests(flow.CatalogProductionBomBusinessTests):
     def setUp(self):
         super().setUp()
+        # 公共夹具在 PMC 审批时一并指定跟单员，开启模块权限后该动作需要生产计划编辑权。
+        self.approver.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label="access_control", codename="edit_productionplan",
+        ))
         self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="product_catalog"))
         self.user.user_permissions.add(Permission.objects.get(codename="add_productionunit"))
 

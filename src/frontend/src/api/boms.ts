@@ -1,7 +1,7 @@
 import { apiClient } from './request'
 import type { DataResponse } from '@/types/referenceData'
 import type {
-  BomCreationMethod,
+  BomWebCreationMethod,
   BomDetail,
   BomDraftLineImage,
   BomEditorReferenceOptions,
@@ -13,6 +13,7 @@ import type {
   BomMaterialSaveOptions,
   BomMaterialSavePreview,
   BomOptions,
+  BomPendingCatalogItem,
   BomFilterOptions,
   BomPlasticMaterialQuery,
   BomPipeMaterialMatchQuery,
@@ -20,7 +21,6 @@ import type {
   BomQuery,
   BomSectionInput,
   BomTaskPipePreview,
-  BomWorkbookPreview,
   PaginatedBoms,
   PaginatedBomHardwareMaterials,
   PaginatedBomPackagingMaterials,
@@ -36,7 +36,7 @@ import type { ProductionTaskProductInput } from '@/types/productionTask'
 
 const basePath = '/api/v1/boms/'
 const bomSaveTimeout = 60_000
-const workbookRequestTimeout = 180_000
+const bomCreateTimeout = 180_000
 
 export async function previewBomHardwareWeight(payload: HardwareWeightInput): Promise<HardwareWeightPreview> {
   const { data } = await apiClient.post<DataResponse<HardwareWeightPreview>>(`${basePath}hardware-weight-preview/`, payload)
@@ -128,6 +128,13 @@ export async function fetchBomCatalogSelectionOptions(): Promise<{ crafts: Array
 export async function fetchBom(id: string): Promise<BomDetail> {
   const { data } = await apiClient.get<DataResponse<BomDetail>>(`${basePath}${encodeURIComponent(id)}/`)
   return data.data
+}
+
+export async function fetchBomPendingCatalog(id: string, signal?: AbortSignal): Promise<BomPendingCatalogItem[]> {
+  const { data } = await apiClient.get<DataResponse<{ items: BomPendingCatalogItem[] }>>(
+    `${basePath}${encodeURIComponent(id)}/pending-catalog/`, { signal, timeout: bomSaveTimeout },
+  )
+  return data.data.items
 }
 
 export async function fetchBomTaskPipePreview(id: string, signal?: AbortSignal): Promise<BomTaskPipePreview> {
@@ -328,25 +335,9 @@ export async function fetchBomOptions(taskQuery = ''): Promise<BomOptions> {
   return data.data
 }
 
-export async function previewBomWorkbook(
-  productionTaskProductId: string,
-  workbook: File,
-  productUpdate?: ProductionTaskProductInput | null,
-): Promise<BomWorkbookPreview> {
-  const form = new FormData()
-  form.append('production_task_product_id', productionTaskProductId)
-  form.append('workbook', workbook)
-  if (productUpdate) form.append('production_task_product_update', JSON.stringify(productUpdate))
-  const { data } = await apiClient.post<DataResponse<BomWorkbookPreview>>(`${basePath}preview-import/`, form, {
-    timeout: workbookRequestTimeout,
-  })
-  return data.data
-}
-
 export async function createBom(input: {
   productionTaskProductId: string
-  creationMethod: BomCreationMethod
-  workbook?: File | null
+  creationMethod: BomWebCreationMethod
   sourceBomId?: string
   productUpdate?: ProductionTaskProductInput | null
   productImages?: File[]
@@ -357,7 +348,6 @@ export async function createBom(input: {
   const form = new FormData()
   form.append('production_task_product_id', input.productionTaskProductId)
   form.append('creation_method', input.creationMethod)
-  if (input.workbook) form.append('workbook', input.workbook)
   if (input.sourceBomId) form.append('source_bom_id', input.sourceBomId)
   if (input.quantityDifferenceReason?.trim()) {
     form.append('quantity_difference_reason', input.quantityDifferenceReason.trim())
@@ -372,7 +362,7 @@ export async function createBom(input: {
     })
   }
   const { data } = await apiClient.post<DataResponse<BomDetail>>(basePath, form, {
-    timeout: workbookRequestTimeout,
+    timeout: bomCreateTimeout,
     headers: input.productUpdate && input.taskEtag ? { 'If-Match': input.taskEtag } : undefined,
   })
   return data.data

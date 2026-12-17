@@ -143,6 +143,8 @@ class ComponentStructureEntryApiTests(TestCase):
             imported = create_bom(product_line=self.product_line, creation_method='IMPORT', uploaded_file=object(),
                 actor_employee=self.employee)
         line = BomLine.objects.get(section__bom=imported)
-        self.assertEqual(imported.source_metadata, {**plan['metadata'], 'component_structure_version': 1})
+        self.assertEqual(imported.source_metadata, {
+            **plan['metadata'], 'component_structure_version': 1, 'import_plan_draft': True,
+        })
         self.assertTrue(component_structure_data(imported, [line])['pending'])
         self.assertEqual((line.component_kind, line.parent_part_id), ('', None))

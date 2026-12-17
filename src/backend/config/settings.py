@@ -277,6 +277,12 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
 # 独立配置缓存，避免改变认证/会话等其他缓存策略。
 CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    "bom_import": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_URL,
+        "KEY_PREFIX": "haiqu:bom-import:v1",
+        "OPTIONS": {"socket_connect_timeout": 2, "socket_timeout": 2},
+    },
     "configuration": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": REDIS_URL,

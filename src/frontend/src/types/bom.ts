@@ -4,7 +4,8 @@ import type { PageMeta } from './referenceData'
 import type { RawMaterialInput } from './rawMaterial'
 
 export type BomStatus = 'PENDING_CONFIRMATION' | 'VERIFIED'
-export type BomCreationMethod = 'IMPORT' | 'COPY' | 'BLANK'
+export type BomWebCreationMethod = 'BLANK' | 'COPY'
+export type BomCreationMethod = 'IMPORT' | BomWebCreationMethod
 export type BomSectionType = 'PROFILE' | 'ACCESSORY' | 'FABRIC'
 export type PurchaseAllowanceRule = 'NONE' | 'PLUS_5' | 'PLUS_8' | 'PERCENT_0_5' | 'PERCENT_1' | 'CUSTOM'
 export type PurchaseAllowanceMode = 'AUTO' | 'MANUAL'
@@ -95,6 +96,8 @@ export interface BomSectionSummary {
 }
 
 export interface BomLine extends HardwareWeightFields {
+  /** 回读时由 ERP 按当前品名、选项和原格计算，仅用于展示。 */
+  readonly ai_created?: string[]
   purchase_required?: boolean
   component_kind?: '' | 'CUT_PIECE' | 'SEWN_PART'
   parent_part_id?: string | null
@@ -426,6 +429,28 @@ export interface VersionedBom {
   etag: string
 }
 
+export interface BomCatalogCandidate {
+  id: string
+  name: string
+  category: string
+  specification: string
+  confirmed_bom_count: number
+  selection: MaterialSelectionInput | null
+}
+
+export interface BomPendingCatalogItem {
+  line_id: string
+  section: string
+  sheet: string
+  cell: string
+  source_name: string
+  source_specification: string
+  source_text: string
+  unit: string
+  reason: string
+  candidates: BomCatalogCandidate[]
+}
+
 export interface BomMaterialSaveOptions {
   intent: 'draft' | 'verify'
   quantity_confirmation_reason?: string
@@ -662,52 +687,7 @@ export interface BomOptions {
   history_boms: Bom[]
   product_categories: Array<{ id: string; category_name: string }>
   product_catalog_categories?: Array<{ id: string; category_name: string }>
-  creation_methods: Array<{ value: BomCreationMethod; label: string }>
+  creation_methods: Array<{ value: BomWebCreationMethod; label: string }>
   configured_field_labels: string[]
   updated_date_presets: Array<{ value: string; label: string }>
-}
-
-export interface BomWorkbookPreview {
-  component_structure?: { required: boolean; pending: boolean; message: string }
-  file_name: string
-  sheet_name: string
-  sheet_number: number
-  metadata: Record<string, string>
-  section_count: number
-  line_count: number
-  preview_limit: number
-  preview_row_count: number
-  has_more_preview_rows: boolean
-  sections: Array<{
-    section_type: BomSectionType
-    title: string
-    line_count: number
-    preview_rows: Array<{
-      line_number: number
-      source_row_number: number | null
-      material_category: string
-      material_code: string
-      material_name: string
-      specification: string
-      unit: string
-      unit_consumption: string
-      section: string
-      notes: string
-    }>
-  }>
-  calculation_summary: { calculation_row_count: number; formula_column_count: number; formula_columns: string[] }
-  maintenance: {
-    configured_field_labels: string[]
-    matched_count: number
-    unmatched_count: number
-    unmatched_values: Array<{ field: string; value: string }>
-  }
-  identity_errors: string[]
-  quantity: {
-    order_quantity: string
-    source_quantity: string | null
-    batch_quantity: string | null
-    difference: string
-    requires_confirmation: boolean
-  }
 }

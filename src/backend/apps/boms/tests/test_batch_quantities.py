@@ -1,7 +1,6 @@
 from copy import copy
 from decimal import Decimal
 
-from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from apps.reference_data.models import ProductColor
@@ -33,19 +32,12 @@ class BomBatchQuantityTests(APITestCase):
         self.assertEqual(response.status_code, 201, response.data)
         return Bom.objects.get(pk=response.data["data"]["id"])
 
-    @override_settings(FILE_VIRUS_SCAN_ENABLED=False)
     def test_each_color_uses_only_its_batches_even_when_task_total_matches(self):
         self.task.delivery_batches.filter(line_number=1).update(quantity=190)
         self.task.delivery_batches.filter(line_number=2).update(quantity=210)
         options = self.client.get("/api/v1/boms/options/").data["data"]["production_task_products"]
         self.assertEqual({row["color_name"]: row["batch_quantity"] for row in options},
                          {"银灰色": 190, "卡其色": 210})
-        preview = self.client.post("/api/v1/boms/preview-import/", {
-            "production_task_product_id": str(self.silver.pk),
-            "workbook": fixtures.BomApiTests.workbook_bytes(self),
-        }, format="multipart")
-        self.assertEqual(preview.status_code, 200, preview.data)
-        self.assertEqual(preview.data["data"]["quantity"]["batch_quantity"], 190)
         for product, expected in ((self.silver, 190), (self.product_line, 210)):
             bom = self.create_bom(product)
             self.assertEqual(bom.batch_quantity, expected)

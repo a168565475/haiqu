@@ -8,6 +8,7 @@ from rest_framework.exceptions import ValidationError
 from apps.products.material_identity import DIRECT_RAW_MATERIAL_SOURCE_KEYS, resolve_bom_line_raw_material, resolve_cutting_fabric_material
 from apps.reference_data.models import FabricMaterial
 from .component_parts import apply_component_quantities, is_cut_piece, is_sewn_part, is_cut_piece_source
+from .import_quantity_policy import apply_unit_line, per_unit_import, purchase_usage_line, recalculate_usage
 from .material_flow_calculations import (
     CUTTING_QUANTITY_FIELDS, PIPE_PURCHASE_ALLOWANCE_MODES, PIPE_PURCHASE_ALLOWANCE_RULES,
     MaterialFlowValueError, cutting_quantity_plan, decimal_quantity, packaging_quantity, pipe_plan, positive_integer,
@@ -91,6 +92,38 @@ def validate_cutting_specification(specification, line_number):
         raise ValidationError({"sections": f"“裁剪明细”第 {line_number} 行请填写实际规格，不能使用空白或“/”等占位内容。"})
 
 
+def _apply_workbook_usage(line, evidence, *, require_complete):
+    # 采购列可以含损耗、整箱余量，也可以明确为零。只计算制造用量，保留单独的采购字段。
+    if "total_consumption" in evidence:
+        return
+    if not (line.unit_consumption and line.source_order_quantity):
+        line.total_consumption = ""
+        return
+    try:
+        rate = decimal_quantity(line.unit_consumption, "unit_consumption", places=18, max_digits=32, allow_zero=True)
+        base = decimal_quantity(line.source_order_quantity, "source_order_quantity", places=4, allow_zero=True)
+    except MaterialFlowValueError as error:
+        if require_complete:
+            raise ValidationError({"sections": f"{line.section.title}第 {line.line_number} 行：{error}"}) from error
+        line.total_consumption = ""
+        return
+    with localcontext() as context:
+        context.prec = 64
+        line.total_consumption = format((rate * base).normalize(), "f")
+
+
+def validate_workbook_pipe_shape(line):
+    raw = line.raw_values or {}
+    if line.section.section_type != "PROFILE" or not raw.get("workbook_source_title"):
+        return
+    from .selectors import pipe_dimension_numbers
+    shape = str(raw.get("tube_shape") or "").strip()
+    if shape in {"", "/", "-", "—", "待核", "未知"} or (
+        shape in {"Φ", "Ф", "φ", "Ø", "圆管"} and len(pipe_dimension_numbers(raw.get("tube_diameter", "")) or ()) != 1
+    ):
+        raise ValidationError({"sections": f"{line.section.title}第 {line.line_number} 行请核对原表管材截面形状。"})
+
+
 def apply_line_quantities(line, order_quantity, *, require_complete=False, tolerate_legacy=False, recalculate_pipe=False,
                           recalculate_tube_metrics=False, expected_tube_formula_version=None):
     """旧展示字段只是新规则的投影；导入缺参留待补齐，不能猜每根切割支数。"""
@@ -106,6 +139,10 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
             raise ValidationError({"sections": f"{label}手动采购余量必须选择有效选项。"})
     if require_complete and mode == "AUTO" and (raw_values.get("task_pipe_allowance") or {}).get("pending"):
         raise ValidationError({"sections": f"{label}同种原管的基础根数未齐，请补齐后再确认整单余量。"})
+    if require_complete and line.section.title.strip() == "待核分类":
+        raise ValidationError({"sections": f"{label}请先确认此行的实际分类。"})
+    if require_complete:
+        validate_workbook_pipe_shape(line)
     if require_complete and (line.raw_values or {}).get("import_material_matching_deferred"):
         raise ValidationError({"sections": f"{label}的导入物料尚未核对，请完成物料匹配后再确认 BOM。"})
     if apply_component_quantities(line, order_quantity, require_complete=require_complete):
@@ -142,6 +179,14 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
                 if str(value or "").strip():
                     positive_integer(value, field)
             line.total_consumption = str(positive_integer(positive_integer(inputs["pieces_per_product"], "pieces_per_product") * positive_integer(order_quantity, "order_quantity"), "demand_pieces")) if str(inputs["pieces_per_product"] or "").strip() else ""
+            fixed_purchase = raw_values.get("workbook_pipe_fixed_quantity")
+            pending_color = raw_values.get("color_allocation") and raw_values.get("workbook_pipe_allocation_pending")
+            purchase_needs_allocation = pending_color or fixed_purchase and (
+                not line.total_consumption or Decimal(fixed_purchase["demand_pieces"]) != Decimal(line.total_consumption)
+                or not inputs["pieces_per_bar"] or Decimal(fixed_purchase["pieces_per_bar"]) != Decimal(inputs["pieces_per_bar"])
+                or not mode)
+            if require_complete and purchase_needs_allocation:
+                raise ValidationError({"sections": f"{label}只有原表整行的采购支数，请确认本款的采购分配。"})
             if not all(str(value or "").strip() for value in inputs.values()):
                 if require_complete:
                     raise ValidationError({"sections": f"{label}请补齐整数切割长度、单耗和每根切割支数。"})
@@ -185,6 +230,18 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
                 apply_tube_metrics(line, recalculate=recalculate_tube_metrics, require_complete=require_complete,
                                    recalculate_total=previous_bar_count != line.suggested_bar_count,
                                    expected_formula_version=expected_tube_formula_version)
+            if purchase_needs_allocation:
+                line.raw_values.setdefault("workbook_pipe_allocation_pending", "原表采购支数与当前款的需求基数不一致，须核对分配。")
+                line.suggested_bar_count = line.suggested_purchase_meters = None
+                if raw_values.get("color_allocation"):
+                    # 分款支数未核实时，六个计算列须同时为空。原切长、切支数保留供经办人核对。
+                    for field in PIPE_FIELDS:
+                        setattr(line, field, None)
+                line.branch_count = line.total_purchase_quantity = ""
+                for key in ("long_material_total_weight_kg", "base_purchase_bar_count", "purchase_allowance_bar_count"):
+                    line.raw_values.pop(key, None)
+            else:
+                line.raw_values.pop("workbook_pipe_allocation_pending", None)
             line.unit = "根"
         else:
             for field in PIPE_FIELDS:
@@ -195,7 +252,14 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
                 # 历史耗米保留供旧单据追溯；裁片数量不再计算或覆盖原料米数。
                 line.total_purchase_quantity = ""
             # FABRIC 同时包括辅料和裁片，只有明确的面料类按米计算。
-            if is_meter_fabric_section(line.section):
+            workbook_quantity = raw_values.get("workbook_quantity")
+            if per_unit_import(line):
+                apply_unit_line(line, order_quantity, require_complete=require_complete)
+            elif purchase_usage_line(line):
+                recalculate_usage(line, order_quantity, require_complete=require_complete)
+            elif workbook_quantity is not None and line.section.title.strip() not in {"裁剪明细", "包材类"}:
+                _apply_workbook_usage(line, workbook_quantity, require_complete=require_complete)
+            elif is_meter_fabric_section(line.section):
                 line.unit = "米"
                 if line.unit_consumption.strip():
                     consumption = decimal_quantity(line.unit_consumption, "unit_consumption")
@@ -208,7 +272,7 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
                     raise ValidationError({"sections": f"{label}请填写每个成品的面料耗米。"})
                 else:
                     line.total_consumption = line.total_purchase_quantity = ""
-            if line.section.title.strip() == "包材类":
+            elif line.section.title.strip() == "包材类":
                 units_per_box = str((line.raw_values or {}).get("units_per_box", "")).strip()
                 if units_per_box:
                     quantity = packaging_quantity(units_per_box=units_per_box, order_quantity=order_quantity)
@@ -228,7 +292,12 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
         if line.section.title.strip() == "包材类":
             line.total_consumption = line.total_purchase_quantity = ""
     if catalog_material and line.section.section_type != "PROFILE":
-        line.unit = line.material_selection_snapshot["unit_name"]
+        from .workbook_catalog import workbook_unit_key
+        selected_unit = line.material_selection_snapshot["unit_name"]
+        source_unit = (raw_values.get("workbook_quantity") or {}).get("unit")
+        if source_unit and workbook_unit_key(source_unit) != workbook_unit_key(selected_unit):
+            raise ValidationError({"sections": f"{label}的原表用量单位是「{source_unit}」，所选原料单位是「{selected_unit}」，请核对数量和单位。"})
+        line.unit = selected_unit
     if require_complete and not catalog_material and line.section.title.strip() != "裁剪明细":
         if line.section.title.strip() == "辅料类" and material is None:
             raise ValidationError({"sections": f"{label}尚未关联库存原料，请保存 BOM 以自动关联原料。"})

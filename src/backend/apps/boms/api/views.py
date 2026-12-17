@@ -11,7 +11,7 @@ from django.utils.dateparse import parse_date
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, ParseError, PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
@@ -22,7 +22,7 @@ from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.products.models import ProductInformation, ProductStatus, RawMaterialInformation
 from apps.product_catalog.models import ProductCatalogCategory
-from apps.production_tasks.models import ProductionTask, ProductionTaskProduct, ProductionTaskStatus
+from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
 from apps.production_tasks.services import replace_unbound_product_line
 from apps.production_tasks.selectors import accessible_production_tasks, production_tasks_with_context
 from apps.reference_data.models import (
@@ -43,27 +43,38 @@ from apps.reference_data.models import (
 from apps.reference_data.pinyin_search import build_pinyin_search
 from apps.samples.sampling_detail_config import load_sampling_detail_template
 
+from ..import_policy import require_import_access, require_manual_confirmation
+from ..import_plan.check_serializers import ImportPlanCheckRequestSerializer, ImportPlanCheckResponseSerializer
+from ..import_plan.draft_serializers import (
+    BuiltImportResponseSerializer, ImportDraftKeySerializer, ImportDraftRequestSerializer, ImportDraftResponseSerializer,
+)
+from ..import_plan.drafts import build_for_import, save_import_draft
+from ..import_plan.plan_evidence import check_import_plan
+from ..import_plan.selectors import material_options, task_context
 from ..maintenance import CONFIGURED_FIELD_LABELS
 from ..models import Bom, BomCreationMethod, BomStatus
 from ..material_flow_calculations import MaterialFlowValueError, decimal_quantity, pipe_plan, positive_integer
 from ..material_save_plan import material_save_preview
 from ..task_pipe_preview import task_pipe_preview
 from ..batch_quantities import compare_batches, product_batch_breakdowns
+from ..pending_catalog import pending_catalog
 from ..selectors import accessible_boms, boms_with_context, pipe_material_matches, search_boms
 from ..services import (
+    BOM_CREATION_TASK_STATUSES,
     confirm_bom_product,
     create_bom,
     delete_bom,
-    preview_imported_bom,
     sync_latest_boms_from_order,
     update_bom_lines,
     verify_bom,
 )
 from .serializers import (
+    WEB_BOM_CREATION_METHODS,
     BomCreateInputSerializer,
     BomMaterialFlowPreviewInputSerializer,
     BomMaterialFlowPreviewResponseSerializer,
     BomMaterialSavePreviewResponseSerializer,
+    BomPendingCatalogResponseSerializer,
     BomDetailSerializer,
     BomAccessoryMaterialOptionSerializer,
     BomAuxiliaryProductOptionSerializer,
@@ -79,7 +90,6 @@ from .serializers import (
     TaskPipePreviewResponseSerializer,
     BomListSerializer,
     BomProductCategoryQuerySerializer,
-    BomPreviewInputSerializer,
     BomProductConfirmationSerializer,
     BomProductColorOptionSerializer,
     BomRawMaterialGroupSerializer,
@@ -107,14 +117,6 @@ RAW_MATERIAL_LIST_PARAMETERS = [
         description="按品名分组的完整名称精确筛选，最长 200 个字符。",
     ),
 ]
-
-
-BOM_CREATION_TASK_STATUSES = (
-    ProductionTaskStatus.DRAFT,
-    ProductionTaskStatus.PENDING_VALIDATION,
-    ProductionTaskStatus.READY,
-    ProductionTaskStatus.IN_PRODUCTION,
-)
 
 
 @extend_schema_view(list=extend_schema(parameters=[BomProductCategoryQuerySerializer]))
@@ -156,9 +158,12 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         "semi_finished_material_groups": "boms.change_bom",
         "editor_reference_options": "boms.change_bom",
         "create": "boms.add_bom",
-        "preview_import": "boms.add_bom",
+        "check_import_plan": "boms.add_bom",
+        "build_import_plan": "boms.add_bom",
+        "save_import_draft": "boms.add_bom",
         "partial_update": "boms.change_bom",
         "material_save_preview": "boms.change_bom",
+        "pending_catalog": "boms.change_bom",
         "sync_order_quantity": "boms.change_bom",
         "verify": "boms.verify_bom",
         "confirm_product": "boms.change_bom",
@@ -214,6 +219,8 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         return queryset.distinct()
 
     def get_queryset(self):
+        if self.action == "pending_catalog":
+            return accessible_boms(self.request, permission="boms.change_bom")
         if self.action == "task_pipe_preview":
             return accessible_boms(self.request, permission="boms.view_bom").select_related("production_task").only(
                 "production_task__task_number")
@@ -316,6 +323,69 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         except ProductionTaskProduct.DoesNotExist as exc:
             raise NotFound("未找到可访问的生产任务产品。") from exc
 
+    @extend_schema(
+        request=ImportPlanCheckRequestSerializer,
+        responses={200: ImportPlanCheckResponseSerializer, 400: dict, 401: dict, 403: dict, 404: dict, 415: dict,
+                   500: ImportPlanCheckResponseSerializer},
+        description="只读生成并检查本任务 BOM 计划。0 通过，1 有违规、资料不足或未决问题，2 检查未完成。"
+                    "输入错误返回 400，见 error.meta.exit_code。需要 BOM 新增、任务查看及相应数据范围权限。",
+    )
+    @action(detail=False, methods=["post"], url_path="import-plans/check", parser_classes=[JSONParser])
+    def check_import_plan(self, request):
+        require_import_access(request.employee)
+        try:
+            serializer = ImportPlanCheckRequestSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            params = serializer.validated_data
+            data = params["extraction"]
+            _, products = task_context(request, params["production_task_id"], data)
+            catalogs, units = material_options(request, data["rows"])
+            result = check_import_plan(data, request.data["extraction"]["rows"], products, catalogs, units)
+        except (ParseError, ValidationError) as exc:
+            exc.error_meta = {"exit_code": 2}
+            raise
+        response_status = status.HTTP_500_INTERNAL_SERVER_ERROR if result["exit_code"] == 2 else status.HTTP_200_OK
+        return Response({"data": result}, status=response_status)
+
+    @extend_schema(
+        request=ImportPlanCheckRequestSerializer,
+        parameters=[OpenApiParameter("ETag", str, OpenApiParameter.HEADER, response=[200])],
+        responses={200: BuiltImportResponseSerializer, 400: dict, 401: dict, 403: dict, 404: dict},
+        description="只读生成导入计划和检查结果。保存时原样提交原格、plan_token 及响应头 ETag。",
+    )
+    @action(detail=False, methods=["post"], url_path="import-plans/build", parser_classes=[JSONParser])
+    def build_import_plan(self, request):
+        require_import_access(request.employee)
+        serializer = ImportPlanCheckRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        result, etag = build_for_import(request, serializer.validated_data)
+        return Response({"data": result}, headers={"ETag": etag, "Cache-Control": "no-store"})
+
+    @extend_schema(
+        request=ImportDraftRequestSerializer,
+        parameters=[
+            OpenApiParameter("If-Match", str, OpenApiParameter.HEADER, required=True, description="生成计划时的 ETag"),
+            OpenApiParameter("Idempotency-Key", str, OpenApiParameter.HEADER, required=True,
+                             description="本人本次保存的唯一键，重试沿用相同键，1 至 128 个可见 ASCII 字符"),
+            OpenApiParameter("Idempotency-Replayed", str, OpenApiParameter.HEADER, response=[200, 201]),
+        ],
+        responses={201: ImportDraftResponseSerializer, 200: ImportDraftResponseSerializer, 400: dict,
+                   401: dict, 403: dict, 404: dict, 409: dict, 415: dict, 428: dict},
+        description="只创建待确认版本。逐款保存、回读及幂等回执同一事务提交。首次 201，重放 200。"
+                    "版本、幂等键或回读冲突返回 409。缺少 If-Match 返回 428。不会执行产品核对或建档。",
+    )
+    @action(detail=False, methods=["post"], url_path="import-plans/save-draft", parser_classes=[JSONParser])
+    @transaction.atomic
+    def save_import_draft(self, request):
+        require_import_access(request.employee, lock=True)
+        serializer = ImportDraftRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        key = ImportDraftKeySerializer(data={"idempotency_key": request.headers.get("Idempotency-Key", "")})
+        key.is_valid(raise_exception=True)
+        result, replayed = save_import_draft(request, serializer.validated_data, key.validated_data["idempotency_key"])
+        return Response({"data": result}, status=status.HTTP_200_OK if replayed else status.HTTP_201_CREATED,
+                        headers={"Idempotency-Replayed": "true" if replayed else "false", "Cache-Control": "no-store"})
+
     @extend_schema(request=BomCreateInputSerializer, responses=BomDetailSerializer)
     def create(self, request):
         serializer = BomCreateInputSerializer(data=request.data)
@@ -366,10 +436,8 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                 product_line=locked_line,
                 creation_method=creation_method,
                 actor_employee=getattr(request, "employee", None),
-                uploaded_file=serializer.validated_data.get("workbook"),
                 source_bom=source_bom,
                 quantity_difference_reason=serializer.validated_data.get("quantity_difference_reason", ""),
-                defer_import_material_matching=serializer.validated_data.get("defer_import_material_matching", False),
                 request=request,
             )
         return self._detail_response(
@@ -379,6 +447,14 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
 
     def retrieve(self, request, *args, **kwargs):
         return self._detail_response(self.get_object())
+
+    @extend_schema(responses={200: BomPendingCatalogResponseSerializer, 400: dict, 403: dict, 404: dict},
+                   description="查询待核原料原格和前三候选。使用当前员工可见的已确认 BOM 统计。")
+    @action(detail=True, methods=["get"], url_path="pending-catalog")
+    def pending_catalog(self, request, pk=None):
+        bom = self.get_object()
+        data = BomPendingCatalogResponseSerializer({"data": pending_catalog(request, bom)}).data
+        return Response(data, headers={"Cache-Control": "no-store", "ETag": etag_for_instance(bom)})
 
     @extend_schema(responses=TaskPipePreviewResponseSerializer, description="按生产任务汇总各款当前 BOM 已保存的原管根数及采购余量。")
     @action(detail=True, methods=["get"], url_path="task-pipe-preview")
@@ -436,6 +512,8 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         require_matching_etag(request, bom)
         serializer = BomUpdateInputSerializer(data=request.data, context={"bom": bom})
         serializer.is_valid(raise_exception=True)
+        if serializer.validated_data["intent"] == "verify":
+            require_manual_confirmation(bom, request)
         return Response({"data": material_save_preview(bom=bom, sections=serializer.validated_data["sections"],
             request=request, intent=serializer.validated_data["intent"],
             defer_import_material_matching=serializer.validated_data.get("defer_import_material_matching", False))})
@@ -487,44 +565,6 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             request=request,
         )
         return self._detail_response(boms_with_context(include_lines=True).get(pk=verified.pk))
-
-    @action(detail=False, methods=["post"], url_path="preview-import")
-    def preview_import(self, request):
-        serializer = BomPreviewInputSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        product_line = self._product_line(serializer.validated_data["production_task_product_id"])
-        product_update = serializer.validated_data.get("production_task_product_update")
-        if product_update:
-            if product_line.sales_order_delivery_batch_line_id:
-                raise Conflict("该颜色明细来源于销售订单，产品、颜色和数量必须保持锁定。")
-            if not request.user.has_perm("production_tasks.change_productiontask"):
-                raise PermissionDenied("当前账号没有修改生产任务单的权限。")
-            if str(product_update["client_key"]) != str(product_line.pk):
-                raise ValidationError({"production_task_product_update": "颜色明细编号与当前生产任务不一致。"})
-            if product_update["currency"].pk != product_line.production_task.currency_id:
-                raise ValidationError({"production_task_product_update": "币种必须与生产任务基础信息一致。"})
-            if product_line.boms.exists():
-                raise Conflict("该颜色明细已经生成 BOM，不能更换产品。")
-            from apps.production_tasks.services import _prepare_catalog_products, _product_line_snapshot_values
-
-            # 预览复用保存时的产品校验，但只修改内存对象，不回写生产单。
-            with transaction.atomic():
-                prepared_update = dict(product_update)
-                _prepare_catalog_products([prepared_update], product_line.production_task)
-                values = _product_line_snapshot_values(
-                    product=prepared_update.pop("product", None),
-                    color=prepared_update.pop("product_color", None), data=prepared_update,
-                )
-                for field, value in values.items():
-                    setattr(product_line, field, value)
-                product_line.unit = prepared_update["unit"]
-                product_line.quantity = prepared_update["quantity"]
-        preview = preview_imported_bom(
-            serializer.validated_data["workbook"],
-            getattr(request, "employee", None),
-            product_line,
-        )
-        return Response({"data": preview})
 
     @staticmethod
     def _active_raw_materials(*, item_type, category_name=None):
@@ -904,7 +944,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                     "product_categories": list(categories),
                     "product_catalog_categories": catalog_categories,
                     "creation_methods": [
-                        {"value": value, "label": label} for value, label in BomCreationMethod.choices
+                        {"value": value, "label": label} for value, label in WEB_BOM_CREATION_METHODS
                     ],
                     "configured_field_labels": CONFIGURED_FIELD_LABELS,
                     "updated_date_presets": [

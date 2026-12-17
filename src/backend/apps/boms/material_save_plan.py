@@ -24,7 +24,7 @@ from .fabric_material_sync import fabric_parameter_values, synchronize_fabric_ma
 from .duplicate_lines import validate_duplicate_material_lines
 from .models import BomCreationMethod, BomLine, BomSection, BomStatus
 from .pipe_allowance_defaults import apply_order_pipe_allowances, line_pipe_identity, set_pipe_allowance_default
-from .catalog_selection import apply_catalog_selection, uses_catalog
+from .catalog_selection import LEGACY_SOURCE_FIELDS, apply_catalog_selection, uses_catalog
 from .selectors import pipe_dimension_numbers, select_matching_raw_material
 from .pipe_material_sync import pipe_parameter_values, synchronize_pipe_material
 from .hardware_weight_bom import apply_hardware_weight, validate_hardware_weights
@@ -312,7 +312,14 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
                 pending.color_id = (fabric.raw_values or {}).get("source_product_color_id") if fabric else None
                 pending.color_snapshot = line.raw_values["cutting_color"]
         source = None
-        if defer_import_material_matching:
+        origin = line.raw_values.get("import_plan")
+        # 全单可分次处理。原格尚未选档时，不让其进入旧原料同步或新增原料流程。
+        unselected = (old and not old.component_kind and isinstance(origin, dict)
+                      and origin.get("pending_new") and not uses_catalog(data, old))
+        if unselected and (pending is not None or any(data.get(key) for key in LEGACY_SOURCE_FIELDS)):
+            raise ValidationError({"sections": f"{section.title}第 {line_number} 行请通过待核选档选择目录，不能自动新增原料。"})
+        deferred = defer_import_material_matching or unselected
+        if deferred:
             # 导入草稿先保留原表数据；未核对的材料不自动建档，也不套用几何重量公式。
             line.raw_values["import_material_matching_deferred"] = True
         elif uses_catalog(data, old):
@@ -351,7 +358,8 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
                 and line.raw_values.get("hardware_flow_unit", "").strip().upper() == "KG"
                 and Decimal(line.raw_values.get("unit_material_weight_kg") or "0") <= 0):
             raise ValidationError({"sections": f"五金件第 {line_number} 行按公斤流转，须填写大于 0 的单个材料重量。"})
-        if not defer_import_material_matching and line.raw_values.get("import_material_matching_deferred"):
+        if not deferred and (line.raw_values.get("import_material_matching_deferred")
+                             or line.raw_values.get("workbook_catalog_issue")):
             can_clear = _has_active_import_material_mapping(line, [*sources, *pipe_sources, *fabric_sources])
             if section.title.strip() == "裁剪明细" and not is_sewn_part(line) and (is_cut_piece(line) or not is_pipe_cutting_line(line)):
                 fabric = line.fabric_source_line
@@ -359,6 +367,18 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
                                  and _has_active_import_material_mapping(fabric, [*sources, *fabric_sources]))
             if can_clear:
                 line.raw_values.pop("import_material_matching_deferred", None)
+                line.raw_values.pop("workbook_catalog_issue", None)
+                if isinstance(origin, dict) and origin.get("pending_new"):
+                    origin["pending_new"] = False
+        # 只认编辑接口校验过的选档变更，预检只修改行副本。复制、普通保存不能冒充人工点选。
+        if (old and isinstance(origin, dict) and origin.get("source_catalog")
+                and bom.creation_method == BomCreationMethod.IMPORT and bom.status == BomStatus.PENDING_CONFIRMATION
+                and data.get("material_selection") and line.material_catalog_id
+                and line.material_catalog_id != old.material_catalog_id):
+            origin["manual_catalog"] = {
+                "employee_id": str(request.employee.pk), "line_id": str(old.pk),
+                "bom_id": str(bom.pk), "catalog_id": str(line.material_catalog_id),
+            }
         from .tube_metrics import supports_tube_metrics, tube_metric_inputs
         manual_long_weight = section.section_type == "PROFILE" and (
             line.raw_values.get("tube_metrics_manual") is True or not supports_tube_metrics(tube_metric_inputs(line)["tube_shape"])
@@ -372,7 +392,7 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
                 # 规格或每根长度变化后，省略字段的旧客户端也必须重新核实长料单重。
                 line.raw_values["long_material_unit_weight_kg"] = ""
                 line.raw_values["long_material_total_weight_kg"] = ""
-        if (section.section_type == "PROFILE" and not defer_import_material_matching and line.purchase_required
+        if (section.section_type == "PROFILE" and not deferred and line.purchase_required
                 and not data.get("purchase_allowance_mode")
                 and line.raw_values.get("source_purchase_allowance_percent") in (None, "")
                 and not line.raw_values.get("workbook_pipe_fixed_quantity")

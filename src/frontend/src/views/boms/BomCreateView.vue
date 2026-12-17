@@ -3,28 +3,22 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { AxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
-import type { UploadFile, UploadFiles, UploadInstance } from 'element-plus'
 
-import { createBom, fetchBomOptions, fetchBoms, previewBomWorkbook } from '@/api/boms'
+import { createBom, fetchBomOptions, fetchBoms } from '@/api/boms'
 import { productEntryUnitName } from '@/utils/productEntryDraft'
 import type {
   Bom,
-  BomCreationMethod,
+  BomWebCreationMethod,
   BomOptions,
   BomProductionTaskProduct,
-  BomWorkbookPreview,
 } from '@/types/bom'
 
 const router = useRouter()
 const route = useRoute()
-const uploadRef = ref<UploadInstance>()
-const maxWorkbookBytes = 100 * 1024 * 1024
 const wizardSteps = [1, 2, 3] as const
-let previewRequestId = 0
 
 const options = ref<BomOptions | null>(null)
 const optionsLoading = ref(false)
-const previewLoading = ref(false)
 const submitting = ref(false)
 const currentStep = ref<1 | 2 | 3>(1)
 const selectedProductId = ref('')
@@ -34,30 +28,20 @@ const remoteTaskProducts = ref<BomProductionTaskProduct[]>([])
 const selectedTaskProductSnapshot = ref<BomProductionTaskProduct | null>(null)
 const taskSearchLoading = ref(false)
 const requestedCreationMethod = String(route.query.method || '').toUpperCase()
-const creationMethod = ref<BomCreationMethod>(
-  requestedCreationMethod === 'COPY' || requestedCreationMethod === 'BLANK' ? requestedCreationMethod : 'IMPORT',
-)
-const selectedFile = ref<File | null>(null)
+const creationMethod = ref<BomWebCreationMethod>(requestedCreationMethod === 'COPY' ? 'COPY' : 'BLANK')
 const selectedHistoryBom = ref<{ bom: Bom; label: string } | null>(null)
 const historySearchResults = ref<Bom[] | null>(null)
 const historySearchLoading = ref(false)
 const historyHasMoreResults = ref(false)
 let historySearchRequestId = 0
-const preview = ref<BomWorkbookPreview | null>(null)
-const previewError = ref('')
 const quantityDifferenceReason = ref('')
-const methodCards: Array<{ value: BomCreationMethod; title: string; description: string }> = [
-  { value: 'IMPORT', title: '从 Excel BOM 导入', description: '读取本地 Excel 文件，自动识别物料、分类、规格和用量等信息' },
-  { value: 'COPY', title: '复制历史 BOM', description: '选择历史 BOM，复制结构后再调整' },
+const methodCards: Array<{ value: BomWebCreationMethod; title: string; description: string }> = [
   { value: 'BLANK', title: '空白建立', description: '只带出任务与产品信息，手工新增物料' },
+  { value: 'COPY', title: '复制历史 BOM', description: '选择历史 BOM，复制结构后再调整' },
 ]
 
 const selectedProduct = computed(() => (
   allTaskProducts.value.find((item) => item.id === selectedProductId.value) || null
-))
-
-const previewRows = computed(() => (
-  preview.value?.sections.flatMap((section) => section.preview_rows) || []
 ))
 
 const allTaskProducts = computed(() => {
@@ -120,15 +104,12 @@ const historyBomLabels = computed(() => {
 })
 
 const sourceReady = computed(() => {
-  if (creationMethod.value === 'IMPORT') return Boolean(preview.value && !preview.value.identity_errors.length)
   if (creationMethod.value === 'COPY') return Boolean(selectedHistoryBom.value)
   return Boolean(selectedProduct.value)
 })
 
 const canSubmit = computed(() => {
-  if (!selectedProduct.value || submitting.value || previewLoading.value) return false
-  if (creationMethod.value === 'IMPORT' && !(selectedFile.value && sourceReady.value)) return false
-  if (creationMethod.value === 'COPY' && !sourceReady.value) return false
+  if (!selectedProduct.value || !sourceReady.value || submitting.value) return false
   return !quantityRequiresReason.value || Boolean(quantityDifferenceReason.value.trim())
 })
 
@@ -141,16 +122,12 @@ const reviewSource = computed(() => (
 const reviewQuantities = computed(() => {
   const baseline = Number(selectedProduct.value?.order_quantity || 0)
   const current = Number(selectedProduct.value?.order_quantity || 0)
-  const sourceValue = creationMethod.value === 'IMPORT'
-    ? preview.value?.quantity.source_quantity
-    : creationMethod.value === 'COPY'
-      ? reviewSource.value?.order_quantity
-      : null
-  const batchValue = preview.value?.quantity.batch_quantity ?? selectedProduct.value?.batch_quantity ?? null
+  const sourceValue = reviewSource.value?.order_quantity
+  const batchValue = selectedProduct.value?.batch_quantity ?? null
   return [
     { label: '订单依据数量', value: baseline, difference: 0 },
     { label: '当前任务数量', value: current, difference: current - baseline },
-    { label: creationMethod.value === 'IMPORT' ? 'Excel原表数量' : creationMethod.value === 'COPY' ? '历史BOM数量（参考）' : '来源数据数量', value: sourceValue == null ? null : Number(sourceValue), difference: sourceValue == null ? null : Number(sourceValue) - baseline, referenceOnly: creationMethod.value === 'COPY' },
+    { label: creationMethod.value === 'COPY' ? '历史BOM数量（参考）' : '来源数据数量', value: sourceValue == null ? null : Number(sourceValue), difference: sourceValue == null ? null : Number(sourceValue) - baseline, referenceOnly: creationMethod.value === 'COPY' },
     { label: '生产批次数量', value: batchValue === null || batchValue === undefined ? null : Number(batchValue), difference: batchValue === null || batchValue === undefined ? null : Number(batchValue) - baseline },
   ]
 })
@@ -172,24 +149,18 @@ const quantityCheckMessage = computed(() => {
 })
 
 const expectedResult = computed(() => {
-  if (preview.value) {
-    return `${preview.value.section_count} 个用料分类 · ${preview.value.line_count} 行明细 · ${preview.value.calculation_summary.calculation_row_count} 行计算 / 汇总`
-  }
   if (creationMethod.value === 'COPY') {
     const source = reviewSource.value
     return source ? `${source.section_count} 个用料分类 · ${source.line_count} 行明细` : '选择历史 BOM 后显示预计结果'
   }
-  if (creationMethod.value === 'BLANK') return '仅生成 BOM 主记录，暂不生成用料明细'
-  return '选择并解析 Excel 后显示预计结果'
+  return '建立 BOM 主记录和默认分区，暂不生成用料明细'
 })
 
 function apiError(error: unknown) {
   if (!(error instanceof AxiosError)) return error instanceof Error ? error.message : '请求失败，请稍后重试。'
-  if (error.code === 'ECONNABORTED') return '文件上传或解析超时，请确认文件小于 100 MB 后重试。'
+  if (error.code === 'ECONNABORTED') return '请求超时，请稍后重试。'
   if (!error.response) return '网络连接异常，请检查后端服务。'
-  const data = error.response.data as { error?: { message?: string }; detail?: string; workbook?: string[] | string }
-  if (Array.isArray(data.workbook)) return data.workbook[0] || 'Excel 文件校验失败。'
-  if (typeof data.workbook === 'string') return data.workbook
+  const data = error.response.data as { error?: { message?: string }; detail?: string }
   return data.error?.message || data.detail || '操作失败，请检查填写内容。'
 }
 
@@ -341,67 +312,6 @@ function clearTaskSearch() {
   remoteTaskProducts.value = []
 }
 
-function clearUpload() {
-  previewRequestId += 1
-  selectedFile.value = null
-  preview.value = null
-  previewError.value = ''
-  previewLoading.value = false
-  uploadRef.value?.clearFiles()
-}
-
-function chooseWorkbook() {
-  const root = (uploadRef.value as unknown as { $el?: HTMLElement } | undefined)?.$el
-  root?.querySelector<HTMLInputElement>('input[type="file"]')?.click()
-}
-
-function validateFile(file: File) {
-  if (file.name.startsWith('~$')) return '这是 Excel 临时锁文件，请选择原始工作簿。'
-  if (!/\.xlsx?$/i.test(file.name)) return '只支持 .xls 或 .xlsx 格式。'
-  if (file.size > maxWorkbookBytes) return '文件不能超过 100 MB。'
-  if (file.size === 0) return '文件内容为空。'
-  return ''
-}
-
-async function handleFileChange(uploadFile: UploadFile, _uploadFiles: UploadFiles) {
-  const file = uploadFile.raw
-  if (!file) return
-  if (!selectedProduct.value) {
-    ElMessage.warning('请先选择生产任务产品。')
-    clearUpload()
-    return
-  }
-  const invalidMessage = validateFile(file)
-  if (invalidMessage) {
-    ElMessage.error(invalidMessage)
-    clearUpload()
-    return
-  }
-
-  selectedFile.value = file
-  preview.value = null
-  previewError.value = ''
-  previewLoading.value = true
-  const requestId = ++previewRequestId
-  const productId = selectedProduct.value.id
-  try {
-    const result = await previewBomWorkbook(productId, file)
-    if (requestId !== previewRequestId || selectedFile.value !== file || selectedProductId.value !== productId) return
-    preview.value = result
-    if (result.identity_errors.length) {
-      previewError.value = result.identity_errors.join('；')
-    } else {
-      ElMessage.success(`Excel 第 ${result.sheet_number} 个 Sheet 解析完成。`)
-    }
-  } catch (error) {
-    if (requestId !== previewRequestId || selectedFile.value !== file || selectedProductId.value !== productId) return
-    previewError.value = apiError(error)
-    ElMessage.error(previewError.value)
-  } finally {
-    if (requestId === previewRequestId) previewLoading.value = false
-  }
-}
-
 async function submit() {
   if (!canSubmit.value || !selectedProduct.value) {
     ElMessage.warning('请先完成必填信息和校验。')
@@ -412,7 +322,6 @@ async function submit() {
     const result = await createBom({
       productionTaskProductId: selectedProduct.value.id,
       creationMethod: creationMethod.value,
-      workbook: creationMethod.value === 'IMPORT' ? selectedFile.value : null,
       sourceBomId: reviewSource.value?.id,
       taskEtag: selectedProduct.value.task_etag,
       quantityDifferenceReason: quantityDifferenceReason.value,
@@ -431,13 +340,11 @@ function cancel() {
 }
 
 watch(selectedProductId, () => {
-  clearUpload()
   selectedHistoryBom.value = null
   quantityDifferenceReason.value = ''
 })
 
 watch(creationMethod, () => {
-  if (creationMethod.value !== 'IMPORT') clearUpload()
   if (creationMethod.value !== 'COPY') {
     selectedHistoryBom.value = null
     void searchHistoryBoms('')
@@ -457,18 +364,18 @@ onBeforeUnmount(() => {
     <header class="page-heading">
       <div>
         <h1>新建BOM</h1>
-        <p>根据生产任务单建立BOM，支持从Excel导入、复制历史BOM或空白建立</p>
+        <p>支持空白建立或复制历史BOM</p>
       </div>
     </header>
 
     <div class="wizard-layout">
       <nav class="wizard-steps" aria-label="BOM 建立步骤">
-        <button v-for="step in wizardSteps" :key="step" type="button" class="wizard-step" :class="{ 'is-active': currentStep === step, 'is-complete': currentStep > step }" :disabled="step > currentStep" @click="currentStep = step">
+        <button v-for="step in wizardSteps" :key="step" type="button" class="wizard-step" :class="{ 'is-active': currentStep === step, 'is-complete': currentStep > step }" :disabled="step > currentStep || submitting" @click="currentStep = step">
           <i>{{ currentStep > step ? '✓' : step }}</i>
           <b>{{ step }}</b>
           <span>
             <strong>{{ step === 1 ? '选择任务与产品' : step === 2 ? '选择建立方式' : '检查并创建' }}</strong>
-            <small>{{ step === 1 ? (selectedProduct ? '已选择生产任务单和生产产品' : '选择生产任务单及产品') : step === 2 ? '选择BOM建立方式并导入或设置数据' : '核对数据并创建BOM草稿' }}</small>
+            <small>{{ step === 1 ? (selectedProduct ? '已选择生产任务单和生产产品' : '选择生产任务单及产品') : step === 2 ? '选择空白建立或复制历史BOM' : '核对数据并创建BOM草稿' }}</small>
           </span>
         </button>
       </nav>
@@ -504,38 +411,13 @@ onBeforeUnmount(() => {
           <h2>选择建立方式</h2>
           <p class="section-note">请选择一种方式建立BOM</p>
           <div class="method-list">
-            <button v-for="(item, index) in methodCards" :key="item.value" type="button" class="method-card" :class="{ 'is-selected': creationMethod === item.value }" @click="creationMethod = item.value">
-              <span class="radio-dot" /><i>{{ index === 0 ? 'E' : index === 1 ? '▦' : 'T' }}</i><span><strong>{{ item.title }}</strong><small>{{ item.description }}</small></span>
+            <button v-for="item in methodCards" :key="item.value" type="button" class="method-card" :class="{ 'is-selected': creationMethod === item.value }" @click="creationMethod = item.value">
+              <span class="radio-dot" /><i>{{ item.value === 'COPY' ? '▦' : 'T' }}</i><span><strong>{{ item.title }}</strong><small>{{ item.description }}</small></span>
             </button>
           </div>
           <section class="source-section">
-            <h3>{{ creationMethod === 'IMPORT' ? '导入文件与预览' : creationMethod === 'COPY' ? '选择历史BOM' : '空白BOM说明' }}</h3>
-            <p v-if="creationMethod === 'IMPORT' && preview">已选择Excel文件，系统识别到{{ preview.section_count }}个分区，共{{ preview.line_count }}行数据</p>
-            <ElUpload v-if="creationMethod === 'IMPORT'" ref="uploadRef" class="source-upload" drag action="#" :auto-upload="false" :limit="1" :show-file-list="false" accept=".xls,.xlsx" :on-change="handleFileChange" :on-remove="clearUpload">
-              <div v-if="selectedFile || previewLoading" v-loading="previewLoading" class="file-row" @click.stop>
-                <span class="file-icon">E</span><div><strong>{{ preview?.file_name || selectedFile?.name }}</strong><small>第{{ preview?.sheet_number || 2 }}个工作表</small></div>
-                <span v-if="preview" class="strong-tag">识别完成</span>
-                <small v-if="preview">{{ preview.section_count }}个分区，{{ preview.line_count }}行明细</small>
-                <ElButton @click.stop="chooseWorkbook">重新选择文件</ElButton>
-              </div>
-              <div v-else class="upload-empty"><strong>点击选择或拖入 BOM Excel 文件</strong><small>支持 .xls / .xlsx，最大100 MB，优先读取第2个工作表</small></div>
-            </ElUpload>
-            <p v-if="previewError" class="error-text">{{ previewError }}</p>
-            <div v-if="creationMethod === 'IMPORT' && preview" class="preview-table">
-              <div class="preview-heading"><strong>数据预览（前{{ preview.preview_limit }}行）</strong><span>已显示 {{ preview.preview_row_count }} / {{ preview.line_count }} 行</span></div>
-              <ElTable :data="previewRows" border size="small" max-height="360">
-                <ElTableColumn prop="line_number" label="行号" width="58" align="center" />
-                <ElTableColumn prop="material_category" label="物料分类" width="92" />
-                <ElTableColumn prop="material_code" label="物料编码" width="120"><template #default="{ row }">{{ row.material_code || '—' }}</template></ElTableColumn>
-                <ElTableColumn prop="material_name" label="物料名称" width="115" />
-                <ElTableColumn prop="specification" label="规格型号" min-width="130"><template #default="{ row }">{{ row.specification || '—' }}</template></ElTableColumn>
-                <ElTableColumn prop="unit" label="单位" width="66" align="center" />
-                <ElTableColumn label="单件用量" width="105" align="right"><template #default="{ row }">{{ number(row.unit_consumption) }}</template></ElTableColumn>
-                <ElTableColumn prop="section" label="分区" width="105" />
-                <ElTableColumn prop="notes" label="备注" min-width="110"><template #default="{ row }">{{ row.notes || '—' }}</template></ElTableColumn>
-              </ElTable>
-            </div>
-            <div v-else-if="creationMethod === 'COPY'" class="alternative-source">
+            <h3>{{ creationMethod === 'COPY' ? '选择历史BOM' : '空白BOM说明' }}</h3>
+            <div v-if="creationMethod === 'COPY'" class="alternative-source">
               <ElSelect
                 :model-value="selectedHistoryBom?.bom.id || ''"
                 filterable remote clearable
@@ -551,15 +433,15 @@ onBeforeUnmount(() => {
               </ElSelect>
               <span v-if="historyHasMoreResults">可输入更完整的生产任务单号或 BOM 编号缩小范围</span>
             </div>
-            <div v-else-if="creationMethod === 'BLANK'" class="blank-source">仅建立BOM主记录和默认分区，不生成虚构用料数据；创建后在编辑页新增物料。</div>
+            <div v-else class="blank-source">先建立BOM主记录和默认分区，创建后在编辑页新增物料。</div>
           </section>
         </section>
 
         <section v-else class="content-card review-content">
           <h2>检查并创建BOM草稿</h2>
           <dl class="review-meta">
-            <div><dt>建立方式</dt><dd>{{ creationMethod === 'IMPORT' ? `Excel导入 · ${preview?.file_name || '—'} 第${preview?.sheet_number || 2}个工作表` : creationMethod === 'COPY' ? `复制历史BOM · ${selectedHistoryBom?.label || '—'}` : '空白建立' }}</dd></div>
-            <div><dt>识别结果</dt><dd>{{ expectedResult }}</dd></div>
+            <div><dt>建立方式</dt><dd>{{ creationMethod === 'COPY' ? `复制历史BOM · ${selectedHistoryBom?.label || '—'}` : '空白建立' }}</dd></div>
+            <div><dt>预计结果</dt><dd>{{ expectedResult }}</dd></div>
             <div><dt>来源产品</dt><dd>{{ selectedProduct?.product_code || selectedProduct?.product_number }} {{ selectedProduct?.product_name }}</dd></div>
           </dl>
           <table class="quantity-table"><thead><tr><th>数量来源</th><th>数量/{{ productEntryUnitName(selectedProduct) || 'PCS' }}</th><th>与本次产品数量相比</th></tr></thead><tbody><tr v-for="item in reviewQuantities" :key="item.label"><td>{{ item.label }}</td><td>{{ item.value === null ? '—' : number(item.value) }}</td><td :class="{ warning: item.difference && !item.referenceOnly }">{{ differenceText(item.difference) }}</td></tr></tbody></table>
@@ -581,19 +463,19 @@ onBeforeUnmount(() => {
             <div><dt>计划完工</dt><dd>{{ selectedProduct?.planned_end_date || selectedProduct?.delivery_date || '—' }}</dd></div>
           </dl>
           <div class="aside-divider" />
-          <h2>数据校验</h2><p>系统已对导入数据进行基础校验</p>
-          <ElAlert v-if="creationMethod === 'IMPORT' && preview?.component_structure?.pending"
-            :title="preview.component_structure.message" description="可以先创建草稿，补齐部位与裁片组成后再确认 BOM。"
-            type="warning" :closable="false" show-icon />
+          <h2>数据校验</h2><p>请核对生产任务、建立方式和数量</p>
           <div class="check-item is-ok"><i>✓</i><span><strong>来源任务单匹配</strong><small>BOM数据与生产任务单产品一致</small></span></div>
-          <div class="check-item" :class="{ 'is-ok': sourceReady }"><i>{{ sourceReady ? '✓' : '!' }}</i><span><strong>字段识别成功</strong><small>{{ sourceReady ? '已识别物料编码、名称、规格、单位、用量等字段' : '等待完成数据来源设置' }}</small></span></div>
+          <div class="check-item" :class="{ 'is-ok': sourceReady }"><i>{{ sourceReady ? '✓' : '!' }}</i><span><strong>建立方式</strong><small>{{ expectedResult }}</small></span></div>
           <div class="check-item" :class="{ 'is-ok': sourceReady && !quantityRequiresReason }"><i>{{ !sourceReady ? '…' : quantityRequiresReason ? '!' : '✓' }}</i><span><strong>数量校验</strong><small>{{ quantityCheckMessage }}</small></span></div>
-          <div class="check-item" :class="{ 'is-ok': creationMethod !== 'IMPORT' || Boolean(preview) }"><i>{{ creationMethod !== 'IMPORT' || preview ? '✓' : '!' }}</i><span><strong>数据结构完整</strong><small>{{ preview ? `共${preview.section_count}个分区，${preview.line_count}行数据` : creationMethod === 'IMPORT' ? '等待解析Excel数据' : '创建后在编辑页维护结构' }}</small></span></div>
         </aside>
       </main>
     </div>
 
-    <footer v-if="currentStep > 1" class="wizard-actions"><ElButton @click="goPrevious">上一步</ElButton><ElButton v-if="currentStep === 2" type="primary" :disabled="!sourceReady" @click="goNext">下一步：检查并创建</ElButton><ElButton v-else type="primary" :loading="submitting" :disabled="!canSubmit" @click="submit">创建BOM草稿</ElButton></footer>
+    <footer v-if="currentStep > 1" class="wizard-actions">
+      <ElButton :disabled="submitting" @click="goPrevious">上一步</ElButton>
+      <ElButton v-if="currentStep === 2" type="primary" :disabled="!sourceReady" @click="goNext">下一步：检查并创建</ElButton>
+      <ElButton v-else type="primary" :loading="submitting" :disabled="!canSubmit" @click="submit">创建BOM草稿</ElButton>
+    </footer>
   </section>
 </template>
 
@@ -646,8 +528,6 @@ onBeforeUnmount(() => {
 .product-fields label > strong { height: 42px; display: flex; align-items: center; padding: 0 12px; box-sizing: border-box; overflow: hidden; border: 1px solid var(--erp-color-focus); border-radius: 6px; background: var(--erp-color-readonly); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .product-empty { margin-top: 28px; color: var(--erp-color-text-muted); font-size: 13px; text-align: center; }
 .method-panel { height: 318px; padding: 17px 19px; }
-.method-panel.has-preview { height: 610px; }
-.method-grid { display: grid; grid-template-columns: repeat(3, 324px); gap: 16px; margin-top: 15px; }
 .method-card { position: relative; height: 82px; padding: 11px 16px; box-sizing: border-box; border: 1px solid var(--erp-color-border); border-radius: 8px; color: inherit; background: var(--erp-color-surface); font-family: inherit; text-align: left; cursor: pointer; }
 .method-card.is-selected { border-color: var(--erp-color-brand); background: var(--erp-color-selected); }
 .method-card > span:nth-child(2) { position: absolute; left: 46px; top: 11px; display: flex; flex-direction: column; gap: 8px; }
@@ -656,29 +536,9 @@ onBeforeUnmount(() => {
 .method-card > b { position: absolute; right: 16px; top: 9px; width: 48px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--erp-color-brand); background: var(--erp-color-surface); font-size: 12px; font-weight: 500; }
 .radio-dot { position: absolute; left: 16px; top: 17px; width: 18px; height: 18px; box-sizing: border-box; border: 1px solid var(--erp-color-border-strong); border-radius: 50%; }
 .method-card.is-selected .radio-dot { border: 5px solid var(--erp-color-brand); background: var(--erp-color-surface); }
-.source-upload, .alternative-source-card { position: absolute; left: 19px; right: 19px; top: 175px; height: 122px; }
-.source-upload :deep(.el-upload), .source-upload :deep(.el-upload-dragger) { width: 100%; height: 122px; padding: 0; border: 0; background: transparent; }
-.source-file-card, .source-empty-card, .alternative-source-card { position: relative; height: 122px; padding: 13px 15px; box-sizing: border-box; border: 1px solid var(--erp-color-border); border-radius: 8px; background: var(--erp-color-subtle); text-align: left; }
-.source-file-card__label, .alternative-source-card > span { display: block; color: var(--erp-color-text-secondary); font-size: 12px; }
-.source-file-card > strong { position: absolute; left: 15px; top: 39px; width: 430px; overflow: hidden; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.source-file-card__tags { position: absolute; left: 467px; top: 35px; display: flex; gap: 10px; }
-.source-file-card__tags span { height: 26px; display: grid; place-items: center; padding: 0 18px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
-.source-file-card__tags .is-blue { color: var(--erp-tag-info-text); background: var(--erp-tag-info-background); }
-.source-file-card__tags .is-green { color: var(--erp-tag-success-text); background: var(--erp-tag-success-background); }
-.reselect-button { position: absolute; right: 20px; top: 27px; width: 148px; }
-.lock-warning { position: absolute; left: 15px; right: 15px; bottom: 14px; height: 32px; display: flex; align-items: center; margin: 0; padding: 0 12px; box-sizing: border-box; border-radius: 6px; color: var(--erp-color-warning); background: var(--erp-color-warning-soft); font-size: 12px; font-weight: 500; }
-.lock-warning.is-error { color: var(--erp-color-danger); background: var(--erp-color-danger-soft); }
-.source-empty-card { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 9px; color: var(--erp-color-text-secondary); text-align: center; }
-.source-empty-card strong { color: var(--erp-color-text-primary); font-size: 14px; }
-.source-empty-card span { font-size: 12px; }
-.source-empty-card p { margin: 0; color: var(--erp-color-danger); font-size: 12px; }
-.preview-table { position: absolute; left: 19px; right: 19px; top: 313px; }
-.preview-table__heading { height: 42px; display: flex; align-items: center; justify-content: space-between; }
-.preview-table__heading strong { font-size: 14px; }
-.preview-table__heading span { color: var(--erp-color-text-secondary); font-size: 12px; }
-.preview-table :deep(.el-table) { border-radius: 8px; --el-table-header-bg-color: var(--erp-table-header-background); --el-table-row-hover-bg-color: var(--erp-table-hover); }
-.preview-table :deep(.el-table th.el-table__cell) { color: var(--erp-table-header-text); font-size: 12px; font-weight: 600; }
-.preview-table :deep(.el-table td.el-table__cell) { color: var(--erp-table-text); font-size: 12px; }
+.alternative-source-card { position: absolute; left: 19px; right: 19px; top: 175px; height: 122px; }
+.alternative-source-card { position: relative; height: 122px; padding: 13px 15px; box-sizing: border-box; border: 1px solid var(--erp-color-border); border-radius: 8px; background: var(--erp-color-subtle); text-align: left; }
+.alternative-source-card > span { display: block; color: var(--erp-color-text-secondary); font-size: 12px; }
 .alternative-source-card { display: flex; align-items: center; gap: 16px; }
 .alternative-source-card .el-select { width: 560px; }
 .alternative-source-card p { margin: 0; color: var(--erp-color-warning); font-size: 12px; }
@@ -706,11 +566,8 @@ onBeforeUnmount(() => {
 .maintenance-note { height: 24px; display: flex; align-items: center; margin-top: 14px; padding: 0 12px; border-radius: 5px; color: var(--erp-color-brand); background: var(--erp-color-selected); font-size: 11px; }
 .result-card { height: 262px; }
 .result-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 17px; }
-.result-fields label > span, .result-preview > span { display: block; margin-bottom: 8px; color: var(--erp-color-text-secondary); font-size: 11px; }
+.result-fields label > span { display: block; margin-bottom: 8px; color: var(--erp-color-text-secondary); font-size: 11px; }
 .result-fields label > strong { height: 42px; display: flex; align-items: center; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--erp-color-border); border-radius: 6px; background: var(--erp-color-subtle); font-size: 13px; font-weight: 500; }
-.result-preview { height: 48px; margin-top: 9px; padding: 5px 12px; box-sizing: border-box; border: 1px solid var(--erp-color-border); border-radius: 6px; background: var(--erp-color-subtle); }
-.result-preview > span { display: block; margin-bottom: 2px; color: var(--erp-color-text-secondary); font-size: 11px; }
-.result-preview > strong { display: block; overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .result-actions { position: absolute; right: 19px; bottom: 15px; display: flex; gap: 8px; }
 .result-actions .el-button:last-child { width: 168px; }
 :deep(.el-input__wrapper), :deep(.el-select__wrapper), :deep(.el-button) { min-height: 32px; }
@@ -747,7 +604,7 @@ onBeforeUnmount(() => {
 .content-card, .source-aside { @include detail.surface; height: auto; min-height: 0; overflow: visible; }
 .content-card { padding: 18px 20px 20px; }
 .content-card h2, .source-aside h2 { margin: 0; font-family: "Noto Serif SC", "Songti SC", serif; font-size: 21px; line-height: 32px; }
-.section-note, .source-section > p, .source-aside > p { margin: 0; color: var(--erp-color-text-secondary); font-size: 13px; line-height: 22px; }
+.section-note, .source-aside > p { margin: 0; color: var(--erp-color-text-secondary); font-size: 13px; line-height: 22px; }
 .task-selection { position: relative; }
 .task-search { width: 620px; margin-top: 20px; }
 .task-table { margin-top: 12px; --el-table-header-bg-color: var(--erp-table-header-background); --el-table-row-hover-bg-color: var(--erp-table-hover); --el-table-border-color: var(--erp-table-border); }
@@ -776,23 +633,6 @@ onBeforeUnmount(() => {
 .method-card small { color: var(--erp-color-text-secondary); font-size: 12px; line-height: 19px; }
 .source-section { margin-top: 18px; }
 .source-section h3 { margin: 0; font-size: 18px; line-height: 28px; font-weight: 500; }
-.source-upload { position: static; width: 100%; height: auto; display: block; margin-top: 10px; }
-.source-upload :deep(.el-upload), .source-upload :deep(.el-upload-dragger) { width: 100%; height: auto; padding: 0; border: 0; background: transparent; }
-.file-row { min-height: 64px; display: grid; grid-template-columns: 34px minmax(160px, 1fr) auto auto auto; align-items: center; gap: 14px; padding: 9px 14px; @include detail.inset; text-align: left; }
-.file-row .file-icon { width: 28px; height: 34px; display: grid; place-items: center; border: 1px solid var(--erp-color-success); border-radius: 2px; color: var(--erp-color-success); }
-.file-row > div { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-.file-row strong { overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.file-row small { color: var(--erp-color-text-secondary); font-size: 12px; }
-.upload-empty { height: 78px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 6px; border: 1px dashed var(--erp-color-border-strong); border-radius: 4px; }
-.upload-empty strong { font-size: 14px; }
-.upload-empty small { color: var(--erp-color-text-secondary); font-size: 12px; }
-.error-text { margin: 8px 0 0; color: var(--erp-color-danger); font-size: 12px; }
-.preview-table { position: static; margin-top: 10px; }
-.preview-heading { height: 32px; display: flex; align-items: center; justify-content: space-between; }
-.preview-heading strong { font-size: 13px; font-weight: 500; }
-.preview-heading span { color: var(--erp-color-text-secondary); font-size: 12px; }
-.preview-table :deep(.el-table) { --el-table-header-bg-color: var(--erp-table-header-background); --el-table-border-color: var(--erp-table-border); }
-.preview-table :deep(th.el-table__cell), .preview-table :deep(td.el-table__cell) { height: 36px; padding: 0; font-size: 12px; }
 .alternative-source, .blank-source { @include detail.inset; margin-top: 10px; padding: 18px; }
 .alternative-source { display: flex; align-items: center; gap: 14px; }
 .alternative-source .el-select { width: 520px; }

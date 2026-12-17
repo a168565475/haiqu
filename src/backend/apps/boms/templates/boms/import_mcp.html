@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BOM 导入 · HiTree ERP</title>
+<style nonce="{{ nonce }}">
+*{box-sizing:border-box}body{margin:0;background:#ecf2f8;color:#142b40;font:15px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:584px;margin:clamp(18px,7vh,74px) auto;padding:0 16px 36px}header{display:flex;gap:12px;align-items:center;margin-bottom:18px;color:#476384}
+strong{font:700 23px Arial,sans-serif;color:#20394f;letter-spacing:-.7px}header span{border-left:1px solid #b5c7d8;padding-left:12px}
+section{background:white;padding:clamp(18px,4vw,28px);border-radius:13px;border:1px solid #dce6f0;box-shadow:0 6px 20px #20394f08;margin-bottom:16px}
+h1,h2{font-size:20px;line-height:1.35;margin:0 0 9px}h2{font-size:18px}p{margin:8px 0 12px;color:#46607a;font-size:14px}
+button,a{display:inline-block;padding:9px 16px;color:white;font:inherit;font-size:14px;border:1px solid #386891;border-radius:6px;background:#386891;text-decoration:none;cursor:pointer}
+button:hover,a:hover{background:#2a5376}.secondary{background:white;color:#315f85;border-color:#c3d3e0}.secondary:hover{background:#f2f7fb}
+select,input{width:100%;min-width:0;display:block;font:inherit;padding:9px 12px;border-radius:6px;border:1px solid #bbcddd;background:white;color:#1b3851;margin:6px 0 12px}
+input[readonly]{background:#f6f9fc;font:14px/1.5 monospace}label{font-size:14px}
+.notice,.warning{padding:12px 15px;border-radius:7px;color:#226449;background:#e0f3eb;margin-bottom:14px;font-size:14px}
+.warning{color:#8b4215;background:#fff1db}.buttons{display:flex;gap:9px;flex-wrap:wrap}#feedback:empty{display:none}#feedback{color:#226449}
+.endpoint{display:flex;align-items:center;justify-content:space-between;gap:8px}.endpoint button{padding:4px 10px}
+#url{display:block;width:100%;margin:6px 0 12px;padding:9px 12px;border:1px solid #bbcddd;border-radius:6px;background:#f6f9fc;overflow-wrap:anywhere;font:14px/1.5 monospace;color:#1b3851}
+</style>
+</head>
+<body><main>
+<header><strong>HiTree</strong><span>ERP　/　BOM 导入</span></header>
+{% if error %}<div class="warning" role="alert">{{ error }}</div>{% endif %}
+{% if anonymous %}<a href="/login" target="_blank" rel="noopener noreferrer">登录 ERP</a> <a class="secondary" href="">我已登录，刷新页面</a>{% endif %}
+{% if employee %}
+{% if message %}<div class="notice" role="status">{{ message }}</div>{% endif %}
+<section>
+<h1>连接 BOM 导入工具</h1>
+<p>{{ employee.display_name }} · {% if active %}已生成个人令牌{% else %}尚未启用{% endif %}。仅供本人在 WorkBuddy 或 Codex 使用。</p>
+<div class="endpoint"><label for="url">MCP 服务地址</label><button type="button" class="secondary" data-copy="url">复制地址</button></div>
+<output id="url">{{ url }}</output>
+{% if secret %}
+<div class="warning">令牌只在本次显示。请直接填入个人客户端，勿发到聊天或共享文档。</div>
+<label for="secret">个人令牌</label>
+<input readonly type="password" autocomplete="off" id="secret" value="{{ secret }}">
+<div class="buttons"><button type="button" data-copy="secret">复制令牌</button><button id="reveal" type="button" class="secondary">显示</button><a class="secondary" href="">完成并隐藏</a></div>
+{% else %}
+<form method="post">{% csrf_token %}
+<input type="hidden" name="revision" value="{{ revision }}">
+{% if allowed and roles %}
+<label for="role">当前任职</label>
+<select name="role" id="role">{% for r in roles %}<option value="{{ r.pk }}">{{ r.display_name }}</option>{% endfor %}</select>
+{% if active %}<p>重新生成或撤销后，原令牌会立即失效，已连接的客户端需要更新。</p>{% endif %}
+{% elif allowed %}<p>未找到有效任职，请联系管理员。</p>{% endif %}
+<div class="buttons">{% if allowed and roles %}<button name="action" value="issue">{% if active %}重新生成令牌{% else %}生成个人令牌{% endif %}</button>{% endif %}
+{% if active %}<button class="secondary" name="action" value="revoke">撤销令牌</button>{% endif %}</div></form>
+{% endif %}<p>工具可以保存待确认的 BOM 草稿。产品核对、确认 BOM 和建立品名均由员工在 ERP 处理。</p>
+</section>
+{% if allowed %}
+<section>
+<h2>读取本机 Excel</h2>
+{% if book %}
+<div class="notice">{{ book.name }} · {{ book.sheets|length }} 张工作表</div>
+<label for="handle">工作簿编号，仅本人可用，1 小时内有效</label><input id="handle" readonly value="{{ book.workbook_id }}">
+<div class="buttons"><button type="button" data-copy="handle">复制工作簿编号</button><a class="secondary" href="">换一份表</a></div>
+<p>将编号和生产任务单号交给导入助手。{% for limitation in book.limitations %}{{ limitation }}{% endfor %}</p>
+{% else %}
+<p>客户端无法直接发送附件时，在这里选表，复制工作簿编号给导入助手。XLSX 最大 {{ upload_limits.xlsx }} MiB，XLS 最大 {{ upload_limits.xls }} MiB。</p>
+<form enctype="multipart/form-data" method="post">{% csrf_token %}
+<input aria-label="Excel 工作簿" type="file" name="workbook" accept=".xlsx,.xls" required>
+<button class="secondary" name="action" value="upload">获取工作簿编号</button></form>
+{% endif %}
+</section>
+{% endif %}
+<p id="feedback" role="status"></p>
+{% endif %}
+</main>
+<script nonce="{{ nonce }}">
+document.querySelectorAll('[data-copy]').forEach(button => button.onclick = async () => {
+  const field = document.getElementById(button.dataset.copy)
+  try {
+    await navigator.clipboard.writeText(field.value)
+    button.textContent = '已复制'
+  } catch {
+    if (field.select) {
+      field.focus()
+      field.select()
+    } else {
+      const range = document.createRange()
+      range.selectNodeContents(field)
+      window.getSelection().removeAllRanges()
+      window.getSelection().addRange(range)
+    }
+    document.getElementById('feedback').textContent = '请使用系统复制快捷键复制已选内容。'
+  }
+})
+const reveal = document.getElementById('reveal')
+if (reveal) reveal.onclick = () => {
+  const input = document.getElementById('secret')
+  input.type = input.type === 'password' ? 'text' : 'password'
+  reveal.textContent = input.type === 'password' ? '显示' : '隐藏'
+}
+</script>
+</body></html>

@@ -31,6 +31,8 @@ LIMITS = {
     "text_characters": 20000,
     "manifest_bytes": 2 * MIB,
 }
+# 仅员工 BOM 上传入口接受带大幅产品图的 XLSX。包展开量和总像素预算保持不变。
+BOM_XLSX_LIMITS = {**LIMITS, "file_bytes": 64 * MIB, "image_bytes": 24 * MIB, "image_pixels": 25_000_000}
 NS = {
     "s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
@@ -145,14 +147,14 @@ def read_relationships(documents, members):
     return relationships
 
 
-def read_images(members):
+def read_images(members, *, limits=LIMITS):
     media = [(part, data) for part, data in sorted(members.items()) if part.startswith("xl/media/")]
-    if len(media) > LIMITS["images"]:
+    if len(media) > limits["images"]:
         raise ManifestError("IMAGE_COUNT_LIMIT")
     results = []
     total_pixels = 0
     for index, (part, data) in enumerate(media, 1):
-        if len(data) > LIMITS["image_bytes"]:
+        if len(data) > limits["image_bytes"]:
             raise ManifestError("IMAGE_BYTE_LIMIT")
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -164,7 +166,7 @@ def read_images(members):
                     raise ManifestError("IMAGE_EXTENSION_MISMATCH")
                 pixels = image.width * image.height
                 total_pixels += pixels
-                if pixels > LIMITS["image_pixels"] or total_pixels > LIMITS["total_pixels"]:
+                if pixels > limits["image_pixels"] or total_pixels > limits["total_pixels"]:
                     raise ManifestError("IMAGE_PIXEL_LIMIT")
                 if getattr(image, "n_frames", 1) != 1:
                     raise ManifestError("ANIMATED_IMAGE_UNSUPPORTED")
@@ -357,27 +359,40 @@ def failure_record(error):
             "reason": str(error) if isinstance(error, ManifestError) else "INPUT_REJECTED"}
 
 
-def build_manifest(path):
+def build_manifest(path, *, bom_upload=False):
     path = Path(path)
     if path.suffix.lower() != ".xlsx" or path.name.startswith("~$"):
         raise ManifestError("INPUT_XLSX_REQUIRED")
+    limits = BOM_XLSX_LIMITS if bom_upload else LIMITS
+    # 在同一个文件句柄上校验、取指纹和解包，避免解码图片时还在内存中保留整份原件。
+    digest = hashlib.sha256()
     with path.open("rb") as source:
-        data = source.read(LIMITS["file_bytes"] + 1)
-    if not data or len(data) > LIMITS["file_bytes"]:
-        raise ManifestError("INPUT_SIZE_LIMIT")
-    if not data.startswith(b"PK\x03\x04"):
-        raise ManifestError("INPUT_ZIP_SIGNATURE_INVALID")
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        entry_count = len(archive.infolist())
-        members = validate_package(archive)
+        size = source.seek(0, 2)
+        if not 0 < size <= limits["file_bytes"]:
+            raise ManifestError("INPUT_SIZE_LIMIT")
+        source.seek(0)
+        if source.read(4) != b"PK\x03\x04":
+            raise ManifestError("INPUT_ZIP_SIGNATURE_INVALID")
+        source.seek(0)
+        while chunk := source.read(MIB):
+            digest.update(chunk)
+        source.seek(0)
+        with zipfile.ZipFile(source) as archive:
+            entry_count = len(archive.infolist())
+            members = validate_package(archive)
     documents = {part: parse_xml(value) for part, value in members.items()
                  if part.endswith((".xml", ".rels", ".vml"))}
     relationships = read_relationships(documents, members)
-    images = read_images(members)
+    try:
+        images = read_images(members, limits=limits)
+    except (Image.DecompressionBombWarning, Image.DecompressionBombError) as exc:
+        raise ManifestError("IMAGE_PIXEL_LIMIT") from exc
+    except OSError as exc:
+        raise ManifestError("IMAGE_FORMAT_INVALID") from exc
     workbook = read_workbook(members, documents, relationships, images)
-    manifest = {"schema_version": "unit01-source-v1", "source_sha256": hashlib.sha256(data).hexdigest(),
-                "source_bytes": len(data), "zip_entries": entry_count,
-                "expanded_bytes": sum(map(len, members.values())), "limits": LIMITS,
+    manifest = {"schema_version": "unit01-source-v1", "source_sha256": digest.hexdigest(),
+                "source_bytes": size, "zip_entries": entry_count,
+                "expanded_bytes": sum(map(len, members.values())), "limits": limits,
                 "untrusted_source": True, "formulas_evaluated": False,
                 "scan_status": "NOT_PERFORMED_BY_THIS_SCRIPT", "images": images,
                 "external_relationships": [rel for mapped in relationships.values() for rel in mapped.values() if rel["external"]],

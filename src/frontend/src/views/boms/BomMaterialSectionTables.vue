@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, ref, toRefs, watch } from 'vue'
 import { fetchMaterialCatalog, materialCatalogError } from '@/api/materialCatalog'
 import { Delete, Edit, FullScreen } from '@element-plus/icons-vue'
 import BomLineImageSummary from '@/components/BomLineImageSummary.vue'
+import BomMaterialName from './BomMaterialName.vue'
 import BomPurchaseRequiredColumn from './BomPurchaseRequiredColumn.vue'
 import BomCuttingCatalogSelect from './BomCuttingCatalogSelect.vue'
 import { componentDemand, componentKey, componentMaterialValue, setComponentParent, setComponentUnit } from '@/utils/bomComposition'
@@ -42,6 +43,8 @@ const emit = defineEmits<{
 const props = withDefaults(defineProps<{
   activeSection: BomSectionInput
   selectedLine?: BomLineInput
+  pendingCatalogIds?: ReadonlySet<string>
+  aiCreatedByLine?: ReadonlyMap<string, string[]>
   isHardwareSection: boolean
   isPlasticSection: boolean
   isAuxiliarySection: boolean
@@ -96,6 +99,8 @@ const rowSelection = {
   onRowClick: (line: BomLineInput) => emit('select-line', line),
   rowClassName: ({ row }: { row: BomLineInput }) => row === props.selectedLine ? 'current-row' : '',
 }
+const hasAiOrigins = computed(() => Boolean(props.aiCreatedByLine?.size)
+  && props.activeSection.lines.some(line => line.id && props.aiCreatedByLine?.has(line.id)))
 const componentParts = computed(() => props.activeSection.lines.filter(line => line.component_kind === 'SEWN_PART'))
 const hasLegacyCutting = computed(() => props.activeSection.lines.some(line => !line.component_kind))
 function selectComponentSource(line: BomLineInput, key: string) {
@@ -180,7 +185,9 @@ const {
                  <template #header><ElTooltip :content="tableFullscreen ? '退出全屏' : '全屏'" placement="top"><ElButton class="table-fullscreen-button" size="small" circle plain :icon="FullScreen" :aria-label="tableFullscreen ? '退出全屏' : '全屏'" @click="toggleTableFullscreen" /></ElTooltip></template>
                  <template #default="scope"><div class="table-index-cell"><span class="table-row-number">{{ scope.$index + 1 }}</span><div v-if="canEdit" class="table-row-actions"><ElTooltip content="编辑当前行" placement="top"><ElButton class="row-action-button" size="small" circle link :icon="Edit" aria-label="编辑当前行" @click.stop="openLineDrawer(scope.$index)" /></ElTooltip><ElTooltip content="删除当前行" placement="top"><ElButton class="row-action-button row-delete-button" size="small" circle link type="danger" :icon="Delete" aria-label="删除当前行" @click.stop="removeLine(scope.$index)" /></ElTooltip></div></div></template>
                </ElTableColumn>
-               <ElTableColumn prop="part_name" label="部件名称" min-width="130" />
+               <ElTableColumn prop="part_name" label="部件名称" :min-width="hasAiOrigins ? 228 : 130">
+                 <template #default="{ row }"><BomMaterialName :name="row.part_name" :pending="pendingCatalogIds?.has(row.id)" :ai-created="aiCreatedByLine?.get(row.id)" /></template>
+               </ElTableColumn>
                <ElTableColumn prop="material" label="材质" width="90" />
                 <ElTableColumn label="喷塑颜色" min-width="120">
                   <template #default="scope">
@@ -222,7 +229,9 @@ const {
                   </div>
                 </template>
               </ElTableColumn>
-              <ElTableColumn label="品名" min-width="160" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.part_name || '—' }}</span></template></ElTableColumn>
+              <ElTableColumn label="品名" :min-width="hasAiOrigins ? 228 : 160" show-overflow-tooltip>
+                <template #default="{ row }"><span class="hardware-readonly-cell"><BomMaterialName :name="row.part_name || '—'" :pending="pendingCatalogIds?.has(row.id)" :ai-created="aiCreatedByLine?.get(row.id)" /></span></template>
+              </ElTableColumn>
               <ElTableColumn label="材质" width="100" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.material || '—' }}</span></template></ElTableColumn>
               <ElTableColumn label="颜色" min-width="130" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ formatHardwareColor(scope.row.hardware_color) }}</span></template></ElTableColumn>
               <ElTableColumn label="规格" min-width="140" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.specification || '—' }}</span></template></ElTableColumn>
@@ -267,7 +276,9 @@ const {
                   </div>
                 </template>
               </ElTableColumn>
-              <ElTableColumn label="品名" min-width="190" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.part_name || '—' }}</span></template></ElTableColumn>
+              <ElTableColumn label="品名" :min-width="hasAiOrigins ? 228 : 190" show-overflow-tooltip>
+                <template #default="{ row }"><span class="hardware-readonly-cell"><BomMaterialName :name="row.part_name || '—'" :pending="pendingCatalogIds?.has(row.id)" :ai-created="aiCreatedByLine?.get(row.id)" /></span></template>
+              </ElTableColumn>
               <ElTableColumn label="材质" width="120" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.material || '—' }}</span></template></ElTableColumn>
               <ElTableColumn label="颜色" min-width="140" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ formatHardwareColor(scope.row.plastic_color) }}</span></template></ElTableColumn>
               <ElTableColumn label="规格" min-width="150" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.specification || '—' }}</span></template></ElTableColumn>
@@ -296,7 +307,9 @@ const {
                   </div>
                 </template>
               </ElTableColumn>
-              <ElTableColumn label="品名" min-width="180" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.part_name || '—' }}</span></template></ElTableColumn>
+              <ElTableColumn label="品名" :min-width="hasAiOrigins ? 228 : 180" show-overflow-tooltip>
+                <template #default="{ row }"><span class="hardware-readonly-cell"><BomMaterialName :name="row.part_name || '—'" :pending="pendingCatalogIds?.has(row.id)" :ai-created="aiCreatedByLine?.get(row.id)" /></span></template>
+              </ElTableColumn>
               <ElTableColumn label="*规格" min-width="150">
                 <template #default="scope">
                   <ElSelect v-if="auxiliaryLineHasActiveProduct(scope.row)" v-model="scope.row.source_accessory_specification_id" filterable :disabled="!canEdit" placeholder="选择规格" @change="setAuxiliarySpecification(scope.row, $event)"><ElOption v-for="item in auxiliarySpecificationOptions(scope.row)" :key="item.id" :label="item.label" :value="item.id" :disabled="item.disabled" /></ElSelect>
@@ -338,7 +351,15 @@ const {
               <ElTableColumn label="色号" min-width="120" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.fabric_color_code || '—' }}</span></template></ElTableColumn>
               <ElTableColumn label="门幅" min-width="120"><template #default="scope"><ElSelect v-model="scope.row.source_fabric_width_id" filterable clearable :value-on-clear="null" :disabled="!canEdit || !!scope.row.material_catalog_id" :placeholder="scope.row.fabric_width || '选择门幅'" @change="setFabricWidth(scope.row, $event)"><ElOption v-for="item in fabricWidthOptions(scope.row)" :key="item.id" :label="item.label" :value="item.id" :disabled="item.disabled" /></ElSelect></template></ElTableColumn>
               <ElTableColumn label="单耗" width="120"><template #default="scope"><ElInput v-model="scope.row.unit_consumption" inputmode="decimal" :disabled="!canEdit" placeholder="填写" aria-label="单耗" /></template></ElTableColumn>
-              <ElTableColumn label="裁片" min-width="150"><template #default="scope"><ElInput v-model="scope.row.part_name" :disabled="!canEdit || !!scope.row.material_catalog_id" maxlength="300" placeholder="填写裁片" /></template></ElTableColumn>
+              <ElTableColumn label="裁片" :min-width="hasAiOrigins ? 228 : 150">
+                <template #default="{ row }">
+                  <ElInput v-model="row.part_name" :disabled="!canEdit || !!row.material_catalog_id" maxlength="300" placeholder="填写裁片">
+                    <template v-if="pendingCatalogIds?.has(row.id) || aiCreatedByLine?.has(row.id)" #suffix>
+                      <BomMaterialName :pending="pendingCatalogIds?.has(row.id)" :ai-created="aiCreatedByLine?.get(row.id)" />
+                    </template>
+                  </ElInput>
+                </template>
+              </ElTableColumn>
               <ElTableColumn label="单位" width="70"><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.unit || '米' }}</span></template></ElTableColumn>
               <ElTableColumn label="备注" min-width="170"><template #default="scope"><ElInput v-model="scope.row.notes" :disabled="!canEdit" maxlength="500" placeholder="填写" /></template></ElTableColumn>
               <ElTableColumn label="图片" width="210"><template #default="scope"><BomLineImageSummary :line="scope.row" :editable="canEdit" @open="openLineImageManager(scope.$index)" /></template></ElTableColumn>
@@ -350,7 +371,9 @@ const {
                 <template #header><ElTooltip :content="tableFullscreen ? '退出全屏' : '全屏'" placement="top"><ElButton class="table-fullscreen-button" size="small" circle plain :icon="FullScreen" :aria-label="tableFullscreen ? '退出全屏' : '全屏'" @click="toggleTableFullscreen" /></ElTooltip></template>
                 <template #default="scope"><div class="table-index-cell"><span class="table-row-number">{{ scope.$index + 1 }}</span><div v-if="canEdit" class="table-row-actions"><ElTooltip content="编辑当前行" placement="top"><ElButton class="row-action-button" size="small" circle link :icon="Edit" aria-label="编辑当前行" @click.stop="openLineDrawer(scope.$index)" /></ElTooltip><ElTooltip content="删除当前行" placement="top"><ElButton class="row-action-button row-delete-button" size="small" circle link type="danger" :icon="Delete" aria-label="删除当前行" @click="removeLine(scope.$index)" /></ElTooltip></div></div></template>
               </ElTableColumn>
-              <ElTableColumn label="品名" min-width="165" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.part_name || '—' }}</span></template></ElTableColumn>
+              <ElTableColumn label="品名" :min-width="hasAiOrigins ? 228 : 165" show-overflow-tooltip>
+                <template #default="{ row }"><span class="hardware-readonly-cell"><BomMaterialName :name="row.part_name || '—'" :pending="pendingCatalogIds?.has(row.id)" :ai-created="aiCreatedByLine?.get(row.id)" /></span></template>
+              </ElTableColumn>
               <ElTableColumn label="材质" width="105" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.material || '—' }}</span></template></ElTableColumn>
               <ElTableColumn label="颜色" min-width="130" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ formatHardwareColor(scope.row.packaging_color) }}</span></template></ElTableColumn>
               <ElTableColumn label="规格" min-width="155" show-overflow-tooltip><template #default="scope"><span class="hardware-readonly-cell">{{ scope.row.specification || '—' }}</span></template></ElTableColumn>
@@ -367,7 +390,7 @@ const {
                 <template #default="scope"><div class="table-index-cell"><span class="table-row-number">{{ scope.$index + 1 }}</span><div v-if="canEdit" class="table-row-actions"><ElTooltip content="编辑当前行" placement="top"><ElButton class="row-action-button" size="small" circle link :icon="Edit" aria-label="编辑当前行" @click.stop="openLineDrawer(scope.$index)" /></ElTooltip><ElTooltip content="删除当前行" placement="top"><ElButton class="row-action-button row-delete-button" size="small" circle link type="danger" :icon="Delete" aria-label="删除当前行" @click="removeLine(scope.$index)" /></ElTooltip></div></div></template>
               </ElTableColumn>
               <ElTableColumn label="类型" width="110"><template #default="{ row }"><ElSelect :model-value="row.component_kind || ''" :disabled="!canEdit" placeholder="待设置" aria-label="类型" @change="changeComponentType?.(row, $event)"><ElOption label="部位" value="SEWN_PART" /><ElOption label="裁片" value="CUT_PIECE" /></ElSelect></template></ElTableColumn>
-              <ElTableColumn label="品名" min-width="160"><template #default="{ row }"><BomCuttingCatalogSelect v-if="row.component_kind" :line="row" @focusin="emit('select-line', row)" :refresh-key="catalogRefreshKey" :disabled="!canEdit" :can-add-catalog-name="canAddCatalogName" :can-edit-catalog-attributes="canEditCatalogAttributes" @catalog-attribute-added="(id, previousVersion, version) => emit('catalog-attribute-added', id, previousVersion, version)" lazy /><template v-else-if="cuttingQuantities(row).mode !== 'legacy' && cuttingQuantities(row).error"><ElTooltip placement="top-start" effect="light" popper-class="cutting-name-error-tooltip" :show-after="100" :teleported="true"><template #content><span role="alert">{{ cuttingQuantities(row).error }}</span></template><span class="hardware-readonly-cell cutting-name-tooltip-anchor has-error" tabindex="0">{{ row.part_name || '—' }}</span></ElTooltip></template><span v-else class="hardware-readonly-cell">{{ row.part_name || '—' }}</span></template></ElTableColumn>
+              <ElTableColumn label="品名" :min-width="hasAiOrigins ? 228 : 160"><template #default="{ row }"><div :class="{ 'cutting-with-ai': aiCreatedByLine?.has(row.id) }"><BomCuttingCatalogSelect v-if="row.component_kind" :line="row" @focusin="emit('select-line', row)" :refresh-key="catalogRefreshKey" :disabled="!canEdit" :can-add-catalog-name="canAddCatalogName" :can-edit-catalog-attributes="canEditCatalogAttributes" @catalog-attribute-added="(id, previousVersion, version) => emit('catalog-attribute-added', id, previousVersion, version)" lazy /><template v-else-if="cuttingQuantities(row).mode !== 'legacy' && cuttingQuantities(row).error"><ElTooltip placement="top-start" effect="light" popper-class="cutting-name-error-tooltip" :show-after="100" :teleported="true"><template #content><span role="alert">{{ cuttingQuantities(row).error }}</span></template><span class="hardware-readonly-cell cutting-name-tooltip-anchor has-error" tabindex="0">{{ row.part_name || '—' }}</span></ElTooltip></template><span v-else class="hardware-readonly-cell">{{ row.part_name || '—' }}</span><BomMaterialName v-if="aiCreatedByLine?.has(row.id)" :ai-created="aiCreatedByLine?.get(row.id)" /></div></template></ElTableColumn>
               <ElTableColumn label="所属部位" min-width="150"><template #default="{ row }"><ElSelect v-if="row.component_kind === 'CUT_PIECE'" :model-value="row.parent_part_id || row.parent_part_client_key || ''" :disabled="!canEdit" placeholder="选择部位" aria-label="所属部位" @change="setComponentParent(row, $event, activeSection.lines)"><ElOption v-for="part in componentParts" :key="componentKey(part)" :value="componentKey(part)" :label="part.part_name || '未选择品名的部位'" /></ElSelect><span v-else>—</span></template></ElTableColumn>
               <ElTableColumn label="原料资料" min-width="260"><template #default="{ row }"><div class="component-source-cell" :title="row.component_kind ? componentSourceDetails(row) : undefined"><ElSelect class="bom-fabric-source-select" v-if="row.component_kind" :model-value="row.fabric_source_line_id || row.fabric_source_client_key || ''" :disabled="!canEdit" filterable :clearable="row.component_kind === 'SEWN_PART'" value-on-clear="" :placeholder="row.component_kind === 'SEWN_PART' ? '选择归属面布' : '选择本 BOM 的面料'" :aria-label="row.component_kind === 'SEWN_PART' ? '归属面布' : '来源原料'" @change="selectComponentSource(row, $event)"><template #label="{ value, label }">{{ selectedSourceLabel(componentSources, value, label) }}</template><ElOption v-for="source in sourceOptions ?? componentSources" :key="componentKey(source)" :value="componentKey(source)" :label="fabricSourceLabel(source)" /></ElSelect><ElTooltip v-else :content="componentSourceDetails(row)" placement="top" effect="light"><span class="component-source-summary" tabindex="0">{{ componentMaterialValue(row, componentSources, 'material') }} / {{ componentMaterialValue(row, componentSources, 'color') }} / 门幅 {{ componentMaterialValue(row, componentSources, 'width') }}</span></ElTooltip></div></template></ElTableColumn>
               <ElTableColumn label="尺寸 / 规格" min-width="160"><template #default="{ row }"><ElInput v-model="row.specification" :disabled="!canEdit" maxlength="500" :placeholder="row.component_kind === 'SEWN_PART' ? '填写部位规格' : '必填，不能填 /'" :aria-label="row.component_kind === 'SEWN_PART' ? '部位规格' : row.component_kind ? '裁片尺寸或规格' : '裁剪规格'" :aria-required="row.component_kind !== 'SEWN_PART'" /></template></ElTableColumn>
@@ -404,7 +427,9 @@ const {
                 </template>
               </ElTableColumn>
               <ElTableColumn label="材质" width="112"><template #default="scope"><ElInput v-model="scope.row.material" :disabled="!canEdit" /></template></ElTableColumn>
-              <ElTableColumn label="配件 / 裁片名称" min-width="170"><template #default="scope"><ElInput v-model="scope.row.part_name" :disabled="!canEdit || !!scope.row.material_catalog_id" /></template></ElTableColumn>
+              <ElTableColumn label="配件 / 裁片名称" :min-width="hasAiOrigins ? 228 : 170"><template #default="scope"><ElInput v-model="scope.row.part_name" :disabled="!canEdit || !!scope.row.material_catalog_id">
+                <template v-if="aiCreatedByLine?.has(scope.row.id)" #suffix><BomMaterialName :ai-created="aiCreatedByLine?.get(scope.row.id)" /></template>
+              </ElInput></template></ElTableColumn>
               <ElTableColumn v-if="activeSection.section_type !== 'FABRIC'" label="规格 / 厚度" min-width="145"><template #default="scope"><ElInput v-model="scope.row.specification" :disabled="!canEdit" /></template></ElTableColumn>
               <ElTableColumn v-if="activeSection.section_type === 'FABRIC'" label="原材料" min-width="160"><template #default="scope"><ElInput v-model="scope.row.raw_material" :disabled="!canEdit" /></template></ElTableColumn>
               <ElTableColumn v-if="activeSection.section_type === 'FABRIC'" label="裁片量" width="100"><template #default="scope"><ElInput v-model="scope.row.cut_piece_quantity" :disabled="!canEdit" /></template></ElTableColumn>
@@ -427,6 +452,7 @@ const {
 
 
 <style scoped lang="scss">
+.cutting-with-ai { display: grid; align-items: center; gap: 4px; grid-template-columns: minmax(0, 1fr) auto; }
 .table-index-cell { position: relative; display: flex; min-height: 32px; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
 .component-source-cell { min-width: 0; }
 .component-source-summary { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--erp-color-text-secondary); font-size: 12px; line-height: 20px; }

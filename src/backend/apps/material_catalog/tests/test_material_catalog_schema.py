@@ -77,13 +77,18 @@ class MaterialCatalogSchemaTests(SimpleTestCase):
             with self.subTest(suffix=suffix):
                 operation = self.schema["paths"][f"{ROOT}{{id}}/{suffix}"]["patch"]
                 body = self.resolve(operation["requestBody"]["content"]["application/json"]["schema"])
-                self.assertEqual(set(body["properties"]), {field} if field == "value" else {"unit_id", "unit_name"})
-                if field == "value":
-                    self.assertEqual(body["required"], [field])
-                else:
-                    self.assertEqual(body["oneOf"], [{"required": ["unit_id"]}, {"required": ["unit_name"]}])
                 self.assertFalse(body["additionalProperties"])
                 if field == "value":
-                    self.assertEqual(body["properties"][field]["maxLength"], 300)
+                    # 原料普通颜色可带色卡身份，仍只要求 value，不允许改分区或父选项。
+                    self.assertEqual(body["required"], ["value"])
+                    self.assertEqual(body["properties"], {
+                        "value": {"type": "string", "minLength": 1, "maxLength": 300},
+                        "product_color_id": {"type": "string", "format": "uuid", "nullable": True},
+                        "color_card": {"type": "string", "maxLength": 100},
+                        "color_code": {"type": "string", "maxLength": 100},
+                        "color_name": {"type": "string", "minLength": 1, "maxLength": 200},
+                    })
                 else:
+                    self.assertEqual(set(body["properties"]), {"unit_id", "unit_name"})
+                    self.assertEqual(body["oneOf"], [{"required": ["unit_id"]}, {"required": ["unit_name"]}])
                     self.assertEqual(body["properties"][field]["format"], "uuid")

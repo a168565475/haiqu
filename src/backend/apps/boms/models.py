@@ -28,6 +28,71 @@ class BomSectionType(models.TextChoices):
     FABRIC = "FABRIC", "面辅料"
 
 
+class BomImportPolicy(TimeStampedModel):
+    """全站共用一份试点策略。未设置和空名单均不允许导入。"""
+    singleton = models.BooleanField(default=True, unique=True, editable=False)
+    allowed_employees = models.ManyToManyField("organizations.Employee", blank=True, related_name="+")
+    # 仅暂停人工确认导入单。导入令牌始终不能确认。
+    draft_only = models.BooleanField(default=False)
+    ai_create_enabled = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "bom_import_policy"
+        verbose_name = verbose_name_plural = "BOM 导入设置"
+        default_permissions = ()
+        constraints = [
+            models.CheckConstraint(condition=Q(singleton=True), name="bom_import_policy_singleton"),
+        ]
+
+    @property
+    def revision(self):
+        if self._state.adding:
+            return "new"
+        from apps.core.api.concurrency import etag_for_instance
+        return etag_for_instance(self)
+
+
+class BomImportDraftReceipt(TimeStampedModel):
+    """一笔计划可生成多份 BOM。回执和草稿同时提交，不保存原表或原始幂等键。"""
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    key_digest = models.CharField(max_length=64)
+    request_digest = models.CharField(max_length=64)
+    result = models.JSONField(default=dict)
+    readback_basis = models.JSONField(default=dict)
+
+    class Meta:
+        db_table = "bom_import_draft_receipt"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["employee", "key_digest"], name="bom_import_employee_key_unique"),
+        ]
+
+
+class BomAttributeAlias(TimeStampedModel):
+    """经办人按品名确认的属性写法。未确认的提议不参与选档。"""
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.SET_NULL, null=True, related_name="+")
+    task_id = models.UUIDField()
+    task_number = models.CharField(max_length=50)
+    workbook_sha256 = models.CharField(max_length=64)
+    sheet = models.CharField(max_length=200)
+    cell = models.CharField(max_length=12)
+    source = models.CharField(max_length=300)
+    source_key = models.CharField(max_length=300, db_index=True)
+    meaning = models.CharField(max_length=300)
+    option = models.ForeignKey("material_catalog.MaterialAttributeValue", on_delete=models.SET_NULL,
+                               null=True, related_name="+")
+    catalog_name = models.CharField(max_length=200)
+    category_key = models.CharField(max_length=30)
+    field_key = models.CharField(max_length=40)
+    value = models.CharField(max_length=300)
+    request_digest = models.CharField(max_length=64, unique=True)
+    confirmed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "bom_attribute_alias"
+        default_permissions = ()
+
+
 class Bom(ArchivableModel):
     @cached_property
     def batch_comparison(self):

@@ -55,6 +55,8 @@ class JobTools:
             raise ValueError("该导入步骤未开放此操作。")
         book = args.get("workbook_id")
         task = args.get("production_task_id")
+        if name == "get_task_context" and book is not None and book not in self.workbooks.values():
+            raise ValueError("只能核对本次企微附件。")
         if name in ("read_workbook", "submit_extraction") and (
                 book not in self.workbooks.values() or "filename" in args or "content_base64" in args):
             raise ValueError("只能读取本次企微附件。")
@@ -86,21 +88,35 @@ class JobTools:
         entry = self.submitted.get(extraction)
         if not entry or self.workbooks.get(source) != entry[0]:
             raise Reread("请按本次读表、提交抽取返回的编号核对任务，不能借用其他表或历史计划。")
-        offset, lines, purchases = 0, [], []
+        offset, lines, purchases, common = 0, [], [], []
         while True:
             page = self.client.call("build_import_plan", {"extraction_id": extraction, "offset": offset, "limit": 100})
             if offset == 0:
                 plan = page
-            if page["sha256"] != entry[2] or page["version"] != plan["version"]:
+            if (page["sha256"] != entry[2] or page["version"] != plan["version"]
+                    or page["plan_id"] != plan["plan_id"]):
                 raise Reread("翻页期间计划或附件已变化。")
             lines.extend(page["lines"]["items"])
             purchases.extend(page["purchases"]["items"])
-            if page["lines"]["next_offset"] is None and page["purchases"]["next_offset"] is None:
+            colors = page.get("color_plan", {})
+            shared = colors.get("common_purchases", {})
+            common.extend(shared.get("items", []))
+            if (page["lines"]["next_offset"] is None and page["purchases"]["next_offset"] is None
+                    and shared.get("next_offset") is None):
                 break
             offset += 100
         if len(lines) != plan["lines"]["total"] or len(purchases) != plan["purchases"]["total"]:
             raise Reread("制造行或采购汇总未读全。")
-        return plan, lines, purchases, self.tasks[entry[1]]
+        task = self.tasks[entry[1]]
+        if len(task["products"]) > 1 or colors.get("required"):
+            if (not colors.get("reply") or colors.get("next_offset") is not None
+                    or len(common) != shared.get("total")):
+                raise Reread("未取完分款方案和共用采购，请重新核对。")
+            live = {p["id"]: (p["variant"], p["quantity"]) for p in colors["products"]}
+            if live != {p["id"]: (p["variant"], p["quantity"]) for p in task["products"]}:
+                raise Reread("任务款色或件数已经变化，请重新核对。")
+            plan = {**plan, "color_reply": colors["reply"], "common": common}
+        return plan, lines, purchases, task
 
     def check(self, plan):
         offset = 0
@@ -142,11 +158,28 @@ def make_preview(tools, evidence, result, job_id):
                 f'{item["product_number"]} {item["product_name"]} {item["variant"]} × {item["quantity"]}{prior}'))
             lines_by_product[pk] = {(line["sheet"], line["source_row"]) for line in lines if line["product_id"] == pk}
             targets.append({"source": source, "product_line_id": pk})
+            if "color_reply" in plan:
+                for line in lines:
+                    if line["product_id"] == pk:
+                        messages.append(display_value(
+                            f'{line["sheet"]}!{line["cell"]} {line["name"]} {line["specification"]} '
+                            f'{line["supply"]} 单耗 {line["per_unit"] or "待核"} {line["unit"]} × {line["order_quantity"]} 件'))
+        if "color_reply" in plan:
+            for omitted in plan["color_plan"]["products"]:
+                if not omitted["included"]:
+                    messages.append(display_value(f'本次不建 {omitted["variant"]} × {omitted["quantity"]}'))
+            messages.append("共用料整批采购，只计一次。" if plan["common"] else "本次无共用采购。")
+            for row in plan["common"]:
+                messages.append(display_value(f'{row["sheet"]}!{row["cell"]} {row["name"]} '
+                                              f'{row["purchase_total"] or "待核"} {row["unit"]}'))
         check = tools.check(plan)
         messages.append(check["report"])
         if check["draft_blockers"]:
             blocked = True
-        tickets.append({"checked_id": check["checked_id"], "idempotency_key": f"wecom-{job_id}-{len(tickets)+1}"})
+        ticket = {"checked_id": check["checked_id"], "idempotency_key": f"wecom-{job_id}-{len(tickets)+1}"}
+        if "color_reply" in plan:
+            ticket["color_reply"] = plan["color_reply"]
+        tickets.append(ticket)
     if blocked:
         return None, "\n".join(messages + ["请核对上述问题，尚未保存草稿。"])
     rows = material_rows(evidence, {"targets": targets, "coverage_json": result["coverage_json"]})
@@ -155,6 +188,8 @@ def make_preview(tools, evidence, result, job_id):
             raise Reread("原表清单与逐款展开的用料行不一致，请重读原表。")
     # 只接受这个预览的本人私聊答复。新预览使用服务端签发的新编号。
     code = hashlib.sha256(json.dumps(tickets, sort_keys=True).encode()).hexdigest()[:8]
+    if any("color_reply" in ticket for ticket in tickets):
+        messages.append("回复下方指令将确认上述分款方案和共用采购量，并保存本次草稿。有疑问请直接说需要修改的行。")
     messages.append(f"尚未保存。核对后请回复「{job_id[:8]} 保存草稿 {code}」。")
     return {"tickets": tickets, "code": code}, "\n".join(messages)
 

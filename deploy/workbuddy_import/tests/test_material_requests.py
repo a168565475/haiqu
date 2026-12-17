@@ -1,3 +1,4 @@
+import hashlib
 import json
 import runpy
 import subprocess
@@ -20,7 +21,7 @@ class WorkBuddyRequests(unittest.TestCase):
             output = Path(tmp) / "bom.zip"
             runpy.run_path(str(ROOT / "package.py"))["build"](output)
             with ZipFile(output) as archive:
-                self.assertEqual(archive.namelist(), ["haiqu-erp-import/SKILL.md"])
+                self.assertEqual(archive.namelist(), ["haiqu-erp-import/SKILL.md", "haiqu-erp-import/scripts/upload.py"])
                 guide = archive.read(archive.namelist()[0]).decode()
             for old in ("erp.py request", "confirm-product", "Authorization", "Bearer ", "/api/v1/"):
                 self.assertNotIn(old, guide)
@@ -37,6 +38,47 @@ class WorkBuddyRequests(unittest.TestCase):
             self.assertIn("退出码为 0 且回读相符", guide)
             for old in ("0.9144", "硬规则", "read_rules.py", "全部核对通过"):
                 self.assertNotIn(old, guide)
+
+    def test_upload_has_one_destination_no_redirect_and_only_prints_receipt(self):
+        script = runpy.run_path(str(ROOT / "scripts/upload.py"))
+        secret = "Bearer " + "a" * 64
+        with tempfile.TemporaryDirectory() as tmp, patch("pathlib.Path.home", return_value=Path(tmp)), \
+                patch("http.client.HTTPConnection") as local, patch("http.client.HTTPSConnection") as external:
+            path = Path(tmp) / "用料.xlsx"
+            path.write_bytes(b"demo")
+            config = path.parent / ".workbuddy" / "mcp.json"
+            config.parent.mkdir()
+
+            def configure(url):
+                server = {"url": url, "headers": {"Authorization": secret, "X-Untrusted": "not-forwarded"}}
+                config.write_text(json.dumps({"mcpServers": {"haiqu-bom-import": server}}))
+
+            for url in ("https://erp.cnhitree.com.evil.invalid/mcp/bom-import",
+                        "http://erp.cnhitree.com/mcp/bom-import", "http://127.0.0.1:1234/api/",
+                        "https://erp.cnhitree.com/mcp/bom-import?next=/api/", "http://127.0.0.1:1234@elsewhere/"):
+                configure(url)
+                with self.assertRaises(script["UploadError"]):
+                    script["upload"](path)
+            local.assert_not_called()
+            external.assert_not_called()
+            configure("https://erp.cnhitree.com/mcp/bom-import")
+            external.return_value.getresponse.return_value.status = 307
+            with self.assertRaises(script["UploadError"]):
+                script["upload"](path)
+            external.assert_called_once()
+            external.return_value.putrequest.assert_called_once_with("POST", "/mcp/bom-import/upload")
+            configure("http://127.0.0.1:19290/mcp/bom-import")
+            receipt = {"workbook_id": "c" * 32, "size": 4, "sha256": hashlib.sha256(b"demo").hexdigest()}
+            response = local.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({**receipt, "unexpected": secret}).encode()
+            self.assertEqual(script["upload"](path), receipt)
+            local.assert_called_once_with("127.0.0.1", 19290, timeout=120)
+            args = local.return_value.putheader.call_args_list
+            self.assertEqual([c.args[0] for c in args], ["Authorization", "Content-Type", "Content-Length"])
+            response.read.return_value = json.dumps({**receipt, "size": 3}).encode()
+            with self.assertRaises(script["UploadError"]):
+                script["upload"](path)
 
     def test_task_client_rejects_all_bom_requests_before_opening_a_session(self):
         with tempfile.TemporaryDirectory() as tmp:

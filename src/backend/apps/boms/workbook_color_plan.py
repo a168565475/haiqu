@@ -71,18 +71,22 @@ def _choose(sheets, task_number, *, multiple_products=False):
     return same[0], same_tasks[0] if same_tasks else None
 
 
+def sheet_context(grid, name):
+    starts = _section_starts(grid)
+    head = {}
+    if not starts:
+        for row in [2, 6, *range(9, min(grid.max_row, 110) + 1)]:
+            head[row] = {chr(64 + col): value for col in range(1, min(11, grid.max_column) + 1)
+                         if (value := grid.value(row, col))}
+    return name, _metadata(grid, require_identity=False), starts, head
+
+
 def _visible_sheets(grid):
     for index, name in enumerate(grid.sheet_names):
         grid.select_sheet(index)
         if (grid.value_sheet.sheet_state != "visible" if isinstance(grid, _XlsxGrid) else grid.sheet.visibility):
             continue
-        starts = _section_starts(grid)
-        head = {}
-        if not starts:
-            for row in [2, 6, *range(9, min(grid.max_row, 110) + 1)]:
-                head[row] = {chr(64 + col): value for col in range(1, min(11, grid.max_column) + 1)
-                             if (value := grid.value(row, col))}
-        yield name, _metadata(grid, require_identity=False), starts, head
+        yield sheet_context(grid, name)
 
 
 def plan_for_page(plan, products, task_header, assignments=None):

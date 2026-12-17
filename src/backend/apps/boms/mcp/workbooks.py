@@ -206,7 +206,7 @@ def read_workbook(request, args):
         except (binascii.Error, ValueError) as exc:
             raise ValidationError("请提供有效的 Base64 工作簿内容。") from exc
         if len(data) > INLINE_BYTES:
-            raise ValidationError("超过 1 MiB 请在 ERP 导入页上传后用临时编号读取。")
+            raise ValidationError("超过 1 MiB 请用 WorkBuddy 专用上传脚本 scripts/upload.py 取得临时编号。")
         return load_book(request.employee, args["filename"], [data])
     handle = args["workbook_id"]
     book = retrieve(request.employee, "workbook", handle)

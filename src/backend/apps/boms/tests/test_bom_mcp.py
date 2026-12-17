@@ -154,7 +154,10 @@ class BomMcpTests(DraftFixtures, APITestCase):
         plan = self.tool("build_import_plan", {"extraction_id": key})
         checks = self.tool("check_import_plan", {"plan_id": plan["plan_id"]})
         self.assertIn(checks["exit_code"], [0, 1])
-        return {"checked_id": checks["checked_id"], "idempotency_key": str(uuid4())}
+        ticket = {"checked_id": checks["checked_id"], "idempotency_key": str(uuid4())}
+        if plan["color_plan"]["required"]:
+            ticket["color_reply"] = plan["color_plan"]["reply"]
+        return ticket
 
     def report(self, result, expected_code):
         pairs = [line.split("　", 1) for line in result["report"].splitlines()]
@@ -220,6 +223,80 @@ class BomMcpTests(DraftFixtures, APITestCase):
         line = plan["lines"]["items"][1]
         self.assertEqual((line["cut_cell"], line["cut_basis"], line["net_total"]), ("G12", "PER_PART", "40"))
 
+    def test_color_suggestion_reuses_visible_page_and_reports_unresolved_totals(self):
+        from .test_workbook_color_drafts import workbook_bytes
+
+        self.task.task_number = "HT29991"
+        self.task.save()
+        self.products.append(self.new_product(2, 10))
+        for product, color in zip(self.task.products.order_by("line_number"), ["红色", "蓝色"]):
+            product.color_name_snapshot = color
+            product.specification_snapshot = "60×80"
+            product.product_code_snapshot = "DEMO01"
+            product.save()
+
+        def suggestion(quantity):
+            source = self.tool("read_workbook", {"filename": "分色.xlsx", "content_base64":
+                               base64.b64encode(workbook_bytes(quantity=quantity)).decode()})
+            context = self.tool("get_task_context", {"task_number": self.task.task_number,
+                                                      "workbook_id": source["workbook_id"]})
+            return context["color_suggestion"]
+
+        guide = suggestion(20)
+        self.assertTrue(guide["required"])
+        self.assertEqual(guide["common_rows"], [10])
+        self.assertEqual([b["rows"] for b in guide["blocks"]], [[14], [18]])
+        self.assertEqual([b["product_id"] for b in guide["blocks"]], [p["id"] for p in self.products])
+        self.assertIn("核", suggestion(25)["review"])
+        self.assertFalse(Bom.objects.exists())
+
+    def test_color_reply_requires_contiguous_pages_current_version_and_same_extraction(self):
+        self.enable_auto()
+        self.products.append(self.new_product(2, 12))
+        args = {"extraction_id": self.submit(), "limit": 1}
+        skipped = self.tool("build_import_plan", {**args, "offset": 1})
+        self.assertIsNone(skipped["color_plan"]["reply"])
+        self.assertEqual(skipped["color_plan"]["next_offset"], 0)
+        first = self.tool("build_import_plan", args)
+        self.assertIsNone(first["color_plan"]["reply"])
+        checks = self.tool("check_import_plan", {"plan_id": first["plan_id"]})
+        self.assertIn("color_plan", checks["draft_blockers"])
+        last = self.tool("build_import_plan", {**args, "offset": 1})
+        self.assertEqual(first["plan_id"], last["plan_id"])
+        self.assertIsNotNone(last["color_plan"]["reply"])
+        ticket = self.checked(quantity={"per_unit": 3})
+        self.tool("save_bom_draft", {**ticket, "color_reply": last["color_plan"]["reply"]}, error=400)
+        self.task.products.filter(line_number=2).update(color_name_snapshot="换色")
+        self.tool("save_bom_draft", ticket, error=409)
+        self.assertFalse(Bom.objects.filter(production_task=self.task).exists())
+        self.assertFalse(BomImportDraftReceipt.objects.exists())
+
+    def test_selected_variant_cannot_silently_generate_empty_draft(self):
+        self.products.append(self.new_product(2, 8))
+        self.item.pop("scope")
+        key = self.submit(applies_to=[self.products[0]["id"]])
+        error = self.tool("build_import_plan", {"extraction_id": key}, error=400)
+        self.assertIn("没有分到用料", str(error))
+        self.assertFalse(Bom.objects.exists())
+
+    def test_common_purchases_sum_boxes_by_variant_and_keep_one_fabric_cell(self):
+        self.products.append(self.new_product(2, 8))
+        book = self.book("纸箱")
+        common = dict(sheet="用料", source_text="纸箱", cell="D8", unit="个", supply="自购", scope="ALL",
+                      quantity={"per_unit": "0.2"}, pending_new=True)
+        box = dict(common, category="包材类", name="纸箱", units_per_box=6)
+        fabric = dict(common, name="面料", category="面料类", cell="A1", source_text="合成测试", unit="米",
+                      quantity={"per_unit": 2, "purchase_total": 41}, purchase_cell="E8")
+        key = self.tool("submit_extraction", {**self.payload(box, fabric), "workbook_id": book["workbook_id"]})
+        plan = self.tool("build_import_plan", {"extraction_id": key["extraction_id"]})
+        summary = plan["color_plan"]["common_purchases"]["items"]
+        self.assertEqual([(v["cell"], v["purchase_total"]) for v in summary], [("E8", "41"), ("D8", "4")])
+        self.assertEqual(list(summary[1]["by_product"].values()), ["2", "2"])
+        carton = plan["lines"]["items"][0]
+        self.assertEqual((carton["net_total"], carton["display_usage"], carton["display_unit"]),
+                         (None, "2", "箱"))
+        self.assertEqual([v["cell"] for v in plan["lines"]["items"]], ["D8", "A1", "D8", "A1"])
+
     def test_report_preview_and_two_products_after_cache_expiry(self):
         self.enable_auto()
         self.products.append(self.new_product(2, 12))
@@ -236,7 +313,19 @@ class BomMcpTests(DraftFixtures, APITestCase):
         self.assertTrue(preview["已保存行数"].startswith("0 行"))
         self.assertFalse(Bom.objects.filter(production_task=self.task).exists())
         ticket = {"idempotency_key": str(uuid4())}
-        saved = self.tool("save_bom_draft", {**ticket, "checked_id": check["checked_id"]})
+        unchecked = {**ticket, "checked_id": check["checked_id"]}
+        self.tool("save_bom_draft", unchecked, error=400)
+        self.tool("save_bom_draft", {**unchecked, "color_reply": "确认"}, error=400)
+        self.assertFalse(BomImportDraftReceipt.objects.exists())
+        split = plan["color_plan"]
+        self.assertTrue(split["required"])
+        self.assertEqual([p["variant"] for p in split["products"]], ["色1", "色2"])
+        self.assertEqual([line["variant"] for line in plan["lines"]["items"]], ["色1", "色2"])
+        self.assertEqual([line["display_usage"] for line in plan["lines"]["items"]], ["20", "24"])
+        common, = split["common_purchases"]["items"]
+        self.assertEqual((common["cell"], common["purchase_total"]), ("D8", "44"))
+        self.assertEqual(list(common["by_product"].values()), ["20", "24"])
+        saved = self.tool("save_bom_draft", {**unchecked, "color_reply": split["reply"]})
         caches["bom_import"].clear()
         result = self.tool("readback_diff", ticket)
         fields = self.report(result, 0)
@@ -459,6 +548,40 @@ class BomMcpTests(DraftFixtures, APITestCase):
             with override_settings(DEBUG=False), self.assertRaisesRegex(ValidationError, "未通过病毒扫描"):
                 load_book(self.employee, "表.XLSX", [b"x" * 63, b"y"])
             scan.assert_called_once()
+
+    def test_workbuddy_upload_uses_only_employee_token_and_scanned_workbook(self):
+        from hashlib import sha256
+        from zipfile import ZipFile
+
+        data = BytesIO(workbook())
+        with ZipFile(data, "a") as archive:
+            archive.writestr("padding.bin", bytes(1024**2))
+        raw = data.getvalue()
+        url = ENDPOINT + "/upload"
+
+        def file():
+            return SimpleUploadedFile("合成大表.xlsx", raw)
+
+        def submit(client, **body):
+            return client.post(url, body, format="multipart")
+
+        unrelated = APIClient()
+        unrelated.force_login(self.user)
+        self.assertEqual(submit(unrelated, workbook=file()).status_code, 401)
+        self.assertEqual(submit(self.client, workbook=[file(), file()]).status_code, 400)
+        self.assertEqual(submit(self.client, workbook=file(), other="1").status_code, 400)
+        with self.settings(DEBUG=False):
+            self.assertEqual(submit(self.client, workbook=file()).status_code, 400)
+        response = submit(self.client, workbook=file())
+        self.assertEqual(response.status_code, 200, response.content[:120])
+        handle = response.json()["workbook_id"]
+        self.assertEqual(response.json(), {"workbook_id": handle, "size": len(raw), "sha256": sha256(raw).hexdigest()})
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(self.tool("read_workbook", {"workbook_id": handle})["name"], "合成大表.xlsx")
+        other = self.employee_user("OTHER").employee_profile
+        self.use(issue(other, assign(other, "OTHER_ROLE")))
+        self.tool("read_workbook", {"workbook_id": handle}, error=404)
+        self.assertFalse(Bom.objects.exists())
 
     def test_browser_upload_limited_to_owner_and_cells_must_exist(self):
         client = APIClient()
@@ -762,6 +885,12 @@ class BomMcpTests(DraftFixtures, APITestCase):
         args = self.checked(applies_to=[first["id"]])
         self.products = [second]
         combined = {**args, "additional": [self.checked(applies_to=[second["id"]])]}
+        self.assertNotEqual(args["color_reply"], combined["additional"][0]["color_reply"])
+        self.tool("save_bom_draft", {**combined, "additional": [{
+            **combined["additional"][0], "color_reply": args["color_reply"],
+        }]}, error=400)
+        self.assertFalse(Bom.objects.filter(production_task=self.task).exists())
+        self.assertFalse(BomImportDraftReceipt.objects.exists())
         result = self.tool("save_bom_draft", combined)
         self.assertTrue(result["additional"][0]["readback_diff"]["matched"])
         self.assertTrue(self.tool("save_bom_draft", combined)["replayed"])

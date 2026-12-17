@@ -42,7 +42,7 @@ def task_session():
 
 
 def build(output, *, with_tasks=False):
-    files = {"SKILL.md": (HERE / "SKILL.md").read_bytes()}
+    files = {name: (HERE / name).read_bytes() for name in ("SKILL.md", "scripts/upload.py")}
     if with_tasks:
         files["scripts/erp.py"] = (HERE / "scripts/task_commands.py").read_bytes()
         files["scripts/task_session.py"] = task_session()

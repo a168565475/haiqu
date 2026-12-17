@@ -1,4 +1,4 @@
-"""8 个固定工具，同一份 JSON Schema 同时用于工具发现和执行前校验。"""
+"""BOM 固定工具，同一份 JSON Schema 同时用于工具发现和执行前校验。"""
 from functools import lru_cache
 
 from jsonschema import Draft202012Validator
@@ -77,7 +77,8 @@ def definitions():
                                "description": "可选。省略时查全部分区，指定时只查该分区。"}}, "text")
     checks = obj({"plan_id": ID, **PAGE}, "plan_id")
     plans = obj({"extraction_id": ID, **PAGE}, "extraction_id")
-    ticket = obj({"checked_id": ID, "idempotency_key": KEY}, "checked_id", "idempotency_key")
+    ticket = obj({"checked_id": ID, "idempotency_key": KEY,
+                  "color_reply": {**TEXT, "description": "多款必填。仅转交经办人看完本版方案后亲自回复的完整分款确认语。"}}, "checked_id", "idempotency_key")
     save = obj({**ticket["properties"], "additional": {"type": "array", "items": ticket, "minItems": 1,
                 "maxItems": 3, "description": "同次导入的其他工作簿，各用独立检查编号和唯一键，整组同时成功或回滚。"}},
                "checked_id", "idempotency_key")
@@ -86,7 +87,8 @@ def definitions():
                         "先读 kind=bom_lines 的 ERP 解析预览，再读 kind=bom_review 的待核原格与公式。二者按 next_offset 取完。"
                         "仅对待核项补辨和选档，数量有矛盾交经办人。可用 cells、merged_cells、comments 回查。"
                         "layout_examples 只供定位。", read),
-        (get_task_context, "按完整任务单号查询可导入的任务、款色、数量和交货批次。", obj({"task_number": TEXT}, "task_number")),
+        (get_task_context, "按完整任务单号查询可导入的任务、款色、数量和交货批次。连同 workbook_id 获取原表分款建议，未能匹配须核对。",
+                           obj({"task_number": TEXT, "workbook_id": ID}, "task_number")),
         (search_catalog, "按品名、规格、颜色或色号跨分区查有效候选。每项带 BOM 分区 category、代码 category_key、属性和单位。"
                          "传原格完整 specification（含材质、颜色、工艺等限定），不得缩成尺寸。核对 spec_match。"
                          "confirmed_alias 表示有可见且仍有效的经办人确认记录。"
@@ -96,9 +98,9 @@ def definitions():
         (submit_extraction, "提交结构化原表，校验每行原文和格址。只收当前员工的工作簿和任务。"
                             "裁片原量填 quantity.per_unit 并标 cut_cell。每成品用 PER_PRODUCT，每部位用 PER_PART，"
                             "不明确填 UNKNOWN 等待经办人答复，勿预乘部位数。", submit),
-        (build_import_plan, "计算逐款制造明细和整批采购，不建单。按两个 next_offset 读取完整结果，并列展示 bar_comparison 的两种支数、米数。差异须由经办人选择 pipe.bar_choice 后重新提交。", plans),
+        (build_import_plan, "计算逐款制造明细和整批采购，不建单。按所有 next_offset 取完每款明细和共用料整单采购，在对话中逐款展示，再请经办人确认分款。并列展示 bar_comparison 的两种支数、米数。差异须由经办人选择 pipe.bar_choice 后重新提交。", plans),
         (check_import_plan, "检查指定计划。按 next_offset 取完逐项结论，引用全计划的 report。draft_blockers 非空时不可保存。", checks),
-        (save_bom_draft, "仅在经办人同意保存后提交检查编号和唯一键。服务端按原格复核自动选档，其他行须 pending_new=true 且无 ID 和选择属性，由员工在 ERP 手选。重试沿用原键，创建待确认版本后必须再调 readback_diff。", save),
+        (save_bom_draft, "仅在经办人同意保存后提交检查编号和唯一键。多款每票另须原样传本版经办人 color_reply，禁止自行生成。服务端按原格复核自动选档，其他行须 pending_new=true 且无 ID 和选择属性，由员工在 ERP 手选。重试沿用原键，创建待确认版本后必须再调 readback_diff。", save),
         (readback_diff, "凭本人保存时的唯一键重新查库。引用 report，另列回读差异。", obj({"idempotency_key": KEY}, "idempotency_key")),
     )
     result = {}

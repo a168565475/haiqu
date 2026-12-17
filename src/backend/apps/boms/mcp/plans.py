@@ -7,6 +7,7 @@ from ..import_plan.check_serializers import ImportPlanCheckRequestSerializer
 from ..import_plan.draft_serializers import ImportDraftKeySerializer
 from ..import_plan.drafts import VERSION_CONFLICT, build_for_import, digest, save_import_draft
 from ..import_plan.selectors import task_context
+from . import color_plan
 from .identity import lock_valid_token, require_access
 from .report import render, review
 from .state import retrieve, store
@@ -44,7 +45,7 @@ def submit_extraction(request, args):
     extraction = body["extraction"]
     rows = [{"cut_basis": "UNKNOWN", **r} if r.get("role") == "CUT_PIECE" else r for r in extraction["rows"]]
     body["extraction"] = {**extraction, "rows": rows}
-    entry = {"body": body, "sha256": book["sha256"],
+    entry = {"body": body, "sha256": book["sha256"], "workbook_id": args["workbook_id"],
              "catalog_sources": catalog_sources(request, book, data["rows"])}
     return {"extraction_id": store(request.employee, "extraction", entry), "sha256": entry["sha256"],
             "rows": len(data["rows"]), "products": len(data["products"])}
@@ -60,14 +61,27 @@ def page(items, args):
 def build_import_plan(request, args):
     entry = retrieve(request.employee, "extraction", args["extraction_id"])
     body = entry["body"]
-    result, etag = build_for_import(PlanRequest(request, body), validate(body))
+    params = validate(body)
+    result, etag = build_for_import(PlanRequest(request, body), params)
     plan = result["plan"]
-    data = {**entry, "etag": etag, "plan_token": result["plan_token"]}
-    # 逐页查看相同版本时只缓存一份输入。版本变化时旧预览仍指向原来的计划。
-    handle = store(request.employee, "plan", data, handle=digest([args["extraction_id"], etag])[:32])
+    variants = color_plan.task_variants(params)
+    binding = digest(request.auth.digest)
+    # 逐页读取同一版本。分款确认绑定工作簿、本次提取、整个任务及当前员工令牌。
+    handle = digest([args["extraction_id"], entry["sha256"], binding, variants, etag])[:32]
+    purchases = page(plan["purchases"], args)
+    split = {"required": False}
+    if len(variants) > 1:
+        details, shared = color_plan.conversation(plan, params["extraction"], entry["catalog_sources"], variants)
+        lines = page(details, args)
+        split = color_plan.preview(request, handle, result["plan_token"], variants, lines, purchases, page(shared, args))
+    else:
+        lines = page(plan["lines"], args)
+    data = {**entry, "etag": etag, "plan_token": result["plan_token"], "binding": binding,
+            "variants": variants, "color_reply": split.get("reply")}
+    store(request.employee, "plan", data, handle=handle)
     return {"plan_id": handle, "sha256": entry["sha256"], "version": etag, "task": plan["task"],
-            "products": plan["products"], "lines": page(plan["lines"], args),
-            "purchases": page(plan["purchases"], args), "questions": plan["questions"]}
+            "products": plan["products"], "lines": lines, "purchases": purchases, "color_plan": split,
+            "questions": plan["questions"]}
 
 
 def _verify_choices(request, data, sources):
@@ -114,7 +128,9 @@ def check_import_plan(request, args):
     body = entry["body"]
     params = validate(body)
     result, etag = build_for_import(PlanRequest(request, body), params, include_draft_validation=True)
-    if etag != entry["etag"] or result["plan_token"] != entry["plan_token"]:
+    if (etag != entry["etag"] or result["plan_token"] != entry["plan_token"]
+            or entry.get("binding") != digest(request.auth.digest)
+            or entry.get("variants") != color_plan.task_variants(params)):
         raise Conflict(VERSION_CONFLICT)
     checks = result["checks"]
     if checks["exit_code"] == 2:
@@ -125,9 +141,10 @@ def check_import_plan(request, args):
             _verify_choices(request, params["extraction"], entry.get("catalog_sources"))
         except ValidationError as exc:
             blockers = exc.detail
+    if len(entry["variants"]) > 1 and not entry["color_reply"]:
+        blockers = {**blockers, "color_plan": "请按分款方案 next_offset 取完明细和共用采购后重新检查。"}
     entry["review"] = review(result["plan"], checks, blockers)
     # 不允许客户端自己宣称已检查或覆盖退出码。凭据随本人重新领取令牌而失效。
-    entry["binding"] = digest(request.auth.digest)
     checked_id = store(request.employee, "checked", entry, handle=digest([args["plan_id"], entry["binding"]])[:32])
     return {**checks, **page(checks["items"], args), "checked_id": checked_id, "version": etag,
             "draft_blockers": blockers,
@@ -153,6 +170,7 @@ def _save_one(request, args):
     entry = retrieve(request.employee, "checked", args["checked_id"])
     if entry["binding"] != digest(request.auth.digest):
         raise Conflict("员工令牌已变更，请重新检查导入计划。")
+    color_plan.verify_confirmation(entry, args)
     key = ImportDraftKeySerializer(data={"idempotency_key": args["idempotency_key"]})
     key.is_valid(raise_exception=True)
     key = key.validated_data["idempotency_key"]
@@ -164,6 +182,9 @@ def _save_one(request, args):
     )
     receipt = receipt_for(request, key)
     if not replayed:
+        # 任务与产品行已经锁定。即使只改了色号、没有更新时间也不能套用旧方案。
+        if entry["variants"] != color_plan.task_variants(params):
+            raise Conflict(VERSION_CONFLICT)
         capture(request, receipt, entry.get("review"))
     elif not receipt.readback_basis:
         raise Conflict("该键已被其他导入入口使用，请先核对原回执。")

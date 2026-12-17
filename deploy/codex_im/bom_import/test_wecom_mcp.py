@@ -62,6 +62,7 @@ class WeComMcpTests(unittest.TestCase):
         for name, args in (
             ("save_bom_draft", self.ticket), ("confirm_product", {}), ("read_workbook", {"workbook_id": "other"}),
             ("read_workbook", {"workbook_id": "this-book", "content_base64": "abc"}),
+            ("get_task_context", {"workbook_id": "other", "task_number": "SAMPLE"}),
             ("submit_extraction", {"workbook_id": "this-book", "production_task_id": "never-read"}),
         ):
             with self.assertRaises(ValueError):
@@ -151,6 +152,41 @@ class WeComMcpTests(unittest.TestCase):
         self.client.call.side_effect = [build(0), build(100), check(None, {})]
         with self.assertRaises(Reread):
             wecom_mcp.make_preview(self.tools, data, dict(result, coverage_json="[]"), self.job["id"])
+
+    def test_split_has_each_product_and_shared_purchase_before_private_reply(self):
+        self.tools.submitted["ex"] = ("this-book", "one", "hash")
+        products = [{"id": color, "product_name": "样品", "variant": color, "quantity": 10,
+                     "product_number": color + "款", "included": True} for color in ("红", "蓝")]
+        self.tools.tasks["one"] = {"task": "SAMPLE", "products": products}
+        lines = [{"product_id": p["id"], "sheet": "示例", "source_row": 1, "cell": "D1", "name": "连接块",
+                  "specification": "小号", "supply": "自购", "per_unit": "2", "unit": "个", "order_quantity": 10}
+                 for p in products]
+        shared = {"sheet": "示例", "cell": "D1", "name": "连接块", "purchase_total": "40", "unit": "个"}
+        colors = {"required": True, "products": products, "next_offset": None, "reply": "确认分款 0123456789",
+                  "common_purchases": {"items": [shared], "total": 1, "next_offset": None}}
+        page = {"version": "v", "plan_id": "plan", "sha256": "hash", "task": "SAMPLE", "products": products,
+                "color_plan": colors, "purchases": {"items": [], "total": 0, "next_offset": None},
+                "lines": {"items": lines, "total": 2, "next_offset": None}}
+        check = {"version": "v", "checked_id": "check", "draft_blockers": {}, "exit_code": 0,
+                 "next_offset": None, "report": "任务号　SAMPLE"}
+        data = {"sources": [{"id": "file_1", "sheets": [{"name": "示例", "cells": [{"ref": "D1"}]}]}]}
+        result = {"targets": [{"source": "file_1", "extraction_id": "ex"}], "coverage_json": json.dumps([
+            {"source": "file_1", "sheet": "示例", "first": 1, "last": 1, "kind": "material",
+             "product_line_ids": ["红", "蓝"]}])}
+        self.client.call.side_effect = [{**page, "color_plan": {**colors, "reply": None}}, page, check]
+        with self.assertRaises(Reread):
+            wecom_mcp.make_preview(self.tools, data, result, self.job["id"])
+        preview, message = wecom_mcp.make_preview(self.tools, data, result, self.job["id"])
+        self.assertEqual(message.count("示例!D1 连接块 小号"), 2)
+        self.assertEqual(message.count("40 个"), 1)
+        self.assertIn("确认上述分款方案", message)
+        self.approval = {"employee": "1", **preview}
+        self.client.call.reset_mock()
+        self.assertEqual(self.process("保存草稿 old")[0], "waiting")
+        self.client.call.assert_not_called()
+        self.client.call.side_effect = [{}, {"report": "回读相符", "drafts": []}]
+        self.assertEqual(self.process("保存草稿 " + preview["code"])[0], "done")
+        self.assertEqual(self.client.call.call_args_list[0].args[1]["color_reply"], colors["reply"])
 
     def process(self, text, *, saving=False):
         with TemporaryDirectory() as tmp:

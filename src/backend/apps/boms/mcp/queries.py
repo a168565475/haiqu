@@ -49,9 +49,13 @@ def get_task_context(request, args):
     } for p in task.products.select_related("unit").order_by("line_number")]
     batches = [{"id": str(b.pk), "line_number": b.line_number, "quantity": str(b.quantity),
                 "note": b.note, "delivery_date": b.delivery_date.isoformat()} for b in task.delivery_batches.all()]
-    return {"production_task_id": str(task.pk), "task": task.task_number, "status": task.status,
-            "sales_order_delivery_batch_id": str(task.sales_order_delivery_batch_id or ""),
-            "products": products, "delivery_batches": batches}
+    result = {"production_task_id": str(task.pk), "task": task.task_number, "status": task.status,
+              "sales_order_delivery_batch_id": str(task.sales_order_delivery_batch_id or ""),
+              "products": products, "delivery_batches": batches}
+    if args.get("workbook_id") and len(products) > 1:
+        from .color_plan import color_suggestion
+        result["color_suggestion"] = color_suggestion(request, task, args["workbook_id"])
+    return result
 
 
 def search_catalog(request, args):

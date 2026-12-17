@@ -516,6 +516,7 @@ class TrackingQueryTests(APITestCase):
         self.assertFalse(employee_can_view_task(self.employee, self.task.pk))
 
     def test_tube_quantities_keep_roots_and_mark_missing_root_basis(self):
+        # d06fc673 起新建管材采购须有长料单重并按 KG 采购；跟踪仍按根数核对覆盖和缺失换算依据。
         root, _ = ProductionUnit.objects.get_or_create(unit_name='根', defaults={'unit_code': 'TRACK-ROOT'})
         self.inventory_material.unit = root
         self.inventory_material.category = ProductCategory.objects.get(category_name='管材', item_type='MATERIAL')
@@ -526,14 +527,15 @@ class TrackingQueryTests(APITestCase):
         bom, pipe_line = self.make_bom(product, unit='根', **{key: plan[key] for key in (
             'cutting_length_mm', 'pieces_per_product', 'pieces_per_bar', 'raw_bar_length_m',
             'suggested_bar_count', 'suggested_purchase_meters')})
+        pipe_line.raw_values.update(long_material_unit_weight_kg='2.5000', long_material_total_weight_kg='10.0000')
+        pipe_line.save(update_fields=['raw_values'])
         source = self.get_source(task, bom).data['data']
         created = self.client.post('/api/v1/purchase-groups/', {'production_task_id': str(task.pk),
             'bom_id': str(bom.pk), 'source_revision': source['source_revision']}, format='json')
         self.assertEqual(created.status_code, 201, created.data)
         self.group_id = created.data['data']['id']
         self.line_id = created.data['data']['progress']['lines'][0]['id']
-        payload = self.batch_payload(quantity=None)
-        payload['lines'][0]['actual_bar_count'] = 3
+        payload = self.batch_payload(quantity='7.5')
         batch = self.client.post(f'/api/v1/purchase-groups/{self.group_id}/batches/', payload,
             format='json', HTTP_IF_MATCH=self.detail()['ETag'])
         self.assertEqual(batch.status_code, 201, batch.data)
@@ -541,7 +543,7 @@ class TrackingQueryTests(APITestCase):
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         arrival = arrival_rows(task_ids=[task.pk])[0]
         self.assertEqual(arrival['ordered_root_count'], '3')
-        self.assertEqual(Decimal(arrival['ordered_quantity']), Decimal('9.15'))
+        self.assertEqual(Decimal(arrival['ordered_quantity']), Decimal('3'))  # 按根收货的 KG 管材到货跟踪以根计。
         coverage = self.rows(task)[0]
         self.assertTrue(coverage['source_reliable'], coverage['verification_notes'])
         self.assertEqual(coverage['remaining_root_count'], '1')
@@ -552,7 +554,8 @@ class TrackingQueryTests(APITestCase):
         pipe_line.cutting_length_mm, pipe_line.pieces_per_bar = 500, 6
         pipe_line.save(update_fields=['cutting_length_mm', 'pieces_per_bar'])
         PurchaseOrder.objects.get(pk=confirmed.data['data']['id']).lines.update(actual_bar_count=None,
-            raw_bar_length_m=None, suggested_bar_count=None, suggested_purchase_meters=None, actual_purchase_meters=None)
+            raw_bar_length_m=None, suggested_bar_count=None, suggested_purchase_meters=None, actual_purchase_meters=None,
+            raw_bar_weight_kg=None, suggested_purchase_weight_kg=None, actual_purchase_weight_kg=None)
         arrival = arrival_rows(task_ids=[task.pk])[0]
         self.assertIsNone(arrival['ordered_root_count'])
         self.assertIsNone(self.rows(task)[0]['remaining_quantity'])

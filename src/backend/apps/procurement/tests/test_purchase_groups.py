@@ -72,6 +72,7 @@ class PurchaseGroupApiTests(APITestCase):
         return response.data["data"]
 
     def receive(self, batch, quantity, *, returned="0", confirm=True, line_index=0, bar_count=None, return_bar_count=None):
+        # quantity=None 表示 KG 管材按实收根数收货（这类批次只接受根数）。
         line = batch["lines"][line_index]
         current = self.client.get(f"/api/v1/purchase-orders/{batch['id']}/").data["data"]
         if current["status"] == "SUBMITTED":
@@ -91,7 +92,8 @@ class PurchaseGroupApiTests(APITestCase):
         self.assertEqual(len(matches), 1, eligible.data)
         remaining = matches[0]["remaining_quantity"]
         response = self.client.post("/api/v1/material-inventory/receipts/", {"inbound_date": timezone.localdate().isoformat(), "items": [{
-            "purchase_order_line_id": line["id"], "zone_id": str(self.zone.pk), "received_quantity": quantity,
+            "purchase_order_line_id": line["id"], "zone_id": str(self.zone.pk),
+            **({"received_quantity": quantity} if quantity is not None else {}),
             "expected_remaining_quantity": remaining,
             **({"received_bar_count": bar_count} if bar_count is not None else {}),
         }]}, format="json")
@@ -99,7 +101,9 @@ class PurchaseGroupApiTests(APITestCase):
         if confirm:
             data = response.data["data"]
             result = self.client.post(f"/api/v1/material-inventory/quality-batches/{data['id']}/confirm/", {"items": [{
-                "line_id": row["id"], "expected_received_quantity": row["received_quantity"], "return_quantity": returned,
+                "line_id": row["id"],
+                "expected_received_quantity": row["received_quantity"] if quantity is not None else row["received_bar_count"],
+                **({"return_quantity": returned} if quantity is not None else {}),
                 "quality_remark": "批次检验",
                 **({"return_bar_count": return_bar_count} if return_bar_count is not None else {}),
             } for row in data["lines"]]}, format="json")
@@ -428,7 +432,8 @@ class PurchaseGroupApiTests(APITestCase):
         self.assertFalse(progress["lines"][0]["is_satisfied"])
         self.assertEqual(progress["status"], "PURCHASING")
 
-    def test_pipe_batch_uses_frozen_root_meter_snapshot_and_net_good_meters(self):
+    def test_pipe_batch_uses_frozen_weight_snapshot_and_net_good_quantity(self):
+        # d06fc673 起新建管材采购须有长料单重并按 KG 采购；冻结快照和扣退货后的合格量规则不变。
         root, _ = ProductionUnit.objects.get_or_create(unit_name="根", defaults={"unit_code": "GROUP-ROOT"})
         self.inventory_material.unit = root
         self.inventory_material.category = ProductCategory.objects.get(category_name="管材", item_type="MATERIAL")
@@ -439,6 +444,8 @@ class PurchaseGroupApiTests(APITestCase):
         bom, bom_line = self.make_bom(product, unit="根", **{key: plan[key] for key in (
             "cutting_length_mm", "pieces_per_product", "pieces_per_bar", "raw_bar_length_m", "suggested_bar_count", "suggested_purchase_meters",
         )})
+        bom_line.raw_values.update(long_material_unit_weight_kg="2.5000", long_material_total_weight_kg="10.0000")
+        bom_line.save(update_fields=["raw_values"])
         source = self.get_source(task, bom).data["data"]
         created = self.client.post("/api/v1/purchase-groups/", {"production_task_id": str(task.pk), "bom_id": str(bom.pk),
             "source_revision": source["source_revision"]}, format="json")
@@ -447,18 +454,18 @@ class PurchaseGroupApiTests(APITestCase):
         self.line_id = created.data["data"]["progress"]["lines"][0]["id"]
         bom_line.cutting_length_mm = Decimal("900")
         bom_line.save(update_fields=["cutting_length_mm"])
-        payload = self.batch_payload(quantity=None)
-        payload["lines"][0]["actual_bar_count"] = 5
+        payload = self.batch_payload(quantity="12.5")
         batch = self.client.post(f"/api/v1/purchase-groups/{self.group_id}/batches/", payload,
             format="json", HTTP_IF_MATCH=self.detail()["ETag"])
         self.assertEqual(batch.status_code, 201, batch.data)
         row = batch.data["data"]["lines"][0]
-        self.assertEqual((row["required_quantity"], row["actual_purchase_quantity"], row["source_unit_text"]), ("12.2000", "15.2500", "米"))
+        self.assertEqual((row["required_quantity"], row["actual_purchase_quantity"], row["source_unit_text"]), ("10.0000", "12.5000", "KG"))
+        self.assertEqual(row["actual_bar_count"], 5)
         confirmed = self.client.post(f"/api/v1/purchase-orders/{batch.data['data']['id']}/confirm/", {}, format="json")
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
-        self.receive(confirmed.data["data"], "15.25", bar_count=5, return_bar_count=1)
+        self.receive(confirmed.data["data"], None, bar_count=5, return_bar_count=1)
         progress = self.detail().data["data"]["progress"]
-        self.assertEqual(progress["lines"][0]["purchased_quantity"], "15.2500")
-        self.assertEqual(progress["lines"][0]["accepted_quantity"], "12.2000")
+        self.assertEqual(progress["lines"][0]["purchased_quantity"], "12.5000")
+        self.assertEqual(progress["lines"][0]["accepted_quantity"], "10.0000")
         self.assertEqual(progress["status"], "COMPLETED")
-        self.assertEqual(PurchaseReturn.objects.get().lines.get().quantity, Decimal("3.05"))
+        self.assertEqual(PurchaseReturn.objects.get().lines.get().quantity, Decimal("1"))  # KG 管材按根收货时退货按根计（同 test_catalog_pipe_weight_flow）

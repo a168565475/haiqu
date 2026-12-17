@@ -127,6 +127,11 @@ class PurchaseProgressInventoryTests(APITestCase):
         return response.data["data"]["purchasing_order_count"]
 
     def test_purchasing_receiving_completion_and_badge(self):
+        # 复用的库存夹具自 4598dd92（仓库首个提交）起就建了一张“采购中”的生产采购单，本用例自那时起即失败；
+        # 先把它放回“已提交”，角标只统计本用例要验证的采购单。
+        self.order.status = "SUBMITTED"
+        self.order.save(update_fields=["status"])
+        self.use_general_material()  # d06fc673 起管材须按根米/KG 收货；本用例只验证角标与完成流程。
         self.assertEqual(self.badge(), 0)
         self.order.status = "PURCHASING"
         self.order.save()
@@ -176,6 +181,10 @@ class SampleProgressTests(APITestCase):
     create_order = sample_tests.SamplePurchaseApiTests.create_order
 
     def test_sample_publication_and_scoped_badge(self):
+        # 复用的库存夹具自 4598dd92（仓库首个提交）起就建了一张“采购中”的生产采购单，本用例自那时起即失败；
+        # 先把它放回“已提交”，角标只统计本用例要验证的采购单。
+        self.order.status = "SUBMITTED"
+        self.order.save(update_fields=["status"])
         self.create_order()
         url = self.root + self.sample_order_id + "/"
         self.assertEqual(self.client.post(url + "confirm/", {}, format="json").status_code, 200)

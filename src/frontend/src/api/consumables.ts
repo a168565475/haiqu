@@ -1,5 +1,5 @@
 import type {
-  ConsumableInboundInput, ConsumableMovement, ConsumableOption, ConsumableOutboundInput, ConsumableStock,
+  ConsumableInboundInput, ConsumableMovement, ConsumableOptionsResponse, ConsumableOutboundInput, ConsumableStock,
 } from '@/types/consumables'
 import type { DataResponse, PaginatedReferenceData } from '@/types/referenceData'
 
@@ -13,8 +13,8 @@ export async function fetchConsumableStock(page: number) {
 }
 
 export async function fetchConsumableOptions() {
-  const { data } = await apiClient.get<DataResponse<ConsumableOption[]>>(`${root}options/`)
-  return data.data
+  const { data } = await apiClient.get<ConsumableOptionsResponse>(`${root}options/`)
+  return data
 }
 
 export async function fetchConsumableMovements(id: string, page: number) {

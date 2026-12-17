@@ -128,11 +128,30 @@ class ConsumableApiTests(ConsumableFixture, APITestCase):
         self.assertEqual(AuditLog.objects.filter(object_type="inventory.ConsumableMovement").count(), 3)
 
         self.assertEqual(self.post("inbound", self.inbound(specification="L 码")).status_code, 201)
+        options = self.client.get(f"{ROOT}options/").data
+        self.assertCountEqual(options["supplier_names"], ["甲", "乙"])
         first_page = self.client.get(ROOT, {"page_size": 1}).data
         second_page = self.client.get(ROOT, {"page_size": 1, "page": 2}).data
         self.assertEqual(first_page["meta"]["total"], 2)
         self.assertEqual(first_page["data"][0]["specification"], "L 码")
         self.assertEqual(second_page["data"], [stock])
+
+    def test_optional_inbound_price_preserves_missing_and_zero(self):
+        omitted = self.inbound()
+        del omitted["unit_price"]
+        for payload, expected in (
+            (omitted, None), (self.inbound(unit_price=None), None), (self.inbound(unit_price="0"), "0.0000"),
+        ):
+            created = self.post("inbound", payload)
+            self.assertEqual(created.status_code, 201, created.data)
+            self.assertEqual(created.data["data"]["unit_price"], expected)
+            replay = self.post("inbound", payload)
+            self.assertEqual(replay.status_code, 200, replay.data)
+            self.assertEqual(replay.data, created.data)
+
+        stock = self.assert_stock("180.0000", "0.0000", "180.0000")
+        movements = self.client.get(f"{ROOT}{stock['id']}/movements/").data["data"]
+        self.assertCountEqual([row["unit_price"] for row in movements], [None, None, "0.0000"])
 
     def test_invalid_receipts_and_over_issue_leave_ledger_intact(self):
         for field, value in (("quantity", "0"), ("quantity", "0.00001"), ("unit_price", "-1"), ("supplier_name", " ")):

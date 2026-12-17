@@ -14,11 +14,14 @@ from apps.audit.models import AuditLog
 from apps.core.api.exceptions import Conflict
 from apps.wecom.selectors import waiting_for_role
 
+from ..import_policy import require_import_access
+
 PURPOSE = AssistantToken.BOM_IMPORT
 INVALID = "BOM 导入令牌或员工任职已失效，请本人登录 ERP 核对。"
 
 
 def require_access(request, *extra):
+    require_import_access(request.employee)
     if waiting_for_role(request.user):
         raise PermissionDenied("当前员工正在等待分配角色。")
     user = request.user
@@ -52,11 +55,13 @@ class BomBearerAuthentication(BaseAuthentication):
 
 
 def lock_valid_token(request):
+    policy = require_import_access(request.employee, lock=True)
     token = request.auth
     if not AssistantToken.objects.select_for_update().filter(
         pk=token.pk, digest=token.digest, purpose=PURPOSE, employee=request.employee, revoked_at=None, can_act=True,
     ).exists() or not current_assignments(request.employee).filter(role_profile_id=token.role_id).exists():
         raise AuthenticationFailed(INVALID)
+    return policy
 
 
 def token_state(employee):
@@ -70,6 +75,8 @@ def token_state(employee):
 @transaction.atomic
 def manage_token(request, *, revoke=False, role_id=None):
     employee = request.employee
+    if not revoke:
+        require_import_access(employee, lock=True)
     employee.__class__.objects.select_for_update().get(pk=employee.pk)
     if request.POST.get("revision") != token_state(employee)["revision"]:
         raise Conflict("令牌状态已更新，本次未作修改。请核对当前状态后再操作。")

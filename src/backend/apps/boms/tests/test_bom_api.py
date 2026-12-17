@@ -48,7 +48,7 @@ from apps.reference_data.models import (
 )
 
 from ..maintenance import match_maintenance_configuration
-from ..models import Bom, BomLine, BomSection
+from ..models import Bom, BomImportPolicy, BomLine, BomSection
 from ..services import PREVIEW_LINE_LIMIT, _safe_preview_sections
 from ..workbook_import import BomWorkbookError, parse_bom_workbook
 
@@ -67,6 +67,9 @@ class BomApiTests(APITestCase):
             employee_code="BOM_USER",
             display_name="BOM 测试员工",
         )
+        # 原网页用例包含人工确认，显式按允许人工复核的环境验证旧流程。
+        policy, _ = BomImportPolicy.objects.get_or_create(singleton=True, defaults={"draft_only": False})
+        policy.allowed_employees.add(self.employee)
         self.user.user_permissions.set(
             Permission.objects.filter(content_type__app_label__in=["boms", "production_tasks"])
         )

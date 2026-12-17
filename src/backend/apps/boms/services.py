@@ -22,6 +22,7 @@ from apps.products.lineage import resolve_production_task_product_lineage
 from apps.product_catalog.selection import is_product_entry_snapshot, resolve_bom_product_selection
 from apps.product_catalog.finalization import finalize_product_entry
 from .material_flow_bom import apply_line_quantities, inherit_cutting_fabric_attributes, is_meter_fabric_section, validate_fabric_links, validate_used_components, validate_workbook_pipe_shape
+from .import_policy import draft_only_enabled, is_import_draft, require_manual_confirmation
 from .import_quantity_policy import apply_workbook_policy, per_unit_import, unit_evidence
 from .material_flow_calculations import CUTTING_QUANTITY_FIELDS, pipe_plan, MaterialFlowValueError
 from .duplicate_lines import validate_duplicate_material_lines
@@ -704,6 +705,10 @@ def create_bom(
 
             section_count = plan["section_count"] if plan else (source_bom.section_count if source_bom else 1)
             line_count = plan["line_count"] if plan else (source_bom.line_count if source_bom else 0)
+            # 新导入只由服务端标记，复制沿用来源。历史 IMPORT 不因创建方式被追溯加锁。
+            metadata = new_bom_source_metadata(plan["metadata"] if plan else (source_bom.source_metadata if source_bom else {}))
+            if creation_method == BomCreationMethod.IMPORT:
+                metadata["import_plan_draft"] = True
             bom = Bom.objects.create(
                 bom_number=_bom_number(),
                 production_task=locked_product_line.production_task,
@@ -747,7 +752,7 @@ def create_bom(
                 source_file=source_file,
                 source_sheet_name=plan["sheet_name"] if plan else (source_bom.source_sheet_name if source_bom else ""),
                 source_original_name=plan["original_name"] if plan else (source_bom.source_original_name if source_bom else ""),
-                source_metadata=new_bom_source_metadata(plan["metadata"] if plan else (source_bom.source_metadata if source_bom else {})),
+                source_metadata=metadata,
                 calculation_summary={
                     **(plan["calculation_summary"] if plan else (source_bom.calculation_summary if source_bom else {})),
                     BREAKDOWN_KEY: comparison.snapshot(),
@@ -760,7 +765,9 @@ def create_bom(
                 created_by_employee=actor_employee,
                 updated_by_employee=actor_employee,
             )
-            if import_draft is None:
+            # 计划草稿始终独立。只建草稿期间，Excel 及其复制件也不复用产品核对、联动其他款。
+            independent_draft = import_draft is not None or (is_import_draft(bom) and draft_only_enabled())
+            if not independent_draft:
                 _reuse_confirmed_product_review(bom, actor_employee=actor_employee, request=request)
             if import_draft is not None:
                 import_draft.persist(bom)
@@ -775,9 +782,9 @@ def create_bom(
                     section_type="PROFILE",
                     title="管材类",
                 )
-            if import_draft is None:
-                if plan or source_bom:
-                    refresh_saved_pipe_allowances(bom)
+            if import_draft is None and (plan or source_bom):
+                refresh_saved_pipe_allowances(bom)
+            if not independent_draft:
                 refresh_last_pipe_draft(bom)
             AuditLog.objects.create(
                 actor_employee=actor_employee,
@@ -1364,6 +1371,9 @@ def _edit_snapshot(bom):
 @transaction.atomic
 def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", confirmation_token="",
                      quantity_confirmation_reason="", defer_import_material_matching=False):
+    # 导入来源由服务端创建后固定。先锁设置再锁任务，与导入保存顺序一致。
+    if intent == "verify":
+        require_manual_confirmation(bom, request, lock=True)
     ProductionTask.objects.select_for_update().get(pk=bom.production_task_id)
     locked = Bom.objects.select_for_update().get(pk=bom.pk)
     require_matching_etag(request, locked)
@@ -1709,6 +1719,8 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
 
 @transaction.atomic
 def verify_bom(*, bom, quantity_confirmation_reason, actor_employee, request):
+    # 导入来源由服务端创建后固定。先锁设置再锁任务，与导入保存顺序一致。
+    require_manual_confirmation(bom, request, lock=True)
     ProductionTask.objects.select_for_update().get(pk=bom.production_task_id)
     locked = Bom.objects.select_for_update().get(pk=bom.pk)
     require_matching_etag(request, locked)

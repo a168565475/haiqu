@@ -9,6 +9,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from apps.core.api.concurrency import PreconditionRequired, etag_for_instance
 from apps.core.api.exceptions import Conflict
 
+from .import_policy import require_import_access
 from .import_plan.drafts import digest, replay
 from .import_plan.selectors import importable_tasks
 from .models import Bom, BomCreationMethod, BomImportDraftReceipt, BomLine, BomStatus
@@ -188,6 +189,7 @@ def save_color_drafts(request, selected, params):
         assignments = params["assignments"]
         request_digest = digest([ticket, assignments])
         with transaction.atomic():
+            require_import_access(request.employee, lock=True)
             task = importable_tasks(request).select_for_update().filter(pk=selected.production_task_id).first()
             if not task:
                 raise NotFound("未找到可访问的生产任务。")

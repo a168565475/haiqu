@@ -69,6 +69,9 @@ def assign(employee, code):
 
 
 def issue(employee, assignment):
+    from ..models import BomImportPolicy
+    policy, _ = BomImportPolicy.objects.get_or_create(singleton=True)
+    policy.allowed_employees.add(employee)
     return AssistantToken.issue(employee, assignment.role_profile, purpose=PURPOSE, can_act=True)
 
 

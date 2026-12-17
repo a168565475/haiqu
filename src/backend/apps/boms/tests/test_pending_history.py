@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from ..mcp.queries import catalog_suggestions
-from ..models import Bom, BomLine
+from ..models import Bom, BomImportPolicy, BomLine
 from .test_import_plan_drafts import directory
 from .test_pending_save import PendingDraftFixtures
 
@@ -40,6 +40,13 @@ class PendingHistoryTests(PendingDraftFixtures, APITestCase):
         reviewed = self.client.post(self.url + "confirm-product/", product, format="json",
                                     HTTP_IF_MATCH=self.client.get(self.url)["ETag"])
         self.assertEqual(reviewed.status_code, 200, reviewed.data)
+        # 经办人已有确认权限且已核对产品，试点只建草稿仍优先于常规确认校验。
+        blocked = self.client.post(self.url + "verify/", {}, format="json", HTTP_IF_MATCH=reviewed["ETag"])
+        self.assertEqual(blocked.status_code, 403, blocked.data)
+        self.assertIn("只允许保存导入草稿", str(blocked.data))
+        policy = BomImportPolicy.objects.get()
+        policy.draft_only = False
+        policy.save()
         refused = self.client.post(self.url + "verify/", {}, format="json", HTTP_IF_MATCH=reviewed["ETag"])
         self.assertEqual(refused.status_code, 400, refused.data)
         self.assertIn("尚未核对", str(refused.data))

@@ -28,6 +28,29 @@ class BomSectionType(models.TextChoices):
     FABRIC = "FABRIC", "面辅料"
 
 
+class BomImportPolicy(TimeStampedModel):
+    """全站共用一份试点策略。未设置和空名单均不允许导入。"""
+    singleton = models.BooleanField(default=True, unique=True, editable=False)
+    allowed_employees = models.ManyToManyField("organizations.Employee", blank=True, related_name="+")
+    draft_only = models.BooleanField(default=True)
+    ai_create_enabled = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "bom_import_policy"
+        verbose_name = verbose_name_plural = "BOM 导入设置"
+        default_permissions = ()
+        constraints = [
+            models.CheckConstraint(condition=Q(singleton=True), name="bom_import_policy_singleton"),
+        ]
+
+    @property
+    def revision(self):
+        if self._state.adding:
+            return "new"
+        from apps.core.api.concurrency import etag_for_instance
+        return etag_for_instance(self)
+
+
 class BomImportDraftReceipt(TimeStampedModel):
     """一笔计划可生成多份 BOM。回执和草稿同时提交，不保存原表或原始幂等键。"""
     employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")

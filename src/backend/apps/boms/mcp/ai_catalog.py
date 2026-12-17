@@ -271,8 +271,10 @@ def _create_option(request, args, entry, src, origin):
 def create_material_entry(request, args):
     option = "catalog_id" in args
     permission = "change_materialcatalog" if option else "add_materialcatalog"
+    policy = lock_valid_token(request)
+    if not policy.ai_create_enabled:
+        return _review("管理员已关闭 AI 新建品名和属性选项。请保留原格，转人工核对，未新建档案。")
     require_access(request, "material_catalog.view_materialcatalog", "material_catalog." + permission)
-    lock_valid_token(request)
     entry, src, origin = _source(request, args)
     # 不同员工可能同时提出两个近名，按名称加锁无法覆盖拼写差异。让 AI 检查和写入串行完成。
     with connection.cursor() as cursor:

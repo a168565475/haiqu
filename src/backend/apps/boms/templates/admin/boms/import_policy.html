@@ -1,0 +1,81 @@
+{% extends "admin/base_site.html" %}
+{% block extrastyle %}
+  {{ block.super }}
+  <style>
+    #import-policy { max-width: 860px; }
+    #import-policy .section { padding: 16px; border: 1px solid var(--hairline-color); border-top: 0; }
+    #import-policy p { margin: 0 0 12px; line-height: 1.6; }
+    #import-policy .filter { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+    #import-policy [hidden] { display: none; }
+    #employee-search { flex: 1; min-width: 140px; }
+    #employees { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+                 gap: 4px; max-height: 34vh; overflow-y: auto; }
+    #employees label { padding: 9px; border-radius: 4px; cursor: pointer; overflow-wrap: anywhere; }
+    #employees label:has(:checked) { background: var(--selected-row); }
+    #import-policy .setting label { font-weight: bold; cursor: pointer; }
+    #import-policy .setting p { margin: 4px 0 16px 22px; color: var(--body-quiet-color); }
+    #import-policy .setting p:last-child { margin-bottom: 0; }
+  </style>
+{% endblock %}
+{% block content %}
+<form id="import-policy" method="post">
+  {% csrf_token %}
+  {{ form.revision }}
+  {% if form.errors %}
+    <p class="errornote" role="alert">本次未保存。<a href="{% url 'admin:boms_bomimportpolicy_changelist' %}">重新读取当前设置</a></p>
+    {{ form.non_field_errors }}{{ form.revision.errors }}
+  {% endif %}
+  <fieldset class="module">
+    <h2>{{ form.allowed_employees.label }}</h2>
+    <div class="section">
+      <p>仅勾选的员工能通过 WorkBuddy 导入。名单留空并保存即可关闭导入。员工仍须具备相应的 ERP 权限。</p>
+      {{ form.allowed_employees.errors }}
+      <div class="filter" id="employee-filter" hidden>
+        <label for="employee-search">查找员工</label>
+        <input type="search" id="employee-search" placeholder="输入工号或姓名" autocomplete="off">
+        <span id="selected-count" aria-live="polite"></span>
+      </div>
+      <div id="employees">
+        {% for choice in form.allowed_employees %}
+          <label>{{ choice.tag }} {{ choice.choice_label }}</label>
+        {% empty %}
+          <span>暂无账号有效的在职员工。</span>
+        {% endfor %}
+      </div>
+      <span id="no-results" hidden>未找到匹配员工，请换个工号或姓名。</span>
+    </div>
+  </fieldset>
+  <fieldset class="module">
+    <h2>导入限制</h2>
+    <div class="section setting">
+      <label>{{ form.draft_only }} {{ form.draft_only.label }}</label>
+      <p>勾选后，新导入的草稿在 ERP 里也不能确认。关闭后须由经办人按原流程手动确认。WorkBuddy 始终不能确认 BOM。</p>
+      <label>{{ form.ai_create_enabled }} {{ form.ai_create_enabled.label }}</label>
+      <p>勾选后，AI 仍须先查全目录，遇到相近档案交给人工。新建项会标记来源，列入核查清单。关闭后由经办人处理缺少的品名和选项。</p>
+    </div>
+  </fieldset>
+  <div class="submit-row"><input type="submit" class="default" value="保存设置"></div>
+</form>
+<script>
+  const search = document.getElementById('employee-search');
+  const list = document.getElementById('employees');
+  const employees = Array.from(list.querySelectorAll('label'));
+  function updateCount() {
+    const count = list.querySelectorAll('input:checked').length;
+    document.getElementById('selected-count').textContent = '共选中 ' + count + ' 人';
+  }
+  search.addEventListener('input', () => {
+    const text = search.value.trim().toLowerCase();
+    for (const row of employees) {
+      row.hidden = !row.textContent.toLowerCase().includes(text);
+    }
+    document.getElementById('no-results').hidden = employees.some(row => !row.hidden);
+  });
+  search.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.preventDefault();
+  });
+  list.addEventListener('change', updateCount);
+  updateCount();
+  document.getElementById('employee-filter').hidden = !employees.length;
+</script>
+{% endblock %}

@@ -43,6 +43,7 @@ from apps.reference_data.models import (
 from apps.reference_data.pinyin_search import build_pinyin_search
 from apps.samples.sampling_detail_config import load_sampling_detail_template
 
+from ..import_policy import require_import_access, require_manual_confirmation
 from ..import_plan.check_serializers import ImportPlanCheckRequestSerializer, ImportPlanCheckResponseSerializer
 from ..import_plan.draft_serializers import (
     BuiltImportResponseSerializer, ImportDraftKeySerializer, ImportDraftRequestSerializer, ImportDraftResponseSerializer,
@@ -337,6 +338,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
     )
     @action(detail=False, methods=["post"], url_path="import-plans/check", parser_classes=[JSONParser])
     def check_import_plan(self, request):
+        require_import_access(request.employee)
         try:
             serializer = ImportPlanCheckRequestSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
@@ -359,6 +361,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
     )
     @action(detail=False, methods=["post"], url_path="import-plans/build", parser_classes=[JSONParser])
     def build_import_plan(self, request):
+        require_import_access(request.employee)
         serializer = ImportPlanCheckRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         result, etag = build_for_import(request, serializer.validated_data)
@@ -378,7 +381,9 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                     "版本、幂等键或回读冲突返回 409。缺少 If-Match 返回 428。不会执行产品核对或建档。",
     )
     @action(detail=False, methods=["post"], url_path="import-plans/save-draft", parser_classes=[JSONParser])
+    @transaction.atomic
     def save_import_draft(self, request):
+        require_import_access(request.employee, lock=True)
         serializer = ImportDraftRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         key = ImportDraftKeySerializer(data={"idempotency_key": request.headers.get("Idempotency-Key", "")})
@@ -417,6 +422,10 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             except Bom.DoesNotExist as exc:
                 raise NotFound("未找到可复制的历史 BOM。") from exc
         with transaction.atomic():
+            if creation_method == BomCreationMethod.IMPORT:
+                policy = require_import_access(request.employee, lock=True)
+                if product_update and policy.draft_only:
+                    raise PermissionDenied("试点只允许保存导入草稿，不能同时修改生产任务。")
             locked_task = ProductionTask.objects.select_for_update().get(pk=product_line.production_task_id)
             if locked_task.status not in BOM_CREATION_TASK_STATUSES:
                 raise Conflict(f"生产任务单{locked_task.get_status_display()}，不能创建 BOM。")
@@ -515,6 +524,8 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         require_matching_etag(request, bom)
         serializer = BomUpdateInputSerializer(data=request.data, context={"bom": bom})
         serializer.is_valid(raise_exception=True)
+        if serializer.validated_data["intent"] == "verify":
+            require_manual_confirmation(bom, request)
         return Response({"data": material_save_preview(bom=bom, sections=serializer.validated_data["sections"],
             request=request, intent=serializer.validated_data["intent"],
             defer_import_material_matching=serializer.validated_data.get("defer_import_material_matching", False))})
@@ -575,6 +586,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
     )
     @action(detail=False, methods=["post"], url_path="preview-import")
     def preview_import(self, request):
+        require_import_access(request.employee)
         serializer = BomPreviewInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         product_line = self._product_line(serializer.validated_data["production_task_product_id"])
@@ -625,6 +637,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
     )
     @action(detail=False, methods=["post"], url_path="color-drafts", parser_classes=[MultiPartParser])
     def color_drafts(self, request):
+        require_import_access(request.employee)
         serializer = BomColorDraftInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         params = serializer.validated_data

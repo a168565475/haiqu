@@ -27,7 +27,7 @@ from apps.reference_data.models import Currency, ProductionUnit, TubeCalculation
 from apps.reference_data.tube_formulas import DEFAULT_TUBE_FORMULAS
 
 from ..import_plan.draft_lines import PreparedDraft
-from ..models import Bom, BomImportDraftReceipt, BomLine, BomStatus
+from ..models import Bom, BomImportPolicy, BomImportDraftReceipt, BomLine, BomStatus
 
 
 BASE = "/api/v1/boms/import-plans/"
@@ -70,6 +70,8 @@ class DraftFixtures:
         TubeCalculationFormula.objects.get_or_create(group_key="ROUND", defaults=DEFAULT_TUBE_FORMULAS["ROUND"])
         self.user = self.employee_user("PLAN_DRAFT")
         self.employee = self.user.employee_profile
+        policy, _ = BomImportPolicy.objects.get_or_create(singleton=True)
+        policy.allowed_employees.add(self.employee)
         customer = CustomerAccount.objects.create(account_code="DEMO_PLAN", account_name="虚构客户", primary_country_code="CN")
         CustomerAssignment.objects.create(customer_account=customer, employee=self.employee, assignment_role="PRIMARY_OWNER",
                                           effective_from=timezone.now())

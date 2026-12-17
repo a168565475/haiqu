@@ -35,6 +35,7 @@ ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,backend")
 
 INSTALLED_APPS = [
     "apps.assistant_api",
+    "apps.journal_mcp",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",

@@ -68,7 +68,7 @@ def response_data(saved, *, stale=False):
 
 
 @sensitive_variables()
-def manager_journals(request, date):
+def manager_journals(request, date, *, refresh_auth=None):
     config = get_config()
     templates = configured_templates(config)
     version = fingerprint(templates)
@@ -83,7 +83,10 @@ def manager_journals(request, date):
         refreshed = None
 
     with transaction.atomic():
-        user, token = JournalBearerAuthentication().authenticate(request)
+        if refresh_auth is None:
+            user, token = JournalBearerAuthentication().authenticate(request)
+        else:
+            user, token = refresh_auth()
         require_manager_access(SimpleNamespace(user=user, employee=token.employee), token)
         locked = WeComConfig.objects.select_for_update().filter(pk=config.pk).first()
         if (not locked or config_etag(locked) != config_etag(config)

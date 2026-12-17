@@ -171,6 +171,12 @@ export const router = createRouter({
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'attendance', headerTitle: '行政 / 考勤管理', breadcrumbs: [{ label: '行政' }, { label: '考勤管理' }], pageWidth: 'fluid' },
     },
     {
+      path: '/attendance/workbench',
+      name: 'attendance-workbench',
+      component: () => import('@/views/attendance/AttendanceWorkbenchView.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'attendance-workbench', headerTitle: '行政 / 考勤月表', breadcrumbs: [{ label: '行政' }, { label: '考勤月表' }], pageWidth: 'fluid' },
+    },
+    {
       path: '/work-journals',
       name: 'work-journals',
       component: () => import('@/views/journals/WorkJournalView.vue'),

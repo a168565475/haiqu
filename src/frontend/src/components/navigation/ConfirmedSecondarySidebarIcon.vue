@@ -93,6 +93,13 @@ const inboundIconTitles: Record<string, string> = {
       <path class="accent part" d="M17 6h4m-4 5h4m-4 5h4" style="stroke:var(--icon-accent,#c84e28)" />
     </g>
 
+    <g v-else-if="name === 'attendance-workbench'">
+      <title>考勤月表</title>
+      <rect x="3" y="5" width="18" height="16" rx="2" style="fill:var(--icon-muted,var(--erp-menu-icon-muted))" />
+      <path d="M7 3v4m10-4v4M3 10h18M9 10v11m6-11v11M3 15.5h18" />
+      <path class="accent part" d="M11 13h2m4 5h2" style="stroke:var(--icon-accent,var(--erp-menu-accent))" />
+    </g>
+
     <g v-else-if="name === 'attendance'">
       <title>考勤管理</title>
       <rect x="3" y="5" width="18" height="16" rx="2" style="fill:var(--icon-muted,#e7e9e4)" />

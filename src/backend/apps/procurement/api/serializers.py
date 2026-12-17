@@ -258,7 +258,8 @@ class PurchaseSetPricingSerializer(serializers.Serializer):
 class PurchaseOrderUpdateLineSerializer(serializers.Serializer):
     set_pricing = PurchaseSetPricingSerializer(required=False, allow_null=True)
     actual_bar_count = serializers.IntegerField(min_value=1, max_value=99999999999999, required=False, allow_null=True, default=None)
-    raw_bar_length_m = serializers.DecimalField(max_digits=19, decimal_places=3, min_value=Decimal("0.01"), required=False, allow_null=True, default=None)
+    # 不设 default：打样重量采购按“未传=沿用已存、显式 null=清空”区分，默认值会把未传变成清空。
+    raw_bar_length_m = serializers.DecimalField(max_digits=19, decimal_places=3, min_value=Decimal("0.01"), required=False, allow_null=True)
     raw_bar_weight_kg = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0.0001"), required=False, allow_null=True)
     quantity_difference_reason = serializers.CharField(max_length=2000, required=False, allow_blank=True)
     id = serializers.UUIDField()
@@ -270,7 +271,6 @@ class PurchaseOrderUpdateLineSerializer(serializers.Serializer):
         min_value=Decimal("0.0001"),
         required=False,
         allow_null=True,
-        default=None,
     )
     actual_purchase_weight_kg = serializers.DecimalField(
         max_digits=18,

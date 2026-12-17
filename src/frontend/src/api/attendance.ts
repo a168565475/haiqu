@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios'
 import { apiClient } from './request'
-import type { AttendanceCalendar, AttendanceOverview, AttendancePage, AttendanceQuery, AttendanceRules, AttendanceSchedule, AttendanceVacation, DailyRow, MonthlyRow, RawRow, ScheduleDay, SyncRun } from '@/types/attendance'
+import type { AttendanceCalendar, AttendanceOverview, AttendancePage, AttendanceQuery, AttendanceRules, AttendanceSchedule, AttendanceVacation, DailyRow, MonthlyRow, QuickSyncResult, RawRow, ScheduleDay, SyncRun, WorkbenchConfig, WorkbenchMatrixData } from '@/types/attendance'
 
 const root = '/api/v1/attendance/'
 const options = (signal?: AbortSignal) => ({ timeout: 20000, signal })
@@ -52,6 +52,69 @@ export async function getAttendanceSync(id: string, signal?: AbortSignal): Promi
 export async function stepAttendanceSync(id: string, etag: string, signal?: AbortSignal): Promise<SyncRun> {
   if (!etag) throw new Error('同步版本缺失，请刷新进度后重试。')
   return runResult(await apiClient.post<{ data: SyncRun }>(root + `sync-runs/${encodeURIComponent(id)}/step/`, {}, { ...options(signal), headers: { 'If-Match': etag } }))
+}
+
+export async function getAttendanceMatrix(
+  params: { month: string; department?: string; search?: string; only_abnormal?: boolean; include_empty?: boolean },
+  signal?: AbortSignal,
+): Promise<WorkbenchMatrixData> {
+  return (await apiClient.get<{ data: WorkbenchMatrixData }>(root + 'matrix/', { ...options(signal), params })).data.data
+}
+
+export async function saveAttendanceDayOverride(payload: {
+  user_id: string
+  work_date: string
+  punch_in?: string
+  punch_out?: string
+  work_hours?: number | null
+  status_override?: string
+  remark?: string
+  clear?: boolean
+}): Promise<void> {
+  await apiClient.put(root + 'matrix/override/', payload, { timeout: 20000 })
+}
+
+export async function saveAttendanceSalaryAdjustment(payload: {
+  month: string
+  user_id: string
+  base_salary?: number | null
+  full_attendance_bonus?: number | null
+  bonus?: number | null
+  remark?: string
+}): Promise<void> {
+  await apiClient.put(root + 'matrix/salary/', payload, { timeout: 20000 })
+}
+
+export async function quickSyncAttendance(payload: { month: string; sync_employees: boolean }): Promise<QuickSyncResult> {
+  return (await apiClient.post<{ data: QuickSyncResult }>(root + 'quick-sync/', payload, { timeout: 120000 })).data.data
+}
+
+export async function saveAttendanceWorkbenchConfig(payload: Partial<WorkbenchConfig>): Promise<WorkbenchConfig> {
+  return (await apiClient.put<{ data: WorkbenchConfig }>(root + 'workbench-config/', payload, { timeout: 20000 })).data.data
+}
+
+export async function exportAttendanceMatrixBlob(params: {
+  month: string
+  department?: string
+  search?: string
+  only_abnormal?: boolean
+  include_empty?: boolean
+}): Promise<Blob> {
+  const response = await apiClient.get<Blob>(root + 'matrix/export/', {
+    params,
+    responseType: 'blob',
+    timeout: 30000,
+  })
+  return response.data
+}
+
+export function workbenchError(error: unknown): string {
+  if (isAxiosError(error) && error.response?.data) {
+    const data = error.response.data as { error?: { message?: unknown }; detail?: unknown; message?: unknown }
+    const msg = data.error?.message ?? data.detail ?? data.message
+    if (typeof msg === 'string' && msg.trim()) return msg.trim()
+  }
+  return attendanceError(error)
 }
 
 export function attendanceError(error: unknown): string {

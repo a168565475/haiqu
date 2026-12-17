@@ -43,8 +43,9 @@ def tool(name, description, fields, *, required=None, read_only=True):
 
 
 TOOLS = (
-    tool("hitree_challenge", "获取一次签名挑战。配对用 pair，不传日期。读取用 read，必须传日期。按天串行，即取即用，不要预取多天挑战。",
-         {"public_key": PUBLIC_KEY, "action": {"type": "string", "enum": ["pair", "read"]}, "date": DATE},
+    tool("hitree_challenge", "配对用 pair，有配对编号时一并传入。读取用 read，只传公钥、action 和日期。按天串行，即取即用。",
+         {"public_key": PUBLIC_KEY, "action": {"type": "string", "enum": ["pair", "read"]}, "date": DATE,
+          "pairing_id": {"type": "string", "pattern": "^[a-f0-9]{32}$", "description": "仅首次正式配对时提供。"}},
          required=["public_key", "action"]),
     tool("hitree_pair", "仅首次使用本人一次性配对码和 pair 挑战签名绑定设备。",
          {**PROOF, "code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "writeOnly": True}},

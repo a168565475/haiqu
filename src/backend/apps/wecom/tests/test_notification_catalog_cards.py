@@ -1,4 +1,7 @@
 from django.test import SimpleTestCase, override_settings
+
+from apps.procurement.tracking_notifications import TRACKING_EVENTS, render_content
+from apps.wecom.message_cards import build_text_notice_card
 from apps.wecom.notification_plan_catalog import PLAN_EVENTS
 
 from apps.wecom.notification_catalog import (
@@ -33,6 +36,9 @@ class NotificationCardCatalogTests(SimpleTestCase):
         examples = {name: definition[1] for name, definition in VARIABLE_DEFINITIONS.items()}
         for event in all_events():
             with self.subTest(event=event["event_code"]):
+                if event["event_code"] in TRACKING_EVENTS:
+                    self.assert_tracking_card_preserves_content(event)
+                    continue
                 body = VARIABLE.sub(lambda match: examples[match.group(1)], event["default_body"])
                 self.assertLessEqual(len(body), 160)
                 rows = body.splitlines()
@@ -45,6 +51,25 @@ class NotificationCardCatalogTests(SimpleTestCase):
                     self.assertLessEqual(len(label), 5)
                     self.assertTrue(value)
                     self.assertLessEqual(len(value), 30)
+
+    def assert_tracking_card_preserves_content(self, event):
+        # 采购跟踪用整段动态明细替换 reason_summary，按字节分卡发送。
+        self.assertEqual(event["default_body"], "{{reason_summary}}")
+        material = "测试材料" * 150
+        items = [{"kind": "arrival", "code": "OVERDUE", "production_task_id": "qa",
+                  "snapshot": {"task_number": "QA-01", "material_name": material}}]
+        title, body, parts = render_content(
+            items, digest=event["event_code"] == "PURCHASE_TRACKING_DIGEST",
+            templates={"title": event["default_title"], "body": event["default_body"]},
+        )
+        self.assertIn("QA-01", body)
+        self.assertIn(material, body)
+        self.assertGreater(len(parts), 1)
+        self.assertEqual("".join(part.split("\n", 1)[1] for part in parts), body)
+        url = "https://erp.example.test/?notification=00000000-0000-0000-0000-000000000001"
+        for part in parts:
+            card = build_text_notice_card(title, part, url, preview=False)
+            self.assertEqual(card["sub_title_text"], part)
 
     def test_only_exact_legacy_defaults_are_converted(self):
         for event in all_events():

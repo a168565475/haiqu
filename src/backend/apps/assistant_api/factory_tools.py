@@ -12,8 +12,10 @@ from apps.production_tasks.dashboard import source_permissions
 from apps.workflow.factory_access import is_manager
 from apps.workflow.factory_selectors import work_summary
 
-from . import brief, orders
-from .factory_schemas import LIGHT, READS, WORK_OPERATIONS, WORK_READS, catalog
+from . import brief, factory_analysis, factory_issues, inspection, orders
+from .factory_schemas import (
+    ANALYSIS_READS, ISSUE_OPERATIONS, ISSUE_READS, LIGHT, READS, WORK_OPERATIONS, WORK_READS, catalog,
+)
 from .factory_sections import available, logger, read_section
 from .factory_work import perform_work, read_work
 from .follow_up import LightActionInput, can_review, handle_action
@@ -36,6 +38,14 @@ def _visible_reads(request):
         actions.add('workforce-today')
     if is_manager(request):
         actions.update(WORK_READS)
+    if inspection.enabled(request):
+        actions.update(ISSUE_READS)
+    if factory_analysis.enabled(request) and permissions['tasks']:
+        actions.update(ANALYSIS_READS)
+        if not permissions['outsourcing']:
+            actions.discard('outsourcing-performance')
+        if not all(permissions[name] for name in ('schedules', 'workshop', 'reports')):
+            actions.difference_update(('workshop-load', 'bottlenecks'))
     return actions
 
 
@@ -46,6 +56,8 @@ def _can_write(request, action):
         return has_permission(request, CREATE_PERMISSION) or has_permission(request, PLAN_CREATE)
     if action in WORK_OPERATIONS:
         return is_manager(request, write=True)
+    if action in ISSUE_OPERATIONS:
+        return inspection.enabled(request, write=True)
     enabled = settings.ASSISTANT_FACTORY_WRITE_OPERATIONS
     if action not in enabled and '*' not in enabled:
         return False
@@ -89,6 +101,13 @@ def _result(data, warnings=(), links=None, *, status=200):
 def _read(request, action, args):
     if action == 'me':
         return _result(_identity(request))
+    if action in ANALYSIS_READS:
+        data, warnings = factory_analysis.read_analysis(request, action, args)
+        return _result(data, warnings)
+    if action in ISSUE_READS:
+        warnings = []
+        data = available('厂长巡检', warnings, lambda: factory_issues.read_issue(request, action, args, warnings))
+        return _result(data, warnings)
     if action in WORK_READS:
         return _result(read_work(request, action, args))
     pk = serializers.UUIDField().run_validation(args.pop('id')) if 'id' in args else None
@@ -105,6 +124,9 @@ def _read(request, action, args):
         data['work_summary'] = available('厂长工作安排', warnings,
                                          lambda: work_summary(request, include_items=action != 'overview'))
         links.update(work_list='factory_work_list', work_detail='factory_work_detail')
+    if data is not None and action == 'daily-brief' and inspection.enabled(request):
+        data['inspection'] = available('厂长巡检', warnings, lambda: factory_issues.summary(request, warnings))
+        links.update(inspection='factory_inspection', issues='factory_issue_list')
     return _result(data, warnings, links)
 
 
@@ -144,6 +166,8 @@ def call_tool(request, name, arguments):
     key = args.pop('idempotency_key')
     if action == 'tube-create':
         return _tube_create(request, args, key)
+    if action in ISSUE_OPERATIONS:
+        return _result(factory_issues.perform_issue(request, action, args, key))
     if action in WORK_OPERATIONS:
         return _result(perform_work(request, action, args, key))
     pk = serializers.UUIDField().run_validation(args.pop('id'))

@@ -71,20 +71,25 @@ def read_work(request, action, args):
     return detail_work(request, serializers.UUIDField().run_validation(args['id']))
 
 
-@transaction.atomic
 def perform_work(request, action, args, key):
     from apps.workflow.factory_services import plan_work
 
+    return perform_confirmed(request, action, args, key, SALT, INPUTS[action], plan_work, get_work)
+
+
+@transaction.atomic
+def perform_confirmed(request, action, args, key, salt, input_class, plan, check_access):
+    # 工作安排与异常操作复用签名、重放校验和员工凭据行锁，各自隔离签名用途。
     pk = serializers.UUIDField().run_validation(args.pop('id')) if 'id' in args else None
     key = serializers.CharField(max_length=128, trim_whitespace=False).run_validation(key)
     form = validated(WriteInput, args)
-    data = validated(INPUTS[action], form['parameters'])
+    data = validated(input_class, form['parameters'])
     identity = digest([request.employee.pk, request.auth.issued_at.isoformat(), key, action, pk, form['parameters']])
-    operation = action.removeprefix('work-')
+    operation = action.split('-', 1)[1]
     if form['phase'] == 'preview':
         with connection.execute_wrapper(preview_query):
-            proposal = plan_work(request, operation, pk, data)
-        proof = signing.dumps([identity, digest(proposal)], salt=SALT)
+            proposal = plan(request, operation, pk, data)
+        proof = signing.dumps([identity, digest(proposal)], salt=salt)
         return {**proposal, 'applied': False, 'confirmation': proof}
 
     # 与同用户其他 MCP 操作共用凭据行锁，按员工和幂等键串行保存回执。
@@ -92,7 +97,7 @@ def perform_work(request, action, args, key):
             pk=request.auth.pk, digest=request.auth.digest, can_act=True, revoked_at=None).first():
         raise AuthenticationFailed('当前连接已失效。')
     try:
-        claims = signing.loads(form['confirmation'], salt=SALT)
+        claims = signing.loads(form['confirmation'], salt=salt)
     except signing.BadSignature as error:
         raise Conflict('确认凭据无效，请重新预览。') from error
     if claims[0] != identity:
@@ -102,16 +107,16 @@ def perform_work(request, action, args, key):
         if saved.confirmation_hash != digest(claims):
             raise Conflict('该幂等键已用于其他操作。')
         # 原回执可能包含员工反馈，权限收窄后不再返回。
-        get_work(request, saved.receipt['target_id'])
+        check_access(request, saved.receipt['target_id'])
         return {**saved.receipt, 'replayed': True}
     try:
-        signing.loads(form['confirmation'], salt=SALT, max_age=900)
+        signing.loads(form['confirmation'], salt=salt, max_age=900)
     except signing.SignatureExpired as error:
         raise Conflict('预览凭据已过期，请重新预览。') from error
     with connection.execute_wrapper(preview_query):
-        proposal, apply = plan_work(request, operation, pk, data, execute=True)
+        proposal, apply = plan(request, operation, pk, data, execute=True)
     if claims[1] != digest(proposal):
-        raise Conflict('工作版本或预览内容已变化，请重新确认。')
+        raise Conflict('记录版本或预览内容已变化，请重新确认。')
     result = apply()
     receipt = {'operation': action, 'target_id': result['id'], 'applied': True, 'replayed': False,
                'audit_id': result.pop('audit_id'), 'executed_at': result.pop('executed_at'), 'result': result}

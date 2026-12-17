@@ -12,6 +12,8 @@ from . import outreach_notifications as replies
 
 
 # 厂长工作由当前指派关系精确收件，不能在通用通知规则中改成按岗位广播。
+FACTORY_INSPECTION = "FACTORY_INSPECTION"
+FACTORY_INSPECTION_NAME = "厂长巡检"
 FACTORY_WORK = "FACTORY_WORK"
 FACTORY_WORK_NAME = "厂长工作安排"
 

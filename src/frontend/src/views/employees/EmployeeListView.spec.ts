@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElButton, ElDatePicker, ElInputNumber, ElSelect } from 'element-plus'
 import EmployeeListView from './EmployeeListView.vue'
+import FactoryPayrollProfilePanel from './FactoryPayrollProfilePanel.vue'
 import FactoryPayrollView from '@/views/attendance/FactoryPayrollView.vue'
 import { useAuthStore } from '@/stores/auth'
 import type { AccessEmployee } from '@/types/access'
@@ -35,6 +36,7 @@ async function render(path = '/employees') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/employees', component: EmployeeListView },
     { path: '/payroll', component: FactoryPayrollView },
+    { path: '/payroll/profiles', component: FactoryPayrollProfilePanel },
     { path: '/settings/access', name: 'access-management', component: { template: '<div>账号</div>' } },
   ] })
   await router.push(path); await router.isReady()
@@ -42,15 +44,9 @@ async function render(path = '/employees') {
   wrappers.push(wrapper); await flushPromises(); return { wrapper, router }
 }
 async function renderPayrollProfiles() {
-  payroll.getPayrollMonth.mockResolvedValue({
-    exists: false, batch: { status: 'DRAFT' }, departments: [], items: [],
-    summary: { employee_count: 0, base_salary_total: 0, piece_work_total: 0, extra_total: 0,
-      deduction_total: 0, social_security_total: 0, net_salary_total: 0 },
-  })
-  const { wrapper } = await render('/payroll')
-  expect(payroll.getEmployeePayrollProfiles).not.toHaveBeenCalled()
-  await wrapper.findAll('[role="tab"]').find(tab => tab.text() === '工厂薪资档案（含社保）')!.trigger('click')
-  await flushPromises()
+  const { wrapper } = await render('/payroll/profiles')
+  expect(wrapper.get('h1').text()).toBe('薪资档案')
+  expect(payroll.getPayrollMonth).not.toHaveBeenCalled()
   return wrapper
 }
 function button(wrapper: ReturnType<typeof mount>, label: string) { return wrapper.findAll('button').find(element => element.text() === label || (label === '下一页' && element.classes().includes('btn-next')) || (label === '上一页' && element.classes().includes('btn-prev')))! }
@@ -229,7 +225,13 @@ describe('员工主列表', () => {
     expect(locked.text()).toContain('已核对锁定')
     expect(locked.findAllComponents(ElDatePicker).map(c => c.props('type'))).toEqual(['month'])
   })
-  it('工资管理中的薪资档案用 ID 匹配部门，切部门保留未保存的修改', async () => {
+  it('没有工资查看权限时不能从独立网址读取薪资档案', async () => {
+    grant('attendance.view_attendance')
+    const { wrapper } = await render('/payroll/profiles')
+    expect(wrapper.text()).toContain('无权查看薪资档案')
+    expect(payroll.getEmployeePayrollProfiles).not.toHaveBeenCalled()
+  })
+  it('薪资档案用 ID 匹配部门，切部门保留未保存的修改', async () => {
     useAuthStore().user!.permissions = ['attendance.view_payroll', 'attendance.manage_payroll']
     const profile = { department_name: '同名部门', in_factory: true, pay_type: 'HOURLY', base_salary: 2000,
       full_attendance_bonus: null, social_security_personal: 123.45, payroll_remark: '' }

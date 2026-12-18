@@ -24,6 +24,7 @@ import SocialSecurityDialog from '@/views/attendance/SocialSecurityDialog.vue'
 import { shanghaiDate } from '@/views/attendance/attendancePresentation'
 
 const auth = useAuthStore()
+const canView = computed(() => auth.hasPermission('attendance.view_payroll'))
 const canManage = computed(() => auth.hasPermission('attendance.manage_payroll'))
 
 const scopes = [
@@ -231,19 +232,24 @@ async function saveAllDirty() {
   }
 }
 
-watch(scope, () => {
-  void loadProfiles()
+watch([scope, canView], () => {
+  if (canView.value) void loadProfiles()
+  else {
+    data.value = null
+    drafts.value = {}
+  }
 }, { immediate: true })
 </script>
 
 <template>
-  <div class="fp-panel erp-glass-list">
+  <p v-if="!canView" role="alert">当前账号无权查看薪资档案。</p>
+  <div v-else class="fp-panel erp-glass-list">
     <section v-glass-spotlight class="erp-list-filter">
       <header class="erp-list-heading">
-        <slot name="employeeHeading"><h1>工厂薪资档案</h1></slot>
+        <slot name="employeeHeading"><h1>薪资档案</h1></slot>
         <div v-if="canManage" class="fp-actions">
-          <ElButton class="erp-button-motion" @click="ssDialog = true">社保设置</ElButton>
-          <ElButton class="erp-button-motion" @click="ruleDialog = true">工厂部门白名单</ElButton>
+          <ElButton class="erp-button-motion" @click="ssDialog = true">社保与个税</ElButton>
+          <ElButton class="erp-button-motion" @click="ruleDialog = true">扣款与部门规则</ElButton>
           <ElButton
             class="erp-button-motion"
             type="primary"
@@ -473,7 +479,7 @@ watch(scope, () => {
       </template>
     </AppWindowDialog>
 
-    <AttendanceDeductionRuleDialog v-model="ruleDialog" initial-tab="departments" @saved="loadProfiles" />
+    <AttendanceDeductionRuleDialog v-model="ruleDialog" @saved="loadProfiles" />
     <SocialSecurityDialog v-model="ssDialog" @saved="loadProfiles" />
   </div>
 </template>

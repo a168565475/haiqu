@@ -17,7 +17,12 @@ from apps.organizations.models import Employee
 from apps.wecom.middleware import WeComExceptionReporterFilter
 from apps.wecom.selectors import get_config
 from . import payroll_selectors, payroll_services
-from .models import AttendanceWorkbenchConfig, EmployeePayrollProfile, default_social_security_scheme
+from .models import (
+    AttendanceWorkbenchConfig,
+    EmployeePayrollProfile,
+    default_social_security_scheme,
+    default_tax_scheme,
+)
 from .payroll_engine import get_deduction_rule, serialize_deduction_rule
 from .payroll_serializers import (
     DeductionRuleSaveSerializer,
@@ -199,11 +204,37 @@ class PayrollExportView(PayrollBaseView):
         return response
 
 
+class TaxSchemeSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    monthly_threshold = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"))
+
+
+class EmployeeTaxSerializer(serializers.Serializer):
+    employee_id = serializers.UUIDField()
+    income_tax_enabled = serializers.BooleanField(required=False)
+    special_additional_deduction = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal("0"), required=False
+    )
+
+
 class SocialSecuritySaveSerializer(serializers.Serializer):
     scheme = serializers.DictField(child=serializers.FloatField(min_value=0), required=False)
     employee_tiers = serializers.ListField(
         child=serializers.DictField(), required=False, default=list, max_length=500
     )
+    tax_scheme = TaxSchemeSerializer(required=False)
+    employee_tax_settings = EmployeeTaxSerializer(many=True, required=False, max_length=500)
+
+
+TAX_BRACKETS_DISPLAY = [
+    {"level": 1, "range": "不超过 36,000 元", "rate": 3, "quick_deduction": 0},
+    {"level": 2, "range": "36,000 – 144,000 元", "rate": 10, "quick_deduction": 2520},
+    {"level": 3, "range": "144,000 – 300,000 元", "rate": 20, "quick_deduction": 16920},
+    {"level": 4, "range": "300,000 – 420,000 元", "rate": 25, "quick_deduction": 31920},
+    {"level": 5, "range": "420,000 – 660,000 元", "rate": 30, "quick_deduction": 52920},
+    {"level": 6, "range": "660,000 – 960,000 元", "rate": 35, "quick_deduction": 85920},
+    {"level": 7, "range": "超过 960,000 元", "rate": 45, "quick_deduction": 181920},
+]
 
 
 def _normalize_ss_scheme(raw):
@@ -226,6 +257,7 @@ class SocialSecurityConfigView(PayrollBaseView):
         scheme, full_p, full_c, med_p, med_c = _normalize_ss_scheme(
             wb_cfg.social_security_scheme if wb_cfg else None
         )
+        tax_scheme = {**default_tax_scheme(), **(wb_cfg.tax_scheme if wb_cfg else {})}
         profiles = payroll_selectors.list_employee_payroll_profiles(scope="all")
         employees = []
         for row in profiles["rows"]:
@@ -247,12 +279,16 @@ class SocialSecurityConfigView(PayrollBaseView):
                 "in_factory": row["in_factory"],
                 "social_security_personal": amt,
                 "tier": tier,
+                "income_tax_enabled": bool(row.get("income_tax_enabled", True)),
+                "special_additional_deduction": round(float(row.get("special_additional_deduction") or 0), 2),
             })
         # 已参保和工厂人员排在前面，方便勾选
         employees.sort(key=lambda e: (e["tier"] == "NONE", not e["in_factory"], e["department_name"], e["display_name"]))
         return Response({
             "data": {
                 "scheme": scheme,
+                "tax_scheme": tax_scheme,
+                "tax_brackets": TAX_BRACKETS_DISPLAY,
                 "totals": {
                     "full_personal": full_p,
                     "full_company": full_c,
@@ -274,20 +310,36 @@ class SocialSecurityConfigView(PayrollBaseView):
         d = serializer.validated_data
         corp_id = get_config().corp_id
 
-        wb_cfg, _ = AttendanceWorkbenchConfig.objects.get_or_create(corp_id=corp_id)
+        wb_cfg, _ = AttendanceWorkbenchConfig.objects.select_for_update().get_or_create(corp_id=corp_id)
         scheme, full_p, full_c, med_p, med_c = _normalize_ss_scheme(
             d.get("scheme") if d.get("scheme") is not None else wb_cfg.social_security_scheme
         )
+        tax_scheme = {**default_tax_scheme(), **(wb_cfg.tax_scheme or {})}
+        if "tax_scheme" in d:
+            tax_scheme = dict(d["tax_scheme"])
+            tax_scheme["monthly_threshold"] = float(tax_scheme["monthly_threshold"])
+        cfg_update_fields = []
         if "scheme" in d:
             wb_cfg.social_security_scheme = scheme
-            wb_cfg.save(update_fields=["social_security_scheme", "updated_at"])
+            cfg_update_fields.append("social_security_scheme")
+        if "tax_scheme" in d:
+            wb_cfg.tax_scheme = tax_scheme
+            cfg_update_fields.append("tax_scheme")
+        if cfg_update_fields:
+            wb_cfg.save(update_fields=[*cfg_update_fields, "updated_at"])
 
         tier_entries = d.get("employee_tiers") or []
-        emp_ids = [item.get("employee_id") for item in tier_entries if item.get("employee_id")]
-        emps = {str(e.pk): e for e in Employee.objects.filter(pk__in=emp_ids, archived_at__isnull=True)}
+        tax_entries = d.get("employee_tax_settings") or []
+        all_emp_ids = {
+            str(item.get("employee_id"))
+            for item in [*tier_entries, *tax_entries]
+            if item.get("employee_id")
+        }
+        emps = {str(e.pk): e for e in Employee.objects.filter(pk__in=all_emp_ids, archived_at__isnull=True)}
 
-        updated = 0
+        touched_emp_ids = set()
         personal_by_employee = {}
+        tax_employees = set()
         for item in tier_entries:
             eid = str(item.get("employee_id") or "")
             emp = emps.get(eid)
@@ -307,12 +359,30 @@ class SocialSecurityConfigView(PayrollBaseView):
                 profile.social_security_personal = val
                 profile.updated_by_employee = actor
                 profile.save(update_fields=["social_security_personal", "updated_by_employee", "updated_at"])
-                updated += 1
+                touched_emp_ids.add(emp.pk)
             personal_by_employee[emp.pk] = val
 
+        for item in tax_entries:
+            emp = emps.get(str(item["employee_id"]))
+            if emp is None:
+                continue
+            profile, _ = EmployeePayrollProfile.objects.get_or_create(employee=emp)
+            fields = []
+            for field in ("income_tax_enabled", "special_additional_deduction"):
+                if field in item and getattr(profile, field) != item[field]:
+                    setattr(profile, field, item[field])
+                    fields.append(field)
+            if fields:
+                profile.updated_by_employee = actor
+                profile.save(update_fields=[*fields, "updated_by_employee", "updated_at"])
+                touched_emp_ids.add(emp.pk)
+                tax_employees.add(emp.pk)
+
         payroll_services.sync_draft_social_security(
-            corp_id, scheme, personal_by_employee, actor, refresh_scheme="scheme" in d
+            corp_id, scheme, personal_by_employee, actor, refresh_scheme="scheme" in d,
+            tax_scheme=tax_scheme, tax_employees=tax_employees, refresh_tax="tax_scheme" in d,
         )
+        updated = len(touched_emp_ids)
 
         write_audit_log(
             object_type="SOCIAL_SECURITY_CONFIG",
@@ -320,6 +390,13 @@ class SocialSecurityConfigView(PayrollBaseView):
             action="UPDATE",
             actor_employee=actor,
             request=request,
-            after_data={"scheme": scheme, "updated_employees": updated},
+            after_data={"scheme": scheme, "tax_scheme": tax_scheme, "updated_employees": updated},
         )
-        return Response({"data": {"updated": updated, "full_personal": full_p, "medical_personal": med_p}})
+        return Response({
+            "data": {
+                "updated": updated,
+                "full_personal": full_p,
+                "medical_personal": med_p,
+                "tax_scheme": tax_scheme,
+            }
+        })

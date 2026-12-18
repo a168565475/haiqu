@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios'
 import { apiClient } from './request'
-import type { AttendanceMatrixQuery, AttendanceRules, DeductionRule, EmployeePayrollProfileListResponse, PayrollItemRow, PayrollMonthResponse, QuickSyncResult, RuleScheduleItem, RuleScheduleListResponse, ScheduleDay, SocialSecurityConfigResponse, SocialSecurityScheme, WorkbenchConfig, WorkbenchDayAttachment, WorkbenchMatrixData } from '@/types/attendance'
+import type { AttendanceMatrixQuery, AttendanceRules, DeductionRule, EmployeePayrollProfileListResponse, PayrollItemRow, PayrollMonthResponse, QuickSyncResult, RuleScheduleItem, RuleScheduleListResponse, ScheduleDay, SocialSecurityConfigResponse, SocialSecurityScheme, TaxScheme, WorkbenchConfig, WorkbenchDayAttachment, WorkbenchMatrixData } from '@/types/attendance'
 
 const root = '/api/v1/attendance/'
 const options = (signal?: AbortSignal) => ({ timeout: 20000, signal })
@@ -25,6 +25,8 @@ export async function saveAttendanceDayOverride(payload: {
   status_override?: string
   fine_amount?: number
   fine_reason?: string
+  advance_amount?: number
+  advance_reason?: string
   remark?: string
   clear?: boolean
 }): Promise<void> {
@@ -251,8 +253,14 @@ export async function getSocialSecurityConfig(): Promise<SocialSecurityConfigRes
 export async function saveSocialSecurityConfig(payload: {
   scheme?: SocialSecurityScheme
   employee_tiers: Array<{ employee_id: string; tier: 'FULL' | 'MEDICAL' | 'NONE' }>
-}): Promise<{ updated: number; full_personal: number; medical_personal: number }> {
-  return (await apiClient.put<{ data: { updated: number; full_personal: number; medical_personal: number } }>(root + 'social-security/', payload, { timeout: 30000 })).data.data
+  tax_scheme?: TaxScheme
+  employee_tax_settings?: Array<{
+    employee_id: string
+    income_tax_enabled?: boolean
+    special_additional_deduction?: number
+  }>
+}): Promise<{ updated: number; full_personal: number; medical_personal: number; tax_scheme?: TaxScheme }> {
+  return (await apiClient.put<{ data: { updated: number; full_personal: number; medical_personal: number; tax_scheme?: TaxScheme } }>(root + 'social-security/', payload, { timeout: 30000 })).data.data
 }
 
 export function workbenchError(error: unknown): string {

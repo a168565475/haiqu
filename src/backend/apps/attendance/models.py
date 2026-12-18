@@ -181,6 +181,8 @@ class AttendanceDayOverride(TimeStampedModel):
     status_override = models.CharField(max_length=20, blank=True, choices=StatusOverride.choices, default="")
     fine_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
     fine_reason = models.CharField(max_length=500, blank=True)
+    advance_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    advance_reason = models.CharField(max_length=500, blank=True)
     remark = models.CharField(max_length=500, blank=True)
     updated_by_employee = models.ForeignKey(
         "organizations.Employee",
@@ -267,6 +269,13 @@ def default_social_security_scheme():
     }
 
 
+def default_tax_scheme():
+    return {
+        "enabled": True,
+        "monthly_threshold": 5000.0,
+    }
+
+
 class AttendanceWorkbenchConfig(TimeStampedModel):
     """新版考勤月表的全局计薪默认项与夜间推送配置。"""
 
@@ -282,6 +291,7 @@ class AttendanceWorkbenchConfig(TimeStampedModel):
     contacts_callback_token_ciphertext = models.TextField(blank=True)
     contacts_callback_aes_key_ciphertext = models.TextField(blank=True)
     social_security_scheme = models.JSONField(default=default_social_security_scheme)
+    tax_scheme = models.JSONField(default=default_tax_scheme)
 
     class Meta:
         db_table = "attendance_workbench_config"
@@ -348,6 +358,7 @@ class EmployeePayrollProfile(TimeStampedModel):
     base_salary = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
     full_attendance_bonus = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     social_security_personal = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    income_tax_enabled = models.BooleanField(default=True)
     special_additional_deduction = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
     payroll_remark = models.CharField(max_length=250, blank=True)
     updated_by_employee = models.ForeignKey(

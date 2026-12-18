@@ -125,7 +125,21 @@ describe('考勤月表', () => {
     expect(wrapper.get('thead').text()).toContain('工资')
     expect(wrapper.get('tbody').text()).toContain('3,000.00')
     expect(wrapper.get('.erp-list-filter').text()).toContain('3,000.00')
-    expect(wrapper.text()).toContain('计薪与推送')
+    expect(wrapper.text()).toContain('同步与推送设置')
+  })
+
+  it('日历右上角按实际登记显示扣、支、补、图标识和金额提示', async () => {
+    const row = adminMatrix.employees[0]!
+    const cell = { ...row.cells['2026-09-01']!, has_override: true, advance_amount: 100, fine_amount: 30,
+      attachment_count: 1, override: { punch_in: '08:00', advance_amount: 100, fine_amount: 30 } }
+    api.getAttendanceMatrix.mockResolvedValueOnce({
+      ...adminMatrix, employees: [{ ...row, cells: { '2026-09-01': cell } }],
+    })
+    await render(true)
+    const day = wrapper.get('tbody td[title*="当日预支"]')
+    expect(day.attributes('title')).toContain('当日预支 ¥100')
+    expect(day.text()).toContain('08:00')
+    for (const mark of ['支', '扣', '补', '图']) expect(day.text()).toContain(mark)
   })
 
   it('勾选含无打卡后，导出与表格使用同一筛选条件', async () => {

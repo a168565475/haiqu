@@ -100,6 +100,14 @@ const inboundIconTitles: Record<string, string> = {
       <path class="accent part" d="M11 13h2m4 5h2" style="stroke:var(--icon-accent,var(--erp-menu-accent))" />
     </g>
 
+    <g v-else-if="name === 'payroll-profiles'">
+      <title>薪资档案</title>
+      <rect x="4" y="3" width="16" height="18" rx="2" style="fill:var(--icon-muted,var(--erp-menu-icon-muted))" />
+      <circle cx="12" cy="9.5" r="2.2" />
+      <path d="M8.5 16.5c.6-2 1.8-3 3.5-3s2.9 1 3.5 3" />
+      <path class="accent part" d="M8 19h8" style="stroke:var(--icon-accent,var(--erp-menu-accent))" />
+    </g>
+
     <g v-else-if="name === 'factory-payroll'">
       <title>工资管理</title>
       <rect x="3" y="5" width="18" height="16" rx="2" style="fill:var(--icon-muted,#e7e9e4)" />

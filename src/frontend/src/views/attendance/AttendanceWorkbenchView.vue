@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import {
   ElButton,
   ElCheckbox,
@@ -30,21 +29,16 @@ import type {
   WorkbenchEmployeeRow,
   WorkbenchMatrixData,
 } from '@/types/attendance'
-import AttendanceDeductionRuleDialog from './AttendanceDeductionRuleDialog.vue'
 import AttendanceEmploymentRosterDialog from './AttendanceEmploymentRosterDialog.vue'
 import AttendanceRuleScheduleDialog from './AttendanceRuleScheduleDialog.vue'
-import SocialSecurityDialog from './SocialSecurityDialog.vue'
 import EmployeeDirectoryLayout from '@/views/employees/EmployeeDirectoryLayout.vue'
 import { useEmployeeDepartments } from '@/views/employees/useEmployeeDepartments'
 import { currentMonth, shanghaiDateTime, validMonth } from './attendancePresentation'
 
-const router = useRouter()
 const auth = useAuthStore()
 const permitted = computed(() => auth.hasPermission('attendance.view_attendance'))
 const canWrite = computed(() => permitted.value && auth.hasPermission('attendance.sync_attendance'))
 const canSchedule = computed(() => permitted.value && auth.hasPermission('attendance.manage_schedule'))
-const canViewPayroll = computed(() => auth.hasPermission('attendance.view_payroll'))
-const canManagePayroll = computed(() => auth.hasPermission('attendance.manage_payroll'))
 const canSeePay = computed(() => permitted.value && !forbidden.value && (auth.hasPermission('attendance.view_payroll') || !!auth.user?.is_superuser))
 
 const forbidden = ref(false)
@@ -56,8 +50,6 @@ const appliedSearch = ref('')
 const onlyAbnormal = ref(false)
 const includeEmpty = ref(false)
 const factoryOnly = ref(true)
-const ruleDialog = ref(false)
-const ssDialog = ref(false)
 const rosterDialog = ref(false)
 const eventLogDialog = ref(false)
 
@@ -109,6 +101,8 @@ const cellForm = reactive({
   status_override: '',
   fine_amount: 0,
   fine_reason: '',
+  advance_amount: 0,
+  advance_reason: '',
   remark: '',
 })
 const cellPreviewUrls = computed(() => cellAttachments.value.map(a => a.preview_url))
@@ -188,6 +182,7 @@ const monthlyEventRows = computed(() => {
     date: string
     cell: WorkbenchDayCell
     fineAmount: number
+    advanceAmount: number
     reason: string
     attachments: WorkbenchDayAttachment[]
   }[] = []
@@ -196,10 +191,12 @@ const monthlyEventRows = computed(() => {
       const ov = cell.override
       if (!ov) continue
       const fineAmount = Number(ov.fine_amount || 0)
-      const reason = (ov.fine_reason || ov.remark || '').trim()
+      const advanceAmount = Number(ov.advance_amount || 0)
+      const reasonParts = [ov.fine_reason, ov.advance_reason, ov.remark].map(s => (s || '').trim()).filter(Boolean)
+      const reason = Array.from(new Set(reasonParts)).join('；')
       const attachments = ov.attachments ?? []
-      if (fineAmount > 0 || reason || attachments.length > 0) {
-        rows.push({ emp, date: d, cell, fineAmount, reason, attachments })
+      if (fineAmount > 0 || advanceAmount > 0 || reason || attachments.length > 0) {
+        rows.push({ emp, date: d, cell, fineAmount, advanceAmount, reason, attachments })
       }
     }
   }
@@ -217,8 +214,21 @@ function formatMoney(v?: number | null) {
 function isEmpRestDay(emp: WorkbenchEmployeeRow, ymd: string, fallbackRest: boolean): boolean {
   const cell = emp.cells[ymd]
   if (cell?.override_status === 'REST') return true
-  if (emp.rest_dates?.length) return emp.rest_dates.includes(ymd)
+  if (Array.isArray(emp.rest_dates)) return emp.rest_dates.includes(ymd)
   return fallbackRest
+}
+
+function cellCornerMarks(cell?: WorkbenchDayCell): Array<{ key: string; text: string; cls: string }> {
+  if (!cell) return []
+  const marks: Array<{ key: string; text: string; cls: string }> = []
+  if ((cell.fine_amount ?? 0) > 0) marks.push({ key: 'fine', text: '扣', cls: 'is-fine' })
+  if ((cell.advance_amount ?? 0) > 0) marks.push({ key: 'adv', text: '支', cls: 'is-adv' })
+  const ov = cell.override
+  if (ov && (ov.punch_in || ov.punch_out || (ov.status_override && ov.status_override !== 'REST'))) {
+    marks.push({ key: 'patch', text: '补', cls: 'is-patch' })
+  }
+  if ((cell.attachment_count ?? 0) > 0) marks.push({ key: 'img', text: '图', cls: 'is-img' })
+  return marks
 }
 
 function cellTooltip(emp: WorkbenchEmployeeRow, ymd: string, cell?: WorkbenchDayCell, isRest = false): string {
@@ -231,7 +241,9 @@ function cellTooltip(emp: WorkbenchEmployeeRow, ymd: string, cell?: WorkbenchDay
   if (cell.in_time || cell.out_time) parts.push(`上班 ${cell.in_time || '—'} / 下班 ${cell.out_time || '—'}`)
   if (cell.hours > 0) parts.push(`${cell.hours}小时`)
   if ((cell.fine_amount ?? 0) > 0) parts.push(`当日扣款 ¥${cell.fine_amount}`)
-  if (cell.override?.fine_reason) parts.push(`事由：${cell.override.fine_reason}`)
+  if (cell.override?.fine_reason) parts.push(`扣款事由：${cell.override.fine_reason}`)
+  if ((cell.advance_amount ?? 0) > 0) parts.push(`当日预支 ¥${cell.advance_amount}`)
+  if (cell.override?.advance_reason) parts.push(`预支说明：${cell.override.advance_reason}`)
   if ((cell.attachment_count ?? 0) > 0) parts.push(`凭证图片 ${cell.attachment_count} 张`)
   if (cell.daily_summary?.exceptions?.length) parts.push(`企微异常：${cell.daily_summary.exceptions.join('、')}`)
   if (cell.override?.remark) parts.push(`备注：${cell.override.remark}`)
@@ -352,6 +364,8 @@ function openCellDialog(emp: WorkbenchEmployeeRow, ymd: string) {
   cellForm.status_override = cell?.override?.status_override ?? ''
   cellForm.fine_amount = cell?.override?.fine_amount ?? 0
   cellForm.fine_reason = cell?.override?.fine_reason ?? ''
+  cellForm.advance_amount = cell?.override?.advance_amount ?? 0
+  cellForm.advance_reason = cell?.override?.advance_reason ?? ''
   cellForm.remark = cell?.override?.remark ?? ''
   cellAttachments.value = [...(cell?.override?.attachments ?? [])]
   cellDialog.value = true
@@ -421,6 +435,8 @@ async function saveCellOverride(clear = false) {
       status_override: cellForm.status_override,
       fine_amount: Number(cellForm.fine_amount || 0),
       fine_reason: cellForm.fine_reason.trim(),
+      advance_amount: Number(cellForm.advance_amount || 0),
+      advance_reason: cellForm.advance_reason.trim(),
       remark: cellForm.remark.trim(),
       clear,
     })
@@ -545,10 +561,13 @@ onBeforeUnmount(() => {
           <span v-if="matrix?.last_synced_at" class="wb-sync-time">
             最近同步：{{ shanghaiDateTime(matrix.last_synced_at) }}
           </span>
-          <span v-if="permitted && !forbidden" class="wb-legend" aria-label="考勤颜色图例">
-            <i class="lg-dot is-rest" />休息
+          <span v-if="permitted && !forbidden" class="wb-legend" aria-label="考勤图例">
+            <i class="lg-dot is-rest" />休
             <i class="lg-dot is-abnormal" />异常待处理
-            <i class="lg-dot is-handled" />已人工处理
+            <em class="lg-mark is-fine">扣</em><span v-if="canSeePay">扣款</span>
+            <em class="lg-mark is-adv">支</em>预支
+            <em class="lg-mark is-patch">补</em>补卡/处理
+            <em class="lg-mark is-img">图</em>凭证
           </span>
         </div>
         <div v-if="permitted && !forbidden && summary" class="wb-stats">
@@ -608,14 +627,9 @@ onBeforeUnmount(() => {
           <ElButton @click="eventLogDialog = true">
             本月事件记录{{ monthlyEventRows.length ? ` (${monthlyEventRows.length})` : '' }}
           </ElButton>
-          <ElButton v-if="canManagePayroll" @click="ruleDialog = true">部门与扣款规则</ElButton>
-          <ElButton v-if="canManagePayroll" @click="ssDialog = true">社保设置</ElButton>
           <ElButton v-if="canSchedule" @click="scheduleDialog = true">月度排班/节假日</ElButton>
-          <ElButton v-if="canSeePay && canWrite" :disabled="loading || !matrix?.config" @click="openConfigDialog">计薪与推送</ElButton>
+          <ElButton v-if="canSeePay && canWrite" :disabled="loading || !matrix?.config" @click="openConfigDialog">同步与推送设置</ElButton>
           <ElButton :loading="exporting" :disabled="loading || !visibleEmployees.length" @click="exportExcel">导出 Excel</ElButton>
-          <ElButton v-if="canViewPayroll" type="success" plain @click="router.push({ name: 'factory-payroll', query: { month } })">
-            月度工资表
-          </ElButton>
           <ElButton v-if="canWrite" type="primary" :loading="syncing" :disabled="loading || !matrix" @click="triggerQuickSync">
             {{ syncing ? '同步中…' : syncEmployees ? '同步考勤和员工' : '同步考勤' }}
           </ElButton>
@@ -688,6 +702,16 @@ onBeforeUnmount(() => {
                   @click="openCellDialog(emp, d.ymd)"
                 >
                   <template v-if="emp.cells[d.ymd]">
+                    <div v-if="cellCornerMarks(emp.cells[d.ymd]).length" class="cell-corner-marks" aria-hidden="true">
+                      <span
+                        v-for="m in cellCornerMarks(emp.cells[d.ymd])"
+                        :key="m.key"
+                        class="corner-mark"
+                        :class="m.cls"
+                      >
+                        {{ m.text }}
+                      </span>
+                    </div>
                     <div
                       v-if="emp.cells[d.ymd].label"
                       class="cell-badge"
@@ -717,10 +741,6 @@ onBeforeUnmount(() => {
                       >
                         {{ emp.cells[d.ymd].out_time || '—' }}
                       </div>
-                    </div>
-                    <div v-if="(emp.cells[d.ymd].fine_amount ?? 0) > 0 || (emp.cells[d.ymd].attachment_count ?? 0) > 0" class="cell-fine-row">
-                      <span v-if="(emp.cells[d.ymd].fine_amount ?? 0) > 0" class="cell-fine-tag">-¥{{ emp.cells[d.ymd].fine_amount }}</span>
-                      <span v-if="(emp.cells[d.ymd].attachment_count ?? 0) > 0" class="cell-img-tag">图{{ emp.cells[d.ymd].attachment_count }}</span>
                     </div>
                   </template>
                   <span v-else-if="isEmpRestDay(emp, d.ymd, d.isRest)" class="cell-badge is-rest-badge">休</span>
@@ -761,6 +781,9 @@ onBeforeUnmount(() => {
                       </span>
                       <span v-if="(emp.daily_fine_total ?? 0) > 0" class="tag-deduct">
                         罚¥{{ emp.daily_fine_total }}
+                      </span>
+                      <span v-if="(emp.daily_advance_total ?? 0) > 0" class="tag-bonus">
+                        支¥{{ emp.daily_advance_total }}
                       </span>
                       <span v-if="emp.salary.bonus !== 0" class="tag-bonus">
                         {{ emp.salary.bonus > 0 ? '+' : '' }}奖{{ emp.salary.bonus }}
@@ -902,6 +925,17 @@ onBeforeUnmount(() => {
               placeholder="记录当日发生了什么事（如：未穿工服罚款、品质返工扣款、忘打卡已核实）"
             />
           </ElFormItem>
+          <ElFormItem label="当日预支">
+            <ElInputNumber v-model="cellForm.advance_amount" :min="0" :max="100000" :step="100" :precision="2" />
+            <span class="unit-hint">元（按日登记借支，月底自动汇总到工资表「借支/税后扣」）</span>
+          </ElFormItem>
+          <ElFormItem label="预支说明">
+            <ElInput
+              v-model="cellForm.advance_reason"
+              maxlength="500"
+              placeholder="例如：微信转账预支、借条留底（可在下方直接上传借条/转账截图）"
+            />
+          </ElFormItem>
           <ElFormItem label="现场/凭证图">
             <div class="cell-att-box">
               <div class="cell-att-actions">
@@ -950,10 +984,12 @@ onBeforeUnmount(() => {
             <ElInput v-model="cellForm.remark" type="textarea" :rows="2" maxlength="500" placeholder="可选补充备注" />
           </ElFormItem>
         </ElForm>
-        <div v-else-if="cellForm.fine_amount > 0 || cellForm.fine_reason || cellAttachments.length || cellForm.remark" class="raw-box">
-          <div class="raw-box-title">行政处理与扣款记录</div>
+        <div v-else-if="cellForm.fine_amount > 0 || cellForm.advance_amount > 0 || cellForm.fine_reason || cellForm.advance_reason || cellAttachments.length || cellForm.remark" class="raw-box">
+          <div class="raw-box-title">行政处理、扣款与预支记录</div>
           <div v-if="cellForm.fine_amount > 0" class="txt-red">当日扣款：¥{{ formatMoney(cellForm.fine_amount) }}</div>
-          <div v-if="cellForm.fine_reason">事由：{{ cellForm.fine_reason }}</div>
+          <div v-if="cellForm.fine_reason">扣款/事件说明：{{ cellForm.fine_reason }}</div>
+          <div v-if="cellForm.advance_amount > 0" class="txt-blue">当日预支：¥{{ formatMoney(cellForm.advance_amount) }}</div>
+          <div v-if="cellForm.advance_reason">预支说明：{{ cellForm.advance_reason }}</div>
           <div v-if="cellForm.remark">备注：{{ cellForm.remark }}</div>
           <div v-if="cellAttachments.length" class="cell-att-grid">
             <div v-for="(att, idx) in cellAttachments" :key="att.id" class="cell-att-item">
@@ -1050,15 +1086,13 @@ onBeforeUnmount(() => {
     </AppWindowDialog>
 
     <AttendanceRuleScheduleDialog v-model="scheduleDialog" :month="month" @saved="loadMatrix" />
-    <AttendanceDeductionRuleDialog v-model="ruleDialog" @saved="loadMatrix" />
-    <SocialSecurityDialog v-model="ssDialog" @saved="loadMatrix" />
     <AttendanceEmploymentRosterDialog v-model="rosterDialog" @saved="loadMatrix" />
 
-    <!-- 本月每日事件与扣款记录汇总弹窗 -->
+    <!-- 本月每日事件、扣款与预支记录汇总弹窗 -->
     <AppWindowDialog
       v-model="eventLogDialog"
-      :title="`${matrix?.month || month} 每日事件与扣款记录（共 ${monthlyEventRows.length} 条）`"
-      :width="820"
+      :title="`${matrix?.month || month} 每日事件、扣款与预支记录（共 ${monthlyEventRows.length} 条）`"
+      :width="900"
       height="auto"
     >
       <div class="ev-wrap">
@@ -1067,8 +1101,9 @@ onBeforeUnmount(() => {
             <tr>
               <th style="width: 100px">日期</th>
               <th style="width: 90px">姓名</th>
-              <th style="width: 92px; text-align: right">当日扣款</th>
-              <th>事件说明 / 事由</th>
+              <th style="width: 90px; text-align: right">当日扣款</th>
+              <th style="width: 90px; text-align: right">当日预支</th>
+              <th>事件 / 预支说明</th>
               <th style="width: 140px">凭证图片</th>
               <th style="width: 66px; text-align: center">操作</th>
             </tr>
@@ -1079,6 +1114,10 @@ onBeforeUnmount(() => {
               <td><strong>{{ ev.emp.name }}</strong></td>
               <td style="text-align: right">
                 <strong v-if="ev.fineAmount > 0" class="txt-red">-¥{{ formatMoney(ev.fineAmount) }}</strong>
+                <span v-else class="txt-muted">—</span>
+              </td>
+              <td style="text-align: right">
+                <strong v-if="ev.advanceAmount > 0" class="txt-blue">¥{{ formatMoney(ev.advanceAmount) }}</strong>
                 <span v-else class="txt-muted">—</span>
               </td>
               <td>{{ ev.reason || '—' }}</td>
@@ -1248,7 +1287,23 @@ onBeforeUnmount(() => {
 }
 .lg-dot.is-rest { background: rgba(22, 163, 74, 0.18); border-color: rgba(22, 163, 74, 0.45); }
 .lg-dot.is-abnormal { background: rgba(250, 204, 21, 0.28); border-color: rgba(217, 119, 6, 0.45); }
-.lg-dot.is-handled { background: rgba(249, 115, 22, 0.20); border-color: rgba(234, 88, 12, 0.55); }
+.lg-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  border-radius: 3px;
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+.lg-mark.is-fine, .corner-mark.is-fine { background: #dc2626; color: #fff; }
+.lg-mark.is-adv, .corner-mark.is-adv { background: #2563eb; color: #fff; }
+.lg-mark.is-patch, .corner-mark.is-patch { background: #ea580c; color: #fff; }
+.lg-mark.is-img, .corner-mark.is-img { background: #64748b; color: #fff; }
 .total-req { font-size: 11px; font-weight: 400; color: var(--erp-color-text-secondary); }
 .wb-stats {
   gap: 6px 0; padding: 6px 0; border: 1px solid var(--erp-glass-border);
@@ -1453,19 +1508,32 @@ onBeforeUnmount(() => {
 }
 
 .att-matrix td.has-override {
-  background: rgba(249, 115, 22, 0.14);
-  box-shadow: inset 0 0 0 1px rgba(234, 88, 12, 0.42);
+  background: color-mix(in srgb, rgba(249, 115, 22, 0.05) 100%, var(--erp-table-background));
 }
 
-.att-matrix td.has-override::after {
-  content: '';
+.cell-corner-marks {
   position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #ea580c;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.corner-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
 }
 
 .day-num {
@@ -1781,6 +1849,14 @@ onBeforeUnmount(() => {
   border-radius: 3px;
   background: rgba(220, 38, 38, 0.14);
   color: var(--erp-color-danger);
+  font-size: 10px;
+  font-weight: 700;
+}
+.cell-adv-tag {
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309;
   font-size: 10px;
   font-weight: 700;
 }

@@ -199,7 +199,7 @@ def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_s
             | Q(material_inbound_lines__return_quantity__gt=0) | Q(material_inbound_lines__return_weight_kg__gt=0))
     lines = list(queryset.select_related('purchase_order__production_task').only(*LINE_IDENTITY_FIELDS,
         'product_name_snapshot', 'part_name_snapshot', 'material_snapshot', 'specification_snapshot', 'material_attributes_snapshot',
-        'required_quantity', 'delivery_date', 'supplier_id', 'supplier_name_snapshot', 'purchase_order__status', 'purchase_order__source_type',
+        'required_quantity', 'unit_price', 'amount', 'delivery_date', 'supplier_id', 'supplier_name_snapshot', 'purchase_order__status', 'purchase_order__source_type',
         'purchase_order__archived_at', 'purchase_order__order_number', 'purchase_order__batch_number',
         'purchase_order__purchase_group_id', 'purchase_order__production_task_id',
         'purchase_order__production_task__id', 'purchase_order__production_task__task_number',
@@ -330,7 +330,8 @@ def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_s
                 material_selection_snapshot=line.material_selection_snapshot if isinstance(line.material_selection_snapshot, dict) else {},
                 material_attributes_snapshot=line.material_attributes_snapshot if isinstance(line.material_attributes_snapshot, dict) else {},
                 part_name=line.part_name_snapshot, material=line.material_snapshot, raw_material=line.raw_material_snapshot,
-                ordered_quantity=quantity_text(ordered), received_quantity=quantity_text(received), accepted_quantity=quantity_text(accepted),
+                ordered_quantity=quantity_text(ordered), unit_price=quantity_text(line.unit_price), amount=quantity_text(line.amount),
+                received_quantity=quantity_text(received), accepted_quantity=quantity_text(accepted),
                  pending_quality_quantity=quantity_text(pending), unreceived_quantity=quantity_text(unreceived),
                  return_quantity=quantity_text(returned), return_pending=return_pending,
                  ordered_weight_kg=quantity_text(line.actual_purchase_quantity) if is_weight else None,

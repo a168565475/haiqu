@@ -11,7 +11,7 @@ from .tracking_rules import decimal_value, quantity_text
 
 
 ARRIVAL_FIELDS = (
-    "ordered_quantity", "received_quantity", "accepted_quantity", "pending_quality_quantity",
+    "ordered_quantity", "amount", "received_quantity", "accepted_quantity", "pending_quality_quantity",
     "unreceived_quantity", "return_quantity", "ordered_weight_kg", "received_weight_kg", "accepted_weight_kg",
     "pending_quality_weight_kg", "unreceived_weight_kg", "return_weight_kg",
     "ordered_root_count", "received_root_count", "unreceived_root_count",
@@ -33,7 +33,8 @@ def _group_key(row, arrival):
         return row["row_key"]
     scope = (row["purchase_scope"], row["production_task_id"], material, row["unit"], row["is_history"])
     if arrival:
-        return (*scope, row["purchase_order_id"], row["_supplier_id"], row["supplier_name"], row["delivery_date"])
+        return (*scope, row["purchase_order_id"], row["_supplier_id"], row["supplier_name"], row["delivery_date"],
+                decimal_value(row.get("unit_price")))
     return scope
 
 

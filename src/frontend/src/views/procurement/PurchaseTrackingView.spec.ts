@@ -511,5 +511,20 @@ describe('采购跟踪与采购提醒独立列表', () => {
     await wrapper!.get('[data-testid="clear-tracking-location"]').trigger('click'); await flushPromises()
     expect(router.currentRoute.value.query.row_key).toBeUndefined()
   })
+
+  it('采购跟踪列表显示采购单价与采购金额，缺省时显示破折号', async () => {
+    vi.mocked(api.fetchPurchaseTrackingArrivals).mockResolvedValueOnce(page([
+      arrival({ row_key: 'p1', unit_price: '12.5000', amount: '1250.0000' }),
+      arrival({ row_key: 'p2', unit_price: null, amount: null }),
+    ]))
+    await open()
+    const headers = wrapper!.findAll('thead th').map(cell => cell.text())
+    expect(headers).toContain('采购单价')
+    expect(headers).toContain('采购金额')
+    const rows = wrapper!.findAll('tbody tr')
+    expect(rows[0]!.text()).toContain('12.5')
+    expect(rows[0]!.text()).toContain('1,250.00')
+    expect(rows[1]!.text()).toContain('—')
+  })
 })
 

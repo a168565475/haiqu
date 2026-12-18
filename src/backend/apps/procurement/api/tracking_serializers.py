@@ -76,6 +76,8 @@ class ArrivalTrackingRowSerializer(TrackingRowSerializer):
     publication_status = serializers.CharField()
     supplier_name = serializers.CharField(allow_blank=True)
     ordered_quantity = serializers.CharField(allow_null=True)
+    unit_price = serializers.CharField(required=False, allow_null=True)
+    amount = serializers.CharField(required=False, allow_null=True)
     received_quantity = serializers.CharField(allow_null=True)
     accepted_quantity = serializers.CharField(allow_null=True)
     pending_quality_quantity = serializers.CharField(allow_null=True)

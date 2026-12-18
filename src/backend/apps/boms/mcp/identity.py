@@ -1,4 +1,4 @@
-"""只有本人在 ERP 领取的 BOM 专用令牌能调用这组工具。"""
+"""手动领取和 WorkBuddy 配对均使用同一套员工、任职和 BOM 权限校验。"""
 from django.db import transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
@@ -15,6 +15,7 @@ from apps.core.api.exceptions import Conflict
 from apps.wecom.selectors import waiting_for_role
 
 from ..import_policy import require_import_access
+from ..models import BomPairingInvitation
 
 PURPOSE = AssistantToken.BOM_IMPORT
 INVALID = "BOM 导入令牌或员工任职已失效，请本人登录 ERP 核对。"
@@ -90,6 +91,8 @@ def manage_token(request, *, revoke=False, role_id=None):
         if not assignment:
             raise PermissionDenied("请选择本人的有效任职。")
         secret = AssistantToken.issue(employee, assignment.role_profile, purpose=PURPOSE, can_act=True)
+    # 员工主动领取或撤销后，不允许旧安装包恢复连接。
+    BomPairingInvitation.objects.filter(employee=employee, used_at=None, revoked_at=None).update(revoked_at=timezone.now())
     AuditLog.objects.create(
         actor_employee=employee, actor_employee_code_snapshot=employee.employee_code,
         actor_name_snapshot=employee.display_name, object_type="BOM_IMPORT_TOKEN", object_id=employee.pk,

@@ -9,7 +9,7 @@ from apps.core.audit import write_audit_log
 from apps.core.auth import active_employee_for
 from apps.organizations.models import Employee, EmployeeStatus
 
-from .models import BomImportPolicy
+from .models import BomImportPolicy, BomPairingInvitation
 
 
 def current_policy(*, lock=False):
@@ -70,12 +70,16 @@ def save_policy(request, *, employee_ids, draft_only, ai_create_enabled, revisio
     policy.allowed_employees.set(valid_ids)
     # 移出后重新加入也必须重新领证。首次设名单时收回试点开关上线前遗留的同用途令牌。
     tokens = AssistantToken.objects.filter(purpose=AssistantToken.BOM_IMPORT, revoked_at=None)
+    invitations = BomPairingInvitation.objects.filter(used_at=None, revoked_at=None)
     if not created:
         tokens = tokens.filter(employee_id__in=previous - valid_ids)
+        invitations = invitations.filter(employee_id__in=previous - valid_ids)
     revoked = tokens.update(revoked_at=timezone.now())
+    cancelled = invitations.update(revoked_at=timezone.now())
     write_audit_log(
         object_type="BOM_IMPORT_POLICY", object_id=policy.pk, action="CREATE" if created else "UPDATE",
         actor_employee=active_employee_for(request.user), request=request, before_data=before,
-        after_data={**after, "operator_user_id": str(request.user.pk), "revoked_token_count": revoked},
+        after_data={**after, "operator_user_id": str(request.user.pk), "revoked_token_count": revoked,
+                    "revoked_invitation_count": cancelled},
     )
     return policy

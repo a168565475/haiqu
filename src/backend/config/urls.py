@@ -1,11 +1,13 @@
 from django.contrib import admin
 from django.urls import include, path
 from apps.boms.mcp.setup import setup as bom_import_setup
+from apps.boms.mcp.pairing import BomPairingView
 from apps.boms.mcp.transport import BomImportMcp, BomImportUpload
 
 
 urlpatterns = [
     path("mcp/bom-import", BomImportMcp.as_view(), name="bom-import-mcp"),
+    path("mcp/bom-import/pair", BomPairingView.as_view(), name="bom-import-pair"),
     path("mcp/bom-import/upload", BomImportUpload.as_view(), name="bom-import-upload"),
     path("mcp/bom-import/setup/", bom_import_setup, name="bom-import-setup"),
     path("", include("apps.assistant_api.factory_urls")),

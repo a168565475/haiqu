@@ -52,6 +52,25 @@ class BomImportPolicy(TimeStampedModel):
         return etag_for_instance(self)
 
 
+class BomPairingInvitation(TimeStampedModel):
+    """WorkBuddy 首次接入的短期邀请。长期连接仍由 BOM 专用令牌管理。"""
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    role = models.ForeignKey("organizations.RoleProfile", on_delete=models.CASCADE, related_name="+")
+    digest = models.CharField(max_length=64, unique=True, editable=False)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True)
+    revoked_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "bom_pairing_invitation"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["employee"], condition=Q(used_at=None, revoked_at=None),
+                                    name="bom_one_pending_pairing"),
+        ]
+
+
 class BomImportDraftReceipt(TimeStampedModel):
     """一笔计划可生成多份 BOM。回执和草稿同时提交，不保存原表或原始幂等键。"""
     employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")

@@ -151,6 +151,7 @@ def list_employee_payroll_profiles(*, scope="factory", search="", department="")
                 else float(rule.default_full_attendance_bonus)
             ),
             "social_security_personal": float(profile.social_security_personal) if profile else 0.0,
+            "special_additional_deduction": float(profile.special_additional_deduction) if profile else 0.0,
             "payroll_remark": profile.payroll_remark if profile else "",
             "has_profile": profile is not None,
         })
@@ -194,7 +195,13 @@ def serialize_payroll_item(item: PayrollItem):
         "attendance_deduction": float(item.attendance_deduction),
         "attendance_deduction_detail": item.attendance_deduction_detail or {},
         "fine_amount": float(item.fine_amount),
+        "gross_salary": float(item.gross_salary),
         "social_security_amount": float(item.social_security_amount),
+        "social_security_company": float(item.social_security_company),
+        "special_additional_deduction": float(item.special_additional_deduction),
+        "income_tax_amount": float(item.income_tax_amount),
+        "manual_income_tax": item.manual_income_tax,
+        "post_tax_deduction": float(item.post_tax_deduction),
         "net_salary": float(item.net_salary),
         "manual_full_bonus": item.manual_full_bonus,
         "manual_deduction": item.manual_deduction,
@@ -228,7 +235,12 @@ def get_payroll_month(month, *, department="", search=""):
                 "piece_work_total": 0.0,
                 "extra_total": 0.0,
                 "deduction_total": 0.0,
+                "gross_salary_total": 0.0,
                 "social_security_total": 0.0,
+                "income_tax_total": 0.0,
+                "post_tax_deduction_total": 0.0,
+                "company_social_security_total": 0.0,
+                "company_total_cost": 0.0,
                 "net_salary_total": 0.0,
             },
             "items": [],
@@ -245,6 +257,8 @@ def get_payroll_month(month, *, department="", search=""):
             continue
         items.append(serialize_payroll_item(item))
 
+    gross_total = round(sum(i["gross_salary"] for i in items), 2)
+    company_ss_total = round(sum(i["social_security_company"] for i in items), 2)
     summary = {
         "employee_count": len(items),
         "base_salary_total": round(sum(i["base_salary"] for i in items), 2),
@@ -253,7 +267,12 @@ def get_payroll_month(month, *, department="", search=""):
             sum(i["bonus_amount"] + i["overtime_amount"] + i["full_attendance_bonus"] for i in items), 2
         ),
         "deduction_total": round(sum(i["attendance_deduction"] + i["fine_amount"] for i in items), 2),
+        "gross_salary_total": gross_total,
         "social_security_total": round(sum(i["social_security_amount"] for i in items), 2),
+        "income_tax_total": round(sum(i["income_tax_amount"] for i in items), 2),
+        "post_tax_deduction_total": round(sum(i["post_tax_deduction"] for i in items), 2),
+        "company_social_security_total": company_ss_total,
+        "company_total_cost": round(gross_total + company_ss_total, 2),
         "net_salary_total": round(sum(i["net_salary"] for i in items), 2),
     }
 

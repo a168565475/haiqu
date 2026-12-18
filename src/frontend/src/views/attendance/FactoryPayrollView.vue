@@ -52,6 +52,8 @@ const ruleDialog = ref(false)
 const scheduleDialog = ref(false)
 const ssDialog = ref(false)
 
+const payDate = ref('')
+const payDateChanged = computed(() => Boolean(data.value?.exists && payDate.value !== data.value.batch.pay_date))
 const isLocked = computed(() => data.value?.batch.status !== 'DRAFT')
 
 const STATUS_MAP: Record<string, { label: string; type: 'info' | 'warning' | 'success' }> = {
@@ -70,16 +72,24 @@ function formatMoney(v?: number | null) {
   return Number(v ?? 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-function calcLocalNet(item: PayrollItemRow) {
-  const net =
+function calcLocalGross(item: PayrollItemRow) {
+  const gross =
     Number(item.base_salary || 0) +
     Number(item.piece_work_amount || 0) +
     Number(item.bonus_amount || 0) +
     Number(item.overtime_amount || 0) +
     Number(item.full_attendance_bonus || 0) -
     Number(item.attendance_deduction || 0) -
-    Number(item.fine_amount || 0) -
-    Number(item.social_security_amount || 0)
+    Number(item.fine_amount || 0)
+  return Math.max(0, Math.round(gross * 100) / 100)
+}
+
+function calcLocalNet(item: PayrollItemRow) {
+  const net =
+    calcLocalGross(item) -
+    Number(item.social_security_amount || 0) -
+    Number(item.income_tax_amount || 0) -
+    Number(item.post_tax_deduction || 0)
   return Math.max(0, Math.round(net * 100) / 100)
 }
 
@@ -92,6 +102,7 @@ async function loadPayroll() {
       ...(department.value ? { department: department.value } : {}),
       ...(appliedSearch.value ? { search: appliedSearch.value } : {}),
     })
+    payDate.value = data.value.batch.pay_date
   } catch (error) {
     ElMessage.error(api.workbenchError(error))
   } finally {
@@ -108,7 +119,7 @@ async function generateOrRefresh() {
   if (!canManage.value || generating.value) return
   generating.value = true
   try {
-    const res = await api.generatePayrollMonth({ month: month.value })
+    const res = await api.generatePayrollMonth({ month: month.value, pay_date: payDate.value })
     ElMessage.success(`已生成/刷新 ${res.month} 工资表（新增 ${res.created} 人，更新 ${res.updated} 人，已手填的计件/奖金/罚款已保留）`)
     await loadPayroll()
   } catch (error) {
@@ -118,7 +129,7 @@ async function generateOrRefresh() {
   }
 }
 
-async function saveRow(item: PayrollItemRow) {
+async function saveRow(item: PayrollItemRow, extra: { reset_income_tax?: boolean; income_tax_amount?: number } = {}) {
   if (!canManage.value || isLocked.value || savingItemId.value === item.id) return
   savingItemId.value = item.id
   try {
@@ -132,19 +143,28 @@ async function saveRow(item: PayrollItemRow) {
       attendance_deduction: Number(item.attendance_deduction || 0),
       fine_amount: Number(item.fine_amount || 0),
       social_security_amount: Number(item.social_security_amount || 0),
+      post_tax_deduction: Number(item.post_tax_deduction || 0),
       remark: item.remark,
+      ...extra,
     })
     Object.assign(item, updated)
     // 重新汇总顶部卡片
     if (data.value) {
       const items = data.value.items
+      const grossTotal = Math.round(items.reduce((s, i) => s + (i.gross_salary ?? calcLocalGross(i)), 0) * 100) / 100
+      const companySsTotal = Math.round(items.reduce((s, i) => s + (i.social_security_company || 0), 0) * 100) / 100
       data.value.summary = {
         employee_count: items.length,
         base_salary_total: Math.round(items.reduce((s, i) => s + i.base_salary, 0) * 100) / 100,
         piece_work_total: Math.round(items.reduce((s, i) => s + i.piece_work_amount, 0) * 100) / 100,
         extra_total: Math.round(items.reduce((s, i) => s + i.bonus_amount + i.overtime_amount + i.full_attendance_bonus, 0) * 100) / 100,
         deduction_total: Math.round(items.reduce((s, i) => s + i.attendance_deduction + i.fine_amount, 0) * 100) / 100,
+        gross_salary_total: grossTotal,
         social_security_total: Math.round(items.reduce((s, i) => s + i.social_security_amount, 0) * 100) / 100,
+        income_tax_total: Math.round(items.reduce((s, i) => s + (i.income_tax_amount || 0), 0) * 100) / 100,
+        post_tax_deduction_total: Math.round(items.reduce((s, i) => s + (i.post_tax_deduction || 0), 0) * 100) / 100,
+        company_social_security_total: companySsTotal,
+        company_total_cost: Math.round((grossTotal + companySsTotal) * 100) / 100,
         net_salary_total: Math.round(items.reduce((s, i) => s + i.net_salary, 0) * 100) / 100,
       }
     }
@@ -233,7 +253,23 @@ watch(activeSection, (next) => {
           <ElTag v-if="data" :type="STATUS_MAP[data.batch.status]?.type || 'info'" size="small">
             {{ STATUS_MAP[data.batch.status]?.label || data.batch.status }}
           </ElTag>
-          <span v-if="data" class="pay-date-badge">发薪日：{{ data.batch.pay_date }}（次月25日）</span>
+          <span v-if="data" class="pay-date-badge">
+            发薪日
+            <ElDatePicker
+              v-if="canManage && !isLocked"
+              v-model="payDate"
+              aria-label="实际发薪日"
+              type="date"
+              value-format="YYYY-MM-DD"
+              size="small"
+              style="width: 136px"
+              :clearable="false"
+              :editable="false"
+              :disabled="generating || loading || statusBusy"
+            />
+            <template v-else>{{ data.batch.pay_date }}</template>
+            <span v-if="payDateChanged">请刷新考勤并重算</span>
+          </span>
         </div>
 
         <div v-if="canView && data" class="pr-stats">
@@ -250,16 +286,20 @@ watch(activeSection, (next) => {
             <strong>¥{{ formatMoney(data.summary.piece_work_total) }}</strong>
           </div>
           <div class="pr-stat">
-            <span>奖金+加班+全勤</span>
-            <strong class="txt-blue">¥{{ formatMoney(data.summary.extra_total) }}</strong>
+            <span>应发工资(税前)</span>
+            <strong class="txt-blue">¥{{ formatMoney(data.summary.gross_salary_total) }}</strong>
           </div>
           <div class="pr-stat">
-            <span>扣款+罚款+社保</span>
-            <strong class="txt-red">-¥{{ formatMoney(data.summary.deduction_total + data.summary.social_security_total) }}</strong>
+            <span>个人社保+个税</span>
+            <strong class="txt-red">-¥{{ formatMoney(data.summary.social_security_total + data.summary.income_tax_total) }}</strong>
           </div>
           <div class="pr-stat">
             <span>实发工资合计</span>
             <strong class="txt-green">¥{{ formatMoney(data.summary.net_salary_total) }}</strong>
+          </div>
+          <div class="pr-stat" title="应发工资合计 + 公司承担社保合计">
+            <span>公司总成本</span>
+            <strong>¥{{ formatMoney(data.summary.company_total_cost) }}</strong>
           </div>
         </div>
       </header>
@@ -306,6 +346,7 @@ watch(activeSection, (next) => {
             type="warning"
             plain
             :loading="statusBusy"
+            :disabled="payDateChanged || generating"
             @click="changeStatus('CONFIRMED')"
           >
             核对锁定
@@ -326,7 +367,7 @@ watch(activeSection, (next) => {
           >
             退回草稿
           </ElButton>
-          <ElButton :loading="exporting" :disabled="!data?.items.length" @click="exportExcel">
+          <ElButton :loading="exporting" :disabled="!data?.items.length || payDateChanged" @click="exportExcel">
             导出工资 Excel
           </ElButton>
         </div>
@@ -357,8 +398,11 @@ watch(activeSection, (next) => {
               <th style="min-width: 102px">全勤奖</th>
               <th style="min-width: 112px">考勤扣款</th>
               <th style="min-width: 102px">罚款</th>
+              <th style="min-width: 104px">应发(税前)</th>
               <th style="min-width: 106px">社保(个人)</th>
-              <th style="min-width: 150px">备注/罚款说明</th>
+              <th style="min-width: 108px">个人所得税</th>
+              <th style="min-width: 106px">借支/税后扣</th>
+              <th style="min-width: 150px">备注/扣款说明</th>
               <th class="sticky-right" style="min-width: 116px">实发工资</th>
             </tr>
           </thead>
@@ -516,9 +560,72 @@ watch(activeSection, (next) => {
                   @change="saveRow(item)"
                 />
               </td>
+              <td class="gross-cell">
+                <strong>¥{{ formatMoney(calcLocalGross(item)) }}</strong>
+              </td>
               <td>
                 <ElInputNumber
                   v-model="item.social_security_amount"
+                  size="small"
+                  :min="0"
+                  :step="50"
+                  :precision="2"
+                  controls-position="right"
+                  :disabled="!canManage || isLocked"
+                  class="num-input-sm"
+                  @change="saveRow(item)"
+                />
+              </td>
+              <td>
+                <ElPopover trigger="hover" placement="top" :width="290">
+                  <template #reference>
+                    <div class="tax-cell">
+                      <ElInputNumber
+                        v-model="item.income_tax_amount"
+                        size="small"
+                        :min="0"
+                        :step="10"
+                        :precision="2"
+                        controls-position="right"
+                        :disabled="!canManage || isLocked"
+                        class="num-input-sm"
+                        @change="saveRow(item, { income_tax_amount: Number(item.income_tax_amount ?? 0) })"
+                      />
+                      <button
+                        v-if="item.manual_income_tax && canManage && !isLocked"
+                        type="button"
+                        class="tax-reset-btn"
+                        title="当前为手工税额，点击恢复累计预扣法自动计算"
+                        @click="saveRow(item, { reset_income_tax: true })"
+                      >
+                        重算
+                      </button>
+                    </div>
+                  </template>
+                  <div class="ded-pop">
+                    <div class="ded-title">
+                      个人所得税明细（{{ item.manual_income_tax ? '已手填覆盖' : '累计预扣法自动算' }}）
+                    </div>
+                    <template v-if="item.attendance_deduction_detail?.tax_detail">
+                      <div>累计月份：{{ item.attendance_deduction_detail.tax_detail.months }} 个月</div>
+                      <div>累计应发收入：¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_gross) }}</div>
+                      <div>减：基本减除 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_standard_deduction) }}</div>
+                      <div>减：累计个人社保 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_social_security) }}</div>
+                      <div>减：累计专项附加 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_special_deduction) }}</div>
+                      <div>累计应纳税所得额：¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_taxable_income) }}</div>
+                      <div>
+                        适用税率：{{ Math.round(item.attendance_deduction_detail.tax_detail.tax_rate * 100) }}%
+                        （速算扣除 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.quick_deduction) }}）
+                      </div>
+                      <div>本月应扣个税：<strong>¥{{ formatMoney(item.income_tax_amount) }}</strong></div>
+                    </template>
+                    <div v-else>保存或刷新后按累计预扣法自动计算，也可按扣缴端直接手改。</div>
+                  </div>
+                </ElPopover>
+              </td>
+              <td>
+                <ElInputNumber
+                  v-model="item.post_tax_deduction"
                   size="small"
                   :min="0"
                   :step="50"
@@ -813,6 +920,19 @@ watch(activeSection, (next) => {
 .txt-green { color: #047857; }
 .txt-red { color: #dc2626; }
 .txt-blue { color: #2563eb; }
+.gross-cell { text-align: right; font-variant-numeric: tabular-nums; color: #1e293b; }
+.tax-cell { display: flex; align-items: center; gap: 4px; }
+.tax-reset-btn {
+  flex: none;
+  padding: 2px 5px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #f8fafc;
+  color: #2563eb;
+  font-size: 11px;
+  cursor: pointer;
+}
+.tax-reset-btn:hover { background: #eff6ff; }
 
 .pr-section-heading {
   display: flex;

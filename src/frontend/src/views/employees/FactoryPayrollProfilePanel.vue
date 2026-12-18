@@ -152,6 +152,7 @@ interface DraftRow {
   base_salary: number
   full_attendance_bonus: number | null
   social_security_personal: number
+  special_additional_deduction: number
   payroll_remark: string
   dirty: boolean
 }
@@ -174,6 +175,7 @@ async function loadProfiles() {
         base_salary: row.base_salary,
         full_attendance_bonus: row.full_attendance_bonus,
         social_security_personal: row.social_security_personal,
+        special_additional_deduction: row.special_additional_deduction ?? 0,
         payroll_remark: row.payroll_remark,
         dirty: false,
       }
@@ -209,6 +211,7 @@ async function saveAllDirty() {
       full_attendance_bonus: d.full_attendance_bonus === null || d.full_attendance_bonus === undefined ? null : Number(d.full_attendance_bonus),
       ...(d.social_security_personal != null && d.social_security_personal !== row.social_security_personal
         ? { social_security_personal: d.social_security_personal } : {}),
+      special_additional_deduction: Number(d.special_additional_deduction || 0),
       payroll_remark: d.payroll_remark.trim(),
     }]
   })
@@ -295,6 +298,7 @@ watch(scope, () => {
                 <col style="width: 142px" />
                 <col style="width: 134px" />
                 <col style="width: 134px" />
+                <col style="width: 134px" />
                 <col style="width: 100px" />
                 <col v-if="canManage" style="width: 68px" />
               </colgroup>
@@ -306,12 +310,13 @@ watch(scope, () => {
                   <th class="center">基础工资（元）</th>
                   <th class="center">全勤奖标准（元）</th>
                   <th class="center">个人社保（元）</th>
+                  <th class="center">专项附加扣除（元/月）</th>
                   <th>发薪备注</th>
                   <th v-if="canManage" class="center scroll-actions-cell">状态操作</th>
                 </tr>
               </thead>
               <tbody v-if="loading || !visibleRows.length">
-                <tr><td class="empty" :colspan="canManage ? 8 : 7" role="status">
+                <tr><td class="empty" :colspan="canManage ? 9 : 8" role="status">
                   {{ loading ? '正在加载员工薪资档案…' : (activeLabel || '当前筛选下') + '暂无员工记录。' }}
                 </td></tr>
               </tbody>
@@ -389,6 +394,19 @@ watch(scope, () => {
                       />
                     </td>
                     <td class="fp-editor">
+                      <ElInputNumber
+                        v-if="drafts[row.employee_id]"
+                        v-model="drafts[row.employee_id]!.special_additional_deduction"
+                        :aria-label="row.display_name + '专项附加扣除（元/月）'"
+                        :min="0"
+                        :step="500"
+                        :precision="2"
+                        placeholder="0.00"
+                        :disabled="!canManage"
+                        @change="markDirty(row)"
+                      />
+                    </td>
+                    <td class="fp-editor">
                       <ElInput
                         v-if="drafts[row.employee_id]"
                         v-model="drafts[row.employee_id]!.payroll_remark"
@@ -418,7 +436,7 @@ watch(scope, () => {
                       </ElButton>
                     </td>
                   </template>
-                  <td v-else :colspan="canManage ? 7 : 6" aria-hidden="true"></td>
+                  <td v-else :colspan="canManage ? 8 : 7" aria-hidden="true"></td>
                 </tr>
               </tbody>
             </table>

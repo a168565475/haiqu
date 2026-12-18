@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Min, Sum
 from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -20,11 +21,17 @@ from apps.wecom.selectors import get_config
 from .wecom_contacts_sync import set_wecom_member_enabled
 from .models import (
     AttendanceDeductionRule,
+    AttendanceWorkbenchConfig,
     EmployeePayrollProfile,
     PayrollBatch,
     PayrollItem,
+    default_social_security_scheme,
 )
-from .payroll_engine import get_deduction_rule, serialize_deduction_rule
+from .payroll_engine import (
+    calculate_cumulative_income_tax,
+    resolve_company_social_security,
+    serialize_deduction_rule,
+)
 from .payroll_selectors import default_pay_date, serialize_payroll_item
 from .workbench_selectors import build_matrix
 
@@ -99,6 +106,7 @@ def bulk_save_employee_payroll_profiles(request, items):
             "base_salary",
             "full_attendance_bonus",
             "social_security_personal",
+            "special_additional_deduction",
             "payroll_remark",
         ):
             if field in row:
@@ -176,6 +184,95 @@ def update_employee_employment_status(request, employee_id, *, action, left_at=N
     }
 
 
+def _get_ss_scheme(corp_id):
+    wb_cfg = AttendanceWorkbenchConfig.objects.filter(corp_id=corp_id).first()
+    return (wb_cfg.social_security_scheme if wb_cfg and wb_cfg.social_security_scheme else default_social_security_scheme())
+
+
+def _paid_totals_by_user(batch, user_ids):
+    """按发薪日累计本年度已发工资。同日先发的其他批次也要计入。"""
+    rows = (
+        PayrollItem.objects.filter(
+            batch__corp_id=batch.corp_id,
+            batch__status=PayrollBatch.Status.PAID,
+            batch__pay_date__year=batch.pay_date.year,
+            batch__pay_date__lte=batch.pay_date,
+            user_id__in=user_ids,
+        )
+        .exclude(batch_id=batch.pk)
+        .order_by()
+        .values("user_id")
+        .annotate(
+            first_paid=Min("batch__pay_date"),
+            gross=Sum("gross_salary"),
+            personal=Sum("social_security_amount"),
+            special=Sum("special_additional_deduction"),
+            tax=Sum("income_tax_amount"),
+        )
+    )
+    return {row["user_id"]: row for row in rows}
+
+
+def _employment_months(item, first_paid):
+    """按当年在职月份计算减除费用，无入职资料时从本年首个已知发薪月起算。"""
+    pay_date = item.batch.pay_date
+    employee = item.employee
+    hired = employee.hired_at if employee else None
+    left = employee.left_at if employee else None
+    start = max(pay_date.replace(month=1, day=1), hired or first_paid or pay_date)
+    end = min(left or pay_date, pay_date)
+    return end.month - start.month + 1 if end >= start else 0
+
+
+def recalculate_item_tax_and_net(item: PayrollItem, corp_id: str, *, scheme=None, paid_totals=None):
+    """重算应发、单位社保、当期个税与实发，保留手工覆写的个税。"""
+    item.recalculate_gross()
+    ss_scheme = scheme if scheme is not None else _get_ss_scheme(corp_id)
+    item.social_security_company = resolve_company_social_security(item.social_security_amount, ss_scheme)
+
+    if paid_totals is None:
+        paid_totals = _paid_totals_by_user(item.batch, [item.user_id])
+    prior = paid_totals.get(item.user_id, {})
+    calc_tax, tax_detail = calculate_cumulative_income_tax(
+        current_gross=item.gross_salary,
+        current_social_security=item.social_security_amount,
+        current_special_deduction=item.special_additional_deduction,
+        ytd_prior_gross=prior.get("gross", 0),
+        ytd_prior_social_security=prior.get("personal", 0),
+        ytd_prior_special_deduction=prior.get("special", 0),
+        ytd_prior_tax=prior.get("tax", 0),
+        employment_months=_employment_months(item, prior.get("first_paid")),
+    )
+    if not item.manual_income_tax:
+        item.income_tax_amount = calc_tax
+    tax_detail["applied_tax"] = float(item.income_tax_amount)
+    tax_detail["manual_override"] = bool(item.manual_income_tax)
+    detail = dict(item.attendance_deduction_detail or {})
+    detail["tax_detail"] = tax_detail
+    item.attendance_deduction_detail = detail
+    item.recalculate_net()
+    return item
+
+
+def sync_draft_social_security(corp_id, scheme, personal_by_employee, actor, *, refresh_scheme):
+    """个人档位变动同步税额；只改单位标准时，仅刷新草稿里的单位成本。"""
+    drafts = PayrollItem.objects.filter(batch__corp_id=corp_id, batch__status=PayrollBatch.Status.DRAFT)
+    if not refresh_scheme:
+        drafts = drafts.filter(employee_id__in=personal_by_employee)
+    for item in drafts.select_related("batch", "employee").select_for_update(of=("batch", "self")):
+        personal = personal_by_employee.get(item.employee_id, item.social_security_amount)
+        if personal != item.social_security_amount:
+            item.social_security_amount = personal
+            recalculate_item_tax_and_net(item, corp_id, scheme=scheme)
+        else:
+            company = resolve_company_social_security(personal, scheme)
+            if item.social_security_company == company:
+                continue
+            item.social_security_company = company
+        item.updated_by_employee = actor
+        item.save()
+
+
 @transaction.atomic
 def generate_payroll_for_month(request, *, month, pay_date=None):
     """按工厂考勤月表 + 员工薪资档案 + 扣款规则生成或刷新月度工资草稿（保留已手填的计件/奖金/加班/罚款）。"""
@@ -189,20 +286,25 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
     )
     if batch.status != PayrollBatch.Status.DRAFT:
         raise Conflict("当前月份工资表已锁定或已发放，如需刷新考勤请先解锁退回草稿。")
-    if pay_date and batch.pay_date != pay_date:
+    date_changed = pay_date is not None and batch.pay_date != pay_date
+    if date_changed:
         batch.pay_date = pay_date
         batch.save(update_fields=["pay_date", "updated_at"])
 
     matrix = build_matrix(month, factory_only=True, include_empty=False)
     existing_items = {
-        item.user_id.lower(): item for item in batch.items.select_for_update().all()
+        item.user_id.lower(): item
+        for item in batch.items.select_for_update(of=("self",)).select_related("employee")
     }
 
     emp_ids = [e["employee_id"] for e in matrix["employees"] if e.get("employee_id")]
     profiles_by_emp_id = {
         str(p.employee_id): p
-        for p in EmployeePayrollProfile.objects.filter(employee_id__in=emp_ids)
+        for p in EmployeePayrollProfile.objects.select_related("employee").filter(employee_id__in=emp_ids)
     }
+    ss_scheme = _get_ss_scheme(corp_id)
+    user_ids = {e["user_id"].lower() for e in matrix["employees"]}
+    paid_totals = _paid_totals_by_user(batch, user_ids | existing_items.keys())
 
     created_count = 0
     updated_count = 0
@@ -244,9 +346,12 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
                 attendance_deduction_detail=deduction_detail,
                 fine_amount=daily_fine_total,
                 social_security_amount=profile.social_security_personal if profile else Decimal("0.00"),
+                special_additional_deduction=profile.special_additional_deduction if profile else Decimal("0.00"),
                 updated_by_employee=actor,
             )
-            item.recalculate_net()
+            if profile:
+                item.employee = profile.employee
+            recalculate_item_tax_and_net(item, corp_id, scheme=ss_scheme, paid_totals=paid_totals)
             item.save()
             created_count += 1
         else:
@@ -259,6 +364,8 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
                     existing.base_salary = profile.base_salary
                 if existing.social_security_amount == Decimal("0.00") and profile.social_security_personal > 0:
                     existing.social_security_amount = profile.social_security_personal
+                existing.employee = profile.employee
+                existing.special_additional_deduction = profile.special_additional_deduction
             existing.required_days = Decimal(str(sal.get("required_days") or 26))
             existing.attendance_days = Decimal(str(emp["attendance_days"]))
             existing.total_hours = Decimal(str(emp["total_hours"]))
@@ -276,7 +383,16 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
             if not existing.manual_deduction:
                 existing.attendance_deduction = Decimal(str(sal["deduct_amount"]))
             existing.updated_by_employee = actor
-            existing.recalculate_net()
+            recalculate_item_tax_and_net(existing, corp_id, scheme=ss_scheme, paid_totals=paid_totals)
+            existing.save()
+            updated_count += 1
+
+    if date_changed:
+        # 已保留、但本次考勤月表未列出的工资行也使用新发薪日。
+        for uid in existing_items.keys() - user_ids:
+            existing = existing_items[uid]
+            recalculate_item_tax_and_net(existing, corp_id, scheme=ss_scheme, paid_totals=paid_totals)
+            existing.updated_by_employee = actor
             existing.save()
             updated_count += 1
 
@@ -306,6 +422,9 @@ def update_payroll_item(request, item_id, data):
     if item.batch.status != PayrollBatch.Status.DRAFT:
         raise Conflict("当前工资表已锁定或已发放，请先解锁退回草稿后再修改。")
 
+    if data.get("reset_income_tax"):
+        item.manual_income_tax = False
+
     for field in (
         "pay_type",
         "base_salary",
@@ -316,6 +435,9 @@ def update_payroll_item(request, item_id, data):
         "attendance_deduction",
         "fine_amount",
         "social_security_amount",
+        "special_additional_deduction",
+        "income_tax_amount",
+        "post_tax_deduction",
         "remark",
     ):
         if field in data:
@@ -323,10 +445,12 @@ def update_payroll_item(request, item_id, data):
                 item.manual_full_bonus = True
             if field == "attendance_deduction" and data[field] != item.attendance_deduction:
                 item.manual_deduction = True
+            if field == "income_tax_amount" and not data.get("reset_income_tax") and data[field] != item.income_tax_amount:
+                item.manual_income_tax = True
             setattr(item, field, data[field])
 
     item.updated_by_employee = actor
-    item.recalculate_net()
+    recalculate_item_tax_and_net(item, corp_id)
     item.save()
 
     write_audit_log(
@@ -344,14 +468,28 @@ def update_payroll_item(request, item_id, data):
 def update_payroll_batch_status(request, *, month, status, pay_date=None, remark=None):
     actor = require_payroll_access(request, manage=True)
     corp_id = get_config().corp_id
-    batch = PayrollBatch.objects.select_for_update().filter(corp_id=corp_id, month=month).first()
+    batches = PayrollBatch.objects.select_for_update().filter(corp_id=corp_id)
+    if status == PayrollBatch.Status.PAID:
+        # 同一企业的两个批次同时发放时，后一个必须读到前一个的实扣税。
+        batches.order_by("pk").values_list("pk", flat=True).first()
+    batch = batches.filter(month=month).first()
     if batch is None:
         raise NotFound("当前月份尚未生成工资表。")
 
     now = timezone.now()
-    batch.status = status
-    if pay_date is not None:
+    date_changed = pay_date is not None and batch.pay_date != pay_date
+    if date_changed:
         batch.pay_date = pay_date
+    if date_changed or (batch.status != status and status in (PayrollBatch.Status.CONFIRMED, PayrollBatch.Status.PAID)):
+        items = list(batch.items.select_for_update(of=("self",)).select_related("employee"))
+        paid_totals = _paid_totals_by_user(batch, [item.user_id for item in items])
+        scheme = _get_ss_scheme(corp_id)
+        for item in items:
+            item.batch = batch
+            recalculate_item_tax_and_net(item, corp_id, scheme=scheme, paid_totals=paid_totals)
+            item.updated_by_employee = actor
+            item.save()
+    batch.status = status
     if remark is not None:
         batch.remark = remark
     if status == PayrollBatch.Status.CONFIRMED:
@@ -402,7 +540,8 @@ def export_payroll_xlsx(payroll_data):
     headers = [
         "姓名", "部门", "计薪方式", "出勤天数", "总工时",
         "基础工资", "计件工资", "奖金", "加班费", "全勤奖",
-        "考勤扣款", "罚款", "社保(个人)", "实发工资", "备注",
+        "考勤扣款", "罚款", "应发工资(税前)", "社保(个人)", "个人所得税",
+        "借支/税后扣", "实发工资", "单位社保", "公司总成本", "备注",
     ]
     ws.append(headers)
     ws.row_dimensions[1].height = 24
@@ -413,10 +552,12 @@ def export_payroll_xlsx(payroll_data):
         c.alignment = center
         c.border = border
 
-    money_cols = {6, 7, 8, 9, 10, 11, 12, 13, 14}
+    money_cols = set(range(6, 20))
+    net_col = 17
     totals = [0.0] * len(headers)
 
     for item in payroll_data["items"]:
+        company_cost = round(float(item.get("gross_salary") or 0) + float(item.get("social_security_company") or 0), 2)
         row_vals = [
             item["employee_name"],
             item["department_name"] or "—",
@@ -430,8 +571,13 @@ def export_payroll_xlsx(payroll_data):
             item["full_attendance_bonus"],
             item["attendance_deduction"],
             item["fine_amount"],
+            item.get("gross_salary", 0),
             item["social_security_amount"],
+            item.get("income_tax_amount", 0),
+            item.get("post_tax_deduction", 0),
             item["net_salary"],
+            item.get("social_security_company", 0),
+            company_cost,
             item["remark"],
         ]
         ws.append(row_vals)
@@ -439,8 +585,10 @@ def export_payroll_xlsx(payroll_data):
         ws.row_dimensions[r].height = 22
         for idx, val in enumerate(row_vals, start=1):
             c = ws.cell(row=r, column=idx)
+            if isinstance(c.value, str):
+                c.data_type = "s"
             c.border = border
-            c.font = bold_font if idx == 14 else normal_font
+            c.font = bold_font if idx == net_col else normal_font
             c.alignment = right if idx in money_cols else center
             if idx in money_cols:
                 c.number_format = "#,##0.00"
@@ -448,7 +596,7 @@ def export_payroll_xlsx(payroll_data):
 
     # 合计行
     total_row = ["合计", f"共 {len(payroll_data['items'])} 人", "", "", ""] + [
-        round(totals[i], 2) for i in range(5, 14)
+        round(totals[i], 2) for i in range(5, 19)
     ] + [""]
     ws.append(total_row)
     tr = ws.max_row
@@ -457,12 +605,12 @@ def export_payroll_xlsx(payroll_data):
         c = ws.cell(row=tr, column=idx)
         c.border = border
         c.fill = total_fill
-        c.font = header_font if idx != 14 else bold_font
+        c.font = header_font if idx != net_col else bold_font
         c.alignment = right if idx in money_cols else center
         if idx in money_cols:
             c.number_format = "#,##0.00"
 
-    widths = [12, 22, 10, 10, 10, 12, 12, 10, 10, 10, 12, 10, 12, 14, 24]
+    widths = [12, 20, 10, 10, 10, 11, 11, 10, 10, 10, 11, 10, 13, 11, 11, 11, 13, 11, 13, 24]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = "D2"

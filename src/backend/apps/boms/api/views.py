@@ -449,7 +449,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         return self._detail_response(self.get_object())
 
     @extend_schema(responses={200: BomPendingCatalogResponseSerializer, 400: dict, 403: dict, 404: dict},
-                   description="查询待核原料原格和前三候选。使用当前员工可见的已确认 BOM 统计。")
+                   description="查询待核原格或已归档的历史用料及前三候选。保留档案仅供人工核对，使用当前员工可见的已确认 BOM 统计。")
     @action(detail=True, methods=["get"], url_path="pending-catalog")
     def pending_catalog(self, request, pk=None):
         bom = self.get_object()

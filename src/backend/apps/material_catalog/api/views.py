@@ -12,7 +12,7 @@ from .. import editing, selectors, services
 from ..models import MaterialCatalog
 from .serializers import (
     AllowedUnitCreateSerializer, AllowedUnitPatchSerializer, AttributeValueCreateSerializer,
-    AttributeValuePatchSerializer, CatalogCreateSerializer,
+    AttributeValuePatchSerializer, CatalogArchiveSerializer, CatalogCreateSerializer,
     CatalogDetailResponseSerializer, CatalogErrorResponseSerializer, CatalogListQuerySerializer,
     CatalogListResponseSerializer, CatalogOptionsQuerySerializer, CatalogOptionsResponseSerializer, CatalogPatchSerializer, CatalogSaveSerializer,
     CatalogSummarySerializer,
@@ -92,6 +92,7 @@ class MaterialCatalogViewSet(viewsets.GenericViewSet):
         "metadata": "material_catalog.view_materialcatalog",
         "create": "material_catalog.add_materialcatalog",
         "save": "material_catalog.change_materialcatalog",
+        "archive": "material_catalog.change_materialcatalog",
         "destroy": "material_catalog.change_materialcatalog",
         "partial_update": "material_catalog.change_materialcatalog",
         "add_value": "material_catalog.change_materialcatalog",
@@ -171,6 +172,13 @@ class MaterialCatalogViewSet(viewsets.GenericViewSet):
         return self._detail_response(editing.save_catalog(
             catalog_id=pk, data=self._validated(CatalogSaveSerializer), request=request,
         ))
+
+    @extend_schema(request=CatalogArchiveSerializer, parameters=[IF_MATCH], responses={204: None, **{
+        code: CatalogErrorResponseSerializer for code in (400, 401, 403, 404, 412, 428)
+    }}, description="归档原料品名，可指定同分区的保留档案。历史单据沿用原档案和选档快照。")
+    def archive(self, request, pk=None):
+        editing.archive_catalog(catalog_id=pk, request=request, **self._validated(CatalogArchiveSerializer))
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(request=None, parameters=[IF_MATCH], responses={204: None, **{
         code: CatalogErrorResponseSerializer for code in (400, 401, 403, 404, 412, 428)

@@ -7,6 +7,7 @@ import type {
   BomSectionType,
   TaskPipeAllowance,
 } from '@/types/bom'
+import { bomCatalogCategories } from '@/components/products/materialSelection'
 import { componentMaterialValue } from '@/utils/bomComposition'
 import { pipePlan, pipePlanForBomLine } from '@/utils/materialFlow'
 import { pipePurchaseIdentity } from './pipePurchaseIdentity'
@@ -84,6 +85,7 @@ export function editableLine(line: BomLine): BomLineInput {
     pieces_per_part: line.pieces_per_part ?? null,
     parts_per_product: line.parts_per_product ?? null,
     material_catalog_id: line.material_catalog_id,
+    material_catalog_archived: line.material_catalog_archived,
     material_quantity: line.material_quantity,
     material_selection_snapshot: line.material_selection_snapshot,
     id: line.id,
@@ -243,8 +245,10 @@ export function withFixedSections(sourceSections: BomSection[]) {
     }
     sectionByTitle.set(fixedTitle, canonicalSection)
     for (const [index, line] of section.lines.entries()) {
-      // 导入计划已明确分区。颜色、门幅等通用字段不能把带色织带等误移到面料类。
-      const lineTitle = sourceSection.lines[index]?.raw_values?.import_plan ? fixedTitle : fixedTitleFromLine(line, fixedTitle)
+      // 归档待核、选档快照或导入计划已明确分区。不能凭颜色、门幅把带色织带改成面料。
+      const knownSection = line.material_catalog_archived || sourceSection.lines[index]?.raw_values?.import_plan
+        || line.material_selection_snapshot?.category_key === bomCatalogCategories[fixedTitle]
+      const lineTitle = knownSection ? fixedTitle : fixedTitleFromLine(line, fixedTitle)
       const target = sectionByTitle.get(lineTitle)
       if (target) target.lines.push(line)
       else {

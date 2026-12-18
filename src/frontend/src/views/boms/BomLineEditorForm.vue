@@ -144,6 +144,7 @@ const coatingOptions = computed(() => props.catalogMode ? (catalogSprayOptions.v
 const catalogCoatingEnabled = computed(() => !!currentCatalog.value?.spray_enabled && !!catalogSprayOptions.value && currentCatalog.value.id === props.editingLineDraft?.material_catalog_id)
 const coatingPlaceholder = computed(() => {
   if (props.catalogMode) {
+    if (props.editingLineDraft?.material_catalog_archived) return '档案已归档，请重新选档'
     if (!props.editingLineDraft?.material_catalog_id) return '请先选择品名'
     if (!currentCatalog.value || currentCatalog.value.id !== props.editingLineDraft.material_catalog_id) return '品名配置未加载，请重新选择'
     if (!currentCatalog.value.spray_enabled) return '该品名未启用半成品'

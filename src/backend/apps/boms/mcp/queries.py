@@ -6,7 +6,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 
 from apps.access_control import module_policy
 from apps.material_catalog.models import MaterialAllowedUnit, MaterialAttributeValue
-from apps.material_catalog.selectors import catalog_detail, catalog_list
+from apps.material_catalog.selectors import archived_replacements, catalog_detail, catalog_list, is_archived_name
 from ..catalog_selection import SECTION_CATEGORIES
 from ..import_plan.selectors import importable_tasks
 from ..selectors import accessible_boms
@@ -84,7 +84,7 @@ def _nearby_ids(request, category, query):
     return local, other
 
 
-def catalog_suggestions(request, args):
+def catalog_suggestions(request, args, *, archived_catalog_id=None):
     """由已核对目录权限的 MCP 或 ERP 编辑页调用。"""
     requested = args.get("category", "")
     category = SECTION_CATEGORIES.get(requested, requested)
@@ -108,8 +108,11 @@ def catalog_suggestions(request, args):
                              Q(color_code__icontains=query) | Q(product_color__color_code__icontains=query))
     catalogs = catalog_list(category=category)
     names = catalog_list(category=category, query=query)
+    replacements = set(archived_replacements(
+        query, category, archived_catalog_id=archived_catalog_id,
+    ).values_list("pk", flat=True))
     literal = catalogs.filter(Q(pk__in=names.values("pk")) | Q(pk__in=matching.values("catalog_id")))
-    literal_ids = set(literal.values_list("pk", flat=True))
+    literal_ids = replacements | set(literal.values_list("pk", flat=True))
     searched_ids = set(catalogs.values_list("pk", flat=True)) if by_size else literal_ids
     outside = set()
     if category and not by_size and specification and unit:
@@ -136,6 +139,8 @@ def catalog_suggestions(request, args):
         detail = catalog_detail(item, values=item.import_values, units=item.import_units)
         candidate = {k: detail[k] for k in ("id", "name", "category_key", "template_key", "updated_at", "values", "units")}
         candidate["category"] = SECTION_TITLES[item.category_key]
+        if item.pk in replacements:
+            candidate["archived_replacement"] = True
         candidate["confirmed_alias"] = candidate["id"] in aliases
         candidate["confirmed_bom_count"] = usage.get(candidate["id"], 0)
         if specification:
@@ -145,8 +150,10 @@ def catalog_suggestions(request, args):
             candidate["spec_match"] = comparison
         results.append(candidate)
     cross_conflict = any(usage.get(str(pk)) for pk in outside)
+    # 旧名只提供人工候选。原格与历史再吻合，也不能通过二次历史排序恢复自动选档。
+    archived = bool(replacements) or archived_catalog_id is not None or is_archived_name(query, category)
     choice = rank_candidates(results, query=query, category=category, unit=unit, by_size=by_size,
-                             aliases=aliases, manual=manual, cross_conflict=cross_conflict)
-    if category and specification and unit and not by_size:
+                             aliases=aliases, manual=manual, cross_conflict=cross_conflict, archived=archived)
+    if not archived and category and specification and unit and not by_size:
         choice = review_history(results, query, category, unit, evidence, manual, choice, cross_conflict=cross_conflict)
     return {"count": len(results), "items": results, "alias_hints": alias_hints(category, query), **choice}

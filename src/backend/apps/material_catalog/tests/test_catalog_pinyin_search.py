@@ -28,10 +28,11 @@ class CatalogPinyinSearchTests(SimpleTestCase):
         build.assert_not_called()
 
     def test_chinese_query_keeps_database_name_filter(self):
-        with patch("apps.material_catalog.selectors.MaterialCatalog.objects.filter") as active:
-            category = active.return_value.filter.return_value
-            catalog_list(category="TUBE", query="支撑管")
-            active.assert_called_once_with(archived_at__isnull=True)
-            active.return_value.filter.assert_called_once_with(category_key="TUBE")
-            category.filter.assert_called_once_with(name__icontains="支撑管")
-            category.values_list.assert_not_called()
+        # 普通包含匹配与归档旧名的精确匹配都在数据库进行，不遍历目录拼音。
+        with patch("apps.material_catalog.selectors.build_pinyin_search") as build:
+            queryset = catalog_list(category="TUBE", query="支撑管")
+            _, params = queryset.query.sql_with_params()
+        self.assertIn("TUBE", params)
+        self.assertIn("%支撑管%", params)
+        self.assertIn("支撑管", params)
+        build.assert_not_called()

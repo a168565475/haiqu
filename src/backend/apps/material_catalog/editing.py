@@ -5,8 +5,9 @@ from uuid import uuid4
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 
+from apps.core.api.concurrency import require_matching_etag
 from apps.core.audit import write_audit_log
 from apps.inventory.models import Warehouse
 
@@ -257,16 +258,35 @@ def delete_catalog(*, catalog_id, request):
 
 
 @transaction.atomic
-def archive_catalog(*, catalog_id, request):
-    catalog = _locked_catalog(catalog_id, request)
+def archive_catalog(*, catalog_id, request, replacement_catalog_id=None):
+    # 同时归档两项或互相指定保留档时，始终按同一顺序锁定并复查有效状态。
+    rows = MaterialCatalog.objects.select_for_update().filter(
+        pk__in=[catalog_id, replacement_catalog_id], archived_at__isnull=True,
+    ).order_by("pk")
+    locked = {str(item.pk): item for item in rows}
+    catalog = locked.get(str(catalog_id))
+    if catalog is None:
+        raise NotFound("未找到有效的原料档案。")
+    require_matching_etag(request, catalog)
+    replacement = locked.get(str(replacement_catalog_id))
+    if replacement_catalog_id is not None and (
+        replacement is None or replacement == catalog or replacement.category_key != catalog.category_key
+    ):
+        raise ValidationError({"replacement_catalog_id": "请在同一分区选择另一条未归档的原料档案。"})
+
     before = catalog_detail(catalog)
+    catalog.replacement_catalog = replacement
     catalog.archived_at = timezone.now()
     catalog.archived_by_employee = getattr(request, "employee", None)
     catalog.archive_reason = "从原料管理归档品名"
-    catalog.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "updated_at"])
+    catalog.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "replacement_catalog", "updated_at"])
     write_audit_log(
         object_type="MATERIAL_CATALOG", object_id=catalog.pk, action="ARCHIVED",
         actor_employee=getattr(request, "employee", None), before_data=before,
-        after_data={**catalog_detail(catalog), "archived_at": catalog.archived_at.isoformat(), "archive_reason": catalog.archive_reason},
+        after_data={
+            **catalog_detail(catalog), "archived_at": catalog.archived_at.isoformat(), "archive_reason": catalog.archive_reason,
+            "replacement_catalog_id": str(replacement.pk) if replacement else None,
+            "replacement_catalog_name": replacement.name if replacement else "",
+        },
         request=request,
     )

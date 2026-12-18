@@ -40,7 +40,9 @@ class MaterialCatalogSchemaTests(SimpleTestCase):
                     continue
                 with self.subTest(url=url, method=method):
                     success = "201" if url == ROOT and method == "post" else "200"
-                    if method == "delete" and url == f"{ROOT}{{id}}/":
+                    if (method, url) in {
+                        ("delete", f"{ROOT}{{id}}/"), ("post", f"{ROOT}{{id}}/archive/"),
+                    }:
                         success = "204"
                         self.assertIn("400", operation["responses"])
                     self.assertIn(success, operation["responses"])
@@ -52,6 +54,17 @@ class MaterialCatalogSchemaTests(SimpleTestCase):
                         self.assertTrue(header["required"])
                         self.assertIn("412", operation["responses"])
                         self.assertIn("428", operation["responses"])
+
+    def test_archive_documents_optional_replacement_and_search_hint(self):
+        operation = self.schema["paths"][f"{ROOT}{{id}}/archive/"]["post"]
+        body = self.resolve(operation["requestBody"]["content"]["application/json"]["schema"])
+        self.assertEqual(set(body["properties"]), {"replacement_catalog_id"})
+        self.assertEqual(body["properties"]["replacement_catalog_id"]["format"], "uuid")
+        self.assertNotIn("replacement_catalog_id", body.get("required", []))
+        response = self.schema["paths"][ROOT]["get"]["responses"]["200"]
+        listing = self.resolve(response["content"]["application/json"]["schema"])
+        entry = self.resolve(listing["properties"]["data"]["items"])
+        self.assertEqual(entry["properties"]["via_archived_name"]["type"], "boolean")
 
     def test_patch_documents_mandatory_boolean_and_structured_errors(self):
         operation = self.schema["paths"][f"{ROOT}{{id}}/"]["patch"]

@@ -68,6 +68,7 @@ describe('BOM API', () => {
     expect(await previewBomHardwareWeight(input)).toEqual(result)
     expect(mockedPost).toHaveBeenCalledWith('/api/v1/boms/hardware-weight-preview/', input)
     const line = { ...blankLine('个'), part_name: '平垫片', hardware_weight_mode: 'AUTO' as const,
+      material_catalog_id: 'old', material_catalog_archived: true,
       hardware_weight_input: input, unit_material_weight_kg: result.unit_material_weight_kg,
       hardware_weight_snapshot: { secret: '只读快照' }, hardware_weight_preview: { ...result, input_key: 'local' },
       hardware_weight_saved: { input_key: 'saved', unit_material_weight_kg: result.unit_material_weight_kg } }
@@ -75,6 +76,8 @@ describe('BOM API', () => {
     await saveBomDraft('b1', [{ title: '五金件', section_type: 'ACCESSORY', lines: [line] }], 'v1')
     const payload = mockedPatch.mock.calls[0]![1] as { sections: { lines: Record<string, unknown>[] }[] }
     expect(payload.sections[0]!.lines[0]).toMatchObject({ hardware_weight_mode: 'AUTO', hardware_weight_input: input })
+    expect(payload.sections[0]!.lines[0]).toHaveProperty('material_catalog_id', 'old')
+    expect(payload.sections[0]!.lines[0]).not.toHaveProperty('material_catalog_archived')
     expect(payload.sections[0]!.lines[0]).not.toHaveProperty('hardware_weight_snapshot')
     expect(payload.sections[0]!.lines[0]).not.toHaveProperty('hardware_weight_preview')
     expect(payload.sections[0]!.lines[0]).not.toHaveProperty('hardware_weight_saved')

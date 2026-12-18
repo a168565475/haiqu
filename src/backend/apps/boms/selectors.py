@@ -6,7 +6,7 @@ from django.db.models import Count, OuterRef, Prefetch, Q, Subquery
 from apps.products.models import RawMaterialInformation
 from apps.production_tasks.selectors import accessible_production_tasks
 
-from .models import Bom, BomSection
+from .models import Bom, BomLine, BomSection
 
 
 def accessible_boms(request, *, permission=None):
@@ -60,7 +60,11 @@ def boms_with_context(queryset=None, *, include_lines=False, read_optimized=Fals
         ),
     )
     if include_lines:
-        queryset = queryset.prefetch_related("sections__lines__images__business_file")
+        # 名称和规格取原行快照，归档状态随目录实时变化，无需逐行请求档案详情。
+        lines = BomLine.objects.annotate(material_catalog_archived=Q(material_catalog__archived_at__isnull=False))
+        queryset = queryset.prefetch_related(
+            Prefetch("sections__lines", queryset=lines), "sections__lines__images__business_file",
+        )
     return queryset
 
 

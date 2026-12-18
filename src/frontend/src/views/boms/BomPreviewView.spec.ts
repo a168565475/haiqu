@@ -20,6 +20,17 @@ async function open() {
 }
 
 describe('BOM 预览渲染', () => {
+  it('已确认的历史单保留归档品名、规格和单位，提示重选', async () => {
+    const data = structuredClone(record)
+    Object.assign(data.sections[0].lines[0], { material_catalog_archived: true })
+    vi.mocked(fetchBom).mockResolvedValue({ ...data, status: 'VERIFIED' } as never)
+    const view = await open()
+    expect(view.get('td[data-field="part_name"]').text()).toContain('脚套')
+    expect(view.get('.archived-catalog').text()).toBe('档案已归档，请重新选档')
+    expect(view.get('td[data-field="specification"]').text()).toBe('20')
+    expect(view.get('td[data-field="unit"]').text()).toBe('个')
+  })
+
   it('裁剪无米数字段也显示订单套数和片数，预览不呈现历史耗米', async () => {
     vi.mocked(fetchBom).mockResolvedValue({ ...record, sections: [{ id: 'cutting', title: '裁剪明细', section_type: 'FABRIC', lines: [{ id: 'cut-1', part_name: '外袋', specification: '20', cutting_pieces_per_set: 2, cutting_sets_per_product: 3, unit: '套', images: [] }] }] } as never)
     const view = await open()

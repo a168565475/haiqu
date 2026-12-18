@@ -102,7 +102,7 @@ async function reload() {
   const selectedId = modelValue.value
   const activeRequest = selectionRequest
   await loadNames(keyword.value)
-  if (!disposed && !error.value && selectedId && modelValue.value === selectedId && selectionRequest === activeRequest) await readCatalog(selectedId, true)
+  if (!disposed && !error.value && !props.line.material_catalog_archived && selectedId && modelValue.value === selectedId && selectionRequest === activeRequest) await readCatalog(selectedId, true)
 }
 watch(() => props.refreshKey, () => {
   if (!props.line.component_kind && (!props.lazy || namesLoaded.value || loading.value)) void reload()

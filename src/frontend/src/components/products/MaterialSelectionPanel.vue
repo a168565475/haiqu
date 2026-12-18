@@ -254,6 +254,8 @@ async function onNameEnter(event: KeyboardEvent) {
   const match = result.data.find(item => item.name === name)
     ?? (result.data.length === 1 && result.meta.total_pages === 1 ? result.data[0] : undefined)
   if (match) {
+    // 旧名命中的保留档案仅作候选，规格仍须经办人核对。
+    if (match.via_archived_name) return
     if (match.id !== line.material_catalog_id || !catalog.value) await pickName(match.id)
     return
   }
@@ -280,6 +282,7 @@ async function onNameEnter(event: KeyboardEvent) {
 async function pickName(id: string, preserve = false, created?: VersionedMaterialCatalog) {
   if (disposed || props.disabled) return
   const line = props.line
+  if (line.material_catalog_archived && line.material_catalog_id === id) return
   const kind = line.component_kind
   if (!preserve || !isBomDropdown.value) attributeKeywords.value = {}
   attributeErrors.value = {}
@@ -567,6 +570,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
       </template>
   <section class="material-selection" :class="{ 'material-selection--dropdown': isDropdown }" :aria-label="usesOwnOptions ? sectionTitle + '品名及属性选择' : '品名及公共属性选择'" :aria-busy="loading" @keydown.esc="closeOnEscape">
     <div v-if="error" class="selection-error" role="alert">{{ error }} <button type="button" @click="reloadCurrent">重新读取</button></div>
+    <div v-else-if="line.material_catalog_archived" class="selection-error" role="status">档案已归档，请重新选档</div>
     <div v-else-if="lacksFixedUnit" class="selection-error" role="status">请在原料管理中为该品名维护基础单位“{{ fixedUnit }}”。</div>
     <aside class="catalog-names">
       <header><strong>品名</strong>

@@ -165,7 +165,7 @@ function writableBomSections(sections: BomSectionInput[]) {
   return sections.map((section) => ({
     ...section,
     lines: section.lines.map((line) => {
-      const { images, draft_images: draftImages, draft_key: draftKey, tube_calculation_preview: tubePreview,
+      const { images, material_catalog_archived: archived, draft_images: draftImages, draft_key: draftKey, tube_calculation_preview: tubePreview,
         hardware_weight_snapshot: hardwareSnapshot, hardware_weight_preview: hardwarePreview,
         hardware_weight_saved: hardwareSaved, purchase_allowance_user_selected: allowanceSelected, ...writableLine } = line
       if (allowanceSelected === false) {
@@ -173,6 +173,7 @@ function writableBomSections(sections: BomSectionInput[]) {
         delete writableLine.purchase_allowance_rule
         delete writableLine.purchase_allowance_custom_bar_count
       }
+      void archived
       void hardwareSnapshot
       void hardwarePreview
       void hardwareSaved

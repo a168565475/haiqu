@@ -94,6 +94,7 @@ def definitions():
         (search_catalog, "按品名、规格、颜色或色号跨分区查有效候选。每项带 BOM 分区 category、代码 category_key、属性和单位。"
                          "传原格完整 specification（含材质、颜色、工艺等限定），不得缩成尺寸。核对 spec_match。"
                          "confirmed_alias 表示有可见且仍有效的经办人确认记录。"
+                         "archived_replacement 表示旧品名对应的保留档案，核实规格和单位后须由经办人选择。"
                          "confirmed_bom_count 为可见的已确认 BOM 使用份数。提供 category、specification 和 unit 后，"
                          "只有 decision=auto 才可采用 auto_selected_id，仍需核实原格和属性。不可按排名自动选档。"
                          "has_duplicates 时标有重复档案。待核按分区展示前三候选，等经办人回复。alias_hints 只供再次搜索。", search),

@@ -138,6 +138,41 @@ class BatchChoicesTests(DraftFixtures, APITestCase):
         checks = self.tool("check_import_plan", {"plan_id": plan["plan_id"]})
         self.assertIn("catalog", checks["draft_blockers"])
 
+    def test_replacement_ranks_first_and_requires_explicit_reply(self):
+        kept = directory("HARDWARE", "HARDWARE", "示例接头", {"specification": "小号"}, "个")
+        MaterialCatalog.objects.filter(pk=self.item["material_catalog_id"]).update(
+            archived_at=timezone.now(), replacement_catalog_id=kept["material_catalog_id"],
+        )
+        for i in range(4):
+            directory("HARDWARE", "HARDWARE", f"连接块{i}", {"specification": "小号"}, "个")
+        for query in ({"text": "连接块"}, {"category": "五金件", "text": "连接块", "specification": "小号", "unit": "个"}):
+            result = self.tool("search_catalog", query)
+            self.assertEqual(result["top3"][0]["id"], kept["material_catalog_id"])
+            self.assertIsNone(result["auto_selected_id"])
+        batch = self.tool("list_catalog_batch", self.source())
+        self.assertEqual(batch["items"][0]["top3"][0]["name"], kept["name"])
+        self.assertTrue(batch["items"][0]["top3"][0]["archived_replacement"])
+        applied = self.tool("apply_catalog_batch", {"batch_id": batch["batch_id"], "reply": "D8 选1"})
+        plan = self.tool("build_import_plan", {"extraction_id": applied["extraction_id"]})
+        checks = self.tool("check_import_plan", {"plan_id": plan["plan_id"]})
+        self.assertEqual(checks["draft_blockers"], {}, checks)
+        self.tool("save_bom_draft", {"idempotency_key": str(uuid4()), "checked_id": checks["checked_id"]})
+        line = BomLine.objects.get()
+        self.assertEqual(str(line.material_catalog_id), kept["material_catalog_id"])
+        self.assertEqual(line.raw_values["import_plan"]["source_catalog"]["name"], "连接块")
+
+    def test_archived_name_does_not_waive_specification_checks(self):
+        kept = directory("HARDWARE", "HARDWARE", "示例接头", {"specification": "大号"}, "个")
+        MaterialCatalog.objects.filter(pk=self.item["material_catalog_id"]).update(
+            archived_at=timezone.now(), replacement_catalog_id=kept["material_catalog_id"],
+        )
+        batch = self.tool("list_catalog_batch", self.source())
+        first = batch["items"][0]["top3"][0]
+        self.assertEqual(first["name"], kept["name"])
+        self.assertIn("归档", batch["items"][0]["reason"])
+        self.assertFalse(first["selectable"])
+        self.tool("apply_catalog_batch", {"batch_id": batch["batch_id"], "reply": "D8 选1"}, error=400)
+
     def test_component_references_are_manual_and_keep_cut_quantity(self):
         from openpyxl import Workbook
         book, stream = Workbook(), BytesIO()
@@ -176,3 +211,16 @@ class BatchChoicesTests(DraftFixtures, APITestCase):
                                                 "sheet": "用料", "category": "裁剪明细"})
         self.assertFalse(batch["items"][1]["top3"][0]["selectable"])
         self.tool("apply_catalog_batch", {"batch_id": batch["batch_id"], "reply": "D8 选1"}, error=400)
+        kept = directory("FABRIC_SEMI", "FABRIC_SEMI", "中间-拼布", {}, "片")
+        MaterialCatalog.objects.filter(category_key="FABRIC_SEMI", name="中间拼布").update(
+            archived_at=timezone.now(), replacement_catalog_id=kept["material_catalog_id"],
+        )
+        batch = self.tool("list_catalog_batch", {"extraction_id": source["extraction_id"],
+                                                "sheet": "用料", "category": "裁剪明细"})
+        self.assertEqual(batch["items"][1]["top3"][0]["name"], kept["name"])
+        applied = self.tool("apply_catalog_batch", {"batch_id": batch["batch_id"], "reply": "D8 选1"})
+        entry = retrieve(self.employee, "extraction", applied["extraction_id"])
+        row = entry["body"]["extraction"]["rows"][1]
+        self.assertEqual(row["name"], kept["name"])
+        self.assertEqual(entry["catalog_sources"][1]["name"], "中间拼布")
+        self.assertEqual(row["quantity"], {"per_unit": 1})

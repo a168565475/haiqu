@@ -66,7 +66,8 @@ def _component_selection(row, src, candidate, cache):
     unit = {"CUT_PIECE": "片", "SEWN_PART": "个"}.get(row["role"])
     if (not unit or src.get("role") != row["role"] or not src["verified"] or src["category"] != "裁剪明细"
             or row["unit"] != unit or src["unit"] != unit or not src["name"]
-            or row["name"] != src["name"] or candidate["name"] != src["name"]
+            or row["name"] != src["name"]
+            or (candidate["name"] != src["name"] and not candidate.get("archived_replacement"))
             or candidate["category_key"] != "FABRIC_SEMI" or candidate["template_key"] != "FABRIC_SEMI"):
         return None
     key = ("component_unit", unit)
@@ -119,6 +120,8 @@ def _choices(request, row, src, cache, ambiguous=False):
                      "reason": "" if selection else reason or hint or "请核实规格、单位及完整属性"})
     if result["items"] and not any(item["selectable"] for item in top3) and not reason:
         reason = "前三项暂不能直接选定，请核对各项提示，留待草稿处理"
+    if any(item.get("archived_replacement") for item in top3) and (component or reason):
+        reason = "原档案已归档，请核对保留档案的规格和单位。" + (reason or result["reason"])
     view = {"cell": cell, "role": row["role"], "source_text": src["source_text"], "unit": src["unit"],
             "has_duplicates": result.get("has_duplicates", False), "reason": reason or result["reason"], "top3": top3}
     # 版本包含候选次序、档案 ID、属性及单位，不能用新的第一名替代当时所见的第一名。
@@ -194,7 +197,8 @@ def apply_catalog_batch(request, args):
         if original["role"] == "MATERIAL":
             apply_selection(row, candidate, selection)
         else:
-            row.update(pending_new=False, material_catalog_id=candidate["id"], material_selection=selection)
+            row.update(name=candidate["name"], pending_new=False, material_catalog_id=candidate["id"],
+                       material_selection=selection)
         src["batch_choice"] = {
             "employee_id": str(request.employee.pk), "task": data["task"], "rank": rank,
             "catalog_id": candidate["id"], "reply_digest": digest(args["reply"]), "batch_id": batch_id,

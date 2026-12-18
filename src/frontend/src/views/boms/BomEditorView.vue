@@ -40,7 +40,7 @@ import BomLineImageManager from './BomLineImageManager.vue'
 import BomLineEditorForm from './BomLineEditorForm.vue'
 import BomMaterialSectionTables from './BomMaterialSectionTables.vue'
 import BomTaskPipePreviewDialog from './BomTaskPipePreviewDialog.vue'
-import { changeComponentKind, componentLineError, isPartChild } from '@/utils/bomComposition'
+import { applyComponentReferenceSelection, changeComponentKind, componentLineError, isPartChild } from '@/utils/bomComposition'
 import BomMaterialPickerDialogs from './BomMaterialPickerDialogs.vue'
 import BomProductInfoDialog from './BomProductInfoDialog.vue'
 import BomProductOverview from './BomProductOverview.vue'
@@ -172,7 +172,7 @@ function openMaterialMaintenance() {
   if (!category) return
   const line = lineDrawerVisible.value ? editingLineDraft.value : section.lines[selectedLineIndex.value]
   materialMaintenanceCategory.value = category
-  maintenanceCatalogId.value = line?.material_catalog_id || undefined
+  maintenanceCatalogId.value = line?.material_catalog_archived ? undefined : line?.material_catalog_id || undefined
   maintenanceCatalogName.value = line?.part_name.trim() || undefined
   materialMaintenanceVisible.value = true
 }
@@ -401,12 +401,13 @@ const pendingCatalogLines = computed(() => {
   if (bom.value?.status !== 'PENDING_CONFIRMATION') return lines
   const ids = new Set(bom.value.sections.flatMap(section => section.lines.filter(line => {
     const plan = line.raw_values?.import_plan as { pending_new?: boolean } | undefined
-    return plan?.pending_new === true && !line.material_catalog_id && !line.component_kind
+    return line.material_catalog_archived || (section.title !== '裁剪明细' && !line.component_kind
+      && plan?.pending_new === true && !line.material_catalog_id)
   }).map(line => line.id)))
   for (const section of sections.value) {
-    if (section.title === '裁剪明细' || !bomCatalogCategories[section.title]) continue
+    if (!bomCatalogCategories[section.title]) continue
     for (const line of section.lines) {
-      if (line.id && ids.has(line.id) && !line.component_kind) lines.set(line.id, line)
+      if (line.id && ids.has(line.id)) lines.set(line.id, line)
     }
   }
   return lines
@@ -416,7 +417,7 @@ const canReviewCatalog = computed(() => canEdit.value && authStore.hasPermission
 const pendingCatalogIds = computed(() => {
   const ids = new Set<string>()
   for (const [id, line] of pendingCatalogLines.value) {
-    if (!line.material_catalog_id) ids.add(id)
+    if (!line.material_catalog_id || line.material_catalog_archived) ids.add(id)
   }
   return ids
 })
@@ -424,7 +425,7 @@ const pendingCatalogBusy = computed(() => saving.value || verifying.value || che
 
 // 选档和撤销仅触及档案字段，不能回滚员工在本页另改的数量或裁片关联。
 function catalogFields(line: BomLineInput) {
-  const keys = ['material_catalog_id', 'material_selection', 'part_name', 'material', 'specification', 'unit', 'raw_material',
+  const keys = ['material_catalog_id', 'material_catalog_archived', 'material_selection', 'part_name', 'material', 'specification', 'unit', 'raw_material',
     'tube_shape', 'tube_diameter', 'tube_thickness', 'fabric_width', 'fabric_color_card', 'fabric_color_code', 'fabric_color_name',
     'hardware_flow_unit', 'hardware_color', 'plastic_color', 'accessory_color', 'packaging_color', 'cutting_color'] as const
   const sources = Object.entries(line).filter(([key]) => key.startsWith('source_') && key.endsWith('_id'))
@@ -452,7 +453,13 @@ function choosePendingCatalog(id: string, catalog: MaterialCatalog, selection: M
   const line = pendingCatalogLines.value.get(id)
   if (!line || !canReviewCatalog.value || pendingCatalogBusy.value) return
   if (!beforeCatalogChoice.has(id)) beforeCatalogChoice.set(id, catalogFields(line))
-  applyMaterialSelection(line, catalog, selection)
+  if (line.component_kind) {
+    applyComponentReferenceSelection(line, catalog, selection.attributes)
+  } else {
+    const specification = line.specification
+    applyMaterialSelection(line, catalog, selection)
+    if (catalog.category_key === 'FABRIC_SEMI') line.specification = specification
+  }
 }
 function undoPendingCatalog(id: string) {
   const line = pendingCatalogLines.value.get(id)
@@ -569,6 +576,9 @@ const quantityMismatchMessage = computed(() => {
   return `本 BOM 保存的订单数量为 ${number(currentBom.order_quantity)}；${details}。请填写确认原因。`
 })
 const materialReferenceHint = computed(() => {
+  if (activeSection.value?.lines.some(line => line.material_catalog_archived)) {
+    return bom.value?.status === 'VERIFIED' ? '复制后如有档案已归档，请重新选档' : '档案已归档，请重新选档。请在「待核选档」核对原规格和单位'
+  }
   if (isCuttingSection.value) return '按部位维护裁片组成、裁剪原料及数量；部位和裁片分别选择单位，用量按整数填写'
   if (!canAddCatalogName.value) return '选择当前品名的属性和数量单位'
   return isFabricSection.value || isAuxiliarySection.value || isPackagingSection.value
@@ -1945,6 +1955,13 @@ function followingLineDraft(section: BomSectionInput, current: BomLineInput): Bo
     next.part_name = ''
     next.unit = '米'
   }
+  if (current.material_catalog_archived) {
+    next.material_catalog_id = null
+    next.material_catalog_archived = false
+    next.part_name = ''
+    next.material_selection = undefined
+    next.material_selection_snapshot = undefined
+  }
   if (section.title === '裁剪明细' && current.component_kind) {
     next.part_name = ''
     next.material_catalog_id = null
@@ -2199,6 +2216,11 @@ async function submitVerification() {
     return
   }
   if (!bom.value || !canVerify.value || saving.value || verifying.value) return
+  if (sections.value.some(section => section.lines.some(line => line.material_catalog_archived))) {
+    ElMessage.warning('档案已归档，请重新选档')
+    if (canReviewCatalog.value) pendingCatalogOpen.value = true
+    return
+  }
   if (!sections.value.some((section) => section.lines.length)) {
     ElMessage.warning('至少添加一条用料明细后才能提交。')
     return

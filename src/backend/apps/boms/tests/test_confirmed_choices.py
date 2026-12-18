@@ -4,6 +4,7 @@ from django.http import HttpRequest
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from apps.material_catalog.models import MaterialCatalog
 from ..catalog_selection import SECTION_CATEGORIES
 from ..mcp.queries import catalog_suggestions
 from ..models import Bom, BomLine
@@ -90,3 +91,57 @@ class ConfirmedChoiceTests(DraftFixtures, APITestCase):
         result = self._query("双面示例卡扣")
         self.assertIsNone(result["auto_selected_id"])
         self.assertEqual(result["top3"][0]["id"], part["material_catalog_id"])
+
+    def test_archived_spelling_cannot_be_automatically_selected_by_history(self):
+        kept = self._part("示例-卡扣")
+        self._confirm(kept, 1)
+        self.assertEqual(self._query(kept["name"])["decision"], "auto")
+        source = MaterialCatalog.objects.create(
+            name="示例卡扣", category_key="PLASTIC", template_key="PLASTIC",
+            archived_at=timezone.now(), replacement_catalog_id=kept["material_catalog_id"],
+        )
+        for spec in ("25mm/PE", "35mm/PE"):
+            result = self._query(source.name, spec)
+            self.assertEqual(result["items"][0]["id"], kept["material_catalog_id"])
+            self.assertTrue(result["items"][0]["archived_replacement"])
+            self.assertEqual(result["top3"][0]["id"], kept["material_catalog_id"])
+            self.assertEqual(result["decision"], "review")
+            self.assertIsNone(result["auto_selected_id"])
+            self.assertIn("归档", result["reason"])
+        self.assertEqual(result["top3"][0]["options"], [])
+        self.assertEqual(self._query(kept["name"])["decision"], "auto")
+
+    def test_old_name_without_live_target_never_auto_selects_by_history(self):
+        self._confirm(self._part("示例-卡扣"), 1)
+        self.assertEqual(self._query("示例卡扣")["decision"], "auto")
+        source = MaterialCatalog.objects.create(
+            name="示例卡扣", category_key="PLASTIC", template_key="PLASTIC", archived_at=timezone.now(),
+        )
+        inactive = MaterialCatalog.objects.create(
+            name="早期保留档", category_key="PLASTIC", template_key="PLASTIC", archived_at=timezone.now(),
+        )
+        for target in (None, inactive):
+            source.replacement_catalog = target
+            source.save(update_fields=["replacement_catalog"])
+            result = self._query(source.name)
+            self.assertIsNone(result["auto_selected_id"])
+            self.assertEqual(result["decision"], "review")
+            self.assertFalse(any(row.get("archived_replacement") for row in result["top3"]))
+
+    def test_copy_uses_original_id_even_if_old_name_is_reused(self):
+        kept = self._part("示例新扣件")
+        source = MaterialCatalog.objects.create(
+            name="旧扣件", category_key="PLASTIC", template_key="PLASTIC",
+            archived_at=timezone.now(), replacement_catalog_id=kept["material_catalog_id"],
+        )
+        new = self._part(source.name)
+        self._confirm(new, 1)
+        self.assertEqual(self._query(source.name)["auto_selected_id"], new["material_catalog_id"])
+        request = HttpRequest()
+        request.user, request.employee = self.user, self.employee
+        found = catalog_suggestions(
+            request, {"text": source.name, "category": "塑料件类", "unit": "个", "specification": "25mm/PE"},
+            archived_catalog_id=source.pk,
+        )
+        self.assertEqual(found["top3"][0]["id"], kept["material_catalog_id"])
+        self.assertIsNone(found["auto_selected_id"])

@@ -34,13 +34,15 @@ def _candidate(row):
     match = row.get("spec_match", {})
     return {
         "id": row["id"], "name": row["name"], "category": row["category"], "units": _units(row),
+        **({"archived_replacement": True} if row.get("archived_replacement") else {}),
         "confirmed_bom_count": row["confirmed_bom_count"], "confirmed_alias": row["confirmed_alias"],
         "specification": display_specification(row), "has_duplicates": row.get("has_duplicates", False),
         "spec_status": match.get("status"), "spec_reason": match.get("reason"), "options": match.get("options", []),
     }
 
 
-def rank_candidates(results, *, query, category, unit, by_size, aliases, cross_conflict=False, manual=None):
+def rank_candidates(results, *, query, category, unit, by_size, aliases, cross_conflict=False, manual=None,
+                    archived=False):
     """在全部命中中判断唯一性，不能在截取前三或降权后把其他可能项排除。"""
     term = name_key(query)
     stem = name_stem(query)
@@ -53,13 +55,16 @@ def rank_candidates(results, *, query, category, unit, by_size, aliases, cross_c
         # 同一原格写法的已确认人工选择排在前面，不作为自动选档的别名证据。
         fit = SPEC_RANK.get(row.get("spec_match", {}).get("status"), 0)
         confirmed = manual.get(row["id"], 0)
-        return (not confirmed, not (by_size or related(row)), fit, -confirmed, -row["confirmed_bom_count"],
+        return (not row.get("archived_replacement"), not confirmed, not (by_size or related(row)),
+                fit, -confirmed, -row["confirmed_bom_count"],
                 name_key(row["name"]) != term, -aliases.get(row["id"], 0))
 
     results.sort(key=priority)
     matches = [r for r in results if related(r) and r.get("spec_match", {}).get("status") != "mismatch"]
     if not results:
         reason = "没有有效候选，请核实原名或补充检索词"
+    elif archived:
+        reason = "档案已归档，请重新选档。请核对规格和单位后手动选择"
     elif not category or by_size or not unit or "spec_match" not in results[0]:
         reason = "需原品名、明确分区、原格规格和单位"
     elif len(manual) > 1:

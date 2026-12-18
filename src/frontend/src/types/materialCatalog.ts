@@ -119,6 +119,7 @@ export type PublicMaterialRecordInput = (
 ) & { description?: string; sort_order?: number }
 export interface PublicMaterialRecordPatch { value?: string; description?: string; sort_order?: number }
 export interface MaterialCatalogSummary {
+  via_archived_name?: boolean
   id: string
   category_key: string
   template_key: string

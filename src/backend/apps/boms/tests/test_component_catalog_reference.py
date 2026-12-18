@@ -93,6 +93,33 @@ class ComponentCatalogReferenceTests(TestCase):
         saved.refresh_from_db()
         self.assertEqual(saved.material_selection_snapshot["attributes"], {"model": "图号 A"})
 
+    def test_archived_piece_reference_reselected_without_changing_dimensions_or_fabric_link(self):
+        self.saved()
+        replacement = MaterialCatalog.objects.create(
+            category_key="FABRIC_SEMI", template_key="FABRIC_SEMI", name="保留棉片")
+        self.piece_catalog.archived_at = timezone.now()
+        self.piece_catalog.replacement_catalog = replacement
+        self.piece_catalog.save()
+        url = f"/api/v1/boms/{self.bom.pk}/pending-catalog/"
+        row, = self.client.get(url).data["data"]["items"]
+        self.assertEqual((row["section"], row["source_name"], row["source_specification"], row["unit"]),
+                         ("裁剪明细", "椅面棉片", "55*111cm", "片"))
+        first = row["candidates"][0]
+        self.assertEqual(first["id"], str(replacement.pk))
+        self.assertEqual(first["selection"]["processing_state"], "PROCESSED")
+        sections = self.get().data["data"]["sections"]
+        piece = next(line for section in sections for line in section["lines"] if line["id"] == row["line_id"])
+        self.assertTrue(piece["material_catalog_archived"])
+        before = BomLine.objects.get(pk=piece["id"])
+        piece.update(material_catalog_id=first["id"], material_selection=first["selection"])
+        saved = self.save(sections)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        after = BomLine.objects.get(pk=piece["id"])
+        self.assertEqual((after.material_catalog_id, after.part_name), (replacement.pk, "保留棉片"))
+        self.assertEqual((after.fabric_source_line_id, after.specification), (before.fabric_source_line_id, "55*111cm"))
+        self.assertEqual(self.client.get(url).data["data"]["items"], [])
+        self.assertEqual(self.verify().status_code, 200)
+
     def test_catalog_version_permission_and_wrong_units_fail_without_partial_save(self):
         for change, expected in (("version", 412), ("category", 400), ("unit", 400), ("craft", 400)):
             rows = self.payload()

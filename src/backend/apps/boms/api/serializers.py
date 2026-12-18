@@ -55,6 +55,7 @@ class BomLineSerializer(serializers.ModelSerializer):
     purchase_required = serializers.BooleanField(read_only=True)
     parent_part_id = serializers.UUIDField(read_only=True, allow_null=True)
     material_catalog_id = serializers.UUIDField(read_only=True, allow_null=True)
+    material_catalog_archived = serializers.BooleanField(read_only=True)
     fabric_source_line_id = serializers.UUIDField(read_only=True, allow_null=True)
     tube_shape = serializers.SerializerMethodField()
     tube_diameter = serializers.SerializerMethodField()
@@ -435,7 +436,7 @@ class BomLineSerializer(serializers.ModelSerializer):
         model = BomLine
         fields = [
             "id",
-            "material_catalog_id", "material_selection_snapshot", "material_quantity", "ai_created",
+            "material_catalog_id", "material_catalog_archived", "material_selection_snapshot", "material_quantity", "ai_created",
             "component_identity", "cutting_length_mm", "pieces_per_product", "pieces_per_bar",
             "component_kind", "parent_part_id", "pieces_per_part", "parts_per_product", "purchase_required",
             "raw_bar_length_m", "suggested_bar_count", "suggested_purchase_meters",

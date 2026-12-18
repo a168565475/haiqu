@@ -48,6 +48,21 @@ beforeEach(() => {
 afterEach(() => { page?.unmount(); vi.restoreAllMocks() })
 
 describe('待核选档弹窗', () => {
+  it('已归档的旧档案 ID 不计作已选，显示原单信息，等待人工核对后选定', async () => {
+    const source = lines()
+    Object.assign(source.get('a')!, { material_catalog_id: 'old', material_catalog_archived: true })
+    api.rows.mockResolvedValue([{ ...first, reason: '档案已归档，请重新选档', sheet: '', cell: '' }, second])
+    const wrapper = await open(source)
+    expect(wrapper.text()).toContain('已选 0 / 2')
+    expect(wrapper.text()).toContain('档案已归档，请重新选档')
+    expect(wrapper.text()).toContain('原单明细')
+    expect(api.detail).not.toHaveBeenCalled()
+    expect(wrapper.emitted('choose')).toBeUndefined()
+    await wrapper.get('tbody button').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('choose')).toEqual([['a', catalog, first.candidates[0].selection]])
+  })
+
   it('行内提示和筛选项都使用员工能看懂的原因', async () => {
     api.rows.mockResolvedValue([
       { ...first, reason: '存在泛名和更具体的相近档案，请核对品名和用途' },

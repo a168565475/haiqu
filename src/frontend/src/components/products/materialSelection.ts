@@ -40,6 +40,7 @@ export function catalogLineSpecification(category: string | undefined, attrs: Re
 export function applyMaterialSelection(line: BomLineInput, catalog: MaterialCatalog, selection: MaterialSelectionInput) {
   const attrs = selection.attributes
   line.material_catalog_id = catalog.id
+  if (line.material_catalog_archived) line.material_catalog_archived = false
   line.material_selection = structuredClone(selection)
   line.pending_raw_material = undefined
   for (const key of Object.keys(line)) {

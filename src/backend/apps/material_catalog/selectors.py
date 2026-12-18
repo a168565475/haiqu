@@ -1,6 +1,6 @@
 import re
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from rest_framework.exceptions import ValidationError
 
 from apps.inventory.models import Warehouse
@@ -22,19 +22,49 @@ def _matches_pinyin(name, term):
     return bool(term) and any(term in candidate for candidate in build_pinyin_search(name).split())
 
 
-def catalog_list(*, category="", query=""):
+def _active_catalogs(category):
     queryset = MaterialCatalog.objects.filter(archived_at__isnull=True)
+    return queryset.filter(category_key=category) if category else queryset
+
+
+def _replacement_match(query, archived_catalog_id=None):
+    same_category = MaterialCatalog.objects.filter(category_key=OuterRef("category_key"))
+    sources = same_category.filter(archived_at__isnull=False, replacement_catalog_id=OuterRef("pk"))
+    if archived_catalog_id is not None:
+        # 复制历史单已有原档案 ID，不受后来复用旧名的其他档案影响。
+        return Exists(sources.filter(pk=archived_catalog_id))
+    current = same_category.filter(archived_at__isnull=True, name__iexact=query)
+    return Exists(sources.filter(name__iexact=query)) & ~Exists(current)
+
+
+def archived_replacements(query, category="", *, archived_catalog_id=None):
+    """旧档案只提供候选排序依据，实际选档仍需核实属性和单位。"""
+    return _active_catalogs(category).filter(_replacement_match(query.strip(), archived_catalog_id))
+
+
+def is_archived_name(query, category=""):
+    """未指定保留档案或保留档案已失效时，旧名也不能触发自动选择。"""
+    names = MaterialCatalog.objects.filter(name__iexact=query.strip())
     if category:
-        queryset = queryset.filter(category_key=category)
-    if query:
-        term = _pinyin_search_term(query)
-        if term:
-            # 在分类和归档过滤后、分页前匹配全部名称；只取标识和名称，不加载属性。
-            matched_ids = [pk for pk, name in queryset.order_by().values_list("pk", "name") if _matches_pinyin(name, term)]
-            queryset = queryset.filter(Q(name__icontains=query) | Q(pk__in=matched_ids))
-        else:
-            queryset = queryset.filter(name__icontains=query)
-    return queryset.order_by("name", "id")
+        names = names.filter(category_key=category)
+    live = names.filter(category_key=OuterRef("category_key"), archived_at__isnull=True)
+    return names.filter(archived_at__isnull=False).filter(~Exists(live)).exists()
+
+
+def catalog_list(*, category="", query=""):
+    queryset = _active_catalogs(category)
+    query = query.strip()
+    if not query:
+        return queryset.order_by("name", "id")
+    matches = Q(name__icontains=query)
+    term = _pinyin_search_term(query)
+    if term:
+        # 在分类和归档过滤后、分页前匹配全部名称；只取标识和名称，不加载属性。
+        matched_ids = [pk for pk, name in queryset.order_by().values_list("pk", "name") if _matches_pinyin(name, term)]
+        matches |= Q(pk__in=matched_ids)
+    return queryset.annotate(via_archived_name=_replacement_match(query)).filter(
+        matches | Q(via_archived_name=True)
+    ).order_by("-via_archived_name", "name", "id")
 
 
 def catalog_summary(catalog):
@@ -42,6 +72,7 @@ def catalog_summary(catalog):
         "id": str(catalog.pk), "category_key": catalog.category_key,
         "template_key": catalog.template_key, "name": catalog.name,
         "spray_enabled": catalog.spray_enabled, "updated_at": catalog.updated_at.isoformat(),
+        **({"via_archived_name": True} if getattr(catalog, "via_archived_name", False) else {}),
     }
 
 

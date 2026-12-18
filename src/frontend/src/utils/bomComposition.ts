@@ -42,6 +42,7 @@ export function componentOwnAttributes(attributes: Record<string, string> = {}):
 
 export function applyComponentReferenceSelection(line: BomLineInput, catalog: MaterialCatalog, attributes: Record<string, string>, updateSpecification = false) {
   line.material_catalog_id = catalog.id
+  if (line.material_catalog_archived) line.material_catalog_archived = false
   line.part_name = catalog.name
   line.material_selection = {
     catalog_version: catalog.updated_at, scope: 'BASE', processing_state: 'PROCESSED',

@@ -998,6 +998,21 @@ describe('BOM下拉品名回车选择及新增', () => {
     wrapper.unmount()
   })
 
+  it('用归档旧名搜到唯一保留档案时回车也不代选，仍可点选', async () => {
+    const { wrapper, line } = await openTubePicker(undefined, false, true)
+    api.list.mockResolvedValueOnce({ data: [{ ...catalog, via_archived_name: true }], meta: { total_pages: 1 } })
+    const input = wrapper.get('[aria-label="筛选品名"]')
+    await input.setValue('旧铁管')
+    await input.trigger('keydown.enter')
+    await flushPromises()
+    expect(line.material_catalog_id).toBeFalsy()
+    expect(api.create).not.toHaveBeenCalled()
+    await wrapper.get('.name-option').trigger('click')
+    await flushPromises()
+    expect(line.material_catalog_id).toBe('A')
+    wrapper.unmount()
+  })
+
   it.each([
     { query: '铁管A', names: [{ ...catalog, id: 'B', name: '铁管AB' }, catalog], auto: true },
     { query: '铁管', names: [catalog], auto: true },

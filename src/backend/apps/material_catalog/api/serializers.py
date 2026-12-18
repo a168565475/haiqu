@@ -46,6 +46,12 @@ class SprayEnabledField(serializers.BooleanField):
         return data
 
 
+class CatalogArchiveSerializer(StrictSerializer):
+    replacement_catalog_id = serializers.UUIDField(
+        required=False, allow_null=True, help_text="同分区的有效保留档案。仅用于推荐，不会自动替换 BOM 引用。",
+    )
+
+
 class CatalogSaveSerializer(StrictSerializer):
     name = serializers.CharField(max_length=200, trim_whitespace=True)
     spray_enabled = SprayEnabledField()
@@ -125,6 +131,7 @@ class CatalogSummarySerializer(serializers.Serializer):
     name = serializers.CharField()
     spray_enabled = serializers.BooleanField()
     updated_at = serializers.DateTimeField()
+    via_archived_name = serializers.BooleanField(required=False, help_text="由已归档品名查到，须人工核对规格后选档。")
 
 
 class CatalogPageMetaSerializer(serializers.Serializer):

@@ -150,7 +150,11 @@ onMounted(loadPage)
                       <td v-for="column in bomPreviewColumns(section)" :key="column.key" :data-field="column.key">
                         <template v-if="column.key === 'line_number'">{{ lineIndex + 1 }}</template>
                         <BomLineImageSummary v-else-if="column.key === 'images'" :line="line" />
-                        <template v-else>{{ lineValue(line, column.key, section) }}<small v-if="column.key === 'part_name' && cuttingNote(line, section)" class="line-note">{{ cuttingNote(line, section) }}</small></template>
+                        <template v-else>
+                          {{ lineValue(line, column.key, section) }}
+                          <small v-if="column.key === 'part_name' && line.material_catalog_archived" class="line-note archived-catalog">档案已归档，请重新选档</small>
+                          <small v-if="column.key === 'part_name' && cuttingNote(line, section)" class="line-note">{{ cuttingNote(line, section) }}</small>
+                        </template>
                       </td>
                     </tr>
                     <tr v-if="!section.lines.length"><td :colspan="bomPreviewColumns(section).length" class="empty-row">暂无明细</td></tr>
@@ -194,6 +198,7 @@ onMounted(loadPage)
 .document-facts b { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .quantity-note, .line-note { color: var(--erp-color-text-secondary); font-size: 12px; line-height: 1.5; }
 .line-note { display: block; margin-top: 4px; }
+.archived-catalog { color: var(--el-color-warning-dark-2); }
 .paper-section { min-width: 0; margin-top: 20px; }
 .paper-section h4 { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; font-size: 16px; }
 .paper-section h4 span { color: var(--erp-color-text-secondary); font-size: 12px; font-weight: 400; }

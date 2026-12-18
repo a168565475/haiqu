@@ -56,7 +56,10 @@ const list = ref<HTMLElement>()
 const rows = computed(() => items.value.filter(row => props.lines.has(row.line_id)))
 const sections = computed(() => [...new Set(rows.value.map(row => row.section))])
 const reasons = computed(() => [...new Set(rows.value.map(row => row.reason).filter(Boolean))])
-const selected = (row: BomPendingCatalogItem) => props.lines.get(row.line_id)?.material_catalog_id
+function selected(row: BomPendingCatalogItem) {
+  const line = props.lines.get(row.line_id)
+  return line?.material_catalog_archived ? null : line?.material_catalog_id
+}
 const completed = computed(() => rows.value.filter(selected).length)
 const visibleRows = computed(() => rows.value.filter(row =>
   (!section.value || row.section === section.value) && (!reason.value || row.reason === reason.value)
@@ -99,9 +102,13 @@ function edit(row: BomPendingCatalogItem, candidate?: BomCatalogCandidate) {
   pickerKey.value++
   manualCatalog.value = undefined
   manual.value = {
-    ...line, material_catalog_id: candidate?.id, part_name: candidate?.name || '',
-    material_selection_snapshot: undefined, unit: '',
-    material_selection: candidate ? { catalog_version: '', scope: 'BASE', processing_state: 'RAW', attributes: {} } : undefined,
+    ...line, material_catalog_id: candidate?.id, material_catalog_archived: false, part_name: candidate?.name || '',
+    material_selection_snapshot: undefined, unit: line.component_kind ? line.unit : '',
+    material_selection: candidate ? {
+      catalog_version: '', scope: 'BASE', attributes: {},
+      processing_state: row.section === '裁剪明细' ? 'PROCESSED' : 'RAW',
+      ...(row.section === '裁剪明细' && !line.component_kind ? { semi_kind: 'CUTTING' as const } : {}),
+    } : undefined,
   }
 }
 function apply(row: BomPendingCatalogItem, catalog: MaterialCatalog, selection: MaterialSelectionInput) {
@@ -109,17 +116,24 @@ function apply(row: BomPendingCatalogItem, catalog: MaterialCatalog, selection: 
     ElMessage.warning('档案分区或版本已变化，请重新读取后再选。')
     return
   }
-  const unit = catalog.units.find(item => item.scope === 'BASE' && item.selectable !== false
-    && (selection.unit_id ? item.unit_id === selection.unit_id : item.unit_name === selection.unit_name))
-  if (!unit || !Object.keys(selection.attributes).length) {
-    ElMessage.warning('请选择具体属性和单位。')
-    return
-  }
-  // 手工选择也不能把原始数量套到不同的计量单位。
-  const original = props.lines.get(row.line_id)?.unit
-  if (original && unit.unit_name !== original) {
-    ElMessage.warning(`原行单位是${original}，所选档案单位是${unit.unit_name}，请返回编辑页核实换算。`)
-    return
+  const line = props.lines.get(row.line_id)
+  if (!line) return
+  // 部位和裁片只引用品名，使用本行的公共单位，不套用档案采购单位。
+  if (!line.component_kind) {
+    const unit = catalog.units.find(item => item.scope === 'BASE' && item.selectable !== false
+      && (selection.unit_id ? item.unit_id === selection.unit_id : item.unit_name === selection.unit_name))
+    if (!unit || !Object.keys(selection.attributes).length) {
+      ElMessage.warning('请选择具体属性和单位。')
+      return
+    }
+    if (line.unit && unit.unit_name !== line.unit) {
+      ElMessage.warning(`原行单位是${line.unit}，所选档案单位是${unit.unit_name}，请返回编辑页核实换算。`)
+      return
+    }
+    if (row.section === '裁剪明细' && !selection.completed_craft) {
+      ElMessage.warning('请选择裁片已完成工艺。')
+      return
+    }
   }
   emit('choose', row.line_id, catalog, selection)
   manual.value = undefined
@@ -132,7 +146,9 @@ function applyManual(row: BomPendingCatalogItem) {
     ElMessage.warning('请先选择档案并补齐属性。')
     return
   }
-  apply(row, catalog, JSON.parse(JSON.stringify(draft.material_selection)))
+  const selection = JSON.parse(JSON.stringify(draft.material_selection))
+  if (draft.component_kind) selection.catalog_version = catalog.updated_at
+  apply(row, catalog, selection)
 }
 async function choose(row: BomPendingCatalogItem, candidate: BomCatalogCandidate) {
   if (locked.value || candidate.category !== row.section) return
@@ -178,13 +194,13 @@ async function choose(row: BomPendingCatalogItem, candidate: BomCatalogCandidate
             <header>
               <strong>{{ row.source_name || '原品名待补' }}</strong>
               <span>{{ row.section }}</span>
-              <span>{{ row.sheet }} · {{ row.cell }}</span>
+              <span v-if="row.sheet || row.cell">{{ [row.sheet, row.cell].filter(Boolean).join(' · ') }}</span>
               <span v-if="row.unit">单位 {{ row.unit }}</span>
               <span v-if="selected(row)" class="chosen">已选 {{ lines.get(row.line_id)?.part_name }}</span>
               <span v-else class="reason">{{ row.reason }}</span>
               <ElButton v-if="selected(row)" type="primary" link :disabled="locked || !!manual" @click="emit('undo', row.line_id)">撤销</ElButton>
             </header>
-            <p class="original">原表原文　{{ row.source_text || row.source_name || '原格内容待补' }}<template v-if="row.source_specification && !row.source_text?.includes(row.source_specification)">　{{ row.source_specification }}</template></p>
+            <p class="original">{{ row.reason === '档案已归档，请重新选档' ? '原单明细' : '原表原文' }}　{{ row.source_text || row.source_name || '原格内容待补' }}<template v-if="row.source_specification && !row.source_text?.includes(row.source_specification)">　{{ row.source_specification }}</template></p>
             <table v-if="row.candidates.length" :aria-label="row.cell + ' 候选档案'">
               <thead><tr><th>候选档案</th><th>分区</th><th>规格</th><th>已确认 BOM 使用</th><th>操作</th></tr></thead>
               <tbody>
@@ -205,6 +221,7 @@ async function choose(row: BomPendingCatalogItem, candidate: BomCatalogCandidate
             <span v-else>未找到候选，可在当前分区搜索。</span>
             <div v-if="manual && manual.id === row.line_id" class="picker">
               <MaterialSelectionPanel :key="pickerKey" :line="manual" :section-title="row.section" catalog-only
+                :component-reference="!!manual.component_kind"
                 :fixed-unit="row.section === '管材类' ? '根' : row.section === '面料类' ? '米' : undefined"
                 @loaded="manualCatalog = $event" />
               <ElButton @click="manual = undefined">取消</ElButton>

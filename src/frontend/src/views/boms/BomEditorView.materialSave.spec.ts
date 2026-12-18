@@ -74,6 +74,51 @@ function importRecord() {
 }
 
 describe('导入草稿集中选档', () => {
+  it('历史复制保留归档品名和规格供核对，阻止确认，人工选定可撤销，保存后不再待核', async () => {
+    const data = importRecord()
+    const source = data.sections[0].lines[2]
+    Object.assign(source, { material_catalog_archived: true, raw_values: {} })
+    const sections = [{ ...data.sections[0], lines: [source] }]
+    vi.mocked(api.fetchBomForEdit).mockResolvedValue({ ...versioned, data: { ...data, creation_method: 'COPY', sections } } as never)
+    const { wrapper: page, vm, auxiliary } = await open(false)
+    const original = { part_name: '织带', specification: '2.5CM/丙纶', unit: '米', material_catalog_id: 'old', material_catalog_archived: true }
+    expect(auxiliary.lines[0]).toMatchObject(original)
+    expect(page.text()).toContain('待核选档（1）')
+    await vm.submitVerification()
+    await flushPromises()
+    expect(api.verifyBom).not.toHaveBeenCalled()
+    expect(api.previewBomMaterialSave).not.toHaveBeenCalled()
+    const dialog = page.getComponent(BomPendingCatalogDialog)
+    const choose = () => dialog.vm.$emit('choose', 'line-c', {
+      id: 'new', category_key: 'AUXILIARY', name: '平纹织带', units: [{ unit_id: 'm', unit_name: '米' }],
+    }, { attributes: { specification: '25mm' }, unit_id: 'm', catalog_version: 'v1', scope: 'BASE', processing_state: 'RAW' })
+    choose()
+    expect(auxiliary.lines[0]).toMatchObject({ material_catalog_id: 'new', material_catalog_archived: false, unit_consumption: '0.25' })
+    dialog.vm.$emit('undo', 'line-c')
+    expect(auxiliary.lines[0]).toMatchObject(original)
+    choose()
+    expect(await vm.persistDraft()).toBe(true)
+    expect(page.text()).not.toContain('待核选档')
+    expect(vm.sections.find(section => section.title === '辅料类')!.lines[0].material_catalog_id).toBe('new')
+  })
+
+  it('归档裁片重新选档不覆盖裁片尺寸、部位、来源和片数', async () => {
+    const data = importRecord()
+    Object.assign(data.sections[1].lines[1], { material_catalog_id: 'old', material_catalog_archived: true })
+    vi.mocked(api.fetchBomForEdit).mockResolvedValue({ ...versioned, data } as never)
+    const { wrapper: page, vm } = await open(false)
+    await page.findAll('.heading-actions > *').find(button => button.text() === '待核选档（3）')!.trigger('click')
+    const dialog = page.getComponent(BomPendingCatalogDialog)
+    dialog.vm.$emit('choose', 'cut-a', { id: 'new', category_key: 'FABRIC_SEMI', name: '新裁片', updated_at: 'v2' },
+      { attributes: { specification: '别的规格' }, unit_name: '片', processing_state: 'PROCESSED' })
+    const piece = vm.sections.find(section => section.title === '裁剪明细')!.lines[1]
+    expect(piece).toMatchObject({ part_name: '新裁片', unit: '片', specification: '50*40cm', parent_part_id: 'part',
+      fabric_source_line_id: 'line-a', pieces_per_part: 2, material_catalog_id: 'new', material_catalog_archived: false,
+      material_selection: { processing_state: 'PROCESSED', unit_name: '片' } })
+    dialog.vm.$emit('undo', 'cut-a')
+    expect(piece).toMatchObject({ part_name: '垫片', material_catalog_id: 'old', material_catalog_archived: true })
+  })
+
   it('保留带色辅料分区，排除裁片、部位和已有档案，支持撤销、选定、部分保存及回读', async () => {
     const data = importRecord()
     Object.assign(data.sections[0].lines[0], { ai_created: ['本格新建待选 · 平纹织带'] })

@@ -69,6 +69,21 @@ describe('主表品名旁的待核标记', () => {
 })
 
 describe('五金分区表格按品名喷塑开关显示下拉', () => {
+  it('已归档档案显示重选提示，跳过喷塑配置请求', async () => {
+    const { wrapper } = open()
+    await flushPromises()
+    api.detail.mockClear()
+    const line = { ...blankLine('个'), id: 'archived-line', part_name: '旧名', material_catalog_id: 'archived', material_catalog_archived: true }
+    await wrapper.setProps({ activeSection: { title: '五金件类', section_type: 'ACCESSORY', lines: [line] },
+      pendingCatalogIds: new Set([line.id]) } as never)
+    await flushPromises()
+    expect(api.detail).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('档案已归档，请重新选档')
+    expect(wrapper.text()).not.toContain('配置读取失败')
+    expect(wrapper.get('.pending-catalog-tag').text()).toBe('待核')
+    wrapper.unmount()
+  })
+
   it('材料表就地选择外供，只作用于所选行', async () => {
     const { wrapper } = open()
     await flushPromises()

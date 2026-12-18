@@ -32,7 +32,7 @@ from .component_structure import new_bom_source_metadata, require_component_stru
 
 from .image_files import delete_business_file_if_unreferenced
 from .maintenance import match_maintenance_configuration
-from .material_save_plan import (build_material_save_plan, lock_material_references,
+from .material_save_plan import (build_material_save_plan, lock_material_references, require_active_catalogs,
                                 persist_material_plan, require_save_permissions, validate_deferred_import_matching)
 from .models import (
     Bom,
@@ -1622,6 +1622,10 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
     """仅由已锁定并完成 ETag 校验的事务入口调用，避免保存后二次使用旧 ETag。"""
     if locked.status == BomStatus.VERIFIED:
         raise Conflict("该 BOM 版本已经确认。")
+    # 单独确认与保存并确认共用此入口。只核对本次实际保存的引用，不采信前端待核标志。
+    require_active_catalogs(
+        BomLine.objects.filter(section__bom=locked).values_list("material_catalog_id", flat=True), lock=True,
+    )
     has_entry = is_product_entry_snapshot(locked.product_selection_snapshot)
     if locked.product_information_confirmed_at and locked.has_pending_legacy_product_color:
         raise ValidationError({"product_color_id": "请在产品核对中为原表颜色明确选择色卡，再确认 BOM。"})

@@ -105,6 +105,7 @@ export interface BomLine extends HardwareWeightFields {
   parts_per_product?: number | null
   material_quantity?: string | null
   material_catalog_id?: string | null
+  material_catalog_archived?: boolean
   material_selection_snapshot?: MaterialSelectionSnapshot
   manual_tube_metrics?: boolean
   cutting_material_original?: string | null
@@ -330,6 +331,7 @@ export interface BomLineInput extends HardwareWeightFields {
   purchase_allowance_custom_bar_count?: string | number | null
   material_quantity?: string | null
   material_catalog_id?: string | null
+  material_catalog_archived?: boolean
   material_selection_snapshot?: MaterialSelectionSnapshot
   material_selection?: MaterialSelectionInput
   manual_tube_metrics?: boolean

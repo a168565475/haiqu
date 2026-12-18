@@ -15,6 +15,9 @@ class MaterialCatalog(ArchivableModel):
     category_key = models.CharField(max_length=30, choices=CATEGORY_CHOICES)
     template_key = models.CharField(max_length=30, choices=TEMPLATE_CHOICES)
     name = models.CharField(max_length=200)
+    replacement_catalog = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.PROTECT, related_name="archived_sources",
+    )
     spray_enabled = models.BooleanField(default=False)
     base_warehouse = models.ForeignKey(
         "inventory.Warehouse", null=True, blank=True, on_delete=models.PROTECT, related_name="base_material_catalogs",
@@ -31,6 +34,12 @@ class MaterialCatalog(ArchivableModel):
             models.UniqueConstraint(fields=["category_key", "name"], condition=Q(archived_at__isnull=True),
                                     name="mat_catalog_active_category_name_uniq"),
             models.CheckConstraint(condition=~Q(name=""), name="mat_catalog_name_not_empty"),
+            models.CheckConstraint(
+                condition=Q(replacement_catalog__isnull=True) | (
+                    Q(archived_at__isnull=False) & ~Q(replacement_catalog=models.F("id"))
+                ),
+                name="mat_archived_replacement_valid",
+            ),
             models.CheckConstraint(
                 condition=(Q(category_key="TUBE", template_key="TUBE")
                     | Q(category_key="FABRIC", template_key__in=["FABRIC", "COTTON", "AUXILIARY_GENERAL"])

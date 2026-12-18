@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from apps.assistant_api.models import AssistantToken
+from apps.material_catalog.models import MaterialCatalog
 
 from ..mcp.queries import catalog_suggestions
 from ..models import Bom, BomImportPolicy, BomLine
@@ -89,6 +90,75 @@ class PendingHistoryTests(PendingDraftFixtures, APITestCase):
         self.assertIn("已暂停确认导入单", str(blocked.data))
         self.assertIsNone(self.header.get().confirmed_at)
         self.assertEqual(self.search()["items"], [])
+
+    def test_copy_of_archived_line_requires_explicit_choice_before_either_confirmation(self):
+        self.select(self.item)
+        self.header.update(**self.verified)
+        original = self.line
+        snapshot = deepcopy(original.material_selection_snapshot)
+        replacement = directory("HARDWARE", "HARDWARE", "保留连接件", {"specification": "小号"}, "个")
+        MaterialCatalog.objects.filter(pk=original.material_catalog_id).update(
+            archived_at=timezone.now(), replacement_catalog_id=replacement["material_catalog_id"],
+        )
+        detail = self.client.get(self.url).data["data"]
+        old, = [line for section in detail["sections"] for line in section["lines"]]
+        self.assertTrue(old["material_catalog_archived"])
+        self.assertEqual(old["material_catalog_id"], self.item["material_catalog_id"])
+        copied = self.client.post("/api/v1/boms/", {
+            "production_task_product_id": self.products[0]["id"], "creation_method": "COPY",
+            "source_bom_id": str(self.bom.pk),
+        }, format="json")
+        self.assertEqual(copied.status_code, 201, copied.data)
+        self.bom = Bom.objects.get(pk=copied.data["data"]["id"])
+        self.line = BomLine.objects.get(section__bom=self.bom)
+        self.url = f"/api/v1/boms/{self.bom.pk}/"
+        self.review_product()
+        self.select(None)  # 未处理时仍可保存为草稿，不能自动替换或另建档案。
+        self.assertEqual(self.line.material_catalog_id, original.material_catalog_id)
+        self.assertEqual(self.line.material_selection_snapshot, snapshot)
+        row, = self.client.get(self.url + "pending-catalog/").data["data"]["items"]
+        self.assertEqual(row["reason"], "档案已归档，请重新选档")
+        self.assertEqual((row["source_name"], row["source_specification"], row["unit"]), ("连接块", "小号", "个"))
+        first = row["candidates"][0]
+        self.assertEqual(first["id"], replacement["material_catalog_id"])
+        self.assertEqual(first["selection"]["attributes"], {"specification": "小号"})
+        body, headers = self.submission()
+        body["intent"] = "verify"
+        for response in (
+            self.client.post(self.url + "material-save-preview/", body, **headers),
+            self.client.patch(self.url, body, **headers),
+            self.client.post(self.url + "verify/", {}, **headers),
+        ):
+            self.assertEqual(response.status_code, 400, response.data)
+            self.assertIn("档案已归档，请重新选档", str(response.data))
+        self.bom.refresh_from_db()
+        self.assertIsNone(self.bom.confirmed_at)
+        current, = [line for section in body["sections"] for line in section["lines"]]
+        current.update(material_catalog_id=first["id"], material_selection=first["selection"])
+        done = self.client.patch(self.url, body, **headers)
+        self.assertEqual(done.status_code, 200, done.data)
+        self.assertEqual(done.data["data"]["status"], "VERIFIED")
+        new, = [line for section in done.data["data"]["sections"] for line in section["lines"]]
+        self.assertFalse(new["material_catalog_archived"])
+        self.assertEqual(new["material_catalog_id"], first["id"])
+        original.refresh_from_db()
+        self.assertEqual(original.material_selection_snapshot, snapshot)
+        self.assertEqual(str(original.material_catalog_id), self.item["material_catalog_id"])
+        self.assertEqual(self.header.get().confirmed_at, self.verified["confirmed_at"])
+        self.assertEqual(MaterialCatalog.objects.count(), 2)
+
+    def test_archived_after_save_needs_review_with_or_without_matching_specification(self):
+        self.select(self.item)
+        source = MaterialCatalog.objects.filter(pk=self.line.material_catalog_id)
+        source.update(archived_at=timezone.now())
+        row, = self.client.get(self.url + "pending-catalog/").data["data"]["items"]
+        self.assertEqual(row["candidates"], [])
+        self.assertEqual(row["reason"], "档案已归档，请重新选档")
+        other = directory("HARDWARE", "HARDWARE", "可选连接件", {"specification": "大号"}, "个")
+        source.update(replacement_catalog_id=other["material_catalog_id"])
+        row, = self.client.get(self.url + "pending-catalog/").data["data"]["items"]
+        self.assertEqual(row["candidates"][0]["id"], other["material_catalog_id"])
+        self.assertIsNone(row["candidates"][0]["selection"])
 
     def test_only_final_choice_ranks_after_confirmation_and_never_as_auto_alias(self):
         literal = directory("HARDWARE", "HARDWARE", "现场旧称", {"specification": "小号"}, "个")

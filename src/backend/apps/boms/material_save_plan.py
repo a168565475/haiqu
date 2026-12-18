@@ -16,6 +16,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
+from apps.material_catalog.models import MaterialCatalog
 from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import (AccessoryColor, AccessoryMaterial, AccessoryProductName,
     AccessorySpecification, FabricMaterial, FabricSpecification, FabricWidth, ProductCategory,
@@ -67,14 +68,27 @@ def require_save_permissions(request, intent):
         raise PermissionDenied("当前账号没有确认 BOM 的权限。")
 
 
+def require_active_catalogs(catalog_ids, *, lock=False):
+    ids = {pk for pk in catalog_ids if pk}
+    active = MaterialCatalog.objects.filter(pk__in=ids, archived_at__isnull=True)
+    if lock:
+        # 确认事务锁住有效档案本身，防止检查通过后、确认落库前被并发归档。
+        active = active.order_by("pk").select_for_update()
+    if ids.difference(active.values_list("pk", flat=True)):
+        raise ValidationError({"sections": "档案已归档，请重新选档。请先处理“待核选档”中的归档物料，再确认 BOM。"})
+
+
 def lock_material_references(sections, *, bom):
     # 和原管材同步使用同一个锁，两个 BOM 同时确认相同新身份也只会建一档。
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended('bom-pipe-material-sync-v1', 0))")
     rows = [line for section in sections for line in section["lines"]]
-    rows.extend(BomLine.objects.filter(section__bom=bom).values_list("raw_values", flat=True))
-    from apps.material_catalog.models import MaterialCatalog
-    catalog_ids = {line.get("material_catalog_id") for section in sections for line in section["lines"] if line.get("material_catalog_id")}
+    catalog_ids = {line["material_catalog_id"] for line in rows if line.get("material_catalog_id")}
+    # 未改选的行可省略档案 ID。与本次新选档案一起按主键顺序加锁。
+    for pk, raw in BomLine.objects.filter(section__bom=bom).values_list("material_catalog_id", "raw_values"):
+        rows.append(raw)
+        if pk:
+            catalog_ids.add(pk)
     list(MaterialCatalog.objects.filter(pk__in=catalog_ids).order_by("pk").select_for_update())
     for field, model in REFERENCE_MODELS:
         ids = {line.get(field) for line in rows if line.get(field)}
@@ -120,7 +134,6 @@ def _has_active_import_material_mapping(line, planned_sources):
     snapshot = line.material_selection_snapshot or {}
     from .component_catalog import is_component_catalog_reference
     if is_component_catalog_reference(snapshot):
-        from apps.material_catalog.models import MaterialCatalog
         return (MaterialCatalog.objects.filter(pk=line.material_catalog_id, archived_at__isnull=True,
                                                category_key="FABRIC_SEMI").exists()
                 and ProductionUnit.objects.filter(pk=snapshot.get("unit_id"), unit_name=line.unit,
@@ -457,6 +470,7 @@ def material_save_preview(*, bom, sections, request, intent, defer_import_materi
     plan = build_material_save_plan(bom=bom, sections=sections, request=request,
                                    defer_import_material_matching=defer_import_material_matching)
     if intent == "verify":
+        require_active_catalogs(line.material_catalog_id for line in plan["lines"].values())
         validate_hardware_weights(bom, plan["lines"].values())
         validate_duplicate_material_lines(plan["lines"].values())
     token = None

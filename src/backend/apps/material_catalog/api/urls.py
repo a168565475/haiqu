@@ -11,6 +11,7 @@ urlpatterns = [
     path("material-catalog/options/", MaterialCatalogViewSet.as_view({"get": "options_list"}), name="material-catalog-options"),
     path("material-catalog/", MaterialCatalogViewSet.as_view({"get": "list", "post": "create"}), name="material-catalog-list"),
     path("material-catalog/<uuid:pk>/", MaterialCatalogViewSet.as_view({"get": "retrieve", "put": "save", "patch": "partial_update", "delete": "destroy"}), name="material-catalog-detail"),
+    path("material-catalog/<uuid:pk>/archive/", MaterialCatalogViewSet.as_view({"post": "archive"}), name="material-catalog-archive"),
     path("material-catalog/<uuid:pk>/values/", MaterialCatalogViewSet.as_view({"post": "add_value"}), name="material-catalog-add-value"),
     path("material-catalog/<uuid:pk>/values/<uuid:value_id>/", MaterialCatalogViewSet.as_view({"patch": "update_value", "delete": "remove_value"}), name="material-catalog-remove-value"),
     path("material-catalog/<uuid:pk>/units/", MaterialCatalogViewSet.as_view({"post": "add_unit"}), name="material-catalog-add-unit"),

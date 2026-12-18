@@ -10,6 +10,7 @@ from django.utils import timezone
 from apps.organizations.models import Employee, EmployeeOrganizationAssignment, EmployeeStatus
 from apps.wecom.models import WeComBinding
 from apps.wecom.selectors import get_config
+from . import schedule as schedule_engine
 from .models import (
     AttendanceDayOverride,
     AttendanceMonth,
@@ -322,25 +323,57 @@ def _days_to_work_rest(days_list):
     return work_dates, rest_dates
 
 
-def _match_employee_schedule(dept_name, clean_dept, rule_schedules, fallback_work, fallback_rest):
-    """优先匹配包含该员工部门的排班规则，否则走默认规则或全厂兜底排班。"""
-    if not rule_schedules:
-        return fallback_work, fallback_rest, ""
-    emp_tokens = _extract_dept_tokens(dept_name) | _extract_dept_tokens(clean_dept)
-    default_rule = None
-    for rs in rule_schedules:
-        if rs.is_default and default_rule is None:
-            default_rule = rs
-        rs_depts = {str(x).strip() for x in (rs.departments or []) if str(x).strip()}
-        if rs_depts and (emp_tokens & rs_depts):
-            w, r = _days_to_work_rest(rs.days)
+def _wecom_rule_schedule_map(corp_id, first_day):
+    """将本地缓存的企业微信打卡规则转为 {规则名: (work_dates, rest_dates)}，供无手工排班时自动按个人企微规则匹配。"""
+    cfg = AttendanceWorkbenchConfig.objects.filter(corp_id=corp_id).first()
+    if not cfg or not isinstance(cfg.cached_wecom_rules, list) or not cfg.cached_wecom_rules:
+        return {}
+    opts = schedule_engine.rule_options(cfg.cached_wecom_rules, first_day, corp_id).get("rules") or []
+    result = {}
+    for r in opts:
+        name = (r.get("name") or "").strip()
+        days = r.get("days") or []
+        if not name or not days:
+            continue
+        w, rest = _days_to_work_rest(days)
+        if w or rest:
+            result[name] = (w, rest)
+    return result
+
+
+def _match_employee_schedule(
+    dept_name,
+    clean_dept,
+    rule_schedules,
+    fallback_work,
+    fallback_rest,
+    *,
+    wecom_group_name="",
+    wecom_rule_schedules=None,
+):
+    """优先匹配 ERP 手工保存的部门排班规则；否则自动匹配该员工所属的企业微信打卡规则；最后走默认兜底。"""
+    if rule_schedules:
+        emp_tokens = _extract_dept_tokens(dept_name) | _extract_dept_tokens(clean_dept)
+        default_rule = None
+        for rs in rule_schedules:
+            if rs.is_default and default_rule is None:
+                default_rule = rs
+            rs_depts = {str(x).strip() for x in (rs.departments or []) if str(x).strip()}
+            if rs_depts and (emp_tokens & rs_depts):
+                w, r = _days_to_work_rest(rs.days)
+                if w or r:
+                    return w, r, rs.name
+        if default_rule is not None:
+            w, r = _days_to_work_rest(default_rule.days)
             if w or r:
-                return w, r, rs.name
-    if default_rule is not None:
-        w, r = _days_to_work_rest(default_rule.days)
-        if w or r:
-            return w, r, default_rule.name
-    return fallback_work, fallback_rest, ""
+                return w, r, default_rule.name
+
+    gname = (wecom_group_name or "").strip()
+    if gname and wecom_rule_schedules and gname in wecom_rule_schedules:
+        w, r = wecom_rule_schedules[gname]
+        return w, r, gname
+
+    return fallback_work, fallback_rest, gname
 
 
 def _matrix_summary(employees):
@@ -411,6 +444,7 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
     wb_config = get_workbench_config(corp_id)
     rule = get_deduction_rule(corp_id)
     wecom_rule_times = _wecom_rule_time_map(corp_id)
+    wecom_rule_schedules = _wecom_rule_schedule_map(corp_id, first_day)
     work_dates, rest_dates = _workdays_for_month(corp_id, month, first_day, days_in_month)
     rule_schedules = list(AttendanceRuleSchedule.objects.filter(corp_id=corp_id, month=first_day))
     # 若配置了默认多规则排班，则表头休息日底色优先取默认规则
@@ -429,6 +463,7 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
     daily_by_user_date = {}
     dept_by_user = {}
     name_by_user = {}
+    group_by_user = {}
     all_departments = set()
 
     if run is not None:
@@ -447,6 +482,9 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
                 raw_by_user_date.setdefault((uid, d_iso), []).append(payload)
             elif rec["kind"] == "daily":
                 daily_by_user_date[(uid, d_iso)] = payload
+                gname = (payload.get("group_name") or "").strip()
+                if gname:
+                    group_by_user[uid] = gname
 
     # 人工修正与薪资调整（预取每日凭证图片）
     overrides_by_user_date = {}
@@ -553,7 +591,13 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
                 continue
 
         emp_work_dates, _emp_rest_dates, schedule_rule_name = _match_employee_schedule(
-            dept_name, clean_dept, rule_schedules, work_dates, rest_dates
+            dept_name,
+            clean_dept,
+            rule_schedules,
+            work_dates,
+            rest_dates,
+            wecom_group_name=group_by_user.get(uid, ""),
+            wecom_rule_schedules=wecom_rule_schedules,
         )
 
         cells = {}
@@ -568,6 +612,8 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
         abnormal_days = 0
         daily_fine_total = Decimal("0.00")
         daily_fines = []
+        daily_advance_total = Decimal("0.00")
+        daily_advances = []
 
         for day_num in range(1, days_in_month + 1):
             d_iso = f"{month}-{day_num:02d}"
@@ -743,8 +789,10 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
                 )
                 ov_attachments = []
                 ov_fine_amount = 0.0
+                ov_advance_amount = 0.0
                 if ov is not None:
                     ov_fine_amount = float(ov.fine_amount or 0)
+                    ov_advance_amount = float(ov.advance_amount or 0)
                     for att in ov.attachments.all():
                         bf = att.business_file
                         ov_attachments.append({
@@ -764,6 +812,14 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
                             "reason": ov.fine_reason or ov.remark or "",
                             "attachment_count": len(ov_attachments),
                         })
+                    if ov.advance_amount and ov.advance_amount > 0:
+                        daily_advance_total += ov.advance_amount
+                        daily_advances.append({
+                            "date": d_iso,
+                            "amount": ov_advance_amount,
+                            "reason": ov.advance_reason or ov.remark or "",
+                            "attachment_count": len(ov_attachments),
+                        })
                 cells[d_iso] = {
                     "date": d_iso,
                     "in_time": in_time,
@@ -780,6 +836,7 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
                     "absent_flag": absent_flag,
                     "leave_kind": leave_kind,
                     "fine_amount": ov_fine_amount,
+                    "advance_amount": ov_advance_amount,
                     "attachment_count": len(ov_attachments),
                     "override": (
                         {
@@ -789,6 +846,8 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
                             "status_override": ov.status_override,
                             "fine_amount": ov_fine_amount,
                             "fine_reason": ov.fine_reason,
+                            "advance_amount": ov_advance_amount,
+                            "advance_reason": ov.advance_reason,
                             "remark": ov.remark,
                             "attachments": ov_attachments,
                         }
@@ -862,14 +921,18 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
             salary_info["final_salary"] = round(max(0.0, salary_info["final_salary"] - float(daily_fine_total)), 2)
         salary_info["daily_fine_total"] = float(daily_fine_total)
         salary_info["daily_fines"] = daily_fines
+        salary_info["daily_advance_total"] = float(daily_advance_total)
+        salary_info["daily_advances"] = daily_advances
         if isinstance(salary_info.get("deduction_detail"), dict):
             salary_info["deduction_detail"]["daily_fine_total"] = float(daily_fine_total)
             salary_info["deduction_detail"]["daily_fines"] = daily_fines
+            salary_info["deduction_detail"]["daily_advance_total"] = float(daily_advance_total)
+            salary_info["deduction_detail"]["daily_advances"] = daily_advances
 
         if not include_empty and not cells and not search_cf and not is_pure_piece:
             continue
 
-        if only_abnormal and abnormal_days == 0 and salary_info["deduct_days"] == 0 and daily_fine_total <= 0:
+        if only_abnormal and abnormal_days == 0 and salary_info["deduct_days"] == 0 and daily_fine_total <= 0 and daily_advance_total <= 0:
             continue
 
         employees.append({
@@ -885,6 +948,8 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
             "social_security_personal": float(profile.social_security_personal) if profile is not None else 0.0,
             "daily_fine_total": float(daily_fine_total),
             "daily_fines": daily_fines,
+            "daily_advance_total": float(daily_advance_total),
+            "daily_advances": daily_advances,
             "attendance_days": attendance_days,
             "total_hours": total_hours,
             "late_count": late_count,

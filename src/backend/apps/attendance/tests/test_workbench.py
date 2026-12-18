@@ -25,6 +25,7 @@ from apps.attendance.models import (
     AttendanceSyncRun,
     AttendanceWorkbenchConfig,
     EmployeePayrollProfile,
+    PayrollItem,
 )
 from apps.attendance.source import BEIJING
 from apps.attendance.workbench_selectors import build_matrix
@@ -133,6 +134,113 @@ class AttendanceWorkbenchTests(TestCase):
                 "ot_info": None,
             },
         )
+
+    def test_daily_advances_preserve_manual_amount_on_edit_clear_and_payroll_refresh(self):
+        WeComBinding.objects.create(
+            corp_id=self.config.corp_id, user_id=self.member.user_id, member_name=self.member.name,
+            employee=self.employee, source="AUTO",
+        )
+        EmployeePayrollProfile.objects.create(employee=self.employee, is_factory_payroll=True, base_salary=10000)
+        root = "/api/v1/attendance/"
+        month = {"month": self.period.month}
+        generate = root + "payroll/generate/"
+        self.assertEqual(self.client.post(generate, month, format="json").status_code, 200)
+        item = PayrollItem.objects.get(user_id=self.member.user_id)
+        result = self.client.put(
+            root + f"payroll/items/{item.pk}/", {"post_tax_deduction": 200}, format="json"
+        )
+        self.assertEqual(result.status_code, 200)
+        item.refresh_from_db()
+        baseline = item.net_salary
+        original_tax = item.income_tax_amount
+
+        def edit_day(day, changes, expected):
+            override = {"user_id": self.member.user_id, "work_date": f"2026-11-{day:02d}", **changes}
+            response = self.client.put(root + "matrix/override/", override, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            item.refresh_from_db()
+            self.assertEqual(item.post_tax_deduction, Decimal(expected))
+            self.assertEqual(item.income_tax_amount, original_tax)
+            self.assertEqual(item.net_salary, baseline - Decimal(expected) + 200)
+
+        edit_day(2, {"advance_amount": 100, "advance_reason": "当日预支"}, 300)
+        edit_day(3, {"advance_amount": "20.25"}, "320.25")
+        edit_day(2, {"advance_amount": 150}, "370.25")
+        for _ in range(2):
+            self.assertEqual(self.client.post(generate, month, format="json").status_code, 200)
+            item.refresh_from_db()
+            self.assertEqual(item.post_tax_deduction, Decimal("370.25"))
+            self.assertEqual(len(item.attendance_deduction_detail["daily_advances"]), 2)
+        edit_day(3, {"clear": True}, 350)
+        edit_day(2, {"advance_amount": 0}, 200)
+        self.assertEqual(self.client.post(root + "payroll/status/", {**month, "status": "CONFIRMED"},
+                                          format="json").status_code, 200)
+        edit_day(2, {"advance_amount": 75}, 200)
+
+    def test_tax_settings_validate_employee_and_global_rules_and_preserve_manual_amounts(self):
+        root = "/api/v1/attendance/"
+        url = root + "social-security/"
+        batch = {"month": self.period.month, "pay_date": "2027-01-10"}
+        WeComBinding.objects.create(
+            corp_id=self.config.corp_id, user_id=self.member.user_id, member_name=self.member.name,
+            employee=self.employee, source="AUTO",
+        )
+        EmployeePayrollProfile.objects.create(employee=self.employee, is_factory_payroll=True, base_salary=10000)
+        self.assertEqual(self.client.post(root + "payroll/generate/", batch, format="json").status_code, 200)
+        item = PayrollItem.objects.get(user_id=self.member.user_id)
+        settings = {"employee_id": str(self.employee.pk), "income_tax_enabled": False}
+        self.assertEqual(self.client.put(url, {"employee_tax_settings": [settings]}, format="json").status_code, 200)
+        item.refresh_from_db()
+        self.assertEqual(item.income_tax_amount, 0)
+        self.assertEqual(item.net_salary, item.gross_salary)
+        settings.update(income_tax_enabled=True, special_additional_deduction=1200)
+        scheme = {"enabled": True, "monthly_threshold": 6000}
+        payload = {"tax_scheme": scheme, "employee_tax_settings": [settings]}
+        self.assertEqual(self.client.put(url, payload, format="json").status_code, 200)
+        item.refresh_from_db()
+        self.assertEqual(item.special_additional_deduction, 1200)
+        self.assertEqual(item.attendance_deduction_detail["tax_detail"]["cum_standard_deduction"], 6000)
+        self.assertEqual(item.income_tax_amount, (item.gross_salary - 7200) * Decimal("0.03"))
+        self.assertGreater(item.income_tax_amount, 0)
+        reader = self._employee_client("attendance.view_payroll", attendance=False)
+        self.assertEqual(reader.put(url, payload, format="json").status_code, 403)
+        self.assertEqual(self.client.put(url, {"tax_scheme": {**scheme, "monthly_threshold": -1}},
+                                          format="json").status_code, 400)
+        self.assertEqual(self.client.put(url, {"employee_tax_settings": [{**settings, "income_tax_enabled": "??"}]},
+                                          format="json").status_code, 400)
+        response = self.client.get(url).data["data"]
+        self.assertEqual(response["tax_scheme"], scheme)
+        self.assertEqual(len(response["tax_brackets"]), 7)
+        self.assertEqual(self.client.put(root + f"payroll/items/{item.pk}/", {"income_tax_amount": 58},
+                                         format="json").status_code, 200)
+        self.assertEqual(self.client.put(url, {"tax_scheme": {**scheme, "enabled": False}},
+                                         format="json").status_code, 200)
+        item.refresh_from_db()
+        self.assertTrue(item.manual_income_tax)
+        self.assertEqual(item.income_tax_amount, 58)
+
+    def test_fixed_wecom_group_schedule_falls_back_and_respects_erp_override(self):
+        record = self.run.records.get(kind="daily")
+        record.payload["group_name"] = "固定班"
+        record.save(update_fields=["payload"])
+        AttendanceWorkbenchConfig.objects.update_or_create(
+            corp_id=self.config.corp_id, defaults={"cached_wecom_rules": [
+                {"groupid": 1, "groupname": "固定班", "grouptype": 1, "checkindate": [
+                    {"workdays": [1, 2, 3, 4, 5], "checkintime": [{"work_sec": 28800, "off_work_sec": 61200}]}
+                ]},
+            ]},
+        )
+        row = build_matrix("2026-11")["employees"][0]
+        self.assertEqual(row["schedule_rule_name"], "固定班")
+        self.assertIn("2026-11-07", row["rest_dates"])
+        self.assertNotIn("2026-11-02", row["rest_dates"])
+        AttendanceRuleSchedule.objects.create(
+            corp_id=self.config.corp_id, month=date(2026, 11, 1), name="生产排班", departments=["生产部"],
+            days=[{"date": "2026-11-02", "kind": "REST"}, {"date": "2026-11-07", "kind": "WORK"}],
+        )
+        row = build_matrix("2026-11")["employees"][0]
+        self.assertEqual(row["schedule_rule_name"], "生产排班")
+        self.assertNotIn("2026-11-07", row["rest_dates"])
 
     def test_department_falls_back_to_binding_snapshot_only_without_attendance_department(self):
         binding = WeComBinding.objects.create(

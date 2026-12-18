@@ -51,6 +51,11 @@ class DayOverrideSaveSerializer(serializers.Serializer):
         min_value=Decimal("0.00"), max_value=Decimal("100000.00"),
     )
     fine_reason = serializers.CharField(required=False, allow_blank=True, default="", max_length=500)
+    advance_amount = serializers.DecimalField(
+        required=False, allow_null=True, default=Decimal("0.00"), max_digits=10, decimal_places=2,
+        min_value=Decimal("0.00"), max_value=Decimal("100000.00"),
+    )
+    advance_reason = serializers.CharField(required=False, allow_blank=True, default="", max_length=500)
     remark = serializers.CharField(required=False, allow_blank=True, default="", max_length=500)
     clear = serializers.BooleanField(required=False, default=False)
 

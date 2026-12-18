@@ -151,6 +151,7 @@ def list_employee_payroll_profiles(*, scope="factory", search="", department="")
                 else float(rule.default_full_attendance_bonus)
             ),
             "social_security_personal": float(profile.social_security_personal) if profile else 0.0,
+            "income_tax_enabled": bool(profile.income_tax_enabled) if profile else True,
             "special_additional_deduction": float(profile.special_additional_deduction) if profile else 0.0,
             "payroll_remark": profile.payroll_remark if profile else "",
             "has_profile": profile is not None,

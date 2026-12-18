@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import {
   ElButton,
   ElDatePicker,
@@ -11,27 +11,17 @@ import {
   ElOption,
   ElPopover,
   ElSelect,
-  ElTabPane,
-  ElTabs,
   ElTag,
 } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import * as api from '@/api/attendance'
 import type { PayType, PayrollItemRow, PayrollMonthResponse } from '@/types/attendance'
-import FactoryPayrollProfilePanel from '@/views/employees/FactoryPayrollProfilePanel.vue'
-import AttendanceDeductionRuleDialog from './AttendanceDeductionRuleDialog.vue'
-import AttendanceRuleScheduleDialog from './AttendanceRuleScheduleDialog.vue'
-import SocialSecurityDialog from './SocialSecurityDialog.vue'
 import { currentMonth, validMonth } from './attendancePresentation'
 
 const route = useRoute()
-const router = useRouter()
 const auth = useAuthStore()
 const canView = computed(() => auth.hasPermission('attendance.view_payroll'))
 const canManage = computed(() => auth.hasPermission('attendance.manage_payroll'))
-const canSchedule = computed(() => auth.hasPermission('attendance.view_attendance') && auth.hasPermission('attendance.manage_schedule'))
-const canViewAttendance = computed(() => auth.hasPermission('attendance.view_attendance'))
-const activeSection = ref<'monthly' | 'profiles'>('monthly')
 
 const initialMonth = typeof route.query.month === 'string' && validMonth(route.query.month)
   ? route.query.month
@@ -48,9 +38,6 @@ const generating = ref(false)
 const exporting = ref(false)
 const savingItemId = ref<string | null>(null)
 const statusBusy = ref(false)
-const ruleDialog = ref(false)
-const scheduleDialog = ref(false)
-const ssDialog = ref(false)
 
 const payDate = ref('')
 const payDateChanged = computed(() => Boolean(data.value?.exists && payDate.value !== data.value.batch.pay_date))
@@ -224,32 +211,14 @@ async function exportExcel() {
 watch([month, department], () => {
   void loadPayroll()
 }, { immediate: true })
-watch(activeSection, (next) => {
-  if (next === 'monthly') void loadPayroll()
-})
 </script>
 
 <template>
-  <FactoryPayrollProfilePanel v-if="canView && activeSection === 'profiles'">
-    <template #employeeHeading>
-      <div class="pr-section-heading">
-        <h1>工资管理</h1>
-        <ElTabs v-model="activeSection" class="pr-section-tabs" aria-label="工资模块切换">
-          <ElTabPane name="monthly" label="月度工资表" />
-          <ElTabPane name="profiles" label="工厂薪资档案（含社保）" />
-        </ElTabs>
-      </div>
-    </template>
-  </FactoryPayrollProfilePanel>
-  <div v-else class="pr-page erp-glass-list">
+  <div class="pr-page erp-glass-list">
     <section class="pr-header erp-list-filter">
       <header class="pr-title-row">
         <div class="pr-title-left">
           <h1>工资管理</h1>
-          <ElTabs v-if="canView" v-model="activeSection" class="pr-section-tabs" aria-label="工资模块切换">
-            <ElTabPane name="monthly" label="月度工资表" />
-            <ElTabPane name="profiles" label="工厂薪资档案（含社保）" />
-          </ElTabs>
           <ElTag v-if="data" :type="STATUS_MAP[data.batch.status]?.type || 'info'" size="small">
             {{ STATUS_MAP[data.batch.status]?.label || data.batch.status }}
           </ElTag>
@@ -329,10 +298,6 @@ watch(activeSection, (next) => {
         <ElButton @click="applySearch">查询</ElButton>
 
         <div class="pr-actions">
-          <ElButton v-if="canViewAttendance" @click="router.push({ name: 'attendance-workbench' })">考勤月表</ElButton>
-          <ElButton v-if="canSchedule" @click="scheduleDialog = true">月度排班/节假日</ElButton>
-          <ElButton v-if="canManage" @click="ssDialog = true">社保设置</ElButton>
-          <ElButton v-if="canManage" @click="ruleDialog = true">扣款与部门规则</ElButton>
           <ElButton
             v-if="canManage && !isLocked"
             type="primary"
@@ -382,7 +347,7 @@ watch(activeSection, (next) => {
       <div v-if="loading" class="pr-empty">正在加载 {{ month }} 工厂工资表…</div>
       <div v-else-if="!data?.exists || !data.items.length" class="pr-empty">
         <p>{{ month }} 尚未生成工厂工资表。</p>
-        <p class="pr-sub-tip">请先切换到上方「工厂薪资档案（含社保）」设置好工厂员工底薪与社保，再点击上方「从考勤生成工资表」。</p>
+        <p class="pr-sub-tip">请先在左侧菜单「薪资档案」设置好工厂员工底薪、社保与个税，再点击上方「从考勤生成工资表」。</p>
       </div>
       <div v-else class="pr-scroll">
         <table class="pr-table">
@@ -604,7 +569,7 @@ watch(activeSection, (next) => {
                   </template>
                   <div class="ded-pop">
                     <div class="ded-title">
-                      个人所得税明细（{{ item.manual_income_tax ? '已手填覆盖' : '累计预扣法自动算' }}）
+                      个人所得税明细（{{ item.manual_income_tax ? '已手填覆盖' : item.attendance_deduction_detail?.tax_detail?.tax_enabled === false ? '自动计税已关闭' : '累计预扣法自动算' }}）
                     </div>
                     <template v-if="item.attendance_deduction_detail?.tax_detail">
                       <div>累计月份：{{ item.attendance_deduction_detail.tax_detail.months }} 个月</div>
@@ -624,7 +589,36 @@ watch(activeSection, (next) => {
                 </ElPopover>
               </td>
               <td>
+                <ElPopover
+                  v-if="item.attendance_deduction_detail?.daily_advances?.length"
+                  trigger="hover"
+                  placement="top"
+                  :width="280"
+                >
+                  <template #reference>
+                    <ElInputNumber
+                      v-model="item.post_tax_deduction"
+                      size="small"
+                      :min="0"
+                      :step="50"
+                      :precision="2"
+                      controls-position="right"
+                      :disabled="!canManage || isLocked"
+                      class="num-input-sm"
+                      @change="saveRow(item)"
+                    />
+                  </template>
+                  <div class="ded-pop">
+                    <div class="ded-title">每日预支明细（已计入税后扣款）</div>
+                    <div v-for="da in item.attendance_deduction_detail.daily_advances" :key="da.date">
+                      {{ da.date }}：<strong>-¥{{ formatMoney(da.amount) }}</strong>
+                      <span v-if="da.reason">（{{ da.reason }}）</span>
+                      <span v-if="da.attachment_count > 0"> [图{{ da.attachment_count }}]</span>
+                    </div>
+                  </div>
+                </ElPopover>
                 <ElInputNumber
+                  v-else
                   v-model="item.post_tax_deduction"
                   size="small"
                   :min="0"
@@ -654,10 +648,6 @@ watch(activeSection, (next) => {
         </table>
       </div>
     </section>
-
-    <AttendanceDeductionRuleDialog v-model="ruleDialog" @saved="loadPayroll" />
-    <AttendanceRuleScheduleDialog v-model="scheduleDialog" :month="month" @saved="loadPayroll" />
-    <SocialSecurityDialog v-model="ssDialog" @saved="loadPayroll" />
   </div>
 </template>
 

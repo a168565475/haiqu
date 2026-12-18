@@ -75,6 +75,7 @@ class EmployeePayrollProfileItemSerializer(serializers.Serializer):
     social_security_personal = serializers.DecimalField(
         max_digits=10, decimal_places=2, min_value=Decimal("0"), max_value=Decimal("100000"), required=False
     )
+    income_tax_enabled = serializers.BooleanField(required=False)
     special_additional_deduction = serializers.DecimalField(
         max_digits=10, decimal_places=2, min_value=Decimal("0"), max_value=Decimal("100000"), required=False
     )

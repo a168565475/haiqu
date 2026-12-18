@@ -223,6 +223,8 @@ export interface WorkbenchDayOverride {
   status_override: '' | 'NORMAL' | 'LEAVE' | 'HALF_LEAVE' | 'OUTSIDE' | 'EXEMPT' | 'REST' | 'ABSENT'
   fine_amount?: number
   fine_reason?: string
+  advance_amount?: number
+  advance_reason?: string
   remark: string
   attachments?: WorkbenchDayAttachment[]
 }
@@ -252,6 +254,7 @@ export interface WorkbenchDayCell {
   absent_flag: boolean
   leave_kind: string
   fine_amount?: number
+  advance_amount?: number
   attachment_count?: number
   override: WorkbenchDayOverride | null
   raw_punches: WorkbenchRawPunch[]
@@ -271,6 +274,8 @@ export interface WorkbenchSalaryInfo {
   bonus: number
   daily_fine_total?: number
   daily_fines?: WorkbenchDailyFineItem[]
+  daily_advance_total?: number
+  daily_advances?: WorkbenchDailyFineItem[]
   final_salary: number
   salary_configured?: boolean
 }
@@ -290,6 +295,8 @@ export interface WorkbenchEmployeeRow {
   social_security_personal?: number
   daily_fine_total?: number
   daily_fines?: WorkbenchDailyFineItem[]
+  daily_advance_total?: number
+  daily_advances?: WorkbenchDailyFineItem[]
   attendance_days: number
   total_hours: number
   late_count: number
@@ -446,7 +453,10 @@ export interface PayrollDeductionDetail {
   disqualified_reasons?: string[]
   daily_fine_total?: number
   daily_fines?: WorkbenchDailyFineItem[]
+  daily_advance_total?: number
+  daily_advances?: WorkbenchDailyFineItem[]
   tax_detail?: {
+    tax_enabled?: boolean
     months: number
     current_gross: number
     current_social_security: number
@@ -571,6 +581,18 @@ export interface SocialSecurityScheme {
   medical_personal: number
 }
 
+export interface TaxScheme {
+  enabled: boolean
+  monthly_threshold: number
+}
+
+export interface TaxBracketRow {
+  level: number
+  range: string
+  rate: number
+  quick_deduction: number
+}
+
 export interface SocialSecurityEmployeeRow {
   employee_id: string
   display_name: string
@@ -580,11 +602,15 @@ export interface SocialSecurityEmployeeRow {
   in_factory: boolean
   social_security_personal: number
   tier: 'FULL' | 'MEDICAL' | 'NONE' | 'CUSTOM'
+  income_tax_enabled?: boolean
+  special_additional_deduction?: number
 }
 
 export interface SocialSecurityConfigResponse {
   department_tree: EmployeePayrollProfileListResponse['department_tree']
   scheme: SocialSecurityScheme
+  tax_scheme?: TaxScheme
+  tax_brackets?: TaxBracketRow[]
   totals: {
     full_personal: number
     full_company: number

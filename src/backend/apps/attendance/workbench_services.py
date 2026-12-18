@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from openpyxl import Workbook
@@ -40,7 +40,7 @@ from .models import (
     PayrollBatch,
     PayrollItem,
 )
-from .payroll_services import recalculate_item_tax_and_net
+from .payroll_services import apply_daily_advances, recalculate_item_tax_and_net
 from .services import (
     _fetch, _lock_run, _same_configuration, _store_result, configuration_version, require_access, valid_configuration,
 )
@@ -287,8 +287,8 @@ def _serialize_day_attachment(att):
     }
 
 
-def _sync_draft_payroll_daily_fines(corp_id, uid, work_date):
-    """当某日扣款变更时，自动将当月每日扣款合计同步到草稿工资表对应员工的罚款列。"""
+def _sync_draft_payroll_daily_adjustments(corp_id, uid, work_date):
+    """将考勤罚款及预支的变化同步到当月草稿。"""
     month = work_date.strftime("%Y-%m")
     item = (
         PayrollItem.objects.select_for_update()
@@ -308,39 +308,61 @@ def _sync_draft_payroll_daily_fines(corp_id, uid, work_date):
         next_month_start = date(work_date.year + 1, 1, 1)
     else:
         next_month_start = date(work_date.year, work_date.month + 1, 1)
-    total = (
-        AttendanceDayOverride.objects.filter(
-            corp_id=corp_id,
-            user_id=uid,
-            work_date__gte=month_start,
-            work_date__lt=next_month_start,
-        ).aggregate(total=Sum("fine_amount"))["total"]
-        or Decimal("0.00")
-    )
-    item.fine_amount = total
+    agg = AttendanceDayOverride.objects.filter(
+        corp_id=corp_id,
+        user_id=uid,
+        work_date__gte=month_start,
+        work_date__lt=next_month_start,
+    ).aggregate(total_fine=Sum("fine_amount"), total_advance=Sum("advance_amount"))
+    total_fine = agg["total_fine"] or Decimal("0.00")
+    total_advance = agg["total_advance"] or Decimal("0.00")
+
     detail = dict(item.attendance_deduction_detail or {})
+    if total_fine or detail.get("daily_fine_total"):
+        item.fine_amount = total_fine
+    apply_daily_advances(item, total_advance)
     daily_fines = []
+    daily_advances = []
     for ov in AttendanceDayOverride.objects.filter(
         corp_id=corp_id,
         user_id=uid,
         work_date__gte=month_start,
         work_date__lt=next_month_start,
-        fine_amount__gt=0,
-    ).order_by("work_date"):
-        daily_fines.append({
-            "date": ov.work_date.isoformat(),
-            "amount": float(ov.fine_amount),
-            "reason": ov.fine_reason or ov.remark or "",
-            "attachment_count": ov.attachments.count(),
-        })
-    detail["daily_fine_total"] = float(total)
+    ).filter(Q(fine_amount__gt=0) | Q(advance_amount__gt=0)).annotate(attachment_count=Count("attachments")).order_by("work_date"):
+        att_cnt = ov.attachment_count
+        if ov.fine_amount and ov.fine_amount > 0:
+            daily_fines.append({
+                "date": ov.work_date.isoformat(),
+                "amount": float(ov.fine_amount),
+                "reason": ov.fine_reason or ov.remark or "",
+                "attachment_count": att_cnt,
+            })
+        if ov.advance_amount and ov.advance_amount > 0:
+            daily_advances.append({
+                "date": ov.work_date.isoformat(),
+                "amount": float(ov.advance_amount),
+                "reason": ov.advance_reason or ov.remark or "",
+                "attachment_count": att_cnt,
+            })
+    detail["daily_fine_total"] = float(total_fine)
     detail["daily_fines"] = daily_fines
+    detail["daily_advance_total"] = float(total_advance)
+    detail["daily_advances"] = daily_advances
     item.attendance_deduction_detail = detail
+
     recalculate_item_tax_and_net(item, corp_id)
-    item.save(update_fields=[
-        "fine_amount", "gross_salary", "income_tax_amount", "social_security_company",
-        "attendance_deduction_detail", "net_salary", "updated_at",
-    ])
+    item.save(
+        update_fields=[
+            "fine_amount",
+            "post_tax_deduction",
+            "gross_salary",
+            "income_tax_amount",
+            "social_security_company",
+            "attendance_deduction_detail",
+            "net_salary",
+            "updated_at",
+        ]
+    )
 
 
 @transaction.atomic
@@ -357,7 +379,7 @@ def save_day_override(request, data):
         if override is not None:
             override_id = override.pk
             override.delete()
-            _sync_draft_payroll_daily_fines(corp_id, uid, work_date)
+            _sync_draft_payroll_daily_adjustments(corp_id, uid, work_date)
             write_audit_log(
                 object_type="ATTENDANCE_DAY_OVERRIDE",
                 object_id=override_id,
@@ -371,6 +393,9 @@ def save_day_override(request, data):
     fine_amount = data.get("fine_amount")
     if fine_amount is None:
         fine_amount = Decimal("0.00")
+    advance_amount = data.get("advance_amount")
+    if advance_amount is None:
+        advance_amount = Decimal("0.00")
 
     obj, _ = AttendanceDayOverride.objects.update_or_create(
         corp_id=corp_id,
@@ -383,11 +408,13 @@ def save_day_override(request, data):
             "status_override": data.get("status_override", ""),
             "fine_amount": fine_amount,
             "fine_reason": (data.get("fine_reason") or "").strip(),
+            "advance_amount": advance_amount,
+            "advance_reason": (data.get("advance_reason") or "").strip(),
             "remark": data.get("remark", ""),
             "updated_by_employee": actor,
         },
     )
-    _sync_draft_payroll_daily_fines(corp_id, uid, work_date)
+    _sync_draft_payroll_daily_adjustments(corp_id, uid, work_date)
     write_audit_log(
         object_type="ATTENDANCE_DAY_OVERRIDE",
         object_id=obj.pk,
@@ -402,6 +429,8 @@ def save_day_override(request, data):
             "status_override": obj.status_override,
             "fine_amount": float(obj.fine_amount),
             "fine_reason": obj.fine_reason,
+            "advance_amount": float(obj.advance_amount),
+            "advance_reason": obj.advance_reason,
             "remark": obj.remark,
         },
     )
@@ -418,6 +447,8 @@ def save_day_override(request, data):
         "status_override": obj.status_override,
         "fine_amount": float(obj.fine_amount),
         "fine_reason": obj.fine_reason,
+        "advance_amount": float(obj.advance_amount),
+        "advance_reason": obj.advance_reason,
         "remark": obj.remark,
         "attachments": attachments,
     }

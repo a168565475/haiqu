@@ -192,6 +192,7 @@ export const sidebarMenuItems: MenuItem[] = [
     children: [
       { key: 'employee-list', label: '员工管理', to: { name: 'employee-list' } },
       { key: 'attendance-workbench', label: '考勤月表', to: { name: 'attendance-workbench' }, permission: 'attendance.view_attendance' },
+      { key: 'payroll-profiles', label: '薪资档案', to: { name: 'payroll-profiles' }, permission: 'attendance.view_payroll' },
       { key: 'factory-payroll', label: '工资管理', to: { name: 'factory-payroll' }, permission: 'attendance.view_payroll' },
       { key: 'work-journals', label: '工作日志', to: { name: 'work-journals' }, permission: 'wecom.view_workjournal' },
     ],

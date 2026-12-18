@@ -282,6 +282,7 @@ def calculate_cumulative_income_tax(
     ytd_prior_special_deduction=Decimal("0.00"),
     ytd_prior_tax=Decimal("0.00"),
     employment_months=1,
+    monthly_threshold=MONTHLY_STANDARD_DEDUCTION,
 ):
     """按《个人所得税法》综合所得累计预扣法计算当月应预扣个人所得税。"""
     q = lambda v: Decimal(str(v or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -297,7 +298,7 @@ def calculate_cumulative_income_tax(
     months = int(employment_months)
 
     cum_gross = p_gross + c_gross
-    cum_std = MONTHLY_STANDARD_DEDUCTION * months
+    cum_std = q(monthly_threshold) * months
     cum_ss = p_ss + c_ss
     cum_sp = p_sp + c_sp
     taxable = max(Decimal("0.00"), cum_gross - cum_std - cum_ss - cum_sp)

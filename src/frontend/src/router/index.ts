@@ -171,6 +171,12 @@ export const router = createRouter({
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'attendance-workbench', headerTitle: '行政 / 考勤月表', breadcrumbs: [{ label: '行政' }, { label: '考勤月表' }], pageWidth: 'fluid' },
     },
     {
+      path: '/payroll/profiles',
+      name: 'payroll-profiles',
+      component: () => import('@/views/employees/FactoryPayrollProfilePanel.vue'),
+      meta: { requiresAuth: true, layout: 'erp', activeMenu: 'payroll-profiles', headerTitle: '行政 / 薪资档案', breadcrumbs: [{ label: '行政' }, { label: '薪资档案' }], pageWidth: 'fluid' },
+    },
+    {
       path: '/payroll',
       name: 'factory-payroll',
       component: () => import('@/views/attendance/FactoryPayrollView.vue'),

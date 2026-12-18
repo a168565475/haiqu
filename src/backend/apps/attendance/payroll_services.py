@@ -26,6 +26,7 @@ from .models import (
     PayrollBatch,
     PayrollItem,
     default_social_security_scheme,
+    default_tax_scheme,
 )
 from .payroll_engine import (
     calculate_cumulative_income_tax,
@@ -107,6 +108,7 @@ def bulk_save_employee_payroll_profiles(request, items):
             "full_attendance_bonus",
             "social_security_personal",
             "special_additional_deduction",
+            "income_tax_enabled",
             "payroll_remark",
         ):
             if field in row:
@@ -189,6 +191,17 @@ def _get_ss_scheme(corp_id):
     return (wb_cfg.social_security_scheme if wb_cfg and wb_cfg.social_security_scheme else default_social_security_scheme())
 
 
+def _get_tax_scheme(corp_id):
+    configured = AttendanceWorkbenchConfig.objects.filter(corp_id=corp_id).values_list("tax_scheme", flat=True).first()
+    return {**default_tax_scheme(), **(configured or {})}
+
+
+def apply_daily_advances(item, total):
+    """税后扣款包含手填部分，重算时只替换原先汇入的预支。"""
+    previous = Decimal(str((item.attendance_deduction_detail or {}).get("daily_advance_total") or 0))
+    item.post_tax_deduction = max(Decimal("0.00"), item.post_tax_deduction + total - previous)
+
+
 def _paid_totals_by_user(batch, user_ids):
     """按发薪日累计本年度已发工资。同日先发的其他批次也要计入。"""
     rows = (
@@ -224,7 +237,7 @@ def _employment_months(item, first_paid):
     return end.month - start.month + 1 if end >= start else 0
 
 
-def recalculate_item_tax_and_net(item: PayrollItem, corp_id: str, *, scheme=None, paid_totals=None):
+def recalculate_item_tax_and_net(item: PayrollItem, corp_id: str, *, scheme=None, paid_totals=None, tax_scheme=None):
     """重算应发、单位社保、当期个税与实发，保留手工覆写的个税。"""
     item.recalculate_gross()
     ss_scheme = scheme if scheme is not None else _get_ss_scheme(corp_id)
@@ -233,7 +246,11 @@ def recalculate_item_tax_and_net(item: PayrollItem, corp_id: str, *, scheme=None
     if paid_totals is None:
         paid_totals = _paid_totals_by_user(item.batch, [item.user_id])
     prior = paid_totals.get(item.user_id, {})
+    tax_scheme = tax_scheme if tax_scheme is not None else _get_tax_scheme(corp_id)
+    profile = getattr(item.employee, "payroll_profile", None)
+    enabled = tax_scheme["enabled"] and (profile is None or profile.income_tax_enabled)
     calc_tax, tax_detail = calculate_cumulative_income_tax(
+        monthly_threshold=tax_scheme["monthly_threshold"],
         current_gross=item.gross_salary,
         current_social_security=item.social_security_amount,
         current_special_deduction=item.special_additional_deduction,
@@ -244,7 +261,8 @@ def recalculate_item_tax_and_net(item: PayrollItem, corp_id: str, *, scheme=None
         employment_months=_employment_months(item, prior.get("first_paid")),
     )
     if not item.manual_income_tax:
-        item.income_tax_amount = calc_tax
+        item.income_tax_amount = calc_tax if enabled else Decimal("0.00")
+    tax_detail["tax_enabled"] = enabled
     tax_detail["applied_tax"] = float(item.income_tax_amount)
     tax_detail["manual_override"] = bool(item.manual_income_tax)
     detail = dict(item.attendance_deduction_detail or {})
@@ -254,16 +272,25 @@ def recalculate_item_tax_and_net(item: PayrollItem, corp_id: str, *, scheme=None
     return item
 
 
-def sync_draft_social_security(corp_id, scheme, personal_by_employee, actor, *, refresh_scheme):
-    """个人档位变动同步税额；只改单位标准时，仅刷新草稿里的单位成本。"""
+def sync_draft_social_security(
+    corp_id, scheme, personal_by_employee, actor, *, refresh_scheme, tax_scheme, tax_employees, refresh_tax
+):
+    """只同步草稿，个人档位、专项扣除和个税开关一次更新。"""
     drafts = PayrollItem.objects.filter(batch__corp_id=corp_id, batch__status=PayrollBatch.Status.DRAFT)
-    if not refresh_scheme:
-        drafts = drafts.filter(employee_id__in=personal_by_employee)
-    for item in drafts.select_related("batch", "employee").select_for_update(of=("batch", "self")):
+    if not refresh_scheme and not refresh_tax:
+        drafts = drafts.filter(employee_id__in=personal_by_employee.keys() | tax_employees)
+    totals = {}
+    for item in drafts.select_related("batch", "employee__payroll_profile").select_for_update(of=("batch", "self")):
         personal = personal_by_employee.get(item.employee_id, item.social_security_amount)
-        if personal != item.social_security_amount:
+        if refresh_tax or item.employee_id in tax_employees or personal != item.social_security_amount:
+            if item.employee_id in tax_employees:
+                item.special_additional_deduction = item.employee.payroll_profile.special_additional_deduction
             item.social_security_amount = personal
-            recalculate_item_tax_and_net(item, corp_id, scheme=scheme)
+            if item.batch_id not in totals:
+                totals[item.batch_id] = _paid_totals_by_user(item.batch, item.batch.items.values("user_id"))
+            recalculate_item_tax_and_net(
+                item, corp_id, scheme=scheme, tax_scheme=tax_scheme, paid_totals=totals[item.batch_id]
+            )
         else:
             company = resolve_company_social_security(personal, scheme)
             if item.social_security_company == company:
@@ -294,7 +321,7 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
     matrix = build_matrix(month, factory_only=True, include_empty=False)
     existing_items = {
         item.user_id.lower(): item
-        for item in batch.items.select_for_update(of=("self",)).select_related("employee")
+        for item in batch.items.select_for_update(of=("self",)).select_related("employee__payroll_profile")
     }
 
     emp_ids = [e["employee_id"] for e in matrix["employees"] if e.get("employee_id")]
@@ -303,6 +330,7 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
         for p in EmployeePayrollProfile.objects.select_related("employee").filter(employee_id__in=emp_ids)
     }
     ss_scheme = _get_ss_scheme(corp_id)
+    tax_scheme = _get_tax_scheme(corp_id)
     user_ids = {e["user_id"].lower() for e in matrix["employees"]}
     paid_totals = _paid_totals_by_user(batch, user_ids | existing_items.keys())
 
@@ -316,8 +344,11 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
 
         deduction_detail = dict(sal.get("deduction_detail") or {})
         daily_fine_total = Decimal(str(emp.get("daily_fine_total") or 0))
+        daily_advance_total = Decimal(str(emp.get("daily_advance_total") or 0))
         deduction_detail["daily_fine_total"] = float(daily_fine_total)
         deduction_detail["daily_fines"] = emp.get("daily_fines") or []
+        deduction_detail["daily_advance_total"] = float(daily_advance_total)
+        deduction_detail["daily_advances"] = emp.get("daily_advances") or []
         leave_days = Decimal(str(sal.get("leave_days") or 0))
         absent_days = Decimal(str(sal.get("absent_days") or 0))
 
@@ -345,13 +376,14 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
                 attendance_deduction=Decimal(str(sal["deduct_amount"])),
                 attendance_deduction_detail=deduction_detail,
                 fine_amount=daily_fine_total,
+                post_tax_deduction=daily_advance_total,
                 social_security_amount=profile.social_security_personal if profile else Decimal("0.00"),
                 special_additional_deduction=profile.special_additional_deduction if profile else Decimal("0.00"),
                 updated_by_employee=actor,
             )
             if profile:
                 item.employee = profile.employee
-            recalculate_item_tax_and_net(item, corp_id, scheme=ss_scheme, paid_totals=paid_totals)
+            recalculate_item_tax_and_net(item, corp_id, scheme=ss_scheme, paid_totals=paid_totals, tax_scheme=tax_scheme)
             item.save()
             created_count += 1
         else:
@@ -377,13 +409,14 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
             prev_daily_fine = Decimal(str((existing.attendance_deduction_detail or {}).get("daily_fine_total") or 0))
             if daily_fine_total > 0 or prev_daily_fine > 0:
                 existing.fine_amount = daily_fine_total
+            apply_daily_advances(existing, daily_advance_total)
             existing.attendance_deduction_detail = deduction_detail
             if not existing.manual_full_bonus:
                 existing.full_attendance_bonus = Decimal(str(sal["full_attendance_bonus"]))
             if not existing.manual_deduction:
                 existing.attendance_deduction = Decimal(str(sal["deduct_amount"]))
             existing.updated_by_employee = actor
-            recalculate_item_tax_and_net(existing, corp_id, scheme=ss_scheme, paid_totals=paid_totals)
+            recalculate_item_tax_and_net(existing, corp_id, scheme=ss_scheme, paid_totals=paid_totals, tax_scheme=tax_scheme)
             existing.save()
             updated_count += 1
 
@@ -391,7 +424,7 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
         # 已保留、但本次考勤月表未列出的工资行也使用新发薪日。
         for uid in existing_items.keys() - user_ids:
             existing = existing_items[uid]
-            recalculate_item_tax_and_net(existing, corp_id, scheme=ss_scheme, paid_totals=paid_totals)
+            recalculate_item_tax_and_net(existing, corp_id, scheme=ss_scheme, paid_totals=paid_totals, tax_scheme=tax_scheme)
             existing.updated_by_employee = actor
             existing.save()
             updated_count += 1
@@ -481,12 +514,13 @@ def update_payroll_batch_status(request, *, month, status, pay_date=None, remark
     if date_changed:
         batch.pay_date = pay_date
     if date_changed or (batch.status != status and status in (PayrollBatch.Status.CONFIRMED, PayrollBatch.Status.PAID)):
-        items = list(batch.items.select_for_update(of=("self",)).select_related("employee"))
+        items = list(batch.items.select_for_update(of=("self",)).select_related("employee__payroll_profile"))
         paid_totals = _paid_totals_by_user(batch, [item.user_id for item in items])
         scheme = _get_ss_scheme(corp_id)
+        tax_scheme = _get_tax_scheme(corp_id)
         for item in items:
             item.batch = batch
-            recalculate_item_tax_and_net(item, corp_id, scheme=scheme, paid_totals=paid_totals)
+            recalculate_item_tax_and_net(item, corp_id, scheme=scheme, paid_totals=paid_totals, tax_scheme=tax_scheme)
             item.updated_by_employee = actor
             item.save()
     batch.status = status

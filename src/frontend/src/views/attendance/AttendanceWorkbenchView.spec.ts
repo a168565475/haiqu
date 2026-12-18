@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   workbenchError: () => '月表读取失败',
 }))
 vi.mock('@/api/attendance', () => api)
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 // 两种身份都拥有考勤查看、同步权限，只有超级管理员能看工资和推送设置。
 const auth = vi.hoisted(() => ({
   user: { is_superuser: false },
@@ -18,10 +19,17 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 const matrix: WorkbenchMatrixData = {
   month: '2026-09', days_in_month: 30, work_dates: ['2026-09-01'], rest_dates: [],
   has_data: true, last_synced_at: null, available_months: ['2026-09'], departments: ['生产部'],
+  department_tree: [
+    { id: 'company', unit_code: 'HAIQU', unit_name: '嗨趣', parent_id: null },
+    { id: 'production', unit_code: 'DEPT_PRODUCTION', unit_name: '生产部', parent_id: 'company' },
+    { id: 'finance', unit_code: 'DEPT_FINANCE', unit_name: '财务部', parent_id: 'company' },
+  ],
+  directory_summaries: {},
   can_sync_employees: false,
   summary: { employee_count: 1, total_attendance_days: 1, total_hours: 8, abnormal_employees: 0 },
   employees: [{
-    user_id: 'demo', name: '测试员工甲', department_name: '生产部', employee_id: null, employee_code: null,
+    user_id: 'demo', name: '测试员工甲', department_name: '生产部', employee_id: 'employee-a', employee_code: null,
+    department_ids: ['production'], workshop_name: '金工车间',
     attendance_days: 1, total_hours: 8, late_count: 0, early_count: 0, missing_count: 0, abnormal_days: 0,
     cells: { '2026-09-01': {
       date: '2026-09-01', in_time: '08:00', out_time: '16:00', in_warn: false, out_warn: false,
@@ -68,6 +76,44 @@ afterEach(() => {
 })
 
 describe('考勤月表', () => {
+  it('左侧只显示有人的部门和车间，月表、明细、汇总和导出均跟随选择', async () => {
+    const first = adminMatrix.employees[0]!
+    const other = { ...first, user_id: 'demo-2', employee_id: 'employee-b', name: '测试员工乙', workshop_name: '装配车间' }
+    const total = { employee_count: 2, total_attendance_days: 2, total_hours: 16, abnormal_employees: 0, total_salary: 6000 }
+    api.getAttendanceMatrix.mockResolvedValueOnce({
+      ...adminMatrix, employees: [first, other], summary: total,
+      directory_summaries: { production: total, 'workshop:金工车间': adminMatrix.summary, 'workshop:装配车间': adminMatrix.summary },
+    })
+    await render(true)
+    const tree = wrapper.get('nav[aria-label="部门架构"]')
+    expect(tree.text()).not.toMatch(/财务部|嗨趣（直属）|未分配/)
+    expect(tree.findAll('button').map(b => b.attributes('aria-label'))).toEqual([
+      '全部部门，2 人', '生产部，2 人', '金工车间，1 人', '装配车间，1 人',
+    ])
+    await tree.get('[title="金工车间"]').trigger('click')
+    expect(wrapper.get('tbody').text()).not.toContain('生产部')
+    expect(wrapper.get('tbody').text()).toContain('测试员工甲')
+    expect(wrapper.get('tbody').text()).not.toContain('测试员工乙')
+    expect(wrapper.get('.wb-stats').text()).toContain('3,000.00')
+    await choice('明细列表').setValue(true)
+    expect(wrapper.get('thead').text()).not.toContain('部门')
+    expect(wrapper.get('tbody').text()).not.toContain('生产部')
+    await tree.get('[title="装配车间"]').trigger('click')
+    expect(wrapper.get('tbody').text()).toContain('测试员工乙')
+    expect(wrapper.get('tbody').text()).not.toContain('测试员工甲')
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = () => 'blob:demo'; static revokeObjectURL = vi.fn() })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    api.exportAttendanceMatrixBlob.mockResolvedValue(new Blob())
+    await button('导出 Excel').trigger('click')
+    expect(api.exportAttendanceMatrixBlob).toHaveBeenCalledWith({
+      month: '2026-09', factory_only: true, directory: 'workshop:装配车间',
+    })
+    await tree.get('[title="生产部"]').trigger('click')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.get('.wb-stats').text()).toContain('6,000.00')
+    expect(api.getAttendanceMatrix).toHaveBeenCalledOnce()
+  })
+
   it('普通考勤同步员可以查打卡，月表不展示工资、扣款和推送配置', async () => {
     await render()
     expect(wrapper.get('tbody').text()).toContain('08:00')
@@ -119,6 +165,27 @@ describe('考勤月表', () => {
     const result = wrapper.get('.erp-list-data').text()
     expect(result).toContain('没有符合条件')
     expect(result).not.toContain('一键同步')
+  })
+
+  it('已选车间搜不到时隐藏空分组，不显示别的车间，也不误导出其他人', async () => {
+    await render()
+    await wrapper.get('nav button[title="金工车间"]').trigger('click')
+    api.getAttendanceMatrix.mockResolvedValueOnce({
+      ...matrix, employees: [{ ...matrix.employees[0]!, name: '其他员工', workshop_name: '装配车间' }],
+      directory_summaries: { 'workshop:装配车间': matrix.summary },
+    })
+    const input = wrapper.get('input[placeholder*="姓名"]')
+    await input.setValue('其他员工')
+    await button('查询').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('nav button[title="金工车间"]').exists()).toBe(false)
+    expect(wrapper.get('.erp-list-data').text()).toContain('金工车间没有符合条件的考勤记录')
+    expect(button('导出 Excel').attributes('disabled')).toBeDefined()
+    await input.setValue('')
+    await button('查询').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('nav button[title="金工车间"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('tbody').text()).toContain('测试员工甲')
   })
 
   it('切换月份读取失败后不再显示前一个月的员工数据', async () => {

@@ -6,31 +6,39 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Sum
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from apps.access_control import module_policy
 from apps.access_control.permissions import CanManageAccounts, CanManageOrganization, SuperadministratorOnly
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
-from apps.organizations.models import Employee, EmployeeOrganizationAssignment, OrganizationUnit
+from apps.files.uploads import save_scanned_image
+from apps.organizations.models import Employee, OrganizationUnit
 from apps.wecom.client import WeComClient, WeComError
+from apps.wecom.credentials import encrypt_secret
 from apps.wecom.department_mapping_selectors import mapping_snapshot
 from apps.wecom.directory_client import WeComDirectoryClient
 from apps.wecom.directory_selectors import directory_plan, member_rejection
 from apps.wecom.employee_department_snapshots import department_snapshot
+from apps.wecom.employee_onboarding import assign_initial_workshop, assign_mapped_departments
 from apps.wecom.models import WeComBinding, WeComConfig
 from apps.wecom.selectors import get_config
 from .models import (
+    AttendanceDayAttachment,
     AttendanceDayOverride,
     AttendanceMonth,
     AttendanceSalaryAdjustment,
     AttendanceSyncRun,
     AttendanceWorkbenchConfig,
+    EmployeePayrollProfile,
+    PayrollBatch,
+    PayrollItem,
 )
 from .services import (
     _fetch, _lock_run, _same_configuration, _store_result, configuration_version, require_access, valid_configuration,
@@ -59,22 +67,6 @@ def _require_workbench_admin(request):
     if not SuperadministratorOnly().has_permission(request, None):
         raise PermissionDenied(SuperadministratorOnly.message)
     return actor
-
-
-def _assign_mapped_departments(employee, plan, actor_employee):
-    """沿用员工管理的部门匹配结果，不猜测主部门或覆盖历史。"""
-    if plan["status"] != "READY":
-        return 0
-    now = timezone.now()
-    for assignment in plan["assignments"]:
-        EmployeeOrganizationAssignment.objects.create(
-            employee=employee,
-            organization_unit_id=assignment["department_id"],
-            is_primary=assignment["is_primary"],
-            effective_from=now,
-            assigned_by_employee=actor_employee,
-        )
-    return len(plan["assignments"])
 
 
 @sensitive_variables()
@@ -109,7 +101,8 @@ def sync_wecom_employees_auto(config, *, actor_employee=None, request=None):
             .select_related("employee")
             .filter(corp_id=config.corp_id)
         }
-        members = directory_plan(directory, mappings=mapping_snapshot(config.corp_id))
+        mappings = mapping_snapshot(config.corp_id)
+        members = directory_plan(directory, mappings=mappings)
         for member in members:
             # 同名待核对、已删除、已退出或来源资料不全的成员留给员工管理处理。
             if member["action"] not in ("CREATE", "EXISTING") or member_rejection(member):
@@ -160,9 +153,10 @@ def sync_wecom_employees_auto(config, *, actor_employee=None, request=None):
                         request=request,
                         after_data={"user_id": raw_uid, "display_name": employee.display_name},
                     )
-            mapped_departments += _assign_mapped_departments(
-                binding.employee, member["department_plan"], actor_employee
-            )
+            plan = member["department_plan"]
+            mapped_departments += assign_mapped_departments(binding.employee, plan, actor_employee)
+            if member["action"] == "CREATE":
+                assign_initial_workshop(binding.employee, member, mappings, plan, actor_employee=actor_employee, request=request)
 
     return {
         "total_directory_members": len(members),
@@ -276,6 +270,75 @@ def run_quick_sync(month, *, sync_employees=False, actor_employee=None, request=
     }
 
 
+MAX_DAY_ATTACHMENTS = 5
+
+
+def _serialize_day_attachment(att):
+    bf = att.business_file
+    return {
+        "id": str(att.pk),
+        "original_name": bf.original_name,
+        "size_bytes": bf.size_bytes,
+        "content_type": bf.content_type,
+        "caption": att.caption,
+        "preview_url": f"/api/v1/attendance/matrix/override/attachments/{att.pk}/preview/",
+        "created_at": att.created_at.isoformat() if att.created_at else None,
+    }
+
+
+def _sync_draft_payroll_daily_fines(corp_id, uid, work_date):
+    """当某日扣款变更时，自动将当月每日扣款合计同步到草稿工资表对应员工的罚款列。"""
+    month = work_date.strftime("%Y-%m")
+    item = (
+        PayrollItem.objects.select_for_update()
+        .select_related("batch")
+        .filter(
+            batch__corp_id=corp_id,
+            batch__month=month,
+            batch__status=PayrollBatch.Status.DRAFT,
+            user_id=uid,
+        )
+        .first()
+    )
+    if item is None:
+        return
+    month_start = work_date.replace(day=1)
+    if work_date.month == 12:
+        next_month_start = date(work_date.year + 1, 1, 1)
+    else:
+        next_month_start = date(work_date.year, work_date.month + 1, 1)
+    total = (
+        AttendanceDayOverride.objects.filter(
+            corp_id=corp_id,
+            user_id=uid,
+            work_date__gte=month_start,
+            work_date__lt=next_month_start,
+        ).aggregate(total=Sum("fine_amount"))["total"]
+        or Decimal("0.00")
+    )
+    item.fine_amount = total
+    detail = dict(item.attendance_deduction_detail or {})
+    daily_fines = []
+    for ov in AttendanceDayOverride.objects.filter(
+        corp_id=corp_id,
+        user_id=uid,
+        work_date__gte=month_start,
+        work_date__lt=next_month_start,
+        fine_amount__gt=0,
+    ).order_by("work_date"):
+        daily_fines.append({
+            "date": ov.work_date.isoformat(),
+            "amount": float(ov.fine_amount),
+            "reason": ov.fine_reason or ov.remark or "",
+            "attachment_count": ov.attachments.count(),
+        })
+    detail["daily_fine_total"] = float(total)
+    detail["daily_fines"] = daily_fines
+    item.attendance_deduction_detail = detail
+    item.recalculate_net()
+    item.save(update_fields=["fine_amount", "attendance_deduction_detail", "net_salary", "updated_at"])
+
+
 @transaction.atomic
 def save_day_override(request, data):
     actor = require_access(request, sync=True, fresh=True)
@@ -290,6 +353,7 @@ def save_day_override(request, data):
         if override is not None:
             override_id = override.pk
             override.delete()
+            _sync_draft_payroll_daily_fines(corp_id, uid, work_date)
             write_audit_log(
                 object_type="ATTENDANCE_DAY_OVERRIDE",
                 object_id=override_id,
@@ -300,6 +364,10 @@ def save_day_override(request, data):
             )
         return {"cleared": True, "user_id": uid, "work_date": work_date.isoformat()}
 
+    fine_amount = data.get("fine_amount")
+    if fine_amount is None:
+        fine_amount = Decimal("0.00")
+
     obj, _ = AttendanceDayOverride.objects.update_or_create(
         corp_id=corp_id,
         user_id=uid,
@@ -309,10 +377,13 @@ def save_day_override(request, data):
             "punch_out": data.get("punch_out", ""),
             "work_hours": data.get("work_hours"),
             "status_override": data.get("status_override", ""),
+            "fine_amount": fine_amount,
+            "fine_reason": (data.get("fine_reason") or "").strip(),
             "remark": data.get("remark", ""),
             "updated_by_employee": actor,
         },
     )
+    _sync_draft_payroll_daily_fines(corp_id, uid, work_date)
     write_audit_log(
         object_type="ATTENDANCE_DAY_OVERRIDE",
         object_id=obj.pk,
@@ -325,9 +396,15 @@ def save_day_override(request, data):
             "punch_in": obj.punch_in,
             "punch_out": obj.punch_out,
             "status_override": obj.status_override,
+            "fine_amount": float(obj.fine_amount),
+            "fine_reason": obj.fine_reason,
             "remark": obj.remark,
         },
     )
+    attachments = [
+        _serialize_day_attachment(att)
+        for att in obj.attachments.select_related("business_file").all()
+    ]
     return {
         "user_id": uid,
         "work_date": work_date.isoformat(),
@@ -335,8 +412,82 @@ def save_day_override(request, data):
         "punch_out": obj.punch_out,
         "work_hours": float(obj.work_hours) if obj.work_hours is not None else None,
         "status_override": obj.status_override,
+        "fine_amount": float(obj.fine_amount),
+        "fine_reason": obj.fine_reason,
         "remark": obj.remark,
+        "attachments": attachments,
     }
+
+
+@transaction.atomic
+def upload_day_attachment(request, *, user_id, work_date, uploaded_file, caption=""):
+    actor = require_access(request, sync=True, fresh=True)
+    corp_id = get_config().corp_id
+    uid = user_id.strip().lower()
+
+    override, _ = AttendanceDayOverride.objects.select_for_update().get_or_create(
+        corp_id=corp_id,
+        user_id=uid,
+        work_date=work_date,
+        defaults={"updated_by_employee": actor},
+    )
+    if override.attachments.count() >= MAX_DAY_ATTACHMENTS:
+        raise ValidationError(f"单日最多上传 {MAX_DAY_ATTACHMENTS} 张凭证图片。")
+
+    business_file = save_scanned_image(
+        uploaded_file,
+        actor,
+        storage_folder="attendance/day-proofs",
+        field_label="考勤凭证图片",
+    )
+    attachment = AttendanceDayAttachment.objects.create(
+        override=override,
+        business_file=business_file,
+        caption=(caption or "").strip()[:200],
+        uploaded_by_employee=actor,
+    )
+    write_audit_log(
+        object_type="ATTENDANCE_DAY_ATTACHMENT",
+        object_id=attachment.pk,
+        action="UPLOAD",
+        actor_employee=actor,
+        request=request,
+        after_data={
+            "user_id": uid,
+            "work_date": work_date.isoformat(),
+            "original_name": business_file.original_name,
+            "size_bytes": business_file.size_bytes,
+        },
+    )
+    return _serialize_day_attachment(attachment)
+
+
+@transaction.atomic
+def delete_day_attachment(request, attachment_id):
+    actor = require_access(request, sync=True, fresh=True)
+    corp_id = get_config().corp_id
+    attachment = (
+        AttendanceDayAttachment.objects.select_for_update()
+        .select_related("override", "business_file")
+        .filter(pk=attachment_id, override__corp_id=corp_id)
+        .first()
+    )
+    if attachment is None:
+        raise NotFound("考勤凭证图片不存在。")
+    uid = attachment.override.user_id
+    work_date = attachment.override.work_date
+    orig_name = attachment.business_file.original_name
+    att_id = attachment.pk
+    attachment.delete()
+    write_audit_log(
+        object_type="ATTENDANCE_DAY_ATTACHMENT",
+        object_id=att_id,
+        action="DELETE",
+        actor_employee=actor,
+        request=request,
+        after_data={"user_id": uid, "work_date": work_date.isoformat(), "original_name": orig_name},
+    )
+    return {"deleted": True, "id": str(att_id)}
 
 
 @transaction.atomic
@@ -379,6 +530,24 @@ def save_salary_adjustment(request, data):
             "updated_by_employee": actor,
         },
     )
+
+    # 双向同步到「员工管理 → 工厂薪资档案」(EmployeePayrollProfile)
+    binding = WeComBinding.objects.filter(corp_id=corp_id, user_id__iexact=uid).select_related("employee").first()
+    if binding and binding.employee:
+        profile, _ = EmployeePayrollProfile.objects.get_or_create(employee=binding.employee)
+        profile_changed = False
+        if data.get("pay_type") in ("HOURLY", "PIECE", "MIXED") and profile.pay_type != data["pay_type"]:
+            profile.pay_type = data["pay_type"]
+            profile_changed = True
+        if data.get("base_salary") is not None and profile.base_salary != data["base_salary"]:
+            profile.base_salary = data["base_salary"]
+            profile_changed = True
+        if data.get("social_security_personal") is not None and profile.social_security_personal != data["social_security_personal"]:
+            profile.social_security_personal = data["social_security_personal"]
+            profile_changed = True
+        if profile_changed:
+            profile.updated_by_employee = actor
+            profile.save()
     write_audit_log(
         object_type="ATTENDANCE_SALARY_ADJUSTMENT",
         object_id=obj.pk,
@@ -412,12 +581,21 @@ def save_workbench_config(request, data):
         "auto_sync_employees",
         "nightly_push_enabled",
         "nightly_push_user_ids",
+        "sync_leave_to_wecom",
     ):
         if field in data:
             val = data[field]
             if field == "nightly_push_user_ids":
                 val = [str(x).strip() for x in val if str(x).strip()]
             setattr(obj, field, val)
+    if data.get("clear_contacts_secret"):
+        obj.contacts_secret_ciphertext = ""
+    elif (data.get("contacts_secret") or "").strip():
+        obj.contacts_secret_ciphertext = encrypt_secret(data["contacts_secret"].strip())
+    if (data.get("contacts_callback_token") or "").strip():
+        obj.contacts_callback_token_ciphertext = encrypt_secret(data["contacts_callback_token"].strip())
+    if (data.get("contacts_callback_aes_key") or "").strip():
+        obj.contacts_callback_aes_key_ciphertext = encrypt_secret(data["contacts_callback_aes_key"].strip())
     obj.save()
     write_audit_log(
         object_type="ATTENDANCE_WORKBENCH_CONFIG",
@@ -503,7 +681,7 @@ def send_nightly_attendance_push(user_ids=None, *, month=None, target_date=None)
 
 
 def export_matrix_xlsx(matrix_data, *, include_salary=False):
-    """将当前筛选后的考勤月表导出为 Excel 二进制字节流。"""
+    """将当前筛选后的考勤月表导出为行政归档格式 Excel（含应出勤、加班、日扣款、颜色区分与签字栏）。"""
     wb = Workbook()
     ws = wb.active
     month = matrix_data["month"]
@@ -512,62 +690,129 @@ def export_matrix_xlsx(matrix_data, *, include_salary=False):
 
     thin = Side(style="thin", color="D9E1EC")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    title_font = Font(color="0F172A", bold=True, size=13)
+    legend_font = Font(color="475569", size=9)
     header_fill = PatternFill("solid", fgColor="EEF3F9")
-    weekend_fill = PatternFill("solid", fgColor="F7F8FA")
+    rest_fill = PatternFill("solid", fgColor="E8F5E9")
+    abnormal_fill = PatternFill("solid", fgColor="FFF9C4")
+    handled_fill = PatternFill("solid", fgColor="FFF3E0")
     warn_font = Font(color="DC2626", bold=True, size=10)
+    rest_font = Font(color="15803D", bold=True, size=10)
     normal_font = Font(color="1E293B", size=10)
     header_font = Font(color="0F172A", bold=True, size=10)
     center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    left_align = Alignment(horizontal="left", vertical="center", wrap_text=True)
 
     weekdays = ["一", "二", "三", "四", "五", "六", "日"]
-    headers = ["姓名", "部门"]
+    headers = ["部门", "姓名"]
     y, m = int(month[:4]), int(month[5:7])
-    weekend_cols = set()
+    global_rest_dates = set(matrix_data.get("rest_dates") or [])
     for d in range(1, days_in_month + 1):
         dow = date(y, m, d).weekday()
         headers.append(f"{d}日\n周{weekdays[dow]}")
-        if dow >= 5:
-            weekend_cols.add(d + 2)
-    headers.extend(["出勤天数", "总工时(h)"])
+    headers.extend(["总出勤(天)", "应出勤(天)", "总工时(h)", "加班(h)", "日扣款(元)"])
     if include_salary:
-        headers.extend(["扣款天数", "估算工资(元)"])
-    ws.append(headers)
-    ws.row_dimensions[1].height = 28
+        headers.extend(["考勤扣款(天)", "估算工资(元)"])
+    headers.append("备注 / 扣款事由")
 
-    for col_idx in range(1, len(headers) + 1):
-        cell = ws.cell(row=1, column=col_idx)
+    total_cols = len(headers)
+    # 第 1 行：标题
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols)
+    t_cell = ws.cell(row=1, column=1, value=f"{month} 考勤月表")
+    t_cell.font = title_font
+    t_cell.alignment = center
+    ws.row_dimensions[1].height = 24
+
+    # 第 2 行：图例说明
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=total_cols)
+    l_cell = ws.cell(
+        row=2,
+        column=1,
+        value="说明：绿色=休息/放假天　黄色=异常考勤待处理　橙色=异常已人工核对/处理（含扣款与凭证以 ERP 为准）",
+    )
+    l_cell.font = legend_font
+    l_cell.alignment = left_align
+    ws.row_dimensions[2].height = 18
+
+    # 第 3 行：表头
+    ws.append(headers)
+    ws.row_dimensions[3].height = 28
+    for col_idx in range(1, total_cols + 1):
+        cell = ws.cell(row=3, column=col_idx)
         cell.font = header_font
         cell.fill = header_fill
         cell.alignment = center
         cell.border = border
 
     for emp in matrix_data["employees"]:
-        row_vals = [emp["name"], emp["department_name"] or "—"]
-        warn_flags = [False, False]
+        emp_rest = set(emp.get("rest_dates") or global_rest_dates)
+        req_days = (emp.get("salary") or {}).get("required_days")
+        if req_days is None:
+            req_days = max(0, days_in_month - len(emp_rest))
+        overtime_hours = max(0.0, round(float(emp["total_hours"]) - float(emp["attendance_days"]) * 8.0, 1))
+        daily_fine_total = float(emp.get("daily_fine_total") or 0)
+
+        row_vals = [emp["department_name"] or "—", emp["name"]]
+        cell_styles = ["normal", "normal"]  # normal | rest | abnormal | handled
+        notes = []
+
         for d in range(1, days_in_month + 1):
             d_iso = f"{month}-{d:02d}"
             c = emp["cells"].get(d_iso)
+            is_r = d_iso in emp_rest or (c is not None and c.get("override_status") == "REST")
             if not c:
-                row_vals.append("—")
-                warn_flags.append(False)
+                if is_r:
+                    row_vals.append("休")
+                    cell_styles.append("rest")
+                else:
+                    row_vals.append("—")
+                    cell_styles.append("normal")
+                continue
+
+            if c.get("override_status") == "REST" and not (c.get("in_time") or c.get("out_time")):
+                txt = "休"
             elif c.get("label") and not (c.get("in_time") or c.get("out_time")):
-                row_vals.append(c["label"])
-                warn_flags.append(bool(c.get("is_abnormal")))
+                txt = c["label"]
+            elif is_r and not (c.get("in_time") or c.get("out_time")):
+                txt = "休"
             else:
                 top = c.get("in_time") or "—"
                 bot = c.get("out_time") or "—"
                 txt = f"{top}\n{bot}"
                 if c.get("label"):
                     txt = f"{c['label']}\n{top}/{bot}"
-                row_vals.append(txt)
-                warn_flags.append(bool(c.get("is_abnormal")))
 
-        row_vals.extend([emp["attendance_days"], emp["total_hours"]])
-        warn_flags.extend([False, False])
+            fine_amt = float(c.get("fine_amount") or 0)
+            if fine_amt > 0:
+                txt = f"{txt}\n-¥{fine_amt:g}"
+            ov = c.get("override") or {}
+            reason = (ov.get("fine_reason") or ov.get("remark") or "").strip()
+            if fine_amt > 0 or reason:
+                note_part = f"{d}日"
+                if fine_amt > 0:
+                    note_part += f"扣¥{fine_amt:g}"
+                if reason:
+                    note_part += f"({reason})"
+                notes.append(note_part)
+
+            row_vals.append(txt)
+            if c.get("has_override"):
+                cell_styles.append("rest" if c.get("override_status") == "REST" else "handled")
+            elif c.get("is_abnormal"):
+                cell_styles.append("abnormal")
+            elif is_r:
+                cell_styles.append("rest")
+            else:
+                cell_styles.append("normal")
+
+        row_vals.extend([emp["attendance_days"], req_days, emp["total_hours"], overtime_hours, daily_fine_total])
+        cell_styles.extend(["normal", "normal", "normal", "normal", "abnormal" if daily_fine_total > 0 else "normal"])
         if include_salary:
             sal = emp["salary"]
             row_vals.extend([sal["deduct_days"], sal["final_salary"]])
-            warn_flags.extend([sal["deduct_days"] > 0, False])
+            cell_styles.extend(["abnormal" if sal["deduct_days"] > 0 else "normal", "normal"])
+        row_vals.append("；".join(notes))
+        cell_styles.append("normal")
 
         ws.append(row_vals)
         row_idx = ws.max_row
@@ -575,21 +820,40 @@ def export_matrix_xlsx(matrix_data, *, include_salary=False):
         for col_idx in range(1, len(row_vals) + 1):
             cell = ws.cell(row=row_idx, column=col_idx)
             if isinstance(cell.value, str):
-                cell.data_type = "s"  # 姓名、部门等外部文本按原值导出，不让 Excel 当成公式。
-            cell.alignment = center
+                cell.data_type = "s"  # 姓名、部门、备注等外部文本按原值导出，防止被 Excel 当成公式。
+            cell.alignment = left_align if col_idx == total_cols else center
             cell.border = border
-            cell.font = warn_font if warn_flags[col_idx - 1] else normal_font
-            if col_idx in weekend_cols:
-                cell.fill = weekend_fill
+            st = cell_styles[col_idx - 1]
+            if st == "rest":
+                cell.fill = rest_fill
+                cell.font = rest_font
+            elif st == "handled":
+                cell.fill = handled_fill
+                cell.font = normal_font
+            elif st == "abnormal":
+                cell.fill = abnormal_fill
+                cell.font = warn_font
+            else:
+                cell.font = normal_font
 
-    ws.column_dimensions["A"].width = 12
-    ws.column_dimensions["B"].width = 16
+    # 底部行政签字栏（制表 / 审核 / 批准）
+    sig_row = ws.max_row + 2
+    ws.cell(row=sig_row, column=1, value="制表：").font = header_font
+    ws.cell(row=sig_row, column=max(6, total_cols // 3), value="审核：").font = header_font
+    ws.cell(row=sig_row, column=max(12, (total_cols * 2) // 3), value="批准：").font = header_font
+    ws.row_dimensions[sig_row].height = 22
+
+    ws.column_dimensions["A"].width = 14
+    ws.column_dimensions["B"].width = 11
     for col_idx in range(3, days_in_month + 3):
         ws.column_dimensions[get_column_letter(col_idx)].width = 8.5
-    widths = [10, 10, 10, 14] if include_salary else [10, 10]
-    for offset, width in enumerate(widths, start=days_in_month + 3):
+    tail_widths = [10, 10, 10, 9, 10]
+    if include_salary:
+        tail_widths.extend([11, 13])
+    tail_widths.append(24)
+    for offset, width in enumerate(tail_widths, start=days_in_month + 3):
         ws.column_dimensions[get_column_letter(offset)].width = width
-    ws.freeze_panes = "C2"
+    ws.freeze_panes = "C4"
 
     buf = io.BytesIO()
     wb.save(buf)

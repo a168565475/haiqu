@@ -92,11 +92,12 @@ class AccessEmployeeSerializer(serializers.ModelSerializer):
     team_id = serializers.SerializerMethodField()
     department = serializers.SerializerMethodField()
     department_ids = serializers.SerializerMethodField()
+    workshop_name = serializers.CharField(source="workshop.name", read_only=True, default="")
     wecom_departments = serializers.JSONField(source="wecom_binding.department_snapshot", read_only=True, default=None, allow_null=True)
 
     class Meta:
         model = Employee
-        fields = ["id", "employee_code", "display_name", "status", "username", "last_login", "login_count", "account_active", "account_protected", "team_id", "department", "department_ids", "wecom_departments", "role_ids", "etag"]
+        fields = ["id", "employee_code", "display_name", "status", "username", "last_login", "login_count", "account_active", "account_protected", "team_id", "department", "department_ids", "workshop_name", "wecom_departments", "role_ids", "etag"]
 
     def get_login_count(self, obj) -> int | None:
         if not obj.user_id:

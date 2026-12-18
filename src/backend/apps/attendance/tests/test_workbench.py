@@ -20,9 +20,11 @@ from apps.attendance.models import (
     AttendanceMonth,
     AttendancePerson,
     AttendanceRecord,
+    AttendanceRuleSchedule,
     AttendanceSalaryAdjustment,
     AttendanceSyncRun,
     AttendanceWorkbenchConfig,
+    EmployeePayrollProfile,
 )
 from apps.attendance.source import BEIJING
 from apps.attendance.workbench_selectors import build_matrix
@@ -32,9 +34,10 @@ from apps.attendance.workbench_services import (
     sync_wecom_employees_auto,
 )
 from apps.audit.models import AuditLog
-from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
+from apps.organizations.models import Employee, EmployeeOrganizationAssignment, EmployeeRoleAssignment, OrganizationUnit, RoleProfile
 from apps.wecom.credentials import encrypt_secret
-from apps.wecom.models import WeComBinding, WeComConfig
+from apps.wecom.models import WeComBinding, WeComConfig, WeComDepartmentMapping
+from apps.workshop_config.models import Workshop
 
 
 @override_settings(WECOM_FERNET_KEYS=[Fernet.generate_key().decode()], ACCESS_MANAGEMENT_ENABLED=True)
@@ -147,10 +150,12 @@ class AttendanceWorkbenchTests(TestCase):
 
         matrix = build_matrix("2026-11", department="仓库")
         self.assertCountEqual(matrix["departments"], ["采购部", "仓库"])
-        self.assertEqual(matrix["employees"][0]["department_name"], "采购部;仓库")
+        self.assertEqual(matrix["employees"][0]["department_name"], "采购部；仓库")
         binding.department_snapshot = {"names": ["旧部门"]}
         binding.save(update_fields=["department_snapshot"])
-        self.assertEqual(build_matrix("2026-11", department="旧部门")["employees"][0]["department_name"], "旧部门")
+        self.assertEqual(build_matrix("2026-11", department="旧部门")["employees"], [])
+        all_employees = build_matrix("2026-11", department="旧部门", factory_only=False)
+        self.assertEqual(all_employees["employees"][0]["department_name"], "旧部门")
 
     @patch("apps.attendance.workbench_selectors.timezone.now", return_value=datetime(2026, 12, 1, tzinfo=BEIJING))
     def test_remark_keeps_automatic_attendance_until_missing_punch_is_filled(self, _now):
@@ -196,13 +201,15 @@ class AttendanceWorkbenchTests(TestCase):
         self.assertEqual(corrected["cells"]["2026-11-03"]["out_time"], "17:30")
         self.assertEqual(corrected["salary"]["deduct_days"], original["salary"]["deduct_days"] - 0.5)
 
-    def _employee_client(self, *permissions):
+    def _employee_client(self, *permissions, attendance=True):
         code = "WB_" + uuid.uuid4().hex[:10].upper()
         user = get_user_model().objects.create_user(code.lower())
         employee = Employee.objects.create(user=user, employee_code=code, display_name="考勤员")
         group = Group.objects.create(name=code)
         role = RoleProfile.objects.create(auth_group=group, role_code=code, display_name=code)
-        for key in ("attendance.view_attendance", *permissions):
+        if attendance:
+            permissions = ("attendance.view_attendance", *permissions)
+        for key in permissions:
             app, codename = key.split(".")
             permission = Permission.objects.get(content_type__app_label=app, codename=codename)
             RoleActionGrant.objects.create(role=role, permission=permission, scope="MODULE")
@@ -212,8 +219,8 @@ class AttendanceWorkbenchTests(TestCase):
         client.force_authenticate(user=user)
         return client
 
-    def _export_rows(self, client):
-        response = client.get("/api/v1/attendance/matrix/export/", {"month": self.period.month})
+    def _export_rows(self, client, **params):
+        response = client.get("/api/v1/attendance/matrix/export/", {"month": self.period.month, **params})
         self.assertEqual(response.status_code, 200)
         self.assertIn("spreadsheetml", response["Content-Type"])
         self.assertGreater(len(response.content), 1000)
@@ -223,6 +230,49 @@ class AttendanceWorkbenchTests(TestCase):
         finally:
             workbook.close()
 
+    def test_matrix_directory_groups_by_current_erp_assignment_and_exports_one_workshop(self):
+        company = OrganizationUnit.objects.get(unit_code="HAIQU")
+        production = OrganizationUnit.objects.create(unit_code="DEPT_PRODUCTION", unit_name="生产部", parent=company)
+        group = OrganizationUnit.objects.create(unit_code="WB_GROUP", unit_name="金工组", parent=production)
+        employee = Employee.objects.create(
+            employee_code="WB_METAL", display_name="金工员工", workshop=Workshop.objects.get(name="金工车间"),
+            workshop_position="金工",
+        )
+        WeComBinding.objects.create(
+            corp_id=self.config.corp_id, user_id=self.member.user_id, member_name=self.member.name,
+            employee=employee, source="AUTO", department_snapshot=[{"id": 5, "name": "装配车间"}],
+        )
+        for department in (production, group):
+            EmployeeOrganizationAssignment.objects.create(
+                employee=employee, organization_unit=department, effective_from=timezone.now(),
+            )
+        unbound = AttendancePerson.objects.create(corp_id=self.config.corp_id, user_id="unbound")
+        AttendanceMember.objects.create(run=self.run, person=unbound, user_id=unbound.user_id, name="未绑定员工")
+
+        params = {"factory_only": False, "include_empty": True}
+        path = "/api/v1/attendance/matrix/"
+        query = {"month": self.period.month, **params}
+        data = self.client.get(path, query).json()["data"]
+        self.assertEqual(data["summary"]["employee_count"], 2)
+        summaries = data["directory_summaries"]
+        self.assertEqual(summaries["none"]["employee_count"], 1)
+        self.assertEqual(summaries[str(production.pk)]["employee_count"], 1)
+        self.assertNotIn(str(company.pk), summaries)
+        self.assertNotIn("workshop:装配车间", summaries)
+        node = "workshop:金工车间"
+        self.assertEqual(summaries[node], summaries[str(group.pk)])
+        selected = self.client.get(path, {**query, "directory": node}).json()["data"]
+        self.assertEqual(selected["summary"], summaries[node])
+        row, = selected["employees"]
+        self.assertEqual(row["department_name"], "生产部")
+        self.assertCountEqual(row["department_ids"], [str(production.pk), str(group.pk)])
+        self.assertEqual(row["workshop_name"], "金工车间")
+        self.assertEqual(self.client.get(path, {**query, "search": "金工车间"}).json()["data"]["employees"], [row])
+        self.assertEqual(self.client.get(path, {**query, "search": "金工组"}).json()["data"]["employees"], [row])
+        rows = self._export_rows(self.client, **params, directory=node)
+        self.assertEqual([r[1] for r in rows[3:] if r[1]], [employee.display_name])
+        self.assertEqual(self.client.get(path, {**query, "directory": "workshop:未知"}).status_code, 400)
+
     @override_settings(MODULE_ACCESS_ENABLED=True)
     def test_attendance_operator_can_read_and_export_attendance_but_not_payroll_or_config(self):
         client = self._employee_client("attendance.sync_attendance")
@@ -231,12 +281,16 @@ class AttendanceWorkbenchTests(TestCase):
         data = response.json()["data"]
         self.assertIs(data["can_sync_employees"], False)
         self.assertNotIn("config", data)
+        self.assertNotIn("deduction_rule", data)
+        self.assertNotIn("social_security_personal", data["employees"][0])
         self.assertNotIn("total_salary", data["summary"])
+        self.assertNotIn("total_salary", data["directory_summaries"]["none"])
         self.assertNotIn("salary", data["employees"][0])
         self.assertEqual(data["employees"][0]["total_hours"], 8.5)
-        headers, employee = self._export_rows(client)
-        self.assertEqual(headers[32:], ("出勤天数", "总工时(h)"))
-        self.assertEqual(employee[32:], (1, 8.5))
+        rows = self._export_rows(client)
+        headers, employee = rows[2:4]
+        self.assertEqual(headers[32:], ("总出勤(天)", "应出勤(天)", "总工时(h)", "加班(h)", "日扣款(元)", "备注 / 扣款事由"))
+        self.assertEqual(employee[32:], (1, 25, 8.5, 0.5, 0, None))
 
         salary = {"month": self.period.month, "user_id": self.member.user_id, "base_salary": "4600.00"}
         self.assertEqual(client.put("/api/v1/attendance/matrix/salary/", salary, format="json").status_code, 403)
@@ -290,6 +344,87 @@ class AttendanceWorkbenchTests(TestCase):
         directory.return_value.read_directory.return_value = {"corp_id": self.config.corp_id, "departments": [], "members": []}
         self.assertEqual(manager.post(url, with_employees, format="json").status_code, 200)
         directory.return_value.read_directory.assert_called_once()
+
+    @override_settings(MODULE_ACCESS_ENABLED=True)
+    def test_department_schedule_saves_calendar_and_audit_actor(self):
+        client = self._employee_client("attendance.manage_schedule")
+        url = "/api/v1/attendance/rule-schedules/"
+        days = [{"date": f"2026-11-{d:02}", "kind": "REST", "periods": []} for d in range(1, 31)]
+        data = {"month": self.period.month, "name": "生产排班", "departments": ["生产部"], "days": days}
+        invalid = {**data, "days": [days[1], *days[1:]]}
+        self.assertEqual(client.post(url, invalid, format="json").status_code, 400)
+        response = client.post(url, data, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        rule = AttendanceRuleSchedule.objects.get(pk=response.data["data"]["id"])
+        self.assertEqual(rule.days, days)
+        actor = Employee.objects.get(display_name="考勤员")
+        self.assertEqual(rule.updated_by_employee_id, actor.pk)
+        detail = f"{url}{rule.pk}/"
+        update = client.put(detail, {**data, "name": "生产排班调整"}, format="json")
+        self.assertEqual(update.status_code, 200, update.data)
+        self.assertEqual(client.delete(detail).status_code, 200)
+        logs = AuditLog.objects.filter(object_type="ATTENDANCE_RULE_SCHEDULE", object_id=rule.pk)
+        self.assertCountEqual(logs.values_list("action", flat=True), ["CREATE", "UPDATE", "DELETE"])
+        self.assertFalse(logs.exclude(actor_employee=actor).exists())
+
+    @override_settings(MODULE_ACCESS_ENABLED=True)
+    def test_payroll_role_preserves_untouched_custom_social_security(self):
+        payroll = self._employee_client("attendance.view_payroll", "attendance.manage_payroll", attendance=False)
+        viewer = self._employee_client("attendance.view_payroll", attendance=False)
+        operator = self._employee_client("attendance.sync_attendance", "attendance.manage_schedule")
+        profile = EmployeePayrollProfile.objects.create(employee=self.employee, social_security_personal=Decimal("267.89"))
+        target = Employee.objects.create(employee_code="WB_JOIN", display_name="新参保员工")
+        url = "/api/v1/attendance/social-security/"
+        data = {"employee_tiers": [{"employee_id": str(target.pk), "tier": "FULL"}]}
+        self.assertEqual(operator.get(url).status_code, 403)
+        self.assertEqual(viewer.put(url, data, format="json").status_code, 403)
+        self.assertEqual(payroll.get("/api/v1/attendance/matrix/", {"month": self.period.month}).status_code, 403)
+        self.assertEqual(payroll.get("/api/v1/attendance/payroll-profiles/").status_code, 200)
+        response = payroll.put(url, data, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["data"]["updated"], 1)
+        profile.refresh_from_db()
+        self.assertEqual(profile.social_security_personal, Decimal("267.89"))
+        enrolled = EmployeePayrollProfile.objects.get(employee=target)
+        self.assertEqual(enrolled.social_security_personal, Decimal("537.81"))
+        tiers = {row["employee_id"]: row["tier"] for row in viewer.get(url).json()["data"]["employees"]}
+        self.assertEqual(tiers[str(target.pk)], "FULL")
+        self.assertEqual(tiers[str(self.employee.pk)], "CUSTOM")
+
+    @override_settings(MODULE_ACCESS_ENABLED=True)
+    def test_bulk_payroll_update_audits_real_profiles_without_disclosing_amounts(self):
+        payroll = self._employee_client("attendance.view_payroll", "attendance.manage_payroll", attendance=False)
+        second = Employee.objects.create(employee_code="WB_SECOND", display_name="第二位员工")
+        profile = EmployeePayrollProfile.objects.create(employee=self.employee, social_security_personal=Decimal("123.45"))
+        items = [
+            {"employee_id": str(self.employee.pk), "base_salary": "4500.00"},
+            {"employee_id": str(second.pk), "base_salary": "3900.00"},
+        ]
+        result = payroll.put("/api/v1/attendance/payroll-profiles/bulk/", {"items": items}, format="json")
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data["data"]["saved"], 2)
+        profile.refresh_from_db()
+        self.assertEqual(profile.base_salary, Decimal("4500.00"))
+        self.assertEqual(profile.social_security_personal, Decimal("123.45"))
+        created = EmployeePayrollProfile.objects.get(employee=second)
+        self.assertEqual(created.base_salary, Decimal("3900.00"))
+        logs = AuditLog.objects.filter(object_type="EMPLOYEE_PAYROLL_PROFILE", action="BULK_UPSERT")
+        self.assertCountEqual(logs.values_list("object_id", flat=True), [profile.pk, created.pk])
+        for log in logs:
+            self.assertEqual(log.after_data, {"fields": ["base_salary"]})
+
+    @override_settings(MODULE_ACCESS_ENABLED=True)
+    def test_employment_status_for_employee_without_login_does_not_require_wecom(self):
+        operator = self._employee_client("attendance.sync_attendance")
+        target = Employee.objects.create(employee_code="WB_NO_LOGIN", display_name="无登录员工")
+        url = f"/api/v1/attendance/payroll-profiles/{target.pk}/employment-status/"
+        for action, expected in (("LEAVE", "LEFT"), ("REINSTATE", "ACTIVE")):
+            response = operator.post(url, {"action": action, "sync_to_wecom": False}, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            target.refresh_from_db()
+            self.assertEqual((target.status, target.workshop_status), (expected, expected))
+            self.assertIsNone(target.user_id)
+            self.assertTrue(response.data["data"]["wecom_sync"]["skipped"])
 
     def test_matrix_api_and_override_and_salary(self):
         resp = self.client.get("/api/v1/attendance/matrix/", {"month": "2026-11"})
@@ -352,10 +487,13 @@ class AttendanceWorkbenchTests(TestCase):
         self.assertEqual(config_log.after_data, {"fields": sorted(config)})
 
         # 导出 Excel
-        headers, employee = self._export_rows(self.client)
-        self.assertEqual(headers[32:], ("出勤天数", "总工时(h)", "扣款天数", "估算工资(元)"))
+        rows = self._export_rows(self.client)
+        headers, employee = rows[2:4]
+        self.assertEqual(headers[32:], (
+            "总出勤(天)", "应出勤(天)", "总工时(h)", "加班(h)", "日扣款(元)", "考勤扣款(天)", "估算工资(元)", "备注 / 扣款事由",
+        ))
         salary = build_matrix(self.period.month)["employees"][0]["salary"]
-        self.assertEqual(employee[34:], (salary["deduct_days"], salary["final_salary"]))
+        self.assertEqual(employee[32:], (1, 25, 8.5, 0.5, 0, salary["deduct_days"], salary["final_salary"], None))
 
     @patch("apps.attendance.workbench_services.WeComDirectoryClient")
     def test_auto_employee_sync_creates_employee_without_account(self, mock_dir_cls):
@@ -373,6 +511,46 @@ class AttendanceWorkbenchTests(TestCase):
         self.assertFalse(binding.created_account)
         self.assertIsNone(binding.employee.user)
         self.assertEqual(binding.employee.display_name, "李四")
+
+    @patch("apps.attendance.workbench_services.WeComDirectoryClient")
+    def test_auto_sync_assigns_assembly_workshop_and_preserves_manual_changes(self, mock_dir_cls):
+        production = OrganizationUnit.objects.create(
+            unit_code="DEPT_PRODUCTION", unit_name="生产部", parent=OrganizationUnit.objects.get(unit_code="HAIQU"),
+        )
+        assembly = Workshop.objects.get(name="装配车间", status="ACTIVE")
+        WeComDepartmentMapping.objects.create(
+            corp_id=self.config.corp_id, wecom_department_id=2,
+            wecom_department_name="装配车间", organization_unit=production,
+        )
+        mock_dir_cls.return_value.read_directory.return_value = {
+            "corp_id": self.config.corp_id,
+            "departments": [{"id": 1, "parentid": 0, "name": "嗨趣"}, {"id": 2, "parentid": 1, "name": "装配车间"}],
+            "members": [{
+                "userid": "assembly.worker", "name": "装配新员工", "department": [2],
+                "main_department": 2, "status": 1, "status_label": "已激活",
+            }],
+        }
+        first = sync_wecom_employees_auto(self.config, actor_employee=self.employee)
+        self.assertEqual(first["created_employees"], 1)
+        employee = WeComBinding.objects.get(corp_id=self.config.corp_id, user_id="assembly.worker").employee
+        assignment = employee.organization_assignments.get()
+        self.assertEqual(assignment.organization_unit_id, production.pk)
+        self.assertTrue(assignment.is_primary)
+        self.assertEqual((employee.workshop_id, employee.workshop_position), (assembly.pk, "装配"))
+        self.assertIsNone(employee.user_id)
+        self.assertFalse(employee.role_assignments.exists())
+
+        metal = Workshop.objects.get(name="金工车间", status="ACTIVE")
+        employee.workshop = metal
+        employee.workshop_position = "折弯"
+        employee.save(update_fields=["workshop", "workshop_position", "updated_at"])
+        second = sync_wecom_employees_auto(self.config, actor_employee=self.employee)
+        self.assertEqual(second["created_employees"], 0)
+        employee.refresh_from_db()
+        self.assertEqual((employee.workshop_id, employee.workshop_position), (metal.pk, "折弯"))
+        self.assertEqual(employee.organization_assignments.get().pk, assignment.pk)
+        self.assertIsNone(employee.user_id)
+        self.assertFalse(employee.role_assignments.exists())
 
     def test_nightly_report_and_xlsx_helper(self):
         matrix = build_matrix("2026-11")

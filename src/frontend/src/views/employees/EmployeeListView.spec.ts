@@ -181,7 +181,7 @@ describe('员工主列表', () => {
     await select('未分配车间')
     expect(names()).toEqual(['人员丙'])
     await select('仓储部')
-    expect(names()).toEqual(['人员甲', '人员丁'])
+    expect(names()).toEqual(['人员丁', '人员甲'])
     await select('金工车间')
     if (isPayroll) {
       expect(wrapper.get(remark).element).toHaveProperty('value', '保留金工备注')
@@ -284,11 +284,14 @@ describe('员工主列表', () => {
     const scroll = wrapper.get('.fp-panel .erp-list-table-scroll')
     const remark = '[aria-label="人员0发薪备注"]'
     await wrapper.get(remark).setValue('不丢失')
-    expect(wrapper.find('[aria-label="人员59发薪备注"]').exists()).toBe(false)
+    // 品质部排在生产部之前，最后一行是生产部的人员58。
+    expect(wrapper.find('[aria-label="人员59发薪备注"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-label="人员58发薪备注"]').exists()).toBe(false)
     scroll.element.scrollTop = 57 * 40
     await scroll.trigger('scroll')
     expect(wrapper.find(remark).exists()).toBe(false)
-    expect(wrapper.find('[aria-label="人员59发薪备注"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-label="人员59发薪备注"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="人员58发薪备注"]').exists()).toBe(true)
     await search.setValue(' code-59 ')
     await search.trigger('keyup.enter')
     expect(scroll.element.scrollTop).toBe(0)

@@ -13,6 +13,7 @@ import {
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import * as api from '@/api/attendance'
 import type { EmploymentRosterRow } from '@/api/attendance'
+import { compareEmployees } from '@/views/employees/useEmployeeDepartments'
 import { shanghaiDate } from './attendancePresentation'
 
 const modelValue = defineModel<boolean>({ required: true })
@@ -39,7 +40,7 @@ async function loadRoster() {
       ...(keyword.value.trim() ? { search: keyword.value.trim() } : {}),
     })
     counts.value = res.counts
-    rows.value = res.rows
+    rows.value = [...res.rows].sort(compareEmployees)
   } catch (error) {
     ElMessage.error(api.workbenchError(error))
   } finally {

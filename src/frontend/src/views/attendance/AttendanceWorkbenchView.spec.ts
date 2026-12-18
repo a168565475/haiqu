@@ -12,7 +12,7 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 // 两种身份都拥有考勤查看、同步权限，只有超级管理员能看工资和推送设置。
 const auth = vi.hoisted(() => ({
   user: { is_superuser: false },
-  hasPermission: (key: string): boolean => auth.user.is_superuser || ['attendance.view_attendance', 'attendance.sync_attendance'].includes(key),
+  hasPermission: (key: string): boolean => auth.user.is_superuser || ['attendance.view_attendance', 'attendance.sync_attendance', 'attendance.view_payroll'].includes(key),
 }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 
@@ -118,6 +118,24 @@ describe('考勤月表', () => {
     await render()
     expect(wrapper.get('tbody').text()).toContain('08:00')
     expect(wrapper.text()).not.toMatch(/工资|底薪|奖金|计薪|推送|扣款/)
+  })
+
+  it('即便有工资查看权限，普通用户月表也没有工资列，当月不可提交，已结束月份可提交或撤回', async () => {
+    await render()
+    expect(wrapper.get('thead').text()).not.toContain('工资')
+    expect(button('提交考勤给财务')).toBeUndefined()
+    api.getAttendanceMatrix.mockResolvedValueOnce({ ...matrix, month: '2026-08' })
+    await wrapper.get('input[type="month"]').setValue('2026-08')
+    await flushPromises()
+    expect(button('提交考勤给财务')).toBeDefined()
+    api.getAttendanceMatrix.mockResolvedValueOnce({ ...matrix, month: '2026-07', submission: {
+      submitted: true, submitted_by_name: '行政', submitted_at: '2026-08-01T01:00:00Z', remark: '',
+    } })
+    await wrapper.get('input[type="month"]').setValue('2026-07')
+    await flushPromises()
+    expect(button('撤回重核')).toBeDefined()
+    expect(button('提交考勤给财务')).toBeUndefined()
+    expect(wrapper.text()).toContain('已提交财务')
   })
 
   it('超级管理员能看到工资列、汇总和计薪推送设置', async () => {

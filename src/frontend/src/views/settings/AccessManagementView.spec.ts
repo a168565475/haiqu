@@ -15,6 +15,7 @@ const dialogStub = { props: ['modelValue', 'title'], template: '<section v-if="m
 const role: AccessRole = { id: '10000000-0000-4000-8000-000000000001', role_code: 'ROLE_ONE', display_name: '测试角色', description: '', department_id: null, archived: false, assigned_employee_count: 0, grants: [], etag: 'role-v1' }
 function employee(index: number): AccessEmployee {
   return { id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, employee_code: `EMP-${index}`,
+    workshop_name: index === 101 ? '装配车间' : '金工车间',
     display_name: index === 1 || index === 101 ? '同名员工' : `员工${index}`, status: 'ACTIVE', username: `account_${index}`,
     account_active: true, account_protected: false, team_id: null, department: '生产部', department_ids: ['department-production'], role_ids: [], etag: `employee-${index}-v1` }
 }
@@ -362,7 +363,7 @@ describe('企微成员进入现有员工角色分配', () => {
     api.getEmployees.mockImplementationOnce(() => new Promise(resolve => { resolveEmployees = resolve }))
     const { wrapper, router } = await render({ tab: 'employees', employee_id: target.id })
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-    resolveEmployees(Array.from({ length: 101 }, (_, index) => employee(index + 1))); await flushPromises()
+    resolveEmployees(Array.from({ length: 101 }, (_, index) => employee(101 - index))); await flushPromises()
     expect(wrapper.find('.access-tabs').exists()).toBe(false)
     expect(wrapper.get('.access-pagination .el-pager .is-active').text()).toBe('3')
     expect(wrapper.get('tbody tr').attributes('data-employee-id')).toBe(target.id)

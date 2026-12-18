@@ -18,6 +18,7 @@ urlpatterns = [
     path("matrix/override/attachments/<uuid:attachment_id>/", workbench_views.AttendanceDayAttachmentDeleteView.as_view(), name="attendance-matrix-override-attachment-delete"),
     path("matrix/override/attachments/<uuid:attachment_id>/preview/", workbench_views.AttendanceDayAttachmentPreviewView.as_view(), name="attendance-matrix-override-attachment-preview"),
     path("matrix/salary/", workbench_views.AttendanceSalaryAdjustmentView.as_view(), name="attendance-matrix-salary"),
+    path("matrix/submit/", workbench_views.AttendanceMonthSubmitView.as_view(), name="attendance-matrix-submit"),
     path("quick-sync/", workbench_views.AttendanceQuickSyncView.as_view(), name="attendance-quick-sync"),
     path("workbench-config/", workbench_views.AttendanceWorkbenchConfigView.as_view(), name="attendance-workbench-config"),
     path("wecom-contacts-callback/", WeComContactsCallbackView.as_view(), name="attendance-wecom-contacts-callback"),

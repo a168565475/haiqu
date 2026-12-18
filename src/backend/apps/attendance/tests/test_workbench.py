@@ -177,6 +177,127 @@ class AttendanceWorkbenchTests(TestCase):
                                           format="json").status_code, 200)
         edit_day(2, {"advance_amount": 75}, 200)
 
+    def test_fine_and_advance_use_only_deltas_in_draft_and_never_touch_locked_payroll(self):
+        WeComBinding.objects.create(corp_id=self.config.corp_id, user_id=self.member.user_id,
+                                    employee=self.employee, source="AUTO", member_name=self.member.name)
+        EmployeePayrollProfile.objects.create(employee=self.employee, is_factory_payroll=True, base_salary=12500)
+        root = "/api/v1/attendance/"
+        month = {"month": self.period.month, "pay_date": "2026-12-08"}
+        generate = root + "payroll/generate/"
+        self.assertEqual(self.client.post(generate, month, format="json").status_code, 200)
+        item = PayrollItem.objects.get()
+        edit = root + f"payroll/items/{item.pk}/"
+        manual = {"fine_amount": 80, "post_tax_deduction": 200}
+        self.assertEqual(self.client.put(edit, manual, format="json").status_code, 200)
+        item.refresh_from_db()
+        gross = item.gross_salary
+        day = {"user_id": item.user_id, "work_date": "2026-11-02"}
+        for changes, fine, advance in [
+            ({"fine_amount": 40, "advance_amount": 100}, 120, 300),
+            ({"fine_amount": 10, "advance_amount": 80}, 90, 280),
+            ({"clear": True}, 80, 200),
+        ]:
+            self.assertEqual(self.client.put(root + "matrix/override/", {**day, **changes}, format="json").status_code, 200)
+            for refresh in (False, True, True):
+                if refresh:
+                    self.assertEqual(self.client.post(generate, month, format="json").status_code, 200)
+                item.refresh_from_db()
+                self.assertEqual((item.fine_amount, item.post_tax_deduction), (fine, advance))
+                self.assertEqual(item.gross_salary, gross + 80 - fine)
+                self.assertEqual(item.net_salary, item.gross_salary - item.income_tax_amount - advance)
+        status = root + "payroll/status/"
+        self.assertEqual(self.client.post(status, {**month, "status": "CONFIRMED"}, format="json").status_code, 200)
+        self.assertEqual(self.client.post(generate, month, format="json").status_code, 409)
+        self.assertEqual(self.client.put(edit, {"fine_amount": 1}, format="json").status_code, 409)
+        self.assertEqual(self.client.put(root + "matrix/override/", {**day, "fine_amount": 33, "advance_amount": 60},
+                                         format="json").status_code, 200)
+        item.refresh_from_db()
+        self.assertEqual((item.fine_amount, item.post_tax_deduction), (80, 200))
+
+    def test_departure_prorates_once_and_preserves_manual_adjustment(self):
+        employee = Employee.objects.create(employee_code="LEAVE_TEST", display_name="测试离职员工")
+        WeComBinding.objects.create(corp_id=self.config.corp_id, user_id=self.member.user_id,
+                                    employee=employee, source="AUTO", member_name=self.member.name)
+        EmployeePayrollProfile.objects.create(employee=employee, is_factory_payroll=True, base_salary=12500)
+        month = {"month": self.period.month}
+
+        def refresh():
+            result = self.client.post("/api/v1/attendance/payroll/generate/", month, format="json")
+            self.assertEqual(result.status_code, 200, result.data)
+            return PayrollItem.objects.get()
+        self.assertEqual(refresh().base_salary, 12500)
+        employee.left_at = date(2026, 11, 14)
+        employee.save(update_fields=["left_at"])
+        # 11 月共 25 个应出勤日，14 日止 12 个。
+        for _ in range(2):
+            item = refresh()
+            self.assertEqual(item.base_salary, 6000)
+            self.assertEqual(item.full_attendance_bonus, 0)
+            self.assertEqual(item.attendance_deduction_detail["active_workdays"], 12)
+        AttendanceSalaryAdjustment.objects.create(
+            corp_id=self.config.corp_id, month=self.period.month, user_id=self.member.user_id,
+            base_salary=6600, full_attendance_bonus=0, updated_by_employee=self.employee,
+        )
+        self.assertEqual(refresh().base_salary, 6600)
+
+    def test_payroll_department_filters_match_visible_rows_and_totals(self):
+        company = OrganizationUnit.objects.get(unit_code="HAIQU")
+        production = OrganizationUnit.objects.create(unit_code="DEPT_PRODUCTION", unit_name="生产部", parent=company)
+        self.employee.workshop = Workshop.objects.get(name="金工车间")
+        self.employee.save(update_fields=["workshop"])
+        EmployeeOrganizationAssignment.objects.create(
+            employee=self.employee, organization_unit=production, effective_from=timezone.now(),
+        )
+        WeComBinding.objects.create(corp_id=self.config.corp_id, user_id=self.member.user_id,
+                                    employee=self.employee, source="AUTO", member_name=self.member.name)
+        EmployeePayrollProfile.objects.create(employee=self.employee, is_factory_payroll=True, base_salary=12500)
+        root = "/api/v1/attendance/payroll/"
+        month = {"month": self.period.month}
+        self.assertEqual(self.client.post(root + "generate/", month, format="json").status_code, 200)
+        item = PayrollItem.objects.get()
+        for key in [str(production.pk), "workshop:金工车间"]:
+            data = self.client.get(root, {**month, "directory": key}).json()["data"]
+            self.assertEqual(data["summary"]["employee_count"], 1)
+            self.assertEqual(data["summary"]["net_salary_total"], float(item.net_salary))
+            self.assertEqual(data["items"][0]["workshop_name"], "金工车间")
+        other = self.client.get(root, {**month, "directory": "workshop:装配车间"}).json()["data"]
+        self.assertEqual(other["items"], [])
+        self.assertEqual(other["summary"]["net_salary_total"], 0)
+        self.assertEqual(self.client.get(root + "export/", {**month, "directory": "workshop:未知"}).status_code, 400)
+
+    @patch("apps.attendance.workbench_services.WeComClient")
+    def test_submission_is_past_month_only_unique_and_notifies_only_cashier(self, client_cls):
+        cashier = Employee.objects.create(employee_code="TEST_FINANCE", display_name="邵晓丽")
+        for uid, emp in [("test_cashier", cashier), ("test_admin", self.employee)]:
+            WeComBinding.objects.create(corp_id=self.config.corp_id, user_id=uid, member_name=emp.display_name,
+                                        employee=emp, source="AUTO")
+        root = "/api/v1/attendance/"
+        submit = root + "matrix/submit/"
+        month = {"month": self.period.month}
+        with patch("apps.attendance.workbench_services.timezone.now", return_value=datetime(2026, 12, 1, tzinfo=BEIJING)):
+            for value in ["2026-12", "2027-01", "2026-10"]:
+                self.assertEqual(self.client.post(submit, {"month": value}, format="json").status_code, 409)
+            self.assertEqual(self._employee_client().post(submit, month, format="json").status_code, 403)
+            self.assertEqual(AttendanceMonth.objects.count(), 1)
+            client_cls.assert_not_called()
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(submit, month, format="json")
+                self.assertEqual(response.status_code, 200, response.data)
+                client_cls.assert_not_called()
+            send = client_cls.return_value.send_text
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args[0], "test_cashier")
+            self.assertIn("/payroll?month=2026-11", send.call_args.args[1])
+            self.assertEqual(self.client.post(submit, month, format="json").status_code, 409)
+            self.assertEqual(send.call_count, 1)
+            submitted = self.client.get(root + "payroll/", month).json()["data"]["attendance_submission"]
+            self.assertTrue(submitted["submitted"])
+            self.assertEqual(submitted["submitted_by_name"], self.employee.display_name)
+            self.assertFalse(PayrollItem.objects.exists())
+            self.assertEqual(self.client.post(submit, {**month, "action": "RECALL"}, format="json").status_code, 200)
+            self.assertFalse(self.client.get(root + "matrix/", month).json()["data"]["submission"]["submitted"])
+            self.assertEqual(AuditLog.objects.filter(object_type="ATTENDANCE_MONTH_SUBMISSION").count(), 2)
+
     def test_tax_settings_validate_employee_and_global_rules_and_preserve_manual_amounts(self):
         root = "/api/v1/attendance/"
         url = root + "social-security/"

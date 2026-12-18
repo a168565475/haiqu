@@ -6,6 +6,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.db.models import Q
 from django.utils import timezone
+from pypinyin import lazy_pinyin
 
 from apps.organizations.models import Employee, EmployeeOrganizationAssignment, EmployeeStatus
 from apps.wecom.models import WeComBinding
@@ -459,8 +460,12 @@ def build_directory_matrix(*, directory="all", **query):
     if directory != "all":
         matrix["employees"] = groups.get(directory, [])
         matrix["summary"] = _matrix_summary(matrix["employees"])
+    # 月表和 Excel 共用此处的顺序，其他工资计算及推送仍使用原始矩阵。
     matrix["employees"].sort(key=lambda r: (
-        not r["department_name"], r["department_name"], r["workshop_name"], r["name"], r["user_id"],
+        r["pay_type"] == EmployeePayrollProfile.PayType.PIECE,
+        not r["department_name"], lazy_pinyin(r["department_name"]),
+        not r["workshop_name"], lazy_pinyin(r["workshop_name"]),
+        lazy_pinyin(r["name"]), r["user_id"],
     ))
     return matrix
 

@@ -6,6 +6,7 @@ from django.db import transaction
 from django.http import HttpResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -24,6 +25,7 @@ from .models import (
     default_tax_scheme,
 )
 from .payroll_engine import get_deduction_rule, serialize_deduction_rule
+from .views import ERROR_RESPONSES
 from .payroll_serializers import (
     DeductionRuleSaveSerializer,
     EmployeeEmploymentStatusSerializer,
@@ -114,6 +116,7 @@ class AttendanceEmploymentRosterView(APIView):
 
         qs = (
             Employee.objects.filter(archived_at__isnull=True)
+            .select_related("workshop")
             .prefetch_related("organization_assignments__organization_unit")
             .order_by("display_name", "employee_code")
         )
@@ -139,10 +142,14 @@ class AttendanceEmploymentRosterView(APIView):
                 "employee_code": emp.employee_code or "",
                 "display_name": emp.display_name,
                 "department_name": dept_name,
+                "workshop_name": emp.workshop.name if emp.workshop else "",
                 "status": emp.status,
                 "hired_at": emp.hired_at.isoformat() if emp.hired_at else None,
                 "left_at": emp.left_at.isoformat() if emp.left_at else None,
             })
+        rows.sort(key=lambda r: (
+            not r["department_name"], r["department_name"], r["workshop_name"], r["display_name"], r["employee_code"],
+        ))
         return Response({
             "data": {
                 "counts": {"active": active_count, "left": left_count},
@@ -152,6 +159,9 @@ class AttendanceEmploymentRosterView(APIView):
 
 
 class PayrollMonthView(PayrollBaseView):
+    @extend_schema(parameters=[PayrollMonthQuerySerializer], responses={
+        200: OpenApiResponse(description="工资表、考勤提交状态、部门树及筛选后的工资明细"), **ERROR_RESPONSES,
+    })
     def get(self, request):
         query = PayrollMonthQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
@@ -190,6 +200,9 @@ class PayrollBatchStatusView(PayrollBaseView):
 
 
 class PayrollExportView(PayrollBaseView):
+    @extend_schema(parameters=[PayrollMonthQuerySerializer], responses={
+        200: OpenApiResponse(description="按当前部门、车间和搜索条件导出工资表 XLSX"), **ERROR_RESPONSES,
+    })
     def get(self, request):
         query = PayrollMonthQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
@@ -282,8 +295,6 @@ class SocialSecurityConfigView(PayrollBaseView):
                 "income_tax_enabled": bool(row.get("income_tax_enabled", True)),
                 "special_additional_deduction": round(float(row.get("special_additional_deduction") or 0), 2),
             })
-        # 已参保和工厂人员排在前面，方便勾选
-        employees.sort(key=lambda e: (e["tier"] == "NONE", not e["in_factory"], e["department_name"], e["display_name"]))
         return Response({
             "data": {
                 "scheme": scheme,

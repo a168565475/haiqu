@@ -18,6 +18,7 @@ from . import workbench_selectors, workbench_services
 from .models import AttendanceDayAttachment
 from .views import AttendanceUnavailable, AttendanceView, ERROR_RESPONSES
 from .workbench_serializers import (
+    AttendanceMonthSubmitSerializer,
     DayAttachmentUploadSerializer,
     DayOverrideSaveSerializer,
     MatrixQuerySerializer,
@@ -165,6 +166,17 @@ class AttendanceQuickSyncView(WorkbenchView):
             actor_employee=request.employee,
             request=request,
         )
+        return Response({"data": result})
+
+
+class AttendanceMonthSubmitView(WorkbenchView):
+    sync_access = True
+
+    @extend_schema(request=AttendanceMonthSubmitSerializer, responses={200: OpenApiResponse(description="考勤月度提交状态"), **ERROR_RESPONSES})
+    def post(self, request):
+        serializer = AttendanceMonthSubmitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        result = workbench_services.submit_attendance_month(request, **serializer.validated_data)
         return Response({"data": result})
 
 

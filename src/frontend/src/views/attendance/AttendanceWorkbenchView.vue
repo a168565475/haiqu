@@ -10,11 +10,13 @@ import {
   ElInput,
   ElInputNumber,
   ElMessage,
+  ElMessageBox,
   ElOption,
   ElRadioButton,
   ElRadioGroup,
   ElSelect,
   ElSwitch,
+  ElTag,
 } from 'element-plus'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import { onPageReturn } from '@/composables/usePageActive'
@@ -39,11 +41,12 @@ const auth = useAuthStore()
 const permitted = computed(() => auth.hasPermission('attendance.view_attendance'))
 const canWrite = computed(() => permitted.value && auth.hasPermission('attendance.sync_attendance'))
 const canSchedule = computed(() => permitted.value && auth.hasPermission('attendance.manage_schedule'))
-const canSeePay = computed(() => permitted.value && !forbidden.value && (auth.hasPermission('attendance.view_payroll') || !!auth.user?.is_superuser))
+const canSeePay = computed(() => permitted.value && !forbidden.value && !!auth.user?.is_superuser)
 
 const forbidden = ref(false)
 const viewMode = ref<'monthly' | 'list'>('monthly')
 const month = ref(currentMonth())
+const isPastMonth = computed(() => month.value < currentMonth())
 const department = ref('all')
 const keyword = ref('')
 const appliedSearch = ref('')
@@ -63,6 +66,7 @@ function openSalaryDialog(emp: WorkbenchEmployeeRow) {
 const loading = ref(false)
 const errorMessage = ref('')
 const syncing = ref(false)
+const submittingMonth = ref(false)
 const exporting = ref(false)
 const syncReceipt = ref<QuickSyncResult | null>(null)
 const scheduleDialog = ref(false)
@@ -331,6 +335,43 @@ async function triggerQuickSync() {
   }
 }
 
+async function triggerMonthSubmission(action: 'SUBMIT' | 'RECALL') {
+  const targetMonth = month.value
+  if (!canWrite.value || submittingMonth.value || loading.value || !isPastMonth.value ||
+      matrix.value?.month !== targetMonth || !matrix.value.has_data) return
+  const isSubmit = action === 'SUBMIT'
+  try {
+    await ElMessageBox.confirm(
+      isSubmit
+        ? `确认 ${month.value} 考勤已核对无误并提交给财务吗？提交后将通过企业微信自动通知邵晓丽开始核算本月工资。`
+        : `确认将 ${month.value} 考勤撤回重新核对吗？`,
+      isSubmit ? '提交考勤给财务' : '撤回考勤提交',
+      { type: isSubmit ? 'info' : 'warning' },
+    )
+  } catch {
+    return
+  }
+  if (month.value !== targetMonth || matrix.value?.month !== targetMonth) return
+  submittingMonth.value = true
+  try {
+    const res = await api.submitAttendanceMonth({ month: targetMonth, action })
+    if (isSubmit) {
+      if (res.wecom_notified.length) {
+        ElMessage.success('考勤已提交给财务，已通过企微通知邵晓丽')
+      } else {
+        ElMessage.warning('考勤已提交给财务，企微通知未确认送达，请联系邵晓丽核对')
+      }
+    } else {
+      ElMessage.success(`已撤回 ${month.value} 考勤提交，可继续修改`)
+    }
+    await loadMatrix()
+  } catch (error) {
+    ElMessage.error(api.workbenchError(error))
+  } finally {
+    submittingMonth.value = false
+  }
+}
+
 async function exportExcel() {
   if (exporting.value || loading.value || matrix.value?.month !== month.value) return
   const params = department.value === 'all' ? query.value : { ...query.value, directory: department.value }
@@ -561,6 +602,20 @@ onBeforeUnmount(() => {
           <span v-if="matrix?.last_synced_at" class="wb-sync-time">
             最近同步：{{ shanghaiDateTime(matrix.last_synced_at) }}
           </span>
+          <ElTag
+            v-if="permitted && !forbidden && isPastMonth && matrix?.submission?.submitted"
+            type="success"
+            size="small"
+          >
+            已提交财务（{{ matrix.submission.submitted_by_name }} · {{ shanghaiDateTime(matrix.submission.submitted_at) }}）
+          </ElTag>
+          <ElTag
+            v-else-if="permitted && !forbidden && isPastMonth && matrix"
+            type="warning"
+            size="small"
+          >
+            核对中（未提交财务）
+          </ElTag>
           <span v-if="permitted && !forbidden" class="wb-legend" aria-label="考勤图例">
             <i class="lg-dot is-rest" />休
             <i class="lg-dot is-abnormal" />异常待处理
@@ -630,6 +685,25 @@ onBeforeUnmount(() => {
           <ElButton v-if="canSchedule" @click="scheduleDialog = true">月度排班/节假日</ElButton>
           <ElButton v-if="canSeePay && canWrite" :disabled="loading || !matrix?.config" @click="openConfigDialog">同步与推送设置</ElButton>
           <ElButton :loading="exporting" :disabled="loading || !visibleEmployees.length" @click="exportExcel">导出 Excel</ElButton>
+          <ElButton
+            v-if="canWrite && isPastMonth && matrix?.has_data && !matrix.submission?.submitted"
+            type="success"
+            :loading="submittingMonth"
+            :disabled="loading || syncing"
+            @click="triggerMonthSubmission('SUBMIT')"
+          >
+            提交考勤给财务
+          </ElButton>
+          <ElButton
+            v-else-if="canWrite && isPastMonth && matrix?.submission?.submitted"
+            type="warning"
+            plain
+            :loading="submittingMonth"
+            :disabled="loading || syncing"
+            @click="triggerMonthSubmission('RECALL')"
+          >
+            撤回重核
+          </ElButton>
           <ElButton v-if="canWrite" type="primary" :loading="syncing" :disabled="loading || !matrix" @click="triggerQuickSync">
             {{ syncing ? '同步中…' : syncEmployees ? '同步考勤和员工' : '同步考勤' }}
           </ElButton>
@@ -766,7 +840,15 @@ onBeforeUnmount(() => {
                 <td v-if="canSeePay && emp.salary" class="col-salary sticky-right" @click="openSalaryDialog(emp)">
                   <div v-if="emp.salary.salary_configured === false" class="salary-trigger">
                     <div class="salary-unset">未设底薪</div>
-                    <div class="salary-tags"><span class="tag-unset">点此设置</span></div>
+                    <div class="salary-tags">
+                      <span v-if="(emp.daily_fine_total ?? 0) > 0" class="tag-deduct">
+                        罚¥{{ emp.daily_fine_total }}
+                      </span>
+                      <span v-if="(emp.daily_advance_total ?? 0) > 0" class="tag-bonus">
+                        支¥{{ emp.daily_advance_total }}
+                      </span>
+                      <span v-if="!((emp.daily_fine_total ?? 0) > 0 || (emp.daily_advance_total ?? 0) > 0)" class="tag-unset">点此设置</span>
+                    </div>
                   </div>
                   <div v-else class="salary-trigger">
                     <div class="salary-amount" :class="{ 'has-deduct': emp.salary.deduct_amount > 0 }">
@@ -927,7 +1009,7 @@ onBeforeUnmount(() => {
           </ElFormItem>
           <ElFormItem label="当日预支">
             <ElInputNumber v-model="cellForm.advance_amount" :min="0" :max="100000" :step="100" :precision="2" />
-            <span class="unit-hint">元（按日登记借支，月底自动汇总到工资表「借支/税后扣」）</span>
+            <span class="unit-hint">元（按日登记借支，月底自动汇总到工资表「预支」）</span>
           </ElFormItem>
           <ElFormItem label="预支说明">
             <ElInput
@@ -1031,7 +1113,7 @@ onBeforeUnmount(() => {
       <ElForm label-width="120px" size="small">
         <ElFormItem label="默认全勤奖">
           <ElInputNumber v-model="configForm.default_full_attendance_bonus" :min="0" :step="50" :precision="2" />
-          <span class="unit-hint">元/月（基础工资请在「员工管理 → 工厂薪资档案」按人设置）</span>
+          <span class="unit-hint">元/月（基础工资请在「薪资档案」按人设置）</span>
         </ElFormItem>
         <ElFormItem label="同步时自动建员工">
           <ElSwitch v-model="configForm.auto_sync_employees" />
@@ -1185,9 +1267,29 @@ onBeforeUnmount(() => {
             -¥{{ formatMoney(salaryDialogEmp.salary.deduct_amount) }}
           </b>
         </div>
-        <div v-if="(salaryDialogEmp.salary.daily_fine_total ?? 0) > 0" class="pop-row">
-          <span>每日扣款/罚款合计</span>
-          <b class="txt-red">-¥{{ formatMoney(salaryDialogEmp.salary.daily_fine_total) }}</b>
+        <div class="pop-row">
+          <span>当月罚款累计</span>
+          <b :class="(salaryDialogEmp.salary.daily_fine_total ?? 0) > 0 ? 'txt-red' : 'txt-muted'">
+            -¥{{ formatMoney(salaryDialogEmp.salary.daily_fine_total ?? 0) }}
+          </b>
+        </div>
+        <div v-if="salaryDialogEmp.salary.daily_fines?.length" class="pop-sub-list">
+          <div v-for="df in salaryDialogEmp.salary.daily_fines" :key="`f-${df.date}`" class="pop-sub-item">
+            <span>{{ df.date.slice(5) }} {{ df.reason || '当日扣款' }}</span>
+            <span class="txt-red">-¥{{ formatMoney(df.amount) }}</span>
+          </div>
+        </div>
+        <div class="pop-row">
+          <span>当月预支累计</span>
+          <b :class="(salaryDialogEmp.salary.daily_advance_total ?? 0) > 0 ? 'txt-blue' : 'txt-muted'">
+            -¥{{ formatMoney(salaryDialogEmp.salary.daily_advance_total ?? 0) }}
+          </b>
+        </div>
+        <div v-if="salaryDialogEmp.salary.daily_advances?.length" class="pop-sub-list">
+          <div v-for="da in salaryDialogEmp.salary.daily_advances" :key="`a-${da.date}`" class="pop-sub-item">
+            <span>{{ da.date.slice(5) }} {{ da.reason || '当日预支' }}</span>
+            <span class="txt-blue">-¥{{ formatMoney(da.amount) }}</span>
+          </div>
         </div>
         <div class="pop-row">
           <span>奖金</span>
@@ -1200,7 +1302,7 @@ onBeforeUnmount(() => {
           <span>合计估算工资</span>
           <b>¥{{ formatMoney(salaryDialogEmp.salary.final_salary) }}</b>
         </div>
-        <div class="pop-note">修改计薪方式（纯计件免打卡不计旷工）、底薪、个人社保将自动双向同步至「员工管理 → 工厂薪资档案」。</div>
+        <div class="pop-note">修改计薪方式（纯计件免打卡不计旷工）、底薪、个人社保将自动双向同步至「薪资档案」。</div>
         <div v-if="canWrite" class="pop-edit-grid">
           <label>
             <span>计薪：</span>
@@ -1905,6 +2007,21 @@ onBeforeUnmount(() => {
 .ev-table th { position: sticky; top: 0; background: var(--erp-color-surface-subtle, #f8fafc); font-weight: 600; z-index: 1; }
 .ev-thumbs { display: flex; flex-wrap: wrap; gap: 4px; }
 .ev-thumb { width: 34px; height: 34px; border-radius: 4px; cursor: zoom-in; border: 1px solid var(--erp-color-border-subtle); }
+.pop-sub-list {
+  margin: -2px 0 4px 10px;
+  padding-left: 8px;
+  border-left: 2px solid var(--erp-color-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pop-sub-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--erp-color-text-secondary);
+}
 
 @media (max-width: 1440px) {
   .wb-title-left { gap: 10px; }

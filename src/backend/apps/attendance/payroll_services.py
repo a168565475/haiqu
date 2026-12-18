@@ -196,10 +196,15 @@ def _get_tax_scheme(corp_id):
     return {**default_tax_scheme(), **(configured or {})}
 
 
-def apply_daily_advances(item, total):
-    """税后扣款包含手填部分，重算时只替换原先汇入的预支。"""
-    previous = Decimal(str((item.attendance_deduction_detail or {}).get("daily_advance_total") or 0))
-    item.post_tax_deduction = max(Decimal("0.00"), item.post_tax_deduction + total - previous)
+def apply_daily_deductions(item, fine, advance):
+    """草稿中的罚款和税后扣款均含手填金额，只替换上次汇入的日登记部分。"""
+    previous = item.attendance_deduction_detail or {}
+    item.fine_amount = max(
+        Decimal("0.00"), item.fine_amount + fine - Decimal(str(previous.get("daily_fine_total") or 0))
+    )
+    item.post_tax_deduction = max(
+        Decimal("0.00"), item.post_tax_deduction + advance - Decimal(str(previous.get("daily_advance_total") or 0))
+    )
 
 
 def _paid_totals_by_user(batch, user_ids):
@@ -392,8 +397,10 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
             existing.department_name = emp["department_name"] or ""
             if profile:
                 existing.pay_type = profile.pay_type
-                if existing.base_salary == Decimal("0.00") and profile.base_salary > 0:
-                    existing.base_salary = profile.base_salary
+                # 月中办理离职后，已有草稿也要按当月有效工作日重算，不能回填整月底薪。
+                old_detail = existing.attendance_deduction_detail or {}
+                if sal.get("prorated_for_leave") or old_detail.get("prorated_for_leave") or not existing.base_salary:
+                    existing.base_salary = Decimal(str(sal["base_salary"]))
                 if existing.social_security_amount == Decimal("0.00") and profile.social_security_personal > 0:
                     existing.social_security_amount = profile.social_security_personal
                 existing.employee = profile.employee
@@ -406,10 +413,7 @@ def generate_payroll_for_month(request, *, month, pay_date=None):
             existing.missing_count = emp["missing_count"]
             existing.absent_days = absent_days
             existing.leave_days = leave_days
-            prev_daily_fine = Decimal(str((existing.attendance_deduction_detail or {}).get("daily_fine_total") or 0))
-            if daily_fine_total > 0 or prev_daily_fine > 0:
-                existing.fine_amount = daily_fine_total
-            apply_daily_advances(existing, daily_advance_total)
+            apply_daily_deductions(existing, daily_fine_total, daily_advance_total)
             existing.attendance_deduction_detail = deduction_detail
             if not existing.manual_full_bonus:
                 existing.full_attendance_bonus = Decimal(str(sal["full_attendance_bonus"]))
@@ -511,6 +515,10 @@ def update_payroll_batch_status(request, *, month, status, pay_date=None, remark
 
     now = timezone.now()
     date_changed = pay_date is not None and batch.pay_date != pay_date
+    if date_changed and batch.status != PayrollBatch.Status.DRAFT and not (
+        batch.status == PayrollBatch.Status.CONFIRMED and status == PayrollBatch.Status.PAID
+    ):
+        raise Conflict("工资表已锁定或已发放，不能修改发薪日。")
     if date_changed:
         batch.pay_date = pay_date
     if date_changed or (batch.status != status and status in (PayrollBatch.Status.CONFIRMED, PayrollBatch.Status.PAID)):

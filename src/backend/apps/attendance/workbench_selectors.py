@@ -54,6 +54,27 @@ EXCEPTION_LABELS = {
 }
 
 
+def get_month_submission(corp_id, month):
+    row = (
+        AttendanceMonth.objects.select_related("submitted_by_employee")
+        .filter(corp_id=corp_id, month=month)
+        .first()
+    )
+    if row is None or row.submitted_at is None:
+        return {
+            "submitted": False,
+            "submitted_at": None,
+            "submitted_by_name": "",
+            "remark": "",
+        }
+    return {
+        "submitted": True,
+        "submitted_at": row.submitted_at.isoformat(),
+        "submitted_by_name": row.submitted_by_employee.display_name if row.submitted_by_employee else "",
+        "remark": row.submission_remark or "",
+    }
+
+
 def get_workbench_config(corp_id):
     cfg = AttendanceWorkbenchConfig.objects.filter(corp_id=corp_id).first()
     origin = (get_config().erp_origin or "https://erp.cnhitree.com").rstrip("/")
@@ -394,6 +415,21 @@ def _current_assignments(employee_ids):
     ).filter(Q(effective_to__isnull=True) | Q(effective_to__gt=now))
 
 
+def directory_nodes(row, units):
+    # 兼岗人员在同一上级只算一次。公司节点单列直属，不能汇总到公司。
+    nodes = set()
+    for unit_id in row["department_ids"]:
+        unit = units.get(unit_id)
+        while unit and unit["id"] not in nodes:
+            nodes.add(unit["id"])
+            if unit["unit_code"] == "DEPT_PRODUCTION":
+                nodes.add("workshop:" + row["workshop_name"])
+            unit = units.get(unit["parent_id"])
+            if unit and unit["unit_code"] == "HAIQU":
+                break
+    return nodes or {"none"}
+
+
 def build_directory_matrix(*, directory="all", **query):
     """仅月表和导出按当前 ERP 归属分组，原考勤部门仍用于历史显示、排班和计薪。"""
     matrix = build_matrix(**query)
@@ -415,18 +451,7 @@ def build_directory_matrix(*, directory="all", **query):
     for row in rows:
         row["department_ids"] = by_employee[row["employee_id"]]
         row["workshop_name"] = workshops.get(row["employee_id"], "")
-        # 兼岗人员在同一上级只算一次。公司节点单列直属，不能汇总到公司。
-        nodes = set()
-        for unit_id in row["department_ids"]:
-            unit = units.get(unit_id)
-            while unit and unit["id"] not in nodes:
-                nodes.add(unit["id"])
-                if unit["unit_code"] == "DEPT_PRODUCTION":
-                    nodes.add("workshop:" + row["workshop_name"])
-                unit = units.get(unit["parent_id"])
-                if unit and unit["unit_code"] == "HAIQU":
-                    break
-        for key in nodes or {"none"}:
+        for key in directory_nodes(row, units):
             groups[key].append(row)
 
     matrix["department_tree"] = tree
@@ -434,6 +459,9 @@ def build_directory_matrix(*, directory="all", **query):
     if directory != "all":
         matrix["employees"] = groups.get(directory, [])
         matrix["summary"] = _matrix_summary(matrix["employees"])
+    matrix["employees"].sort(key=lambda r: (
+        not r["department_name"], r["department_name"], r["workshop_name"], r["name"], r["user_id"],
+    ))
     return matrix
 
 
@@ -883,12 +911,31 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
         effective_work_dates = (
             {d for d in emp_work_dates if d <= cutoff_iso} if cutoff_iso else emp_work_dates
         )
+        # 月中离职的计时员工（未在当月手工调薪时）：按在职应出勤天数比例折算当月基础工资，且离职当月不享全勤奖
+        prorated_for_leave = False
+        full_month_base_sal = Decimal(str(base_sal or 0))
+        effective_base_sal = full_month_base_sal
+        effective_full_bon = full_bon
+        if (
+            cutoff_iso
+            and not is_pure_piece
+            and adj is None
+            and full_month_base_sal > 0
+            and len(emp_work_dates) > 0
+            and len(effective_work_dates) < len(emp_work_dates)
+        ):
+            effective_base_sal = (
+                full_month_base_sal * Decimal(len(effective_work_dates)) / Decimal(len(emp_work_dates))
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            effective_full_bon = Decimal("0.00")
+            prorated_for_leave = True
+
         salary_info = _calc_salary(
             rule=rule,
             work_dates=effective_work_dates,
             cells_by_date=cells,
-            base_salary=base_sal,
-            full_attendance_bonus=full_bon,
+            base_salary=effective_base_sal,
+            full_attendance_bonus=effective_full_bon,
             bonus=bon,
             late_count=late_count,
             early_count=early_count,
@@ -899,6 +946,16 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
             now_hour=now.hour,
         )
         salary_info["salary_configured"] = salary_configured
+        salary_info["prorated_for_leave"] = prorated_for_leave
+        if prorated_for_leave:
+            salary_info["full_month_base_salary"] = float(full_month_base_sal)
+            salary_info["full_month_workdays"] = len(emp_work_dates)
+            salary_info["active_workdays"] = len(effective_work_dates)
+            if isinstance(salary_info.get("deduction_detail"), dict):
+                salary_info["deduction_detail"]["prorated_for_leave"] = True
+                salary_info["deduction_detail"]["full_month_base_salary"] = float(full_month_base_sal)
+                salary_info["deduction_detail"]["full_month_workdays"] = len(emp_work_dates)
+                salary_info["deduction_detail"]["active_workdays"] = len(effective_work_dates)
         if is_pure_piece:
             salary_info["absent_days"] = 0
             salary_info["half_deduct_days"] = 0
@@ -918,7 +975,10 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
             salary_info["deduct_amount"] = 0.0
             salary_info["final_salary"] = 0.0
         else:
-            salary_info["final_salary"] = round(max(0.0, salary_info["final_salary"] - float(daily_fine_total)), 2)
+            salary_info["final_salary"] = round(
+                max(0.0, salary_info["final_salary"] - float(daily_fine_total) - float(daily_advance_total)),
+                2,
+            )
         salary_info["daily_fine_total"] = float(daily_fine_total)
         salary_info["daily_fines"] = daily_fines
         salary_info["daily_advance_total"] = float(daily_advance_total)
@@ -960,7 +1020,7 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
             "salary": salary_info,
         })
 
-    employees.sort(key=lambda item: (item["department_name"], item["name"], item["user_id"]))
+    employees.sort(key=lambda item: (not item["department_name"], item["department_name"], item["name"], item["user_id"]))
 
     available_months = list(
         AttendanceMonth.objects.filter(corp_id=corp_id, active_run__isnull=False)
@@ -975,6 +1035,7 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
         "rest_dates": sorted(rest_dates),
         "has_data": bool(run) or bool(overrides_by_user_date),
         "last_synced_at": run.finished_at.isoformat() if (run and run.finished_at) else None,
+        "submission": get_month_submission(corp_id, month),
         "available_months": available_months,
         "departments": sorted(all_departments),
         "summary": _matrix_summary(employees),

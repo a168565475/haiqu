@@ -14,6 +14,15 @@ class AttendanceMonth(TimeStampedModel):
                                    related_name="visible_months")
     current_run = models.ForeignKey("AttendanceSyncRun", null=True, blank=True, on_delete=models.PROTECT,
                                     related_name="advancing_months")
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    submitted_by_employee = models.ForeignKey(
+        "organizations.Employee",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="attendance_months_submitted",
+    )
+    submission_remark = models.CharField(max_length=500, blank=True)
 
     class Meta:
         db_table = "attendance_month"

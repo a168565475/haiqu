@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios'
 import { apiClient } from './request'
-import type { AttendanceMatrixQuery, AttendanceRules, DeductionRule, EmployeePayrollProfileListResponse, PayrollItemRow, PayrollMonthResponse, QuickSyncResult, RuleScheduleItem, RuleScheduleListResponse, ScheduleDay, SocialSecurityConfigResponse, SocialSecurityScheme, TaxScheme, WorkbenchConfig, WorkbenchDayAttachment, WorkbenchMatrixData } from '@/types/attendance'
+import type { AttendanceMatrixQuery, AttendanceMonthSubmission, AttendanceRules, DeductionRule, EmployeePayrollProfileListResponse, PayrollItemRow, PayrollMonthResponse, QuickSyncResult, RuleScheduleItem, RuleScheduleListResponse, ScheduleDay, SocialSecurityConfigResponse, SocialSecurityScheme, TaxScheme, WorkbenchConfig, WorkbenchDayAttachment, WorkbenchMatrixData } from '@/types/attendance'
 
 const root = '/api/v1/attendance/'
 const options = (signal?: AbortSignal) => ({ timeout: 20000, signal })
@@ -70,6 +70,20 @@ export async function saveAttendanceSalaryAdjustment(payload: {
 
 export async function quickSyncAttendance(payload: { month: string; sync_employees: boolean }): Promise<QuickSyncResult> {
   return (await apiClient.post<{ data: QuickSyncResult }>(root + 'quick-sync/', payload, { timeout: 120000 })).data.data
+}
+
+export async function submitAttendanceMonth(payload: {
+  month: string
+  action: 'SUBMIT' | 'RECALL'
+  remark?: string
+}): Promise<{ submission: AttendanceMonthSubmission; wecom_notified: string[] }> {
+  return (
+    await apiClient.post<{ data: { submission: AttendanceMonthSubmission; wecom_notified: string[] } }>(
+      root + 'matrix/submit/',
+      payload,
+      { timeout: 30000 },
+    )
+  ).data.data
 }
 
 export async function saveAttendanceWorkbenchConfig(
@@ -177,6 +191,7 @@ export async function updatePayrollBatchStatus(payload: {
 }
 
 export async function exportPayrollExcelBlob(params: {
+  directory?: string
   month: string
   department?: string
   search?: string
@@ -225,6 +240,7 @@ export async function deleteRuleSchedule(id: string): Promise<void> {
 }
 
 export interface EmploymentRosterRow {
+  workshop_name?: string
   employee_id: string
   employee_code: string
   display_name: string

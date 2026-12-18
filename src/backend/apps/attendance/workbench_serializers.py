@@ -11,17 +11,11 @@ MONTH_RE = re.compile(r"^20\d{2}-(0[1-9]|1[0-2])$")
 HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
-class MatrixQuerySerializer(serializers.Serializer):
-    month = serializers.RegexField(MONTH_RE)
-    department = serializers.CharField(required=False, allow_blank=True, default="", max_length=250)
+class DirectoryQuerySerializer(serializers.Serializer):
     directory = serializers.CharField(
         required=False, default="all", max_length=110,
         help_text="ERP 目录节点。all 为全部，none 为未分配部门，部门用 UUID，车间用 workshop:车间名，未分配车间用 workshop:。",
     )
-    search = serializers.CharField(required=False, allow_blank=True, default="", max_length=150)
-    only_abnormal = serializers.BooleanField(required=False, default=False)
-    include_empty = serializers.BooleanField(required=False, default=False)
-    factory_only = serializers.BooleanField(required=False, default=True)
 
     def validate_directory(self, value):
         if value in ("all", "none", "workshop:"):
@@ -31,6 +25,15 @@ class MatrixQuerySerializer(serializers.Serializer):
                 raise serializers.ValidationError("请选择有效的车间。")
             return value
         return str(serializers.UUIDField().to_internal_value(value))
+
+
+class MatrixQuerySerializer(DirectoryQuerySerializer):
+    month = serializers.RegexField(MONTH_RE)
+    department = serializers.CharField(required=False, allow_blank=True, default="", max_length=250)
+    search = serializers.CharField(required=False, allow_blank=True, default="", max_length=150)
+    only_abnormal = serializers.BooleanField(required=False, default=False)
+    include_empty = serializers.BooleanField(required=False, default=False)
+    factory_only = serializers.BooleanField(required=False, default=True)
 
 
 class DayOverrideSaveSerializer(serializers.Serializer):
@@ -105,6 +108,12 @@ class SalaryAdjustmentSaveSerializer(serializers.Serializer):
 class QuickSyncSerializer(serializers.Serializer):
     month = serializers.RegexField(MONTH_RE)
     sync_employees = serializers.BooleanField(required=False, default=False)
+
+
+class AttendanceMonthSubmitSerializer(serializers.Serializer):
+    month = serializers.RegexField(MONTH_RE)
+    action = serializers.ChoiceField(choices=["SUBMIT", "RECALL"], default="SUBMIT")
+    remark = serializers.CharField(required=False, allow_blank=True, default="", max_length=500)
 
 
 class WorkbenchConfigSaveSerializer(serializers.Serializer):

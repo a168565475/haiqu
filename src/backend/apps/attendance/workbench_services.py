@@ -40,12 +40,12 @@ from .models import (
     PayrollBatch,
     PayrollItem,
 )
-from .payroll_services import apply_daily_advances, recalculate_item_tax_and_net
+from .payroll_services import apply_daily_deductions, recalculate_item_tax_and_net
 from .services import (
     _fetch, _lock_run, _same_configuration, _store_result, configuration_version, require_access, valid_configuration,
 )
 from .source import BEIJING
-from .workbench_selectors import build_matrix, get_workbench_config
+from .workbench_selectors import build_matrix, get_month_submission, get_workbench_config
 
 
 def can_sync_employees(request, workbench_config):
@@ -318,9 +318,7 @@ def _sync_draft_payroll_daily_adjustments(corp_id, uid, work_date):
     total_advance = agg["total_advance"] or Decimal("0.00")
 
     detail = dict(item.attendance_deduction_detail or {})
-    if total_fine or detail.get("daily_fine_total"):
-        item.fine_amount = total_fine
-    apply_daily_advances(item, total_advance)
+    apply_daily_deductions(item, total_fine, total_advance)
     daily_fines = []
     daily_advances = []
     for ov in AttendanceDayOverride.objects.filter(
@@ -688,6 +686,66 @@ def build_nightly_report_text(month=None, target_date=None):
     if origin:
         lines.append(f"👉 查看月表：{origin}/attendance/workbench")
     return "\n".join(lines)
+
+
+@sensitive_variables()
+@transaction.atomic
+def submit_attendance_month(request, *, month, action="SUBMIT", remark=""):
+    """只允许提交已有的历史月表。事务成功后单独提醒财务，重复提交不重复通知。"""
+    actor = require_access(request, sync=True, fresh=True)
+    config = get_config()
+    corp_id = config.corp_id
+    if month >= timezone.now().astimezone(BEIJING).strftime("%Y-%m"):
+        raise Conflict("当月考勤尚未结束，需等次月后再提交给财务。")
+    batch = PayrollBatch.objects.select_for_update().filter(corp_id=corp_id, month=month).first()
+    if batch is not None and batch.status != PayrollBatch.Status.DRAFT:
+        raise Conflict("当前月份工资表已锁定或已发放，不能修改考勤提交状态。")
+    period = AttendanceMonth.objects.select_for_update().filter(corp_id=corp_id, month=month).first()
+    if period is None or not period.active_run_id:
+        raise Conflict("尚无已同步的考勤月表，不能提交。")
+    submit = action == "SUBMIT"
+    if submit == bool(period.submitted_at):
+        raise Conflict("提交状态已变化，请刷新考勤月表。")
+    period.submitted_at = timezone.now() if submit else None
+    period.submitted_by_employee = actor if submit else None
+    period.submission_remark = remark.strip() if submit else ""
+    period.save(update_fields=["submitted_at", "submitted_by_employee", "submission_remark", "updated_at"])
+    write_audit_log(
+        object_type="ATTENDANCE_MONTH_SUBMISSION", object_id=period.pk, action=action,
+        actor_employee=actor, request=request, after_data={"month": month, "remark": period.submission_remark},
+    )
+    notified = []
+    if submit:
+        transaction.on_commit(lambda: _notify_month_submitted(config, period, actor, notified))
+    return {"submission": get_month_submission(corp_id, month), "wecom_notified": notified}
+
+
+@sensitive_variables()
+def _notify_month_submitted(config, period, actor, notified):
+    if not valid_configuration(config):
+        return
+    # 不按角色广播，同名或无绑定时不猜收件人。
+    recipients = list(WeComBinding.objects.filter(
+        corp_id=config.corp_id, employee__display_name="邵晓丽", employee__status="ACTIVE",
+        employee__archived_at__isnull=True,
+    ).exclude(user_id="").values_list("user_id", flat=True)[:2])
+    if len(recipients) != 1:
+        return
+    lines = [
+        f"{period.month} 考勤月表已由{actor.display_name}核对并提交给财务。",
+        "请前往 ERP「行政 → 工资管理」核算该月工资。",
+    ]
+    if period.submission_remark:
+        lines.append(f"行政说明：{period.submission_remark}")
+    origin = (config.erp_origin or "").rstrip("/")
+    if origin:
+        lines.append(f"{origin}/payroll?month={period.month}")
+    try:
+        WeComClient(config).send_text(recipients[0], "\n".join(lines))
+    except WeComError:
+        # 提交已生效，接口返回空的已通知名单，页面明确提示人工确认。
+        return
+    notified.append("邵晓丽")
 
 
 @sensitive_variables()

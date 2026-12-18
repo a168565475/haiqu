@@ -338,6 +338,13 @@ export interface WorkbenchSummary {
   total_salary?: number
 }
 
+export interface AttendanceMonthSubmission {
+  submitted: boolean
+  submitted_at: string | null
+  submitted_by_name: string
+  remark: string
+}
+
 export interface WorkbenchMatrixData {
   month: string
   days_in_month: number
@@ -345,6 +352,7 @@ export interface WorkbenchMatrixData {
   rest_dates: string[]
   has_data: boolean
   last_synced_at: string | null
+  submission?: AttendanceMonthSubmission
   available_months: string[]
   departments: string[]
   department_tree: EmployeePayrollProfileListResponse['department_tree']
@@ -482,6 +490,8 @@ export interface PayrollItemRow {
   user_id: string
   employee_name: string
   department_name: string
+  department_ids?: string[]
+  workshop_name?: string
   pay_type: PayType
   required_days: number
   attendance_days: number
@@ -526,9 +536,11 @@ export interface PayrollBatchInfo {
 export interface PayrollMonthResponse {
   month: string
   exists: boolean
+  attendance_submission?: AttendanceMonthSubmission
   batch: PayrollBatchInfo
   rule: DeductionRule
   departments: string[]
+  department_tree?: EmployeePayrollProfileListResponse['department_tree']
   summary: {
     employee_count: number
     base_salary_total: number

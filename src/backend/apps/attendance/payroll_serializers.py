@@ -5,6 +5,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from .models import EmployeePayrollProfile, PayrollBatch
+from .workbench_serializers import DirectoryQuerySerializer
 
 MONTH_RE = re.compile(r"^20\d{2}-(0[1-9]|1[0-2])$")
 
@@ -86,7 +87,7 @@ class EmployeePayrollProfileBulkSaveSerializer(serializers.Serializer):
     items = EmployeePayrollProfileItemSerializer(many=True, min_length=1, max_length=500)
 
 
-class PayrollMonthQuerySerializer(serializers.Serializer):
+class PayrollMonthQuerySerializer(DirectoryQuerySerializer):
     month = serializers.RegexField(MONTH_RE)
     department = serializers.CharField(required=False, allow_blank=True, default="", max_length=250)
     search = serializers.CharField(required=False, allow_blank=True, default="", max_length=150)

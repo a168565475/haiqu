@@ -279,8 +279,8 @@ function locateEmployeeFromRoute() {
   if (typeof employeeId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(employeeId)) {
     ElMessage.warning('员工定位参数无效，请从员工管理重新进入。'); return
   }
-  const index = employees.value.findIndex(employee => employee.id === employeeId.toLowerCase())
-  const employee = employees.value[index]
+  const index = filteredEmployees.value.findIndex(employee => employee.id === employeeId.toLowerCase())
+  const employee = filteredEmployees.value[index]
   if (!employee) { ElMessage.warning('未找到该员工，可能已归档或记录已变化，请核对员工与账号列表。'); return }
   employeePage.value = Math.floor(index / employeePageSize.value) + 1
   if (employee.status !== 'ACTIVE') { ElMessage.warning('该员工当前非在职状态，不能分配角色。'); return }

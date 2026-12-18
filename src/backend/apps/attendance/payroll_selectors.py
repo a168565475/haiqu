@@ -157,6 +157,16 @@ def list_employee_payroll_profiles(*, scope="factory", search="", department="")
             "has_profile": profile is not None,
         })
 
+    rows.sort(
+        key=lambda r: (
+            not r["department_name"],
+            r["department_name"],
+            r["workshop_name"] or "",
+            r["display_name"],
+            r["employee_code"],
+        )
+    )
+
     return {
         "department_tree": employee_department_tree(assigned_ids),
         "counts": {
@@ -210,15 +220,18 @@ def serialize_payroll_item(item: PayrollItem):
     }
 
 
-def get_payroll_month(month, *, department="", search=""):
+def get_payroll_month(month, *, department="", search="", directory="all"):
     corp_id = get_config().corp_id
     rule = get_deduction_rule(corp_id)
+    from .workbench_selectors import directory_nodes, get_month_submission
+    attendance_submission = get_month_submission(corp_id, month)
     batch = PayrollBatch.objects.filter(corp_id=corp_id, month=month).first()
 
     if batch is None:
         return {
             "month": month,
             "exists": False,
+            "attendance_submission": attendance_submission,
             "batch": {
                 "id": None,
                 "month": month,
@@ -230,6 +243,7 @@ def get_payroll_month(month, *, department="", search=""):
             },
             "rule": serialize_deduction_rule(rule),
             "departments": [],
+            "department_tree": [],
             "summary": {
                 "employee_count": 0,
                 "base_salary_total": 0.0,
@@ -247,16 +261,53 @@ def get_payroll_month(month, *, department="", search=""):
             "items": [],
         }
 
-    qs = batch.items.all()
-    all_depts = sorted({d for d in qs.values_list("department_name", flat=True) if d})
-    if department:
-        qs = qs.filter(department_name__icontains=department)
+    qs = list(batch.items.all())
+    all_depts = sorted({item.department_name for item in qs if item.department_name})
+    emp_ids = [item.employee_id for item in qs if item.employee_id]
+    now = timezone.now()
+    workshops = {
+        str(pk): name or ""
+        for pk, name in Employee.objects.filter(pk__in=emp_ids).values_list("pk", "workshop__name")
+    }
+    dept_ids_by_emp = {}
+    assigned_ids = set()
+    for emp_id, unit_id in EmployeeOrganizationAssignment.objects.filter(
+        employee_id__in=emp_ids,
+        effective_from__lte=now,
+        organization_unit__status="ACTIVE",
+        organization_unit__archived_at__isnull=True,
+    ).filter(Q(effective_to__isnull=True) | Q(effective_to__gt=now)).values_list("employee_id", "organization_unit_id"):
+        dept_ids_by_emp.setdefault(str(emp_id), []).append(str(unit_id))
+        assigned_ids.add(unit_id)
+
+    tree = employee_department_tree(assigned_ids)
+    units = {unit["id"]: unit for unit in tree}
     search_cf = (search or "").strip().casefold()
+    dept_cf = (department or "").strip().casefold()
     items = []
     for item in qs:
-        if search_cf and search_cf not in f"{item.employee_name} {item.department_name} {item.user_id}".casefold():
+        if dept_cf and dept_cf not in (item.department_name or "").casefold():
             continue
-        items.append(serialize_payroll_item(item))
+        emp_key = str(item.employee_id) if item.employee_id else ""
+        ws_name = workshops.get(emp_key, "")
+        if search_cf and search_cf not in f"{item.employee_name} {item.department_name} {ws_name} {item.user_id}".casefold():
+            continue
+        row = serialize_payroll_item(item)
+        row["department_ids"] = dept_ids_by_emp.get(emp_key, [])
+        row["workshop_name"] = ws_name
+        if directory != "all" and directory not in directory_nodes(row, units):
+            continue
+        items.append(row)
+
+    items.sort(
+        key=lambda r: (
+            not r["department_name"],
+            r["department_name"],
+            r["workshop_name"] or "",
+            r["employee_name"],
+            r["user_id"],
+        )
+    )
 
     gross_total = round(sum(i["gross_salary"] for i in items), 2)
     company_ss_total = round(sum(i["social_security_company"] for i in items), 2)
@@ -280,6 +331,7 @@ def get_payroll_month(month, *, department="", search=""):
     return {
         "month": month,
         "exists": True,
+        "attendance_submission": attendance_submission,
         "batch": {
             "id": str(batch.pk),
             "month": batch.month,
@@ -291,6 +343,7 @@ def get_payroll_month(month, *, department="", search=""):
         },
         "rule": serialize_deduction_rule(rule),
         "departments": all_depts,
+        "department_tree": tree,
         "summary": summary,
         "items": items,
     }

@@ -8,27 +8,35 @@ import {
   ElInputNumber,
   ElMessage,
   ElMessageBox,
-  ElOption,
   ElPopover,
-  ElSelect,
   ElTag,
 } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import { vGlassSpotlight } from '@/directives/glassSpotlight'
+import EmployeeDirectoryLayout from '@/views/employees/EmployeeDirectoryLayout.vue'
+import { useEmployeeDepartments } from '@/views/employees/useEmployeeDepartments'
 import * as api from '@/api/attendance'
 import type { PayType, PayrollItemRow, PayrollMonthResponse } from '@/types/attendance'
-import { currentMonth, validMonth } from './attendancePresentation'
+import { currentMonth, shanghaiDateTime, validMonth } from './attendancePresentation'
 
 const route = useRoute()
 const auth = useAuthStore()
 const canView = computed(() => auth.hasPermission('attendance.view_payroll'))
 const canManage = computed(() => auth.hasPermission('attendance.manage_payroll'))
 
+function previousMonth(): string {
+  const [y, m] = currentMonth().split('-').map(Number)
+  if (!y || !m) return currentMonth()
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
+}
+
 const initialMonth = typeof route.query.month === 'string' && validMonth(route.query.month)
   ? route.query.month
-  : currentMonth()
+  : previousMonth()
 
 const month = ref(initialMonth)
-const department = ref('')
+const isPastMonth = computed(() => month.value < currentMonth())
+const department = ref('all')
 const keyword = ref('')
 const appliedSearch = ref('')
 
@@ -42,6 +50,38 @@ const statusBusy = ref(false)
 const payDate = ref('')
 const payDateChanged = computed(() => Boolean(data.value?.exists && payDate.value !== data.value.batch.pay_date))
 const isLocked = computed(() => data.value?.batch.status !== 'DRAFT')
+
+const allItems = computed(() => data.value?.items ?? [])
+const matchingItems = computed(() => {
+  const kw = appliedSearch.value.trim().toLowerCase()
+  if (!kw) return allItems.value
+  return allItems.value.filter(i =>
+    `${i.employee_name} ${i.department_name} ${i.workshop_name || ''}`.toLowerCase().includes(kw),
+  )
+})
+const { options: departmentOptions, activeLabel, visibleRows: visibleItems } = useEmployeeDepartments(
+  () => data.value?.department_tree ?? [],
+  () => matchingItems.value,
+  department,
+  () => allItems.value,
+)
+watch(departmentOptions, options => {
+  if (!options.some(option => option.id === department.value)) department.value = 'all'
+})
+
+const displaySummary = computed(() => {
+  const items = visibleItems.value
+  const grossTotal = Math.round(items.reduce((s, i) => s + (i.gross_salary ?? calcLocalGross(i)), 0) * 100) / 100
+  const companySsTotal = Math.round(items.reduce((s, i) => s + (i.social_security_company || 0), 0) * 100) / 100
+  return {
+    employee_count: items.length,
+    gross_salary_total: grossTotal,
+    social_security_total: Math.round(items.reduce((s, i) => s + (i.social_security_amount || 0), 0) * 100) / 100,
+    income_tax_total: Math.round(items.reduce((s, i) => s + (i.income_tax_amount || 0), 0) * 100) / 100,
+    company_total_cost: Math.round((grossTotal + companySsTotal) * 100) / 100,
+    net_salary_total: Math.round(items.reduce((s, i) => s + calcLocalNet(i), 0) * 100) / 100,
+  }
+})
 
 const STATUS_MAP: Record<string, { label: string; type: 'info' | 'warning' | 'success' }> = {
   DRAFT: { label: '草稿核算', type: 'warning' },
@@ -82,28 +122,26 @@ function calcLocalNet(item: PayrollItemRow) {
 
 async function loadPayroll() {
   if (!canView.value || !validMonth(month.value)) return
+  const requestedMonth = month.value
   loading.value = true
   try {
-    data.value = await api.getPayrollMonth({
-      month: month.value,
-      ...(department.value ? { department: department.value } : {}),
-      ...(appliedSearch.value ? { search: appliedSearch.value } : {}),
-    })
-    payDate.value = data.value.batch.pay_date
+    const result = await api.getPayrollMonth({ month: requestedMonth })
+    if (requestedMonth !== month.value) return
+    data.value = result
+    payDate.value = result.batch.pay_date
   } catch (error) {
     ElMessage.error(api.workbenchError(error))
   } finally {
-    loading.value = false
+    if (requestedMonth === month.value) loading.value = false
   }
 }
 
 function applySearch() {
   appliedSearch.value = keyword.value.trim()
-  void loadPayroll()
 }
 
 async function generateOrRefresh() {
-  if (!canManage.value || generating.value) return
+  if (!canManage.value || generating.value || loading.value || isLocked.value || !payDate.value) return
   generating.value = true
   try {
     const res = await api.generatePayrollMonth({ month: month.value, pay_date: payDate.value })
@@ -135,26 +173,6 @@ async function saveRow(item: PayrollItemRow, extra: { reset_income_tax?: boolean
       ...extra,
     })
     Object.assign(item, updated)
-    // 重新汇总顶部卡片
-    if (data.value) {
-      const items = data.value.items
-      const grossTotal = Math.round(items.reduce((s, i) => s + (i.gross_salary ?? calcLocalGross(i)), 0) * 100) / 100
-      const companySsTotal = Math.round(items.reduce((s, i) => s + (i.social_security_company || 0), 0) * 100) / 100
-      data.value.summary = {
-        employee_count: items.length,
-        base_salary_total: Math.round(items.reduce((s, i) => s + i.base_salary, 0) * 100) / 100,
-        piece_work_total: Math.round(items.reduce((s, i) => s + i.piece_work_amount, 0) * 100) / 100,
-        extra_total: Math.round(items.reduce((s, i) => s + i.bonus_amount + i.overtime_amount + i.full_attendance_bonus, 0) * 100) / 100,
-        deduction_total: Math.round(items.reduce((s, i) => s + i.attendance_deduction + i.fine_amount, 0) * 100) / 100,
-        gross_salary_total: grossTotal,
-        social_security_total: Math.round(items.reduce((s, i) => s + i.social_security_amount, 0) * 100) / 100,
-        income_tax_total: Math.round(items.reduce((s, i) => s + (i.income_tax_amount || 0), 0) * 100) / 100,
-        post_tax_deduction_total: Math.round(items.reduce((s, i) => s + (i.post_tax_deduction || 0), 0) * 100) / 100,
-        company_social_security_total: companySsTotal,
-        company_total_cost: Math.round((grossTotal + companySsTotal) * 100) / 100,
-        net_salary_total: Math.round(items.reduce((s, i) => s + i.net_salary, 0) * 100) / 100,
-      }
-    }
   } catch (error) {
     ElMessage.error(api.workbenchError(error))
   } finally {
@@ -185,12 +203,12 @@ async function changeStatus(target: 'DRAFT' | 'CONFIRMED' | 'PAID') {
 }
 
 async function exportExcel() {
-  if (exporting.value) return
+  if (exporting.value || payDateChanged.value || !visibleItems.value.length) return
   exporting.value = true
   try {
     const blob = await api.exportPayrollExcelBlob({
+      directory: department.value,
       month: month.value,
-      ...(department.value ? { department: department.value } : {}),
       ...(appliedSearch.value ? { search: appliedSearch.value } : {}),
     })
     const url = URL.createObjectURL(blob)
@@ -208,19 +226,35 @@ async function exportExcel() {
   }
 }
 
-watch([month, department], () => {
+watch(month, () => {
+  data.value = null
+  payDate.value = ''
   void loadPayroll()
 }, { immediate: true })
 </script>
 
 <template>
   <div class="pr-page erp-glass-list">
-    <section class="pr-header erp-list-filter">
+    <section v-glass-spotlight class="pr-header erp-list-filter">
       <header class="pr-title-row">
         <div class="pr-title-left">
           <h1>工资管理</h1>
           <ElTag v-if="data" :type="STATUS_MAP[data.batch.status]?.type || 'info'" size="small">
             {{ STATUS_MAP[data.batch.status]?.label || data.batch.status }}
+          </ElTag>
+          <ElTag
+            v-if="isPastMonth && data?.attendance_submission?.submitted"
+            type="success"
+            size="small"
+          >
+            考勤已提交（{{ data.attendance_submission.submitted_by_name }} · {{ shanghaiDateTime(data.attendance_submission.submitted_at) }}）
+          </ElTag>
+          <ElTag
+            v-else-if="isPastMonth && data"
+            type="warning"
+            size="small"
+          >
+            考勤：行政核对中
           </ElTag>
           <span v-if="data" class="pay-date-badge">
             发薪日
@@ -243,37 +277,29 @@ watch([month, department], () => {
 
         <div v-if="canView && data" class="pr-stats">
           <div class="pr-stat">
-            <span>发薪人数</span>
-            <strong>{{ data.summary.employee_count }}<em>人</em></strong>
+            <span>发薪</span>
+            <strong>{{ displaySummary.employee_count }}<em>人</em></strong>
           </div>
           <div class="pr-stat">
-            <span>基础工资</span>
-            <strong>¥{{ formatMoney(data.summary.base_salary_total) }}</strong>
+            <span>应发(税前)</span>
+            <strong>¥{{ formatMoney(displaySummary.gross_salary_total) }}</strong>
           </div>
           <div class="pr-stat">
-            <span>计件工资</span>
-            <strong>¥{{ formatMoney(data.summary.piece_work_total) }}</strong>
+            <span>社保+个税</span>
+            <strong class="txt-red">-¥{{ formatMoney(displaySummary.social_security_total + displaySummary.income_tax_total) }}</strong>
           </div>
           <div class="pr-stat">
-            <span>应发工资(税前)</span>
-            <strong class="txt-blue">¥{{ formatMoney(data.summary.gross_salary_total) }}</strong>
-          </div>
-          <div class="pr-stat">
-            <span>个人社保+个税</span>
-            <strong class="txt-red">-¥{{ formatMoney(data.summary.social_security_total + data.summary.income_tax_total) }}</strong>
-          </div>
-          <div class="pr-stat">
-            <span>实发工资合计</span>
-            <strong class="txt-green">¥{{ formatMoney(data.summary.net_salary_total) }}</strong>
+            <span>实发合计</span>
+            <strong class="txt-warm">¥{{ formatMoney(displaySummary.net_salary_total) }}</strong>
           </div>
           <div class="pr-stat" title="应发工资合计 + 公司承担社保合计">
             <span>公司总成本</span>
-            <strong>¥{{ formatMoney(data.summary.company_total_cost) }}</strong>
+            <strong>¥{{ formatMoney(displaySummary.company_total_cost) }}</strong>
           </div>
         </div>
       </header>
 
-      <div v-if="canView" class="pr-toolbar">
+      <div v-if="canView" class="pr-toolbar erp-list-filters">
         <ElDatePicker
           v-model="month"
           type="month"
@@ -283,14 +309,10 @@ watch([month, department], () => {
           :editable="false"
           class="pr-month"
         />
-        <ElSelect v-model="department" clearable filterable placeholder="全部工厂部门" class="pr-dept">
-          <ElOption label="全部工厂部门" value="" />
-          <ElOption v-for="d in data?.departments ?? []" :key="d" :label="d" :value="d" />
-        </ElSelect>
         <ElInput
           v-model="keyword"
           clearable
-          placeholder="搜索姓名或部门"
+          placeholder="搜索姓名、部门或车间"
           class="pr-search"
           @keyup.enter="applySearch"
           @clear="applySearch"
@@ -332,7 +354,7 @@ watch([month, department], () => {
           >
             退回草稿
           </ElButton>
-          <ElButton :loading="exporting" :disabled="!data?.items.length || payDateChanged" @click="exportExcel">
+          <ElButton :loading="exporting" :disabled="!visibleItems.length || payDateChanged" @click="exportExcel">
             导出工资 Excel
           </ElButton>
         </div>
@@ -343,324 +365,287 @@ watch([month, department], () => {
       当前账号无权查看工厂工资，请联系管理员在角色权限中开通「查看工厂工资」。
     </p>
 
-    <section v-else class="pr-body erp-list-data">
-      <div v-if="loading" class="pr-empty">正在加载 {{ month }} 工厂工资表…</div>
-      <div v-else-if="!data?.exists || !data.items.length" class="pr-empty">
-        <p>{{ month }} 尚未生成工厂工资表。</p>
-        <p class="pr-sub-tip">请先在左侧菜单「薪资档案」设置好工厂员工底薪、社保与个税，再点击上方「从考勤生成工资表」。</p>
-      </div>
-      <div v-else class="pr-scroll">
-        <table class="pr-table">
-          <thead>
-            <tr>
-              <th class="sticky-left" style="min-width: 112px">姓名 / 部门</th>
-              <th style="min-width: 82px">计薪方式</th>
-              <th style="min-width: 118px">考勤汇总</th>
-              <th style="min-width: 112px">基础工资</th>
-              <th style="min-width: 112px">计件工资(手填)</th>
-              <th style="min-width: 102px">奖金</th>
-              <th style="min-width: 102px">加班费</th>
-              <th style="min-width: 102px">全勤奖</th>
-              <th style="min-width: 112px">考勤扣款</th>
-              <th style="min-width: 102px">罚款</th>
-              <th style="min-width: 104px">应发(税前)</th>
-              <th style="min-width: 106px">社保(个人)</th>
-              <th style="min-width: 108px">个人所得税</th>
-              <th style="min-width: 106px">借支/税后扣</th>
-              <th style="min-width: 150px">备注/扣款说明</th>
-              <th class="sticky-right" style="min-width: 116px">实发工资</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in data.items" :key="item.id">
-              <td class="sticky-left">
-                <div class="emp-name">{{ item.employee_name }}</div>
-                <div class="emp-dept" :title="item.department_name">{{ item.department_name || '—' }}</div>
-              </td>
-              <td>
-                <ElTag size="small" :type="item.pay_type === 'PIECE' ? 'warning' : item.pay_type === 'MIXED' ? 'success' : 'info'">
-                  {{ PAY_TYPE_LABELS[item.pay_type] }}
-                </ElTag>
-              </td>
-              <td>
-                <div class="att-days">{{ item.attendance_days }} 天 / {{ item.total_hours }}h</div>
-                <div class="att-tags">
-                  <span v-if="item.absent_days > 0" class="tag-red">旷{{ item.absent_days }}</span>
-                  <span v-if="item.leave_days > 0" class="tag-amber">假{{ item.leave_days }}</span>
-                  <span v-if="item.missing_count > 0" class="tag-red">缺{{ item.missing_count }}</span>
-                  <span v-if="item.late_count > 0" class="tag-amber">迟{{ item.late_count }}</span>
-                  <span v-if="item.early_count > 0" class="tag-amber">早{{ item.early_count }}</span>
-                </div>
-              </td>
-              <td>
-                <ElInputNumber
-                  v-model="item.base_salary"
-                  size="small"
-                  :min="0"
-                  :step="100"
-                  :precision="2"
-                  controls-position="right"
-                  :disabled="!canManage || isLocked"
-                  class="num-input"
-                  @change="saveRow(item)"
-                />
-              </td>
-              <td>
-                <ElInputNumber
-                  v-model="item.piece_work_amount"
-                  size="small"
-                  :min="0"
-                  :step="100"
-                  :precision="2"
-                  controls-position="right"
-                  :disabled="!canManage || isLocked"
-                  class="num-input"
-                  :class="{ 'highlight-piece': item.pay_type !== 'HOURLY' }"
-                  @change="saveRow(item)"
-                />
-              </td>
-              <td>
-                <ElInputNumber
-                  v-model="item.bonus_amount"
-                  size="small"
-                  :step="50"
-                  :precision="2"
-                  controls-position="right"
-                  :disabled="!canManage || isLocked"
-                  class="num-input-sm"
-                  @change="saveRow(item)"
-                />
-              </td>
-              <td>
-                <ElInputNumber
-                  v-model="item.overtime_amount"
-                  size="small"
-                  :min="0"
-                  :step="50"
-                  :precision="2"
-                  controls-position="right"
-                  :disabled="!canManage || isLocked"
-                  class="num-input-sm"
-                  @change="saveRow(item)"
-                />
-              </td>
-              <td>
-                <ElInputNumber
-                  v-model="item.full_attendance_bonus"
-                  size="small"
-                  :min="0"
-                  :step="50"
-                  :precision="2"
-                  controls-position="right"
-                  :disabled="!canManage || isLocked"
-                  class="num-input-sm"
-                  @change="saveRow(item)"
-                />
-              </td>
-              <td>
-                <ElPopover trigger="hover" placement="top" :width="260">
-                  <template #reference>
+    <EmployeeDirectoryLayout v-else v-model="department" :options="departmentOptions">
+      <section class="pr-body erp-list-data">
+        <div v-if="loading" class="pr-empty">正在加载 {{ month }} 工厂工资表…</div>
+        <div v-else-if="!data?.exists || !data.items.length" class="pr-empty">
+          <p>{{ month }} 尚未生成工厂工资表。</p>
+          <p class="pr-sub-tip">请先在左侧菜单「薪资档案」设置好工厂员工底薪、社保与个税，再点击上方「从考勤生成工资表」。</p>
+        </div>
+        <div v-else-if="!visibleItems.length" class="pr-empty">
+          {{ activeLabel || '当前筛选下' }}暂无工资记录。
+        </div>
+        <div v-else class="erp-list-table-frame pr-table-frame">
+          <div class="erp-list-table-scroll">
+            <table class="pr-table erp-list-native-table erp-list-native-table--nowrap erp-table-editor" aria-label="工厂月度工资表">
+              <thead>
+                <tr>
+                  <th class="sticky-left" style="min-width: 146px">姓名</th>
+                  <th style="min-width: 112px">考勤汇总</th>
+                  <th class="center" style="width: 132px; min-width: 132px">基础工资</th>
+                  <th class="center" style="width: 132px; min-width: 132px">计件工资</th>
+                  <th class="center" style="width: 132px; min-width: 132px">奖金</th>
+                  <th class="center" style="width: 132px; min-width: 132px">加班费</th>
+                  <th class="center" style="width: 132px; min-width: 132px">全勤奖</th>
+                  <th class="center" style="width: 132px; min-width: 132px">考勤扣款</th>
+                  <th class="center" style="width: 132px; min-width: 132px">罚款</th>
+                  <th class="num" style="min-width: 102px">应发(税前)</th>
+                  <th class="center" style="width: 132px; min-width: 132px">社保(个人)</th>
+                  <th class="center" style="width: 138px; min-width: 138px">个人所得税</th>
+                  <th class="center" style="width: 132px; min-width: 132px">预支</th>
+                  <th style="min-width: 150px">备注/说明</th>
+                  <th class="sticky-right num" style="min-width: 116px">实发工资</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in visibleItems" :key="item.id">
+                  <td class="sticky-left">
+                    <div class="emp-name-row">
+                      <span class="emp-name">{{ item.employee_name }}</span>
+                      <ElTag size="small" :type="item.pay_type === 'PIECE' ? 'warning' : item.pay_type === 'MIXED' ? 'success' : 'info'">
+                        {{ PAY_TYPE_LABELS[item.pay_type] }}
+                      </ElTag>
+                    </div>
+                    <div class="emp-dept" :title="item.department_name">{{ item.department_name || '—' }}</div>
+                  </td>
+                  <td>
+                    <div class="att-days">{{ item.attendance_days }} 天 / {{ item.total_hours }}h</div>
+                    <div class="att-tags">
+                      <span v-if="item.absent_days > 0" class="tag-red">旷{{ item.absent_days }}</span>
+                      <span v-if="item.leave_days > 0" class="tag-amber">假{{ item.leave_days }}</span>
+                      <span v-if="item.missing_count > 0" class="tag-red">缺{{ item.missing_count }}</span>
+                      <span v-if="item.late_count > 0" class="tag-amber">迟{{ item.late_count }}</span>
+                      <span v-if="item.early_count > 0" class="tag-amber">早{{ item.early_count }}</span>
+                    </div>
+                  </td>
+                  <td class="pr-editor">
                     <ElInputNumber
-                      v-model="item.attendance_deduction"
-                      size="small"
+                      v-model="item.base_salary"
                       :min="0"
-                      :step="10"
+                      :step="100"
                       :precision="2"
-                      controls-position="right"
                       :disabled="!canManage || isLocked"
-                      class="num-input"
                       @change="saveRow(item)"
                     />
-                  </template>
-                  <div class="ded-pop">
-                    <div class="ded-title">考勤扣款明细（按人事规则自动算）</div>
-                    <div>计薪基准：{{ item.attendance_deduction_detail?.basis_days ?? item.required_days }} 天（日薪 ¥{{ formatMoney(item.attendance_deduction_detail?.daily_rate) }}）</div>
-                    <div>迟到扣款：¥{{ formatMoney(item.attendance_deduction_detail?.late_deduction) }}（超免计 {{ item.attendance_deduction_detail?.late_minutes ?? 0 }} 分钟）</div>
-                    <div>早退扣款：¥{{ formatMoney(item.attendance_deduction_detail?.early_deduction) }}（{{ item.attendance_deduction_detail?.early_minutes ?? 0 }} 分钟）</div>
-                    <div>缺卡扣款：¥{{ formatMoney(item.attendance_deduction_detail?.missing_deduction) }}（已补卡 {{ item.attendance_deduction_detail?.patch_count ?? 0 }}/{{ item.attendance_deduction_detail?.free_patches_limit ?? 3 }} 次）</div>
-                    <div>旷工扣款：¥{{ formatMoney(item.attendance_deduction_detail?.absent_deduction) }}（旷工 {{ item.absent_days }} 天）</div>
-                    <div>请假扣款：¥{{ formatMoney(item.attendance_deduction_detail?.leave_deduction) }}（超月休 {{ item.attendance_deduction_detail?.billable_leave_days ?? 0 }} 天）</div>
-                  </div>
-                </ElPopover>
-              </td>
-              <td>
-                <ElPopover
-                  v-if="item.attendance_deduction_detail?.daily_fines?.length"
-                  trigger="hover"
-                  placement="top"
-                  :width="280"
-                >
-                  <template #reference>
+                  </td>
+                  <td class="pr-editor">
                     <ElInputNumber
-                      v-model="item.fine_amount"
-                      size="small"
+                      v-model="item.piece_work_amount"
                       :min="0"
-                      :step="10"
+                      :step="100"
                       :precision="2"
-                      controls-position="right"
                       :disabled="!canManage || isLocked"
-                      class="num-input-sm"
+                      :class="{ 'highlight-piece': item.pay_type !== 'HOURLY' }"
                       @change="saveRow(item)"
                     />
-                  </template>
-                  <div class="ded-pop">
-                    <div class="ded-title">考勤日扣款/罚款明细（自动汇总）</div>
-                    <div v-for="df in item.attendance_deduction_detail.daily_fines" :key="df.date">
-                      {{ df.date }}：<strong>-¥{{ formatMoney(df.amount) }}</strong>
-                      <span v-if="df.reason">（{{ df.reason }}）</span>
-                      <span v-if="df.attachment_count > 0"> [图{{ df.attachment_count }}]</span>
-                    </div>
-                  </div>
-                </ElPopover>
-                <ElInputNumber
-                  v-else
-                  v-model="item.fine_amount"
-                  size="small"
-                  :min="0"
-                  :step="10"
-                  :precision="2"
-                  controls-position="right"
-                  :disabled="!canManage || isLocked"
-                  class="num-input-sm"
-                  @change="saveRow(item)"
-                />
-              </td>
-              <td class="gross-cell">
-                <strong>¥{{ formatMoney(calcLocalGross(item)) }}</strong>
-              </td>
-              <td>
-                <ElInputNumber
-                  v-model="item.social_security_amount"
-                  size="small"
-                  :min="0"
-                  :step="50"
-                  :precision="2"
-                  controls-position="right"
-                  :disabled="!canManage || isLocked"
-                  class="num-input-sm"
-                  @change="saveRow(item)"
-                />
-              </td>
-              <td>
-                <ElPopover trigger="hover" placement="top" :width="290">
-                  <template #reference>
-                    <div class="tax-cell">
-                      <ElInputNumber
-                        v-model="item.income_tax_amount"
-                        size="small"
-                        :min="0"
-                        :step="10"
-                        :precision="2"
-                        controls-position="right"
-                        :disabled="!canManage || isLocked"
-                        class="num-input-sm"
-                        @change="saveRow(item, { income_tax_amount: Number(item.income_tax_amount ?? 0) })"
-                      />
-                      <button
-                        v-if="item.manual_income_tax && canManage && !isLocked"
-                        type="button"
-                        class="tax-reset-btn"
-                        title="当前为手工税额，点击恢复累计预扣法自动计算"
-                        @click="saveRow(item, { reset_income_tax: true })"
-                      >
-                        重算
-                      </button>
-                    </div>
-                  </template>
-                  <div class="ded-pop">
-                    <div class="ded-title">
-                      个人所得税明细（{{ item.manual_income_tax ? '已手填覆盖' : item.attendance_deduction_detail?.tax_detail?.tax_enabled === false ? '自动计税已关闭' : '累计预扣法自动算' }}）
-                    </div>
-                    <template v-if="item.attendance_deduction_detail?.tax_detail">
-                      <div>累计月份：{{ item.attendance_deduction_detail.tax_detail.months }} 个月</div>
-                      <div>累计应发收入：¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_gross) }}</div>
-                      <div>减：基本减除 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_standard_deduction) }}</div>
-                      <div>减：累计个人社保 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_social_security) }}</div>
-                      <div>减：累计专项附加 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_special_deduction) }}</div>
-                      <div>累计应纳税所得额：¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_taxable_income) }}</div>
-                      <div>
-                        适用税率：{{ Math.round(item.attendance_deduction_detail.tax_detail.tax_rate * 100) }}%
-                        （速算扣除 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.quick_deduction) }}）
-                      </div>
-                      <div>本月应扣个税：<strong>¥{{ formatMoney(item.income_tax_amount) }}</strong></div>
-                    </template>
-                    <div v-else>保存或刷新后按累计预扣法自动计算，也可按扣缴端直接手改。</div>
-                  </div>
-                </ElPopover>
-              </td>
-              <td>
-                <ElPopover
-                  v-if="item.attendance_deduction_detail?.daily_advances?.length"
-                  trigger="hover"
-                  placement="top"
-                  :width="280"
-                >
-                  <template #reference>
+                  </td>
+                  <td class="pr-editor">
                     <ElInputNumber
-                      v-model="item.post_tax_deduction"
-                      size="small"
+                      v-model="item.bonus_amount"
+                      :step="50"
+                      :precision="2"
+                      :disabled="!canManage || isLocked"
+                      @change="saveRow(item)"
+                    />
+                  </td>
+                  <td class="pr-editor">
+                    <ElInputNumber
+                      v-model="item.overtime_amount"
                       :min="0"
                       :step="50"
                       :precision="2"
-                      controls-position="right"
                       :disabled="!canManage || isLocked"
-                      class="num-input-sm"
                       @change="saveRow(item)"
                     />
-                  </template>
-                  <div class="ded-pop">
-                    <div class="ded-title">每日预支明细（已计入税后扣款）</div>
-                    <div v-for="da in item.attendance_deduction_detail.daily_advances" :key="da.date">
-                      {{ da.date }}：<strong>-¥{{ formatMoney(da.amount) }}</strong>
-                      <span v-if="da.reason">（{{ da.reason }}）</span>
-                      <span v-if="da.attachment_count > 0"> [图{{ da.attachment_count }}]</span>
-                    </div>
-                  </div>
-                </ElPopover>
-                <ElInputNumber
-                  v-else
-                  v-model="item.post_tax_deduction"
-                  size="small"
-                  :min="0"
-                  :step="50"
-                  :precision="2"
-                  controls-position="right"
-                  :disabled="!canManage || isLocked"
-                  class="num-input-sm"
-                  @change="saveRow(item)"
-                />
-              </td>
-              <td>
-                <ElInput
-                  v-model="item.remark"
-                  size="small"
-                  maxlength="500"
-                  placeholder="备注"
-                  :disabled="!canManage || isLocked"
-                  @blur="saveRow(item)"
-                />
-              </td>
-              <td class="sticky-right net-cell">
-                <strong>¥{{ formatMoney(calcLocalNet(item)) }}</strong>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+                  </td>
+                  <td class="pr-editor">
+                    <ElInputNumber
+                      v-model="item.full_attendance_bonus"
+                      :min="0"
+                      :step="50"
+                      :precision="2"
+                      :disabled="!canManage || isLocked"
+                      @change="saveRow(item)"
+                    />
+                  </td>
+                  <td class="pr-editor">
+                    <ElPopover trigger="hover" placement="top" :width="260">
+                      <template #reference>
+                        <ElInputNumber
+                          v-model="item.attendance_deduction"
+                          :min="0"
+                          :step="10"
+                          :precision="2"
+                          :disabled="!canManage || isLocked"
+                          @change="saveRow(item)"
+                        />
+                      </template>
+                      <div class="ded-pop">
+                        <div class="ded-title">考勤扣款明细（按人事规则自动算）</div>
+                        <div>计薪基准：{{ item.attendance_deduction_detail?.basis_days ?? item.required_days }} 天（日薪 ¥{{ formatMoney(item.attendance_deduction_detail?.daily_rate) }}）</div>
+                        <div>迟到扣款：¥{{ formatMoney(item.attendance_deduction_detail?.late_deduction) }}（超免计 {{ item.attendance_deduction_detail?.late_minutes ?? 0 }} 分钟）</div>
+                        <div>早退扣款：¥{{ formatMoney(item.attendance_deduction_detail?.early_deduction) }}（{{ item.attendance_deduction_detail?.early_minutes ?? 0 }} 分钟）</div>
+                        <div>缺卡扣款：¥{{ formatMoney(item.attendance_deduction_detail?.missing_deduction) }}（已补卡 {{ item.attendance_deduction_detail?.patch_count ?? 0 }}/{{ item.attendance_deduction_detail?.free_patches_limit ?? 3 }} 次）</div>
+                        <div>旷工扣款：¥{{ formatMoney(item.attendance_deduction_detail?.absent_deduction) }}（旷工 {{ item.absent_days }} 天）</div>
+                        <div>请假扣款：¥{{ formatMoney(item.attendance_deduction_detail?.leave_deduction) }}（超月休 {{ item.attendance_deduction_detail?.billable_leave_days ?? 0 }} 天）</div>
+                      </div>
+                    </ElPopover>
+                  </td>
+                  <td class="pr-editor">
+                    <ElPopover
+                      v-if="item.attendance_deduction_detail?.daily_fines?.length"
+                      trigger="hover"
+                      placement="top"
+                      :width="280"
+                    >
+                      <template #reference>
+                        <ElInputNumber
+                          v-model="item.fine_amount"
+                          :min="0"
+                          :step="10"
+                          :precision="2"
+                          :disabled="!canManage || isLocked"
+                          @change="saveRow(item)"
+                        />
+                      </template>
+                      <div class="ded-pop">
+                        <div class="ded-title">考勤日扣款/罚款明细（自动汇总）</div>
+                        <div v-for="df in item.attendance_deduction_detail.daily_fines" :key="df.date">
+                          {{ df.date }}：<strong>-¥{{ formatMoney(df.amount) }}</strong>
+                          <span v-if="df.reason">（{{ df.reason }}）</span>
+                          <span v-if="df.attachment_count > 0"> [图{{ df.attachment_count }}]</span>
+                        </div>
+                      </div>
+                    </ElPopover>
+                    <ElInputNumber
+                      v-else
+                      v-model="item.fine_amount"
+                      :min="0"
+                      :step="10"
+                      :precision="2"
+                      :disabled="!canManage || isLocked"
+                      @change="saveRow(item)"
+                    />
+                  </td>
+                  <td class="gross-cell">
+                    <strong>¥{{ formatMoney(calcLocalGross(item)) }}</strong>
+                  </td>
+                  <td class="pr-editor">
+                    <ElInputNumber
+                      v-model="item.social_security_amount"
+                      :min="0"
+                      :step="50"
+                      :precision="2"
+                      :disabled="!canManage || isLocked"
+                      @change="saveRow(item)"
+                    />
+                  </td>
+                  <td class="pr-editor">
+                    <ElPopover trigger="hover" placement="top" :width="290">
+                      <template #reference>
+                        <div class="tax-cell">
+                          <ElInputNumber
+                            v-model="item.income_tax_amount"
+                            :min="0"
+                            :step="10"
+                            :precision="2"
+                            :disabled="!canManage || isLocked"
+                            @change="saveRow(item, { income_tax_amount: Number(item.income_tax_amount ?? 0) })"
+                          />
+                          <button
+                            v-if="item.manual_income_tax && canManage && !isLocked"
+                            type="button"
+                            class="tax-reset-btn"
+                            title="当前为手工税额，点击恢复累计预扣法自动计算"
+                            @click="saveRow(item, { reset_income_tax: true })"
+                          >
+                            重算
+                          </button>
+                        </div>
+                      </template>
+                      <div class="ded-pop">
+                        <div class="ded-title">
+                          个人所得税明细（{{ item.manual_income_tax ? '已手填覆盖' : item.attendance_deduction_detail?.tax_detail?.tax_enabled === false ? '自动计税已关闭' : '累计预扣法自动算' }}）
+                        </div>
+                        <template v-if="item.attendance_deduction_detail?.tax_detail">
+                          <div>累计月份：{{ item.attendance_deduction_detail.tax_detail.months }} 个月</div>
+                          <div>累计应发收入：¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_gross) }}</div>
+                          <div>减：基本减除 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_standard_deduction) }}</div>
+                          <div>减：累计个人社保 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_social_security) }}</div>
+                          <div>减：累计专项附加 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_special_deduction) }}</div>
+                          <div>累计应纳税所得额：¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.cum_taxable_income) }}</div>
+                          <div>
+                            适用税率：{{ Math.round(item.attendance_deduction_detail.tax_detail.tax_rate * 100) }}%
+                            （速算扣除 ¥{{ formatMoney(item.attendance_deduction_detail.tax_detail.quick_deduction) }}）
+                          </div>
+                          <div>本月应扣个税：<strong>¥{{ formatMoney(item.income_tax_amount) }}</strong></div>
+                        </template>
+                        <div v-else>保存或刷新后按 2026 累计预扣法自动计算，也可按扣缴端直接手改。</div>
+                      </div>
+                    </ElPopover>
+                  </td>
+                  <td class="pr-editor">
+                    <ElPopover
+                      v-if="item.attendance_deduction_detail?.daily_advances?.length"
+                      trigger="hover"
+                      placement="top"
+                      :width="280"
+                    >
+                      <template #reference>
+                        <ElInputNumber
+                          v-model="item.post_tax_deduction"
+                          :min="0"
+                          :step="50"
+                          :precision="2"
+                          :disabled="!canManage || isLocked"
+                          @change="saveRow(item)"
+                        />
+                      </template>
+                      <div class="ded-pop">
+                        <div class="ded-title">本月预支明细（按应发工资正常计税，实发时扣除预支）</div>
+                        <div v-for="da in item.attendance_deduction_detail.daily_advances" :key="da.date">
+                          {{ da.date }}：<strong>-¥{{ formatMoney(da.amount) }}</strong>
+                          <span v-if="da.reason">（{{ da.reason }}）</span>
+                          <span v-if="da.attachment_count > 0"> [图{{ da.attachment_count }}]</span>
+                        </div>
+                      </div>
+                    </ElPopover>
+                    <ElInputNumber
+                      v-else
+                      v-model="item.post_tax_deduction"
+                      :min="0"
+                      :step="50"
+                      :precision="2"
+                      :disabled="!canManage || isLocked"
+                      @change="saveRow(item)"
+                    />
+                  </td>
+                  <td class="pr-editor">
+                    <ElInput
+                      v-model="item.remark"
+                      maxlength="500"
+                      placeholder="备注"
+                      :disabled="!canManage || isLocked"
+                      @blur="saveRow(item)"
+                    />
+                  </td>
+                  <td class="sticky-right net-cell">
+                    <strong>¥{{ formatMoney(calcLocalNet(item)) }}</strong>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </EmployeeDirectoryLayout>
   </div>
 </template>
 
 <style scoped lang="scss">
 .pr-page.erp-glass-list {
-  display: flex;
   flex: 1;
-  flex-direction: column;
-  gap: 10px;
   width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
   overflow: hidden;
   font-size: 13px;
 }
@@ -670,171 +655,184 @@ watch([month, department], () => {
   padding: 10px 16px 12px;
 }
 
-.pr-title-row {
+.pr-title-row,
+.pr-title-left,
+.pr-stats,
+.pr-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   flex-wrap: wrap;
+  gap: 8px 12px;
 }
 
-.pr-title-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.pr-title-row {
+  justify-content: space-between;
 }
 
 .pr-title-left h1 {
   margin: 0;
-  font-size: 26px !important;
-  line-height: 34px !important;
+  font-size: 32px;
+  line-height: 40px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .pay-date-badge {
   font-size: 12px;
-  color: #0f766e;
-  background: #f0fdfa;
-  border: 1px solid #99f6e4;
-  padding: 2px 8px;
-  border-radius: 999px;
+  color: var(--erp-color-text-secondary);
+  white-space: nowrap;
 }
 
 .pr-stats {
-  display: flex;
-  align-items: center;
-  padding: 8px 0;
-  border-radius: 12px;
-  border: 1px solid var(--erp-stat-border);
-  background: var(--erp-stat-background);
-  box-shadow: var(--erp-stat-shadow);
-  flex-wrap: wrap;
+  gap: 6px 0;
+  padding: 6px 0;
+  border: 1px solid var(--erp-glass-border);
+  border-radius: var(--erp-radius-control);
+  background: var(--erp-glass-inner-background);
 }
 
 .pr-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   padding: 0 12px;
-  border-right: 1px solid var(--erp-stat-divider);
-}
-
-.pr-stat:last-child {
-  border-right: 0;
-}
-
-.pr-stat span {
-  display: block;
-  font-size: 11px;
+  font-size: 12px;
+  white-space: nowrap;
   color: var(--erp-color-text-secondary);
+}
+
+.pr-stat + .pr-stat {
+  border-left: 1px solid var(--erp-color-border);
 }
 
 .pr-stat strong {
   font-size: 16px;
-  font-weight: 700;
+  line-height: 22px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  color: var(--erp-color-text-primary);
 }
 
 .pr-stat strong em {
-  font-style: normal;
-  font-size: 11px;
-  font-weight: 400;
   margin-left: 2px;
+  font: normal 12px var(--erp-font-body);
+  color: var(--erp-color-text-secondary);
 }
 
-.pr-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+.pr-toolbar.erp-list-filters {
   margin-top: 10px;
+  gap: 8px;
 }
 
-.pr-month { width: 140px; }
-.pr-dept { width: 160px; }
-.pr-search { width: 150px; }
+.pr-toolbar :deep(.el-date-editor.pr-month) { width: 146px; }
+.pr-dept { width: 156px; }
+.pr-search { width: 168px; }
 
 .pr-actions {
-  display: flex;
-  align-items: center;
   gap: 8px;
   margin-left: auto;
-  flex-wrap: wrap;
 }
 
-.pr-actions :deep(.el-button + .el-button) {
+.pr-toolbar :deep(.el-button + .el-button) {
   margin-left: 0;
 }
 
 .pr-body.erp-list-data {
-  flex: 1;
-  min-height: 0;
-  padding: 0 16px 12px;
   display: flex;
+  flex: 1;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 14px;
+  overflow: hidden;
 }
 
-.pr-scroll {
+.pr-table-frame {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  border: 1px solid var(--erp-color-border);
-  border-radius: 8px;
-  background: #fff;
 }
 
 .pr-table {
-  border-collapse: separate;
-  border-spacing: 0;
   width: max-content;
   min-width: 100%;
   font-size: 12px;
 }
 
-.pr-table th,
-.pr-table td {
-  padding: 6px 6px;
-  border-right: 1px solid #eef0f4;
-  border-bottom: 1px solid #eef0f4;
-  background: #fff;
+.pr-table :is(th, td) {
+  padding: 6px 8px;
   vertical-align: middle;
-  white-space: nowrap;
 }
 
-.pr-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  background: #f8fafc;
-  font-weight: 600;
-  color: #334155;
-  text-align: center;
+.pr-table .pr-editor {
+  padding-inline: 4px;
 }
 
-.sticky-left {
+.pr-editor :deep(.el-input-number) {
+  width: 125px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pr-editor :deep(.el-input-number .el-input__wrapper) {
+  padding-inline: 24px !important;
+}
+
+.pr-editor :deep(.el-input-number .el-input__inner) {
+  padding-inline: 0 !important;
+}
+
+.pr-editor :deep(.el-input-number__decrease),
+.pr-editor :deep(.el-input-number__increase) {
+  width: 24px;
+  inset-block: 0;
+  border-block: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+.pr-table .sticky-left {
   position: sticky;
   left: 0;
-  z-index: 4;
+  z-index: 2;
+  background: var(--erp-table-background);
   box-shadow: 2px 0 4px rgba(15, 23, 42, 0.05);
 }
 
-.sticky-right {
+.pr-table .sticky-right {
   position: sticky;
   right: 0;
-  z-index: 4;
+  z-index: 2;
+  background: var(--erp-table-background);
   box-shadow: -2px 0 4px rgba(15, 23, 42, 0.05);
 }
 
 .pr-table thead th.sticky-left,
 .pr-table thead th.sticky-right {
-  z-index: 5;
+  z-index: 4;
+  background: var(--erp-table-header-background, var(--erp-table-background));
+}
+
+.pr-table tbody tr:hover td.sticky-left,
+.pr-table tbody tr:hover td.sticky-right {
+  background: var(--erp-table-hover);
+}
+
+.emp-name-row {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 3px;
+}
+.emp-name-row :deep(.el-tag) {
+  flex: none;
+  transform: translateY(-3px);
 }
 
 .emp-name {
   font-weight: 600;
-  color: #0f172a;
+  color: var(--erp-color-text-primary);
 }
 
 .emp-dept {
-  font-size: 10px;
-  color: #64748b;
+  font-size: 11px;
+  color: var(--erp-color-text-secondary);
   max-width: 130px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -842,7 +840,8 @@ watch([month, department], () => {
 
 .att-days {
   font-weight: 500;
-  color: #1e293b;
+  color: var(--erp-color-text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
 .att-tags {
@@ -856,91 +855,86 @@ watch([month, department], () => {
   font-size: 10px;
   padding: 0 4px;
   border-radius: 3px;
-  background: #fef2f2;
-  color: #dc2626;
+  background: rgba(220, 38, 38, 0.12);
+  color: var(--erp-color-danger);
 }
 
 .tag-amber {
   font-size: 10px;
   padding: 0 4px;
   border-radius: 3px;
-  background: #fffbeb;
-  color: #b45309;
+  background: rgba(217, 119, 6, 0.14);
+  color: var(--erp-color-warning);
 }
 
-.num-input { width: 104px; }
-.num-input-sm { width: 96px; }
+.num-input { width: 110px; font-variant-numeric: tabular-nums; }
+.num-input-sm { width: 104px; font-variant-numeric: tabular-nums; }
 
 .highlight-piece :deep(.el-input__wrapper) {
-  box-shadow: 0 0 0 1px #f59e0b inset;
-  background: #fffbeb;
+  box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.55) inset;
+  background: rgba(254, 243, 199, 0.35);
+}
+
+.gross-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--erp-color-text-primary);
 }
 
 .net-cell {
   text-align: right;
   font-size: 13px;
-  color: #047857;
+  color: #c84e28;
   font-variant-numeric: tabular-nums;
   padding-right: 12px !important;
+}
+
+.tax-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tax-reset-btn {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--erp-color-border);
+  border-radius: 4px;
+  background: var(--erp-glass-inner-background);
+  color: var(--erp-color-brand);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tax-reset-btn:hover {
+  background: var(--erp-table-selected);
 }
 
 .ded-pop {
   font-size: 12px;
   line-height: 1.7;
-  color: #334155;
+  color: var(--erp-color-text-primary);
 }
 
 .ded-title {
   font-weight: 600;
   margin-bottom: 4px;
-  color: #0f172a;
 }
 
 .pr-empty {
-  padding: 64px 20px;
+  padding: 56px 20px;
   text-align: center;
-  color: #64748b;
+  color: var(--erp-color-text-secondary);
 }
 
 .pr-sub-tip {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--erp-color-text-secondary);
 }
 
-.txt-green { color: #047857; }
-.txt-red { color: #dc2626; }
-.txt-blue { color: #2563eb; }
-.gross-cell { text-align: right; font-variant-numeric: tabular-nums; color: #1e293b; }
-.tax-cell { display: flex; align-items: center; gap: 4px; }
-.tax-reset-btn {
-  flex: none;
-  padding: 2px 5px;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  background: #f8fafc;
-  color: #2563eb;
-  font-size: 11px;
-  cursor: pointer;
-}
-.tax-reset-btn:hover { background: #eff6ff; }
-
-.pr-section-heading {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  min-width: 0;
-}
-.pr-section-heading h1 {
-  margin: 0;
-  font-size: 28px !important;
-  line-height: 36px;
-}
-.pr-section-tabs { min-width: 0; --el-tabs-header-height: 32px; }
-.pr-section-tabs :deep(.el-tabs__header) { margin: 0; }
-.pr-section-tabs :deep(.el-tabs__nav-wrap) { margin: 0; }
-.pr-section-tabs :deep(.el-tabs__nav-wrap::after),
-.pr-section-tabs :deep(.el-tabs__content) { display: none; }
-.pr-section-tabs :deep(.el-tabs__item) { padding: 0 12px; font-size: 13px; }
-.pr-section-tabs :deep(.el-tabs__item.is-active) { font-weight: 600; }
+.txt-green { color: var(--erp-color-success); }
+.txt-red { color: var(--erp-color-danger); }
+.txt-blue,
+.txt-brand { color: var(--erp-color-brand); }
+.txt-warm { color: #c84e28; }
 </style>

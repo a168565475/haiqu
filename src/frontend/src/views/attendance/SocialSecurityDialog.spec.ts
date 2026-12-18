@@ -35,8 +35,8 @@ const config: SocialSecurityConfigResponse = {
 
 let wrapper: VueWrapper
 const save = () => wrapper.get('button.el-button--primary')
-const row = (index: number) => wrapper.findAll('.ss-table tbody tr')[index]!
-const group = (index: number) => wrapper.findAllComponents(ElRadioGroup)[index]!
+const row = (name: string) => wrapper.findAll('.ss-table tbody tr').find(tr => tr.get('td').text() === name)!
+const group = (name: string) => row(name).getComponent(ElRadioGroup)
 
 beforeEach(async () => {
   vi.clearAllMocks()
@@ -62,50 +62,51 @@ describe('社保个人月扣', () => {
     const select = (label: string) => wrapper.get(`nav button[aria-label="${label}"]`).trigger('click')
     expect(wrapper.get('nav[aria-label="部门架构"]').text()).not.toMatch(/嗨趣（直属）|未分配部门/)
     expect(wrapper.get('.ss-table thead').text()).not.toContain('部门')
-    expect(row(0).findAll('td')).toHaveLength(3)
+    expect(row('甲').findAll('td')).toHaveLength(3)
+    expect(wrapper.findAll('.ss-table tbody tr').map(tr => tr.get('td').text())).toEqual(['丙', '丁', '乙', '甲'])
     await select('生产部，3 人')
     expect(wrapper.findAll('.ss-table tbody tr')).toHaveLength(3)
     await select('金工车间，1 人')
-    expect(row(0).text()).toContain('乙')
-    group(0).vm.$emit('update:modelValue', 'MEDICAL')
+    expect(row('乙').text()).toContain('乙')
+    group('乙').vm.$emit('update:modelValue', 'MEDICAL')
     await select('未分配车间，1 人')
-    expect(row(0).text()).toContain('丁')
+    expect(row('丁').text()).toContain('丁')
     await select('销售部，2 人')
-    expect(row(0).get('.num').text()).toBe('¥193.27')
-    expect(group(1).props('modelValue')).toBe('MEDICAL')
+    expect(row('甲').get('.num').text()).toBe('¥193.27')
+    expect(group('乙').props('modelValue')).toBe('MEDICAL')
     await select('装配车间，1 人')
-    expect(row(0).text()).toContain('丙')
+    expect(row('丙').text()).toContain('丙')
     await save().trigger('click')
     expect(api.getSocialSecurityConfig).toHaveBeenCalledOnce()
     expect(api.saveSocialSecurityConfig).toHaveBeenCalledWith({ employee_tiers: [{ employee_id: 'b', tier: 'MEDICAL' }] })
   })
 
   it('非工厂自定义员工显示原金额，改为不参保再切回可恢复，无修改不提交', async () => {
-    expect(row(0).text()).toContain('自定义')
-    expect(group(0).props('modelValue')).toBe('CUSTOM')
-    expect(row(0).get('.num').text()).toBe('¥193.27')
-    expect(row(1).text()).not.toContain('自定义')
+    expect(row('甲').text()).toContain('自定义')
+    expect(group('甲').props('modelValue')).toBe('CUSTOM')
+    expect(row('甲').get('.num').text()).toBe('¥193.27')
+    expect(row('乙').text()).not.toContain('自定义')
     expect(save().attributes('disabled')).toBeDefined()
-    group(0).vm.$emit('update:modelValue', 'NONE')
+    group('甲').vm.$emit('update:modelValue', 'NONE')
     await flushPromises()
-    expect(row(0).get('.num').text()).toBe('¥0.00')
+    expect(row('甲').get('.num').text()).toBe('¥0.00')
     expect(save().attributes('disabled')).toBeUndefined()
-    group(0).vm.$emit('update:modelValue', 'CUSTOM')
+    group('甲').vm.$emit('update:modelValue', 'CUSTOM')
     await flushPromises()
-    expect(row(0).get('.num').text()).toBe('¥193.27')
+    expect(row('甲').get('.num').text()).toBe('¥193.27')
     expect(save().attributes('disabled')).toBeDefined()
     await save().trigger('click')
     expect(api.saveSocialSecurityConfig).not.toHaveBeenCalled()
   })
 
   it.each([
-    [0, 'a', 'NONE', '¥0.00'],
-    [0, 'a', 'MEDICAL', '¥100.00'],
-    [3, 'd', 'FULL', '¥520.00'],
-  ] as const)('第 %i 行改档只提交员工 %s 的 %s 档', async (index, employee_id, tier, amount) => {
-    group(index).vm.$emit('update:modelValue', tier)
+    ['甲', 'a', 'NONE', '¥0.00'],
+    ['甲', 'a', 'MEDICAL', '¥100.00'],
+    ['丁', 'd', 'FULL', '¥520.00'],
+  ] as const)('%s 改档只提交员工 %s 的 %s 档', async (name, employee_id, tier, amount) => {
+    group(name).vm.$emit('update:modelValue', tier)
     await flushPromises()
-    expect(row(index).get('.num').text()).toBe(amount)
+    expect(row(name).get('.num').text()).toBe(amount)
     await save().trigger('click')
     await flushPromises()
     expect(api.saveSocialSecurityConfig).toHaveBeenCalledWith({ employee_tiers: [{ employee_id, tier }] })
@@ -120,15 +121,15 @@ describe('社保个人月扣', () => {
   ])('修改$label时只同步受影响档位，不覆盖自定义或不参保员工', async ({ index, edit, full, medical, tiers }) => {
     wrapper.findAllComponents(ElInputNumber)[index]!.vm.$emit('update:modelValue', Object.values(edit)[0])
     await flushPromises()
-    expect(row(0).get('.num').text()).toBe('¥193.27')
-    expect(row(1).get('.num').text()).toBe(full)
-    expect(row(2).get('.num').text()).toBe(medical)
+    expect(row('甲').get('.num').text()).toBe('¥193.27')
+    expect(row('乙').get('.num').text()).toBe(full)
+    expect(row('丙').get('.num').text()).toBe(medical)
     await save().trigger('click')
     expect(api.saveSocialSecurityConfig).toHaveBeenCalledWith({ scheme: { ...config.scheme, ...edit }, employee_tiers: tiers })
   })
 
   it('重开时未读取完成、读取失败和旧请求迟到都不能保存上次的改动', async () => {
-    group(0).vm.$emit('update:modelValue', 'NONE')
+    group('甲').vm.$emit('update:modelValue', 'NONE')
     await wrapper.setProps({ modelValue: false })
     let finish!: (result: SocialSecurityConfigResponse) => void
     vi.mocked(api.getSocialSecurityConfig).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))

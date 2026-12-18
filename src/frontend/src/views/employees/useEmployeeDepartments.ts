@@ -2,7 +2,28 @@ import { computed, type Ref } from 'vue'
 import type { AccessDepartment } from '@/types/access'
 
 type Department = Pick<AccessDepartment, 'id' | 'unit_code' | 'unit_name' | 'parent_id'>
-type Member = { department_ids?: string[]; workshop_name?: string }
+type Member = {
+  department_ids?: string[]
+  department_name?: string
+  department?: string
+  workshop_name?: string
+  display_name?: string
+  employee_name?: string
+  name?: string
+}
+
+const collator = new Intl.Collator('zh-CN', { numeric: true })
+function compareGroup(a: string, b: string) {
+  if (!a || !b) return Number(!a) - Number(!b)
+  return collator.compare(a, b)
+}
+
+export function compareEmployees(a: Member, b: Member) {
+  return compareGroup((a.department_name ?? a.department ?? '').trim(), (b.department_name ?? b.department ?? '').trim())
+    || compareGroup(a.workshop_name ?? '', b.workshop_name ?? '')
+    || collator.compare(a.display_name ?? a.employee_name ?? a.name ?? '', b.display_name ?? b.employee_name ?? b.name ?? '')
+}
+
 interface Branch {
   id: string
   label: string
@@ -81,10 +102,11 @@ export function useEmployeeDepartments<T extends Member>(
     ]
   })
   const visibleRows = computed(() => {
-    if (selected.value === 'all') return members()
-    if (selected.value === 'none') return members().filter(unassigned)
+    const rows = members()
+    if (selected.value === 'all') return [...rows].sort(compareEmployees)
+    if (selected.value === 'none') return rows.filter(unassigned).sort(compareEmployees)
     const branch = active.value
-    return branch ? members().filter(row => matches(row, branch)) : []
+    return branch ? rows.filter(row => matches(row, branch)).sort(compareEmployees) : []
   })
   const activeLabel = computed(() => selected.value === 'none' ? '未分配部门' : active.value?.label)
   return { options, activeIds, activeLabel, visibleRows }

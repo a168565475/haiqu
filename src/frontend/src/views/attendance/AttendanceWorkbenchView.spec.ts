@@ -76,6 +76,24 @@ afterEach(() => {
 })
 
 describe('考勤月表', () => {
+  it('全部部门和车间筛选都将纯计件排在最后，组内仍按部门、车间和姓名排序', async () => {
+    const row = (name: string, pay_type: 'HOURLY' | 'PIECE', workshop_name = '金工车间') => ({
+      ...matrix.employees[0]!, name, user_id: name, employee_id: name, pay_type, workshop_name,
+    })
+    api.getAttendanceMatrix.mockResolvedValueOnce({
+      ...matrix, employees: [
+        row('员工01', 'PIECE'), row('员工05', 'HOURLY'), row('员工02', 'HOURLY', '装配车间'),
+        row('员工04', 'PIECE'), row('员工03', 'HOURLY'),
+        { ...row('员工06', 'HOURLY', ''), department_name: '财务部', department_ids: ['finance'] },
+      ],
+    })
+    await render()
+    const names = () => wrapper.findAll('tbody .col-name').map(cell => cell.attributes('title'))
+    expect(names()).toEqual(['员工06', '员工03', '员工05', '员工02', '员工01', '员工04'])
+    await wrapper.get('nav button[title="金工车间"]').trigger('click')
+    expect(names()).toEqual(['员工03', '员工05', '员工01', '员工04'])
+  })
+
   it('左侧只显示有人的部门和车间，月表、明细、汇总和导出均跟随选择', async () => {
     const first = adminMatrix.employees[0]!
     const other = { ...first, user_id: 'demo-2', employee_id: 'employee-b', name: '测试员工乙', workshop_name: '装配车间' }

@@ -151,12 +151,17 @@ const dayColumns = computed(() => {
 })
 
 const roster = () => matrix.value?.employees ?? []
-const { options: departmentOptions, visibleRows: visibleEmployees } = useEmployeeDepartments(
+const { options: departmentOptions, visibleRows: departmentEmployees } = useEmployeeDepartments(
   () => matrix.value?.department_tree ?? [],
   roster,
   department,
   roster,
 )
+// 只对考勤月表分组，保留部门筛选结果中原有的部门、车间和姓名顺序。
+const visibleEmployees = computed(() => {
+  const rows = departmentEmployees.value
+  return [...rows.filter(emp => emp.pay_type !== 'PIECE'), ...rows.filter(emp => emp.pay_type === 'PIECE')]
+})
 // 关键词或异常筛选可能让已选部门暂时没有结果，此时不扩大到别的部门。
 const departmentLabel = ref('')
 watch(department, id => {

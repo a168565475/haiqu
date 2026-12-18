@@ -459,6 +459,43 @@ class AttendanceWorkbenchTests(TestCase):
         finally:
             workbook.close()
 
+    def test_matrix_and_excel_place_piece_workers_last_even_after_workshop_filter(self):
+        department = OrganizationUnit.objects.create(
+            unit_code="DEPT_PRODUCTION", unit_name="生产部", parent=OrganizationUnit.objects.get(unit_code="HAIQU"),
+        )
+        for number, pay_type, workshop in [
+            ("01", "PIECE", "金工车间"), ("02", "HOURLY", "装配车间"), ("03", "HOURLY", "金工车间"),
+            ("04", "PIECE", "金工车间"), ("05", "HOURLY", "金工车间"),
+        ]:
+            uid = self.member.user_id if number == "01" else f"sort{number}"
+            name = f"员工{number}"
+            if number != "01":
+                person = AttendancePerson.objects.create(corp_id=self.config.corp_id, user_id=uid)
+                AttendanceMember.objects.create(run=self.run, person=person, user_id=uid, name=name)
+            employee = Employee.objects.create(
+                employee_code=f"WB_SORT_{number}", display_name=name, workshop=Workshop.objects.get(name=workshop),
+            )
+            EmployeeOrganizationAssignment.objects.create(
+                employee=employee, organization_unit=department, effective_from=timezone.now(),
+            )
+            WeComBinding.objects.create(
+                corp_id=self.config.corp_id, user_id=uid, member_name=name, employee=employee, source="AUTO",
+                department_snapshot=[{"id": 5, "name": "生产部"}],
+            )
+            EmployeePayrollProfile.objects.create(employee=employee, is_factory_payroll=True, pay_type=pay_type)
+
+        for directory, expected in [
+            ("all", ["员工03", "员工05", "员工02", "员工01", "员工04"]),
+            ("workshop:金工车间", ["员工03", "员工05", "员工01", "员工04"]),
+        ]:
+            with self.subTest(directory=directory):
+                params = {"directory": directory, "factory_only": False, "include_empty": True}
+                response = self.client.get("/api/v1/attendance/matrix/", {"month": self.period.month, **params})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual([r["name"] for r in response.json()["data"]["employees"]], expected)
+                rows = self._export_rows(self.client, **params)
+                self.assertEqual([r[1] for r in rows[3:] if r[1]], expected)
+
     def test_matrix_directory_groups_by_current_erp_assignment_and_exports_one_workshop(self):
         company = OrganizationUnit.objects.get(unit_code="HAIQU")
         production = OrganizationUnit.objects.create(unit_code="DEPT_PRODUCTION", unit_name="生产部", parent=company)

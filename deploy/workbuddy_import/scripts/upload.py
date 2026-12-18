@@ -19,6 +19,8 @@ class UploadError(Exception):
 
 
 def connection():
+    if (Path(__file__).resolve().parents[1] / "pairing.json").exists():
+        raise UploadError("本专属包请用 buddy.py upload 上传，不能借用已有连接。")
     try:
         config = json.loads((Path.home() / ".workbuddy/mcp.json").read_text(encoding="utf-8-sig"))
         server = config["mcpServers"]["haiqu-bom-import"]
@@ -36,7 +38,7 @@ def connection():
     raise UploadError("服务地址不在海趣 BOM 允许的范围内。")
 
 
-def upload(path):
+def upload(path, *, open_connection=None):
     suffix = path.suffix.lower()
     if (suffix not in LIMITS or path.name.startswith("~$") or re.search(r'["\\\x00-\x1f]', path.name)
             or not path.is_file()):
@@ -49,7 +51,7 @@ def upload(path):
             'Content-Type: application/octet-stream\r\n\r\n').encode()
     tail = f"\r\n--{boundary}--\r\n".encode()
     checksum = hashlib.sha256()
-    client, auth = connection()
+    client, auth = (open_connection or connection)()
     try:
         # 直连固定入口，不接受代理、重定向、客户端自选请求头或 URL。
         with path.open("rb") as file:

@@ -62,9 +62,10 @@ import type {
 } from '@/types/outreach'
 
 const base = '/api/v1/outreach'
+const companyListTimeout = 15_000
 
 export async function fetchLeadCompanies(params: OutreachQuery): Promise<OutreachPage<LeadCompany>> {
-  return (await apiClient.get<OutreachPage<LeadCompany>>(`${base}/companies/`, { params })).data
+  return (await apiClient.get<OutreachPage<LeadCompany>>(`${base}/companies/`, { params, timeout: companyListTimeout })).data
 }
 
 export async function fetchLeadCompany(id: string): Promise<LeadCompanyDetail> {
@@ -72,7 +73,7 @@ export async function fetchLeadCompany(id: string): Promise<LeadCompanyDetail> {
 }
 
 export async function fetchLeadCompanyOptions(): Promise<LeadCompanyOptions> {
-  return (await apiClient.get<ApiDataResponse<LeadCompanyOptions>>(`${base}/companies/options/`)).data.data
+  return (await apiClient.get<ApiDataResponse<LeadCompanyOptions>>(`${base}/companies/options/`, { timeout: companyListTimeout })).data.data
 }
 
 export async function createLeadCompany(payload: LeadCompanyInput): Promise<LeadCompanyDetail> {

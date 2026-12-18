@@ -35,6 +35,7 @@ def _member(row):
     departments = row.get("department")
     status = row.get("status")
     primary = row.get("main_department")
+    position = row.get("position")
     if (
         not _valid_text(user_id, 64) or user_id != user_id.strip()
         or not (name == "" or _valid_text(name, 256))
@@ -48,8 +49,11 @@ def _member(row):
         raise _source_error()
     if primary is not None and (not _uint32(primary, 1) or primary not in departments):
         raise _source_error()
+    if position is not None and not isinstance(position, str):
+        raise _source_error()
     # 缺失姓名、主部门和状态保持未知；不补造名称，不取第一个部门作为主部门。
     return {"userid": user_id, "name": name.strip(), "department": sorted(departments),
+            **({"position": position.strip()} if position and position.strip() else {}),
             "main_department": primary, "status": status,
             "status_label": MEMBER_STATUS_LABELS.get(status, "未知")}
 

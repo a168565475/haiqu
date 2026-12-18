@@ -50,37 +50,17 @@ class ScheduleDaySerializer(ScheduleStrictSerializer):
 
 
 class ScheduleWriteSerializer(ScheduleStrictSerializer):
+    month = serializers.RegexField(r"^20\d{2}-(0[1-9]|1[0-2])$")
     days = ScheduleDaySerializer(many=True, min_length=28, max_length=31)
-    import_token = serializers.CharField(max_length=8192, allow_null=True, required=False, default=None)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        expected = month_days(self.context["month"])
+        expected = month_days(date.fromisoformat(attrs["month"] + "-01"))
         received = [day["date"] for day in attrs["days"]]
         if len(received) != len(set(received)) or set(received) != set(expected):
             raise serializers.ValidationError({"days": "必须包含所选月份的每个日期，不能重复或混入其他月份。"})
         attrs["days"] = [{**day, "date": day["date"].isoformat()} for day in sorted(attrs["days"], key=lambda item: item["date"])]
         return attrs
-
-
-class ScheduleSourceSerializer(serializers.Serializer):
-    rule_id = serializers.IntegerField()
-    rule_name = serializers.CharField()
-    fetched_at = serializers.DateTimeField()
-    warnings = serializers.ListField(child=serializers.CharField())
-
-
-class ScheduleSerializer(serializers.Serializer):
-    month = serializers.CharField()
-    configured = serializers.BooleanField()
-    days = ScheduleDaySerializer(many=True)
-    source = ScheduleSourceSerializer(allow_null=True)
-    import_token = serializers.CharField(allow_null=True)
-    etag = serializers.CharField()
-
-
-class ScheduleResponseSerializer(serializers.Serializer):
-    data = ScheduleSerializer()
 
 
 class RuleOptionSerializer(serializers.Serializer):

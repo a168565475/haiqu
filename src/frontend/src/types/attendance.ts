@@ -199,12 +199,32 @@ export interface WorkbenchRawPunch {
   group_name: string
 }
 
+export interface WorkbenchDayAttachment {
+  id: string
+  original_name: string
+  size_bytes: number
+  content_type: string
+  caption: string
+  preview_url: string
+  created_at: string | null
+}
+
+export interface WorkbenchDailyFineItem {
+  date: string
+  amount: number
+  reason: string
+  attachment_count: number
+}
+
 export interface WorkbenchDayOverride {
   punch_in: string
   punch_out: string
   work_hours: number | null
-  status_override: '' | 'NORMAL' | 'LEAVE' | 'HALF_LEAVE' | 'OUTSIDE' | 'EXEMPT' | 'ABSENT'
+  status_override: '' | 'NORMAL' | 'LEAVE' | 'HALF_LEAVE' | 'OUTSIDE' | 'EXEMPT' | 'REST' | 'ABSENT'
+  fine_amount?: number
+  fine_reason?: string
   remark: string
+  attachments?: WorkbenchDayAttachment[]
 }
 
 export interface WorkbenchDailySummary {
@@ -231,6 +251,8 @@ export interface WorkbenchDayCell {
   missing_punch: boolean
   absent_flag: boolean
   leave_kind: string
+  fine_amount?: number
+  attachment_count?: number
   override: WorkbenchDayOverride | null
   raw_punches: WorkbenchRawPunch[]
   daily_summary: WorkbenchDailySummary | null
@@ -247,15 +269,27 @@ export interface WorkbenchSalaryInfo {
   full_attendance_bonus_config: number
   full_attendance_bonus: number
   bonus: number
+  daily_fine_total?: number
+  daily_fines?: WorkbenchDailyFineItem[]
   final_salary: number
+  salary_configured?: boolean
 }
 
 export interface WorkbenchEmployeeRow {
   user_id: string
   name: string
   department_name: string
+  department_ids: string[]
+  workshop_name: string
   employee_id: string | null
   employee_code: string | null
+  schedule_rule_name?: string
+  rest_dates?: string[]
+  left_at?: string | null
+  pay_type?: PayType
+  social_security_personal?: number
+  daily_fine_total?: number
+  daily_fines?: WorkbenchDailyFineItem[]
   attendance_days: number
   total_hours: number
   late_count: number
@@ -272,6 +306,29 @@ export interface WorkbenchConfig {
   auto_sync_employees: boolean
   nightly_push_enabled: boolean
   nightly_push_user_ids: string[]
+  sync_leave_to_wecom?: boolean
+  has_contacts_secret?: boolean
+  has_contacts_callback_token?: boolean
+  has_contacts_callback_aes_key?: boolean
+  contacts_callback_url?: string
+}
+
+export interface AttendanceMatrixQuery {
+  month: string
+  department?: string
+  directory?: string
+  search?: string
+  only_abnormal?: boolean
+  include_empty?: boolean
+  factory_only?: boolean
+}
+
+export interface WorkbenchSummary {
+  employee_count: number
+  total_attendance_days: number
+  total_hours: number
+  abnormal_employees: number
+  total_salary?: number
 }
 
 export interface WorkbenchMatrixData {
@@ -283,13 +340,9 @@ export interface WorkbenchMatrixData {
   last_synced_at: string | null
   available_months: string[]
   departments: string[]
-  summary: {
-    employee_count: number
-    total_attendance_days: number
-    total_hours: number
-    abnormal_employees: number
-    total_salary?: number
-  }
+  department_tree: EmployeePayrollProfileListResponse['department_tree']
+  directory_summaries: Record<string, WorkbenchSummary>
+  summary: WorkbenchSummary
   can_sync_employees: boolean
   config?: WorkbenchConfig
   employees: WorkbenchEmployeeRow[]
@@ -311,4 +364,204 @@ export interface QuickSyncResult {
     mapped_departments: number
   } | null
   finished_at: string | null
+}
+
+export type PayType = 'HOURLY' | 'PIECE' | 'MIXED'
+
+export interface DeductionRule {
+  included_departments: string[]
+  excluded_departments: string[]
+  workday_basis: 'SCHEDULE' | 'FIXED_26' | 'FIXED_21_75'
+  default_full_attendance_bonus: number
+  late_mode: 'PER_MINUTE' | 'NONE' | 'FIXED' | 'FREE_THEN_FIXED'
+  late_grace_minutes: number
+  late_per_minute_amount: number
+  late_free_times: number
+  late_amount: number
+  early_mode: 'PER_MINUTE' | 'NONE' | 'FIXED' | 'FREE_THEN_FIXED'
+  early_grace_minutes: number
+  early_per_minute_amount: number
+  early_free_times: number
+  early_amount: number
+  missing_free_patches: number
+  missing_mode: 'HALF_DAY' | 'FIXED' | 'NONE'
+  missing_amount: number
+  absent_mode: 'DAILY_RATE' | 'MULTIPLIER' | 'FIXED' | 'NONE'
+  absent_multiplier: number
+  absent_amount: number
+  leave_mode: 'OVER_REST_QUOTA' | 'DAILY_RATE' | 'FIXED' | 'NONE'
+  monthly_free_rest_days: number
+  leave_amount: number
+  full_bonus_disqualifiers: ('ABSENT' | 'LEAVE' | 'MISSING' | 'LATE' | 'EARLY')[]
+  full_bonus_max_late: number
+  full_bonus_max_early: number
+}
+
+export interface EmployeePayrollProfileRow {
+  employee_id: string
+  employee_code: string
+  display_name: string
+  department_name: string
+  department_ids: string[]
+  wecom_user_id: string
+  workshop_name: string
+  status?: string
+  left_at?: string | null
+  in_factory: boolean
+  is_factory_payroll: boolean | null
+  pay_type: PayType
+  base_salary: number
+  full_attendance_bonus: number | null
+  effective_full_attendance_bonus: number
+  social_security_personal: number
+  payroll_remark: string
+  has_profile: boolean
+}
+
+export interface EmployeePayrollProfileListResponse {
+  counts: { all: number; factory: number; non_factory: number; left: number }
+  departments: string[]
+  department_tree: { id: string; unit_code: string; unit_name: string; parent_id: string | null }[]
+  default_full_attendance_bonus: number
+  rows: EmployeePayrollProfileRow[]
+}
+
+export interface PayrollDeductionDetail {
+  basis_days?: number
+  daily_rate?: number
+  late_minutes?: number
+  early_minutes?: number
+  patch_count?: number
+  free_patches_limit?: number
+  billable_leave_days?: number
+  late_deduction?: number
+  early_deduction?: number
+  missing_deduction?: number
+  absent_deduction?: number
+  leave_deduction?: number
+  total_deduction?: number
+  full_bonus_standard?: number
+  full_bonus_earned?: number
+  disqualified_reasons?: string[]
+  daily_fine_total?: number
+  daily_fines?: WorkbenchDailyFineItem[]
+}
+
+export interface PayrollItemRow {
+  id: string
+  employee_id: string | null
+  user_id: string
+  employee_name: string
+  department_name: string
+  pay_type: PayType
+  required_days: number
+  attendance_days: number
+  total_hours: number
+  late_count: number
+  early_count: number
+  missing_count: number
+  absent_days: number
+  leave_days: number
+  base_salary: number
+  piece_work_amount: number
+  piece_work_source: 'MANUAL' | 'REPORTING'
+  bonus_amount: number
+  overtime_amount: number
+  full_attendance_bonus: number
+  attendance_deduction: number
+  attendance_deduction_detail: PayrollDeductionDetail
+  fine_amount: number
+  social_security_amount: number
+  net_salary: number
+  manual_full_bonus: boolean
+  manual_deduction: boolean
+  remark: string
+}
+
+export interface PayrollBatchInfo {
+  id: string | null
+  month: string
+  pay_date: string
+  status: 'DRAFT' | 'CONFIRMED' | 'PAID'
+  remark: string
+  confirmed_at: string | null
+  paid_at: string | null
+}
+
+export interface PayrollMonthResponse {
+  month: string
+  exists: boolean
+  batch: PayrollBatchInfo
+  rule: DeductionRule
+  departments: string[]
+  summary: {
+    employee_count: number
+    base_salary_total: number
+    piece_work_total: number
+    extra_total: number
+    deduction_total: number
+    social_security_total: number
+    net_salary_total: number
+  }
+  items: PayrollItemRow[]
+}
+
+export interface RuleScheduleItem {
+  id: string
+  month: string
+  name: string
+  is_default: boolean
+  departments: string[]
+  days: ScheduleDay[]
+  source_rule_id: number | null
+  source_rule_name: string
+  updated_at: string | null
+}
+
+export interface RuleScheduleListResponse {
+  month: string
+  items: RuleScheduleItem[]
+  legacy: {
+    name: string
+    days: ScheduleDay[]
+    source_rule_id: number | null
+    source_rule_name: string
+  } | null
+  department_options: string[]
+  wecom_rules: AttendanceRuleOption[]
+}
+
+export interface SocialSecurityScheme {
+  pension_company: number
+  pension_personal: number
+  unemployment_company: number
+  unemployment_personal: number
+  injury_company: number
+  medical_company: number
+  medical_personal: number
+}
+
+export interface SocialSecurityEmployeeRow {
+  employee_id: string
+  display_name: string
+  department_name: string
+  department_ids: string[]
+  workshop_name: string
+  in_factory: boolean
+  social_security_personal: number
+  tier: 'FULL' | 'MEDICAL' | 'NONE' | 'CUSTOM'
+}
+
+export interface SocialSecurityConfigResponse {
+  department_tree: EmployeePayrollProfileListResponse['department_tree']
+  scheme: SocialSecurityScheme
+  totals: {
+    full_personal: number
+    full_company: number
+    full_total: number
+    medical_personal: number
+    medical_company: number
+    medical_total: number
+  }
+  employees: SocialSecurityEmployeeRow[]
 }

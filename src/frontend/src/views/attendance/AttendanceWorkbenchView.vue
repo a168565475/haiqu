@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   ElButton,
   ElCheckbox,
   ElDatePicker,
   ElForm,
   ElFormItem,
+  ElImage,
   ElInput,
   ElInputNumber,
   ElMessage,
   ElOption,
-  ElPopover,
   ElRadioButton,
   ElRadioGroup,
   ElSelect,
@@ -21,31 +22,52 @@ import { onPageReturn } from '@/composables/usePageActive'
 import { useAuthStore } from '@/stores/auth'
 import * as api from '@/api/attendance'
 import type {
+  PayType,
   QuickSyncResult,
   WorkbenchConfig,
+  WorkbenchDayAttachment,
   WorkbenchDayCell,
   WorkbenchEmployeeRow,
   WorkbenchMatrixData,
 } from '@/types/attendance'
-import AttendanceScheduleDialog from './AttendanceScheduleDialog.vue'
-import { currentMonth, departmentOptions, shanghaiDateTime, validMonth } from './attendancePresentation'
+import AttendanceDeductionRuleDialog from './AttendanceDeductionRuleDialog.vue'
+import AttendanceEmploymentRosterDialog from './AttendanceEmploymentRosterDialog.vue'
+import AttendanceRuleScheduleDialog from './AttendanceRuleScheduleDialog.vue'
+import SocialSecurityDialog from './SocialSecurityDialog.vue'
+import EmployeeDirectoryLayout from '@/views/employees/EmployeeDirectoryLayout.vue'
+import { useEmployeeDepartments } from '@/views/employees/useEmployeeDepartments'
+import { currentMonth, shanghaiDateTime, validMonth } from './attendancePresentation'
 
+const router = useRouter()
 const auth = useAuthStore()
 const permitted = computed(() => auth.hasPermission('attendance.view_attendance'))
 const canWrite = computed(() => permitted.value && auth.hasPermission('attendance.sync_attendance'))
 const canSchedule = computed(() => permitted.value && auth.hasPermission('attendance.manage_schedule'))
-const canSeePay = computed(() => permitted.value && !forbidden.value && !!auth.user?.is_superuser)
+const canViewPayroll = computed(() => auth.hasPermission('attendance.view_payroll'))
+const canManagePayroll = computed(() => auth.hasPermission('attendance.manage_payroll'))
+const canSeePay = computed(() => permitted.value && !forbidden.value && (auth.hasPermission('attendance.view_payroll') || !!auth.user?.is_superuser))
 
 const forbidden = ref(false)
 const viewMode = ref<'monthly' | 'list'>('monthly')
 const month = ref(currentMonth())
-const department = ref('')
+const department = ref('all')
 const keyword = ref('')
 const appliedSearch = ref('')
 const onlyAbnormal = ref(false)
 const includeEmpty = ref(false)
+const factoryOnly = ref(true)
+const ruleDialog = ref(false)
+const ssDialog = ref(false)
+const rosterDialog = ref(false)
+const eventLogDialog = ref(false)
 
-const matrix = ref<WorkbenchMatrixData | null>(null)
+const matrix = shallowRef<WorkbenchMatrixData | null>(null)
+const salaryDialogEmp = ref<WorkbenchEmployeeRow | null>(null)
+const salaryDialogOpen = ref(false)
+function openSalaryDialog(emp: WorkbenchEmployeeRow) {
+  salaryDialogEmp.value = emp
+  salaryDialogOpen.value = true
+}
 const loading = ref(false)
 const errorMessage = ref('')
 const syncing = ref(false)
@@ -53,25 +75,31 @@ const exporting = ref(false)
 const syncReceipt = ref<QuickSyncResult | null>(null)
 const scheduleDialog = ref(false)
 const syncEmployees = computed(() => canWrite.value && !!matrix.value?.can_sync_employees)
-const hasFilters = computed(() => !!(department.value || appliedSearch.value || onlyAbnormal.value))
+const hasFilters = computed(() => !!(department.value !== 'all' || appliedSearch.value || onlyAbnormal.value))
 const query = computed(() => ({
   month: month.value,
-  ...(department.value ? { department: department.value } : {}),
   ...(appliedSearch.value ? { search: appliedSearch.value } : {}),
   ...(onlyAbnormal.value ? { only_abnormal: true } : {}),
   ...(includeEmpty.value ? { include_empty: true } : {}),
+  factory_only: factoryOnly.value,
 }))
 
-// 工资弹窗草稿（基础工资 + 奖金）
+// 工资弹窗草稿（计薪方式 + 基础工资 + 奖金 + 个人社保，双向同步员工档案）
 const bonusDrafts = ref<Record<string, number>>({})
 const baseSalaryDrafts = ref<Record<string, number>>({})
+const payTypeDrafts = ref<Record<string, PayType>>({})
+const socialSecurityDrafts = ref<Record<string, number>>({})
 const savingSalaryUser = ref<string | null>(null)
 
-// 单格修正/补录弹窗
+// 单格修正/补录/当日扣款与凭证图片弹窗
 const cellDialog = ref(false)
 const cellSaving = ref(false)
+const cellUploading = ref(false)
+const cellDeletingAttId = ref<string | null>(null)
+const cellFileInput = ref<HTMLInputElement | null>(null)
 const activeCellEmp = ref<WorkbenchEmployeeRow | null>(null)
 const activeCell = ref<WorkbenchDayCell | null>(null)
+const cellAttachments = ref<WorkbenchDayAttachment[]>([])
 const cellForm = reactive({
   user_id: '',
   work_date: '',
@@ -79,18 +107,29 @@ const cellForm = reactive({
   punch_out: '',
   work_hours: null as number | null,
   status_override: '',
+  fine_amount: 0,
+  fine_reason: '',
   remark: '',
 })
+const cellPreviewUrls = computed(() => cellAttachments.value.map(a => a.preview_url))
 
 // 工作台配置弹窗（默认底薪/全勤奖/每晚推送人）
 const configDialog = ref(false)
 const configSaving = ref(false)
 const configForm = reactive({
-  default_base_salary: 3000,
+  default_base_salary: 0,
   default_full_attendance_bonus: 100,
   auto_sync_employees: true,
   nightly_push_enabled: true,
   nightly_push_user_ids_text: '',
+  sync_leave_to_wecom: true,
+  has_contacts_secret: false,
+  contacts_secret: '',
+  has_contacts_callback_token: false,
+  has_contacts_callback_aes_key: false,
+  contacts_callback_token: '',
+  contacts_callback_aes_key: '',
+  contacts_callback_url: 'https://erp.cnhitree.com/api/v1/attendance/wecom-contacts-callback/',
 })
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
@@ -113,11 +152,27 @@ const dayColumns = computed(() => {
   })
 })
 
-const departmentList = computed(() => departmentOptions(matrix.value?.departments ?? []))
+const roster = () => matrix.value?.employees ?? []
+const { options: departmentOptions, visibleRows: visibleEmployees } = useEmployeeDepartments(
+  () => matrix.value?.department_tree ?? [],
+  roster,
+  department,
+  roster,
+)
+// 关键词或异常筛选可能让已选部门暂时没有结果，此时不扩大到别的部门。
+const departmentLabel = ref('')
+watch(department, id => {
+  departmentLabel.value = id === 'all' ? '' : departmentOptions.value.find(item => item.id === id)?.label ?? ''
+})
+// 工资与异常统计沿用服务端的权限及计算口径。
+const summary = computed(() => department.value === 'all'
+  ? matrix.value?.summary
+  : matrix.value?.directory_summaries[department.value],
+)
 
 const detailRows = computed(() => {
   const rows: { emp: WorkbenchEmployeeRow; date: string; cell: WorkbenchDayCell }[] = []
-  for (const emp of matrix.value?.employees ?? []) {
+  for (const emp of visibleEmployees.value) {
     const dates = Object.keys(emp.cells).sort().reverse()
     for (const d of dates) {
       const cell = emp.cells[d]
@@ -125,6 +180,30 @@ const detailRows = computed(() => {
     }
   }
   return rows
+})
+
+const monthlyEventRows = computed(() => {
+  const rows: {
+    emp: WorkbenchEmployeeRow
+    date: string
+    cell: WorkbenchDayCell
+    fineAmount: number
+    reason: string
+    attachments: WorkbenchDayAttachment[]
+  }[] = []
+  for (const emp of visibleEmployees.value) {
+    for (const [d, cell] of Object.entries(emp.cells)) {
+      const ov = cell.override
+      if (!ov) continue
+      const fineAmount = Number(ov.fine_amount || 0)
+      const reason = (ov.fine_reason || ov.remark || '').trim()
+      const attachments = ov.attachments ?? []
+      if (fineAmount > 0 || reason || attachments.length > 0) {
+        rows.push({ emp, date: d, cell, fineAmount, reason, attachments })
+      }
+    }
+  }
+  return rows.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.emp.name.localeCompare(b.emp.name)))
 })
 
 let requestSeq = 0
@@ -135,12 +214,25 @@ function formatMoney(v?: number | null) {
   return Number(v ?? 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-function cellTooltip(emp: WorkbenchEmployeeRow, ymd: string, cell?: WorkbenchDayCell): string {
-  if (!cell) return `${ymd} · ${emp.name} · ${canWrite.value ? '点击补录考勤' : '暂无记录'}`
+function isEmpRestDay(emp: WorkbenchEmployeeRow, ymd: string, fallbackRest: boolean): boolean {
+  const cell = emp.cells[ymd]
+  if (cell?.override_status === 'REST') return true
+  if (emp.rest_dates?.length) return emp.rest_dates.includes(ymd)
+  return fallbackRest
+}
+
+function cellTooltip(emp: WorkbenchEmployeeRow, ymd: string, cell?: WorkbenchDayCell, isRest = false): string {
+  if (!cell) {
+    return `${ymd} · ${emp.name}${isRest ? ' · [休息日]' : ''} · ${canWrite.value ? '点击处理考勤/扣款' : '暂无记录'}`
+  }
   const parts: string[] = [ymd, emp.name]
+  if (isRest && cell.override_status !== 'REST') parts.push('[休息日]')
   if (cell.label) parts.push(`[${cell.label}]`)
   if (cell.in_time || cell.out_time) parts.push(`上班 ${cell.in_time || '—'} / 下班 ${cell.out_time || '—'}`)
   if (cell.hours > 0) parts.push(`${cell.hours}小时`)
+  if ((cell.fine_amount ?? 0) > 0) parts.push(`当日扣款 ¥${cell.fine_amount}`)
+  if (cell.override?.fine_reason) parts.push(`事由：${cell.override.fine_reason}`)
+  if ((cell.attachment_count ?? 0) > 0) parts.push(`凭证图片 ${cell.attachment_count} 张`)
   if (cell.daily_summary?.exceptions?.length) parts.push(`企微异常：${cell.daily_summary.exceptions.join('、')}`)
   if (cell.override?.remark) parts.push(`备注：${cell.override.remark}`)
   return parts.join(' · ')
@@ -158,15 +250,24 @@ async function loadMatrix() {
     const data = await api.getAttendanceMatrix(query.value, signal)
     if (disposed || signal.aborted || seq !== requestSeq) return
     matrix.value = data
+    if (!appliedSearch.value && !onlyAbnormal.value && !departmentOptions.value.some(item => item.id === department.value)) {
+      department.value = 'all'
+    }
     const bDrafts: Record<string, number> = {}
     const sDrafts: Record<string, number> = {}
+    const pDrafts: Record<string, PayType> = {}
+    const ssDrafts: Record<string, number> = {}
     for (const emp of data.employees) {
       if (!emp.salary || !canSeePay.value) continue
       bDrafts[emp.user_id] = emp.salary.bonus
       sDrafts[emp.user_id] = emp.salary.base_salary
+      pDrafts[emp.user_id] = emp.pay_type || 'HOURLY'
+      ssDrafts[emp.user_id] = emp.social_security_personal ?? 0
     }
     bonusDrafts.value = bDrafts
     baseSalaryDrafts.value = sDrafts
+    payTypeDrafts.value = pDrafts
+    socialSecurityDrafts.value = ssDrafts
   } catch (error) {
     if (disposed || signal.aborted || seq !== requestSeq) return
     matrix.value = null
@@ -187,8 +288,8 @@ function applySearch() {
 }
 
 function resetFilters() {
-  const willReload = !!(department.value || onlyAbnormal.value || includeEmpty.value)
-  department.value = ''
+  const willReload = onlyAbnormal.value || includeEmpty.value
+  department.value = 'all'
   keyword.value = ''
   appliedSearch.value = ''
   onlyAbnormal.value = false
@@ -220,7 +321,7 @@ async function triggerQuickSync() {
 
 async function exportExcel() {
   if (exporting.value || loading.value || matrix.value?.month !== month.value) return
-  const params = query.value
+  const params = department.value === 'all' ? query.value : { ...query.value, directory: department.value }
   exporting.value = true
   try {
     const blob = await api.exportAttendanceMatrixBlob(params)
@@ -249,8 +350,62 @@ function openCellDialog(emp: WorkbenchEmployeeRow, ymd: string) {
   cellForm.punch_out = cell?.override?.punch_out ?? ''
   cellForm.work_hours = cell?.override?.work_hours ?? null
   cellForm.status_override = cell?.override?.status_override ?? ''
+  cellForm.fine_amount = cell?.override?.fine_amount ?? 0
+  cellForm.fine_reason = cell?.override?.fine_reason ?? ''
   cellForm.remark = cell?.override?.remark ?? ''
+  cellAttachments.value = [...(cell?.override?.attachments ?? [])]
   cellDialog.value = true
+}
+
+function triggerAttachmentPick() {
+  cellFileInput.value?.click()
+}
+
+async function onAttachmentFilesChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (!files.length || !canWrite.value || cellUploading.value) return
+  cellUploading.value = true
+  try {
+    let uploadedCount = 0
+    for (const file of files) {
+      if (cellAttachments.value.length >= 5) {
+        ElMessage.warning('单日最多上传 5 张凭证图片')
+        break
+      }
+      const created = await api.uploadAttendanceDayAttachment({
+        user_id: cellForm.user_id,
+        work_date: cellForm.work_date,
+        file,
+      })
+      cellAttachments.value = [...cellAttachments.value, created]
+      uploadedCount += 1
+    }
+    if (uploadedCount > 0) {
+      ElMessage.success(`已上传 ${uploadedCount} 张凭证图片`)
+      await loadMatrix()
+    }
+  } catch (error) {
+    ElMessage.error(api.workbenchError(error))
+  } finally {
+    cellUploading.value = false
+  }
+}
+
+async function removeAttachment(att: WorkbenchDayAttachment) {
+  if (!canWrite.value || cellDeletingAttId.value) return
+  cellDeletingAttId.value = att.id
+  try {
+    await api.deleteAttendanceDayAttachment(att.id)
+    cellAttachments.value = cellAttachments.value.filter(a => a.id !== att.id)
+    ElMessage.success('已删除凭证图片')
+    await loadMatrix()
+  } catch (error) {
+    ElMessage.error(api.workbenchError(error))
+  } finally {
+    cellDeletingAttId.value = null
+  }
 }
 
 async function saveCellOverride(clear = false) {
@@ -264,10 +419,12 @@ async function saveCellOverride(clear = false) {
       punch_out: cellForm.punch_out.trim(),
       work_hours: cellForm.work_hours,
       status_override: cellForm.status_override,
+      fine_amount: Number(cellForm.fine_amount || 0),
+      fine_reason: cellForm.fine_reason.trim(),
       remark: cellForm.remark.trim(),
       clear,
     })
-    ElMessage.success(clear ? '已恢复为企微原始记录' : '已保存考勤修正')
+    ElMessage.success(clear ? '已恢复为企微原始记录' : '已保存当日处理与扣款设置')
     cellDialog.value = false
     await loadMatrix()
   } catch (error) {
@@ -287,8 +444,10 @@ async function saveSalary(emp: WorkbenchEmployeeRow) {
       user_id: emp.user_id,
       base_salary: Number(baseSalaryDrafts.value[emp.user_id] ?? emp.salary.base_salary),
       bonus: Number(bonusDrafts.value[emp.user_id] ?? 0),
+      pay_type: payTypeDrafts.value[emp.user_id] ?? emp.pay_type ?? 'HOURLY',
+      social_security_personal: Number(socialSecurityDrafts.value[emp.user_id] ?? emp.social_security_personal ?? 0),
     })
-    ElMessage.success(`已保存 ${emp.name} 的本月工资设置`)
+    ElMessage.success(`已保存 ${emp.name} 的设置并同步至员工薪资档案`)
     await loadMatrix()
   } catch (error) {
     ElMessage.error(api.workbenchError(error))
@@ -300,11 +459,19 @@ async function saveSalary(emp: WorkbenchEmployeeRow) {
 function openConfigDialog() {
   const cfg: WorkbenchConfig | undefined = matrix.value?.config
   if (!canSeePay.value || !canWrite.value || !cfg) return
-  configForm.default_base_salary = cfg?.default_base_salary ?? 3000
+  configForm.default_base_salary = cfg?.default_base_salary ?? 0
   configForm.default_full_attendance_bonus = cfg?.default_full_attendance_bonus ?? 100
   configForm.auto_sync_employees = cfg?.auto_sync_employees ?? true
   configForm.nightly_push_enabled = cfg?.nightly_push_enabled ?? true
   configForm.nightly_push_user_ids_text = (cfg?.nightly_push_user_ids ?? []).join(', ')
+  configForm.sync_leave_to_wecom = cfg?.sync_leave_to_wecom ?? true
+  configForm.has_contacts_secret = !!cfg?.has_contacts_secret
+  configForm.contacts_secret = ''
+  configForm.has_contacts_callback_token = !!cfg?.has_contacts_callback_token
+  configForm.has_contacts_callback_aes_key = !!cfg?.has_contacts_callback_aes_key
+  configForm.contacts_callback_token = ''
+  configForm.contacts_callback_aes_key = ''
+  configForm.contacts_callback_url = cfg?.contacts_callback_url || 'https://erp.cnhitree.com/api/v1/attendance/wecom-contacts-callback/'
   configDialog.value = true
 }
 
@@ -322,8 +489,12 @@ async function saveConfig() {
       auto_sync_employees: configForm.auto_sync_employees,
       nightly_push_enabled: configForm.nightly_push_enabled,
       nightly_push_user_ids: ids,
+      sync_leave_to_wecom: configForm.sync_leave_to_wecom,
+      ...(configForm.contacts_secret.trim() ? { contacts_secret: configForm.contacts_secret.trim() } : {}),
+      ...(configForm.contacts_callback_token.trim() ? { contacts_callback_token: configForm.contacts_callback_token.trim() } : {}),
+      ...(configForm.contacts_callback_aes_key.trim() ? { contacts_callback_aes_key: configForm.contacts_callback_aes_key.trim() } : {}),
     })
-    ElMessage.success('已保存考勤月表与推送配置')
+    ElMessage.success('已保存同步与推送配置')
     configDialog.value = false
     await loadMatrix()
   } catch (error) {
@@ -338,7 +509,7 @@ watch(month, () => {
   syncReceipt.value = null
   cellDialog.value = false
 })
-watch([month, department, onlyAbnormal, includeEmpty], () => {
+watch([month, onlyAbnormal, includeEmpty, factoryOnly], () => {
   void loadMatrix()
 })
 watch(permitted, value => {
@@ -374,29 +545,34 @@ onBeforeUnmount(() => {
           <span v-if="matrix?.last_synced_at" class="wb-sync-time">
             最近同步：{{ shanghaiDateTime(matrix.last_synced_at) }}
           </span>
+          <span v-if="permitted && !forbidden" class="wb-legend" aria-label="考勤颜色图例">
+            <i class="lg-dot is-rest" />休息
+            <i class="lg-dot is-abnormal" />异常待处理
+            <i class="lg-dot is-handled" />已人工处理
+          </span>
         </div>
-        <div v-if="permitted && !forbidden && matrix" class="wb-stats">
+        <div v-if="permitted && !forbidden && summary" class="wb-stats">
           <div class="wb-stat">
             <span>员工</span>
-            <strong>{{ matrix.summary.employee_count }}<em>人</em></strong>
+            <strong>{{ summary.employee_count }}<em>人</em></strong>
           </div>
           <div class="wb-stat">
             <span>出勤</span>
-            <strong>{{ matrix.summary.total_attendance_days }}<em>人天</em></strong>
+            <strong>{{ summary.total_attendance_days }}<em>人天</em></strong>
           </div>
           <div class="wb-stat">
             <span>工时</span>
-            <strong>{{ matrix.summary.total_hours }}<em>小时</em></strong>
+            <strong>{{ summary.total_hours }}<em>小时</em></strong>
           </div>
           <div class="wb-stat">
             <span>异常</span>
-            <strong :class="{ 'is-danger': matrix.summary.abnormal_employees > 0 }">
-              {{ matrix.summary.abnormal_employees }}<em>人</em>
+            <strong :class="{ 'is-danger': summary.abnormal_employees > 0 }">
+              {{ summary.abnormal_employees }}<em>人</em>
             </strong>
           </div>
-          <div v-if="canSeePay && matrix.summary.total_salary != null" class="wb-stat">
+          <div v-if="canSeePay && summary.total_salary != null" class="wb-stat">
             <span>估算工资</span>
-            <strong class="is-money">¥{{ formatMoney(matrix.summary.total_salary) }}</strong>
+            <strong class="is-money">¥{{ formatMoney(summary.total_salary) }}</strong>
           </div>
         </div>
       </header>
@@ -413,27 +589,33 @@ onBeforeUnmount(() => {
           :disabled="syncing"
           class="wb-month"
         />
-        <ElSelect v-model="department" filterable clearable aria-label="部门" placeholder="全部部门" class="wb-dept">
-          <ElOption label="全部部门" value="" />
-          <ElOption v-for="d in departmentList" :key="d.value" :label="d.label" :value="d.value" />
-        </ElSelect>
         <ElInput
           v-model="keyword"
           clearable
-          placeholder="搜索姓名或部门"
+          placeholder="姓名、部门或车间"
           class="wb-search"
           @keyup.enter="applySearch"
           @clear="applySearch"
         />
         <ElButton @click="applySearch">查询</ElButton>
         <ElButton @click="resetFilters">重置</ElButton>
+        <ElCheckbox v-model="factoryOnly">仅工厂部门</ElCheckbox>
         <ElCheckbox v-model="onlyAbnormal">仅看异常</ElCheckbox>
         <ElCheckbox v-model="includeEmpty">含无打卡</ElCheckbox>
 
         <div class="wb-actions">
-          <ElButton v-if="canSchedule" @click="scheduleDialog = true">上班时间</ElButton>
+          <ElButton v-if="canWrite" @click="rosterDialog = true">在职/离职管理</ElButton>
+          <ElButton @click="eventLogDialog = true">
+            本月事件记录{{ monthlyEventRows.length ? ` (${monthlyEventRows.length})` : '' }}
+          </ElButton>
+          <ElButton v-if="canManagePayroll" @click="ruleDialog = true">部门与扣款规则</ElButton>
+          <ElButton v-if="canManagePayroll" @click="ssDialog = true">社保设置</ElButton>
+          <ElButton v-if="canSchedule" @click="scheduleDialog = true">月度排班/节假日</ElButton>
           <ElButton v-if="canSeePay && canWrite" :disabled="loading || !matrix?.config" @click="openConfigDialog">计薪与推送</ElButton>
-          <ElButton :loading="exporting" :disabled="loading || !matrix?.employees.length" @click="exportExcel">导出 Excel</ElButton>
+          <ElButton :loading="exporting" :disabled="loading || !visibleEmployees.length" @click="exportExcel">导出 Excel</ElButton>
+          <ElButton v-if="canViewPayroll" type="success" plain @click="router.push({ name: 'factory-payroll', query: { month } })">
+            月度工资表
+          </ElButton>
           <ElButton v-if="canWrite" type="primary" :loading="syncing" :disabled="loading || !matrix" @click="triggerQuickSync">
             {{ syncing ? '同步中…' : syncEmployees ? '同步考勤和员工' : '同步考勤' }}
           </ElButton>
@@ -458,243 +640,213 @@ onBeforeUnmount(() => {
       当前账号无权查看考勤，请联系管理员核对考勤权限与员工状态。
     </p>
 
-    <section v-else class="wb-body erp-list-data">
-      <div v-if="loading" class="wb-empty">正在加载 {{ month }} 考勤月表…</div>
-      <div v-else-if="errorMessage" role="alert" class="wb-empty wb-error">
-        {{ errorMessage }} <ElButton link type="primary" @click="loadMatrix">重新加载</ElButton>
-      </div>
+    <EmployeeDirectoryLayout v-else v-model="department" :options="departmentOptions">
+      <section class="wb-body erp-list-data">
+        <div v-if="loading" class="wb-empty">正在加载 {{ month }} 考勤月表…</div>
+        <div v-else-if="errorMessage" role="alert" class="wb-empty wb-error">
+          {{ errorMessage }} <ElButton link type="primary" @click="loadMatrix">重新加载</ElButton>
+        </div>
 
-      <!-- 默认月表矩阵视图 -->
-      <div v-else-if="viewMode === 'monthly'" class="att-matrix-wrap">
-        <table v-if="matrix?.employees.length" class="att-matrix" :class="{ 'with-pay': canSeePay }"
-          :style="{ '--day-count': dayColumns.length }" aria-label="员工考勤月表">
-          <thead>
-            <tr>
-              <th class="col-name sticky-left">姓名</th>
-              <th
-                v-for="d in dayColumns"
-                :key="d.ymd"
-                class="col-day"
-                :class="{ 'is-rest': d.isRest }"
-              >
-                <div class="day-num">{{ d.day }}</div>
-                <div class="day-wk">{{ d.weekday }}</div>
-              </th>
-              <th class="col-total sticky-right-2">出勤汇总</th>
-              <th v-if="canSeePay" class="col-salary sticky-right" title="悬停金额查看明细或调整工资">估算工资（元）</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="emp in matrix.employees" :key="emp.user_id">
-              <td class="col-name sticky-left" :title="`${emp.name}${emp.department_name ? ' · ' + emp.department_name : ''}`">
-                <div class="emp-name">{{ emp.name }}</div>
-                <div v-if="emp.department_name" class="emp-dept">{{ emp.department_name }}</div>
-              </td>
-              <td
-                v-for="d in dayColumns"
-                :key="d.ymd"
-                class="col-day is-clickable"
-                :class="{
-                  'is-rest': d.isRest,
-                  'has-override': emp.cells[d.ymd]?.has_override,
-                  'is-abnormal-cell': emp.cells[d.ymd]?.is_abnormal,
-                }"
-                :title="cellTooltip(emp, d.ymd, emp.cells[d.ymd])"
-                @click="openCellDialog(emp, d.ymd)"
-              >
-                <template v-if="emp.cells[d.ymd]">
-                  <div v-if="emp.cells[d.ymd].label" class="cell-badge" :class="{ 'is-warn': emp.cells[d.ymd].is_abnormal }">
-                    {{ emp.cells[d.ymd].label }}
+        <!-- 默认月表矩阵视图 -->
+        <div v-else-if="viewMode === 'monthly'" class="att-matrix-wrap">
+          <table v-if="visibleEmployees.length" class="att-matrix" :class="{ 'with-pay': canSeePay }"
+            :style="{ '--day-count': dayColumns.length }" aria-label="员工考勤月表">
+            <thead>
+              <tr>
+                <th class="col-name sticky-left">姓名</th>
+                <th
+                  v-for="d in dayColumns"
+                  :key="d.ymd"
+                  class="col-day"
+                  :class="{ 'is-rest': d.isRest }"
+                >
+                  <div class="day-num">{{ d.day }}</div>
+                  <div class="day-wk">{{ d.weekday }}</div>
+                </th>
+                <th class="col-total sticky-right-2">出勤汇总</th>
+                <th v-if="canSeePay" class="col-salary sticky-right" title="点击金额查看明细或调整工资">估算工资（元）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="emp in visibleEmployees" :key="emp.user_id">
+                <td class="col-name sticky-left" :title="emp.name">
+                  <div class="emp-name">
+                    {{ emp.name }}
+                    <span v-if="emp.pay_type === 'PIECE'" class="tag-piece">纯计件</span>
                   </div>
-                  <div v-if="emp.cells[d.ymd].in_time || emp.cells[d.ymd].out_time" class="punch-pair">
+                </td>
+                <td
+                  v-for="d in dayColumns"
+                  :key="d.ymd"
+                  class="col-day is-clickable"
+                  :class="{
+                    'is-rest': isEmpRestDay(emp, d.ymd, d.isRest),
+                    'has-override': emp.cells[d.ymd]?.has_override,
+                    'is-abnormal-cell': emp.cells[d.ymd]?.is_abnormal,
+                  }"
+                  :title="cellTooltip(emp, d.ymd, emp.cells[d.ymd], isEmpRestDay(emp, d.ymd, d.isRest))"
+                  @click="openCellDialog(emp, d.ymd)"
+                >
+                  <template v-if="emp.cells[d.ymd]">
                     <div
-                      class="punch-line"
-                      :class="emp.cells[d.ymd].in_warn ? 'is-warn' : emp.cells[d.ymd].in_time ? 'is-in' : 'is-empty'"
+                      v-if="emp.cells[d.ymd].label"
+                      class="cell-badge"
+                      :class="{
+                        'is-warn': emp.cells[d.ymd].is_abnormal,
+                        'is-rest-badge': emp.cells[d.ymd].override_status === 'REST',
+                      }"
                     >
-                      {{ emp.cells[d.ymd].in_time || '—' }}
+                      {{ emp.cells[d.ymd].label }}
                     </div>
                     <div
-                      class="punch-line"
-                      :class="emp.cells[d.ymd].out_warn ? 'is-warn' : emp.cells[d.ymd].out_time ? 'is-out' : 'is-empty'"
+                      v-else-if="isEmpRestDay(emp, d.ymd, d.isRest) && !(emp.cells[d.ymd].in_time || emp.cells[d.ymd].out_time)"
+                      class="cell-badge is-rest-badge"
                     >
-                      {{ emp.cells[d.ymd].out_time || '—' }}
+                      休
                     </div>
-                  </div>
-                </template>
-                <span v-else class="punch-none">—</span>
-              </td>
-              <td class="col-total sticky-right-2">
-                <div class="total-days">{{ emp.attendance_days }} 天</div>
-                <div v-if="emp.total_hours > 0" class="total-hours">{{ emp.total_hours }}h</div>
-                <div v-if="emp.missing_count || emp.late_count || emp.early_count" class="total-warns">
-                  <span v-if="emp.missing_count" class="tag-deduct">缺{{ emp.missing_count }}</span>
-                  <span v-if="emp.late_count" class="tag-deduct">迟{{ emp.late_count }}</span>
-                  <span v-if="emp.early_count" class="tag-deduct">早{{ emp.early_count }}</span>
-                </div>
-              </td>
-              <td v-if="canSeePay && emp.salary" class="col-salary sticky-right">
-                <ElPopover trigger="hover" placement="left" :width="320" :show-after="120">
-                  <template #reference>
-                    <div class="salary-trigger">
-                      <div class="salary-amount" :class="{ 'has-deduct': emp.salary.deduct_amount > 0 }">
-                        ¥{{ formatMoney(emp.salary.final_salary) }}
+                    <div v-if="emp.cells[d.ymd].in_time || emp.cells[d.ymd].out_time" class="punch-pair">
+                      <div
+                        class="punch-line"
+                        :class="emp.cells[d.ymd].in_warn ? 'is-warn' : emp.cells[d.ymd].in_time ? 'is-in' : 'is-empty'"
+                      >
+                        {{ emp.cells[d.ymd].in_time || '—' }}
                       </div>
-                      <div class="salary-tags">
-                        <span v-if="emp.salary.full_attendance_bonus > 0" class="tag-full">
-                          全勤+{{ emp.salary.full_attendance_bonus }}
-                        </span>
-                        <span v-if="emp.salary.deduct_days > 0" class="tag-deduct">
-                          扣{{ emp.salary.deduct_days }}天
-                        </span>
-                        <span v-if="emp.salary.bonus !== 0" class="tag-bonus">
-                          {{ emp.salary.bonus > 0 ? '+' : '' }}奖{{ emp.salary.bonus }}
-                        </span>
+                      <div
+                        class="punch-line"
+                        :class="emp.cells[d.ymd].out_warn ? 'is-warn' : emp.cells[d.ymd].out_time ? 'is-out' : 'is-empty'"
+                      >
+                        {{ emp.cells[d.ymd].out_time || '—' }}
                       </div>
+                    </div>
+                    <div v-if="(emp.cells[d.ymd].fine_amount ?? 0) > 0 || (emp.cells[d.ymd].attachment_count ?? 0) > 0" class="cell-fine-row">
+                      <span v-if="(emp.cells[d.ymd].fine_amount ?? 0) > 0" class="cell-fine-tag">-¥{{ emp.cells[d.ymd].fine_amount }}</span>
+                      <span v-if="(emp.cells[d.ymd].attachment_count ?? 0) > 0" class="cell-img-tag">图{{ emp.cells[d.ymd].attachment_count }}</span>
                     </div>
                   </template>
-                  <div class="salary-pop">
-                    <div class="pop-title">{{ emp.name }} · {{ matrix.month }} 工资明细</div>
-                    <div class="pop-row">
-                      <span>基础工资（应出勤 {{ emp.salary.required_days }} 天）</span>
-                      <b>¥{{ formatMoney(emp.salary.base_salary) }}</b>
+                  <span v-else-if="isEmpRestDay(emp, d.ymd, d.isRest)" class="cell-badge is-rest-badge">休</span>
+                  <span v-else class="punch-none">—</span>
+                </td>
+                <td class="col-total sticky-right-2">
+                  <template v-if="emp.pay_type === 'PIECE' && emp.attendance_days === 0">
+                    <div class="total-piece">纯计件</div>
+                    <div class="total-hours">免打卡</div>
+                  </template>
+                  <template v-else>
+                    <div class="total-days">
+                      {{ emp.attendance_days }}<span v-if="emp.salary?.required_days" class="total-req">/{{ emp.salary.required_days }}</span> 天
                     </div>
-                    <div class="pop-row">
-                      <span>全勤奖（无缺勤且无缺卡）</span>
-                      <b :class="emp.salary.full_attendance_bonus > 0 ? 'txt-green' : 'txt-muted'">
-                        +¥{{ formatMoney(emp.salary.full_attendance_bonus) }}
-                      </b>
+                    <div v-if="emp.total_hours > 0" class="total-hours">{{ emp.total_hours }}h</div>
+                    <div v-if="emp.missing_count || emp.late_count || emp.early_count" class="total-warns">
+                      <span v-if="emp.missing_count" class="tag-deduct">缺{{ emp.missing_count }}</span>
+                      <span v-if="emp.late_count" class="tag-deduct">迟{{ emp.late_count }}</span>
+                      <span v-if="emp.early_count" class="tag-deduct">早{{ emp.early_count }}</span>
                     </div>
-                    <div class="pop-row">
-                      <span>
-                        缺勤/缺卡扣款
-                        <template v-if="emp.salary.deduct_days > 0">
-                          （<template v-if="emp.salary.absent_days">缺勤{{ emp.salary.absent_days }}天</template>
-                          <template v-if="emp.salary.absent_days && emp.salary.half_deduct_days">、</template>
-                          <template v-if="emp.salary.half_deduct_days">缺卡{{ emp.salary.half_deduct_days }}次扣{{ emp.salary.half_deduct_days * 0.5 }}天</template>）
-                        </template>
+                  </template>
+                </td>
+                <td v-if="canSeePay && emp.salary" class="col-salary sticky-right" @click="openSalaryDialog(emp)">
+                  <div v-if="emp.salary.salary_configured === false" class="salary-trigger">
+                    <div class="salary-unset">未设底薪</div>
+                    <div class="salary-tags"><span class="tag-unset">点此设置</span></div>
+                  </div>
+                  <div v-else class="salary-trigger">
+                    <div class="salary-amount" :class="{ 'has-deduct': emp.salary.deduct_amount > 0 }">
+                      ¥{{ formatMoney(emp.salary.final_salary) }}
+                    </div>
+                    <div class="salary-tags">
+                      <span v-if="emp.salary.full_attendance_bonus > 0" class="tag-full">
+                        全勤+{{ emp.salary.full_attendance_bonus }}
                       </span>
-                      <b :class="emp.salary.deduct_amount > 0 ? 'txt-red' : 'txt-muted'">
-                        -¥{{ formatMoney(emp.salary.deduct_amount) }}
-                      </b>
-                    </div>
-                    <div class="pop-row">
-                      <span>奖金</span>
-                      <b :class="emp.salary.bonus !== 0 ? 'txt-blue' : 'txt-muted'">
-                        {{ emp.salary.bonus >= 0 ? '+' : '' }}¥{{ formatMoney(emp.salary.bonus) }}
-                      </b>
-                    </div>
-                    <div class="pop-divider" />
-                    <div class="pop-row pop-final">
-                      <span>合计估算工资</span>
-                      <b>¥{{ formatMoney(emp.salary.final_salary) }}</b>
-                    </div>
-                    <div class="pop-note">迟到/早退默认不扣；点左侧日期格子可补录或设为免扣。</div>
-                    <div v-if="canWrite" class="pop-edit-grid">
-                      <label>
-                        <span>底薪：</span>
-                        <ElInputNumber
-                          v-model="baseSalaryDrafts[emp.user_id]"
-                          size="small"
-                          :step="100"
-                          :min="0"
-                          :precision="2"
-                          controls-position="right"
-                        />
-                      </label>
-                      <label>
-                        <span>奖金：</span>
-                        <ElInputNumber
-                          v-model="bonusDrafts[emp.user_id]"
-                          size="small"
-                          :step="50"
-                          :precision="2"
-                          controls-position="right"
-                        />
-                      </label>
-                      <ElButton
-                        type="primary"
-                        size="small"
-                        :loading="savingSalaryUser === emp.user_id"
-                        @click="saveSalary(emp)"
-                      >
-                        保存工资设置
-                      </ElButton>
+                      <span v-if="emp.salary.deduct_days > 0" class="tag-deduct">
+                        扣{{ emp.salary.deduct_days }}天
+                      </span>
+                      <span v-if="(emp.daily_fine_total ?? 0) > 0" class="tag-deduct">
+                        罚¥{{ emp.daily_fine_total }}
+                      </span>
+                      <span v-if="emp.salary.bonus !== 0" class="tag-bonus">
+                        {{ emp.salary.bonus > 0 ? '+' : '' }}奖{{ emp.salary.bonus }}
+                      </span>
                     </div>
                   </div>
-                </ElPopover>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-else-if="hasFilters" class="wb-empty">
-          没有符合条件的考勤记录。<ElButton link type="primary" @click="resetFilters">清空筛选</ElButton>
-        </div>
-        <div v-else class="wb-empty">
-          <p>{{ month }} 暂无考勤记录。</p>
-          <div v-if="matrix?.available_months?.length" class="wb-available-months">
-            <span>已有考勤记录</span>
-            <ElButton
-              v-for="m in matrix.available_months"
-              :key="m"
-              size="small"
-              type="primary"
-              plain
-              @click="month = m"
-            >
-              查看 {{ m }}
-            </ElButton>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-else-if="hasFilters" class="wb-empty">
+            {{ departmentLabel }}没有符合条件的考勤记录。<ElButton link type="primary" @click="resetFilters">清空筛选</ElButton>
+          </div>
+          <div v-else class="wb-empty">
+            <p>{{ month }} 暂无考勤记录。</p>
+            <div v-if="matrix?.available_months?.length" class="wb-available-months">
+              <span>已有考勤记录</span>
+              <ElButton
+                v-for="m in matrix.available_months"
+                :key="m"
+                size="small"
+                type="primary"
+                plain
+                @click="month = m"
+              >
+                查看 {{ m }}
+              </ElButton>
+            </div>
           </div>
         </div>
-      </div>
 
-      <!-- 明细列表视图 -->
-      <div v-else class="att-matrix-wrap">
-        <table v-if="detailRows.length" class="detail-table">
-          <thead>
-            <tr>
-              <th>姓名</th>
-              <th>部门</th>
-              <th>日期</th>
-              <th>上班打卡</th>
-              <th>下班打卡</th>
-              <th>工时</th>
-              <th>状态 / 备注</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in detailRows" :key="`${item.emp.user_id}-${item.date}`">
-              <td><strong>{{ item.emp.name }}</strong></td>
-              <td>{{ item.emp.department_name || '—' }}</td>
-              <td>{{ item.date }}</td>
-              <td :class="{ 'txt-red': item.cell.in_warn }">{{ item.cell.in_time || '—' }}</td>
-              <td :class="{ 'txt-red': item.cell.out_warn }">{{ item.cell.out_time || '—' }}</td>
-              <td>{{ item.cell.hours > 0 ? `${item.cell.hours}h` : '—' }}</td>
-              <td>
-                <span v-if="item.cell.label" class="cell-badge" :class="{ 'is-warn': item.cell.is_abnormal }">
-                  {{ item.cell.label }}
-                </span>
-                <span v-if="item.cell.override?.remark" class="detail-remark">{{ item.cell.override.remark }}</span>
-                <span v-else-if="item.cell.daily_summary?.exceptions?.length" class="txt-red">
-                  {{ item.cell.daily_summary.exceptions.join('、') }}
-                </span>
-              </td>
-              <td>
-                <ElButton link type="primary" @click="openCellDialog(item.emp, item.date)">
-                  {{ canWrite ? '核对 / 补录' : '查看' }}
-                </ElButton>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-else class="wb-empty">当前筛选条件下暂无明细记录。</div>
-      </div>
-    </section>
+        <!-- 明细列表视图 -->
+        <div v-else class="att-matrix-wrap">
+          <table v-if="detailRows.length" class="detail-table">
+            <thead>
+              <tr>
+                <th>姓名</th>
+                <th>日期</th>
+                <th>上班打卡</th>
+                <th>下班打卡</th>
+                <th>工时</th>
+                <th>状态 / 备注</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in detailRows" :key="`${item.emp.user_id}-${item.date}`">
+                <td><strong>{{ item.emp.name }}</strong></td>
+                <td>{{ item.date }}</td>
+                <td :class="{ 'txt-red': item.cell.in_warn }">{{ item.cell.in_time || '—' }}</td>
+                <td :class="{ 'txt-red': item.cell.out_warn }">{{ item.cell.out_time || '—' }}</td>
+                <td>{{ item.cell.hours > 0 ? `${item.cell.hours}h` : '—' }}</td>
+                <td>
+                  <span v-if="item.cell.label" class="cell-badge" :class="{ 'is-warn': item.cell.is_abnormal }">
+                    {{ item.cell.label }}
+                  </span>
+                  <span v-if="(item.cell.fine_amount ?? 0) > 0" class="cell-fine-tag">
+                    -¥{{ item.cell.fine_amount }}
+                  </span>
+                  <span v-if="(item.cell.attachment_count ?? 0) > 0" class="cell-img-tag">
+                    图{{ item.cell.attachment_count }}
+                  </span>
+                  <span v-if="item.cell.override?.fine_reason || item.cell.override?.remark" class="detail-remark">
+                    {{ item.cell.override.fine_reason || item.cell.override.remark }}
+                  </span>
+                  <span v-else-if="item.cell.daily_summary?.exceptions?.length" class="txt-red">
+                    {{ item.cell.daily_summary.exceptions.join('、') }}
+                  </span>
+                </td>
+                <td>
+                  <ElButton link type="primary" @click="openCellDialog(item.emp, item.date)">
+                    {{ canWrite ? '核对 / 补录' : '查看' }}
+                  </ElButton>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-else class="wb-empty">{{ departmentLabel || '当前筛选条件下' }}暂无明细记录。</div>
+        </div>
+      </section>
+    </EmployeeDirectoryLayout>
 
     <!-- 点击日期格子：核对与人工补录弹窗 -->
     <AppWindowDialog
       v-model="cellDialog"
-      :title="`${activeCellEmp?.name || ''} · ${cellForm.work_date} ${canWrite ? '考勤核对与补录' : '考勤记录'}`"
+      :title="`${activeCellEmp?.name || ''} · ${cellForm.work_date} ${canWrite ? '当日事件与考勤处理' : '当日考勤与事件记录'}`"
       :width="520"
       height="auto"
     >
@@ -721,6 +873,7 @@ onBeforeUnmount(() => {
               <ElOption label="正常出勤" value="NORMAL" />
               <ElOption label="外勤 / 出差" value="OUTSIDE" />
               <ElOption label="免扣 / 已核准" value="EXEMPT" />
+              <ElOption label="休息 / 轮休" value="REST" />
               <ElOption label="请假" value="LEAVE" />
               <ElOption label="半天请假" value="HALF_LEAVE" />
               <ElOption label="缺勤" value="ABSENT" />
@@ -736,10 +889,85 @@ onBeforeUnmount(() => {
             <ElInputNumber v-model="cellForm.work_hours" :min="0" :max="24" :step="0.5" :precision="2" />
             <span class="unit-hint">小时（留空自动算）</span>
           </ElFormItem>
-          <ElFormItem label="备注说明">
-            <ElInput v-model="cellForm.remark" type="textarea" :rows="2" maxlength="500" placeholder="例如：已报备外勤、忘打卡已核实" />
+          <ElFormItem label="当日扣款">
+            <ElInputNumber v-model="cellForm.fine_amount" :min="0" :max="100000" :step="10" :precision="2" />
+            <span class="unit-hint">元（按当日事件记账，月底自动汇总到工资表）</span>
+          </ElFormItem>
+          <ElFormItem label="事件说明">
+            <ElInput
+              v-model="cellForm.fine_reason"
+              type="textarea"
+              :rows="2"
+              maxlength="500"
+              placeholder="记录当日发生了什么事（如：未穿工服罚款、品质返工扣款、忘打卡已核实）"
+            />
+          </ElFormItem>
+          <ElFormItem label="现场/凭证图">
+            <div class="cell-att-box">
+              <div class="cell-att-actions">
+                <input
+                  ref="cellFileInput"
+                  type="file"
+                  accept="image/jpeg,image/png,image/gif,image/webp"
+                  multiple
+                  class="sr-only-input"
+                  @change="onAttachmentFilesChange"
+                />
+                <ElButton
+                  size="small"
+                  :loading="cellUploading"
+                  :disabled="cellAttachments.length >= 5"
+                  @click="triggerAttachmentPick"
+                >
+                  上传图片（{{ cellAttachments.length }}/5）
+                </ElButton>
+                <span class="unit-hint">支持 JPG/PNG/WebP，单张 ≤ 5MB，点击缩略图可放大</span>
+              </div>
+              <div v-if="cellAttachments.length" class="cell-att-grid">
+                <div v-for="(att, idx) in cellAttachments" :key="att.id" class="cell-att-item">
+                  <ElImage
+                    :src="att.preview_url"
+                    :preview-src-list="cellPreviewUrls"
+                    :initial-index="idx"
+                    preview-teleported
+                    fit="cover"
+                    class="cell-att-thumb"
+                  />
+                  <button
+                    type="button"
+                    class="cell-att-del"
+                    :disabled="cellDeletingAttId === att.id"
+                    title="删除图片"
+                    @click="removeAttachment(att)"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            </div>
+          </ElFormItem>
+          <ElFormItem label="内部备注">
+            <ElInput v-model="cellForm.remark" type="textarea" :rows="2" maxlength="500" placeholder="可选补充备注" />
           </ElFormItem>
         </ElForm>
+        <div v-else-if="cellForm.fine_amount > 0 || cellForm.fine_reason || cellAttachments.length || cellForm.remark" class="raw-box">
+          <div class="raw-box-title">行政处理与扣款记录</div>
+          <div v-if="cellForm.fine_amount > 0" class="txt-red">当日扣款：¥{{ formatMoney(cellForm.fine_amount) }}</div>
+          <div v-if="cellForm.fine_reason">事由：{{ cellForm.fine_reason }}</div>
+          <div v-if="cellForm.remark">备注：{{ cellForm.remark }}</div>
+          <div v-if="cellAttachments.length" class="cell-att-grid">
+            <div v-for="(att, idx) in cellAttachments" :key="att.id" class="cell-att-item">
+              <ElImage
+                :src="att.preview_url"
+                :preview-src-list="cellPreviewUrls"
+                :initial-index="idx"
+                preview-teleported
+                fit="cover"
+                class="cell-att-thumb"
+              />
+            </div>
+          </div>
+        </div>
       </div>
       <template #footer>
         <div class="dialog-footer">
@@ -762,20 +990,47 @@ onBeforeUnmount(() => {
       </template>
     </AppWindowDialog>
 
-    <!-- 计薪与每晚推送配置弹窗 -->
-    <AppWindowDialog v-if="canSeePay && canWrite" v-model="configDialog" title="考勤月表计薪与每晚推送设置" :width="500" height="auto">
+    <!-- 推送与自动同步配置弹窗 -->
+    <AppWindowDialog v-if="canSeePay && canWrite" v-model="configDialog" title="同步与每晚推送设置" :width="500" height="auto">
       <ElForm label-width="120px" size="small">
-        <ElFormItem label="默认基础工资">
-          <ElInputNumber v-model="configForm.default_base_salary" :min="0" :step="100" :precision="2" />
-          <span class="unit-hint">元/月（未单独调薪的员工默认用此值）</span>
-        </ElFormItem>
         <ElFormItem label="默认全勤奖">
           <ElInputNumber v-model="configForm.default_full_attendance_bonus" :min="0" :step="50" :precision="2" />
-          <span class="unit-hint">元/月</span>
+          <span class="unit-hint">元/月（基础工资请在「员工管理 → 工厂薪资档案」按人设置）</span>
         </ElFormItem>
         <ElFormItem label="同步时自动建员工">
           <ElSwitch v-model="configForm.auto_sync_employees" />
           <span class="unit-hint">发现企微新成员自动建 ERP 员工档案（不开登录账号）</span>
+        </ElFormItem>
+        <ElFormItem label="离职同步禁用企微">
+          <ElSwitch v-model="configForm.sync_leave_to_wecom" />
+          <span class="unit-hint">ERP 办理离职时自动禁用企业微信账号</span>
+        </ElFormItem>
+        <ElFormItem label="通讯录同步Secret">
+          <ElInput
+            v-model="configForm.contacts_secret"
+            type="password"
+            show-password
+            :placeholder="configForm.has_contacts_secret ? '已加密保存（留空不修改）' : '填企业微信「管理工具 → 通讯录同步」Secret'"
+          />
+        </ElFormItem>
+        <ElFormItem label="接收事件服务器URL">
+          <ElInput :model-value="configForm.contacts_callback_url" readonly />
+        </ElFormItem>
+        <ElFormItem label="接收事件 Token">
+          <ElInput
+            v-model="configForm.contacts_callback_token"
+            type="password"
+            show-password
+            :placeholder="configForm.has_contacts_callback_token ? '已加密保存（留空不修改）' : '填企业微信接收事件服务器里的 Token'"
+          />
+        </ElFormItem>
+        <ElFormItem label="EncodingAESKey">
+          <ElInput
+            v-model="configForm.contacts_callback_aes_key"
+            type="password"
+            show-password
+            :placeholder="configForm.has_contacts_callback_aes_key ? '已加密保存（留空不修改）' : '填企业微信接收事件服务器里的 43 位 EncodingAESKey'"
+          />
         </ElFormItem>
         <ElFormItem label="开启每晚日报推送">
           <ElSwitch v-model="configForm.nightly_push_enabled" />
@@ -794,7 +1049,171 @@ onBeforeUnmount(() => {
       </template>
     </AppWindowDialog>
 
-    <AttendanceScheduleDialog v-model="scheduleDialog" :month="month" @saved="loadMatrix" @forbidden="forbidden = true" />
+    <AttendanceRuleScheduleDialog v-model="scheduleDialog" :month="month" @saved="loadMatrix" />
+    <AttendanceDeductionRuleDialog v-model="ruleDialog" @saved="loadMatrix" />
+    <SocialSecurityDialog v-model="ssDialog" @saved="loadMatrix" />
+    <AttendanceEmploymentRosterDialog v-model="rosterDialog" @saved="loadMatrix" />
+
+    <!-- 本月每日事件与扣款记录汇总弹窗 -->
+    <AppWindowDialog
+      v-model="eventLogDialog"
+      :title="`${matrix?.month || month} 每日事件与扣款记录（共 ${monthlyEventRows.length} 条）`"
+      :width="820"
+      height="auto"
+    >
+      <div class="ev-wrap">
+        <table v-if="monthlyEventRows.length" class="ev-table">
+          <thead>
+            <tr>
+              <th style="width: 100px">日期</th>
+              <th style="width: 90px">姓名</th>
+              <th style="width: 92px; text-align: right">当日扣款</th>
+              <th>事件说明 / 事由</th>
+              <th style="width: 140px">凭证图片</th>
+              <th style="width: 66px; text-align: center">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="ev in monthlyEventRows" :key="`${ev.emp.user_id}-${ev.date}`">
+              <td>{{ ev.date }}</td>
+              <td><strong>{{ ev.emp.name }}</strong></td>
+              <td style="text-align: right">
+                <strong v-if="ev.fineAmount > 0" class="txt-red">-¥{{ formatMoney(ev.fineAmount) }}</strong>
+                <span v-else class="txt-muted">—</span>
+              </td>
+              <td>{{ ev.reason || '—' }}</td>
+              <td>
+                <div v-if="ev.attachments.length" class="ev-thumbs">
+                  <ElImage
+                    v-for="(att, idx) in ev.attachments"
+                    :key="att.id"
+                    :src="att.preview_url"
+                    :preview-src-list="ev.attachments.map(a => a.preview_url)"
+                    :initial-index="idx"
+                    preview-teleported
+                    fit="cover"
+                    class="ev-thumb"
+                  />
+                </div>
+                <span v-else class="txt-muted">—</span>
+              </td>
+              <td style="text-align: center">
+                <ElButton
+                  link
+                  type="primary"
+                  size="small"
+                  @click="eventLogDialog = false; openCellDialog(ev.emp, ev.date)"
+                >
+                  {{ canWrite ? '编辑' : '查看' }}
+                </ElButton>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="wb-empty">本月暂无每日事件或扣款记录。点击考勤月表中任意一天即可登记。</div>
+      </div>
+      <template #footer>
+        <ElButton @click="eventLogDialog = false">关闭</ElButton>
+      </template>
+    </AppWindowDialog>
+
+    <!-- 单例估算工资明细与调薪弹窗（避免每行挂载 Popover 拖慢表格渲染） -->
+    <AppWindowDialog
+      v-model="salaryDialogOpen"
+      :title="`${salaryDialogEmp?.name || ''} · ${matrix?.month || month} 工资明细`"
+      :width="410"
+      height="auto"
+    >
+      <div v-if="salaryDialogEmp?.salary" class="salary-pop">
+        <div class="pop-row">
+          <span>基础工资（应出勤 {{ salaryDialogEmp.salary.required_days }} 天）</span>
+          <b>¥{{ formatMoney(salaryDialogEmp.salary.base_salary) }}</b>
+        </div>
+        <div class="pop-row">
+          <span>全勤奖</span>
+          <b :class="salaryDialogEmp.salary.full_attendance_bonus > 0 ? 'txt-green' : 'txt-muted'">
+            +¥{{ formatMoney(salaryDialogEmp.salary.full_attendance_bonus) }}
+          </b>
+        </div>
+        <div class="pop-row">
+          <span>
+            考勤扣款
+            <template v-if="salaryDialogEmp.salary.deduct_days > 0">
+              （扣 {{ salaryDialogEmp.salary.deduct_days }} 天）
+            </template>
+          </span>
+          <b :class="salaryDialogEmp.salary.deduct_amount > 0 ? 'txt-red' : 'txt-muted'">
+            -¥{{ formatMoney(salaryDialogEmp.salary.deduct_amount) }}
+          </b>
+        </div>
+        <div v-if="(salaryDialogEmp.salary.daily_fine_total ?? 0) > 0" class="pop-row">
+          <span>每日扣款/罚款合计</span>
+          <b class="txt-red">-¥{{ formatMoney(salaryDialogEmp.salary.daily_fine_total) }}</b>
+        </div>
+        <div class="pop-row">
+          <span>奖金</span>
+          <b :class="salaryDialogEmp.salary.bonus !== 0 ? 'txt-blue' : 'txt-muted'">
+            {{ salaryDialogEmp.salary.bonus >= 0 ? '+' : '' }}¥{{ formatMoney(salaryDialogEmp.salary.bonus) }}
+          </b>
+        </div>
+        <div class="pop-divider" />
+        <div class="pop-row pop-final">
+          <span>合计估算工资</span>
+          <b>¥{{ formatMoney(salaryDialogEmp.salary.final_salary) }}</b>
+        </div>
+        <div class="pop-note">修改计薪方式（纯计件免打卡不计旷工）、底薪、个人社保将自动双向同步至「员工管理 → 工厂薪资档案」。</div>
+        <div v-if="canWrite" class="pop-edit-grid">
+          <label>
+            <span>计薪：</span>
+            <ElSelect v-model="payTypeDrafts[salaryDialogEmp.user_id]" size="small" style="width: 100%">
+              <ElOption label="计时" value="HOURLY" />
+              <ElOption label="纯计件（免打卡）" value="PIECE" />
+              <ElOption label="计时+计件" value="MIXED" />
+            </ElSelect>
+          </label>
+          <label>
+            <span>底薪：</span>
+            <ElInputNumber
+              v-model="baseSalaryDrafts[salaryDialogEmp.user_id]"
+              size="small"
+              :step="100"
+              :min="0"
+              :precision="2"
+              controls-position="right"
+            />
+          </label>
+          <label>
+            <span>社保：</span>
+            <ElInputNumber
+              v-model="socialSecurityDrafts[salaryDialogEmp.user_id]"
+              size="small"
+              :step="50"
+              :min="0"
+              :precision="2"
+              controls-position="right"
+            />
+          </label>
+          <label>
+            <span>奖金：</span>
+            <ElInputNumber
+              v-model="bonusDrafts[salaryDialogEmp.user_id]"
+              size="small"
+              :step="50"
+              :precision="2"
+              controls-position="right"
+            />
+          </label>
+          <ElButton
+            type="primary"
+            size="small"
+            :loading="savingSalaryUser === salaryDialogEmp.user_id"
+            @click="saveSalary(salaryDialogEmp).then(() => { salaryDialogOpen = false })"
+          >
+            保存并同步员工档案
+          </ElButton>
+        </div>
+      </div>
+    </AppWindowDialog>
   </div>
 </template>
 
@@ -812,6 +1231,25 @@ onBeforeUnmount(() => {
   margin: 0; font-size: 34px; line-height: 44px; font-weight: 700; white-space: nowrap;
 }
 .wb-sync-time { font-size: 12px; color: var(--erp-color-text-secondary); }
+.wb-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--erp-color-text-secondary);
+}
+.lg-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-left: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+}
+.lg-dot.is-rest { background: rgba(22, 163, 74, 0.18); border-color: rgba(22, 163, 74, 0.45); }
+.lg-dot.is-abnormal { background: rgba(250, 204, 21, 0.28); border-color: rgba(217, 119, 6, 0.45); }
+.lg-dot.is-handled { background: rgba(249, 115, 22, 0.20); border-color: rgba(234, 88, 12, 0.55); }
+.total-req { font-size: 11px; font-weight: 400; color: var(--erp-color-text-secondary); }
 .wb-stats {
   gap: 6px 0; padding: 6px 0; border: 1px solid var(--erp-glass-border);
   border-radius: var(--erp-radius-control); background: var(--erp-glass-inner-background);
@@ -830,7 +1268,6 @@ onBeforeUnmount(() => {
 .wb-stat strong.is-money { color: var(--erp-color-brand); }
 .wb-toolbar.erp-list-filters { margin-top: 8px; gap: 8px; }
 .wb-toolbar :deep(.el-date-editor.wb-month) { width: 150px; }
-.wb-toolbar .wb-dept { width: 160px; }
 .wb-toolbar .wb-search { width: 180px; }
 .wb-actions { gap: 8px; margin-left: auto; }
 .wb-toolbar :deep(.el-button + .el-button) { margin-left: 0; }
@@ -941,13 +1378,26 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   font-weight: 600;
   color: var(--erp-color-text-primary);
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
-.emp-dept {
-  font-size: 11px;
-  color: var(--erp-color-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
+.tag-piece {
+  font-size: 10px;
+  font-weight: 500;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  padding: 0 4px;
+  border-radius: 3px;
+  line-height: 15px;
+  flex: none;
+}
+
+.total-piece {
+  font-weight: 600;
+  color: #b45309;
 }
 
 .att-matrix .sticky-left {
@@ -981,12 +1431,12 @@ onBeforeUnmount(() => {
 .att-matrix tbody tr:hover td, .detail-table tbody tr:hover td { background: var(--erp-table-hover); }
 
 .att-matrix .is-rest {
-  background: var(--erp-color-surface);
+  background: rgba(22, 163, 74, 0.08);
 }
 
 .att-matrix thead th.is-rest {
-  background: var(--erp-color-subtle);
-  color: var(--erp-color-text-secondary);
+  background: rgba(22, 163, 74, 0.13);
+  color: #15803d;
 }
 
 .att-matrix td.is-clickable {
@@ -998,19 +1448,24 @@ onBeforeUnmount(() => {
   background: var(--erp-table-selected);
 }
 
+.att-matrix td.is-abnormal-cell {
+  background: rgba(250, 204, 21, 0.22);
+}
+
+.att-matrix td.has-override {
+  background: rgba(249, 115, 22, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(234, 88, 12, 0.42);
+}
+
 .att-matrix td.has-override::after {
   content: '';
   position: absolute;
   top: 3px;
   right: 3px;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--erp-color-brand);
-}
-
-.att-matrix td.is-abnormal-cell {
-  background: color-mix(in srgb, var(--erp-color-danger-soft) 65%, var(--erp-table-background));
+  background: #ea580c;
 }
 
 .day-num {
@@ -1117,6 +1572,19 @@ onBeforeUnmount(() => {
 
 .salary-amount.has-deduct {
   color: var(--erp-color-warning);
+}
+
+.salary-unset {
+  font-size: 12px;
+  font-weight: 500;
+  color: #94a3b8;
+}
+
+.tag-unset {
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 0 5px;
+  border-radius: 3px;
 }
 
 .salary-tags {
@@ -1296,6 +1764,72 @@ onBeforeUnmount(() => {
 .txt-blue { color: var(--erp-color-brand); }
 .txt-muted { color: var(--erp-color-text-secondary); }
 
+.cell-fine-row {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  margin-top: 2px;
+  line-height: 1;
+}
+.cell-badge.is-rest-badge {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+  font-weight: 700;
+}
+.cell-fine-tag {
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: rgba(220, 38, 38, 0.14);
+  color: var(--erp-color-danger);
+  font-size: 10px;
+  font-weight: 700;
+}
+.cell-img-tag {
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: rgba(37, 99, 235, 0.14);
+  color: var(--erp-color-brand);
+  font-size: 10px;
+  font-weight: 600;
+}
+.sr-only-input { display: none; }
+.cell-att-box { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.cell-att-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cell-att-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.cell-att-item {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--erp-color-border-subtle);
+}
+.cell-att-thumb { width: 100%; height: 100%; display: block; cursor: zoom-in; }
+.cell-att-del {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.72);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+  cursor: pointer;
+  padding: 0;
+}
+.cell-att-del:hover { background: var(--erp-color-danger); }
+
+.ev-wrap { max-height: 460px; overflow: auto; }
+.ev-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ev-table th, .ev-table td { padding: 8px 10px; border-bottom: 1px solid var(--erp-color-border-subtle); text-align: left; vertical-align: middle; }
+.ev-table th { position: sticky; top: 0; background: var(--erp-color-surface-subtle, #f8fafc); font-weight: 600; z-index: 1; }
+.ev-thumbs { display: flex; flex-wrap: wrap; gap: 4px; }
+.ev-thumb { width: 34px; height: 34px; border-radius: 4px; cursor: zoom-in; border: 1px solid var(--erp-color-border-subtle); }
+
 @media (max-width: 1440px) {
   .wb-title-left { gap: 10px; }
   .wb-stat { padding: 0 8px; }
@@ -1303,7 +1837,6 @@ onBeforeUnmount(() => {
   .wb-toolbar.erp-list-filters, .wb-actions { gap: 6px; }
   .wb-toolbar :deep(.el-date-editor.wb-month) { width: 136px; }
   .wb-toolbar .wb-search { width: 146px; }
-  .wb-toolbar .wb-dept { width: 126px; }
   .wb-toolbar.erp-list-filters :deep(.el-button) { padding-inline: 9px; }
   .wb-toolbar.erp-list-filters :deep(.el-checkbox) { margin-right: 0; gap: 0; }
 }

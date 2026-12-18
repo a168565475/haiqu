@@ -64,10 +64,10 @@ class ProductionPermissionTests(ScopedActorMixin, APITestCase):
         self.grant('attendance.view_attendance')
         for flag in (False, True):
             with override_settings(MODULE_ACCESS_ENABLED=flag):
-                response = self.client.get(reverse('attendance-overview'), {'month': '2026-10'})
+                response = self.client.get(reverse('attendance-matrix'), {'month': '2026-10'})
                 self.assertEqual(response.status_code, 200, response.data)
-                self.assertEqual(self.client.post(reverse('attendance-sync-start'), {}, format='json').status_code, 403)
-                self.assertEqual(self.client.put(reverse('attendance-schedule') + '?month=2026-10', {}, format='json').status_code, 403)
+                self.assertEqual(self.client.post(reverse('attendance-quick-sync'), {}, format='json').status_code, 403)
+                self.assertEqual(self.client.post(reverse('attendance-rule-schedules'), {}, format='json').status_code, 403)
                 self.assertEqual(self.client.get(reverse('attendance-rules') + '?month=2026-10').status_code, 403)
 
     def test_ordinary_manager_codes_are_independent_of_module_switch(self):

@@ -35,7 +35,10 @@ class DirectoryQueryLoadingTests(APITestCase):
         cls.team_ids = []
         for index in range(25):
             user = get_user_model().objects.create_user(f"directory_employee_{index}")
-            employee = Employee.objects.create(user=user, employee_code=f"000_DIRECTORY_{index:02}", display_name=f"员工{index}")
+            employee = Employee.objects.create(
+                user=user, employee_code=f"000_DIRECTORY_{index:02}", display_name=f"员工{index}",
+                workshop=cls.workshop, workshop_position="金工",
+            )
             department = OrganizationUnit.objects.create(unit_code=f"DIRECTORY_{index:02}", unit_name=f"部门{index}")
             role = RoleProfile.objects.create(
                 auth_group=Group.objects.create(name=f"DIRECTORY_ROLE_{index}"),
@@ -119,7 +122,10 @@ class DirectoryQueryLoadingTests(APITestCase):
         self.assertEqual(len(row["role_ids"]), 3)
         self.assertEqual(len(row["department_ids"]), 3)
         self.assertEqual(row["team_id"], str(self.team_ids[0]))
-        self.assertIsNone(next(row for row in actual if row["id"] == str(no_account.pk))["login_count"])
+        self.assertEqual(row["workshop_name"], self.workshop.name)
+        unassigned = next(row for row in actual if row["id"] == str(no_account.pk))
+        self.assertIsNone(unassigned["login_count"])
+        self.assertEqual(unassigned["workshop_name"], "")
         self.assertTrue(next(row for row in actual if row["id"] == str(self.manager.pk))["account_protected"])
 
     def test_role_prefetch_preserves_counts_grants_resources_and_etag(self):

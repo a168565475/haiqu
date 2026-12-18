@@ -1,16 +1,11 @@
 """全员月度安排；仅供展示，不重新计算企业微信考勤结果。"""
 import calendar
-import hashlib
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from django.core import signing
-from django.db import transaction
 from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied, ValidationError
-
-from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired, etag_for_instance
-from apps.core.audit import write_audit_log
+from rest_framework.exceptions import PermissionDenied
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 IMPORT_SALT = "attendance.schedule-source.v1"
@@ -22,10 +17,6 @@ class RuleNeedsReview(ValueError):
 
 def month_days(month):
     return [date(month.year, month.month, day) for day in range(1, calendar.monthrange(month.year, month.month)[1] + 1)]
-
-
-def empty_days(month):
-    return [{"date": day.isoformat(), "kind": "UNSET", "periods": []} for day in month_days(month)]
 
 
 def _periods(rows):
@@ -130,89 +121,10 @@ def rule_options(groups, month, corp_id):
     return {"rules": result, "fetched_at": fetched_at}
 
 
-def schedule_etag(instance, corp_id, month):
-    if instance is not None:
-        return etag_for_instance(instance)
-    digest = hashlib.sha256(f"schedule:new:{corp_id}:{month.isoformat()}".encode()).hexdigest()
-    return f'"{digest}"'
-
-
-def _source(instance):
-    if instance is None or instance.source_rule_id is None:
-        return None
-    return {"rule_id": instance.source_rule_id, "rule_name": instance.source_rule_name,
-            "fetched_at": instance.source_fetched_at.isoformat(), "warnings": instance.source_warnings}
-
-
-def get_schedule(corp_id, month):
-    from .models import AttendanceSchedule
-    instance = AttendanceSchedule.objects.filter(corp_id=corp_id, month=month).first()
-    source = _source(instance)
-    return {"month": month.strftime("%Y-%m"), "configured": instance is not None,
-            "days": instance.days if instance else empty_days(month), "source": source,
-            "import_token": _import_token(source, corp_id, month), "etag": schedule_etag(instance, corp_id, month)}
-
-
 def require_schedule_access(request):
     from apps.access_control import module_policy
     from .services import require_access
     require_access(request, fresh=True)
     if not module_policy.has_permission(request, "attendance.manage_schedule"):
         raise PermissionDenied("当前账号没有月度安排管理权限。")
-
-
-@transaction.atomic
-def save_schedule(request, corp_id, month, data):
-    from .models import AttendanceSchedule
-    from .models import AttendanceMonth
-    from apps.wecom.models import WeComConfig
-    from apps.core.api.exceptions import Conflict
-    require_schedule_access(request)
-    config = WeComConfig.objects.select_for_update().first()
-    if config is None or config.corp_id != corp_id:
-        raise Conflict("企业微信企业配置已变化，请刷新后重试。")
-    # 与同步共用企业月份行锁，安全串行化首次创建；不锁企微网络请求。
-    month_key = month.strftime("%Y-%m")
-    AttendanceMonth.objects.get_or_create(corp_id=corp_id, month=month_key)
-    AttendanceMonth.objects.select_for_update().get(corp_id=corp_id, month=month_key)
-    instance = AttendanceSchedule.objects.select_for_update().filter(corp_id=corp_id, month=month).first()
-    supplied = request.headers.get("If-Match")
-    if not supplied:
-        raise PreconditionRequired()
-    if supplied != schedule_etag(instance, corp_id, month):
-        raise PreconditionFailed()
-    source = None
-    token = data.get("import_token")
-    if token:
-        try:
-            value = signing.loads(token, salt=IMPORT_SALT, max_age=3600)
-        except signing.BadSignature:
-            raise ValidationError({"import_token": "规则来源已失效，请重新读取安排或规则。"}) from None
-        if not isinstance(value, dict) or value.get("corp_id") != corp_id or value.get("month") != month.strftime("%Y-%m"):
-            raise ValidationError({"import_token": "规则来源与当前企业或月份不一致。"})
-        source = value["source"]
-    before = {"days": instance.days, "source": _source(instance)} if instance else {}
-    if instance is None:
-        instance = AttendanceSchedule(corp_id=corp_id, month=month)
-    instance.days = data["days"]
-    instance.source_rule_id = source["rule_id"] if source else None
-    instance.source_rule_name = source["rule_name"] if source else ""
-    instance.source_fetched_at = datetime.fromisoformat(source["fetched_at"]) if source else None
-    instance.source_warnings = source["warnings"] if source else []
-    instance.save()
-    write_audit_log(object_type="ATTENDANCE_SCHEDULE", object_id=instance.pk, action="UPDATE",
-                    actor_employee=request.employee, before_data=before,
-                    after_data={"days": instance.days, "source": _source(instance)}, request=request)
-    return get_schedule(corp_id, month)
-
-
-def decorate_calendar(payload, corp_id):
-    from .models import AttendanceSchedule
-    month = date.fromisoformat(payload["month"] + "-01")
-    instance = AttendanceSchedule.objects.filter(corp_id=corp_id, month=month).first()
-    plans = {day["date"]: day for day in instance.days} if instance else {}
-    for day in payload["days"]:
-        day["schedule"] = plans.get(day["date"])
-        if day["schedule"] and day["schedule"]["kind"] == "REST" and "rest" not in day["states"]:
-            day["states"].append("rest")
-    return payload
+    return request.employee

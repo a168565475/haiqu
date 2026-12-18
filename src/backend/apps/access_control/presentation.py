@@ -120,7 +120,9 @@ def presentation(code, permission, module):
     if module == "attendance":
         actions = {"attendance.view_attendance": ("view", "查看考勤"),
                    "attendance.sync_attendance": ("special", "同步考勤"),
-                   "attendance.manage_schedule": ("special", "设置月度上班时间")}
+                   "attendance.manage_schedule": ("special", "设置月度上班时间"),
+                   "attendance.view_payroll": ("view", "查看工厂工资"),
+                   "attendance.manage_payroll": ("special", "管理工厂工资与薪资档案")}
         action, name = actions[code]
         return {"resource": "attendance.attendancemonth", "resource_name": "企业微信考勤",
                 "action": action, "action_name": name, "label": f"企业微信考勤 · {name}"}

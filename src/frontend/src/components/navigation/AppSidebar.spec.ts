@@ -46,7 +46,7 @@ const secondaryIconKeys: Record<string, string[]> = {
   'procurement-management': ['purchase-orders', 'suppliers', 'packaging-purchases', 'purchase-plans', 'purchase-tracking', 'purchase-alerts', 'purchase-return-records'],
   'workshop-management': ['workshop-scheduling', 'workshop-internal-plan', 'workshop-material-tracking', 'workshop-configuration', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'work-report-days', 'workshop-daily-report', 'wage-schemes', 'workshop-semi-receipt-records', 'workshop-finished-receipt-records'],
   'warehouse-management': ['finished-goods-inventory', 'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-inventory', 'material-receipt-records', 'material-outbound-records', 'material-transfers', 'consumable-management', 'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'material-issues', 'material-returns', 'semi-receipt-records', 'warehouse-outsourcing'],
-  'employee-management': ['employee-list', 'attendance-workbench', 'attendance', 'work-journals'],
+  'employee-management': ['employee-list', 'attendance-workbench', 'factory-payroll', 'work-journals'],
   boards: boardEntries.map(([name]) => name),
 }
 
@@ -56,7 +56,7 @@ const routeNames = ['home', 'suppliers', 'manager-workbench', 'sales-workbench',
   'workshop-material-tracking', 'workshop-outsourcing', 'workshop-powder-coating', 'workshop-outsourcing-movements', 'workshop-sewing-tracking', 'warehouse-outsourcing', 'material-issues', 'material-returns', 'material-returns', 'semi-receipt-records', 'wage-schemes', 'work-report-days', 'workshop-daily-report', 'finished-goods-inventory',
   'workshop-semi-receipt-records', 'workshop-finished-receipt-records',
   'finished-goods-inbound-records', 'finished-goods-outbounds', 'material-receipt-records', 'material-outbound-records',
-  'material-inventory', 'material-transfers', 'consumable-management', 'material-inbound-records', 'material-inbound-details', 'employee-list', 'attendance-workbench', 'wecom-attendance', 'work-journals', 'finance-accounts', 'finance-subjects', 'finance-statements', 'finance-purchase-payables', 'finance-receipts', 'finance-outsource-payables', 'finance-supplier-ledger', 'finance-supplier-payments', ...settingsEntries.map(([name]) => name),
+  'material-inventory', 'material-transfers', 'consumable-management', 'material-inbound-records', 'material-inbound-details', 'employee-list', 'attendance-workbench', 'factory-payroll', 'work-journals', 'finance-accounts', 'finance-subjects', 'finance-statements', 'finance-purchase-payables', 'finance-receipts', 'finance-outsource-payables', 'finance-supplier-ledger', 'finance-supplier-payments', ...settingsEntries.map(([name]) => name),
   ...boardEntries.map(([name]) => name)]
 let wrapper: VueWrapper
 
@@ -72,12 +72,12 @@ async function setup() {
       'production_tasks.view_productiontask', 'boms.view_bom', 'procurement.view_purchaseorder',
       'workshop_config.view_workshop', 'production_scheduling.view_productionschedule',
       'material_issues.view_materialissue', 'workshop_reporting.view_wagescheme',
-      'inventory.view_finishedgoodsreceipt', 'inventory.view_materialinbound', 'attendance.view_attendance',
+      'inventory.view_finishedgoodsreceipt', 'inventory.view_materialinbound', 'attendance.view_attendance', 'attendance.view_payroll',
       'outreach.view_leadcompany', 'outreach.view_templateset', 'mailer.view_outboundmessage', 'mailer.view_suppression', 'mailer.view_sendsettings', 'ai_gateway.view_aisettings',
     ] }
   const router = createRouter({ history: createMemoryHistory(), routes: routeNames.map(name => ({
     name, path: settingsEntries.find(([settingName]) => settingName === name)?.[1] || boardEntries.find(([boardName]) => boardName === name)?.[1] || `/${name}`, component: { template: '<div />' },
-    meta: { activeMenu: settingsEntries.some(([settingName]) => settingName === name) ? 'settings' : name === 'workshop-metalworking-plan' ? 'workshop-internal-plan' : name === 'wecom-attendance' ? 'attendance' : name },
+    meta: { activeMenu: settingsEntries.some(([settingName]) => settingName === name) ? 'settings' : name === 'workshop-metalworking-plan' ? 'workshop-internal-plan' : name },
   })) })
   await router.push('/workshop-metalworking-plan')
   await router.isReady()
@@ -770,14 +770,21 @@ describe('全局悬停侧栏', () => {
   })
 
   it.each([
-    [true, false, ['employee-list']],
-    [false, true, ['attendance-workbench', 'attendance']],
-    [true, true, ['employee-list', 'attendance-workbench', 'attendance']],
-    [false, false, []],
-  ] as const)('员工目录与考勤权限独立显示：目录%s 考勤%s', async (directory, attendance, expected) => {
+    [true, false, false, ['employee-list']],
+    [false, true, false, ['attendance-workbench']],
+    [false, false, true, ['factory-payroll']],
+    [true, true, false, ['employee-list', 'attendance-workbench']],
+    [true, false, true, ['employee-list', 'factory-payroll']],
+    [false, true, true, ['attendance-workbench', 'factory-payroll']],
+    [true, true, true, ['employee-list', 'attendance-workbench', 'factory-payroll']],
+    [false, false, false, []],
+  ] as const)('独立显示行政菜单 目录%s 考勤%s 工资%s', async (directory, attendance, payroll, expected) => {
     const { auth } = await setup()
     auth.user = { ...auth.user!, username: 'employee-reader', is_superuser: false,
-      permissions: attendance ? ['attendance.view_attendance'] : [],
+      permissions: [
+        ...(attendance ? ['attendance.view_attendance'] : []),
+        ...(payroll ? ['attendance.view_payroll'] : []),
+      ],
       effective_access: { active: true, is_superuser: false, roles: [], legacy_sources: [], version: 'menu-test',
         actions: directory ? {
           'access_control.manage_accounts': { scopes: ['MODULE'], sources: [{ type: 'ROLE', scope: 'MODULE', role_id: 'role' }] },
@@ -793,14 +800,17 @@ describe('全局悬停侧栏', () => {
     expect(panel().findAll('[data-menu-key]').map(item => item.attributes('data-menu-key'))).toEqual(expected)
   })
 
-  it('只有考勤权限时从员工与考勤组仍可进入原考勤路由并保留选中状态', async () => {
+  it.each([
+    ['attendance.view_attendance', 'attendance-workbench'],
+    ['attendance.view_payroll', 'factory-payroll'],
+  ])('只有 %s 权限时可进入 %s 并保留行政菜单选中状态', async (permission, routeName) => {
     const { auth, router } = await setup()
-    auth.user = { ...auth.user!, username: 'attendance-reader', is_superuser: false, permissions: ['attendance.view_attendance'] }
+    auth.user = { ...auth.user!, username: 'employee-reader', is_superuser: false, permissions: [permission] }
     await nextTick()
     await group('employee').trigger('click')
-    await panel().get('[data-menu-key="attendance"]').trigger('click')
+    await panel().get(`[data-menu-key="${routeName}"]`).trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.name).toBe('wecom-attendance')
+    expect(router.currentRoute.value.name).toBe(routeName)
     expect(group('employee').classes()).toContain('is-active')
   })
 
@@ -830,11 +840,15 @@ describe('独立演示看板路由', () => {
   })
 })
 
-describe('员工考勤入口兼容', () => {
+describe('行政菜单路由', () => {
+  it('已移除旧版企微考勤入口', () => {
+    expect(applicationRouter.hasRoute('wecom-attendance')).toBe(false)
+  })
+
   it.each([
     ['/employees', 'employee-list', 'employee-list', '员工管理'],
     ['/attendance/workbench', 'attendance-workbench', 'attendance-workbench', '考勤月表'],
-    ['/attendance/wecom', 'wecom-attendance', 'attendance', '考勤管理'],
+    ['/payroll', 'factory-payroll', 'factory-payroll', '工资管理'],
     ['/work-journals', 'work-journals', 'work-journals', '工作日志'],
     ['/settings/wecom', 'wecom-settings', 'settings', '企业微信管理'],
   ])('%s 仍可解析并生成独立业务页签', (path, name, activeMenu, title) => {

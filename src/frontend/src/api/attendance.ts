@@ -1,61 +1,16 @@
 import { isAxiosError } from 'axios'
 import { apiClient } from './request'
-import type { AttendanceCalendar, AttendanceOverview, AttendancePage, AttendanceQuery, AttendanceRules, AttendanceSchedule, AttendanceVacation, DailyRow, MonthlyRow, QuickSyncResult, RawRow, ScheduleDay, SyncRun, WorkbenchConfig, WorkbenchMatrixData } from '@/types/attendance'
+import type { AttendanceMatrixQuery, AttendanceRules, DeductionRule, EmployeePayrollProfileListResponse, PayrollItemRow, PayrollMonthResponse, QuickSyncResult, RuleScheduleItem, RuleScheduleListResponse, ScheduleDay, SocialSecurityConfigResponse, SocialSecurityScheme, WorkbenchConfig, WorkbenchDayAttachment, WorkbenchMatrixData } from '@/types/attendance'
 
 const root = '/api/v1/attendance/'
 const options = (signal?: AbortSignal) => ({ timeout: 20000, signal })
 
-export async function getAttendanceOverview(month: string, signal?: AbortSignal): Promise<AttendanceOverview> {
-  return (await apiClient.get<{ data: AttendanceOverview }>(root + 'overview/', { ...options(signal), params: { month } })).data.data
-}
-export async function getAttendanceMonthly(params: AttendanceQuery, signal?: AbortSignal): Promise<AttendancePage<MonthlyRow>> {
-  return (await apiClient.get<AttendancePage<MonthlyRow>>(root + 'records/monthly/', { ...options(signal), params })).data
-}
-export async function getAttendanceDaily(params: AttendanceQuery, signal?: AbortSignal): Promise<AttendancePage<DailyRow>> {
-  return (await apiClient.get<AttendancePage<DailyRow>>(root + 'records/daily/', { ...options(signal), params })).data
-}
-export async function getAttendanceRaw(params: AttendanceQuery, signal?: AbortSignal): Promise<AttendancePage<RawRow>> {
-  return (await apiClient.get<AttendancePage<RawRow>>(root + 'records/raw/', { ...options(signal), params })).data
-}
-export async function getAttendanceCalendar(month: string, userId: string, signal?: AbortSignal): Promise<AttendanceCalendar> {
-  return (await apiClient.get<{ data: AttendanceCalendar }>(root + 'calendar/', { ...options(signal), params: { month, user_id: userId } })).data.data
-}
-export async function getAttendanceVacation(month: string, userId: string, signal?: AbortSignal): Promise<AttendanceVacation> {
-  return (await apiClient.get<{ data: AttendanceVacation }>(root + 'vacation/', { ...options(signal), params: { month, user_id: userId } })).data.data
-}
-function scheduleResult(response: { data: { data: AttendanceSchedule }; headers: Record<string, unknown> }): AttendanceSchedule {
-  const etag = response.headers.etag || response.data.data.etag
-  if (typeof etag !== 'string' || !etag) throw new Error('排班版本缺失，请重新读取后重试。')
-  return { ...response.data.data, etag }
-}
-export async function getAttendanceSchedule(month: string, signal?: AbortSignal): Promise<AttendanceSchedule> {
-  return scheduleResult(await apiClient.get<{ data: AttendanceSchedule }>(root + 'schedule/', { ...options(signal), params: { month } }))
-}
-export async function saveAttendanceSchedule(month: string, payload: { days: ScheduleDay[]; import_token: string | null }, etag: string, signal?: AbortSignal): Promise<AttendanceSchedule> {
-  if (!etag) throw new Error('排班版本缺失，请重新读取后重试。')
-  return scheduleResult(await apiClient.put<{ data: AttendanceSchedule }>(root + 'schedule/', { ...payload }, { ...options(signal), params: { month }, headers: { 'If-Match': etag } }))
-}
 export async function getAttendanceRules(month: string, signal?: AbortSignal): Promise<AttendanceRules> {
   return (await apiClient.get<{ data: AttendanceRules }>(root + 'rules/', { ...options(signal), params: { month } })).data.data
 }
-function runResult(response: { data: { data: SyncRun }; headers: Record<string, unknown> }): SyncRun {
-  const etag = response.headers.etag || response.data.data.etag
-  if (typeof etag !== 'string' || !etag) throw new Error('同步版本缺失，请刷新进度后重试。')
-  return { ...response.data.data, etag }
-}
-export async function startAttendanceSync(month: string, idempotencyKey: string, signal?: AbortSignal): Promise<SyncRun> {
-  return runResult(await apiClient.post<{ data: SyncRun }>(root + 'sync-runs/', { month, idempotency_key: idempotencyKey }, options(signal)))
-}
-export async function getAttendanceSync(id: string, signal?: AbortSignal): Promise<SyncRun> {
-  return runResult(await apiClient.get<{ data: SyncRun }>(root + `sync-runs/${encodeURIComponent(id)}/`, options(signal)))
-}
-export async function stepAttendanceSync(id: string, etag: string, signal?: AbortSignal): Promise<SyncRun> {
-  if (!etag) throw new Error('同步版本缺失，请刷新进度后重试。')
-  return runResult(await apiClient.post<{ data: SyncRun }>(root + `sync-runs/${encodeURIComponent(id)}/step/`, {}, { ...options(signal), headers: { 'If-Match': etag } }))
-}
 
 export async function getAttendanceMatrix(
-  params: { month: string; department?: string; search?: string; only_abnormal?: boolean; include_empty?: boolean },
+  params: AttendanceMatrixQuery,
   signal?: AbortSignal,
 ): Promise<WorkbenchMatrixData> {
   return (await apiClient.get<{ data: WorkbenchMatrixData }>(root + 'matrix/', { ...options(signal), params })).data.data
@@ -68,17 +23,43 @@ export async function saveAttendanceDayOverride(payload: {
   punch_out?: string
   work_hours?: number | null
   status_override?: string
+  fine_amount?: number
+  fine_reason?: string
   remark?: string
   clear?: boolean
 }): Promise<void> {
   await apiClient.put(root + 'matrix/override/', payload, { timeout: 20000 })
 }
 
+export async function uploadAttendanceDayAttachment(payload: {
+  user_id: string
+  work_date: string
+  file: File
+  caption?: string
+}): Promise<WorkbenchDayAttachment> {
+  const form = new FormData()
+  form.append('user_id', payload.user_id)
+  form.append('work_date', payload.work_date)
+  form.append('file', payload.file)
+  if (payload.caption) form.append('caption', payload.caption)
+  return (
+    await apiClient.post<{ data: WorkbenchDayAttachment }>(root + 'matrix/override/attachments/', form, {
+      timeout: 30000,
+    })
+  ).data.data
+}
+
+export async function deleteAttendanceDayAttachment(attachmentId: string): Promise<void> {
+  await apiClient.delete(root + `matrix/override/attachments/${encodeURIComponent(attachmentId)}/`, { timeout: 20000 })
+}
+
 export async function saveAttendanceSalaryAdjustment(payload: {
   month: string
   user_id: string
+  pay_type?: 'HOURLY' | 'PIECE' | 'MIXED'
   base_salary?: number | null
   full_attendance_bonus?: number | null
+  social_security_personal?: number | null
   bonus?: number | null
   remark?: string
 }): Promise<void> {
@@ -89,23 +70,185 @@ export async function quickSyncAttendance(payload: { month: string; sync_employe
   return (await apiClient.post<{ data: QuickSyncResult }>(root + 'quick-sync/', payload, { timeout: 120000 })).data.data
 }
 
-export async function saveAttendanceWorkbenchConfig(payload: Partial<WorkbenchConfig>): Promise<WorkbenchConfig> {
+export async function saveAttendanceWorkbenchConfig(
+  payload: Partial<WorkbenchConfig> & {
+    contacts_secret?: string
+    clear_contacts_secret?: boolean
+    contacts_callback_token?: string
+    contacts_callback_aes_key?: string
+  },
+): Promise<WorkbenchConfig> {
   return (await apiClient.put<{ data: WorkbenchConfig }>(root + 'workbench-config/', payload, { timeout: 20000 })).data.data
 }
 
-export async function exportAttendanceMatrixBlob(params: {
-  month: string
-  department?: string
-  search?: string
-  only_abnormal?: boolean
-  include_empty?: boolean
-}): Promise<Blob> {
+export async function exportAttendanceMatrixBlob(params: AttendanceMatrixQuery): Promise<Blob> {
   const response = await apiClient.get<Blob>(root + 'matrix/export/', {
     params,
     responseType: 'blob',
     timeout: 30000,
   })
   return response.data
+}
+
+export async function getDeductionRule(): Promise<DeductionRule> {
+  return (await apiClient.get<{ data: DeductionRule }>(root + 'deduction-rules/', { timeout: 20000 })).data.data
+}
+
+export async function saveDeductionRule(payload: Partial<DeductionRule>): Promise<DeductionRule> {
+  return (await apiClient.put<{ data: DeductionRule }>(root + 'deduction-rules/', payload, { timeout: 20000 })).data.data
+}
+
+export async function getEmployeePayrollProfiles(params: {
+  scope?: 'all' | 'factory' | 'non_factory' | 'left'
+  search?: string
+  department?: string
+}): Promise<EmployeePayrollProfileListResponse> {
+  return (await apiClient.get<{ data: EmployeePayrollProfileListResponse }>(root + 'payroll-profiles/', { params, timeout: 20000 })).data.data
+}
+
+export async function bulkSaveEmployeePayrollProfiles(items: Array<{
+  employee_id: string
+  is_factory_payroll?: boolean | null
+  pay_type?: string
+  base_salary?: number
+  full_attendance_bonus?: number | null
+  social_security_personal?: number
+  payroll_remark?: string
+}>): Promise<{ saved: number }> {
+  return (await apiClient.put<{ data: { saved: number } }>(root + 'payroll-profiles/bulk/', { items }, { timeout: 30000 })).data.data
+}
+
+export async function updateEmployeeEmploymentStatus(
+  employeeId: string,
+  payload: { action: 'LEAVE' | 'REINSTATE'; left_at?: string | null; sync_to_wecom?: boolean },
+): Promise<{
+  employee_id: string
+  display_name: string
+  status: string
+  left_at: string | null
+  wecom_sync?: { synced: boolean; skipped?: boolean; message: string }
+}> {
+  return (
+    await apiClient.post<{
+      data: {
+        employee_id: string
+        display_name: string
+        status: string
+        left_at: string | null
+        wecom_sync?: { synced: boolean; skipped?: boolean; message: string }
+      }
+    }>(
+      root + `payroll-profiles/${encodeURIComponent(employeeId)}/employment-status/`,
+      payload,
+      { timeout: 20000 },
+    )
+  ).data.data
+}
+
+export async function getPayrollMonth(params: {
+  month: string
+  department?: string
+  search?: string
+}): Promise<PayrollMonthResponse> {
+  return (await apiClient.get<{ data: PayrollMonthResponse }>(root + 'payroll/', { params, timeout: 20000 })).data.data
+}
+
+export async function generatePayrollMonth(payload: { month: string; pay_date?: string | null }): Promise<{ month: string; created: number; updated: number }> {
+  return (await apiClient.post<{ data: { month: string; created: number; updated: number } }>(root + 'payroll/generate/', payload, { timeout: 30000 })).data.data
+}
+
+export async function updatePayrollItem(itemId: string, payload: Partial<PayrollItemRow>): Promise<PayrollItemRow> {
+  return (await apiClient.put<{ data: PayrollItemRow }>(root + `payroll/items/${encodeURIComponent(itemId)}/`, payload, { timeout: 20000 })).data.data
+}
+
+export async function updatePayrollBatchStatus(payload: {
+  month: string
+  status: 'DRAFT' | 'CONFIRMED' | 'PAID'
+  pay_date?: string | null
+  remark?: string
+}): Promise<void> {
+  await apiClient.post(root + 'payroll/status/', payload, { timeout: 20000 })
+}
+
+export async function exportPayrollExcelBlob(params: {
+  month: string
+  department?: string
+  search?: string
+}): Promise<Blob> {
+  const response = await apiClient.get<Blob>(root + 'payroll/export/', {
+    params,
+    responseType: 'blob',
+    timeout: 30000,
+  })
+  return response.data
+}
+
+export async function getRuleSchedules(month: string): Promise<RuleScheduleListResponse> {
+  return (await apiClient.get<{ data: RuleScheduleListResponse }>(root + 'rule-schedules/', { params: { month }, timeout: 20000 })).data.data
+}
+
+export async function createRuleSchedule(payload: {
+  month: string
+  name: string
+  is_default: boolean
+  departments: string[]
+  days: ScheduleDay[]
+  source_rule_id?: number | null
+  source_rule_name?: string
+}): Promise<RuleScheduleItem> {
+  return (await apiClient.post<{ data: RuleScheduleItem }>(root + 'rule-schedules/', payload, { timeout: 20000 })).data.data
+}
+
+export async function updateRuleSchedule(
+  id: string,
+  payload: {
+    month: string
+    name: string
+    is_default: boolean
+    departments: string[]
+    days: ScheduleDay[]
+    source_rule_id?: number | null
+    source_rule_name?: string
+  },
+): Promise<RuleScheduleItem> {
+  return (await apiClient.put<{ data: RuleScheduleItem }>(root + `rule-schedules/${encodeURIComponent(id)}/`, payload, { timeout: 20000 })).data.data
+}
+
+export async function deleteRuleSchedule(id: string): Promise<void> {
+  await apiClient.delete(root + `rule-schedules/${encodeURIComponent(id)}/`, { timeout: 20000 })
+}
+
+export interface EmploymentRosterRow {
+  employee_id: string
+  employee_code: string
+  display_name: string
+  department_name: string
+  status: 'ACTIVE' | 'LEFT'
+  hired_at: string | null
+  left_at: string | null
+}
+
+export async function getEmploymentRoster(params: {
+  scope?: 'active' | 'left'
+  search?: string
+}): Promise<{ counts: { active: number; left: number }; rows: EmploymentRosterRow[] }> {
+  return (
+    await apiClient.get<{ data: { counts: { active: number; left: number }; rows: EmploymentRosterRow[] } }>(
+      root + 'employment-roster/',
+      { params, timeout: 20000 },
+    )
+  ).data.data
+}
+
+export async function getSocialSecurityConfig(): Promise<SocialSecurityConfigResponse> {
+  return (await apiClient.get<{ data: SocialSecurityConfigResponse }>(root + 'social-security/', { timeout: 20000 })).data.data
+}
+
+export async function saveSocialSecurityConfig(payload: {
+  scheme?: SocialSecurityScheme
+  employee_tiers: Array<{ employee_id: string; tier: 'FULL' | 'MEDICAL' | 'NONE' }>
+}): Promise<{ updated: number; full_personal: number; medical_personal: number }> {
+  return (await apiClient.put<{ data: { updated: number; full_personal: number; medical_personal: number } }>(root + 'social-security/', payload, { timeout: 30000 })).data.data
 }
 
 export function workbenchError(error: unknown): string {

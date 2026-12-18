@@ -14,7 +14,7 @@ from apps.access_control.services import require_manager
 from apps.access_control.organization_services import require_organization_manager
 from apps.core.api.concurrency import PreconditionFailed, etag_for_instance
 from apps.core.api.exceptions import Conflict
-from apps.organizations.models import Employee, EmployeeOrganizationAssignment, OrganizationUnit
+from apps.organizations.models import Employee, OrganizationUnit
 from . import department_mapping_selectors as department_selectors
 from . import directory_snapshots
 from . import directory_progress
@@ -23,6 +23,7 @@ from .department_mapping_services import require_schema as require_department_sc
 from .directory_client import WeComDirectoryClient
 from .directory_selectors import deleted_employee, directory_plan, employee_summary, member_rejection
 from .employee_department_snapshots import department_snapshot
+from .employee_onboarding import assign_initial_workshop, assign_mapped_departments
 from .models import WeComBinding, WeComConfig, WeComDirectorySnapshot
 from .selectors import config_etag, configuration_complete, get_config
 from .services import _create_binding, _existing_binding, _locked_employee_and_user, _new_user, audit, require_etag
@@ -226,13 +227,10 @@ def fill_departments(request, binding, member, preview, mappings, actor, result)
     require_directory_source(get_config(), preview)
     actor = require_access(request)
     require_organization_manager(request)
-    now = timezone.now()
-    for row in plan["assignments"]:
-        EmployeeOrganizationAssignment.objects.create(
-            employee=employee, organization_unit_id=row["department_id"], is_primary=row["is_primary"],
-            effective_from=now, assigned_by_employee=actor,
-        )
+    assign_mapped_departments(employee, plan, actor)
     employee.save(update_fields=["updated_at"])
+    if result == "CREATED":
+        assign_initial_workshop(employee, member, mappings, plan, actor_employee=actor, request=request)
     audit(request, employee, "DIRECTORY_DEPARTMENTS_FILL", actor=actor, user_id=binding.user_id,
           employee_name=employee.display_name, after={"departments": plan["assignments"]},
           message="按已确认映射补充空白部门归属，未授予角色。")

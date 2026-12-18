@@ -1,9 +1,4 @@
-import json
 from datetime import datetime, time
-from http.client import HTTPException
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import Request
 from zoneinfo import ZoneInfo
 
 from django.views.decorators.debug import sensitive_variables
@@ -88,41 +83,8 @@ class AttendanceClient(WeComClient):
     """企业微信考勤接口；读请求和写请求采用独立的重试策略。"""
 
     @sensitive_variables()
-    def _post_json(self, endpoint, token, payload):
-        request = Request(
-            self.API_BASE_URL + endpoint + "?" + urlencode({"access_token": token}),
-            data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
-            headers={"Accept": "application/json", "Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with self.opener.open(request, timeout=self.TIMEOUT_SECONDS) as response:
-                if response.status != 200:
-                    raise _error()
-                body = response.read(self.MAX_RESPONSE_BYTES + 1)
-        except HTTPError as error:
-            error.close()
-            raise _error() from None
-        except (URLError, OSError, HTTPException):
-            raise _error() from None
-        if len(body) > self.MAX_RESPONSE_BYTES:
-            raise _error()
-        try:
-            result = json.loads(body.decode("utf-8"))
-        except (UnicodeError, ValueError):
-            raise _error() from None
-        if not isinstance(result, dict) or type(result.get("errcode")) is not int:
-            raise _error()
-        return result
-
-    @sensitive_variables()
     def _authenticated_read(self, endpoint, payload):
-        token = self._access_token()
-        result = self._post_json(endpoint, token, payload)
-        # 这些 POST 仅查询数据；仅明确 token 失效允许重发，网络失败留待下一有界步骤。
-        if result["errcode"] in (40014, 42001):
-            token = self._access_token(rejected_token=token)
-            result = self._post_json(endpoint, token, payload)
+        result = self._post_read(endpoint, payload)
         if endpoint == "checkin/getcheckinoption" and result["errcode"] == 48002:
             raise WeComError("PUNCH_RULE_PERMISSION_DENIED",
                              "企微应用无权读取打卡规则，请管理员将 ERP 应用加入「打卡 → 可调用接口的应用」。")

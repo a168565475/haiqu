@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, type LocationQueryRaw } from 'vue-router'
-import { ElMessage, ElSelect, ElOption } from 'element-plus'
+import { ElButton, ElMessage, ElSelect, ElOption } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AccessManagementView from './AccessManagementView.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -24,7 +24,7 @@ let pinia: ReturnType<typeof createPinia>
 async function render(query: LocationQueryRaw = {}, realPermissionCells = false) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/settings/access', name: 'access-management', component: AccessManagementView }, { path: '/employees', name: 'employee-list', component: AccessManagementView, props: { employeesOnly: true } }] })
   await router.push({ path: query.tab === 'employees' ? '/employees' : '/settings/access', query }); await router.isReady()
-  const wrapper = mount({ setup: () => ({ pageInstanceKey }), template: '<RouterView v-slot="{ Component, route }"><div :key="pageInstanceKey(route, 1)"><component :is="Component" /></div></RouterView>' }, { global: { plugins: [pinia, router], stubs: { ElDropdown: { template: '<div><slot/><slot name="dropdown"/></div>' }, ElDropdownMenu: { template: '<div><slot/></div>' }, ElDropdownItem: { props: ['disabled'], template: '<button :disabled="disabled"><slot/></button>' }, AppWindowDialog: dialogStub, PermissionCell: !realPermissionCells } } })
+  const wrapper = mount({ setup: () => ({ pageInstanceKey }), template: '<RouterView v-slot="{ Component, route }"><div :key="pageInstanceKey(route, 1)"><component :is="Component" /></div></RouterView>' }, { global: { plugins: [pinia, router], components: { ElButton }, stubs: { ElDropdown: { template: '<div><slot/><slot name="dropdown"/></div>' }, ElDropdownMenu: { template: '<div><slot/></div>' }, ElDropdownItem: { props: ['disabled'], template: '<button :disabled="disabled"><slot/></button>' }, AppWindowDialog: dialogStub, PermissionCell: !realPermissionCells } } })
   wrappers.push(wrapper); await flushPromises()
   return { wrapper, router }
 }
@@ -365,7 +365,7 @@ describe('企微成员进入现有员工角色分配', () => {
     resolveEmployees(Array.from({ length: 101 }, (_, index) => employee(index + 1))); await flushPromises()
     expect(wrapper.find('.access-tabs').exists()).toBe(false)
     expect(wrapper.get('.access-pagination .el-pager .is-active').text()).toBe('3')
-    expect(wrapper.get('tbody').text()).toContain(target.username)
+    expect(wrapper.get('tbody tr').attributes('data-employee-id')).toBe(target.id)
     expect(wrapper.get('[role="dialog"]').text()).toContain('分配员工角色')
     expect(router.currentRoute.value.query).toEqual({ tab: 'employees' })
     expect(api.assignRoles).not.toHaveBeenCalled()
@@ -420,7 +420,7 @@ describe('企微成员进入现有员工角色分配', () => {
     finishNew(Array.from({ length: 101 }, (_, index) => employee(index + 1))); await flushPromises()
     expect(wrapper.get('.access-pagination .el-pager .is-active').text()).toBe('3')
     finishOld([employee(1)]); await flushPromises()
-    expect(wrapper.get('tbody').text()).toContain(target.username)
+    expect(wrapper.get('tbody tr').attributes('data-employee-id')).toBe(target.id)
     expect(wrapper.get('[role="dialog"]').text()).toContain('分配员工角色')
     expect(api.assignRoles).not.toHaveBeenCalled()
   })
@@ -453,7 +453,7 @@ describe('企微成员进入现有员工角色分配', () => {
   it('目标员工不存在时保留真实列表并明确提示，不以同名替代', async () => {
     api.getEmployees.mockResolvedValueOnce([employee(1)])
     const { wrapper } = await render({ tab: 'employees', employee_id: target.id })
-    expect(wrapper.get('tbody').text()).toContain(employee(1).username)
+    expect(wrapper.get('tbody tr').attributes('data-employee-id')).toBe(employee(1).id)
     expect(ElMessage.warning).toHaveBeenCalledWith('未找到该员工，可能已归档或记录已变化，请核对员工与账号列表。')
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   })

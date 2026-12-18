@@ -24,7 +24,9 @@ from apps.organizations.models import (
     RoleProfile,
 )
 from apps.wecom.credentials import encrypt_secret
+from apps.wecom.directory_client import _member
 from apps.wecom.models import WeComBinding, WeComConfig, WeComDepartmentMapping
+from apps.workshop_config.models import Workshop
 
 
 ROOT = "/api/v1/wecom/employee-directory/"
@@ -244,6 +246,44 @@ class WeComDirectoryDepartmentTests(TestCase):
         self.assertFalse(employee.user.groups.exists())
         self.assertFalse(employee.user.user_permissions.exists())
         self.assertEqual(effective_access(employee.user)["actions"], {})
+
+    def test_directory_sync_prefers_member_position_and_preserves_manual_changes(self):
+        self.unit.unit_code = "DEPT_PRODUCTION"
+        self.unit.save(update_fields=["unit_code"])
+        assembly = Workshop.objects.get(name="装配车间", status="ACTIVE")
+        self.source["departments"].append({"id": 2, "parentid": 1, "name": "装配车间"})
+        self.source["members"] = [_member({
+            "userid": "Member.One", "name": "新员工", "department": [2],
+            "main_department": 2, "status": 1, "position": "成品检验",
+        })]
+        WeComDepartmentMapping.objects.create(
+            corp_id=self.config.corp_id, wecom_department_id=2,
+            wecom_department_name="装配车间", organization_unit=self.unit,
+        )
+        preview = self.preview(apply_departments=True)
+        self.assert_plan(preview, "READY")
+        response = self.sync(preview, apply_departments=True)
+        self.assertEqual(response.status_code, 200, response.data)
+        result = response.data["data"][0]
+        self.assertEqual((result["result"], result["department_status"]), ("CREATED", "APPLIED"))
+        employee = Employee.objects.get(pk=result["employee_id"])
+        assignment = employee.organization_assignments.get()
+        self.assertEqual(assignment.organization_unit_id, self.unit.pk)
+        self.assertTrue(assignment.is_primary)
+        self.assertEqual((employee.workshop_id, employee.workshop_position), (assembly.pk, "成品检验"))
+        self.assertFalse(employee.role_assignments.exists())
+
+        employee.workshop_position = "人工复检"
+        employee.save(update_fields=["workshop_position", "updated_at"])
+        refreshed = self.preview(apply_departments=True)
+        self.assert_plan(refreshed, "PRESERVED")
+        repeated = self.sync(refreshed, apply_departments=True)
+        self.assertEqual(repeated.status_code, 200, repeated.data)
+        self.assertEqual(repeated.data["data"][0]["department_status"], "PRESERVED")
+        employee.refresh_from_db()
+        self.assertEqual((employee.workshop_id, employee.workshop_position), (assembly.pk, "人工复检"))
+        self.assertEqual(employee.organization_assignments.get().pk, assignment.pk)
+        self.assertFalse(employee.role_assignments.exists())
 
     def test_unactivated_member_can_receive_mapped_department_before_first_login(self):
         self.mapping()

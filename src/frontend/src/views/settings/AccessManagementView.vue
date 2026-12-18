@@ -9,6 +9,8 @@ import { vHorizontalOverflow } from '@/directives/horizontalOverflow'
 import PermissionCell from '@/components/access/PermissionCell.vue'
 import DepartmentMaintenanceDialog from '@/components/access/DepartmentMaintenanceDialog.vue'
 import EmployeeDepartmentsDialog from '@/components/access/EmployeeDepartmentsDialog.vue'
+import EmployeeDirectoryLayout from '@/views/employees/EmployeeDirectoryLayout.vue'
+import { useEmployeeDepartments } from '@/views/employees/useEmployeeDepartments'
 import EmployeeDirectoryDialog from '@/views/employees/EmployeeDirectoryDialog.vue'
 import DepartmentMappingDialog from '@/views/employees/DepartmentMappingDialog.vue'
 import DeleteManagementDialog from '@/components/access/DeleteManagementDialog.vue'
@@ -33,7 +35,8 @@ const canSelectEmployees = computed(() => canManageAccounts.value || canManageOr
 const tab = ref(props.employeesOnly ? 'employees' : 'roles')
 const directoryOpen = ref(false), mappingOpen = ref(false), employeeStatus = ref('all')
 const fillDepartmentMode = ref(false), selectedEmployees = ref<string[]>([])
-const employeeDepartmentFilter = ref('all'), wecomDepartmentFilter = ref('all')
+const employeeDepartmentFilter = defineModel<string>('employeeDepartment', { default: 'all' })
+const wecomDepartmentFilter = ref('all')
 const employeeRoleFilter = ref('all')
 const employeeRoleIdFilter = ref('all')
 const batchDepartments = ref<string[]>([]), batchRoles = ref<string[]>([]), batchSaving = ref(false), batchError = ref('')
@@ -169,26 +172,29 @@ const wecomDepartmentOptions = computed(() => {
   employees.value.forEach(employee => employee.wecom_departments?.forEach(department => options.set(department.id, department.name || String(department.id))))
   return [...options].map(([id, name]) => ({ id: String(id), name })).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
 })
-const employeeRoleOptions = computed(() => roles.value.filter(role => employeeDepartmentFilter.value === 'all' || role.department_id === employeeDepartmentFilter.value))
 watch(employeeDepartmentFilter, () => { employeeRoleIdFilter.value = 'all' })
-const filteredEmployees = computed(() => employees.value.filter(e =>
-  `${e.display_name} ${e.employee_code} ${e.username || ''} ${e.department}`.toLocaleLowerCase().includes(employeeFilter.value.trim().toLocaleLowerCase())
+const matchingEmployees = computed(() => employees.value.filter(e =>
+  `${e.display_name} ${e.employee_code} ${e.username || ''} ${e.department} ${e.workshop_name || ''}`.toLocaleLowerCase().includes(employeeFilter.value.trim().toLocaleLowerCase())
   && (employeeStatus.value === 'all' || e.status === employeeStatus.value)
   && (employeeRoleFilter.value === 'all' || (employeeRoleFilter.value === 'assigned' ? e.role_ids.length > 0 : e.role_ids.length === 0))
   && (employeeRoleIdFilter.value === 'all' || e.role_ids.includes(employeeRoleIdFilter.value))
   && (accountFilter.value === 'all' || (accountFilter.value === 'none' ? !e.username : accountFilter.value === 'active' ? e.account_active : e.username && !e.account_active))
-  && (employeeDepartmentFilter.value === 'all' || (employeeDepartmentFilter.value === 'none' ? e.department_ids?.length === 0 : e.department_ids?.includes(employeeDepartmentFilter.value)))
   && (wecomDepartmentFilter.value === 'all' || (wecomDepartmentFilter.value === 'none' ? e.wecom_departments?.length === 0 : e.wecom_departments?.some(department => String(department.id) === wecomDepartmentFilter.value)))
+))
+const { options: departmentOptions, activeIds, activeLabel, visibleRows: filteredEmployees } = useEmployeeDepartments(
+  () => departments.value.filter(department => department.status === 'ACTIVE'),
+  () => matchingEmployees.value,
+  employeeDepartmentFilter,
+  () => employees.value,
+)
+const employeeRoleOptions = computed(() => roles.value.filter(role =>
+  employeeDepartmentFilter.value === 'all' || (role.department_id && activeIds.value?.has(role.department_id)),
 ))
 const employeePages = computed(() => Math.max(1,Math.ceil(filteredEmployees.value.length/employeePageSize.value)))
 const employeeRows = computed(() => filteredEmployees.value.slice((employeePage.value-1)*employeePageSize.value,employeePage.value*employeePageSize.value))
 const pageSelected = computed(() => employeeRows.value.length > 0 && employeeRows.value.every(employee => selectedEmployees.value.includes(employee.id)))
 watch([employeeFilter, accountFilter, employeeStatus, employeeRoleFilter, employeeRoleIdFilter, employeeDepartmentFilter, wecomDepartmentFilter, employeePageSize], () => { employeePage.value = 1 }, { flush: 'sync' })
 watch(employeePages, value => { employeePage.value = Math.min(employeePage.value, value) })
-function wecomDepartmentNames(employee: AccessEmployee) {
-  if (employee.wecom_departments == null) return 'UNKNOWN'
-  return employee.wecom_departments.map(item => `${item.name?.trim() || 'UNKNOWN'}（${item.id}）`).join('、') || '未分配'
-}
 const teamMembers = computed(() => employees.value.filter(e => team.value?.member_ids.includes(e.id)))
 const selectableEmployees = computed(() => employees.value.filter(e => e.status === 'ACTIVE'))
 const businessEmployees = computed(() => {
@@ -309,6 +315,7 @@ async function load(refreshAuth = false) {
     if (request !== loadRequest) return
     scopeOptions.value=options
     roles.value=r;employees.value=e;teams.value=t;catalog.value=c;departments.value=d;employeesLoaded=true
+    if (!departmentOptions.value.some(item => item.id === employeeDepartmentFilter.value)) employeeDepartmentFilter.value = 'all'
     selectedEmployees.value = selectedEmployees.value.filter(id => e.some(employee => employee.id === id))
     if (!['all','unclassified'].includes(departmentId.value) && !d.some(item => item.id === departmentId.value)) departmentId.value='all'
     const id=visibleRoles.value.some(x=>x.id===roleId.value)?roleId.value:visibleRoles.value[0]?.id||''
@@ -398,6 +405,9 @@ onBeforeUnmount(()=>{loadRequest++;form.password='';window.removeEventListener('
 
 <template>
   <div class="access-page">
+    <section v-if="$slots.employeeHeading && (!permitted || loading || error)" class="access-box employee-heading-state">
+      <slot name="employeeHeading" />
+    </section>
     <div v-if="!employeesOnly" class="access-title" :class="{ 'access-title--embedded': props.embedded }"><div v-if="!props.embedded"><div class="access-title-line"><h1>权限管理</h1><span>{{ roles.length }} 个角色</span></div></div>
       <button v-if="permitted && !error && canManageAccess && (tab === 'roles' || tab === 'teams')" class="primary" :disabled="loading||saving||dirty" @click="open(tab==='roles'?'newRole':'newTeam')">{{ tab==='roles'?'＋ 新建角色':'＋ 新建团队' }}</button>
     </div>
@@ -421,63 +431,63 @@ onBeforeUnmount(()=>{loadRequest++;form.password='';window.removeEventListener('
         </section>
         <template v-if="tab==='employees'">
           <section class="access-box employee-filters" data-testid="employee-filters">
-            <header class="access-title"><h1>员工</h1><div class="access-actions">
+            <header class="access-title"><slot name="employeeHeading"><h1>员工</h1></slot><div class="access-actions">
               <button v-if="canManageOrganization" @click="mappingOpen=true">部门映射</button>
               <button v-if="canManageAccounts && canManageOrganization" @click="readEmployees(true)">按映射补充部门</button>
               <button v-if="canCreateAccount" @click="open('account')">创建账号</button>
               <button v-if="canManageAccounts" class="primary" @click="readEmployees()">从企业微信读取</button>
             </div></header>
             <div class="access-toolbar"><div class="access-actions">
-              <input v-model="employeeQuery" aria-label="搜索员工" placeholder="姓名、员工编码、账号或部门" @keyup.enter="employeeFilter=employeeQuery">
+              <input v-model="employeeQuery" aria-label="搜索员工" placeholder="姓名、编码、账号、部门或车间" @keyup.enter="employeeFilter=employeeQuery">
               <ElSelect v-model="employeeStatus" aria-label="员工状态筛选"><ElOption value="all" label="全部员工状态" /><ElOption value="ACTIVE" label="在职" /><ElOption value="INACTIVE" label="停用" /><ElOption value="LEFT" label="离职" /></ElSelect>
               <ElSelect v-model="accountFilter" aria-label="账号状态"><ElOption value="all" label="全部账号状态" /><ElOption value="active" label="已启用" /><ElOption value="inactive" label="已停用" /><ElOption value="none" label="未建账号" /></ElSelect>
               <ElSelect v-model="employeeRoleFilter" aria-label="角色分配筛选"><ElOption value="all" label="全部角色分配" /><ElOption value="unassigned" label="未分配角色" /><ElOption value="assigned" label="已分配角色" /></ElSelect>
-              <ElSelect v-model="wecomDepartmentFilter" filterable aria-label="企业微信部门筛选"><ElOption value="all" label="全部企业微信部门" /><ElOption value="none" label="未分配企业微信部门" /><ElOption v-for="department in wecomDepartmentOptions" :key="department.id" :value="department.id" :label="department.name" /></ElSelect>
-              <ElSelect v-model="employeeDepartmentFilter" filterable aria-label="部门筛选"><ElOption value="all" label="全部部门" /><ElOption value="none" label="未分配部门" /><ElOption v-for="department in departments" :key="department.id" :value="department.id" :label="department.unit_name" /></ElSelect>
+              <ElSelect v-model="wecomDepartmentFilter" class="employee-wecom-filter" filterable aria-label="企业微信部门筛选"><ElOption value="all" label="全部企业微信部门" /><ElOption value="none" label="未分配企业微信部门" /><ElOption v-for="department in wecomDepartmentOptions" :key="department.id" :value="department.id" :label="department.name" /></ElSelect>
               <ElSelect v-model="employeeRoleIdFilter" filterable aria-label="角色筛选"><ElOption value="all" label="全部角色" /><ElOption v-for="role in employeeRoleOptions" :key="role.id" :value="role.id" :label="`${role.display_name}${role.archived ? '（已停用）' : ''}`" /></ElSelect>
               <button @click="employeeFilter=employeeQuery">查询</button>
             </div><button @click="load()">刷新员工</button></div>
           </section>
-          <section class="access-box access-widebox access-employee-list" data-testid="employee-list">
-            <div v-if="canSelectEmployees" class="access-toolbar employee-batch-toolbar"><div class="access-actions">
-              <span>已选 {{ selectedEmployees.length }} 人</span>
-              <button v-if="canManageAccounts" :disabled="!selectedEmployees.length || batchSaving" @click="requestDeletion('employees', employees.filter(employee => selectedEmployees.includes(employee.id)))">删除所选</button>
-              <ElSelect v-if="canAdjustEmployees" v-model="batchDepartments" multiple collapse-tags collapse-tags-tooltip filterable clearable placeholder="调整部门" aria-label="批量调整部门" :disabled="!selectedEmployees.length || batchSaving"><ElOption v-for="department in departments.filter(item => item.status === 'ACTIVE')" :key="department.id" :value="department.id" :label="department.unit_name" /></ElSelect>
-              <ElSelect v-if="canAdjustEmployees" v-model="batchRoles" multiple collapse-tags collapse-tags-tooltip filterable clearable placeholder="调整角色" aria-label="批量调整角色" :disabled="!selectedEmployees.length || batchSaving" no-data-text="请先选择部门；所选部门需有可用角色"><ElOption v-for="role in batchRoleOptions" :key="role.id" :value="role.id" :label="role.display_name" /></ElSelect>
-              <button v-if="canAdjustEmployees" class="primary" :disabled="!selectedEmployees.length || batchSaving" title="以本次选择覆盖部门和角色，留空会清空对应设置" @click="adjustSelectedEmployees">{{ batchSaving ? '调整中…' : '调整' }}</button>
-              <button v-if="selectedEmployees.length" class="text-button" :disabled="batchSaving" @click="selectedEmployees=[]">取消选择</button>
-            </div></div>
-            <p v-if="batchError" class="access-warning" role="alert">{{ batchError }}</p>
-            <div v-horizontal-overflow class="access-tablewrap employee-table-scroll"><table>
-              <colgroup><col v-if="canSelectEmployees" style="width:42px"><col style="width:140px"><col style="width:170px"><col style="width:150px"><col style="width:200px"><col style="width:120px"><col style="width:90px"><col style="width:100px"><col style="width:110px"><col style="width:190px"><col style="width:100px"><col style="width:300px"><col style="width:270px"><col style="width:90px"></colgroup>
-              <thead><tr><th v-if="canSelectEmployees" class="employee-select"><input type="checkbox" aria-label="选择本页员工" :disabled="batchSaving" :checked="pageSelected" @change="selectPage(($event.target as HTMLInputElement).checked)"></th><th>姓名</th><th>已分配角色</th><th>部门</th><th>企业微信部门</th><th>销售团队</th><th>员工状态</th><th>账号状态</th><th>登录方式</th><th>最后登录时间</th><th title="自统一登录记录启用后累计，不含此前未记录的历史次数">登录次数</th><th>员工编码</th><th>登录账号</th><th class="scroll-actions-cell">操作</th></tr></thead>
-              <tbody><tr v-for="employee in employeeRows" :key="employee.id" :data-employee-id="employee.id" :class="{ selected: selectedEmployees.includes(employee.id) }">
-                <td v-if="canSelectEmployees" class="employee-select"><input v-model="selectedEmployees" type="checkbox" :disabled="batchSaving" :value="employee.id" :aria-label="'选择员工 '+employee.employee_code"></td>
-                <td :title="employee.display_name">{{ employee.display_name }}</td>
-                <td class="access-role-tags" :title="roleNames(employee).join('、')||'未分配角色'"><span v-for="name in roleNames(employee)" :key="name" class="access-tag neutral">{{ name }}</span><span v-if="!roleNames(employee).length" class="muted">未分配角色</span></td>
-                <td :title="employee.department||'未分配'">{{ employee.department||'未分配' }}</td><td class="employee-wecom-department" :title="wecomDepartmentNames(employee)">{{ wecomDepartmentNames(employee) }}</td><td :title="teamName(employee.team_id)">{{ teamName(employee.team_id) }}</td>
-                <td><span class="erp-list-tag" :class="`erp-list-tag--${employee.status==='ACTIVE'?'success':employee.status==='INACTIVE'?'warning':'neutral'}`">{{ { ACTIVE:'在职', INACTIVE:'停用', LEFT:'离职' }[employee.status] || employee.status }}</span></td>
-                <td><span class="erp-list-tag" :class="`erp-list-tag--${!employee.username?'neutral':employee.account_active?'success':'warning'}`">{{ !employee.username?'未开通':employee.account_active?'启用':'停用' }}</span></td><td>{{ employee.username?'账号密码':'—' }}</td>
-                <td class="employee-last-login" :title="lastLoginText(employee)">{{ lastLoginText(employee) }}</td><td class="employee-login-count" title="自统一登录记录启用后累计，不含此前未记录的历史次数">{{ !employee.username ? '—' : employee.login_count ?? 'UNKNOWN' }}</td>
-                <td :title="employee.employee_code">{{ employee.employee_code }}</td><td class="employee-account" :title="employee.username||'未开通'">{{ employee.username||'未开通' }}</td>
-                <td class="scroll-actions-cell">
-                  <ElDropdown trigger="click" :persistent="false">
-                    <ActionSelectButton :aria-label="`${employee.employee_code} 选择操作`" />
-                    <template #dropdown><ElDropdownMenu>
-                      <ElDropdownItem v-if="canManageOrganization" @click="open('employeeName',employee)">修改姓名</ElDropdownItem>
-                      <ElDropdownItem :disabled="!canManageOrganization || employee.status!=='ACTIVE'" @click="departmentEmployee=employee">部门管理</ElDropdownItem>
-                      <ElDropdownItem @click="showEffective(employee)">有效权限</ElDropdownItem>
-                      <ElDropdownItem :disabled="employee.status!=='ACTIVE'||!canManageAccess" @click="open('assign',employee)">分配角色</ElDropdownItem>
-                      <template v-if="employee.username"><ElDropdownItem :disabled="employee.account_protected||!canManageAccounts" @click="open('password',employee)">重置密码</ElDropdownItem><ElDropdownItem :disabled="employee.account_protected||!canManageAccounts" @click="open('status',employee)">{{ employee.account_active?'停用':'启用' }}</ElDropdownItem></template>
-                      <ElDropdownItem v-else :disabled="employee.status!=='ACTIVE'||!canCreateAccount" @click="open('account',employee)">创建账号</ElDropdownItem>
-                      <ElDropdownItem v-if="canManageAccounts" divided @click="requestDeletion('employees', [employee])">删除</ElDropdownItem>
-                    </ElDropdownMenu></template>
-                  </ElDropdown>
-                </td>
-              </tr></tbody></table><p v-if="!employeeRows.length" class="access-empty">没有符合条件的员工</p>
-            </div>
-            <footer class="access-pagination erp-employee-pagination"><span>共 {{ filteredEmployees.length }} 人</span><ElPagination v-model:current-page="employeePage" v-model:page-size="employeePageSize" :total="filteredEmployees.length" :page-sizes="[20, 50, 100]" :pager-count="5" layout="sizes, prev, pager, next" /></footer>
-          </section>
+          <EmployeeDirectoryLayout v-model="employeeDepartmentFilter" :options="departmentOptions">
+            <section class="access-box access-widebox access-employee-list" data-testid="employee-list">
+              <div v-if="canSelectEmployees" class="access-toolbar employee-batch-toolbar"><div class="access-actions">
+                <span>已选 {{ selectedEmployees.length }} 人</span>
+                <button v-if="canManageAccounts" :disabled="!selectedEmployees.length || batchSaving" @click="requestDeletion('employees', employees.filter(employee => selectedEmployees.includes(employee.id)))">删除所选</button>
+                <ElSelect v-if="canAdjustEmployees" v-model="batchDepartments" multiple collapse-tags collapse-tags-tooltip filterable clearable placeholder="调整部门" aria-label="批量调整部门" :disabled="!selectedEmployees.length || batchSaving"><ElOption v-for="department in departments.filter(item => item.status === 'ACTIVE')" :key="department.id" :value="department.id" :label="department.unit_name" /></ElSelect>
+                <ElSelect v-if="canAdjustEmployees" v-model="batchRoles" multiple collapse-tags collapse-tags-tooltip filterable clearable placeholder="调整角色" aria-label="批量调整角色" :disabled="!selectedEmployees.length || batchSaving" no-data-text="请先选择部门；所选部门需有可用角色"><ElOption v-for="role in batchRoleOptions" :key="role.id" :value="role.id" :label="role.display_name" /></ElSelect>
+                <button v-if="canAdjustEmployees" class="primary" :disabled="!selectedEmployees.length || batchSaving" title="以本次选择覆盖部门和角色，留空会清空对应设置" @click="adjustSelectedEmployees">{{ batchSaving ? '调整中…' : '调整' }}</button>
+                <button v-if="selectedEmployees.length" class="text-button" :disabled="batchSaving" @click="selectedEmployees=[]">取消选择</button>
+              </div></div>
+              <p v-if="batchError" class="access-warning" role="alert">{{ batchError }}</p>
+              <div v-horizontal-overflow class="access-tablewrap employee-table-scroll"><table>
+                <colgroup><col v-if="canSelectEmployees" style="width:42px"><col style="width:140px"><col style="width:170px"><col style="width:120px"><col style="width:90px"><col style="width:100px"><col style="width:110px"><col style="width:190px"><col style="width:100px"><col style="width:90px"></colgroup>
+                <thead><tr><th v-if="canSelectEmployees" class="employee-select"><input type="checkbox" aria-label="选择本页员工" :disabled="batchSaving" :checked="pageSelected" @change="selectPage(($event.target as HTMLInputElement).checked)"></th><th>姓名</th><th>已分配角色</th><th>销售团队</th><th>员工状态</th><th>账号状态</th><th>登录方式</th><th>最后登录时间</th><th title="自统一登录记录启用后累计，不含此前未记录的历史次数">登录次数</th><th class="scroll-actions-cell">操作</th></tr></thead>
+                <tbody><tr v-for="employee in employeeRows" :key="employee.id" :data-employee-id="employee.id" :class="{ selected: selectedEmployees.includes(employee.id) }">
+                  <td v-if="canSelectEmployees" class="employee-select"><input v-model="selectedEmployees" type="checkbox" :disabled="batchSaving" :value="employee.id" :aria-label="'选择员工 '+employee.employee_code"></td>
+                  <td :title="employee.display_name">{{ employee.display_name }}</td>
+                  <td class="access-role-tags" :title="roleNames(employee).join('、')||'未分配角色'"><span v-for="name in roleNames(employee)" :key="name" class="access-tag neutral">{{ name }}</span><span v-if="!roleNames(employee).length" class="muted">未分配角色</span></td>
+                  <td :title="teamName(employee.team_id)">{{ teamName(employee.team_id) }}</td>
+                  <td><span class="erp-list-tag" :class="`erp-list-tag--${employee.status==='ACTIVE'?'success':employee.status==='INACTIVE'?'warning':'neutral'}`">{{ { ACTIVE:'在职', INACTIVE:'停用', LEFT:'离职' }[employee.status] || employee.status }}</span></td>
+                  <td><span class="erp-list-tag" :class="`erp-list-tag--${!employee.username?'neutral':employee.account_active?'success':'warning'}`">{{ !employee.username?'未开通':employee.account_active?'启用':'停用' }}</span></td><td>{{ employee.username?'账号密码':'—' }}</td>
+                  <td class="employee-last-login" :title="lastLoginText(employee)">{{ lastLoginText(employee) }}</td><td class="employee-login-count" title="自统一登录记录启用后累计，不含此前未记录的历史次数">{{ !employee.username ? '—' : employee.login_count ?? 'UNKNOWN' }}</td>
+                  <td class="scroll-actions-cell">
+                    <ElDropdown trigger="click" :persistent="false">
+                      <ActionSelectButton :aria-label="`${employee.employee_code} 选择操作`" />
+                      <template #dropdown><ElDropdownMenu>
+                        <ElDropdownItem v-if="canManageOrganization" @click="open('employeeName',employee)">修改姓名</ElDropdownItem>
+                        <ElDropdownItem :disabled="!canManageOrganization || employee.status!=='ACTIVE'" @click="departmentEmployee=employee">部门管理</ElDropdownItem>
+                        <ElDropdownItem @click="showEffective(employee)">有效权限</ElDropdownItem>
+                        <ElDropdownItem :disabled="employee.status!=='ACTIVE'||!canManageAccess" @click="open('assign',employee)">分配角色</ElDropdownItem>
+                        <template v-if="employee.username"><ElDropdownItem :disabled="employee.account_protected||!canManageAccounts" @click="open('password',employee)">重置密码</ElDropdownItem><ElDropdownItem :disabled="employee.account_protected||!canManageAccounts" @click="open('status',employee)">{{ employee.account_active?'停用':'启用' }}</ElDropdownItem></template>
+                        <ElDropdownItem v-else :disabled="employee.status!=='ACTIVE'||!canCreateAccount" @click="open('account',employee)">创建账号</ElDropdownItem>
+                        <ElDropdownItem v-if="canManageAccounts" divided @click="requestDeletion('employees', [employee])">删除</ElDropdownItem>
+                      </ElDropdownMenu></template>
+                    </ElDropdown>
+                  </td>
+                </tr></tbody></table><p v-if="!employeeRows.length" class="access-empty">{{ activeLabel }}没有符合条件的员工</p>
+              </div>
+              <footer class="access-pagination erp-employee-pagination"><span>共 {{ filteredEmployees.length }} 人</span><ElPagination v-model:current-page="employeePage" v-model:page-size="employeePageSize" :total="filteredEmployees.length" :page-sizes="[20, 50, 100]" :pager-count="5" layout="sizes, prev, pager, next" /></footer>
+            </section>
+          </EmployeeDirectoryLayout>
         </template>
         <section v-if="tab==='teams'" class="access-team-layout"><aside class="access-box access-role-list"><div class="access-boxhead"><b>销售团队</b></div><div class="access-role-scroll"><button v-for="item in teams" :key="item.id" class="access-role" :class="{current:teamId===item.id}" @click="teamId=item.id">{{ item.name }}<small v-if="!item.is_active">已停用</small></button><p v-if="!teams.length" class="muted">暂无团队</p></div><footer>成员来自业务部，一人只加入一个团队。</footer></aside><section v-if="team" class="access-box access-widebox"><div class="access-editorhead"><div><h2>{{ team.name }} <span class="access-tag" :class="{neutral:!team.is_active}">{{ team.is_active?'已启用':'已停用' }}</span></h2><p class="muted">客户经理：{{ team.manager_name }} · {{ team.member_ids.length }} 位成员</p></div><div class="access-actions"><button @click="open('editTeam')">修改名称</button><button @click="open('teamStatus')">{{ team.is_active?'停用团队':'启用团队' }}</button><button :disabled="!team.is_active" @click="open('members')">＋ 添加未分组成员</button></div></div><div class="access-toolbar muted">查看范围取自团队成员的业务归属，编辑、删除及审批需在角色中另外授权。</div><div class="access-tablewrap access-standard-table access-team-table"><table><colgroup><col style="width:25%"><col style="width:25%"><col style="width:35%"><col style="width:15%"></colgroup><thead><tr><th>成员</th><th>所属部门</th><th>角色</th><th>状态</th></tr></thead><tbody><tr v-for="member in teamMembers" :key="member.id"><td>{{ member.display_name }}</td><td>{{ member.department||'未分配部门' }}</td><td>{{ roleNames(member).join('、')||'未分配角色' }}</td><td><span class="access-tag" :class="{neutral:member.status!=='ACTIVE'}">{{ member.status==='ACTIVE'?'在职':'非在职' }}</span></td></tr></tbody></table><p v-if="!teamMembers.length" class="access-empty">暂无成员，请添加尚未分组的员工。</p></div><footer class="access-pagination">当前不提供成员换团队流程。</footer></section><div v-else class="access-box access-empty">暂无团队，请新建销售团队。</div></section>
         <section v-if="tab==='history'" class="access-box access-widebox"><div class="access-toolbar"><b>授权变更记录</b><span class="muted">记录变更前后内容与操作者</span></div><div class="access-tablewrap"><table><colgroup><col style="width:240px"><col style="width:180px"><col style="width:220px"><col><col style="width:100px"></colgroup><thead><tr><th>时间</th><th>操作者</th><th>操作</th><th>对象</th><th>详情</th></tr></thead><tbody><tr v-for="log in logs" :key="log.id"><td>{{ new Date(log.occurred_at).toLocaleString('zh-CN',{hour12:false}) }}</td><td>{{ log.actor_name_snapshot }}</td><td>{{ auditNames[log.action]||'授权变更' }}</td><td>{{ log.after_data.employee_name||log.after_data.display_name||log.after_data.name||log.after_data.username||employees.find(e=>e.id===log.object_id)?.display_name||roles.find(r=>r.id===log.object_id)?.display_name||'授权对象' }}</td><td><button class="text-button" @click="auditDetail=log;open('audit')">查看详情</button></td></tr></tbody></table><p v-if="!logs.length" class="access-empty">暂无授权变更记录</p></div><footer class="access-pagination"><span>授权日志只读；不记录密码正文。</span><div class="access-actions"><button :disabled="auditPage<=1" @click="loadHistory(auditPage-1).catch(e=>error=api.accessError(e))">上一页</button><span>{{ auditPage }} / {{ auditPages }}</span><button :disabled="auditPage>=auditPages" @click="loadHistory(auditPage+1).catch(e=>error=api.accessError(e))">下一页</button></div></footer></section>
@@ -561,7 +571,7 @@ onBeforeUnmount(()=>{loadRequest++;form.password='';window.removeEventListener('
     border-radius: var(--erp-radius-control);
     background: var(--erp-table-background);
   }
-  table { min-width: 2180px; border: 0; border-radius: 0; background: var(--erp-table-background); }
+  table { min-width: 1152px; border: 0; border-radius: 0; background: var(--erp-table-background); }
   th, td {
     box-sizing: border-box;
     padding: 0 16px;
@@ -588,12 +598,17 @@ onBeforeUnmount(()=>{loadRequest++;form.password='';window.removeEventListener('
   tbody tr.selected td, tbody tr.selected:hover td { background: var(--erp-table-selected); }
   .access-pagination { padding: 0; border-top: 0; }
 }
+.employee-heading-state { flex: none; padding: var(--erp-filter-padding); margin-bottom: 14px; }
 .employee-filters { margin-bottom: 14px; flex: none; }
 .employee-filters .access-title { margin: 0; padding: 14px 16px 0; gap: 12px; flex-wrap: wrap; }
 .employee-filters .access-title h1 { font-size: 18px; line-height: 28px; }
-.employee-filters .access-toolbar, .employee-filters .access-actions { flex-wrap: wrap; }
-.employee-filters .access-toolbar .access-actions > input { width: 260px; }
+.employee-filters .access-actions { flex-wrap: wrap; }
+.employee-filters .access-toolbar { align-items: flex-end; flex-wrap: nowrap; }
+.employee-filters .access-toolbar > .access-actions { flex: 1; min-width: 0; }
+.employee-filters .access-toolbar > button { flex: none; }
+.employee-filters .access-toolbar .access-actions > input { width: 250px; max-width: 100%; }
 .employee-filters .access-toolbar .el-select { width: 140px; flex: 0 0 140px; }
+.employee-filters .access-toolbar .employee-wecom-filter { width: 164px; flex-basis: 164px; }
 .employee-batch-toolbar { flex: none; padding: 0 0 8px; }
 .employee-batch-toolbar .access-actions { flex-wrap: wrap; }
 .employee-batch-toolbar .el-select { width: 170px; flex: 0 0 170px; }

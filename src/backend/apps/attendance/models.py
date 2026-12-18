@@ -348,6 +348,7 @@ class EmployeePayrollProfile(TimeStampedModel):
     base_salary = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
     full_attendance_bonus = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     social_security_personal = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    special_additional_deduction = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
     payroll_remark = models.CharField(max_length=250, blank=True)
     updated_by_employee = models.ForeignKey(
         "organizations.Employee",
@@ -500,7 +501,7 @@ class PayrollBatch(TimeStampedModel):
 
 
 class PayrollItem(TimeStampedModel):
-    """工厂月度工资明细（基础+计件+奖金+加班+全勤-考勤扣款-罚款-社保=实发）。"""
+    """工厂月度工资明细（实发为应发减个人社保、个税和税后扣减）。"""
 
     batch = models.ForeignKey(PayrollBatch, on_delete=models.CASCADE, related_name="items")
     employee = models.ForeignKey(
@@ -543,7 +544,13 @@ class PayrollItem(TimeStampedModel):
     attendance_deduction = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
     attendance_deduction_detail = models.JSONField(default=dict)
     fine_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    gross_salary = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
     social_security_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    social_security_company = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    special_additional_deduction = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    income_tax_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    manual_income_tax = models.BooleanField(default=False)
+    post_tax_deduction = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
     net_salary = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
 
     # 标记是否人工覆写了自动计算的全勤奖/考勤扣款，刷新考勤时避免覆盖人工调整
@@ -566,8 +573,8 @@ class PayrollItem(TimeStampedModel):
         ]
         ordering = ["department_name", "employee_name", "user_id"]
 
-    def recalculate_net(self):
-        total = (
+    def recalculate_gross(self):
+        gross = (
             Decimal(self.base_salary)
             + Decimal(self.piece_work_amount)
             + Decimal(self.bonus_amount)
@@ -575,7 +582,17 @@ class PayrollItem(TimeStampedModel):
             + Decimal(self.full_attendance_bonus)
             - Decimal(self.attendance_deduction)
             - Decimal(self.fine_amount)
+        )
+        self.gross_salary = max(Decimal("0.00"), gross).quantize(Decimal("0.01"))
+        return self.gross_salary
+
+    def recalculate_net(self):
+        self.recalculate_gross()
+        total = (
+            Decimal(self.gross_salary)
             - Decimal(self.social_security_amount)
+            - Decimal(self.income_tax_amount)
+            - Decimal(self.post_tax_deduction)
         )
         self.net_salary = max(Decimal("0.00"), total).quantize(Decimal("0.01"))
         return self.net_salary

@@ -75,6 +75,9 @@ class EmployeePayrollProfileItemSerializer(serializers.Serializer):
     social_security_personal = serializers.DecimalField(
         max_digits=10, decimal_places=2, min_value=Decimal("0"), max_value=Decimal("100000"), required=False
     )
+    special_additional_deduction = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal("0"), max_value=Decimal("100000"), required=False
+    )
     payroll_remark = serializers.CharField(max_length=250, allow_blank=True, required=False)
 
 
@@ -103,6 +106,10 @@ class PayrollItemUpdateSerializer(serializers.Serializer):
     attendance_deduction = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"), required=False)
     fine_amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"), required=False)
     social_security_amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"), required=False)
+    special_additional_deduction = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"), required=False)
+    income_tax_amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"), required=False)
+    reset_income_tax = serializers.BooleanField(required=False, default=False)
+    post_tax_deduction = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"), required=False)
     remark = serializers.CharField(max_length=500, allow_blank=True, required=False)
 
 

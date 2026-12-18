@@ -17,7 +17,7 @@ from apps.organizations.models import Employee
 from apps.wecom.middleware import WeComExceptionReporterFilter
 from apps.wecom.selectors import get_config
 from . import payroll_selectors, payroll_services
-from .models import AttendanceWorkbenchConfig, EmployeePayrollProfile, PayrollBatch, PayrollItem, default_social_security_scheme
+from .models import AttendanceWorkbenchConfig, EmployeePayrollProfile, default_social_security_scheme
 from .payroll_engine import get_deduction_rule, serialize_deduction_rule
 from .payroll_serializers import (
     DeductionRuleSaveSerializer,
@@ -287,6 +287,7 @@ class SocialSecurityConfigView(PayrollBaseView):
         emps = {str(e.pk): e for e in Employee.objects.filter(pk__in=emp_ids, archived_at__isnull=True)}
 
         updated = 0
+        personal_by_employee = {}
         for item in tier_entries:
             eid = str(item.get("employee_id") or "")
             emp = emps.get(eid)
@@ -307,14 +308,11 @@ class SocialSecurityConfigView(PayrollBaseView):
                 profile.updated_by_employee = actor
                 profile.save(update_fields=["social_security_personal", "updated_by_employee", "updated_at"])
                 updated += 1
-            # 同步更新草稿状态工资表里的社保扣款
-            for p_item in PayrollItem.objects.filter(
-                batch__corp_id=corp_id, batch__status=PayrollBatch.Status.DRAFT, employee=emp
-            ):
-                if p_item.social_security_amount != val:
-                    p_item.social_security_amount = val
-                    p_item.recalculate_net()
-                    p_item.save(update_fields=["social_security_amount", "net_salary", "updated_at"])
+            personal_by_employee[emp.pk] = val
+
+        payroll_services.sync_draft_social_security(
+            corp_id, scheme, personal_by_employee, actor, refresh_scheme="scheme" in d
+        )
 
         write_audit_log(
             object_type="SOCIAL_SECURITY_CONFIG",

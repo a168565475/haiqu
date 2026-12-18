@@ -414,6 +414,7 @@ export interface EmployeePayrollProfileRow {
   full_attendance_bonus: number | null
   effective_full_attendance_bonus: number
   social_security_personal: number
+  special_additional_deduction?: number
   payroll_remark: string
   has_profile: boolean
 }
@@ -445,6 +446,24 @@ export interface PayrollDeductionDetail {
   disqualified_reasons?: string[]
   daily_fine_total?: number
   daily_fines?: WorkbenchDailyFineItem[]
+  tax_detail?: {
+    months: number
+    current_gross: number
+    current_social_security: number
+    current_special_deduction: number
+    cum_gross: number
+    cum_standard_deduction: number
+    cum_social_security: number
+    cum_special_deduction: number
+    cum_taxable_income: number
+    tax_rate: number
+    quick_deduction: number
+    cum_tax: number
+    ytd_prior_tax: number
+    month_tax: number
+    applied_tax: number
+    manual_override: boolean
+  }
 }
 
 export interface PayrollItemRow {
@@ -471,7 +490,13 @@ export interface PayrollItemRow {
   attendance_deduction: number
   attendance_deduction_detail: PayrollDeductionDetail
   fine_amount: number
+  gross_salary: number
   social_security_amount: number
+  social_security_company: number
+  special_additional_deduction: number
+  income_tax_amount: number
+  manual_income_tax: boolean
+  post_tax_deduction: number
   net_salary: number
   manual_full_bonus: boolean
   manual_deduction: boolean
@@ -500,7 +525,12 @@ export interface PayrollMonthResponse {
     piece_work_total: number
     extra_total: number
     deduction_total: number
+    gross_salary_total: number
     social_security_total: number
+    income_tax_total: number
+    post_tax_deduction_total: number
+    company_social_security_total: number
+    company_total_cost: number
     net_salary_total: number
   }
   items: PayrollItemRow[]

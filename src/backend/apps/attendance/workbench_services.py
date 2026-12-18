@@ -40,6 +40,7 @@ from .models import (
     PayrollBatch,
     PayrollItem,
 )
+from .payroll_services import recalculate_item_tax_and_net
 from .services import (
     _fetch, _lock_run, _same_configuration, _store_result, configuration_version, require_access, valid_configuration,
 )
@@ -335,8 +336,11 @@ def _sync_draft_payroll_daily_fines(corp_id, uid, work_date):
     detail["daily_fine_total"] = float(total)
     detail["daily_fines"] = daily_fines
     item.attendance_deduction_detail = detail
-    item.recalculate_net()
-    item.save(update_fields=["fine_amount", "attendance_deduction_detail", "net_salary", "updated_at"])
+    recalculate_item_tax_and_net(item, corp_id)
+    item.save(update_fields=[
+        "fine_amount", "gross_salary", "income_tax_amount", "social_security_company",
+        "attendance_deduction_detail", "net_salary", "updated_at",
+    ])
 
 
 @transaction.atomic

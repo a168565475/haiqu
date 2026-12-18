@@ -113,6 +113,7 @@ export async function bulkSaveEmployeePayrollProfiles(items: Array<{
   base_salary?: number
   full_attendance_bonus?: number | null
   social_security_personal?: number
+  special_additional_deduction?: number
   payroll_remark?: string
 }>): Promise<{ saved: number }> {
   return (await apiClient.put<{ data: { saved: number } }>(root + 'payroll-profiles/bulk/', { items }, { timeout: 30000 })).data.data
@@ -157,7 +158,10 @@ export async function generatePayrollMonth(payload: { month: string; pay_date?: 
   return (await apiClient.post<{ data: { month: string; created: number; updated: number } }>(root + 'payroll/generate/', payload, { timeout: 30000 })).data.data
 }
 
-export async function updatePayrollItem(itemId: string, payload: Partial<PayrollItemRow>): Promise<PayrollItemRow> {
+export async function updatePayrollItem(
+  itemId: string,
+  payload: Partial<PayrollItemRow> & { reset_income_tax?: boolean },
+): Promise<PayrollItemRow> {
   return (await apiClient.put<{ data: PayrollItemRow }>(root + `payroll/items/${encodeURIComponent(itemId)}/`, payload, { timeout: 20000 })).data.data
 }
 

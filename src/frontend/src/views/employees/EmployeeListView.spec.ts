@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ElButton, ElInputNumber, ElSelect } from 'element-plus'
+import { ElButton, ElDatePicker, ElInputNumber, ElSelect } from 'element-plus'
 import EmployeeListView from './EmployeeListView.vue'
 import FactoryPayrollView from '@/views/attendance/FactoryPayrollView.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -10,7 +10,7 @@ import type { AccessEmployee } from '@/types/access'
 
 const api = vi.hoisted(() => ({ getEmployees: vi.fn(), getDepartments: vi.fn(), getRoles: vi.fn(), getTeams: vi.fn(), getCatalog: vi.fn(), adjustEmployees: vi.fn(), renameEmployee: vi.fn() }))
 vi.mock('@/api/access', async original => ({ ...await original<object>(), ...api }))
-const payroll = vi.hoisted(() => ({ getPayrollMonth: vi.fn(), getEmployeePayrollProfiles: vi.fn(), bulkSaveEmployeePayrollProfiles: vi.fn() }))
+const payroll = vi.hoisted(() => ({ getPayrollMonth: vi.fn(), generatePayrollMonth: vi.fn(), getEmployeePayrollProfiles: vi.fn(), bulkSaveEmployeePayrollProfiles: vi.fn() }))
 vi.mock('@/api/attendance', () => payroll)
 vi.mock('@/directives/horizontalOverflow', () => ({ vHorizontalOverflow: {} }))
 const departments = [
@@ -196,6 +196,38 @@ describe('员工主列表', () => {
       expect(api.getEmployees).toHaveBeenCalledOnce()
       expect(payroll.getEmployeePayrollProfiles).not.toHaveBeenCalled()
     }
+  })
+  it('工资草稿修改实际发薪日后须按新日期重算才能锁定，锁定后仅可选工资月份', async () => {
+    useAuthStore().user!.permissions = ['attendance.view_payroll', 'attendance.manage_payroll']
+    const month = '2026-12'
+    const draft = {
+      month, exists: true, batch: { status: 'DRAFT', pay_date: '2027-01-25' }, departments: [], items: [],
+      summary: { employee_count: 0, base_salary_total: 0, piece_work_total: 0, gross_salary_total: 0,
+        social_security_total: 0, income_tax_total: 0, net_salary_total: 0, company_total_cost: 0 },
+    }
+    const pay_date = '2027-01-10'
+    payroll.getPayrollMonth.mockResolvedValueOnce(draft)
+      .mockResolvedValueOnce({ ...draft, batch: { status: 'DRAFT', pay_date } })
+      .mockResolvedValueOnce({ ...draft, batch: { status: 'CONFIRMED', pay_date } })
+    payroll.generatePayrollMonth.mockResolvedValueOnce({ month, created: 0, updated: 0 })
+
+    const path = '/payroll?month=2026-12'
+    const { wrapper } = await render(path)
+    const picker = wrapper.findAllComponents(ElDatePicker).find(c => c.props('type') === 'date')!
+    expect(picker.props('modelValue')).toBe('2027-01-25')
+    expect(button(wrapper, '核对锁定').element).toHaveProperty('disabled', false)
+    picker.vm.$emit('update:modelValue', pay_date)
+    await flushPromises()
+    expect(button(wrapper, '核对锁定').element).toHaveProperty('disabled', true)
+    expect(payroll.generatePayrollMonth).not.toHaveBeenCalled()
+    await button(wrapper, '刷新考勤并重算').trigger('click')
+    await flushPromises()
+    expect(payroll.generatePayrollMonth).toHaveBeenCalledExactlyOnceWith({ month, pay_date })
+    expect(button(wrapper, '核对锁定').element).toHaveProperty('disabled', false)
+
+    const { wrapper: locked } = await render(path)
+    expect(locked.text()).toContain('已核对锁定')
+    expect(locked.findAllComponents(ElDatePicker).map(c => c.props('type'))).toEqual(['month'])
   })
   it('工资管理中的薪资档案用 ID 匹配部门，切部门保留未保存的修改', async () => {
     useAuthStore().user!.permissions = ['attendance.view_payroll', 'attendance.manage_payroll']

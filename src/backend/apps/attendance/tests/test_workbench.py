@@ -430,6 +430,46 @@ class AttendanceWorkbenchTests(TestCase):
         self.assertEqual(corrected["cells"]["2026-11-03"]["out_time"], "17:30")
         self.assertEqual(corrected["salary"]["deduct_days"], original["salary"]["deduct_days"] - 0.5)
 
+    def test_approved_leave_and_trip_hide_only_unconfirmed_missing_punches(self):
+        daily = AttendanceRecord.objects.get(run=self.run, kind="daily")
+        punch_in, punch_out = AttendanceRecord.objects.filter(run=self.run, kind="raw").order_by("row_index")
+        day = daily.date.isoformat()
+
+        def read_day(kind, name, exceptions=()):
+            daily.payload["sp_items"] = [{"type": kind, "name": name, "count": 1, "duration": 14400}]
+            daily.payload["exceptions"] = [{"type": t, "count": 1} for t in exceptions]
+            daily.save(update_fields=["payload"])
+            return build_matrix(self.period.month)["employees"][0]["cells"][day]
+
+        punch_out.payload["exceptions"] = ["未打卡"]
+        punch_out.save(update_fields=["payload"])
+        for kind, name in [(1, "事假"), (3, "出差")]:
+            with self.subTest(name=name):
+                cell = read_day(kind, name)
+                self.assertEqual((cell["label"], cell["in_time"], cell["out_time"]), (name, "08:01", ""))
+                self.assertFalse(cell["out_warn"] or cell["is_abnormal"])
+                self.assertEqual(cell["raw_punches"][1]["exceptions"], ["未打卡"])
+                genuine = read_day(kind, name, [3])
+                self.assertEqual(genuine["out_time"], "缺卡")
+                self.assertTrue(genuine["out_warn"] and genuine["is_abnormal"])
+                self.assertTrue(read_day(kind, name, [1])["in_warn"])
+                self.assertTrue(read_day(kind, name, [2])["out_warn"])
+
+        punch_in.payload["exceptions"] = ["未打卡"]
+        punch_in.save(update_fields=["payload"])
+        daily.payload.update(checkin_count=0, regular_work_sec=0)
+        for kind, name in [(1, "病假"), (3, "外出")]:
+            cell = read_day(kind, name)
+            self.assertEqual((cell["in_time"], cell["out_time"]), ("", ""))
+            self.assertFalse(cell["in_warn"] or cell["out_warn"] or cell["is_abnormal"])
+            self.assertEqual(len(cell["raw_punches"]), 2)
+        trip = build_matrix(self.period.month)["employees"][0]
+        self.assertEqual((trip["attendance_days"], trip["total_hours"]), (1, 0))
+        AttendanceDayOverride.objects.create(
+            corp_id=self.config.corp_id, user_id=self.member.user_id, work_date=daily.date, punch_in="09:15",
+        )
+        self.assertEqual(read_day(3, "外出")["in_time"], "09:15")
+
     def _employee_client(self, *permissions, attendance=True):
         code = "WB_" + uuid.uuid4().hex[:10].upper()
         user = get_user_model().objects.create_user(code.lower())

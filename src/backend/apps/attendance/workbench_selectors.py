@@ -673,6 +673,7 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
             all_unpunched = bool(punches) and all(p["is_unpunched"] for p in punches)
 
             missing_punch = False
+            hide_in_placeholder = hide_out_placeholder = False
             absent_flag = False
             leave_kind = ""
             label = ""
@@ -699,13 +700,18 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
                     elif ov.status_override == "HALF_LEAVE":
                         leave_kind = "HALF"
             else:
-                if has_leave:
-                    label = leave_name[:4]
-                    leave_kind = "HALF" if (0 < leave_sec <= 4 * 3600) else "FULL"
-                    if all_unpunched:
-                        in_time = out_time = ""
-                elif has_trip:
-                    label = trip_name[:4]
+                if has_leave or has_trip:
+                    label = (leave_name if has_leave else trip_name)[:4]
+                    if has_leave:
+                        leave_kind = "HALF" if (0 < leave_sec <= 4 * 3600) else "FULL"
+                    # 仅隐藏企微日报未认定为缺卡的占位提示，原始流水和出勤核算仍使用原值。
+                    if exc_counts[3] == 0:
+                        hide_in_placeholder = in_time == "缺卡"
+                        hide_out_placeholder = out_time == "缺卡"
+                        if hide_in_placeholder:
+                            in_warn = exc_counts[1] > 0
+                        if hide_out_placeholder:
+                            out_warn = exc_counts[2] > 0
                 elif is_pure_piece:
                     # 纯计件员工免打卡：不标「旷工」、不标「缺卡」、不计迟到早退红字
                     if all_unpunched:
@@ -855,9 +861,9 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
                         })
                 cells[d_iso] = {
                     "date": d_iso,
-                    "in_time": in_time,
+                    "in_time": "" if hide_in_placeholder else in_time,
                     "in_warn": in_warn,
-                    "out_time": out_time,
+                    "out_time": "" if hide_out_placeholder else out_time,
                     "out_warn": out_warn,
                     "label": label,
                     "hours": day_hours,

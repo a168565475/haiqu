@@ -60,6 +60,8 @@ export interface PurchaseTrackingArrival extends PurchaseTrackingRow {
   publication_status: string
   supplier_name: string
   ordered_quantity: string | null
+  unit_price?: string | null
+  amount?: string | null
   received_quantity: string | null
   accepted_quantity: string | null
   pending_quality_quantity: string | null

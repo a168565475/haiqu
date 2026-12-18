@@ -372,6 +372,29 @@ class MultiProductPurchaseTests(MultiProductPurchaseFixture, APITestCase):
         self.assertIn("DEMAND_CHANGED", [risk["code"] for risk in changed["risks"]])
         self.assertIsNone(changed["remaining_quantity"])
 
+    def test_task_arrival_sums_amount_only_for_matching_unit_prices(self):
+        self.create_group()
+        batch = self.batch("100")
+        original = PurchaseOrder.objects.get(pk=batch["id"]).lines.get()
+        for number, price in enumerate((Decimal("2"), Decimal("2.5678"), Decimal("0"), None), start=2):
+            line = deepcopy(original)
+            line.pk = None
+            line.line_number = number
+            line.source_bom_line_id_snapshot = None
+            line.actual_purchase_quantity = Decimal("30")
+            line.unit_price = price
+            line.amount = None if price is None else price * line.actual_purchase_quantity
+            line.save(force_insert=True)
+
+        response = self.client.get("/api/v1/purchase-tracking/arrivals/",
+            {"production_task_id": self.task.pk, "purchase_scope": "STANDARD", "by_task": True})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertCountEqual([
+            tuple(Decimal(row[key]) if row[key] is not None else None
+                  for key in ("unit_price", "ordered_quantity", "amount"))
+            for row in response.data["data"]
+        ], [(2, 130, 260), (Decimal("2.5678"), 30, Decimal("77.0340")), (0, 30, 0), (None, 30, None)])
+
     def test_task_arrival_keeps_two_real_batches_and_counts_joint_receipt_once(self):
         self.create_group()
         delivered = self.batch("1500")

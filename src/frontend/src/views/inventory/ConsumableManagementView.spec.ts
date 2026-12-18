@@ -1,12 +1,13 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage } from 'element-plus'
 import { afterEach, expect, it, vi } from 'vitest'
-import { fetchConsumableOptions, receiveConsumable } from '@/api/consumables'
+import { fetchConsumableMovements, fetchConsumableOptions, fetchConsumableStock, receiveConsumable } from '@/api/consumables'
 import ConsumableManagementView from './ConsumableManagementView.vue'
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }))
 vi.mock('@/api/consumables', () => ({
-  fetchConsumableStock: async () => ({ data: [], meta: { total: 0 } }),
+  fetchConsumableStock: vi.fn(async () => ({ data: [], meta: { total: 0 } })),
+  fetchConsumableMovements: vi.fn(async () => ({ data: [], meta: { total: 0 } })),
   fetchConsumableOptions: vi.fn(),
   receiveConsumable: vi.fn(),
 }))
@@ -89,6 +90,66 @@ it.each([['', null], ['0', '0'], ['2', '2']])('手输新规格，选择单位和
     expect(receiveConsumable).toHaveBeenCalledWith(expect.objectContaining({
       name: '手套', specification: 'XL', unit: '双', supplier_name: '甲厂', quantity: '5', unit_price: expected,
     }))
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('左侧展示汇总并默认选中首条，点击行或查看明细在右侧切换收发明细并支持按类型筛选', async () => {
+  vi.mocked(fetchConsumableStock).mockResolvedValueOnce({
+    data: [
+      { id: 'c-1', name: '手套', specification: 'M', unit: '双', total_in: '10', total_out: '3', available_quantity: '7' },
+      { id: 'c-2', name: '口罩', specification: 'L', unit: '个', total_in: '20', total_out: '5', available_quantity: '15' },
+    ],
+    meta: { page: 1, page_size: 20, total: 2, total_pages: 1 },
+  })
+  vi.mocked(fetchConsumableMovements)
+    .mockResolvedValueOnce({
+      data: [
+        { id: 'm-1', direction: 'IN', quantity: '10', supplier_name: '甲厂', unit_price: '2.5000', recipient_name: '', actor_name: '张三', created_at: '2026-12-17T08:00:00Z', source_reference: '旧台账-01', source_date: '2025-04-11' },
+      ],
+      meta: { page: 1, page_size: 20, total: 1, total_pages: 1 },
+    })
+    .mockResolvedValueOnce({
+      data: [
+        { id: 'm-2', direction: 'OUT', quantity: '5', supplier_name: '', unit_price: null, recipient_name: '李四', actor_name: '王五', created_at: '2026-12-17T09:00:00Z', source_reference: '', source_date: null },
+      ],
+      meta: { page: 1, page_size: 20, total: 1, total_pages: 1 },
+    })
+    .mockResolvedValueOnce({
+      data: [
+        { id: 'm-2', direction: 'OUT', quantity: '5', supplier_name: '', unit_price: null, recipient_name: '李四', actor_name: '王五', created_at: '2026-12-17T09:00:00Z', source_reference: '', source_date: null },
+      ],
+      meta: { page: 1, page_size: 20, total: 1, total_pages: 1 },
+    })
+  const wrapper = mount(ConsumableManagementView, { global: {
+    plugins: [ElementPlus],
+    stubs: {
+      teleport: true, ElPagination: true,
+      AppWindowDialog: { props: ['modelValue', 'title'], template: '<div v-if="modelValue"><slot/></div>' },
+    },
+  } })
+  try {
+    await flushPromises()
+    const detailPane = wrapper.get('.consumable-detail-pane')
+    expect(fetchConsumableMovements).toHaveBeenCalledWith('c-1', 1, undefined)
+    expect(detailPane.text()).toContain('手套 · M')
+    expect(detailPane.text()).toContain('甲厂')
+    expect(detailPane.text()).toContain('操作人')
+    expect(detailPane.get('[title="旧台账-01"]').text()).toBe('2025-04-11')
+    const detailBtns = wrapper.findAll('.consumable-summary-pane button').filter(btn => btn.text() === '查看明细')
+    expect(detailBtns).toHaveLength(2)
+    await detailBtns[1]!.trigger('click')
+    await flushPromises()
+    expect(fetchConsumableMovements).toHaveBeenCalledWith('c-2', 1, undefined)
+    expect(detailPane.text()).toContain('口罩 · L')
+    expect(detailPane.text()).toContain('李四')
+    expect(detailPane.text()).toContain('王五')
+    const outBtn = detailPane.findAll('.erp-list-tabs button').find(btn => btn.text() === '出库')
+    expect(outBtn).toBeTruthy()
+    await outBtn!.trigger('click')
+    await flushPromises()
+    expect(fetchConsumableMovements).toHaveBeenLastCalledWith('c-2', 1, 'OUT')
   } finally {
     wrapper.unmount()
   }

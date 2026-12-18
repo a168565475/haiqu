@@ -17,9 +17,9 @@ export async function fetchConsumableOptions() {
   return data
 }
 
-export async function fetchConsumableMovements(id: string, page: number) {
+export async function fetchConsumableMovements(id: string, page: number, direction?: 'IN' | 'OUT') {
   const { data } = await apiClient.get<PaginatedReferenceData<ConsumableMovement>>(
-    `${root}${id}/movements/`, { params: { page } },
+    `${root}${id}/movements/`, { params: direction ? { page, direction } : { page } },
   )
   return data
 }

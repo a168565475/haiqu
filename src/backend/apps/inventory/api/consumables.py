@@ -12,7 +12,7 @@ from apps.core.api.permissions import BusinessActionPermission, HasActiveEmploye
 
 from ..consumable_selectors import consumable_stock, consumable_supplier_names
 from ..consumable_services import issue_consumable, receive_consumable
-from ..models import Consumable, ConsumableMovement
+from ..models import Consumable, ConsumableMovement, MaterialStockDirection
 
 
 class ConsumableOptionSerializer(serializers.ModelSerializer):
@@ -84,7 +84,12 @@ class ConsumableMovementPage(serializers.Serializer):
     meta = ConsumablePageMeta()
 
 
+class ConsumableMovementFilterSerializer(serializers.Serializer):
+    direction = serializers.ChoiceField(choices=MaterialStockDirection.choices, required=False)
+
+
 PAGE_PARAMETERS = [OpenApiParameter("page", int), OpenApiParameter("page_size", int)]
+MOVEMENT_PARAMETERS = [*PAGE_PARAMETERS, OpenApiParameter("direction", str, enum=list(MaterialStockDirection.values))]
 
 
 @extend_schema_view(list=extend_schema(responses=ConsumableStockPage, parameters=PAGE_PARAMETERS))
@@ -107,14 +112,18 @@ class ConsumableViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             "supplier_names": list(consumable_supplier_names()),
         })
 
-    @extend_schema(responses=ConsumableMovementPage, parameters=PAGE_PARAMETERS, filters=False)
+    @extend_schema(responses=ConsumableMovementPage, parameters=MOVEMENT_PARAMETERS, filters=False)
     @action(detail=True)
     def movements(self, request, pk=None):
         consumable = self.get_object()
-        movements = consumable.movements.order_by(
+        filters = ConsumableMovementFilterSerializer(data=request.query_params)
+        filters.is_valid(raise_exception=True)
+        queryset = consumable.movements.order_by(
             Coalesce("source_date", TruncDate("created_at")).desc(), "-created_at", "-id",
         )
-        page = self.paginate_queryset(movements)
+        if filters.validated_data.get("direction"):
+            queryset = queryset.filter(direction=filters.validated_data["direction"])
+        page = self.paginate_queryset(queryset)
         return self.get_paginated_response(ConsumableMovementSerializer(page, many=True).data)
 
     @extend_schema(request=ConsumableInboundSerializer, responses={200: ConsumableMovementResponse, 201: ConsumableMovementResponse})

@@ -6,7 +6,7 @@ import TaskColorSummary from '@/components/common/TaskColorSummary.vue'
 import { useAuthStore } from '@/stores/auth'
 import { materialAttributeFields, materialSpecificationValue } from '@/utils/materialAttributes'
 import { arrivalQuantity, arrivalProgressQuantity, coverageQuantity } from '@/utils/purchaseTrackingQuantities'
-import { formatTime } from './purchaseOrderDetailDisplay'
+import { formatMoney, formatTime, formatUnitPrice } from './purchaseOrderDetailDisplay'
 import PurchaseTrackingPolicyDialog from './PurchaseTrackingPolicyDialog.vue'
 import type { PurchaseTrackingAction, PurchaseTrackingArrival, PurchaseTrackingCoverage, PurchaseTrackingFilterOptions, PurchaseTrackingQuery, PurchaseTrackingRiskCode, PurchaseTrackingRow, PurchaseTrackingTab } from '@/types/purchaseTracking'
 
@@ -353,6 +353,8 @@ onBeforeUnmount(() => { disposed = true; requestVersion++; requestController?.ab
               <template #default="{ row }"><TaskColorSummary :products="row.products" :quantity-label="row.quantity_label" /></template>
             </ElTableColumn>
             <ElTableColumn label="采购数量" width="120" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number">{{ arrivalQuantity(row, 'ordered') }}</span></template></ElTableColumn>
+            <ElTableColumn label="采购单价" width="112" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number">{{ formatUnitPrice(row.unit_price) }}</span></template></ElTableColumn>
+            <ElTableColumn label="采购金额" width="124" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number">{{ formatMoney(row.amount) }}</span></template></ElTableColumn>
             <ElTableColumn label="实际收货" width="120" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number">{{ arrivalQuantity(row, 'received') }}</span></template></ElTableColumn>
             <ElTableColumn label="合格数量" width="120" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number">{{ arrivalProgressQuantity(row, 'accepted') }}</span></template></ElTableColumn>
             <ElTableColumn label="待检数量" width="120" align="right"><template #default="{ row }"><span class="tracking-cell tracking-number">{{ arrivalProgressQuantity(row, 'pending_quality') }}</span></template></ElTableColumn>

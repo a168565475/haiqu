@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from threading import Barrier
 from uuid import uuid4
 
@@ -135,6 +136,29 @@ class ConsumableApiTests(ConsumableFixture, APITestCase):
         self.assertEqual(first_page["meta"]["total"], 2)
         self.assertEqual(first_page["data"][0]["specification"], "L 码")
         self.assertEqual(second_page["data"], [stock])
+
+    def test_movement_direction_filter_keeps_business_dates_and_paginates_filtered_rows(self):
+        self.assertEqual(self.post("inbound", self.inbound()).status_code, 201)
+        item = Consumable.objects.get()
+        self.assertEqual(self.post("outbound", self.outbound()).status_code, 201)
+        # 后导入的历史单应按业务日期排在日常入库之后。
+        item.movements.create(
+            direction="IN", quantity=5, actor_name="历史经办人", client_request_id=uuid4(),
+            source_reference="旧台账-01", source_date=date(2025, 4, 11),
+        )
+        url = f"{ROOT}{item.pk}/movements/"
+        page = self.client.get(url, {"direction": "IN", "page_size": 1, "page": 2})
+        self.assertEqual(page.status_code, 200, page.data)
+        self.assertEqual(page.data["meta"]["total"], 2)
+        row, = page.data["data"]
+        self.assertEqual((row["direction"], row["source_date"], row["source_reference"]),
+                         ("IN", "2025-04-11", "旧台账-01"))
+        issued, = self.client.get(url, {"direction": "OUT"}).data["data"]
+        self.assertEqual((issued["direction"], issued["recipient_name"], issued["actor_name"]),
+                         ("OUT", "小王", "小李"))
+        invalid = self.client.get(url, {"direction": "INVALID"})
+        self.assertEqual(invalid.status_code, 400, invalid.data)
+        self.assertIn("direction", invalid.data["error"]["field_errors"])
 
     def test_optional_inbound_price_preserves_missing_and_zero(self):
         omitted = self.inbound()

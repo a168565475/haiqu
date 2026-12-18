@@ -23,7 +23,7 @@ const stockLoading = ref(false)
 const stockError = ref('')
 
 const historyItem = ref<ConsumableStock>()
-const historyOpen = ref(false)
+const historyDirection = ref<'' | 'IN' | 'OUT'>('')
 const history = ref<ConsumableMovement[]>([])
 const historyPage = ref(1)
 const historyTotal = ref(0)
@@ -78,6 +78,12 @@ async function loadStock() {
     const result = await fetchConsumableStock(stockPage.value)
     stock.value = result.data
     stockTotal.value = result.meta.total
+    const matched = historyItem.value && stock.value.find(item => item.id === historyItem.value?.id)
+    if (matched) {
+      historyItem.value = matched
+    } else if (!historyItem.value && stock.value.length) {
+      showHistory(stock.value[0]!)
+    }
   } catch (error) {
     stockError.value = workbenchErrorMessage(error, '读取耗材库存')
   } finally {
@@ -86,27 +92,42 @@ async function loadStock() {
 }
 
 async function loadHistory(id: string) {
+  const direction = historyDirection.value
   historyLoading.value = true
   historyError.value = ''
   try {
-    const result = await fetchConsumableMovements(id, historyPage.value)
-    if (historyItem.value?.id !== id) return
+    const result = await fetchConsumableMovements(id, historyPage.value, direction || undefined)
+    if (historyItem.value?.id !== id || historyDirection.value !== direction) return
     history.value = result.data
     historyTotal.value = result.meta.total
   } catch (error) {
-    if (historyItem.value?.id === id) historyError.value = workbenchErrorMessage(error, '读取耗材收发记录')
+    if (historyItem.value?.id === id && historyDirection.value === direction) {
+      historyError.value = workbenchErrorMessage(error, '读取耗材收发记录')
+    }
   } finally {
-    if (historyItem.value?.id === id) historyLoading.value = false
+    if (historyItem.value?.id === id && historyDirection.value === direction) historyLoading.value = false
   }
 }
 
 function showHistory(item: ConsumableStock) {
+  if (historyItem.value?.id === item.id) {
+    historyItem.value = item
+    void loadHistory(item.id)
+    return
+  }
   historyItem.value = item
+  historyDirection.value = ''
   history.value = []
   historyTotal.value = 0
   historyPage.value = 1
-  historyOpen.value = true
   void loadHistory(item.id)
+}
+
+function changeHistoryDirection(direction: '' | 'IN' | 'OUT') {
+  if (!historyItem.value || historyDirection.value === direction) return
+  historyDirection.value = direction
+  historyPage.value = 1
+  void loadHistory(historyItem.value.id)
 }
 
 function distinctValues(values: string[]) {
@@ -164,6 +185,7 @@ async function save() {
     ElMessage.success(`${editorTitle.value}已保存`)
     editorOpen.value = false
     await loadStock()
+    if (historyItem.value) void loadHistory(historyItem.value.id)
   } catch (error) {
     saveError.value = workbenchErrorMessage(error, '保存收发记录', true)
   } finally {
@@ -175,7 +197,7 @@ onMounted(loadStock)
 </script>
 
 <template>
-  <section class="erp-glass-list">
+  <section class="erp-glass-list consumable-page">
     <section v-glass-spotlight class="erp-list-filter">
       <header class="erp-list-heading consumable-heading">
         <h1>耗材管理</h1>
@@ -186,36 +208,107 @@ onMounted(loadStock)
       </header>
     </section>
 
-    <section class="erp-list-data">
-      <ElAlert v-if="stockError" :title="stockError" type="error" :closable="false">
-        <ElButton link @click="loadStock">重试</ElButton>
-      </ElAlert>
-      <div class="erp-list-table-frame">
-        <ElTable v-loading="stockLoading" :data="stock" height="100%" row-key="id" empty-text="暂无耗材库存">
-          <ElTableColumn label="耗材名称" min-width="180" show-overflow-tooltip>
-            <template #default="{ row }">
-              <ElButton link type="primary" title="查看收发记录" @click="showHistory(row)">{{ row.name }}</ElButton>
+    <div class="consumable-workspace">
+      <section class="erp-list-data consumable-summary-pane">
+        <div class="erp-list-toolbar">
+          <span class="consumable-pane-title">耗材汇总</span>
+        </div>
+        <ElAlert v-if="stockError" :title="stockError" type="error" :closable="false">
+          <ElButton link @click="loadStock">重试</ElButton>
+        </ElAlert>
+        <div class="erp-list-table-frame">
+          <ElTable v-loading="stockLoading" :data="stock" height="100%" row-key="id" highlight-current-row
+            :current-row-key="historyItem?.id" class="consumable-summary-table" empty-text="暂无耗材库存"
+            @row-click="showHistory">
+            <ElTableColumn prop="name" label="耗材名称" min-width="140" show-overflow-tooltip />
+            <ElTableColumn prop="specification" label="规格" min-width="120" show-overflow-tooltip />
+            <ElTableColumn prop="unit" label="单位" width="80" />
+            <ElTableColumn label="累计入库" width="104" align="right">
+              <template #default="{ row }">{{ compactDecimal(row.total_in) }}</template>
+            </ElTableColumn>
+            <ElTableColumn label="累计出库" width="104" align="right">
+              <template #default="{ row }">{{ compactDecimal(row.total_out) }}</template>
+            </ElTableColumn>
+            <ElTableColumn label="现存数量" width="104" align="right">
+              <template #default="{ row }">{{ compactDecimal(row.available_quantity) }}</template>
+            </ElTableColumn>
+            <ElTableColumn label="操作" width="124" align="center" fixed="right">
+              <template #default="{ row }">
+                <ElButton class="consumable-detail-btn" @click.stop="showHistory(row)">查看明细</ElButton>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </div>
+        <footer class="erp-list-footer">
+          <span>共 {{ stockTotal }} 条</span>
+          <ElPagination v-model:current-page="stockPage" :total="stockTotal" layout="prev, pager, next" :page-size="20"
+            @current-change="loadStock" />
+        </footer>
+      </section>
+
+      <section class="erp-list-data consumable-detail-pane">
+        <div class="erp-list-toolbar consumable-detail-toolbar">
+          <div class="consumable-detail-heading">
+            <span class="consumable-pane-title">
+              {{ historyItem ? `${historyItem.name} · ${historyItem.specification}` : '收发明细' }}
+            </span>
+            <span v-if="historyItem" class="consumable-pane-meta">
+              现存 {{ compactDecimal(historyItem.available_quantity) }} {{ historyItem.unit }}
+            </span>
+          </div>
+          <div v-if="historyItem" class="erp-list-tabs" role="group" aria-label="收发类型筛选">
+            <button type="button" :class="{ 'is-active': historyDirection === '' }" :aria-pressed="historyDirection === ''"
+              @click="changeHistoryDirection('')">全部</button>
+            <button type="button" :class="{ 'is-active': historyDirection === 'IN' }" :aria-pressed="historyDirection === 'IN'"
+              @click="changeHistoryDirection('IN')">入库</button>
+            <button type="button" :class="{ 'is-active': historyDirection === 'OUT' }" :aria-pressed="historyDirection === 'OUT'"
+              @click="changeHistoryDirection('OUT')">出库</button>
+          </div>
+        </div>
+        <ElAlert v-if="historyError && historyItem" class="consumable-alert" :title="historyError" type="error" :closable="false">
+          <ElButton link @click="loadHistory(historyItem.id)">重试</ElButton>
+        </ElAlert>
+        <div class="erp-list-table-frame">
+          <div v-if="!historyItem" class="consumable-detail-empty">暂无耗材记录</div>
+          <ElTable v-else v-loading="historyLoading" :data="history" height="100%" row-key="id">
+            <ElTableColumn label="收发时间" width="172">
+              <template #default="{ row }">
+                <span :title="row.source_reference">{{ row.source_reference ? (row.source_date ?? '—') : dateTime.format(new Date(row.created_at)) }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="收发" width="84">
+              <template #default="{ row }">{{ row.direction === 'IN' ? '入库' : '出库' }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="`数量（${historyItem.unit}）`" width="116" align="right">
+              <template #default="{ row }">{{ compactDecimal(row.quantity) }}</template>
+            </ElTableColumn>
+            <ElTableColumn label="供应商" min-width="140" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.supplier_name || '—' }}</template>
+            </ElTableColumn>
+            <ElTableColumn label="单价" width="96" align="right">
+              <template #default="{ row }">{{ row.unit_price !== null && row.unit_price !== '' ? compactDecimal(row.unit_price) : '—' }}</template>
+            </ElTableColumn>
+            <ElTableColumn label="领用人" width="104" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.recipient_name || '—' }}</template>
+            </ElTableColumn>
+            <ElTableColumn label="操作人" width="104" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.actor_name || '—' }}</template>
+            </ElTableColumn>
+            <template #empty>
+              <div class="consumable-table-empty">
+                <span>{{ historyDirection ? '当前筛选下暂无记录' : '暂无收发记录' }}</span>
+                <ElButton v-if="historyDirection" class="erp-button-motion" @click="changeHistoryDirection('')">查看全部</ElButton>
+              </div>
             </template>
-          </ElTableColumn>
-          <ElTableColumn prop="specification" label="规格" min-width="150" show-overflow-tooltip />
-          <ElTableColumn prop="unit" label="单位" width="90" />
-          <ElTableColumn label="累计入库" min-width="110" align="right">
-            <template #default="{ row }">{{ compactDecimal(row.total_in) }}</template>
-          </ElTableColumn>
-          <ElTableColumn label="累计出库" min-width="110" align="right">
-            <template #default="{ row }">{{ compactDecimal(row.total_out) }}</template>
-          </ElTableColumn>
-          <ElTableColumn label="现存数量" min-width="110" align="right">
-            <template #default="{ row }">{{ compactDecimal(row.available_quantity) }}</template>
-          </ElTableColumn>
-        </ElTable>
-      </div>
-      <footer class="erp-list-footer">
-        <span>共 {{ stockTotal }} 条</span>
-        <ElPagination v-model:current-page="stockPage" :total="stockTotal" layout="prev, pager, next" :page-size="20"
-          @current-change="loadStock" />
-      </footer>
-    </section>
+          </ElTable>
+        </div>
+        <footer class="erp-list-footer">
+          <span v-if="historyItem">共 {{ historyTotal }} 条</span>
+          <ElPagination v-if="historyItem" v-model:current-page="historyPage" :total="historyTotal" layout="prev, pager, next" :page-size="20"
+            @current-change="loadHistory(historyItem.id)" />
+        </footer>
+      </section>
+    </div>
 
     <AppWindowDialog v-model="editorOpen" :title="editorTitle" width="650px" :height="340" destroy-on-close
       :show-close="!saving" :close-on-press-escape="!saving" :close-on-click-modal="false">
@@ -267,46 +360,46 @@ onMounted(loadStock)
         <ElButton type="primary" :loading="saving" :disabled="!inbound && !!optionsRequest" @click="save">保存</ElButton>
       </template>
     </AppWindowDialog>
-
-    <AppWindowDialog v-if="historyItem" v-model="historyOpen" :title="`${historyItem.name} · ${historyItem.specification} 收发记录`"
-      width="1000px" :height="510" destroy-on-close>
-      <ElAlert v-if="historyError" class="consumable-alert" :title="historyError" type="error" :closable="false">
-        <ElButton link @click="loadHistory(historyItem.id)">重试</ElButton>
-      </ElAlert>
-      <ElTable v-loading="historyLoading" :data="history" row-key="id" empty-text="暂无收发记录">
-        <ElTableColumn label="收发时间" min-width="165">
-          <template #default="{ row }">
-            <span :title="row.source_reference">{{ row.source_reference ? (row.source_date ?? "—") : dateTime.format(new Date(row.created_at)) }}</span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="收发" width="72">
-          <template #default="{ row }">{{ row.direction === 'IN' ? '入库' : '出库' }}</template>
-        </ElTableColumn>
-        <ElTableColumn :label="`数量（${historyItem.unit}）`" min-width="100" align="right">
-          <template #default="{ row }">{{ compactDecimal(row.quantity) }}</template>
-        </ElTableColumn>
-        <ElTableColumn prop="supplier_name" label="供应商" min-width="150" show-overflow-tooltip />
-        <ElTableColumn label="单价" min-width="90" align="right">
-          <template #default="{ row }">{{ compactDecimal(row.unit_price) }}</template>
-        </ElTableColumn>
-        <ElTableColumn prop="recipient_name" label="领用人" min-width="90" show-overflow-tooltip />
-        <ElTableColumn prop="actor_name" label="经办人" min-width="90" show-overflow-tooltip />
-      </ElTable>
-      <template #footer>
-        <ElPagination v-model:current-page="historyPage" :total="historyTotal" layout="prev, pager, next" :page-size="20"
-          @current-change="loadHistory(historyItem.id)" />
-      </template>
-    </AppWindowDialog>
   </section>
 </template>
 
 <style scoped>
 .erp-list-filter .consumable-heading { margin: 0; flex-wrap: wrap; }
 .consumable-actions { display: flex; gap: 8px; margin-left: auto; }
+.consumable-workspace {
+  display: grid;
+  grid-template-columns: minmax(480px, 1fr) minmax(0, 1.2fr);
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+}
+.consumable-summary-pane, .consumable-detail-pane { min-width: 0; min-height: 0; }
+.consumable-pane-title { font-size: 14px; font-weight: 600; color: var(--erp-color-text-primary); }
+.consumable-pane-meta { font-size: 12px; color: var(--erp-color-text-secondary); }
+.consumable-detail-toolbar { justify-content: space-between; }
+.consumable-detail-heading { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.consumable-summary-table :deep(.el-table__row) { cursor: pointer; }
+.consumable-detail-btn { height: 32px; min-height: 32px; padding: 0 12px; font-size: 12px; border-radius: var(--erp-radius-control); }
+.consumable-detail-empty, .consumable-table-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  color: var(--erp-color-text-secondary);
+  font-size: 13px;
+}
 .consumable-alert { margin-bottom: 12px; }
 .consumable-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
 .consumable-form-wide { grid-column: 1 / -1; }
 .consumable-form :deep(.el-select), .consumable-form :deep(.el-autocomplete) { width: 100%; }
+@media (max-width: 1100px) {
+  .consumable-page { height: auto; }
+  .consumable-workspace { grid-template-columns: minmax(0, 1fr); flex: none; }
+  .consumable-summary-pane, .consumable-detail-pane { height: 420px; }
+}
 @media (max-width: 640px) {
   .consumable-form { grid-template-columns: minmax(0, 1fr); }
 }

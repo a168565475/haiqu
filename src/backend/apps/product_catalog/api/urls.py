@@ -1,11 +1,13 @@
 from django.urls import path
 
-from .views import ProductCatalogNameViewSet, ProductCatalogViewSet
+from .views import ProductCatalogCategoryViewSet, ProductCatalogNameViewSet, ProductCatalogViewSet
 
 
 urlpatterns = [
     path("product-catalog/selection-options/", ProductCatalogViewSet.as_view({"get": "selection_options"}), name="product-catalog-selection-options"),
     path("product-catalog/options/", ProductCatalogViewSet.as_view({"get": "options_list"}), name="product-catalog-options"),
+    path("product-catalog/categories/", ProductCatalogCategoryViewSet.as_view({"post": "create"}), name="product-catalog-categories"),
+    path("product-catalog/categories/<uuid:pk>/", ProductCatalogCategoryViewSet.as_view({"get": "retrieve", "patch": "partial_update", "delete": "destroy"}), name="product-catalog-category-detail"),
     path("product-catalog/names/", ProductCatalogNameViewSet.as_view({"get": "list", "post": "create"}), name="product-catalog-names"),
     path("product-catalog/names/editor/", ProductCatalogNameViewSet.as_view({"post": "create_editor"}), name="product-catalog-editor-create"),
     path("product-catalog/names/<uuid:pk>/editor/", ProductCatalogNameViewSet.as_view({"get": "editor", "patch": "save_editor"}), name="product-catalog-editor"),

@@ -4,6 +4,7 @@ import {
   fetchProductCatalog, fetchProductCatalogNames, fetchProductCatalogOptions, fetchProductCatalogs,
   fetchProductCatalogName, productCatalogError, updateProductCatalog, updateProductCatalogName,
   fetchProductCatalogEditor, createProductCatalogEditor, saveProductCatalogEditor, deleteProductCatalogName,
+  createProductCatalogCategory, deleteProductCatalogCategory, fetchProductCatalogCategory, renameProductCatalogCategory,
 } from './productCatalog'
 
 const client = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }))
@@ -14,6 +15,17 @@ const response = { data: { data: record }, headers: { etag: '"v2"' } }
 beforeEach(() => { vi.resetAllMocks(); Object.values(client).forEach(method => method.mockResolvedValue(response)) })
 
 describe('独立产品目录 API 契约', () => {
+  it('主品类改名和删除使用本品类的版本', async () => {
+    const url = `${base}categories/c%2F1/`
+    await createProductCatalogCategory('行军床')
+    expect(client.post).toHaveBeenCalledWith(`${base}categories/`, { name: '行军床' })
+    const current = await fetchProductCatalogCategory('c/1')
+    expect(client.get).toHaveBeenCalledWith(url)
+    await renameProductCatalogCategory('c/1', '折叠床', current.etag)
+    expect(client.patch).toHaveBeenCalledWith(url, { name: '折叠床' }, { headers: { 'If-Match': '"v2"' } })
+    await deleteProductCatalogCategory('c/1', '"v3"')
+    expect(client.delete).toHaveBeenCalledWith(url, { headers: { 'If-Match': '"v3"' } })
+  })
   it('整组编辑使用独立ETag，新增与批量更新不拆成字段写入', async () => {
     const data = { name: { id: 'n1' }, products: [record] }
     client.get.mockResolvedValueOnce({ data: { data }, headers: { etag: '"editor1"' } })

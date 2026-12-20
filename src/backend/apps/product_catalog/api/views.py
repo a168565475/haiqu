@@ -13,9 +13,10 @@ from apps.core.api.pagination import StandardPageNumberPagination
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 
 from .. import editing, selectors, services
-from ..models import ProductCatalog, ProductCatalogName
+from ..models import ProductCatalog, ProductCatalogCategory, ProductCatalogName
 from .serializers import (
     CatalogErrorResponseSerializer, CatalogOptionsResponseSerializer, ColorCreateSerializer,
+    CategoryInputSerializer, CategoryResponseSerializer, CategorySerializer,
     NameCreateSerializer, NameDetailResponseSerializer, NameDetailSerializer, NameListQuerySerializer,
     NameListResponseSerializer, NamePatchSerializer, ProductCreateSerializer, ProductDetailResponseSerializer,
     ProductListQuerySerializer, ProductListResponseSerializer, ProductPatchSerializer, ProductSummarySerializer,
@@ -68,6 +69,33 @@ class CatalogViewSet(viewsets.GenericViewSet):
         response = Response({"data": data}, status=response_status)
         response["ETag"] = etag
         return response
+
+
+class ProductCatalogCategoryViewSet(CatalogViewSet):
+    serializer_class = CategorySerializer
+    queryset = ProductCatalogCategory.objects.none()
+    pagination_class = None
+    action_permission_map = {"retrieve": VIEW, "create": ADD, "partial_update": CHANGE, "destroy": CHANGE, "metadata": VIEW}
+
+    @extend_schema(request=CategoryInputSerializer, parameters=[ETAG], responses={201: CategoryResponseSerializer, **ERRORS})
+    def create(self, request):
+        name = self.validated(CategoryInputSerializer)["name"]
+        return self.detail_response(services.save_category(name=name, request=request), status.HTTP_201_CREATED)
+
+    @extend_schema(parameters=[ETAG], responses={200: CategoryResponseSerializer, **ERRORS})
+    def retrieve(self, request, pk=None):
+        category = get_object_or_404(ProductCatalogCategory, pk=pk, archived_at__isnull=True)
+        return self.detail_response((selectors.category_detail(category), etag_for_instance(category)))
+
+    @extend_schema(request=CategoryInputSerializer, parameters=[IF_MATCH, ETAG], responses={200: CategoryResponseSerializer, **ERRORS})
+    def partial_update(self, request, pk=None):
+        name = self.validated(CategoryInputSerializer)["name"]
+        return self.detail_response(services.save_category(category_id=pk, name=name, request=request))
+
+    @extend_schema(parameters=[IF_MATCH], responses={204: None, **ERRORS}, description="仅删除没有下属品名和业务引用的主品类。")
+    def destroy(self, request, pk=None):
+        services.delete_category(category_id=pk, request=request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ProductCatalogNameViewSet(CatalogViewSet):

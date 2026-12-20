@@ -6,13 +6,15 @@ import type { ProductCatalog } from '@/types/productCatalog'
 
 const auth = vi.hoisted(() => ({ permissions: new Set<string>() }))
 const confirm = vi.hoisted(() => vi.fn())
+const prompt = vi.hoisted(() => vi.fn())
 const guards = vi.hoisted(() => ({ leave: vi.fn(), update: vi.fn() }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: (key: string) => auth.permissions.has(key) }) }))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: guards.leave, onBeforeRouteUpdate: guards.update }))
-vi.mock('element-plus', async original => ({ ...await original<object>(), ElMessageBox: { confirm } }))
+vi.mock('element-plus', async original => ({ ...await original<object>(), ElMessageBox: { confirm, prompt }, ElMessage: { success: vi.fn() } }))
 const api = vi.hoisted(() => ({
   fetchProductCatalogOptions: vi.fn(), fetchProductCatalogNames: vi.fn(), fetchProductCatalogEditor: vi.fn(),
   createProductCatalogEditor: vi.fn(), saveProductCatalogEditor: vi.fn(), deleteProductCatalogName: vi.fn(),
+  createProductCatalogCategory: vi.fn(), fetchProductCatalogCategory: vi.fn(), renameProductCatalogCategory: vi.fn(), deleteProductCatalogCategory: vi.fn(),
 }))
 vi.mock('@/api/productCatalog', async original => ({ ...await original<object>(), ...api }))
 const name = (id = 'n1', text = '桌子', count = 1, category = 'cat1') => ({ id, name: text, category_id: category, category_name: '家具', product_count: count, updated_at: '2026-10-31' })
@@ -49,6 +51,46 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); document.body.innerHTML = ''; vi.useRealTimers() })
 
 describe('产品管理整组草稿', () => {
+  it('主品类新增后选中新类别，改名和删除各读取最新版本，删除后切回已有类别', async () => {
+    await setup()
+    const command = async (action: string) => {
+      wrapper.getComponent({ name: 'ElDropdown' }).vm.$emit('command', action)
+      await flushPromises()
+    }
+    const created = { data: { id: 'c3', name: '行军床', name_count: 0 }, etag: '"first"' }
+    const renamed = { data: { ...created.data, name: '折叠床' }, etag: '"next"' }
+    api.fetchProductCatalogNames.mockResolvedValueOnce([]).mockResolvedValueOnce([])
+    api.createProductCatalogCategory.mockResolvedValue(created)
+    prompt.mockResolvedValueOnce({ value: ' 行军床 ' }).mockResolvedValueOnce({ value: '折叠床' })
+    await command('create')
+    expect(api.createProductCatalogCategory).toHaveBeenCalledWith('行军床')
+    expect(api.fetchProductCatalogNames).toHaveBeenLastCalledWith({ category_id: 'c3', q: '' })
+    api.fetchProductCatalogCategory.mockResolvedValueOnce(created).mockResolvedValueOnce(renamed)
+    api.renameProductCatalogCategory.mockResolvedValue(renamed)
+    await command('rename')
+    expect(api.renameProductCatalogCategory).toHaveBeenCalledWith('c3', '折叠床', '"first"')
+    expect(wrapper.get('[aria-label="产品类别"]').text()).toContain('折叠床')
+    await command('delete')
+    expect(api.deleteProductCatalogCategory).toHaveBeenCalledWith('c3', '"next"')
+    expect(api.fetchProductCatalogNames).toHaveBeenLastCalledWith({ category_id: 'cat1', q: '' })
+    expect(wrapper.get('[aria-label="产品类别"]').text()).not.toContain('折叠床')
+  })
+
+  it('空行不能保存，直接移除后保留同组其他修改', async () => {
+    await setup()
+    await row().get('[aria-label="规格"]').setValue('保留的修改')
+    await wrapper.get('[data-action="add-product"]').trigger('click')
+    await wrapper.get('[data-new-product] [aria-label="产品编码"]').setValue('   ')
+    await save()
+    expect(wrapper.text()).toContain('第 2 条产品：产品行不能为空')
+    expect(api.saveProductCatalogEditor).not.toHaveBeenCalled()
+    await wrapper.get('[data-new-product] .erp-list-sticky-action [aria-label="删除产品"]').trigger('click')
+    expect(wrapper.find('[data-new-product]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('产品行不能为空')
+    await save()
+    expect(api.saveProductCatalogEditor.mock.calls[0]![1]).toMatchObject({ products: [{ id: 'p1', specification: '保留的修改' }], delete_product_ids: [] })
+  })
+
   it('品名和原字段、多值只有顶部保存一次提交，未 blur 的最后输入也收集', async () => {
     await setup()
     await wrapper.get('[aria-label="品名"]').setValue('新桌子')
@@ -201,6 +243,7 @@ describe('产品管理整组草稿', () => {
     expect(row().find('input').exists()).toBe(false)
     expect(wrapper.find('[data-action="save-draft"]').exists()).toBe(false)
     expect(wrapper.find('[aria-label="删除品名桌子"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="维护主品类"]').exists()).toBe(false)
     wrapper.unmount()
     auth.permissions.add('product_catalog.add_productcatalog')
     await setup()

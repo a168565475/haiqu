@@ -2,7 +2,7 @@
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
+import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Delete, Plus, Search } from '@element-plus/icons-vue'
 import MaterialCatalogSelect from '@/components/products/MaterialCatalogSelect.vue'
 import ProductCatalogRow from '@/components/products/ProductCatalogRow.vue'
@@ -10,6 +10,7 @@ import ProductCatalogSaveButton from '@/components/products/ProductCatalogSaveBu
 import { useAuthStore } from '@/stores/auth'
 import { createClientUuid } from '@/utils/clientUuid'
 import {
+  createProductCatalogCategory, deleteProductCatalogCategory, fetchProductCatalogCategory, renameProductCatalogCategory,
   createProductCatalogEditor, deleteProductCatalogName, fetchProductCatalogEditor,
   fetchProductCatalogNames, fetchProductCatalogOptions, productCatalogError,
   productCatalogErrorStatus, saveProductCatalogEditor,
@@ -42,6 +43,7 @@ const namesLoading = ref(false)
 const productsLoading = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
+const categoryBusy = ref(false)
 const confirming = ref(false)
 const optionsError = ref('')
 const namesError = ref('')
@@ -50,7 +52,7 @@ const saveError = ref('')
 const versionWarning = ref('')
 const nameInput = ref<HTMLInputElement>()
 const table = ref<HTMLElement>()
-const navigationLocked = computed(() => saving.value || deleting.value || confirming.value)
+const navigationLocked = computed(() => saving.value || deleting.value || confirming.value || categoryBusy.value)
 const editorOpen = computed(() => newName.value || !!selected.value)
 const canEdit = computed(() => newName.value ? canAdd.value : canChange.value)
 const editorDisabled = computed(() => navigationLocked.value || productsLoading.value || !!productsError.value)
@@ -163,6 +165,7 @@ async function loadNames(preferredId?: string) {
   resetDetail()
   names.value = []
   namesError.value = ''
+  if (!categoryId) { namesLoading.value = false; return }
   namesLoading.value = true
   try {
     const result = await fetchProductCatalogNames({ category_id: categoryId, q: appliedSearch })
@@ -197,6 +200,41 @@ async function changeCategory(value: string) {
   search.value = ''
   appliedSearch = ''
   await loadNames()
+}
+async function manageCategory(action: 'create' | 'rename' | 'delete') {
+  const catalog = options.value
+  const id = category.value
+  if (!catalog || (action === 'create' ? !canAdd.value : !canChange.value || !id)) return
+  if (!await canLeave()) return
+  cancelSearch()
+  categoryBusy.value = true
+  saveError.value = ''
+  try {
+    const current = action === 'create' ? null : await fetchProductCatalogCategory(id)
+    if (current && (!current.etag || current.data.id !== id)) throw new Error('未取得当前主品类的版本，请刷新后重试。')
+    if (action === 'delete' && current) {
+      if (!await confirmAction(`确定删除主品类“${current.data.name}”？有下属品名或业务引用时无法删除。`, '删除主品类', '确认删除')) return
+      await deleteProductCatalogCategory(id, current.etag)
+      catalog.categories = catalog.categories.filter(item => item.id !== id)
+      category.value = catalog.categories[0]?.id ?? ''
+    } else {
+      const result = await ElMessageBox.prompt('主品类名称', current ? '修改主品类名称' : '新增主品类', {
+        inputValue: current?.data.name ?? '', confirmButtonText: '保存', cancelButtonText: '取消',
+        closeOnClickModal: false, inputValidator: value => !!value?.trim() && value.trim().length <= 150 || '请填写不超过 150 字的主品类名称。',
+      })
+      const name = result.value.trim()
+      const saved = current ? await renameProductCatalogCategory(id, name, current.etag) : await createProductCatalogCategory(name)
+      if (current) catalog.categories = catalog.categories.map(item => item.id === id ? saved.data : item)
+      else catalog.categories.push(saved.data)
+      category.value = saved.data.id
+    }
+    if (action !== 'rename') { search.value = ''; appliedSearch = '' }
+    else search.value = appliedSearch
+    await loadNames(action === 'rename' ? selected.value?.id : undefined)
+    ElMessage.success(action === 'delete' ? '主品类已删除' : '主品类已保存')
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') saveError.value = productCatalogError(error)
+  } finally { categoryBusy.value = false }
 }
 async function applyCatalogFilters(reset = false) {
   cancelSearch()
@@ -239,6 +277,7 @@ function updateProduct(row: ProductCatalogDraftRow) {
 }
 function removeProduct(key: string) {
   if (!canEdit.value || editorDisabled.value) return
+  saveError.value = ''
   products.value = products.value.filter(item => item.key !== key)
   currentPage.value = Math.min(currentPage.value, totalPages.value)
 }
@@ -252,6 +291,9 @@ function changedRows() {
     const row = rowInput(draft)
     const old = row.id ? previous.get(row.id) : undefined
     if (old && JSON.stringify(row) === JSON.stringify(old)) return []
+    if (!productCatalogFields.some(field => row[field.key].trim()) && !row.colors.length && !row.materials.length && !row.thicknesses.length) {
+      validationError(index, '产品行不能为空，请填写信息或点击右侧删除按钮。')
+    }
     for (const field of productCatalogFields) {
       if (row[field.key].length > field.maxLength && row[field.key] !== old?.[field.key]) validationError(index, `${field.label}最多 ${field.maxLength} 个字。`)
     }
@@ -352,9 +394,21 @@ defineExpose({ canLeave })
     <div v-else-if="optionsError" class="error-message" role="alert">{{ optionsError }} <button class="erp-list-button erp-button-motion" type="button" @click="initialize">重新加载</button></div>
     <template v-else>
       <aside v-glass-spotlight class="catalog-sidebar erp-list-filter" aria-label="产品品名">
-        <MaterialCatalogSelect :key="categoryControlKey" :model-value="category" ariaLabel="产品类别" :options="categoryOptions" :disabled="optionsLoading || navigationLocked" @change="changeCategory">
-          <template #option="{ option, selected: active }"><span class="product-name-label">{{ option.label }}</span><span class="product-category-count" :data-category-count="option.value">{{ categoryOptions.find(item => item.value === option.value)?.count ?? 0 }}</span><Check v-if="active" class="product-category-check" aria-hidden="true" /></template>
-        </MaterialCatalogSelect>
+        <div class="category-controls">
+          <MaterialCatalogSelect :key="categoryControlKey" :model-value="category" ariaLabel="产品类别" :options="categoryOptions" :disabled="optionsLoading || navigationLocked" @change="changeCategory">
+            <template #option="{ option, selected: active }"><span class="product-name-label">{{ option.label }}</span><span class="product-category-count" :data-category-count="option.value">{{ categoryOptions.find(item => item.value === option.value)?.count ?? 0 }}</span><Check v-if="active" class="product-category-check" aria-hidden="true" /></template>
+          </MaterialCatalogSelect>
+          <ElDropdown v-if="canAdd || canChange" trigger="click" placement="bottom-end" @command="manageCategory">
+            <button class="erp-list-button erp-button-motion" type="button" aria-label="维护主品类" :disabled="optionsLoading || namesLoading || productsLoading || navigationLocked">维护</button>
+            <template #dropdown>
+              <ElDropdownMenu>
+                <ElDropdownItem v-if="canAdd" command="create">新增主品类</ElDropdownItem>
+                <ElDropdownItem v-if="canChange" command="rename" :disabled="!category">修改主品类名称</ElDropdownItem>
+                <ElDropdownItem v-if="canChange" command="delete" divided :disabled="!category">删除主品类</ElDropdownItem>
+              </ElDropdownMenu>
+            </template>
+          </ElDropdown>
+        </div>
         <div class="catalog-search"><Search aria-hidden="true" /><input v-model="search" class="erp-list-control" type="search" aria-label="搜索品名" placeholder="搜索品名" :disabled="optionsLoading || navigationLocked" @input="searchNames" /></div>
         <div class="erp-list-filter-actions">
           <button class="erp-list-button erp-button-motion" type="button" :disabled="optionsLoading || navigationLocked" @click="applyCatalogFilters(true)">重置</button>
@@ -389,7 +443,7 @@ defineExpose({ canLeave })
             <div ref="table" class="product-table-scroll erp-list-table-scroll" tabindex="0" aria-label="产品表格滚动区域">
               <table class="erp-table-editor product-table erp-list-native-table" aria-label="品名下的产品">
                 <colgroup><col class="code-column" /><col class="item-column" /><col class="spec-column" /><col class="unit-column" /><col class="scale-column" /><col class="options-column" /><col class="options-column" /><col class="options-column" /><col class="actions-column" /></colgroup>
-                <thead><tr><th v-for="field in productCatalogFields" :key="field.key" scope="col">{{ field.label }}</th><th scope="col">颜色</th><th scope="col">材质</th><th scope="col">壁厚</th><th scope="col" aria-label="操作"></th></tr></thead>
+                <thead><tr><th v-for="field in productCatalogFields" :key="field.key" scope="col">{{ field.label }}</th><th scope="col">颜色</th><th scope="col">材质</th><th scope="col">壁厚</th><th scope="col" class="erp-list-sticky-action">{{ canEdit ? '操作' : '' }}</th></tr></thead>
                 <tbody>
                   <ProductCatalogRow v-for="product in visibleProducts" :key="product.key" :product="product" :can-change="canEdit" :disabled="editorDisabled" :units="options?.units ?? []" :scales="options?.scales ?? []" @update="updateProduct" @remove="removeProduct(product.key)" />
                   <tr v-if="!products.length"><td colspan="9" class="table-message">{{ productsLoading ? '正在读取产品…' : productsError ? '读取产品失败，请重试。' : '暂无产品，可在上方新增。' }}</td></tr>
@@ -410,6 +464,8 @@ defineExpose({ canLeave })
 .product-catalog-page > .page-message { grid-column: 1 / -1; }
 .product-catalog-page.erp-glass-list--catalog > .catalog-sidebar { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: visible; }
 .catalog-sidebar > :not(.product-names) { flex-shrink: 0; min-width: 0; }
+.category-controls { display: flex; align-items: center; gap: 6px; }
+.category-controls .el-dropdown { flex: none; }
 .catalog-search { position: relative; }
 .catalog-search svg { position: absolute; top: 8px; left: 10px; width: 16px; height: 16px; color: var(--erp-input-placeholder); pointer-events: none; }
 .catalog-search input { width: 100%; padding-left: 34px; }
@@ -434,8 +490,10 @@ defineExpose({ canLeave })
 .name-input { width: min(280px, 100%); min-width: 0; }
 .detail-heading > .product-count, .detail-heading > .erp-list-button { flex-shrink: 0; }
 .product-count { color: var(--erp-color-text-secondary); }
-.product-table { min-width: 1836px; }
-.code-column, .item-column { width: 190px; }.spec-column { width: 280px; }.unit-column { width: 180px; }.scale-column { width: 180px; }.options-column { width: 260px; }.actions-column { width: 36px; }
+.product-table { min-width: 1856px; }
+.code-column, .item-column { width: 190px; }.spec-column { width: 280px; }.unit-column { width: 180px; }.scale-column { width: 180px; }.options-column { width: 260px; }.actions-column { width: 56px; }
+.product-table th.erp-list-sticky-action { padding: 0 8px; text-align: center; }
+.product-table :deep(.erp-list-sticky-action) { border-left: 1px solid var(--erp-table-border); }
 .product-table :deep(td) { vertical-align: top; overflow-wrap: anywhere; }
 .product-pagination > div { display: flex; align-items: center; gap: 10px; }
 .table-message { text-align: center; vertical-align: middle; }

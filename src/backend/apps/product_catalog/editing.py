@@ -57,6 +57,7 @@ def _write_product(name, data, request, *, product=None):
     fields = {key: value for key, value in data.items() if key not in {"id", "colors"}}
     services.validate_unit(fields.get("unit", product.unit if product else ""), previous=product.unit if product else None)
     before = selectors.product_detail(product) if product else None
+    services.require_product_content({**(before or {}), **data})
     if product is None:
         product = ProductCatalog.objects.create(name=name, **fields)
         colors = data.get("colors", ["无颜色"])

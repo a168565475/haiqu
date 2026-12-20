@@ -92,6 +92,10 @@ class ProductPatchSerializer(ProductFieldsSerializer):
         return attrs
 
 
+class CategoryInputSerializer(StrictSerializer):
+    name = serializers.CharField(max_length=150, error_messages={"blank": "请填写主品类名称。"})
+
+
 class NameCreateSerializer(StrictSerializer):
     category_id = serializers.UUIDField()
     name = serializers.CharField(max_length=200, trim_whitespace=False)
@@ -157,6 +161,11 @@ class CategorySerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
     name_count = serializers.IntegerField(min_value=0, read_only=True)
+
+
+@extend_schema_serializer(component_name="ProductCatalogCategoryResponse")
+class CategoryResponseSerializer(serializers.Serializer):
+    data = CategorySerializer()
 
 
 @extend_schema_serializer(component_name="ProductCatalogOptions")

@@ -35,6 +35,29 @@ beforeEach(() => {
   api.detail.mockReset().mockImplementation(async (id: string) => ({ data: { id, category_key: 'HARDWARE', spray_enabled: id === 'on' } }))
 })
 
+it('管材规格列和提示显示截面与实际壁厚，保留原字段和历史规格', async () => {
+  const { wrapper } = open()
+  const lines = [
+    { ...blankLine('根'), tube_shape: '圆管', specification: '16', tube_diameter: '16', tube_thickness: '0.7' },
+    { ...blankLine('根'), tube_shape: '方管', specification: '25*25', tube_diameter: '25*25', tube_thickness: '0.6' },
+    { ...blankLine('根'), tube_shape: '方管', specification: '25*25', tube_diameter: '25*25', tube_thickness: '0.8' },
+    { ...blankLine('根'), tube_shape: '矩形管', tube_diameter: '35*25', tube_thickness: '1.0' },
+    { ...blankLine('根'), specification: '25', tube_diameter: '25' },
+    { ...blankLine('根'), specification: '16*0.7', tube_diameter: '16', tube_thickness: '0.7' },
+    { ...blankLine('根'), specification: '旧规格' },
+  ]
+  const original = structuredClone(lines)
+  await wrapper.setProps({ activeSection: { title: '管材类', section_type: 'PROFILE', lines }, isHardwareSection: false })
+  await flushPromises()
+  const headers = wrapper.findAll('.tube-table th').map(cell => cell.text())
+  const cells = wrapper.findAll('.tube-table tbody tr').map(row => row.findAll('td')[headers.indexOf('规格')]!)
+  const expected = ['16*0.7', '25*25*0.6', '25*25*0.8', '35*25*1.0', '25', '16*0.7', '旧规格']
+  expect(cells.map(cell => cell.text())).toEqual(expected)
+  expect(cells.map(cell => cell.getComponent({ name: 'ElTooltip' }).props('content'))).toEqual(expected)
+  expect(lines).toEqual(original)
+  wrapper.unmount()
+})
+
 describe('主表品名旁的待核标记', () => {
   it.each([
     ['管材类', 'PROFILE', ''],

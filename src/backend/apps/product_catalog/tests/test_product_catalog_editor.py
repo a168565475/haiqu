@@ -44,6 +44,86 @@ class ProductCatalogEditorTests(APITestCase):
         version = version or self.read()["ETag"]
         return self.client.patch(self.url, {"name": self.name.name, **data}, format="json", HTTP_IF_MATCH=version)
 
+    def test_category_crud_versions_and_reusable_name(self):
+        url = f"{ROOT}categories/"
+        for value in ("  ", self.category.name, "名" * 151):
+            self.assertEqual(self.client.post(url, {"name": value}, format="json").status_code, 400)
+        created = self.client.post(url, {"name": "  行军床  "}, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        key = created.data["data"]["id"]
+        self.assertEqual(created.data["data"], {"id": key, "name": "行军床", "name_count": 0})
+        detail = f"{url}{key}/"
+        self.assertEqual(self.client.get(detail)["ETag"], created["ETag"])
+        self.assertEqual(self.client.patch(detail, {"name": "新类别"}, format="json").status_code, 428)
+        self.assertEqual(self.client.patch(detail, {"name": self.category.name}, format="json",
+                                           HTTP_IF_MATCH=created["ETag"]).status_code, 400)
+        changed = self.client.patch(detail, {"name": "新类别"}, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(changed.status_code, 200, changed.data)
+        self.assertEqual(self.client.delete(detail, HTTP_IF_MATCH=created["ETag"]).status_code, 412)
+        self.assertEqual(self.client.delete(detail, HTTP_IF_MATCH=changed["ETag"]).status_code, 204)
+        self.assertFalse(ProductCatalogCategory.objects.filter(pk=key).exists())
+        self.assertEqual(self.client.post(url, {"name": "新类别"}, format="json").status_code, 201)
+        self.assertCountEqual(AuditLog.objects.filter(object_type="PRODUCT_CATALOG_CATEGORY", object_id=key)
+                              .values_list("action", flat=True), ["CREATED", "RENAMED", "DELETED"])
+
+    def test_category_rename_invalidates_child_versions_and_delete_never_cascades(self):
+        url = f"{ROOT}categories/{self.category.pk}/"
+        version = self.client.get(url)["ETag"]
+        old_editor = self.read()["ETag"]
+        product_url = f"{ROOT}{self.first.pk}/"
+        old_product = self.client.get(product_url)["ETag"]
+        updated = self.client.patch(url, {"name": "新主品类"}, format="json", HTTP_IF_MATCH=version)
+        self.assertEqual(updated.status_code, 200)
+        self.assertNotEqual(self.read()["ETag"], old_editor)
+        self.assertNotEqual(self.client.get(product_url)["ETag"], old_product)
+        self.assertEqual(self.read().data["data"]["name"]["category_name"], "新主品类")
+        blocked = self.client.delete(url, HTTP_IF_MATCH=updated["ETag"])
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn(self.name.name, str(blocked.data))
+        self.assertEqual(self.name.products.count(), 2)
+
+    def test_category_business_reference_without_name_still_prevents_delete(self):
+        category = ProductCatalogCategory.objects.create(name="手填品名类别")
+        customer = CustomerAccount.objects.create(account_code="CAT-REF", account_name="主品类测试", primary_country_code="CN")
+        inquiry = Inquiry.objects.create(customer_account=customer, inquiry_number="CAT-REF", received_at=timezone.now())
+        InquiryItem.objects.create(inquiry=inquiry, line_number=1, product_description="手填品名",
+            quantity=1, unit_code="SET", product_selection_snapshot={"category_id": str(category.pk)})
+        url = f"{ROOT}categories/{category.pk}/"
+        response = self.client.delete(url, HTTP_IF_MATCH=self.client.get(url)["ETag"])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("询价", str(response.data))
+        self.assertTrue(ProductCatalogCategory.objects.filter(pk=category.pk).exists())
+
+    def test_readonly_employee_cannot_change_categories(self):
+        user = get_user_model().objects.create_user(username="catalog_category_reader")
+        Employee.objects.create(user=user, employee_code="CAT_READER", display_name="产品查看")
+        user.user_permissions.add(Permission.objects.get(content_type__app_label="product_catalog", codename="view_productcatalog"))
+        self.client.force_authenticate(user)
+        url = f"{ROOT}categories/{self.category.pk}/"
+        version = self.client.get(url)["ETag"]
+        self.assertEqual(self.client.post(f"{ROOT}categories/", {"name": "新主品类"}, format="json").status_code, 403)
+        self.assertEqual(self.client.patch(url, {"name": "改名"}, format="json", HTTP_IF_MATCH=version).status_code, 403)
+        self.assertEqual(self.client.delete(url, HTTP_IF_MATCH=version).status_code, 403)
+
+    def test_empty_product_rejected_without_blocking_cleanup_or_partial_edits(self):
+        blank = {"item_number": "   ", "product_code": "", "unit": "", "specification": "", "scale": "",
+                 "colors": [], "materials": [], "thicknesses": []}
+        self.assertEqual(self.client.post(ROOT, {"name_id": str(self.name.pk)}, format="json").status_code, 400)
+        before = self.read()
+        for row in (blank, {**blank, "id": str(self.first.pk)}):
+            result = self.save({"name": "不能部分保存", "products": [row], "delete_product_ids": [str(self.second.pk)]})
+            self.assertEqual(result.status_code, 400, result.data)
+            self.assertIn("产品行不能为空", str(result.data))
+            self.assertEqual(self.read().data, before.data)
+        result = self.client.post(f"{ROOT}names/editor/", {"category_id": str(self.category.pk), "name": "新空行",
+                                  "products": [blank]}, format="json")
+        self.assertEqual(result.status_code, 400)
+        self.assertFalse(ProductCatalogName.objects.filter(name="新空行").exists())
+        existing = ProductCatalog.objects.create(name=self.name)
+        self.assertEqual(self.save({"products": [{"id": str(self.first.pk), "materials": []}]}).status_code, 200)
+        self.assertEqual(self.save({"delete_product_ids": [str(existing.pk)]}).status_code, 200)
+        self.assertFalse(ProductCatalog.objects.filter(pk=existing.pk).exists())
+
     def test_independent_options_atomic_name_and_product_save(self):
         response = self.save({"name": "新的品名", "products": [
             {"id": str(self.first.pk), "materials": ["铁", "铝"], "thicknesses": ["0.7", "0.8"], "colors": ["黑", "白"]},

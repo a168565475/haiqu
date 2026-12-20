@@ -4,19 +4,32 @@ import type {
   ProductCatalog, ProductCatalogFields, ProductCatalogInput, ProductCatalogList, ProductCatalogName,
   ProductCatalogNameInput, ProductCatalogOptions, ProductCatalogQuery, VersionedProductCatalog, VersionedProductCatalogName,
   ProductCatalogEditor, ProductCatalogEditorInput, ProductCatalogEditorCreateInput, VersionedProductCatalogEditor,
-  ProductCatalogSelectionOptions,
+  ProductCatalogCategory, VersionedProductCatalogCategory, ProductCatalogSelectionOptions,
 } from '@/types/productCatalog'
 
 const base = '/api/v1/product-catalog/'
 type Data<T> = { data: T }
 const path = (id: string) => `${base}${encodeURIComponent(id)}/`
 const namePath = (id: string) => `${base}names/${encodeURIComponent(id)}/`
+const categoryPath = (id: string) => `${base}categories/${encodeURIComponent(id)}/`
 const headers = (etag: string) => ({ headers: { 'If-Match': etag } })
 function versioned<T>(response: AxiosResponse<Data<T>>): { data: T; etag: string } {
   return { data: response.data.data, etag: typeof response.headers.etag === 'string' ? response.headers.etag : '' }
 }
 export async function fetchProductCatalogOptions(): Promise<ProductCatalogOptions> {
   return (await apiClient.get<Data<ProductCatalogOptions>>(`${base}options/`)).data.data
+}
+export async function fetchProductCatalogCategory(id: string): Promise<VersionedProductCatalogCategory> {
+  return versioned(await apiClient.get<Data<ProductCatalogCategory>>(categoryPath(id)))
+}
+export async function createProductCatalogCategory(name: string): Promise<VersionedProductCatalogCategory> {
+  return versioned(await apiClient.post<Data<ProductCatalogCategory>>(`${base}categories/`, { name }))
+}
+export async function renameProductCatalogCategory(id: string, name: string, etag: string): Promise<VersionedProductCatalogCategory> {
+  return versioned(await apiClient.patch<Data<ProductCatalogCategory>>(categoryPath(id), { name }, headers(etag)))
+}
+export async function deleteProductCatalogCategory(id: string, etag: string): Promise<void> {
+  await apiClient.delete(categoryPath(id), headers(etag))
 }
 export async function fetchProductCatalogNames(query: { category_id?: string; q?: string }): Promise<ProductCatalogName[]> {
   return (await apiClient.get<Data<ProductCatalogName[]>>(`${base}names/`, { params: query })).data.data

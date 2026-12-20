@@ -249,4 +249,9 @@ class ProductCatalogApiTests(APITestCase):
         self.assertEqual(client.post(ROOT, payload, format="json").status_code, 403)
         client.get("/api/auth/me/")
         response = client.post(ROOT, payload, format="json", HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("产品行不能为空", str(response.data))
+        payload["item_number"] = "CSRF-01"
+        self.assertEqual(client.post(ROOT, payload, format="json").status_code, 403)
+        response = client.post(ROOT, payload, format="json", HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value)
         self.assertEqual(response.status_code, 201, response.data)

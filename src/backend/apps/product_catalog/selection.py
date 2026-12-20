@@ -22,26 +22,27 @@ def _draft_error(field, message):
     raise ValidationError({"product_selection": {"draft": {field: message}}})
 
 
-def _only_added_catalog_colors(before, after):
+def _only_added_catalog_options(before, after):
     if after.get("source") == "BOM_CONFIRMATION":
-        # 历史 BOM 审计记录新增值，产品维护审计记录变更前后的完整档案。
+        # BOM 确认只补充颜色和材质，审计保存原选项及本次确认值。
         color, material = after.get("color"), after.get("material")
-        return (
-            bool(color) and "colors" in before and color not in before["colors"]
-            and (not material or material in before.get("materials", []))
-        )
-    if "colors" not in before or "colors" not in after:
+        if "colors" not in before or (material and "materials" not in before):
+            return False
+        return bool((color and color not in before["colors"]) or (material and material not in before["materials"]))
+    if not all("colors" in row and "materials" in row for row in (before, after)):
         return False
-    fields = (before.keys() | after.keys()) - {"colors", "updated_at"}
-    return (
-        all(before.get(field) == after.get(field) for field in fields)
-        and {(row["id"], row["value"]) for row in before["colors"]}
-        < {(row["id"], row["value"]) for row in after["colors"]}
-    )
+    fields = (before.keys() | after.keys()) - {"colors", "materials", "updated_at"}
+    if any(before.get(field) != after.get(field) for field in fields):
+        return False
+    old_colors = {(row["id"], row["value"]) for row in before["colors"]}
+    new_colors = {(row["id"], row["value"]) for row in after["colors"]}
+    old_materials, new_materials = set(before["materials"]), set(after["materials"])
+    return (old_colors <= new_colors and old_materials <= new_materials
+            and (old_colors < new_colors or old_materials < new_materials))
 
 
-def _can_refresh_bom_catalog_version(product, version, color):
-    if version is None or version >= product.updated_at or not color:
+def _can_refresh_bom_catalog_version(product, version, draft):
+    if version is None or version >= product.updated_at or draft["unit_name"] != product.unit:
         return False
     changes = AuditLog.objects.filter(
         object_type="PRODUCT_CATALOG", object_id=product.pk, occurred_at__gt=version,
@@ -52,16 +53,14 @@ def _can_refresh_bom_catalog_version(product, version, color):
         revision = parse_datetime(recorded_at) if recorded_at else None
         if revision is not None and revision <= version:
             continue
-        if not _only_added_catalog_colors(change.before_data, change.after_data):
+        if not _only_added_catalog_options(change.before_data, change.after_data):
             return False
         latest = max(latest, revision or change.occurred_at)
-    return (
-        latest >= product.updated_at
-        and product.colors.filter(value=color, archived_at__isnull=True).exists()
-    )
+    # 手填颜色可能还未建档。已选颜色和材质仍由下方按原 ID 和文字逐项校验。
+    return latest >= product.updated_at
 
 
-def _resolve_draft(catalog_id, selected, existing_snapshot, *, allow_color_additions=False):
+def _resolve_draft(catalog_id, selected, existing_snapshot, *, allow_option_additions=False):
     """前序单据仅校验和固化输入；这里不创建或更新任何产品维护记录。"""
     draft = deepcopy(selected["draft"])
     sources = draft["sources"]
@@ -73,7 +72,7 @@ def _resolve_draft(catalog_id, selected, existing_snapshot, *, allow_color_addit
             _draft_error("name", "所选产品不存在或已停用，请重新选择。")
         version = parse_datetime(selected["catalog_version"]) if selected.get("catalog_version") else None
         if version != product.updated_at and (
-            not allow_color_additions or not _can_refresh_bom_catalog_version(product, version, draft["color_name"])
+            not allow_option_additions or not _can_refresh_bom_catalog_version(product, version, draft)
         ):
             _draft_error("name", "产品信息已变化，请刷新后重新选择。")
     for field, id_field, model, label in (
@@ -86,7 +85,11 @@ def _resolve_draft(catalog_id, selected, existing_snapshot, *, allow_color_addit
             if record_id:
                 _draft_error(id_field, f"手填{label}不能携带维护记录编号。")
             continue
-        record = model.objects.filter(pk=record_id, archived_at__isnull=True).first() if record_id else None
+        records = model.objects
+        if field == "category_name" and not draft["name_id"]:
+            # 只选主品类、手填品名的单据没有下级外键保护，与删除主品类串行。
+            records = records.select_for_update()
+        record = records.filter(pk=record_id, archived_at__isnull=True).first() if record_id else None
         if record is None or (field == "unit_name" and record.status != "ACTIVE"):
             _draft_error(id_field, f"请选择有效的{label}。")
         text = record.unit_name if field == "unit_name" else record.name
@@ -206,7 +209,7 @@ def resolve_product_selection(catalog_id, selection, *, existing_catalog_id=None
 
 
 def resolve_bom_product_selection(catalog_id, selection, *, existing_catalog_id=None, existing_snapshot=None):
-    """核对 BOM 的成品草稿，必要时采用仅增加颜色后的档案版本。"""
+    """核对 BOM 的成品草稿，允许复用仅增补颜色、材质后的同一档案。"""
     same_catalog = str(catalog_id) == str(existing_catalog_id)
     if selection is None and same_catalog and is_product_entry_snapshot(existing_snapshot):
         selection = {"draft": existing_snapshot["entry_draft"]}
@@ -216,7 +219,7 @@ def resolve_bom_product_selection(catalog_id, selection, *, existing_catalog_id=
         serializer = ProductSelectionSerializer(data=selection)
         serializer.is_valid(raise_exception=True)
         return _resolve_draft(
-            catalog_id, serializer.validated_data, existing_snapshot, allow_color_additions=same_catalog,
+            catalog_id, serializer.validated_data, existing_snapshot, allow_option_additions=same_catalog,
         )
     return resolve_product_selection(
         catalog_id, selection, existing_catalog_id=existing_catalog_id, existing_snapshot=existing_snapshot,

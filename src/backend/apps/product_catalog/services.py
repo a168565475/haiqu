@@ -12,7 +12,7 @@ from apps.reference_data.models import ProductionUnit
 
 from .api.serializers import ProductCreateSerializer
 from .models import ProductCatalog, ProductCatalogCategory, ProductCatalogColor, ProductCatalogImport, ProductCatalogName
-from .selectors import name_detail, product_detail
+from .selectors import category_detail, name_detail, product_detail
 
 
 def _audit(instance, action, before, after, request, *, object_type="PRODUCT_CATALOG"):
@@ -43,6 +43,55 @@ def validate_unit(value, *, previous=None):
         raise ValidationError({"unit": "请选择生产维护中已启用的单位。"})
 
 
+def require_product_content(values):
+    if not any(values.get(key, "").strip() for key in ("product_code", "item_number", "specification", "unit", "scale")) \
+            and not any(values.get(key) for key in ("colors", "materials", "thicknesses")):
+        raise ValidationError({"products": "产品行不能为空，请填写信息或删除空白行。"})
+
+
+def locked_category(category_id):
+    return get_object_or_404(ProductCatalogCategory.objects.select_for_update(), pk=category_id, archived_at__isnull=True)
+
+
+def save_category(*, name, request, category_id=None):
+    try:
+        with transaction.atomic():
+            before = None
+            if category_id is None:
+                category = ProductCatalogCategory.objects.create(name=name)
+            else:
+                category = locked_category(category_id)
+                require_matching_etag(request, category)
+                before = category_detail(category)
+                if name == category.name:
+                    return before, etag_for_instance(category)
+                category.name = name
+                category.save(update_fields=["name", "updated_at"])
+                # 下级详情包含主品类名称，让旧编辑版本失效，已保存的业务单据快照保持原样。
+                category.names.update(updated_at=timezone.now())
+                ProductCatalog.objects.filter(name__category=category).update(updated_at=timezone.now())
+            after = category_detail(category)
+            _audit(category, "CREATED" if before is None else "RENAMED", before, after, request,
+                   object_type="PRODUCT_CATALOG_CATEGORY")
+            return after, etag_for_instance(category)
+    except IntegrityError as exc:
+        if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) == "product_catalog_category_name_key":
+            raise ValidationError({"name": "该主品类名称已存在，请使用其他名称。"}) from exc
+        raise
+
+
+@transaction.atomic
+def delete_category(*, category_id, request):
+    category = locked_category(category_id)
+    require_matching_etag(request, category)
+    child = category.names.first()
+    if child:
+        raise ValidationError({"name": f"主品类“{category.name}”下还有品名“{child.name}”，不能删除。"})
+    require_unused_selection("category_id", category.pk)
+    _audit(category, "DELETED", category_detail(category), None, request, object_type="PRODUCT_CATALOG_CATEGORY")
+    category.delete()
+
+
 def locked_name(name_id):
     return get_object_or_404(
         ProductCatalogName.objects.select_for_update(of=("self",)).select_related("category"),
@@ -53,7 +102,7 @@ def locked_name(name_id):
 def create_name(*, data, request):
     try:
         with transaction.atomic():
-            category = get_object_or_404(ProductCatalogCategory, pk=data["category_id"], archived_at__isnull=True)
+            category = locked_category(data["category_id"])
             name = ProductCatalogName.objects.create(category=category, name=data["name"])
             after = name_detail(name)
             _audit(name, "CREATED", None, after, request, object_type="PRODUCT_CATALOG_NAME")
@@ -101,6 +150,7 @@ def create_product_record(*, data, source=None, request=None):
     serializer.is_valid(raise_exception=True)
     values = dict(serializer.validated_data)
     name_id = values.pop("name_id")
+    require_product_content(values)
     name = ProductCatalogName.objects.select_for_update(of=("self",)).select_related("category").filter(
         pk=name_id, archived_at__isnull=True, category__archived_at__isnull=True
     ).first()
@@ -145,6 +195,7 @@ def _finish_product(product, before, action, request, *, fields=()):
 def update_product(*, product_id, data, request):
     product = _locked_product(product_id, request)
     before = product_detail(product)
+    require_product_content({**before, **data})
     if "unit" in data:
         validate_unit(data["unit"], previous=product.unit)
     for field, value in data.items():

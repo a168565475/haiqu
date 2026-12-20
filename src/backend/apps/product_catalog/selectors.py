@@ -65,13 +65,19 @@ def product_detail(product):
     }
 
 
+def category_detail(category):
+    count = getattr(category, "name_count", None)
+    return {"id": str(category.pk), "name": category.name,
+            "name_count": count if count is not None else category.names.filter(archived_at__isnull=True).count()}
+
+
 def catalog_options():
     products = active_products()
     categories = ProductCatalogCategory.objects.filter(archived_at__isnull=True).annotate(
         name_count=Count("names", filter=Q(names__archived_at__isnull=True))
     ).order_by("sort_order", "name", "id")
     return {
-        "categories": [{"id": str(row.pk), "name": row.name, "name_count": row.name_count} for row in categories],
+        "categories": [category_detail(row) for row in categories],
         "units": list(ProductionUnit.objects.filter(status="ACTIVE", archived_at__isnull=True).values_list("unit_name", flat=True)),
         "scales": list(products.exclude(scale="").order_by("scale").values_list("scale", flat=True).distinct()),
     }

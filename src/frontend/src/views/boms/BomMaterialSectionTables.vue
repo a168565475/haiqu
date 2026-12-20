@@ -99,6 +99,11 @@ const rowSelection = {
   onRowClick: (line: BomLineInput) => emit('select-line', line),
   rowClassName: ({ row }: { row: BomLineInput }) => row === props.selectedLine ? 'current-row' : '',
 }
+function tubeSpecification(line: BomLineInput) {
+  if (line.tube_diameter && line.tube_thickness) return `${line.tube_diameter}*${line.tube_thickness}`
+  return line.specification || `${line.tube_diameter || '—'} × ${line.tube_thickness || '—'}`
+}
+
 const hasAiOrigins = computed(() => Boolean(props.aiCreatedByLine?.size)
   && props.activeSection.lines.some(line => line.id && props.aiCreatedByLine?.has(line.id)))
 const componentParts = computed(() => props.activeSection.lines.filter(line => line.component_kind === 'SEWN_PART'))
@@ -194,7 +199,13 @@ const {
                     <span>{{ scope.row.tube_coating_color || '—' }}</span>
                   </template>
                 </ElTableColumn>
-               <ElTableColumn label="规格" min-width="118"><template #default="scope"><ElTooltip :content="scope.row.specification || `${scope.row.tube_diameter || '—'} × ${scope.row.tube_thickness || '—'}`" placement="top"><span class="profile-ellipsis-value">{{ scope.row.specification || `${scope.row.tube_diameter || '—'} × ${scope.row.tube_thickness || '—'}` }}</span></ElTooltip></template></ElTableColumn>
+               <ElTableColumn label="规格" min-width="118">
+                 <template #default="{ row }">
+                   <ElTooltip :content="tubeSpecification(row)" placement="top">
+                     <span class="profile-ellipsis-value">{{ tubeSpecification(row) }}</span>
+                   </ElTooltip>
+                 </template>
+               </ElTableColumn>
                <ElTableColumn prop="length_value" label="切割长度（mm）" width="100" ><template #default="{ row }">{{ compactDecimal(row.length_value) }}</template></ElTableColumn>
                <ElTableColumn prop="unit_consumption" label="单耗" width="78" ><template #default="{ row }">{{ compactDecimal(row.unit_consumption) }}</template></ElTableColumn>
                <ElTableColumn label="总需求（支）" width="110"><template #default="scope"><b>{{ tubeCalculations(scope.row).total_consumption }}</b></template></ElTableColumn>

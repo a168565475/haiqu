@@ -43,7 +43,13 @@ class ProductCatalogSchemaTests(SimpleTestCase):
             for method, operation in operations.items():
                 if method not in {"post", "patch", "delete"}:
                     continue
-                success = "204" if method == "delete" and url == f"{ROOT}names/{{id}}/" else "201" if method == "post" and url in {ROOT, f"{ROOT}names/", f"{ROOT}names/editor/"} else "200"
+                if method == "delete" and url in {f"{ROOT}names/{{id}}/", f"{ROOT}categories/{{id}}/"}:
+                    success = "204"
+                elif method == "post" and url in {ROOT, f"{ROOT}names/", f"{ROOT}names/editor/", f"{ROOT}categories/"}:
+                    success = "201"
+                else:
+                    success = "200"
+                self.assertIn(success, operation["responses"], f"{method} {url}")
                 if success != "204":
                     self.assertIn("ETag", operation["responses"][success].get("headers", {}))
                 if success in {"200", "204"}:

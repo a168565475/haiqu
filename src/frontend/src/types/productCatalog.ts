@@ -26,8 +26,10 @@ export interface ProductCatalog extends ProductCatalogFields {
   created_at?: string
   source?: null | { filename: string; sha256: string; sheet: string; row: number; raw_fields: Record<string, unknown> }
 }
+export interface ProductCatalogCategory { id: string; name: string; name_count: number }
+export interface VersionedProductCatalogCategory { data: ProductCatalogCategory; etag: string }
 export interface ProductCatalogOptions {
-  categories: { id: string; name: string; name_count: number }[]
+  categories: ProductCatalogCategory[]
   units: string[]
   scales: string[]
 }

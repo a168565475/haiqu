@@ -37,7 +37,7 @@ function updateOptions(key: 'colors' | 'materials' | 'thicknesses', values: stri
     <td v-for="field in optionFields" :key="field.key" :data-field="field.key">
       <ProductCatalogOptionsInput :model-value="product[field.key]" :label="field.label" :max-length="field.maxLength" :readonly="!canChange" :disabled="disabled" @update:model-value="updateOptions(field.key, $event)" />
     </td>
-    <td class="product-actions">
+    <td class="product-actions erp-list-sticky-action">
       <button v-if="canChange" class="erp-list-button erp-button-motion product-delete" type="button" aria-label="删除产品" title="删除产品" :disabled="disabled" @click="emit('remove')"><Delete aria-hidden="true" /></button>
     </td>
   </tr>
@@ -46,9 +46,7 @@ function updateOptions(key: 'colors' | 'materials' | 'thicknesses', values: stri
 <style scoped>
 td > input { width: 100%; min-width: 0; }
 .new-product-row td { background: var(--erp-table-selected); }
-.product-actions { width: 36px; }
-.product-delete { width: 28px; height: 28px; min-height: 0; padding: 0; opacity: 0; pointer-events: none; }
-.product-catalog-row:hover .product-delete, .product-catalog-row:focus-within .product-delete, .product-delete:focus-visible { opacity: 1; pointer-events: auto; }
+.product-catalog-row .product-actions { text-align: center; padding: 0 8px; vertical-align: middle; }
+.product-actions .product-delete { width: 28px; height: 28px; min-height: 0; padding: 0; color: var(--erp-color-danger); }
 svg { width: 14px; height: 14px; }
-@media (hover: none) { .product-delete { opacity: 1; pointer-events: auto; } }
 </style>

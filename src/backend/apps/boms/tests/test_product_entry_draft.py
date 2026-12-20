@@ -78,6 +78,51 @@ class BomProductEntryDraftTests(flow.CatalogProductionBomBusinessTests):
         self.assertEqual(snapshot["color_id"], str(self.blue.pk))
         self.verify_bom(bom, reviewed)
 
+    def test_first_color_adds_material_and_second_typed_color_can_review_original_task_draft(self):
+        data = self.catalog_payload()
+        selection = self.catalog_draft(color="藏青色")
+        selection["draft"]["material"] = "涤纶布+钢管"
+        selection["draft"]["sources"]["material"] = "typed"
+        data["products"][0]["product_selection"] = selection
+        created = self.client.post("/api/v1/production-tasks/", data, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        task = ProductionTask.objects.get(pk=created.data["data"]["id"])
+        task.status = ProductionTaskStatus.READY
+        task.save(update_fields=["status"])
+        request = APIRequestFactory().post("/api/v1/boms/verify/", {}, format="json")
+        request.user, request.employee = self.user, self.employee
+        first = self.catalog_draft(color="黑")
+        first["draft"]["material"] = "涤纶布+钢管"
+        first["draft"]["sources"]["material"] = "typed"
+        _, snapshot = resolve_product_selection(self.catalog.pk, first)
+        finalize_product_entry(snapshot=snapshot, catalog_id=self.catalog.pk, request=request, actor_employee=self.employee)
+        self.catalog.refresh_from_db()
+        line = task.products.get()
+        bom = self.create_bom_with_material(line)
+        reviewed = self.confirm_bom(bom)
+        saved = reviewed.data["data"]["product_selection_snapshot"]
+        self.assertEqual(saved["catalog_version"], self.catalog.updated_at.isoformat())
+        self.assertEqual(saved["color_name"], "藏青色")
+        self.assertEqual(saved["material"], "涤纶布+钢管")
+        self.assertEqual(saved["catalog_id"], str(self.catalog.pk))
+        self.assertFalse(self.catalog.colors.filter(value="藏青色").exists())
+        line.refresh_from_db()
+        self.assertEqual(line.product_selection_snapshot["catalog_version"], selection["catalog_version"])
+        self.verify_bom(bom, reviewed)
+        self.assertEqual(self.catalog.colors.filter(value="藏青色").count(), 1)
+        self.assertEqual(self.catalog.materials.count("涤纶布+钢管"), 1)
+
+    def test_material_additions_allowed_but_replacement_and_attribute_changes_rejected(self):
+        bom, _ = self.create_reviewed_catalog_bom(color="藏青色")
+        self.change_catalog("patch", data={"materials": ["铁", "铝", "钢"]})
+        reviewed = self.confirm_bom(bom)
+        self.assertEqual(reviewed.data["data"]["product_selection_snapshot"]["material"], "铁")
+        self.change_catalog("patch", data={"materials": ["铁", "铝", "木"]})
+        response = self.client.post(f"/api/v1/boms/{bom.pk}/confirm-product/",
+            {"product_catalog_id": str(self.catalog.pk)}, format="json", HTTP_IF_MATCH=reviewed["ETag"])
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("产品信息已变化", str(response.data))
+
     def test_previously_reviewed_bom_can_verify_after_other_boms_add_colors(self):
         bom, reviewed = self.create_reviewed_catalog_bom(color="藏青色")
         request = APIRequestFactory().post("/api/v1/boms/verify/", {}, format="json")
@@ -138,6 +183,25 @@ class BomProductEntryDraftTests(flow.CatalogProductionBomBusinessTests):
             {"product_catalog_id": str(self.catalog.pk)}, format="json", HTTP_IF_MATCH=reviewed["ETag"])
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["data"]["product_selection_snapshot"]["color_id"], str(self.blue.pk))
+
+    def test_product_review_rejects_removed_selected_color(self):
+        bom, reviewed = self.create_reviewed_catalog_bom()
+        url = f"/api/v1/product-catalog/{self.catalog.pk}/"
+        blocked = self.client.delete(f"{url}colors/{self.blue.pk}/", HTTP_IF_MATCH=self.client.get(url)["ETag"])
+        self.assertEqual(blocked.status_code, 400, blocked.data)
+        self.assertIn("正在使用", str(blocked.data))
+        self.assertTrue(self.catalog.colors.filter(pk=self.blue.pk).exists())
+
+        # 正常删除会被引用拦截。构造历史颜色已停用、之后又补充其他颜色的档案。
+        self.blue.archived_at = timezone.now()
+        self.blue.save(update_fields=["archived_at"])
+        self.change_catalog("post", "colors/", {"value": "绿色"})
+
+        response = self.client.post(f"/api/v1/boms/{bom.pk}/confirm-product/",
+            {"product_catalog_id": str(self.catalog.pk)}, format="json", HTTP_IF_MATCH=reviewed["ETag"])
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("product_selection", response.data["error"]["field_errors"])
+        self.assertIn("所选颜色", str(response.data))
 
     def test_review_only_saves_draft_and_verify_creates_final_catalog(self):
         _, line = self.create_catalog_task()

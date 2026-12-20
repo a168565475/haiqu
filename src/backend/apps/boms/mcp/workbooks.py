@@ -26,6 +26,7 @@ from apps.production_task_imports.preprocessing import BOM_XLSX_LIMITS, LIMITS, 
 from apps.production_task_imports.workbook import read_xls, read_xlsx
 from ..import_quantity_policy import EMPTY_AMOUNTS, PER_UNIT_SECTIONS
 from ..purchase_usage import USAGE_SECTIONS
+from ..tube_dimensions import read_tube_dimensions
 from ..workbook_import import BomWorkbookError, _value_text
 from ..workbook_sections import workbook_catalog_categories
 from .knowledge import layout_examples
@@ -295,7 +296,7 @@ def verify_sources(book, data):
 
 def _catalog_rows(book, sheet, categories, *, grid=None, parsed=None, components=None):
     """用与读表预览相同的分区、表头、偏移和合并格定位，保留规格拆分前的原文。"""
-    from ..workbook_import import _column_letter, _merged_value, _section_columns, parse_bom_grid
+    from ..workbook_import import _column_letter, _merged_value, _section_columns, parse_bom_grid, tube_spec_columns
 
     if parsed is None:
         grid = _ManifestGrid(sheet, book["date1904"])
@@ -359,25 +360,36 @@ def _catalog_rows(book, sheet, categories, *, grid=None, parsed=None, components
         if notes and grid.value(number, notes):
             evidence.append(f"{_column_letter(notes)}{number} {grid.value(number, notes)}")
         unit = _merged_value(grid, number, columns["unit"]).strip()
-        # K 列 PCS 是切件单位。仅在支数标题前有独立原管单位时用于查档，绝不改采购算法。
+        # 从本次工作簿还原截面、厚度及各自格址，不采信客户端提供的尺寸。
+        tube = None
         if category == "管材类" and kind == "PROFILE" and line.get("branch_count"):
             count = columns["branch_count"]
             hardness = line.get("hardness", "").strip()
             material = line.get("material", "").strip()
             bar = grid.value(number, count - 1).strip() if count > 1 else ""
-            if (bar in ("支", "根") and material in ("铁", "铁管", "铝", "铝管")
-                    and hardness and line.get("specification") and len(parts) == 4
-                    and parts[0] in ("Φ", "Ф", "φ") and parts[1] == material
-                    and re.fullmatch(r"[0-9]+(?:[.][0-9]+)?(?:[*×][0-9]+(?:[.][0-9]+)?)?", parts[2])
-                    and re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", parts[3])):
+            spec_cols = tube_spec_columns(grid, header, columns)
+            fields = {_column_letter(c) + str(number): grid.value(number, c).strip()
+                      for c in spec_cols}
+            raw = line["raw_values"]
+            geometry = read_tube_dimensions(fields, raw.get("tube_shape", ""))
+            other = [c for c in extra if c != columns["material"] and c not in spec_cols
+                     and _merged_value(grid, number, c).strip()]
+            if (geometry and geometry.shape and not other and bar in ("支", "根")
+                    and material in ("铁", "铁管", "铝", "铝管") and hardness):
                 unit = bar
-                spec = line["specification"]
-                # 个别型材页省略方管字样。只认明确相等的双边尺寸，异形和扁管不推断。
-                if re.fullmatch(r"([0-9]+)[*×]\1", parts[2]) and spec.startswith(parts[2]):
-                    spec = "方管 " + spec
-                parts = [spec, material.removesuffix("管") + "-" + hardness]
+                parts = [line["specification"], material.removesuffix("管") + "-" + hardness]
+                evidence = [f"{ref} {name}", f"{_column_letter(columns['material'])}{number} {material}"]
+                evidence.extend(f"{cell} {value}" for cell, value in fields.items() if value)
                 evidence.extend([f"{_column_letter(columns['hardness'])}{number} {hardness}",
                                  f"{_column_letter(count - 1)}{number} {bar}"])
+                if (sheet.get("state", "visible") == "visible" and not raw.get("import_review_reasons")
+                        and all(not line["source_formulas"].get(_column_letter(c))
+                                for c in spec_cols)):
+                    tube = {"shape": geometry.shape, "section_size": "*".join(geometry.sides),
+                            "thickness": geometry.wall, "material": parts[1], "raw_material": material,
+                            "hardness": hardness,
+                            "section_cells": list(geometry.section_cells), "thickness_cell": geometry.wall_cell,
+                            "cells": fields}
         if powder:
             explicit = [(col, value) for col, value in line["raw_values"].items()
                         if re.fullmatch("[A-Z]", col) and value in ("箱", "公斤", "千克", "kg", "KG")]
@@ -389,6 +401,7 @@ def _catalog_rows(book, sheet, categories, *, grid=None, parsed=None, components
         if note and re.search("全新料|回收料|再生|加密|平纹|斜纹|开口|双面夹|盖型|全盖|半盖|镀|左右|加厚|带孔", note):
             # 备注中另有限定时带入检索，不能仅凭主规格选到普通款。
             parts.append(note)
+            tube = None
         if kind == "FABRIC" and category == "面料类" and not role:
             material_ref = f"{_column_letter(columns['raw_material'])}{number}"
             if grid.value(number, columns["raw_material"]).strip() and material_ref != ref:
@@ -399,6 +412,8 @@ def _catalog_rows(book, sheet, categories, *, grid=None, parsed=None, components
                 }
         records[ref] = {"name": name, "specification": "/".join(parts), "category": category, "unit": unit,
                         "source_text": "  ".join(evidence), "verified": True}
+        if tube:
+            records[ref]["tube_dimensions"] = tube
     return records
 
 

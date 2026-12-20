@@ -4,16 +4,17 @@ import re
 from decimal import Decimal
 from unicodedata import normalize
 
+from ..tube_dimensions import SHAPES, tube_shape
+
 NUMBER = r"[0-9]{1,8}(?:\.[0-9]{1,6})?"
 MARK = r"[φфø∅⌀]?"
 DIMENSIONS = re.compile(
-    rf"(?P<before>配|内径|外径|宽度?|厚度?|圆管|方管|矩形管|扁管)?\s*"
+    rf"(?P<before>配|内径|外径|宽度?|厚度?|椭圆管|扁圆管|圆管|方管|矩形管|扁管|d形管)?\s*"
     rf"(?P<metric>m)?(?P<values>{MARK}\s*{NUMBER}(?:\s*([*×x✕/])\s*{MARK}\s*{NUMBER}){{0,3}})"
-    rf"\s*(?P<unit>mm|毫米|cm|厘米|m|米|d)?\s*(?P<after>宽度?|厚度?|圆管|方管|矩形管|扁管)?"
+    rf"\s*(?P<unit>mm|毫米|cm|厘米|m|米|d)?\s*(?P<after>宽度?|厚度?|椭圆管|扁圆管|圆管|方管|矩形管|扁管|d形管)?"
 )
 SPEC_FIELDS = {"specification", "size", "tube_size", "thread", "fabric_spec", "width"}
 FACTORS = {"mm": 1, "cm": 10, "m": 1000}
-SHAPES = {"圆管", "方管", "矩形管", "扁管"}
 
 
 def _clean(value):
@@ -82,8 +83,8 @@ def _tube_options(spec, values):
     if not spec or spec["kind"] != "dimension" or spec["split"] or spec["unit"] not in ("", "mm"):
         return []
     dims = spec["dimensions"]
-    shape = spec["qualifier"] or ("圆管" if len(dims) == 2 else "")
-    if shape not in SHAPES or len(dims) != (2 if shape == "圆管" else 3):
+    shape = tube_shape(dims[:-1], dims[-1], spec["qualifier"].replace("d形管", "D形管"))
+    if shape not in SHAPES:
         return []
     sizes = "*".join(dims[:-1])
     shapes = {v["id"] for v in values if v["field_key"] == "shape" and v["value"] == shape}

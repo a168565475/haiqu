@@ -403,6 +403,18 @@ def _header_column(grid, header_row: int, aliases: tuple[str, ...], default: int
     return default
 
 
+def tube_spec_columns(grid, header_row, columns):
+    start = columns["specification"]
+    stop = min(columns["length_value"], columns["unit_consumption"])
+    if not 1 <= stop - start <= 4:
+        return range(0)
+    for col in range(start, stop):
+        title = _normalized_header(grid.value(header_row, col))
+        if re.search(r"厘米|公分|英寸|英尺|cm|inch|(?<!毫)米|(?<!m)\bm\b", title):
+            return range(0)
+    return range(start, stop)
+
+
 def _section_columns(grid, header_row: int, section_type: str) -> dict[str, int]:
     columns = {
         "source_serial": _header_column(grid, header_row, ("序号",), 1),
@@ -416,7 +428,7 @@ def _section_columns(grid, header_row: int, section_type: str) -> dict[str, int]
     if section_type == "PROFILE":
         columns.update(
             part_name=_header_column(grid, header_row, ("配件名称", "品名", "物料名称", "材料名称", "部件名称"), 4),
-            specification=_header_column(grid, header_row, ("规格/厚度", "规格厚度"), 5),
+            specification=_header_column(grid, header_row, ("规格/厚度", "规格厚度", "规格"), 5),
             length_value=_header_column(grid, header_row, ("切割长度(mm)", "切割长度（mm）", "长度(mm)", "长度"), 8),
             tube_cut_piece_count=_header_column(grid, header_row, ("每根切割支数", "切割支数"), 0),
             unit_consumption=_header_column(grid, header_row, ("单耗",), 9),
@@ -457,6 +469,7 @@ def _line_payload(
     section_type: str,
     state: dict[str, str],
     columns: dict[str, int],
+    spec_cols: range,
 ) -> dict[str, Any]:
     source_serial = grid.value(row, columns["source_serial"])
     category_value = _merged_value(grid, row, columns["category"])
@@ -504,13 +517,10 @@ def _line_payload(
         "source_formulas": source_formulas,
     }
     if section_type == "PROFILE":
-        raw_values.update(
-            {
-                "tube_shape": grid.value(row, columns["specification"]),
-                "tube_diameter": grid.value(row, columns["specification"] + 1),
-                "tube_thickness": grid.value(row, columns["specification"] + 2),
-            }
-        )
+        # 规格栏会跨一至四列。后面的切割长度、单耗绝不能当作壁厚。
+        raw_values["tube_source_columns"] = {
+            _column_letter(col): grid.value(row, col) for col in spec_cols
+        }
         count = grid.value(row, columns["tube_cut_piece_count"]) if columns.get("tube_cut_piece_count") else ""
         if not count:
             for col in range(1, grid.max_column - 1):
@@ -587,6 +597,7 @@ def parse_bom_grid(grid, original_name, *, product_line=None, sheet_name=None, o
         if _section_type(title) not in (None, kind):
             warnings[header] = "分区标题与字段不符，按表头取数，须核实分区。"
         columns = _section_columns(grid, header, kind)
+        spec_cols = tube_spec_columns(grid, header, columns) if kind == "PROFILE" else range(0)
         state, lines, calculations = {}, [], []
         footer = ""
         for row in range(header + 1, boundary + 1):
@@ -611,7 +622,7 @@ def parse_bom_grid(grid, original_name, *, product_line=None, sheet_name=None, o
                 continue
             if not name_col:
                 continue
-            line = _line_payload(grid, row, kind, state, {**columns, "part_name": name_col})
+            line = _line_payload(grid, row, kind, state, {**columns, "part_name": name_col}, spec_cols)
             lines.append(line)
             formula_columns.update(formulas)
         # 空分区保留原表头和定位，后续分区照常解析。

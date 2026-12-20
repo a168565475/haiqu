@@ -4,6 +4,7 @@ from decimal import Decimal
 import re
 import unicodedata
 
+from .tube_dimensions import SHAPES as TUBE_SHAPES, read_tube_dimensions
 from .workbook_pipe_quantity import apply_workbook_pipe_inputs
 
 SECTION_TYPE = {
@@ -211,26 +212,35 @@ def _classify(line, section, catalog_categories):
 
 DIMENSION = r"\d+(?:\.\d+)?"
 ROUND_SYMBOLS = "ΦФφØø∅⌀"
-TUBE_SHAPES = ("椭圆管", "扁圆管", "矩形管", "方管", "圆管", "D形管")
 
 
 def _pipe(line, headers, settings):
     raw = line["raw_values"]
-    # E/F/G 是旧模板的物理列。具名值取自本次识别到的规格起始列。
-    e = _text(raw.get("tube_shape", raw.get("E", "")))
-    f = _text(raw.get("tube_diameter", raw.get("F", "")))
-    wall = _text(raw.get("tube_thickness", raw.get("G", "")))
+    cells = raw.pop("tube_source_columns", None)
+    if cells is None:
+        cells = {"E": raw.get("tube_shape", raw.get("E", "")),
+                 "F": raw.get("tube_diameter", raw.get("F", "")),
+                 "G": raw.get("tube_thickness", raw.get("G", ""))}
+    values = [_text(v) for v in cells.values()]
+    e, f, wall = (values + ["", "", ""])[:3]
+    if len(values) == 4:
+        e, f, wall = values[-3:]
+    elif len(values) == 2:
+        e, f, wall = "", e, f
     pair = rf"({DIMENSION})\s*[*×xX]\s*({DIMENSION})"
     paired = re.fullmatch(pair, e) or re.fullmatch(pair, f)
     explicit = next((shape for shape in TUBE_SHAPES if shape in e or shape in line["part_name"]), "")
-    if paired:
+    geometry = read_tube_dimensions(cells, settings.get("tube_shape") or explicit)
+    if geometry:
+        dimensions, wall = list(geometry.sides), geometry.wall
+    elif paired:
         dimensions = list(paired.groups())
     elif NUMBER.fullmatch(e) and NUMBER.fullmatch(f):
         dimensions = [e, f]
     else:
         single = re.fullmatch(rf"[{ROUND_SYMBOLS}]?\s*({DIMENSION})", f) or re.fullmatch(rf"[{ROUND_SYMBOLS}]\s*({DIMENSION})", e)
         dimensions = [single.group(1)] if single else []
-    shape = settings.get("tube_shape") or explicit
+    shape = geometry.shape if geometry else settings.get("tube_shape") or explicit
     if not shape and len(dimensions) == 1 and (e in set(ROUND_SYMBOLS) or f[:1] in set(ROUND_SYMBOLS) or e[:1] in set(ROUND_SYMBOLS)):
         shape = "圆管"
     if not shape and len(dimensions) == 2:
@@ -250,6 +260,9 @@ def _pipe(line, headers, settings):
         shape = ""
     if shape in ("椭圆管", "扁圆管") and len(dimensions) != 2:
         shape = ""
+    if not NUMBER.fullmatch(wall) or not 0 < Decimal(wall) < 10:
+        wall = ""
+        _issue(line, "请核对管材壁厚（毫米），不能用截面边长或切割长度代替。")
     size = "*".join(dimensions)
     raw.update(tube_shape=shape or "", tube_diameter=size, tube_thickness=wall if NUMBER.fullmatch(wall) else "")
     if not size or not shape:

@@ -100,7 +100,7 @@ class ImportPlanCheckTests(SimpleTestCase):
         self.catalogs = {self.mid: SimpleNamespace(category_key="HARDWARE", template_key="HARDWARE",
                                                   updated_at=timezone.now())}
         self.units = {(self.mid, self.uid): "件"}
-        self.live = {self.pid: SimpleNamespace(pk=self.pid, quantity=2, material_snapshot="钢", product_catalog=(
+        self.live = {self.pid: SimpleNamespace(pk=self.pid, line_number=1, quantity=2, material_snapshot="钢", product_catalog=(
             SimpleNamespace(pk=self.cid, archived_at=None, materials=["钢"])))}
         self.product = {"id": self.pid, "quantity": 2, "material": "钢", "product_catalog_id": self.cid}
         self.material = row(material_catalog_id=self.mid, material_selection={

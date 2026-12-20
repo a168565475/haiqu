@@ -50,15 +50,15 @@ def submit_extraction(request, args):
              "catalog_sources": catalog_sources(request, book, data["rows"])}
     # 同一根管材不能因为有的行漏传硬度而分成两组、重复计算余量。
     tubes = []
-    for row, src in zip(rows, entry["catalog_sources"], strict=True):
+    for row, checked, src in zip(rows, data["rows"], entry["catalog_sources"], strict=True):
         tube = src.get("tube_dimensions")
-        if not tube or "pipe" not in row or row.get("role", "MATERIAL") != "MATERIAL" or row["category"] != src["category"]:
+        if not tube or "pipe" not in checked or checked["role"] != "MATERIAL" or checked["category"] != src["category"]:
             continue
-        hardness = row["pipe"].get("hardness", "").strip()
+        hardness = checked["pipe"].get("hardness", "")
         if hardness and hardness != tube["hardness"]:
             raise ValidationError({"pipe": f'{src["sheet"]}!{src["cell"]} 的管材硬度与原表不符，请核对。'})
         row["pipe"]["hardness"] = tube["hardness"]
-        if row.get("pending_new"):
+        if checked["pending_new"]:
             tubes.append({"sheet": src["sheet"], "cell": src["cell"], "name": src["name"],
                           "specification": src["specification"]})
     # 这里只报告可复核的原格，读表、检索、提取和预览均不写目录。

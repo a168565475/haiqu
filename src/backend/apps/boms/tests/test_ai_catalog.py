@@ -183,7 +183,7 @@ class AiCatalogTests(DraftFixtures, APITestCase):
 
     _history_line = mcp.BomMcpTests._history_line
 
-    def tube_source(self, *values, history=True, **extra):
+    def tube_source(self, *values, history=True, submit_error=None, **extra):
         from .test_tube_dimensions import tube_cells
         from openpyxl import Workbook
 
@@ -205,8 +205,11 @@ class AiCatalogTests(DraftFixtures, APITestCase):
                "category": "管材类", "name": "支撑管", "supply": "自购", "pending_new": True,
                "purchase_cell": chr(65 + 13 + len(values)) + "8", "quantity": {"per_unit": 2, "purchase_total": 10},
                "pipe": {"cutting_length_mm": 500, "pieces_per_bar": 4, "source_raw_bar_length_m": "2.1"}, **extra}
-        submitted = self.tool("submit_extraction", {"workbook_id": result["workbook_id"], **self.payload(row)})
+        submitted = self.tool("submit_extraction", {"workbook_id": result["workbook_id"], **self.payload(row)},
+                              error=submit_error)
         self.assertFalse(AiCatalogOrigin.objects.exists())
+        if submit_error:
+            return submitted
         action, = submitted["tube_updates"]
         self.assertEqual((action["sheet"], action["cell"]), ("用料", "D8"))
         return {"extraction_id": submitted["extraction_id"], "sheet": "用料", "cell": "D8", "tube_dimensions": True}
@@ -247,6 +250,14 @@ class AiCatalogTests(DraftFixtures, APITestCase):
         proof = AiCatalogOrigin.objects.get(field_key="section_size")
         self.assertIn("F8 25", proof.source_text)
         self.assertIn("G8 25", proof.source_text)
+
+    def test_numeric_wall_submitted_as_hardness_is_refused_by_tool_schema(self):
+        result = self.tube_source("25*1.8", pipe={"hardness": 1.8}, submit_error=400)
+        self.assertIn("extraction.rows.0.pipe.hardness 不符合工具输入定义", result["error"]["input"])
+
+    def test_wall_text_submitted_as_hardness_is_refused_at_the_original_cell(self):
+        result = self.tube_source("25*1.8", pipe={"hardness": "1.8"}, submit_error=400)
+        self.assertEqual(result["error"]["pipe"], "用料!D8 的管材硬度与原表不符，请核对。")
 
     def test_tube_failed_selection_rolls_back_new_values(self):
         self.grant("change")

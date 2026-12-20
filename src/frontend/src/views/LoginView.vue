@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -16,6 +16,7 @@ import userIcon from '@/assets/login/user.svg'
 import headerLogo from '@/assets/navigation/hitree-header-logo.png'
 import LoginFlowIllustration from '@/components/auth/LoginFlowIllustration.vue'
 import WeComQrLogin from '@/components/auth/WeComQrLogin.vue'
+import { resolveSafeRedirect } from '@/router/loginRedirect'
 import { useAuthStore } from '@/stores/auth'
 import type { AuthResponse } from '@/types/auth'
 
@@ -49,19 +50,7 @@ const rules: FormRules<LoginForm> = {
   ],
 }
 
-function resolveSafeRedirect(): string {
-  const redirect = route.query.redirect
-  if (
-    typeof redirect === 'string' &&
-    redirect.startsWith('/') &&
-    !redirect.startsWith('//') &&
-    !/[\\\u0000-\u001f\u007f]/.test(redirect) &&
-    !/^\/(?:login|auth|api|admin)(?:[/?#]|$)/.test(redirect)
-  ) {
-    return redirect
-  }
-  return '/'
-}
+const nextPath = computed(() => resolveSafeRedirect(route.query.redirect))
 
 async function toggleLoginMode() {
   if (loading.value || switchingMode.value) return
@@ -78,9 +67,13 @@ async function toggleLoginMode() {
 }
 
 async function finishLogin() {
-  const redirect = resolveSafeRedirect()
-  // 授权确认是服务端页面。仅接受 ERP 生成的站内续接标识。
-  if (/^\/oauth\/authorize\?resume=[0-9a-f]{32}$/.test(redirect)) {
+  const redirect = nextPath.value
+  if (authStore.waitingForRole && redirect.startsWith('/kb/')) {
+    await router.replace({ name: 'waiting-role' })
+    return
+  }
+  // 知识库和授权确认由服务端提供，不能交给 ERP 内部路由。
+  if (redirect.startsWith('/kb/') || /^\/oauth\/authorize\?resume=[0-9a-f]{32}$/.test(redirect)) {
     window.location.replace(redirect)
     return
   }
@@ -246,7 +239,7 @@ async function submitLogin() {
       <WeComQrLogin
         v-if="loginMode === 'qr'"
         ref="qrLoginRef"
-        :next-path="resolveSafeRedirect()"
+        :next-path="nextPath"
         @authenticated="continueExistingSession"
       />
     </section>

@@ -142,7 +142,7 @@ const moduleOptions = computed(() => [
   ...(groups.value.some(group => group.module === 'unmapped') ? [['unmapped', '其他权限']] : []),
 ])
 const moduleEntries = computed(() => catalog.value.filter(entry => permissionMenu(entry) === moduleGroup.value))
-const emptyPermissionMessage = computed(() => ['workbench', 'boards'].includes(moduleGroup.value)
+const emptyPermissionMessage = computed(() => ['workbench', 'boards'].includes(moduleGroup.value) && !moduleEntries.value.length
   ? '此菜单没有独立权限项，沿用对应业务页面的权限，请在生产、车间、仓库等分组中配置。'
   : '没有匹配的业务模块')
 const grantsDisabled = computed(() => !role.value || role.value.archived || loading.value || saving.value || stale.value || !canManageAccess.value)

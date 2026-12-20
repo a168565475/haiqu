@@ -3,13 +3,15 @@ import { isWeComBrowser } from '@/utils/wecom'
 const autoLoginAttemptKey = 'wecom:auto-login-attempted'
 
 export function startWeComLoginIfNeeded(name: unknown, requiresAuth: boolean, authenticated: boolean, nextPath = '/'): boolean {
-  if (authenticated || name === 'login' || name === 'wecom-error') {
+  // 知识库和 ERP 同域，匿名访问看板时从登录页发起授权。
+  const knowledgeLogin = name === 'login' && nextPath.startsWith('/kb/')
+  if (authenticated || (name === 'login' && !knowledgeLogin) || name === 'wecom-error') {
     try { window.sessionStorage.removeItem(autoLoginAttemptKey) }
     catch { return false }
     return false
   }
   // UA 只选择登录入口；成员身份及权限仍由后端 OAuth 校验。
-  if (!requiresAuth || name === 'waiting-role' || !isWeComBrowser()) return false
+  if ((!requiresAuth && !knowledgeLogin) || name === 'waiting-role' || !isWeComBrowser()) return false
   try {
     // 回跳后 Cookie 异常仍匿名时只尝试一次，防止整页授权循环；不保存身份或凭据。
     if (window.sessionStorage.getItem(autoLoginAttemptKey)) return false

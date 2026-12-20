@@ -54,6 +54,37 @@ class AccessApiTests(APITestCase):
         self.assertEqual(effective_access(self.user)["actions"], {})
         self.assertFalse(User.objects.get(pk=self.user.pk).has_perm(VIEW))
 
+    def test_knowledge_permissions_are_independent_and_refreshed_in_me(self):
+        expected = {
+            "knowledge_base.view_knowledge": ("view", "知识库：查看"),
+            "knowledge_base.view_secret_knowledge": ("special", "知识库：查看机密"),
+            "knowledge_base.manage_knowledge": ("special", "知识库：管理"),
+        }
+        rows = self.client.get(ROOT + "catalog/").data
+        knowledge = {row["code"]: row for row in rows if row["module"] == "knowledge_base"}
+        self.assertEqual(set(knowledge), set(expected))
+        for code, row in knowledge.items():
+            self.assertTrue(row["available"])
+            self.assertEqual((row["action"], row["label"]), expected[code])
+            self.assertEqual(row["resource_name"], "知识库")
+            self.assertEqual(list(row["scopes"]), ["MODULE"])
+            self.assertEqual(row["implied_permissions"], [])
+
+        role = self.create_role()
+        self.assertEqual(self.assign(role.data["id"]).status_code, 200)
+        employee = APIClient()
+        employee.force_login(self.user)
+        self.assertEqual(employee.get("/api/auth/me/").data["user"]["permissions"], [])
+        self.assertEqual(employee.get(ROOT + "catalog/").status_code, 403)
+        for codes in (list(expected), *([code] for code in expected), []):
+            with self.subTest(codes=codes):
+                role = self.grants(role, *((code, "MODULE") for code in codes))
+                self.assertEqual(role.status_code, 200, role.data)
+                user = employee.get("/api/auth/me/").data["user"]
+                self.assertFalse(user["is_superuser"])
+                self.assertEqual(user["permissions"], sorted(codes))
+                self.assertEqual(set(user["effective_access"]["actions"]), set(codes))
+
     def test_multiple_roles_union_only_same_operation(self):
         manager = self.grants(self.create_role("MANAGER"), (VIEW, "TEAM"))
         sales = self.grants(self.create_role("SALES"), (VIEW, "OWN"), (EDIT, "OWN"))

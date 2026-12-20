@@ -79,19 +79,48 @@ class WeComLoginAuthorizationTests(TestCase):
         self.assertEqual(browser.get("/api/auth/me/").status_code, 200)
         return browser
 
-    def oauth(self, browser, entry="workbench"):
+    def oauth(self, browser, entry="workbench", next_path=None):
         if entry == "qr":
-            start = browser.post("/api/auth/wecom/qr/", {"next": "/"}, format="json",
+            start = browser.post("/api/auth/wecom/qr/", {"next": next_path or "/"}, format="json",
                                  HTTP_X_CSRFTOKEN=browser.cookies[settings.CSRF_COOKIE_NAME].value)
             self.assertEqual(start.status_code, 200, start.data)
             state = start.data["state"]
         else:
-            start = browser.get("/api/auth/wecom/start/")
+            start = browser.get("/api/auth/wecom/start/", {"next": next_path} if next_path else {})
             self.assertEqual(start.status_code, 302)
             state = parse_qs(urlparse(start.url).query)["state"][0]
         response = browser.get("/api/auth/wecom/callback/", {"state": state, "code": "login-test-code"})
         self.assertEqual(response.status_code, 302)
         return response
+
+    def test_knowledge_only_role_returns_to_board_after_qr_and_web_login(self):
+        self.role(self.bound(), "knowledge_base.view_knowledge")
+        for entry in ("qr", "workbench"):
+            for path in ("/kb/", "/kb/#/album"):
+                with self.subTest(entry=entry, path=path):
+                    browser = self.browser()
+                    self.assertEqual(self.oauth(browser, entry, path).url, path)
+                    user = browser.get("/api/auth/me/").data["user"]
+                    self.assertFalse(user["waiting_for_role"])
+                    self.assertEqual(user["permissions"], ["knowledge_base.view_knowledge"])
+
+    def test_knowledge_return_does_not_bypass_waiting_for_role(self):
+        self.bound()
+        for entry in ("qr", "workbench"):
+            with self.subTest(entry=entry):
+                self.assertEqual(self.oauth(self.browser(), entry, "/kb/").url, "/auth/waiting-role")
+
+    def test_qr_and_web_login_reject_unsafe_knowledge_redirects(self):
+        browser = self.browser()
+        for path in ("//evil.com", "/kb\\..", "https://evil.com", "/kb/../admin/", "/kb/%2e%2e/api/",
+                     "/kb/x%23/../../login"):
+            with self.subTest(path=path):
+                qr = browser.post("/api/auth/wecom/qr/", {"next": path}, format="json",
+                                  HTTP_X_CSRFTOKEN=browser.cookies[settings.CSRF_COOKIE_NAME].value)
+                self.assertEqual(qr.status_code, 400)
+                web = browser.get("/api/auth/wecom/start/", {"next": path})
+                self.assertEqual(web.url, "/auth/wecom-error?reason=LOGIN_FAILED")
+        self.upstream.get_identity.assert_not_called()
 
     def assert_waiting_session(self, browser, session_key):
         response = browser.get("/api/v1/")

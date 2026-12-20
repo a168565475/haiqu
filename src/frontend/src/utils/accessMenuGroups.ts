@@ -15,6 +15,7 @@ const moduleMenus: Record<string, string> = {
   workshop_config: 'workshop-management', workshop_reporting: 'workshop-management',
   inventory: 'warehouse-management', finance: 'finance-management',
   attendance: 'employee-management', organizations: 'employee-management',
+  knowledge_base: 'boards',
   access_control: 'settings', reference_data: 'settings', audit: 'settings',
 }
 const permissionMenus: Record<string, string> = {

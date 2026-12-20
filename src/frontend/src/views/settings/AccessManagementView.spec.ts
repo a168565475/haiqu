@@ -125,6 +125,26 @@ describe('角色权限按模块与行批量勾选', () => {
     await button(wrapper, '撤销修改').trigger('click')
     expect(draft(wrapper)).toEqual(retained)
   })
+  it('看板内可单独勾选知识库查看和专项操作，筛选无结果时不误报没有独立权限', async () => {
+    const knowledge: Partial<CatalogEntry> = { module: 'knowledge_base', module_name: '知识库', scopes: ['MODULE'] }
+    api.getCatalog.mockResolvedValue([
+      entry('knowledge_base.view_knowledge', '知识库', 'view', knowledge),
+      entry('knowledge_base.view_secret_knowledge', '知识库', 'special', knowledge),
+      entry('knowledge_base.manage_knowledge', '知识库', 'special', knowledge),
+    ])
+    const { wrapper } = await render({}, true)
+    await selectModule(wrapper, 'boards')
+    await wrapper.get('[aria-label="knowledge_base.view_knowledge"]').setValue(true)
+    expect(draft(wrapper)).toEqual([{ permission: 'knowledge_base.view_knowledge', scope: 'MODULE' }])
+    await button(wrapper, '配置 2').trigger('click')
+    await wrapper.get('[aria-label="knowledge_base.view_secret_knowledge"]').setValue(true)
+    expect(draft(wrapper).map(grant => grant.permission)).toEqual(['knowledge_base.view_knowledge', 'knowledge_base.view_secret_knowledge'])
+    await button(wrapper, '关闭').trigger('click')
+    await wrapper.get('[aria-label="搜索模块"]').setValue('其他模块')
+    await wrapper.get('[aria-label="搜索模块"]').trigger('keyup.enter')
+    expect(wrapper.get('.access-empty').text()).toContain('没有匹配的业务模块')
+    expect(api.saveGrants).not.toHaveBeenCalled()
+  })
   it('没有可用权限的行与模块不可全选', async () => {
     api.getCatalog.mockResolvedValue([entries[3]])
     const { wrapper } = await render({}, true)

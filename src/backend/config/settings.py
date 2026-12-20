@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     "apps.product_catalog",
     "apps.organizations",
     "apps.access_control",
+    "apps.knowledge_base",
     "apps.files",
     "apps.workflow",
     "apps.customers",

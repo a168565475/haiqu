@@ -12,7 +12,8 @@ class QRStartSerializer(serializers.Serializer):
         if (not decoded.startswith("/") or decoded.startswith("//") or "\\" in decoded
                 or any(ord(character) <= 32 or ord(character) == 127 for character in decoded)):
             raise serializers.ValidationError("回跳地址必须是本站业务页面。")
-        path = urlsplit(decoded).path.lower()
+        # 知识库整页跳转时先分离原始路径，防止编码的 ? 或 # 截断后面的路径检查。
+        path = unquote(urlsplit(value).path) if value.startswith("/kb/") else urlsplit(decoded).path.lower()
         if (any(part in {".", ".."} for part in path.split("/"))
                 or any(path == prefix or path.startswith(prefix + "/")
                        for prefix in ("/login", "/auth", "/api", "/admin", "/m/login", "/m/auth"))):

@@ -1,6 +1,8 @@
 from django.contrib.auth.models import Permission
 from rest_framework.exceptions import ValidationError
 
+from apps.knowledge_base.permissions import KNOWLEDGE_BASE_PERMISSIONS
+
 from .catalog_codes import PERMISSION_CODES as BASE_PERMISSION_CODES
 from .catalog_extras import EXTRA_OPERATIONS
 from .outreach_permissions import OUTREACH_PERMISSIONS
@@ -16,7 +18,8 @@ FULL_DATA_CODES = (
     'workshop_config.view_workshop', 'samples.view_sample_procurement', 'customers.manage_customer_access',
 )
 
-PERMISSION_CODES = tuple(sorted(set(BASE_PERMISSION_CODES) | set(FULL_DATA_CODES) | set(OUTREACH_PERMISSIONS) | {'organizations.manage_organization', 'workshop_reporting.delete_workreport', 'procurement.add_supplierpurchasesheet', 'procurement.change_supplierpurchasesheet', 'procurement.manage_packagingpurchase',
+PERMISSION_CODES = tuple(sorted(set(BASE_PERMISSION_CODES) | set(FULL_DATA_CODES) | set(OUTREACH_PERMISSIONS)
+    | set(KNOWLEDGE_BASE_PERMISSIONS) | {'organizations.manage_organization', 'workshop_reporting.delete_workreport', 'procurement.add_supplierpurchasesheet', 'procurement.change_supplierpurchasesheet', 'procurement.manage_packagingpurchase',
     'outsourcing.manage_cutpieceprinting', 'preferences.view_savedview', 'preferences.add_savedview', 'preferences.change_savedview',
     'production_tasks.view_productiontaskcost', 'production_tasks.manage_productiontaskexpense',
     'production_task_imports.import_production_task'} | {f"access_control.{code}" for code, _, _ in EXTRA_OPERATIONS}))
@@ -24,6 +27,7 @@ PERMISSION_CODES = tuple(sorted(set(BASE_PERMISSION_CODES) | set(FULL_DATA_CODES
 SALES_APPS = {"customers", "inquiries", "quotations", "sales_orders", "crm"}
 MODULE_NAMES = {
     "outreach": "获客",
+    "knowledge_base": "知识库",
     "finance": "财务管理",
     "access_control": "账号与授权管理",
     "organizations": "部门与组织",

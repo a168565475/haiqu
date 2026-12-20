@@ -1,4 +1,6 @@
 """Human labels and matrix grouping, independent of persisted permission identities."""
+from apps.knowledge_base.permissions import KNOWLEDGE_BASE_PERMISSIONS
+
 from .outreach_permissions import OUTREACH_PERMISSIONS
 
 
@@ -73,6 +75,11 @@ def presentation(code, permission, module):
         label = {"add": "登记", "void": "更正"}[operation]
         return {"resource": f"finance.{resource}", "resource_name": name,
                 "action": "add" if operation == "add" else "special", "action_name": label, "label": f"{name} · {label}"}
+    if code in KNOWLEDGE_BASE_PERMISSIONS:
+        name = KNOWLEDGE_BASE_PERMISSIONS[code]
+        action = "view" if code == "knowledge_base.view_knowledge" else "special"
+        return {"resource": "knowledge_base.knowledge", "resource_name": "知识库",
+                "action": action, "action_name": name, "label": f"知识库：{name}"}
     if code in OUTREACH_PERMISSIONS:
         resource, label, action = OUTREACH_PERMISSIONS[code]
         if action == 'review_all':

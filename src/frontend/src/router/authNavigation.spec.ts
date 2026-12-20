@@ -17,6 +17,33 @@ beforeEach(async () => {
   vi.mocked(ElMessage.error).mockClear()
 })
 
+describe('知识库登录入口', () => {
+  it('已有有效会话时从登录页整页返回知识库', async () => {
+    useAuthStore().applyAuthResponse({ authenticated: true, user: { id: 1, username: 'reader', display_name: '员工',
+      is_superuser: false, employee: null, permissions: ['knowledge_base.view_knowledge'], data_scope: 'ALL' } })
+    const replace = vi.fn()
+    vi.stubGlobal('window', Object.create(window, { location: { value: { replace } } }))
+    try {
+      await router.push('/login?redirect=%2Fkb%2F')
+      expect(replace).toHaveBeenCalledExactlyOnceWith('/kb/')
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('企微内只有知识库登录目标触发网页授权，保留片段且只发起一次', async () => {
+    const replace = vi.fn()
+    const storage = window.sessionStorage
+    vi.stubGlobal('navigator', { userAgent: 'MicroMessenger/8.0 wxwork/4.1.0' })
+    vi.stubGlobal('window', Object.create(window, { location: { value: { replace } } }))
+    try {
+      await router.push('/login?redirect=%2Fkb%2F%23%2Falbum')
+      expect(replace).toHaveBeenCalledExactlyOnceWith('/api/auth/wecom/start/?next=%2Fkb%2F%23%2Falbum')
+      await router.push('/login?redirect=%2Fkb%2F')
+      expect(replace).toHaveBeenCalledOnce()
+      expect(router.currentRoute.value.name).toBe('login')
+    } finally { vi.unstubAllGlobals(); storage.clear() }
+  })
+})
+
 describe('身份确认失败时的导航', () => {
   it('已登录采购可打开采购新建，但直达 BOM 页面被拒绝', async () => {
     const auth = useAuthStore()

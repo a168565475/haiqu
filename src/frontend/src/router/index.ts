@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
+import { resolveSafeRedirect } from './loginRedirect'
 import { startWeComLoginIfNeeded, wecomRouteRedirect } from './wecomGuard'
 import { canOpenPage, hasWorkshopOnlyPlanAccess } from './pageAccess'
 
@@ -2475,7 +2476,10 @@ router.beforeEach(async (to, from) => {
     return { name: 'login', params: {}, query: {}, hash: '', replace: true }
   }
 
-  if (startWeComLoginIfNeeded(to.name, to.meta.requiresAuth === true, authStore.isAuthenticated, to.fullPath)) {
+  const loginTarget = to.name === 'login' ? resolveSafeRedirect(to.query.redirect) : ''
+  const knowledgeLogin = loginTarget.startsWith('/kb/')
+  const nextPath = knowledgeLogin && !authStore.accountSwitch?.can_return ? loginTarget : to.fullPath
+  if (startWeComLoginIfNeeded(to.name, to.meta.requiresAuth === true, authStore.isAuthenticated, nextPath)) {
     if (to.name === 'warehouse-webview' || to.name === 'role-workbench-webview') document.getElementById('warehouse-start')?.dispatchEvent(new Event('warehouse-login'))
     return false
   }
@@ -2484,6 +2488,10 @@ router.beforeEach(async (to, from) => {
   if (wecomRedirect) return wecomRedirect
 
   if (to.name === 'login' && authStore.isAuthenticated && authStore.authenticationVerified) {
+    if (knowledgeLogin) {
+      window.location.replace(loginTarget)
+      return false
+    }
     return { name: 'home' }
   }
 

@@ -19,6 +19,11 @@ describe('权限编辑器跟随侧栏菜单', () => {
     expect(permissionMenu(entry('procurement', 'supplierpurchasesheet'))).toBe('procurement-management')
     expect(permissionMenu(entry('finance', 'supplierledger'))).toBe('finance-management')
   })
+  it('知识库看板的三个权限共用一行', () => {
+    const catalog = ['view_knowledge', 'view_secret_knowledge', 'manage_knowledge']
+      .map(code => entry('knowledge_base', 'knowledge', `knowledge_base.${code}`))
+    expect(groupAccessCatalog(catalog)).toMatchObject([{ moduleName: '看板', entries: catalog }])
+  })
   it('生产订单和 BOM 合并到生产，排产、委外与报工归车间', () => {
     for (const module of ['production_tasks', 'boms']) expect(permissionMenu(entry(module, 'item'))).toBe('production-management')
     for (const module of ['production_scheduling', 'material_issues', 'outsourcing', 'workshop_config', 'workshop_reporting']) {

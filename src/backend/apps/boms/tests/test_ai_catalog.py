@@ -180,3 +180,122 @@ class AiCatalogTests(DraftFixtures, APITestCase):
                        {"parent_id": str(uuid4())}, {"field_key": "unit"}, {"field_key": "thickness"}):
             self.tool("create_material_entry", {**args, **change}, error=400)
         self.assertFalse(AiCatalogOrigin.objects.exists())
+
+    _history_line = mcp.BomMcpTests._history_line
+
+    def tube_source(self, *values, history=True, **extra):
+        from .test_tube_dimensions import tube_cells
+        from openpyxl import Workbook
+
+        self.item = directory("TUBE", "TUBE", "支撑管", {
+            "shape": "圆管", "section_size": "16", "thickness": "0.70", "material": "铁-硬管",
+        }, "根")
+        if history:
+            mcp.BomMcpTests.enable_auto(self)
+        cells = tube_cells(*values)
+        book = Workbook()
+        book.active.title = "用料"
+        for ref, value in cells.items():
+            book.active[ref] = value
+        stream = BytesIO()
+        book.save(stream)
+        result = self.tool("read_workbook", {"filename": "管材.xlsx",
+                           "content_base64": base64.b64encode(stream.getvalue()).decode()})
+        row = {"sheet": "用料", "cell": "D8", "source_text": "支撑管", "unit": "根",
+               "category": "管材类", "name": "支撑管", "supply": "自购", "pending_new": True,
+               "purchase_cell": chr(65 + 13 + len(values)) + "8", "quantity": {"per_unit": 2, "purchase_total": 10},
+               "pipe": {"cutting_length_mm": 500, "pieces_per_bar": 4, "source_raw_bar_length_m": "2.1"}, **extra}
+        submitted = self.tool("submit_extraction", {"workbook_id": result["workbook_id"], **self.payload(row)})
+        self.assertFalse(AiCatalogOrigin.objects.exists())
+        action, = submitted["tube_updates"]
+        self.assertEqual((action["sheet"], action["cell"]), ("用料", "D8"))
+        return {"extraction_id": submitted["extraction_id"], "sheet": "用料", "cell": "D8", "tube_dimensions": True}
+
+    def test_new_tube_dimensions_linked_in_draft_and_read_back(self):
+        from apps.audit.models import AuditLog
+        from ..models import BomLine
+        self.grant("change")
+        args = self.tube_source("25*1.8")
+        linked = self.tool("create_material_entry", args)
+        self.assertEqual(linked["decision"], "created", linked)
+        self.assertTrue(linked["linked"])
+        self.assertEqual(linked["catalog_id"], self.item["material_catalog_id"])
+        self.assertEqual(set(AiCatalogOrigin.objects.values_list("field_key", "value", "cell")), {
+            ("thickness", "1.8", "E8"), ("section_size", "25", "E8")})
+        self.assertEqual(AuditLog.objects.filter(object_type="MATERIAL_CATALOG",
+                         object_id=linked["catalog_id"], actor_employee=self.employee).count(), 2)
+        self.assertEqual(self.tool("create_material_entry", args)["decision"], "existing")
+        self.assertEqual(AiCatalogOrigin.objects.count(), 2)
+        plan = self.tool("build_import_plan", {"extraction_id": linked["extraction_id"]})
+        checks = self.tool("check_import_plan", {"plan_id": plan["plan_id"]})
+        self.assertFalse(checks["draft_blockers"], checks)
+        ticket = {"checked_id": checks["checked_id"], "idempotency_key": "demo-tube"}
+        saved = self.tool("save_bom_draft", ticket)
+        line = BomLine.objects.get(section__bom_id=saved["drafts"][0]["id"])
+        self.assertEqual((str(line.material_catalog_id), line.raw_values["tube_diameter"],
+                          line.raw_values["tube_thickness"], line.suggested_bar_count),
+                         (linked["catalog_id"], "25", "1.8", 10))
+        self.assertTrue(self.tool("readback_diff", {"idempotency_key": "demo-tube"})["readback_diff"]["matched"])
+
+    def test_square_keeps_existing_equivalent_wall_and_creates_only_under_its_shape(self):
+        self.grant("change")
+        result = self.tool("create_material_entry", self.tube_source("Φ", "25", "25", "0.7"))
+        self.assertEqual(result["decision"], "created", result)
+        self.assertEqual(result["attributes"]["thickness"], "0.70")
+        self.assertEqual(set(AiCatalogOrigin.objects.values_list("field_key", "value", "parent_value")), {
+            ("shape", "方管", ""), ("section_size", "25*25", "方管")})
+        proof = AiCatalogOrigin.objects.get(field_key="section_size")
+        self.assertIn("F8 25", proof.source_text)
+        self.assertIn("G8 25", proof.source_text)
+
+    def test_tube_failed_selection_rolls_back_new_values(self):
+        self.grant("change")
+        args = self.tube_source("25*25*0.7", history=False)
+        result = self.tool("create_material_entry", args)
+        self.assertEqual(result["decision"], "review", result)
+        self.assertFalse(AiCatalogOrigin.objects.exists())
+        self.assertEqual(MaterialCatalog.objects.get(name="支撑管").attribute_values.count(), 4)
+
+    def test_tube_policy_and_conflicting_names_cannot_be_bypassed(self):
+        from ..models import BomImportPolicy
+        args = self.tube_source("25*1.8")
+        self.tool("create_material_entry", args, error=403)
+        self.grant("change")
+        BomImportPolicy.objects.update(ai_create_enabled=False)
+        self.assertEqual(self.tool("create_material_entry", args)["decision"], "review")
+        BomImportPolicy.objects.update(ai_create_enabled=True)
+        self.tool("create_material_entry", {**args, "value": "9"}, error=400)
+        MaterialCatalog.objects.create(name="前支撑管", template_key="TUBE", category_key="TUBE")
+        self.assertEqual(self.tool("create_material_entry", args)["decision"], "review")
+        self.assertFalse(AiCatalogOrigin.objects.exists())
+
+    def test_existing_client_independent_wall_cell_reuses_section_and_links(self):
+        self.grant("change")
+        args = self.tube_source("Φ", "16", "1.8")
+        args.pop("tube_dimensions")
+        args.update(catalog_id=self.item["material_catalog_id"], field_key="thickness", value_cell="G8", value="1.8")
+        result = self.tool("create_material_entry", args)
+        self.assertTrue(result.get("linked"), result)
+        self.assertEqual(result["attributes"]["section_size"], "16")
+        self.assertEqual(result["attributes"]["thickness"], "1.8")
+        self.assertEqual(AiCatalogOrigin.objects.get().cell, "G8")
+
+    def test_composite_cannot_be_saved_under_section_and_cannot_supply_arbitrary_number(self):
+        self.grant("change")
+        args = self.tube_source("25*25*0.7")
+        args.pop("tube_dimensions")
+        catalog = MaterialCatalog.objects.get(pk=self.item["material_catalog_id"])
+        args.update(catalog_id=str(catalog.pk), field_key="section_size", value_cell="E8", value="25*25*0.7",
+                    parent_id=str(catalog.attribute_values.get(field_key="shape").pk))
+        refusal = self.tool("create_material_entry", args, error=400)
+        self.assertIn("明确的属性原文", refusal["error"][0])
+        args.pop("parent_id")
+        args.update(field_key="thickness", value="1.8")
+        self.tool("create_material_entry", args, error=400)
+        self.assertFalse(AiCatalogOrigin.objects.exists())
+
+    def test_unverified_or_contradictory_tube_data_is_left_for_review(self):
+        self.grant("change")
+        args = self.tube_source("25*1.8", material="铝")
+        self.assertEqual(self.tool("create_material_entry", args)["decision"], "review")
+        self.assertFalse(AiCatalogOrigin.objects.exists())

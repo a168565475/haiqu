@@ -22,7 +22,9 @@ from .identity import lock_valid_token, require_access
 from .material_aliases import confirmed_history, name_key
 from .plans import PlanRequest, validate
 from .specifications import parse_specification, same_attribute_value, unit_key
-from .state import retrieve
+from .state import retrieve, store
+from .confirmed_choices import apply_selection, selection_for
+from .queries import search_catalog
 
 
 def specs(obj, ID, TEXT):
@@ -34,10 +36,13 @@ def specs(obj, ID, TEXT):
     option = obj({**source, "catalog_id": pk, "field_key": {**TEXT, "maxLength": 40},
                   "value": {**TEXT, "maxLength": 300}, "value_cell": address, "parent_id": pk},
                  *source, "catalog_id", "field_key", "value")
+    tube = obj({**source, "tube_dimensions": {"const": True, "type": "boolean"}}, *source, "tube_dimensions")
     # MCP 工具发现要求根节点是 object。
-    schema = obj({**catalog["properties"], **option["properties"]}, *source)
-    schema["oneOf"] = [catalog, option]
+    schema = obj({**catalog["properties"], **option["properties"], **tube["properties"]}, *source)
+    schema["oneOf"] = [catalog, option, tube]
     return ((create_material_entry, "先 search_catalog 查全目录。仅限 submit_extraction 中待核物料的品名格 cell。"
+             "对 tube_updates 按原格传 tube_dimensions=true，不传属性或档案 ID。ERP 补齐明确的管材尺寸，"
+             "自动选档通过才写入，后续使用返回的新 extraction_id。"
              "建品名只传 template_key；补同名档案选项传 catalog_id、field_key、原格 value 和规格格址 value_cell，"
              "section_size 另传 shape 的 parent_id。review 转人工，禁止换写法规避。created 只代表 AI 新建，"
              "重新搜索且仅 decision=auto 才能选档。", schema),)
@@ -233,6 +238,19 @@ def _create_option(request, args, entry, src, origin):
     if (not any(f["key"] == field and f["kind"] != "unit" for f in fields)
             or category == "PACKAGING" and field in RETIRED_PACKAGING_FIELDS):
         raise ValidationError("该模板不支持此属性。")
+    if category == "TUBE" and field in ("section_size", "thickness"):
+        # 兼容旧包传来的独立属性格。组合格只能让服务端自行拆分，不能接收截出的数字。
+        tube = src.get("tube_dimensions")
+        if not tube or not same_attribute_value(value, tube[field], category, field):
+            return _review("请按原格核对截面和壁厚，不能将组合尺寸当成单个选项。")
+        if field == "section_size":
+            if ref not in tube["section_cells"] or not catalog.attribute_values.filter(
+                pk=data["parent_id"], field_key="shape", scope="BASE", value=tube["shape"], archived_at=None,
+            ).exists():
+                return _review("请核对截面原格和所属的管材形状。")
+        elif ref != tube["thickness_cell"] or data["parent_id"]:
+            return _review("请核对壁厚原格。")
+        return _link_tube(request, entry, src, origin, str(catalog.pk))
     parsed = parse_specification(value)
     if parsed and (
         field in {"color", "material", "shape", "surface_finish", "finish"}
@@ -255,21 +273,24 @@ def _create_option(request, args, entry, src, origin):
     existing = _option_match(catalog, field, value, data["parent_id"])
     if existing:
         return existing
+    return _created([_write_option(request, catalog, data, origin, ref, raw, parent)])
+
+
+def _write_option(request, catalog, data, origin, ref, raw, parent):
     # 在同一行锁内检索、校验模板、写入并更新主档 ETag，沿用原料管理审计服务。
     context = PlanRequest(request, data, etag_for_instance(catalog))
     add_value(catalog_id=catalog.pk, data=data, request=context)
     option = catalog.attribute_values.get(**data, archived_at=None, product_color_id=None, color_card="", color_code="")
-    record = AiCatalogOrigin.objects.create(
+    return AiCatalogOrigin.objects.create(
         **{**origin, "name": catalog.name, "cell": ref, "source_text": raw},
-        catalog_id=catalog.pk, option_id=option.pk, kind="OPTION", field_key=field,
-        value=value, parent_value=parent.value if parent else "",
+        catalog_id=catalog.pk, option_id=option.pk, kind="OPTION", field_key=data["field_key"],
+        value=data["value"], parent_value=parent.value if parent else "",
     )
-    return _created([record])
 
 
 @transaction.atomic
 def create_material_entry(request, args):
-    option = "catalog_id" in args
+    option = "catalog_id" in args or args.get("tube_dimensions", False)
     permission = "change_materialcatalog" if option else "add_materialcatalog"
     policy = lock_valid_token(request)
     if not policy.ai_create_enabled:
@@ -287,8 +308,85 @@ def create_material_entry(request, args):
         if not option:
             return {"decision": "existing", "reason": "已有同名品名，不重复新建。",
                     "catalog_id": candidates[0]["id"], "origins": []}
+        if args.get("tube_dimensions"):
+            return _link_tube(request, entry, src, origin, candidates[0]["id"])
         if candidates[0]["id"] == args["catalog_id"].lower():
             return _create_option(request, args, entry, src, origin)
     if option:
         return _review("选项只能加在原表对应的唯一同名档案下，请核对。", candidates)
     return _create_name(request, args, src, origin)
+
+
+@transaction.atomic
+def _link_tube(request, entry, src, origin, catalog_id):
+    # 关联失败时连同本次已补的属性、来源与审计一起回滚。
+    result = _complete_tube(request, entry, src, origin, catalog_id)
+    if result["decision"] == "review":
+        transaction.set_rollback(True)
+    return result
+
+
+def _complete_tube(request, entry, src, origin, catalog_id):
+    """仅处理后端从有效管材行还原的毫米规格。与保存时使用同一条自动选档规则。"""
+    tube = src.get("tube_dimensions")
+    if not tube or origin["category_key"] != "TUBE" or not entry.get("workbook_id"):
+        return _review("没有可核实的管材规格原格，请核对形状、截面和壁厚。")
+    book = retrieve(request.employee, "workbook", entry["workbook_id"])
+    if book["sha256"] != entry["sha256"]:
+        raise ValidationError("用料表已变更，请重新提交。")
+    rows = entry["body"]["extraction"]["rows"]
+    validated = validate(entry["body"])["extraction"]["rows"]
+    indices = [i for i, other in enumerate(entry["catalog_sources"]) if other == src]
+    for i in indices:
+        row = validated[i]
+        pipe = row.get("pipe")
+        if (not pipe or not row["pending_new"] or row["role"] != "MATERIAL"
+                or pipe.get("hardness") not in (None, "", tube["hardness"])
+                or row.get("material") not in (None, "", tube["material"], tube["raw_material"], tube["material"].split("-")[0])):
+            return _review("管材的原格与提交内容不一致，请核对材质、硬度和部位。")
+    catalog = MaterialCatalog.objects.select_for_update().get(pk=catalog_id)
+    if (catalog.archived_at or catalog.template_key != "TUBE" or name_key(catalog.name) != name_key(src["name"])):
+        return _review("管材档案已变化，请重新查档。")
+    shape = None
+    created = []
+    for field in ("shape", "section_size", "thickness"):
+        parent = shape if field == "section_size" else None
+        parent_id = parent.pk if parent else None
+        value = tube[field]
+        found = _option_match(catalog, field, value, parent_id)
+        if found:
+            if found["decision"] == "review":
+                return found
+            option_id = found["option_id"]
+        else:
+            cells = [tube["thickness_cell"]] if field == "thickness" else tube["section_cells"]
+            raw = "  ".join(f'{cell} {tube["cells"][cell]}' for cell in cells)
+            serializer = AttributeValueCreateSerializer(data={
+                "scope": "BASE", "field_key": field, "value": value, "parent_id": str(parent_id) if parent else None,
+            })
+            serializer.is_valid(raise_exception=True)
+            record = _write_option(request, catalog, serializer.validated_data, origin, cells[0], raw, parent)
+            created.append(record)
+            option_id = record.option_id
+            catalog.refresh_from_db()
+        if field == "shape":
+            shape = catalog.attribute_values.get(pk=option_id, field_key="shape", archived_at=None)
+    result = search_catalog(request, {"text": src["name"], "specification": src["specification"],
+                                      "category": src["category"], "unit": src["unit"]})
+    if result["decision"] != "auto" or result["auto_selected_id"] != catalog_id:
+        return _review("未新增或关联。" + result["reason"])
+    candidate = next(item for item in result["items"] if item["id"] == catalog_id)
+    for i in indices:
+        selection = selection_for(validated[i], src, candidate)
+        if not selection or not all(same_attribute_value(
+            selection["attributes"].get(k, ""), tube[k], "TUBE", k
+        ) for k in ("shape", "section_size", "thickness", "material")):
+            return _review("请核对管材原格与目录的材质、形状、截面、壁厚和单位。")
+        apply_selection(rows[i], candidate, selection)
+        rows[i]["pipe"]["hardness"] = tube["hardness"]
+        rows[i]["specification"] = selection["attributes"]["section_size"]
+    validate(entry["body"])
+    saved = _created(created) if created else {"decision": "existing", "origins": [], "catalog_id": catalog_id}
+    return {**saved, "reason": "已按原格核实并关联，后续请使用本次返回的提取编号。尚未保存草稿。",
+            "linked": True, "extraction_id": store(request.employee, "extraction", entry),
+            "sheet": src["sheet"], "cell": src["cell"], "attributes": selection["attributes"]}

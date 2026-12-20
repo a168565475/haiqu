@@ -15,6 +15,26 @@ class ImportBasisDraftTests(DraftFixtures, APITestCase):
         self.assertFalse(Bom.objects.exists())
         self.assertFalse(BomImportDraftReceipt.objects.exists())
 
+    def test_reversed_extraction_still_assigns_extra_to_last_task_variant_using_tube(self):
+        first = self.products[0]
+        second = self.new_product(2, 10)
+        self.products = [second, first]
+        tube = {
+            "sheet": "用料", "cell": "D10", "purchase_cell": "Q10", "source_text": "圆管",
+            "unit": "根", "category": "管材类", "supply": "自购", "scope": "ALL",
+            "quantity": {"per_unit": 2, "purchase_total": "11"},
+            "pipe": {"cutting_length_mm": 500, "pieces_per_bar": 4, "source_raw_bar_length_m": "2.1",
+                     "bar_choice": "ERP"},
+            **directory("TUBE", "TUBE", "圆管", {"shape": "圆管", "section_size": "20",
+                                                 "thickness": "1", "material": "钢"}, "根"),
+        }
+        saved = self.save(self.build(tube)).data["data"]
+        self.assertTrue(saved["readback_diff"]["matched"])
+        rows = BomLine.objects.order_by("section__bom__product_line__line_number")
+        self.assertEqual(list(rows.values_list("suggested_bar_count", flat=True)), [5, 10])
+        self.assertEqual(self.preview["plan"]["purchases"][0]["bar_comparison"]["allowance_product_id"],
+                         second["id"])
+
     def test_pipe_choice_changes_final_quantity_without_adding_both_allowances(self):
         tube = {
             "sheet": "用料", "cell": "D10", "purchase_cell": "Q10", "source_text": "圆管电镀",

@@ -89,7 +89,14 @@ def prepare_pipe(row, order, purchase):
     if count is not None and bars and row.get("purchase_cell"):
         if not bases:
             raise ValueError("请补齐切割参数和单耗，核对原表与 ERP 两种支数。")
-        purchase["bar_comparison"] = {"source_bars": bars, "choice": pipe.get("bar_choice")}
+        # 仅作差异说明：同一采购格、同一切法，若各款拼切只需取整一次。
+        # 不改变逐款需用整支的基础量，也不把不同切长的行假定为可拼切。
+        pooled = int((sum(order.values()) * per / cuts).to_integral_value(rounding=ROUND_CEILING))
+        purchase["bar_comparison"] = {
+            "source_bars": bars, "choice": pipe.get("bar_choice"),
+            "pooled_base_bars": pooled, "split_rounding_bars": base - pooled,
+            "source_extra_bars": bars - pooled,
+        }
     return key
 
 
@@ -111,6 +118,8 @@ def compare_bars(members, rank):
     target = pipe_purchase_allowance_roots(total, rule)
     credited = sum(p["credited_bars"] for p, _ in members
                    if p is not receiver and p.get("bar_comparison", {}).get("choice") != "ERP")
+    source_total = (sum(p["bar_comparison"]["source_bars"] for p in candidates)
+                    if len(candidates) == len(members) else None)
     for p in candidates:
         c = p["bar_comparison"]
         extra = max(0, target - credited) if p is receiver else 0
@@ -119,6 +128,10 @@ def compare_bars(members, rank):
         c.update(erp_bars=erp, erp_meters=pipe_meters_text(erp * length),
                  source_meters=pipe_meters_text(c["source_bars"] * length),
                  group_base_bars=total, group_allowance_bars=target, rule=rule,
+                 group_source_bars=source_total, group_target_bars=total + target,
+                 erp_extra_bars=extra, allowance_delta_bars=extra - c["source_extra_bars"],
+                 delta_bars=erp - c["source_bars"], last_use_line=rank[last],
+                 receives_allowance=p is receiver,
                  allowance_product_id=last, credited_elsewhere=credited if p is receiver else 0,
                  requires_choice=erp != c["source_bars"] and not c["choice"])
         if c["choice"] == "ERP":
@@ -127,11 +140,22 @@ def compare_bars(members, rank):
 
 def bar_choice_question(p):
     c = p["bar_comparison"]
+    rule = {"PLUS_5": "不超过 500 支加 5 支", "PLUS_8": "501～1000 支加 8 支",
+            "PERCENT_1": "超过 1000 支加 1%，四舍五入"}[c["rule"]]
+    allocation = (f"按其他行当前取值已计 {c['credited_elsewhere']} 支，本行补 {c['erp_extra_bars']} 支。"
+                  if c["receives_allowance"] else "本行不另加余量。")
+    direction = "多" if c["delta_bars"] > 0 else "少"
+    split = (f"同一切法合算基础 {c['pooled_base_bars']} 支，逐款取整多 {c['split_rounding_bars']} 支。"
+             if c["split_rounding_bars"] else "")
     return {"code": "PIPE_BAR_CHOICE", "sheet": p["sheet"], "cell": p["cell"],
             "source_index": p["source_indices"][0], "bar_comparison": c,
             "message": (f"{p['name']} 基础 {p['base_bars']} 支。原表 {p['source_bar_count']} 支，"
                         f"整支采购 {c['source_bars']} 支（{c['source_meters']} 米），"
                         f"ERP 建议 {c['erp_bars']} 支（{c['erp_meters']} 米）。"
+                        f"{split}原表整支数比合算基础多 {c['source_extra_bars']} 支。"
+                        f"本行余量差 {c['allowance_delta_bars']:+d} 支，ERP 比原表{direction} {abs(c['delta_bars'])} 支。"
+                        f"同管合计基础 {c['group_base_bars']} 支，{rule}，应加 {c['group_allowance_bars']} 支，"
+                        f"最后用管的是任务第 {c['last_use_line']} 款。{allocation}"
                         "请选原表或 ERP，只采用一种余量。")}
 
 
@@ -150,10 +174,12 @@ def set_meters(purchase):
         purchase["per_unit_formula"] = f"{original_per_unit} 支 × {length} 米/支 = {purchase['purchase_per_unit']} 米"
 
 
-def finish_pipes(entries, products, unresolved):
+def finish_pipes(entries, rank, unresolved):
     grouped = defaultdict(list)
-    rank = {key: i for i, key in enumerate(products)}
     for row, purchase, ask in entries:
+        # 同一格采购覆盖多款时，分配支数也必须让实际末款收余量。
+        scope = purchase["product_quantities"]
+        purchase["product_quantities"] = {key: scope[key] for key in sorted(scope, key=rank.get)}
         try:
             identity = prepare_pipe(row, purchase["product_quantities"], purchase)
             if purchase["bar_count"] == 0:

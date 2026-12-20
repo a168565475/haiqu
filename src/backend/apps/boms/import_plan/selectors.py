@@ -26,7 +26,7 @@ def task_context(request, task_id, extraction, *, lock=False):
     if task.task_number != extraction["task"]:
         raise ValidationError({"task": "单号和所选任务不一致。"})
     lines = task.products.select_related("product_catalog").order_by("pk").only(
-        "id", "production_task_id", "material_snapshot", "quantity", "product_catalog_id", "updated_at",
+        "id", "production_task_id", "line_number", "material_snapshot", "quantity", "product_catalog_id", "updated_at",
         "product_catalog__materials", "product_catalog__archived_at", "product_catalog__updated_at",
     )
     if lock:

@@ -195,6 +195,10 @@ def _build(data, originals, catalogs, live_products, catalog_units):
             ask("PURCHASE_MISSING", "原表采购量为空，请确认采购数量。")
             continue
         purchases.append(purchase)
-    finish_pipes(pipes, products, unresolved)
+    # 工作簿页序、AI 提交顺序都可能与任务款色序号不同。预览和入库使用同一顺序。
+    order = ({key: live_products[key].line_number for key in products}
+             if pipes and live_products and products.keys() <= live_products.keys()
+             else {key: i for i, key in enumerate(products, 1)})
+    finish_pipes(pipes, order, unresolved)
     return {"task": data["task"], "products": list(products.values()), "sources": deepcopy(originals),
             "lines": lines, "purchases": [p for p in purchases if not p.get("blocked")], "questions": questions}

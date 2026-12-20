@@ -36,7 +36,8 @@ class PairedPackageTests(unittest.TestCase):
             guide = package.read(PREFIX + "SKILL.md").decode()
         self.assertTrue(guide.startswith("---\nname: hitree-bom-pilot\n"))
         for step in ("buddy.py check", "buddy.py tools", "buddy.py upload", "buddy.py call", "首次自动配对",
-                     "首单不新建品名或属性选项", "严禁确认 BOM 或发起采购", "等负责人核对", "首单跳过本段",
+                     "生产任务单和用料表一起发来", "不要求员工再手输", "首单不新建品名", "其他新属性和新写法只列出建议", "管材专用步骤（首单也适用）",
+                     "tube_dimensions=true", "tube_updates", "linked=true", "delta_bars", "严禁确认 BOM 或发起采购", "等负责人核对", "首单跳过本段",
                      "未做病毒扫描", "read_workbook", "get_task_context", "search_catalog", "submit_extraction",
                      "list_catalog_batch", "apply_catalog_batch", "build_import_plan", "check_import_plan",
                      "color_reply", "save_bom_draft", "readback_diff", "退出码为 0 且回读相符"):

@@ -99,9 +99,11 @@ def definitions():
                          "只有 decision=auto 才可采用 auto_selected_id，仍需核实原格和属性。不可按排名自动选档。"
                          "has_duplicates 时标有重复档案。待核按分区展示前三候选，等经办人回复。alias_hints 只供再次搜索。", search),
         (submit_extraction, "提交结构化原表，校验每行原文和格址。只收当前员工的工作簿和任务。"
+                            "返回 tube_updates 时，用 create_material_entry 按格补齐明确的管材尺寸并关联，"
+                            "使用最新 extraction_id。review 时交经办人。"
                             "裁片原量填 quantity.per_unit 并标 cut_cell。每成品用 PER_PRODUCT，每部位用 PER_PART，"
                             "不明确填 UNKNOWN 等待经办人答复，勿预乘部位数。", submit),
-        (build_import_plan, "计算逐款制造明细和整批采购，不建单。按所有 next_offset 取完每款明细和共用料整单采购，在对话中逐款展示，再请经办人确认分款。并列展示 bar_comparison 的两种支数、米数。差异须由经办人选择 pipe.bar_choice 后重新提交。", plans),
+        (build_import_plan, "计算逐款制造明细和整批采购，不建单。按所有 next_offset 取完每款明细和共用料整单采购，在对话中逐款展示，再请经办人确认分款。并列展示 bar_comparison 的两种支数、米数。说明同管合计、原表已含余量、末款补差和增减。差异须由经办人选择 pipe.bar_choice 后重新提交。", plans),
         (check_import_plan, "检查指定计划。按 next_offset 取完逐项结论，引用全计划的 report。draft_blockers 非空时不可保存。", checks),
         (save_bom_draft, "仅在经办人同意保存后提交检查编号和唯一键。多款每票另须原样传本版经办人 color_reply，禁止自行生成。服务端按原格复核自动选档，其他行须 pending_new=true 且无 ID 和选择属性，由员工在 ERP 手选。重试沿用原键，创建待确认版本后必须再调 readback_diff。", save),
         (readback_diff, "凭本人保存时的唯一键重新查库。引用 report，另列回读差异。", obj({"idempotency_key": KEY}, "idempotency_key")),

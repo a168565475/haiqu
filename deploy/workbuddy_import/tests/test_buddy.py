@@ -139,6 +139,15 @@ class BuddyTests(unittest.TestCase):
         self.assertEqual(json.loads(call.request.call_args.args[2])["params"],
                          {"name": "search_catalog", "arguments": args})
 
+    def test_existing_client_forwards_server_tube_arguments_and_new_handle(self):
+        args = {"extraction_id": "2" * 32, "sheet": "用料", "cell": "D8", "tube_dimensions": True}
+        result = {"linked": True, "extraction_id": "3" * 32, "attributes": {"thickness": "1.8"}}
+        _, _, call = self.replies(PAIR, PING, {**PING, "result": {"structuredContent": result, "isError": False}})
+        code, out, err = self.cli("call", "create_material_entry", data=json.dumps(args).encode())
+        self.assertEqual((code, json.loads(out), err), (0, result, ""))
+        self.assertEqual(json.loads(call.request.call_args.args[2])["params"],
+                         {"name": "create_material_entry", "arguments": args})
+
     def test_upload_uses_only_paired_token_and_preserves_scan_status(self):
         path = self.home / "模拟.xlsx"
         path.write_bytes(b"demo")

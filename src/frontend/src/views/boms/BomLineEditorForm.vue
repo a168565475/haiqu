@@ -117,8 +117,17 @@ watch([() => props.editingLineDraft, currentPipeKey, () => props.bom?.previous_p
   line.purchase_allowance_rule = ''
   line.purchase_allowance_custom_bar_count = undefined
 }, { immediate: true })
-const selectedPurchaseAllowance = computed(() => props.editingLineDraft?.purchase_allowance_mode === 'MANUAL'
-  ? props.editingLineDraft.purchase_allowance_rule : props.editingLineDraft?.purchase_allowance_mode === 'AUTO' ? 'AUTO' : '')
+const selectedPurchaseAllowance = computed(() => {
+  const line = props.editingLineDraft
+  if (line?.purchase_allowance_mode !== 'MANUAL') return line?.purchase_allowance_mode === 'AUTO' ? 'AUTO' : ''
+  if (line.purchase_allowance_rule === 'CUSTOM' && String(line.purchase_allowance_custom_bar_count).startsWith('-')) return 'DEDUCT'
+  return line.purchase_allowance_rule
+})
+const customAllowanceInput = computed(() => {
+  const value = props.editingLineDraft?.purchase_allowance_custom_bar_count
+  // 单独的负号只标记已选减余量，输入框留空，允许直接键入 -5。
+  return value === '-' ? '' : value ?? ''
+})
 const automaticPurchaseAllowanceLabel = computed(() => {
   const order = props.bom?.pipe_allowance_order
   if (order && order.product_count > 1) {
@@ -131,14 +140,20 @@ const automaticPurchaseAllowanceLabel = computed(() => {
   const rule = defaultPurchaseAllowanceRule(BigInt(baseCount))
   return `自动（${purchaseAllowanceOptions.find(option => option.value === rule)?.label}）`
 })
-function selectPurchaseAllowance(value: PurchaseAllowanceRule | 'AUTO') {
-  if (!props.editingLineDraft) return
-  props.editingLineDraft.purchase_allowance_user_selected = true
-  props.editingLineDraft.purchase_allowance_mode = value === 'AUTO' ? 'AUTO' : 'MANUAL'
-  props.editingLineDraft.purchase_allowance_rule = value === 'AUTO' ? '' : value
-  props.editingLineDraft.purchase_allowance_custom_bar_count = value === 'CUSTOM'
-    ? props.editingLineDraft.purchase_allowance_custom_bar_count ?? ''
-    : undefined
+function selectPurchaseAllowance(value: PurchaseAllowanceRule | 'AUTO' | 'DEDUCT') {
+  const line = props.editingLineDraft
+  if (!line) return
+  line.purchase_allowance_user_selected = true
+  line.purchase_allowance_mode = value === 'AUTO' ? 'AUTO' : 'MANUAL'
+  line.purchase_allowance_rule = value === 'DEDUCT' ? 'CUSTOM' : value === 'AUTO' ? '' : value
+  line.purchase_allowance_custom_bar_count = value === 'DEDUCT' ? '-' : value === 'CUSTOM' ? '' : undefined
+}
+function updateCustomAllowance(value: string) {
+  const line = props.editingLineDraft
+  if (!line) return
+  const text = value.trim().replace(/^[-−－—–]\s*/, '-')
+  line.purchase_allowance_custom_bar_count = selectedPurchaseAllowance.value === 'DEDUCT' && !text.startsWith('-')
+    ? `-${text}` : text
 }
 const coatingOptions = computed(() => props.catalogMode ? (catalogSprayOptions.value?.values || []).filter(value => value.field_key === 'color').map(value => ({ id: value.id, color_name: value.value })) : props.tubeCoatingColors)
 const catalogCoatingEnabled = computed(() => !!currentCatalog.value?.spray_enabled && !!catalogSprayOptions.value && currentCatalog.value.id === props.editingLineDraft?.material_catalog_id)
@@ -221,11 +236,13 @@ const {
               <ElSelect :model-value="selectedPurchaseAllowance" :placeholder="editingLineDraft.purchase_allowance_mode ? '填写切割参数后自动选择' : '沿用已保存规则'" aria-label="采购余量" @change="selectPurchaseAllowance">
                 <ElOption value="AUTO" :label="automaticPurchaseAllowanceLabel" />
                 <ElOption v-for="option in purchaseAllowanceOptions" :key="option.value" :value="option.value" :label="option.label" />
+                <ElOption value="DEDUCT" label="减余量" />
               </ElSelect>
             </label>
-            <label v-if="selectedPurchaseAllowance === 'CUSTOM'" class="drawer-field">
+            <label v-if="selectedPurchaseAllowance === 'CUSTOM' || selectedPurchaseAllowance === 'DEDUCT'" class="drawer-field">
               <span>自定义余量（根）</span>
-              <ElInput :model-value="editingLineDraft.purchase_allowance_custom_bar_count ?? ''" inputmode="numeric" placeholder="0 或正整数" aria-label="自定义余量（根）" @update:model-value="editingLineDraft.purchase_allowance_custom_bar_count = $event" />
+              <ElInput :model-value="customAllowanceInput" inputmode="numeric" aria-label="自定义余量（根）"
+                :placeholder="selectedPurchaseAllowance === 'DEDUCT' ? '填 5 即减 5 根' : '例如 5 或 -5'" @update:model-value="updateCustomAllowance" />
             </label>
             <div class="pipe-quantity-row">
               <label class="drawer-field"><span>切割长度（mm）</span><ElInput v-model="editingLineDraft.length_value" inputmode="numeric" placeholder="正整数毫米" aria-label="切割长度（mm）" /></label>

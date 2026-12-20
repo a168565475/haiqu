@@ -10,12 +10,12 @@ from apps.material_catalog.saved_selection import validate_saved_material
 from .set_pricing import material_calculation_snapshot
 
 
-def _number(value, label, *, whole=False):
+def _number(value, label, *, whole=False, signed=False):
     try:
         number = Decimal(str(value))
     except InvalidOperation as exc:
         raise ValidationError({"sources": f"{label}缺少有效数字，请核对保存的采购来源。"}) from exc
-    if not number.is_finite() or number < 0 or (whole and number != number.to_integral_value()):
+    if not number.is_finite() or (number < 0 and not signed) or (whole and number != number.to_integral_value()):
         raise ValidationError({"sources": f"{label}数量不正确，请核对保存的采购来源。"})
     return int(number) if whole else number
 
@@ -126,7 +126,8 @@ def merge_purchase_snapshots(snapshots):
             calculation.pop(key, None)
         for key in ("demand_pieces", "allowance_pieces", "base_purchase_bar_count", "purchase_allowance_bar_count"):
             if all(key in row for row in inputs):
-                calculation[key] = sum(_number(row[key], "管材件数", whole=True) for row in inputs)
+                calculation[key] = sum(_number(row[key], "管材件数", whole=True, signed=key == "purchase_allowance_bar_count")
+                                       for row in inputs)
             else:
                 calculation.pop(key, None)
         calculation.update(totals)

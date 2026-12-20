@@ -11,7 +11,7 @@ from .component_parts import apply_component_quantities, is_cut_piece, is_sewn_p
 from .import_quantity_policy import apply_unit_line, per_unit_import, purchase_usage_line, recalculate_usage
 from .material_flow_calculations import (
     CUTTING_QUANTITY_FIELDS, PIPE_PURCHASE_ALLOWANCE_MODES, PIPE_PURCHASE_ALLOWANCE_RULES,
-    MaterialFlowValueError, cutting_quantity_plan, decimal_quantity, packaging_quantity, pipe_plan, positive_integer,
+    MaterialFlowValueError, cutting_quantity_plan, decimal_quantity, packaging_quantity, pipe_plan, pipe_plan_for_line, positive_integer,
 )
 
 PIPE_FIELDS = ("cutting_length_mm", "pieces_per_product", "pieces_per_bar", "raw_bar_length_m",
@@ -399,5 +399,5 @@ def validate_used_components(bom, lines):
                 or line.pieces_per_bar != requirement.pieces_per_bar
                 or Decimal(line.raw_bar_length_m) != requirement.raw_bar_length_m
                 or old_length != line.cutting_length_mm
-                or line.suggested_bar_count * line.pieces_per_bar < used):
+                or pipe_plan_for_line(line, order_quantity=bom.order_quantity)["allowance_pieces"] < used):
             raise ValidationError({"sections": "该部位已经发料，不能修改原料、切割参数或将额度减至已发支数以下。"})

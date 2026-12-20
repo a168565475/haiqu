@@ -38,8 +38,11 @@ function scaledDecimal(value: string, places: number) {
 }
 
 export function customPurchaseAllowanceRoots(value: SourcePipePurchase['purchase_allowance_custom_bar_count']) {
-  const roots = scaledDecimal(String(value ?? ''), 0)
-  return roots !== null && roots < 100000000000000n ? roots : null
+  const text = String(value ?? '').trim()
+  const negative = text.startsWith('-')
+  const roots = scaledDecimal(negative ? text.slice(1) : text, 0)
+  if (roots === null || roots >= 100000000000000n) return null
+  return negative ? -roots : roots
 }
 
 /** 与后端一致的整数换算；预览不使用浮点数舍入。 */
@@ -63,7 +66,7 @@ export function pipePlan(length: string, consumption: string, cuts: string, quan
     } else allowanceRule = basis?.deferred || basis?.pending ? 'NONE' : defaultPurchaseAllowanceRule(allowanceBase)
     if (allowanceRule === 'CUSTOM') {
       const customRoots = customPurchaseAllowanceRoots(source.purchase_allowance_custom_bar_count)
-      if (customRoots === null) return null
+      if (customRoots === null || baseRoots + customRoots < 1n) return null
       allowanceRoots = customRoots
     } else {
       allowanceRoots = allowanceRule === 'PLUS_5' ? 5n : allowanceRule === 'PLUS_8' ? 8n
@@ -91,7 +94,8 @@ export function pipePlan(length: string, consumption: string, cuts: string, quan
     millimeters = supplied
   }
   const total = millimeters * roots
-  if (demand >= 100000000000000n || roots * k >= 100000000000000n || millimeters >= 10000000000000000000n || total >= 100000000000000000000000n) return null
+  const issueRoots = roots < baseRoots ? baseRoots : roots
+  if (demand >= 100000000000000n || issueRoots * k >= 100000000000000n || millimeters >= 10000000000000000000n || total >= 100000000000000000000000n) return null
   const meters = (value: bigint) => `${value / 1000n}.${String(value % 1000n).padStart(3, '0')}`.replace(/0$/, '')
   return { total_consumption: String(demand), branch_count: String(roots), tube_cut_length_m: meters(millimeters),
     suggested_purchase_meters: meters(total),

@@ -67,7 +67,13 @@ def pipe_purchase_allowance_roots(base_bar_count, rule, *, custom_bar_count=None
     if rule == "PLUS_8":
         return 8
     if rule == "CUSTOM":
-        return positive_integer(custom_bar_count, "purchase_allowance_custom_bar_count", allow_zero=True)
+        field = "purchase_allowance_custom_bar_count"
+        if isinstance(custom_bar_count, (str, int)) and str(custom_bar_count).startswith("-"):
+            deduction = positive_integer(str(custom_bar_count)[1:], field, allow_zero=True)
+            if deduction >= roots:
+                raise MaterialFlowValueError(field, f"基础采购 {roots} 根，扣减后须至少保留 1 根。")
+            return -deduction
+        return positive_integer(custom_bar_count, field, allow_zero=True)
     percent = Decimal("0.5") if rule == "PERCENT_0_5" else Decimal("1")
     with localcontext() as context:
         context.prec = 64
@@ -207,7 +213,8 @@ def pipe_plan(*, cutting_length_mm, pieces_per_product, pieces_per_bar, order_qu
             }
         else:
             bars = positive_integer((Decimal(demand) * factor / (cuts * 100)).to_integral_value(rounding=ROUND_CEILING), "suggested_bar_count")
-        allowance = positive_integer(bars * cuts, "allowance_pieces")
+        # 少采购的部分可由已有库存补足，领料额度仍须覆盖生产所需的整根数。
+        allowance = positive_integer(max(base_bars, bars) * cuts, "allowance_pieces")
         total = decimal_quantity(bars * meters, "suggested_purchase_meters", places=3, max_digits=23)
     # 数量规则单独标记；结构版本不变，旧快照不新增键以保留来源版本摘要。
     return {

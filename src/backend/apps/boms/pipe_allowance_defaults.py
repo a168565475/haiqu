@@ -23,9 +23,10 @@ def ordered_task_products(bom):
     ).order_by("first_bom", "pk").values_list("pk", flat=True))
 
 
-def saved_bar_count(value):
+def saved_bar_count(value, *, signed=False):
     text = str(value)
-    return int(text) if text.isascii() and text.isdecimal() and len(text) <= 20 else None
+    digits = text.removeprefix("-") if signed else text
+    return int(text) if digits.isascii() and digits.isdecimal() and len(digits) <= 20 else None
 
 
 def line_counts(line):
@@ -36,6 +37,7 @@ def line_counts(line):
         base = int((demand / line.pieces_per_bar).to_integral_value(rounding=ROUND_CEILING))
     if base is None or line.suggested_bar_count is None:
         return None
+    # 只抵扣已经加过的正余量，不能在其他款自动补回手动减掉的根数。
     return base, max(0, line.suggested_bar_count - base)
 
 

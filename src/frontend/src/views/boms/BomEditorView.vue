@@ -1735,8 +1735,13 @@ function lineFieldError(section: BomSectionInput, line: BomLineInput, lineIndex:
     const message = componentLineError(line, section, sections.value, requireChildren, !preservedLegacyComponent)
     return message ? `${prefix}${message}` : ''
   }
-  if (section.section_type === 'PROFILE' && line.purchase_allowance_rule === 'CUSTOM' && customPurchaseAllowanceRoots(line.purchase_allowance_custom_bar_count) === null) {
-    return `${prefix}的自定义采购余量请填写 0 或正整数（根）。`
+  if (section.section_type === 'PROFILE' && line.purchase_allowance_rule === 'CUSTOM') {
+    const adjustment = customPurchaseAllowanceRoots(line.purchase_allowance_custom_bar_count)
+    if (adjustment === null) return `${prefix}的采购余量请填写整数，例如 5 或 -5（根）。`
+    if (adjustment < 0n) {
+      const base = pipePlan(line.length_value, line.unit_consumption, line.tube_cut_piece_count, String(bom.value?.order_quantity || ''))
+      if (base && BigInt(base.branch_count) + adjustment < 1n) return `${prefix}基础采购 ${base.branch_count} 根，扣减后须至少保留 1 根。`
+    }
   }
   if (section.section_type === 'PROFILE' && !pipePlan(line.length_value, line.unit_consumption, line.tube_cut_piece_count, String(bom.value?.order_quantity || ''), 3, line)) {
     return `${prefix}的切割长度、单耗和每根切割支数必须为正整数；原表余量及长料长度须有效，且计算结果不能超出范围。`

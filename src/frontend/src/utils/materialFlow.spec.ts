@@ -61,6 +61,18 @@ describe('管材 BOM 换算', () => {
     expect(pipePlanForBomLine(input, '3000', saved)?.branch_count).toBe('1012')
     expect(pipePlanForBomLine({ ...input, purchase_allowance_custom_bar_count: '1.5' }, '1000', saved)).toBeNull()
   })
+  it('减余量替代自动加量，负数回显、重算且不能扣到零根', () => {
+    const saved = { purchase_allowance_mode: 'MANUAL', purchase_allowance_rule: 'CUSTOM', purchase_allowance_custom_bar_count: -5 } as const
+    const input = { length_value: '500', unit_consumption: '1', tube_cut_piece_count: '6' }
+    expect(pipePlanForBomLine(input, '599', saved)).toMatchObject({
+      total_consumption: '599', base_purchase_bar_count: '100', purchase_allowance_bar_count: '-5',
+      branch_count: '95', suggested_purchase_meters: '289.75',
+    })
+    expect(pipePlanForBomLine(input, '1200', saved)?.branch_count).toBe('195')
+    for (const value of ['-100', '-101', '-', '-1.5', '-100000000000000']) {
+      expect(pipePlanForBomLine({ ...input, purchase_allowance_custom_bar_count: value }, '599', saved)).toBeNull()
+    }
+  })
   it('旧版本原样保留1%计算，旧行参数改变才使用新规则', () => {
     expect(pipePlan('500', '2', '6', '1000', 2)?.branch_count).toBe('337')
     const saved: Partial<BomLine> = { cutting_length_mm: 500, pieces_per_product: 2, pieces_per_bar: 5, raw_values: {} }

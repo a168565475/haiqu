@@ -65,7 +65,7 @@ def task_pipe_preview(task):
         groups[key]["lines"].append({
             "color": color, "bom_number": bom.bom_number, "part_name": line.part_name,
             "base_bars": saved_bar_count(line.raw_values.get("base_purchase_bar_count")),
-            "allowance_bars": None if pending else saved_bar_count(line.raw_values.get("purchase_allowance_bar_count")),
+            "allowance_bars": None if pending else saved_bar_count(line.raw_values.get("purchase_allowance_bar_count"), signed=True),
             "total_bars": None if pending else line.suggested_bar_count,
         })
     all_rows = []

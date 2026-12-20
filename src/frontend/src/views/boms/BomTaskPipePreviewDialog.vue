@@ -55,7 +55,7 @@ function toggle(id: string) {
       <p v-if="data.totals.pending_lines" class="pending">另有 {{ data.totals.pending_lines }} 行根数待补。</p>
       <div v-if="data.groups.length" class="pipe-scroll">
         <table aria-label="各规格已保存原管需求">
-          <thead><tr><th>原管规格 / 部位</th><th>原管长度（米）</th><th>基础（根）</th><th>已加余量（根）</th><th>含余量（根）</th></tr></thead>
+          <thead><tr><th>原管规格 / 部位</th><th>原管长度（米）</th><th>基础（根）</th><th>采购余量（根）</th><th>含余量（根）</th></tr></thead>
           <tbody>
             <template v-for="group in data.groups" :key="group.id">
               <tr>
@@ -69,7 +69,7 @@ function toggle(id: string) {
               </tr>
               <tr v-if="expanded.has(group.id)" class="detail"><td colspan="5">
                 <table aria-label="按款色查看管材明细">
-                  <thead><tr><th>款色 / 部位</th><th>BOM 编号</th><th>基础（根）</th><th>已加余量（根）</th><th>含余量（根）</th></tr></thead>
+                  <thead><tr><th>款色 / 部位</th><th>BOM 编号</th><th>基础（根）</th><th>采购余量（根）</th><th>含余量（根）</th></tr></thead>
                   <tbody><tr v-for="bom in group.boms" :key="bom.bom_number">
                     <td>{{ bom.color || '颜色待补' }} · {{ bom.part_names.join('、') }}</td><td>{{ bom.bom_number }}</td>
                     <td>{{ bars(bom.base_bars) }}</td><td>{{ bars(bom.allowance_bars) }}</td><td>{{ bars(bom.total_bars) }}</td>

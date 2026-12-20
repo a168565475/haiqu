@@ -1226,7 +1226,8 @@ class BomLineWriteSerializer(serializers.Serializer):
     purchase_allowance_mode = serializers.ChoiceField(choices=PIPE_PURCHASE_ALLOWANCE_MODES, required=False, allow_blank=True)
     purchase_allowance_rule = serializers.ChoiceField(choices=PIPE_PURCHASE_ALLOWANCE_RULES, required=False, allow_blank=True)
     purchase_allowance_custom_bar_count = serializers.IntegerField(
-        required=False, allow_null=True, min_value=0, max_value=99999999999999,
+        required=False, allow_null=True, min_value=-99999999999999, max_value=99999999999999,
+        help_text="自定义采购余量（根），负数从基础根数扣减，扣减后至少保留 1 根。",
     )
     base_purchase_bar_count = serializers.IntegerField(read_only=True, allow_null=True)
     purchase_allowance_bar_count = serializers.IntegerField(read_only=True, allow_null=True)
@@ -1384,7 +1385,8 @@ class BomMaterialFlowPreviewInputSerializer(serializers.Serializer):
     purchase_allowance_mode = serializers.ChoiceField(choices=PIPE_PURCHASE_ALLOWANCE_MODES, required=False, allow_blank=True)
     purchase_allowance_rule = serializers.ChoiceField(choices=PIPE_PURCHASE_ALLOWANCE_RULES, required=False, allow_blank=True)
     purchase_allowance_custom_bar_count = serializers.IntegerField(
-        required=False, allow_null=True, min_value=0, max_value=99999999999999,
+        required=False, allow_null=True, min_value=-99999999999999, max_value=99999999999999,
+        help_text="自定义采购余量（根），负数从基础根数扣减，扣减后至少保留 1 根。",
     )
     source_purchase_allowance_percent = serializers.CharField(max_length=100, required=False, allow_blank=True)
     source_raw_bar_length_m = serializers.CharField(max_length=100, required=False, allow_blank=True)

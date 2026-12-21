@@ -15,6 +15,7 @@ from rest_framework.test import APIClient, APITestCase
 from apps.access_control.models import RoleActionGrant, RoleGrantResource
 from apps.access_control.production_role_templates import DIRECTORS, templates
 from apps.access_control.services import replace_grants
+from apps.access_control.tests.test_resource_scopes import grant_workshop_role
 from apps.core.api.concurrency import etag_for_instance
 from apps.files.models import BusinessFile, FileScanStatus
 from apps.inventory.models import FinishedGoodsReceipt, Warehouse, WarehouseLocation, WarehouseZone
@@ -25,7 +26,6 @@ from apps.production_tasks.models import ProductionTaskStatus
 from apps.workshop_config.constants import FIXED_WORKSHOP_NAMES
 from apps.workshop_config.models import Craft, CraftType, PlanCategory, RecordStatus, Workshop
 from apps.workshop_config.tests.factories import production_employee
-from apps.workshop_reporting.models import WorkshopReportingScope
 from apps.workshop_reporting.tests import test_work_report_task_selection as fixtures
 
 from ..selectors import ISSUE_ADD, ISSUE_SUBMIT, ISSUE_VIEW, REPORT_ADD, REPORT_VIEW, plan_links
@@ -549,8 +549,7 @@ class MobilePlanApiTests(APITestCase):
 
     def test_legacy_reporting_global_scope_differs_from_assigned_workshops(self):
         client, user = self.legacy_client([REPORT_VIEW])
-        WorkshopReportingScope.objects.create(employee=user.employee_profile, workshop=self.workshop,
-            created_by_employee=self.employee)
+        grant_workshop_role(user.employee_profile, [REPORT_VIEW], [self.workshop])
         self.assertFalse(client.get(self.context_url).data["data"]["workshop_filter"]["enabled"])
         global_client, _ = self.legacy_client([REPORT_VIEW, "workshop_reporting.view_all_workreport"])
         response = global_client.get(self.context_url)

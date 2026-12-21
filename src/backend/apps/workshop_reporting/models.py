@@ -47,27 +47,6 @@ class WageSchemeAction(models.TextChoices):
     CHANGE_CREATED = "CHANGE_CREATED", "发起变更"
 
 
-class WorkshopReportingScope(TimeStampedModel):
-    employee = models.ForeignKey(
-        "organizations.Employee", on_delete=models.PROTECT, related_name="workshop_reporting_scopes"
-    )
-    workshop = models.ForeignKey(
-        "workshop_config.Workshop", on_delete=models.PROTECT, related_name="reporting_scopes"
-    )
-    is_active = models.BooleanField(default=True)
-    created_by_employee = models.ForeignKey(
-        "organizations.Employee", on_delete=models.PROTECT, related_name="created_workshop_reporting_scopes"
-    )
-
-    class Meta:
-        db_table = "workshop_reporting_scope"
-        ordering = ["employee", "workshop"]
-        constraints = [
-            models.UniqueConstraint(fields=["employee", "workshop"], name="work_report_scope_unique"),
-        ]
-        indexes = [models.Index(fields=["employee", "is_active"], name="work_report_scope_emp_idx")]
-
-
 def task_wage_columns_available():
     from django.db import connection
     from django.db.migrations.recorder import MigrationRecorder

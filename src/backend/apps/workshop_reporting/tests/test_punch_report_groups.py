@@ -12,11 +12,12 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
+from apps.access_control.tests.test_resource_scopes import grant_workshop_role
 from apps.organizations.models import Employee
 from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.workshop_config.models import Craft, Operation, Workshop
 from apps.workshop_config.tests.factories import production_employee
-from ..models import PendingWorkReport, WageSchemeLine, WorkReport, WorkReportLine, WorkshopReportingScope
+from ..models import PendingWorkReport, WageSchemeLine, WorkReport, WorkReportLine
 from . import test_workshop_reporting_api as fixtures
 
 
@@ -160,6 +161,7 @@ class PunchGroupTests(APITestCase):
         self.assertCountEqual(WorkReport.objects.values_list("schedule_product_id", "workshop_id"),
                               [(metal.schedule_product_id, self.workshop.pk), (product.pk, worker.workshop_id)])
 
+    @override_settings(ACCESS_RESOURCE_SCOPES_ENABLED=True)
     def test_scope_only_confirms_visible_workshop_and_refuses_visible_but_read_only_group(self):
         product = self.second_product()
         line, worker = self.assembly_scheme(product)
@@ -168,14 +170,14 @@ class PunchGroupTests(APITestCase):
         supervisor = Employee.objects.create(user=user, employee_code="GROUP-SUP", display_name="主管")
         perms = Permission.objects.filter(content_type__app_label="workshop_reporting")
         user.user_permissions.add(*perms.filter(codename__in=("view_workreport", "view_all_workreport")))
-        WorkshopReportingScope.objects.create(employee=supervisor, workshop=self.workshop, created_by_employee=self.employee)
+        grant_workshop_role(supervisor, ["workshop_reporting.view_workreport"], [self.workshop])
         client = APIClient()
         client.force_authenticate(user)
         group, = self.groups(client)["data"]
         self.assertFalse(group["can_confirm"])
         self.assertEqual(self.confirm(group, client).status_code, 403)
         user.user_permissions.remove(perms.get(codename="view_all_workreport"))
-        user.user_permissions.add(perms.get(codename="add_workreport"))
+        grant_workshop_role(supervisor, ["workshop_reporting.add_workreport"], [self.workshop])
         client.force_authenticate(get_user_model().objects.get(pk=user.pk))
         scoped, = self.groups(client)["data"]
         self.assertEqual([r["id"] for r in scoped["rows"]], [str(allowed.pk)])

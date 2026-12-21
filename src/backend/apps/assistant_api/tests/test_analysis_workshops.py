@@ -8,6 +8,8 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from apps.access_control.models import RoleGrantResource
+from apps.access_control.tests.test_resource_scopes import grant_workshop_role
 from apps.organizations.models import Employee
 from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.production_tasks.models import ProductionDeliveryBatch
@@ -16,12 +18,12 @@ from apps.reference_data.models import ProductionUnit
 from apps.workflow.factory_access import manager_context
 from apps.workshop_config.models import Operation
 from apps.workshop_reporting.models import (
-    EmployeeWorkAssignment, WageSchemeLine, WorkItem, WorkReportLine, WorkshopReportingScope,
+    EmployeeWorkAssignment, WageSchemeLine, WorkItem, WorkReportLine,
 )
 from ..analysis_workshops import assignment_coverage, bottlenecks, workshop_load
 
 
-@override_settings(SALES_ACCESS_ENABLED=False, MODULE_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=False,
+@override_settings(SALES_ACCESS_ENABLED=False, MODULE_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=True,
                    FACTORY_INSPECTION_STALE_DAYS=2)
 class WorkshopAnalysisTests(dashboard.DashboardFixture, APITestCase):
     reporting_data = dashboard.ProductionDashboardApiTests.reporting_data
@@ -32,8 +34,7 @@ class WorkshopAnalysisTests(dashboard.DashboardFixture, APITestCase):
         self.now = timezone.localtime()
         self.grant('production_scheduling.view_productionschedule', 'workshop_reporting.view_workreport')
         self.shop = self.reporting_data()
-        self.scope = WorkshopReportingScope.objects.create(
-            employee=self.employee, workshop=self.shop, created_by_employee=self.employee)
+        self.report_grants = grant_workshop_role(self.employee, ['workshop_reporting.view_workreport'], [self.shop])
         self.line = WageSchemeLine.objects.get(scheme__scheme_number='DASH-SCHEME')
         self.plan = self.line.scheme.schedule_product
         self.worker = WorkReportLine.objects.filter(work_item=self.line.work_item).first().workshop_employee
@@ -92,7 +93,7 @@ class WorkshopAnalysisTests(dashboard.DashboardFixture, APITestCase):
                                                  'unassigned_count': 0, 'employee_count': 1})
 
     def test_unreported_or_unauthorized_never_becomes_a_confirmed_delay(self):
-        self.scope.delete()
+        RoleGrantResource.objects.filter(grant__in=self.report_grants).delete()
         self.assertEqual(self.read()['items'], [])
         self.assertTrue(any('权限' in note for note in self.notes))
         self.assertEqual(assignment_coverage(manager_context(self.employee), [self.plan], self.today, []), {})

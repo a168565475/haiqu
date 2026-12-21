@@ -41,6 +41,27 @@ class ScopedActorMixin:
         return SimpleNamespace(user=get_user_model().objects.get(pk=self.scope_user.pk), employee=self.scope_employee, META={}, headers={}, method='GET')
 
 
+def grant_workshop_role(employee, codes, workshops):
+    """给员工新增一个角色：每个操作都只授权所列车间。读取资源选择需开启 ACCESS_RESOURCE_SCOPES_ENABLED。"""
+    key = "SCOPE_" + uuid4().hex.upper()
+    group = Group.objects.create(name=key)
+    role = RoleProfile.objects.create(auth_group=group, role_code=key, display_name='车间范围角色')
+    EmployeeRoleAssignment.objects.create(employee=employee, role_profile=role, effective_from=timezone.now())
+    grants = []
+    for code in codes:
+        app, codename = code.split('.')
+        permission = Permission.objects.get(content_type__app_label=app, codename=codename)
+        group.permissions.add(permission)
+        grant = RoleActionGrant.objects.create(role=role, permission=permission, scope='WORKSHOP')
+        RoleGrantResource.objects.bulk_create(RoleGrantResource(grant=grant, workshop=workshop) for workshop in workshops)
+        grants.append(grant)
+    if employee.user_id:
+        # 同一用户对象上的权限缓存不会感知新角色。
+        for attr in ('_perm_cache', '_user_perm_cache', '_group_perm_cache', '_erp_role_perm_cache'):
+            employee.user.__dict__.pop(attr, None)
+    return grants
+
+
 @override_settings(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True, SALES_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
 class ResourceScopeTests(ScopedActorMixin, APITestCase):
     def setUp(self):

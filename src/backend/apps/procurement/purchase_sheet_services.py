@@ -14,21 +14,16 @@ from apps.core.audit import write_audit_log
 from apps.files.uploads import save_scanned_image
 
 from .models import (
-    PurchaseAllocationStatus,
     PurchaseContractTemplate,
     PurchaseContractTemplateStatus,
     PurchaseContractTemplateVersion,
     PurchaseOrder,
     PurchaseOrderStatus,
-    PurchaseRequest,
-    PurchaseRequestAllocation,
-    PurchaseRequestStatus,
     SupplierPurchaseSheet,
     SupplierPurchaseSheetLineImage,
     SupplierPurchaseSheetSealImage,
     SupplierPurchaseSheetStatus,
 )
-from .purchase_scope import is_packaging_bom_line
 from .services import MAX_MONEY_VALUE, MONEY_QUANT, next_purchase_order_number
 from .set_pricing import line_set_pricing, set_sheet_fields
 
@@ -146,7 +141,6 @@ def sheet_snapshot(sheet):
         "is_current": sheet.is_current,
         "status": sheet.status,
         "purchase_order_id": str(sheet.purchase_order_id) if sheet.purchase_order_id else None,
-        "purchase_request_id": str(sheet.purchase_request_id) if sheet.purchase_request_id else None,
         "supplier_id": str(sheet.supplier_id),
         "template_version_id": str(sheet.template_version_id),
         "total_amount": str(sheet.total_amount) if sheet.total_amount is not None else None,
@@ -156,15 +150,10 @@ def sheet_snapshot(sheet):
 
 def _sheet_access_filter(allowed_task_ids, request=None):
     from .source_access import purchase_order_access
-    return (
-        purchase_order_access(allowed_task_ids, request, "purchase_order__")
-        | models.Q(purchase_request__production_task_id__in=allowed_task_ids)
-    )
+    return purchase_order_access(allowed_task_ids, request, "purchase_order__")
 
 
 def _sheet_context(sheet):
-    if sheet.purchase_request_id:
-        return "PURCHASE_REQUEST", sheet.purchase_request_id
     return "PURCHASE_ORDER", sheet.purchase_order_id
 
 
@@ -254,73 +243,6 @@ def _default_content(order, supplier, lines, template_version, sheet_number):
     }
 
 
-def _purchase_request_content(purchase_request, supplier, allocations, template_version, sheet_number):
-    from .material_attribute_snapshot import build_material_attribute_snapshot
-
-    config = deepcopy(template_version.content_config) if isinstance(template_version.content_config, dict) else {}
-    settlement_mode = config.get("settlement_mode")
-    if settlement_mode not in ALLOWED_SETTLEMENT_MODES:
-        settlement_mode = "NORMAL"
-    product_line = purchase_request.bom.product_line
-    content_lines = []
-    for allocation in allocations:
-        request_line = allocation.purchase_request_line
-        if request_line.bom_line and request_line.bom_line.section.section_type == 'PROFILE':
-            raise Conflict('旧管材采购申请不能生成供应商表，请先从采购需求建立根米采购。')
-        content_lines.append(
-            {
-                # 兼容既有采购表编辑器；新链路中该字段保存采购分配行 ID。
-                "source_purchase_order_line_id": str(allocation.pk),
-                "product_name": product_line.product_name_snapshot,
-                "product_specification": product_line.specification_snapshot,
-                "part_name": request_line.material_snapshot,
-                "specification": request_line.specification_snapshot,
-                "material": request_line.material_snapshot,
-                "section_type": request_line.bom_line.section.section_type,
-                "section_title": request_line.bom_line.section.title,
-                "material_attributes_snapshot": build_material_attribute_snapshot(
-                    request_line.bom_line,
-                    request_line.bom_line.section,
-                ),
-                "quantity": format(allocation.quantity, "f"),
-                "unit": request_line.unit_snapshot,
-                "unit_price": "",
-                "amount": "",
-                "delivery_date": allocation.expected_arrival_date.isoformat(),
-                "remark": f"来源采购申请 {purchase_request.request_number} 第 {request_line.line_number} 行",
-            }
-        )
-    buyer = deepcopy(config.get("buyer")) if isinstance(config.get("buyer"), dict) else deepcopy(DEFAULT_BUYER)
-    sales_order = purchase_request.production_task.sales_order
-    sections = _resolve_section_variables(_structured_sections(config), content_lines)
-    return {
-        "title": str(config.get("title") or "采购合同"),
-        "sheet_number": sheet_number,
-        "purchase_date": timezone.localdate().isoformat(),
-        "order": {
-            "sales_order_number": sales_order.order_number if sales_order else purchase_request.production_task.order_number,
-            "production_task_number": purchase_request.production_task.task_number,
-            "purchase_request_number": purchase_request.request_number,
-        },
-        "buyer": {**DEFAULT_BUYER, **buyer},
-        "seller": {
-            "name": supplier.supplier_name,
-            "address": "",
-            "contact": "",
-            "phone": supplier.phone,
-        },
-        "settlement_mode": settlement_mode,
-        "tax_rate": str(config.get("tax_rate") or "13"),
-        "freight_bearer": str(config.get("freight_bearer") or "乙方"),
-        "remark": "",
-        **sections,
-        "show_image": bool(config.get("show_image", True)),
-        "seal_status": "NOT_UPLOADED",
-        "lines": content_lines,
-        "total_amount": None,
-    }
-
-
 def _inherit_bom_line_images(sheet, source_rows, actor_employee):
     """每条来源明细只沿用 BOM 中排序第一的图片，后续仍可在采购表中替换。"""
     inherited = []
@@ -340,115 +262,6 @@ def _inherit_bom_line_images(sheet, source_rows, actor_employee):
         )
     if inherited:
         SupplierPurchaseSheetLineImage.objects.bulk_create(inherited, ignore_conflicts=True)
-
-
-@transaction.atomic
-def generate_supplier_purchase_sheet_from_request(
-    *, purchase_request, supplier, procurement_batch_number, template_version, allowed_task_ids, actor_employee, request=None
-):
-    purchase_request = (
-        PurchaseRequest.objects.select_for_update(of=("self",))
-        .select_related(
-            "production_task__sales_order",
-            "bom__product_line",
-        )
-        .filter(pk=purchase_request.pk, production_task_id__in=allowed_task_ids, archived_at__isnull=True)
-        .first()
-    )
-    if purchase_request is None:
-        raise NotFound("采购申请不存在或不在当前账号的数据范围内。")
-    require_matching_etag(request, purchase_request)
-    if purchase_request.status not in {
-        PurchaseRequestStatus.SUBMITTED,
-        PurchaseRequestStatus.ALLOCATING,
-        PurchaseRequestStatus.FULLY_ALLOCATED,
-    }:
-        raise Conflict("采购申请提交后才能生成供应商采购单。")
-    batch_number = str(procurement_batch_number or "").strip()
-    if not batch_number:
-        raise ValidationError({"procurement_batch_number": "采购批次不能为空。"})
-    if supplier.archived_at or supplier.is_disabled:
-        raise ValidationError({"supplier_id": "供应商已禁用或归档。"})
-    if template_version.template.archived_at or template_version.template.status != PurchaseContractTemplateStatus.ACTIVE:
-        raise ValidationError({"template_version_id": "采购模板不存在、已停用或已归档。"})
-
-    allocations = list(
-        PurchaseRequestAllocation.objects.select_for_update()
-        .select_related("purchase_request_line__bom_line__section")
-        .prefetch_related("purchase_request_line__bom_line__images__business_file")
-        .filter(
-            purchase_request_line__purchase_request=purchase_request,
-            supplier=supplier,
-            procurement_batch_number=batch_number,
-            status=PurchaseAllocationStatus.DRAFT,
-            supplier_purchase_sheet__isnull=True,
-        )
-        .order_by("purchase_request_line__line_number", "created_at", "id")
-    )
-    if not allocations:
-        raise ValidationError({"allocations": "该供应商和采购批次没有待下单的分配明细。"})
-    if any(is_packaging_bom_line(row.purchase_request_line.bom_line) for row in allocations):
-        raise Conflict("包材请从包材采购入口办理。")
-    if SupplierPurchaseSheet.objects.filter(
-        purchase_request=purchase_request,
-        supplier=supplier,
-        procurement_batch_number=batch_number,
-        is_current=True,
-        archived_at__isnull=True,
-    ).exists():
-        raise Conflict("该供应商和采购批次已经生成正式采购单。")
-
-    sheet_number = next_purchase_order_number()
-    content = _purchase_request_content(
-        purchase_request,
-        supplier,
-        allocations,
-        template_version,
-        sheet_number,
-    )
-    sheet = SupplierPurchaseSheet.objects.create(
-        purchase_request=purchase_request,
-        supplier=supplier,
-        supplier_number_snapshot=supplier.supplier_number,
-        supplier_name_snapshot=supplier.supplier_name,
-        supplier_phone_snapshot=supplier.phone,
-        sheet_number=sheet_number,
-        version_number=1,
-        procurement_batch_number=batch_number,
-        is_current=True,
-        template_version=template_version,
-        status=SupplierPurchaseSheetStatus.DRAFT,
-        content_snapshot=content,
-        created_by_employee=actor_employee,
-        updated_by_employee=actor_employee,
-    )
-    _inherit_bom_line_images(
-        sheet,
-        (
-            (allocation.pk, allocation.purchase_request_line.bom_line)
-            for allocation in allocations
-        ),
-        actor_employee,
-    )
-    PurchaseRequestAllocation.objects.filter(pk__in=[item.pk for item in allocations]).update(
-        status=PurchaseAllocationStatus.ORDERED,
-        supplier_purchase_sheet=sheet,
-        updated_at=timezone.now(),
-    )
-    write_audit_log(
-        object_type="SUPPLIER_PURCHASE_SHEET",
-        object_id=sheet.pk,
-        context_type="PURCHASE_REQUEST",
-        context_id=purchase_request.pk,
-        action="CREATED_FROM_PURCHASE_REQUEST",
-        actor_employee=actor_employee,
-        after_data={
-            **sheet_snapshot(sheet),
-            "allocation_ids": [str(item.pk) for item in allocations],
-        },
-        request=request,
-    )
-    return sheet
 
 
 def _normalize_party(raw_value, field_name):
@@ -1055,7 +868,7 @@ def publish_supplier_purchase_sheet(*, sheet_id, allowed_task_ids, actor_employe
     _lock_sheet_purchase_orders([sheet_id], allowed_task_ids, request)
     sheet = (
         SupplierPurchaseSheet.objects.select_for_update(of=("self",))
-        .select_related("purchase_order", "purchase_request")
+        .select_related("purchase_order")
         .filter(_sheet_access_filter(allowed_task_ids, request), pk=sheet_id, archived_at__isnull=True, is_current=True)
         .first()
     )
@@ -1075,7 +888,7 @@ def publish_supplier_purchase_sheets(*, sheet_ids, allowed_task_ids, actor_emplo
     _lock_sheet_purchase_orders(requested_ids, allowed_task_ids, request)
     locked = list(
         SupplierPurchaseSheet.objects.select_for_update(of=("self",))
-        .select_related("purchase_order", "purchase_request")
+        .select_related("purchase_order")
         .filter(
             _sheet_access_filter(allowed_task_ids, request),
             pk__in=requested_ids,
@@ -1118,7 +931,6 @@ def create_supplier_purchase_sheet_version(*, sheet_id, allowed_task_ids, actor_
     next_sheet = SupplierPurchaseSheet.objects.create(
         series_id=current.series_id,
         purchase_order=current.purchase_order,
-        purchase_request=current.purchase_request,
         supplier=current.supplier,
         supplier_number_snapshot=current.supplier_number_snapshot,
         supplier_name_snapshot=current.supplier_name_snapshot,

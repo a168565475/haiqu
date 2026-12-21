@@ -672,7 +672,6 @@ class SupplierPurchaseSheetSerializer(serializers.ModelSerializer):
     purchase_order_number = serializers.SerializerMethodField()
     purchase_scope = serializers.CharField(source="purchase_order.purchase_group.purchase_scope", read_only=True, default="STANDARD")
     purchase_batch_number = serializers.IntegerField(source="purchase_order.batch_number", read_only=True, allow_null=True)
-    purchase_request_number = serializers.CharField(source="purchase_request.request_number", read_only=True, allow_null=True)
     production_task_number = serializers.SerializerMethodField()
     sales_order_number = serializers.SerializerMethodField()
     is_historical_unlinked = serializers.SerializerMethodField()
@@ -696,8 +695,6 @@ class SupplierPurchaseSheetSerializer(serializers.ModelSerializer):
             "purchase_scope",
             "purchase_order_number",
             "purchase_batch_number",
-            "purchase_request_id",
-            "purchase_request_number",
             "production_task_number",
             "sales_order_number",
             "is_historical_unlinked",
@@ -735,23 +732,16 @@ class SupplierPurchaseSheetSerializer(serializers.ModelSerializer):
     def get_production_task_number(self, instance):
         if instance.purchase_order_id:
             return instance.purchase_order.production_task_number_snapshot
-        if instance.purchase_request_id:
-            return instance.purchase_request.production_task.task_number
         return None
 
     def get_sales_order_number(self, instance):
         if instance.purchase_order_id:
             return instance.purchase_order.sales_order_number_snapshot
-        if instance.purchase_request_id:
-            task = instance.purchase_request.production_task
-            return task.sales_order.order_number if task.sales_order_id else task.order_number
         return None
 
     def get_is_historical_unlinked(self, instance):
         if instance.purchase_order_id:
             return bool(instance.purchase_order.production_task_id and instance.purchase_order.production_task.sales_order_id is None)
-        if instance.purchase_request_id:
-            return instance.purchase_request.production_task.sales_order_id is None
         return True
 
     def get_pdf_ready(self, instance):

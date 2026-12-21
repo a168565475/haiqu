@@ -12,7 +12,7 @@ from apps.boms.models import Bom
 from apps.core.audit import write_audit_log
 from apps.inventory.models import FinishedGoodsReceipt, MaterialInboundLine
 from apps.organizations.models import Employee, EmployeeStatus
-from apps.procurement.models import PurchaseOrder, PurchaseRequest
+from apps.procurement.models import PurchaseOrder
 from apps.production_tasks.models import ProductionTask
 from apps.production_tasks.numbering import lock_production_task_number_year
 
@@ -143,7 +143,6 @@ class Command(BaseCommand):
             "sync_counts": sync_counts,
             "dynamic_links": {
                 "boms": Bom.objects.filter(production_task__order_date__year=year).count(),
-                "purchase_requests": PurchaseRequest.objects.filter(production_task__order_date__year=year).count(),
             },
             "checks": checks,
             "mapping": mapping,

@@ -40,8 +40,8 @@ function makeSheet(template_code = 'FABRIC', status: SupplierPurchaseSheet['stat
   return {
     id: 'sheet-1', template_code, status, version_number: 1, sheet_number: 'CG-1',
     supplier_name_snapshot: '乙方', template_name: '采购合同', total_amount: '10', line_images: [],
-    series_id: 'series-1', purchase_order_id: 'order-1', purchase_order_number: 'CG1', purchase_request_id: null,
-    purchase_request_number: null, production_task_number: null, sales_order_number: '', is_historical_unlinked: false,
+    series_id: 'series-1', purchase_order_id: 'order-1', purchase_order_number: 'CG1',
+    production_task_number: null, sales_order_number: '', is_historical_unlinked: false,
     supplier_id: 'supplier-1', supplier_number_snapshot: '', supplier_phone_snapshot: '', procurement_batch_number: '',
     is_current: true, template_version_id: '', template_id: '', template_version_number: 1, template_version_name: '',
     status_display: status, seal_image: null, pdf_ready: false, published_at: null, updated_by_name: '', created_at: '', updated_at: '',

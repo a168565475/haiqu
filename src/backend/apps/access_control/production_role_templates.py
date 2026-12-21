@@ -84,10 +84,7 @@ def templates(workshops, coating_craft_ids=()):
         'access_control.generate_purchasesheets', 'procurement.view_supplier', 'procurement.add_supplier',
         'procurement.change_supplier', 'procurement.view_supplierpurchasesheet', 'procurement.change_supplierpurchasesheet',
         'procurement.add_supplierpurchasesheet', 'procurement.publish_supplierpurchasesheet',
-        'procurement.view_purchasecontracttemplate', 'procurement.view_purchaserequest',
-        'procurement.add_purchaserequest', 'procurement.change_purchaserequest',
-        'access_control.submit_purchaserequest', 'access_control.allocate_purchaserequest',
-        'access_control.cancel_purchaserequestallocation', 'access_control.generate_supplierorder',
+        'procurement.view_purchasecontracttemplate',
         'access_control.confirm_purchasereturn', 'access_control.complete_purchasereturn',
         'samples.view_sample_procurement')
     result['QUALITY'] = module_rows('inventory.quality_confirm_material', 'inventory.view_material_receipt',

@@ -18,7 +18,7 @@ class PurchaseSheetExcelPublishTests(SimpleTestCase):
         return SimpleNamespace(**{
             "pk": uuid4(), "sheet_number": "CGDD-test", "version_number": 1,
             "is_current": True, "status": SupplierPurchaseSheetStatus.DRAFT,
-            "purchase_order_id": uuid4(), "purchase_request_id": None,
+            "purchase_order_id": uuid4(),
             "supplier_id": uuid4(), "template_version_id": uuid4(),
             "pdf_file_id": None, "total_amount": None,
             "content_snapshot": {"lines": []}, "save": Mock(), **values,

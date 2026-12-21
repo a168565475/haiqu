@@ -21,7 +21,7 @@ class CostSummaryTests(SimpleTestCase):
     def summary(self, *, products=None, **sources):
         task = SimpleNamespace(pk='task-1', currency=SimpleNamespace(code='CNY'),
                                freight_amount=Decimal('0'), other_fee_amount=Decimal('0'))
-        data = dict(products=products or [], purchases=[], sheets=[], allocations=[],
+        data = dict(products=products or [], purchases=[],
                     reports=[], outsourcing=[], tube=[], deferred_sewing=[], receipt_only_deferred=[], expenses=[])
         data.update(sources)
         with patch('apps.production_tasks.cost_selectors._cost_sources', return_value=data):
@@ -80,14 +80,6 @@ class CostSummaryTests(SimpleTestCase):
         self.assertFalse(summary['complete'])
         self.assertIsNone(summary['categories'][2]['items'][0]['amount_cny'])
 
-    def test_request_sheet_uses_existing_yuan_contract(self):
-        sheet = SimpleNamespace(pk='s1', sheet_number='CGDD1', total_amount=Decimal('8'),
-                                content_snapshot={}, created_at=None)
-        summary = self.summary(products=[self.product()], sheets=[sheet])
-        self.assertEqual(summary['recorded_cost'], '8.00')
-        self.assertEqual(summary['missing_count'], 0)
-        self.assertEqual(summary['categories'][0]['items'][0]['currency'], 'CNY')
-
     def test_each_cost_rounds_half_up_and_expenses_count(self):
         order = SimpleNamespace(pk='o1', order_number='WF1', created_at=None)
         item = SimpleNamespace(pk='a1', processing_item=SimpleNamespace(order_product=SimpleNamespace(order=order)),
@@ -108,17 +100,6 @@ class CostSummaryTests(SimpleTestCase):
         self.assertEqual(summary['missing_count'], 1)
         self.assertEqual(len(summary['categories'][0]['items']), 2)
 
-    def test_partial_sheet_lines_and_complete_total_never_double_count(self):
-        sheet = SimpleNamespace(pk='s1', sheet_number='CGDD1', total_amount=None, created_at=None,
-                                content_snapshot={'lines': [{'amount': '8.125'}, {'amount': ''}]})
-        summary = self.summary(products=[self.product()], sheets=[sheet])
-        self.assertEqual(summary['recorded_cost'], '8.13')
-        self.assertEqual(summary['missing_count'], 1)
-        sheet.total_amount = Decimal('20')
-        summary = self.summary(products=[self.product()], sheets=[sheet])
-        self.assertEqual(summary['recorded_cost'], '20.00')
-        self.assertEqual(summary['missing_count'], 0)
-
     def test_maximum_saved_product_and_exchange_rate_keep_decimal_precision(self):
         product = self.product('999999999999999999.9999', 'USD',
                                '99999999999999999.99999999', {'saved': True})
@@ -131,15 +112,6 @@ class CostSummaryTests(SimpleTestCase):
         summary = self.summary(products=[self.product()], reports=[report])
         self.assertEqual(summary['categories'][1]['items'][0]['href'],
                          '/workshop/work-reports/days/2026-10-26?schedule_product_id=sp1')
-
-    def test_invalid_historical_sheet_amounts_remain_explicit_gaps(self):
-        sheet = SimpleNamespace(pk='s1', sheet_number='CGDD1', total_amount=None, created_at=None,
-                                content_snapshot={'lines': [{'amount': value} for value in
-                                                           ['NaN', 'Infinity', 'broken', '-1', '1e100']]})
-        summary = self.summary(products=[self.product()], sheets=[sheet])
-        self.assertEqual(summary['recorded_cost'], '0.00')
-        self.assertEqual(summary['missing_count'], 5)
-        self.assertFalse(summary['complete'])
 
     def test_half_cent_order_uses_displayed_amount_for_difference_and_ratio(self):
         expense = SimpleNamespace(pk='e1', description='零星费用', amount=Decimal('0.01'), occurred_on=None)
@@ -328,44 +300,3 @@ class CostSummarySourceDatabaseTests(APITestCase):
         tube.status = 'CANCELLED'
         tube.save(update_fields=['status'])
         self.assertEqual(task_cost_summary(task=self.task)['categories'][2]['count'], 0)
-
-    def test_new_request_sheet_task_scope_current_version_and_archive(self):
-        from apps.boms.models import Bom
-        from apps.procurement.models import PurchaseRequest
-        from copy import copy
-        other_task = copy(self.task)
-        other_task.pk = None
-        other_task.task_number = 'HT-COST-OTHER'
-        other_task.contract_number = 'COST-OTHER'
-        other_task.save(force_insert=True)
-        other_product = copy(self.product_line)
-        other_product.pk = None
-        other_product.production_task = other_task
-        other_product.save(force_insert=True)
-        other_bom = copy(self.bom)
-        other_bom.pk = None
-        other_bom.bom_number = 'BOM-COST-OTHER'
-        other_bom.production_task = other_task
-        other_bom.product_line = other_product
-        other_bom.save(force_insert=True)
-        request = PurchaseRequest.objects.create(request_number='PR-COST-1', production_task=self.task, bom=self.bom)
-        other_request = PurchaseRequest.objects.create(request_number='PR-COST-2', production_task=other_task, bom=other_bom)
-        supplier = Supplier.objects.create(supplier_number='GYS99996', supplier_name='成本供应商',
-                                           supplier_type='MATERIAL', supplier_categories=['FABRIC'])
-        template = PurchaseContractTemplate.objects.create(template_code='COST_SOURCE', template_name='成本模板')
-        version = PurchaseContractTemplateVersion.objects.create(template=template, version_number=1)
-        common = dict(supplier=supplier, template_version=version)
-        current = SupplierPurchaseSheet.objects.create(
-            purchase_request=request, sheet_number='CGDD261026101', total_amount=Decimal('18.50'), **common)
-        SupplierPurchaseSheet.objects.create(
-            purchase_request=request, sheet_number='CGDD261026102', is_current=False,
-            total_amount=Decimal('99'), **common)
-        SupplierPurchaseSheet.objects.create(
-            purchase_request=other_request, sheet_number='CGDD261026103', total_amount=Decimal('70'), **common)
-        summary = task_cost_summary(task=self.task)
-        self.assertEqual(summary['categories'][0]['amount'], '18.50')
-        self.assertEqual(summary['categories'][0]['count'], 1)
-        self.assertEqual(summary['categories'][0]['items'][0]['source_id'], str(current.pk))
-        current.archived_at = timezone.now()
-        current.save(update_fields=['archived_at'])
-        self.assertEqual(task_cost_summary(task=self.task)['categories'][0]['amount'], '0.00')

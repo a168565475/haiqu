@@ -942,24 +942,7 @@ class ProductionTaskReadSerializer(serializers.ModelSerializer):
             instance._serialized_purchase_status_summary = summary
             return summary
 
-        requests = getattr(instance, "_active_purchase_requests_for_status", None)
-        if requests is None:
-            requests = list(instance.purchase_requests.filter(archived_at__isnull=True))
-        request_statuses = {request.status for request in requests}
-        if not requests:
-            summary = ("NOT_STARTED", "未发起")
-        elif len(request_statuses) > 1:
-            summary = ("REQUEST_MIXED", "多状态")
-        elif request_statuses == {"CANCELLED"}:
-            summary = ("REQUEST_CANCELLED", "采购申请已取消")
-        elif request_statuses == {"FULLY_ALLOCATED"}:
-            summary = ("REQUEST_FULLY_ALLOCATED", "采购申请已分配")
-        elif request_statuses == {"ALLOCATING"}:
-            summary = ("REQUEST_ALLOCATING", "供应商分配中")
-        elif request_statuses == {"SUBMITTED"}:
-            summary = ("REQUEST_SUBMITTED", "采购申请已提交")
-        else:
-            summary = ("REQUEST_DRAFT", "采购申请草稿")
+        summary = ("NOT_STARTED", "未发起")
         instance._serialized_purchase_status_summary = summary
         return summary
 

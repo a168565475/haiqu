@@ -41,7 +41,7 @@ class ModulePolicyTests(TestCase):
         return role
 
     def test_empty_role_cannot_read_other_modules(self):
-        for route in ['purchase-requests', 'purchase-orders', 'purchase-contract-templates',
+        for route in ['purchase-orders', 'purchase-contract-templates',
                 'supplier-purchase-sheets', 'suppliers', 'production-tasks', 'boms', 'material-issues',
                 'production-schedules', 'sample-requests', 'tasks']:
             with self.subTest(route=route):
@@ -56,11 +56,6 @@ class ModulePolicyTests(TestCase):
     def test_purchase_create_does_not_allow_edit(self):
         self.grant('procurement.add_purchaseorder')
         response = self.client.patch(f'/api/v1/purchase-orders/{uuid4()}/', {}, format='json')
-        self.assertEqual(response.status_code, 403, response.data)
-
-    def test_purchase_request_view_cannot_submit(self):
-        self.grant('procurement.view_purchaserequest')
-        response = self.client.post(f'/api/v1/purchase-requests/{uuid4()}/submit/', {}, format='json')
         self.assertEqual(response.status_code, 403, response.data)
 
     def test_legacy_purchase_grant_retains_explicit_compatibility(self):

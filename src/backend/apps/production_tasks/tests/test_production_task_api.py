@@ -28,7 +28,7 @@ from apps.organizations.models import (
     OrganizationUnit,
     RoleProfile,
 )
-from apps.procurement.models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, PurchaseRequest, PurchaseRequestStatus
+from apps.procurement.models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus
 from apps.products.models import ProductInformation
 from apps.reference_data.models import Currency, ProductColor, ProductionUnit
 
@@ -379,29 +379,10 @@ class ProductionTaskApiTests(APITestCase):
 
         purchase_order.archived_at = timezone.now()
         purchase_order.save(update_fields=["archived_at", "updated_at"])
-        PurchaseRequest.objects.create(
-            request_number="CGRQ-PRODUCTION-LIST-STATUS-1",
-            production_task=task,
-            bom=first_bom,
-            status=PurchaseRequestStatus.SUBMITTED,
-            requested_by_employee=self.employee,
-        )
-        request_fallback = self.client.get("/api/v1/production-tasks/", {"search": task.task_number})
-        self.assertEqual(request_fallback.status_code, 200, request_fallback.data)
-        self.assertEqual(request_fallback.data["data"][0]["purchase_status"], "REQUEST_SUBMITTED")
-        self.assertEqual(request_fallback.data["data"][0]["purchase_status_display"], "采购申请已提交")
-
-        PurchaseRequest.objects.create(
-            request_number="CGRQ-PRODUCTION-LIST-STATUS-2",
-            production_task=task,
-            bom=verified_bom,
-            status=PurchaseRequestStatus.DRAFT,
-            requested_by_employee=self.employee,
-        )
-        mixed_requests = self.client.get("/api/v1/production-tasks/", {"search": task.task_number})
-        self.assertEqual(mixed_requests.status_code, 200, mixed_requests.data)
-        self.assertEqual(mixed_requests.data["data"][0]["purchase_status"], "REQUEST_MIXED")
-        self.assertEqual(mixed_requests.data["data"][0]["purchase_status_display"], "多状态")
+        no_purchase = self.client.get("/api/v1/production-tasks/", {"search": task.task_number})
+        self.assertEqual(no_purchase.status_code, 200, no_purchase.data)
+        self.assertEqual(no_purchase.data["data"][0]["purchase_status"], "NOT_STARTED")
+        self.assertEqual(no_purchase.data["data"][0]["purchase_status_display"], "未发起")
 
         verified_bom.archived_at = timezone.now()
         verified_bom.save(update_fields=["archived_at", "updated_at"])

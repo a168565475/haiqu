@@ -97,14 +97,12 @@ def _object_queryset(event_code, request, permission):
         return ProductionTask.objects.filter(archived_at__isnull=True)
 
     if event_code == "SUPPLIER_PURCHASE_SHEET_PUBLISHED":
-        from django.db.models import Q
         from apps.procurement.models import SupplierPurchaseSheet
         from apps.procurement.source_access import purchase_order_access
 
         task_ids = _purchase_task_ids(request)
         return SupplierPurchaseSheet.objects.filter(
-            purchase_order_access(task_ids, request, "purchase_order__")
-            | Q(purchase_request__production_task_id__in=task_ids),
+            purchase_order_access(task_ids, request, "purchase_order__"),
             archived_at__isnull=True,
         )
 

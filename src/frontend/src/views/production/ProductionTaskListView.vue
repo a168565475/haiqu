@@ -255,7 +255,6 @@ function statusClass(status: ProductionTaskStatus) {
 }
 function progressStatusClass(status?: string) {
   if (!status || status === 'NOT_CREATED' || status === 'NOT_STARTED' || status.endsWith('_DRAFT')) return 'neutral'
-  if (status === 'REQUEST_CANCELLED') return 'danger'
   if (status === 'VERIFIED' || status === 'ORDER_COMPLETED') return 'success'
   if (status === 'ORDER_PURCHASING') return 'info'
   return 'warning'

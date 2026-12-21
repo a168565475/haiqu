@@ -15,6 +15,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.core.models import DailyBusinessNumberCounter
 from apps.core.numbering import next_business_number
+from apps.core.tests.migration_apps import RetiredModelApps
 from apps.boms.models import Bom, BomLine, BomSection
 from apps.customers.models import CustomerAccount
 from apps.organizations.models import Employee
@@ -111,7 +112,7 @@ class PurchaseOrderNumberingTests(PurchaseNumberFixture, TestCase):
         self.make_sheet(f"{self.prefix}100", order)
         self.make_sheet(f"{self.prefix}009", order)
         migration = import_module("apps.reference_data.migrations.0029_shared_daily_number_rules")
-        migration.seed_daily_number_rules(apps, SimpleNamespace(connection=connection))
+        migration.seed_daily_number_rules(RetiredModelApps(), SimpleNamespace(connection=connection))
         self.assertEqual(next_purchase_order_number(self.business_date), f"{self.prefix}101")
 
     def test_new_day_starts_at_001_and_keeps_old_numbers(self):

@@ -22,7 +22,7 @@ describe('生产任务显示口径', () => {
       const task = { ...ready, bom_status }
       expect(isTaskReadyForScheduling(task)).toBe(true)
     }
-    for (const purchase_status of ['NOT_STARTED', 'REQUEST_FULLY_ALLOCATED', 'ORDER_DRAFT', 'ORDER_SUBMITTED', 'ORDER_PURCHASING', undefined] as const) {
+    for (const purchase_status of ['NOT_STARTED', 'ORDER_DRAFT', 'ORDER_SUBMITTED', 'ORDER_PURCHASING', undefined] as const) {
       const task = { ...ready, purchase_status }
       expect(isTaskReadyForScheduling(task)).toBe(true)
     }

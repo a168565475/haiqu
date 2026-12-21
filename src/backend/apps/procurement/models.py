@@ -69,20 +69,6 @@ class PurchaseQuantityParseStatus(models.TextChoices):
     INVALID = "INVALID", "格式异常"
 
 
-class PurchaseRequestStatus(models.TextChoices):
-    DRAFT = "DRAFT", "草稿"
-    SUBMITTED = "SUBMITTED", "已提交"
-    ALLOCATING = "ALLOCATING", "分配中"
-    FULLY_ALLOCATED = "FULLY_ALLOCATED", "已分配完成"
-    CANCELLED = "CANCELLED", "已取消"
-
-
-class PurchaseAllocationStatus(models.TextChoices):
-    DRAFT = "DRAFT", "待下单"
-    ORDERED = "ORDERED", "已下单"
-    CANCELLED = "CANCELLED", "已取消"
-
-
 class Supplier(ArchivableModel):
     supplier_number = models.CharField(
         max_length=8,
@@ -626,142 +612,6 @@ class PurchaseOrderLine(models.Model):
         return f"{self.purchase_order.order_number} - {self.line_number}"
 
 
-class PurchaseRequest(ArchivableModel):
-    request_number = models.CharField(max_length=50, unique=True)
-    production_task = models.ForeignKey(
-        "production_tasks.ProductionTask",
-        on_delete=models.PROTECT,
-        related_name="purchase_requests",
-    )
-    sales_order_delivery_batch = models.ForeignKey(
-        "sales_orders.SalesOrderDeliveryBatch",
-        null=True,
-        blank=True,
-        on_delete=models.PROTECT,
-        related_name="purchase_requests",
-    )
-    bom = models.OneToOneField(
-        "boms.Bom",
-        on_delete=models.PROTECT,
-        related_name="purchase_request",
-    )
-    status = models.CharField(max_length=20, choices=PurchaseRequestStatus.choices, default=PurchaseRequestStatus.DRAFT)
-    gross_requirement_notice = models.CharField(
-        max_length=250,
-        default="BOM 数量为毛需求，未自动扣减库存、在途、已分配、损耗或 MOQ。",
-    )
-    requested_by_employee = models.ForeignKey(
-        "organizations.Employee",
-        null=True,
-        blank=True,
-        on_delete=models.PROTECT,
-        related_name="purchase_requests_created",
-    )
-    submitted_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        db_table = "purchase_request"
-        ordering = ["-created_at", "-id"]
-        constraints = [
-            models.CheckConstraint(condition=Q(status__in=PurchaseRequestStatus.values), name="purchase_request_status_valid"),
-        ]
-        indexes = [
-            models.Index(fields=["status", "-created_at", "-id"], name="purchase_request_status_idx"),
-            models.Index(fields=["production_task", "-created_at"], name="purchase_request_task_idx"),
-        ]
-
-    def __str__(self):
-        return self.request_number
-
-
-class PurchaseRequestLine(TimeStampedModel):
-    purchase_request = models.ForeignKey(PurchaseRequest, on_delete=models.PROTECT, related_name="lines")
-    line_number = models.PositiveIntegerField()
-    bom_line = models.ForeignKey("boms.BomLine", on_delete=models.PROTECT, related_name="purchase_request_lines")
-    material_snapshot = models.CharField(max_length=300)
-    specification_snapshot = models.CharField(max_length=500, blank=True)
-    unit_snapshot = models.CharField(max_length=50)
-    gross_requirement_quantity = models.DecimalField(max_digits=18, decimal_places=4)
-    actual_request_quantity = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True)
-    difference_reason = models.TextField(blank=True)
-    required_date = models.DateField(null=True, blank=True)
-    suggested_supplier = models.ForeignKey(
-        Supplier,
-        null=True,
-        blank=True,
-        on_delete=models.PROTECT,
-        related_name="suggested_purchase_request_lines",
-    )
-
-    class Meta:
-        db_table = "purchase_request_line"
-        ordering = ["purchase_request", "line_number", "id"]
-        constraints = [
-            models.UniqueConstraint(fields=["purchase_request", "line_number"], name="purchase_request_line_number_uniq"),
-            models.UniqueConstraint(fields=["purchase_request", "bom_line"], name="purchase_request_bom_line_uniq"),
-            models.CheckConstraint(condition=Q(gross_requirement_quantity__gt=0), name="purchase_request_gross_qty_positive"),
-            models.CheckConstraint(
-                condition=Q(actual_request_quantity__isnull=True) | Q(actual_request_quantity__gt=0),
-                name="purchase_request_actual_qty_positive",
-            ),
-        ]
-
-    @property
-    def allocated_quantity(self):
-        # 批量读查询提供本次读取的汇总；普通实例仍查询数据库最新值。
-        if hasattr(self, "_allocated_quantity_total"):
-            return self._allocated_quantity_total or Decimal("0")
-        return self.allocations.filter(
-            status__in=[PurchaseAllocationStatus.DRAFT, PurchaseAllocationStatus.ORDERED]
-        ).aggregate(value=models.Sum("quantity"))["value"] or Decimal("0")
-
-    @property
-    def remaining_quantity(self):
-        return max(Decimal(self.actual_request_quantity or 0) - Decimal(self.allocated_quantity), Decimal("0"))
-
-
-class PurchaseRequestAllocation(TimeStampedModel):
-    purchase_request_line = models.ForeignKey(
-        PurchaseRequestLine,
-        on_delete=models.PROTECT,
-        related_name="allocations",
-    )
-    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="purchase_request_allocations")
-    procurement_batch_number = models.CharField(max_length=100)
-    quantity = models.DecimalField(max_digits=18, decimal_places=4)
-    expected_arrival_date = models.DateField()
-    status = models.CharField(
-        max_length=20,
-        choices=PurchaseAllocationStatus.choices,
-        default=PurchaseAllocationStatus.DRAFT,
-    )
-    created_by_employee = models.ForeignKey(
-        "organizations.Employee",
-        null=True,
-        blank=True,
-        on_delete=models.PROTECT,
-        related_name="purchase_request_allocations_created",
-    )
-    supplier_purchase_sheet = models.ForeignKey(
-        "SupplierPurchaseSheet",
-        null=True,
-        blank=True,
-        on_delete=models.PROTECT,
-        related_name="purchase_request_allocations",
-    )
-
-    class Meta:
-        db_table = "purchase_request_allocation"
-        ordering = ["purchase_request_line", "created_at", "id"]
-        constraints = [
-            models.CheckConstraint(condition=Q(quantity__gt=0), name="purchase_allocation_qty_positive"),
-            models.CheckConstraint(condition=Q(status__in=PurchaseAllocationStatus.values), name="purchase_allocation_status_valid"),
-        ]
-        indexes = [
-            models.Index(fields=["supplier", "status", "expected_arrival_date"], name="pr_alloc_supplier_idx"),
-        ]
-
-
 class PurchaseContractTemplate(ArchivableModel):
     template_code = models.CharField(max_length=50, unique=True)
     template_name = models.CharField(max_length=150)
@@ -849,13 +699,6 @@ class SupplierPurchaseSheet(ArchivableModel):
     series_id = models.UUIDField(default=uuid.uuid4, editable=False)
     purchase_order = models.ForeignKey(
         PurchaseOrder,
-        null=True,
-        blank=True,
-        on_delete=models.PROTECT,
-        related_name="supplier_purchase_sheets",
-    )
-    purchase_request = models.ForeignKey(
-        PurchaseRequest,
         null=True,
         blank=True,
         on_delete=models.PROTECT,
@@ -956,14 +799,8 @@ class SupplierPurchaseSheet(ArchivableModel):
                 name="supplier_sheet_total_nonnegative",
             ),
             models.CheckConstraint(
-                condition=Q(purchase_order__isnull=False, purchase_request__isnull=True)
-                | Q(purchase_order__isnull=True, purchase_request__isnull=False),
-                name="supplier_sheet_source_exactly_one",
-            ),
-            models.UniqueConstraint(
-                fields=["purchase_request", "supplier", "procurement_batch_number"],
-                condition=Q(is_current=True, archived_at__isnull=True, purchase_request__isnull=False),
-                name="supplier_sheet_request_current_uniq",
+                condition=Q(purchase_order__isnull=False),
+                name="supplier_sheet_order_required",
             ),
         ]
         indexes = [

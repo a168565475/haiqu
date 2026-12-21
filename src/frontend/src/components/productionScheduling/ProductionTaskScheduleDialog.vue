@@ -160,8 +160,7 @@ function quantity(value: number) {
 }
 
 function statusTone(status: string) {
-  if (status === 'VERIFIED' || status === 'ORDER_COMPLETED' || status === 'REQUEST_FULLY_ALLOCATED') return 'success'
-  if (status === 'REQUEST_CANCELLED') return 'danger'
+  if (status === 'VERIFIED' || status === 'ORDER_COMPLETED') return 'success'
   if (status === 'NOT_CREATED' || status === 'NOT_STARTED' || status.endsWith('_DRAFT')) return 'neutral'
   return 'warning'
 }

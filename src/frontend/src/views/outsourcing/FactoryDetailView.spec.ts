@@ -13,9 +13,9 @@ vi.mock('@/components/outsourcing/FactoryFormDialog.vue', () => ({ default: { te
 
 const wrappers: ReturnType<typeof mount>[] = []
 const row = {
-  id: 'rework-1', row_key: 'REWORK:rework-1', record_type: 'REWORK', detail_access: 'METAL',
-  order_number: 'WF-REWORK-001', schedule_number: 'PC-001', product: { product_name: '椅子' }, product_count: 1,
-  source_label: '重加工件', status: 'PENDING_HANDOFF', status_display: '待交接', delivery_date: null,
+  id: 'tube-1', row_key: 'TUBE:tube-1', record_type: 'TUBE', detail_access: 'TUBE',
+  order_number: 'WF-TUBE-001', schedule_number: 'PC-001', product: { product_name: '椅子' }, product_count: 1,
+  source_label: '金工件', status: 'PENDING_DISPATCH', status_display: '待外发', delivery_date: null,
   dispatched_quantities: [{ quantity: '183.75', unit: '米' }], returned_quantities: [{ quantity: '120', unit: '套' }],
 }
 
@@ -36,13 +36,13 @@ async function createView() {
 }
 
 describe('加工厂关联统一外发单', () => {
-  it('按加工厂查询统一接口，重加工单可进入自己的详情', async () => {
+  it('按加工厂查询统一接口，外发单进入管材详情', async () => {
     const wrapper = await createView()
     expect(api.orders).toHaveBeenCalledWith({ factory_id: 'factory-1', page: 1, page_size: 20 })
-    expect(wrapper.text()).toContain('重加工件')
+    expect(wrapper.text()).toContain('金工件')
     const button = wrapper.findAll('button').find(item => item.text() === '查看详情')
     await button!.trigger('click')
-    expect(api.push).toHaveBeenCalledWith('/workshop/outsourcing/rework/rework-1')
+    expect(api.push).toHaveBeenCalledWith('/workshop/outsourcing/tube/tube-1')
   })
 
   it('本厂实发和合格回货分别携带单位，不显示跨单位未回差额', async () => {
@@ -59,7 +59,7 @@ describe('加工厂关联统一外发单', () => {
     expect(wrapper.text()).toContain('关联外发单加载失败')
     expect(wrapper.text()).not.toContain('加工厂详情加载失败')
     await (wrapper.vm as any).loadRelatedOrders()
-    expect(wrapper.text()).toContain('WF-REWORK-001')
+    expect(wrapper.text()).toContain('WF-TUBE-001')
   })
 
   it('只有加工厂权限时不请求外发数据', async () => {

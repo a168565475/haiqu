@@ -34,7 +34,6 @@ class ProcessingSourceFilterSerializer(serializers.Serializer):
     product_line_id = serializers.UUIDField(required=False)
     component_identity = serializers.UUIDField(required=False)
     issue_id = serializers.UUIDField(required=False)
-    original_order_id = serializers.UUIDField(required=False)
     source_id = serializers.UUIDField(required=False)
     issue_number = serializers.CharField(required=False, max_length=100)
     status = serializers.ChoiceField(choices=["OPEN", "CLOSED"], required=False)
@@ -69,9 +68,6 @@ class ProcessingSourceReadSerializer(serializers.Serializer):
     completions = serializers.ListField(child=serializers.JSONField(), required=False)
     closure = serializers.JSONField(allow_null=True, required=False)
     operation_id = serializers.UUIDField(required=False)
-    original_handoffs = serializers.ListField(child=serializers.JSONField(), required=False)
-    can_handoff = serializers.BooleanField(required=False)
-    original_handoff_order_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
 
 
 class ProcessingSourceResponseSerializer(serializers.Serializer):

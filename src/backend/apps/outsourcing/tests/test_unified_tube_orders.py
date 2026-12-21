@@ -14,7 +14,9 @@ from apps.workshop_config.models import Craft
 
 from ..models import OutsourcingFactory, TubeOutsourcingAction, TubeOutsourcingOrder
 from .test_tube_receipts_api import TubeReceiptFixture
-from .test_unified_orders import URL
+
+
+URL = "/api/v1/unified-outsourcing-orders/"
 
 
 class UnifiedTubeFixture(TubeReceiptFixture):
@@ -119,7 +121,6 @@ class UnifiedTubeOrdersTests(UnifiedTubeFixture, APITestCase):
         self.assertEqual(row["product_count"], 1)
         self.assertEqual(self.rows(search="当前已改名")["meta"]["total"], 0)
         self.assertEqual(self.rows(production_task_id=str(self.task.pk), product_line_id=str(self.product_line.pk))["meta"]["total"], 1)
-        self.assertEqual(self.rows(issue_id=str(self.issue_line.issue_id))["meta"]["total"], 0)
 
     def test_product_material_uses_snapshot_and_only_falls_back_when_key_is_missing(self):
         order = self.saved_order("METAL")
@@ -184,7 +185,7 @@ class UnifiedTubeOrdersTests(UnifiedTubeFixture, APITestCase):
         self.assertTrue({"RAW", "METAL", "REWORK", "UNSELECTED"}.issubset({row["value"] for row in options["source_kinds"]}))
         self.assertEqual(self.client.get(URL, {"source_group": "METAL"}).status_code, 400)
 
-    def test_options_include_all_supported_crafts_without_factory_and_keep_metal_scope(self):
+    def test_options_include_all_supported_crafts_without_factory_and_exclude_metal_source_reader(self):
         for code, name in (("EMBROIDERY", "刺绣"), ("SCREEN_PRINTING", "丝印"),
                            ("CUTTING", "裁剪"), ("SEWING", "车缝")):
             Craft.objects.get_or_create(outsourcing_code=code,
@@ -195,10 +196,9 @@ class UnifiedTubeOrdersTests(UnifiedTubeFixture, APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual({row["outsourcing_code"] for row in response.data["data"]["crafts"]},
                          {"POWDER_COATING", "SCREEN_PRINTING", "EMBROIDERY", "CUTTING", "SEWING"})
+        # 金工旧外发通道已退役，只有金工料源查看权不能进入统一外发列表。
         self.only_permissions("material_issues.view_metalprocessingsource")
-        response = self.client.get(URL + "options/")
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual({row["outsourcing_code"] for row in response.data["data"]["crafts"]}, {"POWDER_COATING"})
+        self.assertEqual(self.client.get(URL + "options/").status_code, 403)
 
 
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True,

@@ -661,8 +661,6 @@ describe('全局悬停侧栏', () => {
   it.each([
     ['outsourcing.confirm_dispatch_outsourcingorder', true],
     ['outsourcing.confirm_return_outsourcingorder', true],
-    ['material_issues.create_metalprocessingoriginalhandoff', false],
-    ['material_issues.confirm_metalprocessingexternalhandoff', false],
   ] as const)('仅有委外操作权限 %s 时可以从仓库进入委外管理', async (permission, movementAccess) => {
     const { auth } = await setup()
     auth.user = { ...auth.user!, username: 'warehouse-receiver', is_superuser: false,

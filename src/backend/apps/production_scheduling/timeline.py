@@ -153,13 +153,10 @@ def production_timeline(request, schedule, *, include_audit_changes=True):
         register("FINISHED_GOODS_OUTBOUND", "成品出库", FinishedGoodsOutbound.objects.filter(
             lines__receipt__production_task_product_id__in=product_ids).distinct(), "outbound_number",
             lambda item: f"/inventory/finished-goods/outbounds/{item.pk}")
-    originals, reworks, tubes, _ = _sources_for_tasks(request, [task_id], product_ids)
+    tubes = _sources_for_tasks(request, [task_id], product_ids)
     from .timeline_metal import metal_events
-    rows.extend(metal_events(request, task_id, product_ids, reworks))
-    register("OUTSOURCING_ORDER", "外发单", originals, "order_number", lambda item: f"/workshop/outsourcing/{item.pk}")
+    rows.extend(metal_events(request, task_id, product_ids))
     register("TUBE_OUTSOURCING_ORDER", "外发单", tubes, "order_number", lambda item: f"/workshop/outsourcing/tube/{item.pk}")
-    register("METAL_PROCESSING_EXTERNAL_ORDER", "金工补加工外发", reworks, "order_number",
-             lambda item: f"/workshop/outsourcing/rework/{item.pk}")
     if allowed("workshop_reporting.view_wagescheme"):
         schemes = accessible_wage_schemes(_read_request(request, "workshop_reporting.view_wagescheme"),
             permission="workshop_reporting.view_wagescheme").filter(product_line_id__in=product_ids)

@@ -32,7 +32,7 @@ class DailyBusinessNumberTests(TestCase):
             "PRODUCTION_SCHEDULE": "PC", "MATERIAL_INBOUND": "CLRK", "MATERIAL_ISSUE": "LL",
             "MATERIAL_RETURN": "TL",
             "INTERNAL_SEMI_RECEIPT": "BNRK", "FINISHED_GOODS_RECEIPT": "CPRK", "FINISHED_GOODS_OUTBOUND": "CPCK",
-            "OUTSOURCING_ORDER": "WF", "OUTSOURCING_DISPATCH": "FL", "OUTSOURCING_RETURN": "WH",
+            "OUTSOURCING_ORDER": "WF",
             "TUBE_OUTSOURCING_RECEIPT": "WFHK", "WORK_REPORT": "BG", "FINANCE_ACCOUNT": "ZH",
             "RECEIVABLE_STATEMENT": "YSDZD", "PURCHASE_PAYABLE": "CGYF", "FINANCE_RECEIPT": "SKQRD",
         }
@@ -44,7 +44,7 @@ class DailyBusinessNumberTests(TestCase):
     def test_date_and_number_type_have_independent_counters(self):
         self.assertEqual(next_daily_business_number("OUTSOURCING_ORDER", self.number_date), "WF991220001")
         self.assertEqual(next_daily_business_number("OUTSOURCING_ORDER", self.number_date), "WF991220002")
-        self.assertEqual(next_daily_business_number("OUTSOURCING_RETURN", self.number_date), "WH991220001")
+        self.assertEqual(next_daily_business_number("TUBE_OUTSOURCING_RECEIPT", self.number_date), "WFHK991220001")
         self.assertEqual(next_daily_business_number("OUTSOURCING_ORDER", date(2099, 12, 21)), "WF991221001")
         self.assertEqual(next_daily_business_number("WORK_REPORT", date(2028, 2, 29)), "BG280229001")
         self.assertEqual(next_daily_business_number("BOM", date(2000, 1, 1)), "BOM000101001")

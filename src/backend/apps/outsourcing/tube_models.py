@@ -55,6 +55,16 @@ class TubeOutsourcingOrder(TimeStampedModel):
     class Meta:
         db_table = 'tube_outsourcing_order'
         default_permissions = ()
+        # 旧通用外发单退役后，外发单权限码原样挂在管材外发单上，已授权角色不受影响。
+        permissions = [
+            ('view_outsourcingorder', '可查看外发单'),
+            ('add_outsourcingorder', '可新建外发单'),
+            ('change_outsourcingorder', '可修改外发单'),
+            ('cancel_outsourcingorder', '可取消外发单'),
+            ('confirm_dispatch_outsourcingorder', '可确认委外发料'),
+            ('confirm_return_outsourcingorder', '可确认委外回厂'),
+            ('manage_cutpieceprinting', '办理本人跟进任务的裁片丝印外发'),
+        ]
         ordering = ['-created_at', '-id']
         constraints = [
             models.CheckConstraint(condition=Q(schedule_product__isnull=False) | Q(source_snapshot__contains={'screen_print_pieces': True}),

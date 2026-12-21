@@ -14,7 +14,7 @@ from apps.outsourcing.tube_models import TubeOutsourcingInput, TubeOutsourcingLi
 
 
 PLAN_DISPATCH = ("TUBE_OUTSOURCING_DISPATCH", "TUBE_OUTSOURCING_MATERIAL_DISPATCH")
-DOCUMENT_SOURCES = (*PLAN_DISPATCH, GROUP_MATERIAL_SOURCE, "MATERIAL_ISSUE", "OUTSOURCING_DISPATCH")
+DOCUMENT_SOURCES = (*PLAN_DISPATCH, GROUP_MATERIAL_SOURCE, "MATERIAL_ISSUE")
 KEY = ("document_kind", "document_id", "production_task_id")
 
 
@@ -42,7 +42,7 @@ def with_outbound_document(rows):
         document_id=Case(
             When(source_type="MATERIAL_ISSUE", then=Coalesce(Subquery(issue), "source_id", output_field=UUIDField())),
             When(source_type__in=PLAN_DISPATCH, then=Coalesce(dispatch, "source_id")),
-            When(source_type__in=(GROUP_MATERIAL_SOURCE, "OUTSOURCING_DISPATCH"), then="source_id"),
+            When(source_type=GROUP_MATERIAL_SOURCE, then="source_id"),
             # 普通发出、样品、采购退货和冲销仍按原流水追溯。
             default=F("pk"), output_field=UUIDField(),
         ),

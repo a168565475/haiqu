@@ -111,29 +111,3 @@ def scoped_tube_orders(queryset, request, permission, legacy_queryset):
     if has_legacy_permission(request, permission):
         allowed |= Q(pk__in=legacy_queryset.values('pk'))
     return queryset.filter(allowed).distinct()
-
-
-def scoped_regular_orders(queryset, request, permission, legacy_queryset):
-    if not enforcing(request, permission):
-        return legacy_queryset
-    access = access_for(request)
-    if not access['active']:
-        return queryset.none()
-    if access['is_superuser']:
-        return queryset
-    allowed = Q(pk__in=[])
-    for source in source_grants(request, permission):
-        scope = source.get('scope')
-        if scope in {'MODULE', 'ALL'}:
-            return queryset
-        if scope == 'CRAFT':
-            allowed |= Q(craft_id__in=source.get('resource_ids', []))
-        elif scope == 'FOLLOWED' and permission == 'outsourcing.view_outsourcingorder':
-            allowed |= Q(schedule__production_task__followers=request.employee)
-        elif scope == 'STOCK':
-            allowed |= Q(metal_processing_original_handoffs__isnull=True)
-        elif scope == 'WORKSHOP':
-            allowed |= Q(metal_processing_original_handoffs__source__issue_line__issue__workshop_id__in=source.get('resource_ids', []))
-    if has_legacy_permission(request, permission):
-        allowed |= Q(pk__in=legacy_queryset.values('pk'))
-    return queryset.filter(allowed).distinct()

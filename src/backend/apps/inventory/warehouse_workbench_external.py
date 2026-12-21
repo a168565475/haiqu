@@ -2,17 +2,12 @@
 from rest_framework.exceptions import NotFound, PermissionDenied
 
 from apps.access_control.module_policy import has_permission
-from apps.outsourcing.warehouse_access import (
-    DISPATCH_PERMISSION, RETURN_PERMISSION, REWORK_HANDOFF_PERMISSION, REWORK_RETURN_PERMISSION,
-)
-from .warehouse_workbench_external_legacy import legacy_events, original_documents, regular_documents, rework_documents
+from apps.outsourcing.warehouse_access import DISPATCH_PERMISSION, RETURN_PERMISSION
 from .warehouse_workbench_external_tubes import tube_documents, tube_events
 
 
-SOURCES = {'tube': tube_documents, 'outsourcing': regular_documents, 'metal_original': original_documents,
-           'rework': rework_documents}
-ACTIONS = {'dispatch': (DISPATCH_PERMISSION, REWORK_HANDOFF_PERMISSION),
-           'returns': (RETURN_PERMISSION, REWORK_RETURN_PERMISSION)}
+SOURCES = {'tube': tube_documents}
+ACTIONS = {'dispatch': (DISPATCH_PERMISSION,), 'returns': (RETURN_PERMISSION,)}
 
 
 def _available(request, key):
@@ -59,10 +54,7 @@ def detail(request, key, kind, id):
             continue
         if side != key and next(SOURCES[kind](request,side,id), None):
             related = {'queue': side, 'kind': kind, 'id': str(id)}
-        if kind == 'tube':
-            _, logs = tube_events(request,side,None,None,id)
-        else:
-            _, logs = legacy_events(request,side,None,None,kind,id)
+        _, logs = tube_events(request,side,None,None,id)
         for log in logs:
             movements.append({'date': log['date'], 'action': '仓库发出' if side=='dispatch' else '仓库收回',
                               'number': log['number'], 'description': log['description']})
@@ -74,7 +66,6 @@ def activity(request, key, start, end, limit, offset):
     if not _available(request,key):
         return None, []
     maximum = offset+limit if limit else 0
-    tube_total, tubes = tube_events(request,key,(start,end),maximum,None)
-    legacy_total, legacy = legacy_events(request,key,(start,end),maximum,None,None)
-    rows = sorted(tubes+legacy, key=lambda row: (row['date'], row['id']), reverse=True)
-    return tube_total+legacy_total, rows[offset:offset+limit]
+    total, tubes = tube_events(request,key,(start,end),maximum,None)
+    rows = sorted(tubes, key=lambda row: (row['date'], row['id']), reverse=True)
+    return total, rows[offset:offset+limit]

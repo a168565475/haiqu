@@ -109,14 +109,10 @@ class ScheduleOutsourcingStatusTests(SimpleTestCase):
         )) for product in products for craft in ("POWDER_COATING", "SCREEN_PRINTING")]
         with (
             patch(f"{module}._sources_for_tasks") as sources,
-            patch(f"{module}._regular_records", return_value=[]),
             patch(f"{module}._tube_records", return_value=records),
-            patch(f"{module}._p4_records", return_value=[]),
-            patch(f"{module}._projected_records", return_value=[]),
             patch(f"{module}.TubeOutsourcingOrder.objects.filter") as hidden,
         ):
             hidden.return_value.exclude.return_value.exclude.return_value.values_list.return_value.distinct.return_value = []
-            sources.return_value = (sources, sources, sources, request)
             result = schedule_outsourcing_statuses([schedule], request=request, as_of_date=self.today)["s1"]
         for stage in ("METAL", "SEWING"):
             self.assertEqual(len(result[stage]["records"]), 1)
@@ -145,13 +141,9 @@ class ScheduleOutsourcingStatusTests(SimpleTestCase):
             order_id=craft, craft_code=craft)) for craft in ("EMBROIDERY", "POWDER_COATING")]
         with (
             patch(f"{module}._sources_for_tasks") as sources,
-            patch(f"{module}._regular_records", return_value=[]),
             patch(f"{module}._tube_records", return_value=records),
-            patch(f"{module}._p4_records", return_value=[]),
-            patch(f"{module}._projected_records", return_value=[]),
             patch(f"{module}.TubeOutsourcingOrder.objects.filter") as hidden,
         ):
-            sources.return_value = (sources, sources, sources, request)
             hidden.return_value.exclude.return_value.exclude.return_value.values_list.return_value.distinct.return_value = [
                 ("p1", "SCREEN_PRINTING")]
             result = schedule_outsourcing_statuses([schedule], request=request, as_of_date=self.today)["s1"]

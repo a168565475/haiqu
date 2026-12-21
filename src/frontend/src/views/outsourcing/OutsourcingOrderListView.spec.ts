@@ -1,16 +1,12 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
-import ElementPlus, { ElMessageBox } from 'element-plus'
+import ElementPlus from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OutsourcingOrderListView from './OutsourcingOrderListView.vue'
 
-const api = vi.hoisted(() => ({ list: vi.fn(), options: vi.fn(), fetch: vi.fn(), remove: vi.fn(), revoke: vi.fn(), push: vi.fn(), replace: vi.fn() }))
+const api = vi.hoisted(() => ({ list: vi.fn(), options: vi.fn(), push: vi.fn(), replace: vi.fn() }))
 const permissions = vi.hoisted(() => ({ superuser: true, values: [] as string[] }))
 const route = reactive({ query: {} as Record<string, string>, meta: {} as Record<string, string> })
-vi.mock('@/api/outsourcing', () => ({
-  fetchOutsourcingOrder: api.fetch,
-  deleteOutsourcingOrder: api.remove, revokeDispatchedOutsourcingOrder: api.revoke,
-}))
 vi.mock('@/api/unifiedOutsourcing', async (original) => ({ ...await original<object>(), fetchUnifiedOutsourcingOrders: api.list, fetchUnifiedOutsourcingOptions: api.options }))
 vi.mock('@/components/outsourcing/OutsourcingPrintDialog.vue', () => ({ default: { props: ['record', 'kind'], emits: ['close'], template: '<div data-testid="print-dialog" />' } }))
 vi.mock('@/components/outsourcing/WarehouseOutsourcingActionDialog.vue', () => ({ default: { name: 'WarehouseOutsourcingActionDialog', props: ['record', 'action'], emits: ['closed', 'updated'], template: `<div data-testid="warehouse-action-dialog"><button @click="$emit('closed')">关闭</button></div>` } }))
@@ -18,8 +14,8 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { get is_superuse
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: api.push, replace: api.replace }) }))
 
 const row = {
-  id: 'order-1', order_number: 'WW-001', direct_handoff: false, can_delete: false, can_revoke_dispatched: true,
-  row_key: 'ORIGINAL:order-1', record_type: 'ORIGINAL', source_kind: 'RAW', source_label: '仓库原料', detail_access: 'REGULAR',
+  id: 'order-1', order_number: 'WW-001',
+  row_key: 'TUBE:order-1', record_type: 'TUBE', source_kind: 'PUBLIC_CUTTING', source_label: '公共裁剪', detail_access: 'TUBE',
   dispatched_quantities: [{ quantity: '183.75', unit: '米' }], returned_quantities: [{ quantity: '120', unit: '套' }],
   schedule_number: 'PLAN-001', production_task_number: 'HT-001', product: { product_name: '折叠椅', product_number: 'PRODUCT-001', material: 'PE' }, product_count: 1,
   craft: { name: '喷塑' }, factory_names: ['加工厂'], factory_count: 1,
@@ -41,46 +37,20 @@ async function createView(initialRow = row) {
 beforeEach(() => { vi.resetAllMocks(); permissions.superuser = true; permissions.values = []; route.query = {}; route.meta = {} })
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks() })
 
-describe('普通外发单列表删除入口', () => {
-  it('已发料单按服务端许可撤销并退料，操作前重新读取详情和版本', async () => {
-    route.meta = { outsourcingWorkspace: 'warehouse' }
-    const wrapper = await createView()
-    api.fetch.mockResolvedValue({ data: { id: row.id, direct_handoff: false, can_delete: false, can_revoke_dispatched: true }, etag: '"fresh"' })
-    api.revoke.mockResolvedValue({ data: { id: row.id, status: 'CANCELLED' }, etag: '"new"' })
-    vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: ' 误发退料 ', action: 'confirm' } as never)
+describe('外发单操作列', () => {
+  it.each(['workshop', 'warehouse'])('%s 列表只提供查看与办理，不再提供删除或撤销退料', async workspace => {
+    route.meta = { outsourcingWorkspace: workspace }
+    const wrapper = await createView({ ...row, warehouse_actions: ['dispatch'] } as typeof row)
     await wrapper.find('[aria-label="WW-001 选择操作"]').trigger('click')
     await flushPromises()
-    await vi.waitFor(() => expect([...document.querySelectorAll('.el-dropdown-menu__item')].some(item => item.textContent?.includes('撤销并退料'))).toBe(true))
-    const revokeItem = [...document.querySelectorAll('.el-dropdown-menu__item')].find(item => item.textContent?.includes('撤销并退料'))
-    expect(revokeItem).toBeDefined()
-    revokeItem!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await vi.waitFor(() => expect([...document.querySelectorAll('.el-dropdown-menu__item')].some(item => item.textContent?.trim() === '查看详情')).toBe(true))
+    const labels = [...document.querySelectorAll('.el-dropdown-menu__item')].map(item => item.textContent?.trim())
+    expect(labels).not.toContain('删除')
+    expect(labels).not.toContain('撤销并退料')
+    expect('removeRow' in (wrapper.vm as any)).toBe(false)
+    ;[...document.querySelectorAll('.el-dropdown-menu__item')].find(item => item.textContent?.trim() === '查看详情')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await flushPromises()
-    expect(api.fetch).toHaveBeenCalledWith('order-1', true)
-    expect(api.revoke).toHaveBeenCalledWith('order-1', '误发退料', expect.any(String), '"fresh"')
-    expect(api.remove).not.toHaveBeenCalled()
-    expect(api.list).toHaveBeenCalledTimes(2)
-  })
-
-  it('直接交接和服务端未开放撤销的单据不能触发删除', async () => {
-    const wrapper = await createView()
-    await (wrapper.vm as any).removeRow({ ...row, direct_handoff: true })
-    await (wrapper.vm as any).removeRow({ ...row, can_revoke_dispatched: false })
-    expect(api.fetch).not.toHaveBeenCalled()
-    expect(api.remove).not.toHaveBeenCalled()
-    expect(api.revoke).not.toHaveBeenCalled()
-  })
-
-  it('直接交接单的操作列显示查看详情并可进入详情', async () => {
-    const wrapper = await createView({ ...row, direct_handoff: true, can_revoke_dispatched: false })
-    await wrapper.find('[aria-label="WW-001 选择操作"]').trigger('click')
-    await flushPromises()
-    await vi.waitFor(() => expect(document.querySelectorAll('.el-dropdown-menu__item')).toHaveLength(3))
-    const menuItems = [...document.querySelectorAll('.el-dropdown-menu__item')]
-    expect(menuItems.map(item => item.textContent?.trim())).toEqual(['查看详情', '加工单打印', '下载加工单 PDF'])
-    menuItems[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await flushPromises()
-    expect(api.push).toHaveBeenCalledExactlyOnceWith('/workshop/outsourcing/order-1')
-    expect(api.fetch).not.toHaveBeenCalled()
+    expect(api.push).toHaveBeenCalledExactlyOnceWith(workspace === 'warehouse' ? '/warehouse/outsourcing/tube/order-1' : '/workshop/outsourcing/tube/order-1')
   })
 })
 
@@ -150,23 +120,17 @@ describe('统一外发列表及来源入口', () => {
     expect(wrapper.find('.outsourcing-planned-amount').exists()).toBe(false)
   })
 
-  it.each(['material_issues.create_metalprocessingoriginalhandoff', 'material_issues.confirm_metalprocessingexternalhandoff'])('仅%s权限也能从仓库选择菜单办理外发', async permission => {
+  it.each(['material_issues.create_metalprocessingoriginalhandoff', 'material_issues.confirm_metalprocessingexternalhandoff'])('已退役的金工外发权限%s不再开放仓库委外管理', async permission => {
     route.meta = { outsourcingWorkspace: 'warehouse' }
     permissions.superuser = false
     permissions.values = [permission]
-    const wrapper = await createView({ ...row, record_type: 'REWORK', detail_access: 'METAL', warehouse_actions: ['dispatch'], can_revoke_dispatched: false } as typeof row)
-    expect(api.list).toHaveBeenCalledOnce()
-    await wrapper.get('[aria-label="WW-001 选择操作"]').trigger('click')
-    await vi.waitFor(() => expect([...document.querySelectorAll('.el-dropdown-menu__item')].some(item => item.textContent?.trim() === '材料发出')).toBe(true))
-    document.querySelectorAll('.el-dropdown-menu__item').forEach(item => {
-      if (item.textContent?.trim() === '材料发出') item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    await flushPromises()
-    expect(wrapper.findComponent({ name: 'WarehouseOutsourcingActionDialog' }).props()).toMatchObject({ record: { record_type: 'REWORK' }, action: 'dispatch' })
-    expect(api.push).not.toHaveBeenCalled()
+    const wrapper = await createView({ ...row, warehouse_actions: ['dispatch'] } as typeof row)
+    expect(api.list).not.toHaveBeenCalled()
+    expect(api.options).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('暂无委外管理操作权限')
   })
 
-  it('仓库发料及普通回货按钮进入相应办理表单，原车间列表隐藏退料', async () => {
+  it('仓库发料及回货按钮进入相应办理表单，车间列表不打开仓库办理', async () => {
     route.meta = { outsourcingWorkspace: 'warehouse' }
     const wrapper = await createView()
     const vm = wrapper.vm as any
@@ -174,14 +138,15 @@ describe('统一外发列表及来源入口', () => {
     await flushPromises()
     expect(wrapper.findComponent({ name: 'WarehouseOutsourcingActionDialog' }).props('action')).toBe('dispatch')
     wrapper.findComponent({ name: 'WarehouseOutsourcingActionDialog' }).vm.$emit('closed'); await flushPromises()
-    vm.openWarehouseAction({ ...row, detail_access: 'METAL', warehouse_actions: ['return'] }, 'return')
+    vm.openWarehouseAction({ ...row, warehouse_actions: ['return'] }, 'return')
     await flushPromises()
-    expect(wrapper.findComponent({ name: 'WarehouseOutsourcingActionDialog' }).props()).toMatchObject({ record: { detail_access: 'METAL' }, action: 'return' })
+    expect(wrapper.findComponent({ name: 'WarehouseOutsourcingActionDialog' }).props()).toMatchObject({ record: { id: 'order-1' }, action: 'return' })
+    wrapper.findComponent({ name: 'WarehouseOutsourcingActionDialog' }).vm.$emit('closed'); await flushPromises()
     route.meta = {}
     await flushPromises()
-    expect(vm.canRemoveRow(row)).toBe(false)
-    expect(vm.canRemoveRow({ ...row, can_delete: true })).toBe(true)
     vm.openWarehouseAction({ ...row, warehouse_actions: ['dispatch'] }, 'dispatch')
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'WarehouseOutsourcingActionDialog' }).exists()).toBe(false)
     expect(api.push).not.toHaveBeenCalled()
   })
   it('委外加工并列管材、车缝、丝印新建入口', async () => {
@@ -241,7 +206,7 @@ describe('统一外发列表及来源入口', () => {
     expect(api.push).not.toHaveBeenCalled()
   })
 
-  it('裁片和普通单只提供加工单打印，金工投影和重加工不调用不相容接口', async () => {
+  it('裁片单只提供加工单打印，不调用喷塑模板', async () => {
     const wrapper = await createView({ ...row, record_type: 'TUBE', source_kind: 'SEWING', detail_access: 'TUBE', craft: { name: '丝印' } })
     await wrapper.get('[aria-label="WW-001 选择操作"]').trigger('click')
     await vi.waitFor(() => expect(document.querySelector('[aria-label="WW-001 加工单打印"]')).not.toBeNull())
@@ -249,8 +214,6 @@ describe('统一外发列表及来源入口', () => {
     expect(document.querySelector('[aria-label="WW-001 下载喷塑 PDF"]')).toBeNull()
     const vm = wrapper.vm as any
     vm.openPrint({ ...row, record_type: 'TUBE', source_kind: 'SEWING' }, 'spray')
-    vm.openPrint({ ...row, record_type: 'REWORK' }, 'processing')
-    vm.openPrint({ ...row, detail_access: 'METAL' }, 'processing')
     expect(vm.printRequest).toBeNull()
   })
 
@@ -273,7 +236,7 @@ describe('统一外发列表及来源入口', () => {
     const headers = wrapper.findAll('.el-table__header th').map(cell => cell.text())
     expect(headers.slice(0, 2)).toEqual(['生产任务单', '外发单号'])
     expect(wrapper.get('.el-table__body tbody tr td:first-child strong').text()).toBe('HT-001')
-    expect(wrapper.get('.el-table__body tbody tr td:nth-child(2) .order-number-link').attributes('to')).toBe('/workshop/outsourcing/order-1')
+    expect(wrapper.get('.el-table__body tbody tr td:nth-child(2) .order-number-link').attributes('to')).toBe('/workshop/outsourcing/tube/order-1')
     expect(headers).toContain('产品材质')
     expect(headers).not.toContain('品号')
     expect(wrapper.find('.el-table__body .outsourcing-product-material').text()).toBe('PE')
@@ -297,19 +260,15 @@ describe('统一外发列表及来源入口', () => {
       expect(wrapper.get('.el-table__body .outsourcing-planned-amount').text()).toBe(label)
     }
   })
-  it.each(['ORIGINAL', 'TUBE', 'REWORK'])('%s显示真实计划金额，去尾零，缺价与0区分', async recordType => {
-    const wrapper = await createView({ ...row, record_type: recordType, planned_amount: '12.5000' })
+  it('外发单显示真实计划金额，去尾零，缺价与0区分', async () => {
+    const wrapper = await createView({ ...row, planned_amount: '12.5000' })
     expect(wrapper.find('.el-table__body .outsourcing-planned-amount').text()).toBe('12.5')
-    api.list.mockResolvedValue({ data: [{ ...row, record_type: recordType, planned_amount: null }], meta: { total: 1 } })
+    api.list.mockResolvedValue({ data: [{ ...row, planned_amount: null }], meta: { total: 1 } })
     await (wrapper.vm as any).load(); await flushPromises()
     expect(wrapper.find('.el-table__body .outsourcing-planned-amount').text()).toBe('未录入')
-    api.list.mockResolvedValue({ data: [{ ...row, record_type: recordType, planned_amount: '0.00' }], meta: { total: 1 } })
+    api.list.mockResolvedValue({ data: [{ ...row, planned_amount: '0.00' }], meta: { total: 1 } })
     await (wrapper.vm as any).load(); await flushPromises()
     expect(wrapper.find('.el-table__body .outsourcing-planned-amount').text()).toBe('0')
-  })
-  it('仅金工详情投影的金额保留不可见状态，不把null显示成0', async () => {
-    const wrapper = await createView({ ...row, detail_access: 'METAL', planned_amount: null })
-    expect(wrapper.find('.el-table__body .outsourcing-planned-amount').text()).toBe('—')
   })
   it.each(['workshop', 'warehouse'])('%s 丝印直送和车缝分别显示两个进度，列表不列出收发数量', async workspace => {
     route.meta = { outsourcingWorkspace: workspace }
@@ -374,34 +333,22 @@ describe('统一外发列表及来源入口', () => {
     expect(wrapper.text()).toContain('材料来源')
   })
 
-  it('重加工进入独立详情，金工可见投影进入金工原单详情，均禁止普通删除', async () => {
-    const wrapper = await createView({ ...row, record_type: 'REWORK', source_kind: 'REWORK', source_label: '重加工件' })
-    const vm = wrapper.vm as any
-    vm.openDetail({ ...row, record_type: 'REWORK' })
-    expect(api.push).toHaveBeenLastCalledWith('/workshop/outsourcing/rework/order-1')
-    vm.openDetail({ ...row, detail_access: 'METAL' })
-    expect(api.push).toHaveBeenLastCalledWith('/workshop/outsourcing/order-1?view=metal')
-    await vm.removeRow({ ...row, record_type: 'REWORK' })
-    await vm.removeRow({ ...row, detail_access: 'METAL' })
-    expect(api.fetch).not.toHaveBeenCalled()
-  })
-
   it('来源筛选与页码交给统一接口，每次筛选重置页码', async () => {
     const wrapper = await createView()
     const vm = wrapper.vm as any
-    vm.page = 3; vm.sourceKind = 'REWORK'; vm.search = ' WF-001 '
+    vm.page = 3; vm.sourceKind = 'TUBE_METAL'; vm.search = ' WF-001 '
     vm.applyFilters()
     await flushPromises()
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, page_size: 50, source_group: 'REWORK', search: 'WF-001' }))
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, page_size: 50, source_group: 'TUBE_METAL', search: 'WF-001' }))
   })
 
-  it('金工查看权限在统一列表读取关联外发单', async () => {
+  it('仅金工来源查看权限不再进入统一外发列表', async () => {
     permissions.superuser = false
     permissions.values = ['material_issues.view_metalprocessingsource']
-    const wrapper = await createView({ ...row, detail_access: 'METAL' })
-    expect(api.list).toHaveBeenCalledTimes(1)
-    expect(wrapper.text()).not.toContain('待外发材料')
-    expect(wrapper.findAll('.heading-actions button')).toHaveLength(0)
+    const wrapper = await createView()
+    expect(api.list).not.toHaveBeenCalled()
+    expect(api.options).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('暂无委外加工查看权限')
   })
 
   it('只有普通权限不显示来源区，无查看权限不请求列表或options', async () => {

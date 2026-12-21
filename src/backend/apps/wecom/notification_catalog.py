@@ -16,6 +16,8 @@ FACTORY_INSPECTION = "FACTORY_INSPECTION"
 FACTORY_INSPECTION_NAME = "厂长巡检"
 FACTORY_WORK = "FACTORY_WORK"
 FACTORY_WORK_NAME = "厂长工作安排"
+# 已退役业务的历史通知仍保留在收件箱；事件定义已移除，只显示固定名称且不可打开。
+RETIRED_EVENT_NAME = "已停用的通知"
 
 
 RECIPIENT_SCOPES = {
@@ -85,9 +87,7 @@ MULTILINE_DEFAULT_BODIES = {
     "WORK_REPORT_SAVED": "报工单号：{{document_no}}\n保存人：{{operator}}\n保存时间：{{occurred_at}}",
     "WORK_REPORT_CORRECTED": "报工单号：{{document_no}}\n更正人：{{operator}}\n更正时间：{{occurred_at}}\n后续操作：请查看当前明细",
     "WORK_REPORT_DELETED": "报工单号：{{document_no}}\n删除人：{{operator}}\n删除时间：{{occurred_at}}\n原因摘要：{{reason_summary}}\n处理说明：原记录已删除，本消息仅供知悉",
-    "OUTSOURCING_LOSS_RECORDED": "委外单号：{{document_no}}\n登记类型：{{kind}}\n登记数量：{{quantity}} {{unit}}\n操作人：{{operator}}\n操作时间：{{occurred_at}}",
     "TUBE_OUTSOURCING_SHORTAGE_RECORDED": "外发单号：{{document_no}}\n少回数量：{{quantity}} {{unit}}\n登记人：{{operator}}\n登记时间：{{occurred_at}}\n登记说明：最终回货少回登记",
-    "OUTSOURCING_ORDER_CREATED": "委外单号：{{document_no}}\n创建人：{{operator}}\n创建时间：{{occurred_at}}",
     "TUBE_OUTSOURCING_ORDER_CREATED": "外发单号：{{document_no}}\n来源类型：{{source_name}}\n创建人：{{operator}}\n创建时间：{{occurred_at}}",
     "SAMPLE_SUBMITTED": "申请单号：{{document_no}}\n提交人：{{operator}}\n提交时间：{{occurred_at}}",
     "SAMPLE_EFFECTIVE": "申请单号：{{document_no}}\n生效人：{{operator}}\n生效时间：{{occurred_at}}\n后续操作：请完善需求",
@@ -107,7 +107,6 @@ MULTILINE_DEFAULT_BODIES = {
 def variable_definitions(event):
     quantity_labels = {
         "ASSEMBLY_FINISHED_RECEIPT_CONFIRMED": "本次入库数量",
-        "OUTSOURCING_LOSS_RECORDED": "本次损耗登记数量",
         "TUBE_OUTSOURCING_SHORTAGE_RECORDED": "本次少回数量",
     }
     return [{"name": name,
@@ -252,20 +251,10 @@ EVENTS = {
         ["FACTORY_MANAGER"], ["ROLE_MEMBERS"], "workshop_reporting.view_workreport", "work-report-deletion-notice",
         variables=("document_no", "operator", "occurred_at", "workshop_name", "product_name", "reason_summary", "status", "object_version"),
     ),
-    "OUTSOURCING_LOSS_RECORDED": _event(
-        "OUTSOURCING_LOSS_RECORDED", "委外损耗登记", "委外单 {{document_no}} 已登记{{kind}} {{quantity}} {{unit}}，由 {{operator}} 于 {{occurred_at}} 操作。",
-        ["FACTORY_MANAGER"], ["ROLE_MEMBERS"], "outsourcing.view_outsourcingorder", "outsourcing-loss-detail",
-        variables=("document_no", "operator", "occurred_at", "quantity", "unit", "kind", "reason_summary", "status", "object_version"),
-    ),
     "TUBE_OUTSOURCING_SHORTAGE_RECORDED": _event(
         "TUBE_OUTSOURCING_SHORTAGE_RECORDED", "管材/裁片委外少回登记", "外发单 {{document_no}} 最终回货少回 {{quantity}} {{unit}}，由 {{operator}} 于 {{occurred_at}} 登记。",
         ["FACTORY_MANAGER"], ["ROLE_MEMBERS"], "outsourcing.view_outsourcingorder", "tube-outsourcing-shortage-detail",
         variables=("document_no", "operator", "occurred_at", "quantity", "unit", "reason_summary", "status", "object_version"),
-    ),
-    "OUTSOURCING_ORDER_CREATED": _event(
-        "OUTSOURCING_ORDER_CREATED", "待外发委外单建立", "委外单 {{document_no}} 已由 {{operator}} 于 {{occurred_at}} 建立。",
-        ["WAREHOUSE_KEEPER", "METAL_DIRECTOR", "SEWING_DIRECTOR"], ["ROLE_MEMBERS", "WORKSHOP"], "outsourcing.view_outsourcingorder", "outsourcing-order-detail",
-        variables=("document_no", "operator", "occurred_at", "status", "object_version"),
     ),
     "TUBE_OUTSOURCING_ORDER_CREATED": _event(
         "TUBE_OUTSOURCING_ORDER_CREATED", "管材/裁片待外发单建立",
@@ -350,6 +339,10 @@ EVENTS.update(plan_definitions())
 MULTILINE_DEFAULT_BODIES.update({code: event['default_body'] for code, event in plan_definitions().items()})
 
 
+def registered_event(event_code):
+    return event_code in EVENTS
+
+
 def get_event(event_code):
     try:
         event = deepcopy(EVENTS[event_code])
@@ -403,9 +396,7 @@ def target_for(event_code, object_id):
         "WAGE_SCHEME_DECIDED": ("wage-scheme-detail", "schemeId"),
         "WORK_REPORT_SAVED": ("work-report-day-detail", "productionDate"),
         "WORK_REPORT_CORRECTED": ("work-report-day-detail", "productionDate"),
-        "OUTSOURCING_LOSS_RECORDED": ("workshop-outsourcing-detail", "orderId"),
         "TUBE_OUTSOURCING_SHORTAGE_RECORDED": ("workshop-outsourcing-tube-detail", "id"),
-        "OUTSOURCING_ORDER_CREATED": ("warehouse-outsourcing-detail", "orderId"),
         "TUBE_OUTSOURCING_ORDER_CREATED": ("warehouse-outsourcing-tube-detail", "id"),
         "SAMPLE_SUBMITTED": ("sample-detail", "sampleId"),
         "SAMPLE_EFFECTIVE": ("sample-detail", "sampleId"),
@@ -434,9 +425,6 @@ def target_for(event_code, object_id):
     elif event_code in {"WORK_REPORT_SAVED", "WORK_REPORT_CORRECTED"}:
         from apps.workshop_reporting.models import WorkReport
         value = WorkReport.objects.filter(pk=object_id).values_list("production_date", flat=True).first()
-    elif event_code == "OUTSOURCING_LOSS_RECORDED":
-        from apps.outsourcing.models import OutsourcingReconciliationEntry
-        value = OutsourcingReconciliationEntry.objects.filter(pk=object_id).values_list("record__order_id", flat=True).first()
     elif event_code == "TUBE_OUTSOURCING_SHORTAGE_RECORDED":
         from apps.outsourcing.models import TubeOutsourcingReceiptLine
         value = TubeOutsourcingReceiptLine.objects.filter(pk=object_id).values_list("receipt__order_id", flat=True).first()

@@ -101,17 +101,13 @@ class PublicStockCutoverTests(CutoverFixture, TestCase):
         self.assertEqual(reached, ["GET"])
 
     def test_direct_business_services_stop_before_permissions_and_row_locks(self):
-        from apps.material_issues import p4_services, processing_services, original_order_services, services
+        from apps.material_issues import processing_services, services
         from apps.inventory import services as inventory_services
-        from apps.outsourcing import services as outsourcing_services
+        from apps.outsourcing import tube_receipt_services, tube_services
         self.begin()
-        operations = [p4_services.confirm_original_good_return, p4_services.create_original_handoff,
-            p4_services.create_unsprayed_return, p4_services.create_rework, p4_services.create_external_order,
-            p4_services.confirm_external_handoff, p4_services.confirm_external_good_return,
-            p4_services.close_external_order, processing_services.record_processing,
-            original_order_services.write_original_order_closure, services.confirm_issue,
-            inventory_services.confirm_material_quality, outsourcing_services.confirm_dispatch,
-            outsourcing_services.confirm_return]
+        operations = [processing_services.record_processing, services.confirm_issue,
+            inventory_services.confirm_material_quality, tube_services.create_tube_order,
+            tube_receipt_services.confirm_tube_final_receipt]
         for operation in operations:
             with self.subTest(operation=operation.__name__), CaptureQueriesContext(connection) as queries:
                 with self.assertRaises(InventoryStockValidationError):
@@ -122,9 +118,9 @@ class PublicStockCutoverTests(CutoverFixture, TestCase):
 class PublicStockCutoverConcurrencyTests(CutoverFixture, TransactionTestCase):
     serialized_rollback = True
 
-    def test_real_p4_service_holds_shared_lock_before_its_first_business_lock(self):
+    def test_real_service_holds_shared_lock_before_its_first_business_lock(self):
         import uuid
-        from apps.material_issues.p4_services import confirm_original_good_return
+        from apps.material_issues.processing_services import record_processing
         reached, release, completed = threading.Event(), threading.Event(), threading.Event()
         errors = []
         class StopTestService(Exception):
@@ -137,10 +133,10 @@ class PublicStockCutoverConcurrencyTests(CutoverFixture, TransactionTestCase):
             raise StopTestService()
         def direct_service():
             try:
-                with patch("apps.material_issues.p4_services.lock_request", side_effect=pause_at_request_lock):
-                    confirm_original_good_return(request=SimpleNamespace(user=self.user), handoff_id=uuid.uuid4(),
-                        request_id=uuid.uuid4(), good_pieces=1, zone_id=uuid.uuid4(),
-                        received_by_employee_id=self.employee.pk, return_date="2026-09-28", remark="并发测试")
+                # 金工完成登记入口取得切换共享锁后，第一步才读取并锁定业务行。
+                with patch("apps.material_issues.processing_services.active_employee_for", side_effect=pause_at_request_lock):
+                    record_processing(request=SimpleNamespace(user=self.user), issue_line_id=uuid.uuid4(),
+                        data={"request_id": str(uuid.uuid4())}, operation="completion")
             except StopTestService:
                 pass
             except Exception as error:

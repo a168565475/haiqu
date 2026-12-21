@@ -5,7 +5,6 @@ from rest_framework.test import APITestCase
 
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
 
-from .test_material_flow import MaterialFlowFixture
 from .test_unified_tube_orders import UnifiedTubeFixture
 from .test_warehouse_orders import SCOPES
 
@@ -38,13 +37,3 @@ class TubePdfDownloadTests(ScopedActorMixin, UnifiedTubeFixture, APITestCase):
         response = self.client.get(url, {'warehouse_stage': 'all'})
         self.assertEqual(response.status_code, 200)
         self.assertTrue(b''.join(response.streaming_content).startswith(b'%PDF-'))
-
-
-class RegularPdfDownloadTests(MaterialFlowFixture, APITestCase):
-    def test_legacy_order_downloads_as_processing_only(self):
-        order_id = self.create('FABRIC', '150')
-        url = f'/api/v1/outsourcing-orders/{order_id}/print-pdf/'
-        response = self.client.get(url)
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(b''.join(response.streaming_content).startswith(b'%PDF-'))
-        self.assertEqual(self.client.get(url, {'kind': 'spray'}).status_code, 400)

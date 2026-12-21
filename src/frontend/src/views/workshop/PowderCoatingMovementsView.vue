@@ -76,13 +76,7 @@ function selectPage(value: number) {
 }
 
 function originalOrder(row: PowderCoatingRow) {
-  if (row.source === 'TUBE') return { name: 'workshop-outsourcing-tube-detail', params: { id: row.order_id } }
-  if (row.source === 'REWORK') return { name: 'workshop-outsourcing-rework-detail', params: { orderId: row.order_id } }
-  return {
-    name: 'workshop-outsourcing-detail',
-    params: { orderId: row.order_id },
-    query: row.source === 'METAL' ? { view: 'metal' } : undefined,
-  }
+  return { name: 'workshop-outsourcing-tube-detail', params: { id: row.order_id } }
 }
 
 onMounted(load)

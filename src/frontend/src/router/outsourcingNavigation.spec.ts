@@ -33,7 +33,7 @@ describe('委外新建入口退役后的路由', () => {
     expect(navigation.currentRoute.value.meta.activeMenu).toBe('warehouse-outsourcing')
   })
 
-  it.each(['/warehouse/outsourcing', '/warehouse/outsourcing/order-1', '/warehouse/outsourcing/tube/order-1', '/warehouse/outsourcing/rework/order-1'])('仓库入口 %s 保持仓库上下文', path => {
+  it.each(['/warehouse/outsourcing', '/warehouse/outsourcing/tube/order-1'])('仓库入口 %s 保持仓库上下文', path => {
     const target = router.resolve(path)
     expect(target.meta.outsourcingWorkspace).toBe('warehouse')
     expect(target.meta.activeMenu).toBe('warehouse-outsourcing')
@@ -49,8 +49,14 @@ describe('委外新建入口退役后的路由', () => {
   it.each([
     ['/workshop/outsourcing/tube/new', 'workshop-outsourcing-tube-new'],
     ['/workshop/outsourcing/tube/new?category=cutting', 'workshop-outsourcing-tube-new'],
-    ['/workshop/outsourcing/8e554916-bf79-4930-9e77-05ea814893af', 'workshop-outsourcing-detail'],
   ])('保留 %s 的目标页面', (path, name) => {
     expect(router.resolve(path).name).toBe(name)
+  })
+
+  it('通用委外与金工重加工详情路由已退役', () => {
+    for (const name of ['workshop-outsourcing-detail', 'warehouse-outsourcing-detail', 'workshop-outsourcing-rework-detail', 'warehouse-outsourcing-rework-detail']) {
+      expect(router.hasRoute(name), name).toBe(false)
+    }
+    expect(router.resolve('/workshop/outsourcing/8e554916-bf79-4930-9e77-05ea814893af').name).toBe('not-found')
   })
 })

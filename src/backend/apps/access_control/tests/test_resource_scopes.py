@@ -192,48 +192,16 @@ class SampleStageResourceTests(ScopedActorMixin, APITestCase):
 @override_settings(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True, SALES_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
 class CraftResourceApiTests(ScopedActorMixin, APITestCase):
     def setUp(self):
-        from apps.material_issues.tests.test_metal_processing_p4 import MetalProcessingP4ApiTests
-        self.fixture = MetalProcessingP4ApiTests()
+        from apps.material_issues.tests.test_metal_processing import MetalProcessingApiTests
+        self.fixture = MetalProcessingApiTests()
         # Reuse historical business fixtures, then enable the new policy for every assertion.
         # 手动调用夹具setUp不会触发其测试类的TUBE开关装饰器。
         with override_settings(MODULE_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=False, TUBE_OUTSOURCING_ENABLED=False):
             self.fixture.setUp()
-            self.order = self.fixture.create_order()
         self.client = self.fixture.client
         self.scoped_actor()
         self.spray = self.fixture.f.spray
         self.other = Craft.objects.get_or_create(outsourcing_code='SCREEN_PRINTING', defaults={'name': '未授权丝印', 'craft_type': 'EXTERNAL'})[0]
-
-    def test_stock_source_cannot_read_or_dispatch_regular_metal_handoff(self):
-        from apps.outsourcing.models import OutsourcingOrder
-        from apps.access_control.resource_scopes import can_order
-        self.grant('outsourcing.view_outsourcingorder', 'STOCK')
-        self.grant('outsourcing.confirm_dispatch_outsourcingorder', 'STOCK')
-        url = f'/api/v1/outsourcing-orders/{self.fixture.original_order}/'
-        self.assertEqual(self.client.get(url).status_code, 404)
-        order = OutsourcingOrder.objects.get(pk=self.fixture.original_order)
-        self.assertFalse(can_order(self.scoped_request(), 'outsourcing.confirm_dispatch_outsourcingorder', order))
-        metal = Workshop.objects.get(name='金工车间')
-        self.grant('outsourcing.view_outsourcingorder', 'WORKSHOP', [metal])
-        self.assertEqual(self.client.get(url).status_code, 200)
-
-    def test_selected_craft_reads_regular_unified_and_p4_without_independent_production(self):
-        self.grant('outsourcing.view_outsourcingorder', 'CRAFT', [self.spray])
-        self.grant('material_issues.view_metalprocessingsource', 'CRAFT', [self.spray])
-        for url in [f'/api/v1/outsourcing-orders/{self.fixture.original_order}/',
-                    f'/api/v1/metal-processing-external-orders/{self.order.pk}/',
-                    f'/api/v1/metal-processing-sources/{self.fixture.line.pk}/']:
-            response = self.client.get(url)
-            self.assertEqual(response.status_code, 200, (url, response.data))
-        self.assertEqual(self.client.get('/api/v1/production-tasks/').status_code, 403)
-        from apps.outsourcing.unified_selectors import unified_order_candidates
-        ids = {row['id'] for row in unified_order_candidates(self.scoped_request(), {})}
-        self.assertIn(self.order.pk, ids)
-        self.order.craft = self.other
-        self.order.save(update_fields=['craft'])
-        ids = {row['id'] for row in unified_order_candidates(self.scoped_request(), {})}
-        self.assertNotIn(self.order.pk, ids)
-        self.assertIn(__import__('uuid').UUID(self.fixture.original_order), ids)
 
     def test_empty_source_scope_denies_list_detail_closure_and_linked_ids(self):
         self.grant('material_issues.view_metalprocessingsource', 'CRAFT')
@@ -243,69 +211,15 @@ class CraftResourceApiTests(ScopedActorMixin, APITestCase):
         for tail in ['', 'closure-preview/']:
             response = self.client.get(f'/api/v1/metal-processing-sources/{self.fixture.line.pk}/{tail}')
             self.assertEqual(response.status_code, 404, response.data)
-        response = self.client.get(f'/api/v1/metal-processing-external-orders/{self.order.pk}/')
-        self.assertEqual(response.status_code, 404, response.data)
-
-    def test_read_all_does_not_expand_write_or_idempotent_replay(self):
-        self.grant('material_issues.view_metalprocessingsource')
-        self.grant('outsourcing.view_outsourcingorder')
-        self.grant('material_issues.create_metalprocessingexternalorder', 'CRAFT', [self.other])
-        from apps.material_issues.p4_services import create_external_order
-        with self.assertRaises((PermissionDenied, Http404)):
-            create_external_order(request=self.scoped_request(), rework_id=self.order.rework_id,
-                request_id=self.order.client_request_id, factory_id=self.order.factory_id,
-                craft_id=self.order.craft_id, allocated_pieces=self.order.allocated_pieces)
-        self.grant('outsourcing.cancel_outsourcingorder', 'CRAFT', [self.other])
-        response = self.client.post(f'/api/v1/outsourcing-orders/{self.fixture.original_order}/cancel/',
-            {'reason': '不可跨工艺'}, format='json')
-        self.assertEqual(response.status_code, 404, response.data)
-
-    def test_regular_source_options_and_nested_factory_crafts_are_filtered(self):
-        self.grant('outsourcing.view_outsourcingorder', 'CRAFT', [self.spray])
-        response = self.client.get('/api/v1/outsourcing-orders/options/')
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual({row['id'] for row in response.data['data']['crafts']}, {str(self.spray.pk)})
-        for factory in response.data['data']['factories']:
-            self.assertTrue({row['id'] for row in factory['crafts']} <= {str(self.spray.pk)})
-        retired = self.client.get('/api/v1/outsourcing-orders/source-plans/', {'craft_id': str(self.other.pk)})
-        self.assertEqual(retired.status_code, 404)
-
-    def test_legacy_plus_empty_craft_does_not_remove_original_task_boundary(self):
-        grant = self.grant('outsourcing.view_outsourcingorder', 'CRAFT')
-        self.scope_user.user_permissions.add(grant.permission)
-        from apps.outsourcing.selectors import accessible_outsourcing_orders
-        self.assertFalse(accessible_outsourcing_orders(self.scoped_request()).exists())
-
-    def test_shared_source_cannot_combine_legacy_access_with_new_craft(self):
-        grant = self.grant('material_issues.view_metalprocessingsource', 'CRAFT', [self.spray])
-        self.scope_user.user_permissions.add(grant.permission)
-        self.order.craft = self.other
-        self.order.save(update_fields=['craft'])
-        self.client.force_authenticate(get_user_model().objects.get(pk=self.scope_user.pk))
-        denied = self.client.get(f'/api/v1/metal-processing-external-orders/{self.order.pk}/')
-        self.assertEqual(denied.status_code, 404, denied.data)
-        response = self.client.get(f'/api/v1/metal-processing-sources/{self.fixture.line.pk}/')
-        self.assertEqual(response.status_code, 200, response.data)
-        reworks = response.data['data']['original_handoffs'][0]['unsprayed_returns'][0]['reworks']
-        self.assertNotIn(str(self.order.pk), reworks[0]['external_order_ids'])
 
     def test_shared_source_selector_cannot_unlock_other_craft_on_same_schedule(self):
         grant = self.grant('outsourcing.add_outsourcingorder', 'CRAFT', [self.spray])
         self.scope_user.user_permissions.add(grant.permission)
         from apps.outsourcing.selectors import outsourcing_source_schedules
         self.assertTrue(outsourcing_source_schedules(self.scoped_request(),
-            'outsourcing.add_outsourcingorder', self.spray.pk).filter(pk=self.order.source.issue_line.issue.product_line.schedule_products.first().schedule_id).exists())
+            'outsourcing.add_outsourcingorder', self.spray.pk).filter(pk=self.fixture.f.schedule_product.schedule_id).exists())
         self.assertFalse(outsourcing_source_schedules(self.scoped_request(),
             'outsourcing.add_outsourcingorder', self.other.pk).exists())
-
-    def test_new_source_scope_does_not_lend_legacy_create_permission_to_other_destination(self):
-        grant = self.grant('material_issues.create_metalprocessingexternalorder', 'CRAFT', [self.spray])
-        self.scope_user.user_permissions.add(grant.permission)
-        from apps.material_issues.p4_services import create_external_order
-        with self.assertRaises(PermissionDenied):
-            create_external_order(request=self.scoped_request(), rework_id=self.order.rework_id,
-                request_id=uuid4(), factory_id=self.order.factory_id,
-                craft_id=self.other.pk, allocated_pieces=1)
 
     def test_source_read_craft_cannot_expand_legacy_completion_or_closure(self):
         self.grant('material_issues.view_metalprocessingsource', 'CRAFT', [self.spray])

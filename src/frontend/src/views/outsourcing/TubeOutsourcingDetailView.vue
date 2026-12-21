@@ -402,7 +402,7 @@ onBeforeUnmount(() => { disposed = true; readSequence += 1 })
       </div>
     </header>
     <OutsourcingPrintDialog v-if="printPreview && canPrintSpray && detail"
-      :record="{ id: detail.id, record_type: 'TUBE', detail_access: 'TUBE' }" kind="spray" :warehouse="warehouseWorkspace" preview-only @close="printPreview = false" />
+      :record="{ id: detail.id, record_type: 'TUBE' }" kind="spray" :warehouse="warehouseWorkspace" preview-only @close="printPreview = false" />
     <ElAlert v-if="pending" type="warning" :closable="false" show-icon title="提交结果尚未确认，请核对原请求结果，避免再次发出或取消。" />
     <ElAlert v-else-if="recheckError" type="warning" :closable="false" show-icon :title="`${recheckError} 尚未发出。可刷新重核原单数量；需要改量、加工厂或库区时，取消后重新创建。`" />
     <ElAlert v-if="identityBlocked" type="warning" :closable="false" show-icon title="身份尚未核验或已变化，已暂停本页操作。请核验身份后重新打开本页。" />

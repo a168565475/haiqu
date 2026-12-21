@@ -108,12 +108,6 @@ class EmployeeChoiceScopeTests(APITestCase):
                     if other != department:
                         self.assertNotIn(str(person.pk), ids)
 
-    def test_warehouse_service_rejects_nonwarehouse_receiver(self):
-        from apps.material_issues.p4_services import _active_employee
-        self.assertEqual(_active_employee(self.people["WAREHOUSE"].pk).pk, self.people["WAREHOUSE"].pk)
-        with self.assertRaises(ValidationError):
-            _active_employee(self.people["PRODUCTION"].pk)
-
     def test_management_grants_do_not_replace_superadministrator_requirement(self):
         self.user.is_superuser = False
         self.user.save(update_fields=["is_superuser"])

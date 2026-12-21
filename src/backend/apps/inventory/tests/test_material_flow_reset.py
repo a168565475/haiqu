@@ -269,24 +269,13 @@ class MaterialFlowResetTests(TransactionTestCase):
 class MaterialResetExecutionChainTests(TransactionTestCase):
     serialized_rollback = True
 
-    def test_outsourcing_completed_reconciliation_and_issued_materials_are_all_removed(self):
+    def test_confirmed_issued_materials_are_all_removed(self):
         from apps.material_issues.tests import test_material_flow as issue_fixture
-        from apps.outsourcing.tests import test_material_flow as outsourcing_fixture
         f = issue_fixture.MaterialIssueFlowTests(methodName='test_read_and_preview_do_not_create_or_change_stock')
         with transaction.atomic():
             f.setUp()
         key = f.pending()
         f.action(key, 'confirm-issue', {'request_id':str(uuid.uuid4())})
-        # 复用同一真实业务夹具的完整外发、退原料、合格/不良回货及结清动作。
-        for name in ['post','create','dispatch','raw_return','reconcile','return_goods']:
-            setattr(f, name, getattr(outsourcing_fixture.MaterialFlowFixture, name).__get__(f))
-        order_id = f.create(amount='396')
-        _, source = f.dispatch(order_id,amount='396')
-        f.raw_return(order_id, source, 2)
-        f.reconcile(order_id, source, 'RAW_INPUT',64)
-        f.return_goods(order_id,source,380,0)
-        f.reconcile(order_id,source,'OUTPUT_SCRAP',4)
-        f.post(order_id,'complete',{'request_id':str(uuid.uuid4())})
         manifest = reset.preview()
         reset.execute(manifest,manifest['sha256'],connection.settings_dict['NAME'],operator='S8 链路测试')
         for label in reset.DELETE_LABELS:

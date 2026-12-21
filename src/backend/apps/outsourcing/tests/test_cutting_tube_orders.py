@@ -21,8 +21,9 @@ from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.reference_data.models import ProductionUnit, ProductCategory
 from apps.workshop_config.models import Craft
 from apps.workshop_reporting.models import WorkReportLine
-from ..models import (OutsourcingFactoryCraft, OutsourcingOrder, OutsourcingOrderProduct,
-    OutsourcingProcessingItem, TubeOutsourcingOrder, TubeOutsourcingReceipt, TubeOutsourcingReceiptLine)
+from ..models import (
+    OutsourcingFactoryCraft, TubeOutsourcingOrder, TubeOutsourcingReceipt, TubeOutsourcingReceiptLine,
+)
 from ..tube_selectors import product_color_display
 
 
@@ -352,30 +353,16 @@ class CuttingTubeOrdersTests(CuttingTubeFixture, TestCase):
     def test_cutting_and_sewing_stock_dispatch_and_return_keep_first_output_usage(self):
         self.assert_cutting_and_sewing_round_trips('PUBLIC_CUTTING')
 
-    def test_legacy_first_output_is_excluded_but_new_four_crafts_share_processing_quota(self):
+    def test_four_crafts_share_processing_quota(self):
         self.report((500, 1000))
-        for craft, quantity in ((self.cut_craft, 500), (self.external_sewing, 500),
-                                (self.print_craft, 100), (self.embroidery, 100)):
-            legacy = OutsourcingOrder.objects.create(order_number=f'CUT-LEGACY-{craft.outsourcing_code}',
-                schedule=self.schedule_product.schedule, craft=craft, craft_name_snapshot=craft.name,
-                craft_code_snapshot=craft.outsourcing_code, delivery_date=timezone.localdate(),
-                source_revision_hash='a'*64, client_request_id=uuid.uuid4(), request_payload_hash='b'*64,
-                created_by_employee=self.employee, updated_by_employee=self.employee)
-            product = OutsourcingOrderProduct.objects.create(order=legacy, schedule_product=self.schedule_product,
-                bom=self.bom, line_number=1, order_quantity_snapshot=500, planned_quantity_snapshot=500,
-                bom_number_snapshot=self.bom.bom_number, bom_version_snapshot=self.bom.version_number,
-                source_revision_hash='c'*64)
-            OutsourcingProcessingItem.objects.create(order_product=product, bom_line=self.parts[0],
-                component_key=self.component, line_number=1, quantity=quantity, unit=self.set_unit, unit_snapshot='套')
         row = next(row for row in self.context()['rows'] if row['component_identity'] == self.component)
         self.assertFalse(row['blockers'], row)
-        self.assertEqual(Decimal(row['max_quantity']), 300)
-        for craft, quantity, remaining in ((self.cut_craft, '100', 200), (self.external_sewing, '100', 100),
-                                           (self.print_craft, '50', 50), (self.embroidery, '50', 0)):
+        self.assertEqual(Decimal(row['max_quantity']), 500)
+        for craft, quantity, remaining in ((self.cut_craft, '100', 400), (self.external_sewing, '100', 300),
+                                           (self.print_craft, '50', 250), (self.embroidery, '50', 200)):
             self.create(self.payload(quantity=quantity, craft=craft))
             row = next(row for row in self.context()['rows'] if row['component_identity'] == self.component)
             self.assertEqual(Decimal(row['max_quantity']), remaining)
-        self.assertEqual(OutsourcingOrder.objects.count(), 4)
         self.assertEqual(TubeOutsourcingOrder.objects.count(), 4)
 
     def test_stale_report_rechecked_at_dispatch_rolls_back_entire_action(self):

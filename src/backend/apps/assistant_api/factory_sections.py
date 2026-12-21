@@ -10,9 +10,6 @@ from rest_framework.exceptions import PermissionDenied
 
 from apps.access_control.module_policy import has_permission
 from apps.inventory.api.finished_receipts import record_queryset
-from apps.material_issues.models import MetalProcessingExternalOrderStatus, MetalProcessingOriginalHandoff
-from apps.material_issues.processing_selectors import processing_lines
-from apps.outsourcing.models import OutsourcingOrderStatus
 from apps.outsourcing.unified_selectors import TUBE_STATUS_LABELS, unified_order_sources
 from apps.production_scheduling.selectors import accessible_production_schedules, schedules_with_context
 from apps.production_tasks.dashboard import plan_metrics, quantity_progress, source_context, source_permissions
@@ -37,22 +34,10 @@ def available(name, warnings, read):
 
 def external_order_states(request, product_ids):
     states = defaultdict(list)
-    originals, reworks, tubes = unified_order_sources(request, {})
-    regular = originals.filter(unified_access='REGULAR', products__schedule_product__product_line_id__in=product_ids)
-    handoffs = MetalProcessingOriginalHandoff.objects.filter(original_order__in=originals.filter(unified_access='METAL'),
-        source__issue_line__in=processing_lines(request), source__issue_line__issue__product_line_id__in=product_ids)
-    groups = [
-        (regular.values_list('products__schedule_product__product_line_id', 'craft_id', 'pk', 'order_number', 'status'), dict(OutsourcingOrderStatus.choices)),
-        (handoffs.values_list('source__issue_line__issue__product_line_id', 'original_order__craft_id',
-                              'original_order__pk', 'original_order__order_number', 'original_order__status'), dict(OutsourcingOrderStatus.choices)),
-        (reworks.filter(source__issue_line__issue__product_line_id__in=product_ids).values_list(
-            'source__issue_line__issue__product_line_id', 'craft_id', 'pk', 'order_number', 'status'), dict(MetalProcessingExternalOrderStatus.choices)),
-        (tubes.filter(product_line_id__in=product_ids, plan__isnull=True).values_list(
-            'product_line_id', 'craft_id', 'pk', 'order_number', 'status'), TUBE_STATUS_LABELS),
-    ]
-    for rows, labels in groups:
-        for product, craft, pk, number, status in rows.order_by().distinct():
-            states[product, craft].append({'id': str(pk), 'number': number, 'status': labels.get(status, status)})
+    tubes = unified_order_sources(request, {}).filter(product_line_id__in=product_ids, plan__isnull=True)
+    for product, craft, pk, number, status in tubes.values_list(
+            'product_line_id', 'craft_id', 'pk', 'order_number', 'status').order_by().distinct():
+        states[product, craft].append({'id': str(pk), 'number': number, 'status': TUBE_STATUS_LABELS.get(status, status)})
     for orders in states.values():
         orders.sort(key=lambda order: order['number'])
     return states

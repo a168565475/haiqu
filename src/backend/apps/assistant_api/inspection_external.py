@@ -54,18 +54,6 @@ def inspect_work(request, now, previous):
     return observations, []
 
 
-def original_and_tube(sources, warnings, *, schedule=False):
-    """统一列表旧版多返回返工单，排产明细还会返回金工权限上下文。"""
-    if len(sources) == 2:
-        return sources
-    if schedule:
-        originals, _, tubes, _ = sources
-    else:
-        originals, _, tubes = sources
-    warnings.append('本次外发分析只核对普通原单和管材单，未纳入金工返工及仅有金工交接权限的单据。')
-    return originals.filter(unified_access='REGULAR'), tubes
-
-
 def _external_rows(request, sources, permissions, previous, warnings):
     old = defaultdict(list)
     for issue in previous:
@@ -73,45 +61,37 @@ def _external_rows(request, sources, permissions, previous, warnings):
         old[kind].append(pk)
     candidates, dispatched, limits = [], {}, {}
     with source_context(request, sources['outsourcing']):
-        originals, tubes = original_and_tube(unified_order_sources(request, {}), warnings)
-        for kind, source in (('ORIGINAL', originals), ('TUBE', tubes)):
-            active = Q(status__in=['PROCESSING', 'PARTIAL_RETURN'])
-            if kind == 'TUBE':
-                # 车缝合单的代表款可能先完成，列表以整组的可见成员判定是否仍在加工。
-                processing = unified_order_sources(request, {'status': 'PROCESSING'})[-1]
-                active |= Q(pk__in=processing.values('pk'))
-            rows = source.filter(active | Q(pk__in=old[kind]))
-            candidates.extend(rows.values('id', 'record_type', 'unified_source', 'unified_access').order_by().distinct())
-            if kind == 'ORIGINAL':
-                dates = rows.values_list('pk', 'dispatch_record__dispatch_date')
-            else:
-                dates = rows.values('pk').annotate(first=Min('dispatch_batches__actions__actual_dispatch_date',
-                    filter=Q(dispatch_batches__actions__kind='DISPATCH',
-                             dispatch_batches__status__in=['PROCESSING', 'COMPLETED'])),
-                    direct=Min('actions__actual_dispatch_date', filter=Q(actions__kind='DISPATCH')))
-                dates = [(d['pk'], d['first'] or d['direct']) for d in dates]
-            dispatched.update({f'{kind}:{pk}': date for pk, date in dates if date})
+        tubes = unified_order_sources(request, {})
+        active = Q(status='PROCESSING')
+        # 车缝合单的代表款可能先完成，列表以整组的可见成员判定是否仍在加工。
+        processing = unified_order_sources(request, {'status': 'PROCESSING'})
+        active |= Q(pk__in=processing.values('pk'))
+        rows = tubes.filter(active | Q(pk__in=old['TUBE']))
+        candidates.extend(rows.values('id', 'record_type', 'unified_source', 'unified_access').order_by().distinct())
+        dates = rows.values('pk').annotate(first=Min('dispatch_batches__actions__actual_dispatch_date',
+            filter=Q(dispatch_batches__actions__kind='DISPATCH',
+                     dispatch_batches__status__in=['PROCESSING', 'COMPLETED'])),
+            direct=Min('actions__actual_dispatch_date', filter=Q(actions__kind='DISPATCH')))
+        dispatched.update({f'TUBE:{d["pk"]}': d['first'] or d['direct'] for d in dates if d['first'] or d['direct']})
         rows = unified_order_rows(request, candidates, {})
     if permissions['schedules'] and rows:
         with source_context(request, sources['schedules']):
             schedules = accessible_production_schedules(request).filter(record_status='ACTIVE')
             # 只按该外发单实际关联的排产产品核对，不用同一任务的其他产品推算。
-            for kind, source, prefix in (('TUBE', tubes, 'schedule_product__'),
-                                         ('ORIGINAL', originals, 'products__schedule_product__')):
-                ids = [r['id'] for r in rows if r['record_type'] == kind and not r.get('sewing_products')]
-                matches = source.filter(pk__in=ids, **{prefix+'schedule__in': schedules, prefix+'removed_at': None})
-                for pk, limit in matches.values('pk').annotate(limit=Min(prefix+'finished_inbound_date')).values_list(
-                        'pk', 'limit'):
-                    limits[f'{kind}:{pk}'] = limit
+            ids = [r['id'] for r in rows if not r.get('sewing_products')]
+            matches = tubes.filter(pk__in=ids, schedule_product__schedule__in=schedules, schedule_product__removed_at=None)
+            for pk, limit in matches.values('pk').annotate(limit=Min('schedule_product__finished_inbound_date')).values_list(
+                    'pk', 'limit'):
+                limits[f'TUBE:{pk}'] = limit
     return rows, dispatched, limits
 
 
 def _return_observation(row, now, sent, limit, late_counts):
     today = now.date()
     due = row['delivery_date']
-    outside = row['status'] in ('PROCESSING', 'PARTIAL_RETURN')
+    outside = row['status'] == 'PROCESSING'
     overdue = (today - due).days if due else None
-    partial = row['status'] == 'PARTIAL_RETURN' or any(
+    partial = any(
         Decimal(q['quantity']) > 0 for q in row['returned_quantities'])
     stalled = bool(sent and not partial and (today - sent).days >= settings.FACTORY_INSPECTION_STALE_DAYS)
     conflict = bool(limit and (today >= limit or (due and due > limit)))
@@ -158,12 +138,12 @@ def inspect_outsourcing(request, now, previous):
     old = {issue.key for issue in previous}
     # 只统计能确认归属到一家工厂的超期单，混合委外不归责到某一家。
     counts = Counter(row['factory_names'][0] for row in rows
-                     if row['status'] in ('PROCESSING', 'PARTIAL_RETURN') and row['delivery_date']
+                     if row['status'] == 'PROCESSING' and row['delivery_date']
                      and row['delivery_date'] < now.date() and len(row['factory_names']) == 1)
     results = []
     for row in rows:
         key = row['record_type'] + ':' + row['id']
-        if row['status'] not in ('PROCESSING', 'PARTIAL_RETURN', 'COMPLETED', 'CANCELLED'):
+        if row['status'] not in ('PROCESSING', 'COMPLETED', 'CANCELLED'):
             continue
         if row['status'] == 'COMPLETED':
             plan = row.get('plan_summary')
@@ -177,7 +157,7 @@ def inspect_outsourcing(request, now, previous):
                 warnings.append('部分外发已结单，但回货凭证不足或有短收，保留原异常。')
                 continue
         item = _return_observation(row, now, dispatched.get(key), limits.get(key), counts)
-        if not item.active and row['status'] in ('PROCESSING', 'PARTIAL_RETURN'):
+        if not item.active and row['status'] == 'PROCESSING':
             if key in old:
                 warnings.append('部分在外订单的预计日期或排产依据发生变化，未确认收齐，保留原异常。')
             continue

@@ -3,10 +3,7 @@ from collections import defaultdict
 from decimal import Decimal
 
 from apps.outsourcing.models import TubeOutsourcingOrder
-from apps.production_scheduling.detail_related import (
-    METAL_PERMISSION, OUTSOURCING_PERMISSION, _p4_records, _projected_records,
-    _regular_records, _sources_for_tasks, _tube_records,
-)
+from apps.production_scheduling.detail_related import OUTSOURCING_PERMISSION, _sources_for_tasks, _tube_records
 
 
 RISK_RANK = {"none": -1, "normal": 0, "unknown": 1, "attention": 2, "slow": 3, "urgent": 4}
@@ -64,10 +61,10 @@ def outsourcing_record_status(record, as_of_date):
         result.update(state="RETURNED", risk="normal", description="交付达标" if printing else description)
         return result
     # 已结束但短缺的单据不能显示回齐，也不再假设加工厂还会继续回货。
-    if not record.get("is_plan") and record["status"] in {"COMPLETED", "CLOSED"}:
+    if not record.get("is_plan") and record["status"] == "COMPLETED":
         result.update(state="SHORTAGE", risk="slow", description="已结束但仍有短缺，请核对后续生产用量")
         return result
-    pending = record["status"] in {"PENDING_DISPATCH", "PENDING_HANDOFF"}
+    pending = record["status"] == "PENDING_DISPATCH"
     result["state"] = "WAITING" if pending else "IN_PROGRESS"
     if due is None:
         result["description"] = "尚未填写或无权查看外发交期"
@@ -139,13 +136,10 @@ def schedule_outsourcing_statuses(schedules, *, request, as_of_date):
     by_product = {product.product_line_id: product for product in products}
     task_ids = {schedule.production_task_id for schedule in schedules}
     regular_allowed = request.user.has_perm(OUTSOURCING_PERMISSION)
-    metal_allowed = request.user.has_perm(METAL_PERMISSION)
     rows = []
     incomplete_stages = set()
-    if products and (regular_allowed or metal_allowed):
-        originals, reworks, tubes, metal_request = _sources_for_tasks(request, task_ids, by_product)
-        originals = originals.exclude(status="CANCELLED")
-        tubes = tubes.exclude(status="CANCELLED")
+    if products and regular_allowed:
+        tubes = _sources_for_tasks(request, task_ids, by_product).exclude(status="CANCELLED")
         # 产品可见不代表其所有委外工艺可见；仅判断范围，绝不返回隐藏单的数量或明细。
         hidden_plans = TubeOutsourcingOrder.objects.filter(is_plan=True, product_line_id__in=by_product).exclude(
             status="CANCELLED").exclude(pk__in=tubes.values("pk")).values_list(
@@ -154,12 +148,10 @@ def schedule_outsourcing_statuses(schedules, *, request, as_of_date):
             stage = "METAL" if craft_code == "POWDER_COATING" else "SEWING" if craft_code in FABRIC_CRAFTS else None
             if stage:
                 incomplete_stages.add((by_product[product_id].schedule_id, stage))
-        rows = [*_regular_records(originals, by_product), *_tube_records(tubes, by_product), *_p4_records(reworks, by_product)]
-        if metal_allowed:
-            rows.extend(_projected_records(metal_request, originals, task_ids, by_product))
+        rows = _tube_records(tubes, by_product)
     grouped = defaultdict(list)
     for product_id, record in rows:
-        stage = "METAL" if record["craft_code"] == "POWDER_COATING" or record["order_kind"] == "P4" else (
+        stage = "METAL" if record["craft_code"] == "POWDER_COATING" else (
             "SEWING" if record["craft_code"] in FABRIC_CRAFTS else None)
         if stage is None:
             continue
@@ -169,7 +161,7 @@ def schedule_outsourcing_statuses(schedules, *, request, as_of_date):
         grouped[(product.schedule_id, stage)].append(row)
     return {str(schedule.pk): {
         stage: outsourcing_stage_status(outsourcing_order_statuses(grouped[(schedule.pk, stage)]),
-            allowed=regular_allowed or (stage == "METAL" and metal_allowed),
+            allowed=regular_allowed,
             complete_scope=len(schedule.active_products) == schedule.stage_product_count
                 and (schedule.pk, stage) not in incomplete_stages)
         for stage in ("METAL", "SEWING")

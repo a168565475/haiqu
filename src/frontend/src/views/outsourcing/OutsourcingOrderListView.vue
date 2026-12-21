@@ -4,10 +4,9 @@ import { formatOutsourcingMoney } from '@/utils/outsourcingPrices'
 import { computed, ref, watch } from 'vue'
 import { AxiosError } from 'axios'
 import { Refresh } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 
-import { deleteOutsourcingOrder, fetchOutsourcingOrder, revokeDispatchedOutsourcingOrder } from '@/api/outsourcing'
 import { fetchUnifiedOutsourcingOptions, fetchUnifiedOutsourcingOrders, unifiedOutsourcingDetailPath } from '@/api/unifiedOutsourcing'
 import OutsourcingPrintDialog from '@/components/outsourcing/OutsourcingPrintDialog.vue'
 import WarehouseOutsourcingActionDialog from '@/components/outsourcing/WarehouseOutsourcingActionDialog.vue'
@@ -15,7 +14,6 @@ import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { useAuthStore } from '@/stores/auth'
 import type { UnifiedOutsourcingOptions, UnifiedOutsourcingOrder, UnifiedOutsourcingStatus } from '@/types/unifiedOutsourcing'
 import type { OutsourcingPrintKind } from '@/types/outsourcingPrint'
-import { createClientUuid } from '@/utils/clientUuid'
 import { unifiedPlanProgress, unifiedProductAttribute } from '@/utils/unifiedOutsourcingDisplay'
 
 const rows = ref<UnifiedOutsourcingOrder[]>([])
@@ -28,10 +26,10 @@ const router = useRouter()
 const auth = useAuthStore()
 const hasPermission = (permission: string) => Boolean(auth.user?.is_superuser || auth.hasPermission(permission))
 const warehouseWorkspace = computed(() => route.meta?.outsourcingWorkspace === 'warehouse')
-const canViewWarehouse = computed(() => ['outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder', 'outsourcing.return_raw_outsourcingorder', 'material_issues.create_metalprocessingoriginalhandoff', 'material_issues.confirm_metalprocessingexternalhandoff', 'material_issues.confirm_metalprocessingexternalreturn'].some(hasPermission))
+const canViewWarehouse = computed(() => ['outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder'].some(hasPermission))
 const canCreatePrint = computed(() => !warehouseWorkspace.value && hasPermission('outsourcing.manage_cutpieceprinting'))
 const canViewOrders = computed(() => warehouseWorkspace.value ? canViewWarehouse.value : canCreatePrint.value
-  || hasPermission('outsourcing.view_outsourcingorder') || hasPermission('material_issues.view_metalprocessingsource'))
+  || hasPermission('outsourcing.view_outsourcingorder'))
 const canCreateOriginal = computed(() => !warehouseWorkspace.value && hasPermission('outsourcing.add_outsourcingorder'))
 const canViewFactories = computed(() => !warehouseWorkspace.value && hasPermission('outsourcing.view_outsourcingfactory'))
 const options = ref<UnifiedOutsourcingOptions | null>(null)
@@ -39,7 +37,6 @@ const total = ref<number | null>(null)
 const page = ref(1)
 const pageSize = ref(50)
 const loading = ref(false)
-const actingOrderId = ref('')
 const printRequest = ref<{ row: UnifiedOutsourcingOrder; kind: OutsourcingPrintKind; previewOnly: boolean } | null>(null)
 const warehouseAction = ref<{ row: UnifiedOutsourcingOrder; action: 'dispatch' | 'return' } | null>(null)
 const loadError = ref('')
@@ -63,11 +60,7 @@ function craftTone(name: string): string {
 }
 
 function statusTone(value: UnifiedOutsourcingStatus): string {
-  return ({ PENDING_DISPATCH: 'pending', PENDING_HANDOFF: 'pending', PROCESSING: 'processing', PARTIAL_RETURN: 'partial', COMPLETED: 'completed', CLOSED: 'cancelled', CANCELLED: 'cancelled' })[value]
-}
-
-function sourceLabel(row: UnifiedOutsourcingOrder): string {
-  return row.source_kind === 'RAW' ? '原材料' : row.source_label
+  return ({ PENDING_DISPATCH: 'pending', PROCESSING: 'processing', COMPLETED: 'completed', CANCELLED: 'cancelled' })[value]
 }
 
 function productName(row: UnifiedOutsourcingOrder): string {
@@ -154,7 +147,7 @@ function openWarehouseAction(row: UnifiedOutsourcingOrder, action: 'dispatch' | 
 }
 
 function canPrintRow(row: UnifiedOutsourcingOrder): boolean {
-  return !warehouseWorkspace.value && canViewOrders.value && row.detail_access !== 'CUT_PIECE_PRINTING' && (row.record_type === 'TUBE' || (row.record_type === 'ORIGINAL' && row.detail_access === 'REGULAR'))
+  return !warehouseWorkspace.value && canViewOrders.value && row.detail_access !== 'CUT_PIECE_PRINTING' && row.record_type === 'TUBE'
 }
 
 function canPrintSpray(row: UnifiedOutsourcingOrder): boolean {
@@ -166,10 +159,6 @@ function openPrint(row: UnifiedOutsourcingOrder, kind: OutsourcingPrintKind, pre
   printRequest.value = { row, kind, previewOnly }
 }
 
-function canRemoveRow(row: UnifiedOutsourcingOrder): boolean {
-  return row.record_type === 'ORIGINAL' && row.detail_access === 'REGULAR' && !row.direct_handoff && row.source_kind !== 'METAL' && (warehouseWorkspace.value ? row.can_revoke_dispatched : row.can_delete)
-}
-
 function handleRowCommand(command: string, row: UnifiedOutsourcingOrder): void {
   if (command === 'detail') openDetail(row)
   if (command === 'dispatch' || command === 'return') openWarehouseAction(row, command)
@@ -177,52 +166,6 @@ function handleRowCommand(command: string, row: UnifiedOutsourcingOrder): void {
   if (command === 'print-spray') openPrint(row, 'spray')
   if (command === 'pdf-processing') openPrint(row, 'processing', true)
   if (command === 'pdf-spray') openPrint(row, 'spray', true)
-  if (command === 'remove' && canRemoveRow(row)) void removeRow(row)
-}
-
-async function removeRow(row: UnifiedOutsourcingOrder): Promise<void> {
-  if (loading.value || actingOrderId.value || !canRemoveRow(row)) return
-  actingOrderId.value = row.id
-  try {
-    const latest = await fetchOutsourcingOrder(row.id, warehouseWorkspace.value)
-    if (latest.data.direct_handoff || !latest.etag || (warehouseWorkspace.value ? !latest.data.can_revoke_dispatched : !latest.data.can_delete)) {
-      ElMessage.warning('当前外发单已不能删除，请核对最新状态。')
-      await load()
-      return
-    }
-    if (!warehouseWorkspace.value && latest.data.can_delete) {
-      await ElMessageBox.confirm('删除后外发单及其产品、加工分配和材料计划将永久移除，无法恢复。', '删除外发单', {
-        confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning', customClass: 'outsourcing-confirm-dialog',
-      })
-      await deleteOutsourcingOrder(row.id, latest.etag)
-      ElMessage.success('外发单已永久删除，加工额度已释放。')
-    } else {
-      const { value } = await ElMessageBox.prompt(
-        latest.data.stock_mode === 'PUBLIC_V2'
-          ? '仅未投入、未损耗、未回货的外发单可撤销。未用原料将退回原库区的公共库存，并恢复本订单可外发数量。请填写撤销原因。'
-          : '仅未投入、未损耗、未回货的外发单可撤销。确认后将未用原料退回原发料批次与库区；单据保留为已取消。请填写撤销原因。',
-        '撤销已发料外发单',
-        {
-          confirmButtonText: '确认撤销并退料', cancelButtonText: '取消', type: 'warning',
-          inputType: 'textarea', inputPlaceholder: '请输入撤销原因',
-          inputValidator: input => input.trim().length > 0 && input.trim().length <= 500 || '撤销原因须为 1 至 500 字。',
-          customClass: 'outsourcing-confirm-dialog',
-        },
-      )
-      await revokeDispatchedOutsourcingOrder(row.id, value.trim(), createClientUuid(), latest.etag)
-      ElMessage.success(latest.data.stock_mode === 'PUBLIC_V2' ? '外发单已撤销，原料已退回原库区公共库存。' : '外发单已撤销，原料已退回原批次库存。')
-    }
-    await load()
-    if (!loadError.value && page.value > Math.max(1, Math.ceil((total.value ?? 0) / pageSize.value))) {
-      page.value = Math.max(1, Math.ceil((total.value ?? 0) / pageSize.value))
-      await load()
-    }
-  } catch (error) {
-    if (error === 'cancel' || error === 'close') return
-    ElMessage.error(errorText(error, '操作结果未确认，请刷新列表核对状态，勿重复提交。'))
-  } finally {
-    actingOrderId.value = ''
-  }
 }
 
 watch([canViewOrders, warehouseWorkspace], () => {
@@ -259,10 +202,10 @@ watch([canViewOrders, warehouseWorkspace], () => {
         <ElTableColumn label="产品材质" width="95" class-name="outsourcing-product-material" show-overflow-tooltip><template #default="{ row }">{{ unifiedProductAttribute(row, 'material') }}</template></ElTableColumn>
         <ElTableColumn label="货号" width="85" show-overflow-tooltip><template #default="{ row }">{{ unifiedProductAttribute(row, 'item_number') }}</template></ElTableColumn>
         <ElTableColumn label="订单颜色" width="96" show-overflow-tooltip><template #default="{ row }">{{ unifiedProductAttribute(row, 'color_name') }}</template></ElTableColumn>
-        <ElTableColumn label="材料来源" width="150"><template #default="{ row }"><span class="unified-source-tag erp-list-tag" :class="row.source_kind === 'RAW' ? 'erp-list-tag--info' : row.source_kind === 'METAL' ? 'erp-list-tag--success' : 'erp-list-tag--warning'" :title="sourceLabel(row)">{{ sourceLabel(row) }}</span></template></ElTableColumn>
+        <ElTableColumn label="材料来源" width="150"><template #default="{ row }"><span class="unified-source-tag erp-list-tag erp-list-tag--warning" :title="row.source_label">{{ row.source_label }}</span></template></ElTableColumn>
         <ElTableColumn label="加工工艺" width="96"><template #default="{ row }"><span v-if="row.craft.name" class="craft-tag erp-list-tag" :class="[`craft-${craftTone(row.craft.name)}`, row.craft.name === '车缝' ? 'erp-list-tag--brand' : row.craft.name === '裁剪' ? 'erp-list-tag--info' : row.craft.name === '喷塑' ? 'erp-list-tag--success' : row.craft.name === '丝印' ? 'erp-list-tag--warning' : 'erp-list-tag--neutral']">{{ row.craft.name }}</span><span v-else>—</span></template></ElTableColumn>
         <ElTableColumn label="加工厂" width="135" show-overflow-tooltip><template #default="{ row }"><span :title="row.factory_names.join('、')">{{ factoryName(row) }}</span></template></ElTableColumn>
-        <ElTableColumn v-if="!warehouseWorkspace" label="计划加工金额（元）" width="155" align="right" class-name="outsourcing-planned-amount num"><template #default="{ row }">{{ row.detail_access === 'METAL' ? '—' : formatOutsourcingMoney(row.planned_amount, row.fees_deferred ? '暂缓' : '未录入') }}</template></ElTableColumn>
+        <ElTableColumn v-if="!warehouseWorkspace" label="计划加工金额（元）" width="155" align="right" class-name="outsourcing-planned-amount num"><template #default="{ row }">{{ formatOutsourcingMoney(row.planned_amount, row.fees_deferred ? '暂缓' : '未录入') }}</template></ElTableColumn>
         <ElTableColumn v-for="column in progressColumns" :key="column.field" :label="column.label" width="140">
           <template #header>
             <ElTooltip :content="column.hint" placement="top"><span>{{ column.label }}</span></ElTooltip>
@@ -280,7 +223,7 @@ watch([canViewOrders, warehouseWorkspace], () => {
           </template>
         </ElTableColumn>
         <ElTableColumn label="预计回货日" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.delivery_date || '—' }}</template></ElTableColumn>
-        <ElTableColumn label="状态" width="90" align="center" header-align="center" class-name="outsourcing-status-column"><template #default="{ row }"><span class="status-tag erp-list-tag" :class="[`status-${statusTone(row.status)}`, row.status === 'COMPLETED' ? 'erp-list-tag--success' : row.status === 'PROCESSING' ? 'erp-list-tag--info' : row.status === 'PARTIAL_RETURN' ? 'erp-list-tag--warning' : 'erp-list-tag--neutral']">{{ row.status_display }}</span></template></ElTableColumn>
+        <ElTableColumn label="状态" width="90" align="center" header-align="center" class-name="outsourcing-status-column"><template #default="{ row }"><span class="status-tag erp-list-tag" :class="[`status-${statusTone(row.status)}`, row.status === 'COMPLETED' ? 'erp-list-tag--success' : row.status === 'PROCESSING' ? 'erp-list-tag--info' : 'erp-list-tag--neutral']">{{ row.status_display }}</span></template></ElTableColumn>
         <ElTableColumn label="操作" width="72" fixed="right" align="center">
           <template #default="{ row }">
             <div class="row-actions" @click.stop>
@@ -295,7 +238,6 @@ watch([canViewOrders, warehouseWorkspace], () => {
                     <ElDropdownItem v-if="canPrintSpray(row)" command="print-spray" :aria-label="`${row.order_number} 管材喷塑打印`" :disabled="loading || Boolean(printRequest)">管材喷塑打印</ElDropdownItem>
                     <ElDropdownItem v-if="canPrintRow(row)" command="pdf-processing" :aria-label="`${row.order_number} 下载加工单 PDF`" :disabled="loading || Boolean(printRequest)">下载加工单 PDF</ElDropdownItem>
                     <ElDropdownItem v-if="canPrintSpray(row)" command="pdf-spray" :aria-label="`${row.order_number} 下载喷塑 PDF`" :disabled="loading || Boolean(printRequest)">下载喷塑 PDF</ElDropdownItem>
-                    <ElDropdownItem v-if="canRemoveRow(row)" command="remove" :disabled="loading || Boolean(actingOrderId)" divided>{{ warehouseWorkspace ? '撤销并退料' : '删除' }}</ElDropdownItem>
                   </ElDropdownMenu>
                 </template>
               </ElDropdown>

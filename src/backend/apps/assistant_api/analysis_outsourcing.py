@@ -6,15 +6,12 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.utils import timezone
 
-from apps.outsourcing.models import (
-    OutsourcingFactoryAllocation, OutsourcingReturnLine, TubeOutsourcingInput, TubeOutsourcingLine,
-)
+from apps.outsourcing.models import TubeOutsourcingInput, TubeOutsourcingLine
 from apps.outsourcing.sewing_groups import visible_group_plans
 from apps.outsourcing.sewing_workbench import receipt_lines, shipment_rows
 from apps.outsourcing.tube_kinds import output_unit
 from apps.outsourcing.unified_selectors import unified_order_sources
 from apps.production_tasks.dashboard import decimal_string, source_context, source_permissions
-from .inspection_external import original_and_tube
 
 PAGE_SIZE = 20
 
@@ -50,34 +47,6 @@ class _Order:
         part.receipts[day] += amount
         if transfer:
             part.transferred += amount
-
-
-def _originals(rows, end):
-    # 老外发“已完成”是结清状态，回齐时间只看每条加工分配的累计回货。
-    orders = {pk: _Order(pk, number, task, 'ORIGINAL', due, dispatch)
-              for pk, number, task, due, dispatch in rows.order_by().values_list(
-                  'pk', 'order_number', 'schedule__production_task__task_number',
-                  'delivery_date', 'dispatch_record__dispatch_date').distinct()}
-    if not orders:
-        return []
-    path = 'processing_item__order_product__order_id'
-    allocations = OutsourcingFactoryAllocation.objects.filter(**{path + '__in': orders})
-    for pk, order_id, factory, name, saved_name, target, unit in allocations.order_by().values_list(
-            'pk', path, 'factory_id', 'factory__name', 'factory_snapshot__name', 'allocated_quantity', 'processing_item__unit_snapshot'):
-        order = orders[order_id]
-        if target > 0:
-            order.parts[pk] = _Part(order.due, target, unit)
-            order.factories[factory] = saved_name or name
-    lines = OutsourcingReturnLine.objects.filter(return_record__order_id__in=orders, return_record__return_date__lte=end)
-    for pk, line, day, quantity, factory, assigned in lines.order_by().values_list(
-            'return_record__order_id', 'allocation_id', 'return_record__return_date', 'returned_quantity',
-            'return_record__factory_id', 'allocation__factory_id'):
-        order = orders[pk]
-        if factory and assigned != factory:
-            order.unknown = True
-        else:
-            order.receive(line, day, quantity)
-    return list(orders.values())
 
 
 def _tube_orders(request, rows, end):
@@ -196,14 +165,10 @@ def outsourcing_performance(request, start, end, warnings, *, task_number='', pa
         warnings.append('缺少外发查看权限，无法统计加工厂履约。')
         return None
     with source_context(request, sources['outsourcing']):
-        originals, tubes = original_and_tube(unified_order_sources(request, {}), warnings)
-        originals = originals.filter(delivery_date__range=(start, end), dispatch_record__dispatch_date__lte=end)
-        tubes = tubes.filter(expected_return_date__range=(start, end))
+        tubes = unified_order_sources(request, {}).filter(expected_return_date__range=(start, end))
         if task_number:
-            originals = originals.filter(schedule__production_task__task_number__iexact=task_number)
             tubes = tubes.filter(product_line__production_task__task_number__iexact=task_number)
-        orders = _originals(originals.exclude(status='CANCELLED'), end)
-        orders.extend(_tube_orders(request, tubes.exclude(status='CANCELLED'), end))
+        orders = _tube_orders(request, tubes.exclude(status='CANCELLED'), end)
 
     items, by_factory = [], defaultdict(list)
     period_closed = end < timezone.localdate()

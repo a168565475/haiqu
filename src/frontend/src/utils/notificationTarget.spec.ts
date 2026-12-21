@@ -53,7 +53,7 @@ describe('通知命名路由白名单', () => {
       .toEqual({ name: 'purchase-order-create', params: {}, query: { production_task_id: id } })
     expect(notificationRoute('ASSEMBLY_FINISHED_RECEIPT_CONFIRMED', { ...policy, route_name: 'production-task-detail', params: { taskId: id } })).toEqual({ name: 'production-task-detail', params: { taskId: id } })
     expect(notificationRoute('FINANCE_RECEIPT_CHANGED', { ...policy, route_name: 'finance-receipts', params: {} })).toEqual({ name: 'finance-receipts', params: {} })
-    expect(notificationRoute('OUTSOURCING_ORDER_CREATED', { ...policy, route_name: 'workshop-outsourcing-detail', params: { orderId: id } }).name).toBe('workshop-outsourcing-detail')
+    expect(notificationRoute('TUBE_OUTSOURCING_ORDER_CREATED', { ...policy, route_name: 'workshop-outsourcing-tube-detail', params: { id } }).name).toBe('workshop-outsourcing-tube-detail')
   })
   it('岗位新目标仍拒绝错配页面、额外参数和删除通知的伪造目标', () => {
     const policy = { ...target, target_key: 'role-policy' }
@@ -118,18 +118,21 @@ describe('通知命名路由白名单', () => {
     expect(notificationRoute(code!, { ...target, route_name: route!, params: { sampleId } })).toEqual({ name: route, params: { sampleId } })
     expect(() => notificationRoute(code!, { ...target, route_name: 'material-issue-detail', params: { issueId: id } })).toThrow()
   })
-  it('两类委外分别进入真实对象页面，拒绝混传路由', () => {
+  it('委外通知只进入管材外发单页面，已退役的通用委外目标一律拒绝', () => {
     const regular = { ...target, route_name: 'warehouse-outsourcing-detail', params: { orderId: id } }
     const tube = { ...regular, route_name: 'warehouse-outsourcing-tube-detail', params: { id } }
-    expect(notificationRoute('OUTSOURCING_ORDER_CREATED', regular).name).toBe(regular.route_name)
     expect(notificationRoute('TUBE_OUTSOURCING_ORDER_CREATED', tube).name).toBe(tube.route_name)
+    expect(() => notificationRoute('OUTSOURCING_ORDER_CREATED', regular)).toThrow()
     expect(() => notificationRoute('OUTSOURCING_ORDER_CREATED', tube)).toThrow()
     expect(() => notificationRoute('TUBE_OUTSOURCING_ORDER_CREATED', regular)).toThrow()
+    expect(() => notificationRoute('OUTSOURCING_LOSS_RECORDED', { ...target, route_name: 'workshop-outsourcing-detail', params: { orderId: id } })).toThrow()
+    expect(() => notificationRoute('OUTSOURCING_RECONCILED', tube)).toThrow()
+    const policy = { ...target, target_key: 'role-policy' }
+    expect(() => notificationRoute('COATING_REWORK_READY', { ...policy, route_name: 'warehouse-outsourcing-rework-detail', params: { orderId: id } })).toThrow()
+    expect(() => notificationRoute('OUTSOURCING_RETURN_CONFIRMED', { ...policy, route_name: 'warehouse-outsourcing-detail', params: { orderId: id } })).toThrow()
+    expect(notificationRoute('OUTSOURCING_RETURN_CONFIRMED', { ...policy, route_name: 'warehouse-outsourcing-tube-detail', params: { id } }).name).toBe('warehouse-outsourcing-tube-detail')
   })
-  it('旧委外通知兼容仓库入口，车间直交及旧管材参数严格保留对应对象', () => {
-    expect(notificationRoute('OUTSOURCING_ORDER_CREATED', {
-      ...target, route_name: 'workshop-outsourcing-detail', params: { orderId: id },
-    })).toEqual({ name: 'warehouse-outsourcing-detail', params: { orderId: id } })
+  it('旧管材通知兼容车间直交入口，旧管材参数严格保留对应对象', () => {
     for (const params of [{ id }, { orderId: id }] as Record<string, string>[]) {
       expect(notificationRoute('TUBE_OUTSOURCING_ORDER_CREATED', {
         ...target, route_name: 'workshop-outsourcing-tube-detail', params,
@@ -147,7 +150,6 @@ describe('通知命名路由白名单', () => {
   })
   it('更正及损耗使用各自固定目标，删除知悉拒绝任何伪造目标', () => {
     expect(notificationRoute('WORK_REPORT_CORRECTED', { ...target, route_name: 'work-report-day-detail', params: { productionDate: '2026-10-21' } }).name).toBe('work-report-day-detail')
-    expect(notificationRoute('OUTSOURCING_LOSS_RECORDED', { ...target, route_name: 'workshop-outsourcing-detail', params: { orderId: id } }).name).toBe('workshop-outsourcing-detail')
     for (const params of [{ id }, { orderId: id }] as Record<string, string>[]) {
       expect(notificationRoute('TUBE_OUTSOURCING_SHORTAGE_RECORDED', { ...target, route_name: 'workshop-outsourcing-tube-detail', params }))
         .toEqual({ name: 'workshop-outsourcing-tube-detail', params: { id } })

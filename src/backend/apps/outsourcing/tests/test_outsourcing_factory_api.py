@@ -96,9 +96,9 @@ class OutsourcingFactoryApiTests(APITestCase):
         )
         self.assertEqual(stale.status_code, 412, stale.data)
 
+        # 关联外发单改由统一外发列表按加工厂筛选，旧通用委外关联接口已退役。
         related = self.client.get(f"/api/v1/outsourcing-factories/{factory_id}/related-orders/")
-        self.assertEqual(related.status_code, 200, related.data)
-        self.assertEqual(related.data["meta"]["total"], 0)
+        self.assertEqual(related.status_code, 404)
 
         disabled = self.client.post(
             f"/api/v1/outsourcing-factories/{factory_id}/disable/",
@@ -186,9 +186,6 @@ class OutsourcingFactoryApiTests(APITestCase):
             self.payload(craft_ids=[str(embroidery.pk)]), format="json")
         self.assertEqual(created.status_code, 201, created.data)
         self.assertEqual(created.data["data"]["crafts"][0]["name"], "刺绣")
-        legacy = self.client.get("/api/v1/outsourcing-orders/options/")
-        self.assertEqual(legacy.status_code, 200, legacy.data)
-        self.assertNotIn(str(embroidery.pk), {str(row["id"]) for row in legacy.data["data"]["crafts"]})
 
     def test_factory_permissions_are_model_scoped(self):
         user = get_user_model().objects.create_user(username="outsourcing_no_permission")
@@ -211,10 +208,7 @@ class OutsourcingFactoryApiTests(APITestCase):
         factory_client = APIClient()
         factory_client.force_authenticate(factory_user)
         self.assertEqual(factory_client.get(f"/api/v1/outsourcing-factories/{factory_id}/").status_code, 200)
-        self.assertEqual(
-            factory_client.get(f"/api/v1/outsourcing-factories/{factory_id}/related-orders/").status_code,
-            403,
-        )
+        self.assertEqual(factory_client.get("/api/v1/unified-outsourcing-orders/").status_code, 403)
 
         order_user = get_user_model().objects.create_user(username="order_reader")
         Employee.objects.create(user=order_user, employee_code="ORDER_READER", display_name="外发单查看员")
@@ -223,6 +217,4 @@ class OutsourcingFactoryApiTests(APITestCase):
         ))
         order_client = APIClient()
         order_client.force_authenticate(order_user)
-        options = order_client.get("/api/v1/outsourcing-orders/options/")
-        self.assertEqual(options.status_code, 200, options.data)
-        self.assertEqual(set(options.data["data"]["factories"][0]), {"id", "name", "crafts"})
+        self.assertEqual(order_client.get(f"/api/v1/outsourcing-factories/{factory_id}/").status_code, 403)

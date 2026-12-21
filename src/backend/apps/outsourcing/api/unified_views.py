@@ -9,11 +9,11 @@ from drf_spectacular.utils import extend_schema
 from apps.core.api.permissions import HasActiveEmployee
 from apps.workshop_config.models import Craft, OutsourcingCode
 
-from ..models import OutsourcingFactory, OutsourcingOrder, OutsourcingOrderStatus
+from ..models import OutsourcingFactory, TubeOutsourcingOrder
 from ..selectors import factories_with_context
 from ..unified_selectors import (
-    SOURCE_GROUP_LABELS, SOURCE_LABELS, VIEW_PERMISSIONS, UnifiedOrderFilters, unified_order_candidates, unified_order_rows,
-    workshop_regular_access,
+    SOURCE_GROUP_LABELS, SOURCE_LABELS, TUBE_STATUS_LABELS, VIEW_PERMISSION, UnifiedOrderFilters,
+    unified_order_candidates, unified_order_rows, workshop_regular_access,
 )
 from ..warehouse_access import WarehouseActionReadPermission, warehouse_crafts, warehouse_stage
 
@@ -25,11 +25,11 @@ class UnifiedOutsourcingSummarySerializer(serializers.Serializer):
 class UnifiedOutsourcingOrderViewSet(viewsets.GenericViewSet):
     """只读聚合；写入仍交由原业务接口的权限、并发和库存校验。"""
 
-    queryset = OutsourcingOrder.objects.none()
+    queryset = TubeOutsourcingOrder.objects.none()
     serializer_class = UnifiedOutsourcingSummarySerializer
     permission_classes = [HasActiveEmployee, WarehouseActionReadPermission]
     warehouse_read_actions = {'list', 'options'}
-    action_permission_map = dict.fromkeys(('list', 'options'), (*VIEW_PERMISSIONS, CUT_PIECE_PRINTING))
+    action_permission_map = dict.fromkeys(('list', 'options'), (VIEW_PERMISSION, CUT_PIECE_PRINTING))
 
     @extend_schema(parameters=[UnifiedOrderFilters])
     def list(self, request):
@@ -44,17 +44,14 @@ class UnifiedOutsourcingOrderViewSet(viewsets.GenericViewSet):
     def options(self, request):
         warehouse = warehouse_stage(request)
         printing = not warehouse and has_permission(request, CUT_PIECE_PRINTING)
-        regular = bool(warehouse) or (workshop_regular_access(request) if printing else request.user.has_perm(VIEW_PERMISSIONS[0]))
+        regular = bool(warehouse) or (workshop_regular_access(request) if printing else request.user.has_perm(VIEW_PERMISSION))
         crafts = Craft.objects.filter(craft_type="EXTERNAL", status="ACTIVE", outsourcing_code__in=OutsourcingCode.values).order_by("name", "id")
         if warehouse:
             crafts = warehouse_crafts(request, crafts)
         else:
             visible = crafts if regular else crafts.none()
             if regular and enabled():
-                visible = filter_crafts(crafts, request, VIEW_PERMISSIONS[0], 'pk')
-            if request.user.has_perm(VIEW_PERMISSIONS[1]):
-                metal = crafts.filter(outsourcing_code='POWDER_COATING')
-                visible = visible | (filter_crafts(metal, request, VIEW_PERMISSIONS[1], 'pk') if enabled() else metal)
+                visible = filter_crafts(crafts, request, VIEW_PERMISSION, 'pk')
             if printing:
                 visible = visible | crafts.filter(outsourcing_code='SCREEN_PRINTING')
             crafts = visible.distinct()
@@ -67,9 +64,7 @@ class UnifiedOutsourcingOrderViewSet(viewsets.GenericViewSet):
             "factories": [{"id": str(row.pk), "name": row.name, "crafts": [
                 {"id": str(link.craft_id), "name": link.craft_name_snapshot} for link in row.prefetched_craft_links if not (warehouse or enabled() or printing) or link.craft_id in visible_craft_ids
             ]} for row in factories_with_context(factories).order_by("name", "id")],
-            "statuses": [{"value": value, "label": label} for value, label in [
-                *OutsourcingOrderStatus.choices, ("PENDING_HANDOFF", "待交接"),
-            ]],
+            "statuses": [{"value": value, "label": label} for value, label in TUBE_STATUS_LABELS.items()],
             "source_kinds": [{"value": value, "label": label} for value, label in SOURCE_LABELS.items()],
             "source_groups": [{"value": value, "label": label} for value, label in SOURCE_GROUP_LABELS.items()],
         }})

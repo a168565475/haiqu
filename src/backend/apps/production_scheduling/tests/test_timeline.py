@@ -49,9 +49,7 @@ class ProductionTimelineTests(DetailReportingTests):
         with patch("apps.production_scheduling.timeline.has_permission", return_value=False), \
              patch("apps.production_scheduling.timeline._sources_for_tasks") as external, \
              patch("apps.production_scheduling.timeline_metal.has_permission", return_value=False):
-            from apps.outsourcing.models import OutsourcingOrder, TubeOutsourcingOrder
-            from apps.material_issues.models import MetalProcessingExternalOrder
-            external.return_value = (OutsourcingOrder.objects.none(), MetalProcessingExternalOrder.objects.none(),
-                                     TubeOutsourcingOrder.objects.none(), request)
+            from apps.outsourcing.models import TubeOutsourcingOrder
+            external.return_value = TubeOutsourcingOrder.objects.none()
             rows = production_timeline(request, schedule)
         self.assertTrue(all(row["kind"] == "PRODUCTION_SCHEDULE" for row in rows))

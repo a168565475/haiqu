@@ -117,35 +117,6 @@ def can_craft(request, permission, craft_id):
     return ids is None or str(craft_id) in ids
 
 
-def can_order(request, permission, order):
-    if not can_craft(request, permission, order.craft_id):
-        return False
-    from .sales_policy import access_for
-    if enforcing(request, permission) and set(access_for(request)['actions'].get(permission, {}).get('scopes', [])) & {'STOCK', 'WORKSHOP'}:
-        from apps.outsourcing.selectors import accessible_outsourcing_orders
-        return accessible_outsourcing_orders(request, permission=permission).filter(pk=order.pk).exists()
-    if not enabled():
-        return True
-    ids = resource_ids(request, permission, 'CRAFT', include_legacy=False)
-    if ids is None or str(order.craft_id) in ids:
-        return True
-    from apps.production_scheduling.selectors import accessible_production_schedules
-    cache = getattr(request, '_legacy_outsourcing_schedules', None)
-    if cache is None:
-        cache = request._legacy_outsourcing_schedules = {}
-    if order.schedule_id not in cache:
-        cache[order.schedule_id] = accessible_production_schedules(request).filter(pk=order.schedule_id).exists()
-    return has_legacy_permission(request, permission) and cache[order.schedule_id]
-
-
-def require_order_craft(request, permission, order_id):
-    if not enforcing(request, permission):
-        return
-    from django.shortcuts import get_object_or_404
-    from apps.outsourcing.selectors import accessible_outsourcing_orders
-    get_object_or_404(accessible_outsourcing_orders(request, permission=permission), pk=order_id)
-
-
 def has_resource_grant(request, permission, kind):
     if not enabled():
         return False

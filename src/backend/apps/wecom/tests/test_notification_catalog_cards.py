@@ -14,14 +14,14 @@ class NotificationCardCatalogTests(SimpleTestCase):
     def test_confirmed_event_visibility_follows_rollout_gate(self):
         with override_settings(CONFIRMED_ROLE_POLICY_ENABLED=False):
             standard = {event["event_code"] for event in all_events()}
-            self.assertEqual(len(standard), 38)
+            self.assertEqual(len(standard), 36)
             self.assertTrue({"OUTREACH_CUSTOMER_REPLIED", "PURCHASE_TRACKING_RISK", "PURCHASE_TRACKING_DIGEST"} <= standard)
         with override_settings(CONFIRMED_ROLE_POLICY_ENABLED=True):
             self.assertEqual({event["event_code"] for event in all_events()},
                 standard | set(PLAN_EVENTS) | {"PACKAGING_BOMS_CONFIRMED"})
 
     def test_all_default_templates_preserve_their_existing_variables(self):
-        self.assertEqual(len(EVENTS), 38 + len(PLAN_EVENTS) + 1)
+        self.assertEqual(len(EVENTS), 36 + len(PLAN_EVENTS) + 1)
         self.assertEqual(set(MULTILINE_DEFAULT_BODIES), set(EVENTS))
         for event in all_events():
             with self.subTest(event=event["event_code"]):

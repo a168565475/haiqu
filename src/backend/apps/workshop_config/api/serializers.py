@@ -183,8 +183,7 @@ class CraftSerializer(serializers.ModelSerializer):
         if self.instance and (
             craft_type != self.instance.craft_type or outsourcing_code != self.instance.outsourcing_code
         ):
-            if (self.instance.outsourcing_orders.exists() or self.instance.outsourcing_factories.exists()
-                    or self.instance.tube_outsourcing_orders.exists()):
+            if self.instance.outsourcing_factories.exists() or self.instance.tube_outsourcing_orders.exists():
                 raise serializers.ValidationError({"outsourcing_code": "已用于委外业务的工艺不能修改类型或委外编码。"})
         if status == RecordStatus.ACTIVE and workshop and workshop.status != RecordStatus.ACTIVE:
             raise serializers.ValidationError({"workshop": "启用工艺不能关联已停用车间。"})

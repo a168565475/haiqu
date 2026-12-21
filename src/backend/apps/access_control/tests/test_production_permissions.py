@@ -172,15 +172,11 @@ class ProductionPermissionTests(ScopedActorMixin, APITestCase):
         ids = dict(Workshop.objects.values_list('name', 'pk'))
         rows = templates(ids)
         warehouse = {row['permission']: row['scope'] for row in rows['WAREHOUSE_KEEPER']}
-        for code in ('outsourcing.confirm_dispatch_outsourcingorder',
-                     'material_issues.create_metalprocessingoriginalhandoff',
-                     'material_issues.confirm_metalprocessingexternalhandoff',
-                     'material_issues.confirm_metalprocessingexternalreturn'):
+        for code in ('outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder'):
             self.assertEqual(warehouse[code], 'MODULE')
         for role in ('METAL_DIRECTOR', 'SEWING_DIRECTOR', 'ASSEMBLY_DIRECTOR'):
             permissions = {row['permission'] for row in rows[role]}
             self.assertNotIn('outsourcing.confirm_dispatch_outsourcingorder', permissions)
-            self.assertNotIn('material_issues.confirm_metalprocessingexternalhandoff', permissions)
 
     def test_purchasing_template_can_execute_quality_generated_returns(self):
         ids = dict(Workshop.objects.values_list('name', 'pk'))

@@ -22,7 +22,9 @@ from . import outreach_notifications as replies
 from .message_serializers import validate_plain_text
 from .models import NotificationDelivery, NotificationEvent, NotificationRecipient, NotificationRule, WeComBinding, WeComConfig
 from .notification_access import EVENT_OBJECT_PERMISSIONS, UNAVAILABLE_EVENT_OBJECTS, event_object_accessible, plan_workshop_ids
-from .notification_catalog import FACTORY_WORK, RECIPIENT_SCOPES, VARIABLE, current_body_template, get_event, target_for
+from .notification_catalog import (
+    FACTORY_WORK, RECIPIENT_SCOPES, VARIABLE, current_body_template, get_event, registered_event, target_for,
+)
 from .notification_display import render_notification_template
 from .notification_selectors import rule_etag, rule_warnings
 from .selectors import configuration_complete
@@ -435,6 +437,9 @@ def process_delivery(delivery, *, allow_uncertain=False, allow_failed=False, def
         recipient, event = locked.recipient, locked.recipient.event
         if event.status == "STALE":
             return _fail_delivery(locked, "EVENT_STALE")
+        if event.event_code != FACTORY_WORK and not registered_event(event.event_code):
+            # 已退役事件的历史待投递直接结束，不再解析已删除的业务对象。
+            return _fail_delivery(locked, "EVENT_RETIRED")
         employee = Employee.objects.select_related("user").filter(pk=recipient.employee_id,
             status="ACTIVE", archived_at__isnull=True, user__is_active=True).first()
         if employee is None:

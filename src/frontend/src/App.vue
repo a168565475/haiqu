@@ -92,8 +92,7 @@ const contentScrollRoutes = [
   'task-detail',
   'wage-scheme-new', 'wage-scheme-change',
   'work-report-new', 'work-report-edit', 'work-report-day-detail',
-  'workshop-outsourcing-rework-detail', 'workshop-outsourcing-detail', 'workshop-outsourcing-factory-detail',
-  'warehouse-outsourcing-rework-detail', 'warehouse-outsourcing-detail',
+  'workshop-outsourcing-factory-detail',
   'purchase-order-detail', 'purchase-inbound-detail',
   'purchase-group-detail',
 ]

@@ -18,7 +18,6 @@ from apps.boms.models import BomLine
 from apps.inventory.models import PublicStockBalance, PublicStockMovement, WarehouseZone
 from apps.inventory.public_stock_services import credit_public_stock
 from apps.inventory.tests.test_tube_d1_receipts import D1Fixture
-from apps.inventory.tests.test_tube_d1_legacy_handoff import TubeD1LegacyHandoffFixture
 from apps.inventory.public_stock_identity import build_semi_finished_identity
 from apps.inventory.tube_processing_services import metal_component_limits, assert_tube_reports_cover_usage
 from apps.inventory.tube_receipt_services import uses_tube_receipt
@@ -633,15 +632,3 @@ class TubeFinalReceiptD1Tests(D1Fixture, TubeReceiptFixture, APITestCase):
                         actor_employee=self.employee, production_task=self.task, product_line=self.product_line,
                         bom_line=self.metal_bom_line)
         self.assertEqual(PublicStockMovement.objects.filter(source_type='INTERNAL_SEMI_RECEIPT').count(), 0)
-
-
-@override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True)
-class TubeFinalReceiptLegacyGuardTests(TubeReceiptFixture, TubeD1LegacyHandoffFixture, APITestCase):
-    def test_completed_metal_all_zero_keeps_old_handoff_guard_even_when_new_entry_disabled(self):
-        order = self.dispatched('METAL', '80')
-        self.receive_final(order, self.receipt_payload(order, '0'))
-        with override_settings(TUBE_OUTSOURCING_ENABLED=False):
-            self.handoff(21, expected=400)
-            self.handoff(20)
-        allowance = self.metal_allowance()
-        self.assertEqual((allowance['dispatched'], allowance['remaining']), (100, 0))

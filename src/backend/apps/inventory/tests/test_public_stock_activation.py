@@ -14,7 +14,6 @@ from django.db import connection, connections, transaction
 from django.test import TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from rest_framework.test import APITestCase
 
 from apps.audit.models import AuditLog
 from apps.boms.material_flow_calculations import pipe_plan
@@ -24,10 +23,11 @@ from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import ProductCategory, ProductionUnit
 from apps.production_scheduling.models import ProductionScheduleProduct, ProductionScheduleProductCraft
 from apps.workshop_config.models import Craft
-from ..models import PublicStockBalance, PublicStockMovement, PublicStockCutoverControl
-from ..public_stock_activation import (ACTION, OPERATION, PublicStockActivationError,
-    _active_boms, _build_manifest, _legacy_transit, _quotas, apply_public_stock_activation,
-    build_public_stock_activation_manifest, legacy_plan_snapshot)
+from ..models import PublicStockBalance, PublicStockMovement
+from ..public_stock_activation import (
+    ACTION, OPERATION, PublicStockActivationError, _active_boms, _build_manifest, _quotas,
+    apply_public_stock_activation, build_public_stock_activation_manifest, legacy_plan_snapshot,
+)
 from .test_public_stock_opening import PublicStockOpeningFixture
 
 
@@ -403,50 +403,3 @@ class PublicStockActivationTransactionTests(ActivationFixture, TransactionTestCa
         self.assertTrue(all(isinstance(result, dict) for result in results), results)
         self.assertCountEqual([result["replayed"] for result in results], [False, True])
         self.assertEqual(AuditLog.objects.filter(action=ACTION).count(), 1)
-
-
-# 使用原接续专项的实际历史凭证构造方法，不模拟接续校验结果。
-from apps.material_issues.tests import test_legacy_public_transition as legacy_fixture
-from apps.material_issues.tests.test_metal_processing_p4 import MetalProcessingP4Fixture
-
-
-class PublicStockActivationTransitTests(MetalProcessingP4Fixture, APITestCase):
-    make_manifest = legacy_fixture.LegacyPublicTransitionTests.make_manifest
-    adopt = legacy_fixture.LegacyPublicTransitionTests.adopt
-    context = legacy_fixture.LegacyPublicTransitionTests.context
-    good_payload = legacy_fixture.LegacyPublicTransitionTests.good_payload
-    good_return = legacy_fixture.LegacyPublicTransitionTests.good_return
-
-    def setUp(self):
-        super().setUp()
-        # 父夹具实际已领 210 支，初始只完工 12 支；把余下 198 支也真实完工再交接。
-        self.write("completions", self.complete_payload(198))
-        self.handoff = self.create_original_handoff(210)
-        self.manifest = self.make_manifest()
-        self.manifest["handoff_total_pieces"] = 210
-
-    def test_trusted_in_transit_handoff_does_not_need_fake_return_or_zeroing(self):
-        self.adopt()
-        before = list(PublicStockMovement.objects.values())
-        blockers = []
-        report = _legacy_transit(blockers)
-        self.assertEqual(len(report["handoffs"]), 1)
-        self.assertEqual(report["handoffs"][0]["totals"]["handoff_pieces"], 210)
-        self.assertEqual(report["handoffs"][0]["totals"]["returned_pieces"], 0)
-        self.assertNotIn("LEGACY_HANDOFF_NOT_ADOPTED", {row["code"] for row in blockers})
-        self.assertNotIn("LEGACY_PROCESSING_REMAINDER_UNRESOLVED", {row["code"] for row in blockers})
-        self.assertEqual(before, list(PublicStockMovement.objects.values()))
-
-    def test_missing_transition_is_reported_as_blocker(self):
-        blockers = []
-        _legacy_transit(blockers)
-        self.assertIn("LEGACY_HANDOFF_NOT_ADOPTED", {row["code"] for row in blockers})
-
-    def test_fully_returned_historical_handoff_does_not_require_bridge(self):
-        self.good_return(self.good_payload(210))
-        blockers = []
-        report = _legacy_transit(blockers)
-        self.assertTrue(report["handoffs"][0]["settled"])
-        self.assertIsNone(report["handoffs"][0]["transition_id"])
-        self.assertNotIn("LEGACY_HANDOFF_NOT_ADOPTED", {row["code"] for row in blockers})
-        self.assertNotIn("LEGACY_PROCESSING_REMAINDER_UNRESOLVED", {row["code"] for row in blockers})

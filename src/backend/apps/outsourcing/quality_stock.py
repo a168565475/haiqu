@@ -15,16 +15,12 @@ from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
 
 
 TRANSFER = 'OUTSOURCING_QUALITY_TRANSFER'
-RETURN_SOURCES = {
-    'PLAN': 'TUBE_OUTSOURCING_RETURN', 'TUBE': 'TUBE_OUTSOURCING_RETURN',
-    'REGULAR': 'OUTSOURCING_RETURN', 'METAL_ORIGINAL': 'OUTSOURCING_RETURN',
-    'METAL_REWORK': 'METAL_P4_EXTERNAL_RETURN',
-}
+RETURN_SOURCES = {'PLAN': 'TUBE_OUTSOURCING_RETURN', 'TUBE': 'TUBE_OUTSOURCING_RETURN'}
 
 
 def _original_movement(receipt, line):
     source = dict(source_type=RETURN_SOURCES[receipt.source_kind], source_line_id=line.source_line_id,
-                  source_id=receipt.order_id if receipt.source_kind == 'METAL_REWORK' else receipt.source_id,
+                  source_id=receipt.source_id,
                   direction='IN')
     public = PublicStockMovement.objects.select_related('balance__zone').filter(**source).first()
     if public:

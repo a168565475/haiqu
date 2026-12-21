@@ -279,7 +279,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
                 orders = {str(item.pk): item for item in tube_order_queryset().filter(pk__in=ids)}
                 detail['print_products'] = [dict(saved_order_data(orders[member['id']], include_metal_basis=False),
                     color=member['product_color_display']) for member in members]
-        return print_pdf_response(detail, kind=kind, tube=True)
+        return print_pdf_response(detail, kind=kind)
 
     def _get_detail_order(self, request, pk):
         pk = serializers.UUIDField().run_validation(pk)

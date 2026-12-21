@@ -32,7 +32,7 @@ from apps.procurement.tracking_models import PurchaseTrackingPolicy
 from apps.workshop_config.models import Craft
 from apps.workshop_reporting.models import WorkReportLine
 from apps.boms.models import BomLine
-from ..models import OutsourcingFactory, OutsourcingFactoryCraft, OutsourcingOrder, TubeOutsourcingOrder, TubeOutsourcingLine
+from ..models import OutsourcingFactory, OutsourcingFactoryCraft, TubeOutsourcingOrder, TubeOutsourcingLine
 from .numbering_concurrency import assert_reference_locks_allow_number_holder
 
 
@@ -146,7 +146,6 @@ class TubeOrdersApiTests(TubeApiFixture, APITestCase):
         payload = self.order_payload()
         movements = PublicStockMovement.objects.count()
         original_stock = self.raw_balance.quantity
-        old_orders = OutsourcingOrder.objects.count()
         response = self.post_order(payload)
         data = response.data['data']
         self.assertRegex(data['order_number'], rf'^WF{timezone.localdate():%y%m%d}[0-9]{{3,}}$')
@@ -167,9 +166,6 @@ class TubeOrdersApiTests(TubeApiFixture, APITestCase):
         self.raw_balance.refresh_from_db()
         self.assertEqual(self.raw_balance.quantity, original_stock)
         self.assertEqual(PublicStockMovement.objects.count(), movements)
-        self.assertEqual(OutsourcingOrder.objects.count(), old_orders)
-        legacy = self.client.get(f"/api/v1/outsourcing-orders/{data['id']}/", HTTP_HOST='localhost')
-        self.assertEqual(legacy.status_code, 404)
 
     def test_changed_idempotent_request_conflicts_and_stale_new_request_is_412(self):
         payload = self.order_payload()

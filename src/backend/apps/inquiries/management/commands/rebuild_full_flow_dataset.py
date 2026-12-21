@@ -192,15 +192,6 @@ RESET_TABLES = [
     "production_schedule",
     "production_schedule_product",
     "production_schedule_product_craft",
-    "outsourcing_order",
-    "outsourcing_order_product",
-    "outsourcing_processing_item",
-    "outsourcing_factory_allocation",
-    "outsourcing_material_item",
-    "outsourcing_dispatch",
-    "outsourcing_dispatch_line",
-    "outsourcing_return",
-    "outsourcing_return_line",
     "procurement_purchase_order",
     "procurement_purchase_return",
     "procurement_purchase_return_line",
@@ -230,13 +221,8 @@ RESET_TABLES = [
     "inventory_public_stock_movement",
     "material_issue_batch_allocation",
     "material_issue_public_stock_allocation",
-    "metal_processing_original_handoff",
     "metal_processing_source",
     "order_semi_finished_requirement",
-    "outsourcing_raw_return",
-    "outsourcing_raw_return_line",
-    "outsourcing_reconciliation",
-    "outsourcing_reconciliation_entry",
     "sample_material_issue",
     "sample_parameter_image",
     "tube_outsourcing_line",
@@ -245,15 +231,8 @@ RESET_TABLES = [
     "workshop_wage_scheme",
     "workshop_work_item",
     "workshop_work_report",
-    "metal_original_handoff_public_transition",
     "metal_processing_closure",
     "metal_processing_completion",
-    "metal_processing_external_good_return",
-    "metal_processing_external_order",
-    "metal_processing_external_closure",
-    "metal_processing_external_handoff",
-    "metal_processing_rework",
-    "metal_processing_unsprayed_return",
     "sample_material_issue_line",
     "tube_outsourcing_action",
     "tube_outsourcing_receipt",
@@ -2301,7 +2280,6 @@ class Command(BaseCommand):
             SemiFinishedStockMovement,
         )
         from apps.material_issues.models import MaterialIssue, MaterialIssueAuditEvent, MaterialIssueLine
-        from apps.outsourcing.models import OutsourcingOrder
         from apps.procurement.models import PurchaseReturn
         from apps.production_scheduling.models import ProductionSchedule
         from apps.samples.models import (
@@ -2315,7 +2293,6 @@ class Command(BaseCommand):
 
         return {
             "production_schedules": ProductionSchedule.objects.count(),
-            "outsourcing_orders": OutsourcingOrder.objects.count(),
             "purchase_returns": PurchaseReturn.objects.count(),
             "finished_goods_receipts": FinishedGoodsReceipt.objects.count(),
             "finished_goods_outbounds": FinishedGoodsOutbound.objects.count(),

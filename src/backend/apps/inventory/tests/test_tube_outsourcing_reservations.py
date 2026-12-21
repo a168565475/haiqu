@@ -8,13 +8,10 @@ from django.db import connection, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from rest_framework.test import APITestCase
 
 from apps.material_issues.public_issue_services import public_issue_quantity_context, public_line_quantities
 from apps.material_issues.tests.test_public_issue_services import PublicIssueFixture
-from apps.outsourcing.models import OutsourcingFactory, OutsourcingOrder, TubeOutsourcingLine, TubeOutsourcingOrder
-from apps.outsourcing.public_stock_services import public_dispatch_context
-from apps.outsourcing.tests.test_public_stock_flow import PublicOutsourcingFixture
+from apps.outsourcing.models import OutsourcingFactory, TubeOutsourcingLine, TubeOutsourcingOrder
 
 from ..models import PublicStockBalance, PublicStockMovement, WarehouseZone
 from ..public_stock_services import debit_public_stock
@@ -170,26 +167,6 @@ class TubeReservationStockTests(PublicIssueFixture, TestCase):
         self.assertEqual(raw[(str(self.product_line.pk), str(self.bom_line.component_identity))], 24)
         pool = (self.pipe_identity["stock_kind"], self.pipe_identity["identity_key"], str(self.pipe_identity["unit_id"]))
         self.assertEqual(stock[(pool, str(self.zone.pk))], 4)
-
-
-@override_settings(PUBLIC_STOCK_FLOW_ENABLED=True)
-class TubeReservationOldOutsourcingTests(PublicOutsourcingFixture, APITestCase):
-    def test_new_raw_reservation_reduces_old_outsourcing_context_and_blocks_excess(self):
-        order_id = self.create(amount="402")
-        order = OutsourcingOrder.objects.get(pk=order_id)
-        before = public_dispatch_context(order)["materials"][0]
-        create_reservation(
-            schedule_product=self.f.schedule_product, bom_line=self.f.profile, craft=order.craft,
-            factory=self.f.factory, employee=self.f.employee, source_kind="RAW_PIPE",
-            zone=self.pipe_batch.zone, identity=self.identity, quantity=12, stock_quantity=2,
-        )
-        after = public_dispatch_context(order)["materials"][0]
-        self.assertEqual(Decimal(after["order_remaining"]), Decimal(before["order_remaining"]) - 12)
-        self.assertEqual(Decimal(after["public_pending_quantity"]), 12)
-        self.assertEqual(Decimal(after["max_issue_quantity"]), 396)
-        self.dispatch(order_id, amount="402", expected=409)
-        self.public_balance.refresh_from_db()
-        self.assertEqual(self.public_balance.quantity, 100)
 
 
 @override_settings(PUBLIC_STOCK_ISSUES_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=False)

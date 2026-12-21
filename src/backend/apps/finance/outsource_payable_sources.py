@@ -1,8 +1,7 @@
 """把已生效的回货质检或加工点交接，按原业务行交给财务核价。"""
 from decimal import Decimal
 
-from apps.material_issues.models import MetalProcessingExternalGoodReturn
-from apps.outsourcing.models import OutsourcingReturnLine, TubeOutsourcingReceiptLine, TubePlanReceiptLine
+from apps.outsourcing.models import TubeOutsourcingReceiptLine, TubePlanReceiptLine
 
 
 def _decimal(value):
@@ -10,16 +9,10 @@ def _decimal(value):
 
 
 def _receipt_prices(receipt):
-    if receipt.source_kind in ('PLAN', 'TUBE'):
-        model = TubePlanReceiptLine if receipt.source_kind == 'PLAN' else TubeOutsourcingReceiptLine
-        return {pk: (snapshot.get('price_unit', 'PIECE'), _decimal(snapshot.get('unit_area_sqm')),
-                     _decimal(snapshot.get('unit_price')))
-                for pk, snapshot in model.objects.filter(receipt_id=receipt.source_id).values_list('pk', 'snapshot')}
-    if receipt.source_kind == 'METAL_REWORK':
-        pairs = MetalProcessingExternalGoodReturn.objects.filter(pk=receipt.source_id).values_list('pk', 'order__unit_price')
-    else:
-        pairs = OutsourcingReturnLine.objects.filter(return_record_id=receipt.source_id).values_list('pk', 'allocation__unit_price')
-    return {pk: ('PIECE', None, price) for pk, price in pairs}
+    model = TubePlanReceiptLine if receipt.source_kind == 'PLAN' else TubeOutsourcingReceiptLine
+    return {pk: (snapshot.get('price_unit', 'PIECE'), _decimal(snapshot.get('unit_area_sqm')),
+                 _decimal(snapshot.get('unit_price')))
+            for pk, snapshot in model.objects.filter(receipt_id=receipt.source_id).values_list('pk', 'snapshot')}
 
 
 def sync_quality_payables(receipt, request):

@@ -15,7 +15,7 @@ export interface PowderCoatingRow {
   business_date: string
   quantity: string
   unit: string
-  source: 'TUBE' | 'REGULAR' | 'METAL' | 'REWORK'
+  source: 'TUBE'
   voucher_number: string
   expected_return_date: string | null
   reminder: Pick<DeliveryReminder, 'status' | 'label'> | null

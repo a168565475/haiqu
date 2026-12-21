@@ -10,7 +10,7 @@ from apps.inventory.part_flow_receipts import component_stock_craft
 from apps.inventory.public_stock_identity import build_semi_finished_identity
 from apps.inventory.public_stock_services import credit_public_stock
 from ..models import (
-    OutsourcingFactory, OutsourcingFactoryCraft, OutsourcingMaterialItem, TubeOutsourcingAction, TubeOutsourcingOrder,
+    OutsourcingFactory, OutsourcingFactoryCraft, TubeOutsourcingAction, TubeOutsourcingOrder,
     TubeOutsourcingReceipt, TubeOutsourcingReceiptLine,
 )
 from . import test_material_flow as historical, test_part_flow_plan_api as plans
@@ -279,55 +279,3 @@ class SewingTrackingTests(plans.PartFlowPlanFixture, APITestCase):
         self.assertEqual(self.client.get(URL, {"page_size": 0}).status_code, 400)
         self.assertEqual(self.client.get(URL, {"factory": "unavailable"}).status_code, 400)
         self.assertEqual(self.client.post(URL, {}).status_code, 405)
-
-
-@override_settings(TUBE_OUTSOURCING_ENABLED=True, MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False)
-class HistoricalSewingTrackingTests(historical.MaterialFlowFixture, APITestCase):
-    def test_raw_fabric_returns_are_subtracted_before_folding_to_sets(self):
-        order = self.create("FABRIC", "20", output_sets="10")
-        self.freeze_legacy_fabric(order, meters_per_set="2")
-        _, source = self.dispatch(order, "FABRIC", "20")
-        self.raw_return(order, source, 4)
-        self.return_goods(order, source, 8, raw_inputs=[self.entry(source, "RAW_INPUT", 16)])
-        task = self.f.product_line.production_task.task_number
-
-        with self.settings(PUBLIC_STOCK_FLOW_ENABLED=True):
-            row, = self.client.get(URL, {"task_number": task}).data["data"]
-            self.assertEqual([row[field][0]["quantity"] for field in FIELDS], ["10", "8", "0", "0"])
-            self.assertIsNone(row["reminder"])
-            OutsourcingMaterialItem.objects.filter(pk=source.material_item_id).update(conversion_snapshot={"kind": "FABRIC"})
-            source.snapshot = {"kind": "FABRIC"}
-            source.save(update_fields=["snapshot"])
-            row, = self.client.get(URL, {"task_number": task, "follow_up": "REVIEW"}).data["data"]
-            self.assertEqual((row["reminder"]["label"], row["reminder"]["quantity"]), ("数量待核", None))
-
-    def test_meter_dispatch_with_or_without_frozen_conversion(self):
-        order = self.create("FABRIC", "90", output_sets="100")
-        self.freeze_legacy_fabric(order, meters_per_set="1.5")
-        _, source = self.dispatch(order, "FABRIC", "90")
-        self.return_goods(order, source, 40, raw_inputs=[self.entry(source, "RAW_INPUT", 90)])
-
-        task = self.f.product_line.production_task.task_number
-
-        def quantities():
-            with self.settings(PUBLIC_STOCK_FLOW_ENABLED=True):
-                response = self.client.get(URL, {"task_number": task})
-            self.assertEqual(response.status_code, 200, response.data)
-            row, = response.data["data"]
-            self.assertEqual(row["task_number"], task)
-            self.assertEqual(row["planned_dispatch_dates"], [])
-            self.assertEqual(row["expected_return_dates"], [source.dispatch.order.delivery_date.isoformat()])
-            return [row[field] for field in FIELDS]
-
-        self.assertEqual(quantities(), [
-            [{"unit": "套", "quantity": value}] for value in ("60", "40", "20", "40")
-        ])
-        OutsourcingMaterialItem.objects.filter(pk=source.material_item_id).update(conversion_snapshot={"kind": "FABRIC"})
-        self.assertEqual(quantities(), [
-            [{"unit": "套", "quantity": value}] for value in ("60", "40", "20", "40")
-        ])
-        source.snapshot = {"kind": "FABRIC"}
-        source.save(update_fields=["snapshot"])
-        self.assertEqual(quantities(), [
-            [{"unit": "套", "quantity": value}] for value in (None, "40", None, None)
-        ])

@@ -22,7 +22,7 @@ class CostSummaryTests(SimpleTestCase):
         task = SimpleNamespace(pk='task-1', currency=SimpleNamespace(code='CNY'),
                                freight_amount=Decimal('0'), other_fee_amount=Decimal('0'))
         data = dict(products=products or [], purchases=[],
-                    reports=[], outsourcing=[], tube=[], deferred_sewing=[], receipt_only_deferred=[], expenses=[])
+                    reports=[], tube=[], deferred_sewing=[], receipt_only_deferred=[], expenses=[])
         data.update(sources)
         with patch('apps.production_tasks.cost_selectors._cost_sources', return_value=data):
             return task_cost_summary(task=task)
@@ -82,10 +82,9 @@ class CostSummaryTests(SimpleTestCase):
 
     def test_each_cost_rounds_half_up_and_expenses_count(self):
         order = SimpleNamespace(pk='o1', order_number='WF1', created_at=None)
-        item = SimpleNamespace(pk='a1', processing_item=SimpleNamespace(order_product=SimpleNamespace(order=order)),
-                               allocated_quantity=Decimal('1'), unit_price=Decimal('1.005'))
+        item = SimpleNamespace(pk='a1', order=order, quantity=Decimal('1'), unit_price=Decimal('1.005'))
         expense = SimpleNamespace(pk='e1', description='运费', amount=Decimal('2'), occurred_on=None)
-        summary = self.summary(products=[self.product()], outsourcing=[item], expenses=[expense])
+        summary = self.summary(products=[self.product()], tube=[item], expenses=[expense])
         self.assertEqual(summary['recorded_cost'], '3.01')
         self.assertEqual(summary['cost_ratio'], '3.01')
 
@@ -262,26 +261,12 @@ class CostSummarySourceDatabaseTests(APITestCase):
         self.assertEqual(summary['categories'][1]['amount'], '0.00')
         self.assertEqual(summary['categories'][1]['count'], 0)
 
-    def test_ordinary_and_tube_outsourcing_include_saved_and_exclude_cancelled(self):
-        from apps.outsourcing.models import (OutsourcingFactory, OutsourcingOrder, OutsourcingOrderProduct,
-                                              OutsourcingProcessingItem, OutsourcingFactoryAllocation)
+    def test_tube_outsourcing_includes_saved_and_excludes_cancelled(self):
+        from apps.outsourcing.models import OutsourcingFactory
         from apps.outsourcing.tube_models import TubeOutsourcingOrder, TubeOutsourcingLine
         factory = OutsourcingFactory.objects.create(
             factory_number='COST-FACTORY', name='成本加工厂', created_by_employee=self.employee,
             updated_by_employee=self.employee)
-        ordinary = OutsourcingOrder.objects.create(
-            order_number='WF-COST-1', schedule=self.schedule, craft=self.craft,
-            delivery_date=timezone.localdate(), source_revision_hash='a' * 64,
-            client_request_id=uuid4(), request_payload_hash='b' * 64,
-            created_by_employee=self.employee, updated_by_employee=self.employee)
-        product = OutsourcingOrderProduct.objects.create(
-            order=ordinary, schedule_product=self.schedule_product, bom=self.bom, line_number=1,
-            order_quantity_snapshot=100, planned_quantity_snapshot=100, bom_version_snapshot=1)
-        processing = OutsourcingProcessingItem.objects.create(
-            order_product=product, bom_line=self.metal_bom_line, component_key='cost', line_number=1,
-            quantity=Decimal('3'), unit=self.unit)
-        OutsourcingFactoryAllocation.objects.create(
-            processing_item=processing, factory=factory, allocated_quantity=Decimal('3'), unit_price=Decimal('2.5'))
         tube = TubeOutsourcingOrder.objects.create(
             order_number='WF-COST-2', schedule_product=self.schedule_product, product_line=self.product_line,
             bom=self.bom, craft=self.craft, source_kind='METAL', planned_dispatch_date=timezone.localdate(),
@@ -291,12 +276,8 @@ class CostSummarySourceDatabaseTests(APITestCase):
             order=tube, bom_line=self.metal_bom_line, component_identity=uuid4(), factory=factory,
             quantity=4, unit_price=Decimal('1.25'))
         summary = task_cost_summary(task=self.task)
-        self.assertEqual(summary['categories'][2]['amount'], '12.50')
-        self.assertEqual({item['source_type'] for item in summary['categories'][2]['items']},
-                         {'OUTSOURCING', 'TUBE_OUTSOURCING'})
-        ordinary.status = 'CANCELLED'
-        ordinary.save(update_fields=['status'])
-        self.assertEqual(task_cost_summary(task=self.task)['categories'][2]['amount'], '5.00')
+        self.assertEqual(summary['categories'][2]['amount'], '5.00')
+        self.assertEqual({item['source_type'] for item in summary['categories'][2]['items']}, {'TUBE_OUTSOURCING'})
         tube.status = 'CANCELLED'
         tube.save(update_fields=['status'])
         self.assertEqual(task_cost_summary(task=self.task)['categories'][2]['count'], 0)

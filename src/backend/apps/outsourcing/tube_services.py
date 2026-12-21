@@ -190,5 +190,5 @@ def create_tube_order(*, data, request, plan=None, frozen_plan_lines=None, previ
         context_type='PRODUCTION_SCHEDULE', context_id=product.schedule_id, request=request)
     from apps.wecom.workshop_notifications import outsourcing_created
     if plan is None:
-        outsourcing_created(order, request.employee, tube=True)
+        outsourcing_created(order, request.employee)
     return order, True

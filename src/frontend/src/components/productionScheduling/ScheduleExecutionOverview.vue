@@ -39,7 +39,7 @@ function statusTone(status: string): string {
   if (['APPROVED', 'COMPLETED', 'ISSUED', 'ENDED'].includes(status)) return 'success'
   if (['PROCESSING', 'IN_PROGRESS', 'PENDING_REVIEW'].includes(status)) return 'info'
   if (['RETURNED', 'CONFLICT', 'UNAVAILABLE', 'CANCELLED'].includes(status)) return 'danger'
-  if (['PENDING_APPROVAL', 'NO_EFFECTIVE_VERSION', 'PARTIAL_RETURN', 'PENDING_DISPATCH', 'PENDING_HANDOFF'].includes(status)) return 'warning'
+  if (['PENDING_APPROVAL', 'NO_EFFECTIVE_VERSION', 'PENDING_DISPATCH'].includes(status)) return 'warning'
   return 'neutral'
 }
 function dateText(value: string | null): string { return value ? value.slice(0, 10) : '—' }
@@ -74,10 +74,7 @@ function outsourcingQuantity(value: string | null, unit: string | null): string 
   return unit === '多种单位' ? '多种单位' : formatScheduleQuantity(value, unit || '')
 }
 function openOutsourcing(row: ScheduleOutsourcingOrderSummary) {
-  const id = encodeURIComponent(row.order_id)
-  if (row.order_kind === 'TUBE') void router.push(`/workshop/outsourcing/tube/${id}`)
-  else if (row.order_kind === 'P4') void router.push(`/workshop/outsourcing/rework/${id}`)
-  else void router.push({ path: `/workshop/outsourcing/${id}`, query: row.detail_access === 'METAL' ? { view: 'metal' } : {} })
+  void router.push(`/workshop/outsourcing/tube/${encodeURIComponent(row.order_id)}`)
 }
 function openMaterialIssues() {
   if (!canOpenMaterialIssues.value) return

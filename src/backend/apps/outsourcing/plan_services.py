@@ -126,7 +126,7 @@ def _create_plan_group(data, request, permission, payload_hash, latest_return):
             external_plan = external_plan or plan
     if external_plan:
         from apps.wecom.workshop_notifications import outsourcing_created
-        outsourcing_created(external_plan, request.employee, tube=True)
+        outsourcing_created(external_plan, request.employee)
     return group
 
 
@@ -272,7 +272,7 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
         **order.audit_context, request=request)
     from apps.wecom.workshop_notifications import outsourcing_created
     if notify and lines:
-        outsourcing_created(order, request.employee, tube=True)
+        outsourcing_created(order, request.employee)
     return order
 
 

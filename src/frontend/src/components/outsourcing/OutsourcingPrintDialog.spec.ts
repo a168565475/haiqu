@@ -3,13 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OutsourcingPrintDialog from './OutsourcingPrintDialog.vue'
 import type { UnifiedOutsourcingOrder } from '@/types/unifiedOutsourcing'
 
-const api = vi.hoisted(() => ({ tube: vi.fn(), regular: vi.fn(), tubeDocument: vi.fn(), regularDocument: vi.fn(), pdf: vi.fn() }))
+const api = vi.hoisted(() => ({ tube: vi.fn(), tubeDocument: vi.fn(), pdf: vi.fn() }))
 vi.mock('@/api/tubeOutsourcing', () => ({ fetchTubeOrder: api.tube }))
-vi.mock('@/api/outsourcing', () => ({ fetchOutsourcingOrder: api.regular }))
 vi.mock('@/api/outsourcingPrint', () => ({ fetchOutsourcingPrintPdf: api.pdf }))
 vi.mock('@/utils/outsourcingPrint', async importOriginal => ({
   ...await importOriginal<typeof import('@/utils/outsourcingPrint')>(),
-  buildTubePrintDocument: api.tubeDocument, buildRegularPrintDocument: api.regularDocument,
+  buildTubePrintDocument: api.tubeDocument,
 }))
 const wrappers: ReturnType<typeof mount>[] = []
 const record = { id: 'tube-1', record_type: 'TUBE', source_kind: 'TUBE_METAL', detail_access: 'TUBE' } as UnifiedOutsourcingOrder
@@ -27,8 +26,6 @@ beforeEach(() => {
   vi.spyOn(window, 'print').mockImplementation(() => {})
   api.tube.mockResolvedValue({ id: 'tube-1', category: 'tube', source_kind: 'METAL' })
   api.tubeDocument.mockReturnValue({ title: '真实管材打印单', orderNumber: 'WF-1' })
-  api.regular.mockResolvedValue({ data: { id: 'regular-1' } })
-  api.regularDocument.mockReturnValue({ title: '普通委外加工单' })
 })
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks() })
 
@@ -37,9 +34,6 @@ describe('外发打印只读加载与失败恢复', () => {
     create('processing', record, true)
     await flushPromises()
     expect(api.tube).toHaveBeenCalledWith('tube-1', true)
-    create('processing', { ...record, id: 'regular-1', record_type: 'ORIGINAL', detail_access: 'REGULAR' }, true)
-    await flushPromises()
-    expect(api.regular).toHaveBeenCalledWith('regular-1', true)
   })
   it('读取最新管材详情，分别选择模板且每次仅调用一次打印', async () => {
     const wrapper = create('spray')
@@ -49,16 +43,6 @@ describe('外发打印只读加载与失败恢复', () => {
     expect(api.tubeDocument).toHaveBeenCalledWith(expect.objectContaining({ id: 'tube-1' }), 'spray')
     expect(wrapper.text()).toContain('真实管材打印单')
     expect(window.print).toHaveBeenCalledTimes(1)
-    expect(api.regular).not.toHaveBeenCalled()
-  })
-
-  it('普通单读取普通详情，不请求管材接口', async () => {
-    create('processing', { ...record, id: 'regular-1', record_type: 'ORIGINAL', detail_access: 'REGULAR' })
-    await flushPromises()
-    expect(api.regular).toHaveBeenCalledExactlyOnceWith('regular-1')
-    expect(api.regularDocument).toHaveBeenCalledWith({ id: 'regular-1' })
-    expect(window.print).toHaveBeenCalledTimes(1)
-    expect(api.tube).not.toHaveBeenCalled()
   })
 
   it('加载失败保留错误提示，不打印空单，重试后才打印', async () => {

@@ -205,26 +205,18 @@ def outsourced(request, today, *, classify=False):
     result = {'outside': 0, 'overdue': 0, 'due_today': 0, 'partial': 0}
     candidates = []
     due_groups = {}
-    for index, orders in enumerate(unified_order_sources(request, {})):
-        orders = orders.filter(status__in=['PROCESSING', 'PARTIAL_RETURN'])
-        if index == 2:
-            orders = orders.filter(plan__isnull=True)
-        candidates.extend(orders.values('id', 'updated_at', 'record_type', 'unified_source', 'unified_access').distinct())
-        result['outside'] += orders.distinct().count()
-        result['partial'] += orders.filter(status='PARTIAL_RETURN').distinct().count()
-        if index == 1:
-            continue
-        if index == 0:
-            orders = orders.filter(unified_access='REGULAR')
-        field = 'delivery_date' if index == 0 else 'expected_return_date'
-        for group, lookup in [('overdue', field+'__lt'), ('due_today', field)]:
-            matches = orders.filter(**{lookup: today})
-            if classify:
-                ids = {(kind, str(pk)) for kind, pk in matches.values_list('record_type', 'pk')}
-                due_groups.update(dict.fromkeys(ids, group))
-                result[group] += len(ids)
-            else:
-                result[group] += matches.distinct().count()
+    # 管材外发没有部分回货状态；partial 保留为 0 以维持返回结构。
+    orders = unified_order_sources(request, {}).filter(status='PROCESSING', plan__isnull=True)
+    candidates.extend(orders.values('id', 'updated_at', 'record_type', 'unified_source', 'unified_access').distinct())
+    result['outside'] += orders.distinct().count()
+    for group, lookup in [('overdue', 'expected_return_date__lt'), ('due_today', 'expected_return_date')]:
+        matches = orders.filter(**{lookup: today})
+        if classify:
+            ids = {(kind, str(pk)) for kind, pk in matches.values_list('record_type', 'pk')}
+            due_groups.update(dict.fromkeys(ids, group))
+            result[group] += len(ids)
+        else:
+            result[group] += matches.distinct().count()
     factories, crafts = defaultdict(int), defaultdict(int)
     result['orders'] = []
     for row in unified_order_rows(request, candidates, {}):

@@ -14,16 +14,12 @@ from rest_framework.test import APITestCase
 from apps.boms.models import Bom, BomLine, BomSection
 from apps.boms.material_flow_calculations import pipe_plan
 from apps.core.api.concurrency import etag_for_instance
-from apps.inventory.models import MaterialInboundLine, MaterialStockBalance, MaterialStockMovement, PublicStockMovement, Warehouse, WarehouseZone
+from apps.inventory.models import (
+    MaterialStockBalance, MaterialStockMovement, PublicStockMovement, Warehouse, WarehouseZone,
+)
 from apps.inventory.pipe_stock_services import credit_pipe_inbound, issue_pipe_material
-from apps.inventory.stock_services import credit_confirmed_inbound_line
-from apps.outsourcing.models import OutsourcingDispatchLine, OutsourcingMaterialItem
-from apps.outsourcing.tests import test_material_flow as outsourcing_fixtures
 from apps.products.models import RawMaterialInformation
-from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.production_tasks.models import ProductionTaskProduct
-from apps.reference_data.models import ProductCategory, ProductionUnit
-from apps.workshop_config.models import Craft, Workshop
 from apps.workshop_config.tests.factories import production_employee
 
 from ..models import MaterialIssue, OrderMaterialRequirement
@@ -546,108 +542,6 @@ class OrdinaryStockLimitedIssueTests(OrdinaryStockFixture, APITestCase):
         requirement.refresh_from_db()
         self.assertEqual((requirement.required_quantity, requirement.internal_issued_quantity), (500, 550))
         self.assertEqual(self.ordinary_balance().quantity, 50)
-
-
-@override_settings(PUBLIC_STOCK_ISSUES_ENABLED=False)
-class UnrelatedMaterialOutsourcingTests(StockLimitedApiMixin, outsourcing_fixtures.MaterialFlowFixture, APITestCase):
-    def setUp(self):
-        ensure_stock_test_references()
-        super().setUp()
-        self.user, self.employee = self.f.user, self.f.employee
-        self.task, self.product_line = self.f.bom.production_task, self.f.product_line
-        self.schedule_product, self.bom = self.f.schedule_product, self.f.bom
-        self.workshop = Workshop.objects.get(name="金工车间")
-        self.recipient = production_employee(workshop=self.workshop, name="U3跨材料领料员", position="领料员",
-                                             is_supervisor=False, status="ACTIVE")
-        craft = Craft.objects.create(craft_type="INTERNAL", name="U3跨材料金工作业", workshop=self.workshop,
-                                     plan_category="METAL", status="ACTIVE")
-        ProductionScheduleProductCraft.objects.create(schedule_product=self.schedule_product, craft=craft,
-            craft_type_snapshot="INTERNAL", craft_name_snapshot=craft.name, plan_category="METAL")
-        unit, _ = ProductionUnit.objects.get_or_create(unit_name="个", defaults={"unit_code": "U3-EACH"})
-        category, _ = ProductCategory.objects.get_or_create(category_name="五金", defaults={"item_type": "MATERIAL"})
-        self.raw_a = RawMaterialInformation.objects.create(item_type="MATERIAL",
-            category=category, material_name="已超领材料A", specification="A", unit=unit)
-        self.raw_b = RawMaterialInformation.objects.create(item_type="MATERIAL",
-            category=category, material_name="未超领材料B", specification="B", unit=unit)
-        self.f.hardware.raw_values = {"source_inventory_material_id": str(self.raw_b.pk)}
-        self.f.hardware.save(update_fields=["raw_values", "updated_at"])
-        self.bom_line = BomLine.objects.create(section=self.f.hardware.section, line_number=2,
-            part_name="已超领材料A", unit="个", budget_quantity="500",
-            raw_values={"source_inventory_material_id": str(self.raw_a.pk)})
-        self.batches = {}
-        for raw, quantity in ((self.raw_a, 600), (self.raw_b, 10)):
-            batch = MaterialInboundLine.objects.create(inbound=self.f.material_inbound,
-                raw_material_information=raw, zone=self.f.material_balance.zone, received_quantity=quantity,
-                accepted_quantity=quantity, return_quantity=0, source_unit_text_snapshot="个",
-                purchased_quantity_snapshot=quantity)
-            credit_confirmed_inbound_line(line=batch, actor_employee=self.employee)
-            self.batches[raw.pk] = batch
-
-    def test_excess_material_a_does_not_block_material_b_outsourcing(self):
-        row_a = next(row for row in self.rows() if row["stock_item_id"] == str(self.raw_a.pk))
-        self.issue_api(550, row=row_a)
-        payload = self.payload(amount="6")
-        product = payload["products"][0]
-        template = product["materials"][0]
-        product["materials"].extend([
-            {**template, "bom_line_id": str(self.f.hardware.pk), "planned_issue_quantity": "2"},
-            {**template, "bom_line_id": str(self.bom_line.pk), "planned_issue_quantity": "6"},
-        ])
-        # 旧单建立沿用明确的历史 ORM 夹具，后续来源和发料均调用真实 API。
-        created = self.f.create_order(payload)
-        self.assertEqual(created.status_code, 201, created.data)
-        order_id = created.data["data"]["id"]
-        materials = list(OutsourcingMaterialItem.objects.filter(
-            allocation__processing_item__order_product__order_id=order_id))
-        by_raw = {item.conversion_snapshot["raw_material_id"]: item for item in materials}
-        context = self.client.get(f"/api/v1/outsourcing-orders/{order_id}/dispatch-context/", HTTP_HOST="localhost")
-        self.assertEqual(context.status_code, 200, context.data)
-        rows = {row["material_item_id"]: row for row in context.data["data"]["materials"]}
-        self.assertEqual(Decimal(rows[str(by_raw[str(self.raw_a.pk)].pk)]["max_issue_quantity"]), 0)
-        self.assertEqual(Decimal(rows[str(by_raw[str(self.raw_b.pk)].pk)]["max_issue_quantity"]), 2)
-        lines = [{"material_item_id": str(by_raw[str(raw.pk)].pk), "inbound_line_id": str(batch.pk),
-                  "requested_quantity": quantity} for raw, batch, quantity in (
-                      (self.raw_pipe, self.pipe_batch, "6"),
-                      (self.raw_b, self.batches[self.raw_b.pk], "2"),
-                      (self.raw_a, self.batches[self.raw_a.pk], "6"))]
-        failed = self.post(order_id, "confirm-dispatch", {"request_id": str(uuid.uuid4()), "lines": lines}, expected=409)
-        self.assertIn("剩余额度", failed.data["error"]["message"])
-        self.assertFalse(OutsourcingDispatchLine.objects.filter(dispatch__order_id=order_id).exists())
-        self.post(order_id, "confirm-dispatch", {"request_id": str(uuid.uuid4()), "lines": lines[:2]})
-        self.assertEqual(OutsourcingDispatchLine.objects.get(dispatch__order_id=order_id, raw_material=self.raw_b).issued_quantity, 2)
-        self.assertFalse(OutsourcingDispatchLine.objects.filter(dispatch__order_id=order_id, raw_material=self.raw_a).exists())
-        requirement_a = OrderMaterialRequirement.objects.get(production_task=self.task, raw_material=self.raw_a)
-        requirement_b = OrderMaterialRequirement.objects.get(production_task=self.task, raw_material=self.raw_b)
-        self.assertEqual((requirement_a.required_quantity, requirement_a.internal_issued_quantity,
-                          requirement_a.outsourcing_issued_quantity), (500, 550, 0))
-        self.assertEqual(requirement_b.outsourcing_issued_quantity, 2)
-        self.assertEqual(MaterialStockBalance.objects.get(raw_material=self.raw_a).quantity, 50)
-        self.assertEqual(MaterialStockBalance.objects.get(raw_material=self.raw_b).quantity, 8)
-
-    def test_product_remaining_deducts_issued_outsourcing_and_restores_returns(self):
-        hardware = self.f.hardware
-        hardware.raw_values = {**hardware.raw_values, "hardware_weight_mode": "MANUAL"}
-        hardware.budget_quantity = "12"
-        hardware.save(update_fields=["raw_values", "budget_quantity"])
-        payload = self.payload(amount="6")
-        materials = payload["products"][0]["materials"]
-        materials.append({**materials[0], "bom_line_id": str(hardware.pk), "planned_issue_quantity": "2"})
-        order_id = self.f.create_order(payload).data["data"]["id"]
-        by_line = {line.bom_material_line_id: line for line in OutsourcingMaterialItem.objects.filter(
-            allocation__processing_item__order_product__order_id=order_id)}
-        self.post(order_id, "confirm-dispatch", {"request_id": str(uuid.uuid4()), "lines": [
-            {"material_item_id": str(by_line[line.pk].pk), "inbound_line_id": str(batch.pk), "requested_quantity": qty}
-            for line, batch, qty in [(self.f.profile, self.pipe_batch, "6"), (hardware, self.batches[self.raw_b.pk], "2")]
-        ]})
-        source = OutsourcingDispatchLine.objects.get(dispatch__order_id=order_id, raw_material=self.raw_b)
-
-        def remaining():
-            row = next(row for row in self.rows() if row["requirement_id"] == str(source.requirement_id))
-            return Decimal(row["product_order_remaining"])
-
-        self.assertEqual(remaining(), 10)
-        self.raw_return(order_id, source, 1)
-        self.assertEqual(remaining(), 11)
 
 
 class ConcurrentSubmitMixin:

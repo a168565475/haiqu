@@ -1,18 +1,15 @@
 import uuid
-from decimal import Decimal
 from unittest.mock import patch
 
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from apps.inventory.models import PublicStockMovement, SemiFinishedStockBalance, SemiFinishedStockMovement
-from apps.material_issues.tests.test_metal_processing_p4 import OriginalClosureFixture
-from ..models import OutsourcingReturnLine, TubeOutsourcingLine, TubePlanReceipt
+from apps.inventory.models import PublicStockMovement
+from ..models import TubeOutsourcingLine, TubePlanReceipt
 from ..plan_models import SewingGroupRecord
 from ..quality_models import OutsourcingQualityReceipt
 from .test_cutting_tube_orders import CuttingFinalReceiptFixture
-from .test_material_flow import MaterialFlowFixture
 from .test_plan_orders_api import PlanApiFixture
 from .test_plan_record_corrections import CorrectionApiMixin
 from .test_sewing_group import SewingGroupFixture
@@ -105,84 +102,3 @@ class QualitySewingGroupTests(SewingGroupFixture, APITestCase):
         self.assertCountEqual(OutsourcingQualityReceipt.objects.values_list('source_id', flat=True), child_ids)
         self.assertEqual(len(child_ids), 2)
         self.assertFalse(OutsourcingQualityReceipt.objects.filter(source_id=SewingGroupRecord.objects.get().pk).exists())
-
-
-class QualityRegularSourceTests(MaterialFlowFixture, APITestCase):
-    def test_good_and_defective_locations_are_carried_from_original_receipt(self):
-        order_id = self.create()
-        _, source = self.dispatch(order_id)
-        self.raw_return(order_id, source, 2)
-        self.assertFalse(OutsourcingQualityReceipt.objects.exists())
-        self.reconcile(order_id, source, 'RAW_INPUT', 65)
-        self.return_goods(order_id, source, 380, 5)
-        receipt = OutsourcingQualityReceipt.objects.get(source_kind='REGULAR', order_id=order_id)
-        detail = self.client.get(f'/api/v1/outsourcing-orders/{order_id}/').data['data']
-        self.assertEqual(detail['returns'][0]['quality_status'], 'PENDING')
-        good, bad = receipt.lines.order_by('initial_defective_quantity')
-        self.assertEqual((good.received_quantity, good.zone_id, good.initial_defective_quantity),
-                         (380, self.f.semi_zone.pk, 0))
-        self.assertEqual((bad.received_quantity, bad.zone_id, bad.initial_defective_quantity,
-                          bad.initial_defect_reason), (5, self.f.defective_zone.pk, 5, '表面不良'))
-        self.assertEqual(SemiFinishedStockBalance.objects.get(quality='AVAILABLE').quantity, Decimal('380'))
-
-
-@override_settings(TUBE_OUTSOURCING_ENABLED=False, PUBLIC_STOCK_FLOW_ENABLED=False, PUBLIC_STOCK_ISSUES_ENABLED=False)
-class QualityMetalSourceTests(OriginalClosureFixture, APITestCase):
-    def issue_line(self, quantity=210, confirm=True):
-        hardware = self.f.hardware
-        hardware.raw_values.update(hardware_weight_mode='MANUAL', unit_material_weight_kg='0.00396')
-        hardware.save(update_fields=['raw_values'])
-        return super().issue_line(quantity, confirm)
-
-    def check_partial_rejection(self, receipt, movement):
-        row = receipt.lines.get()
-        self.assertEqual((row.source_line_id, row.zone_id, row.received_quantity),
-                         (movement.source_line_id, self.f.semi_zone.pk, 3))
-        self.assertEqual((movement.balance.zone_id, movement.quantity), (row.zone_id, 3))
-        url = f'/api/v1/outsourcing-quality-receipts/{receipt.pk}/'
-        detail = self.client.get(url)
-        self.assertEqual(detail.status_code, 200, detail.data)
-        result = self.post(url + 'confirm/', {'lines': [{'id': str(row.pk), 'accepted_quantity': 2,
-            'defective_quantity': 1, 'target_zone_id': str(self.f.defective_zone.pk), 'defect_reason': '涂层脱落'}]},
-            etag=detail['ETag'])
-        self.assertEqual(result.data['data']['status'], 'CHECKED')
-        moves = SemiFinishedStockMovement.objects.filter(source_type='OUTSOURCING_QUALITY_TRANSFER', source_id=receipt.pk)
-        outgoing, incoming = moves.get(direction='OUT'), moves.get(direction='IN')
-        self.assertEqual(moves.count(), 2)
-        self.assertEqual((outgoing.balance_id, outgoing.quantity, outgoing.balance.quantity), (movement.balance_id, 1, 2))
-        self.assertEqual((incoming.balance.zone_id, incoming.balance.quality, incoming.quantity, incoming.balance.quantity),
-                         (self.f.defective_zone.pk, 'DEFECTIVE', 1, 1))
-        for transfer in (outgoing, incoming):
-            self.assertEqual(transfer.snapshot['original_movement_id'], str(movement.pk))
-        for field in ('production_task_id', 'product_line_id', 'bom_line_id', 'completed_craft_id', 'color_snapshot', 'unit_id'):
-            self.assertEqual(getattr(incoming.balance, field), getattr(movement.balance, field), field)
-
-    def test_unsprayed_original_is_excluded_but_good_original_is_pending(self):
-        handoff = self.create_original_handoff(8)
-        self.unsprayed_original(handoff, 2)
-        self.assertFalse(OutsourcingQualityReceipt.objects.exists())
-        self.good_original(handoff, 3)
-        context = self.client.get(f'/api/v1/metal-processing-handoffs/{handoff.pk}/').data['data']['good_return_context']
-        self.assertEqual(context['good_returns'][0]['quality_status'], 'PENDING')
-        receipt = OutsourcingQualityReceipt.objects.get(source_kind='METAL_ORIGINAL')
-        original = OutsourcingReturnLine.objects.get(return_record_id=context['good_returns'][0]['id'])
-        self.assertEqual(receipt.source_id, original.return_record_id)
-        self.check_partial_rejection(receipt, SemiFinishedStockMovement.objects.get(source_type='OUTSOURCING_RETURN',
-            source_id=original.return_record_id, source_line_id=original.pk, direction='IN'))
-
-    def test_reworked_external_good_return_is_its_own_batch(self):
-        order = self.create_order(5)
-        url = f'/api/v1/metal-processing-external-orders/{order.pk}/'
-        self.post(url + 'handoff/', {'request_id': str(uuid.uuid4()), 'handoff_pieces': 5,
-                  'handoff_date': str(timezone.localdate())}, etag=self.client.get(url).data['data']['etag'])
-        self.post(url + 'returns/', {'request_id': str(uuid.uuid4()), 'good_pieces': 3,
-                  'zone_id': str(self.f.semi_zone.pk), 'received_by_employee_id': str(self.f.employee.pk),
-                  'return_date': str(timezone.localdate())}, etag=self.client.get(url).data['data']['etag'])
-        receipt = OutsourcingQualityReceipt.objects.get(source_kind='METAL_REWORK', order_id=order.pk)
-        returned = self.client.get(url).data['data']['good_returns'][0]
-        self.assertEqual(returned['quality_status'], 'PENDING')
-        row = receipt.lines.get()
-        self.assertEqual(row.source_line_id, receipt.source_id)
-        self.assertEqual((row.received_quantity, row.factory_id), (3, order.factory_id))
-        self.check_partial_rejection(receipt, SemiFinishedStockMovement.objects.get(source_type='METAL_P4_EXTERNAL_RETURN',
-            source_id=order.pk, source_line_id=returned['id'], direction='IN'))

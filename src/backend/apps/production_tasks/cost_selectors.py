@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 
 from django.db.models import Exists, F, OuterRef, Q
 
-from apps.outsourcing.models import OutsourcingFactoryAllocation, TubePlanReceiptLine
+from apps.outsourcing.models import TubePlanReceiptLine
 from apps.outsourcing.part_flow_prices import PART_RECEIPT, delivered_price_data, receipt_price_data
 from apps.outsourcing.tube_models import TubeOutsourcingInput, TubeOutsourcingLine, TubeOutsourcingOrder
 from apps.procurement.models import PurchaseOrder
@@ -47,10 +47,6 @@ def _cost_sources(task):
         'purchases': PurchaseOrder.objects.filter(production_task=task, archived_at__isnull=True
                                                  ).exclude(status='RECEIPT_ONLY').select_related('currency').prefetch_related('lines'),
         'reports': WorkReport.objects.filter(product_line__production_task=task),
-        'outsourcing': OutsourcingFactoryAllocation.objects.filter(
-            processing_item__order_product__order__schedule__production_task=task
-        ).exclude(processing_item__order_product__order__status='CANCELLED').select_related(
-            'processing_item__order_product__order'),
         # 总单是计划，不计实际成本；新子单只计确认发出，旧单保留原记录成本口径。
         'tube': TubeOutsourcingLine.objects.filter(order__product_line__production_task=task, order__is_plan=False).filter(
             Q(order__plan__isnull=True) | Q(order__status__in=['PROCESSING', 'COMPLETED'], order__actions__kind='DISPATCH')
@@ -154,12 +150,6 @@ def _task_cost_summary(*, task):
             href += '?' + urlencode({'schedule_product_id': str(report.schedule_product_id)})
         add(labor, 'REPORT', report, report.report_number, '车间报工', report.total_amount,
             'CNY', href, report.production_date)
-    for allocation in sources['outsourcing']:
-        order = allocation.processing_item.order_product.order
-        amount = allocation.allocated_quantity * allocation.unit_price
-        add(outsourcing, 'OUTSOURCING', order, order.order_number, '外发加工分配', amount,
-            'CNY', f'/workshop/outsourcing/{order.pk}', order.created_at,
-            item_id=f'OUTSOURCING:ALLOCATION:{allocation.pk}')
     for line in sources['tube']:
         order = line.order
         amount = line.quantity * line.unit_price if line.unit_price is not None else None

@@ -56,8 +56,6 @@ const businessQueryKeys: Record<string, readonly string[]> = {
   'material-issue-direct-new': ['production_task_id', 'product_line_id', 'schedule_product_id', 'plan_category', 'issue_scope', 'workshop_id'],
   'wage-scheme-new': ['schedule_product_id', 'workshop_id', 'craft_id'],
   'work-report-new': ['schedule_product_id', 'workshop_id', 'craft_id'],
-  'workshop-outsourcing-detail': ['view'],
-  'warehouse-outsourcing-detail': ['view'],
   'quotation-preview': ['version'],
   suppliers: ['create', 'edit'],
   'wage-schemes': ['detail'],

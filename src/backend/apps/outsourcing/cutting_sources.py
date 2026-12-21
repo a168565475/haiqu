@@ -22,7 +22,7 @@ from apps.reference_data.models import ProductionUnit
 from apps.workshop_config.models import Craft
 
 from .fabric_plan_groups import fabric_plan_part_key
-from .models import TubeOutsourcingLine, OutsourcingProcessingItem
+from .models import TubeOutsourcingLine
 from .services import _json_hash
 from .tube_kinds import CUTTING_CRAFT_CODES, CUTTING_SOURCES, lock_source_product, display_operations
 
@@ -59,12 +59,6 @@ def _build_context(*, schedule_product, source_kind, craft, zone=None, exclude_o
     own_allocated = {str(row['component_identity']): row['total'] for row in
         allocations.filter(order_id=exclude_order_id).values('component_identity').annotate(total=Sum('quantity'))
     } if exclude_order_id else {}
-    # 旧刺绣/丝印单继续占后加工额度；旧裁剪/车缝属于首次产出，不能重复计入。
-    legacy = OutsourcingProcessingItem.objects.filter(order_product__schedule_product__product_line=product,
-        order_product__order__craft__outsourcing_code__in={'SCREEN_PRINTING', 'EMBROIDERY'}).exclude(order_product__order__status='CANCELLED')
-    for value in legacy.values('bom_line__component_identity').annotate(total=Sum('quantity')):
-        key = str(value['bom_line__component_identity'])
-        allocated[key] = allocated.get(key, 0) + value['total']
     issue = MaterialIssue(production_task_id=product.production_task_id, product_line=product, stock_mode='PUBLIC_V2')
     rows, stock_lines = [], []
     for line in lines:

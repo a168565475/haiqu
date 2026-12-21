@@ -73,42 +73,6 @@ def record_tube_quality(source, rows):
                   receiver_id=source.actor_employee_id, lines=lines)
 
 
-def record_regular_quality(source, *, kind='REGULAR'):
-    if not quality_schema_ready():
-        return
-    order = source.order
-    lines = []
-    for row in source.lines.select_related('allocation__processing_item__order_product__schedule_product__product_line'):
-        item = row.allocation.processing_item
-        product = item.order_product.schedule_product.product_line
-        defective = row.quality == 'DEFECTIVE'
-        lines.append(dict(
-            source_line_id=row.pk, product_line_id=product.pk, product_name=product.product_name_snapshot,
-            factory_id=row.allocation.factory_id, factory_name=row.snapshot.get('factory') or '',
-            zone_id=source.defective_zone_id if defective else source.zone_id,
-            part_name=row.snapshot.get('component') or '', unit=row.snapshot.get('unit') or item.unit_snapshot,
-            received_quantity=row.returned_quantity, initial_defective_quantity=row.returned_quantity if defective else 0,
-            initial_defect_reason=row.snapshot.get('defect_reason', ''),
-        ))
-    _create_batch(kind=kind, source=source, order=order, number=source.return_number, date=source.return_date,
-                  order_number=order.order_number, task_id=order.schedule.production_task_id,
-                  craft_name=order.craft_name_snapshot, receiver_id=source.received_by_employee_id, lines=lines)
-
-
-def record_rework_quality(source, product, issue_line):
-    if not quality_schema_ready():
-        return
-    order = source.order
-    _create_batch(kind='METAL_REWORK', source=source, order=order, number=source.return_number, date=source.return_date,
-                  order_number=order.order_number, task_id=product.production_task_id,
-                  craft_name=order.craft.name, receiver_id=source.received_by_employee_id, lines=[dict(
-                      source_line_id=source.pk, product_line_id=product.pk, product_name=product.product_name_snapshot,
-                      factory_id=order.factory_id, factory_name=source.snapshot['factory_name'], zone_id=source.zone_id,
-                      part_name=source.snapshot.get('part_name') or '',
-                      unit=source.snapshot.get('unit') or issue_line.unit.unit_name, received_quantity=source.good_pieces,
-                  )])
-
-
 def correct_plan_quality(source, quantities, date, *, void, request):
     if not quality_schema_ready():
         return

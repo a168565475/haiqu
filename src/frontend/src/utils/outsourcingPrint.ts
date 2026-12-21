@@ -1,5 +1,4 @@
 import { groupPowderLines } from "./powderGroups"
-import type { OutsourcingOrderDetail } from '@/types/outsourcing'
 import type { OutsourcingPrintDocumentData, OutsourcingPrintKind } from '@/types/outsourcingPrint'
 import type { TubeOrderDetail } from '@/types/tubeOutsourcing'
 
@@ -21,32 +20,6 @@ function dateTime(input: string | undefined): string {
     timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
   }).format(date)
-}
-
-export function buildRegularPrintDocument(detail: OutsourcingOrderDetail): OutsourcingPrintDocumentData {
-  const createdAt = dateTime(detail.created_at)
-  return {
-    kind: 'processing', title: '委外加工单', orderNumber: value(detail.order_number),
-    submittedBy: value(detail.created_by?.name), submittedAt: createdAt, updatedAt: dateTime(detail.updated_at),
-    craftName: value(detail.craft.name), factoryNames: value(detail.factory_names.join('、')),
-    preparedBy: value(detail.created_by?.name), preparedDate: createdAt.slice(0, 10), deliveryDate: value(detail.delivery_date),
-    productName: value([...new Set(detail.products.map(row => row.product.product_name).filter(Boolean))].join('、')),
-    dispatchDate: '—', remark: detail.remark || '',
-    plans: detail.products.map(product => ({
-      id: product.id, completed: detail.status === 'COMPLETED' ? '是' : '否', orderNumber: value(detail.sales_order_number),
-      itemNumber: value(product.product.item_number || product.product.product_number), productName: value(product.product.product_name),
-      plannedQuantity: value(product.planned_quantity), color: value(product.product.color_name), specification: value(product.product.specification),
-    })),
-    materials: detail.products.flatMap(product => product.processing_items.flatMap(item => item.allocations.flatMap(allocation =>
-      allocation.materials.map(material => ({
-        id: material.id, orderNumber: value(detail.sales_order_number), name: value(material.name),
-        unitConsumption: value(material.unit_consumption), orderQuantity: value(product.order_quantity),
-        issueQuantity: value(material.planned_issue_quantity), unit: value(material.unit),
-        specification: value(material.specification), color: value(material.color), material: value(material.material),
-      })),
-    ))),
-    sprayRows: [],
-  }
 }
 
 export function buildTubePrintDocument(detail: TubeOrderDetail, kind: OutsourcingPrintKind): OutsourcingPrintDocumentData {

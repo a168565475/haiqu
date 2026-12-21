@@ -5,7 +5,7 @@ from .models import NotificationDelivery, NotificationRecipient, NotificationRul
 from .notification_access import EVENT_OBJECT_PERMISSIONS, UNAVAILABLE_EVENT_OBJECTS, event_object_accessible
 from .notification_catalog import (
     FACTORY_INSPECTION, FACTORY_INSPECTION_NAME, FACTORY_WORK, FACTORY_WORK_NAME, RECIPIENT_SCOPES,
-    all_events, current_body_template, get_event,
+    RETIRED_EVENT_NAME, all_events, current_body_template, get_event, registered_event,
 )
 from .notification_display import saved_notification_body
 
@@ -128,7 +128,8 @@ def content_accessible(recipient, user, *, permission_snapshots=None):
 def current_policy_recipient(recipient, user):
     from types import SimpleNamespace
     from .notification_services import _eligible_employees
-    if recipient.employee.user_id != user.pk or recipient.event.status == 'STALE':
+    if (recipient.employee.user_id != user.pk or recipient.event.status == 'STALE'
+            or not registered_event(recipient.event.event_code)):
         return None
     rule = SimpleNamespace(recipient_scope=recipient.scope, recipient_role_codes=recipient.role_codes)
     eligible = _eligible_employees(get_event(recipient.event.event_code), rule,
@@ -156,7 +157,8 @@ def recipient_payload(recipient, user, *, permission_snapshots=None):
         return tracking_recipient_payload(recipient, user, qualification_cache=permission_snapshots)
     accessible = content_accessible(recipient, user, permission_snapshots=permission_snapshots)
     special = {FACTORY_WORK: FACTORY_WORK_NAME, FACTORY_INSPECTION: FACTORY_INSPECTION_NAME}
-    event = get_event(recipient.event.event_code) if recipient.event.event_code not in special else None
+    event = (get_event(recipient.event.event_code)
+             if recipient.event.event_code not in special and registered_event(recipient.event.event_code) else None)
     if accessible:
         title, body, target = recipient.event.rendered_title, recipient.event.rendered_body, recipient.event.target
         if recipient.scope == 'ROLE_POLICY':
@@ -189,9 +191,11 @@ def recipient_payload(recipient, user, *, permission_snapshots=None):
             recipient.event.event_code, recipient.event.object_id, recipient.event.object_version,
         ) is None:
             title, body = "通知已过期", "打样状态、版本或材料可领条件已变化，请查看当前业务资料。"
+        if event is None and recipient.event.event_code not in special:
+            title, body = "通知已停用", "该通知所属的业务流程已停用，原记录不再提供查看。"
     return {
         "id": recipient.pk, "event_code": recipient.event.event_code,
-        "event_name": event["display_name"] if event else special[recipient.event.event_code],
+        "event_name": event["display_name"] if event else special.get(recipient.event.event_code, RETIRED_EVENT_NAME),
         "title": title, "body": body, "created_at": recipient.created_at, "read_at": recipient.read_at,
         "target": target, "target_accessible": accessible and target is not None, "channel_status": delivery_statuses(recipient),
     }

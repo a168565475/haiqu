@@ -29,7 +29,7 @@ const relatedPage = ref(1)
 const relatedPageSize = ref(20)
 const factoryId = computed(() => String(route.params.factoryId || ''))
 const canChange = computed(() => auth.user?.is_superuser || auth.hasPermission('outsourcing.change_outsourcingfactory'))
-const canViewOrders = computed(() => auth.user?.is_superuser || auth.hasPermission('outsourcing.view_outsourcingorder') || auth.hasPermission('material_issues.view_metalprocessingsource'))
+const canViewOrders = computed(() => auth.user?.is_superuser || auth.hasPermission('outsourcing.view_outsourcingorder'))
 let relatedRequestSequence = 0
 
 function errorText(error: unknown, fallback: string): string {
@@ -43,7 +43,7 @@ function craftTone(name: string): string {
 }
 
 function statusTone(status: UnifiedOutsourcingStatus): string {
-  return ({ PENDING_DISPATCH: 'pending', PENDING_HANDOFF: 'pending', PROCESSING: 'processing', PARTIAL_RETURN: 'partial', COMPLETED: 'completed', CLOSED: 'cancelled', CANCELLED: 'cancelled' })[status]
+  return ({ PENDING_DISPATCH: 'pending', PROCESSING: 'processing', COMPLETED: 'completed', CANCELLED: 'cancelled' })[status]
 }
 
 function formatOutput(value: string | number | null | undefined): string {

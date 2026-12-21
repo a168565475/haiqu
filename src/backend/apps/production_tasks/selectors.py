@@ -313,7 +313,6 @@ def production_tasks_with_context(queryset=None, *, include_progress=False, list
             "products__images__image_file",
             "products__details__image_file",
             "delivery_batches",
-            "run_batches",
         ]
     queryset = queryset.select_related(*related).prefetch_related(*prefetched)
     if not include_progress:

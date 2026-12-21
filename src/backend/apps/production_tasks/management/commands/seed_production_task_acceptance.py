@@ -14,8 +14,6 @@ from apps.production_tasks.models import (
     OrderSource,
     ProductionDeliveryBatch,
     ProductionPriority,
-    ProductionRunBatch,
-    ProductionRunBatchStatus,
     ProductionTask,
     ProductionTaskDetail,
     ProductionTaskProduct,
@@ -322,28 +320,6 @@ class Command(BaseCommand):
                 )
             ProductionDeliveryBatch.objects.filter(production_task=task).exclude(
                 line_number__in=range(1, len(delivery_quantities) + 1)
-            ).delete()
-            run_status = {
-                ProductionTaskStatus.IN_PRODUCTION: ProductionRunBatchStatus.IN_PROGRESS,
-                ProductionTaskStatus.PAUSED: ProductionRunBatchStatus.IN_PROGRESS,
-                ProductionTaskStatus.COMPLETED: ProductionRunBatchStatus.COMPLETED,
-                ProductionTaskStatus.CANCELLED: ProductionRunBatchStatus.CANCELLED,
-            }.get(status, ProductionRunBatchStatus.PLANNED)
-            ProductionRunBatch.objects.update_or_create(
-                production_task=task,
-                batch_number=f"QA-BATCH-{index:03d}",
-                defaults={
-                    "planned_quantity": total_quantity,
-                    "actual_quantity": total_quantity if is_finished else (total_quantity // 2 if is_started else 0),
-                    "good_quantity": total_quantity - index % 5 if is_finished else (total_quantity // 2 - index % 3 if is_started else 0),
-                    "status": run_status,
-                    "started_at": now - timedelta(days=2) if is_started else None,
-                    "completed_at": now - timedelta(hours=index) if is_finished else None,
-                    "note": status_reason or f"QA 验收生产批次 {index}",
-                },
-            )
-            ProductionRunBatch.objects.filter(production_task=task).exclude(
-                batch_number=f"QA-BATCH-{index:03d}"
             ).delete()
 
         status_counts = {

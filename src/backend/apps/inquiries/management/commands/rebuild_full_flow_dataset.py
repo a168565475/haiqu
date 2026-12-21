@@ -184,7 +184,6 @@ RESET_TABLES = [
     "production_task_product_image",
     "production_task_detail",
     "production_delivery_batch",
-    "production_run_batch",
     "bom",
     "bom_section",
     "bom_line",

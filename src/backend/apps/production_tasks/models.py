@@ -35,13 +35,6 @@ class ProductionPriority(models.TextChoices):
     URGENT = "URGENT", "紧急"
 
 
-class ProductionRunBatchStatus(models.TextChoices):
-    PLANNED = "PLANNED", "待生产"
-    IN_PROGRESS = "IN_PROGRESS", "生产中"
-    COMPLETED = "COMPLETED", "已完成"
-    CANCELLED = "CANCELLED", "已取消"
-
-
 class ProductionTask(ArchivableModel):
     task_number = models.CharField(max_length=50, db_index=True, validators=[uppercase_code_validator])
     contract_number = models.CharField(max_length=50, unique=True, validators=[uppercase_code_validator])
@@ -441,33 +434,6 @@ class ProductionDeliveryBatch(TimeStampedModel):
         constraints = [
             models.UniqueConstraint(fields=["production_task", "line_number"], name="prod_task_batch_line_unique"),
             models.CheckConstraint(condition=Q(quantity__gt=0), name="prod_task_batch_qty_positive"),
-        ]
-
-
-class ProductionRunBatch(TimeStampedModel):
-    production_task = models.ForeignKey(ProductionTask, on_delete=models.PROTECT, related_name="run_batches")
-    batch_number = models.CharField(max_length=100)
-    planned_quantity = models.DecimalField(max_digits=18, decimal_places=4, validators=[MinValueValidator(Decimal("0.0001"))])
-    actual_quantity = models.DecimalField(max_digits=18, decimal_places=4, default=Decimal("0"))
-    good_quantity = models.DecimalField(max_digits=18, decimal_places=4, default=Decimal("0"))
-    status = models.CharField(
-        max_length=20,
-        choices=ProductionRunBatchStatus.choices,
-        default=ProductionRunBatchStatus.PLANNED,
-    )
-    started_at = models.DateTimeField(null=True, blank=True)
-    completed_at = models.DateTimeField(null=True, blank=True)
-    note = models.TextField(blank=True)
-
-    class Meta:
-        db_table = "production_run_batch"
-        ordering = ["production_task", "created_at", "id"]
-        constraints = [
-            models.UniqueConstraint(fields=["production_task", "batch_number"], name="prod_run_batch_number_uniq"),
-            models.CheckConstraint(condition=Q(planned_quantity__gt=0), name="prod_run_batch_plan_qty_positive"),
-            models.CheckConstraint(condition=Q(actual_quantity__gte=0), name="prod_run_batch_actual_qty_nonnegative"),
-            models.CheckConstraint(condition=Q(good_quantity__gte=0), name="prod_run_batch_good_qty_nonnegative"),
-            models.CheckConstraint(condition=Q(status__in=ProductionRunBatchStatus.values), name="prod_run_batch_status_valid"),
         ]
 
 

@@ -25,8 +25,6 @@ from ..models import (
     DeliveryMethod,
     OrderSource,
     ProductionPriority,
-    ProductionRunBatch,
-    ProductionRunBatchStatus,
     ProductionTask,
     ProductionTaskStatus,
 )
@@ -656,25 +654,6 @@ class ProductionDeliveryBatchReadSerializer(serializers.Serializer):
     note = serializers.CharField()
 
 
-class ProductionRunBatchReadSerializer(serializers.ModelSerializer):
-    status_display = serializers.CharField(source="get_status_display", read_only=True)
-
-    class Meta:
-        model = ProductionRunBatch
-        fields = [
-            "id",
-            "batch_number",
-            "planned_quantity",
-            "actual_quantity",
-            "good_quantity",
-            "status",
-            "status_display",
-            "started_at",
-            "completed_at",
-            "note",
-        ]
-
-
 class ProductionTaskReadSerializer(serializers.ModelSerializer):
     allowed_permissions = serializers.SerializerMethodField()
     allowed_update_fields = serializers.SerializerMethodField()
@@ -711,7 +690,6 @@ class ProductionTaskReadSerializer(serializers.ModelSerializer):
         allow_null=True,
     )
     is_historical_unlinked = serializers.SerializerMethodField()
-    run_batches = ProductionRunBatchReadSerializer(many=True, read_only=True)
     current_boms = serializers.SerializerMethodField()
     pmc_confirmation = serializers.SerializerMethodField()
     audit_timeline = serializers.SerializerMethodField()
@@ -737,7 +715,7 @@ class ProductionTaskReadSerializer(serializers.ModelSerializer):
             "planned_start_date", "planned_end_date", "production_priority", "production_priority_display",
             "production_batch_number", "planner", "accepted_by", "started_at", "completed_at",
             "start_waiver_reason", "start_waiver_by", "start_waiver_at", "actual_quantity",
-            "actual_good_quantity", "excess_quantity", "run_batches", "current_boms",
+            "actual_good_quantity", "excess_quantity", "current_boms",
             "pmc_confirmation", "audit_timeline",
             "bom_status", "bom_status_display", "has_confirmed_bom_product", "purchase_status", "purchase_status_display",
             "allowed_permissions", "allowed_update_fields",
@@ -1238,17 +1216,7 @@ class ProductionTaskStartSerializer(serializers.Serializer):
     start_waiver_reason = serializers.CharField(required=False, allow_blank=True, max_length=1000)
 
 
-class ProductionRunBatchInputSerializer(serializers.Serializer):
-    batch_number = serializers.CharField(max_length=100)
-    planned_quantity = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0.0001"))
-    actual_quantity = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0"))
-    good_quantity = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0"))
-    status = serializers.ChoiceField(choices=ProductionRunBatchStatus.choices)
-    note = serializers.CharField(required=False, allow_blank=True)
-
-
 class ProductionTaskCompleteSerializer(serializers.Serializer):
     actual_quantity = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0"))
     actual_good_quantity = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0"))
     reason = serializers.CharField(required=False, allow_blank=True, max_length=1000)
-    run_batches = ProductionRunBatchInputSerializer(many=True, required=False)

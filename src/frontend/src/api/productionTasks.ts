@@ -186,7 +186,6 @@ export async function finishProductionTask(
   completion?: {
     actual_quantity: string
     actual_good_quantity: string
-    run_batches: Array<{ batch_number: string; planned_quantity: string; actual_quantity: string; good_quantity: string; status: 'COMPLETED'; note: string }>
   },
 ): Promise<VersionedProductionTask> {
   if (!completion) return closeProductionTask(id, 'finish', reason, etag)

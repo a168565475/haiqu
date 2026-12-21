@@ -294,16 +294,6 @@ export interface ProductionTask {
   actual_quantity?: string
   actual_good_quantity?: string
   excess_quantity?: string
-  run_batches?: Array<{
-    id: string
-    batch_number: string
-    planned_quantity: string
-    actual_quantity: string
-    good_quantity: string
-    status: 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED'
-    status_display: string
-    note: string
-  }>
   current_boms?: Array<{
     id: string
     product_line_id: string

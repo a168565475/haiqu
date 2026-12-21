@@ -34,8 +34,6 @@ from .workflow import new_task_status
 from .models import (
     ProductionDeliveryBatch,
     ProductionPriority,
-    ProductionRunBatch,
-    ProductionRunBatchStatus,
     ProductionTask,
     ProductionTaskDetail,
     ProductionTaskProduct,
@@ -311,10 +309,6 @@ def _snapshot(task):
             }
             for product in task.products.order_by("line_number", "id")
         ],
-        "run_batches": [{"id": str(batch.pk), "batch_number": batch.batch_number,
-                         "planned_quantity": str(batch.planned_quantity),
-                         "actual_quantity": str(batch.actual_quantity), "good_quantity": str(batch.good_quantity),
-                         "status": batch.status, "note": batch.note} for batch in task.run_batches.all()],
     }
 
 
@@ -695,9 +689,7 @@ def _sync_children(
             raise Conflict(f"产品“{line.product_name_snapshot}”：{blocker}")
 
     total_quantity = sum(Decimal(item["quantity"]) for item in products)
-    actual_quantity = max(task.actual_quantity, task.actual_good_quantity,
-                          task.run_batches.aggregate(total=Sum("actual_quantity"))["total"] or Decimal("0"),
-                          task.run_batches.aggregate(total=Sum("good_quantity"))["total"] or Decimal("0"))
+    actual_quantity = max(task.actual_quantity, task.actual_good_quantity)
     if total_quantity < actual_quantity:
         raise Conflict(f"任务数量不能低于已有实际生产数量 {actual_quantity}。")
     if batches is None:
@@ -1253,16 +1245,13 @@ def delete_production_task(*, task, actor_employee, request):
         raise Conflict("该任务已有排产记录，不能删除生产任务单。")
     if task.actual_quantity or task.actual_good_quantity:
         raise Conflict("任务已有实际生产数量，不能删除。")
-    runs = list(task.run_batches.select_for_update().all())
-    if any(batch.actual_quantity or batch.good_quantity or batch.started_at or batch.completed_at for batch in runs):
-        raise Conflict("生产批已有开工或实际生产记录，不能删除。")
     products = list(task.products.select_for_update().prefetch_related("images", "details"))
     boms = list(Bom.objects.select_for_update().filter(production_task=task).order_by("pk"))
     product_ids = {product.pk for product in products}
     if any(bom.product_line_id not in product_ids for bom in boms):
         raise Conflict("任务的 BOM 关联了其他任务的产品，不能删除。")
     bom_ids = [bom.pk for bom in boms]
-    for record in [task, *products, *runs, *task.delivery_batches.all()]:
+    for record in [task, *products, *task.delivery_batches.all()]:
         blocker = external_business_blocker(record, deleting_bom_ids=bom_ids)
         if blocker:
             raise Conflict(blocker)
@@ -1276,7 +1265,6 @@ def delete_production_task(*, task, actor_employee, request):
         _cleanup_removed_images(_product_image_ids(products))
         ProductionTaskDetail.objects.filter(product_line__production_task=task).delete()
         ProductionTaskProductImage.objects.filter(product_line__production_task=task).delete()
-        task.run_batches.all().delete()
         task.delivery_batches.all().delete()
         task.follower_links.all().delete()
         task.products.all().delete()
@@ -1749,12 +1737,6 @@ def create_production_order_from_sales_order(*, validated_data, actor_employee, 
         delivery_date=task.delivery_date,
         note=f"来源销售订单 {sales_order.order_number} / {delivery_batch.batch_number}",
     )
-    run_batch_number = task.production_batch_number or task.task_number
-    ProductionRunBatch.objects.create(
-        production_task=task,
-        batch_number=run_batch_number,
-        planned_quantity=total_requested_quantity,
-    )
     if sales_order.status == SalesOrderStatus.CONFIRMED:
         sales_order.status = SalesOrderStatus.FULFILLING
         sales_order.save(update_fields=["status", "updated_at"])
@@ -1900,11 +1882,6 @@ def start_production_order(*, task, waiver_reason, actor_employee, request=None,
     if preview:
         return task
     task.save()
-    task.run_batches.filter(status=ProductionRunBatchStatus.PLANNED).update(
-        status=ProductionRunBatchStatus.IN_PROGRESS,
-        started_at=now,
-        updated_at=now,
-    )
     write_audit_log(
         object_type="PRODUCTION_TASK",
         object_id=task.pk,
@@ -1920,43 +1897,16 @@ def start_production_order(*, task, waiver_reason, actor_employee, request=None,
 
 @transaction.atomic
 def complete_production_order(*, task, validated_data, actor_employee, request=None, preview=False):
-    task = ProductionTask.objects.select_for_update().prefetch_related("products", "run_batches").get(pk=task.pk)
+    task = ProductionTask.objects.select_for_update().prefetch_related("products").get(pk=task.pk)
     require_matching_etag(request, task)
     if task.status != ProductionTaskStatus.IN_PRODUCTION:
         raise Conflict("只有生产中的订单可以完结。")
     require_all_task_products_scheduled(task)
-    submitted_batches = validated_data.get("run_batches")
-    if preview and submitted_batches is not None:
-        raise ValidationError({"run_batches": "预览仅支持按已有生产批次完结。"})
-    if submitted_batches is not None:
-        submitted_numbers = [item["batch_number"] for item in submitted_batches]
-        if len(submitted_numbers) != len(set(submitted_numbers)):
-            raise ValidationError({"run_batches": "生产批次号不能重复。"})
-        ProductionRunBatch.objects.filter(production_task=task).delete()
-        for item in submitted_batches:
-            values = dict(item)
-            status_value = values["status"]
-            ProductionRunBatch.objects.create(
-                production_task=task,
-                started_at=task.started_at if status_value != ProductionRunBatchStatus.PLANNED else None,
-                completed_at=timezone.now() if status_value == ProductionRunBatchStatus.COMPLETED else None,
-                **values,
-            )
-    run_batches = list(task.run_batches.exclude(status=ProductionRunBatchStatus.CANCELLED))
-    if run_batches and any(item.status != ProductionRunBatchStatus.COMPLETED for item in run_batches):
-        raise ValidationError({"run_batches": "全部有效生产批次完成后才能完结生产订单。"})
     planned_quantity = sum((Decimal(item.quantity) for item in task.products.all()), Decimal("0"))
     actual_quantity = Decimal(validated_data["actual_quantity"])
     good_quantity = Decimal(validated_data["actual_good_quantity"])
     if good_quantity > actual_quantity:
         raise ValidationError({"actual_good_quantity": "合格数量不能大于实际生产数量。"})
-    if run_batches:
-        batch_actual = sum((Decimal(item.actual_quantity) for item in run_batches), Decimal("0"))
-        batch_good = sum((Decimal(item.good_quantity) for item in run_batches), Decimal("0"))
-        if batch_actual != actual_quantity or batch_good != good_quantity:
-            raise ValidationError({
-                "run_batches": "生产批次的实际数量、合格数量合计必须分别等于生产订单汇总数量。"
-            })
     reason = str(validated_data.get("reason", "")).strip()
     if good_quantity < planned_quantity and not reason:
         raise ValidationError({"reason": "合格数量不足或提前关闭时必须填写异常完结原因（责任提示：PMC）。"})

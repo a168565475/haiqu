@@ -87,7 +87,7 @@ class NotificationPreviewTests(PreviewFixture, TestCase):
     @override_settings(CONFIRMED_ROLE_POLICY_ENABLED=False)
     def test_catalog_definitions_cover_all_events_without_changing_string_arrays(self):
         events = all_events()
-        self.assertEqual(len(events), 36)
+        self.assertEqual(len(events), 35)
         self.assertIn("OUTREACH_CUSTOMER_REPLIED", {event["event_code"] for event in events})
         for event in events:
             with self.subTest(event=event["event_code"]):

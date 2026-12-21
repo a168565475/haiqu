@@ -1,11 +1,11 @@
-"""报工变更及外发少回知悉；记录身份与业务操作权限分别核验。"""
+"""报工变更知悉；记录身份与业务操作权限分别核验。"""
 import hashlib
 import json
 
 from .workshop_notifications import _register
 
 
-CHANGE_EVENTS = {"WORK_REPORT_CORRECTED", "WORK_REPORT_DELETED", "TUBE_OUTSOURCING_SHORTAGE_RECORDED"}
+CHANGE_EVENTS = {"WORK_REPORT_CORRECTED", "WORK_REPORT_DELETED"}
 
 
 def _digest(value):
@@ -19,12 +19,6 @@ def summary(reason):
 def deleted_version(history):
     return _digest({"report_id": str(history.report_id), "deleted_at": history.deleted_at.isoformat(),
         "snapshot": history.deletion_snapshot, "reason": history.deletion_reason})
-
-
-def discrepancy_version(obj):
-    return _digest({"receipt_id": str(obj.receipt_id), "line_id": str(obj.order_line_id),
-        "dispatched": obj.dispatched_quantity, "received": obj.received_quantity,
-        "shortage": obj.shortage_quantity, "reason": obj.shortage_reason, "snapshot": obj.snapshot})
 
 
 def current_change_object(code, identifier, version=None):
@@ -46,18 +40,6 @@ def current_change_object(code, identifier, version=None):
                     production_task__archived_at__isnull=True).exists()):
             return None
         current = deleted_version(obj)
-    elif code == "TUBE_OUTSOURCING_SHORTAGE_RECORDED":
-        from apps.outsourcing.models import TubeOutsourcingReceiptLine
-        from django.conf import settings
-        from apps.inventory.public_stock_mode import public_flow_enabled
-        if not getattr(settings, "TUBE_OUTSOURCING_ENABLED", False) or not public_flow_enabled():
-            return None
-        obj = TubeOutsourcingReceiptLine.objects.select_related("receipt__order__product_line__production_task").filter(
-            pk=identifier, shortage_quantity__gt=0).first()
-        if (obj is None or obj.receipt.order.status != "COMPLETED"
-                or obj.receipt.order.product_line.production_task.archived_at is not None):
-            return None
-        current = discrepancy_version(obj)
     else:
         return None
     return obj if version is None or current == str(version) else None
@@ -75,10 +57,3 @@ def report_deleted(history, actor):
         product_name=snapshot["product_name_snapshot"], workshop_name=snapshot["workshop_name"],
         workshop_id=snapshot["workshop_id"], reason_summary=summary(history.deletion_reason), status="已删除")
 
-
-def tube_shortages(receipt, actor):
-    from apps.outsourcing.tube_kinds import output_unit
-    for line in receipt.lines.filter(shortage_quantity__gt=0).order_by("pk"):
-        _register("TUBE_OUTSOURCING_SHORTAGE_RECORDED", line, actor, receipt.order.order_number,
-            discrepancy_version(line), quantity=str(line.shortage_quantity),
-            unit=output_unit(receipt.order.source_kind), reason_summary=summary(line.shortage_reason), status="已结束")

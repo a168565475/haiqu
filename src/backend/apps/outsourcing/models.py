@@ -74,7 +74,6 @@ class OutsourcingFactoryCraft(TimeStampedModel):
 
 
 from .tube_models import (PriceUnit, TubeOutsourcingAction, TubeOutsourcingLine, TubeOutsourcingInput, TubeOutsourcingMaterial,
-                         TubeOutsourcingOrder, TubeOutsourcingReceipt, TubeOutsourcingReceiptLine,
-                         TubeSourceKind)  # noqa: E402,F401
+                         TubeOutsourcingOrder, TubeSourceKind)  # noqa: E402,F401
 from .plan_models import TubePlanReceipt, TubePlanReceiptLine, TubePlanRecordCorrection  # noqa: E402,F401
 from .quality_models import OutsourcingQualityReceipt, OutsourcingQualityLine  # noqa: E402,F401

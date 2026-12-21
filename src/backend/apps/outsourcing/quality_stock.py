@@ -15,7 +15,7 @@ from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
 
 
 TRANSFER = 'OUTSOURCING_QUALITY_TRANSFER'
-RETURN_SOURCES = {'PLAN': 'TUBE_OUTSOURCING_RETURN', 'TUBE': 'TUBE_OUTSOURCING_RETURN'}
+RETURN_SOURCES = {'PLAN': 'TUBE_OUTSOURCING_RETURN'}
 
 
 def _original_movement(receipt, line):

@@ -9,7 +9,6 @@ from apps.inventory.models import PublicStockMovement
 from ..models import TubeOutsourcingLine, TubePlanReceipt
 from ..plan_models import SewingGroupRecord
 from ..quality_models import OutsourcingQualityReceipt
-from .test_cutting_tube_orders import CuttingFinalReceiptFixture
 from .test_plan_orders_api import PlanApiFixture
 from .test_plan_record_corrections import CorrectionApiMixin
 from .test_sewing_group import SewingGroupFixture
@@ -65,21 +64,6 @@ class QualityPlanSourceTests(CorrectionApiMixin, PlanApiFixture, APITestCase):
         updated = self.correct(saved, payload)
         self.assertEqual((updated['receipt_records'][0]['quality_status'], inspection.lines.get().received_quantity),
                          ('PENDING', 17))
-
-
-@override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True)
-class QualityFinalTubeSourceTests(CuttingFinalReceiptFixture, APITestCase):
-    def test_nonzero_final_receipt_keeps_actual_quantity(self):
-        order = self.dispatched()
-        saved = self.receive_final(order, self.receipt_payload(order, '18')).data['data']
-        self.assertEqual(saved['quality_status'], 'PENDING')
-        receipt = OutsourcingQualityReceipt.objects.get(source_kind='TUBE', order_id=order['id'])
-        self.assertEqual(receipt.lines.get().received_quantity, 18)
-
-    def test_zero_closure_has_no_quality_queue(self):
-        order = self.dispatched()
-        self.receive_final(order, self.receipt_payload(order, '0', '整批未回'))
-        self.assertFalse(OutsourcingQualityReceipt.objects.exists())
 
 
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True,

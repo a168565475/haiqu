@@ -19,11 +19,26 @@ from ..stock_services import InventoryStockValidationError
 from ..tube_outsourcing_reservations import tube_public_reserved_quantities, tube_raw_reserved_quantities
 
 
+def _host_plan(*, schedule_product, bom_line, craft, employee, today):
+    # 独立外发单已退役：待发明细只能挂在委外总单下，同一产品与工艺只有一份有效总单。
+    plan = TubeOutsourcingOrder.objects.filter(
+        product_line_id=schedule_product.product_line_id, craft=craft, is_plan=True,
+    ).exclude(status="CANCELLED").first()
+    return plan or TubeOutsourcingOrder.objects.create(
+        order_number=f"TUBE-PLAN-{uuid.uuid4().hex}", is_plan=True, schedule_product=schedule_product,
+        product_line_id=schedule_product.product_line_id, bom_id=bom_line.section.bom_id,
+        craft=craft, source_kind="METAL", planned_dispatch_date=today,
+        expected_return_date=today, client_request_id=uuid.uuid4(), request_payload_hash="a" * 64,
+        source_revision_hash="b" * 64, created_by_employee=employee, updated_by_employee=employee,
+    )
+
+
 def create_reservation(*, schedule_product, bom_line, craft, factory, employee, source_kind,
                        zone, identity, quantity, stock_quantity):
     today = timezone.localdate()
+    plan = _host_plan(schedule_product=schedule_product, bom_line=bom_line, craft=craft, employee=employee, today=today)
     order = TubeOutsourcingOrder.objects.create(
-        order_number=f"TUBE-RESERVE-{uuid.uuid4().hex}", schedule_product=schedule_product,
+        plan=plan, order_number=f"TUBE-RESERVE-{uuid.uuid4().hex}", schedule_product=schedule_product,
         product_line_id=schedule_product.product_line_id, bom_id=bom_line.section.bom_id,
         craft=craft, source_kind=source_kind, zone=zone, planned_dispatch_date=today,
         expected_return_date=today, client_request_id=uuid.uuid4(), request_payload_hash="a" * 64,

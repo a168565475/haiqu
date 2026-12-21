@@ -1,3 +1,4 @@
+from copy import copy
 from datetime import date, timedelta
 from uuid import uuid4
 
@@ -9,11 +10,8 @@ from apps.core.delivery_reminders import business_today
 from apps.inventory.part_flow_receipts import component_stock_craft
 from apps.inventory.public_stock_identity import build_semi_finished_identity
 from apps.inventory.public_stock_services import credit_public_stock
-from ..models import (
-    OutsourcingFactory, OutsourcingFactoryCraft, TubeOutsourcingAction, TubeOutsourcingOrder,
-    TubeOutsourcingReceipt, TubeOutsourcingReceiptLine,
-)
-from . import test_material_flow as historical, test_part_flow_plan_api as plans
+from ..models import OutsourcingFactory, OutsourcingFactoryCraft, TubeOutsourcingAction, TubeOutsourcingOrder
+from . import test_part_flow_plan_api as plans
 
 
 URL = "/api/v1/sewing-tracking/"
@@ -155,38 +153,6 @@ class SewingTrackingTests(plans.PartFlowPlanFixture, APITestCase):
         self.check_factory("甲厂", (600, 400, 200, 400), "2026-11-28")
         self.check_factory("乙厂", (50, 20, 30, 50), "2026-11-29")
 
-    def test_fulfilled_earlier_deadline_does_not_make_later_batch_overdue(self):
-        self.setup_sample(100)
-        today = business_today()
-        planned = (today - timedelta(days=10)).isoformat()
-        early_due = (today - timedelta(days=2)).isoformat()
-        later_due = (today + timedelta(days=4)).isoformat()
-        pieces = tuple((piece, piece.pieces_per_part * 50) for piece in (*self.parts, self.cotton))
-        self.stock(*pieces)
-        data = self.make_plan([(self.part, self.factory, 50)], planned=planned, due=early_due)
-        early = TubeOutsourcingOrder.objects.get(pk=data["id"])
-        early.is_plan, early.status, early.source_snapshot = False, "COMPLETED", {}
-        early.save(update_fields=["is_plan", "status", "source_snapshot"])
-        TubeOutsourcingAction.objects.create(order=early, kind="DISPATCH", actual_dispatch_date=planned,
-            actor_employee=self.employee, client_request_id=uuid4(), request_payload_hash="earlier-dispatch")
-        receipt = TubeOutsourcingReceipt.objects.create(order=early, receipt_number="SEWING-EARLY-QA",
-            receipt_date=early_due, client_request_id=uuid4(), request_payload_hash="earlier-receipt",
-            warehouse=self.semi_zone.warehouse, actor_employee=self.employee)
-        identity = build_semi_finished_identity(bom_line=self.part, completed_craft=component_stock_craft("SEWING"), unit=self.part_unit)
-        movement = credit_public_stock(identity=identity, zone=self.semi_zone, quantity=50,
-            source_type="SEWING_TRACKING_TEST", source_id=receipt.pk, source_line_id=uuid4(), actor_employee=self.employee)
-        TubeOutsourcingReceiptLine.objects.create(receipt=receipt, order_line=early.lines.get(), dispatched_quantity=50,
-            received_quantity=50, shortage_quantity=0, zone=self.semi_zone, stock_movement=movement)
-        late = self.make_plan([(self.part, self.factory, 50)], planned=planned, due=later_due)
-        self.send(late, *pieces, day=planned)
-
-        self.assertEqual(self.results(follow_up="FOLLOW_UP"), {})
-        row = self.results()["甲厂"]
-        self.assertEqual(row["expected_return_dates"], [early_due, later_due])
-        reminder = row["reminder"]
-        self.assertEqual((reminder["status"], reminder["due"], reminder["quantity"], reminder["reference"]),
-                         ("UPCOMING", later_due, "50", late["order_number"]))
-
     def test_same_factory_parts_keep_independent_rows_receipts_and_units(self):
         self.setup_sample(100)
         first, paired = self.parts
@@ -238,17 +204,25 @@ class SewingTrackingTests(plans.PartFlowPlanFixture, APITestCase):
             self.assertEqual((part["name"], part["expected_return_date"], order["expected_return_date"]),
                              (name, day, day))
 
-    def test_completed_historical_order_retains_whole_sets(self):
+    def test_legacy_plan_batch_with_whole_parts_retains_whole_sets(self):
         self.setup_sample(100)
         data = self.make_plan([(self.part, self.factory, 100)])
-        order = TubeOutsourcingOrder.objects.get(pk=data["id"])
-        order.is_plan, order.status, order.source_snapshot = False, "COMPLETED", {}
-        order.save(update_fields=["is_plan", "status", "source_snapshot"])
-        line = order.lines.get()
+        plan = TubeOutsourcingOrder.objects.get(pk=data["id"])
+        plan.status, plan.source_snapshot = "COMPLETED", {}
+        plan.save(update_fields=["status", "source_snapshot"])
+        line = plan.lines.get()
         line.snapshot = {"unit": "套", "factory_name": "甲厂"}
         line.save(update_fields=["snapshot"])
-        TubeOutsourcingAction.objects.create(order=order, kind="DISPATCH", actual_dispatch_date=date.fromisoformat(PLANNED),
-            actor_employee=self.employee, client_request_id=uuid4(), request_payload_hash="historical-tracking")
+        # 旧版总单的发货批次直接登记部位明细，不登记裁片投入。
+        batch = copy(plan)
+        batch.pk, batch.order_number, batch.client_request_id = uuid4(), "SEWING-LEGACY-BATCH", uuid4()
+        batch.is_plan, batch.plan, batch.status = False, plan, "COMPLETED"
+        batch.save(force_insert=True)
+        batch_line = copy(line)
+        batch_line.pk, batch_line.order = uuid4(), batch
+        batch_line.save(force_insert=True)
+        TubeOutsourcingAction.objects.create(order=batch, kind="DISPATCH", actual_dispatch_date=date.fromisoformat(PLANNED),
+            actor_employee=self.employee, client_request_id=uuid4(), request_payload_hash="legacy-plan-batch")
         row = self.results()["甲厂"]
         self.assertEqual(row["sent"], [{"unit": "套", "quantity": "100"}])
         self.assertEqual(row["received"], [{"unit": "套", "quantity": "0"}])

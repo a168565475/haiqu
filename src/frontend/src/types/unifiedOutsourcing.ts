@@ -48,7 +48,7 @@ export interface UnifiedOutsourcingOrder {
   dispatched_quantities: OutsourcingQuantitySummary[]
   returned_quantities: OutsourcingQuantitySummary[]
   detail_access: 'TUBE' | 'CUT_PIECE_PRINTING'
-  receipt_state?: 'NOT_RECEIVED' | 'RECORDED' | 'MISSING'
+  receipt_state?: 'NOT_RECEIVED' | 'RECORDED'
   shortage_quantities?: OutsourcingQuantitySummary[]
 }
 

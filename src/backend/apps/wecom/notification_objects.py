@@ -102,8 +102,6 @@ def object_facts(event_code, object_id, context):
         facts['workshop_ids'] = {str(snapshot['workshop_id'])}
         facts['deleted'] = True
         return facts
-    if model == 'tubeoutsourcingreceiptline':
-        obj = obj.receipt.order
     facts['subject'] = obj
     model = obj._meta.model_name
     if model == 'productiontask':

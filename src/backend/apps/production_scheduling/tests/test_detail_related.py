@@ -1,6 +1,5 @@
 """排产详情关联摘要：只验证本次聚合口径与来源权限，不写业务库。"""
 import uuid
-from decimal import Decimal
 from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
@@ -16,7 +15,6 @@ from apps.material_issues.tests.test_metal_processing import ProcessingFixture
 from apps.outsourcing.tests.test_plan_orders_api import PlanApiFixture
 from apps.outsourcing.models import TubeOutsourcingInput, TubeOutsourcingOrder
 from apps.outsourcing.tests import test_part_flow_plan_api as part_flow
-from apps.outsourcing.tests.test_tube_receipts_api import TubeReceiptFixture
 from apps.workshop_config.models import Workshop
 
 from ..detail_related import ISSUE_PERMISSION, _read_request, related_summary
@@ -94,66 +92,57 @@ class RelatedIssueSummaryTests(ScopedActorMixin, ProcessingFixture, APITestCase)
 
 
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True)
-class RelatedTubeSummaryTests(TubeReceiptFixture, APITestCase):
+class RelatedTubeSummaryTests(PlanApiFixture, APITestCase):
     def summary(self):
         product = self.schedule_product
         return related_summary(request_for(self.user, self.employee), product.schedule, [product])[str(product.pk)]["outsourcing"]
 
-    def test_plan_summary_keeps_bom_separate_and_counts_child_dispatch_once(self):
-        from copy import copy
-        from apps.outsourcing.models import TubeOutsourcingAction
-        from django.utils import timezone
+    def priced_plan(self, quantity, price):
+        context = self.plan_context("RAW_PIPE")
+        return self.post_order({"is_plan": True, "client_request_id": str(uuid.uuid4()),
+            "source_revision": context["source_revision"], "schedule_product_id": str(self.schedule_product.pk),
+            "source_kind": "RAW_PIPE", "zone_id": context["zone_id"],
+            "planned_dispatch_date": str(timezone.localdate()), "expected_return_date": str(timezone.localdate()),
+            "lines": [{"component_identity": self.component, "quantity": quantity,
+                       "factory_id": str(self.factory.pk), "unit_price": price}]}).data["data"]
 
-        saved = self.post_order(self.order_payload()).data['data']
-        plan = TubeOutsourcingOrder.objects.get(pk=saved['id'])
-        plan.is_plan = True
-        plan.save(update_fields=['is_plan'])
-        line = plan.lines.get()
-        line.quantity = 9000
-        line.unit_price = Decimal('1.25')
-        line.snapshot['order_required'] = '8000'
-        line.save(update_fields=['quantity', 'unit_price', 'snapshot'])
-        child = copy(plan)
-        child.pk, child.order_number, child.client_request_id = uuid.uuid4(), 'WF-DETAIL-BATCH', uuid.uuid4()
-        child.is_plan, child.plan, child.status = False, plan, 'PROCESSING'
-        child.save(force_insert=True)
-        child_line = copy(line)
-        child_line.pk, child_line.order, child_line.quantity = uuid.uuid4(), child, 200
-        child_line.save(force_insert=True)
-        TubeOutsourcingAction.objects.create(order=child, kind='DISPATCH', client_request_id=uuid.uuid4(),
-            request_payload_hash='d' * 64, actual_dispatch_date=timezone.localdate(),
-            actor_employee=self.employee, snapshot={'quantity': 200})
-        records = self.summary()['records']
+    def test_plan_summary_keeps_bom_separate_and_counts_child_dispatch_once(self):
+        plan = self.priced_plan("9000", "1.25")
+        line = TubeOutsourcingOrder.objects.get(pk=plan["id"]).lines.get()
+        line.snapshot["order_required"] = "8000"
+        line.save(update_fields=["snapshot"])
+        plan = self.write_plan(plan, "dispatch", self.dispatch_payload("RAW_PIPE", "200"))
+        self.assertEqual(TubeOutsourcingOrder.objects.filter(plan_id=plan["id"]).count(), 1)
+        records = self.summary()["records"]
         self.assertEqual(len(records), 1)
         record = records[0]
-        self.assertTrue(record['is_plan'])
-        self.assertEqual(record['planned_quantity'], '9000')
-        self.assertEqual(record['bom_quantity'], '8000')
-        self.assertEqual(record['dispatched_quantity'], '200')
-        self.assertEqual(record['received_quantity'], '0')
-        self.assertIsNone(record['shortage_quantity'])
+        self.assertEqual(record["order_id"], plan["id"])
+        self.assertTrue(record["is_plan"])
+        self.assertEqual(record["planned_quantity"], "9000")
+        self.assertEqual(record["bom_quantity"], "8000")
+        self.assertEqual(record["dispatched_quantity"], "200")
+        self.assertEqual(record["received_quantity"], "0")
+        self.assertIsNone(record["shortage_quantity"])
 
-    def test_tube_amount_uses_planned_quantity_and_valid_receipt_keeps_shortage(self):
-        payload = self.order_payload()
-        payload["lines"][0]["unit_price"] = "2.50"
-        order = self.post_order(payload).data["data"]
-        order = self.act(order).data["data"]
-        self.receive_final(order, self.receipt_payload(order, "18", "少回两支"))
-        record = self.summary()["records"][0]
-        self.assertEqual((record["dispatched_quantity"], record["received_quantity"], record["shortage_quantity"]), ("20", "18", "2"))
+    def test_plan_amount_uses_planned_quantity_and_receipts_accumulate(self):
+        plan = self.priced_plan("20", "2.50")
+        plan = self.write_plan(plan, "dispatch", self.dispatch_payload("RAW_PIPE", "20"))
+        self.write_plan(plan, "receipt", self.receipt_payload(plan, "18"))
+        summary = self.summary()
+        record, = summary["records"]
+        self.assertEqual((record["dispatched_quantity"], record["received_quantity"], record["shortage_quantity"]),
+                         ("20", "18", None))
         self.assertEqual(record["planned_amount"], "50.00")
         self.assertEqual(record["price_unit"], "元/支")
+        self.assertEqual(summary["planned_amount"], "50.00")
 
-    def test_status_alone_cannot_create_dispatch_or_receipt_quantities(self):
-        order = self.post_order(self.order_payload()).data["data"]
-        TubeOutsourcingOrder.objects.filter(pk=order["id"]).update(status="COMPLETED")
-        summary = self.summary()
-        record = summary["records"][0]
-        self.assertIsNone(record["dispatched_quantity"])
-        self.assertIsNone(record["received_quantity"])
+    def test_plan_status_alone_cannot_create_dispatch_or_receipt_quantities(self):
+        plan = self.priced_plan("20", "2.50")
+        TubeOutsourcingOrder.objects.filter(pk=plan["id"]).update(status="COMPLETED")
+        record, = self.summary()["records"]
+        self.assertEqual(record["status"], "COMPLETED")
+        self.assertEqual((record["dispatched_quantity"], record["received_quantity"]), ("0", "0"))
         self.assertIsNone(record["shortage_quantity"])
-        self.assertIsNone(summary["planned_amount"])
-        self.assertIn("凭证", record["reason"])
 
 
 class OutsourcingSummaryMixin:

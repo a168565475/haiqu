@@ -87,7 +87,6 @@ MULTILINE_DEFAULT_BODIES = {
     "WORK_REPORT_SAVED": "报工单号：{{document_no}}\n保存人：{{operator}}\n保存时间：{{occurred_at}}",
     "WORK_REPORT_CORRECTED": "报工单号：{{document_no}}\n更正人：{{operator}}\n更正时间：{{occurred_at}}\n后续操作：请查看当前明细",
     "WORK_REPORT_DELETED": "报工单号：{{document_no}}\n删除人：{{operator}}\n删除时间：{{occurred_at}}\n原因摘要：{{reason_summary}}\n处理说明：原记录已删除，本消息仅供知悉",
-    "TUBE_OUTSOURCING_SHORTAGE_RECORDED": "外发单号：{{document_no}}\n少回数量：{{quantity}} {{unit}}\n登记人：{{operator}}\n登记时间：{{occurred_at}}\n登记说明：最终回货少回登记",
     "TUBE_OUTSOURCING_ORDER_CREATED": "外发单号：{{document_no}}\n来源类型：{{source_name}}\n创建人：{{operator}}\n创建时间：{{occurred_at}}",
     "SAMPLE_SUBMITTED": "申请单号：{{document_no}}\n提交人：{{operator}}\n提交时间：{{occurred_at}}",
     "SAMPLE_EFFECTIVE": "申请单号：{{document_no}}\n生效人：{{operator}}\n生效时间：{{occurred_at}}\n后续操作：请完善需求",
@@ -107,7 +106,6 @@ MULTILINE_DEFAULT_BODIES = {
 def variable_definitions(event):
     quantity_labels = {
         "ASSEMBLY_FINISHED_RECEIPT_CONFIRMED": "本次入库数量",
-        "TUBE_OUTSOURCING_SHORTAGE_RECORDED": "本次少回数量",
     }
     return [{"name": name,
              "label": quantity_labels.get(event["event_code"], "数量") if name == "quantity" else VARIABLE_DEFINITIONS[name][0],
@@ -251,11 +249,6 @@ EVENTS = {
         ["FACTORY_MANAGER"], ["ROLE_MEMBERS"], "workshop_reporting.view_workreport", "work-report-deletion-notice",
         variables=("document_no", "operator", "occurred_at", "workshop_name", "product_name", "reason_summary", "status", "object_version"),
     ),
-    "TUBE_OUTSOURCING_SHORTAGE_RECORDED": _event(
-        "TUBE_OUTSOURCING_SHORTAGE_RECORDED", "管材/裁片委外少回登记", "外发单 {{document_no}} 最终回货少回 {{quantity}} {{unit}}，由 {{operator}} 于 {{occurred_at}} 登记。",
-        ["FACTORY_MANAGER"], ["ROLE_MEMBERS"], "outsourcing.view_outsourcingorder", "tube-outsourcing-shortage-detail",
-        variables=("document_no", "operator", "occurred_at", "quantity", "unit", "reason_summary", "status", "object_version"),
-    ),
     "TUBE_OUTSOURCING_ORDER_CREATED": _event(
         "TUBE_OUTSOURCING_ORDER_CREATED", "管材/裁片待外发单建立",
         "外发单 {{document_no}}（来源 {{source_name}}）已由 {{operator}} 于 {{occurred_at}} 建立。",
@@ -396,7 +389,6 @@ def target_for(event_code, object_id):
         "WAGE_SCHEME_DECIDED": ("wage-scheme-detail", "schemeId"),
         "WORK_REPORT_SAVED": ("work-report-day-detail", "productionDate"),
         "WORK_REPORT_CORRECTED": ("work-report-day-detail", "productionDate"),
-        "TUBE_OUTSOURCING_SHORTAGE_RECORDED": ("workshop-outsourcing-tube-detail", "id"),
         "TUBE_OUTSOURCING_ORDER_CREATED": ("warehouse-outsourcing-tube-detail", "id"),
         "SAMPLE_SUBMITTED": ("sample-detail", "sampleId"),
         "SAMPLE_EFFECTIVE": ("sample-detail", "sampleId"),
@@ -425,9 +417,6 @@ def target_for(event_code, object_id):
     elif event_code in {"WORK_REPORT_SAVED", "WORK_REPORT_CORRECTED"}:
         from apps.workshop_reporting.models import WorkReport
         value = WorkReport.objects.filter(pk=object_id).values_list("production_date", flat=True).first()
-    elif event_code == "TUBE_OUTSOURCING_SHORTAGE_RECORDED":
-        from apps.outsourcing.models import TubeOutsourcingReceiptLine
-        value = TubeOutsourcingReceiptLine.objects.filter(pk=object_id).values_list("receipt__order_id", flat=True).first()
     elif event_code in {"SAMPLE_MATERIAL_SHORTAGE", "SAMPLE_MATERIAL_ISSUE_SUBMITTED", "SAMPLE_MATERIAL_ISSUED"}:
         from apps.samples.notification_events import sample_for_event
         sample, _ = sample_for_event(event_code, object_id)

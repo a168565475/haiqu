@@ -24,7 +24,6 @@ const routes: Record<string, [string, string?]> = {
   WAGE_SCHEME_DECIDED: ['wage-scheme-detail', 'schemeId'],
   WORK_REPORT_SAVED: ['work-report-day-detail', 'productionDate'],
   WORK_REPORT_CORRECTED: ['work-report-day-detail', 'productionDate'],
-  TUBE_OUTSOURCING_SHORTAGE_RECORDED: ['workshop-outsourcing-tube-detail', 'id'],
   TUBE_OUTSOURCING_ORDER_CREATED: ['warehouse-outsourcing-tube-detail', 'id'],
   SAMPLE_SUBMITTED: ['sample-detail', 'sampleId'],
   SAMPLE_EFFECTIVE: ['sample-detail', 'sampleId'],
@@ -63,7 +62,6 @@ const rolePolicyRoutes: Record<string, Array<[string, string?]>> = {
   TUBE_OUTSOURCING_ORDER_CREATED: outsideTargets,
   OUTSOURCING_ORDER_CANCELLED: outsideTargets, OUTSOURCING_DISPATCH_CONFIRMED: outsideTargets,
   OUTSOURCING_RETURN_CONFIRMED: outsideTargets,
-  TUBE_OUTSOURCING_SHORTAGE_RECORDED: outsideTargets,
   FINANCE_STATEMENT_CHANGED: [['finance-statements']], FINANCE_RECEIPT_CHANGED: [['finance-receipts']],
 }
 
@@ -115,8 +113,8 @@ export function notificationRoute(eventCode: string, target: NotificationTarget)
     if (['SEMI_FINISHED_RECEIPT_SUBMITTED', 'ASSEMBLY_FINISHED_RECEIPT_CONFIRMED'].includes(eventCode)) return { name: allowed[0], params: {}, query: { tab: 'records' } }
     return { name: allowed[0], params: {} }
   }
-  // 旧管材通知误用了 orderId，真实详情路由参数为 id；仅兼容这两个已登记事件。
-  const legacyTubeParameter = ['TUBE_OUTSOURCING_ORDER_CREATED', 'TUBE_OUTSOURCING_SHORTAGE_RECORDED'].includes(eventCode)
+  // 旧管材通知误用了 orderId，真实详情路由参数为 id；仅兼容这个已登记事件。
+  const legacyTubeParameter = eventCode === 'TUBE_OUTSOURCING_ORDER_CREATED'
     && target.route_name === 'workshop-outsourcing-tube-detail' && keys.length === 1 && keys[0] === 'orderId'
   const value = target.params[legacyTubeParameter ? 'orderId' : parameter]
   const valid = parameter === 'productionDate'

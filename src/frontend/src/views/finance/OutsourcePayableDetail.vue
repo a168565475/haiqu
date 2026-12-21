@@ -31,7 +31,7 @@ const orderLink = computed<RouteLocationRaw | null>(() => {
     return { name: 'cut-piece-printing-detail', params: { id: row.order_id } }
   }
   if (!has('outsourcing.view_outsourcingorder')) return null
-  return row.source_kind === 'DIRECT' || ['PLAN', 'TUBE'].includes(row.source_snapshot.source_order_kind)
+  return row.source_kind === 'DIRECT' || row.source_snapshot.source_order_kind === 'PLAN'
     ? { name: 'workshop-outsourcing-tube-detail', params: { id: row.order_id } }
     : null
 })

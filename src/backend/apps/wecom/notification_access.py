@@ -31,7 +31,6 @@ EVENT_OBJECT_PERMISSIONS = {
     "WORK_REPORT_SAVED": ("workshop_reporting.view_workreport",),
     "WORK_REPORT_CORRECTED": ("workshop_reporting.view_workreport",),
     "WORK_REPORT_DELETED": ("workshop_reporting.view_workreport",),
-    "TUBE_OUTSOURCING_SHORTAGE_RECORDED": ("outsourcing.view_outsourcingorder",),
     "TUBE_OUTSOURCING_ORDER_CREATED": ("outsourcing.confirm_dispatch_outsourcingorder",),
     "SAMPLE_SUBMITTED": ("samples.review_sample_application",),
     "SAMPLE_EFFECTIVE": ("samples.complete_sample_requirements",),
@@ -172,11 +171,6 @@ def _object_queryset(event_code, request, permission):
         ids = allowed_workshop_ids(request, permission=permission, for_work_reports=True)
         rows = WorkReportHistory.objects.filter(deleted_at__isnull=False)
         return rows if ids is None else rows.filter(deletion_snapshot__workshop_id__in=[str(value) for value in ids])
-
-    if event_code == "TUBE_OUTSOURCING_SHORTAGE_RECORDED":
-        from apps.outsourcing.models import TubeOutsourcingReceiptLine
-        from apps.outsourcing.tube_selectors import saved_orders_for_permission
-        return TubeOutsourcingReceiptLine.objects.filter(receipt__order__in=saved_orders_for_permission(request, permission))
 
     if event_code == "TUBE_OUTSOURCING_ORDER_CREATED":
         from apps.outsourcing.tube_selectors import saved_orders_for_permission

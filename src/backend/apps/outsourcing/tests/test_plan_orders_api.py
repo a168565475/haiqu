@@ -340,24 +340,14 @@ class PlanOrdersApiTests(PlanApiFixture, APITestCase):
         self.assertEqual(order['plan_summary']['bom_quantity'], '200')
         self.assertEqual(order['plan_summary']['dispatched_quantity'], '250')
         self.assertEqual(len(order['dispatch_records']), 3)
-        # 同步不应因合法计划补料阻断其他流程，但旧实际发料仍无剩余额度。
+        # 同步不应因合法计划补料阻断其他流程。
         synced = sync_pipe_requirement(self.metal_bom_line.pk)
         self.assertEqual(synced.outsourcing_issued_quantity, 250)
-        self.assertEqual(self.context('RAW_PIPE')['rows'][0]['max_quantity'], '0')
-        self.post_order(self.order_payload('RAW_PIPE', '10'), expected=400)
         self.requirement.outsourcing_issued_quantity = 1000
         self.requirement.save(update_fields=['outsourcing_issued_quantity'])
         # 没有计划DISPATCH凭证支持的额外数量仍触发原下限守卫。
         with self.assertRaises(ValidationError):
             sync_pipe_requirement(self.metal_bom_line.pk)
-
-    def test_parent_and_child_cannot_use_legacy_final_receipt(self):
-        order = self.plan()
-        order = self.write_plan(order, 'dispatch', self.dispatch_payload())
-        for target in [order, {'id': order['dispatch_records'][0]['id'], 'etag': order['etag']}]:
-            response = self.client.post(BASE + f"{target['id']}/confirm-receipt/", self.receipt_payload(order),
-                format='json', HTTP_HOST='localhost', HTTP_IF_MATCH=target['etag'])
-            self.assertEqual(response.status_code, 409, response.data)
 
     def test_receipt_etag_and_warehouse_validation_preserve_stock(self):
         pending = self.plan()

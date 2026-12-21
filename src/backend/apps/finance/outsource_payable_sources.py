@@ -1,7 +1,7 @@
 """把已生效的回货质检或加工点交接，按原业务行交给财务核价。"""
 from decimal import Decimal
 
-from apps.outsourcing.models import TubeOutsourcingReceiptLine, TubePlanReceiptLine
+from apps.outsourcing.models import TubePlanReceiptLine
 
 
 def _decimal(value):
@@ -9,10 +9,9 @@ def _decimal(value):
 
 
 def _receipt_prices(receipt):
-    model = TubePlanReceiptLine if receipt.source_kind == 'PLAN' else TubeOutsourcingReceiptLine
     return {pk: (snapshot.get('price_unit', 'PIECE'), _decimal(snapshot.get('unit_area_sqm')),
                  _decimal(snapshot.get('unit_price')))
-            for pk, snapshot in model.objects.filter(receipt_id=receipt.source_id).values_list('pk', 'snapshot')}
+            for pk, snapshot in TubePlanReceiptLine.objects.filter(receipt_id=receipt.source_id).values_list('pk', 'snapshot')}
 
 
 def sync_quality_payables(receipt, request):

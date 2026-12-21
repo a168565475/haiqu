@@ -42,7 +42,7 @@ const result = (payload: TubePendingOrderInput): TubeOrderResult => ({ ...payloa
 const httpError = (status: number) => Object.assign(new AxiosError('接口错误'), { response: { status, data: { error: { message: `状态 ${status}` } } } })
 interface ViewModel {
   rows: Array<TubeSourceRow & { quantity: string; factoryId: string; priceUnit: 'PIECE' | 'SQUARE_METER'; unitPrice: string }>; returnDate: string
-  dialog: string; pending: TubePendingOrderInput | null; error: string; sourceHint: string; warehouseId: string; zoneId: string
+  dialog: string; pending: TubePendingOrderInput | null; error: string
   context: TubeSourceContext | null
   materialRows: Array<typeof hardware & { quantity: string; factoryId: string; zoneId: string }>
   plannedAmount: string | null; totalArea: string | null
@@ -464,7 +464,6 @@ describe('管材建单与异常恢复', () => {
   it('未入库直发建计划不要求主库区，不加载管材五金', async () => {
     vi.mocked(api.fetchTubeSource).mockResolvedValue({ ...structuredClone(context), source_kind: 'METAL', zone_id: null, material_rows: [structuredClone(hardware)] })
     const { wrapper, vm } = await mountPage()
-    vm.requestChange('source', 'METAL'); await flushPromises()
     expect(api.fetchTubeSource).toHaveBeenLastCalledWith({ schedule_product_id: 'schedule-product', category: 'tube', is_plan: true })
     expect(vm.context?.source_kind).toBe('METAL'); expect(vm.materialRows).toEqual([])
     wrapper.unmount()
@@ -475,13 +474,6 @@ describe('管材建单与异常恢复', () => {
     vm.rows[0]!.quantity = '0'; vm.checkDispatch(); expect(vm.dialog).toBe('')
     vm.rows[0]!.quantity = '600'; vm.checkDispatch(); expect(vm.dialog).toBe('')
     vm.rows[0]!.factoryId = 'factory'; vm.rows[0]!.unitPrice = '0'; vm.checkDispatch(); expect(vm.dialog).toBe('confirm')
-    expect(api.createTubeOrder).not.toHaveBeenCalled(); wrapper.unmount()
-  })
-  it('换来源在确认前保留输入，确认后清空', async () => {
-    const { wrapper, vm } = await mountPage(); fill(vm)
-    vm.requestChange('source', 'METAL')
-    expect(vm.dialog).toBe('change'); expect(vm.rows[0]!.quantity).toBe('600')
-    await vm.applyChange(); expect(vm.rows[0]!.quantity).toBe('2000'); expect(vm.rows[0]!.factoryId).toBe('')
     expect(api.createTubeOrder).not.toHaveBeenCalled(); wrapper.unmount()
   })
   it('超时后锁定原请求，回查未找到时也只使用原内容重试', async () => {
@@ -548,7 +540,7 @@ describe('管材建单与异常恢复', () => {
     vi.mocked(api.fetchTubeSource).mockReset(); vi.mocked(api.fetchTubeSource).mockResolvedValue(empty)
     await vm.loadSource(false); await flushPromises()
     expect(api.fetchTubeSource).toHaveBeenCalledExactlyOnceWith({ schedule_product_id: 'schedule-product', category: 'tube', is_plan: true })
-    expect(vm.zoneId).toBe(''); expect(vm.sourceHint).toBe('')
+    expect(wrapper.find('.notice.warning').exists()).toBe(false)
     expect(vm.rows[0]!.quantity).toBe('2000')
     wrapper.unmount()
   })
@@ -1499,12 +1491,12 @@ describe('原管材表单复用裁片模式', () => {
     expect(localStorage.getItem(key)).toBe('管材页未确认记录')
     wrapper.unmount()
   })
-  it('待发原请求回读时外供行不回填数量、厂家和库区，保留原编号核对', async () => {
+  it('待发原总单请求回读时外供行不回填数量、厂家和库区，保留原编号核对', async () => {
     const current = cuttingContext()
     current.material_rows![0]!.external_supply = true
     vi.mocked(api.fetchTubeSource).mockResolvedValue(current)
     const original = JSON.stringify({
-      client_request_id: 'pending-cutting', schedule_product_id: 'schedule-product', source_revision: 'revision',
+      is_plan: true, client_request_id: 'pending-cutting', schedule_product_id: 'schedule-product', source_revision: 'revision',
       source_kind: 'SEWING', craft_id: 'embroidery', zone_id: null, planned_dispatch_date: '2026-10-01', expected_return_date: '2026-10-02', remark: '',
       lines: [{ component_identity: 'front', quantity: '1', factory_id: 'factory', unit_price: '0' }],
       material_source_revision: 'old-revision', materials: [{ bom_line_id: 'hardware', quantity: '2', factory_id: 'factory', zone_id: 'hardware-zone' }],
@@ -1518,6 +1510,27 @@ describe('原管材表单复用裁片模式', () => {
     expect(api.findTubeOrder).toHaveBeenCalledWith('pending-cutting')
     expect(api.createTubeOrder).not.toHaveBeenCalled()
     expect(localStorage.getItem(key + ':cutting')).toBe(original)
+    wrapper.unmount()
+  })
+  it.each([true, false])('旧版独立裁片外发单只按原编号核对，不读取原库区、不重放，查到原单 %s', async found => {
+    const payload: TubePendingOrderInput = { client_request_id: 'legacy-cutting', schedule_product_id: 'schedule-product', source_revision: 'revision',
+      source_kind: 'PUBLIC_CUTTING', craft_id: 'embroidery', zone_id: 'semi-ready', planned_dispatch_date: '2026-10-01', expected_return_date: '2026-10-02', remark: '',
+      lines: [{ component_identity: 'front', quantity: '1', factory_id: 'factory', unit_price: '0' }] }
+    localStorage.setItem(key + ':cutting', JSON.stringify(payload))
+    if (found) vi.mocked(api.findTubeOrder).mockResolvedValue(result(payload))
+    const { wrapper, vm } = await mountPage()
+    expect(api.findTubeOrder).toHaveBeenCalledExactlyOnceWith('legacy-cutting')
+    expect(api.createTubeOrder).not.toHaveBeenCalled()
+    expect(api.fetchTubeSource).not.toHaveBeenCalledWith(expect.objectContaining({ zone_id: expect.anything() }))
+    expect(vm.pending).toBeNull(); expect(localStorage.getItem(key + ':cutting')).toBeNull()
+    if (found) {
+      expect(ElMessage.success).toHaveBeenCalledWith(expect.objectContaining({ message: '已查到原裁片外发单 WF-real-response。' }))
+      expect(routing.push).toHaveBeenCalledExactlyOnceWith({ name: 'workshop-outsourcing-tube-detail', params: { id: 'saved-order' } })
+      expect(api.fetchTubeOptions).not.toHaveBeenCalled(); expect(api.fetchTubeSource).not.toHaveBeenCalled()
+    } else {
+      expect(ElMessage.warning).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('未查到旧裁片外发单') }))
+      expect(api.fetchTubeSource).toHaveBeenLastCalledWith({ schedule_product_id: 'schedule-product', category: 'cutting', craft_id: 'sewing-craft', is_plan: true })
+    }
     wrapper.unmount()
   })
   it('车缝提交超时后按原编号恢复', async () => {

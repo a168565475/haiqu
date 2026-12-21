@@ -248,15 +248,6 @@ export const router = createRouter({
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'semi-receipt-records', headerTitle: '仓库管理 / 车间入库', breadcrumbs: [{label:'仓库管理'},{label:'车间入库'}], pageWidth: 'fluid', flushPage: true },
     },
     {
-      path: '/inventory/semi-finished/tube-return', name: 'inventory-tube-return',
-      redirect: to => {
-        const { order_id: orderId, ...query } = to.query
-        return typeof orderId === 'string' && orderId.trim()
-          ? { name: 'warehouse-outsourcing-tube-return', params: { id: orderId }, query }
-          : { name: 'warehouse-outsourcing' }
-      },
-    },
-    {
       path: '/login',
       name: 'login',
       component: LoginView,
@@ -1584,16 +1575,6 @@ export const router = createRouter({
       },
     },
     {
-      path: '/warehouse/outsourcing/tube/:id/return', name: 'warehouse-outsourcing-tube-return',
-      component: () => import('@/views/inventory/TubeCoatingReceiptView.vue'),
-      meta: {
-        requiresAuth: true, layout: 'erp', activeMenu: 'warehouse-outsourcing', outsourcingWorkspace: 'warehouse',
-        headerTitle: '仓库 / 委外管理 / 外发回货入库',
-        breadcrumbs: [{ label: '仓库' }, { label: '委外管理', to: '/warehouse/outsourcing' }, { label: '外发回货入库' }],
-        pageWidth: 'fluid', flushPage: true,
-      },
-    },
-    {
       path: '/workshop/outsourcing',
       name: 'workshop-outsourcing',
       component: OutsourcingOrderListView,
@@ -1675,10 +1656,6 @@ export const router = createRouter({
         breadcrumbs: [{ label: '生产车间' }, { label: '委外加工', to: '/workshop/outsourcing' }, { label: '外发单' }],
         pageWidth: 'fluid', flushPage: true,
       },
-    },
-    {
-      path: '/workshop/outsourcing/tube/:id/return', name: 'workshop-outsourcing-tube-return',
-      redirect: to => ({ name: 'warehouse-outsourcing-tube-return', params: { id: to.params.id }, query: to.query }),
     },
     {
       path: '/workshop/outsourcing/new',

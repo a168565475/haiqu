@@ -14,10 +14,10 @@ from apps.inventory.public_stock_services import credit_public_stock
 from apps.workshop_config.models import Craft
 
 from ..models import TubeOutsourcingOrder
+from .plan_reader_fixture import PlanReaderFixture
 from .test_plan_orders_api import PlanApiFixture
 from .test_plan_record_corrections import CorrectionApiMixin
 from .test_tube_orders_api import BASE
-from .test_tube_receipts_api import TubeReceiptFixture
 
 
 URL = "/api/v1/powder-coating-movements/"
@@ -179,18 +179,30 @@ class PowderCoatingApiTests(CorrectionApiMixin, ScopedActorMixin, PowderCoatingF
 
 
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True)
-class PowderCoatingStandaloneTests(TubeReceiptFixture, APITestCase):
+class PowderCoatingPlanListTests(PlanReaderFixture, APITestCase):
+    def due_plan(self, parts, dues):
+        """每个部位各自约定交期；部位交期随实际发货批次带到收发行和催回提醒。"""
+        order = self.plan_with_lines("RAW_PIPE", [self.part_line(part, "20") for part in parts])
+        plan = TubeOutsourcingOrder.objects.get(pk=order["id"])
+        for part, due in zip(parts, dues):
+            plan.lines.filter(component_identity=part.component_identity).update(expected_return_date=due)
+        return order
+
     def test_follow_up_prioritizes_status_due_date_and_business_date_before_pagination(self):
         today = business_today()
+        cases = ((-5, -3), (-2, 0), (0, -1), (3, 0), (-5, -2))
+        self.metal_bom_line.part_name = "部位1"
+        self.metal_bom_line.save(update_fields=["part_name"])
+        parts = [self.metal_bom_line, *self.extra_parts("部位2", "部位3", "部位4", "部位5")]
+        order = self.due_plan(parts, [today + timedelta(days=due) for due, _ in cases])
         by_dates = {}
-        for due_offset, dispatch_offset in ((-5, -3), (-2, 0), (0, -1), (3, 0), (-5, -2)):
-            action = {**self.action_payload(), "actual_dispatch_date": (today + timedelta(days=dispatch_offset)).isoformat()}
-            order = self.act(self.saved_order(), payload=action).data["data"]
-            TubeOutsourcingOrder.objects.filter(pk=order["id"]).update(expected_return_date=today + timedelta(days=due_offset))
-            by_dates[due_offset, dispatch_offset] = order["id"]
+        for part, (due_offset, dispatch_offset) in zip(parts, cases):
+            order = self.dispatch_part(order, part, "20", day=today + timedelta(days=dispatch_offset))
+            by_dates[due_offset, dispatch_offset] = part.part_name
 
         all_rows = self.client.get(URL).data["data"]
         self.assertEqual(len(all_rows), 5)
+        self.assertEqual({row["order_id"] for row in all_rows}, {order["id"]})
         self.assertEqual([row["business_date"] for row in all_rows],
                          sorted((row["business_date"] for row in all_rows), reverse=True))
         query = {"follow_up": "FOLLOW_UP", "page_size": 2}
@@ -200,18 +212,20 @@ class PowderCoatingStandaloneTests(TubeReceiptFixture, APITestCase):
         self.assertEqual([first.status_code, second.status_code, third.status_code], [200, 200, 200])
         self.assertEqual(first.data["meta"]["total"], 5)
         rows = first.data["data"] + second.data["data"] + third.data["data"]
-        self.assertEqual([row["order_id"] for row in rows],
+        self.assertEqual([row["part_name"] for row in rows],
                          [by_dates[key] for key in ((-5, -2), (-5, -3), (-2, 0), (0, -1), (3, 0))])
 
     def test_blank_task_factory_filters_history_and_status_before_pagination(self):
         today = business_today()
-        action = {**self.action_payload(), "actual_dispatch_date": (today - timedelta(days=5)).isoformat()}
-        overdue = self.act(self.saved_order(), payload=action).data["data"]
-        closed = self.dispatched()
-        self.receive_final(closed, self.receipt_payload(closed, quantity="20"))
-        self.saved_order("RAW_PIPE", "20")
         due = today - timedelta(days=2)
-        TubeOutsourcingOrder.objects.filter(pk__in=[overdue["id"], closed["id"]]).update(expected_return_date=due)
+        self.metal_bom_line.part_name = "已收齐部位"
+        self.metal_bom_line.save(update_fields=["part_name"])
+        overdue_part, pending_part = self.extra_parts("逾期部位", "未发部位")
+        order = self.due_plan([self.metal_bom_line, overdue_part, pending_part], [due, due, due])
+        order = self.dispatch_part(order, overdue_part, "20", day=today - timedelta(days=5))
+        order = self.dispatch_part(order, self.metal_bom_line, "20")
+        received_line, = [line for line in order["lines"] if line["component_identity"] == self.component]
+        self.receive_plan(order, "20", lines=[received_line])
 
         query = {"owner": self.factory.name, "page_size": 1}
         all_dispatch = self.client.get(URL, query)
@@ -219,34 +233,22 @@ class PowderCoatingStandaloneTests(TubeReceiptFixture, APITestCase):
         self.assertEqual((all_dispatch.status_code, active_dispatch.status_code), (200, 200))
         self.assertEqual(all_dispatch.data["meta"]["total"], 2)
         historical, = all_dispatch.data["data"]
-        self.assertEqual((historical["order_id"], historical["expected_return_date"], historical["reminder"]),
-                         (closed["id"], due.isoformat(), None))
+        self.assertEqual((historical["part_name"], historical["expected_return_date"], historical["reminder"]),
+                         ("已收齐部位", due.isoformat(), None))
         self.assertEqual(active_dispatch.data["meta"]["total"], 1)
         current, = active_dispatch.data["data"]
-        self.assertEqual((current["order_id"], current["quantity"], current["reminder"]["status"]),
-                         (overdue["id"], "20", "OVERDUE"))
+        self.assertEqual((current["part_name"], current["quantity"], current["reminder"]["status"]),
+                         ("逾期部位", "20", "OVERDUE"))
         received = self.client.get(URL, {**query, "direction": "receipt"})
         movement, = received.data["data"]
-        self.assertEqual((movement["order_id"], movement["quantity"], movement["reminder"]), (closed["id"], "20", None))
+        self.assertEqual((movement["part_name"], movement["quantity"], movement["reminder"]), ("已收齐部位", "20", None))
         self.assertEqual(self.client.get(URL, {**query, "direction": "receipt", "follow_up": "OVERDUE"}).data["data"], [])
 
-    def test_standalone_positive_final_receipt_and_pending_order(self):
-        self.receive_final(self.dispatched(), expected=201)
-        second = self.dispatched()
-        self.receive_final(second, self.receipt_payload(second, quantity="0"), expected=201)
-        self.saved_order("RAW_PIPE", "20")
-        query = {"task_number": self.task.task_number}
-        dispatched = self.client.get(URL, query)
-        received = self.client.get(URL, {**query, "direction": "receipt"})
-        self.assertEqual((dispatched.status_code, received.status_code), (200, 200))
-        self.assertEqual([row["quantity"] for row in dispatched.data["data"]], ["20", "20"])
-        self.assertEqual([row["quantity"] for row in received.data["data"]], ["18"])
-
     def test_one_voucher_has_one_row_per_part_with_its_own_factory(self):
-        order = self.multi_part_order()
-        self.receive_final(order, self.receipt_payload(order, quantity="8"))
+        order = self.receive_plan(self.multi_part_plan(), "8")
         rows = self.client.get(URL, {"task_number": self.task.task_number, "direction": "receipt"}).data["data"]
         self.assertEqual(len({row["voucher_number"] for row in rows}), 1)
+        self.assertEqual({row["voucher_number"] for row in rows}, {order["receipt_records"][0]["receipt_number"]})
         self.assertCountEqual([(row["part_name"], row["factory_name"], row["quantity"]) for row in rows],
                               [(row["part_name"], row["factory_name"], "8") for row in order["lines"]])
         filtered = self.client.get(URL, {"direction": "receipt", "owner": "第二喷塑", "page_size": 1})

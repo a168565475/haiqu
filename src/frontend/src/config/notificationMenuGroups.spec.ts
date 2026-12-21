@@ -10,16 +10,16 @@ describe('通知规则按业务菜单分组', () => {
     expect(groupNotificationRules([reply])).toEqual([{ key: 'outreach-management', label: '获客', rules: [reply] }])
   })
 
-  it('待外发通知归仓库，少回通知仍归车间且不遗漏重复规则', () => {
+  it('待外发通知归仓库，已退役的少回通知归入其他且不遗漏重复规则', () => {
     const rules = [
       rule('TUBE_OUTSOURCING_ORDER_CREATED'), rule('TUBE_OUTSOURCING_ORDER_CREATED'),
       rule('TUBE_OUTSOURCING_SHORTAGE_RECORDED'), rule('TUBE_OUTSOURCING_SHORTAGE_RECORDED'),
     ]
     const groups = groupNotificationRules(rules)
     expect(groups.map(group => [group.key, group.label])).toEqual([
-      ['workshop-management', '车间'], ['warehouse-management', '仓库'],
+      ['warehouse-management', '仓库'], ['other', '其他'],
     ])
-    expect(groups[1]!.rules).toEqual(rules.slice(0, 2))
+    expect(groups[0]!.rules).toEqual(rules.slice(0, 2))
     expect(groups.flatMap(group => group.rules)).toHaveLength(rules.length)
     expect(new Set(groups.flatMap(group => group.rules)).size).toBe(rules.length)
   })

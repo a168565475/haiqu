@@ -10,7 +10,7 @@ from apps.material_issues.models import MaterialIssueLine, MaterialIssueStatus, 
 from apps.material_issues.scopes import PLAN_WORKSHOP_NAMES
 from apps.outsourcing.plan_models import TubePlanReceiptLine
 from apps.outsourcing.tube_kinds import output_unit
-from apps.outsourcing.tube_models import TubeOutsourcingLine, TubeOutsourcingReceiptLine
+from apps.outsourcing.tube_models import TubeOutsourcingLine
 from apps.workshop_config.models import OutsourcingCode
 
 from .material_tracking import add_batch
@@ -57,21 +57,18 @@ def external_batches(ids, batches):
         add_batch(batches[product], "coating_dispatch", day, number, party=snapshot.get("factory_name") or factory,
                   material=snapshot.get("part_name", ""), quantity=quantity, unit=snapshot.get("unit") or "支")
 
-    for model in (TubePlanReceiptLine, TubeOutsourcingReceiptLine):
-        receipts = model.objects.filter(
-            receipt__order__product_line_id__in=ids, receipt__order__craft__outsourcing_code__in=(POWDER, SEWING),
-            order_line__order_id=F("receipt__order_id"), received_quantity__gt=0,
-        ).order_by()
-        if model is TubePlanReceiptLine:
-            receipts = receipts.filter(receipt__voided_at__isnull=True)
-        for product, day, number, craft, source, factory, snapshot, quantity in receipts.values_list(
-            "receipt__order__product_line_id", "receipt__receipt_date", "receipt__receipt_number",
-            "receipt__order__craft__outsourcing_code", "receipt__order__source_kind",
-            "order_line__factory__name", "order_line__snapshot", "received_quantity",
-        ):
-            kind = "coating_receipt" if craft == POWDER else "sewn_receipt"
-            add_batch(batches[product], kind, day, number, party=snapshot.get("factory_name") or factory,
-                      material=snapshot.get("part_name", ""), quantity=quantity, unit=snapshot.get("unit") or output_unit(source))
+    receipts = TubePlanReceiptLine.objects.filter(
+        receipt__order__product_line_id__in=ids, receipt__order__craft__outsourcing_code__in=(POWDER, SEWING),
+        order_line__order_id=F("receipt__order_id"), received_quantity__gt=0, receipt__voided_at__isnull=True,
+    ).order_by()
+    for product, day, number, craft, source, factory, snapshot, quantity in receipts.values_list(
+        "receipt__order__product_line_id", "receipt__receipt_date", "receipt__receipt_number",
+        "receipt__order__craft__outsourcing_code", "receipt__order__source_kind",
+        "order_line__factory__name", "order_line__snapshot", "received_quantity",
+    ):
+        kind = "coating_receipt" if craft == POWDER else "sewn_receipt"
+        add_batch(batches[product], kind, day, number, party=snapshot.get("factory_name") or factory,
+                  material=snapshot.get("part_name", ""), quantity=quantity, unit=snapshot.get("unit") or output_unit(source))
 
 
 def metal_report_batches(request, ids, batches):

@@ -5,14 +5,17 @@ from rest_framework.test import APITestCase
 
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
 
-from .test_unified_tube_orders import UnifiedTubeFixture
-from .test_warehouse_orders import SCOPES
+from .test_plan_orders_api import PlanApiFixture
+
+
+SCOPES = dict(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True,
+              SALES_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
 
 
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True, **SCOPES)
-class TubePdfDownloadTests(ScopedActorMixin, UnifiedTubeFixture, APITestCase):
+class TubePdfDownloadTests(ScopedActorMixin, PlanApiFixture, APITestCase):
     def test_download_both_formats_with_the_existing_view_scope(self):
-        order = self.saved_order('METAL')
+        order = self.plan('METAL')
         self.scoped_actor()
         self.grant('outsourcing.view_outsourcingorder', 'CRAFT', [self.spray])
         url = f"/api/v1/tube-outsourcing-orders/{order['id']}/"
@@ -29,7 +32,7 @@ class TubePdfDownloadTests(ScopedActorMixin, UnifiedTubeFixture, APITestCase):
         self.assertEqual(self.client.get(url + 'print-pdf/', {'kind': 'invalid'}).status_code, 400)
 
     def test_warehouse_download_uses_its_own_existing_read_scope(self):
-        order = self.saved_order('METAL')
+        order = self.plan('METAL')
         self.scoped_actor()
         self.grant('outsourcing.confirm_dispatch_outsourcingorder', 'MODULE')
         url = f"/api/v1/tube-outsourcing-orders/{order['id']}/print-pdf/"

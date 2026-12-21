@@ -103,11 +103,11 @@ class PublicStockCutoverTests(CutoverFixture, TestCase):
     def test_direct_business_services_stop_before_permissions_and_row_locks(self):
         from apps.material_issues import processing_services, services
         from apps.inventory import services as inventory_services
-        from apps.outsourcing import tube_receipt_services, tube_services
+        from apps.outsourcing import plan_services, tube_services
         self.begin()
         operations = [processing_services.record_processing, services.confirm_issue,
             inventory_services.confirm_material_quality, tube_services.create_tube_order,
-            tube_receipt_services.confirm_tube_final_receipt]
+            plan_services.dispatch_plan, plan_services.receive_plan]
         for operation in operations:
             with self.subTest(operation=operation.__name__), CaptureQueriesContext(connection) as queries:
                 with self.assertRaises(InventoryStockValidationError):

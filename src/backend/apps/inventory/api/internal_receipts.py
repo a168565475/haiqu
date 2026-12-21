@@ -298,9 +298,6 @@ def confirmed_receipt_data(movements, *, include_lines=False):
             if original is not None:
                 line['progress'] = internal_line_progress(original)
                 line['receipt_group_id'] = original.input_snapshot.get('group_id')
-            if movement.source_type == 'TUBE_OUTSOURCING_RETURN' and not movement.snapshot.get('is_plan'):
-                line['return_detail'] = {key: movement.snapshot.get(key) for key in
-                    ('raw_color', 'spray_color', 'dispatched_quantity', 'shortage_quantity', 'shortage_reason')}
             data['lines'].append(line)
         if first.source_type == 'INTERNAL_SEMI_RECEIPT':
             data['lines'] = merge_receipt_rows(data['lines'])
@@ -618,12 +615,8 @@ class InternalReceiptViewSet(viewsets.ViewSet):
             return with_outbound_document(outgoing)
         # 缺少单号或日期时才按当前流水回查外发凭证，避免多种来源同时参与主查询的连接。
         external_receipt = PublicStockMovement.objects.filter(pk=OuterRef('pk')).order_by().annotate(
-            external_number=Coalesce(
-                'tube_outsourcing_receipt_line__receipt__receipt_number', 'outsourcing_plan_receipt_line__receipt__receipt_number',
-            ),
-            external_date=Coalesce(
-                'tube_outsourcing_receipt_line__receipt__receipt_date', 'outsourcing_plan_receipt_line__receipt__receipt_date',
-            ),
+            external_number=F('outsourcing_plan_receipt_line__receipt__receipt_number'),
+            external_date=F('outsourcing_plan_receipt_line__receipt__receipt_date'),
         )
         rows = PublicStockMovement.objects.filter(direction='IN', balance__stock_kind__in=['SEMI', 'CATALOG_SEMI'],
             source_type__in=['INTERNAL_SEMI_RECEIPT','TUBE_OUTSOURCING_RETURN', *CORRECTION_SOURCES])

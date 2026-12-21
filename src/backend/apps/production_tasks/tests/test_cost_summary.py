@@ -157,26 +157,32 @@ class CostSummarySourceDatabaseTests(APITestCase):
     scheme_payload = reporting_fixtures.WorkshopReportingApiTests.scheme_payload
     create_approved_scheme = reporting_fixtures.WorkshopReportingApiTests.create_approved_scheme
 
-    def test_deferred_sewing_counts_one_gap_per_actual_batch_and_preserves_legacy_cost(self):
+    def test_deferred_sewing_counts_one_gap_per_actual_batch_and_preserves_priced_batch_cost(self):
         from apps.boms.models import BomLine, BomSection
         from apps.outsourcing.models import OutsourcingFactory
         from apps.outsourcing.tube_models import TubeOutsourcingOrder, TubeOutsourcingLine, TubeOutsourcingInput, TubeOutsourcingAction
+        from apps.workshop_config.models import Craft
 
         factory = OutsourcingFactory.objects.create(factory_number='COST-SEWING', name='车缝费用暂缓厂',
             created_by_employee=self.employee, updated_by_employee=self.employee)
         flags = {'part_flow': True, 'sewing_inputs': True, 'fees_deferred': True}
-        def make(number, *, plan=None, is_plan=False, flags=None):
+        def make(number, *, plan=None, is_plan=False, flags=None, craft=None, status='PENDING_DISPATCH'):
             return TubeOutsourcingOrder.objects.create(order_number=number, is_plan=is_plan, plan=plan,
                 schedule_product=self.schedule_product, product_line=self.product_line, bom=self.bom,
-                craft=self.craft, source_kind='CUTTING' if flags else 'METAL',
+                craft=craft or self.craft, source_kind='CUTTING' if flags else 'METAL', status=status,
                 planned_dispatch_date=timezone.localdate(), expected_return_date=timezone.localdate(),
                 client_request_id=uuid4(), request_payload_hash='a' * 64, source_revision_hash='b' * 64,
                 source_snapshot=flags or {}, created_by_employee=self.employee, updated_by_employee=self.employee)
 
-        legacy = make('WF-COST-LEGACY')
-        TubeOutsourcingLine.objects.create(order=legacy, bom_line=self.metal_bom_line,
+        # 已计价的实际发货批次（独立外发单已退役，费用来自总单下的已发出批次）。
+        spray = Craft.objects.create(craft_type='EXTERNAL', name='成本喷塑', outsourcing_code='POWDER_COATING')
+        priced = make('WF-COST-METAL-BATCH', plan=make('WF-COST-METAL-PLAN', is_plan=True, craft=spray),
+                      craft=spray, status='PROCESSING')
+        TubeOutsourcingLine.objects.create(order=priced, bom_line=self.metal_bom_line,
             component_identity=self.metal_bom_line.component_identity, factory=factory, quantity=2,
             unit_price=Decimal('1.25'))
+        TubeOutsourcingAction.objects.create(order=priced, kind='DISPATCH', client_request_id=uuid4(),
+            request_payload_hash='e' * 64, actual_dispatch_date=timezone.localdate(), actor_employee=self.employee)
         section = BomSection.objects.create(bom=self.bom, line_number=2, section_type='FABRIC', title='裁剪明细')
         part = BomLine.objects.create(section=section, line_number=1, component_kind='SEWN_PART',
             part_name='床面', unit='个', parts_per_product=1)
@@ -261,20 +267,27 @@ class CostSummarySourceDatabaseTests(APITestCase):
         self.assertEqual(summary['categories'][1]['amount'], '0.00')
         self.assertEqual(summary['categories'][1]['count'], 0)
 
-    def test_tube_outsourcing_includes_saved_and_excludes_cancelled(self):
+    def test_tube_outsourcing_includes_dispatched_batch_and_excludes_cancelled(self):
         from apps.outsourcing.models import OutsourcingFactory
-        from apps.outsourcing.tube_models import TubeOutsourcingOrder, TubeOutsourcingLine
+        from apps.outsourcing.tube_models import TubeOutsourcingAction, TubeOutsourcingOrder, TubeOutsourcingLine
         factory = OutsourcingFactory.objects.create(
             factory_number='COST-FACTORY', name='成本加工厂', created_by_employee=self.employee,
             updated_by_employee=self.employee)
-        tube = TubeOutsourcingOrder.objects.create(
-            order_number='WF-COST-2', schedule_product=self.schedule_product, product_line=self.product_line,
-            bom=self.bom, craft=self.craft, source_kind='METAL', planned_dispatch_date=timezone.localdate(),
-            expected_return_date=timezone.localdate(), client_request_id=uuid4(), request_payload_hash='c' * 64,
-            source_revision_hash='d' * 64, created_by_employee=self.employee, updated_by_employee=self.employee)
+
+        def make(number, **values):
+            return TubeOutsourcingOrder.objects.create(
+                order_number=number, schedule_product=self.schedule_product, product_line=self.product_line,
+                bom=self.bom, craft=self.craft, source_kind='METAL', planned_dispatch_date=timezone.localdate(),
+                expected_return_date=timezone.localdate(), client_request_id=uuid4(), request_payload_hash='c' * 64,
+                source_revision_hash='d' * 64, created_by_employee=self.employee, updated_by_employee=self.employee,
+                **values)
+
+        tube = make('WF-COST-2', plan=make('WF-COST-2-PLAN', is_plan=True), status='PROCESSING')
         TubeOutsourcingLine.objects.create(
             order=tube, bom_line=self.metal_bom_line, component_identity=uuid4(), factory=factory,
             quantity=4, unit_price=Decimal('1.25'))
+        TubeOutsourcingAction.objects.create(order=tube, kind='DISPATCH', client_request_id=uuid4(),
+            request_payload_hash='a' * 64, actual_dispatch_date=timezone.localdate(), actor_employee=self.employee)
         summary = task_cost_summary(task=self.task)
         self.assertEqual(summary['categories'][2]['amount'], '5.00')
         self.assertEqual({item['source_type'] for item in summary['categories'][2]['items']}, {'TUBE_OUTSOURCING'})

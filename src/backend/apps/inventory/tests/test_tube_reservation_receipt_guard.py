@@ -1,9 +1,9 @@
-"""既有入库入口和公共记账不能吃掉已保存直发预留。"""
+"""既有入库入口和公共记账不能吃掉委外总单已实发的金工首次产出。"""
 import uuid
 from unittest.mock import patch
 from django.test import override_settings
 from rest_framework.test import APITestCase
-from apps.outsourcing.tests.test_tube_orders_api import TubeApiFixture
+from apps.outsourcing.tests.test_plan_orders_api import PlanApiFixture
 from apps.inventory.public_stock_identity import build_semi_finished_identity
 from apps.inventory.public_stock_services import credit_public_stock
 from apps.inventory.stock_services import InventoryStockValidationError
@@ -12,9 +12,12 @@ from apps.inventory.tube_outsourcing_limits import tube_source_context
 
 
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True)
-class TubeReservationReceiptGuardTests(TubeApiFixture, APITestCase):
-    def test_public_credit_rejects_output_that_consumes_saved_direct_dispatch(self):
-        self.post_order(self.order_payload('METAL', '60'))
+class TubeReservationReceiptGuardTests(PlanApiFixture, APITestCase):
+    def dispatch_metal_batch(self, quantity):
+        return self.write_plan(self.plan(), 'dispatch', self.dispatch_payload('METAL', quantity))
+
+    def test_public_credit_rejects_output_that_consumes_dispatched_plan_batch(self):
+        self.dispatch_metal_batch('60')
         identity = build_semi_finished_identity(bom_line=self.metal_bom_line,
             completed_craft=self.craft, unit=self.piece_unit)
         before = PublicStockMovement.objects.count()
@@ -27,7 +30,7 @@ class TubeReservationReceiptGuardTests(TubeApiFixture, APITestCase):
         self.assertEqual(PublicStockMovement.objects.count(), before)
 
     def test_public_credit_allows_unreserved_reported_output(self):
-        self.post_order(self.order_payload('METAL', '60'))
+        self.dispatch_metal_batch('60')
         identity = build_semi_finished_identity(bom_line=self.metal_bom_line,
             completed_craft=self.craft, unit=self.piece_unit)
         movement = credit_public_stock(identity=identity, zone=self.semi_zone, quantity=40,

@@ -118,7 +118,7 @@ beforeEach(() => {
   vi.resetAllMocks(); localStorage.clear(); resetIdentity()
   vi.mocked(api.fetchTubeSource).mockResolvedValue(structuredClone(sourceContext))
   vi.mocked(api.fetchTubeOrder).mockResolvedValue(structuredClone(order))
-  vi.mocked(receipts.fetchTubeReceiptPreview).mockResolvedValue({ order: structuredClone(order), etag: 'v1', can_receive: true, blockers: [], actor_name: '经办人', today: '2026-10-29', warehouses: [{ id: 'warehouse-1', name: '半成品仓' }], zones: [{ id: 'received-zone', warehouse_id: 'warehouse-1', warehouse: '半成品仓', name: '喷塑区' }], receipt: null })
+  vi.mocked(receipts.fetchTubeReceiptPreview).mockResolvedValue({ order: structuredClone(order), etag: 'v1', can_receive: true, blockers: [], actor_name: '经办人', today: '2026-10-29', warehouses: [{ id: 'warehouse-1', name: '半成品仓' }], zones: [{ id: 'received-zone', warehouse_id: 'warehouse-1', warehouse: '半成品仓', name: '喷塑区' }] })
   vi.mocked(api.receiveTubePlan).mockImplementation(async (_, payload) => receivedResult(payload.client_request_id))
   vi.mocked(api.dispatchTubePlan).mockImplementation(async (_, payload) => {
     const batch = payload.batches ? payload.batches[0]! : payload
@@ -594,7 +594,7 @@ describe('委外总单分次收发', () => {
     latest.etag = 'fresh-etag'
     latest.lines.forEach(line => { line.receivable_quantity = '0' })
     vi.mocked(receipts.fetchTubeReceiptPreview).mockResolvedValue({ order: latest, etag: latest.etag,
-      can_receive: true, blockers: [], actor_name: '仓管', today: '2026-11-26', warehouses: [], zones: [], receipt: null })
+      can_receive: true, blockers: [], actor_name: '仓管', today: '2026-11-26', warehouses: [], zones: [] })
     const { wrapper, vm } = await mountPage(value, true, { actionOnly: true, entryAction: 'return' })
     expect(wrapper.emitted('updated')?.[0]).toEqual([latest])
     expect(vm.mode).toBe('')
@@ -608,7 +608,7 @@ describe('委外总单分次收发', () => {
       transferred_quantity: '15', receivable_quantity: '45' })
     vi.mocked(receipts.fetchTubeReceiptPreview).mockResolvedValue({ order: value, etag: value.etag, can_receive: true, blockers: [],
       actor_name: '仓管', today: '2026-11-26', warehouses: [{ id: 'warehouse-1', name: '裁剪布面仓' }],
-      zones: [{ id: 'received-zone', warehouse_id: 'warehouse-1', warehouse: '裁剪布面仓', name: '三楼' }], receipt: null })
+      zones: [{ id: 'received-zone', warehouse_id: 'warehouse-1', warehouse: '裁剪布面仓', name: '三楼' }] })
     const { wrapper, vm } = await mountPage(value, true, { actionOnly: true, entryAction: 'return' })
     expect(wrapper.get('.plan-entry-table--parts').text()).toContain('丝印厂待交')
     expect(wrapper.text()).toContain('本次收回的裁片将标记为「已丝印」')
@@ -659,7 +659,7 @@ describe('委外总单分次收发', () => {
       material_rows: [{ bom_line_id: 'bom-material-1', material_number: 'FL-1', name: '包边带', specification: '俊峰#33号灰色 / 橡胶 / 11*64/60CM', material: '橡胶', color: '俊峰#33号灰色', unit: '米',
         required_quantity: '10', outsourcing_issued_quantity: '2', order_remaining: '8', available_stock: '8', max_quantity: '8', blockers: [], zones: [], material_selection_snapshot: { ...auxiliarySnapshot, attributes: { material: '橡胶', width: '11*64/60CM', color: '俊峰#33号灰色' } } }] })
     vi.mocked(receipts.fetchTubeReceiptPreview).mockResolvedValue({ order: value, etag: value.etag, can_receive: true, blockers: [], actor_name: '员工', today: '2026-11-15',
-      warehouses: [{ id: 'warehouse-1', name: '半成品仓' }], zones: [], receipt: null })
+      warehouses: [{ id: 'warehouse-1', name: '半成品仓' }], zones: [] })
     const { wrapper, vm } = await mountPage(value)
     await vm.open('DISPATCH')
     const dispatch = wrapper.get('.plan-entry-table--parts')
@@ -810,7 +810,7 @@ describe('委外总单分次收发', () => {
         { id: 'zone-2', warehouse_id: 'other-warehouse', warehouse: '半成品暂存仓', name: 'B区' },
         { id: 'zone-3', warehouse_id: 'other-warehouse', warehouse: '半成品暂存仓', name: 'C区' },
         ...(printing ? [{ id: 'zone-4', warehouse_id: 'default-warehouse', warehouse: warehouseName, name: '二楼' }] : []),
-      ], receipt: null,
+      ],
     })
     const { wrapper, vm } = await mountPage(value, true, { actionOnly: true, entryAction: 'return' })
     expect(vm.warehouseId).toBe('default-warehouse')
@@ -842,7 +842,7 @@ describe('委外总单分次收发', () => {
   })
   it.each(['PUBLIC_SEMI', 'PUBLIC_CUTTING'] as const)('列表%s总单入库弹窗先展示实际任务单号', async sourceKind => {
     const value = { ...structuredClone(order), source_kind: sourceKind }
-    vi.mocked(receipts.fetchTubeReceiptPreview).mockResolvedValue({ order: value, etag: value.etag, can_receive: true, blockers: [], actor_name: '', today: '2026-10-29', warehouses: [], zones: [], receipt: null })
+    vi.mocked(receipts.fetchTubeReceiptPreview).mockResolvedValue({ order: value, etag: value.etag, can_receive: true, blockers: [], actor_name: '', today: '2026-10-29', warehouses: [], zones: [] })
     const { wrapper, vm } = await mountPage(value, true, { actionOnly: true, entryAction: 'return' })
     expect(vm.mode).toBe('RECEIPT')
     const identity = wrapper.get('[aria-label="外发入库"] > p')
@@ -876,7 +876,7 @@ describe('委外总单分次收发', () => {
       ...sourceContext.rows[0]!, ...value.lines[0]!, specification: '45×60', fabric_color: '来源蓝色', pieces_per_set: '6',
       order_required: sourceContext.rows[0]!.order_required, stock_unit: '套', max_quantity: sourceKind === 'SEWING' ? '99999999999999' : '120',
     }] })
-    vi.mocked(receipts.fetchTubeReceiptPreview).mockResolvedValue({ order: value, etag: 'v1', can_receive: true, blockers: [], actor_name: '经办人', today: '2026-11-02', warehouses: [{ id: 'warehouse-1', name: '半成品仓' }], zones: [], receipt: null })
+    vi.mocked(receipts.fetchTubeReceiptPreview).mockResolvedValue({ order: value, etag: 'v1', can_receive: true, blockers: [], actor_name: '经办人', today: '2026-11-02', warehouses: [{ id: 'warehouse-1', name: '半成品仓' }], zones: [] })
     const { wrapper, vm } = await mountPage(value)
     const detailColumns = wrapper.getComponent({ name: 'TubeOutsourcingDetailTable' }).props('columns') as Array<{ key: string; num?: boolean }>
     expect(detailColumns).toEqual(expect.arrayContaining([{ key: 'fabric_color', label: '颜色', width: 90 }, { key: 'pieces_per_set', label: '每套片数', width: 90, num: true }]))
@@ -1242,7 +1242,7 @@ describe('委外总单分次收发', () => {
     const value = structuredClone(order)
     value.status = 'COMPLETED'; value.plan_summary!.receipt_progress = 100
     value.lines[0]!.received_quantity = '10001'; value.lines[0]!.receivable_quantity = '0'
-    vi.mocked(receipts.fetchTubeReceiptPreview).mockResolvedValue({ order: value, etag: 'v1', can_receive: true, blockers: [], actor_name: '经办人', today: '2026-11-13', warehouses: [{ id: 'warehouse-1', name: '半成品仓' }], zones: [{ id: 'received-zone', warehouse_id: 'warehouse-1', warehouse: '半成品仓', name: '喷塑区' }], receipt: null })
+    vi.mocked(receipts.fetchTubeReceiptPreview).mockResolvedValue({ order: value, etag: 'v1', can_receive: true, blockers: [], actor_name: '经办人', today: '2026-11-13', warehouses: [{ id: 'warehouse-1', name: '半成品仓' }], zones: [{ id: 'received-zone', warehouse_id: 'warehouse-1', warehouse: '半成品仓', name: '喷塑区' }] })
     const { vm } = await mountPage(value)
     expect(vm.canReceive).toBe(true)
     await vm.open('RECEIPT'); vm.entries[0]!.quantity = '200'; vm.entries[0]!.zone = 'received-zone'; await vm.submit()
@@ -1551,7 +1551,7 @@ describe('同一车缝总单按产品办理', () => {
       const member = get(id), warehouse = member.screen_print_pieces ? '裁剪布面仓' : '半成品仓'
       return {order:member,etag:'v1',can_receive:true,blockers:[],actor_name:'经办人',today:'2026-12-04',
         warehouses:[{id:'wh',name:warehouse}],zones:[{id:'z',name:member.screen_print_pieces ? '三楼' : '车缝区',warehouse,warehouse_id:'wh'},
-          ...(multipleZones ? [{id:'zone2',name:'二区',warehouse,warehouse_id:'wh'}] : [])],receipt:null}
+          ...(multipleZones ? [{id:'zone2',name:'二区',warehouse,warehouse_id:'wh'}] : [])]}
     })
     vi.mocked(groupApi.fetchSewingGroupMaterials).mockResolvedValue({factories:[{id:'factory-1',name:'甲厂'}],material_rows:[
       {material_key:'webbing',name:'织带',material_number:'FL1',specification:'20mm',unit:'米',color:'黑',material:'涤纶',blockers:[],available_stock:'8',

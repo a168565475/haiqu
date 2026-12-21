@@ -7,9 +7,7 @@ from django.conf import settings
 from django.db.models import Count, Prefetch
 
 from apps.material_issues.selectors import accessible_material_issues
-from apps.outsourcing.models import (
-    TubeOutsourcingAction, TubeOutsourcingLine, TubeOutsourcingOrder, TubeOutsourcingReceipt,
-)
+from apps.outsourcing.models import TubeOutsourcingLine, TubeOutsourcingOrder
 from apps.outsourcing.plan_selectors import plan_quantities
 from apps.outsourcing.tube_kinds import output_unit
 from apps.outsourcing.tube_prices import line_price_data
@@ -70,58 +68,25 @@ def _record(order, kind, *, identity, part_name, factory_name, unit, quantity, p
 
 
 def _tube_records(orders, product_ids):
+    # plan 为空的根单只有委外总单（独立外发单已退役，数据库约束保证）。
     orders = list(orders.filter(product_line_id__in=product_ids, plan__isnull=True).select_related("craft", "sewing_group").prefetch_related(
-        Prefetch("lines", queryset=TubeOutsourcingLine.objects.order_by("created_at", "id")),
-        Prefetch("actions", queryset=TubeOutsourcingAction.objects.all(), to_attr="detail_actions")))
-    plans = [order for order in orders if order.is_plan]
-    quantities = plan_quantities(plans) if plans else {}
-    receipts = {row.order_id: row for row in TubeOutsourcingReceipt.objects.filter(order__in=orders).prefetch_related("lines")}
+        Prefetch("lines", queryset=TubeOutsourcingLine.objects.order_by("created_at", "id"))))
+    quantities = plan_quantities(orders) if orders else {}
     result = []
     for order in orders:
-        order.detail_lines = list(order.lines.all())
-        if order.is_plan:
-            for line in order.detail_lines:
-                values = quantities[str(order.pk)]["lines"][str(line.pk)]
-                unit = line.snapshot.get("unit") if order.source_snapshot.get("part_flow") else output_unit(order.source_kind)
-                record = _record(order, "TUBE", identity=line.pk, part_name=line.snapshot.get("part_name", ""),
-                    factory_name=line.snapshot.get("factory_name", ""), unit=unit, quantity=line.quantity,
-                    price=line.unit_price, access="TUBE")
-                record.update(**line_price_data(line), is_plan=True, expected_return_date=line.expected_return_date or order.expected_return_date,
-                    bom_quantity=values["bom_quantity"], dispatched_quantity=values["dispatched_quantity"],
-                    dispatched_unit=unit, received_quantity=values["received_quantity"],
-                    reason="总单累计收发；进度按BOM目标，入库不配对外发批次。")
-                if "transferred_quantity" in values:
-                    record.update(transferred_quantity=values["transferred_quantity"],
-                                  reason="丝印交付进度按实际回仓和直送车缝厂合计，逐行计算至 BOM 需求量。")
-                result.append((order.product_line_id, record))
-            continue
-        actions = {row.kind: row for row in order.detail_actions}
-        dispatch = actions.get("DISPATCH")
-        valid_dispatch = (bool(order.detail_lines) and dispatch is not None and "CANCEL" not in actions
-            and isinstance(dispatch.snapshot, dict)
-            and dispatch.snapshot.get("quantity") == sum(line.quantity for line in order.detail_lines))
-        receipt = receipts.get(order.pk)
-        receipt_lines = {row.order_line_id: row for row in receipt.lines.all()} if receipt else {}
-        valid_receipt = (valid_dispatch and order.status == "COMPLETED" and len(receipt_lines) == len(order.detail_lines)
-            and all(line.pk in receipt_lines and receipt_lines[line.pk].dispatched_quantity == line.quantity
-                and 0 <= receipt_lines[line.pk].received_quantity <= line.quantity
-                and receipt_lines[line.pk].shortage_quantity == line.quantity - receipt_lines[line.pk].received_quantity
-                for line in order.detail_lines))
-        for line in order.detail_lines:
-            unit = output_unit(order.source_kind)
+        for line in order.lines.all():
+            values = quantities[str(order.pk)]["lines"][str(line.pk)]
+            unit = line.snapshot.get("unit") if order.source_snapshot.get("part_flow") else output_unit(order.source_kind)
             record = _record(order, "TUBE", identity=line.pk, part_name=line.snapshot.get("part_name", ""),
                 factory_name=line.snapshot.get("factory_name", ""), unit=unit, quantity=line.quantity,
                 price=line.unit_price, access="TUBE")
-            record.update(**line_price_data(line), expected_return_date=line.expected_return_date or order.expected_return_date)
-            if valid_dispatch:
-                record.update(dispatched_quantity=str(line.quantity), dispatched_unit=unit)
-            else:
-                record["reason"] = "尚无可核对的完整发出凭证。"
-            if valid_receipt:
-                returned = receipt_lines[line.pk]
-                record.update(received_quantity=str(returned.received_quantity), shortage_quantity=str(returned.shortage_quantity))
-            elif receipt is not None or order.status == "COMPLETED":
-                record.update(received_quantity=None, reason="缺少完整有效的回货凭证，不能按零回货计算。")
+            record.update(**line_price_data(line), is_plan=True, expected_return_date=line.expected_return_date or order.expected_return_date,
+                bom_quantity=values["bom_quantity"], dispatched_quantity=values["dispatched_quantity"],
+                dispatched_unit=unit, received_quantity=values["received_quantity"],
+                reason="总单累计收发；进度按BOM目标，入库不配对外发批次。")
+            if "transferred_quantity" in values:
+                record.update(transferred_quantity=values["transferred_quantity"],
+                              reason="丝印交付进度按实际回仓和直送车缝厂合计，逐行计算至 BOM 需求量。")
             result.append((order.product_line_id, record))
     return result
 

@@ -7,7 +7,6 @@ from .quality_schema import protect_quality_source
 
 class QualityReceiptSource(models.TextChoices):
     PLAN = 'PLAN', '委外总单回货'
-    TUBE = 'TUBE', '管材回货'
 
 
 class OutsourcingQualityReceipt(TimeStampedModel):

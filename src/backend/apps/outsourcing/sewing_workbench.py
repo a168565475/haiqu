@@ -1,14 +1,12 @@
-"""车缝外协工作台，以总单或历史独立车缝单为一个跟进对象。"""
+"""车缝外协工作台，以委外总单为一个跟进对象。"""
 from collections import Counter
 from datetime import timedelta
 from decimal import Decimal
 
-from django.db.models import F, Prefetch, Q
-from django.db.models.functions import Coalesce
+from django.db.models import F, Prefetch
 
 from apps.access_control.resource_scopes import filter_crafts
-from .models import (TubeOutsourcingInput, TubeOutsourcingLine, TubeOutsourcingReceiptLine,
-                     TubePlanReceiptLine)
+from .models import TubeOutsourcingInput, TubeOutsourcingLine, TubePlanReceiptLine
 from .tube_selectors import VIEW_PERMISSION, saved_orders_for_permission
 
 
@@ -25,24 +23,21 @@ def visible_sewing_orders(request):
 
 
 def shipment_rows(order_ids, period=None):
-    # 新车缝总单发的是裁片；旧批次/独立单发的是原加工明细。
+    # 新车缝总单发的是裁片；旧批次发的是原加工明细。
     active = {'order__actions__kind': 'DISPATCH', 'order__status__in': ('PROCESSING', 'COMPLETED')}
     if period:
         active['order__actions__actual_dispatch_date__range'] = period
     for model in (TubeOutsourcingInput, TubeOutsourcingLine):
-        yield model.objects.filter(Q(order__plan_id__in=order_ids) | Q(order_id__in=order_ids, order__is_plan=False),
-            **active).annotate(root=Coalesce('order__plan_id', 'order_id')).order_by()
+        yield model.objects.filter(order__plan_id__in=order_ids, **active).annotate(root=F('order__plan_id')).order_by()
 
 
 def receipt_lines(order_ids, period=None):
     filters = {'receipt__order_id__in': order_ids, 'received_quantity__gt': 0}
     if period:
         filters['receipt__receipt_date__range'] = period
-    for rows in (TubePlanReceiptLine.objects.filter(receipt__voided_at__isnull=True, **filters),
-                 TubeOutsourcingReceiptLine.objects.filter(**filters)):
-        yield from rows.order_by().values_list('receipt__order_id', 'order_line_id', 'order_line__factory_id',
-            'order_line__factory__name', 'order_line__snapshot__unit', 'received_quantity',
-            'receipt_id', 'receipt__receipt_date').iterator()
+    yield from TubePlanReceiptLine.objects.filter(receipt__voided_at__isnull=True, **filters).order_by().values_list(
+        'receipt__order_id', 'order_line_id', 'order_line__factory_id', 'order_line__factory__name',
+        'order_line__snapshot__unit', 'received_quantity', 'receipt_id', 'receipt__receipt_date').iterator()
 
 
 def quantity_row(name, factory, unit, target, actual):
@@ -104,7 +99,7 @@ def open_orders(request, today, *, for_dispatch=False):
                 if line.quantity > sent_to_part:
                     materials.append(quantity_row(name, factory, unit, line.quantity, sent_to_part))
             # 部位应回沿用总单完工口径。新总单可以分次发裁片，不能用裁片数减部位实收数。
-            expected = int(Decimal(snapshot['order_required'])) if order.is_plan else line.quantity
+            expected = int(Decimal(snapshot['order_required']))
             if (sent_to_part or received[line.pk]) and received[line.pk] < expected:
                 parts.append({**quantity_row(name, factory, unit, expected, received[line.pk]),
                     'expected_return_date': line.expected_return_date or order.expected_return_date})

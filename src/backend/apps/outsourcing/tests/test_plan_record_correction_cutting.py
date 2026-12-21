@@ -105,24 +105,6 @@ class PlanCuttingCorrectionTests(CorrectionApiMixin, SewingProcessingFixture, Te
         self.correct(changed, self.correction_payload(changed, operation='DELETE'))
         stock.refresh_from_db(); self.assertEqual(stock.quantity, 100)
 
-    def test_public_cutting_increase_protects_other_pending_dispatch(self):
-        stock = self.opening_cutting(100)
-        order = self.dispatch(self.plan('PUBLIC_CUTTING'), 80, 'PUBLIC_CUTTING')
-        response = self.client.get(BASE + 'source-context/', {'schedule_product_id': str(self.schedule_product.pk),
-            'source_kind': 'PUBLIC_CUTTING', 'craft_id': str(self.print_craft.pk), 'zone_id': str(self.semi_zone.pk)})
-        self.assertEqual(response.status_code, 200, response.data)
-        context = response.data['data']
-        response = self.client.post(BASE, {'client_request_id': str(uuid.uuid4()), 'source_revision': context['source_revision'],
-            'schedule_product_id': str(self.schedule_product.pk), 'source_kind': 'PUBLIC_CUTTING',
-            'craft_id': str(self.print_craft.pk), 'zone_id': str(self.semi_zone.pk),
-            'planned_dispatch_date': str(timezone.localdate()), 'expected_return_date': str(timezone.localdate()),
-            'lines': [{'component_identity': self.component, 'quantity': '10', 'factory_id': str(self.factory.pk), 'unit_price': '1.25'}]}, format='json')
-        self.assertEqual(response.status_code, 201, response.data)
-        self.correct(order, self.correction_payload(order, quantity=95), expected=409)
-        stock.refresh_from_db(); self.assertEqual(stock.quantity, 20)
-        self.correct(order, self.correction_payload(order, quantity=90))
-        stock.refresh_from_db(); self.assertEqual(stock.quantity, 10)
-
     def _check_auxiliary_delete(self, catalog):
         material, stock = self.auxiliary(catalog)
         opening = stock.quantity

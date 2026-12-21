@@ -235,8 +235,6 @@ RESET_TABLES = [
     "metal_processing_completion",
     "sample_material_issue_line",
     "tube_outsourcing_action",
-    "tube_outsourcing_receipt",
-    "tube_outsourcing_receipt_line",
     "workshop_wage_scheme_craft",
     "workshop_wage_scheme_event",
     "workshop_wage_scheme_line",

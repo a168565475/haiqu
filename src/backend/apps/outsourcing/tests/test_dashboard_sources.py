@@ -44,14 +44,14 @@ class DashboardUnifiedSourcesTests(DashboardFixture, APITestCase):
             pieces_per_bar=10, raw_bar_length_m=6, suggested_bar_count=20, suggested_purchase_meters=120,
         )
         self.tube = TubeOutsourcingOrder.objects.create(
-            order_number="DASH-TUBE", schedule_product=plan, product_line=product, bom=bom, craft=craft,
+            is_plan=True, order_number="DASH-TUBE", schedule_product=plan, product_line=product, bom=bom, craft=craft,
             source_kind="METAL", planned_dispatch_date=self.today, expected_return_date=self.today,
             client_request_id=uuid4(), request_payload_hash="test", source_revision_hash="test",
             created_by_employee=self.employee, updated_by_employee=self.employee,
         )
         TubeOutsourcingLine.objects.create(
             order=self.tube, bom_line=bom_line, component_identity=bom_line.component_identity,
-            factory=factory, quantity=5, snapshot={"factory_name": factory.name},
+            factory=factory, quantity=5, snapshot={"factory_name": factory.name, "order_required": "5"},
         )
 
     def request(self, user=None):

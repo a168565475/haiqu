@@ -14,7 +14,6 @@ AUDIT_EVENTS = {
     ('PRODUCTION_SCHEDULE', 'VOIDED'): 'PRODUCTION_PLAN_VOIDED',
     ('TUBE_OUTSOURCING_ORDER', 'CANCELLED'): 'OUTSOURCING_ORDER_CANCELLED',
     ('TUBE_OUTSOURCING_ORDER', 'DISPATCH_CONFIRMED'): 'OUTSOURCING_DISPATCH_CONFIRMED',
-    ('TUBE_OUTSOURCING_ORDER', 'RETURN_COMPLETED'): 'OUTSOURCING_RETURN_CONFIRMED',
     ('TUBE_OUTSOURCING_ORDER', 'PLAN_RECEIVED'): 'OUTSOURCING_RETURN_CONFIRMED',
     ('OUTSOURCING_FACTORY', 'DISABLED'): 'OUTSOURCING_FACTORY_DISABLED',
     **{('RECEIVABLE_STATEMENT', action): 'FINANCE_STATEMENT_CHANGED' for action in ('CREATE', 'UPDATE', 'VOID', 'DELETE')},
@@ -27,7 +26,7 @@ ACTION_NAMES = {'CREATE': '新增', 'CREATED': '新增', 'UPDATE': '修改', 'UP
                 'VOID': '作废', 'VOIDED': '作废', 'DELETE': '已删除（仅保留操作摘要）',
                 'CANCELLED': '取消', 'COMPLETED': '完成／结清', 'COMPLETED_EXCEPTION': '异常完成',
                 'VERIFY': '确认', 'DISABLED': '停用', 'DISPATCH_CONFIRMED': '实际外发完成',
-                'RETURN_COMPLETED': '回货结束', 'PLAN_RECEIVED': '分批回货完成'}
+                'PLAN_RECEIVED': '分批回货完成'}
 
 
 def register_audit_notification(log):
@@ -73,6 +72,6 @@ def quantity_summary(log, subject):
     snapshot = log.after_data
     if log.object_type == 'TUBE_OUTSOURCING_ORDER':
         from apps.outsourcing.tube_kinds import output_unit
-        value = snapshot.get('quantity', snapshot.get('total_received_quantity'))
+        value = snapshot.get('quantity')
         return f'{value} {output_unit(subject.source_kind)}' if value is not None and subject else ''
     return ''

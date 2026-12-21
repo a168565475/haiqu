@@ -61,7 +61,7 @@ export interface OutsourcePayable {
   confirmed_at: string | null
   etag: string
   source_snapshot: {
-    source_order_kind: 'PLAN' | 'TUBE' | 'DIRECT'
+    source_order_kind: 'PLAN' | 'DIRECT'
     actor_name: string
     craft_id: string | null
     billing_factory_id: string

@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 
 from django.conf import settings
-from django.db.models import F, Q
+from django.db.models import F
 
 from apps.access_control.resource_scopes import filter_crafts
 from apps.core.delivery_reminders import business_today, delivery_reminder, reminder_matches, reminder_order
@@ -10,7 +10,7 @@ from apps.inventory.public_stock_mode import public_flow_enabled
 from apps.workshop_config.models import OutsourcingCode
 
 from .movement_groups import grouped_movements, movement_source
-from .models import TubeOutsourcingLine, TubeOutsourcingOrder, TubeOutsourcingReceiptLine, TubePlanReceiptLine
+from .models import TubeOutsourcingLine, TubeOutsourcingOrder, TubePlanReceiptLine
 from .sewing_workbench import RETURN_REMINDER_DAYS
 from .tube_selectors import VIEW_PERMISSION, saved_orders_for_permission
 
@@ -38,11 +38,10 @@ def _movement(record, *, line_id, order, task_number, source, business_date, vou
 
 def _tube_movements(orders, direction):
     plans = orders.filter(is_plan=True)
-    independent = orders.filter(is_plan=False, plan__isnull=True)
     if direction == "dispatch":
-        # A plan's detail owns its batches. A standalone order must itself be readable.
+        # A plan's detail owns its batches.
         lines = TubeOutsourcingLine.objects.filter(
-            Q(order__plan_id__in=plans.values("pk")) | Q(order_id__in=independent.values("pk")),
+            order__plan_id__in=plans.values("pk"),
             order__is_plan=False, order__craft__outsourcing_code=POWDER, order__source_kind__in=TUBE_SOURCES,
             order__status__in=("PROCESSING", "COMPLETED"), order__actions__kind="DISPATCH",
         ).select_related("order__plan__sewing_group", "order__plan__product_line", "order__product_line__production_task", "factory").annotate(
@@ -50,14 +49,13 @@ def _tube_movements(orders, direction):
         )
         for line in lines:
             batch = line.order
-            row = _movement(batch, line_id=line.pk, order=batch.plan or batch, source="TUBE",
+            row = _movement(batch, line_id=line.pk, order=batch.plan, source="TUBE",
                             task_number=batch.product_line.production_task.task_number,
                             business_date=line.business_date, voucher_number=batch.order_number,
                             quantity=line.quantity, unit=line.snapshot.get("unit") or "支",
                             factory_name=line.snapshot.get("factory_name") or line.factory.name, part=line.snapshot,
-                            responsibility=(batch.plan_id or batch.pk, line.factory_id, line.component_identity))
-            if batch.plan_id:
-                row.update(movement_source(batch.plan, batch, line.factory_id, line.snapshot, "TUBE"))
+                            responsibility=(batch.plan_id, line.factory_id, line.component_identity))
+            row.update(movement_source(batch.plan, batch, line.factory_id, line.snapshot, "TUBE"))
             row["created_at"] = line.dispatched_at
             if line.expected_return_date:
                 row["_deadline"] = line.expected_return_date
@@ -67,24 +65,19 @@ def _tube_movements(orders, direction):
     plan_lines = TubePlanReceiptLine.objects.filter(
         receipt__order_id__in=plans.values("pk"), receipt__voided_at__isnull=True,
     )
-    final_lines = TubeOutsourcingReceiptLine.objects.filter(
-        receipt__order_id__in=independent.filter(status="COMPLETED").values("pk"), received_quantity__gt=0,
-    )
-    for queryset in (plan_lines, final_lines):
-        for line in queryset.select_related("receipt__order__product_line__production_task", "receipt__order__sewing_group", "order_line__factory"):
-            receipt, ordered = line.receipt, line.order_line
-            part = {**ordered.snapshot, **line.snapshot}
-            row = _movement(receipt, line_id=line.pk, order=receipt.order, source="TUBE",
-                            task_number=receipt.order.product_line.production_task.task_number,
-                            business_date=receipt.receipt_date, voucher_number=receipt.receipt_number,
-                            quantity=line.received_quantity, unit=part.get("unit") or "支",
-                            factory_name=ordered.snapshot.get("factory_name") or ordered.factory.name, part=part,
-                            responsibility=(receipt.order_id, ordered.factory_id, ordered.component_identity))
-            if receipt.order.is_plan:
-                row.update(movement_source(receipt.order, receipt, ordered.factory_id, part, "TUBE"))
-            if ordered.expected_return_date:
-                row["_deadline"] = ordered.expected_return_date
-            yield row
+    for line in plan_lines.select_related("receipt__order__product_line__production_task", "receipt__order__sewing_group", "order_line__factory"):
+        receipt, ordered = line.receipt, line.order_line
+        part = {**ordered.snapshot, **line.snapshot}
+        row = _movement(receipt, line_id=line.pk, order=receipt.order, source="TUBE",
+                        task_number=receipt.order.product_line.production_task.task_number,
+                        business_date=receipt.receipt_date, voucher_number=receipt.receipt_number,
+                        quantity=line.received_quantity, unit=part.get("unit") or "支",
+                        factory_name=ordered.snapshot.get("factory_name") or ordered.factory.name, part=part,
+                        responsibility=(receipt.order_id, ordered.factory_id, ordered.component_identity))
+        row.update(movement_source(receipt.order, receipt, ordered.factory_id, part, "TUBE"))
+        if ordered.expected_return_date:
+            row["_deadline"] = ordered.expected_return_date
+        yield row
 
 
 def _powder_sources(request, task_number, *, active_only=False):

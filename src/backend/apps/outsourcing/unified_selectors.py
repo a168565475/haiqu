@@ -13,8 +13,7 @@ from django.db.models.functions import Coalesce
 from rest_framework import serializers
 
 from .models import (
-    TubeOutsourcingAction, TubeOutsourcingLine, TubeOutsourcingInput, TubeOutsourcingMaterial, TubeOutsourcingOrder,
-    TubeOutsourcingReceipt, TubeOutsourcingReceiptLine,
+    TubeOutsourcingLine, TubeOutsourcingInput, TubeOutsourcingMaterial, TubeOutsourcingOrder,
 )
 from .tube_selectors import saved_orders_for_permission
 from .tube_prices import part_plan_figures, planned_amount
@@ -175,14 +174,12 @@ def _tube_rows(candidates, filters):
     ).prefetch_related(
         Prefetch("lines", queryset=TubeOutsourcingLine.objects.order_by("created_at", "id")),
         Prefetch("materials", queryset=TubeOutsourcingMaterial.objects.order_by("created_at", "id"), to_attr="list_materials"),
-        Prefetch("actions", queryset=TubeOutsourcingAction.objects.all(), to_attr="list_actions"),
     )
-    receipts = {receipt.order_id: receipt for receipt in TubeOutsourcingReceipt.objects.filter(order_id__in=sources)
-        .prefetch_related(Prefetch("lines", queryset=TubeOutsourcingReceiptLine.objects.all(), to_attr="list_lines"))}
-    factory_id, rows = str(filters.get("factory_id", "")), {}
+    rows = {}
+    # 候选只取 plan 为空的根单；独立外发单退役后它们都是委外总单。
     orders = list(orders)
     from .plan_selectors import plan_quantities
-    totals = plan_quantities(order for order in orders if order.is_plan)
+    totals = plan_quantities(orders)
     plan_factories = defaultdict(dict)
     for model in (TubeOutsourcingLine, TubeOutsourcingInput, TubeOutsourcingMaterial):
         for value in model.objects.filter(order__plan_id__in=totals,
@@ -195,22 +192,19 @@ def _tube_rows(candidates, filters):
         row['order_number'] = order.public_order_number
         from .tube_kinds import output_unit
         unit = output_unit(order.source_kind)
-        lines = [line for line in order.list_lines if order.is_plan or not factory_id or str(line.factory_id) == factory_id]
-        materials = [material for material in order.list_materials
-                     if order.is_plan or not factory_id or str(material.factory_id) == factory_id]
+        lines = order.list_lines
         factories = {}
-        for line in [*lines, *materials]:
+        for line in [*lines, *order.list_materials]:
             snapshot = line.snapshot if isinstance(line.snapshot, dict) else {}
             factories[str(line.factory_id)] = snapshot.get("factory_name", "")
         internal_parts = []
-        if order.is_plan:
-            factories.update(plan_factories[str(order.pk)])
-            if filters.get('warehouse_stage') != 'all':
-                internal_parts = order.source_snapshot.get('sewing_part_assignments', {}).get('internal', [])
-                for part in internal_parts:
-                    factories[part['factory_id']] = part['factory_name']
-            for material in order.source_snapshot.get('planned_materials', []):
-                factories[str(material['factory_id'])] = material.get('factory_name', '')
+        factories.update(plan_factories[str(order.pk)])
+        if filters.get('warehouse_stage') != 'all':
+            internal_parts = order.source_snapshot.get('sewing_part_assignments', {}).get('internal', [])
+            for part in internal_parts:
+                factories[part['factory_id']] = part['factory_name']
+        for material in order.source_snapshot.get('planned_materials', []):
+            factories[str(material['factory_id'])] = material.get('factory_name', '')
         product = (order.schedule_product.product_snapshot if order.schedule_product_id else {
             field: getattr(order.product_line, f"{field}_snapshot")
             for field in ("product_name", "product_number", "item_number", "color_name")})
@@ -228,61 +222,25 @@ def _tube_rows(candidates, filters):
             delivery_date=order.expected_return_date, processing_count=len(lines),
             factory_names=sorted(factories.values()), factory_count=len(factories),
             planned_amount=planned_amount(lines),
-            receipt_state="MISSING" if order.status == "COMPLETED" else "NOT_RECEIVED", shortage_quantities=[],
+            receipt_state="NOT_RECEIVED", shortage_quantities=[],
         )
-        if factory_id and not order.is_plan:
-            row["factory_allocation_count"] = len(lines) + len(materials)
-        if order.is_plan:
-            summary = totals[str(order.pk)]['summary']
-            completed_label = '交付达标' if order.source_snapshot.get('screen_print_pieces') else '入库达标'
-            row.update(plan_summary=summary,
-                dispatched_quantities=[{'quantity': summary['dispatched_quantity'], 'unit': unit}],
-                returned_quantities=[{'quantity': summary['received_quantity'], 'unit': unit}],
-                receipt_state='RECORDED' if Decimal(summary['received_quantity']) > 0 else 'NOT_RECEIVED',
-                status_display=completed_label if order.status == 'COMPLETED' else row['status_display'])
-            if order.source_snapshot.get('part_flow'):
-                row.update(part_plan_figures(summary['quantity_totals'], row['planned_amount'], internal_parts))
-                if order.source_snapshot.get('sewing_part_assignments', {}).get('has_external') is False and order.status != 'CANCELLED':
-                    row['status_display'] = '本厂车缝'
-                row['dispatched_quantities'] = ([{'quantity': value['dispatched_quantity'], 'unit': value['unit']}
-                    for value in summary['input_totals']] if order.source_snapshot.get('sewing_inputs') else [
-                        {'quantity': value['dispatched_quantity'], 'unit': value['unit']} for value in summary['quantity_totals']])
-                row['returned_quantities'] = [{'quantity': value['received_quantity'], 'unit': value['unit']}
-                    for value in summary['quantity_totals']]
-            rows[row['row_key']] = row
-            continue
-        actions = {action.kind: action for action in order.list_actions}
-        dispatch = actions.get("DISPATCH")
-        # 状态或保存数量不能单独证明实发；先核对整单动作，再按厂投影冻结明细。
-        valid_dispatch = (bool(order.list_lines) and dispatch is not None and "CANCEL" not in actions
-                          and isinstance(dispatch.snapshot, dict)
-                          and dispatch.snapshot.get("quantity") == sum(line.quantity for line in order.list_lines))
-        if valid_dispatch:
-            quantities = defaultdict(Decimal)
-            if lines:
-                quantities[unit] += sum(line.quantity for line in lines)
-            for material in materials:
-                quantities[material.snapshot.get('unit', '')] += material.quantity
-            row["dispatched_quantities"] = _quantities(quantities)
-        receipt = receipts.get(order.pk)
-        if receipt is not None:
-            receipt_lines = {line.order_line_id: line for line in receipt.list_lines}
-            valid_receipt = (valid_dispatch and order.status == "COMPLETED"
-                and len(receipt_lines) == len(order.list_lines)
-                and all(line.pk in receipt_lines
-                    and receipt_lines[line.pk].dispatched_quantity == line.quantity
-                    and 0 <= receipt_lines[line.pk].received_quantity
-                    and receipt_lines[line.pk].shortage_quantity == max(line.quantity - receipt_lines[line.pk].received_quantity, 0)
-                    for line in order.list_lines))
-            row["receipt_state"] = "RECORDED" if valid_receipt else "MISSING"
-            if valid_receipt:
-                received = sum(receipt_lines[line.pk].received_quantity for line in lines)
-                shortage = sum(receipt_lines[line.pk].shortage_quantity for line in lines)
-                row.update(returned_quantities=[{"quantity": str(received), "unit": unit}] if lines else [],
-                           shortage_quantities=[{"quantity": str(shortage), "unit": unit}] if lines else [])
-                if factory_id:
-                    row["factory_returned_quantity"] = str(received)
-        rows[row["row_key"]] = row
+        summary = totals[str(order.pk)]['summary']
+        completed_label = '交付达标' if order.source_snapshot.get('screen_print_pieces') else '入库达标'
+        row.update(plan_summary=summary,
+            dispatched_quantities=[{'quantity': summary['dispatched_quantity'], 'unit': unit}],
+            returned_quantities=[{'quantity': summary['received_quantity'], 'unit': unit}],
+            receipt_state='RECORDED' if Decimal(summary['received_quantity']) > 0 else 'NOT_RECEIVED',
+            status_display=completed_label if order.status == 'COMPLETED' else row['status_display'])
+        if order.source_snapshot.get('part_flow'):
+            row.update(part_plan_figures(summary['quantity_totals'], row['planned_amount'], internal_parts))
+            if order.source_snapshot.get('sewing_part_assignments', {}).get('has_external') is False and order.status != 'CANCELLED':
+                row['status_display'] = '本厂车缝'
+            row['dispatched_quantities'] = ([{'quantity': value['dispatched_quantity'], 'unit': value['unit']}
+                for value in summary['input_totals']] if order.source_snapshot.get('sewing_inputs') else [
+                    {'quantity': value['dispatched_quantity'], 'unit': value['unit']} for value in summary['quantity_totals']])
+            row['returned_quantities'] = [{'quantity': value['received_quantity'], 'unit': value['unit']}
+                for value in summary['quantity_totals']]
+        rows[row['row_key']] = row
     return rows, totals
 
 
@@ -401,18 +359,10 @@ def _warehouse_actions(request, rows):
     """按钮同时满足动作的数据范围和当前状态；写接口仍复核库存及并发。"""
     tube_ids = [row['id'] for row in rows.values() if row['record_type'] == 'TUBE']
     allowed = {}
-    allowed[('TUBE', 'dispatch')] = set(map(str, warehouse_tube_orders(request, DISPATCH_PERMISSION).filter(
-        Q(status='PENDING_DISPATCH') | Q(is_plan=True, status__in=['PROCESSING', 'COMPLETED']),
-        pk__in=tube_ids).values_list('pk', flat=True)))
-    receivable = warehouse_tube_orders(request, RETURN_PERMISSION).filter(pk__in=tube_ids, status='PROCESSING').filter(
-        Exists(TubeOutsourcingAction.objects.filter(order_id=OuterRef('pk'), kind='DISPATCH')),
-        ~Exists(TubeOutsourcingAction.objects.filter(order_id=OuterRef('pk'), kind='CANCEL')),
-        ~Exists(TubeOutsourcingReceipt.objects.filter(order_id=OuterRef('pk'))),
-    )
-    allowed[('TUBE', 'return')] = set(map(str, receivable.values_list('pk', flat=True)))
-    allowed[('TUBE', 'return')].update(map(str, warehouse_tube_orders(request, RETURN_PERMISSION).filter(
-        pk__in=tube_ids, is_plan=True, status__in=['PENDING_DISPATCH', 'PROCESSING', 'COMPLETED']).values_list('pk', flat=True)))
+    # 独立外发单退役后列表只含委外总单：发货与回货都在总单中分次办理。
+    for action, permission in (('dispatch', DISPATCH_PERMISSION), ('return', RETURN_PERMISSION)):
+        allowed[('TUBE', action)] = set(map(str, warehouse_tube_orders(request, permission).filter(
+            pk__in=tube_ids, is_plan=True, status__in=['PENDING_DISPATCH', 'PROCESSING', 'COMPLETED']).values_list('pk', flat=True)))
     for row in rows.values():
         row['warehouse_actions'] = [action for action in ('dispatch', 'return')
-            if row['id'] in allowed.get((row['record_type'], action), set())
-            and not (row['record_type'] == 'TUBE' and action == 'return' and row.get('receipt_state') == 'MISSING')]
+            if row['id'] in allowed.get((row['record_type'], action), set())]

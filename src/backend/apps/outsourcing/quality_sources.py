@@ -41,7 +41,7 @@ def record_tube_quality(source, rows):
     order = source.order
     product = order.product_line
     factories = {}
-    if order.is_plan and not order.source_snapshot.get('part_flow'):
+    if not order.source_snapshot.get('part_flow'):
         # 此类总单的实际发货允许另选加工厂，回货仅关联总单部件。
         for component, factory_id, name in TubeOutsourcingLine.objects.filter(
                 order__plan=order, order__status__in=['PROCESSING', 'COMPLETED'],
@@ -67,7 +67,7 @@ def record_tube_quality(source, rows):
             unit=row.snapshot.get('unit') or stock['unit_name'],
             received_quantity=row.received_quantity,
         ))
-    _create_batch(kind='PLAN' if order.is_plan else 'TUBE', source=source, order=order,
+    _create_batch(kind='PLAN', source=source, order=order,
                   number=source.receipt_number, date=source.receipt_date, order_number=order.public_order_number,
                   task_id=product.production_task_id, craft_name=order.craft.name,
                   receiver_id=source.actor_employee_id, lines=lines)

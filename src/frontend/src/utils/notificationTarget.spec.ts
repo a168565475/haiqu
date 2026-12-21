@@ -148,11 +148,11 @@ describe('通知命名路由白名单', () => {
     }
     expect(() => notificationRoute('TUBE_OUTSOURCING_ORDER_CREATED', forgedTube)).toThrow()
   })
-  it('更正及损耗使用各自固定目标，删除知悉拒绝任何伪造目标', () => {
+  it('更正使用固定目标，已退役的管材少回通知及删除知悉拒绝任何伪造目标', () => {
     expect(notificationRoute('WORK_REPORT_CORRECTED', { ...target, route_name: 'work-report-day-detail', params: { productionDate: '2026-10-21' } }).name).toBe('work-report-day-detail')
     for (const params of [{ id }, { orderId: id }] as Record<string, string>[]) {
-      expect(notificationRoute('TUBE_OUTSOURCING_SHORTAGE_RECORDED', { ...target, route_name: 'workshop-outsourcing-tube-detail', params }))
-        .toEqual({ name: 'workshop-outsourcing-tube-detail', params: { id } })
+      expect(() => notificationRoute('TUBE_OUTSOURCING_SHORTAGE_RECORDED', { ...target, route_name: 'workshop-outsourcing-tube-detail', params })).toThrow()
+      expect(() => notificationRoute('TUBE_OUTSOURCING_SHORTAGE_RECORDED', { ...target, target_key: 'role-policy', route_name: 'workshop-outsourcing-tube-detail', params })).toThrow()
     }
     expect(() => notificationRoute('WORK_REPORT_DELETED', target)).toThrow()
   })

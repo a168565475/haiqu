@@ -1,11 +1,10 @@
 from datetime import timedelta
-from uuid import uuid4
 
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from apps.outsourcing.models import TubeOutsourcingAction, TubeOutsourcingOrder
+from apps.outsourcing.models import TubeOutsourcingOrder
 from . import test_part_flow_plan_api as plans
 
 
@@ -69,35 +68,6 @@ class SewingWorkbenchTests(plans.PartFlowPlanFixture, APITestCase):
         for url, params in (('', {'warehouse_stage':'all'}), ('items/', {'category':'other'}),
                             ('items/', {'category':'send','page':0}), ('activity/', {'period':'week'})):
             self.assertEqual(self.client.get(self.url+url, params).status_code, 400)
-
-    def test_old_standalone_order_counts_once_at_actual_shipment_date(self):
-        # 旧裁片整套单只有加工明细，一次实发，来源快照没有新版的多裁片投入清单。
-        data = self.create_part_plan()
-        order = TubeOutsourcingOrder.objects.get(pk=data['id'])
-        order.is_plan, order.source_snapshot = False, {}
-        order.save(update_fields=['is_plan', 'source_snapshot'])
-        line = order.lines.get()
-        line.snapshot = {'part_name': '老款布套'}
-        line.save(update_fields=['snapshot'])
-        self.assertEqual(self.get('items/', category='send')[0]['materials'][0]['unit'], '套')
-        today = timezone.localdate()
-        prior_year = today.replace(month=1, day=1) - timedelta(days=1)
-        action = TubeOutsourcingAction.objects.create(order=order, kind='DISPATCH',
-            actual_dispatch_date=prior_year, actor_employee=self.employee, client_request_id=uuid4(),
-            request_payload_hash='workbench-history')
-        order.status = 'PROCESSING'
-        order.save(update_fields=['status'])
-        self.assertEqual(self.get()['counts']['send'], 0)
-        row, = self.get('items/', category='today')
-        self.assertEqual((row['is_plan'], row['parts'][0]['remaining']), (False, str(line.quantity)))
-        self.assertEqual(self.get('activity/', period='year')['dispatch_orders'], 0)
-        action.actual_dispatch_date = today
-        action.save(update_fields=['actual_dispatch_date'])
-        self.assertEqual(self.get('activity/')['dispatch_orders'], 1)
-        order.status = 'COMPLETED'
-        order.save(update_fields=['status'])
-        self.assertFalse(any(self.get()['counts'].values()))
-        self.assertEqual(self.get('activity/')['dispatch_orders'], 1)
 
     @override_settings(MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True, ACCESS_MANAGEMENT_ENABLED=True)
     def test_ordinary_scopes_isolate_rows_on_all_endpoints(self):

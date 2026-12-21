@@ -64,15 +64,15 @@ def _tube_orders(request, rows, end):
     for pk, root in members.values_list('pk', 'sewing_group_id'):
         by_plan[pk] = groups[root]
 
-    # 总单逐部位按冻结 BOM 应回量，独立原单按实发数量。不能用一款多收抵另一款短收。
+    # 总单逐部位按冻结 BOM 应回量。不能用一款多收抵另一款短收。
     parts = TubeOutsourcingLine.objects.filter(order_id__in=by_plan).order_by()
-    for pk, plan_id, factory, name, saved_name, due, quantity, unit, required, is_plan, kind in parts.values_list(
-            'pk', 'order_id', 'factory_id', 'factory__name', 'snapshot__factory_name', 'expected_return_date', 'quantity',
-            'snapshot__unit', 'snapshot__order_required', 'order__is_plan', 'order__source_kind'):
+    for pk, plan_id, factory, name, saved_name, due, unit, required, kind in parts.values_list(
+            'pk', 'order_id', 'factory_id', 'factory__name', 'snapshot__factory_name', 'expected_return_date',
+            'snapshot__unit', 'snapshot__order_required', 'order__source_kind'):
         order = by_plan[plan_id]
         order.factories[factory] = saved_name or name
         try:
-            target = Decimal(str(required)) if is_plan else Decimal(quantity)
+            target = Decimal(str(required))
         except InvalidOperation:
             order.unknown = True
             continue

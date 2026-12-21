@@ -62,7 +62,7 @@ class TubeProductDisplayTests(ScopedActorMixin, TubeApiFixture, APITestCase):
         self.product_line.save(update_fields=['specification_snapshot', 'customer_specification_snapshot',
             'customer_color_snapshot', 'color_name_snapshot', 'material_snapshot'])
         before = (TubeOutsourcingOrder.objects.count(), PublicStockMovement.objects.count(), AuditLog.objects.count())
-        for row in [self.options_product(), self.context()]:
+        for row in [self.options_product(), self.plan_source_context()]:
             self.assertEqual(row['specification'], raw)
             self.assertEqual(row['specification_display'], '47*55*79')
             self.assertEqual(row['material'], 'PE')
@@ -98,7 +98,7 @@ class TubeProductDisplayTests(ScopedActorMixin, TubeApiFixture, APITestCase):
         self.grant('outsourcing.view_outsourcingorder', 'CRAFT', [self.spray])
         self.assertFalse(get_user_model().objects.get(pk=self.scope_user.pk).has_perm('production_tasks.view_productiontask'))
         row = self.options_product()
-        self.assertEqual(self.context()['image_file_id'], str(image.pk))
+        self.assertEqual(self.plan_source_context()['image_file_id'], str(image.pk))
         response = self.client.get(row['image_url'], HTTP_HOST='localhost')
         self.assertEqual(response.status_code, 200)
         image_bytes = b''.join(response.streaming_content)

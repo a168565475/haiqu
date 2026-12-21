@@ -70,6 +70,8 @@ class TubeOutsourcingOrder(TimeStampedModel):
             models.CheckConstraint(condition=Q(schedule_product__isnull=False) | Q(source_snapshot__contains={'screen_print_pieces': True}),
                                    name='tube_schedule_or_piece_print'),
             models.CheckConstraint(condition=Q(is_plan=False) | Q(plan__isnull=True), name='tube_plan_not_nested'),
+            # 独立外发单已退役：只允许委外总单及总单下的实际发货批次。
+            models.CheckConstraint(condition=Q(is_plan=True) | Q(plan__isnull=False), name='tube_order_plan_or_batch'),
             models.CheckConstraint(condition=Q(sewing_group__isnull=True) | Q(is_plan=True), name='tube_sewing_group_plan'),
             models.UniqueConstraint(fields=['product_line', 'craft'], condition=Q(is_plan=True) & ~Q(status='CANCELLED'), name='tube_active_plan_unique'),
             models.CheckConstraint(condition=Q(stock_mode='PUBLIC_V2'), name='tube_order_public_mode'),
@@ -240,59 +242,3 @@ class TubeOutsourcingMaterial(TimeStampedModel):
 
     def delete(self, *args, **kwargs):
         raise ValidationError('已保存附带五金须保留，不支持直接删除。')
-
-
-class TubeOutsourcingReceipt(TimeStampedModel):
-    """一单一次最终回货；全零也保留完整凭证。"""
-    order = models.OneToOneField(TubeOutsourcingOrder, on_delete=models.PROTECT, related_name='final_receipt')
-    receipt_number = models.CharField(max_length=50, unique=True)
-    client_request_id = models.UUIDField(unique=True)
-    request_payload_hash = models.CharField(max_length=64)
-    receipt_date = models.DateField()
-    warehouse = models.ForeignKey('inventory.Warehouse', null=True, blank=True, on_delete=models.PROTECT,
-                                  related_name='tube_outsourcing_receipts')
-    actor_employee = models.ForeignKey('organizations.Employee', on_delete=models.PROTECT,
-                                       related_name='tube_outsourcing_receipts')
-    remark = models.TextField(blank=True)
-    snapshot = models.JSONField(default=dict)
-
-    class Meta:
-        db_table = 'tube_outsourcing_receipt'
-        default_permissions = ()
-
-    def delete(self, *args, **kwargs):
-        raise ValidationError('管材最终回货凭证须保留，不支持直接删除。')
-
-
-class TubeOutsourcingReceiptLine(TimeStampedModel):
-    receipt = models.ForeignKey(TubeOutsourcingReceipt, on_delete=models.PROTECT, related_name='lines')
-    order_line = models.OneToOneField(TubeOutsourcingLine, on_delete=models.PROTECT, related_name='receipt_line')
-    dispatched_quantity = models.PositiveBigIntegerField()
-    received_quantity = models.PositiveBigIntegerField()
-    shortage_quantity = models.PositiveBigIntegerField()
-    shortage_reason = models.TextField(blank=True)
-    zone = models.ForeignKey('inventory.WarehouseZone', null=True, blank=True, on_delete=models.PROTECT,
-                             related_name='tube_outsourcing_receipt_lines')
-    stock_movement = models.OneToOneField('inventory.PublicStockMovement', null=True, blank=True,
-                                         on_delete=models.PROTECT, related_name='tube_outsourcing_receipt_line')
-    snapshot = models.JSONField(default=dict)
-
-    class Meta:
-        db_table = 'tube_outsourcing_receipt_line'
-        default_permissions = ()
-        constraints = [
-            models.CheckConstraint(condition=Q(dispatched_quantity__gt=0,
-                dispatched_quantity__lte=99999999999999, received_quantity__gte=0,
-                received_quantity__lte=99999999999999), name='tube_receipt_quantity_valid'),
-            models.CheckConstraint(condition=(Q(received_quantity__gte=models.F('dispatched_quantity'), shortage_quantity=0)
-                | Q(received_quantity__lt=models.F('dispatched_quantity'),
-                    shortage_quantity=models.F('dispatched_quantity') - models.F('received_quantity'))), name='tube_receipt_shortage_valid'),
-            models.CheckConstraint(condition=Q(shortage_quantity=0) | ~Q(shortage_reason=''),
-                                   name='tube_receipt_shortage_reason'),
-            models.CheckConstraint(condition=(Q(received_quantity=0, zone__isnull=True, stock_movement__isnull=True)
-                | Q(received_quantity__gt=0, zone__isnull=False, stock_movement__isnull=False)),
-                name='tube_receipt_stock_shape'),
-        ]
-
-    def delete(self, *args, **kwargs):
-        raise ValidationError('管材最终回货明细须保留，不支持直接删除。')

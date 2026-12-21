@@ -18,7 +18,7 @@ from .printed_pieces import processor_transfer_quantities
 from .sewing_assignments import internal_sewing_assignment_in_use
 from .fabric_plan_groups import legacy_fabric_part_keys, saved_fabric_plan_key, sewing_specification
 from .component_source_snapshots import frozen_component_source_materials
-from .tube_selectors import (CANCEL_PERMISSION, DISPATCH_PERMISSION, RETURN_PERMISSION,
+from .tube_selectors import (CANCEL_PERMISSION, DISPATCH_PERMISSION, RETURN_PERMISSION, VIEW_PERMISSION,
                             require_saved_order_access, source_factory_options)
 from .warehouse_access import warehouse_stage
 
@@ -311,9 +311,29 @@ def plan_detail_data(order, data, request):
     return data
 
 
+def require_receipt_read_access(request, order):
+    from django.shortcuts import get_object_or_404
+    from .warehouse_access import warehouse_tube_orders
+    if warehouse_stage(request):
+        get_object_or_404(warehouse_tube_orders(request), pk=order.pk)
+        return
+    # 每个动作单独检查自己的原单工艺范围，不能拼接两种权限的范围。
+    for permission in (VIEW_PERMISSION, RETURN_PERMISSION):
+        if permission == RETURN_PERMISSION and order.source_snapshot.get('sewing_part_assignments', {}).get('has_external') is False:
+            continue
+        if not module_policy.has_permission(request, permission):
+            continue
+        try:
+            require_saved_order_access(request, order, permission)
+            return
+        except (APIException, Http404):
+            # 查看范围不含本单时（404）继续核对回货范围，两种权限的范围不拼接。
+            continue
+    raise PermissionDenied('当前账号没有查看该委外总单回货信息的工艺权限。')
+
+
 def plan_receipt_preview(order, request):
     from .tube_selectors import saved_order_data
-    from .tube_receipt_selectors import require_receipt_read_access
     require_receipt_read_access(request, order)
     data = saved_order_data(order, request=request, include_metal_basis=False)
     zones = list(WarehouseZone.objects.filter(status='ACTIVE', warehouse__status='ACTIVE',
@@ -324,4 +344,4 @@ def plan_receipt_preview(order, request):
         'blockers': [] if can_receive else ['当前总单没有入库部件或无回货确认权限。'],
         'actor_name': request.employee.display_name, 'today': str(timezone.localdate()),
         'warehouses': list(warehouses.values()), 'zones': [{'id': str(zone.pk), 'warehouse_id': str(zone.warehouse_id),
-            'warehouse': zone.warehouse.warehouse_name, 'name': zone.zone_name} for zone in zones], 'receipt': None}
+            'warehouse': zone.warehouse.warehouse_name, 'name': zone.zone_name} for zone in zones]}

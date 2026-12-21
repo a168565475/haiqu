@@ -1,4 +1,4 @@
-"""新外发预留与旧厂内入库真实接口的交叉回归。"""
+"""委外总单金工实发与旧厂内入库真实接口的交叉回归。"""
 import uuid
 from decimal import Decimal
 
@@ -9,7 +9,7 @@ from rest_framework.test import APITestCase
 from apps.material_issues.pipe_requirements import sync_pipe_requirement
 from apps.material_issues.processing_selectors import digest, frozen_source
 from apps.outsourcing.models import TubeOutsourcingLine
-from apps.outsourcing.tests.test_tube_orders_api import TubeApiFixture
+from apps.outsourcing.tests.test_plan_orders_api import PlanApiFixture
 
 from ..models import InternalSemiFinishedReceiptLine, PublicStockMovement
 from ..public_stock_identity import build_semi_finished_identity
@@ -18,7 +18,7 @@ from ..stock_services import InventoryStockValidationError
 
 
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True)
-class TubeReservationLegacyReceiptTests(TubeApiFixture, APITestCase):
+class TubeReservationLegacyReceiptTests(PlanApiFixture, APITestCase):
     receipt_url = "/api/v1/semi-finished-receipts/"
 
     def setUp(self):
@@ -53,9 +53,12 @@ class TubeReservationLegacyReceiptTests(TubeApiFixture, APITestCase):
         self.assertEqual(InternalSemiFinishedReceiptLine.objects.get().quantity, 100)
         self.assertEqual(Decimal(self.receipt_preview(plan)["lines"][0]["can_receive"]), 0)
 
-    def test_saved_metal_reservation_reduces_cross_plan_old_preview_and_blocks_excess(self):
-        self.post_order(self.order_payload("METAL", "60"))
-        # 原外发计划作废后，新无喷塑计划仍复用同产品投入；已保存预留不能随计划隐藏。
+    def dispatch_metal_batch(self, quantity):
+        return self.write_plan(self.plan(), "dispatch", self.dispatch_payload("METAL", quantity))
+
+    def test_dispatched_metal_batch_reduces_cross_plan_old_preview_and_blocks_excess(self):
+        self.dispatch_metal_batch("60")
+        # 原外发计划作废后，新无喷塑计划仍复用同产品投入；总单已实发的首次产出不能随计划隐藏。
         plan = self.second_plan()
         preview = self.receipt_preview(plan)
         self.assertEqual(Decimal(preview["lines"][0]["can_receive"]), 40)
@@ -67,11 +70,11 @@ class TubeReservationLegacyReceiptTests(TubeApiFixture, APITestCase):
         accepted = self.receipt_confirm(plan, 40, preview["etag"])
         self.assertEqual(accepted.status_code, 201, accepted.data)
         self.assertEqual(InternalSemiFinishedReceiptLine.objects.get().quantity, 40)
-        self.assertEqual(TubeOutsourcingLine.objects.get().quantity, 60)
+        self.assertEqual(TubeOutsourcingLine.objects.get(order__plan__isnull=False).quantity, 60)
         self.assertEqual(Decimal(self.receipt_preview(plan)["lines"][0]["can_receive"]), 0)
 
     def test_repeated_direct_credits_cannot_reuse_reported_unreserved_output(self):
-        self.post_order(self.order_payload("METAL", "60"))
+        self.dispatch_metal_batch("60")
         identity = build_semi_finished_identity(bom_line=self.metal_bom_line,
             completed_craft=self.craft, unit=self.piece_unit)
 

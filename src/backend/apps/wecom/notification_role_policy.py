@@ -144,10 +144,6 @@ ROLE_POLICIES = {
         'FACTORY_MANAGER': _rule(READ_OUTSIDE), 'OUTSOURCING': _rule(READ_OUTSIDE, exclude_actor=True),
         'MERCHANDISER': _follow(READ_OUTSIDE), 'COATING_MATERIALS': _coating(),
     },
-    'TUBE_OUTSOURCING_SHORTAGE_RECORDED': {
-        'FACTORY_MANAGER': _rule(READ_OUTSIDE), 'OUTSOURCING': _rule(READ_OUTSIDE, exclude_actor=True),
-        'MERCHANDISER': _follow(READ_OUTSIDE), 'COATING_MATERIALS': _coating(),
-    },
     'OUTSOURCING_FACTORY_DISABLED': {
         'OUTSOURCING': _rule('outsourcing.view_outsourcingfactory', exclude_actor=True),
         'COATING_MATERIALS': _coating(),

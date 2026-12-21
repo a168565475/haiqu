@@ -6,7 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { UnifiedOutsourcingOrder } from '@/types/unifiedOutsourcing'
 import type { TubeOrderDetail } from '@/types/tubeOutsourcing'
 
-const calls = vi.hoisted(() => ({ tube: vi.fn(), receiptCanClose: true }))
+const calls = vi.hoisted(() => ({ tube: vi.fn() }))
 const route = reactive({ meta: { outsourcingWorkspace: 'warehouse' } as Record<string, string> })
 vi.mock('vue-router', () => ({ useRoute: () => route }))
 vi.mock('@/stores/auth', async () => {
@@ -19,18 +19,6 @@ vi.mock('./TubeOutsourcingPlanDetail.vue', () => ({ default: {
   name: 'TubeOutsourcingPlanDetail', props: { order: Object, warehouse: Boolean, actionOnly: Boolean, blocked: Boolean, entryAction: String },
   emits: ['updated', 'refresh', 'closed'], template: '<div data-testid="plan-action" />',
 } }))
-vi.mock('@/views/outsourcing/TubeOutsourcingDetailView.vue', () => ({ default: {
-  name: 'TubeOutsourcingDetailView', props: { orderId: String, entryAction: String, actionOnly: Boolean },
-  emits: ['updated', 'closed'], template: '<div data-testid="legacy-dispatch" />',
-} }))
-vi.mock('@/views/inventory/TubeCoatingReceiptView.vue', async () => {
-  const { defineComponent } = await import('vue')
-  return { default: defineComponent({
-    name: 'TubeCoatingReceiptView', props: { orderId: String, embedded: Boolean }, emits: ['updated', 'closed'],
-    setup(_, { expose }) { expose({ canClose: () => calls.receiptCanClose }) },
-    template: '<div data-testid="legacy-receipt" />',
-  }) }
-})
 vi.mock('@/components/common/AppWindowDialog.vue', async () => {
   const { defineComponent } = await import('vue')
   return { default: defineComponent({
@@ -75,7 +63,7 @@ function deferred<T>() {
   return { promise, resolve }
 }
 beforeEach(() => {
-  vi.resetAllMocks(); calls.receiptCanClose = true
+  vi.resetAllMocks()
   Object.assign(auth, { user: { id: 7 }, initialized: true, identityReady: true, identityGeneration: 1, identityRequestGeneration: 1 })
   route.meta = { outsourcingWorkspace: 'warehouse' }
   calls.tube.mockResolvedValue(latestPlan)
@@ -90,21 +78,12 @@ describe('仓库列表委外动作宿主', () => {
     expect(calls.tube).toHaveBeenCalledExactlyOnceWith('order-1', true)
     expect(wrapper.getComponent({ name: 'TubeOutsourcingPlanDetail' }).props()).toMatchObject({ order: latestPlan, warehouse: true, actionOnly: true, entryAction: action, blocked: false })
   })
-  it('旧管材发出沿用原详情动作，不转换为总单接口', async () => {
-    const wrapper = mountHost({ is_plan: false })
+  it.each(['dispatch', 'return'] as const)('独立外发单已退役，非总单%s不读取、不挂载收发组件，仍可关闭', async action => {
+    const wrapper = mountHost({ is_plan: false }, action)
     await flushPromises()
-    expect(wrapper.getComponent({ name: 'TubeOutsourcingDetailView' }).props()).toMatchObject({ orderId: 'order-1', entryAction: 'dispatch', actionOnly: true })
     expect(calls.tube).not.toHaveBeenCalled()
-  })
-  it('旧管材入库最大化打开原入库页，提交中阻止关闭', async () => {
-    const wrapper = mountHost({ is_plan: false }, 'return')
-    await flushPromises()
-    expect(wrapper.getComponent({ name: 'TubeCoatingReceiptView' }).props()).toMatchObject({ orderId: 'order-1', embedded: true })
-    expect(wrapper.getComponent({ name: 'AppWindowDialog' }).props()).toMatchObject({ width: 1800, title: '外发入库', fullscreen: true })
-    calls.receiptCanClose = false
-    await wrapper.get('[data-testid="window-close"]').trigger('click')
-    expect(wrapper.emitted('closed')).toBeUndefined()
-    calls.receiptCanClose = true
+    expect(wrapper.find('[data-testid="plan-action"]').exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain('未开放')
     await wrapper.get('[data-testid="window-close"]').trigger('click')
     expect(wrapper.emitted('closed')).toHaveLength(1)
   })

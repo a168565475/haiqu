@@ -6,7 +6,7 @@ from rest_framework import serializers
 from drf_spectacular.utils import extend_schema_field
 
 from ..models import PriceUnit, TubeSourceKind
-from ..tube_kinds import CUTTING_SOURCES
+from ..tube_kinds import CUTTING_SOURCES, STANDALONE_RETIRED_MESSAGE
 
 
 @extend_schema_field({'oneOf': [{'type': 'integer', 'minimum': 0, 'maximum': 99999999999999},
@@ -114,6 +114,8 @@ class TubeSourceQuerySerializer(serializers.Serializer):
 
     def validate(self, attrs):
         if not self.context.get('cut_piece_printing'):
+            if not attrs.get('is_plan') and not attrs.get('plan_id'):
+                raise serializers.ValidationError({'is_plan': STANDALONE_RETIRED_MESSAGE})
             if not attrs.get('schedule_product_id') and not (attrs.get('plan_id') and attrs.get('product_line_id')):
                 raise serializers.ValidationError({'schedule_product_id': '请选择产品。'})
             if attrs.get('product_line_id') and not attrs.get('plan_id'):
@@ -215,8 +217,6 @@ class TubeOrderWriteSerializer(TubeSourceQuerySerializer):
             raise serializers.ValidationError({'lines': '裁片委外只支持按支计价。'})
         validate_plan_dates(attrs, attrs['lines'])
         materials = attrs.get('materials', [])
-        if not attrs.get('is_plan') and any(not row.get('zone_id') for row in materials):
-            raise serializers.ValidationError({'materials': '实际发货的随单材料必须选择来源库区。'})
         if materials and not attrs.get('material_source_revision'):
             raise serializers.ValidationError({'material_source_revision': '请选择并刷新随单材料来源。'})
         # 保持旧无五金请求的幂等摘要，空数组不改变既有保存内容。
@@ -307,10 +307,6 @@ class TubeActionWriteSerializer(serializers.Serializer):
         return super().to_internal_value(data)
 
 
-class TubeDispatchWriteSerializer(TubeActionWriteSerializer):
-    actual_dispatch_date = serializers.DateField()
-
-
 class TubePlanInputSerializer(TubeCorrectionLineSerializer):
     print_order_line_id = serializers.UUIDField(required=False)
 
@@ -374,14 +370,6 @@ class TubePlanDispatchSerializer(TubePlanDispatchBatchSerializer):
         return super().validate(attrs)
 
 
-class TubeReceiptCandidatesQuerySerializer(serializers.Serializer):
-    category = serializers.ChoiceField(choices=['tube', 'cutting'], required=False, default='tube')
-    search = serializers.CharField(required=False, allow_blank=True, max_length=200, default='')
-    source_kind = serializers.ChoiceField(choices=TubeSourceKind.choices, required=False)
-    page = serializers.IntegerField(min_value=1, max_value=1000000, default=1)
-    page_size = serializers.IntegerField(min_value=1, max_value=100, default=50)
-
-
 class TubeReceiptLineWriteSerializer(serializers.Serializer):
     order_line_id = serializers.UUIDField()
     received_quantity = TubeQuantityField(allow_null=True)
@@ -428,70 +416,6 @@ class TubeReceiptWriteSerializer(TubeActionWriteSerializer):
         return attrs
 
 
-class TubeReceiptResultLineSerializer(serializers.Serializer):
-    id = serializers.UUIDField()
-    order_line_id = serializers.UUIDField()
-    component_identity = serializers.UUIDField()
-    part_name = serializers.CharField()
-    material = serializers.CharField()
-    specification = serializers.CharField()
-    unit = serializers.CharField(allow_null=True)
-    pieces_per_set = serializers.IntegerField(allow_null=True)
-    fabric_material = serializers.CharField(allow_null=True)
-    fabric_specification = serializers.CharField(allow_null=True)
-    fabric_color = serializers.CharField(allow_null=True)
-    completed_craft_name = serializers.CharField(allow_null=True)
-    # 裁片的回货凭证不填写管材专属参数。
-    thickness = serializers.CharField(allow_null=True, allow_blank=True)
-    cutting_length_mm = serializers.CharField(allow_null=True, allow_blank=True)
-    raw_color = serializers.CharField(allow_null=True, allow_blank=True)
-    spray_color = serializers.CharField(allow_null=True, allow_blank=True)
-    factory_id = serializers.UUIDField()
-    factory_name = serializers.CharField()
-    unit_price = serializers.CharField(allow_null=True)
-    planned_amount = serializers.CharField(allow_null=True)
-    dispatched_quantity = serializers.CharField()
-    received_quantity = serializers.CharField()
-    shortage_quantity = serializers.CharField()
-    shortage_reason = serializers.CharField(allow_blank=True)
-    zone_id = serializers.UUIDField(allow_null=True)
-    zone_name = serializers.CharField(allow_blank=True)
-    stock_movement_id = serializers.UUIDField(allow_null=True)
-
-
-class TubeReceiptResultSerializer(serializers.Serializer):
-    id = serializers.UUIDField()
-    quality_status = serializers.ChoiceField(choices=['PENDING', 'CHECKED'], required=False)
-    receipt_number = serializers.CharField()
-    order_id = serializers.UUIDField()
-    order_number = serializers.CharField()
-    status = serializers.ChoiceField(choices=['COMPLETED'])
-    source_kind = serializers.ChoiceField(choices=TubeSourceKind.choices)
-    source_label = serializers.CharField()
-    category = serializers.ChoiceField(choices=['tube', 'cutting'])
-    output_unit = serializers.CharField()
-    craft_id = serializers.UUIDField()
-    craft_name = serializers.CharField()
-    client_request_id = serializers.UUIDField()
-    receipt_date = serializers.DateField()
-    warehouse_id = serializers.UUIDField(allow_null=True)
-    warehouse_name = serializers.CharField(allow_blank=True)
-    confirmed_at = serializers.DateTimeField()
-    actor_name = serializers.CharField()
-    remark = serializers.CharField(allow_blank=True)
-    total_dispatched_quantity = serializers.CharField()
-    total_received_quantity = serializers.CharField()
-    total_shortage_quantity = serializers.CharField()
-    planned_amount = serializers.CharField(allow_null=True)
-    etag = serializers.CharField()
-    created = serializers.BooleanField()
-    lines = TubeReceiptResultLineSerializer(many=True)
-
-
-class TubeReceiptResponseSerializer(serializers.Serializer):
-    data = TubeReceiptResultSerializer()
-
-
 class TubeReceiptZoneSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     warehouse_id = serializers.UUIDField()
@@ -513,40 +437,7 @@ class TubeReceiptPreviewSerializer(serializers.Serializer):
     today = serializers.DateField()
     warehouses = TubeReceiptWarehouseSerializer(many=True)
     zones = TubeReceiptZoneSerializer(many=True)
-    receipt = TubeReceiptResultSerializer(allow_null=True)
 
 
 class TubeReceiptPreviewResponseSerializer(serializers.Serializer):
     data = TubeReceiptPreviewSerializer()
-
-
-class TubeReceiptCandidateSerializer(serializers.Serializer):
-    id = serializers.UUIDField()
-    order_number = serializers.CharField()
-    task_number = serializers.CharField()
-    task_order_number = serializers.CharField()
-    product_number = serializers.CharField()
-    item_number = serializers.CharField()
-    product_name = serializers.CharField()
-    color = serializers.CharField()
-    source_kind = serializers.ChoiceField(choices=TubeSourceKind.choices)
-    source_label = serializers.CharField()
-    category = serializers.ChoiceField(choices=['tube', 'cutting'])
-    output_unit = serializers.CharField()
-    craft_id = serializers.UUIDField()
-    craft_name = serializers.CharField()
-    actual_dispatch_date = serializers.DateField()
-    expected_return_date = serializers.DateField()
-    total_quantity = serializers.CharField()
-    factory_names = serializers.ListField(child=serializers.CharField())
-
-
-class TubeReceiptCandidatesSerializer(serializers.Serializer):
-    items = TubeReceiptCandidateSerializer(many=True)
-    total = serializers.IntegerField()
-    page = serializers.IntegerField()
-    page_size = serializers.IntegerField()
-
-
-class TubeReceiptCandidatesResponseSerializer(serializers.Serializer):
-    data = TubeReceiptCandidatesSerializer()

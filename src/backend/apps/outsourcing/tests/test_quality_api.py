@@ -29,14 +29,17 @@ class QualityInputTests(SimpleTestCase):
         self.assertFalse(QualityConfirmation(data={'lines': [{**line, 'accepted_quantity': '0.5'}]}).is_valid())
 
 
-@override_settings(MODULE_ACCESS_ENABLED=True, SALES_ACCESS_ENABLED=True,
-                   ACCESS_RESOURCE_SCOPES_ENABLED=True, ACCESS_MANAGEMENT_ENABLED=True)
-class QualityApiTests(ScopedActorMixin, APITestCase):
+@override_settings(MODULE_ACCESS_ENABLED=True, SALES_ACCESS_ENABLED=True, TUBE_OUTSOURCING_ENABLED=True,
+                   PUBLIC_STOCK_FLOW_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True, ACCESS_MANAGEMENT_ENABLED=True)
+class QualityApiTests(ScopedActorMixin, PlanApiFixture, APITestCase):
     def setUp(self):
+        super().setUp()
+        # 质检确认先锁定来源总单产品；一次性最终回货已退役，来源只能是真实委外总单。
+        order = self.plan()
         self.scoped_actor()
         self.craft = Craft.objects.create(name='质检工艺', craft_type='EXTERNAL')
         self.receipt = OutsourcingQualityReceipt.objects.create(
-            source_kind='TUBE', source_id=uuid4(), order_id=uuid4(), receipt_number='Q-R01',
+            source_kind='PLAN', source_id=uuid4(), order_id=order['id'], receipt_number='Q-R01',
             order_number='Q-O01', craft=self.craft, craft_name=self.craft.name,
             receipt_date=timezone.localdate(), received_by=self.scope_employee)
         self.line = self.receipt.lines.create(source_line_id=uuid4(), part_name='侧架', unit='支',

@@ -11,7 +11,7 @@ from apps.access_control.module_policy import has_permission
 from apps.access_control.resource_scopes import filter_crafts
 from apps.inventory.public_stock_mode import public_flow_enabled
 
-from .models import TubeOutsourcingAction, TubeOutsourcingOrder, TubeOutsourcingReceiptLine, TubePlanReceiptLine
+from .models import TubeOutsourcingAction, TubeOutsourcingOrder, TubePlanReceiptLine
 from .plan_models import SewingGroupRecord
 from .movement_groups import grouped_movements, movement_source
 from .sewing_tracking import TRACKED_CRAFTS
@@ -31,10 +31,9 @@ def _row(key, record, task_number, process, business_date, voucher_number, *,
 
 
 def _tube_dispatches(roots):
-    # 实发批次由原计划单的查看权限覆盖，独立单则检查自身权限。
+    # 实发批次由所属委外总单的查看权限覆盖。
     actions = TubeOutsourcingAction.objects.filter(
-        Q(order__plan_id__in=roots.filter(is_plan=True).values("pk"))
-        | Q(order_id__in=roots.filter(is_plan=False).values("pk")),
+        order__plan_id__in=roots.filter(is_plan=True).values("pk"),
         kind="DISPATCH", order__is_plan=False, order__status__in=("PROCESSING", "COMPLETED"),
     ).select_related("order__product_line__production_task", "order__plan__product_line", "order__plan__sewing_group",
                      "order__sewing_group", "order__craft").prefetch_related(
@@ -50,7 +49,7 @@ def _tube_dispatches(roots):
             yield _row(line.pk, *facts, name=line.snapshot.get("part_name") or "",
                        factory=line.snapshot.get("factory_name") or line.factory.name,
                        quantity=line.quantity, unit=line.snapshot.get("unit") or "",
-                       source=movement_source(order.plan or order, order, line.factory_id, line.snapshot, "INPUT" if uses_inputs else "PART"),
+                       source=movement_source(order.plan, order, line.factory_id, line.snapshot, "INPUT" if uses_inputs else "PART"),
                        direct_transfer=bool(uses_inputs and line.print_order_line_id))
         if process == "SEWING":
             for material in order.materials.all():
@@ -59,7 +58,7 @@ def _tube_dispatches(roots):
                 key = f"{order.pk}:{material.bom_line_id}:{material.factory_id}:{unit}"
                 yield _row(key, *facts, name=snap.get("name") or snap.get("part_name") or snap.get("material") or "",
                            factory=snap.get("factory_name") or material.factory.name,
-                           source=movement_source(order.plan or order, order, material.factory_id, snap, "MATERIAL"),
+                           source=movement_source(order.plan, order, material.factory_id, snap, "MATERIAL"),
                            quantity=material.quantity, unit=unit)
 
 
@@ -85,24 +84,22 @@ def _shared_dispatches(roots):
 
 
 def _tube_receipts(roots):
-    plans = TubePlanReceiptLine.objects.filter(receipt__order_id__in=roots.filter(is_plan=True).values("pk"),
-                                               receipt__voided_at__isnull=True)
-    final = TubeOutsourcingReceiptLine.objects.filter(
-        receipt__order_id__in=roots.filter(is_plan=False, status="COMPLETED").values("pk"))
-    for queryset in (plans, final):
-        lines = queryset.filter(received_quantity__gt=0).select_related(
-            "receipt__order__product_line__production_task", "receipt__order__sewing_group", "receipt__order__craft", "order_line__factory",
-        ).order_by()
-        for line in lines.iterator(chunk_size=500):
-            receipt, ordered = line.receipt, line.order_line
-            order = receipt.order
-            yield _row(line.pk, receipt, order.product_line.production_task.task_number,
-                       order.craft.outsourcing_code, receipt.receipt_date, receipt.receipt_number,
-                       name=line.snapshot.get("part_name") or ordered.snapshot.get("part_name") or "",
-                       unit=line.snapshot.get("unit") or ordered.snapshot.get("unit") or "",
-                       factory=line.snapshot.get("factory_name") or ordered.snapshot.get("factory_name") or ordered.factory.name,
-                       source=movement_source(order, receipt, ordered.factory_id, {**ordered.snapshot, **line.snapshot}, "PART"),
-                       quantity=line.received_quantity)
+    lines = TubePlanReceiptLine.objects.filter(
+        receipt__order_id__in=roots.filter(is_plan=True).values("pk"), receipt__voided_at__isnull=True,
+        received_quantity__gt=0,
+    ).select_related(
+        "receipt__order__product_line__production_task", "receipt__order__sewing_group", "receipt__order__craft", "order_line__factory",
+    ).order_by()
+    for line in lines.iterator(chunk_size=500):
+        receipt, ordered = line.receipt, line.order_line
+        order = receipt.order
+        yield _row(line.pk, receipt, order.product_line.production_task.task_number,
+                   order.craft.outsourcing_code, receipt.receipt_date, receipt.receipt_number,
+                   name=line.snapshot.get("part_name") or ordered.snapshot.get("part_name") or "",
+                   unit=line.snapshot.get("unit") or ordered.snapshot.get("unit") or "",
+                   factory=line.snapshot.get("factory_name") or ordered.snapshot.get("factory_name") or ordered.factory.name,
+                   source=movement_source(order, receipt, ordered.factory_id, {**ordered.snapshot, **line.snapshot}, "PART"),
+                   quantity=line.received_quantity)
 
 
 def movement_rows(request, *, task_number, direction, process, by_task=False):

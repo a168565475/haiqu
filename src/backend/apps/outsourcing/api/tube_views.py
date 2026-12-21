@@ -21,16 +21,12 @@ from ..tube_selectors import (powder_stock_fields, CANCEL_PERMISSION, CREATE_PER
     source_product, source_zone, tube_options, tube_order_queryset, visible_products)
 from ..tube_services import create_tube_order
 from ..tube_action_services import confirm_tube_action
-from ..tube_receipt_services import confirm_tube_final_receipt
-from ..tube_receipt_selectors import (receipt_candidates, receipt_data, receipt_preview,
-                                     receipt_queryset, require_receipt_read_access)
+from ..plan_selectors import plan_receipt_preview
 from ..tube_kinds import CUTTING_SOURCES, source_category, output_unit
 from ..warehouse_access import warehouse_read_permission, warehouse_stage, warehouse_tube_orders
 from .print_pdf import PRINT_KIND_PARAMETER, PRINT_PDF_RESPONSES, PRINT_WAREHOUSE_PARAMETER, print_kind, print_pdf_response
-from .tube_serializers import (SewingGroupWriteSerializer, TubeCancelWriteSerializer, TubeDispatchWriteSerializer,
-    TubeOrderWriteSerializer, TubeSourceQuerySerializer, TubeReceiptCandidatesQuerySerializer,
-    TubeReceiptWriteSerializer, TubeReceiptResponseSerializer, TubeReceiptPreviewResponseSerializer,
-    TubeReceiptCandidatesResponseSerializer)
+from .tube_serializers import (SewingGroupWriteSerializer, TubeCancelWriteSerializer,
+    TubeOrderWriteSerializer, TubeSourceQuerySerializer, TubeReceiptWriteSerializer, TubeReceiptPreviewResponseSerializer)
 from .tube_serializers import TubePlanDispatchSerializer, TubePlanRecordCorrectionSerializer, TubePlanQuantityWriteSerializer
 from .sewing_group_fulfillment import GroupDispatchSerializer, GroupReceiptSerializer, GroupCorrectionSerializer
 
@@ -53,15 +49,13 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
     printing = False
     write_serializer = TubeOrderWriteSerializer
     permission_classes = [HasActiveEmployee, TubeActionPermission]
-    warehouse_read_actions = {'retrieve', 'print_pdf', 'action_by_request', 'receipt_preview', 'receipt'}
+    warehouse_read_actions = {'retrieve', 'print_pdf', 'action_by_request', 'receipt_preview'}
     warehouse_read_permissions = (DISPATCH_PERMISSION, RETURN_PERMISSION)
     action_permission_map = {'options': VIEW_PERMISSION, 'source_context': (VIEW_PERMISSION, DISPATCH_PERMISSION), 'product_image': VIEW_PERMISSION,
                              'create': CREATE_PERMISSION, 'by_request': VIEW_PERMISSION,
-                             'retrieve': VIEW_PERMISSION, 'print_pdf': VIEW_PERMISSION, 'confirm_dispatch': DISPATCH_PERMISSION,
+                             'retrieve': VIEW_PERMISSION, 'print_pdf': VIEW_PERMISSION,
                              'cancel': CANCEL_PERMISSION, 'action_by_request': VIEW_PERMISSION,
-                             'receipt_candidates': RETURN_PERMISSION, 'receipt_preview': (VIEW_PERMISSION, RETURN_PERMISSION),
-                             'confirm_receipt': RETURN_PERMISSION, 'receipt_by_request': RETURN_PERMISSION,
-                             'receipt': (VIEW_PERMISSION, RETURN_PERMISSION),
+                             'receipt_preview': (VIEW_PERMISSION, RETURN_PERMISSION),
                              'plan_dispatch': DISPATCH_PERMISSION, 'plan_receipt': RETURN_PERMISSION,
                              'sewing_group_materials': DISPATCH_PERMISSION,
                              'plan_quantity': 'outsourcing.change_outsourcingorder',
@@ -156,12 +150,12 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
                     and plan.source_snapshot.get('sewing_inputs')):
                 raise serializers.ValidationError('加工点发出只适用于以裁片为投入的车缝总单。')
         zone = source_zone(data['source_kind'], data.get('zone_id'))
-        from apps.inventory.tube_outsourcing_limits import tube_source_context
         from ..tube_materials import tube_material_context
         if saved_printing:
             from ..part_flow_services import printing_dispatch_context
             context = printing_dispatch_context(plan, data['source_kind'], zone, request)
-        elif data.get('is_plan') or data.get('plan_id'):
+        else:
+            # 独立外发单已退役：来源只服务新建总单（is_plan）或总单下的分次发货（plan_id）。
             from ..plan_services import plan_source_context
             context = plan_source_context(schedule_product=product, source_kind=data['source_kind'],
                 zone=zone, craft=craft, for_plan=bool(data.get('is_plan')), request=request)
@@ -170,11 +164,6 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
                     raise serializers.ValidationError('该发料来源与委外总单记录的工艺不符。')
             elif context.get('screen_print_pieces'):
                 raise serializers.ValidationError('请选择对应的委外建单入口。')
-        elif data['source_kind'] in CUTTING_SOURCES:
-            from ..cutting_sources import cutting_source_context
-            context = cutting_source_context(schedule_product=product, source_kind=data['source_kind'], zone=zone, craft=craft)
-        else:
-            context = tube_source_context(schedule_product=product, source_kind=data['source_kind'], zone=zone)
         if plan is not None and not data.get('is_plan') and data['source_kind'] in {'CUTTING', 'PUBLIC_PIECE'}:
             from ..source_access import allowed_source_kinds
             kinds = allowed_source_kinds(request, permission)
@@ -314,13 +303,6 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         order = update_plan_quantity(order_id=pk, data=serializer.validated_data, request=request)
         return self._detail_response(tube_order_queryset().get(pk=order.pk), request)
 
-    @extend_schema(request=TubeDispatchWriteSerializer, responses=OpenApiTypes.OBJECT, parameters=[
-        OpenApiParameter('If-Match', str, location=OpenApiParameter.HEADER, required=True),
-        OpenApiParameter('id', OpenApiTypes.UUID, location=OpenApiParameter.PATH)])
-    @action(detail=True, methods=['post'], url_path='dispatch')
-    def confirm_dispatch(self, request, pk=None):
-        return self._confirm_action(request, pk, 'DISPATCH', TubeDispatchWriteSerializer)
-
     @extend_schema(request=TubeCancelWriteSerializer, responses=OpenApiTypes.OBJECT, parameters=[
         OpenApiParameter('If-Match', str, location=OpenApiParameter.HEADER, required=True),
         OpenApiParameter('id', OpenApiTypes.UUID, location=OpenApiParameter.PATH)])
@@ -350,61 +332,17 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
                                    order_id=order.pk, client_request_id=request_id)
         return self._detail_response(order, request, action_record=record)
 
-    @extend_schema(request=None, parameters=[TubeReceiptCandidatesQuerySerializer], responses=TubeReceiptCandidatesResponseSerializer)
-    @action(detail=False, methods=['get'], url_path='receipt-candidates')
-    def receipt_candidates(self, request):
-        serializer = TubeReceiptCandidatesQuerySerializer(data=request.query_params)
-        serializer.is_valid(raise_exception=True)
-        return Response({'data': receipt_candidates(request, serializer.validated_data)})
-
     @extend_schema(request=None, responses=TubeReceiptPreviewResponseSerializer,
         parameters=[OpenApiParameter('id', OpenApiTypes.UUID, location=OpenApiParameter.PATH)])
     @action(detail=True, methods=['get'], url_path='receipt-preview')
     def receipt_preview(self, request, pk=None):
         pk = serializers.UUIDField().run_validation(pk)
-        order = get_object_or_404(tube_order_queryset(), pk=pk)
-        data = receipt_preview(order, request)
+        # 一次性最终回货已退役，回货预览只服务委外总单。
+        order = get_object_or_404(tube_order_queryset(), pk=pk, is_plan=True)
+        data = plan_receipt_preview(order, request)
         response = Response({'data': data})
         response['ETag'] = data['etag']
         return response
-
-    @extend_schema(request=TubeReceiptWriteSerializer, responses={200: TubeReceiptResponseSerializer,
-        201: TubeReceiptResponseSerializer}, parameters=[OpenApiParameter('If-Match', str,
-        location=OpenApiParameter.HEADER, required=True),
-        OpenApiParameter('id', OpenApiTypes.UUID, location=OpenApiParameter.PATH)])
-    @action(detail=True, methods=['post'], url_path='confirm-receipt')
-    def confirm_receipt(self, request, pk=None):
-        pk = serializers.UUIDField().run_validation(pk)
-        serializer = TubeReceiptWriteSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        record, created = confirm_tube_final_receipt(order_id=pk, data=serializer.validated_data, request=request)
-        return self._receipt_response(receipt_queryset().get(pk=record.pk), created=created)
-
-    def _receipt_response(self, record, *, created=False):
-        data = receipt_data(record, created=created)
-        response = Response({'data': data}, status=201 if created else 200)
-        response['ETag'] = data['etag']
-        return response
-
-    @extend_schema(request=None, responses=TubeReceiptResponseSerializer, parameters=[
-        OpenApiParameter('id', OpenApiTypes.UUID, location=OpenApiParameter.PATH),
-        OpenApiParameter('request_id', OpenApiTypes.UUID, location=OpenApiParameter.PATH)])
-    @action(detail=True, methods=['get'], url_path=r'receipt-by-request/(?P<request_id>[^/.]+)')
-    def receipt_by_request(self, request, pk=None, request_id=None):
-        pk = serializers.UUIDField().run_validation(pk)
-        request_id = serializers.UUIDField().run_validation(request_id)
-        record = get_object_or_404(receipt_queryset(), order_id=pk, client_request_id=request_id)
-        require_saved_order_access(request, record.order, RETURN_PERMISSION)
-        return self._receipt_response(record)
-
-    @extend_schema(request=None, responses=TubeReceiptResponseSerializer,
-        parameters=[OpenApiParameter('id', OpenApiTypes.UUID, location=OpenApiParameter.PATH)])
-    @action(detail=True, methods=['get'], url_path='receipt')
-    def receipt(self, request, pk=None):
-        pk = serializers.UUIDField().run_validation(pk)
-        record = get_object_or_404(receipt_queryset(), order_id=pk)
-        require_receipt_read_access(request, record.order)
-        return self._receipt_response(record)
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=['get'], url_path='sewing-group-materials')

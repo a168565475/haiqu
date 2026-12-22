@@ -43,7 +43,7 @@ from .models import (
 from .material_attribute_snapshot import build_material_attribute_snapshot
 from .material_receipt_identity import build_purchase_material_snapshot
 from .selectors import (
-    production_tasks_with_purchase_sources, purchase_orders_with_context,
+    active_purchase_source_groups, production_tasks_with_purchase_sources, purchase_orders_with_context,
     purchase_orders_by_product, purchase_orders_with_product_ids,
 )
 from .source_access import purchase_order_access
@@ -810,13 +810,12 @@ def evaluate_purchase_source(task, bom_id=None, *, purchase_scope=PurchaseScope.
     if orders is None:
         orders = purchase_orders_with_product_ids(PurchaseOrder.objects.filter(production_task=task).exclude(packaging_order_filter()))
     existing_by_product = purchase_orders_by_product(orders) if purchase_scope == PurchaseScope.STANDARD else {}
-    from .models import PurchaseGroup
     existing_groups = {}
-    groups = PurchaseGroup.objects.filter(production_task=task, archived_at__isnull=True, purchase_scope=purchase_scope).prefetch_related(
-        "bom_sources", "combined_into_sources",
-    )
+    groups = getattr(task, "purchase_source_groups", None)
+    if groups is None:
+        groups = active_purchase_source_groups().filter(production_task=task)
     for group in groups:
-        if group.combined_into_sources.all():
+        if group.purchase_scope != purchase_scope or group.combined_into_sources.all():
             continue
         if group.product_line_id_snapshot:
             existing_groups[group.product_line_id_snapshot] = group

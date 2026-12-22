@@ -6,7 +6,7 @@ from django.db.models import Count, F, Prefetch, Q
 from django.utils import timezone
 
 from apps.organizations.models import Employee, EmployeeOrganizationAssignment, EmployeeRoleAssignment, RoleProfile
-from .catalog import catalog, permission_code
+from .catalog import available_codes, permission_code, scopes_for
 from .models import RoleActionGrant, SalesTeamMembership
 
 
@@ -105,8 +105,8 @@ def effective_access(user):
             role_ids.append(role.pk)
             roles.append({"id": str(role.pk), "code": role.role_code, "name": role.display_name})
     if active and user.is_superuser:
-        actions = {item["code"]: {"scopes": ["ALL"] if "ALL" in item["scopes"] else ["MODULE"],
-                                   "sources": [{"type": "SUPERUSER"}]} for item in catalog() if item["available"]}
+        actions = {code: {"scopes": ["ALL"] if "ALL" in scopes_for(code) else ["MODULE"],
+                          "sources": [{"type": "SUPERUSER"}]} for code in available_codes()}
     elif active:
         from .resource_scopes import configured, selected_ids
         grants = RoleActionGrant.objects.filter(role_id__in=role_ids).select_related("permission__content_type", "role")

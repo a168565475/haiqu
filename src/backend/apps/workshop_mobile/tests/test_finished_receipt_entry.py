@@ -18,7 +18,7 @@ from apps.workshop_mobile.views import MobileFinishedReceiptOptionsView, require
 
 
 class FinishedReceiptEntryTests(SimpleTestCase):
-    def test_receipt_source_uses_independent_real_erp_action_without_reusing_scope_cache(self):
+    def test_receipt_source_uses_independent_real_erp_action_with_the_same_account_permissions(self):
         original_view = SimpleNamespace(action='list', action_permission_map={'list': selectors.ISSUE_VIEW})
         snapshot = {'active': True, 'actions': {selectors.ISSUE_VIEW: {'scopes': ['MODULE']}}}
         request = SimpleNamespace(method='GET', user=object(), employee=object(),
@@ -32,7 +32,8 @@ class FinishedReceiptEntryTests(SimpleTestCase):
         self.assertIs(scoped.user, request.user)
         self.assertIs(scoped.employee, request.employee)
         self.assertEqual(action_permission(scoped, scoped.parser_context['view']), FINISHED_RECEIPT_ADD)
-        self.assertFalse(hasattr(scoped, '_sales_access_snapshot'))
+        # 权限快照只取决于账号，不含当前动作；动作仍由各自的 ERP 入口判定。
+        self.assertIs(scoped._sales_access_snapshot, snapshot)
         self.assertIs(request.parser_context['view'], original_view)
         self.assertIs(request._sales_access_snapshot, snapshot)
 
@@ -86,6 +87,7 @@ class FinishedReceiptEntryTests(SimpleTestCase):
             plan_category=category, craft=SimpleNamespace(workshop=workshop, workshop_id=workshop.pk))
         queryset = Mock()
         queryset.filter.return_value = queryset
+        queryset.values_list.return_value = [link.pk]
         queryset.select_related.return_value.prefetch_related.return_value.order_by.return_value = [link]
 
         def permission_links(_queryset, _request, code):
@@ -96,6 +98,7 @@ class FinishedReceiptEntryTests(SimpleTestCase):
 
         key = {'schedule_product_id': source.pk, 'plan_category': category, 'craft__workshop_id': workshop.pk}
         with patch.object(selectors, 'visible_plan_links', return_value=queryset), \
+                patch.object(selectors, 'ProductionScheduleProductCraft', Mock(objects=queryset)), \
                 patch.object(selectors, 'links_for_permission', side_effect=permission_links), \
                 patch.object(selectors, 'production_task_product_image', return_value=SimpleNamespace(content_type='image/png')):
             return selectors.mobile_plan_data(SimpleNamespace(), [key], production_date=date(2026, 11, 2))[0]

@@ -254,6 +254,10 @@ def search_purchase_orders(queryset, search_text):
     ).distinct()
 
 
+def active_purchase_source_groups():
+    return PurchaseGroup.objects.filter(archived_at__isnull=True).prefetch_related("bom_sources", "combined_into_sources")
+
+
 def production_tasks_with_purchase_sources(queryset=None):
     from .purchase_scope import packaging_order_filter
     if queryset is None:
@@ -273,4 +277,5 @@ def production_tasks_with_purchase_sources(queryset=None):
         Prefetch("purchase_orders", queryset=purchase_orders_with_product_ids(
             PurchaseOrder.objects.exclude(packaging_order_filter()),
         ), to_attr="purchase_source_orders"),
+        Prefetch("purchase_groups", queryset=active_purchase_source_groups(), to_attr="purchase_source_groups"),
     )

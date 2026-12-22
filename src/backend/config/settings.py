@@ -188,6 +188,9 @@ DATABASES = {
         "HOST": os.getenv("POSTGRES_HOST", "postgres"),
         "PORT": os.getenv("POSTGRES_PORT", "5432"),
         "CONN_MAX_AGE": 60,
+        # 查询都很短，JIT 编译反而更慢（获客公司列表 5.5 秒，关掉后 0.1 秒）。
+        # 这里的参数会盖掉 PGOPTIONS，所以要带上它，发布核对时的只读保护才有效。
+        "OPTIONS": {"options": f"{os.getenv('PGOPTIONS', '')} -c jit=off".strip()},
         "TEST": {"NAME": os.getenv("POSTGRES_TEST_DB") or None},
     }
 }

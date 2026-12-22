@@ -16,6 +16,7 @@ from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.pagination import StandardPageNumberPagination
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 
+from .payable_workbooks import XLSX, ledger_statement_response
 from .purchase_payable_models import PurchasePayable
 from .supplier_ledger_selectors import entry_rows, factory_options, ledger_options, month_entries, month_summary, supplier_options
 from . import ledger_directory
@@ -84,7 +85,7 @@ class SupplierLedgerPagination(StandardPageNumberPagination):
 class SupplierLedgerViewSet(viewsets.GenericViewSet):
     permission_classes = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
     action_permission_map = {
-        **dict.fromkeys(("list", "entries", "directory", "directory_entries", "suppliers", "payment", "offset"), VIEW),
+        **dict.fromkeys(("list", "entries", "entries_export", "directory", "directory_entries", "suppliers", "payment", "offset"), VIEW),
         "payment_options": PAY, "payments": PAY,
         "offset_options": OFFSET, "offset_payables": OFFSET, "offsets": OFFSET,
         "void_payment": "finance.void_supplierpayment", "void_offset": "finance.void_supplieroffset",
@@ -140,14 +141,29 @@ class SupplierLedgerViewSet(viewsets.GenericViewSet):
     @action(detail=False, methods=["get"])
     def entries(self, request):
         start, end, supplier_id, factory_id = self.filters(SupplierLedgerEntryQuerySerializer)
-        if factory_id:
-            name = get_object_or_404(factory_options(), pk=factory_id).name
-        else:
-            name = get_object_or_404(supplier_options(include_manual=True), pk=supplier_id).supplier_name
+        name, _ = self.party(supplier_id, factory_id)
         lines = self.paginate_queryset(month_entries(start, end, supplier_id, factory_id))
         response = self.get_paginated_response(SupplierLedgerEntrySerializer(list(entry_rows(request, lines)), many=True).data)
         response.data["meta"]["supplier_name"] = name
         return response
+
+    def party(self, supplier_id, factory_id):
+        if factory_id:
+            factory = get_object_or_404(factory_options(), pk=factory_id)
+            return factory.name, factory.factory_number
+        supplier = get_object_or_404(supplier_options(include_manual=True), pk=supplier_id)
+        return supplier.supplier_name, supplier.supplier_number
+
+    @extend_schema(parameters=[SupplierLedgerEntryQuerySerializer], responses={(200, XLSX): OpenApiTypes.BINARY})
+    @action(detail=False, methods=["get"], url_path="entries/export", pagination_class=None)
+    def entries_export(self, request):
+        start, end, supplier_id, factory_id = self.filters(SupplierLedgerEntryQuerySerializer)
+        name, number = self.party(supplier_id, factory_id)
+        return ledger_statement_response(
+            party_name=name, party_number=number, factory=bool(factory_id), month=start,
+            summary=month_summary(start, end, supplier_id, factory_id).first() or {},
+            entries=entry_rows(request, list(month_entries(start, end, supplier_id, factory_id))),
+        )
 
     @extend_schema(responses=SupplierLedgerOptionsResponseSerializer)
     @action(detail=False, methods=["get"], pagination_class=None)

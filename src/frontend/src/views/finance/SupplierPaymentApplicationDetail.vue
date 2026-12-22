@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { fetchSupplierPaymentApplication, withdrawSupplierPaymentApplication } from '@/api/financeSupplierPayments'
+import {
+  downloadSupplierPaymentApplication, fetchSupplierPaymentApplication, withdrawSupplierPaymentApplication,
+} from '@/api/financeSupplierPayments'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import type { SupplierPaymentApplicationContext, SupplierPaymentApplicationDetail } from '@/types/financeSupplierPayments'
+import { useExcelExport } from './excelExport'
 import { ledgerMoney, ledgerRequestError } from './supplierLedgerDisplay'
 
 const props = defineProps<{ applicationId: string }>()
 const emit = defineEmits<{ close: []; register: [application: SupplierPaymentApplicationContext]; payment: [id: string]; changed: [] }>()
 const auth = useAuthStore()
+const { exporting, exportExcel } = useExcelExport()
 const application = shallowRef<SupplierPaymentApplicationDetail>()
 const etag = ref('')
 const reload = ref(0)
@@ -131,6 +135,8 @@ async function withdraw() {
     </div>
     <template #footer>
       <ElButton :disabled="busy" @click="emit('close')">关闭</ElButton>
+      <ElButton v-if="application && !editing" :loading="exporting" :disabled="loading"
+        @click="exportExcel(() => downloadSupplierPaymentApplication(applicationId), `付款申请单-${application.number}.xlsx`)">导出 Excel</ElButton>
       <ElButton v-if="canWithdraw && !editing" :disabled="loading" @click="editing = true">撤回未执行金额</ElButton>
       <ElButton v-if="canRegister && application && !editing" type="primary" :disabled="loading" @click="emit('register', application)">登记付款</ElButton>
       <ElButton v-if="editing" type="danger" native-type="submit" :loading="busy"

@@ -1,6 +1,7 @@
 from calendar import monthrange
 from datetime import date
 
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
@@ -15,6 +16,7 @@ from apps.core.api.permissions import BusinessActionPermission, HasActiveEmploye
 from . import supplier_payment_application_services as application_services
 from . import supplier_settlement_services as settlements
 from .outsource_payable_models import outsource_settlement_enabled
+from .payable_workbooks import XLSX, payment_application_response
 from .supplier_ledger_serializers import (
     LedgerPartyOptionSerializer, SupplierLedgerEntryQuerySerializer, SupplierLedgerOptionsResponseSerializer,
     SupplierLedgerPageMetaSerializer, SupplierLedgerQuerySerializer,
@@ -160,7 +162,7 @@ class SupplierPaymentApplicationViewSet(SupplierPaymentViewBase):
     queryset = SupplierPaymentApplication.objects.none()
     serializer_class = SupplierApplicationRowSerializer
     action_permission_map = {
-        **dict.fromkeys(("list", "retrieve", "metadata"), VIEW),
+        **dict.fromkeys(("list", "retrieve", "export", "metadata"), VIEW),
         "eligible_payables": APPLY, "create": APPLY, "withdraw": WITHDRAW,
     }
 
@@ -174,6 +176,11 @@ class SupplierPaymentApplicationViewSet(SupplierPaymentViewBase):
     def retrieve(self, request, pk=None):
         application = get_object_or_404(application_details(), pk=pk)
         return document_response(application, SupplierApplicationDetailSerializer)
+
+    @extend_schema(responses={(200, XLSX): OpenApiTypes.BINARY})
+    @action(detail=True, methods=["get"], pagination_class=None)
+    def export(self, request, pk=None):
+        return payment_application_response(get_object_or_404(application_details(), pk=pk))
 
     @extend_schema(request=SupplierApplicationCreateSerializer, parameters=[IDEMPOTENCY],
                    responses={200: APPLICATION, 201: APPLICATION})

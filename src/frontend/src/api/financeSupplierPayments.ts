@@ -43,6 +43,10 @@ export async function fetchSupplierPaymentApplication(id: string, signal: AbortS
   return { record: response.data.data, etag: String(response.headers.etag ?? '') }
 }
 
+export async function downloadSupplierPaymentApplication(id: string) {
+  return (await apiClient.get<Blob>(applicationRoot + id + '/export/', { responseType: 'blob', timeout: 60000 })).data
+}
+
 export async function submitSupplierPaymentApplication(body: CreateSupplierPaymentApplication, key: string) {
   return (await apiClient.post<{ data: SupplierPaymentApplicationDetail }>(applicationRoot, body, {
     headers: { 'Idempotency-Key': key },

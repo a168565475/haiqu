@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
-from django.db.models import Max, Q
+from django.db.models import F, Max, Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
@@ -1258,6 +1258,23 @@ def _edit_snapshot(bom):
     }
 
 
+def _write_bom_lines(lines):
+    """一条语句写入全部明细：新行插入，已有行整行更新；创建时间保持不变。"""
+    if lines:
+        BomLine.objects.bulk_create(lines, update_conflicts=True, unique_fields=["id"], update_fields=[
+            field.name for field in BomLine._meta.concrete_fields if field.name not in {"id", "created_at"}
+        ])
+
+
+def _bind_line_drafts(line, line_drafts):
+    last_position = BomLineImage.objects.filter(bom_line=line).aggregate(value=Max("position"))["value"] or 0
+    BomLineImage.objects.bulk_create([
+        BomLineImage(bom_line=line, business_file_id=draft.business_file_id, position=last_position + offset)
+        for offset, draft in enumerate(line_drafts, start=1)
+    ])
+    BomLineImageDraft.objects.filter(pk__in=[draft.pk for draft in line_drafts]).delete()
+
+
 @transaction.atomic
 def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", confirmation_token="",
                      quantity_confirmation_reason="", defer_import_material_matching=False):
@@ -1387,18 +1404,16 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
     persist_material_plan(plan=material_plan, bom=locked, request=request, actor_employee=actor_employee,
                           intent=intent, confirmation_token=confirmation_token)
 
-    for section in existing_sections.values():
-        section.line_number += 100000
-        section.save(update_fields=["line_number", "updated_at"])
-        for line in section.lines.all():
-            line.line_number += 100000
-            line.save(update_fields=["line_number", "updated_at"])
+    # 先整体让出原行号，再按本次顺序写入，避免换序时撞唯一约束。
+    BomSection.objects.filter(bom=locked).update(line_number=F("line_number") + 100000)
+    BomLine.objects.filter(section__bom=locked).update(line_number=F("line_number") + 100000)
 
     saved_lines = []
     saved_lines_by_client_key = {}
     new_lines_by_client_key = {}
     fabric_links = []
     part_links = []
+    image_links = []
     kept_section_ids = set()
     kept_line_ids = set()
     for section_number, section_data in enumerate(sections, start=1):
@@ -1443,10 +1458,6 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
                 line.line_number = line_number
                 if moved_to_section:
                     line.section = section
-                update_fields = [*model_values, "raw_values", "line_number", "updated_at"]
-                if moved_to_section:
-                    update_fields.append("section")
-                line.save(update_fields=update_fields)
             else:
                 model_values, calculated_values = _editable_model_values(
                     line_data,
@@ -1454,7 +1465,7 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
                     Decimal(locked.order_quantity),
                     section_title=section.title,
                 )
-                line = BomLine.objects.create(
+                line = BomLine(
                     section=section,
                     line_number=line_number,
                     **model_values,
@@ -1493,23 +1504,10 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
             line.material = planned_line.material
             if not (is_cut_piece(line) or is_sewn_part(line)):
                 apply_line_quantities(line, locked.order_quantity)
-            line.save()
             saved_lines.append(line)
-
             line_drafts = drafts_for_payload_line.get(id(line_data), [])
             if line_drafts:
-                last_position = BomLineImage.objects.filter(bom_line=line).aggregate(value=Max("position"))["value"] or 0
-                BomLineImage.objects.bulk_create(
-                    [
-                        BomLineImage(
-                            bom_line=line,
-                            business_file_id=draft.business_file_id,
-                            position=last_position + offset,
-                        )
-                        for offset, draft in enumerate(line_drafts, start=1)
-                    ]
-                )
-                BomLineImageDraft.objects.filter(pk__in=[draft.pk for draft in line_drafts]).delete()
+                image_links.append((line, line_drafts))
 
     # 所有行取得真实 ID 后再建立来源关联，支持同次保存新增面料和裁片，且不依赖提交顺序。
     for line, line_data in fabric_links:
@@ -1525,7 +1523,6 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
         elif source_id and source_id not in existing_lines:
             raise ValidationError({"sections": "来源面料必须是本 BOM 保留的面料行，请重新选择。"})
         line.fabric_source_line_id = source_id
-        line.save(update_fields=["fabric_source_line"])
 
     saved_lines_by_id = {line.pk: line for line in saved_lines}
     for line, line_data in part_links:
@@ -1536,18 +1533,19 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
         if (parent_key or parent_id) and parent is None:
             raise ValidationError({"sections": "所属部位已移除或不属于当前 BOM。"})
         line.parent_part = parent
-        line.save(update_fields=["parent_part"])
+    _write_bom_lines(saved_lines)
+    for line, line_drafts in image_links:
+        _bind_line_drafts(line, line_drafts)
     validate_component_parts(saved_lines)
     validate_fabric_links(saved_lines)
     from .nesting_services import bind_draft_jobs
     bind_draft_jobs(bom=locked, owner_user=request.user, new_lines_by_client_key=new_lines_by_client_key)
-    for line in saved_lines:
-        if line.section.title.strip() != "裁剪明细":
-            continue
+    cutting_lines = [line for line in saved_lines if line.section.title.strip() == "裁剪明细"]
+    for line in cutting_lines:
         inherit_cutting_fabric_attributes(line)
         if is_cut_piece(line) or is_sewn_part(line):
             apply_line_quantities(line, locked.order_quantity)
-        line.save()
+    _write_bom_lines(cutting_lines)
     stale_line_ids = set(existing_lines) - kept_line_ids
     stale_image_file_ids = []
     if stale_line_ids:

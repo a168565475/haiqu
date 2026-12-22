@@ -85,10 +85,26 @@ def permission_code(permission):
     return f"{permission.content_type.app_label}.{permission.codename}"
 
 
-def permission_map():
-    codes = set(PERMISSION_CODES) | {p for values in IMPLIED.values() for p in values}
-    return {permission_code(p): p for p in Permission.objects.select_related("content_type")
+def _permissions(codes):
+    # 权限表含所有模型的默认权限，先按代码筛选，避免每次请求整表读取。
+    pairs = [code.split(".", 1) for code in codes]
+    return Permission.objects.filter(content_type__app_label__in={app for app, _ in pairs},
+                                     codename__in={codename for _, codename in pairs})
+
+
+def permission_map(codes=None):
+    if codes is None:
+        codes = set(PERMISSION_CODES) | {p for values in IMPLIED.values() for p in values}
+    if not codes:
+        return {}
+    return {permission_code(p): p for p in _permissions(codes).select_related("content_type")
             if permission_code(p) in codes}
+
+
+def available_codes():
+    """已完成迁移、可以授予的业务权限，按目录顺序返回；不生成目录里的中文说明，供每次请求使用。"""
+    found = permission_map(set(PERMISSION_CODES))
+    return [code for code in PERMISSION_CODES if code in found]
 
 
 def catalog():
@@ -121,7 +137,9 @@ def validate_grants(rows):
 
 
 def projected_permission_ids(grants):
-    permissions = permission_map()
+    grants = list(grants)
+    permissions = permission_map({child for permission, _scope in grants
+                                  for child in IMPLIED.get(permission_code(permission), ())})
     ids = set()
     for permission, _scope in grants:
         ids.add(permission.pk)

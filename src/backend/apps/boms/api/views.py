@@ -215,8 +215,8 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         search_text = self.request.query_params.get("q", "").strip()
         if len(search_text) > 200:
             raise ValidationError({"q": "搜索内容不能超过 200 个字符。"})
-        queryset = search_boms(queryset, search_text)
-        return queryset.distinct()
+        # 以上条件只涉及本表和单值关联，不会产生重复行；对整行去重会让数据库多花数百毫秒规划。
+        return search_boms(queryset, search_text)
 
     def get_queryset(self):
         if self.action == "pending_catalog":

@@ -74,6 +74,21 @@ class PackagingPurchaseTests(APITestCase):
         self.assertEqual(result.status_code, 200, result.data)
         return result.data["data"]
 
+    def test_sources_read_purchase_groups_once_for_all_tasks(self):
+        self.grant_packaging()
+        for label, prepared in (("尚无需求", False), ("已有需求", True)):
+            groups = {str(row["production_task_id"]): str(row["id"]) for row in self.prepare()} if prepared else {}
+            with self.subTest(label), CaptureQueriesContext(connection) as queries:
+                response = self.client.get(PACKAGING + "sources/")
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual({row["production_task_id"]: row.get("existing_purchase_group_id") for row in response.data["data"]
+                              if row.get("existing_purchase_group_id")}, groups)
+            self.assertTrue(all(row["source_revision"] for row in response.data["data"]))
+            tables = [query["sql"].split(" WHERE ")[0] for query in queries]
+            self.assertEqual(sum('FROM "procurement_purchase_group"' in sql for sql in tables), 1)
+            # 需求来源与合并去向各预取一次，不随任务数量增加。
+            self.assertLessEqual(sum('FROM "procurement_purchase_group_bom_source"' in sql for sql in tables), 2)
+
     @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=False)
     def test_pending_task_packaging_uses_verified_bom_before_scheduling(self):
         self.grant_packaging()

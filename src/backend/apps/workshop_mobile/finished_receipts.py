@@ -12,9 +12,8 @@ FINISHED_RECEIPT_ADD = 'inventory.add_finishedgoodsreceipt'
 
 
 def finished_receipt_products(request):
-    # 复用 ERP 新增入库的来源范围，不借用手机列表的领料/报工动作。
+    # 复用 ERP 新增入库的来源范围，不借用手机列表的领料/报工动作；账号权限快照与动作无关，随请求沿用。
     scoped = copy(request)
-    scoped.__dict__.pop('_sales_access_snapshot', None)
     view = AssemblyReceiptViewSet()
     view.action = 'preview'
     view.request = scoped

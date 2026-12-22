@@ -231,6 +231,22 @@ def validate_deferred_import_matching(*, bom, intent, defer_import_material_matc
         raise ValidationError({"defer_import_material_matching": "只有待确认的 Excel 导入 BOM 草稿可以暂缓物料匹配。"})
 
 
+def _unselected_import(line, data, old):
+    """全单分次处理时，原格尚未选档的导入行。"""
+    origin = (line.raw_values or {}).get("import_plan")
+    return (old and not old.component_kind and isinstance(origin, dict)
+            and origin.get("pending_new") and not uses_catalog(data, old))
+
+
+def _needs_raw_material_matching(section, data, old, *, deferred):
+    """只有手填原料，或管材、面料、辅料分区里没选新目录的行，才按材质和名称匹配原料档案。"""
+    if data.get("_pending_raw_source") is not None:
+        return True
+    if deferred or uses_catalog(data, old) or (old and _unselected_import(old, data, old)):
+        return False
+    return section["section_type"] == "PROFILE" or section["title"] in {"面料类", "辅料类"}
+
+
 def build_material_save_plan(*, bom, sections, request, for_update=False, defer_import_material_matching=False):
     from .services import _editable_model_values, _merged_raw_values, _tube_specification
     from .material_flow_bom import apply_line_quantities, inherit_cutting_fabric_attributes, is_meter_fabric_section, is_pipe_cutting_line
@@ -239,13 +255,15 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
     validate_deferred_import_matching(bom=bom, intent="draft", defer_import_material_matching=defer_import_material_matching)
 
     existing = {line.pk: line for line in BomLine.objects.filter(section__bom=bom).select_related("section")}
-    source_ids, materials, names = set(), set(), set()
+    source_ids, materials, names, needs_matching = set(), set(), set(), False
     for section in sections:
         for data in section["lines"]:
             old = existing.get(data.get("id"))
             if data.get("id") and old is None:
                 raise ValidationError({"sections": "存在不属于当前 BOM 的用料明细。"})
             source_ids.update(data.get(field) for field in SOURCE_FIELDS if data.get(field))
+            needs_matching = needs_matching or _needs_raw_material_matching(
+                section, data, old, deferred=defer_import_material_matching)
             if old:
                 source_ids.update((old.raw_values or {}).get(field) for field in SOURCE_FIELDS if (old.raw_values or {}).get(field))
             materials.add(str(data.get("material", old.material if old else "")).strip())
@@ -257,11 +275,13 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
                           .values_list("inventory_raw_material_id", flat=True))
     materials.discard("")
     names.discard("")
-    queryset = RawMaterialInformation.objects.annotate(
-        normalized_material=Trim("material"), normalized_name=Trim("material_name"),
-    ).filter(
-        Q(pk__in=source_ids) | Q(normalized_material__in=materials) | Q(normalized_name__in=names),
-    ).select_related("category", "unit", "color").order_by("pk")
+    # 全部明细都已选目录时只读被引用的档案；同材质、同名档案动辄数千条，读出来也用不上。
+    queryset = RawMaterialInformation.objects.filter(pk__in=source_ids)
+    if needs_matching:
+        queryset = RawMaterialInformation.objects.annotate(
+            normalized_material=Trim("material"), normalized_name=Trim("material_name"),
+        ).filter(Q(pk__in=source_ids) | Q(normalized_material__in=materials) | Q(normalized_name__in=names))
+    queryset = queryset.select_related("category", "unit", "color").order_by("pk")
     if for_update:
         queryset = queryset.select_for_update(of=("self",))
     sources = list(queryset)
@@ -327,8 +347,7 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
         source = None
         origin = line.raw_values.get("import_plan")
         # 全单可分次处理。原格尚未选档时，不让其进入旧原料同步或新增原料流程。
-        unselected = (old and not old.component_kind and isinstance(origin, dict)
-                      and origin.get("pending_new") and not uses_catalog(data, old))
+        unselected = _unselected_import(line, data, old)
         if unselected and (pending is not None or any(data.get(key) for key in LEGACY_SOURCE_FIELDS)):
             raise ValidationError({"sections": f"{section.title}第 {line_number} 行请通过待核选档选择目录，不能自动新增原料。"})
         deferred = defer_import_material_matching or unselected

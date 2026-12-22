@@ -581,3 +581,19 @@ class MobilePlanApiTests(APITestCase):
         self.assertEqual(client.get(self.url, {"workshop_id": str(other_workshop.pk)}).data["data"], [])
         self.assertEqual(client.get(self.url, {"workshop_id": "invalid"}).status_code, 400)
         self.assertEqual(client.get(self.detail_url(), self.detail_params(other_workshop, "ASSEMBLY")).status_code, 404)
+
+    def test_list_calculates_permissions_and_visible_plans_once(self):
+        from apps.access_control import sales_policy
+        codes = {ISSUE_VIEW: [self.workshop], REPORT_VIEW: [self.workshop], ISSUE_ADD: [self.workshop], ISSUE_SUBMIT: [self.workshop]}
+        worker, _ = self.scoped_client(codes)
+        for name, client in (("全部权限", self.client), ("车间权限", worker)):
+            with self.subTest(name), patch.object(sales_policy, "effective_access", wraps=sales_policy.effective_access) as calculated, \
+                    CaptureQueriesContext(connection) as queries:
+                response = client.get(self.url)
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertTrue(response.data["data"])
+            self.assertEqual(calculated.call_count, 1)
+            # 翻页计数、取本页、锁定本页可见行之后，各动作只在这些行里判断。
+            heavy = [item for item in queries if "tube_outsourcing_order" in item["sql"]
+                     and 'FROM "production_schedule_product_craft"' in item["sql"].split("WHERE")[0]]
+            self.assertLessEqual(len(heavy), 4)

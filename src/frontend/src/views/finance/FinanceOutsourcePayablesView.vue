@@ -7,13 +7,15 @@ import { fetchOutsourcePayables } from '@/api/financeOutsourcePayables'
 import { compactDecimal } from '@/utils/compactDecimal'
 import { outsourcePayableSources, outsourcePayableStatuses } from '@/types/financeOutsourcePayables'
 import type { OutsourcePayable, OutsourcePayableQuery, OutsourcePayableSource, OutsourcePayableStatus } from '@/types/financeOutsourcePayables'
+import UnderlineTabs from '@/components/common/UnderlineTabs.vue'
 import HistoricalPayablesPanel from './HistoricalPayablesPanel.vue'
 import ManualPayablesPanel from './ManualPayablesPanel.vue'
 import OpeningAndAdjustmentsPanel from './OpeningAndAdjustmentsPanel.vue'
 import OutsourcePayableDetail from './OutsourcePayableDetail.vue'
 import PayableAdjustmentDialog from './PayableAdjustmentDialog.vue'
 
-type SourceTab = 'business' | 'manual' | 'opening' | 'historical'
+const sourceTabs = { business: '外发业务单', manual: '手录记录', opening: '期初与调账', historical: '历史货款' } as const
+type SourceTab = keyof typeof sourceTabs
 
 const allStatusTabs: OutsourcePayableStatus[] = [
   'WAITING_PRICE', 'WAITING_FINANCE_CONFIRM', 'WAITING_PAYMENT', 'PARTIALLY_PAID', 'PAID', 'VOID',
@@ -29,7 +31,7 @@ const search = ref('')
 const month = ref('')
 const source = ref<OutsourcePayableSource | ''>('')
 const applied = reactive<Pick<OutsourcePayableQuery, 'q' | 'month' | 'source_kind'>>({})
-const hasFilters = computed(() => !!(search.value.trim() || month.value || source.value))
+const hasFilters = computed(() => !!(applied.q || applied.month || applied.source_kind))
 const rows = ref<OutsourcePayable[]>([])
 const total = ref(0)
 const loading = ref(false)
@@ -83,6 +85,17 @@ function filter(reset = false) {
   page.value = 1
   void load()
 }
+/** 筛选字段随来源变化，重置和应用走同一入口。 */
+function submitFilters(reset = false) {
+  if (sourceTab.value === 'business') return filter(reset)
+  const [draft, appliedSearch] = {
+    manual: [manualSearchDraft, manualSearchApplied],
+    opening: [openingSearchDraft, openingSearchApplied],
+    historical: [historicalSearchDraft, historicalSearchApplied],
+  }[sourceTab.value] as [typeof manualSearchDraft, typeof manualSearchApplied]
+  if (reset) draft.value = ''
+  appliedSearch.value = draft.value
+}
 function selectStatus(next: OutsourcePayableStatus) {
   status.value = next
   page.value = 1
@@ -103,54 +116,46 @@ watch(canView, allowed => {
           <div class="erp-list-title-row">
             <h1>外发应付</h1>
           </div>
-          <nav class="payable-underline-tabs" aria-label="外发应付来源">
-            <button type="button" :class="{ active: sourceTab === 'business' }" :aria-pressed="sourceTab === 'business'" @click="sourceTab = 'business'">外发业务单</button>
-            <button type="button" :class="{ active: sourceTab === 'manual' }" :aria-pressed="sourceTab === 'manual'" @click="sourceTab = 'manual'">手录记录</button>
-            <button type="button" :class="{ active: sourceTab === 'opening' }" :aria-pressed="sourceTab === 'opening'" @click="sourceTab = 'opening'">期初与调账</button>
-            <button type="button" :class="{ active: sourceTab === 'historical' }" :aria-pressed="sourceTab === 'historical'" @click="sourceTab = 'historical'">历史货款</button>
-          </nav>
+          <UnderlineTabs v-model="sourceTab" :items="sourceTabs" label="外发应付来源" />
           <div v-if="canAddManual" class="outsource-quick-btns">
             <el-button @click="adjustmentOpen = true">记调账/扣款</el-button>
             <el-button type="primary" @click="manualPanel?.begin()">财务手录</el-button>
           </div>
         </div>
-        <div v-if="sourceTab === 'business'" class="erp-list-filters clean-filters">
-          <el-input v-model="search" aria-label="搜索外发应付" placeholder="生产任务单号 / 加工厂 / 单号" clearable
-            @keyup.enter="filter()" @clear="filter()" />
-          <el-select v-model="source" aria-label="应付来源" placeholder="全部来源" clearable @change="filter()">
-            <el-option v-for="(label, key) in outsourcePayableSources" :key="key" :label="label" :value="key" />
-          </el-select>
-          <el-date-picker v-model="month" aria-label="归属月份" type="month" placeholder="归属月份" value-format="YYYY-MM"
-            clearable @change="filter()" />
-          <el-button v-if="hasFilters" link type="info" @click="filter(true)">重置</el-button>
-        </div>
-        <div v-else-if="sourceTab === 'manual'" class="erp-list-filters clean-filters">
-          <el-input v-model="manualSearchDraft" aria-label="查询手录应付" placeholder="加工厂 / 原单号 / 生产任务单号" clearable
-            @keyup.enter="manualSearchApplied = manualSearchDraft" @clear="manualSearchApplied = ''" />
-          <el-button v-if="manualSearchDraft || manualSearchApplied" link type="info" @click="manualSearchDraft = ''; manualSearchApplied = ''">重置</el-button>
-        </div>
-        <div v-else-if="sourceTab === 'opening'" class="erp-list-filters clean-filters">
-          <el-select v-model="openingSubTab" aria-label="期初或调账类型">
-            <el-option value="opening" label="期初欠款 / 预付" />
-            <el-option value="adjustment" label="月结调账 / 扣款" />
-          </el-select>
-          <el-input v-model="openingSearchDraft" aria-label="查询期初与调账" placeholder="加工厂 / 单号 / 原因" clearable
-            @keyup.enter="openingSearchApplied = openingSearchDraft" @clear="openingSearchApplied = ''" />
-          <el-button v-if="openingSearchDraft || openingSearchApplied" link type="info" @click="openingSearchDraft = ''; openingSearchApplied = ''">重置</el-button>
-        </div>
-        <form v-else-if="sourceTab === 'historical'" class="erp-list-filters clean-filters" role="search"
-          @submit.prevent="historicalSearchApplied = historicalSearchDraft">
-          <el-input v-model="historicalSearchDraft" aria-label="查询历史货款" placeholder="加工厂、生产任务单号或原单号" clearable
-            @clear="historicalSearchApplied = ''" />
-          <el-button v-if="historicalSearchDraft || historicalSearchApplied" link type="info" @click="historicalSearchDraft = ''; historicalSearchApplied = ''">重置</el-button>
+        <form class="erp-list-filters clean-filters" role="search" @submit.prevent="submitFilters()">
+          <template v-if="sourceTab === 'business'">
+            <el-input v-model="search" aria-label="搜索外发应付" placeholder="生产任务单号 / 加工厂 / 单号" clearable @clear="submitFilters()" />
+            <el-select v-model="source" aria-label="应付来源" placeholder="全部来源" clearable @change="submitFilters()">
+              <el-option v-for="(label, key) in outsourcePayableSources" :key="key" :label="label" :value="key" />
+            </el-select>
+            <el-date-picker v-model="month" aria-label="归属月份" type="month" placeholder="归属月份" value-format="YYYY-MM"
+              clearable @change="submitFilters()" />
+          </template>
+          <el-input v-else-if="sourceTab === 'manual'" v-model="manualSearchDraft" aria-label="查询手录应付"
+            placeholder="加工厂 / 原单号 / 生产任务单号" clearable @clear="submitFilters()" />
+          <template v-else-if="sourceTab === 'opening'">
+            <el-select v-model="openingSubTab" aria-label="期初或调账类型">
+              <el-option value="opening" label="期初欠款 / 预付" />
+              <el-option value="adjustment" label="月结调账 / 扣款" />
+            </el-select>
+            <el-input v-model="openingSearchDraft" aria-label="查询期初与调账" placeholder="加工厂 / 单号 / 原因" clearable
+              @clear="submitFilters()" />
+          </template>
+          <el-input v-else v-model="historicalSearchDraft" aria-label="查询历史货款" placeholder="加工厂、生产任务单号或原单号" clearable
+            @clear="submitFilters()" />
+          <div class="erp-list-filter-actions">
+            <el-button class="erp-button-motion" @click="submitFilters(true)">重置</el-button>
+            <el-button class="erp-button-motion" type="primary" native-type="submit">应用筛选</el-button>
+          </div>
         </form>
       </div>
 
-      <HistoricalPayablesPanel v-if="sourceTab === 'historical'" factories-only :external-query="historicalSearchApplied" hide-toolbar />
+      <HistoricalPayablesPanel v-if="sourceTab === 'historical'" factories-only :external-query="historicalSearchApplied" hide-toolbar
+        @clear-search="submitFilters(true)" />
       <OpeningAndAdjustmentsPanel v-else-if="sourceTab === 'opening'" ref="openingPanel" party-type="FACTORY"
-        :external-query="openingSearchApplied" :external-sub-tab="openingSubTab" />
+        :external-query="openingSearchApplied" :external-sub-tab="openingSubTab" @clear-search="submitFilters(true)" />
       <ManualPayablesPanel ref="manualPanel" :show-list="sourceTab === 'manual'" default-party-type="factories"
-        filter-party-type="FACTORY" :external-query="manualSearchApplied" hide-toolbar />
+        filter-party-type="FACTORY" :external-query="manualSearchApplied" hide-toolbar @clear-search="submitFilters(true)" />
 
       <div v-if="sourceTab === 'business'" class="erp-list-data">
         <div class="erp-list-toolbar outsource-status-toolbar">
@@ -182,12 +187,13 @@ watch(canView, allowed => {
             <el-table-column label="剩余未付" width="100" align="right"><template #default="{ row }">{{ row.remaining_amount ?? (row.amount ?? '—') }}</template></el-table-column>
             <el-table-column label="状态" width="104"><template #default="{ row }">{{ outsourcePayableStatuses[(row.payment_status || row.status) as OutsourcePayableStatus] }}</template></el-table-column>
             <el-table-column prop="order_number" label="外发单号" min-width="140" show-overflow-tooltip />
-            <el-table-column label="操作" width="86" fixed="right" align="center"><template #default="{ row }">
+            <el-table-column label="操作" width="100" fixed="right" align="center"><template #default="{ row }">
               <el-button link type="primary" :aria-label="row.number + ' 查看明细'" @click="openDetail(row.id)">查看明细</el-button>
             </template></el-table-column>
             <template #empty>
               <span v-if="loading || error">{{ loading ? '正在加载外发应付…' : '外发应付尚未成功加载' }}</span>
-              <span v-else>暂无符合条件的外发业务单 <el-button link type="primary" @click="sourceTab = 'historical'">查看加工厂历史货款</el-button></span>
+              <div v-else-if="hasFilters">没有匹配的外发业务单 <el-button link @click="submitFilters(true)">清除筛选</el-button></div>
+              <span v-else>暂无外发业务单 <el-button link type="primary" @click="sourceTab = 'historical'">查看加工厂历史货款</el-button></span>
             </template>
           </el-table>
         </div>
@@ -205,19 +211,7 @@ watch(canView, allowed => {
 <style scoped>
 .outsource-payables .outsource-heading { display: flex; align-items: center; flex-wrap: wrap; height: auto; gap: 8px 24px; }
 .outsource-payables .outsource-heading:only-child { margin-bottom: 0; }
-.payable-underline-tabs { display: flex; align-items: center; gap: 20px; }
-.payable-underline-tabs button {
-  position: relative; padding: 6px 2px; border: 0; background: transparent; cursor: pointer;
-  font-size: 14px; font-weight: 500; color: var(--erp-color-text-secondary, #5c6670); transition: color .15s;
-}
-.payable-underline-tabs button:hover { color: var(--erp-color-text-primary, #1f2937); }
-.payable-underline-tabs button.active { color: var(--erp-color-brand, #2563eb); font-weight: 600; }
-.payable-underline-tabs button.active::after {
-  content: ''; position: absolute; left: 0; right: 0; bottom: -2px; height: 2px;
-  border-radius: 2px; background: var(--erp-color-brand, #2563eb);
-}
 .outsource-quick-btns { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.clean-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .clean-filters > .el-input { flex: 0 0 240px; width: 240px; }
 .clean-filters > .el-select { flex: 0 0 136px; width: 136px; }
 .clean-filters :deep(.el-date-editor) { flex: 0 0 146px !important; width: 146px !important; max-width: 146px !important; }
@@ -226,7 +220,7 @@ watch(canView, allowed => {
 .status-tabs button { position: relative; overflow: visible !important; }
 .tab-corner-badge {
   position: absolute; top: -7px; right: -7px; z-index: 2; min-width: 18px; height: 18px; padding: 0 5px;
-  border-radius: 999px; background: var(--erp-color-danger, #e5484d); color: #fff;
+  border-radius: 999px; background: var(--erp-color-danger); color: var(--erp-color-text-inverse);
   font-size: 11px; line-height: 18px; text-align: center; font-weight: 600; pointer-events: none;
 }
 </style>

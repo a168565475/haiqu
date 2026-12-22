@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth'
 import { ledgerMoney, ledgerRequestError } from './supplierLedgerDisplay'
 
 const props = defineProps<{ factoriesOnly?: boolean; externalQuery?: string; hideToolbar?: boolean }>()
+const emit = defineEmits<{ clearSearch: [] }>()
 const router = useRouter()
 const auth = useAuthStore()
 const result = shallowRef<HistoricalPayableList>()
@@ -78,7 +79,8 @@ watch([page, appliedSearch, refresh], async ([p, q], _, cleanup) => {
     </div>
     <el-alert v-if="error" type="error" :closable="false" :title="error"><el-button link @click="refresh++">重试</el-button></el-alert>
     <div v-else v-loading="loading" class="erp-list-table-frame">
-      <el-table :data="result?.data ?? []" row-key="id" height="100%" :empty-text="loading ? '正在加载历史货款…' : '暂无匹配的历史货款'">
+      <el-table :data="result?.data ?? []" row-key="id" height="100%">
+        <template #empty><div v-if="!loading && appliedSearch">没有匹配的历史货款 <el-button link @click="emit('clearSearch')">清除筛选</el-button></div><span v-else>{{ loading ? '正在加载历史货款…' : '暂无历史货款' }}</span></template>
         <el-table-column prop="party_name" label="往来单位" min-width="180" show-overflow-tooltip />
         <el-table-column prop="task_number" label="生产任务单号" min-width="135" show-overflow-tooltip />
         <el-table-column prop="business_date" label="收货日期" width="115" />

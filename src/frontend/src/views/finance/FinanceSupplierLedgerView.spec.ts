@@ -220,3 +220,17 @@ it('单位类型和只看有欠款由接口筛选，切换后回到第一页', a
       { month: '2026-12', party_type: 'FACTORY', with_balance: true, page: 1, page_size: 50 }, expect.any(AbortSignal))
   } finally { wrapper.unmount() }
 })
+
+it('筛不到往来单位时可清除筛选并保留月份，本来没有数据时不提示清除', async () => {
+  const wrapper = await setupLedger(false, 'supplier-1')
+  const clear = () => wrapper.findAll('button').find(button => button.text() === '清除筛选')
+  try {
+    await wrapper.vm.$router.push({ name: 'finance-supplier-ledger', query: { month: '2026-11', supplier_id: 'supplier-1', party_type: 'FACTORY', with_balance: '1' } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('没有匹配的往来单位')
+    await clear()!.trigger('click'); await flushPromises()
+    expect(fetchSupplierLedger).toHaveBeenLastCalledWith({ month: '2026-11', page: 1, page_size: 50 }, expect.any(AbortSignal))
+    expect(wrapper.text()).toContain('暂无往来记录')
+    expect(clear()).toBeUndefined()
+  } finally { wrapper.unmount() }
+})

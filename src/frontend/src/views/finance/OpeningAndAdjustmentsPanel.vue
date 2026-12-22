@@ -11,6 +11,7 @@ const props = defineProps<{
   externalQuery?: string
   externalSubTab?: 'opening' | 'adjustment'
 }>()
+const emit = defineEmits<{ clearSearch: [] }>()
 const auth = useAuthStore()
 const canVoid = computed(() => auth.user?.is_superuser || auth.hasPermission('finance.confirm_purchasepayable'))
 
@@ -96,7 +97,8 @@ watch([subTab, page, appliedSearch, refresh], async ([tab, p, q], _, cleanup) =>
   <section class="erp-list-data opening-adj-panel">
     <el-alert v-if="error" type="error" :closable="false" :title="error" />
     <div v-else v-loading="loading" class="erp-list-table-frame">
-      <el-table v-if="subTab === 'opening'" :data="openings" row-key="id" height="100%" empty-text="暂未切入期初余额记录">
+      <el-table v-if="subTab === 'opening'" :data="openings" row-key="id" height="100%">
+        <template #empty><div v-if="!loading && appliedSearch">没有匹配的期初记录 <el-button link @click="emit('clearSearch')">清除筛选</el-button></div><span v-else>暂未切入期初余额记录</span></template>
         <el-table-column prop="number" label="单号" width="145" />
         <el-table-column prop="party_name" label="往来单位" min-width="180" show-overflow-tooltip />
         <el-table-column prop="direction_display" label="方向" width="100" />
@@ -113,7 +115,8 @@ watch([subTab, page, appliedSearch, refresh], async ([tab, p, q], _, cleanup) =>
           </template>
         </el-table-column>
       </el-table>
-      <el-table v-else :data="adjustments" row-key="id" height="100%" empty-text="暂无调账 / 扣款记录">
+      <el-table v-else :data="adjustments" row-key="id" height="100%">
+        <template #empty><div v-if="!loading && appliedSearch">没有匹配的调账 / 扣款记录 <el-button link @click="emit('clearSearch')">清除筛选</el-button></div><span v-else>暂无调账 / 扣款记录</span></template>
         <el-table-column prop="number" label="调账单号" width="145" />
         <el-table-column prop="party_name" label="往来单位" min-width="180" show-overflow-tooltip />
         <el-table-column prop="business_date" label="业务日期" width="112" />

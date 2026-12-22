@@ -201,6 +201,11 @@ function reset() {
   filters.value.draft = defaultFilters()
   applyFilters()
 }
+/** 只清往来单位，保留正在看的月份。 */
+function clearSupplier() {
+  filters.value.draft = { ...applied.value, supplierId: '' }
+  applyFilters()
+}
 function openDueApplication(supplierId: string) {
   dialog.value = { kind: 'new', supplierId, dueThroughMonth: applied.value.month }
 }
@@ -277,7 +282,8 @@ function onPaymentSaved() {
         <div v-else v-loading="rowsLoading" class="erp-list-table-frame"
           :aria-label="tab === 'due' ? '到期货款清单' : tab === 'applications' ? '申请列表' : '实付列表'">
           <ElTable v-if="tab === 'applications'" class="payment-list-table" :data="applications" row-key="id" height="100%"
-            scrollbar-always-on empty-text="暂无付款申请">
+            scrollbar-always-on>
+            <template #empty><div v-if="applied.supplierId">没有匹配的付款申请 <ElButton link @click="clearSupplier">清除筛选</ElButton></div><span v-else>暂无付款申请</span></template>
             <ElTableColumn v-for="[field, label, width] in applicationColumns" :key="field" :prop="field" :label="label"
               :min-width="width" :align="moneyColumns.has(field) ? 'right' : 'left'" show-overflow-tooltip>
               <template v-if="field === 'action'" #default="{ row }">
@@ -288,7 +294,8 @@ function onPaymentSaved() {
             </ElTableColumn>
           </ElTable>
           <ElTable v-else-if="tab === 'payments'" class="payment-list-table" :data="payments" row-key="id" height="100%"
-            scrollbar-always-on empty-text="暂无付款记录">
+            scrollbar-always-on>
+            <template #empty><div v-if="applied.supplierId">没有匹配的付款记录 <ElButton link @click="clearSupplier">清除筛选</ElButton></div><span v-else>暂无付款记录</span></template>
             <ElTableColumn v-for="[field, label, width] in paymentColumns" :key="field" :prop="field" :label="label"
               :min-width="width" :align="moneyColumns.has(field) ? 'right' : 'left'" show-overflow-tooltip>
               <template v-if="field === 'number'" #default="{ row }">
@@ -300,8 +307,8 @@ function onPaymentSaved() {
               <template v-else-if="field === 'amount'" #default="{ row }">{{ ledgerMoney(row.amount) }}</template>
             </ElTableColumn>
           </ElTable>
-          <ElTable v-else class="payment-list-table" :data="duePayables" :row-key="partyKey" height="100%"
-            empty-text="暂无到期可申请货款">
+          <ElTable v-else class="payment-list-table" :data="duePayables" :row-key="partyKey" height="100%">
+            <template #empty><div v-if="applied.supplierId">没有匹配的到期货款 <ElButton link @click="clearSupplier">清除筛选</ElButton></div><span v-else>暂无到期可申请货款</span></template>
             <ElTableColumn v-for="[field, label, width] in dueColumns" :key="field" :prop="field" :label="label"
               :min-width="width" :align="field === 'supplier_name' || field === 'action' ? 'left' : 'right'" show-overflow-tooltip>
               <template v-if="field === 'action'" #default="{ row }">

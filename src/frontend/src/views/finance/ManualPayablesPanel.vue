@@ -21,6 +21,7 @@ const props = defineProps<{
   externalQuery?: string
   hideToolbar?: boolean
 }>()
+const emit = defineEmits<{ clearSearch: [] }>()
 const manualStatusLabels: Record<string, string> = {
   DRAFT: '待确认',
   CONFIRMED: '待付款',
@@ -331,7 +332,8 @@ const draft = computed(() => detail.value?.status === 'DRAFT')
     </div>
     <el-alert v-if="listError" type="error" :closable="false" :title="listError"><el-button link @click="refresh++">重试</el-button></el-alert>
     <div v-loading="loading" class="erp-list-table-frame">
-      <el-table :data="list" row-key="id" height="100%" empty-text="暂无财务手录应付" @row-dblclick="(row: ManualPayable) => open(row.id)">
+      <el-table :data="list" row-key="id" height="100%" @row-dblclick="(row: ManualPayable) => open(row.id)">
+        <template #empty><div v-if="!loading && query">没有匹配的手录应付 <el-button link @click="emit('clearSearch')">清除筛选</el-button></div><span v-else>暂无财务手录应付</span></template>
         <el-table-column label="财务手录单号" min-width="175"><template #default="{ row }"><el-button type="primary" link @click="open(row.id)">{{ row.number }}</el-button></template></el-table-column>
         <el-table-column prop="party_name" label="往来单位" min-width="180" show-overflow-tooltip />
         <el-table-column prop="business_date" label="收货日期" width="115" />
@@ -361,7 +363,7 @@ const draft = computed(() => detail.value?.status === 'DRAFT')
         <div class="sheet-header-bar">
           <div class="sheet-field">
             <span class="sheet-label">类型</span>
-            <el-radio-group v-model="partyType" size="small" aria-label="档案类型" :disabled="disabled" @change="party = ''">
+            <el-radio-group v-model="partyType" aria-label="档案类型" :disabled="disabled" @change="party = ''">
               <el-radio-button value="suppliers">材料商</el-radio-button>
               <el-radio-button value="factories">加工厂</el-radio-button>
             </el-radio-group>
@@ -488,11 +490,11 @@ const draft = computed(() => detail.value?.status === 'DRAFT')
 .manual-list-toolbar > .el-input { flex: 0 0 280px; width: 280px; }
 .manual-sheet {
   display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 18px;
-  box-sizing: border-box; background: #eef2f6; min-height: 100%;
+  box-sizing: border-box; background: var(--erp-color-page); min-height: 100%;
 }
 .sheet-header-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
-  padding: 12px 16px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff;
+  padding: 12px 16px; border: 1px solid var(--erp-color-border); border-radius: 6px; background: var(--erp-color-surface);
 }
 /* 仅在新建手录单时接管弹窗布局，表格单独滚动。 */
 :global(.app-window-dialog.manual-payable-entry.is-maximized) {
@@ -507,7 +509,7 @@ const draft = computed(() => detail.value?.status === 'DRAFT')
   border-top: 1px solid var(--erp-color-border); background: var(--erp-color-surface);
 }
 .manual-sheet--entry {
-  flex: 1; min-width: 0; min-height: 0; gap: 0; padding: 0; background: #fff;
+  flex: 1; min-width: 0; min-height: 0; gap: 0; padding: 0; background: var(--erp-color-surface);
 }
 .manual-sheet--entry > .el-alert { flex: none; max-height: 22%; overflow: auto; }
 .manual-sheet--entry .sheet-header-bar {
@@ -532,10 +534,10 @@ const draft = computed(() => detail.value?.status === 'DRAFT')
 }
 .excel-grid {
   width: 100%; min-width: 940px; border-spacing: 0; border-collapse: separate;
-  table-layout: fixed; font-size: 13px; font-variant-numeric: tabular-nums; background: #fff;
+  table-layout: fixed; font-size: 13px; font-variant-numeric: tabular-nums; background: var(--erp-color-surface);
 }
 .excel-grid th, .excel-grid td {
-  box-sizing: border-box; height: var(--grid-row-height); padding: 0; background: #fff;
+  box-sizing: border-box; height: var(--grid-row-height); padding: 0; background: var(--erp-color-surface);
   border: 0; border-right: 1px solid var(--grid-border); border-bottom: 1px solid var(--grid-border);
 }
 .excel-grid tr > :last-child { border-right: 0; }
@@ -571,11 +573,11 @@ const draft = computed(() => detail.value?.status === 'DRAFT')
   display: block; box-sizing: border-box; width: 100%; margin: 0;
   height: calc(var(--grid-row-height) - 1px) !important; min-height: 0 !important; padding: 0 8px !important;
   appearance: none; border: 0 !important; border-radius: 0 !important;
-  outline: none !important; box-shadow: none !important; background: #fff !important;
-  font: inherit; font-size: inherit !important; color: #111 !important; caret-color: var(--erp-color-focus);
+  outline: none !important; box-shadow: none !important; background: var(--erp-color-surface) !important;
+  font: inherit; font-size: inherit !important; color: var(--erp-color-text-primary) !important; caret-color: var(--erp-color-focus);
 }
 .excel-grid .row-del-btn {
-  border: 0; background: transparent; color: #718499; font-size: 16px; line-height: 1;
+  border: 0; background: transparent; color: var(--erp-color-text-muted); font-size: 16px; line-height: 1;
   cursor: pointer; width: 28px; height: 28px; border-radius: 4px;
 }
 .row-del-btn:hover:not(:disabled) { color: var(--erp-color-danger); background: var(--erp-color-danger-soft); }

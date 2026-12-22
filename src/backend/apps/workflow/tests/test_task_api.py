@@ -5,13 +5,15 @@ from rest_framework.test import APIClient, APITestCase
 
 from apps.audit.models import AuditLog
 from apps.crm.models import CustomerTimelineEvent
-from apps.customers.models import CustomerAccount, CustomerAssignment, CustomerTaskLink
+from apps.customers.models import CustomerAccount, CustomerAssignment, CustomerTaskLink, CustomerTransactionEntity
 from apps.organizations.models import Employee, EmployeeOrganizationAssignment, OrganizationUnit
+from apps.quotations.models import Quotation, QuotationVersion
+from apps.samples.models import SampleItem, SampleRequest
 
 from ..models import BusinessTask, TaskReminder
 
 
-class TaskApiTests(APITestCase):
+class TaskApiFixture(APITestCase):
     def setUp(self):
         user_model = get_user_model()
         self.user = user_model.objects.create_user(username="task_api_user")
@@ -60,6 +62,8 @@ class TaskApiTests(APITestCase):
         )
         return customer
 
+
+class TaskApiTests(TaskApiFixture):
     def test_create_customer_task_writes_link_audit_and_timeline(self):
         response = self.client.post(
             "/api/v1/tasks/",
@@ -276,3 +280,88 @@ class TaskApiTests(APITestCase):
         )
         self.assertEqual(cancelled.status_code, 200, cancelled.data)
         self.assertEqual(edit_terminal.status_code, 409)
+
+
+class TaskSourceOptionsApiTests(TaskApiFixture):
+    """任务来源选项：每种来源都能查询，且只返回有权限、未归档的对象。"""
+
+    url = "/api/v1/task-source-options/"
+
+    def setUp(self):
+        super().setUp()
+        for app_label, codename in (
+            ("customers", "view_customeraccount"),
+            ("quotations", "view_quotationversion"),
+            ("samples", "view_samplerequest"),
+        ):
+            self.user.user_permissions.add(
+                Permission.objects.get(content_type__app_label=app_label, codename=codename)
+            )
+
+    def create_quotation_version(self, customer, number, archived_at=None):
+        entity = CustomerTransactionEntity.objects.create(
+            customer_account=customer, entity_code=f"{number}_ENTITY", legal_name="测试主体",
+        )
+        quotation = Quotation.objects.create(
+            customer_account=customer, transaction_entity=entity, owner_employee=self.employee,
+            quotation_number=number, archived_at=archived_at,
+        )
+        return QuotationVersion.objects.create(quotation=quotation, version_number=1, currency_code="USD")
+
+    def create_sample(self, customer, number, *product_names):
+        sample = SampleRequest.objects.create(
+            customer_account=customer, owner_employee=self.employee, requested_by_employee=self.employee,
+            request_number=number, requested_at=timezone.now(),
+        )
+        for line_number, name in enumerate(product_names, start=1):
+            SampleItem.objects.create(
+                sample_request=sample, line_number=line_number, product_description_snapshot=name,
+                requested_quantity=1, unit_code="PCS",
+            )
+        return sample
+
+    def options(self, **params):
+        response = self.client.get(self.url, params)
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data["data"]
+
+    def test_quotation_versions_exclude_archived_quotations_and_other_customers(self):
+        version = self.create_quotation_version(self.customer, "QT-SOURCE-1")
+        self.create_quotation_version(self.customer, "QT-SOURCE-ARCHIVED", archived_at=timezone.now())
+        self.create_quotation_version(self.other_customer, "QT-SOURCE-OTHER")
+
+        self.assertEqual(self.options(source_type="QUOTATION_VERSION"), [{
+            "type": "QUOTATION_VERSION",
+            "id": str(version.pk),
+            "customer_id": str(self.customer.pk),
+            "code": "QT-SOURCE-1 V1",
+            "title": "QT-SOURCE-1",
+        }])
+        self.assertEqual(self.options(source_type="QUOTATION_VERSION", q="没有这个单号"), [])
+
+    def test_samples_show_product_names_and_can_be_searched_by_them(self):
+        # 同一产品的不同颜色是多行明细，只算一项产品。
+        self.create_sample(self.customer, "SP-SOURCE-1", "折叠椅", "折叠椅", "吧台凳")
+        self.create_sample(self.customer, "SP-SOURCE-2", "餐椅")
+        self.create_sample(self.customer, "SP-SOURCE-3")
+        self.create_sample(self.other_customer, "SP-SOURCE-OTHER", "折叠椅")
+
+        self.assertEqual(
+            {item["code"]: item["title"] for item in self.options(source_type="SAMPLE_REQUEST")},
+            {"SP-SOURCE-1": "折叠椅等2项产品", "SP-SOURCE-2": "餐椅", "SP-SOURCE-3": "SP-SOURCE-3"},
+        )
+        for keyword in ("折叠", "SOURCE-1"):
+            with self.subTest(keyword=keyword):
+                found = self.options(source_type="SAMPLE_REQUEST", q=keyword)
+                self.assertEqual([item["code"] for item in found], ["SP-SOURCE-1"])
+
+    def test_all_sources_are_returned_when_type_is_omitted(self):
+        self.create_quotation_version(self.customer, "QT-SOURCE-ALL")
+        self.create_sample(self.customer, "SP-SOURCE-ALL", "餐椅")
+
+        self.assertEqual({item["type"] for item in self.options()}, {"CUSTOMER", "QUOTATION_VERSION", "SAMPLE_REQUEST"})
+
+    def test_every_source_type_can_be_queried(self):
+        for source_type in ("CUSTOMER", "COMMUNICATION", "INQUIRY", "QUOTATION_VERSION", "SAMPLE_REQUEST"):
+            with self.subTest(source_type=source_type):
+                self.options(source_type=source_type, q="任务", customer_id=str(self.customer.pk))

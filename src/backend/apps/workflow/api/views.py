@@ -27,7 +27,7 @@ from apps.customers.selectors import accessible_customers
 from apps.organizations.models import Employee
 from apps.inquiries.models import Inquiry
 from apps.quotations.models import QuotationVersion
-from apps.samples.models import SampleRequest
+from apps.samples.models import SampleItem, SampleRequest
 
 from ..models import ApprovalRequest, ApprovalStatus, BusinessTask, SlaTracking, TaskChecklistItem, TaskStatus, TaskWorkState
 from ..selectors import (
@@ -506,7 +506,7 @@ class TaskSourceOptionsView(APIView):
                 queryset = queryset.filter(Q(inquiry_number__icontains=keyword) | Q(subject__icontains=keyword))
             rows.extend({"type": "INQUIRY", "id": str(item.pk), "customer_id": str(item.customer_account_id), "code": item.inquiry_number, "title": item.subject} for item in queryset.order_by("-created_at", "-id")[:50])
         if source_type in (None, "QUOTATION_VERSION"):
-            queryset = QuotationVersion.objects.filter(quotation__customer_account__in=accessible_customers(request, "view_quotationversion")).filter(quotation__customer_account__in=customers, archived_at__isnull=True, quotation__archived_at__isnull=True).select_related("quotation")
+            queryset = QuotationVersion.objects.filter(quotation__customer_account__in=accessible_customers(request, "view_quotationversion")).filter(quotation__customer_account__in=customers, quotation__archived_at__isnull=True).select_related("quotation")
             if keyword:
                 queryset = queryset.filter(quotation__quotation_number__icontains=keyword)
             rows.extend({"type": "QUOTATION_VERSION", "id": str(item.pk), "customer_id": str(item.quotation.customer_account_id), "code": f"{item.quotation.quotation_number} V{item.version_number}", "title": item.quotation.quotation_number} for item in queryset.order_by("-created_at", "-id")[:50])
@@ -516,9 +516,18 @@ class TaskSourceOptionsView(APIView):
             queryset = accessible_sample_requests(request, 'samples.view_samplerequest') if module_policy.enabled() else SampleRequest.objects.all()
             queryset = queryset.filter(customer_account__in=customers, archived_at__isnull=True)
             if keyword:
-                queryset = queryset.filter(Q(request_number__icontains=keyword) | Q(product_description_snapshot__icontains=keyword))
-            rows.extend({"type": "SAMPLE_REQUEST", "id": str(item.pk), "customer_id": str(item.customer_account_id), "code": item.request_number, "title": item.product_description_snapshot} for item in queryset.order_by("-created_at", "-id")[:50])
+                matched = SampleItem.objects.filter(product_description_snapshot__icontains=keyword).values("sample_request_id")
+                queryset = queryset.filter(Q(request_number__icontains=keyword) | Q(pk__in=matched))
+            rows.extend({"type": "SAMPLE_REQUEST", "id": str(item.pk), "customer_id": str(item.customer_account_id), "code": item.request_number, "title": self.sample_title(item)} for item in queryset.prefetch_related("items").order_by("-created_at", "-id")[:50])
         return Response({"data": rows})
+
+    @staticmethod
+    def sample_title(sample):
+        # 品名存在样品明细里；同一产品的多个颜色是多行明细，只算一项。
+        names = list(dict.fromkeys(item.product_description_snapshot for item in sample.items.all()))
+        if not names:
+            return sample.request_number
+        return names[0] if len(names) == 1 else f"{names[0]}等{len(names)}项产品"
 
 
 class ApprovalViewSet(

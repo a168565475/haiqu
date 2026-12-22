@@ -103,7 +103,7 @@ onBeforeUnmount(() => { generation++ })
         <el-form-item label="客户交易主体"><el-select popper-class="inquiry-v4-select" v-model="form.entityId" clearable placeholder="请选择交易主体"><el-option v-for="entity in context.entities" :key="entity.id" :label="`${entity.legal_name}（${entity.entity_code}）`" :value="entity.id"/></el-select></el-form-item>
         <section v-if="needsEntity && context.can_create_entity"><p class="inquiry-dialog-hint">补录客户交易主体；编号由系统生成。</p><div class="inquiry-form-grid"><el-form-item label="法定主体名称" required><el-input v-model="form.legalName"/></el-form-item><el-form-item label="注册国家" required><el-input v-model="form.country" maxlength="3"/></el-form-item></div></section>
       </el-form>
-      <InquiryNotice title="来源产品明细">将复制产品、规格、数量和单位；目标价仅保留为需求快照，报价单价仍待录入。</InquiryNotice>
+      <InquiryNotice title="来源产品明细">将复制产品、规格、数量和单位。目标价与报价币种相同或未填币种时带入报价单价；币种不同时单价留空，由报价人员录入。</InquiryNotice>
       <p class="inquiry-dialog-hint inquiry-quote-hint">若已有进行中的报价，系统会提示打开原报价或明确新建另一份。</p>
     </template>
     <el-button v-else-if="!loading" @click="loadContext">重新加载</el-button>

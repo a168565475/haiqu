@@ -370,7 +370,7 @@ async function saveLine(result: { item: InquiryItem & { discount_rate?: string |
   if (!version.value || !editable.value || !productDialogItem.value) return
   const draft = result.item
   if (draft.target_unit_price === null || draft.target_unit_price === '') {
-    ElMessage.warning('报价单价不能为空；询盘目标价不会自动成为正式报价。')
+    ElMessage.warning('请填写报价单价。')
     return
   }
   const discount = String(draft.discount_rate ?? '0').trim() || '0'

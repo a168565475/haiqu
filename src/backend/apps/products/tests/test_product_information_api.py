@@ -61,7 +61,8 @@ class ProductInformationApiTests(APITestCase):
 
         self.assertEqual(options.status_code, 200, options.data)
         self.assertGreater(len(options.data["data"]["categories"]), 0)
-        self.assertEqual(len(options.data["data"]["units"]), 12)
+        self.assertEqual(len(options.data["data"]["units"]), 13)
+        self.assertIn("片", [item["unit_name"] for item in options.data["data"]["units"]])
         self.assertEqual(len(options.data["data"]["items"]), 36)
         self.assertEqual(regular.status_code, 200, regular.data)
         self.assertEqual(regular.data["meta"]["total"], 6)

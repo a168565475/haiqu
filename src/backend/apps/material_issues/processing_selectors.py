@@ -9,6 +9,8 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Exists, OuterRef, Prefetch
 from rest_framework.exceptions import ValidationError
 
+from apps.boms.material_flow_calculations import pipe_meters_text
+
 from .models import MaterialIssueAuditEvent, MaterialIssueLine, MaterialIssuePublicStockAllocation
 from .return_limits import with_returned_quantity
 from .selectors import accessible_material_issues
@@ -116,9 +118,9 @@ def frozen_source(line):
             "issued_pieces": int(quantity), "conversion_snapshot": snapshot,
             "plan_source": origin.snapshot["plan_source"],
             "bar_count": sum(row.bar_count for row in batches),
-            "meters": str(sum((row.meters for row in batches), Decimal(0))),
+            "meters": pipe_meters_text(sum((row.meters for row in batches), Decimal(0))),
             "batches": [{"allocation_id": str(row.pk), "inbound_line_id": str(row.inbound_line_id),
-                         "pieces": row.requested_pieces, "bar_count": row.bar_count, "meters": str(row.meters),
+                         "pieces": row.requested_pieces, "bar_count": row.bar_count, "meters": pipe_meters_text(row.meters),
                          "snapshot": row.snapshot} for row in sorted(batches, key=lambda row: str(row.pk))],
         }
     except (KeyError, TypeError, ValueError, AttributeError, InvalidOperation) as exc:
@@ -168,7 +170,7 @@ def _public_frozen_source(line, snapshot, quantity, pieces_per_bar, length, orig
             raise ValueError("公共库存实际扣减流水与领料不一致")
         frozen.append({"allocation_id": str(row.pk), "balance_id": str(row.balance_id),
                        "movement_id": str(movement.pk), "pieces": int(row.requested_quantity),
-                       "bar_count": int(row.stock_quantity), "meters": str(row.meter_quantity),
+                       "bar_count": int(row.stock_quantity), "meters": pipe_meters_text(row.meter_quantity),
                        "snapshot": row.snapshot})
     return {
         "schema_version": 2, "stock_mode": "PUBLIC_V2",
@@ -179,7 +181,7 @@ def _public_frozen_source(line, snapshot, quantity, pieces_per_bar, length, orig
         "issued_pieces": int(quantity), "conversion_snapshot": snapshot,
         "plan_source": origin.snapshot["plan_source"],
         "bar_count": sum(int(row.stock_quantity) for row in allocations),
-        "meters": str(sum((row.meter_quantity for row in allocations), Decimal(0))),
+        "meters": pipe_meters_text(sum((row.meter_quantity for row in allocations), Decimal(0))),
         "batches": [], "public_stock_allocations": frozen,
     }
 

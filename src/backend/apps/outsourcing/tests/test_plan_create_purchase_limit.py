@@ -14,10 +14,11 @@ class PlanCreatePurchaseLimitTests(SimpleTestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        self.product = SimpleNamespace(pk=uuid4(), product_line_id=uuid4(), product_line=object(), schedule_id=uuid4())
-        self.craft = SimpleNamespace(pk=uuid4())
+        product_line = SimpleNamespace(pk=uuid4())
+        self.product = SimpleNamespace(pk=uuid4(), product_line_id=product_line.pk, product_line=product_line, schedule_id=uuid4())
+        self.craft = SimpleNamespace(pk=uuid4(), outsourcing_code='POWDER_COATING')
         self.factory = SimpleNamespace(pk=uuid4(), name='加工厂')
-        self.bom_line = SimpleNamespace(pk=uuid4())
+        self.bom_line = SimpleNamespace(pk=uuid4(), pieces_per_product=None, raw_values={})
         self.component = uuid4()
         self.request = SimpleNamespace(employee=object())
         self.context = {'ready': True, 'blockers': [], 'bom_id': str(uuid4()), 'source_revision': 'source',
@@ -42,7 +43,8 @@ class PlanCreatePurchaseLimitTests(SimpleTestCase):
         self.orders = self.stack.enter_context(patch(prefix + 'TubeOutsourcingOrder.objects'))
         self.orders.filter.return_value.first.return_value = None
         self.orders.filter.return_value.exclude.return_value.exists.return_value = False
-        self.orders.create.return_value = SimpleNamespace(pk=uuid4(), order_number='WF-test')
+        self.orders.create.return_value = SimpleNamespace(pk=uuid4(), order_number='WF-test', public_order_number='WF-test',
+            audit_context={'context_type': 'PRODUCTION_SCHEDULE', 'context_id': self.product.schedule_id})
         self.line_model = self.stack.enter_context(patch(prefix + 'TubeOutsourcingLine'))
         self.line_model.side_effect = lambda **values: SimpleNamespace(**values)
         self.stack.enter_context(patch(prefix + 'processing_line_fields', return_value={}))
@@ -83,7 +85,7 @@ class PlanCreatePurchaseLimitTests(SimpleTestCase):
                     self.reference.assert_not_called()
 
     def test_original_successful_request_replays_without_recreating(self):
-        existing = SimpleNamespace(is_plan=True, request_payload_hash='payload-hash')
+        existing = SimpleNamespace(is_plan=True, request_payload_hash='payload-hash', source_snapshot={})
         self.orders.filter.return_value.first.return_value = existing
         result, created = self.submit(self.payload())
         self.assertIs(result, existing)

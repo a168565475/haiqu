@@ -9,6 +9,7 @@ from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.boms.material_flow_calculations import pipe_plan
 from apps.material_issues.tests import test_material_issue_api as issue_fixture
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
@@ -413,8 +414,7 @@ class PublicStockServiceTests(PublicStockFixture, TestCase):
         self.assertFalse(PublicStockMovement.objects.exists())
 
 
-class PublicStockConcurrencyTests(PublicStockFixture, TransactionTestCase):
-    serialized_rollback = True
+class PublicStockConcurrencyTests(PublicStockFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def run_together(self, calls):
         barrier = threading.Barrier(len(calls))

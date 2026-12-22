@@ -13,7 +13,7 @@ from apps.audit.models import AuditLog
 from apps.core.api.concurrency import etag_for_instance
 from apps.crm.models import CustomerTimelineEvent
 from apps.files.models import BusinessFile, FileScanStatus
-from apps.organizations.models import Employee
+from apps.organizations.models import Employee, EmployeeOrganizationAssignment, OrganizationUnit
 from apps.reference_data.models import ReferenceDictionary
 
 from ..models import (
@@ -45,6 +45,14 @@ class ComplaintApiTests(APITestCase):
             employee_code="COMPLAINT_API_OTHER",
             display_name="其他客诉员工",
         )
+        # 客诉负责人只能是业务部在职员工。
+        business, _ = OrganizationUnit.objects.get_or_create(
+            unit_code="DEPT_BUSINESS", defaults={"unit_name": "业务部"}
+        )
+        for employee in (self.employee, self.other_employee):
+            EmployeeOrganizationAssignment.objects.create(
+                employee=employee, organization_unit=business, effective_from=timezone.now()
+            )
         self.customer = self.create_customer("COMPLAINT-CUSTOMER-001", "客诉测试客户", self.employee)
         self.other_customer = self.create_customer(
             "COMPLAINT-CUSTOMER-002",

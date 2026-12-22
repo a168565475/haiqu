@@ -56,12 +56,13 @@ from ..models import (
 )
 from ..selectors import (
     active_purchase_orders,
-    filter_purchase_return_status,
     active_suppliers,
+    filter_purchase_return_status,
     production_tasks_with_purchase_sources,
+    purchase_order_status_options,
     purchase_orders_by_product,
-    purchase_orders_with_product_ids,
     purchase_orders_with_context,
+    purchase_orders_with_product_ids,
     search_purchase_orders,
     search_suppliers,
     suppliers_with_context,
@@ -695,7 +696,7 @@ class PurchaseOrderViewSet(
                 for order in orders.filter(production_task__isnull=False)
                 .order_by("production_task_id", "-created_at", "-id").distinct("production_task_id")
             ],
-            "statuses": [{"value": value, "label": label} for value, label in PurchaseOrderStatus.choices],
+            "statuses": purchase_order_status_options(),
         }})
 
     @action(detail=False, methods=["get"])
@@ -939,10 +940,7 @@ class PurchaseOrderViewSet(
         return Response(
             {
                 "data": {
-                    "statuses": [
-                        {"value": value, "label": label}
-                        for value, label in PurchaseOrderStatus.choices
-                    ],
+                    "statuses": purchase_order_status_options(),
                     "created_date_presets": [
                         {"value": "", "label": "全部日期"},
                         {"value": (today - timedelta(days=30)).isoformat(), "label": "最近30天"},

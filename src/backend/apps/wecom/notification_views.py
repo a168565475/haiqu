@@ -163,7 +163,8 @@ class NotificationTargetView(NotificationPersonalView):
             raise NotFound("通知目标当前不可访问。")
         target = selectors.recipient_target(recipient, request.user)
         # 点击时按真实来源更新入口，兼容历史通知；列表读取不增加逐条来源查询。
-        if recipient.scope != 'ROLE_POLICY' and recipient.event.event_code == "TUBE_OUTSOURCING_ORDER_CREATED":
+        if (target is not None and recipient.scope != 'ROLE_POLICY'
+                and recipient.event.event_code == "TUBE_OUTSOURCING_ORDER_CREATED"):
             target = target_for(recipient.event.event_code, recipient.event.object_id)
         if target is None:
             raise NotFound("通知目标当前不可访问。")

@@ -14,6 +14,7 @@ from django.db import connection
 from django.test import LiveServerTestCase, override_settings
 from django.utils import timezone
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.access_control.models import RoleActionGrant
 from apps.audit.models import AuditLog
 from apps.organizations.models import (
@@ -35,8 +36,7 @@ TEST_DATABASE = "test_haiqu_employee_menu_u6_20261021_a15c89"
     SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False, SESSION_COOKIE_DOMAIN=None, CSRF_COOKIE_DOMAIN=None,
     PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"],
 )
-class EmployeeMenuBrowserTests(LiveServerTestCase):
-    serialized_rollback = True
+class EmployeeMenuBrowserTests(SeededDatabaseMixin, LiveServerTestCase):
     host = "0.0.0.0"
     port = 8000
 

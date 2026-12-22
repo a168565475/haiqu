@@ -47,6 +47,12 @@ def active_purchase_orders():
     return PurchaseOrder.objects.filter(archived_at__isnull=True).exclude(status=PurchaseOrderStatus.RECEIPT_ONLY)
 
 
+def purchase_order_status_options():
+    """仓库直收只是收货记录，不进采购单列表，也不作为筛选项。"""
+    return [{"value": value, "label": label} for value, label in PurchaseOrderStatus.choices
+            if value != PurchaseOrderStatus.RECEIPT_ONLY]
+
+
 def purchase_orders_by_product(orders):
     """按采购时保存的产品标识匹配，BOM 换版不释放重复采购限制。"""
     result = {}

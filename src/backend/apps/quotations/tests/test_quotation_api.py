@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -132,7 +133,10 @@ class QuotationApiTests(APITestCase):
         self.inquiry.refresh_from_db()
         self.assertEqual(self.inquiry.status, "QUOTING")
         self.assertEqual(version.lines.count(), 1)
-        self.assertIsNone(version.lines.first().unit_price)
+        # 询盘目标价先带入报价单价，报价人员可以继续修改。
+        line = version.lines.get()
+        self.assertEqual(line.unit_price, Decimal("9.0000"))
+        self.assertEqual(line.line_total, Decimal("108.00"))
         self.assertEqual(version.customer_requirement_snapshot["items"][0]["target_unit_price"], "9.0000")
         self.assertEqual(version.quotation_template.template_code, "HAIQU_FIXED_BILINGUAL")
         self.assertTrue(BusinessTask.objects.filter(title__contains=quotation.quotation_number).exists())

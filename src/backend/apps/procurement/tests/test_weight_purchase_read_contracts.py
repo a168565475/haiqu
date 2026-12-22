@@ -28,6 +28,7 @@ class WeightPurchaseReadContractTests(SimpleTestCase):
             calculation_snapshot={'raw_material_id': str(self.material_id)}, source_unit_text='KG',
             source_bom_line_id_snapshot=self.source_id, product_line_id_snapshot=self.product_id,
             required_quantity=Decimal('100'), actual_purchase_quantity=Decimal('100'), actual_bar_count=50,
+            unit_price=Decimal('8'), amount=Decimal('800'),
             raw_bar_length_m=Decimal('6'), raw_bar_weight_kg=Decimal('2'), section_type_snapshot='PROFILE',
             raw_material_snapshot='PIPE', material_snapshot='钢', part_name_snapshot='管材',
             section_title_snapshot='', category_snapshot='',

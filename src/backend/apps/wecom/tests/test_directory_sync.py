@@ -398,8 +398,9 @@ class WeComDirectorySyncTests(TestCase):
     def test_preview_token_is_bound_to_the_requesting_account(self):
         preview = self.preview()
         manager = self.employee()
-        self.grant(manager)
-        self.client.force_login(manager.user)
+        # 保存员工只允许超级管理员，用另一个超级管理员验证令牌不能借用。
+        get_user_model().objects.filter(pk=manager.user_id).update(is_superuser=True)
+        self.client.force_login(get_user_model().objects.get(pk=manager.user_id))
         before = self.counts()
         response = self.sync(preview)
         self.assertEqual(response.status_code, 400, response.data)

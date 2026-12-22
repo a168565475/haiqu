@@ -14,6 +14,7 @@ from django.db import connection
 from django.test import LiveServerTestCase, override_settings
 from django.utils import timezone
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.organizations.models import Employee, EmployeeRoleAssignment, EmployeeOrganizationAssignment, OrganizationUnit
 
 from ..models import Workshop, WorkshopEmployee
@@ -33,8 +34,7 @@ TEST_DATABASE = "test_haiqu_employee_workshop_u5_20261021_a15c89"
     SESSION_COOKIE_DOMAIN=None, CSRF_COOKIE_DOMAIN=None,
     PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"],
 )
-class WorkshopEmployeeIdentityBrowserTests(LiveServerTestCase):
-    serialized_rollback = True
+class WorkshopEmployeeIdentityBrowserTests(SeededDatabaseMixin, LiveServerTestCase):
     host = "0.0.0.0"
     port = 8000
 

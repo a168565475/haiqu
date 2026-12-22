@@ -126,9 +126,12 @@ class HardwareWeightQuantityTests(SimpleTestCase):
             piece_weight_change(before_quantity=0, before_weight=Decimal("0.001"), quantity=0, direction="OUT")
 
     def test_issue_requirement_uses_pieces_and_not_purchase_kg(self):
-        for unit in ("个", "片"):
-            line = SimpleNamespace(section=SimpleNamespace(section_type="ACCESSORY"), unit=unit,
-                raw_values={"hardware_weight_mode": "AUTO", "unit_material_weight_kg": "0.00396"},
-                budget_quantity="1200", total_consumption="", unit_consumption="12")
-            quantity, _, _, source_unit, status = inventory_source_quantity(line, SimpleNamespace(order_quantity=100))
-            self.assertEqual((quantity, source_unit, status), (Decimal(1200), unit, "READY"))
+        # 五金件分区一律按个片领料；其他配件分区靠计重方式识别。
+        for title, mode in (("五金件", ""), ("五金", "AUTO")):
+            for unit in ("个", "片"):
+                with self.subTest(title=title, unit=unit):
+                    line = SimpleNamespace(section=SimpleNamespace(section_type="ACCESSORY", title=title), unit=unit,
+                        raw_values={"hardware_weight_mode": mode, "unit_material_weight_kg": "0.00396"},
+                        budget_quantity="1200", total_consumption="", unit_consumption="12")
+                    quantity, _, _, source_unit, status = inventory_source_quantity(line, SimpleNamespace(order_quantity=100))
+                    self.assertEqual((quantity, source_unit, status), (Decimal(1200), unit, "READY"))

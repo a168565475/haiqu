@@ -56,6 +56,14 @@ class CustomerApiTests(APITestCase):
             employee_code="CUSTOMER_API_OTHER",
             display_name="其他测试员工",
         )
+        # 客户负责人和协作人只从业务部在职员工里选。
+        business, _ = OrganizationUnit.objects.get_or_create(
+            unit_code="DEPT_BUSINESS", defaults={"unit_name": "业务部"}
+        )
+        for employee in (self.employee, self.other_employee):
+            EmployeeOrganizationAssignment.objects.create(
+                employee=employee, organization_unit=business, effective_from=timezone.now()
+            )
         self.user.user_permissions.set(
             Permission.objects.filter(content_type__app_label="customers").exclude(
                 codename="view_all_customer"

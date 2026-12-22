@@ -10,7 +10,9 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from rest_framework.test import APIClient, APITestCase
 
-from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
+from apps.organizations.models import (
+    Employee, EmployeeOrganizationAssignment, EmployeeRoleAssignment, OrganizationUnit, RoleProfile,
+)
 from apps.access_control.models import RoleActionGrant
 from apps.files.models import BusinessFile, FileScanStatus
 from apps.sales_orders.tests import test_sales_order_api as sales_fixtures
@@ -18,6 +20,16 @@ from apps.sales_orders.tests import test_sales_order_api as sales_fixtures
 from ..models import ProductionTask
 from ..api.serializers import ProductionTaskPmcDecisionSerializer, ProductionTaskWriteSerializer
 from . import test_production_task_api as fixtures
+
+
+def create_merchandiser(code):
+    role = RoleProfile.objects.filter(role_code="MERCHANDISER").first()
+    if role is None:
+        role = RoleProfile.objects.create(role_code="MERCHANDISER", display_name="跟单",
+                                          auth_group=Group.objects.create(name="order-correction-merchandiser"))
+    employee = Employee.objects.create(employee_code=code, display_name="生产跟单")
+    EmployeeRoleAssignment.objects.create(employee=employee, role_profile=role, effective_from=timezone.now())
+    return employee
 
 
 class ProductionCorrectionContractTests(SimpleTestCase):
@@ -67,6 +79,15 @@ class ManualProductionCorrectionTests(APITestCase):
 
     @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
     def test_manual_snapshot_product_and_plans_survive_patch_and_pmc(self):
+        # 计划员按生产部任职选人；提交人不能确认自己的任务，另设审批人。
+        production, _ = OrganizationUnit.objects.get_or_create(unit_code="DEPT_PRODUCTION", defaults={"unit_name": "生产部"})
+        EmployeeOrganizationAssignment.objects.create(employee=self.employee, organization_unit=production,
+                                                      is_primary=False, effective_from=timezone.now())
+        approver_user = get_user_model().objects.create_user(username="manual_correction_pmc")
+        Employee.objects.create(user=approver_user, employee_code="MANUAL_CORRECTION_PMC", display_name="独立审批员")
+        approver_user.user_permissions.set(Permission.objects.filter(content_type__app_label="production_tasks"))
+        approver = APIClient()
+        approver.force_authenticate(approver_user)
         payload = self.payload(
             planned_start_date=timezone.localdate().isoformat(),
             planned_end_date=timezone.localdate().isoformat(),
@@ -84,7 +105,7 @@ class ManualProductionCorrectionTests(APITestCase):
         self.assertEqual(patched.status_code, 200, patched.data)
         submitted = self.client.post(f"/api/v1/production-tasks/{task.pk}/submit/", {}, format="json", HTTP_IF_MATCH=patched["ETag"])
         self.assertEqual(submitted.status_code, 200, submitted.data)
-        confirmed = self.client.post(f"/api/v1/production-tasks/{task.pk}/pmc-decision/", {
+        confirmed = approver.post(f"/api/v1/production-tasks/{task.pk}/pmc-decision/", {
             "decision": "CONFIRM", "follower_ids": [str(self.follower.pk)],
         }, format="json", HTTP_IF_MATCH=submitted["ETag"])
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
@@ -230,7 +251,7 @@ class SalesProductionCorrectionTests(APITestCase):
         self.assertEqual(task.salesperson_id, self.employee.pk)
         self.assertEqual(list(task.followers.all()), [self.employee])
         self.assertEqual(task.delivery_date, task.sales_order_delivery_batch.planned_delivery_date)
-        production_follower = Employee.objects.create(employee_code="FACTORY_FOLLOWER", display_name="生产跟单")
+        production_follower = create_merchandiser("FACTORY_FOLLOWER")
         payload = self.confirm_payload()
         payload["follower_ids"] = [str(production_follower.pk)]
         before_sales_follower = task.sales_order.merchandiser_id
@@ -304,7 +325,9 @@ class FactoryProductionSourceAccessTests(APITestCase):
         factory_employee = Employee.objects.create(user=factory_user, employee_code="FACTORY_SOURCE", display_name="工厂生产员工")
         factory_client = APIClient()
         factory_client.force_authenticate(factory_user)
-        payload = {"follower_ids": [str(factory_employee.pk)], "delivery_date": confirmed.data["data"]["delivery_batches"][0]["planned_delivery_date"], "includes_tax": True, "tax_rate": 3, "order_tolerance_percent": "3.00", "is_repeat_order": False, "delivery_method": "SINGLE", "task_number": "HT26201", "delivery_batch_line_id": confirmed.data["data"]["delivery_batches"][0]["lines"][0]["id"], "quantity": 10}
+        # 跟单员须有“跟单”角色；另设一人，不给工厂员工带来额外授权。
+        follower = create_merchandiser("FACTORY_SOURCE_FOLLOWER")
+        payload = {"follower_ids": [str(follower.pk)], "delivery_date": confirmed.data["data"]["delivery_batches"][0]["planned_delivery_date"], "includes_tax": True, "tax_rate": 3, "order_tolerance_percent": "3.00", "is_repeat_order": False, "delivery_method": "SINGLE", "task_number": "HT26201", "delivery_batch_line_id": confirmed.data["data"]["delivery_batches"][0]["lines"][0]["id"], "quantity": 10}
         with self.settings(ACCESS_MANAGEMENT_ENABLED=True, SALES_ACCESS_ENABLED=module_access,
                            MODULE_ACCESS_ENABLED=module_access, ACCESS_RESOURCE_SCOPES_ENABLED=False):
             denied = factory_client.get("/api/v1/production-tasks/sales-order-sources/")

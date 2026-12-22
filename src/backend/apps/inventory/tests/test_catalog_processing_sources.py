@@ -3,16 +3,18 @@ from decimal import Decimal
 import json
 from uuid import uuid4
 
+from django.contrib.auth import get_user_model
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
 from apps.material_catalog.models import MaterialCatalog
 from apps.material_issues.catalog_requirements import catalog_requirement_specs
 from apps.material_issues.tests import test_catalog_issue_api as issue_fixture
+from apps.organizations.models import Employee
 
 from .test_public_stock_services import PublicStockFixture
 from ..catalog_processing_sources import freeze_catalog_pipe_source
@@ -29,6 +31,12 @@ class CatalogProcessingSourceTests(PublicStockFixture, APITestCase):
 
     def setUp(self):
         super().setUp()
+        # 领料提交人不能审核自己的申请，确认出库用另一名员工。
+        reviewer = get_user_model().objects.create_user(username="catalog_source_reviewer")
+        Employee.objects.create(user=reviewer, employee_code="CATALOG_SOURCE_REVIEWER", display_name="领料审核员")
+        reviewer.user_permissions.set(self.user.user_permissions.all())
+        self.reviewer_client = APIClient()
+        self.reviewer_client.force_authenticate(reviewer)
         self.catalog = MaterialCatalog.objects.create(category_key="TUBE", template_key="TUBE", name="加工投入管材")
         self.saved = {
             "schema_version": 1, "catalog_id": str(self.catalog.pk), "catalog_version": self.catalog.updated_at.isoformat(),

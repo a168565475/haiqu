@@ -15,6 +15,7 @@ from django.test import TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.audit.models import AuditLog
 from apps.boms.material_flow_calculations import pipe_plan
 from apps.boms.models import BomLine, BomSection
@@ -114,8 +115,7 @@ class ActivationFixture(PublicStockOpeningFixture):
         self.retention_path.write_text(json.dumps(value), encoding="utf-8")
 
 
-class PublicStockActivationTests(ActivationFixture, TransactionTestCase):
-    serialized_rollback = True
+class PublicStockActivationTests(ActivationFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def test_real_manifest_is_read_only_stable_and_success_is_once(self):
         stock = list(PublicStockBalance.objects.order_by("id").values())
@@ -361,8 +361,7 @@ class PublicStockActivationTests(ActivationFixture, TransactionTestCase):
         self.assert_maintenance()
 
 
-class PublicStockActivationTransactionTests(ActivationFixture, TransactionTestCase):
-    serialized_rollback = True
+class PublicStockActivationTransactionTests(ActivationFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def test_default_cli_is_a_real_read_only_repeatable_read_transaction(self):
         statements = []

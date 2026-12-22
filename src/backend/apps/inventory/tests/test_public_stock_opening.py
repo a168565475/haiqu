@@ -15,6 +15,7 @@ from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.audit.models import AuditLog
 from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import ProductCategory, ProductionUnit
@@ -156,7 +157,9 @@ class PublicStockOpeningTests(PublicStockOpeningFixture, TestCase):
 
     def test_actor_and_target_are_required_and_target_must_match_real_cluster(self):
         self.assertIn("ACTOR_REQUIRED", self.codes(self.preview(actor_employee=uuid.uuid4())))
-        for field, wrong in [("host", "postgres"), ("database", "haiqu_erp"), ("system_identifier", "7676413601110605859")]:
+        for field in ("host", "database", "system_identifier"):
+            # 错误值由真实目标改出，避免恰好等于当前测试环境。
+            wrong = f"{self.target[field]}-other"
             with self.subTest(field=field):
                 with self.assertRaisesMessage(PublicStockOpeningError, "TARGET_MISMATCH"):
                     self.apply(expected_target={**self.target, field: wrong})
@@ -297,8 +300,7 @@ class PublicStockOpeningTests(PublicStockOpeningFixture, TestCase):
         self.assert_no_opening()
 
 
-class PublicStockOpeningConcurrencyTests(PublicStockOpeningFixture, TransactionTestCase):
-    serialized_rollback = True
+class PublicStockOpeningConcurrencyTests(PublicStockOpeningFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def test_concurrent_same_review_creates_one_opening_and_one_audit(self):
         manifest = self.preview()

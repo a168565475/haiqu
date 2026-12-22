@@ -110,8 +110,13 @@ class ProductionPermissionTests(ScopedActorMixin, APITestCase):
         from apps.outsourcing.source_access import allowed_source_kinds, require_source
         code = 'outsourcing.confirm_dispatch_outsourcingorder'
         self.grant(code, 'STOCK')
-        self.assertEqual(allowed_source_kinds(self.scoped_request(), code), {'RAW_PIPE', 'PUBLIC_SEMI', 'PUBLIC_CUTTING'})
-        for source in ('METAL', 'SEWING'):
+        stock = {'RAW_PIPE', 'PUBLIC_SEMI', 'PUBLIC_CUTTING', 'PUBLIC_PIECE', 'PUBLIC_PART'}
+        # 加工点直送由仓库登记，只在发出动作里可选。
+        self.assertEqual(allowed_source_kinds(self.scoped_request(), code), stock | {'PROCESSOR'})
+        returned = 'outsourcing.confirm_return_outsourcingorder'
+        self.grant(returned, 'STOCK')
+        self.assertEqual(allowed_source_kinds(self.scoped_request(), returned), stock)
+        for source in ('METAL', 'SEWING', 'CUTTING'):
             with self.assertRaises(PermissionDenied):
                 require_source(self.scoped_request(), code, source)
         self.grant(code, 'WORKSHOP', [self.metal])
@@ -224,7 +229,9 @@ class ProductionPermissionTests(ScopedActorMixin, APITestCase):
             prohibit_self_approval(self.scope_employee, self.scope_employee.pk)
 
 
-@override_settings(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
+# 旧确认流程默认关闭，打开后才验证行政自确认。
+@override_settings(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True,
+                   PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
 class ProductionConfirmationApiTests(ScopedActorMixin, APITestCase):
     def setUp(self):
         from apps.production_tasks.tests.test_production_task_api import ProductionTaskApiTests
@@ -399,9 +406,10 @@ class ParameterDeletionApiTests(ScopedActorMixin, APITestCase):
         self.assertEqual(denied.status_code, 403, denied.data)
         allowed = self.client.delete(url + str(images['METALWORK'].pk) + '/', HTTP_IF_MATCH=etag_for_instance(sample))
         self.assertEqual(allowed.status_code, 200, allowed.data)
-        images['CUTTING'].refresh_from_db(); images['METALWORK'].refresh_from_db()
+        images['CUTTING'].refresh_from_db()
         self.assertIsNone(images['CUTTING'].archived_at)
-        self.assertIsNotNone(images['METALWORK'].archived_at)
+        # 参数图片直接删除，不留归档记录。
+        self.assertFalse(SampleParameterImage.objects.filter(pk=images['METALWORK'].pk).exists())
 
 
 @override_settings(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)

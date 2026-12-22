@@ -93,8 +93,12 @@ class CatalogTubeProcessingApiTests(PlanApiFixture, APITestCase):
 
     def test_catalog_root_dispatch_deducts_roots_and_receives_frozen_pieces(self):
         balance = self.credit_catalog_roots(30)
-        order = self.plan('RAW_PIPE')
+        # 累计实发不能超过总单填写数量，总单按要发的 250 支开。
+        order = self.plan('RAW_PIPE', '250')
         self.assertEqual(order['lines'][0]['input_material_selection_snapshot']['unit_name'], '根')
+        self.write_plan(order, 'dispatch', self.dispatch_payload(source='RAW_PIPE', quantity='251'), expected=400)
+        balance.refresh_from_db()
+        self.assertEqual(balance.quantity, 30)
         order = self.write_plan(order, 'dispatch', self.dispatch_payload(source='RAW_PIPE', quantity='250'))
         balance.refresh_from_db()
         self.assertEqual(balance.quantity, 5)

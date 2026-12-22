@@ -159,7 +159,7 @@ class Command(BaseCommand):
             "customer_account"
         ).order_by("created_at", "id")
         if lock_rows:
-            queryset = queryset.select_for_update()
+            queryset = queryset.select_for_update(of=("self",))
         tasks = list(queryset)
         if not tasks:
             raise CommandError(f"{year} 年没有生产任务单。")

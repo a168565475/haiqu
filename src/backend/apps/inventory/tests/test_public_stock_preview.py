@@ -2,6 +2,7 @@ import copy
 import io
 import threading
 import uuid
+from contextlib import contextmanager
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ from django.db import connection, connections
 from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.audit.models import AuditLog
 from apps.boms.models import BomLine
 from apps.products.models import RawMaterialInformation
@@ -23,6 +25,17 @@ from ..public_stock_preview import OPENING_SOURCE_TYPE, PublicStockPreviewError,
 from ..public_stock_services import credit_public_stock
 from ..stock_services import credit_semi_finished_stock
 from .test_pipe_stock_foundation import PipeFixture
+
+
+@contextmanager
+def isolated_test_database():
+    """期初预演只认固定的独立库；把固定值换成本次测试库的真实标识，校验本身照常执行。"""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_database(), system_identifier::text FROM pg_control_system()")
+        database, identifier = cursor.fetchone()
+    with patch.multiple("apps.inventory.public_stock_preview", ISOLATED_HOST=connection.settings_dict["HOST"],
+                        ISOLATED_DATABASES=frozenset({database}), ISOLATED_SYSTEM_IDENTIFIER=identifier):
+        yield
 
 
 class PublicStockPreviewTests(PipeFixture, TestCase):
@@ -56,7 +69,8 @@ class PublicStockPreviewTests(PipeFixture, TestCase):
         return movement
 
     def apply(self):
-        return preview_public_stock(apply_isolated=True, actor_employee=self.employee)
+        with isolated_test_database():
+            return preview_public_stock(apply_isolated=True, actor_employee=self.employee)
 
     def exhaust_pipe(self, balance):
         MaterialStockMovement.objects.create(balance=balance, direction="OUT", quantity=balance.quantity,
@@ -259,8 +273,7 @@ class PublicStockPreviewTests(PipeFixture, TestCase):
         self.assertIn("SEMI_SNAPSHOT_REQUIRED", {item["code"] for item in report["blockers"]})
 
 
-class PublicStockPreviewConcurrencyTests(PipeFixture, TransactionTestCase):
-    serialized_rollback = True
+class PublicStockPreviewConcurrencyTests(PipeFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def test_concurrent_first_apply_creates_each_opening_and_manifest_once(self):
         barrier = threading.Barrier(2)
@@ -280,10 +293,11 @@ class PublicStockPreviewConcurrencyTests(PipeFixture, TransactionTestCase):
                 connections.close_all()
 
         threads = [threading.Thread(target=run), threading.Thread(target=run)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join(timeout=15)
+        with isolated_test_database():
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=15)
         self.assertFalse(any(thread.is_alive() for thread in threads), results)
         self.assertCountEqual([result[0] for result in results], ["OK", "OK"])
         self.assertEqual(results[0][1], results[1][1])

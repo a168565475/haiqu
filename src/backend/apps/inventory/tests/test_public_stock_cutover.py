@@ -10,6 +10,7 @@ from django.http import HttpResponse
 from django.test import RequestFactory, TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.audit.models import AuditLog
 from apps.organizations.models import Employee
 from ..cutover_middleware import PublicStockCutoverMiddleware
@@ -115,8 +116,7 @@ class PublicStockCutoverTests(CutoverFixture, TestCase):
                 self.assertFalse(any("FOR UPDATE" in query["sql"].upper() for query in queries))
 
 
-class PublicStockCutoverConcurrencyTests(CutoverFixture, TransactionTestCase):
-    serialized_rollback = True
+class PublicStockCutoverConcurrencyTests(CutoverFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def test_real_service_holds_shared_lock_before_its_first_business_lock(self):
         import uuid

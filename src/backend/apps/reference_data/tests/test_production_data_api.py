@@ -37,7 +37,9 @@ class ProductionDataApiTests(APITestCase):
 
     def test_seed_data_counts_relations_and_images_are_complete(self):
         self.assertEqual(ProductCategory.objects.count(), 50)
-        self.assertEqual(ProductionUnit.objects.count(), 12)
+        self.assertEqual(ProductionUnit.objects.count(), 13)
+        # 裁片用量固定按「片」登记。
+        self.assertEqual(ProductionUnit.objects.get(unit_code="BOM_CUT_PIECE").unit_name, "片")
         self.assertEqual(ProductColor.objects.count(), 324)
         self.assertEqual(ProductItem.objects.count(), 36)
         self.assertEqual(ProductColor.objects.filter(image_file__isnull=False).count(), 23)
@@ -50,7 +52,7 @@ class ProductionDataApiTests(APITestCase):
             summary.data["data"]["category_counts"],
             {
                 "product_categories": 50,
-                "production_units": 12,
+                "production_units": 13,
                 "product_colors": 324,
                 "product_items": 36,
                 "fabric_materials": 7,

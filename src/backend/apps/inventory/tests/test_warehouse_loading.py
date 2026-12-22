@@ -31,7 +31,9 @@ class WarehouseLoadingTests(APITestCase):
             with CaptureQueriesContext(connection) as queries:
                 response = self.client.get(url, {'scope':'filters'}, HTTP_HOST='localhost')
             self.assertEqual(response.status_code, 200, response.data)
-            for key, fields in [('warehouses', ['id','warehouse_number','warehouse_name']), ('zones', ['id','warehouse','zone_name'])]:
+            # 材料库存筛选同时含材料仓和半成品仓，须带仓库类型；成品库存只有成品仓。
+            warehouse_fields = ['id','warehouse_number','warehouse_name'] + (['warehouse_type'] if root == 'material-inventory' else [])
+            for key, fields in [('warehouses', warehouse_fields), ('zones', ['id','warehouse','zone_name'])]:
                 self.assertEqual(response.json()['data'][key], [{k:r[k] for k in fields} for r in full.json()['data'][key]])
             if root == 'material-inventory':
                 self.assertEqual(response.data['data']['sections'], full.data['data']['sections'])

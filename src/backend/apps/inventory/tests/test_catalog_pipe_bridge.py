@@ -2,14 +2,17 @@
 from decimal import Decimal
 from uuid import uuid4
 
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+from rest_framework.test import APIClient
 
 from apps.material_catalog.models import MaterialCatalog
 from apps.material_issues.catalog_requirements import catalog_requirement_specs
 from apps.material_issues.models import MaterialIssue
+from apps.organizations.models import Employee
 from ..catalog_stock_identity import build_catalog_stock_identity
 from ..catalog_stock_queries import available_catalog_balances
 from ..models import MaterialInbound, PublicStockBalance
@@ -32,7 +35,7 @@ class CatalogPipeBridgeTests(PublicStockFixture, TestCase):
             material_selection_snapshot=self.saved, raw_bar_length_m=length)
 
     def test_actual_length_required_not_inferred_from_attribute(self):
-        for length in (None, "0", "3.051", "NaN", True):
+        for length in (None, "0", "3.0511", "NaN", True):
             with self.subTest(length=length), self.assertRaises(ValidationError):
                 self.identity(length)
 
@@ -93,7 +96,13 @@ class CatalogPipeBridgeTests(PublicStockFixture, TestCase):
         self.assertEqual(submitted.status_code, 200, submitted.data)
         preview = self.client.post(f"/api/v1/material-issues/{identifier}/preview-issue/", {}, format="json")
         self.assertTrue(preview.data["data"]["can_confirm"], preview.data)
-        confirmed = self.client.post(f"/api/v1/material-issues/{identifier}/confirm-issue/", {"request_id": str(uuid4())},
+        # 领料提交人不能审核自己的申请，确认出库用另一名员工。
+        reviewer = get_user_model().objects.create_user(username="pipe_bridge_reviewer")
+        Employee.objects.create(user=reviewer, employee_code="PIPE_BRIDGE_REVIEWER", display_name="领料审核员")
+        reviewer.user_permissions.set(self.user.user_permissions.all())
+        reviewer_client = APIClient()
+        reviewer_client.force_authenticate(reviewer)
+        confirmed = reviewer_client.post(f"/api/v1/material-issues/{identifier}/confirm-issue/", {"request_id": str(uuid4())},
             format="json", HTTP_IF_MATCH=submitted["ETag"])
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         line = MaterialIssue.objects.get(pk=identifier).lines.get()

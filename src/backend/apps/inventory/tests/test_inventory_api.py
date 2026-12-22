@@ -478,6 +478,7 @@ class MaterialInventoryApiTests(APITestCase):
         self.assertIsNone(MaterialInboundLine.objects.get().location_id)
 
     def test_receipt_freezes_universal_inventory_material_identity(self):
+        self.use_general_material()
         self.bom_line.raw_values = {
             "source_inventory_material_id": str(self.raw_material.pk)
         }
@@ -499,6 +500,7 @@ class MaterialInventoryApiTests(APITestCase):
         )
 
     def test_partial_receipt_remains_eligible_and_supports_pinyin_search(self):
+        self.use_general_material()
         eligible = self.client.get("/api/v1/material-inventory/eligible-lines/", {"purchase_order_id": str(self.order.pk)})
         self.assertEqual(eligible.status_code, 200, eligible.data)
         self.assertEqual(eligible.data["data"][0]["remaining_quantity"], "10.5000")
@@ -513,7 +515,7 @@ class MaterialInventoryApiTests(APITestCase):
         confirmed = self.confirm_quality(created)
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         self.assertEqual(confirmed.data["data"]["status"], MaterialInboundStatus.CONFIRMED)
-        searched = self.client.get("/api/v1/material-inventory/", {"q": "csgg"})
+        searched = self.client.get("/api/v1/material-inventory/", {"q": "csljj"})
         self.assertEqual(searched.status_code, 200, searched.data)
         self.assertEqual(searched.data["count"], 1)
         row = searched.data["results"][0]
@@ -531,6 +533,7 @@ class MaterialInventoryApiTests(APITestCase):
         self.assertEqual(purchases.data["data"][0]["actual_inbound_quantity"], "4.2500")
 
     def test_zero_quantity_legacy_balance_is_hidden_from_inventory_list(self):
+        self.use_general_material()
         created = self.client.post("/api/v1/material-inventory/receipts/", self.payload(), format="json")
         self.assertEqual(created.status_code, 201, created.data)
         confirmed = self.confirm_quality(created)
@@ -546,6 +549,7 @@ class MaterialInventoryApiTests(APITestCase):
         self.assertEqual(response.data["results"], [])
 
     def test_order_purchase_trace_resolves_fabric_material_mapping(self):
+        self.use_general_material()
         fabric_material = FabricMaterial.objects.create(
             material_name="库存追溯映射面料",
             inventory_raw_material=self.raw_material,
@@ -637,6 +641,7 @@ class MaterialInventoryApiTests(APITestCase):
         self.assertEqual(conflicted_new.status_code, 409, conflicted_new.data)
 
     def test_batch_allows_same_line_split_across_locations(self):
+        self.use_general_material()
         payload = self.payload()
         payload["items"] = [
             {**payload["items"][0], "received_quantity": "3.0000"},
@@ -649,6 +654,7 @@ class MaterialInventoryApiTests(APITestCase):
         self.assertEqual(MaterialInbound.objects.get().status, MaterialInboundStatus.PENDING_QUALITY)
 
     def test_inventory_merges_identical_material_from_different_purchase_lines(self):
+        self.use_general_material()
         first = self.client.post("/api/v1/material-inventory/receipts/", self.payload(quantity="4.2500"), format="json")
         self.assertEqual(first.status_code, 201, first.data)
         self.assertEqual(self.confirm_quality(first).status_code, 200)
@@ -801,6 +807,7 @@ class MaterialInventoryApiTests(APITestCase):
         self.assertEqual(quality_response.status_code, 200, quality_response.data)
 
     def test_quality_return_is_deducted_before_inventory_and_frees_remaining_quantity(self):
+        self.use_general_material()
         received = self.client.post(
             "/api/v1/material-inventory/receivings/",
             self.payload(quantity="4.2500"),
@@ -882,6 +889,7 @@ class MaterialInventoryApiTests(APITestCase):
         self.assertEqual(status_after_completion.data["data"][0]["return_status"], "COMPLETED")
 
     def test_quality_confirmation_rejects_over_return_and_is_idempotent(self):
+        self.use_general_material()
         received = self.client.post("/api/v1/material-inventory/receivings/", self.payload(), format="json")
         over = self.confirm_quality(received, return_quantity="5.0000")
         self.assertEqual(over.status_code, 400, over.data)
@@ -892,6 +900,7 @@ class MaterialInventoryApiTests(APITestCase):
         self.assertEqual(duplicate.status_code, 409, duplicate.data)
 
     def test_inbound_details_filters_date_and_displayed_material_snapshot(self):
+        self.use_general_material()
         yesterday = (timezone.localdate() - timedelta(days=1)).isoformat()
         received = self.client.post(
             "/api/v1/material-inventory/receivings/",

@@ -9,9 +9,11 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.paginator import UnorderedObjectListWarning
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
+from apps.access_control.models import RoleActionGrant
 from apps.customers.models import CustomerAccount, CustomerEntityAddress, CustomerTransactionEntity
 from apps.boms.models import Bom, BomCreationMethod, BomStatus
 from apps.files.models import BusinessFile, FileScanStatus
@@ -689,6 +691,7 @@ class SalesOrderApiTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["data"]["special_requirements_html"], manual_json)
 
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
     def test_confirmed_sales_batch_preserves_source_colors_and_separate_boms(self):
         first_color = ProductColor.objects.filter(status="ACTIVE", archived_at__isnull=True).first()
         second_color = ProductColor.objects.create(
@@ -726,7 +729,7 @@ class SalesOrderApiTests(APITestCase):
                     },
                 ],
                 "production_priority": "NORMAL",
-                "planner_id": str(self.employee.pk),
+                "planner_id": str(self.planner.pk),
             },
             format="json",
         )
@@ -834,11 +837,21 @@ class SalesOrderApiTests(APITestCase):
         batch_line_id = confirmed.data["data"]["delivery_batches"][0]["lines"][0]["id"]
         user_model = get_user_model()
         outsider_user = user_model.objects.create_user(username="production_outsider", password="test")
-        outsider_user.user_permissions.add(Permission.objects.get(codename="add_productiontask"))
-        Employee.objects.create(
+        add_task = Permission.objects.get(content_type__app_label="production_tasks", codename="add_productiontask")
+        outsider_user.user_permissions.add(add_task)
+        outsider = Employee.objects.create(
             user=outsider_user,
             employee_code="PRODUCTION_OUTSIDER",
             display_name="无客户范围生产员工",
+        )
+        # 启用按模块授权时，建单权限来自岗位的模块授权。
+        group = Group.objects.create(name="PRODUCTION_OUTSIDER_TEST")
+        role = RoleProfile.objects.create(
+            role_code="PRODUCTION_OUTSIDER_TEST", display_name="仅生产建单", auth_group=group
+        )
+        RoleActionGrant.objects.create(role=role, permission=add_task, scope="MODULE")
+        EmployeeRoleAssignment.objects.create(
+            employee=outsider, role_profile=role, effective_from=timezone.now() - timedelta(days=1)
         )
         self.client.force_authenticate(outsider_user)
 
@@ -913,7 +926,8 @@ class SalesOrderApiTests(APITestCase):
         self.assertEqual(over_allocated.status_code, 400, over_allocated.data)
         self.assertEqual(ProductionTask.objects.count(), task_count)
 
-    def test_production_order_draft_allows_empty_plan_dates_but_pmc_confirmation_requires_them(self):
+    @override_settings(PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
+    def test_production_order_draft_and_pmc_confirmation_allow_empty_plan_dates_but_not_single_date(self):
         confirmed = self.confirm_direct()
         batch_line_id = confirmed.data["data"]["delivery_batches"][0]["lines"][0]["id"]
         created = self.client.post(
@@ -924,7 +938,7 @@ class SalesOrderApiTests(APITestCase):
                 "delivery_batch_line_id": batch_line_id,
                 "quantity": 10,
                 "production_priority": "NORMAL",
-                "planner_id": str(self.employee.pk),
+                "planner_id": str(self.planner.pk),
             },
             format="json",
         )
@@ -948,30 +962,33 @@ class SalesOrderApiTests(APITestCase):
         )
         self.assertEqual(missing_etag.status_code, 428, missing_etag.data)
 
-        missing_dates = self.client.post(
+        # 计划日期可以都不填，留到排产时确定；只填一个仍不允许。
+        for field in ("planned_start_date", "planned_end_date"):
+            with self.subTest(field=field):
+                single_date = self.client.post(
+                    f"/api/v1/production-tasks/{created.data['data']['id']}/pmc-decision/",
+                    {
+                        "decision": "CONFIRM",
+                        "follower_ids": [str(self.employee.pk)],
+                        "tax_rate": 3,
+                        field: timezone.localdate().isoformat(),
+                    },
+                    format="json",
+                    HTTP_IF_MATCH=submitted["ETag"],
+                )
+                self.assertEqual(single_date.status_code, 400, single_date.data)
+                self.assertIn("计划开始", single_date.data["error"]["message"])
+
+        approved = self.client.post(
             f"/api/v1/production-tasks/{created.data['data']['id']}/pmc-decision/",
             {"follower_ids": [str(self.employee.pk)], "tax_rate": 3, "decision": "CONFIRM"},
             format="json",
             HTTP_IF_MATCH=submitted["ETag"],
         )
-        self.assertEqual(missing_dates.status_code, 400, missing_dates.data)
-        self.assertIn("计划开始", missing_dates.data["error"]["message"])
-
-        today = timezone.localdate().isoformat()
-        approved = self.client.post(
-            f"/api/v1/production-tasks/{created.data['data']['id']}/pmc-decision/",
-            {
-                "decision": "CONFIRM",
-                "follower_ids": [str(self.employee.pk)],
-                "tax_rate": 3,
-                "planned_start_date": today,
-                "planned_end_date": today,
-            },
-            format="json",
-            HTTP_IF_MATCH=submitted["ETag"],
-        )
         self.assertEqual(approved.status_code, 200, approved.data)
         self.assertEqual(approved.data["data"]["status"], ProductionTaskStatus.READY)
+        self.assertIsNone(approved.data["data"]["planned_start_date"])
+        self.assertIsNone(approved.data["data"]["planned_end_date"])
 
     def test_sales_order_production_task_remains_editable_while_in_production(self):
         confirmed = self.confirm_direct()
@@ -986,7 +1003,7 @@ class SalesOrderApiTests(APITestCase):
                 "planned_start_date": timezone.localdate().isoformat(),
                 "planned_end_date": timezone.localdate().isoformat(),
                 "production_priority": "NORMAL",
-                "planner_id": str(self.employee.pk),
+                "planner_id": str(self.planner.pk),
             },
             format="json",
         )
@@ -1034,21 +1051,13 @@ class SalesOrderApiTests(APITestCase):
                     "currency_id": task_data["currency_id"],
                     "unit_price": old_product_line["unit_price"],
                     "exchange_rate": old_product_line["exchange_rate"],
-                    "special_requirements": "生产中仍可维护",
-                    "packaging_method": "生产中更新包装要求",
+                    "special_requirements": old_product_line["special_requirements"],
+                    "packaging_method": old_product_line["packaging_method"],
                     "retained_image_ids": [],
-                    "details": [
-                        {
-                            "client_key": "sales-task-detail-1",
-                            "template_key": "material",
-                            "detail_type": "材料",
-                            "category_label": "管材",
-                            "is_selected": True,
-                            "description": "按销售来源产品复核",
-                        }
-                    ],
+                    "details": [],
                 }
             ],
+            "special_requirements_html": "<p>生产中仍可维护</p>",
             "delivery_batches": [
                 {
                     "quantity": batch["quantity"],
@@ -1058,6 +1067,33 @@ class SalesOrderApiTests(APITestCase):
                 for batch in task_data["delivery_batches"]
             ],
         }
+        # 销售来源产品的要求、包装和明细以销售订单为准，生产中也不能在任务单里改。
+        locked_changes = (
+            {"special_requirements": "生产中改要求"},
+            {"packaging_method": "生产中更新包装要求"},
+            {
+                "details": [
+                    {
+                        "client_key": "sales-task-detail-1",
+                        "template_key": "material",
+                        "detail_type": "材料",
+                        "category_label": "管材",
+                        "is_selected": True,
+                        "description": "按销售来源产品复核",
+                    }
+                ]
+            },
+        )
+        for changes in locked_changes:
+            with self.subTest(locked=next(iter(changes))):
+                locked = self.client.patch(
+                    f"/api/v1/production-tasks/{task.pk}/",
+                    {**payload, "products": [{**payload["products"][0], **changes}]},
+                    format="json",
+                    HTTP_IF_MATCH=current["ETag"],
+                )
+                self.assertEqual(locked.status_code, 400, locked.data)
+                self.assertIn("销售来源产品", locked.data["error"]["message"])
         updated = self.client.patch(
             f"/api/v1/production-tasks/{task.pk}/",
             payload,
@@ -1067,6 +1103,7 @@ class SalesOrderApiTests(APITestCase):
 
         self.assertEqual(updated.status_code, 200, updated.data)
         self.assertEqual(updated.data["data"]["status"], ProductionTaskStatus.IN_PRODUCTION)
+        self.assertIn("生产中仍可维护", updated.data["data"]["special_requirements_html"])
         self.assertEqual(updated.data["data"]["products"][0]["product_id"], str(self.product.pk))
         payload["products"][0]["product_id"] = str(replacement.pk)
         payload["products"][0]["unit_id"] = str(replacement.unit_id)
@@ -1204,7 +1241,7 @@ class SalesOrderApiTests(APITestCase):
                 "planned_start_date": timezone.localdate().isoformat(),
                 "planned_end_date": timezone.localdate().isoformat(),
                 "production_priority": "NORMAL",
-                "planner_id": str(self.employee.pk),
+                "planner_id": str(self.planner.pk),
             },
             format="json",
         )

@@ -3,7 +3,9 @@ import imaplib
 import tempfile
 import threading
 from datetime import date, datetime, timedelta, timezone as dt_timezone
+from email.message import EmailMessage
 from pathlib import Path
+from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -85,6 +87,23 @@ class DevImapServer:
         self.tmp.cleanup()
 
 
+def fetch_all(fetcher, endpoint, **options):
+    """读一轮，返回（结果，这一轮收到的信）。"""
+    received = []
+    result = fetcher.fetch(endpoint, on_message=lambda validity, raw: received.append(raw), **options)
+    return result, received
+
+
+def mail_with_attachments(size: int, count: int = 2) -> bytes:
+    message = EmailMessage()
+    message["From"], message["To"], message["Subject"] = "Anna <anna@x.example>", MB, "Drawings"
+    message["Message-ID"], message["In-Reply-To"] = "<big-1@x.example>", OID
+    message.set_content("Please quote the attached drawings.")
+    for index in range(count):
+        message.add_attachment(b"\0" * size, maintype="application", subtype="pdf", filename=f"drawing-{index + 1}.pdf")
+    return message.as_bytes()
+
+
 class ImapFetcherTests(SimpleTestCase):
     def test_client_id_sent_only_when_supported(self):
         from apps.mailer.transport.imap import CLIENT_ID, send_client_id
@@ -116,27 +135,41 @@ class ImapFetcherTests(SimpleTestCase):
             endpoint = ImapEndpoint(host="127.0.0.1", port=server.port, username=MB, password="pw", security="NONE")
             fetcher = ImapMailFetcher()
             since = date.today() - timedelta(days=7)
-            first = fetcher.fetch(endpoint, uidvalidity="", last_uid="", since=since)
+            first, messages = fetch_all(fetcher, endpoint, uidvalidity="", last_uid="", since=since)
             # 第一次只读最近 7 天的
-            self.assertEqual([m.uid for m in first.messages], ["2", "3"])
+            self.assertEqual([m.uid for m in messages], ["2", "3"])
             self.assertEqual((first.uidvalidity, first.last_uid), ("1", "3"))
-            self.assertIn(b"a@x.example", first.messages[0].raw_bytes)
-            self.assertIsNotNone(first.messages[0].received_at)
-            again = fetcher.fetch(endpoint, uidvalidity="1", last_uid="3", since=since)
-            self.assertEqual((again.messages, again.last_uid), ([], "3"))
+            self.assertIn(b"a@x.example", messages[0].raw_bytes)
+            self.assertIsNotNone(messages[0].received_at)
+            again, messages = fetch_all(fetcher, endpoint, uidvalidity="1", last_uid="3", since=since)
+            self.assertEqual((messages, again.last_uid), ([], "3"))
             imap_server.store(server.root, MB, samples.reply(sender="c@x.example", to=MB, original_id=OID))
-            later = fetcher.fetch(endpoint, uidvalidity="1", last_uid="3", since=since)
-            self.assertEqual([m.uid for m in later.messages], ["4"])
-            limited = fetcher.fetch(endpoint, uidvalidity="", last_uid="", since=since, limit=1)
-            self.assertTrue(limited.has_more)
+            later, messages = fetch_all(fetcher, endpoint, uidvalidity="1", last_uid="3", since=since)
+            self.assertEqual(([m.uid for m in messages], later.last_uid), (["4"], "4"))
+            limited, messages = fetch_all(fetcher, endpoint, uidvalidity="", last_uid="", since=since, limit=1)
+            self.assertEqual((limited.has_more, len(messages)), (True, 1))
             self.assertEqual(len(list((server.root / MB).glob("*.eml"))), 4)  # 一封没少
 
             with self.assertRaises(FetchError) as caught:
-                fetcher.fetch(ImapEndpoint("127.0.0.1", server.port, MB, "wrong", "NONE"), uidvalidity="", last_uid="", since=since)
+                fetch_all(fetcher, ImapEndpoint("127.0.0.1", server.port, MB, "wrong", "NONE"), uidvalidity="", last_uid="", since=since)
             self.assertEqual(caught.exception.code, "AUTH_FAILED")
         with self.assertRaises(FetchError) as caught:
-            fetcher.fetch(endpoint, uidvalidity="", last_uid="", since=since)
+            fetch_all(fetcher, endpoint, uidvalidity="", last_uid="", since=since)
         self.assertEqual(caught.exception.code, "CONNECTION_FAILED")
+
+    def test_oversized_mail_reads_only_the_beginning(self):
+        with DevImapServer() as server, patch("apps.mailer.transport.imap.MAX_READ_BYTES", 100_000):
+            imap_server.store(server.root, MB, mail_with_attachments(300_000))
+            imap_server.store(server.root, MB, mail_with_attachments(1_000))
+            endpoint = ImapEndpoint(host="127.0.0.1", port=server.port, username=MB, password="pw", security="NONE")
+            result, (big, small) = fetch_all(ImapMailFetcher(), endpoint, uidvalidity="", last_uid="",
+                                             since=date.today() - timedelta(days=7))
+        self.assertEqual((len(big.raw_bytes), big.truncated, small.truncated, result.last_uid), (100_000, True, False, "2"))
+        self.assertIsNotNone(big.received_at)
+        parsed = parse_email(big.raw_bytes)
+        self.assertEqual((parsed.message_id, parsed.in_reply_to, parsed.from_address), ("<big-1@x.example>", OID, "anna@x.example"))
+        self.assertEqual((parsed.text, parsed.attachment_names), ("Please quote the attached drawings.", ["drawing-1.pdf"]))
+        self.assertEqual(parse_email(small.raw_bytes).attachment_names, ["drawing-1.pdf", "drawing-2.pdf"])
 
 
 @override_settings(OUTREACH_ENVIRONMENT="development", OUTREACH_DEV_IMAP_HOSTS=["imap-dev"], OUTREACH_MAILBOX_FERNET_KEYS=[TEST_KEY])
@@ -216,6 +249,26 @@ class InboundServiceTests(TestCase):
         result = check_mailbox(self.mailbox, fetcher=fetcher, now=now)
         self.assertEqual(result.error_code, "DEV_IMAP_HOST_NOT_ALLOWED")
         self.assertEqual(fetcher.calls, [MB, MB])  # 被闸门拦住，没有去连
+
+    def test_progress_is_kept_when_reading_stops_halfway(self):
+        mails = [InboundRaw(uid=str(i), raw_bytes=samples.reply(sender=f"a{i}@x.example", to=MB, original_id=OID)) for i in range(1, 4)]
+
+        class Interrupted:
+            def fetch(self, endpoint, *, on_message, **options):
+                for raw in mails[:2]:
+                    on_message("7", raw)
+                raise FetchError("CONNECTION_FAILED", "断开")
+
+        result = check_mailbox(self.mailbox, fetcher=Interrupted())
+        self.mailbox.refresh_from_db()
+        self.assertEqual((result.new_messages, result.error_code), (2, "CONNECTION_FAILED"))
+        self.assertEqual((self.mailbox.imap_uidvalidity, self.mailbox.imap_last_uid), ("7", "2"))
+
+    def test_oversized_mail_is_stored_and_marked(self):
+        inbound = store_message(self.mailbox, InboundRaw(uid="1", raw_bytes=mail_with_attachments(300_000)[:100_000], truncated=True))
+        self.assertEqual((inbound.category, inbound.outbound_message, inbound.text_body),
+                         ("REPLY", self.sent, "Please quote the attached drawings."))
+        self.assertEqual(inbound.attachment_names, ["drawing-1.pdf", "（邮件太大，后面的附件名没有读取）"])
 
     def test_claim_spreads_mailboxes(self):
         now = timezone.now()

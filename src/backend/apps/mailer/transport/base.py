@@ -1,4 +1,5 @@
 """邮件收发接口。SMTP 发送见 smtp.py（M2），IMAP 收信见 imap.py（M4）；测试用 fake。"""
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Protocol
@@ -45,6 +46,7 @@ class InboundRaw:
     uid: str
     raw_bytes: bytes
     received_at: datetime | None = None
+    truncated: bool = False  # 信太大，只读了前面一段
 
 
 class MailSender(Protocol):
@@ -63,7 +65,6 @@ class ImapEndpoint:
 @dataclass(frozen=True)
 class FetchResult:
     uidvalidity: str
-    messages: list[InboundRaw]
     last_uid: str  # 下次从它后面接着读
     has_more: bool = False
 
@@ -74,8 +75,14 @@ class FetchError(Exception):
         self.code = code
 
 
+OnMessage = Callable[[str, InboundRaw], None]  # （uidvalidity，一封信）
+
+
 class MailFetcher(Protocol):
-    def fetch(self, endpoint: ImapEndpoint, *, uidvalidity: str, last_uid: str, since: date, limit: int = 50) -> FetchResult: ...
+    """每读到一封就交给 on_message，不把整批信留在内存里（附件大时会用满 worker 的内存）。"""
+
+    def fetch(self, endpoint: ImapEndpoint, *, uidvalidity: str, last_uid: str, since: date, on_message: OnMessage,
+              limit: int = 50) -> FetchResult: ...
 
 
 class GuardedSender:

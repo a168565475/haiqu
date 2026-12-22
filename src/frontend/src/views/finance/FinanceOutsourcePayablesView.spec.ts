@@ -52,7 +52,7 @@ it('列表按任务号和状态查询；没有财务查看权时隐藏财务数�
     await flushPromises()
     expect(w.text()).toContain('HT001')
     await w.get('input[aria-label="搜索外发应付"]').setValue('SY1')
-    await w.get('input[aria-label="搜索外发应付"]').trigger('keyup.enter')
+    await w.get('form[role="search"]').trigger('submit')
     await w.findAll('button').find(b => b.text() === '待财务确认')!.trigger('click')
     expect(apiClient.get).toHaveBeenLastCalledWith(base, { params: expect.objectContaining({ q: 'SY1', page: 1, status: 'WAITING_FINANCE_CONFIRM' }) })
   } finally { w.unmount() }
@@ -60,6 +60,25 @@ it('列表按任务号和状态查询；没有财务查看权时隐藏财务数�
   vi.mocked(apiClient.get).mockClear()
   const denied = mount(FinanceOutsourcePayablesView, { global: globalOptions })
   try { expect(denied.text()).toContain('没有外发应付查看权限'); expect(apiClient.get).not.toHaveBeenCalled() } finally { denied.unmount() }
+})
+
+it('筛不到外发业务单时可清除筛选，本来没有时引导查看历史货款', async () => {
+  vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [], meta: { total: 0 } } })
+  const w = mount(FinanceOutsourcePayablesView, { global: globalOptions })
+  const button = (label: string) => w.findAll('button').find(b => b.text() === label)
+  try {
+    await flushPromises()
+    expect(w.text()).toContain('暂无外发业务单')
+    expect(button('重置')).toBeDefined()
+    await w.get('input[aria-label="搜索外发应付"]').setValue('查不到')
+    expect(w.text()).toContain('暂无外发业务单')
+    await w.get('form[role="search"]').trigger('submit'); await flushPromises()
+    expect(apiClient.get).toHaveBeenLastCalledWith(base, { params: expect.objectContaining({ q: '查不到' }) })
+    expect(w.text()).toContain('没有匹配的外发业务单')
+    await button('清除筛选')!.trigger('click'); await flushPromises()
+    expect(apiClient.get).toHaveBeenLastCalledWith(base, { params: expect.objectContaining({ q: undefined }) })
+    expect(w.text()).toContain('暂无外发业务单')
+  } finally { w.unmount() }
 })
 
 it('普通财务可读交接人、丝印厂、车缝厂、交接原数和跨月归属，不开放源单办理', async () => {

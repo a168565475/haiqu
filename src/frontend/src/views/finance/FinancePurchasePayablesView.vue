@@ -5,6 +5,7 @@ import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { TableInstance } from 'element-plus'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import UnderlineTabs from '@/components/common/UnderlineTabs.vue'
 import HistoricalPayablesPanel from './HistoricalPayablesPanel.vue'
 import ManualPayablesPanel from './ManualPayablesPanel.vue'
 import OpeningAndAdjustmentsPanel from './OpeningAndAdjustmentsPanel.vue'
@@ -644,6 +645,18 @@ function applyFilter(reset = false) {
   void loadList()
 }
 
+/** 筛选字段随来源变化，重置和应用走同一入口。 */
+function submitFilters(reset = false) {
+  if (source.value === 'warehouse') return applyFilter(reset)
+  const [draft, appliedSearch] = {
+    manual: [manualSearchDraft, manualSearchApplied],
+    opening: [openingSearchDraft, openingSearchApplied],
+    historical: [historicalSearchDraft, historicalSearchApplied],
+  }[source.value] as [typeof manualSearchDraft, typeof manualSearchApplied]
+  if (reset) draft.value = ''
+  appliedSearch.value = draft.value
+}
+
 function selectStatus(value: PurchasePayableStatus) {
   if (status.value === value) return
   status.value = value
@@ -743,57 +756,52 @@ const reconciliationDocuments = computed(() => [...new Map(openedRows.value
       <div class="erp-list-filter">
         <div class="erp-list-heading payable-page-heading">
           <div class="erp-list-title-row"><h1>采购应付</h1></div>
-          <nav class="payable-underline-tabs" aria-label="采购应付来源">
-            <button v-for="(label, key) in sources" :key="key" type="button" :class="{ active: source === key }"
-              :aria-pressed="source === key" @click="source = key">{{ label }}</button>
-          </nav>
+          <UnderlineTabs v-model="source" :items="sources" label="采购应付来源" />
           <div v-if="can('add')" class="payable-quick-actions">
             <el-button @click="adjustmentOpen = true">记调账/扣款</el-button>
             <el-button type="primary" @click="manualPanel?.begin()">财务手录</el-button>
           </div>
         </div>
-        <div v-if="warehouseMode" class="erp-list-filters clean-filters">
-          <el-input v-model="search" aria-label="搜索采购应付" placeholder="生产任务单号 / 物料 / 单号" clearable :disabled="loading"
-            @keyup.enter="applyFilter()" @clear="applyFilter()" />
-          <el-select v-model="supplier" aria-label="供应商" placeholder="全部供应商" clearable filterable
-            :disabled="loading || !!optionsError" @change="applyFilter()">
-            <el-option v-for="item in suppliers" :key="item.id" :value="item.id" :label="item.name || item.number" />
-          </el-select>
-          <el-select :model-value="materialSection ?? ''" aria-label="材料分区" placeholder="全部分区" clearable
-            :disabled="loading" @update:model-value="(v: PurchasePayableLineQuery['material_section'] | '') => selectMaterialSection(v || undefined)">
-            <el-option v-for="section in materialSections" :key="section.key" :value="section.key" :label="section.label" />
-          </el-select>
-          <el-date-picker v-model="dates" class="date-filter-picker" aria-label="入库日期范围" type="daterange" value-format="YYYY-MM-DD"
-            start-placeholder="入库开始" end-placeholder="入库结束" range-separator="至" :disabled="loading" @change="applyFilter()" />
-          <el-button v-if="filtered || search || supplier || dates" link type="info" :disabled="loading" @click="applyFilter(true)">重置</el-button>
-        </div>
-        <div v-else-if="source === 'manual'" class="erp-list-filters clean-filters">
-          <el-input v-model="manualSearchDraft" aria-label="查询手录应付" placeholder="往来单位 / 原单号 / 生产任务单号" clearable
-            @keyup.enter="manualSearchApplied = manualSearchDraft" @clear="manualSearchApplied = ''" />
-          <el-button v-if="manualSearchDraft || manualSearchApplied" link type="info" @click="manualSearchDraft = ''; manualSearchApplied = ''">重置</el-button>
-        </div>
-        <div v-else-if="source === 'opening'" class="erp-list-filters clean-filters">
-          <el-select v-model="openingSubTab" aria-label="期初或调账类型">
-            <el-option value="opening" label="期初欠款 / 预付" />
-            <el-option value="adjustment" label="月结调账 / 扣款" />
-          </el-select>
-          <el-input v-model="openingSearchDraft" aria-label="查询期初与调账" placeholder="往来单位 / 单号 / 原因" clearable
-            @keyup.enter="openingSearchApplied = openingSearchDraft" @clear="openingSearchApplied = ''" />
-          <el-button v-if="openingSearchDraft || openingSearchApplied" link type="info" @click="openingSearchDraft = ''; openingSearchApplied = ''">重置</el-button>
-        </div>
-        <form v-else-if="source === 'historical'" class="erp-list-filters clean-filters" role="search"
-          @submit.prevent="historicalSearchApplied = historicalSearchDraft">
-          <el-input v-model="historicalSearchDraft" aria-label="查询历史货款" placeholder="往来单位、生产任务单号或原单号" clearable
-            @clear="historicalSearchApplied = ''" />
-          <el-button v-if="historicalSearchDraft || historicalSearchApplied" link type="info" @click="historicalSearchDraft = ''; historicalSearchApplied = ''">重置</el-button>
+        <form class="erp-list-filters clean-filters" role="search" @submit.prevent="submitFilters()">
+          <template v-if="warehouseMode">
+            <el-input v-model="search" aria-label="搜索采购应付" placeholder="生产任务单号 / 物料 / 单号" clearable :disabled="loading"
+              @clear="submitFilters()" />
+            <el-select v-model="supplier" aria-label="供应商" placeholder="全部供应商" clearable filterable
+              :disabled="loading || !!optionsError" @change="submitFilters()">
+              <el-option v-for="item in suppliers" :key="item.id" :value="item.id" :label="item.name || item.number" />
+            </el-select>
+            <el-select :model-value="materialSection ?? ''" aria-label="材料分区" placeholder="全部分区" clearable
+              :disabled="loading" @update:model-value="(v: PurchasePayableLineQuery['material_section'] | '') => selectMaterialSection(v || undefined)">
+              <el-option v-for="section in materialSections" :key="section.key" :value="section.key" :label="section.label" />
+            </el-select>
+            <el-date-picker v-model="dates" class="date-filter-picker" aria-label="入库日期范围" type="daterange" value-format="YYYY-MM-DD"
+              start-placeholder="入库开始" end-placeholder="入库结束" range-separator="至" :disabled="loading" @change="submitFilters()" />
+          </template>
+          <el-input v-else-if="source === 'manual'" v-model="manualSearchDraft" aria-label="查询手录应付"
+            placeholder="往来单位 / 原单号 / 生产任务单号" clearable @clear="submitFilters()" />
+          <template v-else-if="source === 'opening'">
+            <el-select v-model="openingSubTab" aria-label="期初或调账类型">
+              <el-option value="opening" label="期初欠款 / 预付" />
+              <el-option value="adjustment" label="月结调账 / 扣款" />
+            </el-select>
+            <el-input v-model="openingSearchDraft" aria-label="查询期初与调账" placeholder="往来单位 / 单号 / 原因" clearable
+              @clear="submitFilters()" />
+          </template>
+          <el-input v-else v-model="historicalSearchDraft" aria-label="查询历史货款" placeholder="往来单位、生产任务单号或原单号" clearable
+            @clear="submitFilters()" />
+          <div class="erp-list-filter-actions">
+            <el-button class="erp-button-motion" :disabled="warehouseMode && loading" @click="submitFilters(true)">重置</el-button>
+            <el-button class="erp-button-motion" type="primary" native-type="submit" :disabled="warehouseMode && loading">应用筛选</el-button>
+          </div>
         </form>
         <el-alert v-if="warehouseMode && optionsError" :title="`供应商选项加载失败：${optionsError}`" type="error" :closable="false"><el-button link @click="loadOptions">重试</el-button></el-alert>
       </div>
-      <HistoricalPayablesPanel v-if="source === 'historical'" :external-query="historicalSearchApplied" hide-toolbar />
+      <HistoricalPayablesPanel v-if="source === 'historical'" :external-query="historicalSearchApplied" hide-toolbar
+        @clear-search="submitFilters(true)" />
       <OpeningAndAdjustmentsPanel v-else-if="source === 'opening'" ref="openingPanel" party-type="SUPPLIER"
-        :external-query="openingSearchApplied" :external-sub-tab="openingSubTab" />
+        :external-query="openingSearchApplied" :external-sub-tab="openingSubTab" @clear-search="submitFilters(true)" />
       <ManualPayablesPanel ref="manualPanel" :show-list="source === 'manual'" default-party-type="suppliers"
-        filter-party-type="SUPPLIER" :external-query="manualSearchApplied" hide-toolbar />
+        filter-party-type="SUPPLIER" :external-query="manualSearchApplied" hide-toolbar @clear-search="submitFilters(true)" />
       <div v-if="warehouseMode" class="erp-list-data">
         <div class="erp-list-toolbar payable-status-toolbar">
           <nav class="erp-list-tabs status-tabs" aria-label="应付状态">
@@ -961,19 +969,7 @@ const reconciliationDocuments = computed(() => [...new Map(openedRows.value
 .finance-purchase-payables { --erp-list-row-height: 34px; }
 .finance-purchase-payables .payable-page-heading { display: flex; align-items: center; flex-wrap: wrap; height: auto; gap: 8px 24px; }
 .finance-purchase-payables .payable-page-heading:only-child { margin-bottom: 0; }
-.payable-underline-tabs { display: flex; align-items: center; gap: 20px; }
-.payable-underline-tabs button {
-  position: relative; padding: 6px 2px; border: 0; background: transparent; cursor: pointer;
-  font-size: 14px; font-weight: 500; color: var(--erp-color-text-secondary, #5c6670); transition: color .15s;
-}
-.payable-underline-tabs button:hover { color: var(--erp-color-text-primary, #1f2937); }
-.payable-underline-tabs button.active { color: var(--erp-color-brand, #2563eb); font-weight: 600; }
-.payable-underline-tabs button.active::after {
-  content: ''; position: absolute; left: 0; right: 0; bottom: -2px; height: 2px;
-  border-radius: 2px; background: var(--erp-color-brand, #2563eb);
-}
 .payable-quick-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.clean-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .clean-filters > .el-input { flex: 0 0 230px; width: 230px; }
 .clean-filters > .el-select { flex: 0 0 150px; width: 150px; }
 .clean-filters :deep(.date-filter-picker),
@@ -984,10 +980,9 @@ const reconciliationDocuments = computed(() => [...new Map(openedRows.value
 .status-tabs button { position: relative; overflow: visible !important; }
 .tab-corner-badge {
   position: absolute; top: -7px; right: -7px; z-index: 2; min-width: 18px; height: 18px; padding: 0 5px;
-  border-radius: 999px; background: var(--erp-color-danger, #e5484d); color: #fff;
+  border-radius: 999px; background: var(--erp-color-danger); color: var(--erp-color-text-inverse);
   font-size: 11px; line-height: 18px; text-align: center; font-weight: 600; pointer-events: none;
 }
-.finance-purchase-payables .erp-list-heading h1 { font: 700 34px/44px 'Noto Serif SC Variable', 'Noto Serif SC', serif !important; }
 .finance-purchase-payables .erp-list-table-frame :deep(th.el-table__cell) { height: 44px !important; }
 .finance-purchase-payables .erp-list-table-frame :deep(th.el-table__cell),
 .finance-purchase-payables .erp-list-table-frame :deep(td.el-table__cell) { border-right: 0; }
@@ -996,7 +991,6 @@ const reconciliationDocuments = computed(() => [...new Map(openedRows.value
 .erp-list-table-frame:not(.is-multi-select) :deep(.payable-selection-column .cell) { display: none; }
 .erp-list-table-frame.is-multi-select :deep(.el-table__row) { cursor: pointer; }
 .purchase-specification { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.finance-purchase-payables .erp-list-filters { flex-wrap: nowrap; white-space: nowrap; overflow-x: auto; }
 .finance-purchase-payables .erp-list-filters > .el-input { width: 250px; min-width: 170px; }
 .finance-purchase-payables .erp-list-filters > label { flex: none; }
 .finance-purchase-payables .erp-list-filters .el-select { width: 160px; }

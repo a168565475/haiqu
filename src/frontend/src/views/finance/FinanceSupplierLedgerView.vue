@@ -133,6 +133,13 @@ function reset() {
   applyFilters()
 }
 
+const filtered = computed(() => !!(appliedParty.value || partyType.value || withBalance.value))
+/** 只清往来单位、类型和欠款条件，保留正在看的月份。 */
+function clearFilters() {
+  draftSupplier.value = undefined
+  void updateQuery({ supplier_id: undefined, factory_id: undefined, party_type: undefined, with_balance: undefined, page: undefined })
+}
+
 function openSettlement(row: SupplierLedgerEntry) {
   if (!row.document_id) return
   settlementDocument.value = { kind: row.entry_kind === 'PAYMENT' ? 'payments' : 'offsets', id: row.document_id }
@@ -286,7 +293,11 @@ watch([
       <template v-else>
         <div v-loading="loading" class="erp-list-table-frame">
           <ElTable v-if="!detailId" class="supplier-ledger-table" :data="summary?.data ?? []" height="100%"
-            :row-key="partyKey" scrollbar-always-on :empty-text="loading ? ' ' : '暂无往来记录'" aria-label="供应商月度汇总">
+            :row-key="partyKey" scrollbar-always-on aria-label="供应商月度汇总">
+            <template #empty><template v-if="!loading">
+              <div v-if="filtered">没有匹配的往来单位 <ElButton link @click="clearFilters">清除筛选</ElButton></div>
+              <span v-else>暂无往来记录</span>
+            </template></template>
             <ElTableColumn label="往来单位" min-width="252" show-overflow-tooltip>
               <template #default="{ row }">
                 <RouterLink class="ledger-link" :title="row.supplier_name"

@@ -378,7 +378,7 @@ describe('采购应付物料明细列表', () => {
       expect(fetchPurchasePayableLines).toHaveBeenLastCalledWith({ status: 'WAITING_PAYMENT', page: 1, page_size: 20 })
       w.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', 'supplier-1')
       w.findComponent({ name: 'ElDatePicker' }).vm.$emit('update:modelValue', ['2026-11-01', '2026-11-30'])
-      await w.get('input[aria-label="搜索采购应付"]').trigger('keyup', { key: 'Enter' }); await flushPromises()
+      await w.get('form[role="search"]').trigger('submit'); await flushPromises()
       const expected = { q: '管材', supplier_id: 'supplier-1', status: 'WAITING_PAYMENT', inbound_date_from: '2026-11-01', inbound_date_to: '2026-11-30', page: 1, page_size: 20 }
       expect(fetchPurchasePayableLines).toHaveBeenLastCalledWith(expected)
       await w.get('input[aria-label="搜索采购应付"]').setValue('尚未应用')
@@ -390,12 +390,41 @@ describe('采购应付物料明细列表', () => {
     } finally { w.unmount() }
   })
 
+  it('四个来源的筛选尾部都固定显示重置和应用筛选，应用后才查询', async () => {
+    vi.mocked(listManualPayables).mockResolvedValue({ data: [], meta: { total: 0, page_size: 20 } })
+    vi.mocked(listHistoricalPayables).mockResolvedValue({ data: [], meta: { page: 1, page_size: 50, total: 0, party_count: 0, amount_total: '0.00' } })
+    const w = setup()
+    const actions = () => w.findAll('.erp-list-filter-actions button')
+    try {
+      await flushPromises()
+      expect(actions().map(item => item.text())).toEqual(['重置', '应用筛选'])
+      expect(actions()[1]!.classes()).toContain('el-button--primary')
+      expect(actions()[1]!.attributes('type')).toBe('submit')
+      await w.get('input[aria-label="搜索采购应付"]').setValue('管材')
+      expect(fetchPurchasePayableLines).toHaveBeenCalledOnce()
+      await w.get('form[role="search"]').trigger('submit'); await flushPromises()
+      expect(fetchPurchasePayableLines).toHaveBeenLastCalledWith(expect.objectContaining({ q: '管材' }))
+      await button(w, '手录记录').trigger('click'); await flushPromises()
+      expect(w.text()).toContain('暂无财务手录应付')
+      await w.get('input[aria-label="查询手录应付"]').setValue('查不到')
+      await w.get('form[role="search"]').trigger('submit'); await flushPromises()
+      expect(w.text()).toContain('没有匹配的手录应付')
+      await button(w, '清除筛选').trigger('click'); await flushPromises()
+      expect((w.get('input[aria-label="查询手录应付"]').element as HTMLInputElement).value).toBe('')
+      expect(w.text()).toContain('暂无财务手录应付')
+      for (const source of ['期初与调账', '历史货款']) {
+        await button(w, source).trigger('click'); await flushPromises()
+        expect(actions().map(item => item.text())).toEqual(['重置', '应用筛选'])
+      }
+    } finally { w.unmount() }
+  })
+
   it('材料分区下拉切换时回到第一页并保留已应用的搜索', async () => {
     const w = setup()
     try {
       await flushPromises()
       await w.get('input[aria-label="搜索采购应付"]').setValue('HT-TEST-1')
-      await w.get('input[aria-label="搜索采购应付"]').trigger('keyup', { key: 'Enter' }); await flushPromises()
+      await w.get('form[role="search"]').trigger('submit'); await flushPromises()
       const pagination = w.findComponent({ name: 'ElPagination' })
       pagination.vm.$emit('update:current-page', 2); pagination.vm.$emit('current-change', 2); await flushPromises()
       expect(fetchPurchasePayableLines).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))

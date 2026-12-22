@@ -50,6 +50,22 @@ it('重新打开时沿用搜索条件，期初与调账可凭版本作废', asyn
   wrapper.unmount()
 })
 
+it('搜索无结果与本来没有记录分开提示', async () => {
+  const empty = { data: [], meta: { ...meta, total: 0 } } as never
+  vi.mocked(listOpeningPayables).mockResolvedValue(empty)
+  vi.mocked(listPayableAdjustments).mockResolvedValue(empty)
+  const wrapper = mount(OpeningAndAdjustmentsPanel, {
+    props: { partyType: 'SUPPLIER', externalQuery: '查不到', externalSubTab: 'opening' }, global: { plugins: [ElementPlus] },
+  })
+  await flushPromises()
+  expect(wrapper.text()).toContain('没有匹配的期初记录')
+  await button(wrapper, '清除筛选')!.trigger('click')
+  expect(wrapper.emitted('clearSearch')).toHaveLength(1)
+  await wrapper.setProps({ externalQuery: '', externalSubTab: 'adjustment' }); await flushPromises()
+  expect(wrapper.text()).toContain('暂无调账 / 扣款记录')
+  wrapper.unmount()
+})
+
 it('没有确认权限时不显示作废', async () => {
   state.permissions = []
   const wrapper = mount(OpeningAndAdjustmentsPanel, { props: { partyType: 'FACTORY' }, global: { plugins: [ElementPlus] } })

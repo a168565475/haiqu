@@ -1,7 +1,10 @@
 """委外总单、实际外发与独立入库；共同产品锁后锁总单，数量在同一事务累加。"""
+import hashlib
 from decimal import Decimal
 from uuid import uuid4
 
+from django.db import connection
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import ValidationError
 
@@ -14,7 +17,8 @@ from apps.core.audit import write_audit_log
 from apps.core.numbering import next_business_number
 from apps.inventory.public_stock_cutover import stock_write_transaction
 from apps.inventory.public_stock_identity import validate_public_identity
-from apps.inventory.public_stock_services import credit_public_stock
+from apps.inventory.models import PublicStockBalance
+from apps.inventory.public_stock_services import _lock_source, credit_public_stock, lock_public_stock_locations
 
 from .material_flow import lock_request
 from .models import (OutsourcingFactory, PriceUnit, TubeOutsourcingOrder, TubeOutsourcingLine,
@@ -28,6 +32,32 @@ from .tube_selectors import (CREATE_PERMISSION, DISPATCH_PERMISSION, RETURN_PERM
     printing_source, require_saved_order_access, require_tube_feature, source_factories, source_product, source_zone)
 from .tube_services import _json
 from .tube_prices import parse_unit_area
+
+
+RECEIPT_MOVEMENT_SOURCE = 'TUBE_OUTSOURCING_RETURN'
+
+
+def _lock_receipt_stock(positive):
+    """与领料相同：公共池→事件→仓/区→余额，先全单取齐锁再入账。"""
+    pools = sorted({(identity['stock_kind'], identity['identity_key'], str(identity['unit_id']))
+                    for _, _, identity in positive})
+    for pool in pools:
+        token = 'public-issue-pool:' + ':'.join(pool)
+        value = int.from_bytes(hashlib.sha256(token.encode()).digest()[:8], 'big', signed=True)
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT pg_advisory_xact_lock(%s)', [value])
+    for row, _, _ in sorted(positive, key=lambda item: str(item[0].pk)):
+        _lock_source({'source_type': RECEIPT_MOVEMENT_SOURCE, 'source_line_id': row.pk}, 'IN')
+    # 同池所有现存库区也纳入位置锁，避免与跨库区领料的父子锁反向等待。
+    balance_filter = None
+    for kind, key, unit in pools:
+        clause = Q(stock_kind=kind, identity_key=key, unit_id=unit, quality='AVAILABLE')
+        balance_filter = clause if balance_filter is None else balance_filter | clause
+    balances = PublicStockBalance.objects.filter(balance_filter) if balance_filter is not None else PublicStockBalance.objects.none()
+    locations = lock_public_stock_locations(set(balances.values_list('zone_id', flat=True))
+                                            | {entered['zone_id'] for _, entered, _ in positive})
+    list(balances.order_by('pk').select_for_update(of=('self',)).values_list('pk', flat=True))
+    return locations
 
 
 def plan_source_context(*, schedule_product, source_kind, zone, craft, for_plan=False, request=None, printing_line=None):
@@ -126,7 +156,7 @@ def _create_plan_group(data, request, permission, payload_hash, latest_return):
             external_plan = external_plan or plan
     if external_plan:
         from apps.wecom.workshop_notifications import outsourcing_created
-        outsourcing_created(external_plan, request.employee, tube=True)
+        outsourcing_created(external_plan, request.employee)
     return group
 
 
@@ -272,7 +302,7 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
         **order.audit_context, request=request)
     from apps.wecom.workshop_notifications import outsourcing_created
     if notify and lines:
-        outsourcing_created(order, request.employee, tube=True)
+        outsourcing_created(order, request.employee)
     return order
 
 
@@ -507,7 +537,6 @@ def receive_locked_plan(order, data, request, payload_hash, *, preview=False):
         pending.append((row, entered, identity))
     if not pending:
         raise ValidationError({'lines': '本次至少填写一个大于0的入库数量。'})
-    from .tube_receipt_services import _lock_receipt_stock
     locations = _lock_receipt_stock(pending)
     for row, entered, _ in pending:
         zone = locations[entered['zone_id']]

@@ -10,6 +10,8 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from apps.access_control.models import RoleGrantResource
+from apps.access_control.tests.test_resource_scopes import grant_workshop_role
 from apps.attendance.models import AttendanceMonth, AttendancePerson, AttendanceSyncRun
 from apps.organizations.models import Employee
 from apps.samples.models import SampleRequest
@@ -18,7 +20,7 @@ from apps.wecom.selectors import get_config
 from apps.workflow.factory_access import manager_context
 from apps.workshop_config.models import Workshop
 from apps.workshop_config.tests.factories import production_employee
-from apps.workshop_reporting.models import EmployeeWorkAssignment, WageScheme, WageSchemeEvent, WorkshopReportingScope
+from apps.workshop_reporting.models import EmployeeWorkAssignment, WageScheme, WageSchemeEvent
 from apps.workshop_reporting.tests import test_punch_reports as fixture
 from ..inspection_people import inspect
 
@@ -113,10 +115,13 @@ class InspectionPeopleTests(APITestCase):
                           ('production_scheduling', 'view_all_productionschedule')]:
             user.user_permissions.add(Permission.objects.get(content_type__app_label=app, codename=code))
         other, _ = Workshop.objects.get_or_create(name='装配车间')
-        WorkshopReportingScope.objects.create(employee=emp, workshop=other, created_by_employee=self.employee)
-        with override_settings(MODULE_ACCESS_ENABLED=False):
+        grants = grant_workshop_role(emp, ['workshop_reporting.view_workreport'], [other])
+        with override_settings(MODULE_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=True):
             self.context = manager_context(emp)
             self.assertFalse(self.scan(initial.values()))
+            RoleGrantResource.objects.filter(grant__in=grants).update(workshop=self.workshop)
+            self.context = manager_context(emp)
+            self.assertTrue(self.scan(initial.values())['report_missing'].active)
 
     def test_zero_punch_requires_fresh_snapshot_and_verified_punch_closes(self):
         record = self.attendance(self.worker, 0)

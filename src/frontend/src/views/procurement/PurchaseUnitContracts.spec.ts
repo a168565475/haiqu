@@ -71,8 +71,8 @@ async function render(contract: ContractCase, status: 'DRAFT' | 'PUBLISHED') {
   const sheet: SupplierPurchaseSheet = {
     id: 'sheet-1', sheet_number: 'CG-1', version_number: 1, status, status_display: status, template_code: 'GENERIC',
     template_name: '通用合同', supplier_name_snapshot: '乙方', line_images: [], total_amount: lines[0]!.amount,
-    series_id: 'series-1', purchase_order_id: 'order-1', purchase_order_number: 'PO-1', purchase_request_id: null,
-    purchase_request_number: null, production_task_number: null, sales_order_number: '', is_historical_unlinked: false,
+    series_id: 'series-1', purchase_order_id: 'order-1', purchase_order_number: 'PO-1',
+    production_task_number: null, sales_order_number: '', is_historical_unlinked: false,
     supplier_id: 'supplier-1', supplier_number_snapshot: '', supplier_phone_snapshot: '', procurement_batch_number: '',
     is_current: true, template_version_id: 'v1', template_id: 'generic', template_version_number: 1, template_version_name: '',
     seal_image: null, pdf_ready: false, published_at: null, updated_by_name: '', created_at: '', updated_at: '',

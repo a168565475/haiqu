@@ -455,19 +455,6 @@ onPageReturn(() => { if (canDirect.value && !visible.value) void load() })
             </tr></tbody>
           </table>
         </div>
-        <template v-if="multipleDetailLines && detailLines.some(line => line.return_detail)">
-          <h3>部位回货差额</h3>
-          <div class="receipt-table-scroll"><table class="receipt-table">
-            <thead><tr><th>部位</th><th>原料颜色</th><th>喷塑颜色</th><th>实发数量</th><th>少回数量</th><th>少回原因</th></tr></thead>
-            <tbody><tr v-for="line in detailLines" :key="line.id"><td>{{ line.attributes.part_name }}</td>
-              <td>{{ line.return_detail?.raw_color || '—' }}</td>
-              <td>{{ line.return_detail?.spray_color || line.attributes.color || '—' }}</td>
-              <td>{{ line.return_detail?.dispatched_quantity == null ? '—' : `${number(line.return_detail.dispatched_quantity)} ${line.unit}` }}</td>
-              <td>{{ line.return_detail?.shortage_quantity == null ? '—' : `${number(line.return_detail.shortage_quantity)} ${line.unit}` }}</td>
-              <td>{{ line.return_detail?.shortage_reason || '—' }}</td>
-            </tr></tbody>
-          </table></div>
-        </template>
         <div v-if="outgoing && detail.source_detail?.before_quantity != null" class="receipt-detail-grid"><label>出库前库存<strong>{{ detail.source_detail.before_quantity }}</strong></label><label>出库后库存<strong>{{ detail.source_detail.after_quantity }}</strong></label></div><p v-if="!detail.batch_items?.length" class="receipt-detail-remark">备注：{{ detail.source_detail?.remark || detail.remark || '—' }}</p>
       </template></div>
       <template #footer>

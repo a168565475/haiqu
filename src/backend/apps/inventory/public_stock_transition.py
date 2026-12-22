@@ -2,10 +2,9 @@
 
 from collections import Counter
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
 
-from apps.material_issues.models import MaterialIssue, MaterialIssueLine, MetalProcessingExternalOrder, MetalProcessingOriginalHandoff
-from apps.outsourcing.models import OutsourcingDispatch, OutsourcingOrder
+from apps.material_issues.models import MaterialIssue, MaterialIssueLine
 from .models import MaterialInbound
 from .public_stock_mode import public_flow_enabled
 
@@ -31,23 +30,6 @@ def preview_public_stock_transition():
         rows.append({"kind": "METAL_PROCESSING_SOURCE", "id": str(line.pk), "number": line.issue.issue_number,
                      "status": source.status if source else "NOT_REGISTERED", "code": "ISSUED_RAW_SOURCE_REVIEW",
                      "reason": "原料已出库但加工来源尚未结清：需核对已领、已完成、已交接及在制数量；只能沿原领料证据接续，不能新建领料再次扣原料。"})
-    orders = OutsourcingOrder.objects.filter(stock_mode="LEGACY").exclude(status__in=["COMPLETED", "CANCELLED"]).annotate(
-        has_dispatch=Exists(OutsourcingDispatch.objects.filter(order_id=OuterRef("pk"))),
-        has_handoff=Exists(MetalProcessingOriginalHandoff.objects.filter(original_order_id=OuterRef("pk"))),
-    ).order_by("id").values("id", "order_number", "status", "has_dispatch", "has_handoff")
-    for row in orders:
-        if row["has_dispatch"] or row["has_handoff"]:
-            add("OUTSOURCING", row, "order_number", "IN_TRANSIT_FROZEN_IDENTITY_REQUIRED",
-                "已发出或交接：需核对未回数量、实际工艺、当时冻结实物属性和原料退回依据。缺少资料须补充可核实原凭证；不能用今天的 BOM 猜补。备注结清后仍可能补回货。")
-        else:
-            add("OUTSOURCING", row, "order_number", "UNDISPATCHED_PLAN_RECREATE",
-                "尚未实际发出：可按原流程取消旧计划，经当前 BOM 和订单余量核验后重建公共外发单。")
-    for row in MetalProcessingExternalOrder.objects.filter(stock_mode="LEGACY").exclude(status="COMPLETED").order_by("id").values(
-            "id", "order_number", "status", "handoff_pieces", "returned_good_pieces"):
-        dispatched = row["handoff_pieces"] > 0
-        add("REWORK_OUTSOURCING", row, "order_number",
-            "IN_TRANSIT_FROZEN_IDENTITY_REQUIRED" if dispatched else "REWORK_PLAN_REVIEW",
-            "需沿原未喷塑退回、重加工及交接冻结资料核验接续；不能再次扣原材料，也不能凭当前 BOM 重建历史颜色和尺寸。")
     return {
         "schema_version": 1,
         "read_only": True,

@@ -92,14 +92,13 @@ describe('本产品外发单归并', () => {
     expect(summary.outsourcing.planned_amount).toBe('2.00')
     expect(wrapper.text()).toContain('不代表成品排产数')
   })
-  it('不同订单或同ID不同来源各成一行，重复record.id仅计一次', () => {
+  it('不同订单各成一行，重复record.id仅计一次', () => {
     const first = fixture().outsourcing.records[0]!
     const rows = groupScheduleOutsourcingOrders([
       first, { ...first },
       { ...first, id: 'allocation-2', order_id: 'order-2' },
-      { ...first, id: 'P4:allocation-1', order_kind: 'P4' },
     ])
-    expect(rows.map(row => row.id)).toEqual(['TUBE:order-1', 'TUBE:order-2', 'P4:order-1'])
+    expect(rows.map(row => row.id)).toEqual(['TUBE:order-1', 'TUBE:order-2'])
     expect(rows[0]).toMatchObject({ record_count: 1, planned_quantity: '20000', planned_amount: '2.0000' })
   })
   it('四位金额先精确相加再展示两位，不逐行提前舍入', () => {
@@ -217,17 +216,10 @@ describe('排产产品关联信息', () => {
     expect(wrapper.get('wage-scheme-detail-dialog-stub').attributes('modelvalue')).toBe('true')
     expect(navigation.push).not.toHaveBeenCalled()
   })
-  it.each([
-    ['TUBE', 'TUBE', '/workshop/outsourcing/tube/order-1'],
-    ['P4', 'METAL', '/workshop/outsourcing/rework/order-1'],
-    ['REGULAR', 'METAL', { path: '/workshop/outsourcing/order-1', query: { view: 'metal' } }],
-  ] as const)('外发 %s 使用正确详情路由', async (kind, access, expected) => {
-    const summary = fixture()
-    summary.outsourcing.records[0]!.order_kind = kind
-    summary.outsourcing.records[0]!.detail_access = access
-    const wrapper = createView(summary)
+  it('外发单进入管材外发详情路由', async () => {
+    const wrapper = createView(fixture())
     await wrapper.get('.schedule-execution__table--outsourcing button').trigger('click')
-    expect(navigation.push).toHaveBeenLastCalledWith(expected)
+    expect(navigation.push).toHaveBeenLastCalledWith('/workshop/outsourcing/tube/order-1')
   })
   it('无权限区别于暂无记录，并禁用工价及报工入口', () => {
     const summary = fixture()

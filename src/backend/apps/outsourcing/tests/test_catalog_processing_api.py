@@ -121,12 +121,7 @@ class CatalogTubeProcessingApiTests(PlanApiFixture, APITestCase):
         self.assertEqual((exact.quantity, exact.meter_quantity), (1, Decimal('5.05')))
         self.assertEqual((other.quantity, other.meter_quantity), (10, Decimal('60.00')))
         batch = TubeOutsourcingOrder.objects.get(pk=order['dispatch_records'][0]['id'])
-        from apps.outsourcing.tube_receipt_selectors import dispatch_evidence_blockers
-        self.assertEqual(dispatch_evidence_blockers(batch), [])
-        saved = batch.lines.get()
-        saved.input_identity['raw_bar_length_m'] = '6.00'
-        saved.save(update_fields=['input_identity'])
-        self.assertTrue(dispatch_evidence_blockers(batch))
+        self.assertEqual(Decimal(batch.lines.get().input_identity['raw_bar_length_m']), Decimal('5.05'))
 
     def test_catalog_first_metal_receipt_uses_actual_issue_and_saved_bom(self):
         issue_line = self.issue_catalog_roots()
@@ -155,10 +150,8 @@ class CatalogTubeProcessingApiTests(PlanApiFixture, APITestCase):
         self.catalog.name = '后来目录改名'
         self.catalog.save(update_fields=['name'])
         self.assertEqual(self.d1_preview()['lines'][0]['output_material_selection_snapshot']['name'], self.selected['name'])
-        direct = self.context('METAL')['rows'][0]
+        direct = self.plan_context('METAL')['rows'][0]
         self.assertFalse(direct['blockers'], direct)
-        self.assertEqual(direct['output_material_selection_snapshot']['attributes']['color'], '黑色')
-        self.assertEqual(direct['spray_color'], '黑色')
 
     def test_direct_plan_dispatch_receipts_freeze_two_stages_and_use_saved_output(self):
         order = self.plan('METAL')
@@ -198,19 +191,17 @@ class CatalogTubeProcessingApiTests(PlanApiFixture, APITestCase):
         self.assertEqual(len(matching), 1)
         self.assertEqual(matching[0]['identity']['stock_kind'], 'CATALOG_SEMI')
 
-    def test_catalog_reservation_is_released_on_cancel_and_plan_does_not_reserve(self):
+    def test_catalog_plan_and_its_cancel_do_not_reserve_stock(self):
         identity = build_semi_finished_identity(bom_line=self.metal_bom_line, completed_craft=self.craft, unit=self.piece_unit)
         credit_public_stock(identity=identity, zone=self.semi_zone, quantity=120,
             source_type='U5_TEST_RESERVATION', source_id=uuid4(), source_line_id=uuid4(), actor_employee=self.employee)
-        saved = self.post_order(self.order_payload('PUBLIC_SEMI', '20')).data['data']
         query = dict(material_catalog_id=self.catalog.pk,
             material_selection_snapshot=identity['identity_snapshot']['material_selection_snapshot'], zone_id=self.semi_zone.pk)
+        order = self.plan('PUBLIC_SEMI', '20')
         balance = available_catalog_balances(**query)[0]
-        self.assertEqual((balance['quantity'], balance['reserved_quantity'], balance['available_quantity']), (120, 20, 100))
-        self.plan('PUBLIC_SEMI')
-        self.assertEqual(available_catalog_balances(**query)[0]['reserved_quantity'], 20)
-        response = self.client.post(f"/api/v1/tube-outsourcing-orders/{saved['id']}/cancel/",
-            {'client_request_id': str(uuid4()), 'remark': '隔离取消预留'}, format='json', HTTP_HOST='localhost', HTTP_IF_MATCH=saved['etag'])
+        self.assertEqual((balance['quantity'], balance['reserved_quantity'], balance['available_quantity']), (120, 0, 120))
+        response = self.client.post(f"/api/v1/tube-outsourcing-orders/{order['id']}/cancel/",
+            {'client_request_id': str(uuid4()), 'remark': '隔离取消总单'}, format='json', HTTP_HOST='localhost', HTTP_IF_MATCH=order['etag'])
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(available_catalog_balances(**query)[0]['available_quantity'], 120)
 

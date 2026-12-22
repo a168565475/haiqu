@@ -5,11 +5,12 @@ from django.utils import timezone
 from uuid import uuid4
 from rest_framework.test import APIClient, APITestCase
 
+from apps.access_control.tests.test_resource_scopes import grant_workshop_role
 from apps.organizations.models import Employee
 from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.workshop_config.models import Craft, Operation, Workshop
 from apps.workshop_config.tests.factories import production_employee
-from ..models import EmployeeWorkAssignment, WorkshopPlanExecution, WorkshopReportingScope, WorkReport
+from ..models import EmployeeWorkAssignment, WorkshopPlanExecution, WorkReport
 from . import test_workshop_reporting_api as fixtures
 
 
@@ -123,6 +124,7 @@ class EmployeeAssignmentWriteTests(APITestCase):
         self.assertEqual(self.submit(changes).status_code, 400)
         self.assertEqual(list(EmployeeWorkAssignment.objects.values_list("employee_id", flat=True)), [self.people[0].pk])
 
+    @override_settings(ACCESS_RESOURCE_SCOPES_ENABLED=True)
     def test_supervisor_can_adjust_only_with_write_permission_and_matching_workshop_scope(self):
         changes = self.changes()
         user = get_user_model().objects.create_user(username="assignment-reader")
@@ -132,11 +134,12 @@ class EmployeeAssignmentWriteTests(APITestCase):
         self.client.force_authenticate(user)
         self.assertEqual(self.submit(changes).status_code, 403)
         user.user_permissions.add(Permission.objects.get(codename="add_workreport"))
-        WorkshopReportingScope.objects.create(employee=actor, workshop=self.workshop, created_by_employee=self.employee)
+        scoped = ["workshop_reporting.view_workreport", "workshop_reporting.add_workreport"]
+        grant_workshop_role(actor, scoped, [self.workshop])
         self.client.force_authenticate(get_user_model().objects.get(pk=user.pk))
         self.assertEqual(self.submit(changes).status_code, 403)
         self.assertFalse(EmployeeWorkAssignment.objects.exists())
-        WorkshopReportingScope.objects.create(employee=actor, workshop=self.assembly, created_by_employee=self.employee)
+        grant_workshop_role(actor, scoped, [self.assembly])
         self.client = APIClient(enforce_csrf_checks=True)
         self.client.force_login(user)
         self.assertEqual(self.submit(changes).status_code, 403)

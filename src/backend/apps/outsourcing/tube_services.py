@@ -16,9 +16,9 @@ from .material_flow import lock_request
 from .models import OutsourcingFactory, PriceUnit, TubeOutsourcingLine, TubeOutsourcingOrder
 from .services import _json_hash
 from .processing_materials import processing_line_fields
-from .tube_kinds import CUTTING_SOURCES, DIRECT_SOURCES, CUTTING_FIELDS
+from .tube_kinds import CUTTING_SOURCES, DIRECT_SOURCES, CUTTING_FIELDS, STANDALONE_RETIRED_MESSAGE
 from .tube_prices import parse_unit_area
-from .tube_selectors import (CREATE_PERMISSION, require_saved_order_access, require_tube_feature,
+from .tube_selectors import (DISPATCH_PERMISSION, require_saved_order_access, require_tube_feature,
                              source_factories, source_product, source_zone)
 
 
@@ -51,11 +51,11 @@ def create_tube_order(*, data, request, plan=None, frozen_plan_lines=None, previ
     if data.get('is_plan'):
         from .plan_services import create_plan
         return create_plan(data=data, request=request)
-    if plan is None and data['source_kind'] in {'CUTTING', 'PUBLIC_PIECE', 'PUBLIC_PART'}:
-        raise ValidationError({'is_plan': '裁片与部位流程请先建立委外总单，再登记分次发货。'})
+    if plan is None:
+        # 独立外发单已退役：这里只保存委外总单下的一次实际发货批次。
+        raise ValidationError({'is_plan': STANDALONE_RETIRED_MESSAGE})
     require_tube_feature()
-    from .tube_selectors import DISPATCH_PERMISSION
-    permission = DISPATCH_PERMISSION if plan is not None else CREATE_PERMISSION
+    permission = DISPATCH_PERMISSION
     lock_request('tube-create', data['client_request_id'])
     payload_hash = _json_hash(data)
     # 已成功请求先回查，不因保存后额度降低或来源版本变化而重复预留。
@@ -82,10 +82,10 @@ def create_tube_order(*, data, request, plan=None, frozen_plan_lines=None, previ
         prepare, craft_args = prepare_cutting_source, {'craft': craft}
     context = prepare(schedule_product=product, source_kind=data['source_kind'], zone=zone,
                                   requested=requested, expected_revision=data['source_revision'],
-                                  additional_stock_lines=material_stock_lines, require_revision=plan is None,
-                                  plan_mode=plan is not None, **craft_args)
+                                  additional_stock_lines=material_stock_lines, require_revision=False,
+                                  plan_mode=True, **craft_args)
     prepared_materials = prepare_materials(product, entered_materials,
-        expected_revision=data.get('material_source_revision'), source_kind=data['source_kind'], plan_mode=plan is not None)
+        expected_revision=data.get('material_source_revision'), source_kind=data['source_kind'], plan_mode=True)
     if entered_materials:
         context = {**context, 'material_source_revision': data['material_source_revision']}
     # prepare已先取得S2统一锁，再检查当前可见范围和有效计划，避免等待期间来源变更。
@@ -188,7 +188,4 @@ def create_tube_order(*, data, request, plan=None, frozen_plan_lines=None, previ
                        'unit_price': str(line.unit_price) if line.unit_price is not None else None} for line in lines],
             'materials': [material_data(value) for value in materials]},
         context_type='PRODUCTION_SCHEDULE', context_id=product.schedule_id, request=request)
-    from apps.wecom.workshop_notifications import outsourcing_created
-    if plan is None:
-        outsourcing_created(order, request.employee, tube=True)
     return order, True

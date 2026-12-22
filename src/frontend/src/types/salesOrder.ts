@@ -182,12 +182,6 @@ export interface ProductionSummary {
     actual_good_quantity: string
   }>
 }
-export interface ProcurementSummary {
-  bom_confirmed: boolean
-  request_progress: string
-  key_material_eta: string | null
-  risk: string
-}
 export interface SalesOrderBatchLine {
   id: string
   sales_order_line_id: string
@@ -210,7 +204,6 @@ export interface SalesOrderDeliveryBatch {
   notes: string
   lines: SalesOrderBatchLine[]
   production_summary: ProductionSummary
-  procurement_summary: ProcurementSummary
 }
 export interface CollaborationEvent {
   id: string

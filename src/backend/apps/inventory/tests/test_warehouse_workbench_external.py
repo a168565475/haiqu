@@ -11,12 +11,7 @@ from apps.inventory import warehouse_workbench_external as board
 from apps.inventory.part_flow_receipts import component_stock_craft
 from apps.inventory.public_stock_identity import build_semi_finished_identity
 from apps.inventory.public_stock_services import credit_public_stock
-from apps.inventory.models import SemiFinishedStockBalance
-from apps.material_issues.models import MetalProcessingOriginalHandoff
-from apps.outsourcing.models import (
-    OutsourcingFactoryAllocation, OutsourcingOrder, OutsourcingOrderProduct, OutsourcingProcessingItem,
-    OutsourcingReturn, OutsourcingReturnLine, TubeOutsourcingOrder,
-)
+from apps.outsourcing.models import TubeOutsourcingOrder
 from apps.outsourcing.tests import test_part_flow_plan_api as plans
 from apps.outsourcing.warehouse_access import DISPATCH_PERMISSION, RETURN_PERMISSION
 
@@ -86,45 +81,3 @@ class WarehouseExternalTests(plans.PartFlowPlanFixture, APITestCase):
             board.items(req,'returns',{'page':1,'page_size':20})
         self.grant(RETURN_PERMISSION,'CRAFT',[self.external_sewing])
         self.assertEqual(board.overview(self.request(scoped=True),'dispatch',timezone.localdate())['count'],0)
-
-
-@override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True,
-                   MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=False)
-class WarehouseMetalReturnTests(plans.D1Fixture, APITestCase):
-    def test_direct_factory_handoff_and_partial_warehouse_receipt(self):
-        today = timezone.localdate()
-        source = self.source
-        source.source_snapshot = {'product_line_id': str(self.product_line.pk), 'part_name': self.metal_bom_line.part_name,
-                                  'conversion_snapshot': {'bom_line_id': str(self.metal_bom_line.pk)}}
-        source.completed_pieces = source.dispatched_pieces = 8
-        source.save(update_fields=['source_snapshot', 'completed_pieces', 'dispatched_pieces'])
-
-        order = OutsourcingOrder.objects.create(
-            order_number='WORKBENCH-METAL', schedule=self.schedule_product.schedule, craft=self.spray,
-            craft_name_snapshot=self.spray.name, delivery_date=today, status='PARTIAL_RETURN',
-            client_request_id=uuid4(), created_by_employee=self.employee, updated_by_employee=self.employee)
-        product = OutsourcingOrderProduct.objects.create(order=order, schedule_product=self.schedule_product,
-            bom=self.bom, line_number=1, order_quantity_snapshot=8, planned_quantity_snapshot=8, bom_version_snapshot=1)
-        part = OutsourcingProcessingItem.objects.create(order_product=product, bom_line=self.metal_bom_line,
-            line_number=1, quantity=8, unit=self.piece_unit, unit_snapshot='支', component_snapshot={'part_name': self.metal_bom_line.part_name})
-        allocation = OutsourcingFactoryAllocation.objects.create(processing_item=part, factory=self.factory,
-                                                                   allocated_quantity=8, unit_price=1)
-        MetalProcessingOriginalHandoff.objects.create(original_order=order, source=source, factory=self.factory,
-            handoff_pieces=8, handoff_date=today, actor_employee=self.employee, request_id=uuid4())
-        balance = SemiFinishedStockBalance.objects.create(production_task=self.task, product_line=self.product_line,
-            bom_line=self.metal_bom_line, completed_craft=self.spray, unit=self.piece_unit, zone=self.semi_zone, quantity=3)
-        receipt = OutsourcingReturn.objects.create(return_number='WORKBENCH-METAL-R1', order=order, factory=self.factory,
-            client_request_id=uuid4(), zone=self.semi_zone, received_by_employee=self.employee,
-            confirmed_by_employee=self.employee, confirmed_at=timezone.now(), return_date=today)
-        OutsourcingReturnLine.objects.create(return_record=receipt, allocation=allocation, returned_quantity=3,
-            quality='AVAILABLE', semi_finished_balance=balance, snapshot={'source_id': str(source.pk)})
-
-        request = SimpleNamespace(user=self.user, employee=self.employee, query_params={})
-        self.assertEqual(board.activity(request, 'dispatch', today, today, 10, 0), (0, []))
-        result = board.detail(request, 'returns', 'metal_original', order.pk)
-        self.assertEqual([(r['required'], r['done'], r['remaining']) for r in result['lines']], [('8', '3', '5')])
-        self.assertEqual(result['row']['task_number'], self.task.task_number)
-        self.assertEqual(len(result['movements']), 1)
-        count, receipts = board.activity(request, 'returns', today, today, 10, 0)
-        self.assertEqual(count, 1)
-        self.assertEqual(receipts[0]['number'], result['movements'][0]['number'])

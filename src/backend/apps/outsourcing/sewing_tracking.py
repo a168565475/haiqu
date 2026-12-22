@@ -2,8 +2,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, InvalidOperation
-from itertools import chain
+from decimal import Decimal
 from uuid import UUID
 
 from django.db.models import F, Q, Sum
@@ -14,14 +13,9 @@ from apps.access_control.sales_policy import has_permission
 from apps.core.task_products import product_breakdown
 from apps.core.delivery_reminders import business_today, delivery_reminder, matching_reminder, reminder_matches, reminder_order
 from apps.production_tasks.models import ProductionTaskProduct
-from .legacy_raw_returns import raw_returns_by_dispatch
 from .movement_groups import combined_reminder
-from .models import (
-    OutsourcingDispatchLine, OutsourcingFactory, OutsourcingFactoryAllocation, OutsourcingMaterialItem,
-    OutsourcingReturnLine, TubeOutsourcingLine, TubeOutsourcingOrder,
-)
+from .models import OutsourcingFactory, TubeOutsourcingLine, TubeOutsourcingOrder
 from .printed_pieces import processor_transfer_quantities
-from .selectors import accessible_outsourcing_orders
 from .sewing_workbench import RETURN_REMINDER_DAYS, receipt_lines, shipment_rows
 from .tube_kinds import CUTTING_SOURCES
 from .tube_selectors import (
@@ -68,14 +62,6 @@ def complete_parts(recipe, sent):
         return None
     # 同一部位的每种裁片先跨批加总，再按最短缺的一种折算。
     return min(sent.get(piece, 0) // per_part for piece, per_part in recipe.items())
-
-
-def fabric_meters_per_set(snapshot):
-    try:
-        ratio = Decimal(str(snapshot.get("fabric_meters_per_set")))
-    except InvalidOperation:
-        return None
-    return ratio if ratio.is_finite() and ratio > 0 else None
 
 
 def tube_part_progress(request, task_number, *, regular):
@@ -161,100 +147,10 @@ def tube_part_progress(request, task_number, *, regular):
         )
 
 
-def historical_part_progress(request, task_number):
-    orders = filter_crafts(accessible_outsourcing_orders(request, VIEW_PERMISSION), request, VIEW_PERMISSION).filter(
-        craft__outsourcing_code__in=TRACKED_CRAFTS, schedule__production_task__task_number__icontains=task_number,
-    ).exclude(status="CANCELLED").order_by()
-    allocation_path = "processing_item__order_product__order_id"
-    allocations = OutsourcingFactoryAllocation.objects.filter(**{f"{allocation_path}__in": orders.values("pk")})
-    recipes = defaultdict(dict)
-    materials = OutsourcingMaterialItem.objects.filter(allocation__in=allocations, conversion_snapshot__kind="FABRIC")
-    for allocation, material, unit, snapshot in materials.values_list(
-        "allocation_id", "pk", "unit_text", "conversion_snapshot",
-    ).iterator():
-        recipes[allocation][material] = fabric_meters_per_set(snapshot) if unit == "米" else None
-
-    sent, net_sent = defaultdict(Counter), defaultdict(Counter)
-    issued_allocations, issued_orders = set(), set()
-    incomplete, uncertain_raw_returns = set(), set()
-    dispatches = OutsourcingDispatchLine.objects.filter(
-        material_item__allocation__in=allocations, dispatch__order_id=F(f"material_item__allocation__{allocation_path}"),
-    )
-    raw_returns = raw_returns_by_dispatch(dispatches)
-    for line_id, order, allocation, material, amount, unit, snapshot in dispatches.values_list(
-        "pk", "dispatch__order_id", "material_item__allocation_id", "material_item_id", "issued_quantity",
-        "unit__unit_name", "snapshot",
-    ).iterator():
-        issued_orders.add(order)
-        issued_allocations.add(allocation)
-        recipe = recipes[allocation]
-        if snapshot.get("kind") == "FABRIC" or material in recipe:
-            saved_ratio = recipe.get(material)
-            ratio = fabric_meters_per_set(snapshot) or saved_ratio
-            if unit == "米" and ratio and (saved_ratio is None or ratio == saved_ratio):
-                recipe[material] = ratio
-                sent[allocation][material] += amount
-                returned_meters = sum(meters if meters is not None else quantity
-                                      for quantity, meters, _ in raw_returns.get(line_id, ()))
-                if returned_meters > amount:
-                    uncertain_raw_returns.add(allocation)
-                else:
-                    net_sent[allocation][material] += amount - returned_meters
-            else:
-                incomplete.add(allocation)
-
-    returned, dates = Counter(), {}
-    unknown_returns = set()
-    for allocation, assigned_factory, saved_factory, amount, day in OutsourcingReturnLine.objects.filter(
-        allocation__in=allocations, return_record__order_id=F(f"allocation__{allocation_path}"), returned_quantity__gt=0,
-    ).values_list("allocation_id", "allocation__factory_id", "return_record__factory_id", "returned_quantity",
-                  "return_record__return_date").iterator():
-        if saved_factory and assigned_factory != saved_factory:
-            unknown_returns.add(allocation)
-            continue
-        returned[allocation] += amount
-        dates[allocation] = max(day, dates.get(allocation, day))
-
-    for allocation in allocations.select_related(
-        "processing_item__order_product__order__dispatch_record", "processing_item__order_product__order__craft",
-        "processing_item__order_product__schedule_product__product_line__production_task", "processing_item__bom_line", "factory",
-    ).order_by("-processing_item__order_product__order__created_at", "id").iterator():
-        item = allocation.processing_item
-        order_product = item.order_product
-        order = order_product.order
-        dispatch = getattr(order, "dispatch_record", None)
-        recipe = recipes[allocation.pk]
-        if not dispatch or (order.pk in issued_orders and allocation.pk not in issued_allocations):
-            sent_parts = sent_for_return = 0
-        elif item.unit_snapshot == "套" and allocation.pk not in incomplete and recipe and all(recipe.values()):
-            sent_parts = complete_parts(recipe, sent[allocation.pk])
-            sent_for_return = (None if allocation.pk in uncertain_raw_returns
-                               else complete_parts(recipe, net_sent[allocation.pk]))
-        else:
-            sent_parts = sent_for_return = None
-        yield PartProgress(
-            product=order_product.schedule_product.product_line, process=order.craft.outsourcing_code,
-            schedule_product_id=order_product.schedule_product_id,
-            factory_id=allocation.factory_id, factory_name=allocation.factory_snapshot.get("name") or allocation.factory.name,
-            part_id=item.bom_line.component_identity, specification=item.component_snapshot.get("specification") or "未知",
-            material=item.component_snapshot.get("material") or "",
-            name=item.component_snapshot.get("part_name") or item.bom_line.part_name,
-            unit_price=allocation.unit_price, price_unit=item.unit_snapshot,
-            planned_dispatch_date=None,
-            dispatch_dates={dispatch.dispatch_date} if dispatch and allocation.pk in issued_allocations else set(),
-            expected_return_date=order.delivery_date, last_receipt_date=dates.get(allocation.pk),
-            unit=item.unit_snapshot, assigned=allocation.allocated_quantity, sent=sent_parts, sent_for_return=sent_for_return,
-            received=None if allocation.pk in unknown_returns else returned[allocation.pk],
-            order_number=order.order_number, open_for_follow_up=order.status not in ("COMPLETED", "CLOSED"),
-        )
-
-
 def sewing_tracking_rows(request, task_number, *, follow_up="ALL", owner="", by_task=False):
     today = business_today()
     regular = workshop_regular_access(request)
     parts = tube_part_progress(request, task_number, regular=regular)
-    if regular:
-        parts = chain(parts, historical_part_progress(request, task_number))
     groups = {}
     for part in parts:
         product = part.product

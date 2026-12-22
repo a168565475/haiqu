@@ -7,9 +7,7 @@ from rest_framework.exceptions import PermissionDenied
 
 from apps.access_control.module_policy import has_permission
 from apps.access_control.resource_scopes import resource_ids
-from apps.production_scheduling.detail_related import (
-    OUTSOURCING_PERMISSION, _regular_records, _sources_for_tasks, _tube_records,
-)
+from apps.production_scheduling.detail_related import OUTSOURCING_PERMISSION, _sources_for_tasks, _tube_records
 from apps.production_scheduling.selectors import accessible_production_schedules, schedules_with_context
 from apps.production_tasks.dashboard import source_context, source_permissions
 from apps.production_tasks.material_tracking import BOM_PERMISSION, latest_boms
@@ -22,7 +20,6 @@ from apps.workshop_reporting.selectors import allowed_workshop_ids
 from . import brief, inspection, inspection_materials as materials
 from .analysis_workshops import _deliveries, assignment_coverage
 from .factory_sections import available
-from .inspection_external import original_and_tube
 from .inspection_production import SCHEDULE, STAGES, _report_progress
 
 STATES = ('NEEDS_ACTION', 'VERIFY', 'READY')
@@ -54,18 +51,14 @@ def _outside(request, tasks, plans, today, source, warnings):
     product_ids = list(plans)
     plan_ids = [p.pk for p in plans.values()]
     with source_context(request, source):
-        originals, tubes = original_and_tube(
-            _sources_for_tasks(request, tasks, product_ids), warnings, schedule=True)
         # 重排后，旧排产的历史回货不能直接证明新排产已经备妥。
-        originals = originals.filter(products__schedule_product_id__in=plan_ids)
-        tubes = tubes.filter(schedule_product_id__in=plan_ids)
-        for orders, records in ((originals, _regular_records), (tubes, _tube_records)):
-            orders = orders.exclude(status='CANCELLED')
-            crafts = {str(pk): craft for pk, craft in orders.values_list('pk', 'craft_id')}
-            for product_id, record in records(orders, product_ids):
-                state = outsourcing_record_status(record, today)
-                rows[product_id][crafts[record['order_id']]].append({k: state[k] for k in (
-                    'order_number', 'part_name', 'quantity_unit', 'remaining_quantity', 'expected_return_date', 'state')})
+        orders = _sources_for_tasks(request, tasks, product_ids).filter(
+            schedule_product_id__in=plan_ids).exclude(status='CANCELLED')
+        crafts = {str(pk): craft for pk, craft in orders.values_list('pk', 'craft_id')}
+        for product_id, record in _tube_records(orders, product_ids):
+            state = outsourcing_record_status(record, today)
+            rows[product_id][crafts[record['order_id']]].append({k: state[k] for k in (
+                'order_number', 'part_name', 'quantity_unit', 'remaining_quantity', 'expected_return_date', 'state')})
     return rows
 
 

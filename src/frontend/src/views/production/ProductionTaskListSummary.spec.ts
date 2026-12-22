@@ -174,7 +174,7 @@ describe('生产任务列表摘要契约', () => {
 
   it('销售来源摘要行没有总量与批次，完结时使用现查详情并再次校验最新版本', async () => {
     const row = summary({ status: 'IN_PRODUCTION', status_display: '生产中', sales_order_id: 'sales-one' })
-    const detail = { ...row, total_quantity: '7', run_batches: [{ batch_number: 'B1', planned_quantity: '7', actual_quantity: '0.0000', good_quantity: '0.0000', status: 'PLANNED', note: '' }] }
+    const detail = { ...row, total_quantity: '7' }
     vi.mocked(api.fetchProductionTask)
       .mockResolvedValueOnce({ data: detail, etag: 'before-finish' } as never)
       .mockResolvedValueOnce({ data: detail, etag: 'latest-finish' } as never)
@@ -186,7 +186,6 @@ describe('生产任务列表摘要契约', () => {
     expect(api.fetchProductionTask).toHaveBeenCalledTimes(2)
     expect(api.finishProductionTask).toHaveBeenCalledWith('task-one', '', 'latest-finish', {
       actual_quantity: '7', actual_good_quantity: '7',
-      run_batches: [{ batch_number: 'B1', planned_quantity: '7', actual_quantity: '7', good_quantity: '7', note: '', status: 'COMPLETED' }],
     })
   })
 })

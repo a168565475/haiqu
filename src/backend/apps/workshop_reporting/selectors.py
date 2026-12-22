@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from apps.core.api.exceptions import DatabaseMigrationRequired
 
-from .models import WageScheme, WageSchemeAction, WageSchemeEvent, WageSchemeLine, WageSchemeLineCuttingGroup, WageSchemeStatus, WorkCountingMode, WorkshopReportingScope, WorkReport, WorkReportLine
+from .models import WageScheme, WageSchemeAction, WageSchemeEvent, WageSchemeLine, WageSchemeLineCuttingGroup, WageSchemeStatus, WorkCountingMode, WorkReport, WorkReportLine
 
 
 CUTTING_GROUP_COLUMN_MIGRATION = "0017_cutting_groups_and_scheme_withdrawals"
@@ -59,6 +59,7 @@ def reporting_source_workshop_ids(request, permission='workshop_reporting.view_w
 def allowed_workshop_ids(request, *, for_work_reports=False, permission=None):
     from apps.access_control import module_policy
     from apps.access_control import resource_scopes
+    from apps.workshop_config.models import Workshop
     default = 'workshop_reporting.view_workreport' if for_work_reports else 'workshop_reporting.view_wagescheme'
     code = permission or resource_scopes.current_permission(request, default)
     if resource_scopes.enforcing(request, code):
@@ -72,9 +73,6 @@ def allowed_workshop_ids(request, *, for_work_reports=False, permission=None):
             global_code = 'workshop_reporting.view_all_workreport' if for_work_reports else 'workshop_reporting.view_all_wagescheme'
             if global_code in legacy:
                 return None
-            ids.update(str(pk) for pk in WorkshopReportingScope.objects.filter(
-                employee=request.employee, is_active=True).values_list('workshop_id', flat=True))
-        from apps.workshop_config.models import Workshop
         return Workshop.objects.filter(pk__in=ids).values_list('pk', flat=True)
     if module_policy.enabled() and module_policy.has_module_grant(request, 'workshop_reporting'):
         return None
@@ -84,9 +82,7 @@ def allowed_workshop_ids(request, *, for_work_reports=False, permission=None):
     )
     if request.user.is_superuser or request.user.has_perm(global_permission):
         return None
-    return WorkshopReportingScope.objects.filter(
-        employee=request.employee, is_active=True
-    ).values_list("workshop_id", flat=True)
+    return Workshop.objects.none().values_list("pk", flat=True)
 
 
 def accessible_wage_schemes(request, permission=None):

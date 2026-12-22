@@ -27,7 +27,7 @@ export interface ScheduleInternalPlan {
 export interface ScheduleOutsourcingRecord {
   id: string
   order_id: string
-  order_kind: 'REGULAR' | 'TUBE' | 'P4'
+  order_kind: 'TUBE'
   order_number: string
   craft_name: string
   part_name: string

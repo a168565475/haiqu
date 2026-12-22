@@ -13,7 +13,6 @@ NUMBER_CONFIG = {
     "SAMPLE_INVENTORY_LOAN": ("haiqu_sample_inventory_loan_seq", "JC", True),
     "SALES_ORDER": ("haiqu_sales_order_number_seq", "SO", True),
     "PRODUCTION_ORDER": ("haiqu_production_order_number_seq", "HT", True),
-    "PURCHASE_REQUEST": ("haiqu_purchase_request_number_seq", "PR", True),
     "PURCHASE_RETURN": ("haiqu_purchase_return_number_seq", "TH", True),
     "PRODUCTION_TASK": ("haiqu_production_task_number_seq", "HT", True),
     "PRODUCTION_SCHEDULE": ("haiqu_production_schedule_number_seq", "PC", True),

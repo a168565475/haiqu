@@ -182,13 +182,11 @@ describe('岗位菜单与独立页面权限', () => {
     }
     expect(canOpenPage('production-task-detail', auth)).toBe(true)
     expect(canOpenPage('material-issue-detail', auth)).toBe(true)
-    expect(canOpenPage('workshop-outsourcing-detail', auth)).toBe(true)
     expect(canOpenPage('workshop-outsourcing-tube-detail', auth)).toBe(true)
   })
   it.each([
     ['material_issues.view_materialissue', 'WORKSHOP', 'material-issues'],
     ['outsourcing.view_outsourcingorder', 'MODULE', 'workshop-outsourcing'],
-    ['material_issues.view_metalprocessingsource', 'CRAFT', 'workshop-outsourcing'],
     ['outsourcing.view_outsourcingorder', 'MODULE', 'workshop-powder-coating'],
     ['material_issues.view_metalprocessingsource', 'CRAFT', 'workshop-powder-coating'],
   ] as const)('兼岗的独立 %s %s 授权仍可进入 %s', (permission, scope, page) => {

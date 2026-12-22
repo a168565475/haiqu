@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.inventory.models import MaterialStockMovement, SemiFinishedStockBalance, SemiFinishedStockMovement, WarehouseZone
+from apps.inventory.stock_services import credit_semi_finished_stock
 from apps.outsourcing.tests.test_material_flow import MaterialFlowFixture
 from apps.products.models import RawMaterialInformation
 from apps.production_scheduling.models import ProductionScheduleProductCraft
@@ -226,32 +227,16 @@ class MaterialIssueFlowTests(MaterialFlowFixture, APITestCase):
         self.assertFalse(MaterialStockMovement.objects.filter(source_type='MATERIAL_ISSUE').exists())
         self.assertEqual(MaterialIssue.objects.get(pk=key).status, 'PENDING_REVIEW')
 
-    def test_pending_internal_issue_reserves_allowance_from_outsourcing(self):
-        key = self.pending()
-        order = self.create(amount='402')
-        from apps.outsourcing.models import OutsourcingMaterialItem
-        material = OutsourcingMaterialItem.objects.get(allocation__processing_item__order_product__order_id=order)
-        self.post(order, 'confirm-dispatch', {'request_id': str(uuid.uuid4()), 'lines': [{
-            'material_item_id': str(material.pk), 'inbound_line_id': str(self.pipe_batch.pk),
-            'requested_quantity': '402',
-        }]}, 409)
-        self.action(key, 'confirm-issue', {"request_id": str(uuid.uuid4())})
-        requirement = OrderMaterialRequirement.objects.get(measurement_kind='PIPE')
-        self.assertEqual((requirement.internal_issued_quantity, requirement.outsourcing_issued_quantity), (12, 0))
-
-    def test_internal_confirmation_restricts_later_outsourcing(self):
-        key = self.pending(); self.action(key, 'confirm-issue', {"request_id": str(uuid.uuid4())})
-        order = self.create(amount='402')
-        from apps.outsourcing.models import OutsourcingMaterialItem
-        material = OutsourcingMaterialItem.objects.get(allocation__processing_item__order_product__order_id=order)
-        self.post(order, 'confirm-dispatch', {'request_id': str(uuid.uuid4()), 'lines': [{'material_item_id': str(material.pk),
-            'inbound_line_id': str(self.pipe_batch.pk), 'requested_quantity': '402'}]}, 409)
-
     def semi_payload(self, kind='PIPE', quantity='6', returned_quantity=None):
-        order = self.create(kind, '12' if kind == 'PIPE' else '9')
-        _, source = self.dispatch(order, kind, '12' if kind == 'PIPE' else '9')
-        self.return_goods(order, source, returned_quantity if returned_quantity is not None else (10 if kind == 'PIPE' else 6),
-            raw_inputs=[self.entry(source, 'RAW_INPUT', 2 if kind == 'PIPE' else 9)])
+        # 通用委外已退役：直接记入一笔旧模式回厂半成品余额，再按装配计划领用。
+        f, pipe = self.f, kind == 'PIPE'
+        credit_semi_finished_stock(
+            production_task=self.task, product_line=f.product_line, bom_line=f.profile if pipe else f.cutting,
+            completed_craft=f.spray if pipe else f.sewing, color_snapshot='哑黑' if pipe else '卡其色',
+            unit=ProductionUnit.objects.get(unit_name='支') if pipe else ProductionUnit.objects.get_or_create(
+                unit_name='套', defaults={'unit_code': 'S7-SEMI-SET'})[0], zone=f.semi_zone, quality='AVAILABLE',
+            quantity=returned_quantity if returned_quantity is not None else (10 if pipe else 6),
+            source_type='S7_SEMI_FIXTURE', source_id=uuid.uuid4(), source_line_id=uuid.uuid4(), actor_employee=f.employee)
         balance = SemiFinishedStockBalance.objects.get(quality='AVAILABLE')
         # 半成品在装配计划领用；金工计划只允许管材和五金原料。
         assembly, _ = Workshop.objects.get_or_create(name='装配车间', defaults={'status': 'ACTIVE'})
@@ -273,17 +258,17 @@ class MaterialIssueFlowTests(MaterialFlowFixture, APITestCase):
         before = list(MaterialStockMovement.objects.order_by('pk').values())
         self.pipe_balance.refresh_from_db()
         raw_before = (self.pipe_balance.quantity, self.pipe_balance.meter_quantity)
-        quota = OrderMaterialRequirement.objects.get(measurement_kind='PIPE')
         key = self.pending(payload)
         request = {'request_id': str(uuid.uuid4())}
         self.action(key, 'confirm-issue', request)
         self.action(key, 'confirm-issue', request)
-        balance.refresh_from_db(); quota.refresh_from_db()
+        balance.refresh_from_db()
         self.assertEqual(balance.quantity, 7)
         self.assertEqual(list(MaterialStockMovement.objects.order_by('pk').values()), before)
         self.pipe_balance.refresh_from_db()
         self.assertEqual((self.pipe_balance.quantity, self.pipe_balance.meter_quantity), raw_before)
-        self.assertEqual((quota.internal_issued_quantity, quota.outsourcing_issued_quantity), (0, 12))
+        # 半成品领用不占管材原料额度。
+        self.assertFalse(OrderMaterialRequirement.objects.filter(measurement_kind='PIPE', internal_issued_quantity__gt=0).exists())
         self.assertEqual(SemiFinishedStockMovement.objects.filter(direction='OUT').count(), 1)
 
     def test_fabric_semi_uses_integer_sets(self):
@@ -529,16 +514,3 @@ class MaterialIssueFlowConcurrencyTests(APITransactionTestCase):
         request_id = str(uuid.uuid4())
         self.assertEqual(self.race([self.issue_request(first, request_id), self.issue_request(second, request_id)]), [200, 409])
         self.assertEqual(MaterialStockMovement.objects.filter(source_type='MATERIAL_ISSUE').count(), 1)
-
-    def test_internal_and_external_race_cannot_exceed_shared_allowance(self):
-        key = self.h.pending(); order = self.h.create(amount='402')
-        from apps.outsourcing.models import OutsourcingMaterialItem
-        material = OutsourcingMaterialItem.objects.get(allocation__processing_item__order_product__order_id=order)
-        response = self.h.client.get(f'/api/v1/outsourcing-orders/{order}/', HTTP_HOST='localhost')
-        external = (f'/api/v1/outsourcing-orders/{order}/confirm-dispatch/', {'request_id': str(uuid.uuid4()), 'lines': [
-            {'material_item_id': str(material.pk), 'inbound_line_id': str(self.h.pipe_batch.pk), 'requested_quantity': '402'}]}, response['ETag'])
-        result = self.race([self.issue_request(key), external])
-        self.assertIn(result, [[200, 400], [200, 409]])
-        quota = OrderMaterialRequirement.objects.get(measurement_kind='PIPE')
-        self.assertIn(quota.internal_issued_quantity + quota.outsourcing_issued_quantity, [12, 402])
-        self.assertEqual(MaterialStockMovement.objects.filter(direction='OUT').count(), 1)

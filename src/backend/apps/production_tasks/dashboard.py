@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
-from django.db.models import BigIntegerField, Case, Count, DateField, Exists, F, OuterRef, Prefetch, Q, Subquery, Sum, Value, When
+from django.db.models import BigIntegerField, Count, DateField, Exists, F, OuterRef, Prefetch, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -403,45 +403,30 @@ def task_section(request, filters, today, permissions):
 
 
 def outsourcing_section(request, filters, today):
-    sources = unified_order_sources(request, {})
-    candidates, total, overdue = [], 0, 0
     fields = ("id", "updated_at", "record_type", "unified_source", "unified_access")
-    for index, queryset in enumerate(sources):
-        queryset = queryset.filter(status__in=["PROCESSING", "PARTIAL_RETURN"])
-        if index == 2:
-            # 总单展示待达标进度，实际发出子单不再重复成为一张待回单。
-            queryset = queryset.filter(plan__isnull=True)
-        if index == 0:
-            # 金工受限投影不提供原单交期，也不能通过逾期计数间接泄露它。
-            due = Case(When(unified_access="REGULAR", then=F("delivery_date")), default=Value(None), output_field=DateField())
-        elif index == 2:
-            due = F("expected_return_date")
-        else:
-            due = Value(None, output_field=DateField())
-        queryset = queryset.annotate(dashboard_due=due).filter(
-            Q(dashboard_due__lt=today + timedelta(days=filters["days"])) | Q(dashboard_due__isnull=True),
-        )
-        overdue += queryset.filter(dashboard_due__lt=today).distinct().count()
-        total += queryset.distinct().count()
-        ordering = ("-updated_at", "id") if index == 1 else (F("dashboard_due").asc(nulls_last=True), "id")
-        candidates.extend(queryset.order_by(*ordering).values(*fields).distinct()[:LIMIT])
-    # 每个渠道最多取 20 条，再合并排序；全量计数已在 SQL 完成。
+    # 总单展示待达标进度，实际发出子单不再重复成为一张待回单。
+    queryset = unified_order_sources(request, {}).filter(status="PROCESSING", plan__isnull=True)
+    queryset = queryset.annotate(dashboard_due=F("expected_return_date")).filter(
+        Q(dashboard_due__lt=today + timedelta(days=filters["days"])) | Q(dashboard_due__isnull=True),
+    )
+    overdue = queryset.filter(dashboard_due__lt=today).distinct().count()
+    total = queryset.distinct().count()
+    candidates = list(queryset.order_by(F("dashboard_due").asc(nulls_last=True), "id").values(*fields).distinct()[:LIMIT])
+    # 最多取 20 条再排序；全量计数已在 SQL 完成。
     rows = unified_order_rows(request, candidates, {})
     rows.sort(key=lambda row: (row["delivery_date"] is None, str(row["delivery_date"] or ""), row["row_key"]))
     items = []
     for row in rows[:LIMIT]:
         # 外发原料与回货加工件并非同一数量口径，不能相减；仅展示单产品已回货量。
         quantities = row["returned_quantities"] if row["product_count"] == 1 else []
-        prefix = {"ORIGINAL": "", "REWORK": "rework/", "TUBE": "tube/"}[row["record_type"]]
-        query = "?view=metal" if row["record_type"] == "ORIGINAL" and row["detail_access"] == "METAL" else ""
         items.append({"id": row["id"], "row_key": row["row_key"], "order_number": row["order_number"],
                       "delivery_date": row["delivery_date"], "status": row["status"], "status_display": row["status_display"],
                       "factory_names": row["factory_names"], "quantities": quantities,
                       "receipt_state": row.get("receipt_state", "UNKNOWN"),
-                      "href": f"/workshop/outsourcing/{prefix}{row['id']}{query}"})
+                      "href": f"/workshop/outsourcing/tube/{row['id']}"})
     return section({"pending_count": total, "overdue_count": overdue, "items": items, "total": total,
                     "truncated": total > LIMIT}, empty=not total,
-                   reason="待回为加工中或部分回货；无预计回货日的重加工单不计逾期，数量沿用统一委外来源口径。")
+                   reason="待回为加工中的外发单；数量沿用统一委外来源口径。")
 
 
 def receipts_section(request, filters, today, permissions):

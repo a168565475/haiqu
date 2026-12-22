@@ -6,7 +6,6 @@ from django.utils import timezone
 AUDIT_MODELS = {
     'PRODUCTION_TASK': ('production_tasks', 'ProductionTask'),
     'BOM': ('boms', 'Bom'), 'PRODUCTION_SCHEDULE': ('production_scheduling', 'ProductionSchedule'),
-    'OUTSOURCING_ORDER': ('outsourcing', 'OutsourcingOrder'),
     'TUBE_OUTSOURCING_ORDER': ('outsourcing', 'TubeOutsourcingOrder'),
     'OUTSOURCING_FACTORY': ('outsourcing', 'OutsourcingFactory'),
     'RECEIVABLE_STATEMENT': ('finance', 'ReceivableStatement'),
@@ -67,9 +66,6 @@ def _subject(event_code, object_id, context):
         'MATERIAL_INSPECTION_CONFIRMED': ('inventory', 'MaterialInbound'),
         'PURCHASE_ORDER_COMPLETED': ('procurement', 'PurchaseOrder'),
         'MATERIAL_ISSUE_ISSUED': ('material_issues', 'MaterialIssue'),
-        'COATING_REWORK_READY': ('material_issues', 'MetalProcessingExternalOrder'),
-        'COATING_REWORK_DISPATCHED': ('material_issues', 'MetalProcessingExternalHandoff'),
-        'COATING_REWORK_RECEIVED': ('material_issues', 'MetalProcessingExternalGoodReturn'),
     }
     if event_code in TASK_BOM_EVENTS:
         from apps.boms.notification_events import current_task_bom_snapshot, snapshot_version
@@ -80,9 +76,6 @@ def _subject(event_code, object_id, context):
     obj = apps.get_model(*model).objects.filter(pk=object_id).first() if model else None
     if event_code == 'MATERIAL_ISSUE_ISSUED' and obj is not None:
         if obj.status != 'ISSUED' or str(obj.version) != version:
-            return None, None
-    if event_code.startswith('COATING_REWORK_') and obj is not None:
-        if str(obj.pk) != version or event_code == 'COATING_REWORK_READY' and obj.status != 'PENDING_HANDOFF':
             return None, None
     return obj, None
 
@@ -109,12 +102,6 @@ def object_facts(event_code, object_id, context):
         facts['workshop_ids'] = {str(snapshot['workshop_id'])}
         facts['deleted'] = True
         return facts
-    if model == 'outsourcingreconciliationentry':
-        obj = obj.record.order
-    elif model == 'tubeoutsourcingreceiptline':
-        obj = obj.receipt.order
-    elif model in {'metalprocessingexternalhandoff', 'metalprocessingexternalgoodreturn'}:
-        obj = obj.order
     facts['subject'] = obj
     model = obj._meta.model_name
     if model == 'productiontask':
@@ -143,11 +130,6 @@ def object_facts(event_code, object_id, context):
         facts['workshop_ids'] = set(str(pk) for pk in apps.get_model('workshop_config', 'Workshop').objects.filter(name='装配车间').values_list('pk', flat=True))
     elif model == 'finishedgoodsoutbound':
         facts['task_ids'] = set(str(pk) for pk in obj.lines.values_list('receipt__production_task_product__production_task_id', flat=True) if pk)
-    elif model == 'outsourcingorder':
-        facts['task_ids'] = {str(obj.schedule.production_task_id)}
-    elif model == 'metalprocessingexternalorder':
-        issue = obj.source.issue_line.issue
-        facts['task_ids'] = {str(issue.production_task_id)} if issue.production_task_id else set()
     elif model == 'receipt':
         facts['task_ids'] = {str(obj.statement.production_task_id)}
     elif getattr(obj, 'production_task_id', None):
@@ -165,13 +147,8 @@ def object_facts(event_code, object_id, context):
         facts['craft_ids'] = {str(obj.craft_id)}
         facts['coating'] = obj.craft.outsourcing_code == 'POWDER_COATING'
     if model == 'outsourcingfactory':
-        related = []
-        related.extend(apps.get_model('outsourcing', 'OutsourcingFactoryAllocation').objects.filter(factory=obj,
-            processing_item__order_product__order__craft__outsourcing_code='POWDER_COATING').values_list('processing_item__order_product__order__craft_id', flat=True))
-        related.extend(apps.get_model('outsourcing', 'TubeOutsourcingLine').objects.filter(factory=obj,
-            order__craft__outsourcing_code='POWDER_COATING').values_list('order__craft_id', flat=True))
-        related.extend(apps.get_model('material_issues', 'MetalProcessingExternalOrder').objects.filter(factory=obj,
-            craft__outsourcing_code='POWDER_COATING').values_list('craft_id', flat=True))
+        related = apps.get_model('outsourcing', 'TubeOutsourcingLine').objects.filter(factory=obj,
+            order__craft__outsourcing_code='POWDER_COATING').values_list('order__craft_id', flat=True)
         facts['craft_ids'] = {str(pk) for pk in related}
         facts['coating'] = bool(facts['craft_ids'])
     if facts['task_ids'] and apps.get_model('production_tasks', 'ProductionTask').objects.filter(
@@ -224,11 +201,9 @@ def target_for_roles(event_code, object_id, roles, facts):
         name, params = 'workshop-scheduling-detail', {'scheduleId': str(obj.pk)}
     elif name is None and model == 'materialissue':
         name, params = 'material-issue-detail', {'issueId': str(obj.pk)}
-    elif name is None and model in {'outsourcingorder', 'tubeoutsourcingorder', 'metalprocessingexternalorder'}:
+    elif name is None and model == 'tubeoutsourcingorder':
         prefix = 'warehouse' if set(roles) & {'WAREHOUSE_KEEPER', 'COATING_MATERIALS'} else 'workshop'
-        suffix, parameter = {'outsourcingorder': ('detail', 'orderId'), 'tubeoutsourcingorder': ('tube-detail', 'id'),
-                             'metalprocessingexternalorder': ('rework-detail', 'orderId')}[model]
-        name, params = f'{prefix}-outsourcing-{suffix}', {parameter: str(obj.pk)}
+        name, params = f'{prefix}-outsourcing-tube-detail', {'id': str(obj.pk)}
     elif name is None and model in {'receivablestatement', 'receipt'}:
         name = 'finance-statements' if model == 'receivablestatement' else 'finance-receipts'
     elif name is None and model == 'productiontaskexpense':

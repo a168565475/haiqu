@@ -103,25 +103,6 @@ def _tube_processing_rows(order):
     return plans, materials
 
 
-def _regular_processing_rows(order):
-    number = order['sales_order_number']
-    complete = '是' if order['status'] == 'COMPLETED' else '否'
-    plans, materials = [], []
-    for row in order['products']:
-        product = row['product']
-        plans.append([
-            complete, number, product.get('item_number') or product.get('product_number'), product.get('product_name'),
-            row['planned_quantity'], product.get('color_name'), product.get('specification'),
-        ])
-        for item in row['processing_items']:
-            for allocation in item['allocations']:
-                materials.extend([
-                    number, entry['name'], entry['unit_consumption'], row['order_quantity'],
-                    entry['planned_issue_quantity'], entry['unit'], entry['specification'], entry['color'], entry['material'],
-                ] for entry in allocation['materials'])
-    return plans, materials
-
-
 def _powder_print_lines(order):
     groups = {}
     for member in order['print_products']:
@@ -150,34 +131,28 @@ def _group_powder(order):
         line.get('powder_stock_key') for member in order['print_products'] for line in member['lines'])
 
 
-def _processing_story(order, *, tube):
+def _processing_story(order):
     created = _timestamp(order['created_at'])
     order_number = order['order_number']
-    if tube:
-        powder = _group_powder(order)
-        task = order['task_number']
-        author, craft, delivery = order['created_by_name'], order['craft_name'], order['expected_return_date']
-        factories = dict.fromkeys(row['factory_name'] for row in [*order['lines'], *order['materials']] if row['factory_name'])
-        if order.get('print_products'):
-            plans, materials = [], []
-            for member in order['print_products']:
-                member_plans, member_materials = _tube_processing_rows(member)
-                plans.extend(member_plans)
-                for row in member_materials:
-                    row[1] = ' · '.join(filter(None, [member['product_name'], member['color'], row[1]]))
-                materials.extend(member_materials[len(member['lines']):] if powder else member_materials)
-                factories.update(dict.fromkeys(line['factory_name'] for line in member['lines'] if line['factory_name']))
-            if powder:
-                materials[:0] = [[order['task_order_number'], part, consumption, quantity, total, '支',
-                    f"{dimensions} / 长 {line['cutting_length_mm']} mm", line['spray_color'], line['material']]
-                    for line, part, dimensions, consumption, quantity, total in _powder_print_lines(order)]
-        else:
-            plans, materials = _tube_processing_rows(order)
+    powder = _group_powder(order)
+    task = order['task_number']
+    author, craft, delivery = order['created_by_name'], order['craft_name'], order['expected_return_date']
+    factories = dict.fromkeys(row['factory_name'] for row in [*order['lines'], *order['materials']] if row['factory_name'])
+    if order.get('print_products'):
+        plans, materials = [], []
+        for member in order['print_products']:
+            member_plans, member_materials = _tube_processing_rows(member)
+            plans.extend(member_plans)
+            for row in member_materials:
+                row[1] = ' · '.join(filter(None, [member['product_name'], member['color'], row[1]]))
+            materials.extend(member_materials[len(member['lines']):] if powder else member_materials)
+            factories.update(dict.fromkeys(line['factory_name'] for line in member['lines'] if line['factory_name']))
+        if powder:
+            materials[:0] = [[order['task_order_number'], part, consumption, quantity, total, '支',
+                f"{dimensions} / 长 {line['cutting_length_mm']} mm", line['spray_color'], line['material']]
+                for line, part, dimensions, consumption, quantity, total in _powder_print_lines(order)]
     else:
-        task = order['production_task_number']
-        author, craft, delivery = order['created_by']['name'], order['craft']['name'], order['delivery_date']
-        factories = order['factory_names']
-        plans, materials = _regular_processing_rows(order)
+        plans, materials = _tube_processing_rows(order)
     story = [
         _paragraph(PDF_LABELS['processing'], TITLE), Spacer(1, 3.5 * mm),
         _table([
@@ -256,7 +231,7 @@ def _spray_story(order):
     ]
 
 
-def build_outsourcing_pdf(order, *, kind, tube):
+def build_outsourcing_pdf(order, *, kind):
     output = BytesIO()
     spray = kind == 'spray'
     side = (A4[0] - sum(SPRAY_COLUMNS)) / 2 if spray else 21 * mm
@@ -264,6 +239,6 @@ def build_outsourcing_pdf(order, *, kind, tube):
     document = SimpleDocTemplate(output, pagesize=A4, title=f"{order['order_number']} {PDF_LABELS[kind]}",
         leftMargin=side - 6, rightMargin=side - 6, topMargin=(56.2 if spray else 28 * mm) - 6,
         bottomMargin=(45 if spray else 20 * mm) - 6, subject=(order.get('task_number') or '') if spray else '')
-    document.build(_spray_story(order) if spray else _processing_story(order, tube=tube))
+    document.build(_spray_story(order) if spray else _processing_story(order))
     output.seek(0)
     return output

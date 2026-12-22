@@ -1450,8 +1450,6 @@ def delete_purchase_order(*, order_id, allowed_task_ids, actor_employee, request
         .filter(purchase_order=order)
         .order_by("id")
     )
-    if any(sheet.purchase_request_allocations.exists() for sheet in sheets):
-        raise Conflict("该采购订单生成的供应商采购表已关联采购申请分配，不能删除。")
 
     if order.batch_request_id:
         require_matching_etag(request, order)

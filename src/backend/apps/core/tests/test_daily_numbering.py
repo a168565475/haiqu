@@ -16,6 +16,7 @@ from rest_framework.exceptions import ValidationError
 from apps.audit.models import AuditLog
 from apps.core.daily_numbering import DAILY_NUMBER_RULES, next_daily_business_number
 from apps.core.models import DailyBusinessNumberCounter
+from apps.core.tests.migration_apps import RetiredModelApps
 from apps.core.numbering import next_business_number
 from apps.procurement.tests import test_purchase_order_numbering as purchase_fixtures
 from apps.reference_data.models import NumberRule
@@ -27,11 +28,11 @@ class DailyBusinessNumberTests(TestCase):
 
     def test_all_confirmed_namespaces_use_short_date_and_three_digits(self):
         expected_prefixes = {
-            "BOM": "BOM", "PURCHASE_ORDER": "CGDD", "PURCHASE_REQUEST": "PR", "PURCHASE_RETURN": "TH",
+            "BOM": "BOM", "PURCHASE_ORDER": "CGDD", "PURCHASE_RETURN": "TH",
             "PRODUCTION_SCHEDULE": "PC", "MATERIAL_INBOUND": "CLRK", "MATERIAL_ISSUE": "LL",
             "MATERIAL_RETURN": "TL",
             "INTERNAL_SEMI_RECEIPT": "BNRK", "FINISHED_GOODS_RECEIPT": "CPRK", "FINISHED_GOODS_OUTBOUND": "CPCK",
-            "OUTSOURCING_ORDER": "WF", "OUTSOURCING_DISPATCH": "FL", "OUTSOURCING_RETURN": "WH",
+            "OUTSOURCING_ORDER": "WF",
             "TUBE_OUTSOURCING_RECEIPT": "WFHK", "WORK_REPORT": "BG", "FINANCE_ACCOUNT": "ZH",
             "RECEIVABLE_STATEMENT": "YSDZD", "PURCHASE_PAYABLE": "CGYF", "FINANCE_RECEIPT": "SKQRD",
         }
@@ -43,7 +44,7 @@ class DailyBusinessNumberTests(TestCase):
     def test_date_and_number_type_have_independent_counters(self):
         self.assertEqual(next_daily_business_number("OUTSOURCING_ORDER", self.number_date), "WF991220001")
         self.assertEqual(next_daily_business_number("OUTSOURCING_ORDER", self.number_date), "WF991220002")
-        self.assertEqual(next_daily_business_number("OUTSOURCING_RETURN", self.number_date), "WH991220001")
+        self.assertEqual(next_daily_business_number("TUBE_OUTSOURCING_RECEIPT", self.number_date), "WFHK991220001")
         self.assertEqual(next_daily_business_number("OUTSOURCING_ORDER", date(2099, 12, 21)), "WF991221001")
         self.assertEqual(next_daily_business_number("WORK_REPORT", date(2028, 2, 29)), "BG280229001")
         self.assertEqual(next_daily_business_number("BOM", date(2000, 1, 1)), "BOM000101001")
@@ -148,12 +149,12 @@ class DailyNumberMigrationTests(purchase_fixtures.PurchaseNumberFixture, TestCas
         )
         unaffected_rules = list(NumberRule.objects.exclude(number_type__in=DAILY_NUMBER_RULES).order_by("pk").values())
         migration = import_module("apps.reference_data.migrations.0029_shared_daily_number_rules")
-        migration.seed_daily_number_rules(apps, SimpleNamespace(connection=connection))
+        migration.seed_daily_number_rules(RetiredModelApps(), SimpleNamespace(connection=connection))
         self.assertEqual(next_daily_business_number("PURCHASE_ORDER", self.business_date), "CGDD991220021")
         self.assertEqual(next_daily_business_number("WORK_REPORT", self.business_date), "BG991220031")
         self.assertEqual(next_daily_business_number("OUTSOURCING_ORDER", self.business_date), "WF991220041")
         self.assertEqual(next_daily_business_number("PURCHASE_ORDER", date(2020, 10, 1)), "CGDD2010011002")
-        migration.seed_daily_number_rules(apps, SimpleNamespace(connection=connection))
+        migration.seed_daily_number_rules(RetiredModelApps(), SimpleNamespace(connection=connection))
         self.assertEqual(next_daily_business_number("PURCHASE_ORDER", self.business_date), "CGDD991220022")
         for record in (old_order, ambiguous_old_order, new_order, sheet, history):
             record.refresh_from_db()

@@ -97,13 +97,6 @@ ACTION_OVERRIDES = {
         'create': 'finance.add_financeaccount', 'partial_update': 'finance.change_financeaccount',
         'destroy': 'finance.delete_financeaccount',
     },
-    'PurchaseRequestViewSet': {
-        'list': 'procurement.view_purchaserequest', 'retrieve': 'procurement.view_purchaserequest',
-        'options': 'procurement.view_purchaserequest', 'create': 'procurement.add_purchaserequest',
-        'partial_update': 'procurement.change_purchaserequest', 'submit': 'access_control.submit_purchaserequest',
-        'allocate': 'access_control.allocate_purchaserequest', 'cancel_allocation': 'access_control.cancel_purchaserequestallocation',
-        'supplier_order_options': 'access_control.generate_supplierorder', 'generate_supplier_order': 'access_control.generate_supplierorder',
-    },
     'PurchaseOrderViewSet': {'update': 'procurement.change_purchaseorder', 'partial_update': 'procurement.change_purchaseorder',
         'complete': 'access_control.complete_purchaseorder', 'generate_sheets': 'access_control.generate_purchasesheets'},
     'PurchaseGroupViewSet': {'list': 'procurement.view_purchaseorder', 'retrieve': 'procurement.view_purchaseorder',

@@ -129,10 +129,6 @@ ROLE_POLICIES = {
         'FACTORY_MANAGER': _rule('workshop_reporting.view_workreport'),
         'MERCHANDISER': _follow('workshop_reporting.view_workreport'),
     },
-    'OUTSOURCING_ORDER_CREATED': {
-        'WAREHOUSE_KEEPER': _rule('outsourcing.confirm_dispatch_outsourcingorder'),
-        'OUTSOURCING': _rule(READ_OUTSIDE, exclude_actor=True), 'COATING_MATERIALS': _coating(),
-    },
     'TUBE_OUTSOURCING_ORDER_CREATED': {
         'WAREHOUSE_KEEPER': _rule('outsourcing.confirm_dispatch_outsourcingorder'),
         'OUTSOURCING': _rule(READ_OUTSIDE, exclude_actor=True), 'COATING_MATERIALS': _coating(),
@@ -148,23 +144,10 @@ ROLE_POLICIES = {
         'FACTORY_MANAGER': _rule(READ_OUTSIDE), 'OUTSOURCING': _rule(READ_OUTSIDE, exclude_actor=True),
         'MERCHANDISER': _follow(READ_OUTSIDE), 'COATING_MATERIALS': _coating(),
     },
-    'OUTSOURCING_LOSS_RECORDED': {
-        'FACTORY_MANAGER': _rule(READ_OUTSIDE), 'OUTSOURCING': _rule(READ_OUTSIDE, exclude_actor=True),
-        'MERCHANDISER': _follow(READ_OUTSIDE), 'COATING_MATERIALS': _coating(),
-    },
-    'TUBE_OUTSOURCING_SHORTAGE_RECORDED': {
-        'FACTORY_MANAGER': _rule(READ_OUTSIDE), 'OUTSOURCING': _rule(READ_OUTSIDE, exclude_actor=True),
-        'MERCHANDISER': _follow(READ_OUTSIDE), 'COATING_MATERIALS': _coating(),
-    },
-    'OUTSOURCING_RECONCILED': {'OUTSOURCING': _rule(READ_OUTSIDE, exclude_actor=True)},
     'OUTSOURCING_FACTORY_DISABLED': {
         'OUTSOURCING': _rule('outsourcing.view_outsourcingfactory', exclude_actor=True),
         'COATING_MATERIALS': _coating(),
     },
-    'COATING_UNSPRAYED_RETURNED': {'COATING_MATERIALS': _coating('material_issues.register_metalprocessingunsprayedreturn')},
-    'COATING_REWORK_READY': {'COATING_MATERIALS': _coating('material_issues.confirm_metalprocessingexternalhandoff')},
-    'COATING_REWORK_DISPATCHED': {'COATING_MATERIALS': _coating('material_issues.confirm_metalprocessingexternalhandoff')},
-    'COATING_REWORK_RECEIVED': {'COATING_MATERIALS': _coating('material_issues.confirm_metalprocessingexternalreturn')},
     'SAMPLE_SUBMITTED': {'FACTORY_MANAGER': _rule('samples.review_sample_application', exclude_actor=True)},
     'SAMPLE_EFFECTIVE': {role: _rule('samples.complete_sample_requirements') for role in SAMPLERS},
     'SAMPLE_REQUIREMENTS_COMPLETED': {role: _rule('samples.edit_sample_materials') for role in SAMPLERS},

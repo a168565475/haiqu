@@ -5,12 +5,13 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from threading import Barrier
+from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.db import IntegrityError, close_old_connections, connection, connections, transaction
 from django.db.migrations.executor import MigrationExecutor
-from django.test import TransactionTestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
@@ -31,6 +32,7 @@ from ..models import (
     WageScheme, WageSchemeLine, WageSchemeStatus, WorkReport, WorkReportLine,
     WorkshopPlanExecution, WorkshopPlanStatus,
 )
+from ..selectors import allowed_workshop_ids
 
 
 class WorkshopReportingApiTests(APITestCase):
@@ -1975,6 +1977,26 @@ class WorkshopReportingApiTests(APITestCase):
         payload["client_request_id"] = str(uuid.uuid4())
         forbidden = wage_only_client.post("/api/v1/workshop-reporting/work-reports/", payload, format="json")
         self.assertEqual(forbidden.status_code, 403, forbidden.data)
+
+
+@override_settings(MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=False)
+class LegacyWorkshopFallbackTests(TestCase):
+    def test_permission_without_role_scope_or_global_permission_sees_no_workshop(self):
+        Workshop.objects.get_or_create(name="金工车间")
+        user = get_user_model().objects.create_user(username="legacy-workshop-reader")
+        employee = Employee.objects.create(user=user, employee_code="LEGACY-WORKSHOP", display_name="旧权限查看员")
+        permissions = Permission.objects.filter(content_type__app_label="workshop_reporting")
+        user.user_permissions.add(*permissions.filter(codename__in=["view_workreport", "view_wagescheme"]))
+
+        def request():
+            return SimpleNamespace(user=get_user_model().objects.get(pk=user.pk), employee=employee,
+                                   parser_context={}, method="GET")
+
+        self.assertEqual(list(allowed_workshop_ids(request(), for_work_reports=True)), [])
+        self.assertEqual(list(allowed_workshop_ids(request())), [])
+        user.user_permissions.add(permissions.get(codename="view_all_workreport"))
+        self.assertIsNone(allowed_workshop_ids(request(), for_work_reports=True))
+        self.assertEqual(list(allowed_workshop_ids(request())), [])
 
 
 class WorkshopReportingConcurrencyTests(TransactionTestCase):

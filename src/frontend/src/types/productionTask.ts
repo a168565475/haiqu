@@ -9,12 +9,6 @@ export type ProductionTaskBomSyncMode = 'SYNC' | 'KEEP'
 export type ProductionTaskBomStatus = 'NOT_CREATED' | 'PARTIAL' | 'PENDING_CONFIRMATION' | 'VERIFIED'
 export type ProductionTaskPurchaseStatus =
   | 'NOT_STARTED'
-  | 'REQUEST_DRAFT'
-  | 'REQUEST_SUBMITTED'
-  | 'REQUEST_ALLOCATING'
-  | 'REQUEST_FULLY_ALLOCATED'
-  | 'REQUEST_CANCELLED'
-  | 'REQUEST_MIXED'
   | 'ORDER_DRAFT'
   | 'ORDER_SUBMITTED'
   | 'ORDER_PURCHASING'
@@ -294,16 +288,6 @@ export interface ProductionTask {
   actual_quantity?: string
   actual_good_quantity?: string
   excess_quantity?: string
-  run_batches?: Array<{
-    id: string
-    batch_number: string
-    planned_quantity: string
-    actual_quantity: string
-    good_quantity: string
-    status: 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED'
-    status_display: string
-    note: string
-  }>
   current_boms?: Array<{
     id: string
     product_line_id: string

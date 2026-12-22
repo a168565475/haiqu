@@ -27,7 +27,6 @@ from apps.inventory.models import (
 from apps.procurement.models import (
     PurchaseOrder,
     PurchaseOrderStatus,
-    PurchaseRequestAllocation,
     PurchaseReturn,
     SupplierPurchaseSheet,
     SupplierPurchaseSheetStatus,
@@ -328,7 +327,6 @@ class Command(BaseCommand):
             "material_inbound_line_count": len(inbound_line_ids),
             "stock_movement_count": 0,
             "purchase_return_count": 0,
-            "purchase_request_allocation_count": 0,
         }
 
     @staticmethod
@@ -364,10 +362,6 @@ class Command(BaseCommand):
             for sheet in sheets
         ):
             raise CommandError("目标采购订单必须且只能有 6 张当前有效的已发布采购表。")
-        if PurchaseRequestAllocation.objects.filter(
-            supplier_purchase_sheet__in=sheets
-        ).exists():
-            raise CommandError("采购表已关联采购申请分配，禁止执行自动回退。")
         if order.returns.exists():
             raise CommandError("目标采购订单已生成退货单，禁止执行自动回退。")
 

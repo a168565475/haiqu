@@ -17,13 +17,6 @@ DELETE_LABELS = (
     'material_issues.MaterialIssueBatchAllocation',
     'material_issues.MaterialIssueAuditEvent', 'material_issues.MaterialIssueLine',
     'material_issues.MaterialIssue',
-    'outsourcing.OutsourcingRawReturnLine', 'outsourcing.OutsourcingRawReturn',
-    'outsourcing.OutsourcingReconciliationEntry', 'outsourcing.OutsourcingReconciliation',
-    'outsourcing.OutsourcingReturnLine', 'outsourcing.OutsourcingReturn',
-    'outsourcing.OutsourcingDispatchLine', 'outsourcing.OutsourcingDispatch',
-    'outsourcing.OutsourcingMaterialItem', 'outsourcing.OutsourcingFactoryAllocation',
-    'outsourcing.OutsourcingProcessingItem', 'outsourcing.OutsourcingOrderProduct',
-    'outsourcing.OutsourcingOrder',
     'inventory.MaterialStockMovement', 'inventory.SemiFinishedStockMovement',
     'inventory.MaterialStockBalance', 'inventory.SemiFinishedStockBalance',
     'samples.SampleMaterialArrival',
@@ -171,7 +164,7 @@ def pipe_reset_values(line):
 
 
 def build_manifest():
-    from apps.procurement.models import PurchaseOrder, PurchaseOrderLine, PurchaseRequestAllocation
+    from apps.procurement.models import PurchaseOrder, PurchaseOrderLine
     updates, warnings, blockers = [], [], []
     lines_by_order = {}
     for line in PurchaseOrderLine.objects.select_related('purchase_order', 'bom_line__section__bom').order_by('pk'):
@@ -200,10 +193,6 @@ def build_manifest():
         updates.append({'model': 'procurement.PurchaseOrder', 'id': str(order.pk),
                        'values': {'status': 'DRAFT', 'completed_at': None, 'completed_by_employee_id': None,
                                   'completion_remark': '', 'total_amount': total}})
-    linked = PurchaseRequestAllocation.objects.filter(supplier_purchase_sheet__isnull=False)
-    if linked.exists():
-        blockers.append({'reason': '采购申请分配引用待删除供应商表，未批准分配重置规则；禁止自动扩删',
-                         'ids': [str(x) for x in linked.order_by('pk').values_list('pk', flat=True)]})
     tables = table_snapshot()
     deleted = {apps.get_model(label)._meta.db_table for label in DELETE_LABELS}
     changed = {apps.get_model(label)._meta.db_table for label in UPDATE_LABELS}
@@ -215,9 +204,7 @@ def build_manifest():
         dependencies = [list(row) for row in cursor.fetchall() if row[0] in deleted or row[1] in deleted]
     for source, target, constraint in dependencies:
         if target in deleted and source not in deleted and tables.get(source, {}).get('count', 0):
-            # 具体引用可能为空，数据库约束仍将在执行中逐项检查。
-            if source != 'purchase_request_allocation':
-                blockers.append({'reason': '清单外非空表存在反向依赖，需核对', 'table': source, 'target': target, 'constraint': constraint})
+            blockers.append({'reason': '清单外非空表存在反向依赖，需核对', 'table': source, 'target': target, 'constraint': constraint})
     manifest = {'version': VERSION, 'database': database_identity(), 'tables': tables,
                 'schema': schema_snapshot(), 'delete_models': list(DELETE_LABELS),
                 'updates': updates, 'warnings': warnings, 'blockers': blockers,

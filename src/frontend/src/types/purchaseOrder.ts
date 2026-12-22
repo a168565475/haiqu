@@ -468,7 +468,6 @@ export interface SupplierPurchaseSheetContent {
     source_number?: string
     sales_order_number: string
     production_task_number: string
-    purchase_request_number?: string
   }
   buyer: PurchaseSheetParty
   seller: PurchaseSheetParty
@@ -496,8 +495,6 @@ export interface SupplierPurchaseSheet {
   purchase_scope?: 'STANDARD' | 'PACKAGING'
   purchase_order_number: string | null
   purchase_batch_number?: number | null
-  purchase_request_id: string | null
-  purchase_request_number: string | null
   production_task_number: string | null
   sales_order_number: string
   is_historical_unlinked: boolean

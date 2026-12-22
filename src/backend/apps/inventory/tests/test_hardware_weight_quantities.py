@@ -1,13 +1,11 @@
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from django.test import SimpleTestCase
 from rest_framework.exceptions import ValidationError
 
 from apps.inventory.hardware_receipts import hardware_receipt_values, is_hardware_weight, quality_hardware_quantities, validate_hardware_inbound
 from apps.inventory.hardware_stock_weights import piece_weight_change
-from apps.inventory.stock_services import returned_material_weight
 from apps.material_issues.requirements import inventory_source_quantity
 
 
@@ -134,17 +132,3 @@ class HardwareWeightQuantityTests(SimpleTestCase):
                 budget_quantity="1200", total_consumption="", unit_consumption="12")
             quantity, _, _, source_unit, status = inventory_source_quantity(line, SimpleNamespace(order_quantity=100))
             self.assertEqual((quantity, source_unit, status), (Decimal(1200), unit, "READY"))
-
-    def test_return_reuses_original_remaining_weight_and_rejects_over_return(self):
-        original = SimpleNamespace(quantity=Decimal(3), weight_quantity=Decimal("1"), balance_id="balance", direction="OUT")
-        returned = SimpleNamespace(quantity=Decimal(1), weight_quantity=Decimal("0.3333"), direction="IN")
-        source = SimpleNamespace(pk="dispatch", raw_material_id="material", unit_id="unit", zone_id="zone", unit=SimpleNamespace(unit_name="个"))
-        with patch("apps.inventory.stock_services.MaterialStockMovement.objects") as manager:
-            manager.select_for_update.return_value.filter.return_value.first.return_value = original
-            manager.filter.return_value.order_by.return_value = [returned]
-            self.assertEqual(returned_material_weight(source=source, quantity=Decimal(2)), Decimal("0.6667"))
-            with self.assertRaises(ValidationError):
-                returned_material_weight(source=source, quantity=Decimal(3))
-            original.weight_quantity = None
-            returned.weight_quantity = None
-            self.assertIsNone(returned_material_weight(source=source, quantity=Decimal(2)))

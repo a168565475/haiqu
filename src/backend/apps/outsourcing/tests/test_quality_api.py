@@ -6,12 +6,10 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
-from apps.inventory.models import PublicStockBalance, PublicStockMovement, SemiFinishedStockBalance, SemiFinishedStockMovement
+from apps.inventory.models import PublicStockBalance, PublicStockMovement
 from apps.inventory.public_stock_services import debit_public_stock
-from apps.inventory.stock_services import debit_semi_finished_stock
 from apps.outsourcing.quality_models import OutsourcingQualityReceipt
 from apps.workshop_config.models import Craft
-from .test_material_flow import MaterialFlowFixture
 from .test_plan_orders_api import PlanApiFixture
 from .test_plan_record_corrections import CorrectionApiMixin
 
@@ -31,14 +29,17 @@ class QualityInputTests(SimpleTestCase):
         self.assertFalse(QualityConfirmation(data={'lines': [{**line, 'accepted_quantity': '0.5'}]}).is_valid())
 
 
-@override_settings(MODULE_ACCESS_ENABLED=True, SALES_ACCESS_ENABLED=True,
-                   ACCESS_RESOURCE_SCOPES_ENABLED=True, ACCESS_MANAGEMENT_ENABLED=True)
-class QualityApiTests(ScopedActorMixin, APITestCase):
+@override_settings(MODULE_ACCESS_ENABLED=True, SALES_ACCESS_ENABLED=True, TUBE_OUTSOURCING_ENABLED=True,
+                   PUBLIC_STOCK_FLOW_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True, ACCESS_MANAGEMENT_ENABLED=True)
+class QualityApiTests(ScopedActorMixin, PlanApiFixture, APITestCase):
     def setUp(self):
+        super().setUp()
+        # 质检确认先锁定来源总单产品；一次性最终回货已退役，来源只能是真实委外总单。
+        order = self.plan()
         self.scoped_actor()
         self.craft = Craft.objects.create(name='质检工艺', craft_type='EXTERNAL')
         self.receipt = OutsourcingQualityReceipt.objects.create(
-            source_kind='REGULAR', source_id=uuid4(), order_id=uuid4(), receipt_number='Q-R01',
+            source_kind='PLAN', source_id=uuid4(), order_id=order['id'], receipt_number='Q-R01',
             order_number='Q-O01', craft=self.craft, craft_name=self.craft.name,
             receipt_date=timezone.localdate(), received_by=self.scope_employee)
         self.line = self.receipt.lines.create(source_line_id=uuid4(), part_name='侧架', unit='支',
@@ -161,41 +162,3 @@ class QualityPlanStockTests(CorrectionApiMixin, PlanApiFixture, APITestCase):
         result = self.client.post(self.detail_url + 'confirm/', self.reclassify, format='json', HTTP_IF_MATCH=etag)
         self.assertEqual(result.status_code, 412, result.data)
         self.assertEqual(self.inspection.lines.get().received_quantity, 90)
-
-
-@override_settings(MODULE_ACCESS_ENABLED=True, SALES_ACCESS_ENABLED=True,
-                   ACCESS_RESOURCE_SCOPES_ENABLED=True, ACCESS_MANAGEMENT_ENABLED=True)
-class QualityOriginalStockTests(ScopedActorMixin, MaterialFlowFixture, APITestCase):
-    def test_existing_defective_stock_is_reclassified_by_difference(self):
-        order = self.create()
-        _, source = self.dispatch(order)
-        self.raw_return(order, source, 2)
-        self.reconcile(order, source, 'RAW_INPUT', 65)
-        self.return_goods(order, source, 380, 5)
-        inspection = OutsourcingQualityReceipt.objects.get(order_id=order)
-        good, bad = inspection.lines.order_by('initial_defective_quantity')
-        self.scoped_actor()
-        self.grant(CONFIRM, 'CRAFT', [inspection.craft])
-        detail_url = f'{BASE}{inspection.pk}/'
-        etag = self.client.get(detail_url)['ETag']
-        data = {'lines': [
-            {'id': str(good.pk), 'accepted_quantity': 380, 'defective_quantity': 0},
-            {'id': str(bad.pk), 'accepted_quantity': 2, 'defective_quantity': 3, 'defect_reason': '复核表面不良',
-             'target_zone_id': str(self.f.semi_zone.pk)},
-        ]}
-        count = SemiFinishedStockMovement.objects.count()
-        result = self.client.post(detail_url + 'confirm/', data, format='json', HTTP_IF_MATCH=etag)
-        self.assertEqual(result.status_code, 200, result.data)
-        self.assertEqual(SemiFinishedStockMovement.objects.count(), count + 2)
-        self.assertEqual(SemiFinishedStockBalance.objects.get(quality='AVAILABLE').quantity, 382)
-        self.assertEqual(SemiFinishedStockBalance.objects.get(quality='DEFECTIVE').quantity, 3)
-        available = SemiFinishedStockBalance.objects.get(quality='AVAILABLE')
-        debit_semi_finished_stock(balance_id=available.pk, quantity=382, source_type='MATERIAL_ISSUE',
-                                  source_id=uuid4(), source_line_id=uuid4(), actor_employee=self.f.employee)
-        blocked = self.client.post(detail_url + 'reopen/', {}, format='json', HTTP_IF_MATCH=result['ETag'])
-        self.assertEqual(blocked.status_code, 409, blocked.data)
-        inspection.refresh_from_db()
-        self.assertEqual(inspection.status, 'CHECKED')
-        self.assertEqual(inspection.lines.get(pk=bad.pk).defective_quantity, 3)
-        self.assertEqual(SemiFinishedStockBalance.objects.get(quality='DEFECTIVE').quantity, 3)
-        self.assertEqual(SemiFinishedStockMovement.objects.count(), count + 3)

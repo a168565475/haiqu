@@ -1,4 +1,4 @@
-"""现行委外。总单以实际批次、有效回货凭证核对，独立老单只认最终回货。"""
+"""现行委外。总单以实际批次、有效回货凭证核对（独立外发单及其最终回货已退役）。"""
 from decimal import Decimal
 from uuid import UUID
 
@@ -7,7 +7,7 @@ from django.db.models import Exists, OuterRef, Prefetch, Q, Sum
 
 from apps.outsourcing.models import (
     TubeOutsourcingAction, TubeOutsourcingInput, TubeOutsourcingLine, TubeOutsourcingMaterial,
-    TubeOutsourcingOrder, TubeOutsourcingReceipt, TubePlanReceipt,
+    TubeOutsourcingOrder, TubePlanReceipt,
 )
 from apps.outsourcing.plan_selectors import plan_quantities
 from apps.outsourcing.source_access import STOCK_SOURCES
@@ -94,14 +94,12 @@ def tube_documents(request, key, pk=None):
             Q(source_snapshot__planned_materials__0__isnull=False) |
             Exists(TubeOutsourcingMaterial.objects.filter(order_id=OuterRef('pk')))
         )
+    # 根单都是委外总单：实发看总单下的批次，回货看总单回货凭证。
     orders = list(roots.annotate(sent_once=Exists(TubeOutsourcingAction.objects.filter(
-        Q(order_id=OuterRef('pk')) | Q(order__plan_id=OuterRef('pk')), kind='DISPATCH',
-        order__status__in=['PROCESSING', 'COMPLETED'])),
-        finalised=Exists(TubeOutsourcingReceipt.objects.filter(order_id=OuterRef('pk'))))
+        order__plan_id=OuterRef('pk'), kind='DISPATCH', order__status__in=['PROCESSING', 'COMPLETED'])))
         .select_related('product_line__production_task', 'bom', 'sewing_group')
-        .prefetch_related(Prefetch('lines', queryset=TubeOutsourcingLine.objects.select_related('factory')),
-                          Prefetch('materials', queryset=TubeOutsourcingMaterial.objects.select_related('unit','factory'))))
-    plans = [o for o in orders if o.is_plan]
+        .prefetch_related(Prefetch('lines', queryset=TubeOutsourcingLine.objects.select_related('factory'))))
+    plans = orders
     progress = plan_quantities(plans) if key == 'returns' else {}
     pieces = _batch_sums(TubeOutsourcingInput, [o for o in plans if o.source_snapshot.get('sewing_inputs')])
     main_batches = {}
@@ -116,9 +114,7 @@ def tube_documents(request, key, pk=None):
     groups = {}
     for order in orders:
         is_group = order.has_members or order.sewing_group_id
-        if key == 'returns' and (not order.sent_once or order.finalised):
-            continue
-        if key == 'dispatch' and not order.is_plan and order.status != 'PENDING_DISPATCH':
+        if key == 'returns' and not order.sent_once:
             continue
         lines, factories, pending_dates = [], set(), []
         if is_group:
@@ -126,14 +122,14 @@ def tube_documents(request, key, pk=None):
             bucket = groups.setdefault(primary, {'order': order, 'products': [], 'factories': set(),
                                                  'lines': [], 'dates': [], 'powder': {}})
         main_stock = is_group or order.source_kind in STOCK_SOURCES or order.source_snapshot.get('screen_print_pieces')
-        sewing = order.is_plan and order.source_snapshot.get('sewing_inputs')
+        sewing = order.source_snapshot.get('sewing_inputs')
         for line in order.lines.all():
             if key == 'dispatch' and not main_stock:
                 continue
             s = line.snapshot
             factory = s.get('factory_name') or line.factory.name
             factories.add(factory)
-            counts = progress[str(order.pk)]['lines'][str(line.pk)] if key == 'returns' and order.is_plan else {}
+            counts = progress[str(order.pk)]['lines'][str(line.pk)] if key == 'returns' else {}
             name = s.get('part_name') or s.get('name') or s.get('specification') or '加工件'
             unit = s.get('unit') or output_unit(order.source_kind)
             if is_group and output_unit(order.source_kind) == '支':
@@ -169,7 +165,7 @@ def tube_documents(request, key, pk=None):
                 lines.append(_dispatched_line(name, unit, line.quantity, sent, direct, factory))
                 continue
             else:
-                sent = int(counts['dispatched_quantity']) if order.is_plan else line.quantity
+                sent = int(counts['dispatched_quantity'])
             done = int(counts.get('received_quantity', 0))
             if not sent and not done:
                 continue
@@ -182,15 +178,12 @@ def tube_documents(request, key, pk=None):
             lines.append({**quantity(name, unit, target, done, factory=factory),
                           'basis_label': '整单部位需求' if sewing else '已发应回仓'})
         if key == 'dispatch':
-            for m in order.source_snapshot.get('planned_materials', []) if order.is_plan else ():
+            for m in order.source_snapshot.get('planned_materials', []):
                 factory = m.get('factory_name', '')
                 factories.add(factory)
                 lines.append(quantity(m.get('name') or m.get('part_name') or '辅料', m.get('unit', ''),
                     Decimal(str(m['quantity'])), sent_aux.get((order.pk, str(m['bom_line_id']), str(m['factory_id'])), 0),
                     factory=factory))
-            for m in order.materials.all() if not order.is_plan else ():
-                factories.add(m.factory.name)
-                lines.append(quantity(m.snapshot.get('name') or '辅料', m.unit.unit_name, m.quantity, 0, factory=m.factory.name))
         if key == 'dispatch':
             pending_dates.append(order.planned_dispatch_date)
         if is_group:
@@ -318,7 +311,7 @@ def tube_events(request, key, period, maximum, pk):
     group_total, group_rows = _group_events(roots, key, period, maximum)
     roots = roots.filter(sewing_group__isnull=True, has_members=False).values('pk')
     if key == 'dispatch':
-        batches = scoped.filter(Q(pk__in=roots) | Q(plan_id__in=roots)).filter(
+        batches = scoped.filter(plan_id__in=roots).filter(
             status__in=['PROCESSING', 'COMPLETED']).filter(Q(source_kind__in=STOCK_SOURCES) |
             Q(materials__isnull=False)).order_by().values('pk')
         qs = TubeOutsourcingAction.objects.filter(order_id__in=batches, kind='DISPATCH')
@@ -335,24 +328,21 @@ def tube_events(request, key, period, maximum, pk):
                 lines = list(order.inputs.all() if order.source_snapshot.get('sewing_inputs') else order.lines.all()
                              ) if order.source_kind in STOCK_SOURCES else []
                 lines += list(order.materials.all())
-                root = order.plan or order
-                rows.append(event(a, 'tube', root.order_number, order.product_line.production_task.task_number,
+                rows.append(event(a, 'tube', order.plan.order_number, order.product_line.production_task.task_number,
                     a.actual_dispatch_date, order.order_number, '、'.join(sorted({l.factory.name for l in lines})),
                     _description(lines, 'quantity', output_unit(order.source_kind))))
         return count + group_total, rows + group_rows
     total, rows = group_total, group_rows
-    for model in (TubePlanReceipt, TubeOutsourcingReceipt):
-        qs = model.objects.filter(order_id__in=roots, lines__received_quantity__gt=0).distinct()
-        if model is TubePlanReceipt:
-            qs = qs.filter(voided_at__isnull=True)
-        if period:
-            qs = qs.filter(receipt_date__range=period)
-        total += qs.count()
-        if maximum != 0:
-            for r in qs.select_related('order__product_line__production_task').prefetch_related(
-                    'lines__order_line__factory').order_by('-receipt_date', '-pk')[:maximum]:
-                lines = [l for l in r.lines.all() if l.received_quantity]
-                rows.append(event(r, 'tube', r.order.order_number, r.order.product_line.production_task.task_number,
-                    r.receipt_date, r.receipt_number, '、'.join(sorted({l.order_line.factory.name for l in lines})),
-                    _description(lines, 'received_quantity', output_unit(r.order.source_kind))))
+    qs = TubePlanReceipt.objects.filter(order_id__in=roots, lines__received_quantity__gt=0,
+                                        voided_at__isnull=True).distinct()
+    if period:
+        qs = qs.filter(receipt_date__range=period)
+    total += qs.count()
+    if maximum != 0:
+        for r in qs.select_related('order__product_line__production_task').prefetch_related(
+                'lines__order_line__factory').order_by('-receipt_date', '-pk')[:maximum]:
+            lines = [l for l in r.lines.all() if l.received_quantity]
+            rows.append(event(r, 'tube', r.order.order_number, r.order.product_line.production_task.task_number,
+                r.receipt_date, r.receipt_number, '、'.join(sorted({l.order_line.factory.name for l in lines})),
+                _description(lines, 'received_quantity', output_unit(r.order.source_kind))))
     return total, rows

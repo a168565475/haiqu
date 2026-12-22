@@ -83,7 +83,6 @@ const lifecycleTarget = ref<(ProductionTaskListItem & Partial<Pick<ProductionTas
 const lifecycleReason = ref('')
 const completionActualQuantity = ref('0')
 const completionGoodQuantity = ref('0')
-const completionBatches = ref<Array<{ batch_number: string; planned_quantity: string; actual_quantity: string; good_quantity: string; note: string }>>([])
 const scheduleDialogVisible = ref(false)
 const scheduleTarget = ref<ProductionTaskListItem | null>(null)
 const costDialogVisible = ref(false)
@@ -256,7 +255,6 @@ function statusClass(status: ProductionTaskStatus) {
 }
 function progressStatusClass(status?: string) {
   if (!status || status === 'NOT_CREATED' || status === 'NOT_STARTED' || status.endsWith('_DRAFT')) return 'neutral'
-  if (status === 'REQUEST_CANCELLED') return 'danger'
   if (status === 'VERIFIED' || status === 'ORDER_COMPLETED') return 'success'
   if (status === 'ORDER_PURCHASING') return 'info'
   return 'warning'
@@ -335,13 +333,6 @@ async function prepareLinkedFinish(row: ProductionTaskListItem) {
     lifecycleReason.value = ''
     completionActualQuantity.value = current.data.total_quantity
     completionGoodQuantity.value = current.data.total_quantity
-    completionBatches.value = (current.data.run_batches || []).filter((item) => item.status !== 'CANCELLED').map((item) => ({
-      batch_number: item.batch_number,
-      planned_quantity: item.planned_quantity,
-      actual_quantity: item.actual_quantity === '0.0000' ? item.planned_quantity : item.actual_quantity,
-      good_quantity: item.good_quantity === '0.0000' ? item.planned_quantity : item.good_quantity,
-      note: item.note,
-    }))
     lifecycleDialogVisible.value = true
   } catch (error) { ElMessage.error(apiError(error)) } finally { lifecycleLoading.value = false }
 }
@@ -371,7 +362,6 @@ async function confirmLifecycleAction() {
       await finishProductionTask(row.id, reason, current.etag, {
         actual_quantity: completionActualQuantity.value,
         actual_good_quantity: completionGoodQuantity.value,
-        run_batches: completionBatches.value.map((item) => ({ ...item, status: 'COMPLETED' as const })),
       })
     } else await finishProductionTask(row.id, reason, current.etag)
     lifecycleDialogVisible.value = false
@@ -554,7 +544,6 @@ onBeforeUnmount(() => {
       <ElForm label-position="top" @submit.prevent>
         <template v-if="lifecycleAction === 'finish' && lifecycleTarget?.sales_order_id">
           <div class="finish-quantities"><ElFormItem label="实际生产数量"><ElInput v-model="completionActualQuantity" /></ElFormItem><ElFormItem label="合格数量"><ElInput v-model="completionGoodQuantity" /></ElFormItem></div>
-          <ElTable :data="completionBatches" size="small" border><ElTableColumn prop="batch_number" label="生产批次" /><ElTableColumn label="实际数量"><template #default="{ row }"><ElInput v-model="row.actual_quantity" /></template></ElTableColumn><ElTableColumn label="合格数量"><template #default="{ row }"><ElInput v-model="row.good_quantity" /></template></ElTableColumn></ElTable>
         </template>
         <ElFormItem :label="lifecycleAction === 'finish' && lifecycleTarget?.sales_order_id ? '异常完结原因（正常足量可不填）' : lifecycleReasonLabel" :required="!(lifecycleAction === 'finish' && lifecycleTarget?.sales_order_id)">
           <ElInput v-model="lifecycleReason" type="textarea" :rows="3" maxlength="500" show-word-limit :placeholder="lifecycleAction === 'finish' && lifecycleTarget?.sales_order_id ? '短交或提前关闭时必须填写' : `请填写${lifecycleReasonLabel}`" />

@@ -313,25 +313,21 @@ def production_tasks_with_context(queryset=None, *, include_progress=False, list
             "products__images__image_file",
             "products__details__image_file",
             "delivery_batches",
-            "run_batches",
         ]
     queryset = queryset.select_related(*related).prefetch_related(*prefetched)
     if not include_progress:
         return queryset
 
     from apps.boms.models import Bom
-    from apps.procurement.models import PurchaseRequest
     from apps.procurement.selectors import active_purchase_orders, purchase_orders_with_product_ids
 
     boms = Bom.objects.filter(archived_at__isnull=True).order_by(
         "product_line_id", "-version_number", "-created_at", "-id"
     )
     orders = purchase_orders_with_product_ids(active_purchase_orders())
-    requests = PurchaseRequest.objects.filter(archived_at__isnull=True).order_by("-created_at", "-id")
     if list_mode:
         boms = boms.only("id", "production_task_id", "product_line_id", "status")
         orders = orders.only("id", "production_task_id", "status")
-        requests = requests.only("id", "production_task_id", "status")
     if include_bom_details:
         boms = boms.select_related("product_line", "product_line__product_color", "confirmed_by_employee")
 
@@ -345,10 +341,5 @@ def production_tasks_with_context(queryset=None, *, include_progress=False, list
             "boms",
             queryset=boms,
             to_attr="_active_boms_with_details" if include_bom_details else "_active_boms_for_status",
-        ),
-        Prefetch(
-            "purchase_requests",
-            queryset=requests,
-            to_attr="_active_purchase_requests_for_status",
         ),
     )

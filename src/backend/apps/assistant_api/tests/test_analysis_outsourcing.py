@@ -10,9 +10,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
-from apps.outsourcing.models import OutsourcingFactory, OutsourcingFactoryCraft, OutsourcingOrder, TubeOutsourcingLine
-from apps.outsourcing.tests import test_unified_orders
-from apps.outsourcing.tests.test_material_flow import MaterialFlowFixture
+from apps.outsourcing.models import OutsourcingFactory, OutsourcingFactoryCraft, TubeOutsourcingLine
 from apps.outsourcing.tests.test_plan_record_corrections import CorrectionApiMixin
 from apps.outsourcing.tests.test_sewing_group import BASE, SewingGroupFixture
 from apps.workflow.factory_access import manager_context
@@ -134,21 +132,6 @@ class FactoryPerformanceTests(PerformanceChecks, ScopedActorMixin, CorrectionApi
         self.assertEqual(restricted()['items'], [])
         self.grant('outsourcing.view_outsourcingorder', 'CRAFT', [self.spray])
         self.assertEqual(restricted()['factories'][0]['factory_name'], self.factory.name)
-
-
-@override_settings(TUBE_OUTSOURCING_ENABLED=False)
-class OriginalPerformanceTests(PerformanceChecks, MaterialFlowFixture, APITestCase):
-    raw_fabric = test_unified_orders.UnifiedOutsourcingOrderApiTests.raw_fabric
-
-    def test_legacy_uses_allocation_output_units_not_input_meters(self):
-        today = timezone.localdate()
-        pk = self.raw_fabric(returned=True)
-        OutsourcingOrder.objects.filter(pk=pk).update(delivery_date=today)
-        result = self.analyse(self.f.employee, today, today)
-        row, = result['items']
-        self.assertEqual(row['id'], pk)
-        total, = row['quantities']
-        self.assertEqual((total['unit'], total['target'], total['received'], total['missing']), ('套', '100', '1', '99'))
 
 
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True,

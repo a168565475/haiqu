@@ -45,7 +45,6 @@ export interface SemiReceiptLine extends ProcessingMaterialPair {
   receipt_id?: string; product?: string; product_color?: string
   id: string; bom_line_id?: string; quantity: string; unit: string; attributes: ReceiptAttributes; stage: string
   progress?: { required: string; received_before: string; received_after: string; input_quantity: string | null; input_unit: string }
-  return_detail?: { raw_color?: string | null; spray_color?: string | null; dispatched_quantity?: string | null; shortage_quantity?: string | null; shortage_reason?: string | null }
 }
 
 export interface SemiReceiptRecord extends ProcessingMaterialPair {

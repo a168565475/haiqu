@@ -24,34 +24,6 @@ class ProductionPermissionTests(ScopedActorMixin, APITestCase):
         self.metal = Workshop.objects.get(name='金工车间')
         self.sewing = Workshop.objects.get(name='车缝车间')
 
-    def test_purchase_request_all_actions_closed_and_open(self):
-        url = '/api/v1/purchase-requests/'
-        routes = [('get', ''), ('get', 'options/'), ('get', f'{uuid4()}/'),
-            ('post', ''), ('patch', f'{uuid4()}/'), ('post', f'{uuid4()}/submit/'),
-            ('post', f'{uuid4()}/allocate/'), ('post', f'{uuid4()}/cancel-allocation/'),
-            ('get', f'{uuid4()}/supplier-order-options/'), ('post', f'{uuid4()}/generate-supplier-order/')]
-        for flag in (False, True):
-            with override_settings(MODULE_ACCESS_ENABLED=flag):
-                for method, suffix in routes:
-                    with self.subTest(flag=flag, method=method, suffix=suffix):
-                        response = getattr(self.client, method)(url + suffix, {}, format='json')
-                        self.assertEqual(response.status_code, 403, response.data)
-
-    def test_purchase_request_read_does_not_allow_write_in_either_mode(self):
-        self.grant('procurement.view_purchaserequest')
-        for flag in (False, True):
-            with override_settings(MODULE_ACCESS_ENABLED=flag):
-                self.assertEqual(self.client.get('/api/v1/purchase-requests/').status_code, 200)
-                self.assertEqual(self.client.post('/api/v1/purchase-requests/', {}, format='json').status_code, 403)
-                self.assertEqual(self.client.post(f'/api/v1/purchase-requests/{uuid4()}/submit/').status_code, 403)
-
-    def test_purchase_request_create_grant_reaches_validation_in_either_mode(self):
-        self.grant('procurement.add_purchaserequest')
-        for flag in (False, True):
-            with override_settings(MODULE_ACCESS_ENABLED=flag):
-                self.assertEqual(self.client.post('/api/v1/purchase-requests/', {}, format='json').status_code, 400)
-                self.assertEqual(self.client.patch(f'/api/v1/purchase-requests/{uuid4()}/', {}, format='json').status_code, 403)
-
     def test_management_directory_is_available_without_grant_write_or_wecom(self):
         self.grant('organizations.manage_organization')
         for url in ('catalog/', 'roles/', 'employees/', 'departments/'):
@@ -200,15 +172,11 @@ class ProductionPermissionTests(ScopedActorMixin, APITestCase):
         ids = dict(Workshop.objects.values_list('name', 'pk'))
         rows = templates(ids)
         warehouse = {row['permission']: row['scope'] for row in rows['WAREHOUSE_KEEPER']}
-        for code in ('outsourcing.confirm_dispatch_outsourcingorder',
-                     'material_issues.create_metalprocessingoriginalhandoff',
-                     'material_issues.confirm_metalprocessingexternalhandoff',
-                     'material_issues.confirm_metalprocessingexternalreturn'):
+        for code in ('outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder'):
             self.assertEqual(warehouse[code], 'MODULE')
         for role in ('METAL_DIRECTOR', 'SEWING_DIRECTOR', 'ASSEMBLY_DIRECTOR'):
             permissions = {row['permission'] for row in rows[role]}
             self.assertNotIn('outsourcing.confirm_dispatch_outsourcingorder', permissions)
-            self.assertNotIn('material_issues.confirm_metalprocessingexternalhandoff', permissions)
 
     def test_purchasing_template_can_execute_quality_generated_returns(self):
         ids = dict(Workshop.objects.values_list('name', 'pk'))

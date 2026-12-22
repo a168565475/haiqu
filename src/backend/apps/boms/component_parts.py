@@ -136,7 +136,7 @@ def _used_component_identities(bom, identities):
     return set(BomLine.objects.filter(section__bom__product_line_id=bom.product_line_id,
         component_identity__in=identities).filter(
             Q(internal_receipt_lines__isnull=False) | Q(public_stock_movements__isnull=False)
-            | Q(semi_finished_stock_balances__isnull=False) | Q(outsourcing_processing_items__isnull=False)
+            | Q(semi_finished_stock_balances__isnull=False)
             | Q(tube_outsourcing_lines__isnull=False) | Q(outsourcing_inputs__isnull=False)
             | Q(semi_finished_requirements__internal_issued_quantity__gt=0)
             | Q(semi_finished_requirements__issue_lines__isnull=False)

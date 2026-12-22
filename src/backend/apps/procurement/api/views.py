@@ -1121,8 +1121,7 @@ class SupplierPurchaseSheetViewSet(
         if scope not in {None, *PurchaseScope.values}:
             raise ValidationError({"purchase_scope": "采购范围参数不正确。"})
         if scope != PurchaseScope.PACKAGING and set(operations) - {PACKAGING_PERMISSION}:
-            access |= (purchase_order_access(task_ids, self.request, "purchase_order__") & ~packaging
-                       | Q(purchase_request__production_task_id__in=task_ids))
+            access |= purchase_order_access(task_ids, self.request, "purchase_order__") & ~packaging
         if PACKAGING_PERMISSION in operations and scope != PurchaseScope.STANDARD and (
             scope == PurchaseScope.PACKAGING or self.action not in {"list", "options"}
         ):
@@ -1130,7 +1129,6 @@ class SupplierPurchaseSheetViewSet(
         queryset = SupplierPurchaseSheet.objects.filter(access, archived_at__isnull=True).select_related(
             "purchase_order__purchase_group",
             "purchase_order__production_task__sales_order",
-            "purchase_request__production_task__sales_order",
             "supplier",
             "template_version__template",
             "pdf_file",
@@ -1159,11 +1157,6 @@ class SupplierPurchaseSheetViewSet(
             queryset = queryset.filter(purchase_order__batch_session_id=PurchaseOrderViewSet._uuid_value(
                 batch_session_id, "batch_session_id",
             ))
-        purchase_request_id = self.request.query_params.get("purchase_request_id", "").strip()
-        if purchase_request_id:
-            queryset = queryset.filter(
-                purchase_request_id=PurchaseOrderViewSet._uuid_value(purchase_request_id, "purchase_request_id")
-            )
         status_value = self.request.query_params.get("status", "").strip().upper()
         if status_value:
             if status_value not in SupplierPurchaseSheetStatus.values:
@@ -1181,9 +1174,6 @@ class SupplierPurchaseSheetViewSet(
                 | Q(supplier_number_snapshot__icontains=keyword)
                 | Q(supplier_name_snapshot__icontains=keyword)
                 | Q(purchase_order__sales_order_number_snapshot__icontains=keyword)
-                | Q(purchase_request__request_number__icontains=keyword)
-                | Q(purchase_request__production_task__task_number__icontains=keyword)
-                | Q(purchase_request__production_task__sales_order__order_number__icontains=keyword)
             )
         return queryset.order_by(
             "-purchase_order__created_at",

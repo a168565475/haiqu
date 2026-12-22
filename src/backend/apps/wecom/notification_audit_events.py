@@ -12,17 +12,8 @@ AUDIT_EVENTS = {
     ('BOM', 'UPDATE'): 'BOM_UPDATED', ('BOM', 'VERIFY'): 'BOM_CONFIRMED',
     ('PRODUCTION_SCHEDULE', 'UPDATED'): 'PRODUCTION_PLAN_UPDATED',
     ('PRODUCTION_SCHEDULE', 'VOIDED'): 'PRODUCTION_PLAN_VOIDED',
-    ('OUTSOURCING_ORDER', 'CANCELLED'): 'OUTSOURCING_ORDER_CANCELLED',
-    ('OUTSOURCING_ORDER', 'DISPATCH_CONFIRMED'): 'OUTSOURCING_DISPATCH_CONFIRMED',
-    ('OUTSOURCING_ORDER', 'DIRECT_HANDOFF_CONFIRMED'): 'OUTSOURCING_DISPATCH_CONFIRMED',
-    ('OUTSOURCING_ORDER', 'RETURN_CONFIRMED'): 'OUTSOURCING_RETURN_CONFIRMED',
-    ('OUTSOURCING_ORDER', 'DIRECT_GOOD_RETURN_CONFIRMED'): 'OUTSOURCING_RETURN_CONFIRMED',
-    ('OUTSOURCING_ORDER', 'DIRECT_UNSPRAYED_RETURN_CONFIRMED'): 'COATING_UNSPRAYED_RETURNED',
-    ('OUTSOURCING_ORDER', 'RECONCILIATION_CONFIRMED'): 'OUTSOURCING_RECONCILED',
-    ('OUTSOURCING_ORDER', 'COMPLETED'): 'OUTSOURCING_RECONCILED',
     ('TUBE_OUTSOURCING_ORDER', 'CANCELLED'): 'OUTSOURCING_ORDER_CANCELLED',
     ('TUBE_OUTSOURCING_ORDER', 'DISPATCH_CONFIRMED'): 'OUTSOURCING_DISPATCH_CONFIRMED',
-    ('TUBE_OUTSOURCING_ORDER', 'RETURN_COMPLETED'): 'OUTSOURCING_RETURN_CONFIRMED',
     ('TUBE_OUTSOURCING_ORDER', 'PLAN_RECEIVED'): 'OUTSOURCING_RETURN_CONFIRMED',
     ('OUTSOURCING_FACTORY', 'DISABLED'): 'OUTSOURCING_FACTORY_DISABLED',
     **{('RECEIVABLE_STATEMENT', action): 'FINANCE_STATEMENT_CHANGED' for action in ('CREATE', 'UPDATE', 'VOID', 'DELETE')},
@@ -35,10 +26,7 @@ ACTION_NAMES = {'CREATE': '新增', 'CREATED': '新增', 'UPDATE': '修改', 'UP
                 'VOID': '作废', 'VOIDED': '作废', 'DELETE': '已删除（仅保留操作摘要）',
                 'CANCELLED': '取消', 'COMPLETED': '完成／结清', 'COMPLETED_EXCEPTION': '异常完成',
                 'VERIFY': '确认', 'DISABLED': '停用', 'DISPATCH_CONFIRMED': '实际外发完成',
-                'DIRECT_HANDOFF_CONFIRMED': '实际交接完成', 'RETURN_CONFIRMED': '实际回货完成',
-                'DIRECT_GOOD_RETURN_CONFIRMED': '合格回货完成', 'RETURN_COMPLETED': '回货结束',
-                'PLAN_RECEIVED': '分批回货完成', 'RECONCILIATION_CONFIRMED': '对账完成',
-                'DIRECT_UNSPRAYED_RETURN_CONFIRMED': '未喷塑退回暂存'}
+                'PLAN_RECEIVED': '分批回货完成'}
 
 
 def register_audit_notification(log):
@@ -80,29 +68,10 @@ def register_audit_notification(log):
 
 
 def quantity_summary(log, subject):
-    """不同单位分别汇总；只读明确关联的本次成功凭证。"""
-    from decimal import Decimal
+    """只读明确关联的本次成功凭证。"""
     snapshot = log.after_data
     if log.object_type == 'TUBE_OUTSOURCING_ORDER':
         from apps.outsourcing.tube_kinds import output_unit
-        value = snapshot.get('quantity', snapshot.get('total_received_quantity'))
+        value = snapshot.get('quantity')
         return f'{value} {output_unit(subject.source_kind)}' if value is not None and subject else ''
-    if log.object_type != 'OUTSOURCING_ORDER' or subject is None:
-        return ''
-    if snapshot.get('quantity') is not None:
-        return f"{snapshot['quantity']} 支"
-    totals = {}
-    if log.action == 'DISPATCH_CONFIRMED':
-        from apps.outsourcing.models import OutsourcingDispatchLine
-        for line in OutsourcingDispatchLine.objects.filter(dispatch__order=subject).select_related('unit'):
-            unit = '支' if line.issued_piece_count is not None else line.unit.unit_name
-            amount = line.issued_piece_count if line.issued_piece_count is not None else line.issued_quantity
-            totals[unit] = totals.get(unit, Decimal('0')) + amount
-    elif log.action == 'RETURN_CONFIRMED' and snapshot.get('notification_return_id'):
-        from apps.outsourcing.models import OutsourcingReturnLine
-        for line in OutsourcingReturnLine.objects.filter(return_record_id=snapshot['notification_return_id'], return_record__order=subject):
-            unit = line.snapshot.get('unit', '')
-            quality = '合格' if line.quality == 'AVAILABLE' else '不良隔离'
-            key = f'{unit}（{quality}）'
-            totals[key] = totals.get(key, Decimal('0')) + line.returned_quantity
-    return '；'.join(f'{amount} {unit}' for unit, amount in sorted(totals.items()))
+    return ''

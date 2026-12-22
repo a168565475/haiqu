@@ -38,7 +38,7 @@ describe('任务列表按对象动作授权', () => {
   })
   it('详情完结入口复用数量窗口并提交数量和批次，权限回收后不能提交', async () => {
     route.query = { finish: 'one' }
-    const row = { id: 'one', status: 'IN_PRODUCTION', sales_order_id: 'sales', total_quantity: '10', run_batches: [], allowed_permissions: ['access_control.finish_productiontask'] }
+    const row = { id: 'one', status: 'IN_PRODUCTION', sales_order_id: 'sales', total_quantity: '10', allowed_permissions: ['access_control.finish_productiontask'] }
     vi.mocked(api.fetchProductionTask).mockResolvedValue({ data: row, etag: 'v2' } as never)
     const wrapper = mount(); await flushPromises()
     const page = wrapper.vm as unknown as { lifecycleDialogVisible: boolean; confirmLifecycleAction: () => Promise<void> }
@@ -48,7 +48,7 @@ describe('任务列表按对象动作授权', () => {
     await page.confirmLifecycleAction()
     expect(api.finishProductionTask).not.toHaveBeenCalled()
     await page.confirmLifecycleAction()
-    expect(api.finishProductionTask).toHaveBeenCalledWith('one', '', 'v2', { actual_quantity: '10', actual_good_quantity: '10', run_batches: [] })
+    expect(api.finishProductionTask).toHaveBeenCalledWith('one', '', 'v2', { actual_quantity: '10', actual_good_quantity: '10' })
     wrapper.unmount()
   })
 })

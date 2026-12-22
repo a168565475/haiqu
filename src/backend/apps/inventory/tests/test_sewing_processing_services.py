@@ -84,8 +84,19 @@ class SewingProcessingFixture(sewing_fixture.SewingFixture):
                     employee_name_snapshot=self.worker.display_name)
         return report
 
+    def host_plan(self):
+        # 独立外发单已退役：车间部位直发只作为委外总单下的一次发货批次。
+        plan = TubeOutsourcingOrder.objects.filter(product_line=self.product_line, craft=self.print_craft,
+            is_plan=True).exclude(status='CANCELLED').first()
+        return plan or TubeOutsourcingOrder.objects.create(order_number='SEW-DIRECT-PLAN', is_plan=True,
+            schedule_product=self.schedule_product, product_line=self.product_line, bom=self.bom, craft=self.print_craft,
+            source_kind='SEWING', planned_dispatch_date=self.today, expected_return_date=self.today,
+            client_request_id=uuid.uuid4(), request_payload_hash='a'*64, source_revision_hash='b'*64,
+            created_by_employee=self.employee, updated_by_employee=self.employee)
+
     def direct(self, quantity, *, status='PENDING_DISPATCH'):
         order = TubeOutsourcingOrder.objects.create(order_number=f'SEW-DIRECT-{TubeOutsourcingOrder.objects.count()+1}',
+            plan=self.host_plan(),
             schedule_product=self.schedule_product, product_line=self.product_line, bom=self.bom, craft=self.print_craft,
             source_kind='SEWING', planned_dispatch_date=self.today, expected_return_date=self.today, status=status,
             client_request_id=uuid.uuid4(), request_payload_hash='a'*64, source_revision_hash='b'*64,
@@ -260,6 +271,7 @@ class SewingProcessingConcurrencyTests(SewingProcessingFixture, TransactionTestC
 
     def test_two_direct_reservations_cannot_spend_same_report_output(self):
         self.report()
+        self.host_plan()
         context = sewing_component_limits(self.product_line)
         barrier = Barrier(2)
 
@@ -283,5 +295,5 @@ class SewingProcessingConcurrencyTests(SewingProcessingFixture, TransactionTestC
             futures = [executor.submit(reserve) for _ in range(2)]
             results = [future.result(timeout=20) for future in futures]
         self.assertCountEqual(results, ['created', 'stale'])
-        self.assertEqual(TubeOutsourcingOrder.objects.filter(source_kind='SEWING').count(), 1)
+        self.assertEqual(TubeOutsourcingOrder.objects.filter(source_kind='SEWING', is_plan=False).count(), 1)
         self.assertEqual(self.component_limit()['allowance']['remaining'], 50)

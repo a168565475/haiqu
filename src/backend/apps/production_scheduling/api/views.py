@@ -366,16 +366,11 @@ class ProductionScheduleViewSet(viewsets.GenericViewSet):
         latest_bom_by_product = {}
         purchase_orders = []
         purchase_by_product = {}
-        purchase_request_by_bom = {}
         if include_products:
             for bom in getattr(task, "_active_boms_for_status", []):
                 latest_bom_by_product.setdefault(bom.product_line_id, bom)
             purchase_orders = getattr(task, "_active_purchase_orders_for_status", [])
             purchase_by_product = purchase_orders_by_product(purchase_orders)
-            purchase_request_by_bom = {
-                item.bom_id: item
-                for item in getattr(task, "_active_purchase_requests_for_status", [])
-            }
 
         verified_ids = {pk for pk, bom in latest_bom_by_product.items() if bom.status == BomStatus.VERIFIED}
         scheduling_blockers = []
@@ -410,16 +405,6 @@ class ProductionScheduleViewSet(viewsets.GenericViewSet):
             if purchase_order is not None:
                 purchase_status = f"ORDER_{purchase_order.status}"
                 purchase_status_display = purchase_order.get_status_display()
-            elif bom is not None and bom.pk in purchase_request_by_bom:
-                purchase_request = purchase_request_by_bom[bom.pk]
-                purchase_status = f"REQUEST_{purchase_request.status}"
-                purchase_status_display = {
-                    "DRAFT": "采购申请草稿",
-                    "SUBMITTED": "采购申请已提交",
-                    "ALLOCATING": "供应商分配中",
-                    "FULLY_ALLOCATED": "采购申请已分配",
-                    "CANCELLED": "采购申请已取消",
-                }.get(purchase_request.status, purchase_request.get_status_display())
             else:
                 purchase_status = "NOT_STARTED"
                 purchase_status_display = "未发起"

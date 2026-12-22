@@ -6,7 +6,6 @@
   "include": [
     "src/api/outsourcing.ts",
     "src/types/outsourcing.ts",
-    "src/views/outsourcing/OutsourcingOrderDetailView.vue",
     "src/views/outsourcing/OutsourcingOrderListView.vue"
   ]
 }

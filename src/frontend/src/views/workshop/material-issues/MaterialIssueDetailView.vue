@@ -103,7 +103,7 @@ const publicAllocations = computed(() => (issue.value?.lines || []).flatMap(line
   }))))
 const canOpenMetalProcessing = computed(() => isIssued.value && issue.value?.workshop?.name === '金工车间'
   && rawLines.value.some(line => line.conversion_snapshot?.kind === 'PIPE')
-  && canOpenPage('workshop-outsourcing', auth)
+  && canOpenList.value
   && (auth.user?.is_superuser || auth.hasPermission('material_issues.view_metalprocessingsource')))
 const isReturned = computed(() => issue.value?.status === 'RETURNED')
 const returnEvent = computed(() => [...(issue.value?.audit_events || [])].reverse().find((item) => item.action === 'RETURNED'))

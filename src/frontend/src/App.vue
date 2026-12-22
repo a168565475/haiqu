@@ -68,8 +68,8 @@ const compactBusinessRoute = computed(() => !glassDetailRoute.value && !glassFor
 const glassListRoute = computed(() => (glassListRouteNames as readonly string[]).includes(String(route.name || '')))
 const viewportTableRoute = computed(() => (!glassDetailRoute.value || ['workshop-outsourcing-tube-detail', 'cut-piece-printing-detail', 'warehouse-outsourcing-tube-detail', 'material-issue-detail'].includes(String(route.name))) && (glassListRoute.value || [
   'finished-goods-inventory', 'internal-semi-receipt', 'direct-semi-receipt', 'semi-receipt-records',
-  'workshop-outsourcing-tube-new', 'cut-piece-printing-new', 'workshop-outsourcing-tube-detail', 'cut-piece-printing-detail', 'workshop-outsourcing-tube-return',
-  'warehouse-outsourcing-tube-detail', 'warehouse-outsourcing-tube-return',
+  'workshop-outsourcing-tube-new', 'cut-piece-printing-new', 'workshop-outsourcing-tube-detail', 'cut-piece-printing-detail',
+  'warehouse-outsourcing-tube-detail',
   'access-management', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks', 'samples', 'sample-inventory',
   'products', 'raw-materials', 'material-catalog', 'product-catalog', 'production-tasks', 'boms', 'work-report-days',
   // 这些页面已提供内部滚动，由外壳分配高度，避免旧视口常量撑出额外滚动条。
@@ -92,8 +92,7 @@ const contentScrollRoutes = [
   'task-detail',
   'wage-scheme-new', 'wage-scheme-change',
   'work-report-new', 'work-report-edit', 'work-report-day-detail',
-  'workshop-outsourcing-rework-detail', 'workshop-outsourcing-detail', 'workshop-outsourcing-factory-detail',
-  'warehouse-outsourcing-rework-detail', 'warehouse-outsourcing-detail',
+  'workshop-outsourcing-factory-detail',
   'purchase-order-detail', 'purchase-inbound-detail',
   'purchase-group-detail',
 ]

@@ -9,7 +9,6 @@ from apps.audit.models import AuditLog
 from apps.boms.models import Bom, BomCreationMethod, BomLine, BomLineImage, BomSection
 from apps.files.models import BusinessFile
 from apps.organizations.models import EmployeeOrganizationAssignment, EmployeeRoleAssignment, OrganizationUnit, RoleProfile
-from apps.procurement.models import PurchaseRequest, PurchaseRequestLine
 
 from ..models import ProductionTask, ProductionTaskStatus
 from ..selectors import external_business_blocker
@@ -180,23 +179,13 @@ class ArchivedBomTaskDeletionTests(management.ProductionTaskManagementTests):
         self.assertFalse(Bom.objects.filter(pk__in=[bom.pk, copy.pk]).exists())
         self.assertFalse(BomLine.objects.filter(pk__in=[child.pk, line.pk]).exists())
 
-    def test_other_task_copy_and_procurement_line_still_block(self):
-        task, bom, line = self.task_and_bom()
+    def test_other_task_copy_still_blocks(self):
+        task, bom, _line = self.task_and_bom()
         self.archive_bom_and_cancel(task, bom)
-        other, other_bom, other_line = self.task_and_bom()
+        _other, other_bom, _other_line = self.task_and_bom()
         other_bom.copied_from = bom
         other_bom.save()
         self.assertEqual(self.delete_task(task).status_code, 409)
-        other_bom.copied_from = None
-        other_bom.save()
-        request = PurchaseRequest.objects.create(request_number='DELETE-GUARD',
-                                                 production_task=other, bom=other_bom)
-        PurchaseRequestLine.objects.create(purchase_request=request, line_number=1, bom_line=line,
-                                           material_snapshot='面料', unit_snapshot='米',
-                                           gross_requirement_quantity=1)
-        response = self.delete_task(task)
-        self.assertEqual(response.status_code, 409, response.data)
-        self.assertIn('采购', str(response.data))
         task.refresh_from_db()
         self.assertIsNone(task.archived_at)
         self.assertFalse(AuditLog.objects.filter(object_id=task.pk, action='DELETED').exists())

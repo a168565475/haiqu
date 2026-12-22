@@ -124,9 +124,7 @@ const WorkshopDailyReportView = () => import('@/views/workshop/WorkshopDailyRepo
 const WorkReportDayDetailView = () => import('@/views/workshop/work-reports/WorkReportDayDetailView.vue')
 const FactoryDetailView = () => import('@/views/outsourcing/FactoryDetailView.vue')
 const FactoryListView = () => import('@/views/outsourcing/FactoryListView.vue')
-const OutsourcingOrderDetailView = () => import('@/views/outsourcing/OutsourcingOrderDetailView.vue')
 const OutsourcingOrderListView = () => import('@/views/outsourcing/OutsourcingOrderListView.vue')
-const OutsourcingReworkDetailView = () => import('@/views/outsourcing/OutsourcingReworkDetailView.vue')
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -248,15 +246,6 @@ export const router = createRouter({
       path: '/inventory/semi-finished/receipts', name: 'semi-receipt-records',
       component: () => import('@/views/inventory/SemiReceiptRecordsView.vue'),
       meta: { requiresAuth: true, layout: 'erp', activeMenu: 'semi-receipt-records', headerTitle: '仓库管理 / 车间入库', breadcrumbs: [{label:'仓库管理'},{label:'车间入库'}], pageWidth: 'fluid', flushPage: true },
-    },
-    {
-      path: '/inventory/semi-finished/tube-return', name: 'inventory-tube-return',
-      redirect: to => {
-        const { order_id: orderId, ...query } = to.query
-        return typeof orderId === 'string' && orderId.trim()
-          ? { name: 'warehouse-outsourcing-tube-return', params: { id: orderId }, query }
-          : { name: 'warehouse-outsourcing' }
-      },
     },
     {
       path: '/login',
@@ -1586,36 +1575,6 @@ export const router = createRouter({
       },
     },
     {
-      path: '/warehouse/outsourcing/tube/:id/return', name: 'warehouse-outsourcing-tube-return',
-      component: () => import('@/views/inventory/TubeCoatingReceiptView.vue'),
-      meta: {
-        requiresAuth: true, layout: 'erp', activeMenu: 'warehouse-outsourcing', outsourcingWorkspace: 'warehouse',
-        headerTitle: '仓库 / 委外管理 / 外发回货入库',
-        breadcrumbs: [{ label: '仓库' }, { label: '委外管理', to: '/warehouse/outsourcing' }, { label: '外发回货入库' }],
-        pageWidth: 'fluid', flushPage: true,
-      },
-    },
-    {
-      path: '/warehouse/outsourcing/rework/:orderId', name: 'warehouse-outsourcing-rework-detail',
-      component: OutsourcingReworkDetailView,
-      meta: {
-        requiresAuth: true, layout: 'erp', activeMenu: 'warehouse-outsourcing', outsourcingWorkspace: 'warehouse',
-        headerTitle: '仓库 / 委外管理 / 外发单详情',
-        breadcrumbs: [{ label: '仓库' }, { label: '委外管理', to: '/warehouse/outsourcing' }, { label: '外发单详情' }],
-        pageWidth: 'fluid', flushPage: true,
-      },
-    },
-    {
-      path: '/warehouse/outsourcing/:orderId', name: 'warehouse-outsourcing-detail',
-      component: OutsourcingOrderDetailView,
-      meta: {
-        requiresAuth: true, layout: 'erp', activeMenu: 'warehouse-outsourcing', outsourcingWorkspace: 'warehouse',
-        headerTitle: '仓库 / 委外管理 / 外发单详情',
-        breadcrumbs: [{ label: '仓库' }, { label: '委外管理', to: '/warehouse/outsourcing' }, { label: '外发单详情' }],
-        pageWidth: 'fluid', flushPage: true,
-      },
-    },
-    {
       path: '/workshop/outsourcing',
       name: 'workshop-outsourcing',
       component: OutsourcingOrderListView,
@@ -1699,10 +1658,6 @@ export const router = createRouter({
       },
     },
     {
-      path: '/workshop/outsourcing/tube/:id/return', name: 'workshop-outsourcing-tube-return',
-      redirect: to => ({ name: 'warehouse-outsourcing-tube-return', params: { id: to.params.id }, query: to.query }),
-    },
-    {
       path: '/workshop/outsourcing/new',
       redirect: { name: 'workshop-outsourcing' },
     },
@@ -1716,34 +1671,6 @@ export const router = createRouter({
     {
       path: '/workshop/outsourcing/metal-processing',
       redirect: { name: 'workshop-outsourcing' },
-    },
-    {
-      path: '/workshop/outsourcing/rework/:orderId',
-      name: 'workshop-outsourcing-rework-detail',
-      component: OutsourcingReworkDetailView,
-      meta: {
-        requiresAuth: true,
-        layout: 'erp',
-        activeMenu: 'workshop-outsourcing',
-        headerTitle: '生产车间 / 委外加工 / 外发单详情',
-        breadcrumbs: [{ label: '生产车间' }, { label: '委外加工', to: '/workshop/outsourcing' }, { label: '外发单详情' }],
-        pageWidth: 'fluid',
-        flushPage: true,
-      },
-    },
-    {
-      path: '/workshop/outsourcing/:orderId',
-      name: 'workshop-outsourcing-detail',
-      component: OutsourcingOrderDetailView,
-      meta: {
-        requiresAuth: true,
-        layout: 'erp',
-        activeMenu: 'workshop-outsourcing',
-        headerTitle: '生产车间 / 委外加工 / 外发单详情',
-        breadcrumbs: [{ label: '生产车间' }, { label: '委外加工', to: '/workshop/outsourcing' }, { label: '外发单详情' }],
-        pageWidth: 'fluid',
-        flushPage: true,
-      },
     },
     {
       path: '/workshop/outsourcing/factories',

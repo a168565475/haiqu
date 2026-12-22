@@ -143,9 +143,10 @@ class PurchaseGroupLegacyMigrationTests(TransactionTestCase):
         for app_label, model_name, pk, before in rows:
             with self.subTest(model=model_name, pk=pk):
                 model = registry.get_model(app_label, model_name)
-                if app_label == "procurement" and model_name == "purchaseorder" and registry is apps:
-                    # 0034 专门删除了已邮寄字段，仅在仍有该列的历史版本核对它。
-                    before = {key: value for key, value in before.items() if key != "is_mailed"}
+                if registry is apps:
+                    # 后续迁移专门删除的列（0034 的已邮寄字段、0041 退役的采购申请关联）只在仍有该列的历史版本核对。
+                    columns = {field.attname for field in model._meta.concrete_fields}
+                    before = {key: value for key, value in before.items() if key in columns}
                 after = model.objects.values(*before).get(pk=pk)
                 self.assertEqual(after, before)
 

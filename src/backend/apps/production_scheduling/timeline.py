@@ -11,7 +11,7 @@ from apps.inventory.models import FinishedGoodsReceipt, FinishedGoodsOutbound, M
 from apps.inventory.internal_receipt_models import InternalSemiFinishedReceipt
 from apps.material_issues.models import MaterialIssueAuditEvent
 from apps.material_issues.selectors import accessible_material_issues
-from apps.procurement.models import PurchaseOrder, PurchaseRequest, PurchaseReturn, SupplierPurchaseSheet
+from apps.procurement.models import PurchaseOrder, PurchaseReturn, SupplierPurchaseSheet
 from apps.production_tasks.selectors import accessible_production_tasks
 from apps.production_tasks.models import ProductionTaskStatus
 from apps.procurement.models import PurchaseOrderStatus
@@ -137,11 +137,9 @@ def production_timeline(request, schedule, *, include_audit_changes=True):
     if task_allowed("procurement.view_purchaseorder"):
         register("PURCHASE_ORDER", "采购订单", orders, "order_number",
                  lambda item: f"/purchase-orders/{item.pk}/details")
-    if task_allowed("procurement.view_purchaserequest"):
-        register("PURCHASE_REQUEST", "采购申请", PurchaseRequest.objects.filter(production_task_id=task_id), "request_number")
     if task_allowed("procurement.view_supplierpurchasesheet"):
         register("SUPPLIER_PURCHASE_SHEET", "供应商采购表", SupplierPurchaseSheet.objects.filter(
-            Q(purchase_order__in=orders) | Q(purchase_request__production_task_id=task_id)), "sheet_number",
+            purchase_order__in=orders), "sheet_number",
             lambda item: f"/supplier-purchase-sheets/{item.pk}")
     if task_allowed("procurement.view_purchasereturn"):
         register("PURCHASE_RETURN", "采购退货", PurchaseReturn.objects.filter(purchase_order__in=orders), "return_number")
@@ -155,13 +153,10 @@ def production_timeline(request, schedule, *, include_audit_changes=True):
         register("FINISHED_GOODS_OUTBOUND", "成品出库", FinishedGoodsOutbound.objects.filter(
             lines__receipt__production_task_product_id__in=product_ids).distinct(), "outbound_number",
             lambda item: f"/inventory/finished-goods/outbounds/{item.pk}")
-    originals, reworks, tubes, _ = _sources_for_tasks(request, [task_id], product_ids)
+    tubes = _sources_for_tasks(request, [task_id], product_ids)
     from .timeline_metal import metal_events
-    rows.extend(metal_events(request, task_id, product_ids, reworks))
-    register("OUTSOURCING_ORDER", "外发单", originals, "order_number", lambda item: f"/workshop/outsourcing/{item.pk}")
+    rows.extend(metal_events(request, task_id, product_ids))
     register("TUBE_OUTSOURCING_ORDER", "外发单", tubes, "order_number", lambda item: f"/workshop/outsourcing/tube/{item.pk}")
-    register("METAL_PROCESSING_EXTERNAL_ORDER", "金工补加工外发", reworks, "order_number",
-             lambda item: f"/workshop/outsourcing/rework/{item.pk}")
     if allowed("workshop_reporting.view_wagescheme"):
         schemes = accessible_wage_schemes(_read_request(request, "workshop_reporting.view_wagescheme"),
             permission="workshop_reporting.view_wagescheme").filter(product_line_id__in=product_ids)

@@ -1,17 +1,16 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import { AxiosError } from 'axios'
-import { fetchOutsourcingOrder } from '@/api/outsourcing'
 import { fetchOutsourcingPrintPdf } from '@/api/outsourcingPrint'
 import { fetchTubeOrder } from '@/api/tubeOutsourcing'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import OutsourcingPrintDocument from './OutsourcingPrintDocument.vue'
 import type { UnifiedOutsourcingOrder } from '@/types/unifiedOutsourcing'
 import type { OutsourcingPrintDocumentData, OutsourcingPrintKind } from '@/types/outsourcingPrint'
-import { buildRegularPrintDocument, buildSewingGroupPrintDocument, buildTubePrintDocument, isTubeSprayOrder } from '@/utils/outsourcingPrint'
+import { buildSewingGroupPrintDocument, buildTubePrintDocument, isTubeSprayOrder } from '@/utils/outsourcingPrint'
 
 const props = defineProps<{
-  record: Pick<UnifiedOutsourcingOrder, 'id' | 'record_type' | 'detail_access'>
+  record: Pick<UnifiedOutsourcingOrder, 'id' | 'record_type'>
   kind: OutsourcingPrintKind
   warehouse?: boolean
   previewOnly?: boolean
@@ -85,10 +84,6 @@ async function load(): Promise<void> {
           item.id === detail.id ? detail : fetchTubeOrder(item.id, props.warehouse)))
         if (active) printDocument.value = buildSewingGroupPrintDocument(detail, members, props.kind)
       } else printDocument.value = buildTubePrintDocument(detail, props.kind)
-    } else if (props.record.record_type === 'ORIGINAL' && props.record.detail_access === 'REGULAR' && props.kind === 'processing') {
-      const detail = props.warehouse ? await fetchOutsourcingOrder(props.record.id, true) : await fetchOutsourcingOrder(props.record.id)
-      if (!active) return
-      printDocument.value = buildRegularPrintDocument(detail.data)
     } else {
       error.value = '当前单据没有可用的打印明细。'
     }

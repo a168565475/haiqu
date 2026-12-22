@@ -4,10 +4,10 @@ from urllib.parse import urlencode
 
 from django.db.models import Exists, F, OuterRef, Q
 
-from apps.outsourcing.models import OutsourcingFactoryAllocation, TubePlanReceiptLine
+from apps.outsourcing.models import TubePlanReceiptLine
 from apps.outsourcing.part_flow_prices import PART_RECEIPT, delivered_price_data, receipt_price_data
 from apps.outsourcing.tube_models import TubeOutsourcingInput, TubeOutsourcingLine, TubeOutsourcingOrder
-from apps.procurement.models import PurchaseOrder, PurchaseRequestAllocation, SupplierPurchaseSheet
+from apps.procurement.models import PurchaseOrder
 from apps.workshop_reporting.models import WorkReport
 
 
@@ -46,19 +46,7 @@ def _cost_sources(task):
         # 旧采购单自身保存完整采购金额，不再叠加其供应商采购表。
         'purchases': PurchaseOrder.objects.filter(production_task=task, archived_at__isnull=True
                                                  ).exclude(status='RECEIPT_ONLY').select_related('currency').prefetch_related('lines'),
-        'sheets': SupplierPurchaseSheet.objects.filter(
-            purchase_request__production_task=task, purchase_request__archived_at__isnull=True,
-            archived_at__isnull=True, is_current=True, purchase_order__isnull=True),
-        'allocations': PurchaseRequestAllocation.objects.filter(
-            purchase_request_line__purchase_request__production_task=task,
-            purchase_request_line__purchase_request__archived_at__isnull=True,
-            supplier_purchase_sheet__isnull=True).exclude(status='CANCELLED').select_related(
-                'purchase_request_line__purchase_request'),
         'reports': WorkReport.objects.filter(product_line__production_task=task),
-        'outsourcing': OutsourcingFactoryAllocation.objects.filter(
-            processing_item__order_product__order__schedule__production_task=task
-        ).exclude(processing_item__order_product__order__status='CANCELLED').select_related(
-            'processing_item__order_product__order'),
         # 总单是计划，不计实际成本；新子单只计确认发出，旧单保留原记录成本口径。
         'tube': TubeOutsourcingLine.objects.filter(order__product_line__production_task=task, order__is_plan=False).filter(
             Q(order__plan__isnull=True) | Q(order__status__in=['PROCESSING', 'COMPLETED'], order__actions__kind='DISPATCH')
@@ -155,24 +143,6 @@ def _task_cost_summary(*, task):
         else:
             add(purchase, 'PURCHASE', order, order.order_number, '采购单', order.total_amount,
                 currency, href, order.created_at)
-    # 新版采购申请的采购表没有币种字段；现行编辑器和原版导出均明确金额单位为元。
-    for sheet in sources['sheets']:
-        lines = sheet.content_snapshot.get('lines', []) if sheet.total_amount is None else []
-        href = f'/supplier-purchase-sheets/{sheet.pk}'
-        if lines:
-            for index, line in enumerate(lines, 1):
-                amount = _saved_line_amount(line.get('amount'))
-                line_id = line.get('source_purchase_order_line_id') or line.get('source_purchase_request_line_id') or index
-                add(purchase, 'PURCHASE', sheet, sheet.sheet_number, f'供应商采购表第{index}行',
-                    amount, 'CNY', href, sheet.created_at,
-                    item_id=f'PURCHASE:SHEET:{sheet.pk}:LINE:{line_id}')
-        else:
-            add(purchase, 'PURCHASE', sheet, sheet.sheet_number, '供应商采购表', sheet.total_amount,
-                'CNY', href, sheet.created_at, item_id=f'PURCHASE:SHEET:{sheet.pk}')
-    for allocation in sources['allocations']:
-        request = allocation.purchase_request_line.purchase_request
-        add(purchase, 'PURCHASE', request, request.request_number, '已分配采购尚未保存采购表金额',
-            None, 'CNY', None, item_id=f'PURCHASE:ALLOCATION:{allocation.pk}')
     for report in sources['reports']:
         href = None
         if report.production_date:
@@ -180,12 +150,6 @@ def _task_cost_summary(*, task):
             href += '?' + urlencode({'schedule_product_id': str(report.schedule_product_id)})
         add(labor, 'REPORT', report, report.report_number, '车间报工', report.total_amount,
             'CNY', href, report.production_date)
-    for allocation in sources['outsourcing']:
-        order = allocation.processing_item.order_product.order
-        amount = allocation.allocated_quantity * allocation.unit_price
-        add(outsourcing, 'OUTSOURCING', order, order.order_number, '外发加工分配', amount,
-            'CNY', f'/workshop/outsourcing/{order.pk}', order.created_at,
-            item_id=f'OUTSOURCING:ALLOCATION:{allocation.pk}')
     for line in sources['tube']:
         order = line.order
         amount = line.quantity * line.unit_price if line.unit_price is not None else None

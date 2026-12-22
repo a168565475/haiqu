@@ -21,8 +21,8 @@ class CostSummaryTests(SimpleTestCase):
     def summary(self, *, products=None, **sources):
         task = SimpleNamespace(pk='task-1', currency=SimpleNamespace(code='CNY'),
                                freight_amount=Decimal('0'), other_fee_amount=Decimal('0'))
-        data = dict(products=products or [], purchases=[], sheets=[], allocations=[],
-                    reports=[], outsourcing=[], tube=[], deferred_sewing=[], receipt_only_deferred=[], expenses=[])
+        data = dict(products=products or [], purchases=[],
+                    reports=[], tube=[], deferred_sewing=[], receipt_only_deferred=[], expenses=[])
         data.update(sources)
         with patch('apps.production_tasks.cost_selectors._cost_sources', return_value=data):
             return task_cost_summary(task=task)
@@ -80,20 +80,11 @@ class CostSummaryTests(SimpleTestCase):
         self.assertFalse(summary['complete'])
         self.assertIsNone(summary['categories'][2]['items'][0]['amount_cny'])
 
-    def test_request_sheet_uses_existing_yuan_contract(self):
-        sheet = SimpleNamespace(pk='s1', sheet_number='CGDD1', total_amount=Decimal('8'),
-                                content_snapshot={}, created_at=None)
-        summary = self.summary(products=[self.product()], sheets=[sheet])
-        self.assertEqual(summary['recorded_cost'], '8.00')
-        self.assertEqual(summary['missing_count'], 0)
-        self.assertEqual(summary['categories'][0]['items'][0]['currency'], 'CNY')
-
     def test_each_cost_rounds_half_up_and_expenses_count(self):
         order = SimpleNamespace(pk='o1', order_number='WF1', created_at=None)
-        item = SimpleNamespace(pk='a1', processing_item=SimpleNamespace(order_product=SimpleNamespace(order=order)),
-                               allocated_quantity=Decimal('1'), unit_price=Decimal('1.005'))
+        item = SimpleNamespace(pk='a1', order=order, quantity=Decimal('1'), unit_price=Decimal('1.005'))
         expense = SimpleNamespace(pk='e1', description='运费', amount=Decimal('2'), occurred_on=None)
-        summary = self.summary(products=[self.product()], outsourcing=[item], expenses=[expense])
+        summary = self.summary(products=[self.product()], tube=[item], expenses=[expense])
         self.assertEqual(summary['recorded_cost'], '3.01')
         self.assertEqual(summary['cost_ratio'], '3.01')
 
@@ -108,17 +99,6 @@ class CostSummaryTests(SimpleTestCase):
         self.assertEqual(summary['missing_count'], 1)
         self.assertEqual(len(summary['categories'][0]['items']), 2)
 
-    def test_partial_sheet_lines_and_complete_total_never_double_count(self):
-        sheet = SimpleNamespace(pk='s1', sheet_number='CGDD1', total_amount=None, created_at=None,
-                                content_snapshot={'lines': [{'amount': '8.125'}, {'amount': ''}]})
-        summary = self.summary(products=[self.product()], sheets=[sheet])
-        self.assertEqual(summary['recorded_cost'], '8.13')
-        self.assertEqual(summary['missing_count'], 1)
-        sheet.total_amount = Decimal('20')
-        summary = self.summary(products=[self.product()], sheets=[sheet])
-        self.assertEqual(summary['recorded_cost'], '20.00')
-        self.assertEqual(summary['missing_count'], 0)
-
     def test_maximum_saved_product_and_exchange_rate_keep_decimal_precision(self):
         product = self.product('999999999999999999.9999', 'USD',
                                '99999999999999999.99999999', {'saved': True})
@@ -131,15 +111,6 @@ class CostSummaryTests(SimpleTestCase):
         summary = self.summary(products=[self.product()], reports=[report])
         self.assertEqual(summary['categories'][1]['items'][0]['href'],
                          '/workshop/work-reports/days/2026-10-26?schedule_product_id=sp1')
-
-    def test_invalid_historical_sheet_amounts_remain_explicit_gaps(self):
-        sheet = SimpleNamespace(pk='s1', sheet_number='CGDD1', total_amount=None, created_at=None,
-                                content_snapshot={'lines': [{'amount': value} for value in
-                                                           ['NaN', 'Infinity', 'broken', '-1', '1e100']]})
-        summary = self.summary(products=[self.product()], sheets=[sheet])
-        self.assertEqual(summary['recorded_cost'], '0.00')
-        self.assertEqual(summary['missing_count'], 5)
-        self.assertFalse(summary['complete'])
 
     def test_half_cent_order_uses_displayed_amount_for_difference_and_ratio(self):
         expense = SimpleNamespace(pk='e1', description='零星费用', amount=Decimal('0.01'), occurred_on=None)
@@ -186,26 +157,32 @@ class CostSummarySourceDatabaseTests(APITestCase):
     scheme_payload = reporting_fixtures.WorkshopReportingApiTests.scheme_payload
     create_approved_scheme = reporting_fixtures.WorkshopReportingApiTests.create_approved_scheme
 
-    def test_deferred_sewing_counts_one_gap_per_actual_batch_and_preserves_legacy_cost(self):
+    def test_deferred_sewing_counts_one_gap_per_actual_batch_and_preserves_priced_batch_cost(self):
         from apps.boms.models import BomLine, BomSection
         from apps.outsourcing.models import OutsourcingFactory
         from apps.outsourcing.tube_models import TubeOutsourcingOrder, TubeOutsourcingLine, TubeOutsourcingInput, TubeOutsourcingAction
+        from apps.workshop_config.models import Craft
 
         factory = OutsourcingFactory.objects.create(factory_number='COST-SEWING', name='车缝费用暂缓厂',
             created_by_employee=self.employee, updated_by_employee=self.employee)
         flags = {'part_flow': True, 'sewing_inputs': True, 'fees_deferred': True}
-        def make(number, *, plan=None, is_plan=False, flags=None):
+        def make(number, *, plan=None, is_plan=False, flags=None, craft=None, status='PENDING_DISPATCH'):
             return TubeOutsourcingOrder.objects.create(order_number=number, is_plan=is_plan, plan=plan,
                 schedule_product=self.schedule_product, product_line=self.product_line, bom=self.bom,
-                craft=self.craft, source_kind='CUTTING' if flags else 'METAL',
+                craft=craft or self.craft, source_kind='CUTTING' if flags else 'METAL', status=status,
                 planned_dispatch_date=timezone.localdate(), expected_return_date=timezone.localdate(),
                 client_request_id=uuid4(), request_payload_hash='a' * 64, source_revision_hash='b' * 64,
                 source_snapshot=flags or {}, created_by_employee=self.employee, updated_by_employee=self.employee)
 
-        legacy = make('WF-COST-LEGACY')
-        TubeOutsourcingLine.objects.create(order=legacy, bom_line=self.metal_bom_line,
+        # 已计价的实际发货批次（独立外发单已退役，费用来自总单下的已发出批次）。
+        spray = Craft.objects.create(craft_type='EXTERNAL', name='成本喷塑', outsourcing_code='POWDER_COATING')
+        priced = make('WF-COST-METAL-BATCH', plan=make('WF-COST-METAL-PLAN', is_plan=True, craft=spray),
+                      craft=spray, status='PROCESSING')
+        TubeOutsourcingLine.objects.create(order=priced, bom_line=self.metal_bom_line,
             component_identity=self.metal_bom_line.component_identity, factory=factory, quantity=2,
             unit_price=Decimal('1.25'))
+        TubeOutsourcingAction.objects.create(order=priced, kind='DISPATCH', client_request_id=uuid4(),
+            request_payload_hash='e' * 64, actual_dispatch_date=timezone.localdate(), actor_employee=self.employee)
         section = BomSection.objects.create(bom=self.bom, line_number=2, section_type='FABRIC', title='裁剪明细')
         part = BomLine.objects.create(section=section, line_number=1, component_kind='SEWN_PART',
             part_name='床面', unit='个', parts_per_product=1)
@@ -290,82 +267,30 @@ class CostSummarySourceDatabaseTests(APITestCase):
         self.assertEqual(summary['categories'][1]['amount'], '0.00')
         self.assertEqual(summary['categories'][1]['count'], 0)
 
-    def test_ordinary_and_tube_outsourcing_include_saved_and_exclude_cancelled(self):
-        from apps.outsourcing.models import (OutsourcingFactory, OutsourcingOrder, OutsourcingOrderProduct,
-                                              OutsourcingProcessingItem, OutsourcingFactoryAllocation)
-        from apps.outsourcing.tube_models import TubeOutsourcingOrder, TubeOutsourcingLine
+    def test_tube_outsourcing_includes_dispatched_batch_and_excludes_cancelled(self):
+        from apps.outsourcing.models import OutsourcingFactory
+        from apps.outsourcing.tube_models import TubeOutsourcingAction, TubeOutsourcingOrder, TubeOutsourcingLine
         factory = OutsourcingFactory.objects.create(
             factory_number='COST-FACTORY', name='成本加工厂', created_by_employee=self.employee,
             updated_by_employee=self.employee)
-        ordinary = OutsourcingOrder.objects.create(
-            order_number='WF-COST-1', schedule=self.schedule, craft=self.craft,
-            delivery_date=timezone.localdate(), source_revision_hash='a' * 64,
-            client_request_id=uuid4(), request_payload_hash='b' * 64,
-            created_by_employee=self.employee, updated_by_employee=self.employee)
-        product = OutsourcingOrderProduct.objects.create(
-            order=ordinary, schedule_product=self.schedule_product, bom=self.bom, line_number=1,
-            order_quantity_snapshot=100, planned_quantity_snapshot=100, bom_version_snapshot=1)
-        processing = OutsourcingProcessingItem.objects.create(
-            order_product=product, bom_line=self.metal_bom_line, component_key='cost', line_number=1,
-            quantity=Decimal('3'), unit=self.unit)
-        OutsourcingFactoryAllocation.objects.create(
-            processing_item=processing, factory=factory, allocated_quantity=Decimal('3'), unit_price=Decimal('2.5'))
-        tube = TubeOutsourcingOrder.objects.create(
-            order_number='WF-COST-2', schedule_product=self.schedule_product, product_line=self.product_line,
-            bom=self.bom, craft=self.craft, source_kind='METAL', planned_dispatch_date=timezone.localdate(),
-            expected_return_date=timezone.localdate(), client_request_id=uuid4(), request_payload_hash='c' * 64,
-            source_revision_hash='d' * 64, created_by_employee=self.employee, updated_by_employee=self.employee)
+
+        def make(number, **values):
+            return TubeOutsourcingOrder.objects.create(
+                order_number=number, schedule_product=self.schedule_product, product_line=self.product_line,
+                bom=self.bom, craft=self.craft, source_kind='METAL', planned_dispatch_date=timezone.localdate(),
+                expected_return_date=timezone.localdate(), client_request_id=uuid4(), request_payload_hash='c' * 64,
+                source_revision_hash='d' * 64, created_by_employee=self.employee, updated_by_employee=self.employee,
+                **values)
+
+        tube = make('WF-COST-2', plan=make('WF-COST-2-PLAN', is_plan=True), status='PROCESSING')
         TubeOutsourcingLine.objects.create(
             order=tube, bom_line=self.metal_bom_line, component_identity=uuid4(), factory=factory,
             quantity=4, unit_price=Decimal('1.25'))
+        TubeOutsourcingAction.objects.create(order=tube, kind='DISPATCH', client_request_id=uuid4(),
+            request_payload_hash='a' * 64, actual_dispatch_date=timezone.localdate(), actor_employee=self.employee)
         summary = task_cost_summary(task=self.task)
-        self.assertEqual(summary['categories'][2]['amount'], '12.50')
-        self.assertEqual({item['source_type'] for item in summary['categories'][2]['items']},
-                         {'OUTSOURCING', 'TUBE_OUTSOURCING'})
-        ordinary.status = 'CANCELLED'
-        ordinary.save(update_fields=['status'])
-        self.assertEqual(task_cost_summary(task=self.task)['categories'][2]['amount'], '5.00')
+        self.assertEqual(summary['categories'][2]['amount'], '5.00')
+        self.assertEqual({item['source_type'] for item in summary['categories'][2]['items']}, {'TUBE_OUTSOURCING'})
         tube.status = 'CANCELLED'
         tube.save(update_fields=['status'])
         self.assertEqual(task_cost_summary(task=self.task)['categories'][2]['count'], 0)
-
-    def test_new_request_sheet_task_scope_current_version_and_archive(self):
-        from apps.boms.models import Bom
-        from apps.procurement.models import PurchaseRequest
-        from copy import copy
-        other_task = copy(self.task)
-        other_task.pk = None
-        other_task.task_number = 'HT-COST-OTHER'
-        other_task.contract_number = 'COST-OTHER'
-        other_task.save(force_insert=True)
-        other_product = copy(self.product_line)
-        other_product.pk = None
-        other_product.production_task = other_task
-        other_product.save(force_insert=True)
-        other_bom = copy(self.bom)
-        other_bom.pk = None
-        other_bom.bom_number = 'BOM-COST-OTHER'
-        other_bom.production_task = other_task
-        other_bom.product_line = other_product
-        other_bom.save(force_insert=True)
-        request = PurchaseRequest.objects.create(request_number='PR-COST-1', production_task=self.task, bom=self.bom)
-        other_request = PurchaseRequest.objects.create(request_number='PR-COST-2', production_task=other_task, bom=other_bom)
-        supplier = Supplier.objects.create(supplier_number='GYS99996', supplier_name='成本供应商',
-                                           supplier_type='MATERIAL', supplier_categories=['FABRIC'])
-        template = PurchaseContractTemplate.objects.create(template_code='COST_SOURCE', template_name='成本模板')
-        version = PurchaseContractTemplateVersion.objects.create(template=template, version_number=1)
-        common = dict(supplier=supplier, template_version=version)
-        current = SupplierPurchaseSheet.objects.create(
-            purchase_request=request, sheet_number='CGDD261026101', total_amount=Decimal('18.50'), **common)
-        SupplierPurchaseSheet.objects.create(
-            purchase_request=request, sheet_number='CGDD261026102', is_current=False,
-            total_amount=Decimal('99'), **common)
-        SupplierPurchaseSheet.objects.create(
-            purchase_request=other_request, sheet_number='CGDD261026103', total_amount=Decimal('70'), **common)
-        summary = task_cost_summary(task=self.task)
-        self.assertEqual(summary['categories'][0]['amount'], '18.50')
-        self.assertEqual(summary['categories'][0]['count'], 1)
-        self.assertEqual(summary['categories'][0]['items'][0]['source_id'], str(current.pk))
-        current.archived_at = timezone.now()
-        current.save(update_fields=['archived_at'])
-        self.assertEqual(task_cost_summary(task=self.task)['categories'][0]['amount'], '0.00')

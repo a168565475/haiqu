@@ -8,13 +8,12 @@ from django.db.models.functions import Cast, Coalesce, NullIf, TruncDate
 
 from apps.access_control.module_policy import has_permission
 from apps.material_issues.selectors import accessible_material_issues
-from apps.outsourcing.models import OutsourcingDispatch, OutsourcingOrder, OutsourcingRawReturn, TubeOutsourcingAction, TubeOutsourcingOrder
+from apps.outsourcing.models import TubeOutsourcingAction, TubeOutsourcingOrder
 from apps.outsourcing.plan_models import SewingGroupRecord
 from apps.outsourcing.sewing_group_materials import GROUP_MATERIAL_SOURCE
 from apps.outsourcing.plan_correction_stock import DISPATCH_SOURCE, MATERIAL_SOURCE
-from apps.outsourcing.selectors import accessible_outsourcing_orders
 from apps.outsourcing.tube_selectors import VIEW_PERMISSION, saved_orders_for_permission
-from apps.outsourcing.warehouse_access import warehouse_regular_orders, warehouse_tube_orders
+from apps.outsourcing.warehouse_access import warehouse_tube_orders
 from apps.procurement.models import PurchaseReturnLine
 from apps.samples.models import SampleMaterialIssue
 from apps.samples.selectors import accessible_sample_requests
@@ -35,8 +34,7 @@ MOVEMENT_LABELS = {
     "MATERIAL_INBOUND": "采购入库", "MANUAL_INBOUND": "普通收料",
     "TRANSFER_IN": "普通收进", "TRANSFER_OUT": "普通发出",
     "MATERIAL_ISSUE": "车间实发", "MATERIAL_RETURN": "登记退料", "SAMPLE_MATERIAL_ISSUE": "样品领料",
-    "OUTSOURCING_DISPATCH": "委外发料", "TUBE_OUTSOURCING_DISPATCH": "委外发料",
-    "TUBE_OUTSOURCING_MATERIAL_DISPATCH": "委外发料", "OUTSOURCING_RAW_RETURN": "委外退回原料",
+    "TUBE_OUTSOURCING_DISPATCH": "委外发料", "TUBE_OUTSOURCING_MATERIAL_DISPATCH": "委外发料",
     "PURCHASE_RETURN": "采购退货扣库", GROUP_MATERIAL_SOURCE: "车缝辅料发出",
 }
 
@@ -59,27 +57,14 @@ def _purchase_lines(request, allowed):
 
 
 def _outsourcing_sources(request, direction):
-    orders = warehouse_regular_orders(request)
+    if direction == "IN":
+        return {}
     tubes = warehouse_tube_orders(request)
     if has_permission(request, VIEW_PERMISSION):
-        orders = OutsourcingOrder.objects.filter(
-            Q(pk__in=orders.order_by().values("pk"))
-            | Q(pk__in=accessible_outsourcing_orders(request, VIEW_PERMISSION).order_by().values("pk")),
-        )
         tubes = TubeOutsourcingOrder.objects.filter(
             Q(pk__in=tubes.order_by().values("pk"))
             | Q(pk__in=saved_orders_for_permission(request).order_by().values("pk")),
         )
-    if direction == "IN":
-        returns = OutsourcingRawReturn.objects.filter(order_id__in=orders.order_by().values("pk")).annotate(
-            actual_day=TruncDate("confirmed_at"),
-        )
-        return {"OUTSOURCING_RAW_RETURN": Source(returns, {
-            "business_date": "actual_day", "voucher_number": "order__order_number", "origin_id": "order_id",
-            "counterparty": "factory__name", "note": "reason",
-        })}
-
-    dispatches = OutsourcingDispatch.objects.filter(order_id__in=orders.order_by().values("pk"))
     readable = tubes.exclude(status="CANCELLED").order_by().values("pk")
     batches = TubeOutsourcingOrder.objects.filter(
         Q(pk__in=readable) | Q(plan_id__in=readable), is_plan=False, status__in=("PROCESSING", "COMPLETED"),
@@ -101,10 +86,6 @@ def _outsourcing_sources(request, direction):
         visible_factory=KeyTextTransform("factory_id", OuterRef("snapshot")),
     )
     return {
-        "OUTSOURCING_DISPATCH": Source(dispatches, {
-            "business_date": "dispatch_date", "voucher_number": Coalesce(NullIf("dispatch_number", Value("")), "order__order_number"),
-            "origin_id": "order_id", "note": "remark",
-        }),
         "TUBE_OUTSOURCING_DISPATCH": tube,
         "TUBE_OUTSOURCING_MATERIAL_DISPATCH": tube,
         GROUP_MATERIAL_SOURCE: Source(records, {

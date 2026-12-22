@@ -84,10 +84,7 @@ def templates(workshops, coating_craft_ids=()):
         'access_control.generate_purchasesheets', 'procurement.view_supplier', 'procurement.add_supplier',
         'procurement.change_supplier', 'procurement.view_supplierpurchasesheet', 'procurement.change_supplierpurchasesheet',
         'procurement.add_supplierpurchasesheet', 'procurement.publish_supplierpurchasesheet',
-        'procurement.view_purchasecontracttemplate', 'procurement.view_purchaserequest',
-        'procurement.add_purchaserequest', 'procurement.change_purchaserequest',
-        'access_control.submit_purchaserequest', 'access_control.allocate_purchaserequest',
-        'access_control.cancel_purchaserequestallocation', 'access_control.generate_supplierorder',
+        'procurement.view_purchasecontracttemplate',
         'access_control.confirm_purchasereturn', 'access_control.complete_purchasereturn',
         'samples.view_sample_procurement')
     result['QUALITY'] = module_rows('inventory.quality_confirm_material', 'inventory.view_material_receipt',
@@ -102,9 +99,7 @@ def templates(workshops, coating_craft_ids=()):
         'samples.view_samplerequest', 'samples.review_sample_materials', 'samples.view_sampleinventoryline',
         'samples.view_sampleinventoryoutboundline', 'samples.view_sampleinventoryloanline',
         'samples.add_sampleinventoryreceipt', 'samples.add_sampleinventoryoutbound', 'samples.add_sampleinventoryloan',
-        'outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder',
-        'material_issues.create_metalprocessingoriginalhandoff',
-        'material_issues.confirm_metalprocessingexternalhandoff', 'material_issues.confirm_metalprocessingexternalreturn')
+        'outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder')
     for role, workshop in DIRECTORS.items():
         ids = [str(workshops[workshop])]
         result[role] = scoped_rows((
@@ -128,14 +123,11 @@ def templates(workshops, coating_craft_ids=()):
         'boms.view_bom', 'procurement.view_purchaseorder', 'workshop_reporting.view_workreport')
     result['MERCHANDISER'] = [{'permission': code, 'scope': 'FOLLOWED'} for code in FOLLOWED_TASK_PERMISSIONS]
     result['OUTSOURCING'] = module_rows('outsourcing.view_outsourcingorder', 'outsourcing.add_outsourcingorder',
-        'outsourcing.cancel_outsourcingorder', 'outsourcing.reconcile_outsourcingorder',
-        'outsourcing.complete_outsourcingorder', 'outsourcing.view_outsourcingfactory',
+        'outsourcing.cancel_outsourcingorder', 'outsourcing.view_outsourcingfactory',
         'outsourcing.add_outsourcingfactory', 'outsourcing.change_outsourcingfactory', 'outsourcing.disable_outsourcingfactory')
     result['COATING_MATERIALS'] = scoped_rows((
         'outsourcing.view_outsourcingorder', 'outsourcing.confirm_dispatch_outsourcingorder',
         'outsourcing.confirm_return_outsourcingorder', 'material_issues.view_metalprocessingsource',
-        'material_issues.create_metalprocessingoriginalhandoff', 'material_issues.confirm_metalprocessingexternalhandoff',
-        'material_issues.confirm_metalprocessingexternalreturn', 'material_issues.register_metalprocessingunsprayedreturn',
     ), 'CRAFT', coating_craft_ids)
     # 厂长取确认的工厂动作并集；采购和财务仅加入读取，不能复用全目录。
     factory_codes = {row['permission'] for role in ('WAREHOUSE_KEEPER', *DIRECTORS) for row in result[role]}

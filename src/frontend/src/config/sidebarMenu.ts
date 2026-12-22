@@ -121,7 +121,7 @@ export const sidebarMenuItems: MenuItem[] = [
         { key: 'workshop-configuration', label: '生产配置', to: { name: 'workshop-configuration' }, anyPermissions: ['workshop_config.view_workshop', 'workshop_config.view_workshopemployee', 'workshop_config.view_operation'] },
       ]),
       ...menuSection('委外跟进', [
-        { key: 'workshop-outsourcing', label: '委外加工', to: { name: 'workshop-outsourcing' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'material_issues.view_metalprocessingsource', 'outsourcing.manage_cutpieceprinting'] },
+        { key: 'workshop-outsourcing', label: '委外加工', to: { name: 'workshop-outsourcing' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'outsourcing.manage_cutpieceprinting'] },
         { key: 'workshop-powder-coating', label: '喷塑收发', to: { name: 'workshop-powder-coating' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'material_issues.view_metalprocessingsource'] },
         { key: 'workshop-outsourcing-movements', label: '外协收发', to: { name: 'workshop-outsourcing-movements' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'outsourcing.manage_cutpieceprinting', 'outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder'] },
         { key: 'workshop-sewing-tracking', label: '布面跟踪单', to: { name: 'workshop-sewing-tracking' }, anyPermissions: ['outsourcing.view_outsourcingorder', 'outsourcing.manage_cutpieceprinting'] },
@@ -162,7 +162,7 @@ export const sidebarMenuItems: MenuItem[] = [
         { key: 'material-issues', label: '车间领料', to: { name: 'material-issues' }, permission: 'material_issues.view_materialissue' },
         { key: 'material-returns', label: '登记退料', to: { name: 'material-returns' }, permission: 'material_issues.review_materialissue' },
         { key: 'semi-receipt-records', label: '车间入库', to: { name: 'semi-receipt-records' }, permission: 'inventory.view_internalsemifinishedreceipt' },
-        { key: 'warehouse-outsourcing', label: '委外管理', to: { name: 'warehouse-outsourcing' }, anyPermissions: ['outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder', 'outsourcing.return_raw_outsourcingorder', 'material_issues.create_metalprocessingoriginalhandoff', 'material_issues.confirm_metalprocessingexternalhandoff', 'material_issues.confirm_metalprocessingexternalreturn'] },
+        { key: 'warehouse-outsourcing', label: '委外管理', to: { name: 'warehouse-outsourcing' }, anyPermissions: ['outsourcing.confirm_dispatch_outsourcingorder', 'outsourcing.confirm_return_outsourcingorder'] },
       ]),
     ],
   },

@@ -10,6 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from apps.access_control.tests.test_resource_scopes import grant_workshop_role
 from apps.organizations.models import Employee
 from apps.inventory.models import FinishedGoodsReceipt, Warehouse, WarehouseLocation, WarehouseZone
 from apps.inventory.assembly_receipt_models import AssemblyReceiptSource
@@ -18,7 +19,6 @@ from apps.reference_data.models import Currency, ProductionUnit
 from apps.workshop_config.models import Craft, Operation, Workshop
 from apps.workshop_reporting.models import (
     WageScheme, WageSchemeLine, WageTaskGroupColumn, WageTaskLineColumn, WorkItem, WorkReport, WorkReportLine,
-    WorkshopReportingScope,
 )
 
 from ..models import DeliveryMethod, OrderSource, ProductionTask, ProductionTaskProduct, ProductionTaskStatus
@@ -349,6 +349,7 @@ class ProductionDashboardApiTests(DashboardFixture, APITestCase):
             )
         return workshop
 
+    @override_settings(ACCESS_RESOURCE_SCOPES_ENABLED=True)
     def test_workshop_reports_keep_daily_and_cumulative_separate_and_obey_workshop_scope(self):
         self.grant("production_scheduling.view_productionschedule", "workshop_reporting.view_workreport")
         workshop = self.reporting_data()
@@ -356,7 +357,7 @@ class ProductionDashboardApiTests(DashboardFixture, APITestCase):
         self.assertEqual(sections["reports"]["data"]["report_count"], 0)
         self.assertEqual(sections["tasks"]["data"]["items"][0]["stages"]["metal"]["state"], "FORBIDDEN")
         self.assertEqual(sections["workshop"]["data"]["items"][0]["progress"]["state"], "FORBIDDEN")
-        WorkshopReportingScope.objects.create(employee=self.employee, workshop=workshop, created_by_employee=self.employee)
+        grant_workshop_role(self.employee, ["workshop_reporting.view_workreport"], [workshop])
         sections = self.payload()["sections"]
         self.assertEqual(sections["reports"]["data"]["report_count"], 1)
         self.assertEqual(sections["tasks"]["data"]["items"][0]["stages"]["metal"]["percent"], 25)
@@ -368,10 +369,11 @@ class ProductionDashboardApiTests(DashboardFixture, APITestCase):
         self.assertEqual(sections["tasks"]["data"]["items"][0]["stages"]["metal"]["percent"], 25)
         self.assertEqual(sections["receipts"]["state"], "FORBIDDEN")
 
+    @override_settings(ACCESS_RESOURCE_SCOPES_ENABLED=True)
     def test_grouped_progress_uses_all_members_once_and_refuses_a_partial_group(self):
         self.grant("production_scheduling.view_productionschedule", "workshop_reporting.view_workreport")
         workshop = self.reporting_data()
-        WorkshopReportingScope.objects.create(employee=self.employee, workshop=workshop, created_by_employee=self.employee)
+        grant_workshop_role(self.employee, ["workshop_reporting.view_workreport"], [workshop])
         leader = WageScheme.objects.get(scheme_number="DASH-SCHEME")
         first = leader.lines.get()
         craft = leader.scope_craft
@@ -422,10 +424,11 @@ class ProductionDashboardApiTests(DashboardFixture, APITestCase):
         link.save(update_fields=["removed_at", "removed_by_employee", "updated_at"])
         self.assertIsNone(stage()["percent"])
 
+    @override_settings(ACCESS_RESOURCE_SCOPES_ENABLED=True)
     def test_distinct_operations_do_not_become_one_quantity_even_when_unit_matches(self):
         self.grant("production_scheduling.view_productionschedule", "workshop_reporting.view_workreport")
         workshop = self.reporting_data()
-        WorkshopReportingScope.objects.create(employee=self.employee, workshop=workshop, created_by_employee=self.employee)
+        grant_workshop_role(self.employee, ["workshop_reporting.view_workreport"], [workshop])
         first = WageSchemeLine.objects.get(scheme__scheme_number="DASH-SCHEME")
         operation = Operation.objects.create(operation_number="DASH-OP2", craft=first.work_item.craft, name="弯管", reporting_unit=self.unit)
         work_item = WorkItem.objects.create(

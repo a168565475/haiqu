@@ -6,7 +6,7 @@ from .notification_services import register_business_event
 
 WORKSHOP_EVENTS = {
     "MATERIAL_ISSUE_SUBMITTED", "WAGE_SCHEME_SUBMITTED", "WAGE_SCHEME_DECIDED",
-    "WORK_REPORT_SAVED", "OUTSOURCING_ORDER_CREATED", "TUBE_OUTSOURCING_ORDER_CREATED",
+    "WORK_REPORT_SAVED", "TUBE_OUTSOURCING_ORDER_CREATED",
 }
 
 
@@ -20,9 +20,6 @@ def workshop_object(event_code, object_id):
     if event_code == "WORK_REPORT_SAVED":
         from apps.workshop_reporting.models import WorkReport
         return WorkReport.objects.filter(pk=object_id).first()
-    if event_code == "OUTSOURCING_ORDER_CREATED":
-        from apps.outsourcing.models import OutsourcingOrder
-        return OutsourcingOrder.objects.filter(pk=object_id).first()
     if event_code == "TUBE_OUTSOURCING_ORDER_CREATED":
         from apps.outsourcing.models import TubeOutsourcingOrder
         return TubeOutsourcingOrder.objects.filter(pk=object_id).first()
@@ -45,15 +42,12 @@ def current_workshop_object(event_code, object_id, object_version=None):
         "MATERIAL_ISSUE_SUBMITTED": {"PENDING_REVIEW"},
         "WAGE_SCHEME_SUBMITTED": {"PENDING_APPROVAL"},
         "WAGE_SCHEME_DECIDED": {"APPROVED", "RETURNED"},
-        "OUTSOURCING_ORDER_CREATED": {"PENDING_DISPATCH"},
         "TUBE_OUTSOURCING_ORDER_CREATED": {"PENDING_DISPATCH"},
     }
     if event_code in expected and obj.status not in expected[event_code]:
         return None
     if event_code == "MATERIAL_ISSUE_SUBMITTED":
         task = obj.production_task
-    elif event_code == "OUTSOURCING_ORDER_CREATED":
-        task = obj.schedule.production_task
     else:
         task = obj.product_line.production_task
     return obj if task is not None and task.archived_at is None else None
@@ -94,16 +88,13 @@ def report_saved(report, actor):
         product_name=report.product_name_snapshot, status="已保存")
 
 
-def outsourcing_created(order, actor, *, tube=False):
-    code = "TUBE_OUTSOURCING_ORDER_CREATED" if tube else "OUTSOURCING_ORDER_CREATED"
-    facts = {"status": "待外发" if tube else order.get_status_display()}
-    if tube:
-        from apps.outsourcing.source_access import DIRECT_WORKSHOPS
-        from apps.workshop_config.models import Workshop
-        name = DIRECT_WORKSHOPS.get(order.source_kind)
-        workshop = Workshop.objects.filter(name=name, status="ACTIVE").first() if name else None
-        facts.update(source_kind=order.source_kind, source_name=order.get_source_kind_display(),
-                     product_name=order.product_line.product_name_snapshot)
-        if workshop:
-            facts.update(workshop_id=str(workshop.pk), workshop_name=workshop.name)
-    return _register(code, order, actor, order.public_order_number if tube else order.order_number, order.version, **facts)
+def outsourcing_created(order, actor):
+    from apps.outsourcing.source_access import DIRECT_WORKSHOPS
+    from apps.workshop_config.models import Workshop
+    facts = {"status": "待外发", "source_kind": order.source_kind, "source_name": order.get_source_kind_display(),
+             "product_name": order.product_line.product_name_snapshot}
+    name = DIRECT_WORKSHOPS.get(order.source_kind)
+    workshop = Workshop.objects.filter(name=name, status="ACTIVE").first() if name else None
+    if workshop:
+        facts.update(workshop_id=str(workshop.pk), workshop_name=workshop.name)
+    return _register("TUBE_OUTSOURCING_ORDER_CREATED", order, actor, order.public_order_number, order.version, **facts)

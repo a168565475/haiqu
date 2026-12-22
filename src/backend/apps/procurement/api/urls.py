@@ -7,7 +7,6 @@ from .views import (
     SupplierPurchaseSheetViewSet,
     SupplierViewSet,
 )
-from .purchase_request_views import PurchaseRequestViewSet
 from .return_views import PurchaseReturnViewSet
 from .group_views import PurchaseGroupViewSet
 from .packaging_views import PackagingPurchaseGroupViewSet
@@ -24,7 +23,6 @@ router.register("packaging-purchase-groups", PackagingPurchaseGroupViewSet, base
 router.register("purchase-tracking", PurchaseTrackingViewSet, basename="purchase-tracking")
 router.register("purchase-plans", PurchasePlanViewSet, basename="purchase-plan")
 router.register("purchase-returns", PurchaseReturnViewSet, basename="purchase-return")
-router.register("purchase-requests", PurchaseRequestViewSet, basename="purchase-request")
 router.register(
     "purchase-contract-templates",
     PurchaseContractTemplateViewSet,

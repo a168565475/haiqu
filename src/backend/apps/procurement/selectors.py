@@ -1,11 +1,11 @@
 from decimal import Decimal, ROUND_HALF_UP
 
-from django.db.models import Case, DecimalField, Exists, F, OuterRef, Prefetch, Q, Sum, When
+from django.db.models import Case, DecimalField, Exists, F, OuterRef, Prefetch, Q, When
 
 from apps.boms.models import Bom
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
 
-from .models import PurchaseAllocationStatus, PurchaseGroup, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, Supplier
+from .models import PurchaseGroup, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, Supplier
 
 
 def purchase_line_products(line):
@@ -41,13 +41,6 @@ def search_suppliers(queryset, search_text):
         | Q(supplier_name__icontains=search_text)
         | Q(phone__icontains=search_text)
     )
-
-
-def purchase_request_lines_with_allocated_quantity(queryset):
-    return queryset.annotate(_allocated_quantity_total=Sum(
-        "allocations__quantity",
-        filter=Q(allocations__status__in=[PurchaseAllocationStatus.DRAFT, PurchaseAllocationStatus.ORDERED]),
-    ))
 
 
 def active_purchase_orders():

@@ -12,7 +12,6 @@ from apps.inventory.models import PublicStockBalance
 from apps.inventory.public_stock_cutover import stock_write_transaction
 from apps.inventory.public_stock_services import _lock_source, debit_public_stock
 from apps.inventory.tube_outsourcing_limits import prepare_tube_source
-from apps.inventory.tube_processing_services import assert_tube_reports_cover_usage
 from apps.material_issues.models import OrderMaterialRequirement
 
 from .material_flow import lock_request
@@ -212,11 +211,6 @@ def _apply_locked_action(order, kind, data, request, permission, payload_hash, *
                     component_identity=line.component_identity)
                 requirement.outsourcing_issued_quantity += line.quantity
                 requirement.save(update_fields=['outsourcing_issued_quantity', 'updated_at'])
-        if order.source_kind == 'METAL' and not order.plan_id:
-            assert_tube_reports_cover_usage(order.product_line_id)
-        elif order.source_kind == 'SEWING' and not order.plan_id:
-            from apps.inventory.sewing_processing_services import assert_sewing_reports_cover_usage
-            assert_sewing_reports_cover_usage(order.product_line_id)
         material_movements = dispatch_materials(order, materials, prepared_materials, request)
     record = TubeOutsourcingAction.objects.create(order=order, kind=kind,
         client_request_id=data['client_request_id'], request_payload_hash=payload_hash,

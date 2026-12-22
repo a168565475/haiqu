@@ -255,14 +255,14 @@ export interface TubeOrderDetail extends TubeOrderResult {
   lines: TubeDetailLine[]
   action?: TubeOrderAction
 }
-export interface TubeDispatchInput { client_request_id: string; actual_dispatch_date: string }
 export interface TubePlanQuantityInput { lines: Array<{ order_line_id: string; quantity: string; unit_price?: string }> }
 export interface TubeCancelInput { client_request_id: string; remark: string }
+// 本地待核对请求只登记委外总单取消；独立外发单的整单发出已退役。
 export interface TubePendingAction {
   order_id: string
-  kind: 'DISPATCH' | 'CANCEL'
+  kind: 'CANCEL'
   etag: string
-  payload: TubeDispatchInput | TubeCancelInput
+  payload: TubeCancelInput
 }
 
 export interface TubePlanSummary {

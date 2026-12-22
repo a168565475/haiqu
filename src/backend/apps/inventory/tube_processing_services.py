@@ -14,8 +14,7 @@ from rest_framework.exceptions import ValidationError
 from apps.boms.models import Bom, BomLine
 from apps.core.api.concurrency import PreconditionFailed
 from apps.material_issues.models import (MaterialIssue, MaterialIssueLine, MaterialIssueAuditEvent,
-                                        MaterialIssuePublicStockAllocation, MetalProcessingSource,
-                                        OriginalHandoffPublicTransition)
+                                        MaterialIssuePublicStockAllocation, MetalProcessingSource)
 from apps.material_issues.processing_selectors import digest, frozen_source
 from apps.material_issues.return_limits import with_returned_quantity
 from apps.products.material_identity import resolve_bom_line_raw_material
@@ -102,14 +101,6 @@ def _usage(product_line_id, *, exclude_tube_order_id=None, exclude_receipt_id=No
         key = str(row['issue_line__requirement__component_identity'])
         usage[key]['dispatched'] += row['dispatched']
         usage[key]['reserved'] += row['reserved']
-    # 仅明确已有接续凭证的历史实交免于要求新报工；仍占需求及投入，不恢复额度。
-    for row in OriginalHandoffPublicTransition.objects.filter(
-        original_handoff__source__issue_line__issue__product_line_id=product_line_id,
-    ).values('original_handoff__source__issue_line__requirement__component_identity').annotate(
-        quantity=Sum('original_handoff__handoff_pieces'),
-    ):
-        key = str(row['original_handoff__source__issue_line__requirement__component_identity'])
-        usage[key]['legacy_dispatched'] += row['quantity']
     return usage
 
 

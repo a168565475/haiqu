@@ -162,7 +162,6 @@ def training_people(data, members):
     data.parents("employee", "auth_user", "user_id")
     data.children("employee_role_assignment", "employee_id", "employee", "effective_to IS NULL")
     data.children("employee_organization_assignment", "employee_id", "employee", "effective_to IS NULL")
-    data.children("workshop_reporting_scope", "employee_id", "employee", "is_active")
     data.parents("employee_role_assignment", "role_profile", "role_profile_id")
     data.add("role_profile", "archived_at IS NULL AND (role_code=ANY(%s) OR display_name=ANY(%s))",
              [["FACTORY_MANAGER", "WAREHOUSE_KEEPER"], [name for name, _ in WORKERS.values()]])

@@ -189,7 +189,6 @@ class DeliveryBatchReadSerializer(serializers.ModelSerializer):
     lines = DeliveryBatchLineReadSerializer(many=True, read_only=True)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     production_summary = serializers.SerializerMethodField()
-    procurement_summary = serializers.SerializerMethodField()
 
     class Meta:
         model = SalesOrderDeliveryBatch
@@ -205,7 +204,6 @@ class DeliveryBatchReadSerializer(serializers.ModelSerializer):
             "notes",
             "lines",
             "production_summary",
-            "procurement_summary",
         ]
 
     def get_production_summary(self, batch):
@@ -248,30 +246,6 @@ class DeliveryBatchReadSerializer(serializers.ModelSerializer):
             ],
         }
 
-    def get_procurement_summary(self, batch):
-        relation = getattr(batch, "purchase_requests", None)
-        if relation is None:
-            return {"bom_confirmed": False, "request_progress": "未生成", "key_material_eta": None, "risk": ""}
-        requests = list(relation.all())
-        if not requests:
-            return {"bom_confirmed": False, "request_progress": "未生成", "key_material_eta": None, "risk": ""}
-        line_count = sum(request.lines.count() for request in requests)
-        allocated_count = sum(
-            1 for request in requests for line in request.lines.all() if Decimal(getattr(line, "remaining_quantity", 0)) <= 0
-        )
-        etas = [
-            allocation.expected_arrival_date
-            for request in requests
-            for line in request.lines.all()
-            for allocation in getattr(line, "allocations", []).all()
-            if allocation.expected_arrival_date
-        ]
-        return {
-            "bom_confirmed": all(getattr(request.bom, "status", "") == "VERIFIED" for request in requests),
-            "request_progress": f"{allocated_count}/{line_count} 行已分配" if line_count else "无明细",
-            "key_material_eta": max(etas) if etas else None,
-            "risk": "存在未分配物料" if allocated_count < line_count else "",
-        }
 
 
 class SalesOrderEvidenceSerializer(serializers.ModelSerializer):

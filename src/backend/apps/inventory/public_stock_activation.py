@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import connection, transaction
-from django.db.models import F, Q, Sum
+from django.db.models import F, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -21,11 +21,8 @@ from apps.audit.models import AuditLog
 from apps.boms.models import Bom, BomLine
 from apps.boms.material_flow_calculations import cutting_quantity_plan, pipe_plan_for_line
 from apps.material_issues.models import (MaterialIssue, MaterialIssueLine, MetalProcessingSource,
-    MetalProcessingOriginalHandoff, MetalProcessingExternalOrder, OrderMaterialRequirement,
-    OrderSemiFinishedRequirement)
+    OrderMaterialRequirement, OrderSemiFinishedRequirement)
 from apps.organizations.models import Employee
-from apps.outsourcing.models import (OutsourcingOrder, OutsourcingDispatch, OutsourcingDispatchLine,
-    OutsourcingRawReturnLine, OutsourcingProcessingItem)
 from apps.production_scheduling.models import ProductionScheduleProduct
 from apps.reference_data.models import ProductionUnit
 from .models import PublicStockBalance, PublicStockMovement, PublicStockCutoverControl, MaterialInbound
@@ -159,38 +156,10 @@ def _legacy_plans(blockers, *, retention_path, target, control):
 
 
 def _legacy_transit(blockers):
-    from apps.material_issues.legacy_public_transition import trusted_handoff_transition
-    from apps.material_issues.p4_services import _allocation_for_handoff, original_handoff_totals
+    # 旧通用外发及金工 P4 交接已退役，旧已领来源只能以完成且无占用的状态接续。
     result = {"handoffs": [], "sources": [], "orders": []}
     for row in MaterialInbound.objects.filter(stock_mode="LEGACY", status="PENDING_QUALITY").order_by("id"):
         _block(blockers, "LEGACY_PENDING_QUALITY", "旧入库待质检尚未处理。", id=row.pk)
-    handoffs = list(MetalProcessingOriginalHandoff.objects.filter(original_order__stock_mode="LEGACY")
-        .select_related("source__issue_line__issue", "original_order").order_by("id"))
-    source_totals, order_ids = defaultdict(int), set()
-    for handoff in handoffs:
-        totals = _capture(blockers, lambda: original_handoff_totals(_allocation_for_handoff(handoff)), handoff_id=handoff.pk)
-        if totals is None:
-            continue
-        if (totals["returned_pieces"] + totals["returned_unsprayed_pieces"] > totals["handoff_pieces"]
-                or totals["handoff_pieces"] < handoff.handoff_pieces):
-            _block(blockers, "LEGACY_HANDOFF_TOTAL_CONFLICT", "旧交接及回货累计数量不一致。", handoff_id=handoff.pk)
-            continue
-        if totals["returned_pieces"] == totals["handoff_pieces"] and not totals["returned_unsprayed_pieces"]:
-            source_totals[handoff.source_id] += handoff.handoff_pieces
-            order_ids.add(handoff.original_order_id)
-            result["handoffs"].append({"id": str(handoff.pk), "settled": True, "transition_id": None, "totals": _json(totals)})
-            continue
-        if totals["returned_unsprayed_pieces"]:
-            _block(blockers, "LEGACY_UNSPRAYED_REMAINDER_REVIEW", "旧未喷塑退回及再加工须单独核清，不能当作合格回货。", handoff_id=handoff.pk)
-        transition = _capture(blockers, lambda: trusted_handoff_transition(handoff), handoff_id=handoff.pk)
-        if transition is None:
-            _block(blockers, "LEGACY_HANDOFF_NOT_ADOPTED", "旧实际交接缺少可信接续凭证。", handoff_id=handoff.pk)
-            continue
-        source_totals[handoff.source_id] += handoff.handoff_pieces
-        order_ids.add(handoff.original_order_id)
-        result["handoffs"].append({"id": str(handoff.pk), "transition_id": str(transition.pk),
-            "transition_sha256": digest({"identity": transition.public_identity, "evidence": transition.evidence,
-                "quantity": transition.quantity_snapshot, "manifest": transition.manifest_hash}), "totals": _json(totals)})
     for line in MaterialIssueLine.objects.filter(issue__stock_mode="LEGACY", issue__status="ISSUED",
             line_type="RAW", conversion_snapshot__kind="PIPE").order_by("id"):
         source = MetalProcessingSource.objects.filter(issue_line=line).first()
@@ -200,26 +169,11 @@ def _legacy_transit(blockers):
         row = {"id": str(source.pk), "version": source.version, "source_hash": source.source_hash,
             "issued": source.issued_pieces, "completed": source.completed_pieces,
             "reserved": source.reserved_pieces, "dispatched": source.dispatched_pieces,
-            "trusted_handoff_pieces": source_totals[source.pk]}
+            "trusted_handoff_pieces": 0}
         result["sources"].append(row)
         if not (source.reserved_pieces == 0 and source.issued_pieces == source.completed_pieces
-                == source.dispatched_pieces == source_totals[source.pk]):
+                == source.dispatched_pieces == 0):
             _block(blockers, "LEGACY_PROCESSING_REMAINDER_UNRESOLVED", "旧已领来源仍有未交接或未获可信接续的在制数量。", **row)
-    for order in OutsourcingOrder.objects.filter(stock_mode="LEGACY").exclude(status="CANCELLED").order_by("id"):
-        dispatched = OutsourcingDispatch.objects.filter(order=order).exists()
-        has_handoffs = any(row.original_order_id == order.pk for row in handoffs)
-        row = {"id": str(order.pk), "number": order.order_number, "status": order.status,
-               "version": order.version, "has_dispatch": dispatched, "has_handoffs": has_handoffs}
-        result["orders"].append(row)
-        if order.status != "COMPLETED" and not dispatched and not has_handoffs:
-            _block(blockers, "LEGACY_UNDISPATCHED_PLAN", "旧未发出外发计划须按确认方案处置。", **row)
-        elif dispatched and order.status != "COMPLETED":
-            _block(blockers, "LEGACY_DISPATCH_TRANSITION_UNSUPPORTED", "旧直接发料在途尚无受支持的接续凭证。", **row)
-        elif has_handoffs and order.pk not in order_ids:
-            _block(blockers, "LEGACY_ORDER_NOT_ADOPTED", "旧交接外发单未被可信接续完整覆盖。", **row)
-    for order in MetalProcessingExternalOrder.objects.filter(stock_mode="LEGACY").filter(
-            ~Q(status="COMPLETED") | Q(handoff_pieces__gt=F("returned_good_pieces"))).order_by("id"):
-        _block(blockers, "LEGACY_REWORK_UNRESOLVED", "旧再加工外发仍需单独核实接续。", id=order.pk, status=order.status)
     return result
 
 
@@ -379,9 +333,8 @@ def _active_boms(blockers):
                             in {"CUTTING", "SEWING", "SCREEN_PRINTING", "EMBROIDERY"}]
                 unit = units.get("套")
             elif kind == "HARDWARE":
-                selected = set(OutsourcingProcessingItem.objects.filter(bom_line=line)
-                    .exclude(order_product__order__status="CANCELLED").values_list("order_product__order__craft_id", flat=True))
-                matching = [craft for craft in crafts if craft.pk in selected]
+                # 五金半成品身份只来自旧通用外发单的工艺选择；该流程已退役，不再生成身份。
+                matching = []
                 unit = units.get((line.raw_values or {}).get("hardware_flow_unit") or line.unit)
             else:
                 continue
@@ -411,11 +364,6 @@ def _quotas(blockers, pipe_limits, active_products):
         issued = issued_by_requirement.get(row.pk) or ZERO
         pending = MaterialIssueLine.objects.filter(requirement=row, issue__status="PENDING_REVIEW").aggregate(total=Sum("requested_quantity"))["total"] or ZERO
         external = ZERO
-        for dispatched in OutsourcingDispatchLine.objects.filter(requirement=row).order_by("id"):
-            amount = Decimal(dispatched.issued_piece_count) if row.measurement_kind == "PIPE" and dispatched.issued_piece_count is not None else dispatched.issued_quantity
-            returns = OutsourcingRawReturnLine.objects.filter(dispatch_line=dispatched).aggregate(
-                total=Sum("piece_quantity_equivalent" if row.measurement_kind == "PIPE" else "quantity"))["total"] or ZERO
-            external += amount - returns
         pipe = pipe_limits.get((row.production_task_id, row.product_line_id, row.component_identity))
         limit = pipe["limit"] if pipe else row.required_quantity
         item = {"id": str(row.pk), "required": str(row.required_quantity), "current_limit": str(limit),
@@ -483,7 +431,7 @@ def _build_manifest(*, actor_employee=None, backup_evidence_path=None, retention
         _block(blockers, "MAINTENANCE_REQUIRED", "首次启用必须处于持久维护状态。")
     if getattr(settings, "PUBLIC_STOCK_FLOW_ENABLED", False) or getattr(settings, "PUBLIC_STOCK_ISSUES_ENABLED", False):
         _block(blockers, "TRIAL_SWITCH_ENABLED", "正式启用前须关闭隔离预演开关，不能以配置绕过启用凭证。")
-    for model in (MaterialIssue, MaterialInbound, OutsourcingOrder, MetalProcessingExternalOrder):
+    for model in (MaterialIssue, MaterialInbound):
         if model.objects.filter(stock_mode="PUBLIC_V2").exists():
             _block(blockers, "PUBLIC_DOCUMENT_BEFORE_ACTIVATION", "现场已存在预演公共单据，不能当作未启用的正式现场。", model=model.__name__)
     backup = _capture(blockers, lambda: validate_activation_backup(backup_evidence_path, target=target, control=control)) if control else None

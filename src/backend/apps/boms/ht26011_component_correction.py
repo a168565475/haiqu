@@ -212,8 +212,7 @@ def load_plan(*, lock=False):
     if sources:
         source = one(MetalProcessingSource, sources[0].pk)
         require(source.source_snapshot == original_frozen and source.source_hash == digest(original_frozen), "金工来源冻结资料已变化。")
-        require(source.reserved_pieces == source.dispatched_pieces == 0 and not source.original_handoffs.exists()
-                and not source.p4_external_orders.exists(), "已有金工交接或外发，需要扩大核对范围。")
+        require(source.reserved_pieces == source.dispatched_pieces == 0, "已有金工交接或外发，需要扩大核对范围。")
         corrected_frozen = deepcopy(original_frozen)
         corrected_frozen["part_name"] = NEW_NAME
         corrected_frozen["conversion_snapshot"] = conversion

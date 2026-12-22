@@ -24,9 +24,6 @@ const routes: Record<string, [string, string?]> = {
   WAGE_SCHEME_DECIDED: ['wage-scheme-detail', 'schemeId'],
   WORK_REPORT_SAVED: ['work-report-day-detail', 'productionDate'],
   WORK_REPORT_CORRECTED: ['work-report-day-detail', 'productionDate'],
-  OUTSOURCING_LOSS_RECORDED: ['workshop-outsourcing-detail', 'orderId'],
-  TUBE_OUTSOURCING_SHORTAGE_RECORDED: ['workshop-outsourcing-tube-detail', 'id'],
-  OUTSOURCING_ORDER_CREATED: ['warehouse-outsourcing-detail', 'orderId'],
   TUBE_OUTSOURCING_ORDER_CREATED: ['warehouse-outsourcing-tube-detail', 'id'],
   SAMPLE_SUBMITTED: ['sample-detail', 'sampleId'],
   SAMPLE_EFFECTIVE: ['sample-detail', 'sampleId'],
@@ -44,13 +41,11 @@ const routes: Record<string, [string, string?]> = {
 
 // 已保存的旧通知保留原目标；管材车间直交的新通知也继续进入车间详情。
 const compatibleRoutes: Record<string, string> = {
-  OUTSOURCING_ORDER_CREATED: 'workshop-outsourcing-detail',
   TUBE_OUTSOURCING_ORDER_CREATED: 'workshop-outsourcing-tube-detail',
 }
 
 const taskTarget: [string, string] = ['production-task-detail', 'taskId']
 const outsideTargets: Array<[string, string]> = [
-  ['warehouse-outsourcing-detail', 'orderId'], ['workshop-outsourcing-detail', 'orderId'],
   ['warehouse-outsourcing-tube-detail', 'id'], ['workshop-outsourcing-tube-detail', 'id'],
 ]
 // 新岗位策略逐收件人生成目标；仅允许已登记事件的有限页面组合。
@@ -64,14 +59,9 @@ const rolePolicyRoutes: Record<string, Array<[string, string?]>> = {
   MATERIAL_ISSUE_ISSUED: [['material-issue-detail', 'issueId'], taskTarget],
   INTERNAL_SEMI_RECEIPT_CONFIRMED: [taskTarget], ASSEMBLY_FINISHED_RECEIPT_CONFIRMED: [taskTarget],
   FINISHED_GOODS_OUTBOUND_CONFIRMED: [taskTarget], WORK_REPORT_CORRECTED: [taskTarget],
-  OUTSOURCING_ORDER_CREATED: outsideTargets.slice(0, 2), TUBE_OUTSOURCING_ORDER_CREATED: outsideTargets.slice(2),
+  TUBE_OUTSOURCING_ORDER_CREATED: outsideTargets,
   OUTSOURCING_ORDER_CANCELLED: outsideTargets, OUTSOURCING_DISPATCH_CONFIRMED: outsideTargets,
-  OUTSOURCING_RETURN_CONFIRMED: outsideTargets, OUTSOURCING_LOSS_RECORDED: outsideTargets.slice(0, 2),
-  TUBE_OUTSOURCING_SHORTAGE_RECORDED: outsideTargets.slice(2), OUTSOURCING_RECONCILED: outsideTargets,
-  COATING_REWORK_READY: [['warehouse-outsourcing-rework-detail', 'orderId']],
-  COATING_UNSPRAYED_RETURNED: [['warehouse-outsourcing-detail', 'orderId']],
-  COATING_REWORK_DISPATCHED: [['warehouse-outsourcing-rework-detail', 'orderId']],
-  COATING_REWORK_RECEIVED: [['warehouse-outsourcing-rework-detail', 'orderId']],
+  OUTSOURCING_RETURN_CONFIRMED: outsideTargets,
   FINANCE_STATEMENT_CHANGED: [['finance-statements']], FINANCE_RECEIPT_CHANGED: [['finance-receipts']],
 }
 
@@ -123,8 +113,8 @@ export function notificationRoute(eventCode: string, target: NotificationTarget)
     if (['SEMI_FINISHED_RECEIPT_SUBMITTED', 'ASSEMBLY_FINISHED_RECEIPT_CONFIRMED'].includes(eventCode)) return { name: allowed[0], params: {}, query: { tab: 'records' } }
     return { name: allowed[0], params: {} }
   }
-  // 旧管材通知误用了 orderId，真实详情路由参数为 id；仅兼容这两个已登记事件。
-  const legacyTubeParameter = ['TUBE_OUTSOURCING_ORDER_CREATED', 'TUBE_OUTSOURCING_SHORTAGE_RECORDED'].includes(eventCode)
+  // 旧管材通知误用了 orderId，真实详情路由参数为 id；仅兼容这个已登记事件。
+  const legacyTubeParameter = eventCode === 'TUBE_OUTSOURCING_ORDER_CREATED'
     && target.route_name === 'workshop-outsourcing-tube-detail' && keys.length === 1 && keys[0] === 'orderId'
   const value = target.params[legacyTubeParameter ? 'orderId' : parameter]
   const valid = parameter === 'productionDate'

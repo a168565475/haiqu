@@ -12,11 +12,12 @@ from django.utils import timezone
 from rest_framework.test import APIRequestFactory, APITestCase
 
 from apps.access_control.models import RoleActionGrant, RoleGrantResource
+from apps.access_control.tests.test_resource_scopes import grant_workshop_role
 from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
 from apps.workshop_config.models import Craft, CraftType, Operation, PlanCategory, Workshop
 from apps.workshop_reporting.models import (
     WageSchemeCraft, WageSchemeLine, WorkCountingMode, WorkshopPlanExecution,
-    WorkshopPlanStatus, WorkshopReportingScope,
+    WorkshopPlanStatus,
 )
 from apps.workshop_reporting.tests import test_work_report_task_selection as reporting_fixtures
 
@@ -57,12 +58,8 @@ class DetailReportingTests(APITestCase):
         employee = Employee.objects.create(
             user=user, employee_code=f"SUMMARY-{uuid.uuid4().hex[:8].upper()}", display_name="排产汇总查看员",
         )
-        user.user_permissions.add(*Permission.objects.filter(
-            content_type__app_label="workshop_reporting", codename__in=permissions,
-        ))
-        WorkshopReportingScope.objects.create(
-            employee=employee, workshop=self.workshop, created_by_employee=self.employee,
-        )
+        if permissions:
+            grant_workshop_role(employee, [f"workshop_reporting.{codename}" for codename in permissions], [self.workshop])
         return user, employee
 
     def second_craft(self):
@@ -189,6 +186,7 @@ class DetailReportingTests(APITestCase):
         self.assertEqual(result["estimated_amount_status"], "QUANTITY_BASIS_MISMATCH")
         self.assertEqual(result["reported_amount"], "4.69")
 
+    @override_settings(ACCESS_RESOURCE_SCOPES_ENABLED=True)
     def test_wage_and_report_permissions_are_independent(self):
         self.create_report()
         user, employee = self.viewer("view_wagescheme")
@@ -219,8 +217,7 @@ class DetailReportingTests(APITestCase):
         with override_settings(MODULE_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=False):
             self.create_report()
         user, employee = self.viewer()
-        # 不保留旧版车间授权，使用两个操作各自的资源角色范围。
-        WorkshopReportingScope.objects.filter(employee=employee).delete()
+        # 两个操作各自使用资源角色范围。
         workshop, _ = Workshop.objects.get_or_create(name="车缝车间")
         group = Group.objects.create(name="DETAIL-REPORTING-SCOPES")
         role = RoleProfile.objects.create(role_code="DETAIL_REPORTING_SCOPES", display_name="汇总范围", auth_group=group)

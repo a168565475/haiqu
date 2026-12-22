@@ -11,8 +11,6 @@ from rest_framework.test import APITestCase
 
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
 from apps.outsourcing.models import TubeOutsourcingLine, TubeOutsourcingOrder
-from apps.outsourcing.tests import test_unified_orders
-from apps.outsourcing.tests.test_material_flow import MaterialFlowFixture
 from apps.outsourcing.tests.test_sewing_group import BASE, SewingGroupFixture
 from apps.workflow.factory_access import manager_context
 from apps.workshop_config.models import Craft
@@ -123,21 +121,6 @@ class InspectionTubeTests(ExternalScan, ScopedActorMixin, FactoryPlanFixture, AP
         self.assertEqual([row.key for row in rows], [previous[0].key])
         self.assertIsNone(rows[0].evidence['finished_inbound_date'])
         self.assertTrue(any('排产' in note for note in warnings))
-
-
-@override_settings(TUBE_OUTSOURCING_ENABLED=False)
-class InspectionRegularTests(ExternalScan, MaterialFlowFixture, APITestCase):
-    raw_fabric = test_unified_orders.UnifiedOutsourcingOrderApiTests.raw_fabric
-
-    def test_regular_order_partial_return_preserves_distinct_input_and_output_units(self):
-        order_id = self.raw_fabric(returned=True)
-        rows, _ = self.scan(manager_context(self.f.employee))
-        item, = rows
-        self.assertEqual(item.key, 'ORIGINAL:' + order_id)
-        self.assertTrue(item.active)
-        self.assertIn('外发部分回货', item.evidence['reasons'])
-        self.assertEqual(item.evidence['dispatched'], [{'unit': '米', 'quantity': '150'}])
-        self.assertEqual(item.evidence['returned'], [{'unit': '套', 'quantity': '1'}])
 
 
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True,

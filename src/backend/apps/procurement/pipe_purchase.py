@@ -358,11 +358,7 @@ def pipe_print_description(line):
 
 def validate_pipe_sheet_source(sheet):
     """真实来源负责识别旧管材，不能仅凭可缺失的 JSON 标志决定放行。"""
-    from .models import PurchaseOrderLine, PurchaseRequestAllocation
-    if getattr(sheet, 'purchase_request_id', None):
-        if PurchaseRequestAllocation.objects.filter(supplier_purchase_sheet=sheet,
-                purchase_request_line__bom_line__section__section_type='PROFILE').exists():
-            raise ValidationError({'content': '旧管材分配采购表不能继续发布，请重新建立根米采购。'})
+    from .models import PurchaseOrderLine
     if not getattr(sheet, 'purchase_order_id', None):
         return
     source_lines = PurchaseOrderLine.objects.filter(purchase_order_id=sheet.purchase_order_id,

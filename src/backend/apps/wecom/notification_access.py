@@ -31,9 +31,6 @@ EVENT_OBJECT_PERMISSIONS = {
     "WORK_REPORT_SAVED": ("workshop_reporting.view_workreport",),
     "WORK_REPORT_CORRECTED": ("workshop_reporting.view_workreport",),
     "WORK_REPORT_DELETED": ("workshop_reporting.view_workreport",),
-    "OUTSOURCING_LOSS_RECORDED": ("outsourcing.view_outsourcingorder",),
-    "TUBE_OUTSOURCING_SHORTAGE_RECORDED": ("outsourcing.view_outsourcingorder",),
-    "OUTSOURCING_ORDER_CREATED": ("outsourcing.confirm_dispatch_outsourcingorder",),
     "TUBE_OUTSOURCING_ORDER_CREATED": ("outsourcing.confirm_dispatch_outsourcingorder",),
     "SAMPLE_SUBMITTED": ("samples.review_sample_application",),
     "SAMPLE_EFFECTIVE": ("samples.complete_sample_requirements",),
@@ -97,14 +94,12 @@ def _object_queryset(event_code, request, permission):
         return ProductionTask.objects.filter(archived_at__isnull=True)
 
     if event_code == "SUPPLIER_PURCHASE_SHEET_PUBLISHED":
-        from django.db.models import Q
         from apps.procurement.models import SupplierPurchaseSheet
         from apps.procurement.source_access import purchase_order_access
 
         task_ids = _purchase_task_ids(request)
         return SupplierPurchaseSheet.objects.filter(
-            purchase_order_access(task_ids, request, "purchase_order__")
-            | Q(purchase_request__production_task_id__in=task_ids),
+            purchase_order_access(task_ids, request, "purchase_order__"),
             archived_at__isnull=True,
         )
 
@@ -176,22 +171,6 @@ def _object_queryset(event_code, request, permission):
         ids = allowed_workshop_ids(request, permission=permission, for_work_reports=True)
         rows = WorkReportHistory.objects.filter(deleted_at__isnull=False)
         return rows if ids is None else rows.filter(deletion_snapshot__workshop_id__in=[str(value) for value in ids])
-
-    if event_code == "OUTSOURCING_LOSS_RECORDED":
-        from apps.outsourcing.models import OutsourcingReconciliationEntry
-        from apps.outsourcing.selectors import accessible_outsourcing_orders
-        return OutsourcingReconciliationEntry.objects.filter(record__order__in=accessible_outsourcing_orders(request, permission=permission))
-
-    if event_code == "TUBE_OUTSOURCING_SHORTAGE_RECORDED":
-        from apps.outsourcing.models import TubeOutsourcingReceiptLine
-        from apps.outsourcing.tube_selectors import saved_orders_for_permission
-        return TubeOutsourcingReceiptLine.objects.filter(receipt__order__in=saved_orders_for_permission(request, permission))
-
-    if event_code == "OUTSOURCING_ORDER_CREATED":
-        from apps.outsourcing.selectors import accessible_outsourcing_orders
-
-        # 此事件固定 OutsourcingOrder；管材/裁剪委外有另一模型及页面，不能猜测。
-        return accessible_outsourcing_orders(request, permission=permission)
 
     if event_code == "TUBE_OUTSOURCING_ORDER_CREATED":
         from apps.outsourcing.tube_selectors import saved_orders_for_permission

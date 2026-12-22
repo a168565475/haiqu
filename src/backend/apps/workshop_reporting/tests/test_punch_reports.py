@@ -12,6 +12,8 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient, APITestCase
 
+from apps.access_control.models import RoleGrantResource
+from apps.access_control.tests.test_resource_scopes import grant_workshop_role
 from apps.attendance.models import PersonalPunch
 from apps.attendance.punch_views import PunchSubmission
 from apps.core.api.exceptions import Conflict
@@ -20,7 +22,7 @@ from apps.wecom.credentials import encrypt_secret
 from apps.wecom.models import WeComBinding, WeComConfig
 from apps.workshop_config.models import Workshop
 from apps.workshop_config.tests.factories import production_employee
-from ..models import EmployeeWorkAssignment, PendingWorkReport, WageSchemeLine, WorkReport, WorkReportLine, WorkshopReportingScope
+from ..models import EmployeeWorkAssignment, PendingWorkReport, WageSchemeLine, WorkReport, WorkReportLine
 from ..punch_reports import personal_assignments, prepare_punch_rows, save_punch_rows
 from . import test_workshop_reporting_api as fixtures
 
@@ -155,7 +157,7 @@ class PunchWorkReportTests(APITestCase):
             self.assertEqual(upstream.add_punch_record.call_count, len(employees))
         self.assertFalse(PendingWorkReport.objects.exists())
 
-    @override_settings(MODULE_ACCESS_ENABLED=False)
+    @override_settings(MODULE_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=True)
     def test_permission_scopes_match_workshop_and_price_change_keeps_original_quantity(self):
         pending = self.capture(7)
         other_shop, _ = Workshop.objects.get_or_create(name="装配车间")
@@ -164,15 +166,15 @@ class PunchWorkReportTests(APITestCase):
         permissions = Permission.objects.filter(content_type__app_label="workshop_reporting",
                                                 codename__in=["view_workreport", "add_workreport"])
         user.user_permissions.add(*permissions)
-        scope = WorkshopReportingScope.objects.create(employee=employee, workshop=other_shop, created_by_employee=self.employee)
+        grants = grant_workshop_role(employee, ["workshop_reporting.view_workreport", "workshop_reporting.add_workreport"],
+                                     [other_shop])
         browser = APIClient()
         browser.force_authenticate(user)
         self.assertEqual(browser.get(self.route).data["meta"]["total"], 0)
         self.assertEqual(browser.get(self.route + "count/").data["data"]["count"], 0)
         self.assertEqual(browser.post(self.route + str(pending.pk) + "/confirm/", {}, format="json",
                                       HTTP_IF_MATCH='"version"').status_code, 404)
-        scope.workshop = self.workshop
-        scope.save(update_fields=["workshop"])
+        RoleGrantResource.objects.filter(grant__in=grants).update(workshop=self.workshop)
         row = browser.get(self.route).data["data"][0]
         self.line.scheme.revision += 1
         self.line.scheme.save(update_fields=["revision"])

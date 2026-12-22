@@ -13,7 +13,7 @@ FULL_DATA_CODES = (
     'boms.view_all_bom', 'customers.view_all_customer',
     'production_tasks.view_all_productiontask', 'production_scheduling.view_all_productionschedule',
     'material_issues.view_all_materialissue', 'outsourcing.view_all_outsourcingfactory',
-    'outsourcing.view_all_outsourcingorder', 'samples.view_all_samplerequest',
+    'samples.view_all_samplerequest',
     'workshop_reporting.view_all_wagescheme', 'workshop_reporting.view_all_workreport',
     'workshop_config.view_workshop', 'samples.view_sample_procurement', 'customers.manage_customer_access',
 )

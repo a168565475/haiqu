@@ -12,7 +12,7 @@ from apps.boms.models import Bom
 from apps.customers.models import CustomerAccount
 from apps.files.models import BusinessFile
 from apps.organizations.models import Employee
-from apps.procurement.models import PurchaseOrder, PurchaseOrderLine, PurchaseRequest
+from apps.procurement.models import PurchaseOrder, PurchaseOrderLine
 from apps.reference_data.models import Currency, ProductColor, ProductionUnit
 from apps.sales_orders.models import SalesOrder, SalesOrderDeliveryBatch, SalesOrderDeliveryBatchLine, SalesOrderLine
 
@@ -57,9 +57,6 @@ class ProductionTaskListPayloadTests(APITestCase):
             bom_number="LIST-PAYLOAD-BOM", production_task=cls.task, product_line=cls.first,
             creation_method="BLANK", status="VERIFIED", product_name_snapshot="产品",
             order_quantity=2, source_metadata={"unused": "完整来源快照"},
-        )
-        PurchaseRequest.objects.create(
-            request_number="LIST-PAYLOAD-REQUEST", production_task=cls.task, bom=cls.bom, status="SUBMITTED",
         )
 
     @classmethod
@@ -117,7 +114,7 @@ class ProductionTaskListPayloadTests(APITestCase):
         self.assertEqual(row["products"][0]["local_total_amount"], "87.5000")
         sql = "\n".join(query["sql"] for query in queries)
         for table in ("business_file", "production_task_product_image", "production_task_detail",
-                      "production_delivery_batch", "production_run_batch", "sales_order_line", "sales_order_delivery_batch_line"):
+                      "production_delivery_batch", "sales_order_line", "sales_order_delivery_batch_line"):
             self.assertNotIn(f'"{table}"', sql)
 
     def test_list_keeps_progress_permissions_and_detail_contract(self):
@@ -129,7 +126,7 @@ class ProductionTaskListPayloadTests(APITestCase):
                       "purchase_status_display", "allowed_permissions"):
             self.assertEqual(row[field], detail[field])
         self.assertEqual(row["bom_status"], "PARTIAL")
-        self.assertEqual(row["purchase_status"], "REQUEST_SUBMITTED")
+        self.assertEqual(row["purchase_status"], "NOT_STARTED")
         self.assertIn("production_tasks.change_productiontask", row["allowed_permissions"])
         product = detail["products"][0]
         self.assertEqual(product["images"][0]["name"], "list-fixture.png")

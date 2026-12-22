@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db.models import Exists, OuterRef, Prefetch, Q
+from django.db.models import Exists, OuterRef, Prefetch
 from rest_framework.exceptions import ValidationError
 
 from .models import MaterialIssueAuditEvent, MaterialIssueLine, MaterialIssuePublicStockAllocation
@@ -25,12 +25,8 @@ def readable_processing_lines(request):
     ids = resource_ids(request, permission, 'CRAFT', include_legacy=False)
     if ids is None:
         return queryset
-    # A shared source has no craft of its own. Only actual linked orders establish visibility.
-    selected = queryset.filter(
-        Q(processing_source__original_handoffs__original_order__craft_id__in=ids)
-        | Q(processing_source__p4_external_orders__craft_id__in=ids)
-    ).distinct()
-    selected = selected | filter_task_scope(request, queryset, permission, 'issue__production_task').distinct()
+    # 共享来源没有自身工艺；工艺授权不再扩大可见范围，只按任务范围和旧直授读取。
+    selected = filter_task_scope(request, queryset, permission, 'issue__production_task').distinct()
     if has_legacy_permission(request, permission):
         selected = selected | processing_lines(request, scoped=False).distinct()
     return selected
@@ -41,9 +37,7 @@ def digest(value):
 
 
 def processing_lines(request, *, scoped=True, permission=None):
-    from apps.access_control.resource_scopes import current_permission, has_resource_grant, filter_crafts, has_legacy_permission
-    from apps.outsourcing.models import OutsourcingOrderProduct
-    from .models import MaterialIssue, MetalProcessingExternalOrder
+    from apps.access_control.resource_scopes import current_permission, has_legacy_permission
     explicit_permission = permission
     permission = permission or current_permission(request, 'material_issues.view_metalprocessingsource')
     # 仅独立旧直授保留旧领料可见范围，资源动作继续按自身范围筛选。
@@ -51,14 +45,6 @@ def processing_lines(request, *, scoped=True, permission=None):
                     and request.user.has_perm("material_issues.view_all_materialissue"))
     issues = (accessible_material_issues(request) if not scoped or legacy_scope
               else accessible_material_issues(request, permission=permission))
-    if scoped and has_resource_grant(request, permission, 'CRAFT'):
-        products = filter_crafts(OutsourcingOrderProduct.objects.all(), request, permission, 'order__craft_id', include_legacy=False)
-        issues = issues.distinct() | MaterialIssue.objects.filter(
-            Q(product_line_id__in=products.values('schedule_product__product_line_id'))
-            | Q(lines__processing_source__p4_external_orders__in=filter_crafts(
-                MetalProcessingExternalOrder.objects.all(),
-                request, permission, include_legacy=False))
-        ).distinct()
     metal_origin = MaterialIssueAuditEvent.objects.filter(
         issue_id=OuterRef("issue_id"), action="CREATED", snapshot__plan_source__plan_category="METAL",
     )

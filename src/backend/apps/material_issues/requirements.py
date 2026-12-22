@@ -120,7 +120,7 @@ def product_material_usage(product_line_id, requirement_ids, *, exclude_issue_id
 
 def product_material_usage_parts(product_line_id, requirement_ids, *, exclude_issue_id=None):
     """同一个旧原料需求可跨产品共用，按款分别计算净领用、外发和待审核。"""
-    from apps.outsourcing.models import OutsourcingDispatchLine, TubeOutsourcingMaterial
+    from apps.outsourcing.models import TubeOutsourcingMaterial
 
     internal, external, pending = defaultdict(Decimal), defaultdict(Decimal), defaultdict(Decimal)
     issues = MaterialIssueLine.objects.filter(requirement_id__in=requirement_ids,
@@ -133,13 +133,6 @@ def product_material_usage_parts(product_line_id, requirement_ids, *, exclude_is
     ):
         internal[row["requirement_id"]] += row["issued"]
         pending[row["requirement_id"]] += row["pending"]
-
-    dispatched = OutsourcingDispatchLine.objects.filter(requirement_id__in=requirement_ids,
-        material_item__allocation__processing_item__order_product__bom__product_line_id=product_line_id)
-    for row in dispatched.values("pk", "requirement_id", "issued_quantity").annotate(
-        returned=Sum("raw_returns__quantity", default=0)
-    ):
-        external[row["requirement_id"]] += row["issued_quantity"] - row["returned"]
 
     materials = TubeOutsourcingMaterial.objects.filter(requirement_id__in=requirement_ids,
         order__product_line_id=product_line_id, order__is_plan=False,

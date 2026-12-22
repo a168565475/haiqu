@@ -229,28 +229,8 @@ def available_stock(raw_material_id, unit_id):
     )
 
 
-def returned_material_weight(*, source, quantity):
-    """普通五金退料沿原发料的剩余实重回冲，不按最新BOM单重重算。"""
-    from .pipe_weight_quantities import returned_pipe_weight
-    original = MaterialStockMovement.objects.select_for_update().filter(
-        source_type="OUTSOURCING_DISPATCH", source_line_id=source.pk, direction="OUT",
-        balance__raw_material_id=source.raw_material_id, balance__unit_id=source.unit_id,
-        balance__zone_id=source.zone_id,
-    ).first()
-    if original is None:
-        # 历史单可能无重量流水；保持未知，不补造公斤数。
-        return None
-    history = list(MaterialStockMovement.objects.filter(source_type="OUTSOURCING_RAW_RETURN",
-        balance_id=original.balance_id, snapshot__dispatch_line_id=str(source.pk)).order_by("occurred_at", "id"))
-    if quantity > original.quantity - sum((row.quantity for row in history if row.direction == "IN"), Decimal(0)):
-        raise InventoryStockValidationError("退料超过原出库剩余数量。", code="RETURN_QUANTITY_EXCEEDED")
-    if source.unit.unit_name.upper() in KG_UNITS:
-        return quantity
-    return returned_pipe_weight(original=original, adjustments=history, returned_roots=quantity)
-
-
 def inbound_batch_available_quantities(inbound_lines, *, lock_balances=False):
-    """按库存流水重放批次余量；普通出库按先进先出，指定委外批次按实际来源扣减。"""
+    """按库存流水重放批次余量；普通出库按先进先出。"""
     grouped_lines = defaultdict(list)
     result = {}
     for line in inbound_lines:
@@ -269,9 +249,6 @@ def inbound_batch_available_quantities(inbound_lines, *, lock_balances=False):
         grouped_lines[(material.pk, material.unit_id, line.zone_id)].append(line)
     if not grouped_lines:
         return result
-
-    # 延迟导入，避免 inventory 与 outsourcing 模型在应用加载阶段互相导入。
-    from apps.outsourcing.models import OutsourcingDispatchLine
 
     stock_keys = sorted(grouped_lines, key=lambda values: tuple(str(value) for value in values))
     balance_filter = Q()
@@ -308,18 +285,6 @@ def inbound_batch_available_quantities(inbound_lines, *, lock_balances=False):
             MaterialStockMovement.objects.filter(balance_id__in=[item.pk for item in balances])
             .order_by("occurred_at", "created_at", "id")
         )
-        dispatch_source_ids = [
-            movement.source_line_id
-            for movement in movements
-            if movement.direction == MaterialStockDirection.OUT
-            and movement.source_type == "OUTSOURCING_DISPATCH"
-        ]
-        dispatch_sources = {
-            row.pk: row.inbound_line_id
-            for row in OutsourcingDispatchLine.objects.filter(pk__in=dispatch_source_ids)
-            .only("id", "inbound_line_id")
-        }
-
         returned_sources = {row.snapshot.get("source_id") for row in movements if row.source_type == "MATERIAL_RETURN"}
         # 部分批次列表不足以还原原出库的先进先出顺序。
         if any(row.source_type == "MATERIAL_INBOUND" and row.source_line_id not in available for row in movements):
@@ -341,12 +306,6 @@ def inbound_batch_available_quantities(inbound_lines, *, lock_balances=False):
             if movement.direction == MaterialStockDirection.IN:
                 if movement.source_type == "MATERIAL_INBOUND" and movement.source_line_id in available:
                     available[movement.source_line_id] += movement.quantity
-                elif movement.source_type == "OUTSOURCING_RAW_RETURN":
-                    # 退回未用原料恢复原批次，不能只增加总余额而丢掉批次可用量。
-                    source_id = str(movement.snapshot.get("inbound_line_id", ""))
-                    restored_id = inbound_ids_by_text.get(source_id)
-                    if restored_id is not None:
-                        available[restored_id] += movement.quantity
                 elif movement.source_type == "MATERIAL_RETURN":
                     source_id = movement.snapshot.get("source_id")
                     if source_id in issued_batches:
@@ -364,12 +323,7 @@ def inbound_batch_available_quantities(inbound_lines, *, lock_balances=False):
                 if returned_id is not None:
                     available[returned_id] = max(Decimal("0"), available[returned_id] - movement.quantity)
                 continue
-            selected_inbound_line_id = dispatch_sources.get(movement.source_line_id)
-            if selected_inbound_line_id in available:
-                available[selected_inbound_line_id] = max(
-                    Decimal("0"), available[selected_inbound_line_id] - movement.quantity
-                )
-            elif movement.source_type == "MATERIAL_ISSUE" and str(movement.pk) in returned_sources:
+            if movement.source_type == "MATERIAL_ISSUE" and str(movement.pk) in returned_sources:
                 allocations = {}
                 consume_fifo(movement.quantity, allocations)
                 issued_batches[str(movement.pk)] = movement.quantity, allocations

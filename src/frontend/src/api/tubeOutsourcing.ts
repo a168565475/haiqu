@@ -1,6 +1,6 @@
 import { apiClient } from './request'
 import type { DataResponse } from '@/types/referenceData'
-import type { TubeCancelInput, TubeDispatchInput, TubeOptions, TubeOrderDetail, TubePendingOrderInput, TubeOrderResult, TubeProductReference, TubeSourceContext, TubeSourceKind, TubePlanDispatchInput, TubePlanReceiptInput, TubePlanRecordCorrectionInput, TubePlanQuantityInput } from '@/types/tubeOutsourcing'
+import type { TubeCancelInput, TubeOptions, TubeOrderDetail, TubePendingOrderInput, TubeOrderResult, TubeProductReference, TubeSourceContext, TubeSourceKind, TubePlanDispatchInput, TubePlanReceiptInput, TubePlanRecordCorrectionInput, TubePlanQuantityInput } from '@/types/tubeOutsourcing'
 
 const path = '/api/v1/tube-outsourcing-orders/'
 
@@ -29,10 +29,6 @@ export async function findTubeOrder(requestId: string): Promise<TubeOrderResult>
 }
 export async function fetchTubeOrder(id: string, warehouse = false): Promise<TubeOrderDetail> {
   const response = await apiClient.get<DataResponse<TubeOrderDetail>>(`${path}${encodeURIComponent(id)}/`, { timeout: 15000, ...(warehouse ? { params: { warehouse_stage: 'all' } } : {}) })
-  return response.data.data
-}
-export async function dispatchTubeOrder(id: string, payload: TubeDispatchInput, etag: string): Promise<TubeOrderDetail> {
-  const response = await apiClient.post<DataResponse<TubeOrderDetail>>(`${path}${encodeURIComponent(id)}/dispatch/`, payload, { timeout: 30000, headers: { 'If-Match': etag } })
   return response.data.data
 }
 export async function cancelTubeOrder(id: string, payload: TubeCancelInput, etag: string): Promise<TubeOrderDetail> {

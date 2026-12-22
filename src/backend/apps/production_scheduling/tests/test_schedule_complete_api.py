@@ -18,7 +18,7 @@ from apps.customers.models import CustomerAssignment
 from apps.inventory.models import FinishedGoodsReceipt, Warehouse, WarehouseLocation, WarehouseZone
 from apps.organizations.models import Employee
 from apps.products.models import ProductInformation
-from apps.production_tasks.models import ProductionRunBatch, ProductionTaskProduct, ProductionTaskStatus
+from apps.production_tasks.models import ProductionTaskProduct, ProductionTaskStatus
 from apps.reference_data.models import ProductionUnit
 from apps.sales_orders.models import (
     CollaborationEventStatus, CollaborationEventType, SalesOrder, SalesOrderCollaborationEvent,
@@ -236,7 +236,6 @@ class ScheduleCompleteApiTests(APITestCase):
         self.assertIsNotNone(self.task.completed_at)
         self.assertEqual(self.task.actual_quantity, 0)
         self.assertEqual(self.task.actual_good_quantity, 0)
-        self.assertFalse(self.task.run_batches.exists())
         self.assertEqual(response["ETag"], etag_for_instance(self.schedule))
         self.assertEqual(AuditLog.objects.filter(object_id=self.task.pk, action="COMPLETED").count(), 1)
         self.assertEqual(AuditLog.objects.filter(object_id=self.schedule.pk, action="COMPLETED").count(), 1)
@@ -575,19 +574,13 @@ class ScheduleCompleteApiTests(APITestCase):
         self.assertEqual(self.schedule.updated_at, before_updated_at)
         self.assertEqual(order.status, SalesOrderStatus.CONFIRMED)
 
-    def test_extra_quantities_and_batches_are_rejected_and_existing_values_are_preserved(self):
+    def test_extra_quantities_are_rejected_and_existing_values_are_preserved(self):
         self.link_sales_order()
         self.task.actual_quantity = Decimal("17")
         self.task.actual_good_quantity = Decimal("15")
         self.task.excess_quantity = Decimal("2")
         self.task.save(update_fields=["actual_quantity", "actual_good_quantity", "excess_quantity", "updated_at"])
-        for index, status in enumerate(("PLANNED", "IN_PROGRESS", "COMPLETED", "CANCELLED"), start=1):
-            ProductionRunBatch.objects.create(
-                production_task=self.task, batch_number=f"EXISTING-{index}", planned_quantity=25,
-                actual_quantity=index, good_quantity=index, status=status, note="保留历史批次",
-            )
-        before_batches = list(self.task.run_batches.order_by("id").values())
-        response = self.complete(changes={"actual_quantity": "999", "actual_good_quantity": "999", "run_batches": []})
+        response = self.complete(changes={"actual_quantity": "999", "actual_good_quantity": "999"})
         self.assertEqual(response.status_code, 400, response.data)
         self.assert_task_unchanged()
         with patch("apps.production_scheduling.completion.schedule_progress_statuses", return_value=self.progress_rows()):
@@ -597,7 +590,6 @@ class ScheduleCompleteApiTests(APITestCase):
         self.assertEqual((self.task.actual_quantity, self.task.actual_good_quantity, self.task.excess_quantity), (
             Decimal("17"), Decimal("15"), Decimal("2"),
         ))
-        self.assertEqual(list(self.task.run_batches.order_by("id").values()), before_batches)
 
     def test_session_write_without_csrf_token_is_rejected(self):
         client = APIClient(enforce_csrf_checks=True)

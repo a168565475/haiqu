@@ -13,7 +13,7 @@ from apps.audit.models import AuditLog
 from apps.boms.models import Bom, BomCreationMethod
 from apps.files.models import BusinessFile
 
-from ..models import ProductionRunBatch, ProductionTask, ProductionTaskProductImage, ProductionTaskStatus
+from ..models import ProductionTask, ProductionTaskProductImage, ProductionTaskStatus
 from . import test_production_task_api as fixtures
 from . import test_order_corrections as correction_fixtures
 
@@ -152,17 +152,6 @@ class ProductionTaskManagementTests(APITestCase):
         self.assertFalse(ProductionTask.objects.filter(pk=task.pk).exists())
         self.assertFalse(Bom.objects.filter(bom_number='DELETE-PROTECT').exists())
         self.assertTrue(AuditLog.objects.filter(object_id=task.pk, action='DELETED').exists())
-
-    def test_delete_unstarted_run_but_protect_actual_run(self):
-        task, url = self.task()
-        task.status = ProductionTaskStatus.CANCELLED
-        task.save()
-        run = ProductionRunBatch.objects.create(production_task=task, batch_number='B1', planned_quantity=10,
-                                               actual_quantity=1, good_quantity=1)
-        self.assertEqual(self.delete(task, url).status_code, 409)
-        run.actual_quantity = run.good_quantity = 0
-        run.save()
-        self.assertEqual(self.delete(task, url).status_code, 204)
 
     def test_delete_rejects_session_without_csrf(self):
         task, url = self.task()

@@ -15,18 +15,18 @@ from rest_framework.exceptions import ValidationError
 
 from apps.boms.models import BomLine
 from apps.organizations.models import Employee
-from apps.outsourcing.tests import test_tube_orders_api as tube_fixture
+from apps.outsourcing.tests.test_plan_orders_api import PlanApiFixture
 from apps.workshop_config.models import Operation
 from apps.workshop_reporting.models import WorkReportLine
 from ..models import InternalSemiFinishedReceipt, InternalSemiFinishedReceiptLine, PublicStockMovement
 from ..public_stock_services import debit_public_stock, credit_public_stock
 from ..public_stock_identity import build_semi_finished_identity
-from ..tube_processing_services import metal_component_limits, lock_tube_product_scope, assert_tube_reports_cover_usage
+from ..tube_processing_services import lock_tube_product_scope, assert_tube_reports_cover_usage
 
 URL = '/api/v1/semi-finished-receipts/'
 
 
-class D1Fixture(tube_fixture.TubeApiFixture):
+class D1Fixture(PlanApiFixture):
     def setUp(self):
         super().setUp()
         self.source.completed_pieces = 0
@@ -174,17 +174,18 @@ class TubeD1ReceiptTests(D1Fixture, APITestCase):
         response = self.client.post(URL, payload, format='json', HTTP_HOST='localhost')
         self.assertEqual(response.status_code, 428, response.data)
 
-    def test_saved_metal_outsourcing_reservation_reduces_d1_allowance(self):
-        self.post_order(self.order_payload('METAL', '40'))
+    def test_dispatched_metal_plan_batch_reduces_d1_allowance(self):
+        self.write_plan(self.plan(), 'dispatch', self.dispatch_payload('METAL', '40'))
         row = self.d1_preview()['lines'][0]
-        self.assertEqual((row['metal_processing']['reserved'], row['can_receive']), ('40', '60'))
+        self.assertEqual((row['metal_processing']['dispatched'], row['metal_processing']['reserved'], row['can_receive']),
+                         ('40', '0', '60'))
         self.d1_post(self.d1_payload('61'), expected=400)
         self.d1_post(self.d1_payload('60'))
 
     def test_public_semi_outbound_does_not_consume_first_output_twice(self):
         confirmed = self.d1_confirm(self.d1_post(self.d1_payload('30')))
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
-        self.post_order(self.order_payload('PUBLIC_SEMI', '7'))
+        self.write_plan(self.plan(), 'dispatch', self.dispatch_payload('PUBLIC_SEMI', '7'))
         row = self.d1_preview()['lines'][0]
         self.assertEqual((row['received'], row['metal_processing']['reserved'], row['can_receive']), ('30', '0', '70'))
 
@@ -349,11 +350,3 @@ class TubeD1ConcurrencyTests(D1Fixture, TransactionTestCase):
         call = lambda client: client.post(URL, payload, format='json', HTTP_HOST='localhost', HTTP_IF_MATCH=etag)
         self.assertCountEqual(self.race([call, call]), [201, 200])
         self.assertEqual(InternalSemiFinishedReceiptLine.objects.count(), 1)
-
-    def test_receipt_and_metal_outsourcing_cannot_use_same_report_twice(self):
-        payload, etag = self.d1_payload('80'), self.d1_preview()['etag']
-        order = self.order_payload('METAL', '80')
-        calls = [lambda client: client.post(URL, payload, format='json', HTTP_HOST='localhost', HTTP_IF_MATCH=etag),
-            lambda client: client.post('/api/v1/tube-outsourcing-orders/', order, format='json', HTTP_HOST='localhost')]
-        self.assertCountEqual(self.race(calls), [201, 412])
-        self.assertEqual(metal_component_limits(self.product_line)['components'][self.component]['allowance']['used'], 80)

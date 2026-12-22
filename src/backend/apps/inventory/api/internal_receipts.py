@@ -214,7 +214,7 @@ def record_data(row):
     attributes = identity.get('identity_snapshot') or row.balance.identity_snapshot
     outgoing = row.direction == 'OUT'
     internal = row.source_type == 'INTERNAL_SEMI_RECEIPT' or (outgoing and row.source_type == 'MATERIAL_ISSUE')
-    source_label = {'MATERIAL_ISSUE':'生产领用出库', 'OUTSOURCING_DISPATCH':'外发出库',
+    source_label = {'MATERIAL_ISSUE':'生产领用出库',
         'TUBE_OUTSOURCING_DISPATCH':'管材外发出库'}.get(row.source_type, '半成品出库') if outgoing else '外发入库'
     if not outgoing and internal:
         source_label = row.receipt_workshop_name or '车间未记录'
@@ -298,9 +298,6 @@ def confirmed_receipt_data(movements, *, include_lines=False):
             if original is not None:
                 line['progress'] = internal_line_progress(original)
                 line['receipt_group_id'] = original.input_snapshot.get('group_id')
-            if movement.source_type == 'TUBE_OUTSOURCING_RETURN' and not movement.snapshot.get('is_plan'):
-                line['return_detail'] = {key: movement.snapshot.get(key) for key in
-                    ('raw_color', 'spray_color', 'dispatched_quantity', 'shortage_quantity', 'shortage_reason')}
             data['lines'].append(line)
         if first.source_type == 'INTERNAL_SEMI_RECEIPT':
             data['lines'] = merge_receipt_rows(data['lines'])
@@ -618,17 +615,11 @@ class InternalReceiptViewSet(viewsets.ViewSet):
             return with_outbound_document(outgoing)
         # 缺少单号或日期时才按当前流水回查外发凭证，避免多种来源同时参与主查询的连接。
         external_receipt = PublicStockMovement.objects.filter(pk=OuterRef('pk')).order_by().annotate(
-            external_number=Coalesce(
-                'outsourcing_return_line__return_record__return_number', 'metal_processing_good_return__return_number',
-                'tube_outsourcing_receipt_line__receipt__receipt_number', 'outsourcing_plan_receipt_line__receipt__receipt_number',
-            ),
-            external_date=Coalesce(
-                'outsourcing_return_line__return_record__return_date', 'metal_processing_good_return__return_date',
-                'tube_outsourcing_receipt_line__receipt__receipt_date', 'outsourcing_plan_receipt_line__receipt__receipt_date',
-            ),
+            external_number=F('outsourcing_plan_receipt_line__receipt__receipt_number'),
+            external_date=F('outsourcing_plan_receipt_line__receipt__receipt_date'),
         )
         rows = PublicStockMovement.objects.filter(direction='IN', balance__stock_kind__in=['SEMI', 'CATALOG_SEMI'],
-            source_type__in=['INTERNAL_SEMI_RECEIPT','OUTSOURCING_RETURN','METAL_P4_EXTERNAL_RETURN','TUBE_OUTSOURCING_RETURN', *CORRECTION_SOURCES])
+            source_type__in=['INTERNAL_SEMI_RECEIPT','TUBE_OUTSOURCING_RETURN', *CORRECTION_SOURCES])
         if workshops is None:
             rows = rows.filter(production_task_id__in=accessible_production_tasks(request).values('id'))
         else:
@@ -636,9 +627,7 @@ class InternalReceiptViewSet(viewsets.ViewSet):
             rows = rows.filter(source_type='INTERNAL_SEMI_RECEIPT', source_id__in=receipts.order_by().values('pk'))
         return rows.select_related(
                     'balance__zone__warehouse','balance__unit','production_task','product_line','actor_employee').annotate(
-                    # 旧金工回货的 source_id 指委外单，source_line_id 才是该次回货凭证。
-                    inbound_document_id=Case(When(source_type='METAL_P4_EXTERNAL_RETURN', then=F('source_line_id')),
-                        default=F('source_id')),
+                    inbound_document_id=F('source_id'),
                     receipt_batch_hash=Case(
                         When(source_type='INTERNAL_SEMI_RECEIPT',
                              internal_receipt_line__receipt__source_snapshot__batch_size__gt=1,
@@ -821,22 +810,7 @@ class InternalReceiptViewSet(viewsets.ViewSet):
             data['source_detail'] = {'source_number':row.snapshot.get('order_number',''),
                 'factory':row.snapshot.get('factory_name') or row.snapshot.get('factory',''),'source_id':str(row.source_id),
                 'returned_quantity':str(row.quantity),'remark':row.snapshot.get('remark','')}
-            if row.source_type == 'OUTSOURCING_RETURN':
-                from apps.outsourcing.models import OutsourcingReturnLine
-                original = OutsourcingReturnLine.objects.filter(public_stock_movement=row).select_related(
-                    'return_record__order','return_record__factory','allocation__factory').first()
-                if original:
-                    record = original.return_record
-                    data['source_detail'].update(source_number=record.order.order_number,
-                        factory=record.factory_snapshot.get('name') or original.allocation.factory_snapshot.get('name') or original.allocation.factory.name,
-                        remark=record.remark,delivery_note_number=record.delivery_note_number)
-            elif row.source_type == 'METAL_P4_EXTERNAL_RETURN':
-                from apps.material_issues.models import MetalProcessingExternalGoodReturn
-                original = MetalProcessingExternalGoodReturn.objects.filter(public_stock_movement=row).select_related('order__factory').first()
-                if original:
-                    data['source_detail'].update(source_number=original.order.order_number,
-                        factory=original.snapshot.get('factory_name') or original.order.factory.name,remark=original.remark)
-            elif row.source_type == 'TUBE_OUTSOURCING_RETURN':
+            if row.source_type == 'TUBE_OUTSOURCING_RETURN':
                 snapshot = row.snapshot or {}
                 identity = snapshot.get('public_identity') if isinstance(snapshot.get('public_identity'), dict) else {}
                 identity_snapshot = identity.get('identity_snapshot') if isinstance(identity.get('identity_snapshot'), dict) else {}

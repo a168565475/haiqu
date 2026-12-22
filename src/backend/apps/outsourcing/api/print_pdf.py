@@ -17,11 +17,11 @@ def print_kind(request, *, spray_allowed=False):
     return serializers.ChoiceField(choices).run_validation(request.query_params.get('kind', 'processing'))
 
 
-def print_pdf_response(detail, *, kind, tube=False):
+def print_pdf_response(detail, *, kind):
     from ..print_pdf import PDF_LABELS, build_outsourcing_pdf
 
     response = FileResponse(
-        build_outsourcing_pdf(detail, kind=kind, tube=tube), as_attachment=True,
+        build_outsourcing_pdf(detail, kind=kind), as_attachment=True,
         filename=f"{detail['order_number']}_{PDF_LABELS[kind]}.pdf", content_type='application/pdf',
     )
     add_never_cache_headers(response)

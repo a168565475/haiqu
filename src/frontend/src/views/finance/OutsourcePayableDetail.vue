@@ -30,13 +30,10 @@ const orderLink = computed<RouteLocationRaw | null>(() => {
   if (row.source_kind === 'DIRECT' && has('outsourcing.manage_cutpieceprinting')) {
     return { name: 'cut-piece-printing-detail', params: { id: row.order_id } }
   }
-  if (row.source_snapshot.source_order_kind === 'METAL_REWORK') {
-    return has('material_issues.view_metalprocessingsource') ? { name: 'workshop-outsourcing-rework-detail', params: { orderId: row.order_id } } : null
-  }
   if (!has('outsourcing.view_outsourcingorder')) return null
-  return row.source_kind === 'DIRECT' || ['PLAN', 'TUBE'].includes(row.source_snapshot.source_order_kind)
+  return row.source_kind === 'DIRECT' || row.source_snapshot.source_order_kind === 'PLAN'
     ? { name: 'workshop-outsourcing-tube-detail', params: { id: row.order_id } }
-    : { name: 'workshop-outsourcing-detail', params: { orderId: row.order_id } }
+    : null
 })
 const loading = ref(false)
 const saving = ref(false)

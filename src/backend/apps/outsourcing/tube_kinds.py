@@ -3,6 +3,8 @@
 CUTTING_SOURCES = {'PUBLIC_CUTTING', 'SEWING', 'CUTTING', 'PUBLIC_PIECE', 'PUBLIC_PART', 'PROCESSOR'}
 DIRECT_SOURCES = {'METAL', 'SEWING', 'CUTTING', 'PROCESSOR'}
 PART_SOURCES = {'CUTTING', 'PUBLIC_PIECE', 'PUBLIC_PART', 'PROCESSOR'}
+# 独立外发单（不属于任何委外总单的原单）已退役，只保留总单及总单下的分次发货。
+STANDALONE_RETIRED_MESSAGE = '独立外发单已停用，请先建立委外总单，再在总单中分次发货。'
 CUTTING_CRAFT_CODES = {'EMBROIDERY', 'SCREEN_PRINTING', 'CUTTING', 'SEWING'}
 CUTTING_FIELDS = ('pieces_per_set', 'fabric_material', 'fabric_specification', 'fabric_color',
                   'completed_craft_name', 'unit')

@@ -25,7 +25,6 @@ from apps.procurement.models import (
     PurchaseOrder,
     PurchaseOrderLine,
     PurchaseOrderStatus,
-    PurchaseRequest,
     PurchaseReturn,
     Supplier,
     SupplierPurchaseSheet,
@@ -263,8 +262,8 @@ class Command(BaseCommand):
             problems.append(f"以下采购订单不是草稿：{', '.join(non_draft[:5])}")
         if PurchaseReturn.objects.filter(purchase_order_id__in=[item.pk for item in purchase_orders]).exists():
             problems.append("目标采购订单已有退货记录。")
-        if PurchaseRequest.objects.exists() or SupplierPurchaseSheet.objects.exists() or MaterialInbound.objects.exists():
-            problems.append("采购申请、采购单或材料入库已产生后续数据，不能重建采购订单。")
+        if SupplierPurchaseSheet.objects.exists() or MaterialInbound.objects.exists():
+            problems.append("采购单或材料入库已产生后续数据，不能重建采购订单。")
         if problems:
             raise CommandError("；".join(problems))
         return {

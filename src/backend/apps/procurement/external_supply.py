@@ -9,7 +9,7 @@ from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from .group_services import _save_bom_snapshot, bom_group_line_snapshot, save_bom_group_line
 from .multi_bom_sources import merge_purchase_snapshots, purchase_merge_key
-from .models import PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderStatus, PurchaseRequest, PurchaseRequestStatus, PurchaseScope
+from .models import PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderStatus, PurchaseScope
 from .packaging_issue_requirements import _previous_skip_quantities
 from .purchase_scope import is_packaging_bom_line
 from .services import _is_purchasable_bom_section, _source_line
@@ -239,12 +239,3 @@ def sync_external_supply(bom, bom_lines, *, actor_employee, request):
         write_audit_log(object_type="PURCHASE_ORDER", object_id=order.pk, action="DRAFT_EXTERNAL_LINES_REMOVED",
                         context_type="PRODUCTION_TASK", context_id=bom.production_task_id, actor_employee=actor_employee,
                         after_data={"bom_id": str(bom.pk), "removed_line_ids": [str(pk) for pk in removed]}, request=request)
-    for draft in PurchaseRequest.objects.select_for_update().filter(
-        production_task_id=bom.production_task_id, status=PurchaseRequestStatus.DRAFT, archived_at__isnull=True,
-    ):
-        removed, _ = draft.lines.filter(bom_line_id__in=external_ids, allocations__isnull=True).delete()
-        if removed:
-            draft.save(update_fields=["updated_at"])
-            write_audit_log(object_type="PURCHASE_REQUEST", object_id=draft.pk, action="DRAFT_EXTERNAL_LINES_REMOVED",
-                            context_type="PRODUCTION_TASK", context_id=bom.production_task_id, actor_employee=actor_employee,
-                            after_data={"bom_id": str(bom.pk), "removed_count": removed}, request=request)

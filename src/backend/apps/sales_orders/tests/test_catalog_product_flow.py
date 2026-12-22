@@ -65,7 +65,7 @@ class CatalogCommercialFlowTests(APITestCase):
         )
         version = QuotationVersion.objects.create(quotation=quotation, version_number=1, currency_code="CNY")
         return QuotationLine.objects.create(
-            quotation_version=version, line_number=1, **quotation_line_values_from_inquiry_item(item),
+            quotation_version=version, line_number=1, **quotation_line_values_from_inquiry_item(item, currency_code=version.currency_code),
         )
 
     def test_inquiry_api_uses_server_validated_selection_and_preserves_snapshot(self):

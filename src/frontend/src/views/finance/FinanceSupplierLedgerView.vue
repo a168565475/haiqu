@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
-import { ArrowDown, ArrowLeft } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, Download } from '@element-plus/icons-vue'
 import { isAxiosError } from 'axios'
-import { fetchSupplierLedger, fetchSupplierLedgerEntries, fetchSupplierLedgerOptions } from '@/api/financeSupplierLedger'
+import {
+  downloadSupplierLedgerStatement, fetchSupplierLedger, fetchSupplierLedgerEntries, fetchSupplierLedgerOptions,
+} from '@/api/financeSupplierLedger'
 import { vGlassSpotlight } from '@/directives/glassSpotlight'
 import { useAuthStore } from '@/stores/auth'
 import type {
@@ -16,6 +18,7 @@ import SupplierSettlementDetail from './SupplierSettlementDetail.vue'
 import SupplierLedgerDirectory from './SupplierLedgerDirectory.vue'
 import PayableAdjustmentDialog from './PayableAdjustmentDialog.vue'
 import SupplierInvoiceDialog from './SupplierInvoiceDialog.vue'
+import { useExcelExport } from './excelExport'
 import { ledgerMoney, ledgerToday, optionKey, optionLabel, partyFilter, partyKey, payableRoute } from './supplierLedgerDisplay'
 
 const route = useRoute()
@@ -60,6 +63,7 @@ const partyType = computed(() => partyTypes.find(([key]) => key === queryValue('
 const withBalance = computed(() => queryValue('with_balance') === '1')
 const adjustmentOpen = ref(false)
 const invoiceOpen = ref(false)
+const { exporting, exportExcel } = useExcelExport()
 const canAddAdjustment = computed(() => auth.user?.is_superuser || auth.hasPermission('finance.add_purchasepayable'))
 
 const appliedMonth = computed(() => queryValue('month') ?? currentMonth())
@@ -138,6 +142,12 @@ const filtered = computed(() => !!(appliedParty.value || partyType.value || with
 function clearFilters() {
   draftSupplier.value = undefined
   void updateQuery({ supplier_id: undefined, factory_id: undefined, party_type: undefined, with_balance: undefined, page: undefined })
+}
+
+function exportStatement() {
+  const party = partyFilter(detailId.value!)
+  void exportExcel(() => downloadSupplierLedgerStatement({ month: appliedMonth.value, ...party }),
+    `往来对账单-${detail.value!.meta.supplier_name}-${appliedMonth.value}.xlsx`)
 }
 
 function openSettlement(row: SupplierLedgerEntry) {
@@ -240,6 +250,7 @@ watch([
         <div class="erp-list-filter-actions">
           <ElButton :icon="ArrowLeft" class="erp-button-motion"
             @click="updateQuery({ detail: undefined, detail_page: undefined, detail_size: undefined })">返回列表</ElButton>
+          <ElButton v-if="detail" :icon="Download" class="erp-button-motion" :loading="exporting" @click="exportStatement">导出 Excel</ElButton>
         </div>
       </div>
       <form v-else class="erp-list-filters" aria-label="往来明细筛选" @submit.prevent="applyFilters">

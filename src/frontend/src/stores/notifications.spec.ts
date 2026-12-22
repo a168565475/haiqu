@@ -40,28 +40,41 @@ beforeEach(() => {
 afterEach(() => { useNotificationsStore().stop(); vi.useRealTimers() })
 
 describe('个人消息状态（测试替身，不是真实验收）', () => {
-  it('首次计数不作为新消息；后续增加才发到达信号，30秒轮询且不重叠', async () => {
+  it('打开页面只读一次未读数，之后不再定时请求', async () => {
     const store = useNotificationsStore(); store.start(); await flush()
-    expect(store.unread).toBe(2); expect(store.arrival).toBe(0)
-    api.count.mockResolvedValue(3)
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(store.arrival).toBe(1); expect(store.unread).toBe(3)
-    let resolve!: (n: number) => void
-    api.count.mockReturnValue(new Promise<number>(r => { resolve = r }))
-    await vi.advanceTimersByTimeAsync(30_000)
-    const calls = api.count.mock.calls.length
-    await vi.advanceTimersByTimeAsync(90_000); void store.refreshUnread()
-    expect(api.count).toHaveBeenCalledTimes(calls)
-    resolve(3); await flush()
+    expect(store.unread).toBe(2); expect(api.count).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(api.count).toHaveBeenCalledTimes(1)
   })
-  it('打开不批量已读，分页沿用服务端页码；关闭仍轮询未读', async () => {
+  it('首次计数不作为新消息；再次读取时增加才发到达信号，读取中不重复请求', async () => {
+    const store = useNotificationsStore(); store.start(); await flush()
+    expect(store.arrival).toBe(0)
+    api.count.mockResolvedValue(3)
+    await store.refreshUnread()
+    expect(store.arrival).toBe(1); expect(store.unread).toBe(3)
+    const pending = deferred<number>(); api.count.mockReturnValue(pending.promise)
+    void store.refreshUnread(); const calls = api.count.mock.calls.length
+    void store.refreshUnread()
+    expect(api.count).toHaveBeenCalledTimes(calls)
+    pending.resolve(3); await flush()
+  })
+  it('打开消息面板时更新未读数和列表，面板开着也不定时请求', async () => {
+    const store = useNotificationsStore(); store.start(); await flush()
+    api.count.mockResolvedValue(5)
+    await store.open()
+    expect(store.unread).toBe(5); expect(store.items).toHaveLength(1)
+    const counts = api.count.mock.calls.length; const lists = api.inbox.mock.calls.length
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(api.count).toHaveBeenCalledTimes(counts); expect(api.inbox).toHaveBeenCalledTimes(lists)
+  })
+  it('打开不批量已读，分页沿用服务端页码；关闭后不再请求', async () => {
     const store = useNotificationsStore(); store.start(); await flush(); await store.open()
     expect(api.read).not.toHaveBeenCalled()
     api.inbox.mockResolvedValueOnce({ data: [], count: 21, page: 2, page_size: 10 })
     await store.loadPage(2); expect(store.page).toBe(2)
-    store.close(); const calls = api.inbox.mock.calls.length
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(api.inbox).toHaveBeenCalledTimes(calls)
+    store.close(); const calls = api.inbox.mock.calls.length; const counts = api.count.mock.calls.length
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(api.inbox).toHaveBeenCalledTimes(calls); expect(api.count).toHaveBeenCalledTimes(counts)
   })
   it('请求失败保留未知或旧计数，不能伪装零条；重试可恢复', async () => {
     const store = useNotificationsStore()
@@ -71,7 +84,7 @@ describe('个人消息状态（测试替身，不是真实验收）', () => {
     api.count.mockRejectedValueOnce(new Error('网络失败'))
     await store.refreshUnread(); expect(store.unread).toBe(2); expect(store.countError).toContain('过期')
   })
-  it('换账号清空并忽略旧返回；新账号继续轮询', async () => {
+  it('换账号清空并忽略旧返回；新账号重新读取', async () => {
     const store = useNotificationsStore()
     let resolve!: (n: number) => void
     api.count.mockReturnValueOnce(new Promise<number>(r => { resolve = r }))
@@ -79,7 +92,7 @@ describe('个人消息状态（测试替身，不是真实验收）', () => {
     login(2); await flush(); expect(store.items).toEqual([]); expect(store.unread).toBe(2)
     resolve(99); await flush(); expect(store.unread).toBe(2)
   })
-  it('退出清空消息、关闭面板、停止定时请求并忽略已读迟到响应', async () => {
+  it('退出清空消息、关闭面板、不再请求并忽略已读迟到响应', async () => {
     const store = useNotificationsStore(); store.start(); await flush(); await store.open()
     let resolve!: (row: NotificationItem) => void
     api.read.mockReturnValueOnce(new Promise<NotificationItem>(r => { resolve = r }))
@@ -91,14 +104,14 @@ describe('个人消息状态（测试替身，不是真实验收）', () => {
     const calls = api.count.mock.calls.length
     await vi.advanceTimersByTimeAsync(120_000); expect(api.count).toHaveBeenCalledTimes(calls)
   })
-  it.each([401, 403])('%s清掉正文且停止轮询，不显示规则管理错误', async status => {
+  it.each([401, 403])('%s清掉正文且不再请求，不显示规则管理错误', async status => {
     const store = useNotificationsStore(); store.start(); await flush(); await store.open()
     api.count.mockRejectedValueOnce(httpError(status))
-    await vi.advanceTimersByTimeAsync(30_000)
+    await store.refreshUnread()
     expect(store.items).toEqual([]); expect(store.unread).toBeNull(); expect(store.blocked).toBe(true)
     expect(store.countError).not.toContain('规则管理')
     const calls = api.count.mock.calls.length
-    await vi.advanceTimersByTimeAsync(120_000); expect(api.count).toHaveBeenCalledTimes(calls)
+    await store.refreshUnread(); expect(api.count).toHaveBeenCalledTimes(calls)
   })
   it('必须已读成功后重新请求目标，用收件ID；忽略列表中的目标', async () => {
     const store = useNotificationsStore(); await store.open()
@@ -206,7 +219,7 @@ describe('个人消息状态（测试替身，不是真实验收）', () => {
     old.resolve(99); await request
     expect(store.unread).toBeNull(); expect(store.arrival).toBe(0)
   })
-  it('身份待核验时停止轮询并清消息，但不自动查询身份或恢复管理员', async () => {
+  it('身份待核验时不再请求并清消息，但不自动查询身份或恢复管理员', async () => {
     const store = useNotificationsStore(); store.start(); await flush(); await store.open()
     expect(store.items).toHaveLength(1)
     useAuthStore().requireIdentityRevalidation()

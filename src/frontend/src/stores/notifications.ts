@@ -25,7 +25,6 @@ export const useNotificationsStore = defineStore('notifications', () => {
   const blocked = ref(false)
   let epoch = 0
   let controller = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
   const identity = computed(() => auth.user && !auth.waitingForRole
     && !auth.identityTransitionPending && !auth.identityRevalidationRequired
     ? JSON.stringify([auth.identityGeneration, auth.identitySignature]) : '')
@@ -34,8 +33,6 @@ export const useNotificationsStore = defineStore('notifications', () => {
     epoch++
     controller.abort()
     controller = new AbortController()
-    clearTimeout(timer)
-    timer = undefined
     items.value = []
     unread.value = null
     count.value = 0
@@ -90,18 +87,17 @@ export const useNotificationsStore = defineStore('notifications', () => {
     } finally { if (current === epoch) loading.value = false }
   }
 
-  async function poll() {
+  // 只在打开或刷新页面、切换账号时读取一次，不定时请求。
+  async function loadOnce() {
     const current = epoch
     await refreshUnread()
-    if (current !== epoch) return
-    if (opened.value) await loadPage()
-    if (current === epoch && running.value && identity.value && !blocked.value) timer = setTimeout(() => { void poll() }, 30_000)
+    if (current === epoch && opened.value) await loadPage()
   }
 
   function start() {
     if (running.value) return
     running.value = true
-    if (identity.value) void poll()
+    if (identity.value) void loadOnce()
   }
   function stop() { running.value = false; clear() }
   async function open() {
@@ -153,7 +149,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
     } finally { if (current === epoch) actionId.value = '' }
   }
 
-  watch(identity, () => { clear(); if (running.value && identity.value) void poll() }, { flush: 'sync' })
+  watch(identity, () => { clear(); if (running.value && identity.value) void loadOnce() }, { flush: 'sync' })
   return { items, unread, count, page, pageSize, loading, countLoading, error, countError, actionError, actionId, opened, arrival, blocked,
     start, stop, open, close, retry, loadPage, refreshUnread, readAndResolve }
 })

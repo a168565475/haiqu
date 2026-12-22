@@ -1,5 +1,5 @@
 import os
-from datetime import time
+from datetime import date, time
 import json
 from pathlib import Path
 
@@ -17,6 +17,11 @@ def env_list(name: str, default: str = "") -> list[str]:
     return [item.strip() for item in os.getenv(name, default).split(",") if item.strip()]
 
 
+def env_date(name: str) -> date | None:
+    value = os.getenv(name, "").strip()
+    return date.fromisoformat(value) if value else None
+
+
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-development-only")
 PRODUCTION_TASK_PMC_APPROVAL_ENABLED = env_bool("PRODUCTION_TASK_PMC_APPROVAL_ENABLED", False)
 DEBUG = env_bool("DJANGO_DEBUG", True)
@@ -30,6 +35,8 @@ PURCHASE_TRACKING_ENABLED = env_bool("PURCHASE_TRACKING_ENABLED", False)
 PURCHASE_TRACKING_POLICY_ENABLED = env_bool("PURCHASE_TRACKING_POLICY_ENABLED", False)
 # 采购企微外发须另行明确启用；关闭仍保留页面和站内提醒。
 PURCHASE_TRACKING_WECOM_ENABLED = env_bool("PURCHASE_TRACKING_WECOM_ENABLED", False)
+# 财务切账日（YYYY-MM-DD）：这天及以前的往来都算在期初余额里，不能在 ERP 再确认。不填则以已录入的期初为准。
+FINANCE_PAYABLE_CUT_OFF_DATE = env_date("FINANCE_PAYABLE_CUT_OFF_DATE")
 PUBLIC_STOCK_CUTOVER_ALLOWED_TARGETS = json.loads(os.getenv("PUBLIC_STOCK_CUTOVER_ALLOWED_TARGETS", "[]"))
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,backend")
 

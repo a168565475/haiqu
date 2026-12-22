@@ -17,6 +17,7 @@ from apps.outsourcing.models import FactoryStatus, OutsourcingFactory
 from apps.procurement.models import Supplier, SupplierPaymentTerm, SupplierType
 from .exceptions import FinanceConflict
 from .manual_payable_models import ManualPayable, ManualPayableLine
+from .payable_cut_off import assert_after_cut_off
 from .settlement_totals import CENT, MAX_AMOUNT
 
 
@@ -83,6 +84,7 @@ def create_manual(request, data):
     existing = ManualPayable.objects.filter(**identity).first()
     if existing:
         return replay(existing, fingerprint)
+    assert_after_cut_off(data["business_date"])
     supplier_id, factory_id = data.get("supplier_id"), data.get("factory_id")
     queryset = material_suppliers() if supplier_id else active_factories()
     party = get_object_or_404(queryset.select_for_update(), pk=supplier_id or factory_id)
@@ -140,6 +142,7 @@ def confirm_manual(request, pk):
     payable = lock_draft(request, pk)
     if payable.amount is None:
         raise FinanceConflict("PRICE_REQUIRED", "请先核定所有明细的货款金额。")
+    assert_after_cut_off(payable.business_date)
     assert_manual_can_confirm(payable)
     if payable.factory_id:
         from .outsource_payable_matching import late_manual_deduction

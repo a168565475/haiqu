@@ -46,7 +46,7 @@ class ApClosureUnit1Tests(APITestCase):
         opening_resp = self.client.post("/api/v1/finance/opening-payables/", {
             "supplier_id": str(self.supplier.pk),
             "direction": "PAYABLE",
-            "cut_off_date": "2026-12-31",
+            "cut_off_date": "2026-11-30",
             "amount": "1000.00",
             "source_code": "A001",
             "note": "2026年底切账期初",
@@ -89,7 +89,8 @@ class ApClosureUnit1Tests(APITestCase):
         })
         self.assertEqual(ledger_resp.status_code, 200, ledger_resp.data)
         summary = ledger_resp.data["data"][0]
-        self.assertEqual(Decimal(summary["current_amount"]), Decimal("1400.00"))
+        self.assertEqual(Decimal(summary["opening_amount"]), Decimal("1000.00"))
+        self.assertEqual(Decimal(summary["current_amount"]), Decimal("400.00"))
         self.assertEqual(Decimal(summary["closing_amount"]), Decimal("1400.00"))
 
         # 5. 付款申请可选到期初(1000)与手录(500)

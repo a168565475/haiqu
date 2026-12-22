@@ -4,11 +4,13 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.core.daily_numbering import next_daily_business_number
 from apps.finance.opening_adjustment_models import OpeningBalancePayable
+from apps.finance.payable_cut_off import close_covered_payables, counted_records, pending_payables
 from apps.organizations.models import Employee
 from apps.outsourcing.models import OutsourcingFactory
 from apps.procurement.models import Supplier
@@ -41,6 +43,9 @@ class Command(BaseCommand):
             cut_off = date.fromisoformat(options["cut_off_date"])
         except ValueError as exc:
             raise CommandError(f"切账日期格式无效：{options['cut_off_date']}") from exc
+        agreed = settings.FINANCE_PAYABLE_CUT_OFF_DATE
+        if agreed and cut_off != agreed:
+            raise CommandError(f"切账日须为 {agreed}，与系统设置一致。")
 
         operator = Employee.objects.filter(employee_code=options["operator_code"]).first()
         if operator is None:
@@ -54,6 +59,7 @@ class Command(BaseCommand):
         total_payable = ZERO
         total_prepayment = ZERO
         skipped_existing = 0
+        listed = {}
 
         for idx, row in enumerate(raw_rows, start=1):
             party_type = (row.get("party_type") or "").strip().upper()
@@ -79,6 +85,10 @@ class Command(BaseCommand):
                 supplier, factory, party_name = None, party, party.name
             else:
                 raise CommandError(f"第 {idx} 行 party_type 须为 SUPPLIER 或 FACTORY：{party_type}")
+
+            if party.pk in listed:
+                raise CommandError(f"第 {idx} 行 {party_name} 与第 {listed[party.pk]} 行重复，一户只能一笔，请先合并。")
+            listed[party.pk] = idx
 
             direction = OpeningBalancePayable.Direction.PAYABLE if balance > ZERO else OpeningBalancePayable.Direction.PREPAYMENT
             amount = abs(balance)
@@ -121,9 +131,21 @@ class Command(BaseCommand):
             f"期初欠款合计: {total_payable:.2f} 元 | 期初预付合计: {total_prepayment:.2f} 元 | 净额合计: {net_total:.2f} 元"
         )
 
+        counted = counted_records(cut_off)
+        closable, incomplete = pending_payables(cut_off)
+        for kind, number, name, day, amount in counted:
+            self.stdout.write(self.style.ERROR(f"会重复计算: {day} {kind} {number} {name} {amount:.2f} 元"))
+        for payable in closable:
+            self.stdout.write(f"计入期初后归档: {payable.material_inbound.inbound_date} {payable.number} {payable.supplier_name_snapshot}")
+        for payable in incomplete:
+            self.stdout.write(f"切账日未到齐或待核实的套餐，保留待核对: {payable.material_inbound.inbound_date} {payable.number} {payable.supplier_name_snapshot}")
+
         if not options["apply"]:
             self.stdout.write(self.style.WARNING("当前为只读预检模式，未写入任何数据。确认无误后请加 --apply 执行。"))
             return
+
+        if counted:
+            raise CommandError(f"切账日及以前已有 {len(counted)} 笔往来记在 ERP，再导期初会重复计算，请先核对，未写入任何数据。")
 
         with transaction.atomic():
             created = 0
@@ -142,4 +164,5 @@ class Command(BaseCommand):
                     recorded_by_name=operator.display_name,
                 )
                 created += 1
-        self.stdout.write(self.style.SUCCESS(f"已完成期初切账写入：新增 {created} 条，跳过已存在 {skipped_existing} 条。"))
+            closed = close_covered_payables(cut_off, operator)
+        self.stdout.write(self.style.SUCCESS(f"已完成期初切账写入：新增 {created} 条，跳过已存在 {skipped_existing} 条，归档切账日及以前的待核对应付 {closed} 张。"))

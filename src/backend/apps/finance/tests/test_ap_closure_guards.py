@@ -15,8 +15,7 @@ from apps.procurement.models import Supplier, SupplierPaymentTerm
 from .test_supplier_ledger import SupplierLedgerFixture
 
 
-@override_settings(MODULE_ACCESS_ENABLED=True, SALES_ACCESS_ENABLED=True, ALLOWED_HOSTS=["testserver"])
-class ApClosureGuardTests(SupplierLedgerFixture, APITestCase):
+class ApClosureFixture(SupplierLedgerFixture):
     api = "/api/v1/finance/"
 
     def setUp(self):
@@ -60,9 +59,9 @@ class ApClosureGuardTests(SupplierLedgerFixture, APITestCase):
             "reason_kind": "DEDUCTION", "reason": "质量扣款",
         }, format="json"))
 
-    def opening(self, amount="1000.00", direction="PAYABLE"):
+    def opening(self, amount="1000.00", direction="PAYABLE", cut_off="2026-09-30"):
         return self.ok(self.client.post(self.api + "opening-payables/", {
-            "supplier_id": str(self.supplier.pk), "direction": direction, "cut_off_date": "2026-10-31", "amount": amount,
+            "supplier_id": str(self.supplier.pk), "direction": direction, "cut_off_date": cut_off, "amount": amount,
         }, format="json"))
 
     def apply(self, *lines):
@@ -92,6 +91,9 @@ class ApClosureGuardTests(SupplierLedgerFixture, APITestCase):
             "warehouse_etag": row["warehouse_etag"], "decision": "COVER", "quantity": "125", "amount": "500",
         }, format="json", HTTP_IF_MATCH=row["manual_etag"]), 200)
 
+
+@override_settings(MODULE_ACCESS_ENABLED=True, SALES_ACCESS_ENABLED=True, ALLOWED_HOSTS=["testserver"])
+class ApClosureGuardTests(ApClosureFixture, APITestCase):
     def test_deductions_cap_both_application_and_later_payment(self):
         payable = self.confirmed_warehouse()
         self.adjust("-100.00")
@@ -152,7 +154,7 @@ class ApClosureGuardTests(SupplierLedgerFixture, APITestCase):
         self.ok(self.manual(item="打包带"))
         self.confirmed_warehouse()
         self.adjust("-100.00")
-        for month, expected in (("2026-10", "2000.00"), ("2026-11", "-100.00")):
+        for month, expected in (("2026-09", "1000.00"), ("2026-10", "1000.00"), ("2026-11", "-100.00")):
             summary, = self.get_data(month=month, supplier_id=self.supplier.pk)["data"]
             rows = self.get_data("entries/", month=month, supplier_id=self.supplier.pk)["data"]
             self.assertEqual(sum(Decimal(row["amount"] or 0) for row in rows), Decimal(expected))

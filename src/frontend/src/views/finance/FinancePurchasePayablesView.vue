@@ -172,6 +172,8 @@ const selectionDocuments = computed(() => Object.values(selectionRecords.value).
   openedRows.value.some(row => row.payable_id === payable.id && !row.legacy_package)
   && ((can('change') && payable.can_price) || (can('confirm') && payable.status === 'WAITING_FINANCE_CONFIRM')),
 ))
+const openingNotice = computed(() => openedRows.value.some(row => row.covered_by_opening)
+  ? '标为“计入期初”的明细在切账日及以前收货，货款已计入期初余额，不用再核价和确认。' : '')
 const selectionNeedsReview = computed(() => selectionRows.value.some(row =>
   row.draft && (row.legacy_package || selectionRecords.value[row.payable_id]?.status === 'WAITING_PRICE'),
 ))
@@ -210,7 +212,7 @@ function groupSelection(rows: PayableTableRow[]): SelectionRow[] {
 
 function editableLegacyPackage(row: SelectionRow) {
   const summary = row.package_summary
-  return row.legacy_package && summary?.order_quantity && summary.legacy_pricing
+  return row.legacy_package && !row.covered_by_opening && summary?.order_quantity && summary.legacy_pricing
     && summary.legacy_pricing.state !== 'NEEDS_REVIEW'
 }
 
@@ -846,7 +848,7 @@ const reconciliationDocuments = computed(() => [...new Map(openedRows.value
             <el-table-column label="应付金额" width="114" align="right" show-overflow-tooltip><template #default="{ row }">{{ listPayableAmount(row) }}</template></el-table-column>
             <el-table-column v-if="status === 'WAITING_PAYMENT' || status === 'PARTIALLY_PAID' || status === 'PAID'" label="已付金额" width="102" align="right" show-overflow-tooltip><template #default="{ row }">{{ row.paid_amount ?? '0.00' }}</template></el-table-column>
             <el-table-column v-if="status === 'WAITING_PAYMENT' || status === 'PARTIALLY_PAID' || status === 'PAID'" label="剩余未付" width="102" align="right" show-overflow-tooltip><template #default="{ row }">{{ row.remaining_amount ?? '—' }}</template></el-table-column>
-            <el-table-column label="应付状态" width="108"><template #default="{ row }"><el-tag :type="row.status === 'VOID' ? 'info' : (row.payment_status || row.status) === 'PAID' ? 'success' : (row.payment_status || row.status) === 'PARTIALLY_PAID' ? 'primary' : row.status === 'WAITING_PAYMENT' ? 'success' : 'warning'">{{ statusLabels[(row.payment_status || row.status) as PurchasePayableStatus] }}</el-tag></template></el-table-column>
+            <el-table-column label="应付状态" width="108"><template #default="{ row }"><el-tag v-if="row.covered_by_opening" type="info">计入期初</el-tag><el-tag v-else :type="row.status === 'VOID' ? 'info' : (row.payment_status || row.status) === 'PAID' ? 'success' : (row.payment_status || row.status) === 'PARTIALLY_PAID' ? 'primary' : row.status === 'WAITING_PAYMENT' ? 'success' : 'warning'">{{ statusLabels[(row.payment_status || row.status) as PurchasePayableStatus] }}</el-tag></template></el-table-column>
             <el-table-column prop="supplier_name" label="供应商" width="150" show-overflow-tooltip />
             <el-table-column v-if="rows.some(row => row.package)" label="货款归属月份" width="124"><template #default="{ row }">{{ row.package?.settlement_month ?? '—' }}</template></el-table-column>
             <template #empty><span v-if="loading">正在加载采购应付…</span><span v-else-if="listError">采购应付尚未成功加载</span><div v-else-if="filtered">没有匹配的采购应付明细 <el-button link @click="applyFilter(true)">清除筛选</el-button></div><span v-else>暂无采购应付明细</span></template>
@@ -860,6 +862,7 @@ const reconciliationDocuments = computed(() => [...new Map(openedRows.value
     :before-close="beforeCloseSelection">
     <div v-loading="selectionLoading" class="payable-detail">
       <el-alert v-if="selectionErrors.length" type="error" :closable="false" :title="selectionErrors.join('；')" />
+      <el-alert v-if="openingNotice" type="info" :closable="false" :title="openingNotice" />
       <div v-if="reconciliationDocuments.length" class="reconciliation-documents">
         <el-button v-for="[id, number] in reconciliationDocuments" :key="id" link type="primary"
           :disabled="selectionSaving" @click="reconciliationId = id">核对财务手录 · {{ number }}</el-button>
@@ -881,7 +884,7 @@ const reconciliationDocuments = computed(() => [...new Map(openedRows.value
           <el-table-column label="应付状态" width="90" show-overflow-tooltip>
             <template #default="{ row }">
               <span :title="selectionRecords[row.payable_id]?.blocked_reason ?? undefined">
-                {{ statusLabels[(selectionRecords[row.payable_id]?.status ?? row.status) as PurchasePayableStatus] }}
+                {{ row.covered_by_opening ? '计入期初' : statusLabels[(selectionRecords[row.payable_id]?.status ?? row.status) as PurchasePayableStatus] }}
               </span>
             </template>
           </el-table-column>

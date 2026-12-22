@@ -9,6 +9,7 @@ from apps.core.audit import write_audit_log
 from apps.core.daily_numbering import next_daily_business_number
 
 from .exceptions import FinanceConflict
+from .payable_cut_off import assert_after_cut_off
 from .receipt_common import lock_receipt_accounts, receipt_account_snapshot
 from .services import mutation_result
 from .supplier_payment_application_models import SupplierPaymentApplication
@@ -55,6 +56,7 @@ def create_payment(request, *, allow_application=False):
     serializer = serializer_class(data=request.data)
     serializer.is_valid(raise_exception=True)
     data = serializer.validated_data
+    assert_after_cut_off(data["paid_on"])
     party = payment_party(data)
     factory_id = data.get("factory_id")
     supplier_id = data.get("supplier_id")

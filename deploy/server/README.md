@@ -96,6 +96,12 @@ docker image load --input new-images.tar
 工具测试：`python -B deploy/server/test_image_delta.py`。测试仅创建项目 `qa/.image_delta_unit_temp` 下的独占小型归档，结束自动清理，不调用 Docker 或真实数据库。
 
 
+## 财务切账日
+
+首次发布财务切账防护时，先在 `/etc/haiqu-erp/server.env` 加上 `FINANCE_PAYABLE_CUT_OFF_DATE=2026-12-31`，再切换后端镜像。漏加时，要等录入期初余额后才开始拦截。正式启用后不要改动或删除这一行。
+
+期初余额用 `import_opening_payables` 导入，先不带 `--apply` 预检。带 `--apply` 时，会在同一个事务里写入期初，并归档切账日及以前尚未确认的旧应付；未到齐的套餐会保留。
+
 ## 获客模块发布
 
 更新获客模块时，按 [第一阶段清单](../../docs/outreach/deploy-checklist.md) 发布，数据库迁移分别指定 `ai_gateway`、`mailer`、`outreach`。后端与 `outreach-worker` 使用同一个镜像标签，知识库从 `/srv/haiqu-erp/kb` 只读挂载到 `/kb`。第一阶段在正式环境文件里保留 `OUTREACH_SEND_ENABLED=False`。

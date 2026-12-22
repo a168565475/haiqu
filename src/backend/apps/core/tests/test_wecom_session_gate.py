@@ -8,6 +8,10 @@ from apps.core.middleware import ErpSessionAccessMiddleware
 
 
 class WeComSessionGateTests(SimpleTestCase):
+    def setUp(self):
+        # 这里只测拦截分支，用的是假账号；角色同步会写数据库，由 test_role_superusers 单独覆盖。
+        self.enterContext(patch("apps.access_control.superuser_services.sync_role_superuser"))
+
     def request(self, path, *, authenticated=True):
         request = RequestFactory().get(path)
         request.user = SimpleNamespace(is_authenticated=authenticated)

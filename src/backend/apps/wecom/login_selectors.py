@@ -19,6 +19,7 @@ ACTIVE_BINDING = Q(employee__status="ACTIVE", employee__archived_at__isnull=True
 MANAGEMENT_CODES = {"organizations.manage_organization"} | {
     f"access_control.{code}" for code, _, _ in MANAGEMENT_OPERATIONS
 }
+LOGIN_CODES = frozenset(PERMISSION_CODES)
 LEGACY_CODES = (set(PERMISSION_CODES) | {code for children in IMPLIED.values() for code in children}
                 | set(LEGACY_ALIASES.values()) | set(LEGACY_ACTION_PERMISSIONS.values())) - MANAGEMENT_CODES
 
@@ -34,17 +35,34 @@ def permission_filter(codes, prefix="permission__"):
     return result
 
 
+def login_scopes(code):
+    scopes = set(scopes_for(code))
+    # 资源开关回退不会撤销已有动作；空资源仍由原业务选择器返回空范围。
+    resource_scope = scope_kind(code)
+    if resource_scope:
+        scopes.add(resource_scope)
+        if code.startswith("outsourcing.") and "outsourcingorder" in code:
+            scopes.update(("WORKSHOP", "STOCK"))
+    return scopes
+
+
+def grant_allows_login(code, scope):
+    """与 role_action_filter 是同一条规则，用来判断已经取出的单条授权。"""
+    return code in LOGIN_CODES and scope in login_scopes(code)
+
+
+def has_role_action(employee_id):
+    grants = current_assignments(employee_id).values_list(
+        "role_profile__action_grants__permission__content_type__app_label",
+        "role_profile__action_grants__permission__codename", "role_profile__action_grants__scope",
+    ).filter(role_profile__action_grants__isnull=False)
+    return any(grant_allows_login(f"{app}.{codename}", scope) for app, codename, scope in grants)
+
+
 def role_action_filter():
     by_scopes = defaultdict(list)
     for code in PERMISSION_CODES:
-        scopes = set(scopes_for(code))
-        # 资源开关回退不会撤销已有动作；空资源仍由原业务选择器返回空范围。
-        resource_scope = scope_kind(code)
-        if resource_scope:
-            scopes.add(resource_scope)
-            if code.startswith("outsourcing.") and "outsourcingorder" in code:
-                scopes.update(("WORKSHOP", "STOCK"))
-        by_scopes[tuple(sorted(scopes))].append(code)
+        by_scopes[tuple(sorted(login_scopes(code)))].append(code)
     result = Q(pk__in=[])
     for scopes, codes in by_scopes.items():
         result |= (permission_filter(codes, "role_profile__action_grants__permission__")

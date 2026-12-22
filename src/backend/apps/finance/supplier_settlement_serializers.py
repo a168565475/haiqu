@@ -7,7 +7,7 @@ from .supplier_ledger_serializers import LedgerPartyOptionSerializer
 from .supplier_settlement_models import SupplierPayment
 
 
-PAYABLE_KINDS = ("PURCHASE", "OUTSOURCE")
+PAYABLE_KINDS = ("PURCHASE", "OUTSOURCE", "MANUAL", "OPENING")
 
 
 class SettlementCreateSerializer(serializers.Serializer):
@@ -45,6 +45,7 @@ class SupplierAllocationInputSerializer(serializers.Serializer):
 
 class SupplierPaymentRegistrationSerializer(SupplierPaymentCreateSerializer):
     application_id = serializers.UUIDField(required=False)
+    auto_offset = serializers.BooleanField(required=False, default=False)
 
 
 class SupplierOffsetCreateSerializer(SettlementCreateSerializer):

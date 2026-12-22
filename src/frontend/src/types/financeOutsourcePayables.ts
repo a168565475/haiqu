@@ -2,6 +2,8 @@ export const outsourcePayableStatuses = {
   WAITING_PRICE: '待核价',
   WAITING_FINANCE_CONFIRM: '待财务确认',
   WAITING_PAYMENT: '待付款',
+  PARTIALLY_PAID: '部分已付',
+  PAID: '已结清',
   VOID: '已作废',
 } as const
 
@@ -44,6 +46,9 @@ export interface OutsourcePayable {
   reference_unit_price: string | null
   unit_price: string | null
   amount: string | null
+  paid_amount?: string
+  remaining_amount?: string | null
+  payment_status?: OutsourcePayableStatus
   coverage_reference: string
   coverage_quantity: string | null
   coverage_amount: string | null
@@ -85,6 +90,7 @@ export interface OutsourcePayablePricing {
   coverage_quantity?: string | null
   coverage_amount?: string | null
   manual_reviews?: ManualPayableReview[]
+  confirm?: boolean
 }
 
 export interface PayableFactoryOption { id: string; name: string }

@@ -1,25 +1,30 @@
 from decimal import Decimal
 
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_field, extend_schema_serializer
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import Count, Q
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.access_control.module_operations import ACTION_OVERRIDES
+from apps.access_control.sales_policy import has_permission
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.exceptions import DatabaseMigrationRequired
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.outsourcing.models import OutsourcingFactory
 from .outsource_payable_models import OutsourcePayable, outsource_payable_enabled, outsource_settlement_enabled
+from .payment_status_helper import PAYMENT_STATUS_VALUES, annotate_payable_payment_progress
 from .purchase_payable_models import PurchasePayableStatus
 from .purchase_payable_serializers import PurchasePayablePageMetaSerializer
+from .services import carry_etag
 
 
 class PayableQuery(serializers.Serializer):
     q = serializers.CharField(required=False, max_length=200, allow_blank=True)
-    status = serializers.ChoiceField(choices=PurchasePayableStatus.values, required=False)
+    status = serializers.ChoiceField(choices=PAYMENT_STATUS_VALUES, required=False)
     source_kind = serializers.ChoiceField(choices=['QUALITY', 'DIRECT'], required=False)
     month = serializers.RegexField(r'^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$', required=False)
 
@@ -58,6 +63,7 @@ class PriceInput(ReviewInput):
     coverage_reference = serializers.CharField(max_length=200, allow_blank=True, required=False)
     coverage_quantity = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal(0), required=False)
     coverage_amount = serializers.DecimalField(max_digits=22, decimal_places=2, min_value=Decimal(0), required=False)
+    confirm = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
         if self.initial_data.keys() - self.fields.keys():
@@ -85,6 +91,9 @@ class PayableRow(serializers.ModelSerializer):
     coverage_difference = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, allow_null=True)
     paper_coverage_difference = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, allow_null=True)
     manual_coverage_difference = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, allow_null=True)
+    paid_amount = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, default=Decimal('0.00'))
+    remaining_amount = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, default=Decimal('0.00'))
+    payment_status = serializers.CharField(read_only=True, default='')
     etag = serializers.SerializerMethodField()
 
     def get_etag(self, obj) -> str:
@@ -95,7 +104,8 @@ class PayableRow(serializers.ModelSerializer):
         fields = ['id','number','source_kind','source_id','source_line_id','source_number','order_id','order_number',
                   'production_task_id','production_task_number','product_name','part_name','craft_name','factory_id',
                   'factory_name','quantity','unit','business_date','business_month','payment_term_months','due_month',
-                  'price_unit','unit_area_sqm','reference_unit_price','unit_price','amount','status','source_snapshot',
+                  'price_unit','unit_area_sqm','reference_unit_price','unit_price','amount','paid_amount',
+                  'remaining_amount','status','payment_status','source_snapshot',
                   'coverage_reference','coverage_quantity','coverage_amount','coverage_difference','adjustment_of_id',
                   'paper_coverage_difference','manual_coverage_difference',
                   'manual_coverage_quantity','manual_coverage_amount','prior_quantity','prior_amount',
@@ -173,21 +183,37 @@ class OutsourcePayableViewSet(viewsets.GenericViewSet):
         query = PayableQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
         filters = query.validated_data
-        rows = self.get_queryset().filter(**{k: filters[k] for k in ('source_kind', 'status') if k in filters})
+        base_rows = annotate_payable_payment_progress(
+            self.get_queryset(), fk_field='origin_link__outsource_payable_id',
+        )
+        if 'source_kind' in filters:
+            base_rows = base_rows.filter(source_kind=filters['source_kind'])
         if 'month' in filters:
-            rows = rows.filter(business_month=filters['month'] + '-01')
+            base_rows = base_rows.filter(business_month=filters['month'] + '-01')
         if term := filters.get('q'):
-            rows = rows.filter(Q(production_task_number__icontains=term) | Q(factory_name__icontains=term)
-                               | Q(number__icontains=term) | Q(order_number__icontains=term)
-                               | Q(source_number__icontains=term))
+            base_rows = base_rows.filter(Q(production_task_number__icontains=term) | Q(factory_name__icontains=term)
+                                         | Q(number__icontains=term) | Q(order_number__icontains=term)
+                                         | Q(source_number__icontains=term))
+        counts = dict.fromkeys(PAYMENT_STATUS_VALUES, 0)
+        for row in base_rows.order_by().values('payment_status').annotate(total=Count('pk')):
+            counts[row['payment_status']] = row['total']
+        rows = base_rows.filter(payment_status=filters['status']) if 'status' in filters else base_rows
         page = self.paginate_queryset(rows)
-        return self.get_paginated_response(PayableRow(page, many=True).data)
+        response = self.get_paginated_response(PayableRow(page, many=True).data)
+        response.data['status_counts'] = counts
+        return response
 
     def payable_response(self, row):
         if row.confirmed_at and outsource_settlement_enabled():
             from .supplier_settlement_selectors import outsource_payable_balances
             row.offset_amount, row.remaining_amount = outsource_payable_balances(row.factory_id).values_list(
                 'allocated_amount', 'available_amount').get(pk=row.pk)
+            row.paid_amount = row.offset_amount
+        else:
+            row.paid_amount = Decimal('0.00')
+            row.remaining_amount = row.amount if (row.confirmed_at and row.amount and row.amount > 0) else Decimal('0.00')
+        from .payment_status_helper import compute_payment_status
+        row.payment_status = compute_payment_status(row.status, row.amount, row.paid_amount)
         return Response({'data': PayableDetail(row).data}, headers={'ETag': etag_for_instance(row)})
 
     @extend_schema(responses=PayableResponse)
@@ -209,11 +235,20 @@ class OutsourcePayableViewSet(viewsets.GenericViewSet):
     @extend_schema(request=PriceInput, responses=PayableResponse,
                    parameters=[OpenApiParameter('If-Match', str, OpenApiParameter.HEADER, required=True)])
     @action(detail=True, methods=['patch'])
+    @transaction.atomic
     def pricing(self, request, pk=None):
-        from .outsource_payable_services import update_pricing
+        from .outsource_payable_services import confirm_payable, update_pricing
         payload = PriceInput(data=request.data)
         payload.is_valid(raise_exception=True)
-        return self.payable_response(update_pricing(request, pk, payload.validated_data))
+        data = dict(payload.validated_data)
+        should_confirm = data.pop('confirm', False)
+        if should_confirm and not has_permission(request, 'finance.confirm_outsourcepayable'):
+            raise PermissionDenied('没有确认外发应付权限。')
+        row = update_pricing(request, pk, data)
+        if should_confirm and row.status == PurchasePayableStatus.WAITING_FINANCE_CONFIRM:
+            carry_etag(request, row)
+            row = confirm_payable(request, row.pk)
+        return self.payable_response(row)
 
     @extend_schema(request=ReviewInput, responses=PayableResponse,
                    parameters=[OpenApiParameter('If-Match', str, OpenApiParameter.HEADER, required=True)])

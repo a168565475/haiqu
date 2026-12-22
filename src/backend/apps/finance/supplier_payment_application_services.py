@@ -12,11 +12,12 @@ from .services import mutation_result
 from .supplier_payment_application_models import (
     FactoryPaymentApplicationParty, OutsourcePaymentApplicationSource, SupplierPaymentApplication, SupplierPaymentApplicationLine,
 )
-from .supplier_payment_application_selectors import active_paid_amount, requestable_payables
+from .supplier_payment_application_selectors import active_paid_amount, all_requestable_payables, party_payment_limit
 from .supplier_payment_application_serializers import SupplierApplicationCreateSerializer
 from .supplier_settlement_models import SupplierPayment
 from .supplier_settlement_selectors import (
-    ZERO, application_line_balances, factory_linked_payment_capacity, lock_payables, payment_party,
+    ZERO, application_line_balances, factory_linked_payment_capacity, lock_party, lock_payables,
+    payment_party,
 )
 
 
@@ -47,13 +48,14 @@ def create_application(request):
     supplier_id, factory_id = data.get("supplier_id"), data.get("factory_id")
     amounts = {line["payable_id"]: line["amount"] for line in data["lines"]}
     lock_payables(amounts, factory_id=factory_id)
-    payables = requestable_payables(supplier_id, factory_id=factory_id).filter(pk__in=amounts).in_bulk()
+    payables = {row.pk: row for row in all_requestable_payables(supplier_id, factory_id=factory_id) if row.pk in amounts}
     if len(payables) != len(amounts):
         raise FinanceConflict("APPLICATION_PAYABLE_UNAVAILABLE", "请选择该往来单位已确认且仍有可申请金额的人民币应付。")
     for payable_id, amount in amounts.items():
         payable = payables[payable_id]
         if amount > payable.requestable_amount:
             raise FinanceConflict("APPLICATION_AMOUNT_EXCEEDED", f"应付单 {payable.number} 的可申请金额已变化，请刷新后重新选款。")
+    assert_within_party_limit(data["amount"], supplier_id, factory_id)
     employee = request.employee
     application = SupplierPaymentApplication.objects.create(
         pk=mutation.resource_id, number=next_daily_business_number("SUPPLIER_PAYMENT_APPLICATION"),
@@ -63,28 +65,46 @@ def create_application(request):
         recorded_by=employee, recorded_by_name_snapshot=employee.display_name,
         department_name_snapshot=primary_department_name(employee),
     )
+    ordered_payables = list(payables.values())
     lines = SupplierPaymentApplicationLine.objects.bulk_create([
         SupplierPaymentApplicationLine(
-            application=application, payable_id=None if factory_id else payable.pk,
+            application=application,
+            payable_id=payable.pk if payable.payable_kind == "PURCHASE" else None,
+            manual_payable_id=payable.pk if payable.payable_kind == "MANUAL" else None,
+            opening_payable_id=payable.pk if payable.payable_kind == "OPENING" else None,
             payable_number=payable.number,
             inbound_date=payable.candidate_date, confirmed_amount=payable.amount,
             offset_amount=payable.allocated_amount, amount=amounts[payable.pk],
         )
-        for payable in payables.values()
+        for payable in ordered_payables
     ])
     if factory_id:
         FactoryPaymentApplicationParty.objects.create(application=application, factory_id=factory_id)
-        OutsourcePaymentApplicationSource.objects.bulk_create([
-            OutsourcePaymentApplicationSource(line=line, outsource_payable_id=pk) for line, pk in zip(lines, payables, strict=True)
-        ])
+    outsource_links = [
+        OutsourcePaymentApplicationSource(line=line, outsource_payable_id=payable.pk)
+        for line, payable in zip(lines, ordered_payables, strict=True)
+        if payable.payable_kind == "OUTSOURCE"
+    ]
+    if outsource_links:
+        OutsourcePaymentApplicationSource.objects.bulk_create(outsource_links)
     audit_application(request, application, "CREATE", {"payables": {str(pk): str(amount) for pk, amount in amounts.items()}})
     return application, False
 
 
+def assert_within_party_limit(amount, supplier_id, factory_id, *, application=None, reserved=ZERO):
+    # 与登记调账共用往来单位锁，避免两份申请各自通过同一净额。
+    lock_party(supplier_id, factory_id)
+    limit = max(party_payment_limit(supplier_id, factory_id=factory_id,
+                                    excluding_application=application.pk if application else None) - reserved, ZERO)
+    if amount > limit:
+        raise FinanceConflict("PARTY_NET_AMOUNT_EXCEEDED",
+                              f"该单位有扣款或重复应付尚未冲减，本次最多可付 {limit:,.2f} 元，请调整金额。")
+
+
 def lock_application_payables(application):
-    key = "origin_link__outsource_payable_id" if application.factory_id else "payable_id"
-    lock_payables(application.lines.values_list(key, flat=True), factory_id=application.factory_id)
-    return list(application_line_balances(application.lines.all()))
+    lines = list(application.lines.select_related("origin_link"))
+    lock_payables([line.original_payable_id for line in lines], factory_id=application.factory_id)
+    return list(application_line_balances(application.lines.select_related("origin_link")))
 
 
 def application_for_payment(application_id, supplier_id, nature, amount, previous, *, factory_id=None):
@@ -95,13 +115,19 @@ def application_for_payment(application_id, supplier_id, nature, amount, previou
         raise FinanceConflict("APPLICATION_WITHDRAWN", "此申请已撤回未执行金额。")
     lines = lock_application_payables(application)
     # 其他入口抵账会减少原单余额，关联实付仍须保留同张应付上其他申请的占用。
-    balances = dict(requestable_payables(supplier_id, factory_id=factory_id, excluding_application=application.pk)
-                    .filter(pk__in=[line.original_payable_id for line in lines]).values_list("id", "requestable_amount"))
+    target_ids = {line.original_payable_id for line in lines}
+    balances = {
+        row.pk: row.requestable_amount
+        for row in all_requestable_payables(supplier_id, factory_id=factory_id, excluding_application=application.pk)
+        if row.pk in target_ids
+    }
     offset = sum((line.linked_offset_amount for line in lines), ZERO)
     paid_unallocated = active_paid_amount(application) - offset
     eligible = sum((min(line.occupied_amount, balances.get(line.original_payable_id, ZERO)) for line in lines), ZERO)
-    if amount > eligible - paid_unallocated or factory_id and amount > factory_linked_payment_capacity(factory_id):
+    has_outsource = any(line.payable_kind == "OUTSOURCE" for line in lines)
+    if amount > eligible - paid_unallocated or (factory_id and has_outsource and amount > factory_linked_payment_capacity(factory_id)):
         raise FinanceConflict("APPLICATION_PAYMENT_AMOUNT_EXCEEDED", "实付金额超出申请剩余金额或所选应付当前可付余额。")
+    assert_within_party_limit(amount, supplier_id, factory_id, application=application, reserved=paid_unallocated)
     return application
 
 

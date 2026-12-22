@@ -60,7 +60,11 @@ export async function fetchStandalonePaymentOptions() {
   return (await apiClient.get<{ data: SupplierPaymentOptions }>(paymentRoot + 'payment-options/')).data.data
 }
 
-export async function registerStandalonePayment(body: CreateSupplierPayment & { application_id?: string }, etag: string, key: string) {
+export async function registerStandalonePayment(
+  body: CreateSupplierPayment & { application_id?: string; auto_offset?: boolean },
+  etag: string,
+  key: string,
+) {
   return (await apiClient.post<{ data: SupplierPaymentRecord }>(paymentRoot, body, {
     headers: { 'If-Match': etag, 'Idempotency-Key': key },
   })).data.data

@@ -7,7 +7,7 @@ from django.db.models.deletion import ProtectedError, RestrictedError
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import get_object_or_404
 
-from apps.core.api.concurrency import require_matching_etag
+from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.audit import write_audit_log
 from apps.core.daily_numbering import next_daily_business_number
 from .exceptions import FinanceConflict, OriginalResultDeleted
@@ -118,3 +118,10 @@ def require_receipt_account(account):
     """U04调用方须在事务中先锁币种、再锁账户，并传入重新读取的币种状态。"""
     if account.status != "ACTIVE" or account.currency.code != "CNY" or account.currency.status != "ACTIVE" or account.currency.archived_at:
         raise FinanceConflict("ACCOUNT_UNAVAILABLE", "新人民币收款只能选择启用的人民币账户。")
+
+
+def carry_etag(request, instance):
+    """同一请求内继续确认刚保存的单据，后续版本校验以保存后的版本为准。"""
+    http = getattr(request, "_request", request)
+    http.META["HTTP_IF_MATCH"] = etag_for_instance(instance)
+    http.__dict__.pop("headers", None)

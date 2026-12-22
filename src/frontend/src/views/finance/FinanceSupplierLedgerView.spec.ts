@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { AxiosError, type AxiosResponse } from 'axios'
 import ElementPlus, { ElOption, ElSelect } from 'element-plus'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -167,4 +168,55 @@ it('加工厂申请按本厂的外发应付和归属月选款，提交真实外�
       lines: [{ payable_id: 'outsource-1', amount: '192.00' }],
     }, { headers: { 'Idempotency-Key': expect.any(String) } })
   } finally { wrapper.unmount(); get.mockRestore(); post.mockRestore() }
+})
+
+it('申请超出单位净额时可直接改小金额再提交，不必刷新重选', async () => {
+  const supplier: SupplierLedgerOption = { id: 'supplier-1', supplier_name: '华东管材', supplier_number: 'GYS01' }
+  const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { data: [{
+    month: '2026-12', current_balance: '100.00', occupied_amount: '0.00', requestable_amount: '100.00',
+    payables: [{ id: 'manual-1', number: 'CGYF1', payable_kind: 'MANUAL', inbound_date: '2026-12-01',
+      confirmed_amount: '100.00', current_balance: '100.00', offset_amount: '0.00', occupied_amount: '0.00',
+      requestable_amount: '100.00', payment_term_months: 1, due_month: '2027-01' }],
+  }] } })
+  const message = '该单位有扣款或重复应付尚未冲减，本次最多可付 90.00 元，请调整金额。'
+  const post = vi.spyOn(apiClient, 'post')
+    .mockRejectedValueOnce(new AxiosError('conflict', undefined, undefined, undefined, {
+      status: 409, data: { error: { code: 'PARTY_NET_AMOUNT_EXCEEDED', message } },
+    } as AxiosResponse))
+    .mockResolvedValueOnce({ data: { data: { id: 'app-1', number: 'FKSQ1' } } })
+  const wrapper = mount(SupplierPaymentApplicationForm, {
+    props: { initialSupplier: 'supplier-1', suppliers: [supplier], loadingSuppliers: false },
+    global: { plugins: [ElementPlus], stubs: { AppWindowDialog: { template: '<div><slot/><slot name="footer"/></div>' } } },
+  })
+  try {
+    await flushPromises()
+    await wrapper.get('.month-toggle').trigger('click')
+    await wrapper.get('.month-row input[type="checkbox"]').setValue(true)
+    const form = wrapper.get('[id="supplier-payment-application"]')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain(message)
+    expect(wrapper.text()).not.toContain('刷新可申请额')
+    await wrapper.get('input[aria-label="CGYF1 本次申请金额"]').setValue('90.00')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(post.mock.calls[1]?.[1]).toMatchObject({ lines: [{ payable_id: 'manual-1', amount: '90.00' }] })
+    expect(wrapper.emitted('saved')).toEqual([['app-1']])
+  } finally { wrapper.unmount(); get.mockRestore(); post.mockRestore() }
+})
+
+it('单位类型和只看有欠款由接口筛选，切换后回到第一页', async () => {
+  const wrapper = await setupLedger(false)
+  try {
+    await wrapper.vm.$router.push({ name: 'finance-supplier-ledger', query: { month: '2026-12', page: '2' } })
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === '加工厂')!.trigger('click')
+    await flushPromises()
+    expect(fetchSupplierLedger).toHaveBeenLastCalledWith(
+      { month: '2026-12', party_type: 'FACTORY', page: 1, page_size: 50 }, expect.any(AbortSignal))
+    await wrapper.get('input[type="checkbox"]').setValue(true)
+    await flushPromises()
+    expect(fetchSupplierLedger).toHaveBeenLastCalledWith(
+      { month: '2026-12', party_type: 'FACTORY', with_balance: true, page: 1, page_size: 50 }, expect.any(AbortSignal))
+  } finally { wrapper.unmount() }
 })

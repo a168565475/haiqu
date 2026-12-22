@@ -9,6 +9,7 @@ from apps.inventory.models import MaterialInboundStatus, PURCHASE_RECEIVING_SECT
 from apps.inventory.pipe_receipt_basis import is_root_receipt
 from apps.inventory.purchase_receiving_sections import OTHER_SECTION, RECEIVING_SELECTIONS
 from apps.procurement.models import PurchaseOrderLine
+from .payment_status_helper import PAYMENT_STATUS_CHOICES, compute_payment_status
 from .purchase_payable_models import PurchasePayable, PurchasePayableLine, PurchasePayableStatus, PurchaseSettlementBasis
 from .purchase_payable_packages import NEEDS_REVIEW, legacy_package_line, package_purchase_line, payable_status_display, snapshot_color
 from .purchase_payable_quantities import receipt_quantity, receipt_unit
@@ -20,7 +21,7 @@ PURCHASE_PAYABLE_SECTIONS = {**PURCHASE_RECEIVING_SECTION_NAMES, OTHER_SECTION: 
 
 class PurchasePayableQuerySerializer(serializers.Serializer):
     q = serializers.CharField(max_length=200, required=False, allow_blank=True)
-    status = serializers.ChoiceField(choices=PurchasePayableStatus.choices, required=False)
+    status = serializers.ChoiceField(choices=PAYMENT_STATUS_CHOICES, required=False)
     supplier_id = serializers.UUIDField(required=False)
     inbound_date_from = serializers.DateField(required=False)
     inbound_date_to = serializers.DateField(required=False)
@@ -37,7 +38,7 @@ class PurchasePayableQuerySerializer(serializers.Serializer):
 
 
 class PurchasePayableLineQuerySerializer(PurchasePayableQuerySerializer):
-    status = serializers.ChoiceField(choices=[*PurchasePayableStatus.choices, ("WAITING_REVIEW", "待核对")], required=False)
+    status = serializers.ChoiceField(choices=[*PAYMENT_STATUS_CHOICES, ("WAITING_REVIEW", "待核对")], required=False)
     payable_id = serializers.UUIDField(required=False)
     material_section = serializers.ChoiceField(choices=PURCHASE_PAYABLE_SECTIONS, required=False)
 
@@ -74,6 +75,7 @@ class PurchasePayablePricingSerializer(serializers.Serializer):
     short_delivery_reference = serializers.CharField(max_length=500, required=False, allow_blank=True)
     sync_packages = serializers.BooleanField(required=False)
     package_anchor_id = serializers.UUIDField(required=False)
+    confirm = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
         if bool(attrs.get("sync_packages")) == bool(attrs["lines"]):
@@ -355,6 +357,9 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
     due_month = CalendarMonthField(read_only=True, allow_null=True)
     currency_code = serializers.CharField(source="currency_code_snapshot", read_only=True)
     amount = serializers.SerializerMethodField()
+    paid_amount = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, default=Decimal("0.00"))
+    remaining_amount = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, default=Decimal("0.00"))
+    payment_status = serializers.SerializerMethodField()
     status_display = serializers.SerializerMethodField()
     confirmed_by = serializers.SerializerMethodField()
     price_complete = serializers.SerializerMethodField()
@@ -370,7 +375,8 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
         fields = (
             "id", "number", "material_inbound_id", "supplier", "supplier_number_snapshot",
             "supplier_name_snapshot", "purchase_order_number_snapshot", "inbound_number_snapshot",
-            "currency_code_snapshot", "currency_name_snapshot", "status", "status_display", "amount",
+            "currency_code_snapshot", "currency_name_snapshot", "status", "payment_status", "status_display",
+            "amount", "paid_amount", "remaining_amount",
             "supplier_number", "supplier_name", "purchase_order_id", "purchase_order_number", "inbound_id",
             "inbound_number", "inbound_date", "currency_code", "price_complete", "blocked_reason",
             "payment_term_id", "payment_term_months", "due_month",
@@ -379,6 +385,11 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
             "confirmed_by", "void_reason", "created_at", "updated_at", "etag", "can_price", "can_confirm",
             "can_void", "can_sync_packages", "lines",
         )
+
+    def get_payment_status(self, obj) -> str:
+        if hasattr(obj, "payment_status"):
+            return obj.payment_status
+        return compute_payment_status(obj.status, obj.amount, getattr(obj, "paid_amount", Decimal("0.00")))
 
     def get_supplier(self, obj) -> dict[str, str] | None:
         return {"id": str(obj.supplier_id), "number": obj.supplier_number_snapshot,
@@ -493,14 +504,23 @@ class PurchasePayableListLineSerializer(PurchasePayableLineSerializer):
     supplier_id = serializers.UUIDField(source="payable.supplier_id", read_only=True, allow_null=True)
     inbound_date = serializers.DateField(source="payable.material_inbound.inbound_date", read_only=True)
     status = serializers.CharField(source="payable.status", read_only=True)
+    payment_status = serializers.SerializerMethodField()
+    paid_amount = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, default=Decimal("0.00"))
+    remaining_amount = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, default=Decimal("0.00"))
     status_display = serializers.SerializerMethodField()
     package_summary = serializers.SerializerMethodField()
     purchase_material = PayablePurchaseMaterialSerializer(source="purchase_order_line", read_only=True)
 
     class Meta(PurchasePayableLineSerializer.Meta):
         fields = PurchasePayableLineSerializer.Meta.fields + (
-            "payable_id", "payable_number", "supplier_id", "inbound_date", "status", "status_display", "package_summary", "purchase_material",
+            "payable_id", "payable_number", "supplier_id", "inbound_date", "status", "payment_status",
+            "paid_amount", "remaining_amount", "status_display", "package_summary", "purchase_material",
         )
+
+    def get_payment_status(self, obj) -> str:
+        if hasattr(obj, "payment_status"):
+            return obj.payment_status
+        return compute_payment_status(obj.payable.status, obj.payable.amount, getattr(obj, "paid_amount", Decimal("0.00")))
 
     @extend_schema_field(PurchasePayablePackageSummarySerializer(allow_null=True))
     def get_package_summary(self, obj):

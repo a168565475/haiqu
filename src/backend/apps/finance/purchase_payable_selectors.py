@@ -4,6 +4,7 @@ from django.db.models.functions import Cast, JSONArray, JSONObject, NullIf, RowN
 
 from apps.inventory.purchase_receiving_sections import with_receiving_section
 from apps.procurement.models import PurchaseOrderLine
+from .payment_status_helper import PAYMENT_STATUS_VALUES, annotate_payable_payment_progress
 from .purchase_payable_models import PurchasePayable, PurchasePayableLine, PurchasePayableStatus
 
 
@@ -22,13 +23,16 @@ def pricing_lines():
 
 def purchase_payables(filters=None, *, detail=False):
     filters = filters or {}
-    queryset = PurchasePayable.objects.select_related(
-        "supplier", "material_inbound__purchase_order", "confirmed_by_employee", "voided_by_employee",
-    ).prefetch_related(
-        Prefetch(
-            "lines",
-            queryset=pricing_lines().select_related("material_inbound_line", "purchase_order_line"),
+    queryset = annotate_payable_payment_progress(
+        PurchasePayable.objects.select_related(
+            "supplier", "material_inbound__purchase_order", "confirmed_by_employee", "voided_by_employee",
+        ).prefetch_related(
+            Prefetch(
+                "lines",
+                queryset=pricing_lines().select_related("material_inbound_line", "purchase_order_line"),
+            ),
         ),
+        fk_field="payable_id",
     )
     if filters.get("q"):
         term = filters["q"]
@@ -42,7 +46,11 @@ def purchase_payables(filters=None, *, detail=False):
             | Q(material_inbound__purchase_order__production_task_number_snapshot__icontains=term)
         )
     if filters.get("status"):
-        queryset = queryset.filter(status=filters["status"])
+        req_status = filters["status"]
+        if req_status in ("WAITING_PAYMENT", "PARTIALLY_PAID", "PAID"):
+            queryset = queryset.filter(payment_status=req_status)
+        else:
+            queryset = queryset.filter(status=req_status)
     if filters.get("supplier_id"):
         queryset = queryset.filter(supplier_id=filters["supplier_id"])
     if filters.get("inbound_id"):
@@ -88,9 +96,15 @@ def purchase_payable_lines(filters):
     pending_review = payable_filters.get("status") == "WAITING_REVIEW"
     if pending_review:
         payable_filters.pop("status")
-    queryset = pricing_lines().select_related(
-        "payable__material_inbound__purchase_order__completed_by_employee", "material_inbound_line", "purchase_order_line",
-    ).filter(payable__in=purchase_payables(payable_filters))
+    queryset = annotate_payable_payment_progress(
+        pricing_lines().select_related(
+            "payable__material_inbound__purchase_order__completed_by_employee", "material_inbound_line", "purchase_order_line",
+        ).filter(payable__in=purchase_payables(payable_filters)),
+        fk_field="payable_id",
+        amount_field="payable__amount",
+        status_field="payable__status",
+        outer_ref="payable_id",
+    )
     if pending_review:
         queryset = queryset.filter(payable__status__in=[PurchasePayableStatus.WAITING_PRICE, PurchasePayableStatus.WAITING_FINANCE_CONFIRM])
     if payable_id := filters.get("payable_id"):
@@ -138,10 +152,14 @@ def purchase_payable_lines(filters):
 
 def purchase_payable_status_counts(filters):
     lines = purchase_payable_lines({key: value for key, value in filters.items() if key != "status"})
-    counts = PurchasePayableLine.objects.filter(pk__in=Subquery(lines.order_by().values("pk"))).values(
-        "payable__status",
-    ).annotate(total=Count("pk"))
-    return {**dict.fromkeys(PurchasePayableStatus.values, 0), **{row["payable__status"]: row["total"] for row in counts}}
+    counts = annotate_payable_payment_progress(
+        PurchasePayableLine.objects.filter(pk__in=Subquery(lines.order_by().values("pk"))),
+        fk_field="payable_id",
+        amount_field="payable__amount",
+        status_field="payable__status",
+        outer_ref="payable_id",
+    ).values("payment_status").annotate(total=Count("pk"))
+    return {**dict.fromkeys(PAYMENT_STATUS_VALUES, 0), **{row["payment_status"]: row["total"] for row in counts}}
 
 
 def purchase_payable_suppliers():

@@ -31,7 +31,7 @@ const row = {source_row:4, business_date:'2026-01-01', source_business_date:'202
   balance_basis:'O',invoice_date:'2026-01-02',invoice_number:'发票1',invoiced:'80',payment_date:'2026-08-07',
   source_payment_date:'2026-06-07',paid:'90',fee:null,balance:'20',note:'纸单',review_note:'实付日期已核对',handling:'拟补'}
 const page: DirectoryEntriesResponse = {data:[row],meta:{code:'A001',name:'甲加工厂',page:1,page_size:50,total:1,total_pages:1}}
-async function openView(query: Record<string,string> = {}) {
+async function openView(query: Record<string,string> = { view: 'directory' }) {
   const router = createRouter({history:createMemoryHistory(),routes:[
     {path:'/finance/supplier-ledger',name:'finance-supplier-ledger',component:FinanceSupplierLedgerView},
   ]})

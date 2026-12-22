@@ -10,6 +10,8 @@ from .purchase_payable_views import PurchasePayableViewSet
 from .outsource_payable_api import OutsourcePayableViewSet
 from .manual_payable_views import ManualPayableViewSet
 from .historical_payable_api import HistoricalPayableViewSet
+from .opening_adjustment_api import OpeningPayableViewSet, PayableAdjustmentViewSet
+from .supplier_invoice_api import SupplierInvoiceViewSet
 from .supplier_ledger_views import SupplierLedgerViewSet
 from .supplier_payment_views import SupplierPaymentApplicationViewSet, SupplierPaymentViewSet
 
@@ -26,6 +28,9 @@ router.register("purchase-payables", PurchasePayableViewSet, basename="finance-p
 router.register("outsource-payables", OutsourcePayableViewSet, basename="finance-outsource-payable")
 router.register("manual-payables", ManualPayableViewSet, basename="finance-manual-payable")
 router.register("historical-payables", HistoricalPayableViewSet, basename="finance-historical-payable")
+router.register("opening-payables", OpeningPayableViewSet, basename="finance-opening-payable")
+router.register("payable-adjustments", PayableAdjustmentViewSet, basename="finance-payable-adjustment")
+router.register("supplier-invoices", SupplierInvoiceViewSet, basename="finance-supplier-invoice")
 router.register("supplier-ledger", SupplierLedgerViewSet, basename="finance-supplier-ledger")
 router.register("supplier-payments", SupplierPaymentViewSet, basename="finance-supplier-payment")
 router.register("supplier-payment-applications", SupplierPaymentApplicationViewSet, basename="finance-supplier-payment-application")

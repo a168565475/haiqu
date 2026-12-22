@@ -12,11 +12,14 @@ from apps.procurement.selectors import active_purchase_orders
 from apps.procurement.source_access import purchase_order_access
 from apps.production_tasks.selectors import accessible_production_tasks
 
-from .manual_payable_models import ManualPayable, ManualPayableCoverage, ManualPayableLine
+from .manual_payable_models import ManualPayable, ManualPayableLine
+from .opening_adjustment_models import OpeningBalancePayable, PayableAdjustment
 from .outsource_payable_models import OutsourcePayable, outsource_settlement_enabled
+from .payment_status_helper import confirmed_coverages as active_coverages
 from .purchase_payable_models import PurchasePayableLine, PurchasePayableStatus
 from .purchase_payable_packages import payable_status_display
 from .purchase_payable_selectors import pricing_lines
+from .supplier_invoice_models import SupplierInvoice
 from .supplier_settlement_models import SupplierAllocation, SupplierPayment
 from .supplier_settlement_selectors import ACTIVE, active_allocations, confirmed_outsource_payables
 
@@ -37,8 +40,11 @@ def ledger_payable_lines():
 
 
 def supplier_options(*, include_manual=False):
-    has_records = Q(Exists(ledger_payable_lines().filter(payable__supplier_id=OuterRef("pk")))) | Q(
-        Exists(SupplierPayment.objects.filter(supplier_id=OuterRef("pk")))
+    has_records = (
+        Q(Exists(ledger_payable_lines().filter(payable__supplier_id=OuterRef("pk"))))
+        | Q(Exists(SupplierPayment.objects.filter(supplier_id=OuterRef("pk"))))
+        | Q(Exists(OpeningBalancePayable.objects.filter(supplier_id=OuterRef("pk"), status=OpeningBalancePayable.Status.ACTIVE)))
+        | Q(Exists(PayableAdjustment.objects.filter(supplier_id=OuterRef("pk"), status=PayableAdjustment.Status.ACTIVE)))
     )
     if include_manual:
         has_records |= Q(Exists(confirmed_manual().filter(supplier_id=OuterRef("pk"))))
@@ -51,11 +57,16 @@ def confirmed_manual():
 
 def factory_options():
     manual = Exists(confirmed_manual().filter(factory_id=OuterRef("pk")))
+    opening_or_adj = (
+        Exists(OpeningBalancePayable.objects.filter(factory_id=OuterRef("pk"), status=OpeningBalancePayable.Status.ACTIVE))
+        | Exists(PayableAdjustment.objects.filter(factory_id=OuterRef("pk"), status=PayableAdjustment.Status.ACTIVE))
+    )
     can_settle = Value(False)
     if outsource_settlement_enabled():
         can_settle = (Exists(confirmed_outsource_payables().filter(factory_id=OuterRef("pk")))
-                      | Exists(SupplierPayment.objects.filter(factory_link__factory_id=OuterRef("pk"))))
-    return OutsourcingFactory.objects.annotate(can_settle=can_settle).filter(Q(manual) | Q(can_settle=True))
+                      | Exists(SupplierPayment.objects.filter(factory_link__factory_id=OuterRef("pk")))
+                      | manual | opening_or_adj)
+    return OutsourcingFactory.objects.annotate(can_settle=can_settle).filter(Q(manual) | Q(opening_or_adj) | Q(can_settle=True))
 
 
 def ledger_options():
@@ -69,14 +80,7 @@ def ledger_options():
 
 
 def confirmed_coverages():
-    return ManualPayableCoverage.objects.filter(
-        decision=ManualPayableCoverage.Decision.COVER, amount__isnull=False,
-        manual_line__payable__status=ManualPayable.Status.CONFIRMED,
-        warehouse_line__payable__status=PurchasePayableStatus.WAITING_PAYMENT,
-        warehouse_line__payable__confirmed_at__isnull=False,
-        warehouse_line__payable__currency_code_snapshot="CNY",
-        manual_line__payable__supplier_id=F("warehouse_line__payable__supplier_id"),
-    ).annotate(coverage_day=Greatest("manual_line__payable__business_date",
+    return active_coverages().annotate(coverage_day=Greatest("manual_line__payable__business_date",
                                      "warehouse_line__payable__material_inbound__inbound_date"))
 
 
@@ -87,20 +91,45 @@ def supplier_total(queryset, supplier_field, amount_field="amount"):
 
 SUMMARY_FIELDS = (
     "supplier_id", "factory_id", "party_type", "supplier_name", "supplier_number", "opening_amount",
-    "current_amount", "paid_amount", "offset_amount", "closing_amount", "unused_prepayment", "pending_count",
+    "current_amount", "paid_amount", "offset_amount", "closing_amount", "unused_prepayment",
+    "invoiced_amount", "pending_invoice_amount", "pending_count",
 )
+
+
+HAS_BALANCE = ~Q(closing_amount=ZERO) | ~Q(unused_prepayment=ZERO)
 
 
 def factory_month_summary(start, end, factory_id=None):
     manual = confirmed_manual().filter(factory_id=OuterRef("pk"))
+    opening_pay = OpeningBalancePayable.objects.filter(
+        factory_id=OuterRef("pk"), status=OpeningBalancePayable.Status.ACTIVE, direction=OpeningBalancePayable.Direction.PAYABLE,
+    )
+    opening_pre = OpeningBalancePayable.objects.filter(
+        factory_id=OuterRef("pk"), status=OpeningBalancePayable.Status.ACTIVE, direction=OpeningBalancePayable.Direction.PREPAYMENT,
+    )
+    adj = PayableAdjustment.objects.filter(factory_id=OuterRef("pk"), status=PayableAdjustment.Status.ACTIVE)
     factories = OutsourcingFactory.objects.all()
     if factory_id is not None:
         factories = factories.filter(pk=factory_id)
     current = manual.filter(business_date__range=(start, end))
-    opening = supplier_total(manual.filter(business_date__lt=start), "factory_id")
-    additions = supplier_total(current, "factory_id")
-    activity = Q(Exists(current))
-    paid = offset = prepaid = Value(ZERO)
+    opening = (
+        supplier_total(manual.filter(business_date__lt=start), "factory_id")
+        + supplier_total(opening_pay.filter(cut_off_date__lt=start), "factory_id")
+        + supplier_total(adj.filter(business_date__lt=start), "factory_id")
+    )
+    additions = (
+        supplier_total(current, "factory_id")
+        + supplier_total(opening_pay.filter(cut_off_date__range=(start, end)), "factory_id")
+        + supplier_total(adj.filter(business_date__range=(start, end)), "factory_id")
+    )
+    activity = (
+        Q(Exists(current))
+        | Q(Exists(opening_pay.filter(cut_off_date__range=(start, end))))
+        | Q(Exists(adj.filter(business_date__range=(start, end))))
+    )
+    paid = offset = Value(ZERO)
+    prepaid = supplier_total(opening_pre.filter(cut_off_date__lte=end), "factory_id")
+    invoiced = pending_invoice = Value(ZERO, output_field=DecimalField(max_digits=30, decimal_places=2))
     if outsource_settlement_enabled():
         fees = confirmed_outsource_payables().filter(factory_id=OuterRef("pk"))
         payments = SupplierPayment.objects.filter(factory_link__factory_id=OuterRef("pk"))
@@ -114,25 +143,44 @@ def factory_month_summary(start, end, factory_id=None):
         additions += supplier_total(fee_rows, "factory_id")
         paid = supplier_total(paid_rows.filter(status=ACTIVE), "factory_link__factory_id")
         offset = supplier_total(active.filter(offset__business_date__range=(start, end)), "offset__payment__factory_link__factory_id")
-        prepaid = supplier_total(payments.filter(status=ACTIVE, nature=SupplierPayment.Nature.PREPAYMENT,
+        prepaid = prepaid + supplier_total(payments.filter(status=ACTIVE, nature=SupplierPayment.Nature.PREPAYMENT,
                                                  business_date__lte=end), "factory_link__factory_id") - supplier_total(
             active.filter(offset__payment__nature=SupplierPayment.Nature.PREPAYMENT, offset__business_date__lte=end),
             "offset__payment__factory_link__factory_id")
         activity |= Q(Exists(fee_rows)) | Q(Exists(paid_rows)) | Q(Exists(offset_rows))
+        invoices = SupplierInvoice.objects.filter(factory_id=OuterRef("pk"), status=SupplierInvoice.Status.ACTIVE)
+        received = invoices.filter(record_kind=SupplierInvoice.RecordKind.INVOICE)
+        invoiced = supplier_total(received.filter(invoice_date__range=(start, end)), "factory_id")
+        pending_invoice = (
+            supplier_total(invoices.filter(record_kind=SupplierInvoice.RecordKind.OPENING_PENDING, invoice_date__lte=end), "factory_id")
+            + supplier_total(payments.filter(status=ACTIVE, business_date__lte=end), "factory_link__factory_id")
+            - supplier_total(received.filter(invoice_date__lte=end), "factory_id")
+        )
+        activity |= Q(Exists(invoices.filter(invoice_date__lte=end)))
     return factories.annotate(
         supplier_id=Value(None, output_field=UUIDField()), factory_id=F("pk"), party_type=Value("FACTORY"),
         supplier_name=F("name"), supplier_number=F("factory_number"),
         opening_amount=opening, current_amount=additions, paid_amount=paid, offset_amount=offset,
-        unused_prepayment=prepaid, pending_count=Value(0),
+        unused_prepayment=prepaid, invoiced_amount=invoiced, pending_invoice_amount=pending_invoice, pending_count=Value(0),
     ).annotate(closing_amount=F("opening_amount") + F("current_amount") - F("offset_amount")).filter(
         activity | ~Q(opening_amount=ZERO) | Q(unused_prepayment__gt=ZERO),
     ).order_by().values(*SUMMARY_FIELDS)
 
 
-def month_summary(start, end, supplier_id=None, factory_id=None):
-    if factory_id is not None:
-        return factory_month_summary(start, end, factory_id).order_by("supplier_name", "factory_id")
+def month_summary(start, end, supplier_id=None, factory_id=None, *, party_type=None, with_balance=False):
+    if factory_id is not None or party_type == "FACTORY":
+        factories = factory_month_summary(start, end, factory_id)
+        if supplier_id is not None:
+            factories = factories.none()
+        return (factories.filter(HAS_BALANCE) if with_balance else factories).order_by("supplier_name", "factory_id")
     manual = confirmed_manual().filter(supplier_id=OuterRef("pk"))
+    opening_pay = OpeningBalancePayable.objects.filter(
+        supplier_id=OuterRef("pk"), status=OpeningBalancePayable.Status.ACTIVE, direction=OpeningBalancePayable.Direction.PAYABLE,
+    )
+    opening_pre = OpeningBalancePayable.objects.filter(
+        supplier_id=OuterRef("pk"), status=OpeningBalancePayable.Status.ACTIVE, direction=OpeningBalancePayable.Direction.PREPAYMENT,
+    )
+    adj = PayableAdjustment.objects.filter(supplier_id=OuterRef("pk"), status=PayableAdjustment.Status.ACTIVE)
     cover = confirmed_coverages().filter(manual_line__payable__supplier_id=OuterRef("pk"))
     party_field = "manual_line__payable__supplier_id"
     manual_before = manual.filter(business_date__lt=start)
@@ -155,8 +203,16 @@ def month_summary(start, end, supplier_id=None, factory_id=None):
     rows = Supplier.objects.all()
     if supplier_id is not None:
         rows = rows.filter(pk=supplier_id)
+    invoices = SupplierInvoice.objects.filter(supplier_id=OuterRef("pk"), status=SupplierInvoice.Status.ACTIVE)
+    received = invoices.filter(record_kind=SupplierInvoice.RecordKind.INVOICE)
+    has_invoice = Q(Exists(invoices.filter(invoice_date__lte=end)))
     rows = rows.filter(
-        Q(Exists(manual.filter(business_date__lte=end))) | Q(Exists(lines.filter(current)))
+        Q(Exists(manual.filter(business_date__lte=end)))
+        | Q(Exists(opening_pay.filter(cut_off_date__lte=end)))
+        | Q(Exists(opening_pre.filter(cut_off_date__lte=end)))
+        | Q(Exists(adj.filter(business_date__lte=end)))
+        | has_invoice
+        | Q(Exists(lines.filter(current)))
         | Q(Exists(lines.filter(before, CONFIRMED)))
         | Q(Exists(payments.filter(business_date__range=(start, end))))
         | Q(Exists(allocations.filter(offset__business_date__range=(start, end))))
@@ -165,24 +221,40 @@ def month_summary(start, end, supplier_id=None, factory_id=None):
         supplier_id=F("pk"), factory_id=Value(None, output_field=UUIDField()), party_type=Value("SUPPLIER"),
         opening_amount=supplier_total(lines.filter(before, CONFIRMED), "payable__supplier_id")
         - supplier_total(active.filter(offset__business_date__lt=start), "offset__payment__supplier_id")
-        + supplier_total(manual_before, "supplier_id") - supplier_total(cover.filter(coverage_day__lt=start), party_field),
+        + supplier_total(manual_before, "supplier_id") - supplier_total(cover.filter(coverage_day__lt=start), party_field)
+        + supplier_total(opening_pay.filter(cut_off_date__lt=start), "supplier_id")
+        + supplier_total(adj.filter(business_date__lt=start), "supplier_id"),
         current_amount=supplier_total(lines.filter(current, CONFIRMED), "payable__supplier_id")
-        + supplier_total(manual_current, "supplier_id") - supplier_total(cover_current, party_field),
+        + supplier_total(manual_current, "supplier_id") - supplier_total(cover_current, party_field)
+        + supplier_total(opening_pay.filter(cut_off_date__range=(start, end)), "supplier_id")
+        + supplier_total(adj.filter(business_date__range=(start, end)), "supplier_id"),
         paid_amount=supplier_total(active_payments.filter(business_date__range=(start, end)), "supplier_id"),
         offset_amount=supplier_total(active.filter(offset__business_date__range=(start, end)), "offset__payment__supplier_id"),
         unused_prepayment=supplier_total(prepaid, "supplier_id")
+        + supplier_total(opening_pre.filter(cut_off_date__lte=end), "supplier_id")
         - supplier_total(prepaid_allocations, "offset__payment__supplier_id"),
+        invoiced_amount=supplier_total(received.filter(invoice_date__range=(start, end)), "supplier_id"),
+        pending_invoice_amount=supplier_total(
+            invoices.filter(record_kind=SupplierInvoice.RecordKind.OPENING_PENDING, invoice_date__lte=end), "supplier_id")
+        + supplier_total(active_payments.filter(business_date__lte=end), "supplier_id")
+        - supplier_total(received.filter(invoice_date__lte=end), "supplier_id"),
         pending_count=Coalesce(Subquery(pending), 0, output_field=IntegerField()),
     ).annotate(
         closing_amount=F("opening_amount") + F("current_amount") - F("offset_amount"),
     ).filter(
         Q(Exists(manual_current)) | Q(Exists(cover_current)) | Q(Exists(lines.filter(current)))
+        | Q(Exists(opening_pay.filter(cut_off_date__range=(start, end))))
+        | Q(Exists(adj.filter(business_date__range=(start, end))))
+        | has_invoice
         | Q(Exists(payments.filter(business_date__range=(start, end))))
         | Q(Exists(allocations.filter(offset__business_date__range=(start, end))))
         | ~Q(opening_amount=ZERO) | ~Q(closing_amount=ZERO) | Q(unused_prepayment__gt=ZERO),
     ).order_by().values(*SUMMARY_FIELDS)
-    if supplier_id is None:
-        rows = rows.union(factory_month_summary(start, end), all=True)
+    if with_balance:
+        rows = rows.filter(HAS_BALANCE)
+    if supplier_id is None and party_type is None:
+        factories = factory_month_summary(start, end)
+        rows = rows.union(factories.filter(HAS_BALANCE) if with_balance else factories, all=True)
     return rows.order_by("supplier_name", "supplier_number", "party_type", "supplier_id", "factory_id")
 
 
@@ -197,10 +269,17 @@ def month_entries(start, end, supplier_id=None, factory_id=None):
     manual = entry_index(ManualPayableLine.objects.filter(
         payable__status=ManualPayable.Status.CONFIRMED, payable__business_date__range=(start, end), **party,
     ), "MANUAL", "payable__business_date", "payable__number")
+    direct = {"factory_id": factory_id} if factory_id is not None else {"supplier_id": supplier_id}
+    opening = entry_index(OpeningBalancePayable.objects.filter(
+        status=OpeningBalancePayable.Status.ACTIVE, cut_off_date__range=(start, end), **direct,
+    ), "OPENING", "cut_off_date", "number")
+    adjusted = entry_index(PayableAdjustment.objects.filter(
+        status=PayableAdjustment.Status.ACTIVE, business_date__range=(start, end), **direct,
+    ), "ADJUSTMENT", "business_date", "number")
     sort_fields = ("business_day", "entry_kind", "doc_number", "row_id")
     if factory_id is not None:
         if not outsource_settlement_enabled():
-            return manual.order_by(*sort_fields)
+            return manual.union(opening, adjusted, all=True).order_by(*sort_fields)
         fees = entry_index(confirmed_outsource_payables().filter(factory_id=factory_id, business_date__range=(start, end)),
                            "OUTSOURCE", "business_date", "number")
         payments = entry_index(SupplierPayment.objects.filter(factory_link__factory_id=factory_id, business_date__range=(start, end)),
@@ -208,7 +287,7 @@ def month_entries(start, end, supplier_id=None, factory_id=None):
         offsets = entry_index(SupplierAllocation.objects.filter(
             offset__payment__factory_link__factory_id=factory_id, offset__business_date__range=(start, end)),
             "OFFSET", "offset__business_date", "offset__number")
-        return manual.union(fees, payments, offsets, all=True).order_by(*sort_fields)
+        return manual.union(fees, payments, offsets, opening, adjusted, all=True).order_by(*sort_fields)
     coverage = entry_index(confirmed_coverages().filter(
         manual_line__payable__supplier_id=supplier_id, coverage_day__range=(start, end),
     ), "COVERAGE", "coverage_day", "manual_line__payable__number")
@@ -221,7 +300,7 @@ def month_entries(start, end, supplier_id=None, factory_id=None):
     offsets = entry_index(SupplierAllocation.objects.filter(
         offset__payment__supplier_id=supplier_id, offset__business_date__range=(start, end),
     ), "OFFSET", "offset__business_date", "offset__number")
-    return payable_index.union(payments, offsets, manual, coverage, all=True).order_by(*sort_fields)
+    return payable_index.union(payments, offsets, manual, coverage, opening, adjusted, all=True).order_by(*sort_fields)
 
 
 def _source_permissions(request, rows):
@@ -288,7 +367,7 @@ def payable_entry_rows(request, lines):
 
 def entry_rows(request, index):
     ids = {kind: [row["row_id"] for row in index if row["entry_kind"] == kind]
-           for kind in ("PAYABLE", "OUTSOURCE", "PAYMENT", "OFFSET", "MANUAL", "COVERAGE")}
+           for kind in ("PAYABLE", "OUTSOURCE", "PAYMENT", "OFFSET", "MANUAL", "COVERAGE", "OPENING", "ADJUSTMENT")}
     payables = PurchasePayableLine.objects.filter(pk__in=ids["PAYABLE"]).select_related(
         "payable__material_inbound__purchase_order", "payable__confirmed_by_employee",
     )
@@ -339,6 +418,22 @@ def entry_rows(request, index):
             "production_task_number": line.task_number, "specification": line.specification,
             "quantity": coverage.quantity, "unit": line.unit,
         }
+    for row in OpeningBalancePayable.objects.filter(pk__in=ids["OPENING"]):
+        owed = row.direction == OpeningBalancePayable.Direction.PAYABLE
+        rows["OPENING", row.pk] = {
+            "id": row.pk, "entry_kind": "OPENING", "type_display": row.get_direction_display(),
+            "business_date": row.cut_off_date, "number": row.number, "source_number": row.source_code,
+            "status": row.status, "status_display": row.get_status_display(),
+            # 期初预付计入未抵预付，不增加本期应付，金额写在说明里。
+            "amount": row.amount if owed else None,
+            "material": row.note if owed else f"期初预付 {row.amount:,.2f} 元",
+        }
+    for row in PayableAdjustment.objects.filter(pk__in=ids["ADJUSTMENT"]):
+        rows["ADJUSTMENT", row.pk] = {
+            "id": row.pk, "entry_kind": "ADJUSTMENT", "type_display": row.get_reason_kind_display(),
+            "business_date": row.business_date, "number": row.number, "amount": row.amount,
+            "status": row.status, "status_display": row.get_status_display(), "material": row.reason,
+        }
     for payment in SupplierPayment.objects.filter(pk__in=ids["PAYMENT"]):
         rows["PAYMENT", payment.pk] = {
             "id": payment.pk, "document_id": payment.pk, "entry_kind": "PAYMENT",
@@ -346,15 +441,15 @@ def entry_rows(request, index):
             "number": payment.number, "status": payment.status, "status_display": payment.get_status_display(),
             "paid_amount": payment.amount if payment.status == ACTIVE else None,
         }
-    allocations = SupplierAllocation.objects.filter(pk__in=ids["OFFSET"]).select_related("offset")
+    allocations = SupplierAllocation.objects.filter(pk__in=ids["OFFSET"]).select_related("offset", "payable", "manual_payable", "opening_payable")
     if ids["OFFSET"] and outsource_settlement_enabled():
         allocations = allocations.select_related("origin_link__outsource_payable")
     for allocation in allocations:
         offset = allocation.offset
         rows["OFFSET", allocation.pk] = {
             "id": allocation.pk, "document_id": offset.pk, "entry_kind": "OFFSET",
-            "outsource_payable_id": allocation.outsource_payable_id if can_open_outsource and not allocation.payable_id else None,
-            "source_number": allocation.origin_link.outsource_payable.number if not allocation.payable_id else "",
+            "outsource_payable_id": allocation.outsource_payable_id if can_open_outsource else None,
+            "source_number": "" if allocation.payable_id else allocation.original_payable.number,
             "type_display": "抵账", "business_date": offset.business_date,
             "number": offset.number, "status": offset.status, "status_display": offset.get_status_display(),
             "offset_amount": allocation.amount if offset.status == ACTIVE else None,

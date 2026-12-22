@@ -28,12 +28,13 @@ from .supplier_ledger_serializers import (
     SupplierLedgerOptionsResponseSerializer,
     SupplierLedgerQuerySerializer,
     SupplierLedgerSummaryPageSerializer,
+    SupplierLedgerSummaryQuerySerializer,
     SupplierLedgerSummarySerializer,
 )
 from . import supplier_settlement_services as settlements
 from .selectors import available_cny_accounts
 from .supplier_settlement_selectors import (
-    ACTIVE, eligible_payables, offset_documents, payment_amounts, payment_documents, payment_party_options,
+    ACTIVE, eligible_payables_map, offset_documents, payment_amounts, payment_documents, payment_party_options,
 )
 from .supplier_settlement_serializers import (
     PayablePickQuerySerializer, PayablePickSerializer, PaymentAccountOptionSerializer, PaymentOptionsSerializer,
@@ -105,9 +106,14 @@ class SupplierLedgerViewSet(viewsets.GenericViewSet):
         end = start.replace(day=monthrange(start.year, start.month)[1])
         return start, end, query.validated_data.get("supplier_id"), query.validated_data.get("factory_id")
 
-    @extend_schema(parameters=[SupplierLedgerQuerySerializer], responses=SupplierLedgerSummaryPageSerializer)
+    @extend_schema(parameters=[SupplierLedgerSummaryQuerySerializer], responses=SupplierLedgerSummaryPageSerializer)
     def list(self, request):
-        rows = self.paginate_queryset(month_summary(*self.filters(SupplierLedgerQuerySerializer)))
+        query = SupplierLedgerSummaryQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        rows = self.paginate_queryset(month_summary(
+            *self.filters(SupplierLedgerQuerySerializer),
+            party_type=query.validated_data.get("party_type"), with_balance=query.validated_data["with_balance"],
+        ))
         return self.get_paginated_response(SupplierLedgerSummarySerializer(rows, many=True).data)
 
     @extend_schema(responses=DIRECTORY_RESPONSE)
@@ -190,11 +196,13 @@ class SupplierLedgerViewSet(viewsets.GenericViewSet):
         query.is_valid(raise_exception=True)
         payment = get_object_or_404(payment_amounts().filter(status=ACTIVE, available_amount__gt=0),
                                     pk=query.validated_data["payment_id"])
-        payables = eligible_payables(payment)
-        for row in payables:
-            row.payable_kind = "OUTSOURCE" if payment.factory_id else "PURCHASE"
-            row.inbound_date = row.business_date if payment.factory_id else row.material_inbound.inbound_date
+        payables = []
+        for kind, row, _ in eligible_payables_map(payment).values():
+            row.payable_kind = kind
+            row.inbound_date = row.material_inbound.inbound_date if kind == "PURCHASE" else row.business_date
             row.confirmed_date = timezone.localdate(row.confirmed_at)
+            payables.append(row)
+        payables.sort(key=lambda row: (row.inbound_date, row.number))
         return Response({"data": PayablePickSerializer(payables, many=True).data})
 
     @extend_schema(request=SupplierOffsetCreateSerializer, parameters=[MATCH, IDEMPOTENCY],

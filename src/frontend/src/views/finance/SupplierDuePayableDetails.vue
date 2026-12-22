@@ -56,7 +56,7 @@ watch(() => [props.party, props.month, props.page, props.pageSize, reload.value]
           <ElTableColumn prop="number" label="应付单号" width="164" show-overflow-tooltip>
             <template #default="{ row }">
               <RouterLink v-if="canOpenPayable" class="payable-link" :title="row.number"
-                :to="payableRoute(row.payable_kind, row.id)">{{ row.number }}</RouterLink>
+                :to="payableRoute(row.payable_kind, row.id, party.startsWith('factory:'))">{{ row.number }}</RouterLink>
               <span v-else>{{ row.number }}</span>
             </template>
           </ElTableColumn>

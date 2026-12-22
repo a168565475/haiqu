@@ -13,7 +13,7 @@ import type {
 } from '@/types/financeSupplierLedger'
 import type { SupplierPaymentApplicationContext } from '@/types/financeSupplierPayments'
 import { createClientUuid } from '@/utils/clientUuid'
-import { amountInCents, ledgerMoney, ledgerRequestError, ledgerToday, moneyFromCents, optionKey, optionLabel, partyFilter, partyKey } from './supplierLedgerDisplay'
+import { amountInCents, exceedsPartyLimit, ledgerMoney, ledgerRequestError, ledgerToday, moneyFromCents, optionKey, optionLabel, partyFilter, partyKey } from './supplierLedgerDisplay'
 
 const props = defineProps<{
   draft: SupplierSettlementDraft
@@ -162,6 +162,8 @@ function prepareOffset() {
   }
 }
 
+const autoOffset = ref(true)
+
 async function save() {
   if (busy.value || loadingOptions.value || loadingPayables.value || refreshRequired.value) return
   error.value = ''
@@ -171,14 +173,18 @@ async function save() {
   try {
     const { body, etag } = submitted
     const result = props.standalone && 'paid_on' in body
-      ? await registerStandalonePayment({ ...body, application_id: props.application?.id }, etag, key)
+      ? await registerStandalonePayment(
+          { ...body, application_id: props.application?.id, ...(props.application ? { auto_offset: autoOffset.value } : {}) },
+          etag,
+          key,
+        )
       : await createSupplierSettlement(props.draft.kind, body, etag, key)
-    ElMessage.success(`已保存 ${result.number}`)
+    ElMessage.success(props.application && autoOffset.value ? `已保存 ${result.number} 并自动抵账` : `已保存 ${result.number}`)
     emit('saved')
   } catch (cause) {
     const status = isAxiosError(cause) ? cause.response?.status : undefined
     uncertain.value = !status || status >= 500
-    refreshRequired.value = status === 409 || status === 412
+    refreshRequired.value = (status === 409 || status === 412) && !exceedsPartyLimit(cause)
     if (!uncertain.value) {
       key = createClientUuid()
       submitted = undefined
@@ -209,6 +215,9 @@ onMounted(loadOptions)
       <dl v-if="application" class="allocation-context">
         <div><dt>申请单号</dt><dd>{{ application.number }}</dd></div>
         <div><dt>申请剩余金额</dt><dd>{{ ledgerMoney(application.remaining_amount) }}</dd></div>
+        <div v-if="paymentMode" class="auto-offset-toggle">
+          <ElCheckbox v-model="autoOffset">提交实付后自动抵账，立即扣减对应应付单欠款</ElCheckbox>
+        </div>
       </dl>
       <div v-if="paymentMode" class="form-grid">
         <ElFormItem label="往来单位" required>

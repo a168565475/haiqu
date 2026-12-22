@@ -1,7 +1,7 @@
 import type { PageMeta } from './referenceData'
 
 export type FinancePartyFilter = { supplier_id: string } | { factory_id: string }
-export type PayableKind = 'PURCHASE' | 'OUTSOURCE'
+export type PayableKind = 'PURCHASE' | 'OUTSOURCE' | 'MANUAL' | 'OPENING'
 
 export interface FinanceParty {
   party_type: 'SUPPLIER' | 'FACTORY'
@@ -19,6 +19,8 @@ export interface SupplierLedgerOption {
 
 export interface SupplierLedgerQuery {
   month: string
+  party_type?: 'SUPPLIER' | 'FACTORY'
+  with_balance?: boolean
   supplier_id?: string
   factory_id?: string
   page: number
@@ -34,12 +36,14 @@ export interface SupplierLedgerSummary extends FinanceParty {
   offset_amount: string
   closing_amount: string
   unused_prepayment: string
+  invoiced_amount?: string
+  pending_invoice_amount?: string
   pending_count: number
 }
 
 export interface SupplierLedgerEntry {
   id: string
-  entry_kind: 'PAYABLE' | 'PAYMENT' | 'OFFSET' | 'MANUAL' | 'COVERAGE' | 'OUTSOURCE'
+  entry_kind: 'PAYABLE' | 'PAYMENT' | 'OFFSET' | 'MANUAL' | 'COVERAGE' | 'OUTSOURCE' | 'OPENING' | 'ADJUSTMENT'
   type_display: string
   business_date: string
   document_id: string | null

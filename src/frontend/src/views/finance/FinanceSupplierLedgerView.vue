@@ -14,6 +14,8 @@ import SupplierLedgerReceiptDialog from './SupplierLedgerReceiptDialog.vue'
 import SupplierSettlementForm from './SupplierSettlementForm.vue'
 import SupplierSettlementDetail from './SupplierSettlementDetail.vue'
 import SupplierLedgerDirectory from './SupplierLedgerDirectory.vue'
+import PayableAdjustmentDialog from './PayableAdjustmentDialog.vue'
+import SupplierInvoiceDialog from './SupplierInvoiceDialog.vue'
 import { ledgerMoney, ledgerToday, optionKey, optionLabel, partyFilter, partyKey, payableRoute } from './supplierLedgerDisplay'
 
 const route = useRoute()
@@ -25,7 +27,8 @@ const pageSizes = [20, 50, 100]
 
 const summaryColumns = [
   ['opening_amount', '期初未付', 110], ['current_amount', '本月应付', 110], ['paid_amount', '本月实付', 110],
-  ['offset_amount', '本月抵账', 110], ['closing_amount', '期末未付', 110], ['unused_prepayment', '未抵预付款', 128],
+  ['offset_amount', '本月抵账', 110], ['closing_amount', '期末未付', 110], ['unused_prepayment', '未抵预付款', 120],
+  ['invoiced_amount', '本月开票', 110], ['pending_invoice_amount', '截止目前欠票', 124],
 ] as const
 const sourceColumns = [
   ['purchase_order_number', '采购单号', 180], ['inbound_number', '入库单号', 180],
@@ -42,13 +45,22 @@ function queryValue(name: string) {
   return typeof value === 'string' ? value : undefined
 }
 
-const monthlyView = computed(() => queryValue('view') === 'monthly' || (
-  !queryValue('view') && ['month', 'supplier_id', 'factory_id', 'detail', 'page', 'page_size'].some(key => queryValue(key))
-))
+const directoryView = computed(() => queryValue('view') === 'directory' || !!queryValue('a_code'))
+const monthlyView = computed(() => !directoryView.value)
 const loadMonthly = computed(() => canView.value && monthlyView.value)
 const returnToDirectory = computed(() => ({
-  name: routeName, query: Object.fromEntries(Object.entries(route.query).filter(([key]) => key.startsWith('a_'))),
+  name: routeName,
+  query: {
+    view: 'directory',
+    ...Object.fromEntries(Object.entries(route.query).filter(([key]) => key.startsWith('a_'))),
+  },
 }))
+const partyTypes = [[undefined, '全部'], ['SUPPLIER', '材料商'], ['FACTORY', '加工厂']] as const
+const partyType = computed(() => partyTypes.find(([key]) => key === queryValue('party_type'))?.[0])
+const withBalance = computed(() => queryValue('with_balance') === '1')
+const adjustmentOpen = ref(false)
+const invoiceOpen = ref(false)
+const canAddAdjustment = computed(() => auth.user?.is_superuser || auth.hasPermission('finance.add_purchasepayable'))
 
 const appliedMonth = computed(() => queryValue('month') ?? currentMonth())
 const appliedParty = computed(() => queryValue('factory_id') ? 'factory:' + queryValue('factory_id') : queryValue('supplier_id'))
@@ -174,8 +186,9 @@ watch([loadMonthly, () => auth.identityGeneration, reloadOptions], async ([allow
 
 watch([
   appliedMonth, appliedParty, detailId, () => route.query.page, () => route.query.page_size,
-  () => route.query.detail_page, () => route.query.detail_size, loadMonthly, () => auth.identityGeneration, reload,
-], async ([month, supplier, id, , , , , allowed], _, cleanup) => {
+  () => route.query.detail_page, () => route.query.detail_size, loadMonthly, partyType, withBalance,
+  () => auth.identityGeneration, reload,
+], async ([month, supplier, id, , , , , allowed, type, balance], _, cleanup) => {
   const controller = new AbortController()
   cleanup(() => controller.abort())
   error.value = ''
@@ -191,7 +204,8 @@ watch([
       }, controller.signal)
     } else {
       summary.value = await fetchSupplierLedger({
-        month, ...(supplier ? partyFilter(supplier) : {}), page: pageNumber('page'), page_size: pageSize('page_size'),
+        month, ...(supplier ? partyFilter(supplier) : {}), ...(type ? { party_type: type } : {}),
+        ...(balance ? { with_balance: true } : {}), page: pageNumber('page'), page_size: pageSize('page_size'),
       }, controller.signal)
     }
   } catch (cause) {
@@ -210,8 +224,8 @@ watch([
   <SupplierLedgerDirectory v-if="!monthlyView" />
   <section v-else class="erp-glass-list supplier-ledger" aria-label="供应商往来明细">
     <section v-glass-spotlight class="erp-list-filter ledger-top">
-      <div class="erp-list-heading"><h1>ERP 月度往来</h1>
-        <RouterLink :to="returnToDirectory" class="ledger-link">{{ queryValue('a_code') ? '返回原表明细' : '往来目录' }}</RouterLink>
+      <div class="erp-list-heading"><h1>供应商往来明细</h1>
+        <RouterLink :to="returnToDirectory" class="ledger-link">{{ queryValue('a_code') ? '返回原表明细' : '历史旧账备查（2026.12前）' }}</RouterLink>
       </div>
       <div v-if="detailId" class="erp-list-filters detail-context">
         <time :datetime="appliedMonth">{{ appliedMonth.replace('-', '年') }}月</time>
@@ -246,10 +260,22 @@ watch([
     </section>
 
     <section class="erp-list-data">
-      <div v-if="!detailId && partyCanSettle && canView && (canRegister || canOffset)" class="erp-list-toolbar">
-        <ElButton v-if="canRegister" type="primary" class="erp-button-motion" @click="settlementDraft = { kind: 'payments' }">登记付款</ElButton>
-        <ElButton v-if="canOffset" :type="canRegister ? 'default' : 'primary'" class="erp-button-motion"
-          @click="settlementDraft = { kind: 'offsets' }">抵账</ElButton>
+      <div v-if="!detailId && canView" class="erp-list-toolbar ledger-summary-toolbar">
+        <div class="ledger-quick-filters">
+          <nav class="erp-list-tabs" aria-label="往来单位类型">
+            <button v-for="[key, label] in partyTypes" :key="label" type="button" :class="{ active: partyType === key }"
+              :aria-pressed="partyType === key" @click="updateQuery({ party_type: key, page: undefined })">{{ label }}</button>
+          </nav>
+          <ElCheckbox :model-value="withBalance"
+            @change="(checked: unknown) => updateQuery({ with_balance: checked ? '1' : undefined, page: undefined })">只看有欠款/预付</ElCheckbox>
+        </div>
+        <div class="ledger-quick-actions">
+          <ElButton v-if="canAddAdjustment" class="erp-button-motion" @click="invoiceOpen = true">收票登记</ElButton>
+          <ElButton v-if="canAddAdjustment" class="erp-button-motion" @click="adjustmentOpen = true">记调账/扣款</ElButton>
+          <ElButton v-if="partyCanSettle && canRegister" type="primary" class="erp-button-motion" @click="settlementDraft = { kind: 'payments' }">登记付款</ElButton>
+          <ElButton v-if="partyCanSettle && canOffset" :type="canRegister ? 'default' : 'primary'" class="erp-button-motion"
+            @click="settlementDraft = { kind: 'offsets' }">抵账</ElButton>
+        </div>
       </div>
       <ElAlert v-if="optionsError && !detailId" title="供应商选项加载失败。" type="warning" :closable="false">
         <ElButton link @click="reloadOptions++">重试</ElButton>
@@ -282,7 +308,7 @@ watch([
               </template>
             </ElTableColumn>
             <ElTableColumn prop="business_date" label="业务日期" width="110" />
-            <ElTableColumn prop="type_display" label="类型" width="92" />
+            <ElTableColumn prop="type_display" label="类型" width="116" />
             <ElTableColumn label="状态" width="124">
               <template #default="{ row }">
                 <span class="erp-list-tag ledger-status" :class="row.status === 'ACTIVE' || row.confirmed_date ? 'erp-list-tag--success' : 'erp-list-tag--warning'">
@@ -366,6 +392,8 @@ watch([
     <SupplierSettlementDetail v-if="settlementDocument" :kind="settlementDocument.kind" :document-id="settlementDocument.id"
       @close="settlementDocument = undefined" @changed="reload++" @replace="replaceSettlement"
       @reopen="reopenSettlement" />
+    <PayableAdjustmentDialog :visible="adjustmentOpen" @close="adjustmentOpen = false" @saved="reload++" />
+    <SupplierInvoiceDialog :visible="invoiceOpen" @close="invoiceOpen = false" @saved="reload++" />
   </section>
 </template>
 
@@ -379,6 +407,8 @@ watch([
   .detail-context { gap: 14px; font-size: 13px; }
   .detail-supplier { overflow: hidden; text-overflow: ellipsis; }
   .ledger-status { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 5px; }
+  .ledger-summary-toolbar { justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .ledger-quick-filters, .ledger-quick-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .el-alert + .erp-list-table-frame { margin-top: 8px; }
 }
 .ledger-link {

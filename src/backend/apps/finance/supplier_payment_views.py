@@ -22,7 +22,7 @@ from .supplier_ledger_serializers import (
 from .supplier_ledger_views import IDEMPOTENCY, MATCH, PAY, SupplierLedgerPagination, document_response, envelope, supplier_payment_options
 from .supplier_payment_application_models import SupplierPaymentApplication
 from .supplier_payment_application_selectors import (
-    application_details, applications, due_payables_by_supplier, due_requestable_payables, payable_months,
+    all_requestable_payables, application_details, applications, due_payables_by_supplier, payable_months,
 )
 from .supplier_payment_application_serializers import (
     SupplierApplicationCreateSerializer, SupplierApplicationDetailSerializer, SupplierApplicationMonthSerializer,
@@ -136,8 +136,10 @@ class SupplierPaymentViewSet(SupplierPaymentViewBase):
         query.is_valid(raise_exception=True)
         payment_party(query.validated_data)
         month = date.fromisoformat(f"{query.validated_data['month']}-01")
-        rows = self.paginate_queryset(due_requestable_payables(month, query.validated_data.get("supplier_id"),
-                                                              factory_id=query.validated_data.get("factory_id")))
+        payables = all_requestable_payables(query.validated_data.get("supplier_id"), due_through_month=month,
+                                            factory_id=query.validated_data.get("factory_id"))
+        payables.sort(key=lambda row: (row.due_month, row.candidate_date, row.number))
+        rows = self.paginate_queryset(payables)
         return self.get_paginated_response(SupplierDuePayableDetailSerializer(rows, many=True).data)
 
     @extend_schema(responses=envelope("SupplierPaymentStandaloneOptions", PaymentOptionsSerializer()))

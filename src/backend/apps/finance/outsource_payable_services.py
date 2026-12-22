@@ -15,6 +15,7 @@ from apps.outsourcing.models import OutsourcingFactory
 from .exceptions import FinanceConflict
 from .manual_payable_services import term_snapshot
 from .outsource_payable_models import OutsourceCoverageClaim, OutsourcePayable, outsource_payable_enabled
+from .payable_cut_off import assert_after_cut_off
 from .purchase_payable_models import PurchasePayableStatus as Status
 
 
@@ -99,7 +100,7 @@ def _amount(row):
     return amount
 
 
-def _void(row, actor, request):
+def void_pending(row, actor, request):
     if row.status in EDITABLE:
         before = _snapshot(row)
         _apply_coverage(row, dict(coverage_reference='', coverage_amount=0, coverage_quantity=0))
@@ -151,7 +152,7 @@ def _sync_line(kind, head_id, line_id, data, history, actor, request):
             row = root or OutsourcePayable(source_kind=kind, source_id=head_id, source_line_id=line_id)
             _pending(row, _source_values(data, root), quantity, actor, request)
         elif root:
-            _void(root, actor, request)
+            void_pending(root, actor, request)
         return
 
     # 月份或加工厂更正时，原归属冲回，实际归属重新计价。原单和每次已确认调整均保持原样。
@@ -170,7 +171,7 @@ def _sync_line(kind, head_id, line_id, data, history, actor, request):
         delta = (quantity if key == target_key else 0) - sum(r.quantity for r in posted)
         if not delta:
             if pending:
-                _void(pending, actor, request)
+                void_pending(pending, actor, request)
             continue
         basis = posted[-1] if posted else None
         values = target if key == target_key else {field: getattr(basis,field) for field in SOURCE_FIELDS}
@@ -268,6 +269,8 @@ def confirm_payable(request, payable_id):
         raise FinanceConflict('PRIOR_REVERSAL_PENDING', '请先确认原加工厂或原归属月份的冲减明细，再确认本笔调整。')
     from .outsource_payable_matching import assert_outsource_reviewed
     assert_outsource_reviewed(row)
+    if row.amount:
+        assert_after_cut_off(row.business_date)
     before = _snapshot(row)
     row.status = Status.WAITING_PAYMENT
     row.confirmed_by_employee, row.confirmed_at = request.employee, timezone.now()

@@ -16,6 +16,7 @@ from apps.procurement.models import PurchaseOrder, SupplierPaymentTerm, Supplier
 
 from .exceptions import FinanceConflict
 from .manual_payable_matching import assert_warehouse_can_confirm
+from .payable_cut_off import assert_after_cut_off
 from .purchase_payable_models import PurchasePayable, PurchasePayableLine, PurchasePayableStatus, PurchaseSettlementBasis
 from .purchase_payable_packages import (
     NEEDS_REVIEW, READY, confirmed_package_sources, legacy_package_sources, package_purchase_line, purchase_package_receipts,
@@ -646,6 +647,7 @@ def confirm_payable(request, payable_id):
             raise FinanceConflict("SETTLEMENT_QUANTITY_REQUIRED", "请刷新并核对本批结算数量。")
     if not billable or any(line.unit_price is None or line.amount is None for line in billable):
         raise FinanceConflict("PRICE_REQUIRED", "请先完成全部明细核价。")
+    assert_after_cut_off(payable.material_inbound.inbound_date)
     assert_warehouse_can_confirm(payable)
     payable.amount = sum((line.amount for line in billable), Decimal("0.00"))
     payable.status = PurchasePayableStatus.WAITING_PAYMENT
@@ -664,11 +666,15 @@ def void_payable(request, payable_id, reason):
         return payable
     if payable.status == PurchasePayableStatus.WAITING_PAYMENT:
         raise FinanceConflict("PAYABLE_NOT_VOIDABLE", "待付款采购应付不能再作废。")
+    return void_pending_payable(payable, request.employee, reason.strip(), request)
+
+
+def void_pending_payable(payable, employee, reason, request=None):
     before = _audit_snapshot(payable)
     payable.status = PurchasePayableStatus.VOID
-    payable.void_reason = reason.strip()
-    payable.voided_by_employee = request.employee
+    payable.void_reason = reason
+    payable.voided_by_employee = employee
     payable.voided_at = timezone.now()
     payable.save(update_fields=["status", "void_reason", "voided_by_employee", "voided_at", "updated_at"])
-    _audit(payable, action="VOID", actor=request.employee, before=before, request=request)
+    _audit(payable, action="VOID", actor=employee, before=before, request=request)
     return payable

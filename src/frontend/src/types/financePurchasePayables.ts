@@ -242,6 +242,7 @@ export interface PurchasePayableListLine extends PurchasePayableLine {
   paid_amount?: string
   remaining_amount?: string
   status_display: string
+  covered_by_opening?: boolean
 }
 
 export interface PurchasePayableLinePage {

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.exceptions import ValidationError
 
 from apps.core.api.concurrency import etag_for_instance
@@ -97,6 +97,16 @@ class OutsourcePayableTests(TestCase):
         self.head = uuid4()
         with self.assertRaises(FinanceConflict):
             self.price(self.sync(), **cover)
+
+    @override_settings(FINANCE_PAYABLE_CUT_OFF_DATE=date(2026, 12, 31))
+    def test_work_returned_by_cut_off_day_is_already_in_opening_balance(self):
+        old = self.price(self.sync(), unit_price=Decimal('2'))
+        with self.assertRaises(FinanceConflict) as refused:
+            self.confirm(old)
+        self.assertEqual(refused.exception.api_error_code, 'COVERED_BY_OPENING')
+        self.row['source_line_id'], self.head = uuid4(), uuid4()
+        new = self.price(self.sync(business_date=date(2027, 1, 1)), unit_price=Decimal('2'))
+        self.assertEqual(self.confirm(new).amount, 192)
 
     def test_oversized_amount_rolls_back_price(self):
         row = self.sync(quantity=Decimal('99999999999999'), price_unit='SQUARE_METER',

@@ -323,6 +323,23 @@ describe('采购应付物料明细列表', () => {
     } finally { w.unmount() }
   })
 
+  it('旧套餐计入期初后不再给核价输入框', async () => {
+    const legacy: PurchasePayableListLine = { ...line, legacy_package: true, covered_by_opening: true, package_summary: {
+      name: '旧套餐', anchor_component_id: 'part-0', order_quantity: '10', reference_unit_price: '20', reference_amount: '200',
+      components: [], legacy_pricing: { state: 'READY', has_difference: false, can_close_short: false },
+    } }
+    vi.mocked(fetchPurchasePayableLines).mockResolvedValue({ data: [legacy], meta: { page: 1, page_size: 20, total: 1, total_pages: 1 } })
+    vi.mocked(fetchPurchasePayable).mockResolvedValue({ ...detail, can_price: false, can_sync_packages: true })
+    const w = setup()
+    try {
+      await flushPromises()
+      expect(w.get('.erp-list-table-frame .el-tag').text()).toBe('计入期初')
+      await openRows(w, 0)
+      expect(w.find('input[aria-label$="核定单价"]').exists()).toBe(false)
+      expect(w.get('.dialog-test .el-alert').text()).toContain('货款已计入期初余额')
+    } finally { w.unmount() }
+  })
+
   it('齐套的旧套餐带出采购套价，选择结算依据后转入同窗确认', async () => {
     const components = ['套件甲', '套件乙'].map((name, index) => ({
       id: `part-${index}`, name, specification: '', color: '', unit: '个', order_quantity: '10',
@@ -626,6 +643,22 @@ describe('采购应付物料明细列表', () => {
       await openRows(w, 0)
       const preview = w.get('.selection-preview-table')
       for (const value of ['5 根', '1 根', '2.50 元/KG', '24.00 元（参考）']) expect(preview.text()).toContain(value)
+    } finally { w.unmount() }
+  })
+
+  it('切账日及以前收货的应付标为计入期初，不再核价和确认', async () => {
+    vi.mocked(fetchPurchasePayableLines).mockResolvedValue({ data: [{ ...line, covered_by_opening: true }],
+      meta: { page: 1, page_size: 20, total: 1, total_pages: 1 } })
+    vi.mocked(fetchPurchasePayable).mockResolvedValue({ ...detail, can_price: false })
+    const w = setup()
+    try {
+      await flushPromises()
+      expect(w.get('.erp-list-table-frame .el-tag').text()).toBe('计入期初')
+      await openRows(w, 0)
+      expect(w.get('.dialog-test .el-alert').text()).toContain('货款已计入期初余额')
+      expect(w.find('input[aria-label="第1行核定单价"]').exists()).toBe(false)
+      expect(button(w, '核对完成')).toBeUndefined()
+      expect(button(w, '确认应付')).toBeUndefined()
     } finally { w.unmount() }
   })
 

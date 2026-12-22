@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, Sum
 from django.db.models.functions import Coalesce
@@ -22,6 +23,7 @@ from apps.procurement.models import Supplier
 
 from .exceptions import FinanceConflict
 from .opening_adjustment_models import OpeningBalancePayable, PayableAdjustment
+from .payable_cut_off import assert_after_cut_off, assert_opening_not_counted
 from .supplier_settlement_models import SupplierAllocation, SupplierSettlementDocument
 from .supplier_settlement_selectors import application_line_balances, lock_party
 
@@ -165,6 +167,11 @@ class OpeningPayableViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         supplier, factory, party_name = _resolve_party(data.get("supplier_id"), data.get("factory_id"))
+        agreed = settings.FINANCE_PAYABLE_CUT_OFF_DATE
+        if agreed and data["cut_off_date"] != agreed:
+            raise ValidationError({"cut_off_date": f"切账日须为 {agreed}。"})
+        lock_party(data.get("supplier_id"), data.get("factory_id"))
+        assert_opening_not_counted(data["cut_off_date"], **({"supplier": supplier} if supplier else {"factory": factory}))
         exists_filter = {"cut_off_date": data["cut_off_date"], "direction": data["direction"], "status": OpeningBalancePayable.Status.ACTIVE}
         if supplier:
             exists_filter["supplier"] = supplier
@@ -328,6 +335,7 @@ class PayableAdjustmentViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         serializer = PayableAdjustmentCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        assert_after_cut_off(data["business_date"])
         supplier, factory, party_name = _resolve_party(data.get("supplier_id"), data.get("factory_id"))
         lock_party(data.get("supplier_id"), data.get("factory_id"))
         obj = PayableAdjustment.objects.create(

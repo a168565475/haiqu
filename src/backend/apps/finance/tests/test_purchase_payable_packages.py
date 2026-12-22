@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -12,6 +12,7 @@ from apps.inventory.models import MaterialInboundLine
 from apps.procurement.models import PurchaseOrderLine
 from apps.procurement.tests import test_purchase_groups as procurement
 
+from ..payable_cut_off import pending_payables
 from ..purchase_payable_models import PurchasePayable, PurchasePayableLine, PurchasePayableStatus
 
 
@@ -306,6 +307,29 @@ class PurchasePayablePackageTests(PackageFixture, APITestCase):
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         self.assertEqual(confirmed.data["data"]["status"], "WAITING_PAYMENT")
         self.assertEqual(PurchasePayable.objects.filter(status=PurchasePayableStatus.WAITING_PAYMENT).count(), 1)
+
+    def test_old_package_is_closed_only_when_complete_by_cut_off_day(self):
+        legacy = self.legacy_package_payable(confirmed=False)
+        cut_off = legacy.material_inbound.inbound_date
+        self.assertEqual(pending_payables(cut_off), ([], [legacy]))
+        with patch("apps.finance.purchase_payable_services.refresh_package_payables", return_value=[]):
+            batch, _ = self.receive_package((cut_off + timedelta(days=1)).isoformat(), [(1, "2200")])
+            self.inspect_package(batch)
+        self.assertIn(legacy, pending_payables(cut_off)[1])
+        self.assertFalse(self.legacy_row(legacy, cut_off)["covered_by_opening"])
+
+    def test_old_package_complete_by_cut_off_day_is_closed(self):
+        legacy = self.legacy_package_payable(confirmed=False)
+        cut_off = legacy.material_inbound.inbound_date
+        with patch("apps.finance.purchase_payable_services.refresh_package_payables", return_value=[]):
+            batch, _ = self.receive_package(cut_off.isoformat(), [(1, "2200")])
+            self.inspect_package(batch)
+        self.assertIn(legacy, pending_payables(cut_off)[0])
+        self.assertTrue(self.legacy_row(legacy, cut_off)["covered_by_opening"])
+
+    def legacy_row(self, legacy, cut_off):
+        with override_settings(FINANCE_PAYABLE_CUT_OFF_DATE=cut_off):
+            return next(row for row in self.rows(ROOT + "lines/") if row["payable_id"] == str(legacy.pk))
 
     def test_legacy_package_list_groups_before_pagination_and_finds_unreceived_component(self):
         legacy = self.legacy_package_payable(confirmed=False)

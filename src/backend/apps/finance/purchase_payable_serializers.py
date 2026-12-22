@@ -9,11 +9,18 @@ from apps.inventory.models import MaterialInboundStatus, PURCHASE_RECEIVING_SECT
 from apps.inventory.pipe_receipt_basis import is_root_receipt
 from apps.inventory.purchase_receiving_sections import OTHER_SECTION, RECEIVING_SELECTIONS
 from apps.procurement.models import PurchaseOrderLine
+from .payable_cut_off import covered_by_opening, cut_off_date, package_complete_by
 from .payment_status_helper import PAYMENT_STATUS_CHOICES, compute_payment_status
 from .purchase_payable_models import PurchasePayable, PurchasePayableLine, PurchasePayableStatus, PurchaseSettlementBasis
 from .purchase_payable_packages import NEEDS_REVIEW, legacy_package_line, package_purchase_line, payable_status_display, snapshot_color
 from .purchase_payable_quantities import receipt_quantity, receipt_unit
 from .purchase_payable_services import line_amount, settlement_selection
+
+
+def opening_cut_off(context):
+    if "opening_cut_off" not in context:
+        context["opening_cut_off"] = cut_off_date()
+    return context["opening_cut_off"]
 
 
 PURCHASE_PAYABLE_SECTIONS = {**PURCHASE_RECEIVING_SECTION_NAMES, OTHER_SECTION: RECEIVING_SELECTIONS[OTHER_SECTION]}
@@ -403,6 +410,7 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
 
     def get_can_price(self, obj) -> bool:
         return (obj.status in {PurchasePayableStatus.WAITING_PRICE, PurchasePayableStatus.WAITING_FINANCE_CONFIRM}
+                and not covered_by_opening(obj, opening_cut_off(self.context))
                 and obj.set_snapshot.get("state") != NEEDS_REVIEW
                 and not self.get_can_sync_packages(obj))
 
@@ -413,6 +421,7 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
 
     def get_can_confirm(self, obj) -> bool:
         return (obj.status == PurchasePayableStatus.WAITING_FINANCE_CONFIRM
+                and not covered_by_opening(obj, opening_cut_off(self.context))
                 and obj.material_inbound.status == MaterialInboundStatus.CONFIRMED
                 and not self.get_can_sync_packages(obj)
                 and (not obj.set_anchor_line_id or bool(obj.set_snapshot["completed_receipt_date"]))
@@ -440,6 +449,9 @@ class PurchasePayableSerializer(serializers.ModelSerializer):
         return str(sum(Decimal(amount) for amount in amounts))
 
     def get_blocked_reason(self, obj) -> str | None:
+        cut_off = opening_cut_off(self.context)
+        if covered_by_opening(obj, cut_off) and not self.get_can_sync_packages(obj):
+            return f"切账日（{cut_off}）及以前收货，货款已计入期初余额"
         if obj.set_anchor_line_id and obj.status == PurchasePayableStatus.WAITING_PRICE:
             return None
         if self.get_can_price(obj) and obj.material_inbound.status == MaterialInboundStatus.PENDING_QUALITY:
@@ -508,14 +520,22 @@ class PurchasePayableListLineSerializer(PurchasePayableLineSerializer):
     paid_amount = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, default=Decimal("0.00"))
     remaining_amount = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, default=Decimal("0.00"))
     status_display = serializers.SerializerMethodField()
+    covered_by_opening = serializers.SerializerMethodField()
     package_summary = serializers.SerializerMethodField()
     purchase_material = PayablePurchaseMaterialSerializer(source="purchase_order_line", read_only=True)
 
     class Meta(PurchasePayableLineSerializer.Meta):
         fields = PurchasePayableLineSerializer.Meta.fields + (
             "payable_id", "payable_number", "supplier_id", "inbound_date", "status", "payment_status",
-            "paid_amount", "remaining_amount", "status_display", "package_summary", "purchase_material",
+            "paid_amount", "remaining_amount", "status_display", "covered_by_opening", "package_summary", "purchase_material",
         )
+
+    def get_covered_by_opening(self, obj) -> bool:
+        cut_off = opening_cut_off(self.context)
+        if not covered_by_opening(obj.payable, cut_off):
+            return False
+        return not legacy_package_line(obj) or package_complete_by(
+            self.context["legacy_packages"].get(obj.purchase_order_line_id), cut_off)
 
     def get_payment_status(self, obj) -> str:
         if hasattr(obj, "payment_status"):

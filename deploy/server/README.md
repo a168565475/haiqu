@@ -96,6 +96,14 @@ docker image load --input new-images.tar
 工具测试：`python -B deploy/server/test_image_delta.py`。测试仅创建项目 `qa/.image_delta_unit_temp` 下的独占小型归档，结束自动清理，不调用 Docker 或真实数据库。
 
 
+## 财务切账日
+
+后端用 `FINANCE_PAYABLE_CUT_OFF_DATE=2026-12-31` 决定切账日。没有这个变量时，要等录入期初余额后才开始拦截。正式启用后不要改动或删除。
+
+发布器会核对容器的实际环境与 `/etc/haiqu-erp/server.env` 是否一致，先改 `server.env` 会让发布器拒绝执行。首次发布时，在增量后端镜像里写 `ENV FINANCE_PAYABLE_CUT_OFF_DATE=2026-12-31`，切换成功后再把同一行加进 `server.env`，然后用 `status` 复核。以后新增其他后端变量也按这个顺序。
+
+期初余额用 `import_opening_payables` 导入，先不带 `--apply` 预检。带 `--apply` 时，会在同一个事务里写入期初，并归档切账日及以前尚未确认的旧应付；未到齐的套餐会保留。
+
 ## 获客模块发布
 
 更新获客模块时，按 [第一阶段清单](../../docs/outreach/deploy-checklist.md) 发布，数据库迁移分别指定 `ai_gateway`、`mailer`、`outreach`。后端与 `outreach-worker` 使用同一个镜像标签，知识库从 `/srv/haiqu-erp/kb` 只读挂载到 `/kb`。第一阶段在正式环境文件里保留 `OUTREACH_SEND_ENABLED=False`。

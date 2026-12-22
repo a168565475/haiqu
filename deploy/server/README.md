@@ -98,7 +98,9 @@ docker image load --input new-images.tar
 
 ## 财务切账日
 
-首次发布财务切账防护时，先在 `/etc/haiqu-erp/server.env` 加上 `FINANCE_PAYABLE_CUT_OFF_DATE=2026-12-31`，再切换后端镜像。漏加时，要等录入期初余额后才开始拦截。正式启用后不要改动或删除这一行。
+后端用 `FINANCE_PAYABLE_CUT_OFF_DATE=2026-12-31` 决定切账日。没有这个变量时，要等录入期初余额后才开始拦截。正式启用后不要改动或删除。
+
+发布器会核对容器的实际环境与 `/etc/haiqu-erp/server.env` 是否一致，先改 `server.env` 会让发布器拒绝执行。首次发布时，在增量后端镜像里写 `ENV FINANCE_PAYABLE_CUT_OFF_DATE=2026-12-31`，切换成功后再把同一行加进 `server.env`，然后用 `status` 复核。以后新增其他后端变量也按这个顺序。
 
 期初余额用 `import_opening_payables` 导入，先不带 `--apply` 预检。带 `--apply` 时，会在同一个事务里写入期初，并归档切账日及以前尚未确认的旧应付；未到齐的套餐会保留。
 

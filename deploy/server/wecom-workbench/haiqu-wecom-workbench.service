@@ -1,0 +1,8 @@
+[Unit]
+Description=Sync Haiqu ERP native WeCom workbench counts
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'exec /usr/bin/docker exec -i haiqu-erp-server-backend-1 python - --apply < /opt/haiqu-erp/wecom-workbench/sync.py'
+TimeoutStartSec=25min

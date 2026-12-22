@@ -3,7 +3,7 @@ import type { MaterialAttributeSnapshot } from './purchaseOrder'
 import type { MaterialSelectionSnapshot } from './materialCatalog'
 import type { MaterialStockRecordSection } from './materialStockRecords'
 
-export type PurchasePayableStatus = 'WAITING_PRICE' | 'WAITING_FINANCE_CONFIRM' | 'WAITING_PAYMENT' | 'VOID'
+export type PurchasePayableStatus = 'WAITING_PRICE' | 'WAITING_FINANCE_CONFIRM' | 'WAITING_PAYMENT' | 'PARTIALLY_PAID' | 'PAID' | 'VOID'
 export type PayableSettlementChoice = 'ORDER' | 'ACCEPTED' | 'AGREED'
 
 export interface PayableQuantityReview {
@@ -238,6 +238,9 @@ export interface PurchasePayableListLine extends PurchasePayableLine {
   specification: string
   source_unit_text_snapshot: string
   status: PurchasePayableStatus
+  payment_status?: PurchasePayableStatus
+  paid_amount?: string
+  remaining_amount?: string
   status_display: string
 }
 
@@ -257,6 +260,7 @@ export interface PurchasePayablePricingInput {
   freight_mode?: string | null
   short_delivery_reference?: string
   sync_packages?: boolean
+  confirm?: boolean
   lines: Array<{
     line_id: string
     unit_price: string

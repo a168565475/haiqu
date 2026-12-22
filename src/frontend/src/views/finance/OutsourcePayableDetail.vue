@@ -109,17 +109,18 @@ async function loadFactories(query: string) {
     if (active && request === factoryRequest) loadingFactories.value = false
   }
 }
-async function submit(action: 'price' | 'confirm' | 'manual') {
+async function submit(action: 'price' | 'priceAndConfirm' | 'confirm' | 'manual') {
   const row = detail.value
   if (!row || saving.value || stale.value || loading.value) return
-  if (action === 'price' && (!editing.value || !canSave.value)) return
+  if ((action === 'price' || action === 'priceAndConfirm') && (!editing.value || !canSave.value)) return
   if (action === 'confirm' && (!mayConfirm.value || hasEdits.value || unresolved.value)) return
   if (action === 'manual' && (!canReviewConfirmed.value || !reviews.value.length || !reviewsReady.value)) return
   saving.value = true
   error.value = ''
   try {
-    if (action === 'price') {
+    if (action === 'price' || action === 'priceAndConfirm') {
       const input: OutsourcePayablePricing = { unit_price: form.price.trim() }
+      if (action === 'priceAndConfirm') input.confirm = true
       if (mayEditFactory.value && row.factory_id !== form.factory) input.factory_id = form.factory
       if (mayEditArea.value && compactDecimal(row.unit_area_sqm, '') !== form.area.trim()) input.unit_area_sqm = form.area.trim()
       if (reviews.value.length) input.manual_reviews = reviews.value
@@ -129,7 +130,7 @@ async function submit(action: 'price' | 'confirm' | 'manual') {
         input.coverage_amount = coverage.value ? form.coveredAmount.trim() : '0'
       }
       const result = await priceOutsourcePayable(row.id, input, row.etag)
-      if (active) { show(result); ElMessage.success('核价已保存') }
+      if (active) { show(result); ElMessage.success(action === 'priceAndConfirm' ? '核价已保存并确认应付' : '核价已保存') }
     } else if (action === 'manual') {
       const result = await reviewOutsourcePayableManualLines(row.id, reviews.value, row.etag)
       if (active) { show(result); ElMessage.success('手录核对已保存') }
@@ -164,7 +165,7 @@ onMounted(load)
         <dl class="fields">
           <div><dt>生产任务单号</dt><dd>{{ detail.production_task_number || '—' }}</dd></div>
           <div><dt>应付单号</dt><dd>{{ detail.number }}</dd></div>
-          <div><dt>状态</dt><dd>{{ outsourcePayableStatuses[detail.status] }}</dd></div>
+          <div><dt>状态</dt><dd>{{ outsourcePayableStatuses[detail.payment_status || detail.status] }}</dd></div>
           <div><dt>加工厂</dt><dd>
             <RouterLink v-if="detail.confirmed_at && detail.factory_id && has('finance.view_supplierledger')" title="查看本月加工厂往来"
               :to="{ name: 'finance-supplier-ledger', query: { month: detail.business_month, factory_id: detail.factory_id, detail: 'factory:' + detail.factory_id } }">{{ detail.factory_name }}</RouterLink>
@@ -251,7 +252,8 @@ onMounted(load)
     </div>
     <template #footer>
       <el-button :disabled="saving" @click="close">关闭</el-button>
-      <el-button v-if="editing" type="primary" :disabled="loading || stale || !canSave" :loading="saving" @click="submit('price')">保存核价</el-button>
+      <el-button v-if="editing" :disabled="loading || stale || !canSave" :loading="saving" @click="submit('price')">保存核价</el-button>
+      <el-button v-if="editing && has('finance.confirm_outsourcepayable') && !unresolved" type="primary" :disabled="loading || stale || !canSave" :loading="saving" @click="submit('priceAndConfirm')">保存并确认应付</el-button>
       <el-button v-if="canReviewConfirmed" type="primary" :disabled="loading || stale || !reviews.length || !reviewsReady" :loading="saving" @click="submit('manual')">保存手录核对</el-button>
       <el-button v-if="mayConfirm" type="primary" :disabled="loading || stale || hasEdits || unresolved" :loading="saving" @click="submit('confirm')">财务确认</el-button>
     </template>

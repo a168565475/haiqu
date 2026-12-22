@@ -16,6 +16,7 @@ export interface ManualPayableInput {
   business_date: string
   document_number: string
   note: string
+  confirm?: boolean
   lines: ManualPayableInputLine[]
 }
 
@@ -29,7 +30,10 @@ export interface ManualPayable {
   document_number: string
   note: string
   status: 'DRAFT' | 'CONFIRMED'
+  payment_status?: 'DRAFT' | 'WAITING_PAYMENT' | 'PARTIALLY_PAID' | 'PAID'
   amount: string | null
+  paid_amount?: string
+  remaining_amount?: string
   due_month: string | null
   payment_term_months: number | null
   recorded_by_name: string

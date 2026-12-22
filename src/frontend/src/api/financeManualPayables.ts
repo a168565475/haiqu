@@ -10,8 +10,13 @@ const document = (response: DocumentResponse) => ({ record: response.data.data, 
 export async function manualOptions() {
   return (await apiClient.get<{data: ManualPayableOptions}>(manual + 'options/')).data.data
 }
-export async function listManualPayables(page: number, q: string, signal?: AbortSignal) {
-  return (await apiClient.get<ManualPayableList>(manual, { params: { page, q }, signal })).data
+export async function listManualPayables(
+  page: number,
+  q: string,
+  signal?: AbortSignal,
+  extra?: { party_type?: 'SUPPLIER' | 'FACTORY'; status?: string },
+) {
+  return (await apiClient.get<ManualPayableList>(manual, { params: { page, q, ...extra }, signal })).data
 }
 export async function getManualPayable(id: string, signal?: AbortSignal) {
   return document(await apiClient.get<{data: ManualPayable}>(manual + id + '/', { signal }))
@@ -19,8 +24,8 @@ export async function getManualPayable(id: string, signal?: AbortSignal) {
 export async function createManualPayable(input: ManualPayableInput) {
   return document(await apiClient.post<{data: ManualPayable}>(manual, input))
 }
-export async function priceManualPayable(id: string, lines: ManualPricingLine[], etag: string) {
-  return document(await apiClient.patch<{data: ManualPayable}>(manual + id + '/', { lines }, { headers: { 'If-Match': etag } }))
+export async function priceManualPayable(id: string, lines: ManualPricingLine[], etag: string, confirm = false) {
+  return document(await apiClient.patch<{data: ManualPayable}>(manual + id + '/', { lines, ...(confirm ? { confirm: true } : {}) }, { headers: { 'If-Match': etag } }))
 }
 export async function confirmManualPayable(id: string, etag: string) {
   return document(await apiClient.post<{data: ManualPayable}>(manual + id + '/confirm/', {}, { headers: { 'If-Match': etag } }))

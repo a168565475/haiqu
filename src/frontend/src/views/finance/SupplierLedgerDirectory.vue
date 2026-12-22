@@ -81,7 +81,7 @@ function openAccount(code: string, period?: string, periodMonth?: string, metric
   navigate({a_code:code, a_year:period, a_month:periodMonth, a_kind:metric, a_settlement:settlement, a_q:undefined, a_page:undefined, a_size:undefined})
 }
 function showCatalog() {
-  void router.push({name:'finance-supplier-ledger'})
+  void router.push({ name: 'finance-supplier-ledger', query: { view: 'directory' } })
 }
 function searchEntries() {
   const input = filter.value.trim()

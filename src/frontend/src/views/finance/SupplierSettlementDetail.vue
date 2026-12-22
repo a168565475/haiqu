@@ -139,7 +139,7 @@ function replace() {
           <ElTable :data="offset.allocations" row-key="payable_id" max-height="360">
             <ElTableColumn label="应付单号" min-width="190" show-overflow-tooltip>
               <template #default="{ row }">
-                <RouterLink v-if="canViewPayable(row.payable_kind)" :to="payableRoute(row.payable_kind, row.payable_id)"
+                <RouterLink v-if="canViewPayable(row.payable_kind)" :to="payableRoute(row.payable_kind, row.payable_id, payment?.party_type === 'FACTORY')"
                   @click="emit('close')">{{ row.payable_number }}</RouterLink>
                 <span v-else>{{ row.payable_number }}</span>
               </template>

@@ -5,7 +5,7 @@ import type { ManualPayableReview, OutsourcePayable, OutsourcePayableDetail, Out
 const root = '/api/v1/finance/outsource-payables/'
 
 export async function fetchOutsourcePayables(params: OutsourcePayableQuery) {
-  return (await apiClient.get<PaginatedReferenceData<OutsourcePayable>>(root, { params })).data
+  return (await apiClient.get<PaginatedReferenceData<OutsourcePayable> & { status_counts?: Partial<Record<string, number>> }>(root, { params })).data
 }
 
 export async function fetchOutsourcePayable(id: string) {

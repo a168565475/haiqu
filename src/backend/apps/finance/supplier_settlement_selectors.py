@@ -9,8 +9,10 @@ from apps.outsourcing.models import OutsourcingFactory
 from apps.procurement.models import Supplier, SupplierType
 
 from .manual_payable_models import ManualPayable
+from .opening_adjustment_models import OpeningBalancePayable
 from .outsource_manual_models import OutsourceManualMatch
 from .outsource_payable_models import OutsourcePayable, outsource_settlement_enabled
+from .payment_status_helper import manual_covered_subquery
 from .purchase_payable_models import PurchasePayable, PurchasePayableStatus
 from .supplier_payment_application_models import SupplierPaymentApplicationLine
 from .supplier_settlement_models import SupplierAllocation, SupplierOffset, SupplierPayment, SupplierSettlementDocument
@@ -24,8 +26,11 @@ VOID = SupplierSettlementDocument.Status.VOID
 def payment_suppliers():
     history = PurchasePayable.objects.filter(supplier_id=OuterRef("pk"), currency_code_snapshot="CNY")
     payments = SupplierPayment.objects.filter(supplier_id=OuterRef("pk"))
+    manuals = ManualPayable.objects.filter(supplier_id=OuterRef("pk"), status=ManualPayable.Status.CONFIRMED)
+    openings = OpeningBalancePayable.objects.filter(supplier_id=OuterRef("pk"), status=OpeningBalancePayable.Status.ACTIVE)
     return Supplier.objects.filter(
-        Q(supplier_type=SupplierType.MATERIAL, archived_at__isnull=True) | Q(Exists(history)) | Q(Exists(payments)),
+        Q(supplier_type=SupplierType.MATERIAL, archived_at__isnull=True)
+        | Q(Exists(history)) | Q(Exists(payments)) | Q(Exists(manuals)) | Q(Exists(openings)),
     ).order_by("supplier_name", "supplier_number", "id")
 
 
@@ -42,7 +47,9 @@ def payment_factories():
         return OutsourcingFactory.objects.none()
     return OutsourcingFactory.objects.filter(
         Q(Exists(confirmed_outsource_payables().filter(factory_id=OuterRef("pk"))))
-        | Q(Exists(SupplierPayment.objects.filter(factory_link__factory_id=OuterRef("pk")))),
+        | Q(Exists(SupplierPayment.objects.filter(factory_link__factory_id=OuterRef("pk"))))
+        | Q(Exists(ManualPayable.objects.filter(factory_id=OuterRef("pk"), status=ManualPayable.Status.CONFIRMED)))
+        | Q(Exists(OpeningBalancePayable.objects.filter(factory_id=OuterRef("pk"), status=OpeningBalancePayable.Status.ACTIVE))),
     )
 
 
@@ -74,24 +81,41 @@ def active_allocations():
     return SupplierAllocation.objects.filter(offset__status=ACTIVE, offset__payment__status=ACTIVE)
 
 
+def lock_party(supplier_id, factory_id=None):
+    # 只锁往来档案本身，不阻塞引用该档案的收货和回货。
+    model, pk = (OutsourcingFactory, factory_id) if factory_id else (Supplier, supplier_id)
+    model.objects.select_for_update(no_key=True).only("pk").get(pk=pk)
+
+
 def lock_payables(ids, *, factory_id=None):
+    id_list = [pk for pk in ids if pk]
+    if not id_list:
+        return
     if factory_id is not None:
         # 与来源同步及财务确认一致：先按来源、行和版本顺序锁单据，再锁本厂净额。
-        selected = OutsourcePayable.objects.filter(factory_id=factory_id, pk__in=ids).order_by(
+        selected = OutsourcePayable.objects.filter(factory_id=factory_id, pk__in=id_list).order_by(
             "source_kind", "source_id", "source_line_id", "revision",
         )
         list(selected.select_for_update(no_key=True).values_list("pk", flat=True))
+        list(ManualPayable.objects.filter(factory_id=factory_id, pk__in=id_list).order_by("pk").select_for_update().values_list("pk", flat=True))
+        list(OpeningBalancePayable.objects.filter(factory_id=factory_id, pk__in=id_list).order_by("pk").select_for_update().values_list("pk", flat=True))
         OutsourcingFactory.objects.select_for_update(no_key=True).only("pk").get(pk=factory_id)
         return
-    list(PurchasePayable.objects.filter(pk__in=ids).order_by("pk").select_for_update().values_list("pk", flat=True))
+    list(PurchasePayable.objects.filter(pk__in=id_list).order_by("pk").select_for_update().values_list("pk", flat=True))
+    list(ManualPayable.objects.filter(pk__in=id_list).order_by("pk").select_for_update().values_list("pk", flat=True))
+    list(OpeningBalancePayable.objects.filter(pk__in=id_list).order_by("pk").select_for_update().values_list("pk", flat=True))
 
 
 def application_line_balances(lines=None):
     if lines is None:
         lines = SupplierPaymentApplicationLine.objects.all()
-    source = Q(payable_id=OuterRef("payable_id"))
+    source = (
+        Q(payable_id__isnull=False, payable_id=OuterRef("payable_id"))
+        | Q(manual_payable_id__isnull=False, manual_payable_id=OuterRef("manual_payable_id"))
+        | Q(opening_payable_id__isnull=False, opening_payable_id=OuterRef("opening_payable_id"))
+    )
     if outsource_settlement_enabled():
-        source |= Q(origin_link__outsource_payable_id=OuterRef("origin_link__outsource_payable_id"))
+        source |= Q(origin_link__outsource_payable_id__isnull=False, origin_link__outsource_payable_id=OuterRef("origin_link__outsource_payable_id"))
     linked_offsets = active_allocations().filter(
         source,
         offset__payment__application_id=OuterRef("application_id"),
@@ -221,8 +245,69 @@ def payment_documents():
     return rows.select_related("factory_link") if outsource_settlement_enabled() else rows
 
 
+def confirmed_manual_payables(supplier_id=None, *, factory_id=None):
+    qs = ManualPayable.objects.filter(status=ManualPayable.Status.CONFIRMED, amount__gt=ZERO)
+    if factory_id is not None:
+        qs = qs.filter(factory_id=factory_id)
+    elif supplier_id is not None:
+        qs = qs.filter(supplier_id=supplier_id)
+    allocations = active_allocations().filter(manual_payable_id=OuterRef("pk")).order_by().values("manual_payable_id").annotate(
+        total=Sum("amount"),
+    ).values("total")
+    return qs.annotate(
+        allocated_amount=Coalesce(Subquery(allocations), ZERO),
+        covered_amount=manual_covered_subquery(),
+        available_amount=Greatest(F("amount") - F("covered_amount") - F("allocated_amount"), ZERO),
+    ).order_by("business_date", "number", "id")
+
+
+def active_opening_payables(supplier_id=None, *, factory_id=None):
+    qs = OpeningBalancePayable.objects.filter(
+        status=OpeningBalancePayable.Status.ACTIVE,
+        direction=OpeningBalancePayable.Direction.PAYABLE,
+        amount__gt=ZERO,
+    )
+    if factory_id is not None:
+        qs = qs.filter(factory_id=factory_id)
+    elif supplier_id is not None:
+        qs = qs.filter(supplier_id=supplier_id)
+    allocations = active_allocations().filter(opening_payable_id=OuterRef("pk")).order_by().values("opening_payable_id").annotate(
+        total=Sum("amount"),
+    ).values("total")
+    return qs.annotate(
+        allocated_amount=Coalesce(Subquery(allocations), ZERO),
+        available_amount=Greatest(F("amount") - F("allocated_amount"), ZERO),
+    ).order_by("cut_off_date", "number", "id")
+
+
+def eligible_payables_map(payment):
+    """返回本次付款可抵账的全部应付（含采购/外发 + 手录 + 期初）映射: {payable_id: (kind, obj, available_amount)}。"""
+    result = {}
+    primary_kind = "OUTSOURCE" if payment.factory_id else "PURCHASE"
+    for row in eligible_payables(payment):
+        result[row.pk] = (primary_kind, row, row.available_amount)
+    for kind, qs, source_field in (
+        ("MANUAL", confirmed_manual_payables(payment.supplier_id, factory_id=payment.factory_id), "manual_payable_id"),
+        ("OPENING", active_opening_payables(payment.supplier_id, factory_id=payment.factory_id), "opening_payable_id"),
+    ):
+        scoped = qs.annotate(
+            available_amount=Greatest(
+                F("available_amount") - Coalesce(Subquery(pending_payment_holds(payment.application_id, source_field)), ZERO),
+                ZERO,
+            ),
+        )
+        if payment.application_id:
+            capacity = application_line_balances().filter(
+                application_id=payment.application_id, **{source_field: OuterRef("pk")},
+            ).order_by().values("occupied_amount")
+            scoped = scoped.annotate(available_amount=Least(F("available_amount"), Coalesce(Subquery(capacity), ZERO)))
+        for row in scoped.filter(available_amount__gt=0):
+            result[row.pk] = (kind, row, row.available_amount)
+    return result
+
+
 def offset_documents():
-    allocations = SupplierAllocation.objects.select_related("payable")
+    allocations = SupplierAllocation.objects.select_related("payable", "manual_payable", "opening_payable")
     if outsource_settlement_enabled():
         allocations = allocations.select_related("origin_link__outsource_payable")
     return SupplierOffset.objects.select_related(

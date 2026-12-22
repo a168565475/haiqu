@@ -1,9 +1,12 @@
+from django.db import transaction
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from apps.access_control.sales_policy import has_permission
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from .manual_payable_matching import ReconciliationResponseSerializer, reconciliation_rows
@@ -27,6 +30,7 @@ from .purchase_payable_serializers import (
     PurchasePayableLinePageSerializer,
     PurchasePayableFilterOptionsResponseSerializer,
 )
+from .services import carry_etag
 from . import purchase_payable_services
 
 
@@ -115,15 +119,26 @@ class PurchasePayableViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, v
         parameters=[OpenApiParameter("If-Match", str, OpenApiParameter.HEADER, required=True)],
     )
     @action(detail=True, methods=["patch"])
+    @transaction.atomic
     def pricing(self, request, pk=None):
         serializer = PurchasePayablePricingSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        if serializer.validated_data.get("package_anchor_id"):
-            payable, source_etag = purchase_payable_services.price_legacy_package(request, pk, serializer.validated_data)
+        data = dict(serializer.validated_data)
+        should_confirm = data.pop("confirm", False)
+        if should_confirm and not has_permission(request, "finance.confirm_purchasepayable"):
+            raise PermissionDenied("没有确认采购应付权限。")
+        if data.get("package_anchor_id"):
+            payable, source_etag = purchase_payable_services.price_legacy_package(request, pk, data)
+            if should_confirm:
+                carry_etag(request, payable)
+                payable = purchase_payable_services.confirm_payable(request, payable.pk)
             response = self.payable_response(payable)
             response.data["source_etag"] = source_etag
             return response
-        payable = purchase_payable_services.update_payable_pricing(request, pk, serializer.validated_data)
+        payable = purchase_payable_services.update_payable_pricing(request, pk, data)
+        if should_confirm:
+            carry_etag(request, payable)
+            payable = purchase_payable_services.confirm_payable(request, payable.pk)
         return self.payable_response(payable)
 
     @extend_schema(

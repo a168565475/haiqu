@@ -54,6 +54,12 @@ class SupplierPaymentApplication(TimeStampedModel):
 class SupplierPaymentApplicationLine(TimeStampedModel):
     application = models.ForeignKey(SupplierPaymentApplication, on_delete=models.PROTECT, related_name="lines")
     payable = models.ForeignKey("finance.PurchasePayable", null=True, blank=True, on_delete=models.PROTECT, related_name="payment_application_lines")
+    manual_payable = models.ForeignKey(
+        "finance.ManualPayable", null=True, blank=True, on_delete=models.PROTECT, related_name="payment_application_lines",
+    )
+    opening_payable = models.ForeignKey(
+        "finance.OpeningBalancePayable", null=True, blank=True, on_delete=models.PROTECT, related_name="payment_application_lines",
+    )
     payable_number = models.CharField(max_length=50)
     inbound_date = models.DateField()
     confirmed_amount = models.DecimalField(max_digits=22, decimal_places=2)
@@ -67,6 +73,16 @@ class SupplierPaymentApplicationLine(TimeStampedModel):
         ordering = ("inbound_date", "payable_number", "id")
         constraints = [
             models.UniqueConstraint(fields=["application", "payable"], name="fin_sup_app_line_unique"),
+            models.UniqueConstraint(
+                fields=["application", "manual_payable"],
+                condition=Q(manual_payable__isnull=False),
+                name="fin_sup_app_line_manual_unique",
+            ),
+            models.UniqueConstraint(
+                fields=["application", "opening_payable"],
+                condition=Q(opening_payable__isnull=False),
+                name="fin_sup_app_line_opening_unique",
+            ),
             models.CheckConstraint(
                 condition=Q(amount__gt=0, released_amount__gte=0, released_amount__lte=F("amount")),
                 name="fin_sup_app_line_amounts",
@@ -75,15 +91,23 @@ class SupplierPaymentApplicationLine(TimeStampedModel):
 
     @property
     def outsource_payable_id(self):
-        return None if self.payable_id else self.origin_link.outsource_payable_id
+        if self.payable_id or self.manual_payable_id or self.opening_payable_id:
+            return None
+        return self.origin_link.outsource_payable_id
 
     @property
     def original_payable_id(self):
-        return self.payable_id or self.outsource_payable_id
+        return self.payable_id or self.manual_payable_id or self.opening_payable_id or self.outsource_payable_id
 
     @property
     def payable_kind(self):
-        return "PURCHASE" if self.payable_id else "OUTSOURCE"
+        if self.payable_id:
+            return "PURCHASE"
+        if self.manual_payable_id:
+            return "MANUAL"
+        if self.opening_payable_id:
+            return "OPENING"
+        return "OUTSOURCE"
 
 
 class FactoryPaymentApplicationParty(models.Model):

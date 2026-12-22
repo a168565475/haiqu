@@ -140,7 +140,7 @@ class PurchasePayableListTests(APITestCase):
         self.assertEqual(pending["meta"]["total"], 1)
         self.assertEqual(pending["data"][0]["payable_id"], str(self.payables[0].pk))
         self.assertEqual(pending["status_counts"], {
-            "WAITING_PRICE": 1, "WAITING_FINANCE_CONFIRM": 0, "WAITING_PAYMENT": 1, "VOID": 0,
+            "WAITING_PRICE": 1, "WAITING_FINANCE_CONFIRM": 0, "WAITING_PAYMENT": 1, "PARTIALLY_PAID": 0, "PAID": 0, "VOID": 0,
         })
         self.assertEqual(self.get_lines(payable_id=str(self.payables[1].pk))["meta"]["total"], 2)
 

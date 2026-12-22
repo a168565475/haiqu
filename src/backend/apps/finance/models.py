@@ -78,3 +78,5 @@ from .manual_payable_models import ManualPayable, ManualPayableCoverage, ManualP
 from .historical_payable_models import HistoricalPurchasePayableLine  # noqa: E402,F401
 from .outsource_payable_models import OutsourcePayable, OutsourceCoverageClaim  # noqa: E402,F401
 from .outsource_manual_models import OutsourceManualMatch  # noqa: E402,F401
+from .opening_adjustment_models import OpeningBalancePayable, PayableAdjustment  # noqa: E402,F401
+from .supplier_invoice_models import SupplierInvoice  # noqa: E402,F401

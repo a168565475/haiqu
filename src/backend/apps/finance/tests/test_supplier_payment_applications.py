@@ -183,8 +183,9 @@ class SupplierPaymentApplicationTests(SupplierLedgerFixture, APITestCase):
 
         self.assertEqual(balances(), ("150.00", "40.00", "40.00", "100.00"))
         candidates = self.get_data("offset-payables/", payment_id=payment_id)["data"]
-        self.assertEqual([item["id"] for item in candidates], [str(row.pk)])
-        self.assertEqual(self.offset(payment_id, [(manual.payable, "1")]).status_code, 409)
+        self.assertEqual({item["id"]: item["payable_kind"] for item in candidates},
+                         {str(row.pk): "OUTSOURCE", str(manual.payable_id): "MANUAL"})
+        self.assertEqual(self.offset(payment_id, [(manual.payable, "51")]).status_code, 409)
         offset = self.offset(payment_id, [(row, "25")])
         self.assertEqual(offset.status_code, 201, offset.data)
         self.assertEqual(balances(), ("125.00", "40.00", "15.00", "75.00"))

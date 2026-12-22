@@ -51,7 +51,7 @@ describe('采购应付物料明细列表', () => {
   beforeEach(() => {
     vi.clearAllMocks(); state.allowed = true; state.query = {}
     vi.mocked(fetchPurchasePayableLines).mockResolvedValue({ data: [line], meta: { page: 1, page_size: 20, total: 41, total_pages: 3 },
-      status_counts: { WAITING_PRICE: 40, WAITING_FINANCE_CONFIRM: 1, WAITING_PAYMENT: 2, VOID: 1 } })
+      status_counts: { WAITING_PRICE: 40, WAITING_FINANCE_CONFIRM: 1, WAITING_PAYMENT: 2, PARTIALLY_PAID: 0, PAID: 0, VOID: 1 } })
     vi.mocked(fetchPurchasePayableFilterOptions).mockResolvedValue({
       suppliers: [{ id: 'supplier-1', name: '测试供应商', number: 'GYS001' }],
       material_sections: [{ key: 'TUBE', label: '管材' }, { key: 'PLASTIC', label: '塑料件' }],
@@ -142,7 +142,7 @@ describe('采购应付物料明细列表', () => {
     try {
       await flushPromises()
       expect(w.find('.erp-glass-list').exists()).toBe(true)
-      expect(w.find('.erp-list-count').text()).toBe('41 条计价明细')
+      expect(w.find('.erp-list-count').exists()).toBe(false)
       const headings = w.findAll('.erp-list-table-frame .el-table__header th:not(.payable-selection-column)').map(cell => cell.text())
       expect(headings).toEqual(['生产任务单号', '入库日期', '物料信息', '规格', '颜色', '订单数量',
         '实收数量', '退货数量', '合格数量', '采购参考单价', '应付金额', '应付状态', '供应商'])
@@ -369,7 +369,7 @@ describe('采购应付物料明细列表', () => {
       await flushPromises()
       await w.get('input[aria-label="搜索采购应付"]').setValue('管材')
       const statuses = w.get('[aria-label="应付状态"]').findAll('button')
-      expect(statuses.map(item => item.text())).toEqual(['待核对40', '待财务确认1', '待付款2', '已作废1'])
+      expect(statuses.map(item => item.text())).toEqual(['待核对40', '待财务确认1', '待付款2', '部分已付', '已结清', '已作废1'])
       expect(statuses[0]!.attributes('aria-pressed')).toBe('true')
       await statuses[1]!.trigger('click'); await flushPromises()
       expect(statuses[1]!.attributes('aria-pressed')).toBe('true')
@@ -378,10 +378,8 @@ describe('采购应付物料明细列表', () => {
       expect(fetchPurchasePayableLines).toHaveBeenLastCalledWith({ status: 'WAITING_PAYMENT', page: 1, page_size: 20 })
       w.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', 'supplier-1')
       w.findComponent({ name: 'ElDatePicker' }).vm.$emit('update:modelValue', ['2026-11-01', '2026-11-30'])
-      await button(w, '应用筛选').trigger('click'); await flushPromises()
-      const expected = { q: '管材', supplier_id: 'supplier-1', status: 'WAITING_PAYMENT', inbound_date_from: '2026-11-01', inbound_date_to: '2026-11-30', page: 1, page_size: 20 }
-      expect(fetchPurchasePayableLines).toHaveBeenLastCalledWith(expected)
       await w.get('input[aria-label="搜索采购应付"]').trigger('keyup', { key: 'Enter' }); await flushPromises()
+      const expected = { q: '管材', supplier_id: 'supplier-1', status: 'WAITING_PAYMENT', inbound_date_from: '2026-11-01', inbound_date_to: '2026-11-30', page: 1, page_size: 20 }
       expect(fetchPurchasePayableLines).toHaveBeenLastCalledWith(expected)
       await w.get('input[aria-label="搜索采购应付"]').setValue('尚未应用')
       const pagination = w.findComponent({ name: 'ElPagination' })
@@ -392,25 +390,21 @@ describe('采购应付物料明细列表', () => {
     } finally { w.unmount() }
   })
 
-  it('左上方材料分区切换时回到第一页并保留已应用的搜索', async () => {
+  it('材料分区下拉切换时回到第一页并保留已应用的搜索', async () => {
     const w = setup()
     try {
       await flushPromises()
-      const sections = w.get('.erp-list-toolbar [aria-label="材料分区"]')
-      const all = sections.get('button')
-      expect(all.attributes('aria-pressed')).toBe('true')
       await w.get('input[aria-label="搜索采购应付"]').setValue('HT-TEST-1')
-      await button(w, '应用筛选').trigger('click'); await flushPromises()
+      await w.get('input[aria-label="搜索采购应付"]').trigger('keyup', { key: 'Enter' }); await flushPromises()
       const pagination = w.findComponent({ name: 'ElPagination' })
       pagination.vm.$emit('update:current-page', 2); pagination.vm.$emit('current-change', 2); await flushPromises()
       expect(fetchPurchasePayableLines).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
-      const plastic = sections.findAll('button').find(item => item.text() === '塑料件')!
-      await plastic.trigger('click'); await flushPromises()
+      const selects = w.findAllComponents({ name: 'ElSelect' })
+      const sectionSelect = selects[1]!
+      sectionSelect.vm.$emit('update:modelValue', 'PLASTIC'); await flushPromises()
       expect(fetchPurchasePayableLines).toHaveBeenLastCalledWith(expect.objectContaining({ material_section: 'PLASTIC', q: 'HT-TEST-1', page: 1 }))
-      expect(plastic.attributes('aria-pressed')).toBe('true')
-      await all.trigger('click'); await flushPromises()
+      sectionSelect.vm.$emit('update:modelValue', ''); await flushPromises()
       expect(vi.mocked(fetchPurchasePayableLines).mock.lastCall?.[0]).not.toHaveProperty('material_section')
-      expect(all.attributes('aria-pressed')).toBe('true')
     } finally { w.unmount() }
   })
 

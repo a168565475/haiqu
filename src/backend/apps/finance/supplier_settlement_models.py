@@ -95,29 +95,59 @@ class SupplierAllocation(TimeStampedModel):
     offset = models.ForeignKey(SupplierOffset, on_delete=models.PROTECT, related_name="allocations")
     payable = models.ForeignKey("finance.PurchasePayable", on_delete=models.PROTECT, related_name="supplier_allocations",
                                 null=True, blank=True)
+    manual_payable = models.ForeignKey(
+        "finance.ManualPayable", on_delete=models.PROTECT, related_name="supplier_allocations", null=True, blank=True,
+    )
+    opening_payable = models.ForeignKey(
+        "finance.OpeningBalancePayable", on_delete=models.PROTECT, related_name="supplier_allocations", null=True, blank=True,
+    )
     amount = models.DecimalField(max_digits=22, decimal_places=2)
 
     @property
     def outsource_payable_id(self):
-        return None if self.payable_id else self.origin_link.outsource_payable_id
+        if self.payable_id or self.manual_payable_id or self.opening_payable_id:
+            return None
+        return self.origin_link.outsource_payable_id
 
     @property
     def original_payable_id(self):
-        return self.outsource_payable_id or self.payable_id
+        return self.payable_id or self.manual_payable_id or self.opening_payable_id or self.outsource_payable_id
 
     @property
     def original_payable(self):
-        return self.payable if self.payable_id else self.origin_link.outsource_payable
+        if self.payable_id:
+            return self.payable
+        if self.manual_payable_id:
+            return self.manual_payable
+        if self.opening_payable_id:
+            return self.opening_payable
+        return self.origin_link.outsource_payable
 
     @property
     def payable_kind(self):
-        return "OUTSOURCE" if self.outsource_payable_id else "PURCHASE"
+        if self.payable_id:
+            return "PURCHASE"
+        if self.manual_payable_id:
+            return "MANUAL"
+        if self.opening_payable_id:
+            return "OPENING"
+        return "OUTSOURCE"
 
     class Meta:
         db_table = "finance_supplier_allocation"
         default_permissions = ()
         constraints = [
             models.UniqueConstraint(fields=["offset", "payable"], name="finance_supplier_allocation_unique"),
+            models.UniqueConstraint(
+                fields=["offset", "manual_payable"],
+                condition=Q(manual_payable__isnull=False),
+                name="finance_supplier_allocation_manual_unique",
+            ),
+            models.UniqueConstraint(
+                fields=["offset", "opening_payable"],
+                condition=Q(opening_payable__isnull=False),
+                name="finance_supplier_allocation_opening_unique",
+            ),
             models.CheckConstraint(condition=Q(amount__gt=0), name="finance_supplier_allocation_positive"),
         ]
 

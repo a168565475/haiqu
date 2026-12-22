@@ -1,8 +1,11 @@
 from collections import defaultdict, deque
 
 from django.db.models import Case, F, Value, When
+from django.db.models.functions import Coalesce
 
-from .supplier_settlement_selectors import ACTIVE, ZERO, application_line_balances, payment_amounts
+from .supplier_settlement_selectors import (
+    ACTIVE, ZERO, active_opening_payables, application_line_balances, confirmed_manual_payables, payment_amounts,
+)
 
 
 def unmatched_paid_amount(pending, source_balances, lines):
@@ -61,10 +64,13 @@ def reserve_unmatched_payments(candidates, balances, excluding_application):
     lines = defaultdict(list)
     application_ids = [pk for applications in pending.values() for pk in applications]
     for factory, application, source, amount in application_line_balances().filter(application_id__in=application_ids).values_list(
-        "application__factory_link__factory_id", "application_id", "origin_link__outsource_payable_id", "occupied_amount",
+        "application__factory_link__factory_id", "application_id",
+        Coalesce("origin_link__outsource_payable_id", "manual_payable_id", "opening_payable_id"), "occupied_amount",
     ):
         lines[factory].append((application, source, amount))
     source_balances = dict(balances.filter(factory_id__in=pending, available_amount__gt=0).values_list("pk", "available_amount"))
+    for rows in (confirmed_manual_payables(), active_opening_payables()):
+        source_balances.update(rows.filter(factory_id__in=pending, available_amount__gt=0).values_list("pk", "available_amount"))
     excess = {factory: unmatched_paid_amount(data, source_balances, lines[factory]) for factory, data in pending.items()}
     holds = []
     rows = candidates.filter(factory_id__in=[pk for pk, amount in excess.items() if amount > 0], requestable_amount__gt=0)

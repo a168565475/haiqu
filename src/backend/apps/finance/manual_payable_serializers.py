@@ -28,6 +28,7 @@ class ManualPayableCreate(serializers.Serializer):
     business_date = serializers.DateField()
     document_number = serializers.CharField(max_length=100, allow_blank=True, default="")
     note = serializers.CharField(max_length=1000, allow_blank=True, default="")
+    confirm = serializers.BooleanField(required=False, default=False)
     lines = ManualLineInput(many=True, allow_empty=False)
 
     def validate(self, data):
@@ -50,6 +51,7 @@ class ManualLinePriceChange(ManualLinePriceInput):
 
 class ManualPayablePriceChange(serializers.Serializer):
     lines = ManualLinePriceChange(many=True, allow_empty=False)
+    confirm = serializers.BooleanField(required=False, default=False)
 
     def validate_lines(self, lines):
         if len({line["id"] for line in lines}) != len(lines):
@@ -68,11 +70,15 @@ class ManualPayableOutput(serializers.ModelSerializer):
     lines = ManualPayableLineOutput(many=True)
     party_type = serializers.CharField(read_only=True)
     source_type = serializers.CharField(read_only=True)
+    paid_amount = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, default=Decimal("0.00"))
+    remaining_amount = serializers.DecimalField(max_digits=22, decimal_places=2, read_only=True, default=Decimal("0.00"))
+    payment_status = serializers.CharField(read_only=True, default="DRAFT")
 
     class Meta:
         model = ManualPayable
         fields = ("id", "number", "source_type", "party_type", "party_name", "supplier_id", "factory_id",
-                  "business_date", "document_number", "note", "status", "amount", "payment_term_months", "due_month",
+                  "business_date", "document_number", "note", "status", "payment_status", "amount",
+                  "paid_amount", "remaining_amount", "payment_term_months", "due_month",
                   "recorded_by_name", "confirmed_by_name", "created_at", "confirmed_at", "lines")
 
 
@@ -97,3 +103,5 @@ class ManualPayableOptionsResponse(serializers.Serializer):
 
 class ManualPayableQuery(serializers.Serializer):
     q = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    party_type = serializers.ChoiceField(choices=("SUPPLIER", "FACTORY"), required=False)
+    status = serializers.ChoiceField(choices=("DRAFT", "CONFIRMED", "WAITING_PAYMENT", "PARTIALLY_PAID", "PAID"), required=False)

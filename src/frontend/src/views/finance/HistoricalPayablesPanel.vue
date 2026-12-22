@@ -7,7 +7,7 @@ import type { HistoricalPayableList } from '@/types/financeHistoricalPayables'
 import { useAuthStore } from '@/stores/auth'
 import { ledgerMoney, ledgerRequestError } from './supplierLedgerDisplay'
 
-const props = defineProps<{ factoriesOnly?: boolean }>()
+const props = defineProps<{ factoriesOnly?: boolean; externalQuery?: string; hideToolbar?: boolean }>()
 const router = useRouter()
 const auth = useAuthStore()
 const result = shallowRef<HistoricalPayableList>()
@@ -15,11 +15,18 @@ const loading = ref(false)
 const error = ref('')
 const page = ref(1)
 const search = ref('')
-const appliedSearch = ref('')
+const appliedSearch = ref(props.externalQuery?.trim() ?? '')
 const refresh = ref(0)
 const priceBasisLabels = { O: '逐行计价', AA: '整单计价' }
 const countFormat = new Intl.NumberFormat('zh-CN')
 
+watch(() => props.externalQuery, val => {
+  if (val !== undefined) {
+    appliedSearch.value = val.trim()
+    page.value = 1
+    refresh.value++
+  }
+})
 function applySearch() {
   appliedSearch.value = search.value.trim()
   page.value = 1
@@ -60,7 +67,7 @@ watch([page, appliedSearch, refresh], async ([p, q], _, cleanup) => {
       </nav>
     </header>
     <div class="history-toolbar">
-      <form class="erp-list-filters history-search" role="search" @submit.prevent="applySearch">
+      <form v-if="!hideToolbar" class="erp-list-filters history-search" role="search" @submit.prevent="applySearch">
         <el-input v-model="search" aria-label="查询历史货款" placeholder="往来单位、生产任务单号或原单号" :prefix-icon="Search" :maxlength="200" clearable @clear="applySearch" />
         <el-button type="primary" native-type="submit">查询</el-button>
       </form>

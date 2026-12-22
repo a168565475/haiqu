@@ -17,7 +17,16 @@ export function optionLabel(option: Pick<SupplierLedgerOption, 'party_type' | 's
   return option.party_type === 'FACTORY' ? option.supplier_name + '（加工厂）' : option.supplier_name
 }
 
-export function payableRoute(kind: PayableKind, id: string) {
+export const payableKindLabels: Record<PayableKind, string> = {
+  PURCHASE: '采购',
+  OUTSOURCE: '外发',
+  MANUAL: '手录',
+  OPENING: '期初',
+}
+
+export function payableRoute(kind: PayableKind, id: string, factory = false) {
+  if (kind === 'MANUAL') return { name: 'finance-purchase-payables', query: { source: 'manual', manual_id: id } }
+  if (kind === 'OPENING') return { name: factory ? 'finance-outsource-payables' : 'finance-purchase-payables', query: { source: 'opening' } }
   const name = kind === 'OUTSOURCE' ? 'finance-outsource-payables' : 'finance-purchase-payables'
   return { name, query: { payable_id: id } }
 }
@@ -42,6 +51,10 @@ export function moneyFromCents(cents: bigint) {
   return ledgerMoney((cents / 100n).toString() + '.' + (cents % 100n).toString().padStart(2, '0'))
 }
 
+/** 超出单位净额只需改小金额再提交，不必刷新并丢掉已选单据。 */
+export function exceedsPartyLimit(cause: unknown) {
+  return isAxiosError(cause) && cause.response?.data?.error?.code === 'PARTY_NET_AMOUNT_EXCEEDED'
+}
 export function ledgerRequestError(cause: unknown, fallback: string) {
   if (isAxiosError(cause)) return cause.response?.data?.error?.message || fallback
   return fallback

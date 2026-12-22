@@ -7,6 +7,8 @@ import type { TableInstance } from 'element-plus'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import HistoricalPayablesPanel from './HistoricalPayablesPanel.vue'
 import ManualPayablesPanel from './ManualPayablesPanel.vue'
+import OpeningAndAdjustmentsPanel from './OpeningAndAdjustmentsPanel.vue'
+import PayableAdjustmentDialog from './PayableAdjustmentDialog.vue'
 import PayableReconciliation from './PayableReconciliation.vue'
 import { useAuthStore } from '@/stores/auth'
 import { materialAttributeFields } from '@/utils/materialAttributes'
@@ -38,12 +40,22 @@ import type {
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const sources = { warehouse: '仓库收货', historical: '历史货款', manual: '手录记录' } as const
+const sources = { warehouse: '仓库收货', manual: '手录记录', opening: '期初与调账', historical: '历史货款' } as const
 const source = ref<keyof typeof sources>('warehouse')
 const manualPanel = ref<InstanceType<typeof ManualPayablesPanel>>()
+const openingPanel = ref<InstanceType<typeof OpeningAndAdjustmentsPanel>>()
+const adjustmentOpen = ref(false)
+const manualSearchDraft = ref('')
+const manualSearchApplied = ref('')
+const openingSearchDraft = ref('')
+const openingSearchApplied = ref('')
+const openingSubTab = ref<'opening' | 'adjustment'>('opening')
+const historicalSearchDraft = ref('')
+const historicalSearchApplied = ref('')
 watch(() => [route.query.source, route.query.manual_id, route.query.payable_id] as const, ([requested, manualId, payableId]) => {
   if (typeof payableId === 'string') source.value = 'warehouse'
   else if (typeof manualId === 'string' || requested === 'manual') source.value = 'manual'
+  else if (requested === 'opening') source.value = 'opening'
   else source.value = requested === 'historical' ? 'historical' : 'warehouse'
 }, { immediate: true })
 const warehouseMode = computed(() => source.value === 'warehouse')
@@ -71,9 +83,13 @@ const statusLabels: Record<PurchasePayableStatus, string> = {
   WAITING_PRICE: '待核对',
   WAITING_FINANCE_CONFIRM: '待财务确认',
   WAITING_PAYMENT: '待付款',
+  PARTIALLY_PAID: '部分已付',
+  PAID: '已结清',
   VOID: '已作废',
 }
-const statusTabs = Object.keys(statusLabels) as PurchasePayableStatus[]
+const allStatusTabs: PurchasePayableStatus[] = [
+  'WAITING_PRICE', 'WAITING_FINANCE_CONFIRM', 'WAITING_PAYMENT', 'PARTIALLY_PAID', 'PAID', 'VOID',
+]
 
 function hasSettlementQuantity(line: PurchasePayableLine) {
   if (line.package) return Number(line.package.order_quantity) > 0
@@ -726,42 +742,73 @@ const reconciliationDocuments = computed(() => [...new Map(openedRows.value
     <template v-else>
       <div class="erp-list-filter">
         <div class="erp-list-heading payable-page-heading">
-          <div class="erp-list-title-row"><h1>采购应付</h1><span v-if="warehouseMode" class="erp-list-count">{{ loaded ? `${total} 条计价明细` : '尚未加载' }}</span></div>
-          <nav class="erp-list-tabs payable-source-tabs" aria-label="采购应付来源">
-            <button v-for="(label, key) in sources" :key="key" type="button" :class="{active: source === key}"
+          <div class="erp-list-title-row"><h1>采购应付</h1></div>
+          <nav class="payable-underline-tabs" aria-label="采购应付来源">
+            <button v-for="(label, key) in sources" :key="key" type="button" :class="{ active: source === key }"
               :aria-pressed="source === key" @click="source = key">{{ label }}</button>
           </nav>
-          <el-button v-if="can('add')" type="primary" @click="manualPanel?.begin()">财务手录</el-button>
-        </div>
-        <div v-if="warehouseMode" class="erp-list-filters">
-          <el-input v-model="search" aria-label="搜索采购应付" placeholder="生产任务单号 / 物料 / 单号" clearable :disabled="loading" @keyup.enter="applyFilter()" />
-          <label>供应商<el-select v-model="supplier" aria-label="供应商" placeholder="全部供应商" clearable filterable :disabled="loading || !!optionsError"><el-option v-for="item in suppliers" :key="item.id" :value="item.id" :label="item.name || item.number" /></el-select></label>
-          <label class="date-filter">入库日期<el-date-picker v-model="dates" aria-label="入库日期范围" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" :disabled="loading" /></label>
-          <div class="payable-status-filter" role="group" aria-label="应付状态">
-            <el-button v-for="tab in statusTabs" :key="tab" size="small" :type="status === tab ? 'primary' : 'default'"
-              :aria-pressed="status === tab" :disabled="loading" @click="selectStatus(tab)">
-              {{ statusLabels[tab] }}<span class="payable-status-count">{{ statusCounts[tab] ?? 0 }}</span>
-            </el-button>
+          <div v-if="can('add')" class="payable-quick-actions">
+            <el-button @click="adjustmentOpen = true">记调账/扣款</el-button>
+            <el-button type="primary" @click="manualPanel?.begin()">财务手录</el-button>
           </div>
-          <div class="erp-list-filter-actions"><el-button :disabled="loading" @click="applyFilter(true)">重置</el-button><el-button type="primary" :disabled="loading" @click="applyFilter()">应用筛选</el-button></div>
         </div>
+        <div v-if="warehouseMode" class="erp-list-filters clean-filters">
+          <el-input v-model="search" aria-label="搜索采购应付" placeholder="生产任务单号 / 物料 / 单号" clearable :disabled="loading"
+            @keyup.enter="applyFilter()" @clear="applyFilter()" />
+          <el-select v-model="supplier" aria-label="供应商" placeholder="全部供应商" clearable filterable
+            :disabled="loading || !!optionsError" @change="applyFilter()">
+            <el-option v-for="item in suppliers" :key="item.id" :value="item.id" :label="item.name || item.number" />
+          </el-select>
+          <el-select :model-value="materialSection ?? ''" aria-label="材料分区" placeholder="全部分区" clearable
+            :disabled="loading" @update:model-value="(v: PurchasePayableLineQuery['material_section'] | '') => selectMaterialSection(v || undefined)">
+            <el-option v-for="section in materialSections" :key="section.key" :value="section.key" :label="section.label" />
+          </el-select>
+          <el-date-picker v-model="dates" class="date-filter-picker" aria-label="入库日期范围" type="daterange" value-format="YYYY-MM-DD"
+            start-placeholder="入库开始" end-placeholder="入库结束" range-separator="至" :disabled="loading" @change="applyFilter()" />
+          <el-button v-if="filtered || search || supplier || dates" link type="info" :disabled="loading" @click="applyFilter(true)">重置</el-button>
+        </div>
+        <div v-else-if="source === 'manual'" class="erp-list-filters clean-filters">
+          <el-input v-model="manualSearchDraft" aria-label="查询手录应付" placeholder="往来单位 / 原单号 / 生产任务单号" clearable
+            @keyup.enter="manualSearchApplied = manualSearchDraft" @clear="manualSearchApplied = ''" />
+          <el-button v-if="manualSearchDraft || manualSearchApplied" link type="info" @click="manualSearchDraft = ''; manualSearchApplied = ''">重置</el-button>
+        </div>
+        <div v-else-if="source === 'opening'" class="erp-list-filters clean-filters">
+          <el-select v-model="openingSubTab" aria-label="期初或调账类型">
+            <el-option value="opening" label="期初欠款 / 预付" />
+            <el-option value="adjustment" label="月结调账 / 扣款" />
+          </el-select>
+          <el-input v-model="openingSearchDraft" aria-label="查询期初与调账" placeholder="往来单位 / 单号 / 原因" clearable
+            @keyup.enter="openingSearchApplied = openingSearchDraft" @clear="openingSearchApplied = ''" />
+          <el-button v-if="openingSearchDraft || openingSearchApplied" link type="info" @click="openingSearchDraft = ''; openingSearchApplied = ''">重置</el-button>
+        </div>
+        <form v-else-if="source === 'historical'" class="erp-list-filters clean-filters" role="search"
+          @submit.prevent="historicalSearchApplied = historicalSearchDraft">
+          <el-input v-model="historicalSearchDraft" aria-label="查询历史货款" placeholder="往来单位、生产任务单号或原单号" clearable
+            @clear="historicalSearchApplied = ''" />
+          <el-button v-if="historicalSearchDraft || historicalSearchApplied" link type="info" @click="historicalSearchDraft = ''; historicalSearchApplied = ''">重置</el-button>
+        </form>
         <el-alert v-if="warehouseMode && optionsError" :title="`供应商选项加载失败：${optionsError}`" type="error" :closable="false"><el-button link @click="loadOptions">重试</el-button></el-alert>
       </div>
-      <HistoricalPayablesPanel v-if="source === 'historical'" />
-      <ManualPayablesPanel ref="manualPanel" :show-list="source === 'manual'" />
+      <HistoricalPayablesPanel v-if="source === 'historical'" :external-query="historicalSearchApplied" hide-toolbar />
+      <OpeningAndAdjustmentsPanel v-else-if="source === 'opening'" ref="openingPanel" party-type="SUPPLIER"
+        :external-query="openingSearchApplied" :external-sub-tab="openingSubTab" />
+      <ManualPayablesPanel ref="manualPanel" :show-list="source === 'manual'" default-party-type="suppliers"
+        filter-party-type="SUPPLIER" :external-query="manualSearchApplied" hide-toolbar />
       <div v-if="warehouseMode" class="erp-list-data">
-        <div class="erp-list-toolbar">
-          <nav class="erp-list-tabs" aria-label="材料分区">
-            <button type="button" :class="{ active: !materialSection }" :aria-pressed="!materialSection"
-              :disabled="loading" @click="selectMaterialSection()">全部</button>
-            <button v-for="section in materialSections" :key="section.key" type="button"
-              :class="{ active: materialSection === section.key }" :aria-pressed="materialSection === section.key"
-              :disabled="loading" @click="selectMaterialSection(section.key)">{{ section.label }}</button>
+        <div class="erp-list-toolbar payable-status-toolbar">
+          <nav class="erp-list-tabs status-tabs" aria-label="应付状态">
+            <button v-for="tab in allStatusTabs" :key="tab" type="button" :class="{ active: status === tab }"
+              :aria-pressed="status === tab" :disabled="loading" @click="selectStatus(tab)">
+              <span>{{ statusLabels[tab] }}</span>
+              <span v-if="(statusCounts[tab] ?? 0) > 0" class="tab-corner-badge">{{ statusCounts[tab] }}</span>
+            </button>
           </nav>
-          <el-button :type="multiSelect ? 'primary' : 'default'" :disabled="loading"
-            :aria-disabled="multiSelect && !selectedRows.length" :class="{ 'is-disabled': multiSelect && !selectedRows.length }"
-            @click="handleMultiSelect">{{ multiSelect ? '打开' : '多选' }}</el-button>
-          <el-button :loading="loading" @click="loadList">刷新</el-button>
+          <div class="toolbar-right-actions">
+            <el-button :type="multiSelect ? 'primary' : 'default'" :disabled="loading"
+              :aria-disabled="multiSelect && !selectedRows.length" :class="{ 'is-disabled': multiSelect && !selectedRows.length }"
+              @click="handleMultiSelect">{{ multiSelect ? '打开' : '多选' }}</el-button>
+            <el-button :loading="loading" @click="loadList">刷新</el-button>
+          </div>
         </div>
         <el-alert v-if="listError" type="error" :closable="false" :title="listError"><el-button link @click="loadList">重试</el-button></el-alert>
         <div v-loading="loading" class="erp-list-table-frame" :class="{ 'is-multi-select': multiSelect }" :aria-busy="loading">
@@ -789,7 +836,9 @@ const reconciliationDocuments = computed(() => [...new Map(openedRows.value
             </el-table-column>
             <el-table-column label="采购参考单价" :width="containsPackages ? 170 : 124" align="right" show-overflow-tooltip><template #default="{ row }">{{ listReferencePrice(row) }}</template></el-table-column>
             <el-table-column label="应付金额" width="114" align="right" show-overflow-tooltip><template #default="{ row }">{{ listPayableAmount(row) }}</template></el-table-column>
-            <el-table-column label="应付状态" width="108"><template #default="{ row }"><el-tag :type="row.status === 'VOID' ? 'info' : row.status === 'WAITING_PAYMENT' ? 'success' : 'warning'">{{ statusLabels[row.status as PurchasePayableStatus] }}</el-tag></template></el-table-column>
+            <el-table-column v-if="status === 'WAITING_PAYMENT' || status === 'PARTIALLY_PAID' || status === 'PAID'" label="已付金额" width="102" align="right" show-overflow-tooltip><template #default="{ row }">{{ row.paid_amount ?? '0.00' }}</template></el-table-column>
+            <el-table-column v-if="status === 'WAITING_PAYMENT' || status === 'PARTIALLY_PAID' || status === 'PAID'" label="剩余未付" width="102" align="right" show-overflow-tooltip><template #default="{ row }">{{ row.remaining_amount ?? '—' }}</template></el-table-column>
+            <el-table-column label="应付状态" width="108"><template #default="{ row }"><el-tag :type="row.status === 'VOID' ? 'info' : (row.payment_status || row.status) === 'PAID' ? 'success' : (row.payment_status || row.status) === 'PARTIALLY_PAID' ? 'primary' : row.status === 'WAITING_PAYMENT' ? 'success' : 'warning'">{{ statusLabels[(row.payment_status || row.status) as PurchasePayableStatus] }}</el-tag></template></el-table-column>
             <el-table-column prop="supplier_name" label="供应商" width="150" show-overflow-tooltip />
             <el-table-column v-if="rows.some(row => row.package)" label="货款归属月份" width="124"><template #default="{ row }">{{ row.package?.settlement_month ?? '—' }}</template></el-table-column>
             <template #empty><span v-if="loading">正在加载采购应付…</span><span v-else-if="listError">采购应付尚未成功加载</span><div v-else-if="filtered">没有匹配的采购应付明细 <el-button link @click="applyFilter(true)">清除筛选</el-button></div><span v-else>暂无采购应付明细</span></template>
@@ -895,6 +944,8 @@ const reconciliationDocuments = computed(() => [...new Map(openedRows.value
     @update:model-value="v => { if (!v) reconciliationId = '' }">
     <PayableReconciliation v-if="reconciliationId" :id="reconciliationId" source="warehouse" />
   </AppWindowDialog>
+  <PayableAdjustmentDialog :visible="adjustmentOpen" default-party-type="SUPPLIER" @close="adjustmentOpen = false"
+    @saved="openingPanel?.reload()" />
 </template>
 
 <style scoped lang="scss">
@@ -908,9 +959,34 @@ const reconciliationDocuments = computed(() => [...new Map(openedRows.value
 }
 :global(.purchase-payable-confirm-suppliers li + li) { margin-top: 6px; }
 .finance-purchase-payables { --erp-list-row-height: 34px; }
-.finance-purchase-payables .payable-page-heading { flex-wrap: wrap; height: auto; gap: 8px 16px; }
+.finance-purchase-payables .payable-page-heading { display: flex; align-items: center; flex-wrap: wrap; height: auto; gap: 8px 24px; }
 .finance-purchase-payables .payable-page-heading:only-child { margin-bottom: 0; }
-.payable-source-tabs + .el-button { margin-left: auto; }
+.payable-underline-tabs { display: flex; align-items: center; gap: 20px; }
+.payable-underline-tabs button {
+  position: relative; padding: 6px 2px; border: 0; background: transparent; cursor: pointer;
+  font-size: 14px; font-weight: 500; color: var(--erp-color-text-secondary, #5c6670); transition: color .15s;
+}
+.payable-underline-tabs button:hover { color: var(--erp-color-text-primary, #1f2937); }
+.payable-underline-tabs button.active { color: var(--erp-color-brand, #2563eb); font-weight: 600; }
+.payable-underline-tabs button.active::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -2px; height: 2px;
+  border-radius: 2px; background: var(--erp-color-brand, #2563eb);
+}
+.payable-quick-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.clean-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.clean-filters > .el-input { flex: 0 0 230px; width: 230px; }
+.clean-filters > .el-select { flex: 0 0 150px; width: 150px; }
+.clean-filters :deep(.date-filter-picker),
+.clean-filters :deep(.el-date-editor.el-input__wrapper) { flex: 0 0 240px !important; width: 240px !important; max-width: 240px !important; }
+.finance-purchase-payables .payable-status-toolbar { justify-content: space-between; align-items: center; overflow: visible !important; padding-top: 8px; }
+.toolbar-right-actions { display: flex; align-items: center; gap: 8px; }
+.status-tabs { overflow: visible !important; padding: 4px 4px 0 0; }
+.status-tabs button { position: relative; overflow: visible !important; }
+.tab-corner-badge {
+  position: absolute; top: -7px; right: -7px; z-index: 2; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 999px; background: var(--erp-color-danger, #e5484d); color: #fff;
+  font-size: 11px; line-height: 18px; text-align: center; font-weight: 600; pointer-events: none;
+}
 .finance-purchase-payables .erp-list-heading h1 { font: 700 34px/44px 'Noto Serif SC Variable', 'Noto Serif SC', serif !important; }
 .finance-purchase-payables .erp-list-table-frame :deep(th.el-table__cell) { height: 44px !important; }
 .finance-purchase-payables .erp-list-table-frame :deep(th.el-table__cell),

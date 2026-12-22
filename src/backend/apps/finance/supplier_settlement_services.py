@@ -15,8 +15,8 @@ from .supplier_payment_application_models import SupplierPaymentApplication
 from .supplier_payment_application_services import application_for_payment
 from .supplier_settlement_models import SupplierAllocation, SupplierAllocationOrigin, SupplierOffset, SupplierPayment, SupplierPaymentFactory
 from .supplier_settlement_selectors import (
-    ACTIVE, VOID, ZERO, active_allocations, confirmed_outsource_payables, confirmed_payables, eligible_payables,
-    lock_payables, payment_party,
+    ACTIVE, VOID, ZERO, active_allocations, application_line_balances,
+    eligible_payables_map, lock_payables, payment_party,
 )
 from .supplier_settlement_serializers import (
     SupplierOffsetCreateSerializer, SupplierPaymentCreateSerializer, SupplierPaymentRegistrationSerializer,
@@ -84,8 +84,66 @@ def create_payment(request, *, allow_application=False):
         SupplierPaymentFactory.objects.create(payment=payment, factory=party)
     if application is not None:
         application.save(update_fields=["updated_at"])
+        if data.get("auto_offset"):
+            _auto_offset_for_application_payment(request, payment, application)
     audit_document(payment, request, "SUPPLIER_PAYMENT", payment, "CREATE", {"amount": str(payment.amount)})
     return payment, False
+
+
+def _create_allocations(offset, items):
+    """items: list of (payable_kind, payable_id, amount)"""
+    allocations = SupplierAllocation.objects.bulk_create([
+        SupplierAllocation(
+            offset=offset,
+            amount=amount,
+            payable_id=payable_id if kind == "PURCHASE" else None,
+            manual_payable_id=payable_id if kind == "MANUAL" else None,
+            opening_payable_id=payable_id if kind == "OPENING" else None,
+        )
+        for kind, payable_id, amount in items
+    ])
+    origins = [
+        SupplierAllocationOrigin(allocation=allocation, outsource_payable_id=payable_id)
+        for allocation, (kind, payable_id, _) in zip(allocations, items, strict=True)
+        if kind == "OUTSOURCE"
+    ]
+    if origins:
+        SupplierAllocationOrigin.objects.bulk_create(origins)
+    return allocations
+
+
+def _auto_offset_for_application_payment(request, payment, application):
+    """关联付款申请登记实付时，按申请明细顺序自动生成抵账单并扣减应付欠款。"""
+    eligible_map = eligible_payables_map(payment)
+    lines = list(application_line_balances(application.lines.select_related("origin_link")).order_by("inbound_date", "payable_number", "id"))
+    remaining = payment.amount
+    # 补登以前的付款时，抵账日同样不早于应付确认日。
+    offset_on = payment.business_date
+    plan = []
+    for line in lines:
+        if remaining <= ZERO:
+            break
+        pid = line.original_payable_id
+        entry = eligible_map.get(pid)
+        if not entry:
+            continue
+        kind, row, available = entry
+        cap = min(remaining, line.occupied_amount, available)
+        if cap > ZERO:
+            plan.append((kind, pid, cap))
+            offset_on = max(offset_on, timezone.localdate(row.confirmed_at))
+            remaining -= cap
+    if not plan:
+        return None
+    offset = SupplierOffset.objects.create(
+        number=next_daily_business_number("SUPPLIER_OFFSET"),
+        business_date=offset_on,
+        recorded_by=request.employee,
+        payment=payment,
+    )
+    _create_allocations(offset, plan)
+    audit_document(offset, request, "SUPPLIER_OFFSET", payment, "CREATE", {str(pid): str(amt) for _, pid, amt in plan})
+    return offset
 
 
 def offset_amounts(offset):
@@ -107,33 +165,26 @@ def create_offset(request):
         raise FinanceConflict("PAYMENT_UNAVAILABLE", "请选择有效付款，抵账日期不得早于付款日期。")
     amounts = {row["payable_id"]: row["amount"] for row in data["allocations"]}
     lock_payables(amounts, factory_id=payment.factory_id)
-    sources = (confirmed_outsource_payables().filter(factory_id=payment.factory_id) if payment.factory_id
-               else confirmed_payables().filter(supplier_id=payment.supplier_id))
-    payables = sources.in_bulk(amounts)
-    if len(payables) != len(amounts):
+    eligible_map = eligible_payables_map(payment)
+    missing = [pid for pid in amounts if pid not in eligible_map]
+    if missing:
         raise FinanceConflict("PAYABLE_UNAVAILABLE", "请选择同一往来单位已确认的人民币应付。")
-    if any(data["offset_on"] < timezone.localdate(row.confirmed_at) for row in payables.values()):
-        raise FinanceConflict("OFFSET_DATE_INVALID", "抵账日期不得早于应付确认日期。")
+    for pid, amount in amounts.items():
+        _, row, available = eligible_map[pid]
+        if row.confirmed_at and data["offset_on"] < timezone.localdate(row.confirmed_at):
+            raise FinanceConflict("OFFSET_DATE_INVALID", "抵账日期不得早于应付确认日期。")
+        if amount > available:
+            raise FinanceConflict("PAYABLE_AMOUNT_EXCEEDED", "所选应付的可抵账金额不足，请刷新选项。")
     used = active_allocations().filter(offset__payment=payment).aggregate(total=Sum("amount", default=ZERO))["total"]
     if sum(amounts.values(), ZERO) > payment.amount - used:
         raise FinanceConflict("PAYMENT_AMOUNT_EXCEEDED", "抵账金额超出付款可用额。")
-    capacities = dict(eligible_payables(payment).filter(pk__in=amounts).values_list("id", "available_amount"))
-    if any(amount > capacities.get(payable_id, ZERO) for payable_id, amount in amounts.items()):
-        raise FinanceConflict("PAYABLE_AMOUNT_EXCEEDED", "所选应付的可抵账金额不足，请刷新选项。")
     previous = checked_replacement(SupplierOffset, data.get("replaces_id"))
     offset = SupplierOffset.objects.create(
         pk=mutation.resource_id, number=next_daily_business_number("SUPPLIER_OFFSET"),
         business_date=data["offset_on"], recorded_by=request.employee, payment=payment, replaces=previous,
     )
-    allocations = SupplierAllocation.objects.bulk_create([
-        SupplierAllocation(offset=offset, amount=amount, payable_id=None if payment.factory_id else payable_id)
-        for payable_id, amount in amounts.items()
-    ])
-    if payment.factory_id:
-        SupplierAllocationOrigin.objects.bulk_create([
-            SupplierAllocationOrigin(allocation=allocation, outsource_payable_id=payable_id)
-            for allocation, payable_id in zip(allocations, amounts, strict=True)
-        ])
+    items = [(eligible_map[pid][0], pid, amount) for pid, amount in amounts.items()]
+    _create_allocations(offset, items)
     payment.save(update_fields=["updated_at"])
     audit_document(offset, request, "SUPPLIER_OFFSET", payment, "CREATE", offset_amounts(offset))
     return offset, False
@@ -166,8 +217,8 @@ def void_payment(request, pk, reason):
 def void_offset(request, pk, reason):
     target = get_object_or_404(SupplierOffset.objects.only("payment_id"), pk=pk)
     payment = SupplierPayment.objects.select_for_update().get(pk=target.payment_id)
-    source_field = "origin_link__outsource_payable_id" if payment.factory_id else "payable_id"
-    lock_payables(target.allocations.values_list(source_field, flat=True), factory_id=payment.factory_id)
+    alloc_rows = list(target.allocations.select_related("origin_link"))
+    lock_payables([row.original_payable_id for row in alloc_rows], factory_id=payment.factory_id)
     offset = SupplierOffset.objects.select_for_update().get(pk=pk)
     require_matching_etag(request, offset)
     if offset.status != ACTIVE:

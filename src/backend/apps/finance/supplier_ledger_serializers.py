@@ -4,7 +4,6 @@ from django.utils import timezone
 from rest_framework import serializers
 
 
-
 def current_month():
     return timezone.localdate().strftime("%Y-%m")
 
@@ -29,6 +28,11 @@ class SupplierLedgerQuerySerializer(serializers.Serializer):
         return value
 
 
+class SupplierLedgerSummaryQuerySerializer(SupplierLedgerQuerySerializer):
+    party_type = serializers.ChoiceField(choices=("SUPPLIER", "FACTORY"), required=False)
+    with_balance = serializers.BooleanField(default=False)
+
+
 class SupplierLedgerEntryQuerySerializer(SupplierLedgerQuerySerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -49,12 +53,16 @@ class SupplierLedgerSummarySerializer(serializers.Serializer):
     offset_amount = serializers.DecimalField(max_digits=30, decimal_places=2)
     closing_amount = serializers.DecimalField(max_digits=30, decimal_places=2)
     unused_prepayment = serializers.DecimalField(max_digits=30, decimal_places=2)
+    invoiced_amount = serializers.DecimalField(max_digits=30, decimal_places=2, default="0.00")
+    pending_invoice_amount = serializers.DecimalField(max_digits=30, decimal_places=2, default="0.00")
     pending_count = serializers.IntegerField()
 
 
 class SupplierLedgerEntrySerializer(serializers.Serializer):
     id = serializers.UUIDField()
-    entry_kind = serializers.ChoiceField(choices=("PAYABLE", "OUTSOURCE", "PAYMENT", "OFFSET", "MANUAL", "COVERAGE"))
+    entry_kind = serializers.ChoiceField(choices=(
+        "PAYABLE", "OUTSOURCE", "PAYMENT", "OFFSET", "MANUAL", "COVERAGE", "OPENING", "ADJUSTMENT",
+    ))
     type_display = serializers.CharField()
     business_date = serializers.DateField()
     document_id = serializers.UUIDField(default=None, allow_null=True)

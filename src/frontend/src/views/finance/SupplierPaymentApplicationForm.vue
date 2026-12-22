@@ -8,7 +8,7 @@ import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import type { SupplierLedgerOption } from '@/types/financeSupplierLedger'
 import type { ApplicationPayable, ApplicationPayableMonth, CreateSupplierPaymentApplication } from '@/types/financeSupplierPayments'
 import { createClientUuid } from '@/utils/clientUuid'
-import { amountInCents, ledgerMoney, ledgerRequestError, ledgerToday, moneyFromCents, optionKey, optionLabel, partyFilter } from './supplierLedgerDisplay'
+import { amountInCents, exceedsPartyLimit, ledgerMoney, ledgerRequestError, ledgerToday, moneyFromCents, optionKey, optionLabel, partyFilter, payableKindLabels } from './supplierLedgerDisplay'
 
 const props = defineProps<{
   initialSupplier: string
@@ -120,7 +120,7 @@ async function submit() {
   } catch (cause) {
     const status = isAxiosError(cause) ? cause.response?.status : undefined
     uncertain.value = !status || status >= 500
-    refreshRequired.value = status === 409
+    refreshRequired.value = status === 409 && !exceedsPartyLimit(cause)
     if (!uncertain.value) submitted = undefined
     error.value = uncertain.value ? '暂时无法确认结果，请使用原申请重试。' : ledgerRequestError(cause, '申请提交失败。')
   } finally {
@@ -208,7 +208,7 @@ async function submit() {
                                 <ElCheckbox :model-value="chosen(item.id)" :disabled="!selectable(item)" :aria-label="'勾选 ' + item.number"
                                   @change="(checked: unknown) => selectPayable(item, !!checked)" />
                               </td>
-                              <td :title="item.number">{{ item.number }}</td><td>{{ item.inbound_date }}</td>
+                              <td :title="item.number"><el-tag size="small" type="info" style="margin-right: 4px">{{ payableKindLabels[item.payable_kind] || item.payable_kind }}</el-tag>{{ item.number }}</td><td>{{ item.inbound_date }}</td>
                               <td class="num">{{ ledgerMoney(item.confirmed_amount) }}</td>
                               <td>{{ item.payment_term_months ? item.payment_term_months + ' 个月' : '待确认' }}</td>
                               <td>{{ item.due_month ?? '—' }}</td><td class="num">{{ ledgerMoney(item.offset_amount) }}</td>

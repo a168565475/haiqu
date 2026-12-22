@@ -64,7 +64,7 @@ class ContactModuleApiTests(APITestCase):
         self.assertEqual(response.status_code, 201, response.data)
         return response
 
-    def test_composite_create_list_masks_and_detail_reveals_with_permission(self):
+    def test_composite_create_list_and_detail_reveal_methods_only_with_permission(self):
         created = self.create_contact(email="Buyer@Example.com")
         contact_id = created.data["data"]["id"]
 
@@ -73,10 +73,27 @@ class ContactModuleApiTests(APITestCase):
 
         self.assertEqual(listing.status_code, 200, listing.data)
         self.assertEqual(listing.data["meta"]["total"], 1)
-        self.assertNotEqual(listing.data["data"][0]["methods"][0]["display_value"], "Buyer@Example.com")
+        self.assertEqual(listing.data["data"][0]["methods"][0]["display_value"], "Buyer@Example.com")
         self.assertEqual(detail.data["data"]["methods"][0]["display_value"], "Buyer@Example.com")
         self.assertEqual(CustomerContactMethod.objects.get().normalized_value, "buyer@example.com")
         self.assertEqual(detail.data["data"]["active_roles"][0]["role_type"], "BUYER")
+
+        # 没有“查看敏感联系方式”权限的人，三个入口都只能看到遮盖后的内容。
+        self.user.user_permissions.remove(
+            Permission.objects.get(
+                content_type__app_label="customers", codename="view_sensitive_customercontactmethod"
+            )
+        )
+        self.client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
+        for url in (
+            "/api/v1/contacts/",
+            f"/api/v1/customers/{self.customer.pk}/contacts/",
+            f"/api/v1/contacts/{contact_id}/",
+        ):
+            with self.subTest(url=url):
+                masked = self.client.get(url)
+                self.assertEqual(masked.status_code, 200, masked.data)
+                self.assertNotIn("buyer@example.com", masked.content.decode().lower())
 
     def test_customer_contact_search_does_not_filter_parent_customer(self):
         self.create_contact(email="search@example.com", display_name="CUS05-QA-搜索联系人")

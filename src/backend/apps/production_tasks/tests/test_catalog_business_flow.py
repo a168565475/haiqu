@@ -31,6 +31,9 @@ class CatalogProductionBomBusinessTests(APITestCase):
         approver_user.user_permissions.add(*Permission.objects.filter(
             content_type__app_label='production_tasks',
             codename__in=['view_productiontask', 'view_all_productiontask', 'confirm_productiontask']))
+        # 确认时要指定跟单员，审批人须有生产计划编辑权。
+        approver_user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='access_control', codename='edit_productionplan'))
         self.approver_client = APIClient()
         self.approver_client.force_authenticate(approver_user)
         category = ProductCatalogCategory.objects.create(name='生产贯通产品类')

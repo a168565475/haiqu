@@ -49,7 +49,7 @@ class PresentationCatalogTests(SimpleTestCase):
     def test_outreach_permissions_are_selectable_for_account_managers(self):
         permissions = declared_permissions()
         examples = {
-            'outreach.view_leadcompany': '线索公司',
+            'outreach.view_leadcompany': '获客客户',
             'outreach.review_all_sequences': '开发信',
             'outreach.approve_templateset': '开发信模板',
             'mailer.change_mailbox': '发件邮箱',

@@ -1,12 +1,15 @@
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.workshop_config.tests.factories import production_employee
 import threading
 import uuid
 from decimal import Decimal
 
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connections, transaction
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+from rest_framework.test import APIClient
 
 from apps.boms.material_flow_calculations import pipe_plan
 from apps.boms.models import BomLine, BomSection
@@ -15,9 +18,10 @@ from apps.material_issues.pipe_requirements import sync_pipe_requirement
 from apps.material_issues.requirements import build_requirement_specs, sync_order_requirements
 from apps.material_issues.scopes import filter_blockers_for_scope
 from apps.material_issues.tests import test_material_issue_api as issue_test_fixture
+from apps.organizations.models import Employee
 from apps.reference_data.models import ProductionUnit, ProductCategory
 from apps.products.models import RawMaterialInformation
-from apps.workshop_config.models import Workshop
+from apps.workshop_config.models import Craft, Workshop
 from apps.inventory.models import MaterialInbound, MaterialInboundLine, MaterialStockBalance, MaterialStockMovement
 from apps.inventory.pipe_stock_services import credit_pipe_inbound, issue_pipe_material
 from apps.inventory.stock_services import available_stock, debit_material_stock
@@ -209,13 +213,18 @@ class PipeStockFoundationTests(PipeFixture, TestCase):
             total_purchase_quantity="100", raw_values={"source_raw_material_id": str(fabric.pk)})
         stock = MaterialStockBalance.objects.create(raw_material=fabric, unit=meters, zone=self.zone, quantity=100)
         workshop = Workshop.objects.get(name="车缝车间")
-        recipient = production_employee(workshop=workshop, position="领料员", name="S3车缝领料", status="ACTIVE", is_supervisor=False)
+        # 面料只能按裁剪计划领用，车缝计划只领辅料和半成品。
+        craft = Craft.objects.create(craft_type="INTERNAL", name="S3裁剪", workshop=workshop, plan_category="CUTTING")
+        self.schedule_product.crafts.create(craft=craft, craft_type_snapshot="INTERNAL",
+            craft_name_snapshot=craft.name, plan_category="CUTTING")
+        recipient = production_employee(workshop=workshop, position="领料员", name="S3裁剪领料", status="ACTIVE", is_supervisor=False)
         choices = self.client.get("/api/v1/material-issues/requirements/", {
-            "production_task_id": str(self.task.pk), "product_line_id": str(self.product_line.pk), "workshop_id": str(workshop.pk)})
+            "production_task_id": str(self.task.pk), "product_line_id": str(self.product_line.pk), "workshop_id": str(workshop.pk),
+            "plan_category": "CUTTING"})
         self.assertEqual(choices.status_code, 200, choices.data)
         self.assertEqual(choices.data["data"]["blockers"], [])
         created = self.client.post("/api/v1/material-issues/", {
-            "client_request_id": str(uuid.uuid4()), "schedule_product_id": str(self.schedule_product.pk), "plan_category": "SEWING",
+            "client_request_id": str(uuid.uuid4()), "schedule_product_id": str(self.schedule_product.pk), "plan_category": "CUTTING",
             "production_task_id": str(self.task.pk), "product_line_id": str(self.product_line.pk), "workshop_id": str(workshop.pk),
             "recipient_workshop_employee_id": str(recipient.pk), "issue_at": timezone.now().isoformat(),
             "lines": [{"requirement_id": choices.data["data"]["items"][0]["requirement_id"], "requested_quantity": "5"}]}, format="json")
@@ -223,19 +232,24 @@ class PipeStockFoundationTests(PipeFixture, TestCase):
         path = f"/api/v1/material-issues/{created.data['data']['id']}/"
         submitted = self.client.post(path + "submit/", {}, format="json", HTTP_IF_MATCH=created["ETag"])
         self.assertEqual(submitted.status_code, 200, submitted.data)
-        confirmed = self.client.post(path + "confirm-issue/", {"request_id": str(uuid.uuid4())}, format="json", HTTP_IF_MATCH=submitted["ETag"])
+        # 领料提交人不能审核自己的申请，确认出库用另一名员工。
+        reviewer = get_user_model().objects.create_user(username="s3_issue_reviewer")
+        Employee.objects.create(user=reviewer, employee_code="S3_ISSUE_REVIEWER", display_name="领料审核员")
+        reviewer.user_permissions.set(self.user.user_permissions.all())
+        reviewer_client = APIClient()
+        reviewer_client.force_authenticate(reviewer)
+        confirmed = reviewer_client.post(path + "confirm-issue/", {"request_id": str(uuid.uuid4())}, format="json", HTTP_IF_MATCH=submitted["ETag"])
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         stock.refresh_from_db()
         self.assertEqual(stock.quantity, 95)
         self.assertEqual(self.balance().quantity, 237)
 
 
-class PipeStockConcurrencyTests(PipeFixture, TransactionTestCase):
-    serialized_rollback = True
+class PipeStockConcurrencyTests(PipeFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def test_outsourcing_and_internal_issue_cannot_spend_same_allowance(self):
         barrier = threading.Barrier(2)
-        results = []
+        results = {}
         args = [self.args(1200, "MATERIAL_ISSUE"), self.args(1200, "OUTSOURCING_DISPATCH")]
         def run(data):
             connections.close_all()
@@ -244,16 +258,20 @@ class PipeStockConcurrencyTests(PipeFixture, TransactionTestCase):
                     cursor.execute("SET lock_timeout = '8s'")
                 barrier.wait(timeout=5)
                 issue_pipe_material(**data)
-                results.append("OK")
+                results[data["source_type"]] = "OK"
             except ValidationError as error:
-                results.append(str(error.api_error_code))
+                results[data["source_type"]] = str(error.api_error_code)
             except Exception as error:
-                results.append(type(error).__name__ + ": " + str(error))
+                results[data["source_type"]] = type(error).__name__ + ": " + str(error)
             finally:
                 connections.close_all()
         threads = [threading.Thread(target=run, args=(data,)) for data in args]
         for thread in threads: thread.start()
         for thread in threads: thread.join(timeout=15)
         self.assertFalse(any(thread.is_alive() for thread in threads))
-        self.assertCountEqual(results, ["OK", "ORDER_ALLOWANCE_EXCEEDED"])
+        # 厂内领料允许超额度，后到时只受实际库存限制；外发后到时仍受订单额度限制。
+        expected = ({"MATERIAL_ISSUE": "OK", "OUTSOURCING_DISPATCH": "ORDER_ALLOWANCE_EXCEEDED"}
+                    if results.get("MATERIAL_ISSUE") == "OK"
+                    else {"MATERIAL_ISSUE": "STOCK_INSUFFICIENT", "OUTSOURCING_DISPATCH": "OK"})
+        self.assertEqual(results, expected)
         self.assertEqual(self.balance().quantity, 137)

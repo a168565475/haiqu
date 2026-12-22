@@ -13,7 +13,7 @@ from apps.crm.models import (
     CustomerCommunication,
 )
 from apps.inquiries.models import Inquiry
-from apps.organizations.models import Employee
+from apps.organizations.models import Employee, EmployeeOrganizationAssignment, OrganizationUnit
 from apps.quotations.models import Quotation
 from apps.reference_data.models import ReferenceDictionary
 from apps.samples.models import SampleRequest
@@ -77,11 +77,19 @@ class CustomerGovernanceApiTests(APITestCase):
     def test_transfer_approval_preserves_owner_history(self):
         customer = self.create_customer("GOV_TRANSFER", "转移客户")
         complaint = self.create_complaint(customer, self.employee, "CS-2026-9101")
-        created = self.client.post(
-            "/api/v1/customer-transfer-requests/",
-            {"customer_id": str(customer.pk), "to_employee_id": str(self.new_owner.pk), "reason": "区域调整"},
-            format="json",
+        payload = {"customer_id": str(customer.pk), "to_employee_id": str(self.new_owner.pk), "reason": "区域调整"}
+        outside_business = self.client.post("/api/v1/customer-transfer-requests/", payload, format="json")
+        self.assertEqual(outside_business.status_code, 400, outside_business.data)
+        self.assertIn("to_employee_id", outside_business.data["error"]["field_errors"])
+
+        # 客户只能转给业务部在职员工。
+        business, _ = OrganizationUnit.objects.get_or_create(
+            unit_code="DEPT_BUSINESS", defaults={"unit_name": "业务部"}
         )
+        EmployeeOrganizationAssignment.objects.create(
+            employee=self.new_owner, organization_unit=business, effective_from=timezone.now()
+        )
+        created = self.client.post("/api/v1/customer-transfer-requests/", payload, format="json")
         self.assertEqual(created.status_code, 201, created.data)
 
         approved = self.client.post(

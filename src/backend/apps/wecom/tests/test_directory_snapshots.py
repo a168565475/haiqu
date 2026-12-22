@@ -5,7 +5,7 @@ from unittest.mock import patch
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.recorder import MigrationRecorder
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -209,14 +209,12 @@ class DirectorySnapshotMigrationTests(TransactionTestCase):
         Employee.objects.create(user=admin, employee_code="SNAPSHOT_SCHEMA_ADMIN", display_name="管理员")
         client = APIClient()
         client.force_login(admin)
-        executor = MigrationExecutor(connection)
-        final_targets = executor.loader.graph.leaf_nodes()
-        old_targets = [("wecom", "0004_wecom_department_mapping")]
-        plan = [(migration.app_label, migration.name, backwards)
-                for migration, backwards in executor.migration_plan(old_targets)]
-        self.assertEqual(plan, [("wecom", "0005_directory_snapshot", True)])
+        # 后续迁移已依赖快照表，不能整体回退；去掉这张表和它的迁移记录，模拟尚未执行迁移的数据库。
+        recorder, snapshot_migration = MigrationRecorder(connection), ("wecom", "0005_directory_snapshot")
+        recorder.record_unapplied(*snapshot_migration)
+        with connection.schema_editor() as editor:
+            editor.delete_model(WeComDirectorySnapshot)
         try:
-            executor.migrate(old_targets)
             self.assertNotIn(WeComDirectorySnapshot._meta.db_table, connection.introspection.table_names())
             for path in (DIRECTORY, MAPPINGS):
                 response = client.get(path)
@@ -225,4 +223,6 @@ class DirectorySnapshotMigrationTests(TransactionTestCase):
                 response = client.get(path)
                 self.assertEqual(response.status_code, 200, response.data)
         finally:
-            MigrationExecutor(connection).migrate(final_targets)
+            with connection.schema_editor() as editor:
+                editor.create_model(WeComDirectorySnapshot)
+            recorder.record_applied(*snapshot_migration)

@@ -40,13 +40,13 @@ class CatalogStockTests(PublicStockFixture, TestCase):
         self.assertFalse(PublicStockMovement.objects.exists())
 
     def test_actual_length_is_required_and_never_parsed_from_catalog_text(self):
-        for length in (None, "0", "3.051", "NaN", True):
+        for length in (None, "0", "3.0511", "NaN", True):
             with self.subTest(length=length), self.assertRaises(ValidationError):
                 build_catalog_stock_identity(material_catalog_id=self.catalog.pk,
                     material_selection_snapshot=self.saved, raw_bar_length_m=length)
         without_length = deepcopy(self.saved)
         without_length["attributes"].pop("length")
-        for length in (None, "0", "3.051", "NaN", True):
+        for length in (None, "0", "3.0511", "NaN", True):
             with self.subTest(no_attribute_length=length), self.assertRaises(ValidationError):
                 build_catalog_stock_identity(material_catalog_id=self.catalog.pk,
                     material_selection_snapshot=without_length, raw_bar_length_m=length)

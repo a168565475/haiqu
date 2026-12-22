@@ -98,7 +98,9 @@ class ProductionTaskListPayloadTests(APITestCase):
             "id", "task_number", "source_sales_order_number", "delivery_date", "salesperson", "followers",
             "status", "status_display", "bom_status", "bom_status_display", "purchase_status",
             "purchase_status_display", "allowed_permissions", "sales_order_id", "products",
+            "has_confirmed_bom_product",
         })
+        self.assertIs(row["has_confirmed_bom_product"], True)
         self.assertEqual(set(row["products"][0]), {
             "id", "customer_product_name", "product_name", "item_number", "specification_display",
             "customer_specification", "specification", "material", "customer_color", "color_name", "color_code",

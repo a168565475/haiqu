@@ -34,6 +34,10 @@ class EmployeeChoiceScopeTests(APITestCase):
             self.people[code] = person
         self.role, _ = RoleProfile.objects.get_or_create(role_code="FACTORY_MANAGER", defaults={"display_name": "厂长", "auth_group": Group.objects.create(name="scope-factory")})
         EmployeeRoleAssignment.objects.create(employee=self.people["PRODUCTION"], role_profile=self.role, effective_from=timezone.now()-timedelta(days=1))
+        # 跟单员按“跟单”角色选人，不看部门。
+        merchandiser, _ = RoleProfile.objects.get_or_create(role_code="MERCHANDISER", defaults={"display_name": "跟单", "auth_group": Group.objects.create(name="scope-merchandiser")})
+        self.people["MERCHANDISER"] = Employee.objects.create(employee_code="SCOPE_MERCHANDISER", display_name="MERCHANDISER")
+        EmployeeRoleAssignment.objects.create(employee=self.people["MERCHANDISER"], role_profile=merchandiser, effective_from=timezone.now()-timedelta(days=1))
 
     def test_write_fields_reject_people_outside_the_confirmed_department(self):
         cases = [
@@ -45,9 +49,9 @@ class EmployeeChoiceScopeTests(APITestCase):
             (SalesOrderWriteSerializer, "merchandiser_id", "BUSINESS"),
             (SampleRequestFormSerializer, "owner_employee_id", "BUSINESS"),
             (ProductionTaskWriteSerializer, "salesperson_id", "BUSINESS"),
-            (ProductionTaskWriteSerializer, "follower_ids", "PRODUCTION"),
+            (ProductionTaskWriteSerializer, "follower_ids", "MERCHANDISER"),
             (ProductionTaskWriteSerializer, "planner_id", "PRODUCTION"),
-            (ProductionTaskPmcDecisionSerializer, "follower_ids", "PRODUCTION"),
+            (ProductionTaskPmcDecisionSerializer, "follower_ids", "MERCHANDISER"),
             (ProductionTaskPmcDecisionSerializer, "planner_id", "PRODUCTION"),
             (TaskCreateSerializer, "assignee_employee_id", "BUSINESS"),
             (TaskReassignSerializer, "assignee_employee_id", "BUSINESS"),
@@ -94,7 +98,7 @@ class EmployeeChoiceScopeTests(APITestCase):
             ("tasks", "assignees", "BUSINESS"),
             ("sample-requests", "owners", "BUSINESS"),
             ("sample-requests", "fee_approvers", "PRODUCTION"),
-            ("production-tasks", "employees", "PRODUCTION"),
+            ("production-tasks", "employees", "MERCHANDISER"),
             ("production-tasks", "salespeople", "BUSINESS"),
             ("finished-goods-inventory", "employees", "WAREHOUSE"),
         ]:

@@ -1,3 +1,4 @@
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.workshop_config.tests.factories import production_employee
 """隔离 PostgreSQL 中验证车缝报工与首次产出共用额度，不操作真实业务库。"""
 import uuid
@@ -235,7 +236,21 @@ class SewingProcessingTests(SewingProcessingFixture, TestCase):
         self.assertIn('100套', str(response.data))
         self.assertEqual(WorkReportLine.objects.filter(report=report).count(), 2)
 
+    def use_sewn_part(self):
+        # 工价改版只能选 BOM 的车缝部位并按套计价，把座面从旧裁片行换成部位行。
+        part = self.parts[0]
+        part.component_kind, part.parts_per_product = 'SEWN_PART', 1
+        part.cutting_pieces_per_set = part.cutting_sets_per_product = part.fabric_meters_per_piece = None
+        part.save()
+        WorkItem.objects.filter(product_line=self.product_line).update(counting_mode='SET', unit=self.set_unit)
+        WageSchemeLine.objects.filter(scheme=self.scheme).update(counting_mode='SET', unit_name_snapshot='套',
+            required_quantity_snapshot=500, bom_component_kind_snapshot='SEWN_PART', bom_parts_per_product_snapshot=1,
+            bom_sets_per_product_snapshot=None, bom_pieces_per_set_snapshot=None)
+        for row in [*self.items, *self.scheme_lines]:
+            row.refresh_from_db()
+
     def test_future_scheme_with_new_unreported_operation_cannot_replace_direct_basis(self):
+        self.use_sewn_part()
         self.report()
         self.direct(100)
         operation = Operation.objects.create(operation_number='SEW-TEST-NEW', product_name='裁片测试',
@@ -266,8 +281,7 @@ class SewingProcessingTests(SewingProcessingFixture, TestCase):
 
 @override_settings(PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True,
     MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=False)
-class SewingProcessingConcurrencyTests(SewingProcessingFixture, TransactionTestCase):
-    serialized_rollback = True
+class SewingProcessingConcurrencyTests(SewingProcessingFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def test_two_direct_reservations_cannot_spend_same_report_output(self):
         self.report()

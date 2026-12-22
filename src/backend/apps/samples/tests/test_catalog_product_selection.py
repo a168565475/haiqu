@@ -47,7 +47,9 @@ class SampleCatalogProductTests(APITestCase):
         self.assertEqual(product.specification, '60*80')
         self.assertEqual(product.material_snapshot, '铝')
         self.assertEqual(product.details.get().unit_code, self.unit.unit_code)
-        self.assertEqual(product.details.get().color_name_snapshot, '蓝色')
+        # 颜色以申请时所选颜色资料为准，不取新产品资料里的「蓝色」。
+        self.assertEqual(product.details.get().product_color_id, self.product_color.pk)
+        self.assertEqual(product.details.get().color_name_snapshot, '海军蓝')
         self.assertEqual(response.data['data']['products'][0]['product_selection_snapshot'], product.product_selection_snapshot)
         self.assertEqual(ProductInformation.objects.count(), before)
         with self.assertRaises(ProtectedError):
@@ -80,7 +82,7 @@ class SampleCatalogProductTests(APITestCase):
         self.assertEqual(saved['product_selection_snapshot'], snapshot)
         self.assertEqual(saved['specification'], '60*80')
         self.assertEqual(saved['total_sample_quantity'], 5)
-        self.assertEqual(saved['details'][0]['color_name'], '蓝色')
+        self.assertEqual(saved['details'][0]['color_name'], '海军蓝')
 
     def test_source_transfer_uses_frozen_catalog_snapshot_when_master_changed(self):
         inquiry, item = self.create_inquiry_with_item()

@@ -7,9 +7,10 @@ from types import SimpleNamespace
 from django.db import connections, transaction
 from django.test import TransactionTestCase, override_settings
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.core.api.exceptions import Conflict
 from apps.material_issues.tests.test_public_issue_services import PublicIssueFixture
-from apps.procurement.models import PurchaseOrderLine
+from apps.procurement.models import PurchaseOrderLine, Supplier
 from apps.production_tasks.models import ProductionTask
 
 from ..models import MaterialInbound, MaterialInboundLine, PublicStockBalance, PublicStockMovement, Warehouse, WarehouseZone
@@ -50,8 +51,7 @@ class ConcurrentConnections:
             raise AssertionError(message)
 
 
-class PublicLocationConcurrencyTests(ConcurrentConnections, PublicStockFixture, TransactionTestCase):
-    serialized_rollback = True
+class PublicLocationConcurrencyTests(ConcurrentConnections, PublicStockFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def setUp(self):
         with override_settings(PUBLIC_STOCK_FLOW_ENABLED=False):
@@ -157,8 +157,7 @@ class PublicLocationConcurrencyTests(ConcurrentConnections, PublicStockFixture, 
 
 
 @override_settings(PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True)
-class PublicReceiptIssueConcurrencyTests(ConcurrentConnections, PublicIssueFixture, TransactionTestCase):
-    serialized_rollback = True
+class PublicReceiptIssueConcurrencyTests(ConcurrentConnections, PublicIssueFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def setUp(self):
         with override_settings(PUBLIC_STOCK_FLOW_ENABLED=False):
@@ -166,13 +165,14 @@ class PublicReceiptIssueConcurrencyTests(ConcurrentConnections, PublicIssueFixtu
 
     def source_receipt(self, *, quality_pending):
         order = self.task.purchase_orders.get()
-        purchase_line = PurchaseOrderLine.objects.create(purchase_order=order, line_number=1,
-            bom=self.bom, bom_line=self.bom_line, source_bom_line_id_snapshot=self.bom_line.pk,
-            product_line_id_snapshot=self.product_line.pk, bom_number_snapshot=self.bom.bom_number,
-            product_number_snapshot=self.product_line.product_number_snapshot,
-            product_name_snapshot=self.product_line.product_name_snapshot, section_type_snapshot="PROFILE",
-            section_title_snapshot="管材类", part_name_snapshot=self.bom_line.part_name,
-            quantity_parse_status="READY", source_unit_text="米", actual_purchase_quantity=Decimal("6.10"))
+        # 同一采购单里一条 BOM 明细只能有一行，把资料里的采购行改成按米采购的管材。
+        purchase_line = PurchaseOrderLine.objects.get(purchase_order=order, source_bom_line_id_snapshot=self.bom_line.pk)
+        purchase_line.supplier = Supplier.objects.create(supplier_number="GYS97777", supplier_type="MATERIAL",
+            supplier_categories=["TUBE"], supplier_name="并发测试供应商", is_disabled=False)
+        purchase_line.section_type_snapshot = "PROFILE"
+        purchase_line.source_unit_text = "米"
+        purchase_line.required_quantity = purchase_line.actual_purchase_quantity = Decimal("6.10")
+        purchase_line.save()
         inbound = MaterialInbound.objects.create(inbound_number="CONCURRENT" + uuid.uuid4().hex.upper(),
             stock_mode="PUBLIC_V2", purchase_order=order, received_by_employee=self.employee,
             status="PENDING_QUALITY" if quality_pending else "CONFIRMED")

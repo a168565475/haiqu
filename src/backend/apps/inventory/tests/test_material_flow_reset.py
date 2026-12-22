@@ -11,26 +11,49 @@ from django.core.management.base import CommandError
 from django.db import connection, transaction
 from django.test import TransactionTestCase
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
+from apps.finance.models import PurchasePayable, PurchasePayableLine
+from apps.finance.purchase_payable_services import create_payables_for_inbound
 from apps.inventory import material_flow_reset as reset
+from apps.inventory.models import MaterialInbound
 from apps.procurement.models import PurchaseOrder, PurchaseOrderLine
 from apps.procurement.tests import test_pipe_purchase_flow as pipe_fixture
 
 
-class MaterialFlowResetTests(TransactionTestCase):
-    serialized_rollback = True
+def use_isolated_identity(test):
+    """清理工具只认固定的独立恢复库；测试库换用该库的主机和库名，其余身份与清单校验照常执行。"""
+    original = reset.database_identity
+    patcher = patch.object(reset, 'database_identity', side_effect=lambda: {
+        **original(), 'host': 'haiqu-material-flow-s3-pg', 'name': 'test_s8_unit_test'})
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
+def remove_purchase_payables():
+    """收货会自动生成采购应付，而清理工具只处理应付功能上线前的旧数据，先还原成那时的状态。"""
+    PurchasePayableLine.objects.all().delete()
+    PurchasePayable.objects.all().delete()
+
+
+class MaterialFlowResetTests(SeededDatabaseMixin, TransactionTestCase):
 
     def setUp(self):
-        self.f = pipe_fixture.PipePurchaseFlowTests(methodName='test_pending_receipt_does_not_credit_and_quality_creates_root_meter_balance')
+        use_isolated_identity(self)
+        self.f = pipe_fixture.PipePurchaseFlowTests(methodName='test_pending_receipt_credits_roots_and_quality_deducts_returned_root')
         with transaction.atomic():
             self.f.setUp()
+        # 采购行的原材料快照取自 BOM，清理后靠它核对来源是否还是同一种材料。
+        self.f.purchase_line.raw_material_snapshot = self.f.bom_line.raw_material
+        self.f.purchase_line.save(update_fields=['raw_material_snapshot'])
         receipt = self.f.receive(4)
         self.assertEqual(receipt.status_code, 201, receipt.data)
         quality = self.f.quality(receipt, returned=1)
         self.assertEqual(quality.status_code, 200, quality.data)
+        remove_purchase_payables()
 
     def run_reset(self, manifest=None):
         manifest = manifest or reset.preview()
-        return reset.execute(manifest, manifest['sha256'], connection.settings_dict['NAME'], operator='S8 隔离测试')
+        return reset.execute(manifest, manifest['sha256'], manifest['database']['name'], operator='S8 隔离测试')
 
     def test_preview_is_stable_and_read_only(self):
         before = reset.table_snapshot()
@@ -56,11 +79,19 @@ class MaterialFlowResetTests(TransactionTestCase):
                 self.assertEqual(before['tables'][table], after[table], table)
         self.assertEqual(after['audit_log']['count'], before['tables']['audit_log']['count']+1)
 
+    def test_existing_purchase_payables_block_the_reset(self):
+        create_payables_for_inbound(inbound_id=MaterialInbound.objects.get().pk)
+        manifest = reset.preview()
+        self.assertIn('finance_purchase_payable', {row['table'] for row in manifest['blockers']})
+        with self.assertRaisesMessage(CommandError, '未解决依赖'):
+            self.run_reset(manifest)
+        self.assertEqual(manifest['tables'], reset.table_snapshot())
+
     def test_bad_digest_and_wrong_database_do_not_write(self):
         manifest = reset.preview()
         before = reset.table_snapshot()
         with self.assertRaises(CommandError):
-            reset.execute(manifest, '0'*64, connection.settings_dict['NAME'], operator='S8 隔离测试')
+            reset.execute(manifest, '0'*64, manifest['database']['name'], operator='S8 隔离测试')
         with self.assertRaises(CommandError):
             reset.execute(manifest, manifest['sha256'], 'haiqu_erp', operator='S8 隔离测试')
         self.assertEqual(before, reset.table_snapshot())
@@ -266,8 +297,10 @@ class MaterialFlowResetTests(TransactionTestCase):
         with self.assertRaises(Conflict):validate_reset_source(line)
 
 
-class MaterialResetExecutionChainTests(TransactionTestCase):
-    serialized_rollback = True
+class MaterialResetExecutionChainTests(SeededDatabaseMixin, TransactionTestCase):
+
+    def setUp(self):
+        use_isolated_identity(self)
 
     def test_confirmed_issued_materials_are_all_removed(self):
         from apps.material_issues.tests import test_material_flow as issue_fixture
@@ -277,12 +310,13 @@ class MaterialResetExecutionChainTests(TransactionTestCase):
         key = f.pending()
         f.action(key, 'confirm-issue', {'request_id':str(uuid.uuid4())})
         manifest = reset.preview()
-        reset.execute(manifest,manifest['sha256'],connection.settings_dict['NAME'],operator='S8 链路测试')
+        reset.execute(manifest,manifest['sha256'],manifest['database']['name'],operator='S8 链路测试')
         for label in reset.DELETE_LABELS:
             self.assertEqual(apps.get_model(label).objects.count(),0,label)
 
     def test_finished_sample_is_preserved_and_new_arrival_writes_once(self):
         from apps.procurement.tests import test_sample_pipe_flow as sample_fixture
+        from apps.inventory.tests.test_sample_receiving import legacy_sample_receipt
         from apps.samples.models import SampleMaterialArrival
         from apps.samples.material_arrival_services import receive_material_arrival
         from types import SimpleNamespace
@@ -290,31 +324,30 @@ class MaterialResetExecutionChainTests(TransactionTestCase):
         with transaction.atomic():
             f.setUp()
         f.purchasing()
-        received = f.receive(4)
-        self.assertEqual(received.status_code,201,received.data)
+        # 清理对象是旧流程留下的待检批次，按原品质流程入库。
+        received = legacy_sample_receipt(f,'12.20',bars=4)
         result = f.quality(received)
         self.assertEqual(result.status_code,200,result.data)
         f.sample.refresh_from_db()
         # 已制成样品的阶段由原业务维护，本用例只设置隔离状态验证清理不回退。
         type(f.sample).objects.filter(pk=f.sample.pk).update(status='FINISHED')
+        remove_purchase_payables()
         manifest = reset.preview()
-        reset.execute(manifest,manifest['sha256'],connection.settings_dict['NAME'],operator='S8 打样测试')
+        reset.execute(manifest,manifest['sha256'],manifest['database']['name'],operator='S8 打样测试')
         f.sample.refresh_from_db()
         self.assertEqual(f.sample.status,'FINISHED')
         f.order.refresh_from_db()
         self.assertEqual(f.order.status,'DRAFT')
         self.assertFalse(SampleMaterialArrival.objects.exists())
-        # 重新定价和确认后形成新到货，检查不会再次推进或回退完成状态。
+        # 重新定价和确认后按现行流程全部入库，检查不会再次推进或回退完成状态。
         line = f.purchase_line
         line.refresh_from_db()
         line.actual_bar_count, line.actual_purchase_meters, line.actual_purchase_quantity = 4,Decimal('12.20'),Decimal('12.20')
         line.unit_price, line.amount = Decimal('2'),Decimal('24.40')
         line.save()
         f.order.status='PURCHASING'; f.order.save()
-        received = f.receive(4)
+        received = f.receive_all()
         self.assertEqual(received.status_code,201,received.data)
-        result = f.quality(received)
-        self.assertEqual(result.status_code,200,result.data)
         arrival = SampleMaterialArrival.objects.get()
         receive_material_arrival(procurement_request_id=f.procurement.pk,line_key=f.key,
             inbound_line_id=arrival.inbound_line_id,request=SimpleNamespace(user=f.user,employee=f.employee))

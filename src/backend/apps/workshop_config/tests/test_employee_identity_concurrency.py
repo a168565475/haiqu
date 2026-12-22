@@ -7,6 +7,7 @@ from django.db import close_old_connections, connections, transaction
 from django.test import TransactionTestCase
 from rest_framework.exceptions import APIException
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.core.api.concurrency import etag_for_instance
 from apps.organizations.models import Employee
 from apps.workshop_config.models import Workshop
@@ -15,8 +16,7 @@ from apps.workshop_config.services import update_employee_workshop
 from .factories import production_employee
 
 
-class WorkshopEmployeeIdentityConcurrencyTests(TransactionTestCase):
-    serialized_rollback = True
+class WorkshopEmployeeIdentityConcurrencyTests(SeededDatabaseMixin, TransactionTestCase):
 
     def setUp(self):
         self.workshop, _ = Workshop.objects.get_or_create(name="装配车间")

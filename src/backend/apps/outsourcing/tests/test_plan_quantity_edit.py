@@ -22,8 +22,12 @@ class PlanQuantityEditTests(SimpleTestCase):
         manager = Mock()
         manager.all.return_value = self.lines
         manager.select_for_update.return_value.order_by.return_value = self.lines
+        # 单产品总单：不属于多产品合单，也没有合单成员。
+        members = Mock()
+        members.exists.return_value = False
         self.order = SimpleNamespace(pk=uuid4(), source_kind='METAL', source_snapshot={}, lines=manager, version=3,
-            schedule_product=SimpleNamespace(schedule_id=uuid4()), save=Mock())
+            schedule_product=SimpleNamespace(schedule_id=uuid4()), sewing_group_id=None, sewing_members=members,
+            audit_context={'context_type': 'PRODUCTION_SCHEDULE', 'context_id': uuid4()}, save=Mock())
         self.request = SimpleNamespace(employee=object())
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)

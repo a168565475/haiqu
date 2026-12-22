@@ -10,13 +10,16 @@ class ComponentSourceSnapshotTests(SimpleTestCase):
 
     def test_internal_sewing_detail_matches_frozen_component_and_leaves_missing_data_empty(self):
         selection = {'name': '外袋', 'attributes': {'specification': '50×30'}}
-        parts = [{'component_identity': identity, 'quantity': 1200} for identity in ('missing', 'bag')]
+        parts = [{'component_identity': identity, 'quantity': 1200, 'factory_id': 'own', 'factory_name': '本厂'}
+                 for identity in ('missing', 'bag')]
         snapshot = {'rows': [{'component_identity': 'bag', 'specification': '50×30', 'snapshot': {
             'component_material_selection_snapshot': selection,
             'public_output_identity': self.identity({'material': '涤纶', 'color': '蓝色'})}}]}
-        missing, bag = _internal_sewing_details(snapshot, parts)
-        self.assertEqual(missing, {**parts[0], 'specification': '', 'component_material_selection_snapshot': {},
-                                  'component_source_materials': [], 'bom_quantity': '1200'})
+        missing, bag = _internal_sewing_details(snapshot, parts, '2026-12-31')
+        self.assertEqual(missing, {**parts[0], 'specification': '未知', 'component_material_selection_snapshot': {},
+                                  'component_source_materials': [], 'bom_quantity': '1200',
+                                  'planned_amount': None, 'pieces': [], 'fabric_plan_part_key': None,
+                                  'expected_return_date': '2026-12-31'})
         self.assertEqual(bag['component_material_selection_snapshot'], selection)
         self.assertEqual(bag['specification'], '50×30')
         self.assertEqual(bag['component_source_materials'][0]['material'], '涤纶')

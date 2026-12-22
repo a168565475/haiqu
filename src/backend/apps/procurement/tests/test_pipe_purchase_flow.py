@@ -6,6 +6,8 @@ import threading
 from datetime import timedelta
 from django.utils import timezone
 
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.db import IntegrityError, transaction
 from django.db import connections
 from django.test import TransactionTestCase
@@ -483,3 +485,22 @@ class NonPipeInventoryRegressionTests(inventory_fixture.MaterialInventoryApiTest
         self.bom_line.section.save(update_fields=['section_type'])
         self.purchase_line.section_type_snapshot = 'ACCESSORY'
         self.purchase_line.save(update_fields=['section_type_snapshot'])
+
+    def test_procurement_inbound_list_contains_workflow_orders_and_quality_can_view(self):
+        # 非管材 BOM 有可用来源，入库首页按生产任务汇总；管材旧单仍按采购单显示，由原测试覆盖。
+        self.order.status = 'PURCHASING'
+        self.order.save(update_fields=['status', 'updated_at'])
+        url = '/api/v1/material-inventory/procurement-inbound-orders/'
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual([str(row['id']) for row in response.data['data']], [str(self.task.pk)])
+        row = response.data['data'][0]
+        self.assertIs(row['task_receipts'], True)
+        self.assertEqual(row['production_task_number'], self.task.task_number)
+        self.assertEqual((row['workflow_status'], row['workflow_status_display']), ('PENDING_RECEIPT', '等待入库'))
+
+        self.user.user_permissions.set(Permission.objects.filter(
+            codename__in=['quality_confirm_material', 'view_productiontask']))
+        self.client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
+        quality_response = self.client.get(url)
+        self.assertEqual(quality_response.status_code, 200, quality_response.data)

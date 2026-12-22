@@ -61,8 +61,11 @@ class InternalReceiptModelTests(PublicStockFixture, TestCase):
         with self.assertRaises(IntegrityError),transaction.atomic():
             self.header(request_id=receipt.request_id)
 
-    def test_cutting_and_assembly_cannot_be_internal_semi_stages(self):
-        for stage in ['CUTTING','ASSEMBLY','POWDER_COATING','']:
+    def test_only_metal_cutting_and_sewing_can_be_internal_semi_stages(self):
+        for stage in ['METAL','CUTTING','SEWING']:
+            with self.subTest(stage=stage):
+                self.assertEqual(self.header(plan_category=stage).plan_category,stage)
+        for stage in ['ASSEMBLY','POWDER_COATING','']:
             with self.subTest(stage=stage),self.assertRaises(IntegrityError),transaction.atomic():
                 self.header(plan_category=stage)
 

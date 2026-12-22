@@ -1,3 +1,4 @@
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.workshop_config.tests.factories import production_employee
 import copy
 import uuid
@@ -311,8 +312,7 @@ class MetalProcessingApiTests(ProcessingFixture, APITestCase):
         self.write("close", {"request_id": str(uuid.uuid4()), "remark": "越权"}, 403)
 
 
-class MetalProcessingConcurrencyTests(ProcessingFixture, APITransactionTestCase):
-    serialized_rollback = True
+class MetalProcessingConcurrencyTests(ProcessingFixture, SeededDatabaseMixin, APITransactionTestCase):
 
     def setUp(self):
         with transaction.atomic():

@@ -30,10 +30,12 @@ class SampleProductAttributeApiTests(APITestCase):
         self.assertEqual(product.specification, '60×80')
         self.assertEqual(product.material_snapshot, '铝')
         self.assertEqual(detail.specification_snapshot, '60×80')
-        self.assertEqual(detail.color_name_snapshot, '黑色')
+        # 打样颜色必须从颜色资料选择，以所选颜色为准，不采用规格文字里的「黑色」。
+        self.assertEqual(detail.product_color_id, self.product_color.pk)
+        self.assertEqual(detail.color_name_snapshot, '海军蓝')
         result = response.data['data']['products'][0]
         self.assertEqual(result['specification'], '60×80')
-        self.assertEqual(result['specification_display'], '60×80；颜色：黑色；材质：铝')
+        self.assertEqual(result['specification_display'], '60×80；颜色：海军蓝；材质：铝')
         return sample
 
     def test_manual_save_and_read_keep_separate_attributes(self):
@@ -53,6 +55,8 @@ class SampleProductAttributeApiTests(APITestCase):
         returned = self.review(current, 'return', '补充数量')
         item.color, item.material = '蓝色', '钢'
         item.save()
+        # 退回后页面带出的是申请单已保存的规格。
+        payload['specification'] = returned.data['data']['products'][0]['specification']
         self.assert_attributes(self.client.post(f'/api/v1/sample-requests/{sample.pk}/application-resubmit/',
             {'payload': payload}, format='json', HTTP_IF_MATCH=returned['ETag']))
 
@@ -81,6 +85,8 @@ class SampleProductAttributeApiTests(APITestCase):
         product = sample.products.get()
         product.specification = '60×80；颜色：黑色；材质：铝'
         product.save()
+        # 旧单没有所选颜色，颜色只写在规格文字里。
+        product.details.update(product_color=None, color_card_snapshot='', color_code_snapshot='', color_name_snapshot='')
         result = self.client.get(f'/api/v1/sample-requests/{sample.pk}/').data['data']['products'][0]
         self.assertEqual((result['specification'], result['material_snapshot'], result['color']), ('60×80', '铝', '黑色'))
         product.refresh_from_db()

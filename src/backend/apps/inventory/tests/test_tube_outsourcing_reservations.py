@@ -9,6 +9,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.material_issues.public_issue_services import public_issue_quantity_context, public_line_quantities
 from apps.material_issues.tests.test_public_issue_services import PublicIssueFixture
 from apps.outsourcing.models import OutsourcingFactory, TubeOutsourcingLine, TubeOutsourcingOrder
@@ -172,21 +173,21 @@ class TubeReservationStockTests(PublicIssueFixture, TestCase):
         self.public_pipe.refresh_from_db()
         self.assertEqual(self.public_pipe.quantity, 8)
 
-    def test_reservations_are_aggregated_in_two_queries_for_multiple_orders(self):
+    def test_reservations_are_aggregated_in_fixed_queries_for_multiple_orders(self):
         for _ in range(4):
             self.reserve(6)
         with CaptureQueriesContext(connection) as queries:
             raw = tube_raw_reserved_quantities([(self.product_line.pk, self.bom_line.component_identity)])
             stock = tube_public_reserved_quantities([self.pipe_identity])
-        self.assertEqual(len(queries), 2)
+        # 原料额度一次；公共库存的外发明细、裁片投入、附带料各一次，不随单数增加。
+        self.assertEqual(len(queries), 4)
         self.assertEqual(raw[(str(self.product_line.pk), str(self.bom_line.component_identity))], 24)
         pool = (self.pipe_identity["stock_kind"], self.pipe_identity["identity_key"], str(self.pipe_identity["unit_id"]))
         self.assertEqual(stock[(pool, str(self.zone.pk))], 4)
 
 
 @override_settings(PUBLIC_STOCK_ISSUES_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=False)
-class TubeReservationConcurrencyTests(PublicIssueFixture, TransactionTestCase):
-    serialized_rollback = True
+class TubeReservationConcurrencyTests(PublicIssueFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def test_debit_rechecks_new_reservation_after_waiting_for_balance_lock(self):
         factory = OutsourcingFactory.objects.create(

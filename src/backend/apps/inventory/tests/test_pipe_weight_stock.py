@@ -10,6 +10,9 @@ from apps.inventory.public_stock_services import _record
 
 
 class PipeWeightStockTests(SimpleTestCase):
+    # 记账入口已把来源整理成固定结构，快照至少是空对象。
+    ISSUE = {"source_type": "MATERIAL_ISSUE", "snapshot": {}}
+
     def test_partial_issue_uses_actual_weight_share(self):
         self.assertEqual(issued_pipe_weight(available_roots=2, available_weight_kg=Decimal("4.1"), issued_roots=1), Decimal("2.0500"))
 
@@ -44,7 +47,7 @@ class PipeWeightStockTests(SimpleTestCase):
     def test_public_stock_full_root_issue_clears_actual_weight(self):
         balance = self.balance()
         with patch("apps.inventory.public_stock_services.PublicStockMovement.objects.create") as create:
-            _record(balance=balance, quantity=Decimal("2"), direction="OUT", source={})
+            _record(balance=balance, quantity=Decimal("2"), direction="OUT", source=self.ISSUE)
         self.assertEqual((balance.quantity, balance.meter_quantity, balance.weight_quantity), (0, 0, 0))
         self.assertEqual(create.call_args.kwargs["weight_quantity"], Decimal("4.1"))
 
@@ -52,7 +55,7 @@ class PipeWeightStockTests(SimpleTestCase):
         balance = self.balance()
         balance.bar_weight_kg = balance.weight_quantity = None
         with patch("apps.inventory.public_stock_services.PublicStockMovement.objects.create") as create:
-            _record(balance=balance, quantity=Decimal("1"), direction="OUT", source={})
+            _record(balance=balance, quantity=Decimal("1"), direction="OUT", source=self.ISSUE)
         self.assertIsNone(balance.weight_quantity)
         self.assertIsNone(create.call_args.kwargs["weight_quantity"])
 
@@ -60,5 +63,5 @@ class PipeWeightStockTests(SimpleTestCase):
         balance = self.balance()
         balance.weight_quantity = None
         with self.assertRaises(ValidationError):
-            _record(balance=balance, quantity=Decimal("1"), direction="OUT", source={})
+            _record(balance=balance, quantity=Decimal("1"), direction="OUT", source=self.ISSUE)
         balance.save.assert_not_called()

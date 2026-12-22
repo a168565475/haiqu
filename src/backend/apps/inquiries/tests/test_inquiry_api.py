@@ -1,3 +1,4 @@
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,7 +19,7 @@ from apps.customers.models import (
     CustomerTransactionEntity,
 )
 from apps.files.models import BusinessFile
-from apps.organizations.models import Employee
+from apps.organizations.models import Employee, EmployeeOrganizationAssignment, OrganizationUnit
 from apps.workflow.models import BusinessTask, SlaPolicy, SlaTrackingStatus
 from apps.quotations.models import Quotation, QuotationLine, QuotationVersion
 from apps.reference_data.models import Incoterm
@@ -41,6 +42,14 @@ class InquiryApiTests(APITestCase):
             employee_code="INQUIRY_API_OTHER",
             display_name="其他询价测试员工",
         )
+        # 询盘负责人和任务责任人只能是业务部在职员工。
+        business, _ = OrganizationUnit.objects.get_or_create(
+            unit_code="DEPT_BUSINESS", defaults={"unit_name": "业务部"}
+        )
+        for employee in (self.employee, self.other_employee):
+            EmployeeOrganizationAssignment.objects.create(
+                employee=employee, organization_unit=business, effective_from=timezone.now()
+            )
         self.user.user_permissions.set(
             Permission.objects.filter(content_type__app_label__in=["inquiries", "workflow"])
         )
@@ -364,6 +373,8 @@ class InquiryApiTests(APITestCase):
         )
         inquiry_id = created.data["data"]["id"]
         first_item = created.data["data"]["items"][0]
+        # 新录入的期望日期不能早于今天，用相对日期避免到期失效。
+        expected_date = (timezone.localdate() + timedelta(days=30)).isoformat()
         payload = {
             "subject": "多行草稿",
             "customer_language_code": "EN",
@@ -385,7 +396,7 @@ class InquiryApiTests(APITestCase):
                     "unit_code": "PCS",
                     "target_unit_price": "18.5000",
                     "target_currency_code": "USD",
-                    "expected_date": "2026-09-05",
+                    "expected_date": expected_date,
                     "product_match_status": "PENDING",
                     "notes": "黑色",
                 },
@@ -396,7 +407,7 @@ class InquiryApiTests(APITestCase):
                     "unit_code": "PCS",
                     "target_unit_price": "12.2000",
                     "target_currency_code": "USD",
-                    "expected_date": "2026-09-05",
+                    "expected_date": expected_date,
                     "product_match_status": "PENDING",
                     "notes": "",
                 },
@@ -422,7 +433,7 @@ class InquiryApiTests(APITestCase):
         self.assertEqual(Inquiry.objects.get(pk=inquiry_id).items.count(), 2)
         self.assertEqual(InquiryDraftRevision.objects.filter(inquiry_id=inquiry_id).count(), 2)
         self.assertEqual(detail.status_code, 200, detail.data)
-        self.assertEqual(detail.data["data"]["items"][0]["expected_date"], "2026-09-05")
+        self.assertEqual(detail.data["data"]["items"][0]["expected_date"], expected_date)
         self.assertEqual(detail.data["data"]["items"][0]["color"], "深灰色")
         self.assertEqual(detail.data["data"]["items"][0]["material"], "涤纶")
         self.assertEqual(detail.data["data"]["trade_term_code"], "FOB")

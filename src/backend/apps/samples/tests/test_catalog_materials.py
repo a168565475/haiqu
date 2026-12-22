@@ -377,7 +377,8 @@ class SampleCatalogMaterialsTests(APITestCase):
         self.assertEqual(row['material_selection_snapshot']['unit_name'], '根')
         warehouse = Warehouse.objects.create(warehouse_number='U4-MIXED', warehouse_name='两种实际长度', warehouse_type='MATERIAL')
         zone = WarehouseZone.objects.create(warehouse=warehouse, zone_name='同区分长')
-        for count, length in ((4, '3.00'), (2, '6.00')):
+        # 一般管材入库须同时填写实际重量 KG。
+        for count, length, weight in ((4, '3.00', '10'), (2, '6.00', '10')):
             self.catalog.refresh_from_db()
             response = self.client.post('/api/v1/material-inventory/manual-receipts/', {
                 'client_request_id': str(uuid4()), 'inbound_date': timezone.localdate().isoformat(),
@@ -385,7 +386,8 @@ class SampleCatalogMaterialsTests(APITestCase):
                 'items': [{'material_catalog_id': str(self.catalog.pk), 'material_selection': {
                     'catalog_version': self.catalog.updated_at.isoformat(), 'scope': 'BASE', 'processing_state': 'RAW',
                     'attributes': row['material_selection_snapshot']['attributes'], 'unit_id': str(self.unit.pk)},
-                    'zone_id': str(zone.pk), 'received_bar_count': count, 'raw_bar_length_m': length}]}, format='json')
+                    'zone_id': str(zone.pk), 'received_bar_count': count, 'raw_bar_length_m': length,
+                    'received_weight_kg': weight}]}, format='json')
             self.assertEqual(response.status_code, 201, response.data)
         candidates = self.client.get(self.root + 'warehouse-inventory/').data['data']['lines'][0]['candidates']
         self.assertEqual(len(candidates), 2)
@@ -397,21 +399,24 @@ class SampleCatalogMaterialsTests(APITestCase):
         source = self.client.get('/api/v1/purchase-orders/source/', {'sample_procurement_request_id': str(procurement.pk)})
         purchased = self.client.post('/api/v1/purchase-orders/', {'source_type': 'SAMPLE', 'sample_procurement_request_id': str(procurement.pk),
             'source_revision': source.data['data']['source_revision'],
-            'lines': [{'sample_line_key': row['key'], 'actual_purchase_quantity': '3', 'actual_bar_count': 1,
-                'raw_bar_length_m': '3.00', 'unit_price': '2'}]}, format='json')
+            'lines': [{'sample_line_key': row['key'], 'actual_purchase_quantity': '2.5', 'actual_bar_count': 1,
+                'raw_bar_length_m': '3.00', 'raw_bar_weight_kg': '2.5', 'unit_price': '2'}]}, format='json')
         self.assertEqual(purchased.status_code, 201, purchased.data)
         order = PurchaseOrder.objects.get(pk=purchased.data['data']['id'])
         order.status = 'PURCHASING'  # 仅本测试前置；不声称采购签发流程验收。
         order.save(update_fields=['status', 'updated_at'])
         purchase = order.lines.get()
-        self.assertEqual(purchase.source_unit_text, '米')
-        self.assertEqual(purchase.actual_purchase_quantity, 3)
+        # 管材按重量采购，根数和米数由每根重量、长度换算。
+        self.assertEqual(purchase.source_unit_text, 'KG')
+        self.assertEqual(purchase.actual_purchase_quantity, Decimal('2.5'))
+        self.assertEqual((purchase.actual_bar_count, purchase.actual_purchase_meters), (1, 3))
         receipt_payload = {'purchase_order_id': str(order.pk), 'client_request_id': str(uuid4()),
             'items': [{'purchase_order_line_id': str(purchase.pk), 'zone_id': str(zone.pk)}]}
         received = self.client.post('/api/v1/material-inventory/sample-receivings/', receipt_payload, format='json', HTTP_IF_MATCH=etag_for_instance(order))
         self.assertEqual(received.status_code, 201, received.data)
         receipt = MaterialInbound.objects.get(pk=received.data['data']['id']).lines.get()
         self.assertEqual((receipt.accepted_bar_count, receipt.accepted_quantity, receipt.raw_bar_length_m), (1, 3, 3))
+        self.assertEqual(receipt.accepted_weight_kg, Decimal('2.5'))
         state = self.client.get(self.root + 'material-issue/')
         started = self.client.post(self.root + 'material-issue/initiate/', {'client_request_id': str(uuid4())}, format='json', HTTP_IF_MATCH=state['ETag'])
         self.assertEqual(started.status_code, 200, started.data)
@@ -439,7 +444,7 @@ class SampleCatalogMaterialsTests(APITestCase):
         self.assertEqual(self.client.get(self.root + 'material-issue/').data['data']['lines'][0]['pipeBatches'], issued['pipeBatches'])
 
     @override_settings(PUBLIC_STOCK_FLOW_ENABLED=True)
-    def test_catalog_pipe_root_quantity_and_meter_price_remain_separate(self):
+    def test_catalog_pipe_roots_meters_and_weight_price_remain_separate(self):
         self.setup_catalog()
         self.catalog.category_key = self.catalog.template_key = 'TUBE'
         self.catalog.save()
@@ -448,13 +453,18 @@ class SampleCatalogMaterialsTests(APITestCase):
         ProductionUnit.objects.get_or_create(unit_name='米', defaults={'unit_code': 'U4METER'})
         row = self.line(category='tube', quantity='3')
         row['material_selection']['attributes'] = {'material': '铁', 'shape': '圆管', 'section_size': '25', 'thickness': '1.2', 'length': '3'}
-        order, saved = self.create_shortage_order(row, actual_bar_count=4, raw_bar_length_m='3.00', actual_purchase_quantity='12')
+        order, saved = self.create_shortage_order(row, actual_bar_count=4, raw_bar_length_m='3.00',
+                                                  raw_bar_weight_kg='2.5', actual_purchase_quantity='10')
         purchase = order.lines.get()
-        self.assertEqual(purchase.actual_purchase_quantity, 12)
+        # 采购数量和单价按 KG，根数、米数另存。
+        self.assertEqual(purchase.source_unit_text, 'KG')
+        self.assertEqual(purchase.actual_purchase_quantity, 10)
+        self.assertEqual(purchase.actual_bar_count, 4)
         self.assertEqual(purchase.actual_purchase_meters, 12)
-        self.assertEqual(purchase.amount, 24)
+        self.assertEqual(purchase.amount, 20)
         inbound = self.receive_and_issue(order, saved)
-        self.assertEqual(inbound.lines.get().accepted_quantity, 12)
+        received = inbound.lines.get()
+        self.assertEqual((received.accepted_bar_count, received.accepted_quantity, received.accepted_weight_kg), (4, 12, 10))
 
     @override_settings(PUBLIC_STOCK_FLOW_ENABLED=True)
     def test_manual_receipt_stock_and_sample_arrival_share_identity_without_issuing_other_stock(self):

@@ -66,6 +66,11 @@ def aggregation_fixture(*, two=True, saved_rule=True):
     return f
 
 
+def task_events():
+    """整单通知；每次确认单个 BOM 还会另记一条 BOM_CONFIRMED，不在这里统计。"""
+    return NotificationEvent.objects.filter(event_code=EVENT_CODE)
+
+
 def verify(f, bom):
     bom.refresh_from_db()
     return verify_bom(bom=bom, quantity_confirmation_reason="", actor_employee=f.employee, request=request_for(f, bom))
@@ -76,18 +81,18 @@ class TaskBomAggregationTests(APITestCase):
     def test_partial_and_missing_product_never_notify_all_latest_confirmed_once(self):
         f = aggregation_fixture()
         verify(f, f.boms[0])
-        self.assertFalse(NotificationEvent.objects.exists())
+        self.assertFalse(task_events().exists())
         missing = copy(f.line)
         missing.pk, missing.line_number = uuid4(), 3
         missing.save(force_insert=True)
         verify(f, f.boms[1])
-        self.assertFalse(NotificationEvent.objects.exists())
+        self.assertFalse(task_events().exists())
         third = Bom.objects.create(bom_number="BOM-NOTIFY-THIRD", product_line=missing,
             production_task=f.task, version_number=1, creation_method="BLANK", order_quantity=missing.quantity,
             created_by_employee=f.employee)
         prepare_bom(f, third)
         verify(f, third)
-        event = NotificationEvent.objects.get()
+        event = task_events().get()
         self.assertEqual(event.event_code, EVENT_CODE)
         self.assertEqual(event.object_type, "production_tasks.ProductionTask")
         self.assertEqual(event.object_id, str(f.task.pk))
@@ -104,18 +109,20 @@ class TaskBomAggregationTests(APITestCase):
         f = aggregation_fixture(two=False)
         legacy = create_rule("BOM_CONFIRMED", f.employee, [f.role.role_code])
         old_body = legacy.body_template
-        self.assertFalse(NotificationEvent.objects.exists())
+        self.assertFalse(task_events().exists())
         url = f"/api/v1/boms/{f.bom.pk}/verify/"
         self.assertEqual(f.client.post(url, {}, format="json").status_code, 428)
         self.assertEqual(f.client.post(url, {}, format="json", HTTP_IF_MATCH='"stale"').status_code, 412)
         response = f.client.post(url, {}, format="json", HTTP_IF_MATCH=etag_for_instance(f.bom))
         self.assertEqual(response.status_code, 200, response.data)
-        event = NotificationEvent.objects.get()
+        event = task_events().get()
         self.assertEqual(event.event_code, EVENT_CODE)
         self.assertEqual(event.context["product_count"], "1")
         legacy.refresh_from_db()
         self.assertEqual(legacy.body_template, old_body)
-        self.assertFalse(NotificationEvent.objects.filter(event_code="BOM_CONFIRMED").exists())
+        # 单个 BOM 确认是另一条通知，按审计记录登记一次，不并入整单通知。
+        single = NotificationEvent.objects.get(event_code="BOM_CONFIRMED")
+        self.assertEqual(single.object_type, "audit.AuditLog")
 
     def test_rollback_leaves_last_bom_unconfirmed_and_no_message(self):
         f = aggregation_fixture()
@@ -126,13 +133,14 @@ class TaskBomAggregationTests(APITestCase):
             raise RuntimeError("rollback")
         f.boms[1].refresh_from_db()
         self.assertEqual(f.boms[1].status, "PENDING_CONFIRMATION")
-        self.assertFalse(NotificationEvent.objects.exists())
+        self.assertFalse(task_events().exists())
+        self.assertEqual(NotificationEvent.objects.filter(event_code="BOM_CONFIRMED").count(), 1)
         self.assertFalse(NotificationDelivery.objects.exists())
 
     def test_repeat_combination_does_not_recompute_template_recipients_or_time(self):
         f = aggregation_fixture(two=False)
         verified = verify(f, f.bom)
-        original = NotificationEvent.objects.get()
+        original = task_events().get()
         rule = NotificationRule.objects.get(event_code=EVENT_CODE)
         rule.body_template, rule.version = "新模板 {{document_no}} {{product_count}} {{operator}} {{occurred_at}}", 2
         rule.save()
@@ -145,7 +153,7 @@ class TaskBomAggregationTests(APITestCase):
     def test_new_latest_draft_expires_old_then_new_confirmation_creates_new_combination(self):
         f = aggregation_fixture(two=False)
         verify(f, f.bom)
-        original = NotificationEvent.objects.get()
+        original = task_events().get()
         f.bom.refresh_from_db()
         newer = create_bom(product_line=f.line, creation_method="COPY", source_bom=f.bom, actor_employee=f.employee)
         self.assertIsNone(current_task_bom_snapshot(f.task.pk))
@@ -154,16 +162,16 @@ class TaskBomAggregationTests(APITestCase):
         self.assertFalse(recipient_payload(original.recipients.get(), f.member.user)["target_accessible"])
         self.assertEqual(recipient_payload(original.recipients.get(), f.member.user)["title"], "通知已过期")
         review_bom(f, newer)
-        self.assertEqual(NotificationEvent.objects.count(), 1)
+        self.assertEqual(task_events().count(), 1)
         verify(f, newer)
-        current = NotificationEvent.objects.exclude(pk=original.pk).get()
+        current = task_events().exclude(pk=original.pk).get()
         self.assertNotEqual(current.object_version, original.object_version)
         self.assertEqual(current.context["bom_versions"][0]["bom_id"], str(newer.pk))
 
     def test_same_bom_draft_and_reconfirmation_changes_confirmation_revision(self):
         f = aggregation_fixture(two=False)
         verify(f, f.bom)
-        original = NotificationEvent.objects.get()
+        original = task_events().get()
         f.bom.refresh_from_db()
         update_bom_lines(bom=f.bom, sections=[], actor_employee=f.employee, request=request_for(f, f.bom))
         original.refresh_from_db()
@@ -173,7 +181,7 @@ class TaskBomAggregationTests(APITestCase):
         BomLine.objects.create(section=section, line_number=1, part_name="重新确认配件", unit="PCS")
         Bom.objects.filter(pk=f.bom.pk).update(line_count=1)
         verify(f, f.bom)
-        current = NotificationEvent.objects.exclude(pk=original.pk).get()
+        current = task_events().exclude(pk=original.pk).get()
         self.assertEqual(current.context["bom_versions"][0]["version_number"], 1)
         self.assertNotEqual(current.object_version, original.object_version)
 
@@ -187,17 +195,17 @@ class TaskBomAggregationTests(APITestCase):
         result = update_bom_lines(bom=f.bom, sections=sections, intent="verify",
             actor_employee=f.employee, request=request_for(f, f.bom))
         self.assertEqual(result.status, "VERIFIED")
-        self.assertEqual(NotificationEvent.objects.get().event_code, EVENT_CODE)
+        self.assertEqual(task_events().get().event_code, EVENT_CODE)
 
     def test_delete_latest_does_not_reactivate_previous_combination(self):
         f = aggregation_fixture(two=False)
         verify(f, f.bom)
-        original = NotificationEvent.objects.get()
+        original = task_events().get()
         f.bom.refresh_from_db()
         newer = create_bom(product_line=f.line, creation_method="COPY", source_bom=f.bom, actor_employee=f.employee)
         review_bom(f, newer)
         verify(f, newer)
-        current = NotificationEvent.objects.exclude(pk=original.pk).get()
+        current = task_events().exclude(pk=original.pk).get()
         newer.refresh_from_db()
         url = f"/api/v1/boms/{newer.pk}/"
         result = f.client.delete(url, HTTP_IF_MATCH=etag_for_instance(newer))
@@ -207,13 +215,13 @@ class TaskBomAggregationTests(APITestCase):
         self.assertEqual(current.status, "STALE")
         self.assertEqual(register_task_boms_confirmed(task_id=f.task.pk, actor_employee=f.employee,
             confirmed_at=timezone.now()).pk, original.pk)
-        self.assertEqual(NotificationEvent.objects.count(), 2)
+        self.assertEqual(task_events().count(), 2)
         self.assertFalse(recipient_payload(original.recipients.get(), f.member.user)["target_accessible"])
 
     def test_unsaved_configuration_records_missing_and_never_backfills(self):
         f = aggregation_fixture(two=False, saved_rule=False)
         verify(f, f.bom)
-        event = NotificationEvent.objects.get()
+        event = task_events().get()
         self.assertEqual(event.status, "CONFIG_MISSING")
         create_rule(EVENT_CODE, f.employee, [f.role.role_code])
         repeated = register_task_boms_confirmed(task_id=f.task.pk, actor_employee=f.employee, confirmed_at=timezone.now())
@@ -225,7 +233,7 @@ class TaskBomAggregationTests(APITestCase):
         from apps.access_control.models import RoleActionGrant
         RoleActionGrant.objects.filter(role=f.role).update(scope="OWN")
         verify(f, f.bom)
-        event = NotificationEvent.objects.get()
+        event = task_events().get()
         self.assertEqual(event.status, "NO_RECIPIENT")
         self.assertFalse(event.recipients.exists())
 
@@ -240,7 +248,7 @@ class TaskBomAggregationTests(APITestCase):
                 object_version=snapshot_version(snapshot), context={"document_no": f.task.task_number,
                     "product_count": 1, "operator": f.employee.display_name,
                     "occurred_at": verified.confirmed_at.isoformat(), "bom_versions": snapshot})
-        self.assertEqual(NotificationEvent.objects.count(), 1)
+        self.assertEqual(task_events().count(), 1)
 
 
 @override_settings(**SETTINGS)
@@ -259,8 +267,8 @@ class TaskBomAggregationConcurrencyTests(TransactionTestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertEqual(list(pool.map(confirm, f.boms)), ["VERIFIED", "VERIFIED"])
-        self.assertEqual(NotificationEvent.objects.count(), 1)
-        self.assertEqual(len(NotificationEvent.objects.get().context["bom_versions"]), 2)
+        self.assertEqual(task_events().count(), 1)
+        self.assertEqual(len(task_events().get().context["bom_versions"]), 2)
         self.assertEqual(NotificationDelivery.objects.count(), 2)
 
     def test_expired_event_is_not_sent_to_wecom(self):

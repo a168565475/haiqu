@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase, APIClient
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.access_control.models import RoleActionGrant
 from apps.audit.models import AuditLog
 from apps.inventory.models import MaterialInbound, MaterialInboundLine, MaterialStockBalance, PublicStockBalance, PublicStockMovement
@@ -288,9 +289,8 @@ class SampleReceivingAfterIssueTests(SampleReceivingHelpers, APITestCase):
         self.verify_later_receipt('FINISHED')
 
 
-class SampleReceivingConcurrencyTests(SampleReceivingHelpers, TransactionTestCase):
+class SampleReceivingConcurrencyTests(SampleReceivingHelpers, SeededDatabaseMixin, TransactionTestCase):
     # 保持迁移种子，并避免结束 flush 重发 post_migrate 干扰后续序列化回滚用例。
-    serialized_rollback = True
 
     def setUp(self):
         purchase_fixture.SamplePurchaseApiTests.setUp(self)

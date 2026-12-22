@@ -159,12 +159,14 @@ class WeComDirectorySyncTests(TestCase):
         self.assertEqual(self.client.post(ROOT + "refresh/").status_code, 403)
         self.directory_client.assert_not_called()
 
-    def test_other_superuser_has_no_implicit_management_access(self):
+    def test_any_superuser_with_active_employee_can_refresh_and_sync(self):
+        # 用户 2026-12-22 确认：通讯录管理开放给全部超级管理员，不限 admin 账号。
         account = get_user_model().objects.create_superuser("other_superuser", "", "test-password")
         Employee.objects.create(user=account, employee_code="DIRECTORY_OTHER_ADMIN", display_name="其他管理员")
         self.client.force_login(account)
-        self.assertEqual(self.client.post(ROOT + "refresh/").status_code, 403)
-        self.directory_client.assert_not_called()
+        response = self.sync(self.preview())
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(WeComBinding.objects.filter(user_id="Member.One").exists())
 
     def test_inactive_employee_cannot_manage_even_as_admin(self):
         self.admin_employee.status = "INACTIVE"

@@ -22,6 +22,7 @@ from .classify import Classification, classify
 from .parse import ParsedEmail, parse_email
 
 TEMPORARY_BOUNCE_LIMIT = 3
+TRUNCATED_NOTE = "（邮件太大，后面的附件名没有读取）"
 SUPPRESSION_FOR = {
     InboundCategory.UNSUBSCRIBE: (SuppressionReason.UNSUBSCRIBE, "对方回信要求不再发信"),
     InboundCategory.COMPLAINT: (SuppressionReason.COMPLAINT, "对方投诉（标为垃圾邮件）"),
@@ -68,18 +69,22 @@ def check_mailbox(mailbox: Mailbox, fetcher=None, now=None) -> CheckResult:
     fetcher = fetcher or get_mail_fetcher()
     fields = {"imap_checked_at": now}
     result = CheckResult()
+
+    def receive(uidvalidity: str, raw: InboundRaw) -> None:
+        if store_message(mailbox, raw) is not None:
+            result.new_messages += 1
+        # 读完一封记一次进度：中途断开或进程被重启，下次从这封后面接着读，不会从头再来
+        Mailbox.objects.filter(pk=mailbox.pk).update(imap_uidvalidity=uidvalidity, imap_last_uid=raw.uid)
+
     try:
         endpoint = endpoint_for(mailbox)
         fetched = fetcher.fetch(endpoint, uidvalidity=mailbox.imap_uidvalidity, last_uid=mailbox.imap_last_uid,
-                                since=(now - timedelta(days=settings.OUTREACH_IMAP_FIRST_DAYS)).date())
+                                since=(now - timedelta(days=settings.OUTREACH_IMAP_FIRST_DAYS)).date(), on_message=receive)
     except (FetchError, OutboundBlocked) as exc:
         result.error_code, result.error_detail = exc.code, str(exc)[:500]
     except CredentialError as exc:
         result.error_code, result.error_detail = "PASSWORD_DECRYPT_FAILED", f"邮箱密码解不开（密钥换过？）：{exc}"[:500]
     else:
-        for raw in fetched.messages:
-            if store_message(mailbox, raw) is not None:
-                result.new_messages += 1
         fields.update(imap_uidvalidity=fetched.uidvalidity, imap_last_uid=fetched.last_uid)
         if fetched.has_more:
             fields["imap_next_check_at"] = now  # 还有没读完的，下一轮接着读
@@ -169,13 +174,14 @@ def store_message(mailbox: Mailbox, raw: InboundRaw) -> InboundMessage | None:
     if category in NEEDS_MATCH and outbound is None:
         category, reason = InboundCategory.OTHER, f"{found.reason}，但对不上我们发过的信，不做自动处理"
     counterpart = found.counterpart or (outbound.to_address if outbound else "")
+    attachment_names = parsed.attachment_names[:50] + ([TRUNCATED_NOTE] if raw.truncated else [])
     try:
         with transaction.atomic():
             inbound = InboundMessage.objects.create(
                 mailbox=mailbox, message_id=message_id, in_reply_to=parsed.in_reply_to[:300],
                 references=" ".join(parsed.references)[:5000], imap_uid=raw.uid, from_address=parsed.from_address[:254],
                 from_name=parsed.from_name, to_address=", ".join(parsed.to_addresses)[:500], subject=parsed.subject,
-                text_body=parsed.text, attachment_names=parsed.attachment_names[:50],
+                text_body=parsed.text, attachment_names=attachment_names,
                 received_at=raw.received_at or parsed.date or timezone.now(), category=category,
                 classified_by=ClassifiedBy.RULE, classify_reason=reason[:300], counterpart_email=counterpart[:254],
                 outbound_message=outbound, bounce_status=found.bounce_status, bounce_permanent=found.bounce_permanent,

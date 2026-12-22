@@ -2,13 +2,14 @@
 
 邮件按收件邮箱存成文件：<目录>/<邮箱>/<uid>.eml，文件修改时间当作收信时间；<目录>/<邮箱>/uidvalidity 可选。
 支持收信程序用到的命令：CAPABILITY、LOGIN、SELECT/EXAMINE INBOX、UID SEARCH（ALL / UID a:b / SINCE 日期）、
-UID FETCH（UID、INTERNALDATE、BODY.PEEK[]）、NOOP、LOGOUT。密码是 wrong 时登录失败（用来测「密码错误」）。
+UID FETCH（UID、INTERNALDATE、RFC822.SIZE、BODY.PEEK[] 和 BODY.PEEK[]<0.N>）、NOOP、LOGOUT。密码是 wrong 时登录失败（用来测「密码错误」）。
 
 运行：python -m apps.mailer.devtools.imap_server --dir /imap-data --port 1143
 """
 import argparse
 import asyncio
 import os
+import re
 import shlex
 from datetime import datetime, timezone
 from pathlib import Path
@@ -137,13 +138,20 @@ class Session:
                          if datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).date() >= since]
             await self.send(f"* SEARCH {' '.join(map(str, found))}".rstrip() + f"\r\n{tag} OK SEARCH completed\r\n")
         elif sub == "FETCH":
-            spec = args.split(" ", 1)[0]
+            spec, _, items = args.partition(" ")
+            partial = re.search(r"BODY\.PEEK\[\]<0\.(\d+)>", items)
             positions = {uid: index for index, (uid, _) in enumerate(self.messages, start=1)}
             paths = dict(self.messages)
             for uid in _uid_set(spec, uids):
                 raw = paths[uid].read_bytes()
+                if "BODY.PEEK" not in items:
+                    await self.send(f"* {positions[uid]} FETCH (UID {uid} RFC822.SIZE {len(raw)})\r\n")
+                    continue
+                section = "BODY[]"
+                if partial:
+                    raw, section = raw[:int(partial[1])], "BODY[]<0>"
                 when = imap_date(datetime.fromtimestamp(paths[uid].stat().st_mtime, timezone.utc))
-                await self.send(f'* {positions[uid]} FETCH (UID {uid} INTERNALDATE "{when}" BODY[] {{{len(raw)}}}\r\n'.encode()
+                await self.send(f'* {positions[uid]} FETCH (UID {uid} INTERNALDATE "{when}" {section} {{{len(raw)}}}\r\n'.encode()
                                 + raw + b")\r\n")
             await self.send(f"{tag} OK FETCH completed\r\n")
         else:

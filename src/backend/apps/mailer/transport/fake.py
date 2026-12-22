@@ -2,7 +2,7 @@ from uuid import uuid4
 
 from datetime import date
 
-from .base import FetchError, FetchResult, ImapEndpoint, InboundRaw, OutboundEmail, SendResult, SmtpEndpoint
+from .base import FetchError, FetchResult, ImapEndpoint, InboundRaw, OnMessage, OutboundEmail, SendResult, SmtpEndpoint
 
 
 class FakeMailSender:
@@ -24,11 +24,14 @@ class FakeMailFetcher:
         self.fail = dict(fail or {})
         self.calls: list[str] = []
 
-    def fetch(self, endpoint: ImapEndpoint, *, uidvalidity: str, last_uid: str, since: date, limit: int = 50) -> FetchResult:
+    def fetch(self, endpoint: ImapEndpoint, *, uidvalidity: str, last_uid: str, since: date, on_message: OnMessage,
+              limit: int = 50) -> FetchResult:
         self.calls.append(endpoint.username)
         if endpoint.username in self.fail:
             raise FetchError(self.fail[endpoint.username], "模拟收信失败")
         items = [item for item in self.inbox.get(endpoint.username, []) if not last_uid or int(item.uid) > int(last_uid)]
         batch = items[:limit]
-        return FetchResult(uidvalidity="1", messages=batch, last_uid=batch[-1].uid if batch else (last_uid or "0"),
+        for item in batch:
+            on_message("1", item)
+        return FetchResult(uidvalidity="1", last_uid=batch[-1].uid if batch else (last_uid or "0"),
                            has_more=len(items) > len(batch))

@@ -5,10 +5,13 @@ import socket
 import ssl
 from datetime import date, datetime
 
-from .base import FetchError, FetchResult, ImapEndpoint, InboundRaw
+from .base import FetchError, FetchResult, ImapEndpoint, InboundRaw, OnMessage
 
 TIMEOUT = 30
+# 一封信最多读这么多。附件本来就不保存，超过的只读前面一段：信头、正文和靠前的附件名都在里面。
+MAX_READ_BYTES = 8 * 1024 * 1024
 UID_RE = re.compile(rb"UID (\d+)")
+SIZE_RE = re.compile(rb"RFC822\.SIZE (\d+)")
 DATE_RE = re.compile(rb'INTERNALDATE "([^"]+)"')
 
 
@@ -42,8 +45,40 @@ def _check(typ, data, code, message):
         raise FetchError(code, f"{message}：{detail}")
 
 
+def _sizes(conn: imaplib.IMAP4, uids: list[int]) -> dict[int, int]:
+    if not uids:
+        return {}
+    typ, data = conn.uid("FETCH", ",".join(map(str, uids)), "(UID RFC822.SIZE)")
+    _check(typ, data, "FETCH_FAILED", "查询邮件大小失败")
+    sizes = {}
+    for item in data:
+        uid, size = (UID_RE.search(item), SIZE_RE.search(item)) if isinstance(item, bytes) else (None, None)
+        if uid and size:
+            sizes[int(uid[1])] = int(size[1])
+    return sizes
+
+
+def _read_one(conn: imaplib.IMAP4, uid: int, *, whole: bool) -> InboundRaw | None:
+    section = "BODY.PEEK[]" if whole else f"BODY.PEEK[]<0.{MAX_READ_BYTES}>"
+    typ, data = conn.uid("FETCH", str(uid), f"(UID INTERNALDATE {section})")
+    _check(typ, data, "FETCH_FAILED", f"读取第 {uid} 封失败")
+    for item in data:
+        if isinstance(item, tuple) and len(item) == 2:
+            received = None
+            match = DATE_RE.search(item[0])
+            if match:
+                try:
+                    received = datetime.strptime(match.group(1).decode(), "%d-%b-%Y %H:%M:%S %z")
+                except ValueError:
+                    received = None
+            return InboundRaw(uid=str(uid), raw_bytes=item[1], received_at=received,
+                              truncated=not whole and len(item[1]) >= MAX_READ_BYTES)
+    return None  # 刚被别的客户端删掉
+
+
 class ImapMailFetcher:
-    def fetch(self, endpoint: ImapEndpoint, *, uidvalidity: str, last_uid: str, since: date, limit: int = 50) -> FetchResult:
+    def fetch(self, endpoint: ImapEndpoint, *, uidvalidity: str, last_uid: str, since: date, on_message: OnMessage,
+              limit: int = 50) -> FetchResult:
         try:
             conn = _connect(endpoint)
         except ssl.SSLError as exc:
@@ -70,28 +105,19 @@ class ImapMailFetcher:
             if not fresh:
                 uids = [uid for uid in uids if uid > int(last_uid)]  # 「n:*」至少会返回最后一封，即使它更旧
             batch = uids[:limit]
-            messages = []
+            sizes = _sizes(conn, batch)
             for uid in batch:
-                typ, data = conn.uid("FETCH", str(uid), "(UID INTERNALDATE BODY.PEEK[])")
-                _check(typ, data, "FETCH_FAILED", f"读取第 {uid} 封失败")
-                for item in data:
-                    if isinstance(item, tuple) and len(item) == 2:
-                        received = None
-                        match = DATE_RE.search(item[0])
-                        if match:
-                            try:
-                                received = datetime.strptime(match.group(1).decode(), "%d-%b-%Y %H:%M:%S %z")
-                            except ValueError:
-                                received = None
-                        messages.append(InboundRaw(uid=str(uid), raw_bytes=item[1], received_at=received))
+                # 查不到大小的也按大邮件读，避免一次读进太多
+                raw = _read_one(conn, uid, whole=sizes.get(uid, MAX_READ_BYTES + 1) <= MAX_READ_BYTES)
+                if raw is not None:
+                    on_message(current_validity, raw)
             highest = str(batch[-1]) if batch else ("" if fresh and not uids else last_uid)
             if fresh and not batch:
                 # 新邮箱、最近几天没信：记下当前最大编号，以后只读更新的
                 typ, data = conn.uid("SEARCH", "ALL")
                 existing = sorted(int(item) for item in (data[0] or b"").split()) if typ == "OK" else []
                 highest = str(existing[-1]) if existing else "0"
-            return FetchResult(uidvalidity=current_validity, messages=messages, last_uid=highest,
-                               has_more=len(uids) > len(batch))
+            return FetchResult(uidvalidity=current_validity, last_uid=highest, has_more=len(uids) > len(batch))
         except (OSError, socket.timeout) as exc:
             raise FetchError("CONNECTION_FAILED", f"读信时连接中断：{exc}") from exc
         except imaplib.IMAP4.error as exc:

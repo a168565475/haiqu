@@ -51,7 +51,7 @@ class ProductEntryCommercialTests(APITestCase):
         quotation = Quotation.objects.create(quotation_number="DRAFT-QUOTE", customer_account=self.customer,
                                             transaction_entity=self.entity, owner_employee=self.employee, subject="草稿报价")
         version = QuotationVersion.objects.create(quotation=quotation, version_number=1, currency_code="CNY")
-        line = QuotationLine.objects.create(quotation_version=version, line_number=1, **quotation_line_values_from_inquiry_item(item))
+        line = QuotationLine.objects.create(quotation_version=version, line_number=1, **quotation_line_values_from_inquiry_item(item, currency_code=version.currency_code))
         self.assertEqual(line.specification_snapshot, "60*80")
         self.assertEqual(_apply_line_product_snapshots({"quantity": Decimal("12")}, current=line)["product_selection_snapshot"], snapshot)
         next_version = QuotationVersion.objects.create(quotation=quotation, version_number=2, currency_code="CNY")

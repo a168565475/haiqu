@@ -430,6 +430,17 @@ def _next_entity_code(customer):
     return candidate
 
 
+def _inquiry_import_price_note(lines):
+    """说明询盘目标价带入报价单价的结果，供操作记录和客户时间线使用。"""
+    pending = sum(line.unit_price is None for line in lines)
+    copied = len(lines) - pending
+    if not copied:
+        return "价格待录入"
+    if not pending:
+        return "目标价已带入报价单价"
+    return f"目标价已带入 {copied} 个产品，{pending} 个产品价格待录入"
+
+
 def _inquiry_requirement_snapshot(inquiry):
     return {
         "inquiry_id": str(inquiry.pk),
@@ -535,16 +546,18 @@ def create_quotation_from_inquiry(*, inquiry_id, entity_id, entity_data, subject
     )
     version.customer_requirement_snapshot = _inquiry_requirement_snapshot(inquiry)
     version.save(update_fields=["customer_requirement_snapshot", "updated_at"])
-    for item in inquiry.items.all().order_by("line_number", "id"):
+    lines = [
         QuotationLine.objects.create(
             quotation_version=version,
             line_number=item.line_number,
             discount_rate=Decimal("0"),
             **quotation_line_values_from_inquiry_item(item, currency_code=version.currency_code),
         )
+        for item in inquiry.items.all().order_by("line_number", "id")
+    ]
     _touch(version)
     _write_version_records(version=version, action="INQUIRY_ITEMS_IMPORTED", actor_employee=actor_employee,
-                           request=request, note=f"来源询盘：{inquiry.inquiry_number}；价格待录入")
+                           request=request, note=f"来源询盘：{inquiry.inquiry_number}；{_inquiry_import_price_note(lines)}")
 
     task = create_task(
         validated_data={

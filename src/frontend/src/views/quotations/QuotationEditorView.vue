@@ -25,6 +25,7 @@ import SellerProfileDialog from '@/components/business/SellerProfileDialog.vue'
 import SellerSubjectCard from '@/components/business/SellerSubjectCard.vue'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import InquiryProductDialog from '@/components/inquiries/InquiryProductDialog.vue'
+import { formatInquiryNumber } from '@/views/inquiries/inquiryDetailState'
 
 interface PriceBasisDraft {
   key: string
@@ -539,7 +540,12 @@ async function previewQuotation() {
 }
 
 function priceForBasis(line: QuotationLine, basisId: string): string {
-  return line.basis_prices?.find((item) => item.price_basis_id === basisId)?.unit_price || '—'
+  return line.basis_prices?.find((item) => item.price_basis_id === basisId)?.unit_price ?? ''
+}
+
+// 没有单价的产品保持空白，由报价人员填写；不能默认成 0，否则会存成 0 元报价。
+function isValidPrice(value: string | undefined): boolean {
+  return Boolean(value?.trim()) && Number(value) >= 0
 }
 
 function addPriceBasis() {
@@ -552,7 +558,7 @@ function addPriceBasis() {
     currency_code: version.value.currency_code,
     is_default: priceBasisDrafts.value.length === 0,
     notes: '',
-    prices: Object.fromEntries(version.value.lines.map((line) => [line.id, line.unit_price || '0'])),
+    prices: Object.fromEntries(version.value.lines.map((line) => [line.id, line.unit_price ?? ''])),
   })
 }
 
@@ -566,7 +572,7 @@ function openPriceMatrix() {
     currency_code: basis.currency_code,
     is_default: basis.is_default,
     notes: basis.notes,
-    prices: Object.fromEntries(version.value!.lines.map((line) => [line.id, priceForBasis(line, basis.id) === '—' ? '0' : priceForBasis(line, basis.id)])),
+    prices: Object.fromEntries(version.value!.lines.map((line) => [line.id, priceForBasis(line, basis.id)])),
   }))
   if (!priceBasisDrafts.value.length) addPriceBasis()
   priceDialogVisible.value = true
@@ -586,7 +592,7 @@ async function savePriceMatrix() {
   if (!priceBasisDrafts.value.length) return ElMessage.warning('至少保留一个价格口径。')
   if (priceBasisDrafts.value.some((item) => !item.label.trim() || !item.incoterm_code.trim() || !item.named_place.trim())) return ElMessage.warning('请完整填写价格口径名称、贸易术语和地点。')
   if (priceBasisDrafts.value.filter((item) => item.is_default).length !== 1) return ElMessage.warning('必须且只能设置一个默认价格口径。')
-  if (priceBasisDrafts.value.some((item) => version.value!.lines.some((line) => item.prices[line.id] === '' || Number(item.prices[line.id]) < 0))) return ElMessage.warning('请为每个价格口径的全部产品填写有效单价。')
+  if (priceBasisDrafts.value.some((item) => version.value!.lines.some((line) => !isValidPrice(item.prices[line.id])))) return ElMessage.warning('请为每个价格口径的全部产品填写有效单价。')
   const payload: QuotationPriceBasisPayload[] = priceBasisDrafts.value.map((item) => ({
     label: item.label.trim(),
     incoterm_code: item.incoterm_code.trim().toUpperCase(),
@@ -688,7 +694,7 @@ onBeforeUnmount(() => {
             <ElTable :data="version.lines" empty-text="暂无报价产品，请先添加产品。">
               <ElTableColumn label="产品 / 图片" min-width="190"><template #default="{ row }"><div class="product-with-image"><ElUpload v-if="editable" class="product-thumb-upload" :auto-upload="false" :show-file-list="false" accept="image/png,image/jpeg,image/webp" @change="handleProductImageChange(row, $event)"><div class="product-thumb"><ElImage v-if="row.product_image && imageResources.active.value" :src="imageResources.urlFor(quotationLineProductImageUrl(row.id))" :preview-src-list="imageResources.urlsFor([quotationLineProductImageUrl(row.id)])" preview-teleported fit="cover" @click.stop/><ElIcon v-else><Box /></ElIcon><span class="product-thumb-action">{{ row.product_image ? '替换' : '上传' }}</span></div></ElUpload><div v-else class="product-thumb"><ElImage v-if="row.product_image && imageResources.active.value" :src="imageResources.urlFor(quotationLineProductImageUrl(row.id))" :preview-src-list="imageResources.urlsFor([quotationLineProductImageUrl(row.id)])" preview-teleported fit="cover"/><ElIcon v-else><Box /></ElIcon></div><div class="product-cell"><b>{{ row.product_description_snapshot }}</b><small>{{ row.source_inquiry_item ? '来源询盘产品' : `行 ${row.line_number}` }}</small></div></div></template></ElTableColumn>
               <ElTableColumn label="规格" min-width="150"><template #default="{ row }">{{ row.specification_snapshot || '未维护' }}</template></ElTableColumn>
-              <ElTableColumn prop="quantity" label="数量" width="82" />
+              <ElTableColumn label="数量" width="82"><template #default="{ row }">{{ formatInquiryNumber(row.quantity) }}</template></ElTableColumn>
               <ElTableColumn label="单位" width="66"><template #default="{ row }">{{ productEntryUnitName(row) }}</template></ElTableColumn>
               <ElTableColumn label="单价" width="112"><template #default="{ row }">{{ version.currency_code }} {{ formatMoney(row.unit_price) }}</template></ElTableColumn>
               <ElTableColumn label="金额" width="120"><template #default="{ row }"><b>{{ version.currency_code }} {{ formatMoney(row.line_total) }}</b></template></ElTableColumn>
@@ -769,7 +775,7 @@ onBeforeUnmount(() => {
         <div class="product-price-heading"><b>产品报价</b><span>共 {{ version.lines.length }} 项产品</span></div>
         <ElTable :data="version.lines" class="price-matrix-table" max-height="380">
           <ElTableColumn label="产品 / 规格" min-width="210"><template #default="{ row }"><div class="product-cell"><b>{{ row.product_description_snapshot }}</b><small>{{ row.specification_snapshot || '未维护规格' }}</small></div></template></ElTableColumn>
-          <ElTableColumn prop="quantity" label="数量" width="90" />
+          <ElTableColumn label="数量" width="90"><template #default="{ row }">{{ formatInquiryNumber(row.quantity) }}</template></ElTableColumn>
           <ElTableColumn v-for="basis in priceBasisDrafts" :key="basis.key" :label="basis.label || '未命名口径'" min-width="170"><template #default="{ row }"><ElInput v-model="basis.prices[row.id]" inputmode="decimal"><template #prepend>{{ basis.currency_code }}</template></ElInput></template></ElTableColumn>
         </ElTable>
         <template #footer><ElButton @click="priceDialogVisible = false">取消</ElButton><ElButton class="black-button" :loading="priceSaving" @click="savePriceMatrix">保存价格方案</ElButton></template>

@@ -1,7 +1,9 @@
 """只在内存中验证发布和清理逻辑，不调用 Docker、网络或真实发布目录。"""
+import gzip
 import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -161,6 +163,26 @@ class ReleaseTests(unittest.TestCase):
         wait.assert_called_once()
         self.assertCountEqual(wait.call_args.args[0], services)
 
+    def test_old_container_logs_are_saved_with_the_release(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder)
+            fake = "import sys; sys.stdout.write('GET ' + sys.argv[-1] + chr(10)); sys.stdout.flush(); sys.stderr.write('ERROR line\\n')"
+            self.replace(release, "DOCKER_LOGS", new=[sys.executable, "-c", fake])
+            release.save_logs({"backend": ["abc", "start", 0], "web": ["def", "start", 0]}, ["backend", "outreach-worker"], archive)
+            self.assertEqual([path.name for path in archive.iterdir()], ["backend.log.gz"])
+            self.assertEqual(gzip.decompress((archive / "backend.log.gz").read_bytes()), b"GET abc\nERROR line\n")
+            self.assertEqual((archive / "backend.log.gz").stat().st_mode & 0o777, 0o600)
+
+    def test_unreadable_old_logs_do_not_stop_a_release(self):
+        error = self.replace(sys, "stderr", new=io.StringIO())
+        with tempfile.TemporaryDirectory() as folder:
+            self.replace(release, "DOCKER_LOGS", new=[sys.executable, "-c", "raise SystemExit(1)"])
+            release.save_logs({"backend": ["abc", "start", 0]}, ["backend"], Path(folder))
+            self.replace(release, "DOCKER_LOGS", new=["/没有这个命令"])
+            release.save_logs({"backend": ["abc", "start", 0]}, ["backend"], Path(folder))
+            self.assertEqual(list(Path(folder).iterdir()), [])
+        self.assertEqual(error.getvalue().count("backend 旧日志没有存下来"), 2)
+
     def test_wait_ready_accepts_running_worker_and_polls_starting_web(self):
         running = {"Running": True, "Restarting": False, "OOMKilled": False}
         snapshots = [
@@ -237,6 +259,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_failed_switch_preserves_history_and_skips_cleanup(self):
         self.replace(release, "wait_ready")
+        self.replace(release, "save_logs")
         candidate, manifest, target, self.args.confirm = self.plan()
         before = {"web": "old", "postgres": "stable"}
         after = {"web": "new", "postgres": "stable"}
@@ -268,6 +291,8 @@ class ReleaseTests(unittest.TestCase):
         self.replace(release, "wait_ready")
         candidate, manifest, target, self.args.confirm = self.plan()
         old = target["retired"]
+        saved = self.replace(release, "save_logs", side_effect=lambda current, services, archive: self.assertEqual(
+            (files[release.LIVE], archive), (release.encode(self.current), release.LOGS / self.args.rid)))
         old_dir = release.RELEASES / old["rid"]
         receipt = release.LOGS / self.args.rid / "release-success.json"
         incoming = release.ROOT / "incoming" / self.args.rid
@@ -303,6 +328,7 @@ class ReleaseTests(unittest.TestCase):
         cleanup = self.replace(release, "remove_images", side_effect=remove)
         release.publish(self.args, self.current, before, candidate, manifest, target)
         cleanup.assert_called_once()
+        saved.assert_called_once()
         self.assertEqual(files[release.LIVE], release.encode(candidate))
         self.assertEqual(json.loads(files[release.STATE]), {"versions": target["versions"]})
         self.assertNotIn(old_dir, folders)

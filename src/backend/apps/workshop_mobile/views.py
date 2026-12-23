@@ -12,7 +12,7 @@ from apps.core.api.exceptions import Conflict
 
 from .finished_receipts import FINISHED_RECEIPT_ADD, finished_receipt_options, finished_receipt_products
 from .semi_receipts import SEMI_RECEIPT_ADD, SEMI_RECEIPT_VIEW
-from .selectors import ISSUE_VIEW, REPORT_VIEW, filtered_plan_keys, mobile_plan_data, mobile_workshop_filter
+from .selectors import ISSUE_VIEW, REPORT_VIEW, filtered_plan_keys, mobile_plan_data, mobile_workshop_filter, visible_plan_ids
 from .serializers import (MobileContextResponseSerializer, MobileFinishedReceiptOptionsResponseSerializer,
                          MobileFinishedReceiptQuerySerializer, MobilePlanDetailQuerySerializer, MobilePlanQuerySerializer)
 
@@ -61,12 +61,13 @@ class MobilePlanListView(generics.GenericAPIView):
         query = MobilePlanQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         filters = query.validated_data
-        keys = filtered_plan_keys(request, filters)
+        visible_ids = visible_plan_ids(request)
+        keys = filtered_plan_keys(request, filters, visible_ids=visible_ids)
         if filters["page_by"] == "task":
             task = "schedule_product__schedule__production_task"
             tasks = keys.order_by(f"{task}__task_number").values_list(f"{task}_id", flat=True).distinct()
             page_ids = self.paginate_queryset(tasks)
-            members = filtered_plan_keys(request, {**filters, "search": ""}) if filters.get("search") else keys
+            members = filtered_plan_keys(request, {**filters, "search": ""}, visible_ids=visible_ids) if filters.get("search") else keys
             page = list(members.filter(**{f"{task}_id__in": page_ids}).order_by(
                 f"{task}__task_number", "schedule_product__schedule__schedule_number", "schedule_product__line_number",
                 "schedule_product_id", "plan_category", "craft__workshop_id",

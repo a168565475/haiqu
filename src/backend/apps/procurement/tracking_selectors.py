@@ -12,7 +12,7 @@ from apps.boms.material_flow_calculations import MaterialFlowValueError, pipe_pl
 from apps.boms.models import Bom, BomLine, BomSection
 from apps.inventory.models import MaterialInboundLine
 from apps.inventory.pipe_receipt_basis import root_receipt_line_ids
-from apps.material_catalog.saved_selection import validate_saved_material
+from apps.material_catalog.saved_selection import checked_saved_material
 from apps.material_catalog.snapshots import material_identity_key
 from apps.production_scheduling.models import ProductionScheduleProduct
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
@@ -87,7 +87,7 @@ def _identity(snapshot, materials):
         notes.append('采购来源单位缺失')
     if snapshot.get('material_catalog_id'):
         try:
-            selected = validate_saved_material(snapshot.get('material_selection_snapshot'),
+            selected = checked_saved_material(snapshot.get('material_selection_snapshot'),
                 material_catalog_id=snapshot['material_catalog_id'])
         except ValidationError:
             return None, notes + ['保存的材料目录身份待核对']

@@ -107,8 +107,14 @@ def visible_plan_links(request):
     )
 
 
-def filtered_plan_keys(request, filters):
-    queryset = visible_plan_links(request)
+def visible_plan_ids(request):
+    """整套可见范围较重，一次请求只算一次；筛选、计数和取页都在这批工艺行里进行。"""
+    return list(visible_plan_links(request).values_list("pk", flat=True))
+
+
+def filtered_plan_keys(request, filters, *, visible_ids=None):
+    queryset = (visible_plan_links(request) if visible_ids is None
+                else ProductionScheduleProductCraft.objects.filter(pk__in=visible_ids))
     if filters.get("search"):
         keyword = filters["search"]
         queryset = queryset.filter(

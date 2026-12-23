@@ -1,6 +1,7 @@
 """全任务最新BOM的确认快照；不改变采购建单和数量规则。"""
 import hashlib
 import json
+from datetime import timedelta
 from uuid import UUID
 
 from django.db import transaction
@@ -15,6 +16,8 @@ from .models import Bom, BomLine, BomStatus
 EVENT_CODE = "PRODUCTION_TASK_BOMS_CONFIRMED"
 PACKAGING_EVENT_CODE = "PACKAGING_BOMS_CONFIRMED"
 TASK_BOM_EVENTS = (EVENT_CODE, PACKAGING_EVENT_CODE)
+# 短时间内反复确认只通知最后一次：企业微信先等这段时间，期间组合又变化时旧的一条不再发出。
+MERGE_WINDOW = timedelta(minutes=10)
 SNAPSHOT_FIELDS = {"product_line_id", "product_quantity", "bom_id", "version_number", "confirmed_at"}
 
 
@@ -93,15 +96,18 @@ def bom_event_is_current(event):
 
 @transaction.atomic
 def expire_task_bom_events(task_id, *, force=False):
-    """仅更新事件有效状态，历史文案、版本组合及收件快照保持原样。"""
-    from apps.wecom.models import NotificationEvent
+    """更新事件有效状态并取消尚未发出的企微消息；历史文案、版本组合及收件快照保持原样。"""
+    from apps.wecom.models import NotificationDelivery, NotificationEvent
 
     ProductionTask.objects.select_for_update().get(pk=task_id)
     events = NotificationEvent.objects.filter(event_code__in=TASK_BOM_EVENTS, object_id=str(task_id), status="CREATED")
     snapshot = current_task_bom_snapshot(task_id)
     if snapshot is not None and not force:
         events = events.exclude(object_version=snapshot_version(snapshot))
-    events.update(status="STALE", updated_at=timezone.now())
+    expired_ids, now = list(events.values_list("pk", flat=True)), timezone.now()
+    NotificationEvent.objects.filter(pk__in=expired_ids).update(status="STALE", updated_at=now)
+    NotificationDelivery.objects.filter(recipient__event_id__in=expired_ids, channel="WECOM", status="PENDING").update(
+        status="SKIPPED", error_code="EVENT_STALE", finished_at=now, updated_at=now)
 
 
 @transaction.atomic

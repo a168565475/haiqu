@@ -589,11 +589,11 @@ class MobilePlanApiTests(APITestCase):
         for name, client in (("全部权限", self.client), ("车间权限", worker)):
             with self.subTest(name), patch.object(sales_policy, "effective_access", wraps=sales_policy.effective_access) as calculated, \
                     CaptureQueriesContext(connection) as queries:
-                response = client.get(self.url)
+                response = client.get(self.url, {"page_by": "task", "search": self.task.task_number})
             self.assertEqual(response.status_code, 200, response.data)
             self.assertTrue(response.data["data"])
             self.assertEqual(calculated.call_count, 1)
-            # 翻页计数、取本页、锁定本页可见行之后，各动作只在这些行里判断。
+            # 可见范围只算一次，翻页计数和取本页都在结果里进行；读取内容前核对一次，本页半成品入库权限一次。
             heavy = [item for item in queries if "tube_outsourcing_order" in item["sql"]
                      and 'FROM "production_schedule_product_craft"' in item["sql"].split("WHERE")[0]]
-            self.assertLessEqual(len(heavy), 4)
+            self.assertLessEqual(len(heavy), 3)

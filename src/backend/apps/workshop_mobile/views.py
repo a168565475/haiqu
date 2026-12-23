@@ -90,9 +90,10 @@ class MobilePlanTaskOptionsView(generics.GenericAPIView):
         query.is_valid(raise_exception=True)
         filters = query.validated_data
         task = "schedule_product__schedule__production_task"
-        task_ids = list(filtered_plan_keys(request, filters).order_by(f"{task}__task_number").values_list(
+        visible_ids = visible_plan_ids(request)
+        task_ids = list(filtered_plan_keys(request, filters, visible_ids=visible_ids).order_by(f"{task}__task_number").values_list(
             f"{task}_id", flat=True).distinct()[:PLAN_TASK_OPTION_LIMIT])
-        visible = filtered_plan_keys(request, {**filters, "search": ""}).order_by().values("schedule_product_id")
+        visible = filtered_plan_keys(request, {**filters, "search": ""}, visible_ids=visible_ids).order_by().values("schedule_product_id")
         return Response({"data": plan_task_options(ProductionScheduleProduct.objects.filter(pk__in=visible), task_ids)})
 
 

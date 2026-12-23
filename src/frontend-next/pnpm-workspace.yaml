@@ -1,0 +1,6 @@
+packages:
+  - 'packages/*'
+shamefullyHoist: true
+ignoreWorkspaceRootCheck: true
+linkWorkspacePackages: true
+onlyBuiltDependencies: []

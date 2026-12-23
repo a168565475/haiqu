@@ -1,0 +1,143 @@
+import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
+import { ElMessage } from 'element-plus';
+import {
+  createWageScheme,
+  createWageSchemeChange,
+  fetchWageScheme,
+  submitWageScheme,
+  updateWageScheme
+} from '@/api/workshopReporting';
+import { useAuthStore } from '@/stores/auth';
+import type { Versioned, WageScheme, WageSchemeInput, WageSchemeLineInput } from '@/types/workshopReporting';
+import { wageActionError } from '../wage-list/scheme-display';
+import { linesProblem, scopeProblem } from './submit-check';
+import type { SchemeLines } from './use-scheme-lines';
+import type { SchemeScope } from './use-scheme-scope';
+
+/** 保存方案并提交厂长审批。保存成功但提交失败时，再次提交只更新已保存的方案，不重复创建 */
+export function useSchemeSubmit(scope: SchemeScope, { lineStarted }: SchemeLines, onSubmitted?: () => void) {
+  const { form, context, groupId } = scope;
+  const router = useRouter();
+  const auth = useAuthStore();
+
+  const canSubmit = computed(
+    () => Boolean(auth.user?.is_superuser) || auth.hasPermission('workshop_reporting.submit_wagescheme')
+  );
+  const saving = ref(false);
+  /** 打开的原方案 */
+  const source = ref({ id: '', status: '' });
+  const etag = ref('');
+  const savedSchemeId = ref<string | null>(null);
+
+  function filledLines(): WageSchemeLineInput[] {
+    return form.lines
+      .filter(lineStarted)
+      .map(({ seededOperationId: _seeded, savedCuttingComponents: _saved, ...line }) => line);
+  }
+
+  /** 按整张任务单建工价时，提交适用的全部排产产品 */
+  function taskScope() {
+    const members = context.value?.task_member_ids;
+    if (!members) return {};
+    const whole = members.length > 1 || groupId.value || (scope.isSewingCraft.value && !savedSchemeId.value);
+    return whole ? { task_scope: true, task_member_ids: members } : {};
+  }
+
+  function buildPayload(lines: WageSchemeLineInput[]): WageSchemeInput {
+    const product = scope.scheduleProduct.value!;
+    return {
+      ...taskScope(),
+      product_line_id: product.product_line_id,
+      schedule_product_id: product.id,
+      workshop_id: form.workshopId,
+      craft_ids: form.craftIds,
+      ...(scope.isMetalWorkshop.value ? {} : { operation_product_name: form.operationProductName }),
+      remark: form.remark.trim(),
+      history_source_scheme_id: form.historySourceSchemeId,
+      lines
+    };
+  }
+
+  function finish(schemeId: string) {
+    onSubmitted?.();
+    ElMessage.success('工价方案已提交厂长审批。');
+    return router.replace({ name: 'wage-schemes', query: { detail: schemeId } });
+  }
+
+  /** 重新读取最新版本；上次提交其实已经成功时直接结束 */
+  async function finishIfPending(schemeId: string) {
+    const latest = await fetchWageScheme(schemeId);
+    etag.value = latest.etag;
+    if (latest.data.status !== 'PENDING_APPROVAL') return false;
+    await finish(latest.data.id);
+    return true;
+  }
+
+  function save(payload: WageSchemeInput) {
+    if (savedSchemeId.value) return updateWageScheme(savedSchemeId.value, payload, etag.value);
+    if (!scope.isChange.value) return createWageScheme(payload);
+    const { id, status } = source.value;
+    return status === 'APPROVED'
+      ? createWageSchemeChange(id, payload, etag.value)
+      : updateWageScheme(id, payload, etag.value);
+  }
+
+  /** 后端可能重新归组排产产品，之后再次提交要用保存后的范围 */
+  function applySaved({ data, etag: version }: Versioned<WageScheme>) {
+    savedSchemeId.value = data.id;
+    const current = context.value;
+    if (current?.task_member_ids && current.schedule_product && data.schedule_product_id) {
+      groupId.value = data.task_member_ids?.length ? data.id : undefined;
+      current.task_member_ids = data.task_member_ids || [data.schedule_product_id];
+      current.schedule_product = {
+        ...current.schedule_product,
+        id: data.schedule_product_id,
+        product_line_id: data.product_line_id
+      };
+    }
+    etag.value = version;
+  }
+
+  async function submitSaved({ data, etag: version }: Versioned<WageScheme>) {
+    try {
+      const submitted = await submitWageScheme(data.id, version);
+      await finish(submitted.data.id);
+    } catch (error) {
+      try {
+        if (await finishIfPending(data.id)) return;
+      } catch {
+        // 保留当前表单和已知版本，允许用户修正网络或业务问题后再次提交
+      }
+      ElMessage.warning(`提交审批失败，请修正后重试：${wageActionError(error)}`);
+    }
+  }
+
+  function submitProblem(lines: WageSchemeLineInput[]) {
+    if (!canSubmit.value) return '当前账号没有提交工价审批的权限。';
+    return scopeProblem(scope) || linesProblem(scope, lines);
+  }
+
+  async function submitForApproval() {
+    const lines = filledLines();
+    const problem = submitProblem(lines);
+    if (problem) {
+      ElMessage.warning(problem);
+      return;
+    }
+    saving.value = true;
+    try {
+      const payload = buildPayload(lines);
+      if (savedSchemeId.value && (await finishIfPending(savedSchemeId.value))) return;
+      const result = await save(payload);
+      applySaved(result);
+      await submitSaved(result);
+    } catch (error) {
+      ElMessage.error(wageActionError(error));
+    } finally {
+      saving.value = false;
+    }
+  }
+
+  return { canSubmit, saving, source, etag, submitForApproval };
+}

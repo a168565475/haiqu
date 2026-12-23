@@ -1,0 +1,15 @@
+@mixin compact {
+  :deep(.cell) {
+    padding: 0 8px;
+    line-height: 18px;
+  }
+
+  :deep(.el-table__body .cell) {
+    padding-block: 6px;
+  }
+
+  :deep(th:first-child .cell),
+  :deep(td:first-child .cell) {
+    padding-left: 16px;
+  }
+}

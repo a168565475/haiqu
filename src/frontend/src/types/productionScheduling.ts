@@ -232,3 +232,10 @@ export interface ScheduleItem {
 export interface Paginated<T> { data: T[]; meta: PageMeta }
 export interface VersionedSchedule { data: ProductionSchedule; etag: string }
 export interface BatchCreatedSchedules { data: ProductionSchedule[] }
+
+export interface PlanTaskOption {
+  id: string
+  task_number: string
+  product_names: string[]
+  colors: string[]
+}

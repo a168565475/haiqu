@@ -596,7 +596,7 @@ class AttendanceWorkbenchTests(TestCase):
         rows = self._export_rows(client)
         headers, employee = rows[2:4]
         self.assertEqual(headers[32:], ("总出勤(天)", "应出勤(天)", "总工时(h)", "加班(h)", "日扣款(元)", "备注 / 扣款事由"))
-        self.assertEqual(employee[32:], (1, 25, 8.5, 0.5, 0, None))
+        self.assertEqual(employee[32:], (1, 25, 8.5, 0, 0, None))
 
         salary = {"month": self.period.month, "user_id": self.member.user_id, "base_salary": "4600.00"}
         self.assertEqual(client.put("/api/v1/attendance/matrix/salary/", salary, format="json").status_code, 403)
@@ -799,7 +799,18 @@ class AttendanceWorkbenchTests(TestCase):
             "总出勤(天)", "应出勤(天)", "总工时(h)", "加班(h)", "日扣款(元)", "考勤扣款(天)", "估算工资(元)", "备注 / 扣款事由",
         ))
         salary = build_matrix(self.period.month)["employees"][0]["salary"]
-        self.assertEqual(employee[32:], (1, 25, 8.5, 0.5, 0, salary["deduct_days"], salary["final_salary"], None))
+        self.assertEqual(employee[32:], (1, 25, 8.5, 0, 0, salary["deduct_days"], salary["final_salary"], None))
+
+    def test_overtime_comes_from_wecom_record_not_from_hours_over_eight(self):
+        daily = AttendanceRecord.objects.get(run=self.run, kind="daily", user_id="zhangsan")
+        employee = build_matrix(self.period.month)["employees"][0]
+        self.assertEqual((employee["total_hours"], employee["overtime_hours"]), (8.5, 0))
+        daily.payload["ot_info"] = {"ot_status": 1, "ot_duration": 5400}
+        daily.save(update_fields=["payload"])
+        employee = build_matrix(self.period.month)["employees"][0]
+        self.assertEqual(employee["overtime_hours"], 1.5)
+        self.assertEqual(employee["cells"]["2026-11-02"]["overtime_hours"], 1.5)
+        self.assertEqual(self._export_rows(self.client)[3][35], 1.5)
 
     @patch("apps.attendance.workbench_services.WeComDirectoryClient")
     def test_auto_employee_sync_creates_employee_without_account(self, mock_dir_cls):

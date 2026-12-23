@@ -69,6 +69,55 @@ class FinishedOutboundTests(APITestCase):
         self.assertEqual(FinishedGoodsReceipt.objects.get().remaining_quantity, 4)
         self.assertEqual(self.client.get(self.url + item['id'] + '/').status_code, 200)
 
+    def test_same_request_returns_original_outbound_without_second_deduction(self):
+        data = self.payload(client_request_id=str(uuid.uuid4()))
+        created = self.client.post(self.url, data, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        with patch('apps.inventory.notification_events.finished_outbound_confirmed') as notify:
+            replayed = self.client.post(self.url, data, format='json')
+        self.assertEqual(replayed.status_code, 200, replayed.data)
+        self.assertEqual(replayed.data['data']['id'], created.data['data']['id'])
+        notify.assert_not_called()
+        self.assertEqual(FinishedGoodsOutbound.objects.count(), 1)
+        self.assertEqual(FinishedGoodsReceipt.objects.get().remaining_quantity, 4)
+
+    def test_same_request_with_changed_content_is_rejected_and_names_the_original(self):
+        data = self.payload(client_request_id=str(uuid.uuid4()))
+        number = self.client.post(self.url, data, format='json').data['data']['outbound_number']
+        changed_line = {**data['items'][0], 'outbound_quantity': 3}
+        for changes in ({'items': [changed_line]}, {'remark': '改过'}, {'loading_fee': '1.00'}):
+            with self.subTest(changes=changes):
+                response = self.client.post(self.url, {**data, **changes}, format='json')
+                self.assertEqual(response.status_code, 409)
+                self.assertIn(number, json.dumps(response.data, ensure_ascii=False, default=str))
+        self.assertEqual(FinishedGoodsReceipt.objects.get().remaining_quantity, 4)
+
+    def test_first_submission_finishing_while_the_retry_waits_for_stock(self):
+        data = self.payload(client_request_id=str(uuid.uuid4()))
+        first = self.client.post(self.url, data, format='json').data['data']['id']
+        # 第一次检查时上一单还没落库，拿到库存锁后才看得到
+        with patch('apps.inventory.api.views.find_submitted_finished_outbound', return_value=None):
+            retried = self.client.post(self.url, data, format='json')
+        self.assertIn(retried.status_code, (200, 201), retried.data)
+        self.assertEqual(retried.data['data']['id'], first)
+        self.assertEqual(FinishedGoodsOutbound.objects.count(), 1)
+
+    @patch('apps.files.uploads.scan_upload', return_value=('CLEAN', 'test scanner'))
+    def test_retry_with_images_keeps_one_set_of_files(self, _scan):
+        data = self.payload(client_request_id=str(uuid.uuid4()))
+        def send():
+            return self.client.post(self.url, {**data, 'items': json.dumps(data['items']), 'loading_images': [self.image()]},
+                                    format='multipart')
+        first = send()
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(send().status_code, 200)
+        with patch('apps.inventory.api.views.find_submitted_finished_outbound', return_value=None):
+            late = send()
+        self.assertEqual(late.status_code, 200, late.data)
+        self.assertEqual(late.data['data']['id'], first.data['data']['id'])
+        self.assertEqual(BusinessFile.objects.filter(
+            storage_key__startswith='inventory/finished-goods-loading/', archived_at__isnull=True).count(), 1)
+
     def test_required_fields_invalid_employee_date_and_fees(self):
         data = self.payload()
         for field in ['responsible_employee_id', 'shipment_date']:

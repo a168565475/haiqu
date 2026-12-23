@@ -144,6 +144,15 @@ export async function fetchBomTaskPipePreview(id: string, signal?: AbortSignal):
   return data.data
 }
 
+export async function saveBomTaskPipeAllowance(
+  id: string, payload: { revision: string; allowances: Array<{ id: string; allowance_bars: number }> },
+): Promise<BomTaskPipePreview> {
+  const { data } = await apiClient.post<DataResponse<BomTaskPipePreview>>(
+    `${basePath}${encodeURIComponent(id)}/task-pipe-allowance/`, payload,
+  )
+  return data.data
+}
+
 function versionedBom(response: { data: DataResponse<BomDetail>; headers: Record<string, unknown> }): VersionedBom {
   return {
     data: response.data.data,

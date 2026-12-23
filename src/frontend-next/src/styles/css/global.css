@@ -1,0 +1,61 @@
+@import './reset.css';
+@import './tokens.css';
+@import './nprogress.css';
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+html {
+  overflow: hidden;
+  color: var(--erp-color-text-primary);
+  background: var(--erp-color-page);
+  font-family: var(--erp-font-body);
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  text-rendering: optimizelegibility;
+}
+
+/* 自己写的文字按钮不要浏览器默认的灰底；:where 不增加权重，组件库按钮不受影响 */
+:where(button) {
+  background-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--erp-color-focus);
+  outline-offset: 2px;
+}
+
+/* 多选框里的标签和灰色标签：浅色、深色都用中性状态色 */
+.el-tag.el-tag--info {
+  --el-tag-bg-color: var(--erp-status-neutral-background);
+  --el-tag-border-color: var(--erp-status-neutral-border);
+  --el-tag-text-color: var(--erp-status-neutral-text);
+}
+
+/* 输入控件聚焦时外框已经变色，里面的 input 不再另画一层 */
+.el-select__input:focus-visible,
+.el-input__inner:focus-visible,
+.el-textarea__inner:focus-visible,
+.el-range-input:focus-visible,
+#erp-main-content:focus-visible {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--erp-scrollbar-thumb) transparent;
+}

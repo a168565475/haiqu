@@ -594,8 +594,9 @@ class InternalReceiptViewSet(viewsets.ViewSet):
         require_receipt_recovery_access(request, receipt)
         return Response({'data': receipt_result(receipt)})
 
-    def records(self, request):
-        params = RecordFilter(data=request.query_params)
+    def records(self, request, direction=None):
+        """direction 供看板同时读取入库和出库；列表与详情仍以查询参数为准。"""
+        params = RecordFilter(data={'direction': direction} if direction else request.query_params)
         params.is_valid(raise_exception=True)
         workshops = receipt_record_workshops(request, self.action_permission_map['list'])
         if params.validated_data['direction'] == 'OUT':

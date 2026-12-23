@@ -627,6 +627,7 @@ class PipeBarTotalsSerializer(PipeBarCountsSerializer):
 
 class TaskPipeBomSerializer(PipeBarTotalsSerializer):
     bom_number = serializers.CharField()
+    verified = serializers.BooleanField()
     color = serializers.CharField(allow_blank=True)
     part_names = serializers.ListField(child=serializers.CharField())
 
@@ -636,11 +637,13 @@ class TaskPipeGroupSerializer(PipeBarTotalsSerializer):
     specification = serializers.CharField(allow_blank=True)
     length_m = serializers.CharField(allow_blank=True)
     identity_pending = serializers.BooleanField()
+    locked_reason = serializers.CharField(allow_blank=True)
     boms = TaskPipeBomSerializer(many=True)
 
 
 class TaskPipePreviewSerializer(serializers.Serializer):
     task_number = serializers.CharField()
+    revision = serializers.CharField()
     product_count = serializers.IntegerField()
     draft_count = serializers.IntegerField()
     verified_count = serializers.IntegerField()
@@ -650,6 +653,18 @@ class TaskPipePreviewSerializer(serializers.Serializer):
 
 class TaskPipePreviewResponseSerializer(serializers.Serializer):
     data = TaskPipePreviewSerializer()
+
+
+class TaskPipeAllowanceItemSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    allowance_bars = serializers.IntegerField(min_value=0, max_value=999999, error_messages={
+        "min_value": "余量不能小于 0。", "max_value": "余量不能超过 999999 根。",
+        "invalid": "余量请填整数根数。", "null": "请填写余量，不加就填 0。"})
+
+
+class TaskPipeAllowanceInputSerializer(serializers.Serializer):
+    revision = serializers.CharField(max_length=64)
+    allowances = TaskPipeAllowanceItemSerializer(many=True, allow_empty=False)
 
 
 class BomRawMaterialGroupSerializer(serializers.Serializer):

@@ -1,0 +1,226 @@
+/* 全站颜色、字号、圆角的唯一来源。共用的旧前端组件和 Element Plus 都从这里取值。 */
+:root {
+  --erp-font-body: 'Noto Sans SC Variable', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --erp-radius-control: 6px;
+  --erp-radius-surface: 8px;
+  --erp-radius-tag: 4px;
+
+  --erp-color-page: #f5f7fa;
+  --erp-color-surface: #fff;
+  --erp-color-elevated: #fff;
+  --erp-color-subtle: #fafafc;
+  --erp-color-hover: #f3f8fc;
+  --erp-color-neutral-hover: #f3f4f6;
+  --erp-color-selected: #d9e8f6;
+  --erp-color-selected-text: #3c628a;
+  --erp-color-readonly: #f5f7f9;
+  --erp-color-disabled: #f3f5f7;
+  --erp-color-neutral: #5b6778;
+
+  --erp-color-text-primary: #111;
+  --erp-color-text-regular: #111;
+  --erp-color-text-secondary: #445669;
+  --erp-color-text-muted: #617182;
+  --erp-color-text-disabled: #8a95a4;
+  --erp-color-text-inverse: #fff;
+
+  --erp-color-border: #e8eaef;
+  --erp-color-border-subtle: #eff0f4;
+  --erp-color-border-strong: #b9bdc9;
+  --erp-color-control-border: #dcdfe6;
+
+  --erp-color-brand: #3975ab;
+  --erp-color-brand-hover: #306b9f;
+  --erp-color-brand-pressed: #215887;
+  --erp-color-brand-light-3: #7e9fbd;
+  --erp-color-brand-light-5: #9fb6cc;
+  --erp-color-brand-light-7: #c5d5e4;
+  --erp-color-brand-light-8: #d9e5f0;
+  --erp-color-focus: #3898ec;
+
+  --erp-color-danger: #b3372f;
+  --erp-color-danger-soft: #fdecea;
+  --erp-color-danger-border: #f3cfcb;
+  --erp-color-warning: #7a4f00;
+  --erp-color-warning-soft: #fdf3dc;
+  --erp-color-warning-border: #f4e2b4;
+  --erp-color-success: #1c6b44;
+  --erp-color-success-soft: #e6f4ec;
+  --erp-color-success-border: #cbe6d6;
+  --erp-color-info: #26699f;
+  --erp-color-info-soft: #e5eff8;
+  --erp-color-info-border: #c5d5e4;
+  --erp-status-neutral-background: #eef1f4;
+  --erp-status-neutral-border: #dde2e8;
+  --erp-status-neutral-text: #4a5666;
+
+  --erp-shadow-color: #001529;
+  --erp-overlay-scrim-color: #16263a;
+  --erp-scrollbar-thumb: #b3becb;
+}
+
+html.dark {
+  color-scheme: dark;
+
+  --erp-color-page: #121212;
+  --erp-color-surface: #1c1c1f;
+  --erp-color-elevated: #26262b;
+  --erp-color-subtle: #232328;
+  --erp-color-hover: #1f2a35;
+  --erp-color-neutral-hover: #2a2a30;
+  --erp-color-selected: #294b68;
+  --erp-color-selected-text: #acd1f2;
+  --erp-color-readonly: #232328;
+  --erp-color-disabled: #232328;
+  --erp-color-neutral: #a3afbe;
+
+  --erp-color-text-primary: #e1eaf2;
+  --erp-color-text-regular: #d4e0eb;
+  --erp-color-text-secondary: #a9bccd;
+  --erp-color-text-muted: #91a6ba;
+  --erp-color-text-disabled: #70707b;
+
+  --erp-color-border: #303036;
+  --erp-color-border-subtle: #29292e;
+  --erp-color-border-strong: #5a5a66;
+  --erp-color-control-border: #45454e;
+
+  --erp-color-brand: #3472a5;
+  --erp-color-brand-hover: #3977a9;
+  --erp-color-brand-pressed: #285f8d;
+  --erp-color-brand-light-3: #658eaf;
+  --erp-color-brand-light-5: #486e8c;
+  --erp-color-brand-light-7: #314d66;
+  --erp-color-brand-light-8: #294357;
+  --erp-color-focus: #8dbce7;
+
+  --erp-color-danger: #f0958c;
+  --erp-color-danger-soft: #43262a;
+  --erp-color-danger-border: #63343a;
+  --erp-color-warning: #eec778;
+  --erp-color-warning-soft: #3c3222;
+  --erp-color-warning-border: #58482b;
+  --erp-color-success: #8fd0ab;
+  --erp-color-success-soft: #1f3a30;
+  --erp-color-success-border: #2e5344;
+  --erp-color-info: #8cbde5;
+  --erp-color-info-soft: #223f57;
+  --erp-color-info-border: #314d66;
+  --erp-status-neutral-background: #2a3543;
+  --erp-status-neutral-border: #3a4757;
+  --erp-status-neutral-text: #bcc7d3;
+
+  --erp-shadow-color: #000;
+  --erp-overlay-scrim-color: #000;
+  --erp-scrollbar-thumb: #4b5a6c;
+}
+
+/* 以下为共用旧组件使用的名称。旧标签是深底白字，--erp-tag-* 只给它们用；新页面用 StatusTag */
+:root {
+  --erp-button-primary-surface: linear-gradient(180deg, #4d86ba 0%, #3975ab 48%, #286195 100%);
+  --erp-button-primary-border: #3975ab;
+  --erp-button-primary-hover-surface: linear-gradient(180deg, #417caf 0%, #306b9f 48%, #215887 100%);
+  --erp-button-primary-pressed-background: var(--erp-color-brand-pressed);
+  --erp-tag-warning-background: #96650c;
+  --erp-tag-success-background: #2c7a4b;
+  --erp-tag-danger-background: #b83a37;
+  --erp-tag-neutral-background: #5b6778;
+  --erp-tag-brand-background: var(--erp-color-brand);
+  --erp-color-primary: var(--erp-color-brand);
+  --erp-color-surface-subtle: var(--erp-color-subtle);
+  --erp-input-surface: var(--erp-color-surface);
+  --erp-input-border: var(--erp-color-control-border);
+  --erp-input-focus-border: var(--erp-color-focus);
+  --erp-input-shadow: 0 0 transparent;
+  --erp-button-secondary-background: var(--erp-color-surface);
+  --erp-button-secondary-surface: linear-gradient(180deg, #fff, #eaf6ff);
+  --erp-button-secondary-hover-surface: linear-gradient(180deg, #f4faff, #deedfa);
+  --erp-button-secondary-border: #c5d5e4;
+  --erp-button-secondary-shadow: 0 2px 5px rgb(56 98 135 / 12%);
+  --erp-button-primary-text: var(--erp-color-text-inverse);
+  --erp-button-primary-shadow: inset 0 1px 0 rgb(255 255 255 / 38%), 0 3px 7px rgb(31 85 130 / 16%);
+  --erp-table-header-fill: var(--erp-color-subtle);
+  --erp-table-grid: var(--erp-color-border);
+  --erp-table-body-fill: var(--erp-color-surface);
+  --erp-table-header-text: var(--erp-color-text-secondary);
+  --erp-table-text: var(--erp-color-text-primary);
+  --erp-table-hover: var(--erp-color-hover);
+  --erp-page-background: var(--erp-color-page);
+  --erp-glass-surface: var(--erp-color-surface);
+  --erp-glass-inner-background: var(--erp-color-surface);
+  --erp-glass-border: var(--erp-color-border);
+  --erp-glass-radius: var(--erp-radius-surface);
+  --erp-glass-shadow: none;
+  --erp-glass-backdrop: none;
+  /* 旧 ERP 的标识蓝；换主题色时由 theme/color.ts 覆盖 */
+  --erp-logo-color: #207cda;
+  --erp-logo-filter: hue-rotate(200deg) saturate(0.95) brightness(1.12);
+  --erp-tooltip-background: var(--erp-color-elevated);
+  --erp-tooltip-border: var(--erp-color-border);
+  --erp-menu-accent: currentcolor;
+  --erp-menu-icon-muted: currentcolor;
+  --erp-menu-icon-selected-muted: currentcolor;
+  --erp-menu-hover-background: var(--erp-color-hover);
+  --erp-menu-selected-background: var(--erp-color-selected);
+  --erp-header-user-color: var(--erp-color-text-primary);
+  --erp-scrollbar-track: transparent;
+
+  --el-font-family: var(--erp-font-body);
+  --el-color-white: #fff;
+  --el-color-primary: var(--erp-color-brand);
+  --el-color-primary-light-3: var(--erp-color-brand-light-3);
+  --el-color-primary-light-5: var(--erp-color-brand-light-5);
+  --el-color-primary-light-7: var(--erp-color-brand-light-7);
+  --el-color-primary-light-8: var(--erp-color-brand-light-8);
+  --el-color-primary-light-9: var(--erp-color-selected);
+  --el-color-primary-dark-2: var(--erp-color-brand-pressed);
+  --el-color-danger: var(--erp-color-danger);
+  --el-color-success: #23855a;
+  --el-color-success-light-3: #4f9d7b;
+  --el-color-success-light-5: #8cc0a7;
+  --el-color-success-light-7: var(--erp-color-success-border);
+  --el-color-success-light-8: var(--erp-color-success-border);
+  --el-color-success-light-9: var(--erp-color-success-soft);
+  --el-bg-color: var(--erp-color-surface);
+  --el-bg-color-page: var(--erp-color-page);
+  --el-bg-color-overlay: var(--erp-color-elevated);
+  --el-text-color-primary: var(--erp-color-text-primary);
+  --el-text-color-regular: var(--erp-color-text-regular);
+  --el-text-color-secondary: var(--erp-color-text-secondary);
+  --el-text-color-placeholder: var(--erp-color-text-muted);
+  --el-text-color-disabled: var(--erp-color-text-disabled);
+  --el-border-color: var(--erp-color-control-border);
+  --el-border-color-light: var(--erp-color-border);
+  --el-border-color-lighter: var(--erp-color-border);
+  --el-border-color-hover: var(--erp-color-border-strong);
+  --el-fill-color-blank: var(--erp-color-surface);
+  --el-fill-color-light: var(--erp-color-hover);
+  --el-fill-color-lighter: var(--erp-color-subtle);
+  --el-disabled-bg-color: var(--erp-color-disabled);
+  --el-disabled-text-color: var(--erp-color-text-disabled);
+  --el-border-radius-base: var(--erp-radius-control);
+  --el-border-radius-small: var(--erp-radius-tag);
+  --el-font-size-base: 13px;
+  --el-component-size: 32px;
+  --el-mask-color: rgb(255 255 255 / 70%);
+  --el-box-shadow-light: 0 5px 18px rgb(22 38 58 / 14%);
+}
+
+html.dark {
+  --erp-button-primary-surface: linear-gradient(180deg, #3472a5, #285f8d);
+  --erp-button-primary-hover-surface: linear-gradient(180deg, #3977a9, #2e6897);
+  --erp-button-primary-border: #6598c0;
+  --erp-button-primary-shadow: inset 0 1px 0 rgb(203 228 248 / 12%), 0 3px 7px rgb(3 10 18 / 16%);
+  --erp-button-secondary-surface: linear-gradient(180deg, #2c4256, #25394b);
+  --erp-button-secondary-hover-surface: linear-gradient(180deg, #354e65, #2d4459);
+  --erp-button-secondary-border: #465f76;
+  --erp-button-secondary-shadow: none;
+  --erp-logo-color: #46a2ff;
+  --erp-logo-filter: invert(1) hue-rotate(20deg);
+  --el-color-danger: #d9695f;
+  --el-color-success: #4aa677;
+  --el-color-success-light-3: #3d7f5f;
+  --el-color-success-light-5: #47705d;
+  --el-mask-color: rgb(18 18 18 / 70%);
+  --el-box-shadow-light: 0 5px 18px rgb(0 0 0 / 45%);
+}

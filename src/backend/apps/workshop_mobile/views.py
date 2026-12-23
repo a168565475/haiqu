@@ -10,6 +10,9 @@ from apps.access_control.module_policy import has_permission
 from apps.core.api.permissions import HasActiveEmployee
 from apps.core.api.exceptions import Conflict
 
+from apps.production_scheduling.models import ProductionScheduleProduct
+from apps.production_scheduling.plan_task_options import PLAN_TASK_OPTION_LIMIT, plan_task_options
+
 from .finished_receipts import FINISHED_RECEIPT_ADD, finished_receipt_options, finished_receipt_products
 from .semi_receipts import SEMI_RECEIPT_ADD, SEMI_RECEIPT_VIEW
 from .selectors import ISSUE_VIEW, REPORT_VIEW, filtered_plan_keys, mobile_plan_data, mobile_workshop_filter
@@ -74,6 +77,22 @@ class MobilePlanListView(generics.GenericAPIView):
         else:
             page = list(self.paginate_queryset(keys))
         return self.get_paginated_response(mobile_plan_data(request, page, production_date=filters.get("production_date")))
+
+
+class MobilePlanTaskOptionsView(generics.GenericAPIView):
+    permission_classes = [HasActiveEmployee]
+
+    @extend_schema(operation_id="workshop_mobile_plan_task_options", parameters=[MobilePlanQuerySerializer], responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        require_mobile_access(request)
+        query = MobilePlanQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        filters = query.validated_data
+        task = "schedule_product__schedule__production_task"
+        task_ids = list(filtered_plan_keys(request, filters).order_by(f"{task}__task_number").values_list(
+            f"{task}_id", flat=True).distinct()[:PLAN_TASK_OPTION_LIMIT])
+        visible = filtered_plan_keys(request, {**filters, "search": ""}).order_by().values("schedule_product_id")
+        return Response({"data": plan_task_options(ProductionScheduleProduct.objects.filter(pk__in=visible), task_ids)})
 
 
 class MobilePlanDetailView(generics.GenericAPIView):

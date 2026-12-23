@@ -199,6 +199,7 @@ class FinishedGoodsOutboundLineInputSerializer(serializers.Serializer):
 
 
 class FinishedGoodsOutboundInputSerializer(serializers.Serializer):
+    client_request_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     receiver_name = serializers.CharField(max_length=150, required=False, allow_blank=True, trim_whitespace=True, default="")
     used_for_order_number = serializers.CharField(max_length=100, required=False, allow_blank=True, trim_whitespace=True, default="")
     remark = serializers.CharField(max_length=3000, required=False, allow_blank=True, trim_whitespace=True, default="")

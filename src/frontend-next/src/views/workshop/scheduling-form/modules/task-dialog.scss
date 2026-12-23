@@ -1,0 +1,146 @@
+// 共用的选任务单、更多筛选和批量填入窗口挂在 body 下，版式原来写在旧前端的全局样式里
+.schedule-task-dialog {
+  .task-dialog-layout {
+    display: grid;
+    grid-template-columns: 224px minmax(0, 1fr);
+    gap: 16px;
+    height: 100%;
+  }
+
+  .task-dialog-summary {
+    min-height: 0;
+    padding: 12px;
+    overflow-y: auto;
+    border: 1px solid var(--erp-color-border);
+    border-radius: var(--erp-radius-control);
+    background: var(--erp-color-subtle);
+
+    h3 {
+      margin: 0 0 12px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    small {
+      color: var(--erp-color-text-secondary);
+      font-size: 12px;
+    }
+  }
+
+  .task-dialog-summary__task {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 0;
+    border-top: 1px solid var(--erp-color-border);
+    line-height: 18px;
+  }
+
+  .task-dialog-summary__task-products {
+    display: grid;
+    gap: 8px;
+    margin-top: 4px;
+
+    p {
+      display: flex;
+      flex-direction: column;
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+
+    b {
+      font-size: 12px;
+      font-weight: 500;
+    }
+  }
+
+  .task-dialog-results {
+    min-width: 0;
+
+    .el-table__row {
+      cursor: pointer;
+    }
+
+    .el-pagination {
+      justify-content: flex-end;
+      margin-top: 12px;
+    }
+  }
+
+  .task-dialog-toolbar {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 12px;
+
+    > .el-input {
+      width: 224px;
+    }
+
+    > .el-select {
+      width: 168px;
+    }
+
+    .el-button + .el-button {
+      margin-left: 0;
+    }
+
+    .el-button.is-filtered {
+      border-color: var(--erp-color-brand);
+      color: var(--erp-color-selected-text);
+      background: var(--erp-color-selected);
+    }
+  }
+
+  .task-product-values {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    line-height: 18px;
+
+    span,
+    small {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    small {
+      color: var(--erp-color-text-secondary);
+      font-size: 12px;
+    }
+  }
+}
+
+.schedule-task-filter-dialog .task-filter-form {
+  display: grid;
+  gap: 16px;
+
+  label {
+    display: grid;
+    grid-template-columns: 88px 256px;
+    align-items: center;
+    gap: 12px;
+  }
+
+  label > span {
+    color: var(--erp-color-text-secondary);
+  }
+
+  .el-date-editor {
+    width: 100%;
+  }
+}
+
+// 窗口宽 700px：一行三个，标签放在输入框上方
+.schedule-batch-dialog .schedule-plan-fields {
+  padding-top: 0;
+
+  .plan-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .plan-grid label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}

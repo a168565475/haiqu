@@ -1,0 +1,142 @@
+<script setup lang="ts">
+import { computed, shallowRef } from 'vue';
+import { focusTableInputBelow } from '@/utils/tableInputFocus';
+import { useInboundFormContext } from '../form-context';
+import { receivingColumns } from '../receiving-columns';
+import { weightConversion } from '../receiving-line';
+import type { ReceivingRow } from '../receiving-line';
+import LineRow from './line-row.vue';
+
+/**
+ * 收货明细，按材料类别分组。各类材料的属性列不同，还要跨组按回车往下填，所以用原生 table。
+ */
+const {
+  isDirect,
+  isSample,
+  mode,
+  locked,
+  loading,
+  loadError,
+  selectedOrder,
+  materialTables,
+  allRowsByRoots,
+  setSelected
+} = useInboundFormContext();
+
+const groups = computed(() =>
+  materialTables.value.map(table => {
+    const columns = receivingColumns({
+      mode: mode.value,
+      attributes: table.columns,
+      allRowsByRoots: allRowsByRoots.value
+    });
+    return { ...table, headers: columns, width: columns.reduce((total, column) => total + column.width, 0) };
+  })
+);
+const stickyColumns = ['number', 'material'];
+const severalGroups = computed(() => groups.value.length > 1);
+const emptyText = computed(() => {
+  if (loadError.value) return loadError.value;
+  if (isDirect) return '该任务当前分区暂无可入库材料。';
+  return selectedOrder.value ? '该采购单暂无待收货明细。' : '正在读取采购明细…';
+});
+
+const focused = shallowRef<{ row: ReceivingRow; input: HTMLElement }>();
+const conversion = computed(() => (focused.value ? weightConversion(focused.value.row, mode.value) : ''));
+
+function moveDown(event: KeyboardEvent) {
+  if (!(event.target instanceof HTMLInputElement)) return;
+  const inRemark = event.target.closest('.remark-cell');
+  focusTableInputBelow(event, inRemark ? '.remark-cell input' : '.quantity-input input');
+}
+</script>
+
+<template>
+  <div v-loading="loading" class="line-tables" @keydown.down.enter="moveDown">
+    <section
+      v-for="group in groups"
+      :key="group.key"
+      class="receipt-material-group"
+      :data-material-category="group.key"
+    >
+      <h3 v-if="severalGroups || !['ALL', 'TUBE', 'OTHER'].includes(group.key)">{{ group.label }}</h3>
+      <table
+        class="receiving-table"
+        :class="{ 'has-select': !isDirect }"
+        :aria-label="group.label || '采购明细'"
+        :style="{ minWidth: `${group.width}px` }"
+      >
+        <colgroup>
+          <col v-for="column in group.headers" :key="column.key" :style="{ width: `${column.width}px` }" />
+        </colgroup>
+        <thead>
+          <tr>
+            <template v-for="column in group.headers" :key="column.key">
+              <th v-if="column.key === 'select'" class="select-cell">
+                <ElCheckbox
+                  :model-value="group.rows.length > 0 && group.selected === group.rows.length"
+                  :aria-label="severalGroups ? `全选${group.label}` : '全选物料'"
+                  :indeterminate="group.selected > 0 && group.selected < group.rows.length"
+                  :disabled="locked || isSample || !group.rows.length"
+                  @update:model-value="
+                    setSelected(
+                      group.rows.map(item => item.row),
+                      $event === true
+                    )
+                  "
+                />
+              </th>
+              <th
+                v-else
+                scope="col"
+                :class="{ num: column.num, [`${column.key}-cell`]: stickyColumns.includes(column.key) }"
+              >
+                {{ column.label }}
+              </th>
+            </template>
+          </tr>
+        </thead>
+        <tbody>
+          <LineRow
+            v-for="{ row, number, attributes } in group.rows"
+            :key="row.line.id"
+            :row="row"
+            :number="number"
+            :attributes="attributes"
+            :attribute-labels="group.columns"
+            :focused="focused?.row === row"
+            :converting="Boolean(conversion)"
+            @focus-quantity="focused = { row, input: $event }"
+            @blur-quantity="focused = undefined"
+          />
+          <tr v-if="!group.rows.length">
+            <td :colspan="group.headers.length" class="table-empty">{{ emptyText }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    <ElTooltip
+      v-if="focused && conversion"
+      :key="focused.row.line.id"
+      virtual-triggering
+      :virtual-ref="focused.input"
+      placement="bottom"
+      :fallback-placements="[]"
+      :enterable="false"
+      :visible="true"
+      :content="conversion"
+    />
+  </div>
+</template>
+
+<style scoped lang="scss">
+@use '../../receipt-tables';
+
+.line-tables {
+  @include receipt-tables.scroll-area;
+}
+
+.receiving-table {
+  @include receipt-tables.grid;
+}
+</style>

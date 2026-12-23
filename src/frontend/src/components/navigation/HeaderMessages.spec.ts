@@ -193,7 +193,7 @@ describe('页头消息组件（隔离替身）', () => {
     expect(router.push).toHaveBeenCalledWith({ name: 'bom-preview', params: { bomId: id } })
     expect(document.querySelector('[role="dialog"]')).toBeNull()
   })
-  it('导航被取消保留已读结果，清楚显示导航失败；组件卸载停止轮询', async () => {
+  it('导航被取消保留已读结果，清楚显示导航失败；组件卸载后不再请求', async () => {
     router.push.mockResolvedValue({ type: 4 })
     const view = render(); await flushPromises(); await view.get('[data-message-toggle]').trigger('click'); await flushPromises()
     ;(document.querySelector('.header-message-panel__item') as HTMLButtonElement).click(); await flushPromises()

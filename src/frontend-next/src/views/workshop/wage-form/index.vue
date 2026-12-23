@@ -1,0 +1,97 @@
+<script setup lang="ts">
+import { onMounted } from 'vue';
+import { useRouter } from 'vue-router';
+import { Plus } from '@element-plus/icons-vue';
+import PagePanel from '@/components/page/page-panel.vue';
+import PageState from '@/components/page/page-state.vue';
+import HistoryDialog from './modules/history-dialog.vue';
+import LineTable from './modules/line-table.vue';
+import MetalOperationDialog from './modules/metal-operation-dialog.vue';
+import OperationDialog from './modules/operation-dialog.vue';
+import SchemeFields from './modules/scheme-fields.vue';
+import { provideWageForm, useWageForm } from './use-wage-form';
+
+const router = useRouter();
+const wageForm = useWageForm();
+provideWageForm(wageForm);
+const {
+  title,
+  form,
+  loading,
+  loadError,
+  load,
+  saving,
+  canSubmit,
+  moneyTotal,
+  isMetalWorkshop,
+  addLine,
+  openHistory,
+  openOperationManager,
+  openMetalOperationPicker,
+  submitForApproval
+} = wageForm;
+
+const back = () => router.push({ name: 'wage-schemes' });
+
+onMounted(load);
+</script>
+
+<template>
+  <PageState :loading="loading" :error="loadError" error-title="工价方案加载失败" @retry="load">
+    <section class="h-full flex-col" :aria-label="title">
+      <div class="min-h-0 flex-col flex-1 gap-12px overflow-auto pb-12px">
+        <h1 class="shrink-0 text-20px font-600 leading-28px">{{ title }}</h1>
+        <PagePanel title="基本信息" class="shrink-0"><SchemeFields /></PagePanel>
+        <PagePanel title="工价明细" class="lines-panel" :note="`${form.lines.length} 条`" flush>
+          <template #actions>
+            <ElButton data-testid="choose-history" @click="openHistory">选择历史数据</ElButton>
+            <ElButton data-testid="add-operation-button" @click="openOperationManager">管理工序</ElButton>
+            <ElButton
+              v-if="isMetalWorkshop"
+              data-testid="choose-metal-operations"
+              aria-haspopup="dialog"
+              @click="openMetalOperationPicker"
+            >
+              工价选择
+            </ElButton>
+            <ElButton data-testid="add-line" :icon="Plus" @click="addLine">添加明细</ElButton>
+          </template>
+          <LineTable />
+        </PagePanel>
+      </div>
+      <!-- 公共操作栏总显示提交按钮，这里没有提交权限时要整个隐藏 -->
+      <footer
+        class="flex-y-center shrink-0 gap-8px border-t-1 border-line border-solid bg-surface px-16px py-8px"
+        data-testid="form-actions"
+      >
+        <span class="mr-auto" data-testid="wage-total">
+          工价合计：
+          <strong class="text-18px font-600">¥{{ moneyTotal }}</strong>
+        </span>
+        <ElButton @click="back">返回</ElButton>
+        <ElButton v-if="canSubmit" type="primary" :loading="saving" @click="submitForApproval">提交</ElButton>
+      </footer>
+
+      <HistoryDialog />
+      <MetalOperationDialog />
+      <OperationDialog />
+    </section>
+    <template #actions><ElButton @click="back">返回列表</ElButton></template>
+  </PageState>
+</template>
+
+<style scoped lang="scss">
+// 明细占满剩余高度，表格自己滚动；窗口很矮时保留最小高度，改由页面滚动
+.lines-panel {
+  display: flex;
+  min-height: 320px;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+
+  :deep(> div) {
+    min-height: 0;
+    flex: 1;
+  }
+}
+</style>

@@ -1,0 +1,169 @@
+// Element Plus 的全站统一外观：控件 32px、分页 28px、圆角 6px、表格只留横线
+.el-button {
+  font-weight: 500;
+}
+
+.el-button + .el-button {
+  margin-left: 0;
+}
+
+.el-button--primary:not(.is-link, .is-text, .is-plain, .is-disabled) {
+  border-color: var(--erp-button-primary-border);
+  background: var(--erp-button-primary-surface);
+  box-shadow: var(--erp-button-primary-shadow);
+
+  &:hover {
+    background: var(--erp-button-primary-hover-surface);
+  }
+
+  &:active {
+    background: var(--erp-button-primary-pressed-background);
+    box-shadow: none;
+  }
+}
+
+.el-button:not(
+  [class*='el-button--primary'],
+  [class*='el-button--success'],
+  [class*='el-button--warning'],
+  [class*='el-button--danger'],
+  [class*='el-button--info'],
+  .is-link,
+  .is-text,
+  .is-disabled
+) {
+  --el-button-text-color: var(--erp-color-text-primary);
+  --el-button-hover-text-color: var(--erp-color-text-primary);
+  --el-button-active-text-color: var(--erp-color-text-primary);
+  border-color: var(--erp-button-secondary-border);
+  background: var(--erp-button-secondary-surface);
+  box-shadow: var(--erp-button-secondary-shadow);
+
+  &:is(:hover, :active) {
+    background: var(--erp-button-secondary-hover-surface);
+  }
+}
+
+.el-button--primary.is-plain:not(.is-link, .is-text) {
+  --el-button-text-color: var(--erp-color-selected-text);
+  --el-button-border-color: var(--erp-color-brand-light-5);
+}
+
+// 文字按钮和表格里的单号用同一种颜色，深色主题下也看得清
+.el-button--primary.is-link:not(.is-disabled) {
+  --el-button-text-color: var(--erp-color-selected-text);
+}
+
+.el-button--success.is-plain:not(.is-link, .is-text, .is-disabled) {
+  --el-button-text-color: var(--erp-color-success);
+}
+
+.el-dialog,
+.el-popover.el-popper,
+.el-dropdown__popper.el-popper,
+.el-select__popper.el-popper {
+  border-radius: var(--erp-radius-surface);
+}
+
+.el-popper .el-dropdown-menu__item {
+  min-width: 112px;
+  font-size: 13px;
+}
+
+.el-popper .el-dropdown-menu__item.is-danger {
+  color: var(--erp-color-danger);
+}
+
+.el-popper .el-dropdown-menu__item.is-danger:not(.is-disabled):is(:hover, :focus) {
+  color: var(--erp-color-danger);
+  background: var(--erp-color-danger-soft);
+}
+
+.el-form-item__label {
+  color: var(--erp-color-text-secondary);
+}
+
+.el-table {
+  --el-table-header-bg-color: var(--erp-color-subtle);
+  --el-table-header-text-color: var(--erp-color-text-secondary);
+  --el-table-text-color: var(--erp-color-text-primary);
+  --el-table-row-hover-bg-color: var(--erp-color-hover);
+  --el-table-border-color: var(--erp-color-border);
+  font-size: 13px;
+}
+
+.el-table .el-table__header th.el-table__cell {
+  height: 36px;
+  padding: 0;
+  font-weight: 500;
+}
+
+.el-table .el-table__body td.el-table__cell {
+  height: 40px;
+  padding: 0;
+}
+
+.el-table .cell {
+  line-height: 20px;
+}
+
+.el-pagination {
+  --el-pagination-button-width: 28px;
+  --el-pagination-button-height: 28px;
+  --el-pagination-font-size: 13px;
+  --el-pagination-border-radius: var(--erp-radius-control);
+}
+
+.el-pagination .el-select {
+  --el-component-size: 28px;
+  width: 108px;
+}
+
+.el-pagination .el-select__wrapper {
+  min-height: 28px;
+}
+
+.el-pagination .el-pager li.is-active {
+  color: var(--erp-color-selected-text);
+  background: var(--erp-color-selected);
+}
+
+.el-alert .el-alert__description {
+  margin: 0;
+}
+
+// 共用弹窗的标题仍按旧规范写成衬线体，新前端统一无衬线
+.app-window-dialog .el-dialog__title {
+  font-size: 15px;
+}
+
+// 末项的下边距留在表单内，弹窗才能算准自动高度，否则会多出滚动条
+// 用 :where 不加优先级，表单自己写的 grid、flex 布局才有效
+:where(.app-window-dialog__body > .el-form) {
+  display: flow-root;
+}
+
+// 产品明细浮层
+.product-details-popper.el-popper {
+  max-width: min(780px, calc(100vw - 32px));
+  color: var(--erp-color-text-primary);
+  border: 1px solid var(--erp-color-border);
+  background: var(--erp-color-elevated);
+}
+
+.product-details-popper.el-popper .el-popper__arrow::before {
+  border-color: var(--erp-color-border);
+  background: var(--erp-color-elevated);
+}
+
+/* 表单字段栅格：按可用宽度自动排 2 到 6 列 */
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 0 16px;
+
+  .el-date-editor.el-input,
+  .el-select {
+    width: 100%;
+  }
+}

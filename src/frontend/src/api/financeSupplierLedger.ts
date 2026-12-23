@@ -1,5 +1,5 @@
 import type {
-  CreateSupplierOffset, CreateSupplierPayment, EligibleSupplierPayable, EligibleSupplierPayment,
+  CreateSupplierOffset, FinancePartyFilter, CreateSupplierPayment, EligibleSupplierPayable, EligibleSupplierPayment,
   SupplierOffset, SupplierPayment, SupplierPaymentOptions, SupplierSettlementKind,
   SupplierLedgerEntryPage,
   SupplierLedgerOption,
@@ -16,6 +16,10 @@ export async function fetchSupplierLedger(query: SupplierLedgerQuery, signal: Ab
 
 export async function fetchSupplierLedgerEntries(query: SupplierLedgerQuery & ({ supplier_id: string } | { factory_id: string }), signal: AbortSignal) {
   return (await apiClient.get<SupplierLedgerEntryPage>(`${root}entries/`, { params: query, signal })).data
+}
+
+export async function downloadSupplierLedgerStatement(params: { month: string } & FinancePartyFilter) {
+  return (await apiClient.get<Blob>(`${root}entries/export/`, { params, responseType: 'blob', timeout: 60000 })).data
 }
 
 export async function fetchSupplierLedgerOptions(signal: AbortSignal) {

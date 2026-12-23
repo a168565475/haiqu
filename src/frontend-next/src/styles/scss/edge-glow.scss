@@ -1,0 +1,81 @@
+// 边缘光：v-glass-spotlight 记下鼠标位置，这里画出光。颜色跟标识一致，换配色时一起变。
+
+// 鼠标每动一下这三个值就变。声明成不往下传，浏览器才不用把卡片里整张表格的样式重算一遍
+@property --erp-spotlight-x {
+  inherits: false;
+  initial-value: 0px;
+  syntax: '<length>';
+}
+
+@property --erp-spotlight-y {
+  inherits: false;
+  initial-value: 0px;
+  syntax: '<length>';
+}
+
+@property --erp-spotlight-active {
+  inherits: false;
+  initial-value: 0;
+  syntax: '<number>';
+}
+
+.erp-glass-spotlight {
+  position: relative;
+  isolation: isolate;
+
+  &::before,
+  &::after {
+    --erp-spotlight-x: inherit;
+    --erp-spotlight-y: inherit;
+    --erp-spotlight-active: inherit;
+
+    position: absolute;
+    border-radius: inherit;
+    content: '';
+    opacity: var(--erp-spotlight-active);
+    pointer-events: none;
+    transition: opacity 0.22s ease-out;
+  }
+
+  // 卡片里的淡光
+  &::before {
+    z-index: -1;
+    background: radial-gradient(
+      circle 280px at var(--erp-spotlight-x) var(--erp-spotlight-y),
+      color-mix(in srgb, var(--erp-logo-color) 8%, transparent),
+      transparent
+    );
+    inset: 0;
+  }
+
+  // 边缘的亮线：盖住中间，只留四周一圈
+  &::after {
+    z-index: 5;
+    padding: 2px;
+    background: radial-gradient(
+      circle 280px at var(--erp-spotlight-x) var(--erp-spotlight-y),
+      var(--erp-logo-color),
+      transparent
+    );
+    inset: 0;
+    mask:
+      linear-gradient(#fff 0 0) content-box exclude,
+      linear-gradient(#fff 0 0);
+  }
+}
+
+.no-edge-glow .erp-glass-spotlight {
+  &::before,
+  &::after {
+    display: none;
+  }
+}
+
+@media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce), print {
+  .erp-glass-spotlight {
+    &::before,
+    &::after {
+      display: none;
+    }
+  }
+}

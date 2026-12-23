@@ -1,0 +1,31 @@
+/* 领料相关窗口挂在 body 下，页面的 scoped 样式进不去；只在领料页面打开时生效 */
+body:has(.issue-page) .app-window-dialog {
+  > .app-window-dialog__footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  > .app-window-dialog__body > p,
+  > .app-window-dialog__body > .el-alert {
+    margin-bottom: 12px;
+  }
+
+  // 直接领料：选任务的下拉框
+  &.direct-issue-picker .el-select {
+    width: 280px;
+  }
+
+  // 选料窗口的搜索和颜色、状态筛选
+  .selector-content > .selector-filters {
+    > .el-input {
+      width: 224px;
+    }
+
+    > .el-select,
+    .color-filter .el-select {
+      width: 176px;
+    }
+  }
+}

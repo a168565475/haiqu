@@ -246,6 +246,7 @@ export interface WorkbenchDayCell {
   out_warn: boolean
   label: string
   hours: number
+  overtime_hours?: number
   is_abnormal: boolean
   is_empty: boolean
   has_override: boolean
@@ -299,6 +300,7 @@ export interface WorkbenchEmployeeRow {
   daily_advances?: WorkbenchDailyFineItem[]
   attendance_days: number
   total_hours: number
+  overtime_hours?: number
   late_count: number
   early_count: number
   missing_count: number
@@ -496,6 +498,7 @@ export interface PayrollItemRow {
   required_days: number
   attendance_days: number
   total_hours: number
+  overtime_hours?: number
   late_count: number
   early_count: number
   missing_count: number

@@ -1,0 +1,224 @@
+// 部门、员工部门、企微读取、部门映射、删除确认这些共用窗口，原来靠旧权限页的全局样式显示，
+// 新前端没有带过来，这里按新规范重写。只在这些窗口里生效
+.access-dialog,
+.access-dialog-footer {
+  button:not(.el-tag__close, .el-button) {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--erp-color-control-border);
+    border-radius: var(--erp-radius-control);
+    color: var(--erp-color-text-primary);
+    background: var(--erp-color-surface);
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      border-color: var(--erp-color-brand);
+      background: var(--erp-color-hover);
+    }
+
+    &.primary {
+      border-color: var(--erp-color-brand);
+      color: var(--erp-color-text-inverse);
+      background: var(--erp-color-brand);
+
+      &:hover:not(:disabled) {
+        background: var(--erp-color-brand-hover);
+      }
+    }
+
+    &.text-button {
+      height: auto;
+      padding: 0;
+      border: 0;
+      color: var(--erp-color-selected-text);
+      background: transparent;
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  }
+}
+
+.access-dialog {
+  color: var(--erp-color-text-primary);
+  font-size: 13px;
+  line-height: 20px;
+
+  p {
+    margin: 8px 0;
+  }
+
+  h3 {
+    margin: 12px 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .muted {
+    color: var(--erp-color-text-secondary);
+  }
+
+  > label {
+    display: flex;
+    max-width: 320px;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+
+  input:not([type='checkbox'], [type='radio'], .el-select__input, .el-input__inner) {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--erp-color-control-border);
+    border-radius: var(--erp-radius-control);
+    color: var(--erp-color-text-primary);
+    background: var(--erp-color-surface);
+
+    &:disabled {
+      color: var(--erp-color-text-disabled);
+      background: var(--erp-color-disabled);
+    }
+  }
+
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--erp-color-brand);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+    text-align: left;
+  }
+
+  th,
+  td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--erp-color-border-subtle);
+    overflow-wrap: anywhere;
+  }
+
+  th {
+    position: sticky;
+    top: 0;
+    color: var(--erp-color-text-primary);
+    background: var(--erp-color-subtle);
+    font-weight: 500;
+  }
+}
+
+.access-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.access-warning {
+  padding: 8px 12px;
+  border: 1px solid var(--erp-color-warning-border);
+  border-radius: var(--erp-radius-control);
+  margin-bottom: 12px;
+  color: var(--erp-color-warning);
+  background: var(--erp-color-warning-soft);
+
+  button {
+    margin-left: 12px;
+  }
+}
+
+.access-department-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--erp-color-border-subtle);
+
+  label {
+    display: flex;
+    min-width: 100px;
+    align-items: center;
+    gap: 6px;
+  }
+}
+
+.access-department-history {
+  overflow: auto;
+
+  table {
+    min-width: 620px;
+  }
+}
+
+.permission-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  input[type='checkbox'] {
+    accent-color: var(--erp-color-brand);
+  }
+
+  select {
+    width: 100px;
+    height: 28px;
+    padding: 0 4px;
+    border: 1px solid var(--erp-color-control-border);
+    border-radius: var(--erp-radius-control);
+    color: var(--erp-color-text-primary);
+    background: var(--erp-color-surface);
+    font-size: 12px;
+
+    &.restricted-select {
+      width: 76px;
+    }
+
+    &:disabled {
+      color: var(--erp-color-text-disabled);
+      background: var(--erp-color-disabled);
+    }
+  }
+
+  .scope-configure {
+    width: 28px;
+    height: 28px;
+    flex: none;
+    padding: 0;
+    border: 1px solid var(--erp-color-control-border);
+    border-radius: var(--erp-radius-control);
+    color: var(--erp-color-selected-text);
+    background: var(--erp-color-surface);
+    font-size: 12px;
+  }
+}
+
+// 部门映射窗口的表格颜色在共用文件里写死了，深色主题会看不清，这里改用统一配色
+.access-dialog.mapping-dialog,
+.access-dialog.directory-dialog {
+  color: var(--erp-color-text-primary);
+}
+
+.access-dialog.mapping-dialog .mapping-table {
+  border-color: var(--erp-color-border);
+  background: var(--erp-color-surface);
+
+  th,
+  td {
+    border-color: var(--erp-color-border-subtle);
+    color: var(--erp-color-text-primary);
+    background: var(--erp-color-surface);
+  }
+
+  th {
+    background: var(--erp-color-subtle);
+  }
+
+  tr:hover td {
+    background: var(--erp-color-hover);
+  }
+}

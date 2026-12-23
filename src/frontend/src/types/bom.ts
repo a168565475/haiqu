@@ -33,11 +33,15 @@ export interface TaskPipeGroup extends PipeBarTotals {
   specification: string
   length_m: string
   identity_pending: boolean
-  boms: Array<PipeBarTotals & { bom_number: string; color: string; part_names: string[] }>
+  /** 有内容时不能填整单余量，文字说明原因 */
+  locked_reason: string
+  /** 末款排在最后，整单余量加在这一款 */
+  boms: Array<PipeBarTotals & { bom_number: string; color: string; verified: boolean; part_names: string[] }>
 }
 
 export interface BomTaskPipePreview {
   task_number: string
+  revision: string
   product_count: number
   draft_count: number
   verified_count: number
@@ -481,6 +485,8 @@ export interface BomQuery {
   page?: number
   page_size?: number
   q?: string
+  task_number?: string
+  ordering?: string
   status?: BomStatus | ''
   product_category_id?: string
   product_catalog_category_id?: string

@@ -1,0 +1,60 @@
+// 与旧前端同名的样式变量，数值改为新前端规范；共用弹窗和表单通过它取得新样式
+$crm-color-page: var(--erp-color-page);
+$crm-color-surface: var(--erp-color-surface);
+$crm-color-elevated: var(--erp-color-elevated);
+$crm-color-subtle: var(--erp-color-subtle);
+$crm-color-disabled: var(--erp-color-disabled);
+$crm-color-selected: var(--erp-color-selected);
+$crm-color-row-hover: var(--erp-color-hover);
+
+$crm-text-primary: var(--erp-color-text-primary);
+$crm-text-regular: var(--erp-color-text-regular);
+$crm-text-secondary: var(--erp-color-text-secondary);
+$crm-text-muted: var(--erp-color-text-muted);
+$crm-text-inverse: var(--erp-color-text-inverse);
+$crm-text-disabled: var(--erp-color-text-disabled);
+
+$crm-border-default: var(--erp-color-border);
+$crm-border-subtle: var(--erp-color-border-subtle);
+$crm-border-strong: var(--erp-color-border-strong);
+$crm-focus: var(--erp-color-focus);
+$crm-primary: var(--erp-color-brand);
+$crm-primary-hover: var(--erp-color-brand-hover);
+$crm-primary-pressed: var(--erp-color-brand-pressed);
+$crm-primary-light-3: var(--erp-color-brand-light-3);
+$crm-primary-light-5: var(--erp-color-brand-light-5);
+$crm-primary-light-7: var(--erp-color-brand-light-7);
+$crm-primary-light-8: var(--erp-color-brand-light-8);
+$crm-success: var(--erp-color-success);
+$crm-success-soft: var(--erp-color-success-soft);
+$crm-success-border: var(--erp-color-success-border);
+$crm-warning: var(--erp-color-warning);
+$crm-warning-soft: var(--erp-color-warning-soft);
+$crm-warning-border: var(--erp-color-warning-border);
+$crm-danger: var(--erp-color-danger);
+$crm-danger-soft: var(--erp-color-danger-soft);
+$crm-danger-border: var(--erp-color-danger-border);
+$crm-info: var(--erp-color-info);
+$crm-info-soft: var(--erp-color-info-soft);
+$crm-neutral: var(--erp-color-neutral);
+
+$crm-space-1: 4px;
+$crm-space-2: 8px;
+$crm-space-3: 12px;
+$crm-space-4: 16px;
+$crm-space-6: 24px;
+
+$crm-radius-1: 4px;
+$crm-radius-2: 6px;
+$crm-radius-3: 8px;
+$crm-radius-pill: 999px;
+
+$crm-control-height: 32px;
+$crm-field-height: 32px;
+$crm-table-header-height: 36px;
+$crm-table-row-compact: 40px;
+$crm-table-row-comfortable: 40px;
+$crm-table-footer-height: 44px;
+
+$crm-font-body: var(--erp-font-body);
+$crm-font-display: var(--erp-font-body);

@@ -1,0 +1,176 @@
+/* 裁片、车缝、金工三种入库共用。明细表和分色填数是共用组件，外观由这里补齐。 */
+.semi-receipt-form,
+.semi-receipt-dialog {
+  .muted {
+    color: var(--erp-color-text-secondary);
+  }
+
+  .brand {
+    color: var(--erp-color-brand);
+  }
+
+  .metal-receipt-table-wrap {
+    min-width: 0;
+    overflow: auto;
+    border: 1px solid var(--erp-table-grid);
+    border-radius: 6px;
+    background: var(--erp-table-body-fill);
+  }
+
+  .metal-receipt-table {
+    width: 100%;
+    border-spacing: 0;
+    border-collapse: separate;
+    table-layout: fixed;
+
+    thead {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+    }
+
+    th,
+    td {
+      padding: 0 8px;
+      overflow: hidden;
+      border-bottom: 1px solid var(--erp-table-grid);
+      text-align: left;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    th {
+      height: 44px;
+      background: var(--erp-table-header-fill);
+      color: var(--erp-table-header-text);
+      font-weight: 500;
+    }
+
+    td {
+      height: 44px;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    tbody tr:hover td {
+      background: var(--erp-color-hover);
+    }
+
+    .num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cell-text {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    strong {
+      font-weight: 500;
+    }
+
+    td.empty-cell {
+      height: 120px;
+      color: var(--erp-color-text-secondary);
+      text-align: center;
+    }
+  }
+}
+
+.semi-receipt-form {
+  .d1-fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 24px;
+  }
+
+  .form-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+    > span {
+      white-space: nowrap;
+    }
+
+    &.required > span::before {
+      margin-right: 4px;
+      color: var(--erp-color-danger);
+      content: '*';
+    }
+
+    .el-date-editor,
+    .el-input {
+      width: 148px;
+    }
+
+    .el-select {
+      width: 180px;
+    }
+  }
+
+  /* 选裁片的面板盖在明细表上，表格很短时也要放得下 */
+  .d1-entry {
+    position: relative;
+    display: flex;
+    min-height: 260px;
+    flex: 1;
+    flex-direction: column;
+    isolation: isolate;
+  }
+
+  .d1-lines {
+    min-height: 88px;
+
+    /* 窄屏横向滚到本次入库时，左侧仍能对照名称 */
+    th:first-child,
+    td:first-child:not(.empty-cell) {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+    }
+
+    td:first-child {
+      background: var(--erp-table-body-fill);
+    }
+
+    tbody .el-input {
+      width: 112px;
+    }
+
+    .el-input__inner {
+      text-align: right;
+    }
+
+    input[type='number'] {
+      appearance: textfield;
+    }
+
+    input[type='number']::-webkit-inner-spin-button,
+    input[type='number']::-webkit-outer-spin-button {
+      margin: 0;
+      appearance: none;
+    }
+  }
+
+  .d1-set-input {
+    width: 108px;
+  }
+
+  .d1-lines .d1-set-input {
+    margin-left: 8px;
+  }
+
+  .d1-unit {
+    margin-left: 4px;
+  }
+
+  .el-button + .el-button {
+    margin-left: 0;
+  }
+}

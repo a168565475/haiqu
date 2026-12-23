@@ -2,7 +2,8 @@ import { isAxiosError, type AxiosResponse } from 'axios'
 
 import { apiClient } from './request'
 import type {
-  BatchCreatedSchedules, CompleteScheduleInput, CompleteScheduleResult, Paginated, PlanCategory, ProductionSchedule, ScheduleBatchCreateInput, ScheduleCompletionPreview, ScheduleCreateInput, ScheduleItem, ScheduleOptions,
+  BatchCreatedSchedules, CompleteScheduleInput, CompleteScheduleResult, Paginated, PlanCategory,
+  PlanTaskOption, ProductionSchedule, ScheduleBatchCreateInput, ScheduleCompletionPreview, ScheduleCreateInput, ScheduleItem, ScheduleOptions,
   ScheduleTaskCandidate, ScheduleUpdateInput, ScheduleWriteItem, VersionedSchedule,
 } from '@/types/productionScheduling'
 import type { DataResponse } from '@/types/referenceData'
@@ -136,6 +137,11 @@ export async function fetchTaskCandidate(id: string): Promise<ScheduleTaskCandid
 export async function fetchScheduleItems(params: Record<string, unknown>): Promise<Paginated<ScheduleItem>> {
   const { data } = await apiClient.get<Paginated<ScheduleItem>>('/api/v1/production-schedule-items/', { params })
   return data
+}
+
+export async function fetchPlanTaskOptions(params: Record<string, unknown>, signal?: AbortSignal): Promise<PlanTaskOption[]> {
+  const { data } = await apiClient.get<DataResponse<PlanTaskOption[]>>('/api/v1/production-schedule-items/task-options/', { params, signal })
+  return data.data
 }
 
 export async function fetchSchedulePlanCategories(): Promise<PlanCategory[]> {

@@ -7,8 +7,8 @@ import { reactive } from 'vue'
 import IndexPage from '@/components/ProductionWorkspace.vue'
 const route = reactive<{ query: Record<string, string> }>({ query: {} })
 
-const mocks = vi.hoisted(() => ({ context: vi.fn(), fetch: vi.fn(), push: vi.fn(), replace: vi.fn(), permission: vi.fn() }))
-vi.mock('@/api/mobilePlans', () => ({ fetchMobileContext: mocks.context, fetchMobilePlans: mocks.fetch }))
+const mocks = vi.hoisted(() => ({ context: vi.fn(), fetch: vi.fn(), push: vi.fn(), replace: vi.fn(), permission: vi.fn(), options: vi.fn() }))
+vi.mock('@/api/mobilePlans', () => ({ fetchPlanTaskOptions: mocks.options, fetchMobileContext: mocks.context, fetchMobilePlans: mocks.fetch }))
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: mocks.push, replace: mocks.replace }) }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { display_name: '测试班组长' }, logout: vi.fn(), hasPermission: mocks.permission }) }))
 vi.mock('@/components/WorkPage.vue', () => ({ default: { template: '<div><slot name="header-action" /><slot /></div>' } }))
@@ -70,6 +70,7 @@ beforeEach(() => {
   route.query = {}
   mocks.permission.mockReturnValue(true)
   mocks.context.mockResolvedValue(managementContext())
+  mocks.options.mockResolvedValue([])
   mocks.fetch.mockImplementation(async ({ page }) => ({ data: [plan(String(page))], meta: { page, page_size: 12, total: 36, total_pages: 3 } }))
 })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined })
@@ -160,6 +161,26 @@ describe('首页生产分类与生产计划视图切换', () => {
     expect(view.findAll('[role="tab"]')).toHaveLength(4)
     for (const [params] of mocks.fetch.mock.calls) expect(params).not.toHaveProperty('workshop_id')
   })
+  it('点搜索框列出当前车间的任务单，输入缩小范围，点中直接查询，点别处收起', async () => {
+    mocks.options.mockResolvedValue([{ id: 't1', task_number: 'HT-01', product_names: ['折叠椅'], colors: ['红色', '蓝色'] }])
+    const view = await openPage('report')
+    expect(mocks.options).not.toHaveBeenCalled()
+    const input = view.get('[aria-label="搜索生产任务单号、产品或颜色"] input')
+    await input.trigger('focus'); await flushPromises()
+    expect(mocks.options).toHaveBeenLastCalledWith({ search: undefined, plan_category: 'METAL' }, expect.any(AbortSignal))
+    expect(view.get('.plan-option').text()).toBe('HT-01折叠椅 · 红色、蓝色')
+    await input.setValue('红')
+    await vi.waitFor(() => expect(mocks.options).toHaveBeenLastCalledWith({ search: '红', plan_category: 'METAL' }, expect.any(AbortSignal)))
+    await flushPromises()
+    await view.get('.plan-option').trigger('click'); await flushPromises()
+    expect(mocks.fetch).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'HT-01', plan_category: 'METAL', page: 1 }), expect.any(AbortSignal))
+    expect(view.find('.plan-options').exists()).toBe(false)
+    await input.trigger('focus'); await flushPromises()
+    expect(mocks.options).toHaveBeenLastCalledWith({ search: undefined, plan_category: 'METAL' }, expect.any(AbortSignal))
+    document.body.click(); await flushPromises()
+    expect(view.find('.plan-options').exists()).toBe(false)
+  })
+
   it('搜索分页和刷新保留所选分类，切换视图保留搜索及已加载页且不额外请求', async () => {
     const view = await openPage()
     expect(child(view).props('mode')).toBe('list')

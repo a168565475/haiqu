@@ -1,11 +1,14 @@
 """全部最新BOM确认才通知；真实模型/权限/业务服务，企微网络仅验证未调用。"""
 from copy import copy
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from io import StringIO
 from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import Permission
+from django.core.management import call_command
 from django.db import connections, transaction
 from django.test import RequestFactory, TransactionTestCase, override_settings
 from django.utils import timezone
@@ -18,8 +21,11 @@ from apps.boms.notification_events import (
 from apps.boms.services import confirm_bom_product, create_bom, delete_bom, update_bom_lines, verify_bom
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.exceptions import Conflict
-from apps.wecom.models import NotificationDelivery, NotificationEvent, NotificationRule
-from apps.wecom.notification_selectors import recipient_payload
+from apps.wecom.credentials import encrypt_secret
+from apps.wecom.models import (
+    NotificationDelivery, NotificationEvent, NotificationRule, WeComBinding, WeComConfig,
+)
+from apps.wecom.notification_selectors import inbox_queryset, recipient_payload, unread_count
 from apps.wecom.notification_services import process_delivery, register_business_event
 
 from .test_notifications import SETTINGS, create_rule
@@ -287,3 +293,89 @@ class TaskBomAggregationConcurrencyTests(TransactionTestCase):
             result = process_delivery(delivery)
         self.assertEqual(result.error_code, "EVENT_STALE")
         sender.assert_not_called()
+
+
+@override_settings(**SETTINGS)
+class TaskBomMergeTests(TransactionTestCase):
+    """短时间内多次确认只通知最后一次；企微网络仅验证调用次数。"""
+
+    def setUp(self):
+        self.f = aggregation_fixture(two=False)
+        config = WeComConfig.objects.create(enabled=True, secret_ciphertext=encrypt_secret("bom-merge-test-only"))
+        WeComBinding.objects.create(employee=self.f.member, corp_id=config.corp_id, user_id="bom-merge-member",
+                                    member_name="BOM合并测试", source="MANUAL", created_by_employee=self.f.member)
+
+    def reconfirm(self):
+        """真实流程：改回草稿，再重新确认同一份 BOM。"""
+        f = self.f
+        f.bom.refresh_from_db()
+        update_bom_lines(bom=f.bom, sections=[], actor_employee=f.employee, request=request_for(f, f.bom))
+        section = BomSection.objects.create(bom=f.bom, line_number=1, section_type="ACCESSORY", title="配件类")
+        BomLine.objects.create(section=section, line_number=1, part_name="重新确认配件", unit="PCS")
+        Bom.objects.filter(pk=f.bom.pk).update(line_count=1)
+        verify(f, f.bom)
+
+    def wecom(self, event):
+        return NotificationDelivery.objects.get(channel="WECOM", recipient__event=event)
+
+    def age(self, minutes):
+        """让已登记的整单通知变成 minutes 分钟前登记。"""
+        for event in task_events():
+            task_events().filter(pk=event.pk).update(created_at=event.created_at - timedelta(minutes=minutes))
+
+    def send(self):
+        with patch("apps.wecom.notification_services.WeComClient.send_text_notice",
+                   return_value={"msgid": "bom-merge"}) as sender:
+            call_command("process_notification_deliveries", execute=True, stdout=StringIO())
+        return sender.call_count
+
+    def test_confirmation_waits_ten_minutes_before_wecom(self):
+        verify(self.f, self.f.bom)
+        event = task_events().get()
+        self.assertEqual(self.send(), 0)
+        self.assertEqual((self.wecom(event).status, self.wecom(event).attempt_count), ("PENDING", 0))
+        self.age(9)
+        self.assertEqual(self.send(), 0)
+        self.age(2)
+        self.assertEqual(self.send(), 1)
+        self.assertEqual(self.wecom(event).status, "ACCEPTED")
+
+    def test_repeated_confirmations_send_and_list_only_the_last_one(self):
+        verify(self.f, self.f.bom)
+        self.reconfirm()
+        self.reconfirm()
+        current = task_events().get(status="CREATED")
+        merged = [self.wecom(event) for event in task_events().filter(status="STALE")]
+        self.assertEqual([(row.status, row.error_code, row.attempt_count) for row in merged],
+                         [("SKIPPED", "EVENT_STALE", 0)] * 2)
+        self.assertEqual(list(inbox_queryset(self.f.member.pk).values_list("event_id", flat=True)), [current.pk])
+        self.assertEqual(unread_count(self.f.member.pk), 1)
+        self.age(11)
+        self.assertEqual(self.send(), 1)
+        self.assertEqual(self.wecom(current).status, "ACCEPTED")
+
+    def test_change_after_sending_notifies_again_and_keeps_the_sent_record(self):
+        verify(self.f, self.f.bom)
+        first = task_events().get()
+        self.age(11)
+        self.assertEqual(self.send(), 1)
+        self.reconfirm()
+        current = task_events().get(status="CREATED")
+        self.assertEqual(self.wecom(first).status, "ACCEPTED")
+        self.assertEqual(set(inbox_queryset(self.f.member.pk).values_list("event_id", flat=True)), {first.pk, current.pk})
+        self.assertEqual(unread_count(self.f.member.pk), 1)
+        self.age(11)
+        self.assertEqual(self.send(), 1)
+
+    def test_waiting_bom_notice_does_not_hold_back_other_notices(self):
+        verify(self.f, self.f.bom)
+        waiting = self.wecom(task_events().get())
+        single = create_rule("BOM_CONFIRMED", self.f.employee, [self.f.role.role_code])
+        self.assertTrue(single.enabled)
+        output = StringIO()
+        call_command("process_notification_deliveries", stdout=output)
+        self.assertNotIn(str(waiting.pk), output.getvalue())
+        with patch("apps.wecom.notification_services.WeComClient.send_text_notice",
+                   return_value={"msgid": "bom-targeted"}) as sender:
+            call_command("process_notification_deliveries", execute=True, delivery_id=[waiting.pk], stdout=StringIO())
+        self.assertEqual(sender.call_count, 1)

@@ -3,6 +3,7 @@ from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.access_control.sales_policy import access_for
 from apps.access_control.selectors import effective_access
 from apps.customers.models import CustomerAccount, CustomerAssignment, CustomerDataAccessGrant
 from apps.organizations.models import Employee
@@ -109,14 +110,14 @@ def accessible_tracking_task_ids(request, permission=VIEW_PERMISSION):
     employee = Employee.objects.filter(user_id=request.user.pk, status='ACTIVE', archived_at__isnull=True).first()
     if employee is None:
         return ProductionTask.objects.none().values_list('pk', flat=True)
-    access = effective_access(request.user)
+    access = access_for(request)
     if permission == PACKAGING_PERMISSION:
         return packaging_tracking_tasks(request.user, employee, access, manage=True).order_by().values_list('pk', flat=True)
     return _task_queryset(request.user, employee, permission, access).order_by().values_list('pk', flat=True)
 
 
 def accessible_packaging_tracking_task_ids(request):
-    return packaging_tracking_tasks(request.user, request.employee, effective_access(request.user)).order_by().values_list('pk', flat=True)
+    return packaging_tracking_tasks(request.user, request.employee, access_for(request)).order_by().values_list('pk', flat=True)
 
 
 def employee_can_view_task(employee, task_id, *, packaging=False):

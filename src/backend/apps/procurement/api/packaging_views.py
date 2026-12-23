@@ -135,7 +135,7 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
                 (str(group.pk), str(source.product_line_id_snapshot)): source.source_revision
                 for group in task.purchase_source_groups for source in group.bom_sources.all()
             }
-            for option in evaluate_purchase_source(task, purchase_scope=PurchaseScope.PACKAGING)["bom_options"]:
+            for option in evaluate_purchase_source(task, purchase_scope=PurchaseScope.PACKAGING, options_only=True)["bom_options"]:
                 blockers = [item for item in option["blockers"] if item["code"] != "PURCHASE_GROUP_EXISTS"]
                 if blockers:
                     unavailable.append({

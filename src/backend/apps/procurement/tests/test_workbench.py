@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -60,6 +61,15 @@ class PurchaseWorkbenchTests(APITestCase):
         self.assertEqual(self.get()['data']['counts']['bom_changed'], 1)
         self.make_product_line(self.task, line_number=3)
         self.assertEqual(self.get()['data']['availability_reasons']['shortage'], '另有 1 项需求量待核对')
+
+    def test_workbench_calculates_permissions_once(self):
+        from apps.access_control import sales_policy
+        from apps.procurement import tracking_permissions
+        calculated = Mock(side_effect=sales_policy.effective_access)
+        with patch.object(sales_policy, 'effective_access', calculated), \
+                patch.object(tracking_permissions, 'effective_access', calculated):
+            self.get()
+        self.assertEqual(calculated.call_count, 1)
 
     def test_delivery_queues_partial_receipt_and_schedule_comparison(self):
         today = beijing_today()

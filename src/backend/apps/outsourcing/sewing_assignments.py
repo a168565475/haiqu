@@ -1,5 +1,5 @@
 """按生产产品读取车缝总单冻结的本厂部位，兼容没有分工快照的历史业务。"""
-from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models import BooleanField, Case, Exists, ExpressionWrapper, OuterRef, Q, Subquery, Value, When
 from rest_framework.exceptions import ValidationError
 
 from apps.inventory.models import InternalSemiFinishedReceiptLine
@@ -44,7 +44,13 @@ def _sewing_scope_rows():
         product_line_id=OuterRef('product_line_id'), is_plan=True, craft__outsourcing_code='SEWING',
     )
     plans = sewing_plans.exclude(status='CANCELLED')
-    assignments = plans.filter(source_snapshot__has_key='sewing_part_assignments')
+    # 来源快照很大；用 CASE 保证先对上产品再打开快照，否则每个计划都会把全部外发单的快照读一遍。
+    has_assignment = Case(
+        When(product_line_id=OuterRef('product_line_id'), then=ExpressionWrapper(
+            Q(source_snapshot__has_key='sewing_part_assignments'), output_field=BooleanField())),
+        default=Value(False), output_field=BooleanField(),
+    )
+    assignments = plans.filter(has_assignment)
     external_crafts = ProductionScheduleProductCraft.objects.filter(
         schedule_product__product_line_id=OuterRef('product_line_id'), removed_at__isnull=True,
         schedule_product__removed_at__isnull=True, schedule_product__schedule__record_status='ACTIVE',
@@ -60,7 +66,7 @@ def _sewing_scope_rows():
         sewing_assignment=Subquery(assignments.order_by('-created_at', '-pk')
                                    .values('source_snapshot__sewing_part_assignments')[:1]),
         needs_sewing_assignment=(Exists(external_crafts) & ~Exists(plans) &
-            (Exists(sewing_plans.filter(source_snapshot__has_key='sewing_part_assignments')) |
+            (Exists(sewing_plans.filter(has_assignment)) |
              (~Exists(reports) & ~Exists(issues)))),
     )
 

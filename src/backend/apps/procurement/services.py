@@ -802,7 +802,15 @@ def purchase_task_blocker(task):
     return _blocker("TASK_NOT_READY", message, task_status=task.status, task_status_display=task.get_status_display())
 
 
-def evaluate_purchase_source(task, bom_id=None, *, purchase_scope=PurchaseScope.STANDARD):
+def evaluate_purchase_source(task, bom_id=None, *, purchase_scope=PurchaseScope.STANDARD, options_only=False):
+    """options_only 用于列表：只要各产品选项，未选定单个产品时不再计算整单来源版本。"""
+    revisions = {}
+
+    def product_revision(product):
+        if product.pk not in revisions:
+            revisions[product.pk] = _purchase_source_revision(task, [product])
+        return revisions[product.pk]
+
     task_blocker = purchase_task_blocker(task)
     global_blockers = [task_blocker] if task_blocker else []
 
@@ -856,7 +864,7 @@ def evaluate_purchase_source(task, bom_id=None, *, purchase_scope=PurchaseScope.
             # 旧第一批无下游删除后，来源完全未变时沿用原总单重建，不生成第二份建议量。
             can_reconnect = (
                 latest_bom is not None and group.source_bom_id_snapshot == latest_bom.pk
-                and group.source_revision == _purchase_source_revision(task, [product])
+                and group.source_revision == product_revision(product)
                 and not group.compatibility_issues and not group.batches.exists()
                 and not group.lines.exclude(compatibility_issues=[]).exists()
             )
@@ -868,7 +876,7 @@ def evaluate_purchase_source(task, bom_id=None, *, purchase_scope=PurchaseScope.
         unavailable_blockers.extend(bom_blockers)
         option = _bom_option(product, latest_bom, bom_blockers, len(bom_lines), global_blockers)
         if option["can_create"]:
-            option["source_revision"] = _purchase_source_revision(task, [product])
+            option["source_revision"] = product_revision(product)
         group = existing_groups.get(product.pk)
         if group:
             option["existing_purchase_group_id"] = str(group.pk)
@@ -908,7 +916,10 @@ def evaluate_purchase_source(task, bom_id=None, *, purchase_scope=PurchaseScope.
         blockers.append(_blocker("BOM_SELECTION_REQUIRED", "请选择本次要采购的产品 BOM。"))
 
     can_create = bool(selected_bom_id and (selected_lines or purchase_scope == PurchaseScope.PACKAGING) and not blockers)
-    revision_products = [selected_product] if selected_product is not None else products
+    if selected_product is not None:
+        source_revision = product_revision(selected_product)
+    else:
+        source_revision = None if options_only else _purchase_source_revision(task, products)
     return {
         "can_create": can_create,
         "blockers": blockers,
@@ -923,7 +934,7 @@ def evaluate_purchase_source(task, bom_id=None, *, purchase_scope=PurchaseScope.
         "existing_purchase_order_number": existing.order_number if existing else None,
         "product_count": len(products),
         "remaining_product_count": sum(product.pk not in existing_by_product for product in products),
-        "source_revision": _purchase_source_revision(task, revision_products),
+        "source_revision": source_revision,
     }
 
 

@@ -83,6 +83,21 @@ class MobilePlanApiTests(APITestCase):
             craft_type_snapshot=CraftType.INTERNAL, craft_name_snapshot=craft.name, plan_category=PlanCategory.ASSEMBLY)
         return workshop, craft
 
+    def test_task_options_match_the_plan_search_and_workshop_scope(self):
+        url = "/api/v1/workshop-mobile/plan-task-options/"
+        client, _ = self.scoped_client({REPORT_VIEW: [self.workshop]})
+        number = self.schedule_product.schedule.production_task.task_number
+        for params in ({}, {"search": number}, {"plan_category": "METAL"}):
+            response = client.get(url, params)
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual([row["task_number"] for row in response.data["data"]], [number])
+            self.assertTrue(response.data["data"][0]["product_names"])
+        self.assertEqual(client.get(url, {"plan_category": "ASSEMBLY"}).data["data"], [])
+        self.assertEqual(client.get(url, {"search": "没有这一单"}).data["data"], [])
+        other, _ = self.scoped_client({REPORT_VIEW: [self.add_workshop()[0]]})
+        self.assertEqual(other.get(url, {"plan_category": "METAL"}).data["data"], [])
+        self.assertEqual(self.scoped_client({})[0].get(url).status_code, 403)
+
     @override_settings(ACCESS_MANAGEMENT_ENABLED=True)
     def login_with_confirmed_role(self, role_code, workshop=None, *, receipt_workshop=None):
         role = RoleProfile.objects.filter(role_code=role_code).first()

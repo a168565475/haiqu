@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { isCancel } from 'axios'
 import WorkPage from '@/components/WorkPage.vue'
 import WorkshopTrainingLink from '@/components/WorkshopTrainingLink.vue'
+import PlanSearch from '@/components/PlanSearch.vue'
 import ProductionPlanList from '@/components/ProductionPlanList.vue'
 import ProductionSectionTabs from '@/components/ProductionSectionTabs.vue'
 import { fetchMobileContext, fetchMobilePlans } from '@/api/mobilePlans'
@@ -112,7 +113,7 @@ onUnmounted(() => controller?.abort())
     <template v-else>
     <ProductionSectionTabs v-if="section !== 'receipt'" :section="section" :records="records" />
     <section class="task-tools" :class="{ 'has-workshops': canSwitchCategories }" aria-label="查找生产计划">
-      <div class="task-search"><van-search v-model="search" aria-label="搜索生产任务单号、产品或颜色" placeholder="搜任务单号、产品、颜色" :clearable="true" @search="load(true)" @clear="load(true)" /><button class="action-link" @click="load(true)">搜索</button></div>
+      <PlanSearch v-model="search" :category="selectedCategory" @search="load(true)" />
       <van-tabs v-if="canSwitchCategories" :active="selectedCategory" class="workshop-tabs" :ellipsis="false" @change="selectCategory(String($event))">
         <van-tab v-for="category in planCategories" :key="category.value" :name="category.value" :title="category.label" />
       </van-tabs>
@@ -143,12 +144,7 @@ onUnmounted(() => controller?.abort())
 <style scoped>
 .training-shortcut { display: inline-flex; align-items: center; min-height: 44px; color: var(--mobile-primary); font-size: 14px; text-decoration: none; }
 .task-tools { background: var(--mobile-surface); border-radius: 12px; overflow: hidden; }
-.task-search { display: flex; align-items: center; padding: 12px; gap: 4px; }
-.has-workshops .task-search { padding-bottom: 4px; }
-.task-search :deep(.van-search) { flex: 1; min-width: 0; padding: 0; }
-.task-search > button { flex-shrink: 0; }
-.task-tools :deep(.van-search__content) { background: var(--mobile-canvas); border-radius: 8px; padding-left: 10px; }
-.task-tools :deep(.van-search .van-field) { min-height: 44px; align-items: center; padding-block: 8px; }
+.has-workshops :deep(.task-search) { padding-bottom: 4px; }
 .workshop-tabs :deep(.van-tabs__wrap) { height: 50px; }
 .workshop-tabs :deep(.van-tab) { font-size: 15px; }
 .workshop-tabs :deep(.van-tabs__line) { width: 24px; height: 3px; bottom: 15px; }

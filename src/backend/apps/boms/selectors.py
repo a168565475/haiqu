@@ -1,7 +1,8 @@
 import re
 from decimal import Decimal
 
-from django.db.models import Count, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Count, DecimalField, F, Func, OuterRef, Prefetch, Q, Subquery, TextField, Value
+from django.db.models.functions import Cast, Coalesce
 
 from apps.products.models import RawMaterialInformation
 from apps.production_tasks.selectors import accessible_production_tasks
@@ -78,6 +79,20 @@ def search_boms(queryset, search_text):
         | Q(product_code_snapshot__icontains=search_text)
         | Q(product_name_snapshot__icontains=search_text)
     )
+
+
+def order_by_task_number(queryset, *, descending):
+    """HT26210-2 排在 HT26210-10 前面。同一单按产品行号排在一起。"""
+    number = F("production_task__task_number")
+    queryset = queryset.annotate(
+        task_number_main=Func(number, Value(r"-\d+$"), Value(""), function="REGEXP_REPLACE", output_field=TextField()),
+        task_number_part=Coalesce(Cast(Func(number, Value(r"-(\d+)$"), function="SUBSTRING", output_field=TextField()),
+                                       DecimalField(max_digits=50, decimal_places=0)), Value(-1),
+                                  output_field=DecimalField(max_digits=50, decimal_places=0)),
+    )
+    prefix = "-" if descending else ""
+    return queryset.order_by(f"{prefix}task_number_main", f"{prefix}task_number_part", "product_line__line_number",
+                             "-version_number", "id")
 
 
 def pipe_dimension_numbers(value):

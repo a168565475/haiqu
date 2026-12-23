@@ -78,9 +78,8 @@ const filledEntries = computed(() => entries.value.filter(row => row.quantity !=
   || (operations.value.find(line => line.id === row.scheme_line_id)?.assigned_employees === undefined
     && ((row.production_line !== null && row.production_line !== prefilledEmployees.value[row.key]?.production_line)
       || (row.workshop_employee_id !== '' && row.workshop_employee_id !== prefilledEmployees.value[row.key]?.workshop_employee_id)))))
-function isTeamOperation(line: ReportingSchemeLine) {
-  return assembly.value || (cutting.value && reportsSets(line))
-}
+// 车缝一道工序只报一人，其他车间可多人、逐人填数量。
+const team = computed(() => !sewing.value)
 const operationGroups = computed(() => operations.value.map(line => {
   const rows = entries.value.filter(row => row.scheme_line_id === line.id)
   const participants = new Set(rows.filter(row => Number(row.quantity) > 0 && row.workshop_employee_id)
@@ -92,9 +91,7 @@ const operationGroups = computed(() => operations.value.map(line => {
   }))
   const sets = reportsSets(line)
   const parts = line.cutting_summary ?? line.cutting_components ?? []
-  const team = isTeamOperation(line)
-  const canAddEmployee = !sewing.value && (team || line.assigned_employees !== undefined)
-  return { line, rows, parts, participants, total: reportEntryTotal(rows), colors, sets, unit: sets ? '套' : '次', team, canAddEmployee }
+  return { line, rows, parts, participants, total: reportEntryTotal(rows), colors, sets, unit: sets ? '套' : '次' }
 }))
 const filledOperationCount = computed(() => new Set(filledEntries.value.map(row => row.scheme_line_id)).size)
 function rosterKey(members: AssignedReportEmployee[]) {
@@ -217,7 +214,7 @@ async function loadData(preserve = false) {
         workshop_employee_id: rememberedEmployees.value[line.work_item_id] || '', production_line: null,
       }]
       const allowed = roster.filter(member => employeeIds.value.has(member.workshop_employee_id))
-      let members = line.assigned_employees ?? (isTeamOperation(line) ? allowed : allowed.slice(0, 1))
+      let members = line.assigned_employees ?? (team.value ? allowed : allowed.slice(0, 1))
       if (sewing.value) {
         const last = line.last_employees?.length === 1 ? line.last_employees[0] : undefined
         members = allowed.length <= 1 ? allowed : allowed.filter(member => member.workshop_employee_id === last?.workshop_employee_id)
@@ -434,7 +431,7 @@ onBeforeUnmount(() => { requestSequence++; controller?.abort(); window.removeEve
           <section v-if="blockedConfiguration" class="error-panel" role="alert">{{ blockedConfiguration }}</section>
           <section v-if="!employees.length" class="error-panel" role="alert">当前车间没有可选择的有效员工，请联系主管维护员工资料。</section>
 
-          <section v-for="{ line, rows, parts, participants, total, team, canAddEmployee, sets, unit, colors } in operationGroups" :key="line.id" class="section-card report-entry" :data-operation="line.operation_name">
+          <section v-for="{ line, rows, parts, participants, total, sets, unit, colors } in operationGroups" :key="line.id" class="section-card report-entry" :data-operation="line.operation_name">
             <div class="report-entry-header">
               <h3 class="report-operation-name">{{ parts[0]?.name || line.display_name }}<span v-if="parts.length > 1"> +{{ parts.length - 1 }}</span><span> · {{ line.operation_name }}</span></h3>
               <p class="report-remaining">提交前剩余 <strong>{{ remainingQuantity(line) }}</strong> {{ unit }}</p>
@@ -472,12 +469,12 @@ onBeforeUnmount(() => { requestSequence++; controller?.abort(); window.removeEve
             <van-field v-model="row.quantity" class="report-quantity" :label="sets ? '本次套数' : '本次次数'" :placeholder="sets ? '请输入做齐的套数' : '请输入次数'" type="text" inputmode="numeric" enterkeyhint="next" required :formatter="value => formatReportQuantity(value, row)" :disabled="locked" :error-message="rowError(row, 'quantity')" @update:model-value="clearValidation">
               <template #button><span class="report-quantity-unit">{{ unit }}</span></template>
             </van-field>
-            <p v-if="rows.length > 1 && canAddEmployee" class="report-person-amount">
+            <p v-if="rows.length > 1 && team" class="report-person-amount">
               <span>本人工费 {{ estimatedLineAmount(line, row.quantity) }} 元</span>
               <button type="button" class="action-link" :disabled="locked" @click="removeEmployee(row.key)">移除</button>
             </p>
             </div>
-            <button v-if="canAddEmployee" type="button" class="action-link report-add-employee" :disabled="locked" @click="addEmployee(line.id)">加员工</button>
+            <button v-if="team" type="button" class="action-link report-add-employee" :disabled="locked" @click="addEmployee(line.id)">加员工</button>
             <details class="report-line-details">
               <summary>工序要求与工价<van-icon name="arrow-down" aria-hidden="true" /></summary>
               <p>{{ line.production_description || '未填写制作说明' }}</p>

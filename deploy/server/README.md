@@ -65,6 +65,8 @@ docker compose --env-file "$ERP_ENV_FILE" -f deployment/compose.yml ps
 
 企业微信「ERP」岗位卡入口为 `/wecom/workbench`，当前账号按有效岗位和主部门选择卡片，原仓管深链接继续可用。桌面构建保留 `wecom/workbench/warehouse.html`；岗位卡和清单直接读取该入口。基础网页与经当前身份核验的卡片摘要缓存 30 分钟，点击后的业务清单实时读取。带内容版本的静态资源可以长期缓存。[工作台手机分流配置](releases/20261130-punch-entry/web.conf)
 
+电脑端网站由 `src/frontend-next` 构建，放在网页根目录。旧前端 `src/frontend` 保留两处用途：`/old/` 打开新前端没有的页面（客户、询盘、报价、销售订单、样品、任务中心），企业微信岗位卡仍用它构建的 `wecom/workbench/warehouse.html`。`/old/index.html` 就是旧构建的 `index.html`，只在 `<head>` 里加了 `<base href="/old/">`；两套构建的资源共用 `/assets/`。以后只更新新前端时，不要删旧构建的资源。[网页配置](releases/20261223-new-frontend/web.conf)
+
 更新时先保留数据库/附件备份及旧镜像，再完成本地构建和镜像加载、切换新版本 context 目录，执行 `config`、必要迁移和 `up -d --no-build`；不要把本地数据库再次覆盖到已使用的服务器库，也不要执行 `down -v`。
 
 当前工厂试用阶段按用户明确要求不新增服务器备份；这不授权删除已有备份、覆盖数据或自动执行迁移。2026-10-18 更新仅切换应用镜像，不运行迁移或目录导入。增量切换必须显式传入 `RELEASE_TAG`、`ERP_BUILD_CONTEXT`、`ERP_ENV_FILE`，使用 `up -d --no-deps --no-build --pull never backend web`，并核对实际运行镜像 ID、公开网页同源 API 请求及既有数据保全结果。

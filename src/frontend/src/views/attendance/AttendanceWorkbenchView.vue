@@ -248,7 +248,7 @@ function cellTooltip(emp: WorkbenchEmployeeRow, ymd: string, cell?: WorkbenchDay
   if (isRest && cell.override_status !== 'REST') parts.push('[休息日]')
   if (cell.label) parts.push(`[${cell.label}]`)
   if (cell.in_time || cell.out_time) parts.push(`上班 ${cell.in_time || '—'} / 下班 ${cell.out_time || '—'}`)
-  if (cell.hours > 0) parts.push(`${cell.hours}小时`)
+  if ((cell.overtime_hours ?? 0) > 0) parts.push(`加班 ${cell.overtime_hours}小时`)
   if ((cell.fine_amount ?? 0) > 0) parts.push(`当日扣款 ¥${cell.fine_amount}`)
   if (cell.override?.fine_reason) parts.push(`扣款事由：${cell.override.fine_reason}`)
   if ((cell.advance_amount ?? 0) > 0) parts.push(`当日预支 ¥${cell.advance_amount}`)
@@ -834,11 +834,15 @@ onBeforeUnmount(() => {
                     <div class="total-days">
                       {{ emp.attendance_days }}<span v-if="emp.salary?.required_days" class="total-req">/{{ emp.salary.required_days }}</span> 天
                     </div>
-                    <div v-if="emp.total_hours > 0" class="total-hours">{{ emp.total_hours }}h</div>
-                    <div v-if="emp.missing_count || emp.late_count || emp.early_count" class="total-warns">
+                    <div v-if="(emp.overtime_hours ?? 0) > 0" class="total-ot">
+                      加班 {{ emp.overtime_hours }}h
+                    </div>
+                    <div v-if="emp.missing_count || emp.late_count || emp.early_count || (!canSeePay && ((emp.daily_fine_total ?? 0) > 0 || (emp.daily_advance_total ?? 0) > 0))" class="total-warns">
                       <span v-if="emp.missing_count" class="tag-deduct">缺{{ emp.missing_count }}</span>
                       <span v-if="emp.late_count" class="tag-deduct">迟{{ emp.late_count }}</span>
                       <span v-if="emp.early_count" class="tag-deduct">早{{ emp.early_count }}</span>
+                      <span v-if="!canSeePay && (emp.daily_fine_total ?? 0) > 0" class="tag-deduct">罚¥{{ emp.daily_fine_total }}</span>
+                      <span v-if="!canSeePay && (emp.daily_advance_total ?? 0) > 0" class="tag-bonus">支¥{{ emp.daily_advance_total }}</span>
                     </div>
                   </template>
                 </td>
@@ -1560,6 +1564,18 @@ onBeforeUnmount(() => {
 .total-piece {
   font-weight: 600;
   color: #b45309;
+}
+
+.total-ot {
+  margin-top: 2px;
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(37, 99, 235, 0.12);
+  color: #2563eb;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
 }
 
 .att-matrix .sticky-left {

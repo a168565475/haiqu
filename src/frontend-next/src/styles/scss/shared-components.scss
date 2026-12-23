@@ -1,0 +1,384 @@
+// 共用组件里的旧变量名，全部指到新前端的颜色；深色模式随 tokens.css 自动切换
+:root {
+  --erp-dropdown-background: var(--erp-color-elevated);
+  --erp-dropdown-border: var(--erp-color-border);
+  --erp-dropdown-hover-background: var(--erp-color-hover);
+  --erp-dropdown-selected-background: var(--erp-color-selected);
+  --erp-dropdown-selected-text: var(--erp-color-selected-text);
+  --erp-dropdown-text: var(--erp-color-text-primary);
+  --erp-input-background: var(--erp-color-surface);
+  --erp-input-disabled-background: var(--erp-color-disabled);
+  --erp-input-disabled-text: var(--erp-color-text-disabled);
+  --erp-input-placeholder: var(--erp-color-text-muted);
+  --erp-input-readonly-background: var(--erp-color-readonly);
+  --erp-input-readonly-text: var(--erp-color-text-primary);
+  --erp-input-text: var(--erp-color-text-primary);
+  --erp-overlay-shadow: 0 8px 24px rgb(22 38 58 / 16%);
+  --erp-pagination-background: var(--erp-color-surface);
+  --erp-pagination-border: var(--erp-color-control-border);
+  --erp-pagination-text: var(--erp-color-text-primary);
+  --erp-table-background: var(--erp-color-surface);
+  --erp-table-border: var(--erp-color-border);
+  --erp-table-header-background: var(--erp-color-subtle);
+  --erp-table-selected: var(--erp-color-selected);
+  --erp-control-placeholder: var(--erp-color-text-muted);
+  --erp-glass-background: var(--erp-color-surface);
+  --erp-tab-active-indicator: var(--erp-color-brand);
+  --erp-toolbar-table-gap: 12px;
+  --erp-tag-info-background: var(--erp-color-info);
+  --erp-tag-warning-background: var(--erp-color-warning-soft);
+  --erp-tag-warning-border: var(--erp-color-warning-border);
+  --erp-tag-warning-text: var(--erp-color-warning);
+}
+
+// 从旧前端原样共用的组件（品名维护、选料面板）靠这几个全局类取样式，这里按新前端的颜色重写
+.erp-list-button {
+  display: inline-flex;
+  box-sizing: border-box;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--erp-color-control-border);
+  border-radius: var(--erp-radius-control);
+  color: var(--erp-color-text-primary);
+  background: var(--erp-color-surface);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    border-color: var(--erp-color-brand);
+    color: var(--erp-color-brand);
+    background: var(--erp-color-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--erp-color-focus);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    border-color: var(--erp-color-border);
+    color: var(--erp-color-text-disabled);
+    background: var(--erp-color-disabled);
+    cursor: not-allowed;
+  }
+
+  &.erp-list-button--primary:not(:disabled) {
+    border-color: var(--erp-color-brand);
+    color: var(--erp-color-text-inverse);
+    background: var(--erp-color-brand);
+
+    &:hover {
+      border-color: var(--erp-color-brand-hover);
+      background: var(--erp-color-brand-hover);
+    }
+  }
+}
+
+.erp-list-control {
+  box-sizing: border-box;
+  height: 32px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--erp-color-control-border);
+  border-radius: var(--erp-radius-control);
+  color: var(--erp-color-text-primary);
+  background: var(--erp-color-surface);
+  font: inherit;
+
+  &::placeholder {
+    color: var(--erp-color-text-muted);
+  }
+
+  &:focus {
+    border-color: var(--erp-color-brand);
+    outline: none;
+  }
+
+  &[aria-invalid='true'] {
+    border-color: var(--erp-color-danger);
+  }
+
+  &:disabled {
+    color: var(--erp-color-text-disabled);
+    background: var(--erp-color-disabled);
+  }
+}
+
+.erp-list-catalog-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  button {
+    min-height: 32px;
+    flex: none;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: var(--erp-radius-control);
+    color: var(--erp-color-text-primary);
+    background: transparent;
+    font: inherit;
+    line-height: 20px;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: var(--erp-color-hover);
+    }
+
+    &.selected {
+      color: var(--erp-color-selected-text);
+      font-weight: 500;
+      background: var(--erp-color-selected);
+    }
+  }
+}
+
+// 左侧名称、右侧资料的两栏布局
+.erp-glass-list--catalog {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  color: var(--erp-color-text-primary);
+  gap: 12px;
+  grid-template-columns: 240px minmax(0, 1fr);
+
+  .erp-list-filter,
+  .erp-list-data {
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid var(--erp-color-border);
+    border-radius: var(--erp-radius-surface);
+    background: var(--erp-color-surface);
+  }
+
+  .erp-list-filter-actions,
+  .erp-list-footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .erp-list-heading {
+    margin-bottom: 12px;
+
+    h1 {
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 24px;
+    }
+  }
+}
+
+.material-catalog-page .catalog-search .erp-list-control {
+  padding-left: 34px;
+}
+
+// BOM 单行窗口：旧编辑页用全局样式把共用表单排成一行四列，这里保持一致
+.app-window-dialog.bom-line-editor-dialog {
+  .line-drawer-form,
+  .drawer-calculation-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .drawer-readonly-value {
+    padding-block: 4px;
+  }
+
+  .drawer-field small {
+    color: var(--erp-color-text-secondary);
+    line-height: 1.5;
+  }
+}
+
+.bom-fabric-source-select .el-select__placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// 加工厂新增、编辑窗口：旧页面用全局样式排成两列，左列是工序和名称，右列是联系方式
+.outsourcing-factory-dialog .factory-form {
+  display: grid;
+  gap: 16px 32px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+
+  .el-form-item {
+    align-items: center;
+    margin: 0;
+  }
+}
+
+// 共用组件里的旧状态标签（深底白字、大圆角）统一换成新前端的浅底深字
+@mixin soft-tag($name) {
+  border-color: var(--erp-color-#{$name}-border);
+  color: var(--erp-color-#{$name}) !important;
+  background: var(--erp-color-#{$name}-soft) !important;
+}
+
+body :is(.erp-list-tag, .wage-status-tag, .fg-tag, .el-tag--dark) {
+  display: inline-flex;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 22px;
+  align-items: center;
+  padding: 0 8px;
+  border: 1px solid var(--erp-status-neutral-border);
+  border-radius: var(--erp-radius-tag);
+  color: var(--erp-status-neutral-text) !important;
+  background: var(--erp-status-neutral-background) !important;
+  font-size: 12px;
+  white-space: nowrap;
+
+  @each $name in success, info, warning, danger {
+    &:is(.is-#{$name}, .erp-list-tag--#{$name}) {
+      @include soft-tag($name);
+    }
+  }
+
+  // ElTag 的 info 就是灰色
+  @each $name in success, warning, danger {
+    &.el-tag--#{$name} {
+      @include soft-tag($name);
+    }
+  }
+}
+
+// 生产配置表：配置页和工价、报工的“管理工序”窗口共用，外观调到和其他列表一致
+body .manager {
+  .filter-panel {
+    padding: 12px 16px;
+    border-radius: var(--erp-radius-surface);
+  }
+
+  .field--search {
+    width: 224px;
+  }
+
+  .table-card {
+    margin-top: 12px;
+    border-radius: var(--erp-radius-surface);
+
+    .el-table {
+      font-size: 13px;
+    }
+
+    .el-table__header-wrapper th.el-table__cell {
+      height: 36px;
+      font-size: 13px;
+    }
+
+    .cell {
+      padding-inline: 12px;
+    }
+
+    .el-tag.el-tag--dark {
+      min-width: 0;
+      height: 22px;
+      border-width: 1px;
+      border-style: solid;
+      border-radius: var(--erp-radius-tag);
+      line-height: 20px;
+    }
+  }
+
+  .pagination-bar {
+    height: 44px;
+    font-size: 13px;
+  }
+}
+
+.product-list-summary {
+  font-size: 13px;
+}
+
+// 车间员工、工艺、工序的新增编辑窗口：一行四项
+body .workshop-editor-dialog .editor-form {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+// 全局把相邻按钮的外边距清零了，确认框和窗口底部的按钮间距在这里统一给；底部还放了别的内容的窗口用它自己的排版
+.el-message-box__btns {
+  gap: 8px;
+}
+
+body .app-window-dialog__footer:not(:has(> :not(.el-button))) {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+// 直接领料：两个作业按钮之间留间距
+body .direct-issue-picker .el-form-item__content {
+  gap: 8px;
+}
+
+// 工价详情的状态列只有 72px，去掉左右留白才放得下标签
+.wage-detail-dialog .el-table .cell:has(> .wage-status-tag) {
+  padding-inline: 4px;
+  text-overflow: clip;
+}
+
+// 标签在左侧的窗口表单：标签和输入框对齐
+body .app-window-dialog :is(.el-form-item--label-left, .el-form-item--label-right) > .el-form-item__label {
+  padding-bottom: 0;
+  line-height: 32px;
+}
+
+// 供应商和合同模板版本记录的窗口自带标题和关闭按钮：标题与其他窗口同样大小，关闭按钮放进右上角空出的位置
+body .app-window-dialog__heading {
+  > :is(.supplier-drawer-heading, .template-history-heading) {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+
+    h2 {
+      flex: none;
+      font: 600 16px/22px var(--erp-font-body);
+    }
+
+    p {
+      min-width: 0;
+      margin: 0;
+      font-size: 12px;
+      line-height: 18px;
+    }
+  }
+
+  > :is(.supplier-drawer-close, .template-history-close).el-button {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    right: 0;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    font-size: 16px;
+  }
+}
+
+// 有的窗口给标题栏另写了更高的占位，统一回 44px
+body .app-window-dialog > .app-window-dialog__header {
+  flex: none;
+}
+
+body .purchase-template-history-drawer > .app-window-dialog__body {
+  padding: 20px 24px;
+}
+
+// 编辑供应商：不显示提交和更新记录，供应商列表里有提交人和更新时间
+body .supplier-create-drawer.supplier-edit-drawer {
+  .supplier-edit-records {
+    display: none;
+  }
+
+  .supplier-drawer-form {
+    margin-top: 0;
+  }
+}

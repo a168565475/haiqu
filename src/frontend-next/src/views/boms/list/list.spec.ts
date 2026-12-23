@@ -1,0 +1,140 @@
+import { flushPromises } from '@vue/test-utils';
+import type { VueWrapper } from '@vue/test-utils';
+import { ElMessageBox, ElSelect } from 'element-plus';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as api from '@/api/boms';
+import { button, mountListPage, rowActionKeys } from '@/test/list-page';
+import BomList from './index.vue';
+
+const auth = vi.hoisted(() => ({ denied: [] as string[] }));
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ hasPermission: (key: string) => !auth.denied.includes(key) })
+}));
+vi.mock('@/api/boms', async original => ({
+  ...(await original<typeof import('@/api/boms')>()),
+  fetchBoms: vi.fn(),
+  fetchBomFilterOptions: vi.fn(),
+  fetchBomForEdit: vi.fn(),
+  deleteBom: vi.fn()
+}));
+
+const row = {
+  id: 'b1',
+  bom_number: 'BOM-01',
+  status: 'PENDING_CONFIRMATION',
+  production_task_number: 'HT-01',
+  product_name_snapshot: '测试椅',
+  order_quantity: '100',
+  section_summary: []
+};
+const page = (total: number, data: object[] = [row]) => ({ data, meta: { total, total_pages: 1 } }) as never;
+let wrapper: VueWrapper;
+
+async function open(url = '/list') {
+  const mounted = await mountListPage(BomList, url, ['bom-create', 'bom-preview', 'bom-edit', 'product-catalog']);
+  wrapper = mounted.wrapper;
+  return mounted;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  auth.denied = [];
+  vi.mocked(api.fetchBoms).mockResolvedValue(page(1));
+  vi.mocked(api.fetchBomFilterOptions).mockResolvedValue({
+    product_categories: [{ id: 'same-id', category_name: '椅子' }],
+    product_catalog_categories: [{ id: 'same-id', category_name: '椅子' }]
+  });
+});
+afterEach(() => {
+  wrapper?.unmount();
+  vi.restoreAllMocks();
+});
+
+describe('BOM 列表', () => {
+  it('新旧产品类别分别传参，切换和重置不残留另一来源', async () => {
+    await open();
+    const category =
+      wrapper.findAllComponents(ElSelect).find(item => item.attributes('aria-label') === '产品类别') ??
+      wrapper.findAllComponents(ElSelect)[1];
+    const choose = async (value: string) => {
+      category.vm.$emit('update:modelValue', value);
+      category.vm.$emit('change', value);
+      await flushPromises();
+    };
+    await choose('catalog:same-id');
+    expect(api.fetchBoms).toHaveBeenLastCalledWith(
+      expect.objectContaining({ product_catalog_category_id: 'same-id', product_category_id: undefined })
+    );
+    await choose('same-id');
+    expect(api.fetchBoms).toHaveBeenLastCalledWith(
+      expect.objectContaining({ product_catalog_category_id: undefined, product_category_id: 'same-id' })
+    );
+    await button(wrapper, '重置').trigger('click');
+    await flushPromises();
+    expect(api.fetchBoms).toHaveBeenLastCalledWith(
+      expect.objectContaining({ product_catalog_category_id: undefined, product_category_id: undefined })
+    );
+  });
+
+  it('默认按任务单号倒序，搜索只传任务单号，点表头换顺序，重置恢复', async () => {
+    await open();
+    expect(api.fetchBoms).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: '-task_number' }));
+    await wrapper.get('input[aria-label="搜索生产任务单号"]').setValue('HT-01');
+    await button(wrapper, '查询').trigger('click');
+    await flushPromises();
+    expect(api.fetchBoms).toHaveBeenLastCalledWith(
+      expect.objectContaining({ task_number: 'HT-01', ordering: '-task_number', page: 1 })
+    );
+    expect(vi.mocked(api.fetchBoms).mock.lastCall?.[0]).not.toHaveProperty('q');
+    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('sort-change', { prop: 'task_number', order: 'ascending' });
+    await flushPromises();
+    expect(api.fetchBoms).toHaveBeenLastCalledWith(
+      expect.objectContaining({ task_number: 'HT-01', ordering: 'task_number' })
+    );
+    await button(wrapper, '重置').trigger('click');
+    await flushPromises();
+    expect(api.fetchBoms).toHaveBeenLastCalledWith(
+      expect.objectContaining({ task_number: undefined, ordering: '-task_number' })
+    );
+  });
+
+  it('筛选选项一直没回来也不拖住列表', async () => {
+    vi.mocked(api.fetchBomFilterOptions).mockReturnValue(new Promise(() => {}));
+    await open();
+    expect(wrapper.text()).toContain('BOM-01');
+  });
+
+  it('列表失败显示错误，可重新加载', async () => {
+    vi.mocked(api.fetchBoms).mockRejectedValueOnce(new Error('列表失败'));
+    await open();
+    expect(wrapper.text()).toContain('BOM 数据加载失败。');
+    await button(wrapper, '重新加载').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('BOM-01');
+  });
+
+  it('没有权限时不显示新建、编辑和删除', async () => {
+    await open();
+    expect(rowActionKeys(wrapper)).toEqual(['preview', 'task-pipes', 'edit', 'delete']);
+    wrapper.unmount();
+    auth.denied = ['boms.add_bom', 'boms.change_bom', 'boms.delete_bom'];
+    await open();
+    expect(rowActionKeys(wrapper)).toEqual(['preview', 'task-pipes']);
+    expect(wrapper.text()).not.toContain('新建 BOM');
+  });
+
+  it('删除先确认，再用最新版本号删除并刷新列表', async () => {
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel');
+    vi.mocked(api.fetchBomForEdit).mockResolvedValue({ data: row, etag: 'v3' } as never);
+    await open();
+    const actions = wrapper.findComponent({ name: 'row-actions' });
+    actions.vm.$emit('select', 'delete');
+    await flushPromises();
+    expect(api.deleteBom).not.toHaveBeenCalled();
+    confirm.mockResolvedValueOnce('confirm' as never);
+    actions.vm.$emit('select', 'delete');
+    await flushPromises();
+    expect(api.deleteBom).toHaveBeenCalledExactlyOnceWith('b1', 'v3');
+    expect(api.fetchBoms).toHaveBeenCalledTimes(2);
+  });
+});

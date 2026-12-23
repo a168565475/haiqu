@@ -1,0 +1,184 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { Reading, Refresh } from '@element-plus/icons-vue';
+import EmployeeAssignmentsDialog from '@/components/workshop/EmployeeAssignmentsDialog.vue';
+import ListPage from '@/components/list/list-page.vue';
+import ListTable from '@/components/list/list-table.vue';
+import StatusTag from '@/components/list/status-tag.vue';
+import TitleCell from '@/components/list/title-cell.vue';
+import AssemblyFinishedReceiptDialog from '@/views/inventory/AssemblyFinishedReceiptDialog.vue';
+import WageSchemeDetailDialog from '@/views/workshop/wage-schemes/WageSchemeDetailDialog.vue';
+import WorkshopPlanTaskActions from '../WorkshopPlanTaskActions.vue';
+import type { WorkshopPlanTask } from '../workshopPlanTasks';
+import ColorCell from './modules/color-cell.vue';
+import PlanFilters from './modules/plan-filters.vue';
+import { taskJobStatus, taskProgress, taskWage, taskWageStatus } from './plan-status';
+import { useFinishedReceipt } from './use-finished-receipt';
+import { usePendingReceipt } from './use-pending-receipt';
+import { usePlanAccess } from './use-plan-access';
+import { usePlanActions } from './use-plan-actions';
+import { usePlanList } from './use-plan-list';
+import { usePlanReceipts } from './use-plan-receipts';
+import { useTrainingEntry } from './use-training-entry';
+
+/** 金工、裁剪、车缝、装配计划共用本页，车间由路由名决定 */
+const route = useRoute();
+const router = useRouter();
+const access = usePlanAccess();
+const pending = usePendingReceipt();
+const { owned } = pending;
+
+const list = usePlanList(owned);
+const {
+  config,
+  activePlanName,
+  planCategories,
+  availablePlanTabs,
+  tasks,
+  wageStatuses,
+  loading,
+  total,
+  page,
+  pageSize,
+  search,
+  dateRange,
+  searchConditions,
+  errorMessage,
+  wageStatusError,
+  assignmentsOpen,
+  load,
+  apply,
+  reset,
+  changePage,
+  changePageSize,
+  changePlan
+} = list;
+
+const { finishedReceiptPlanId, closeFinishedReceipt } = useFinishedReceipt(config, access.canReceiveFinished);
+const receipts = usePlanReceipts(pending, config, finishedReceiptPlanId);
+const { wageDetailVisible, wageDetailSchemeId, actionsForTask } = usePlanActions(list, access, receipts);
+const { showTraining, openTraining } = useTrainingEntry(list);
+const { canViewWorkReport } = access;
+
+const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boolean(wageStatusError.value) }));
+/** 有工艺的款才算工价状态已就绪 */
+const isReady = (task: WorkshopPlanTask) => task.members.some(row => Boolean(wageStatuses.value[row.id]?.craft_id));
+</script>
+
+<template>
+  <ListPage title="作业计划" :data-testid="`workshop-plan-${config.category.toLowerCase()}`">
+    <template #actions>
+      <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
+      <ElButton v-if="showTraining" :icon="Reading" @click="openTraining">新手引导</ElButton>
+      <ElButton
+        v-if="canViewWorkReport && planCategories?.includes(config.category)"
+        type="primary"
+        @click="assignmentsOpen = true"
+      >
+        员工派工
+      </ElButton>
+    </template>
+
+    <template #notice>
+      <ElAlert
+        v-if="route.query.schedule_id"
+        class="shrink-0"
+        type="info"
+        :closable="false"
+        show-icon
+        title="已从主计划带入筛选上下文"
+      >
+        <ElButton link type="primary" @click="router.replace({ path: route.path })">清除筛选</ElButton>
+      </ElAlert>
+      <ElAlert
+        v-if="wageStatusError && !errorMessage"
+        class="shrink-0"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="wageStatusError"
+      >
+        <ElButton link type="primary" @click="load">重试</ElButton>
+      </ElAlert>
+    </template>
+
+    <template #filters>
+      <PlanFilters
+        v-model:search="search"
+        v-model:date-range="dateRange"
+        :tabs="availablePlanTabs"
+        :active-tab="activePlanName"
+        :date-label="config.date.replace('日期', '时间')"
+        :before-leave="changePlan"
+        :search-conditions="searchConditions"
+        @search="apply"
+        @reset="reset"
+      />
+    </template>
+
+    <ListTable
+      class="is-two-line"
+      :rows="tasks"
+      :total="total"
+      :page="page"
+      :page-size="pageSize"
+      :loading="loading"
+      :error="errorMessage"
+      error-title="作业计划加载失败"
+      @retry="load"
+      @update:page="changePage"
+      @update:page-size="changePageSize"
+    >
+      <ElTableColumn label="生产任务单号" min-width="116" fixed="left" show-overflow-tooltip>
+        <template #default="{ row }">
+          <strong class="font-500">{{ row.taskNumber }}</strong>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn prop="schedules" label="排产单号" min-width="128" show-overflow-tooltip />
+      <ElTableColumn label="产品名称 / 规格" min-width="140">
+        <template #default="{ row }"><TitleCell :title="row.products" :note="row.specifications" /></template>
+      </ElTableColumn>
+      <ElTableColumn label="颜色 / 材质" min-width="108">
+        <template #default="{ row }"><ColorCell :task="row" /></template>
+      </ElTableColumn>
+      <ElTableColumn prop="quantity" label="排产数量" min-width="112" align="right" />
+      <ElTableColumn prop="crafts" label="厂内工艺" min-width="96" />
+      <ElTableColumn prop="date" :label="config.date" min-width="104" />
+      <ElTableColumn label="作业进度" min-width="128">
+        <template #default="{ row }">
+          <StatusTag v-bind="taskJobStatus(row, wageSource)" />
+          <span class="mt-2px block text-12px text-secondary" data-progress>
+            完成进度 {{ taskProgress(row, wageSource) }}
+          </span>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="工价" min-width="128">
+        <template #default="{ row }">
+          <StatusTag v-bind="taskWageStatus(row, wageSource)" />
+          <span class="mt-2px block text-12px text-secondary" data-wage>预计工价 {{ taskWage(row, wageSource) }}</span>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="操作" width="84" fixed="right" align="center">
+        <template #default="{ row }">
+          <WorkshopPlanTaskActions :task="row" :actions="actionsForTask(row)" :ready="isReady(row)" />
+        </template>
+      </ElTableColumn>
+      <template #empty>暂无符合条件的任务</template>
+    </ListTable>
+
+    <EmployeeAssignmentsDialog
+      v-if="assignmentsOpen && canViewWorkReport && owned.isCurrent()"
+      v-model="assignmentsOpen"
+      :category="config.category"
+      :plan-categories="planCategories ?? []"
+    />
+    <WageSchemeDetailDialog v-model="wageDetailVisible" :scheme-id="wageDetailSchemeId" />
+    <AssemblyFinishedReceiptDialog
+      v-if="finishedReceiptPlanId"
+      :key="finishedReceiptPlanId"
+      :schedule-product-id="finishedReceiptPlanId"
+      @closed="closeFinishedReceipt"
+    />
+  </ListPage>
+</template>

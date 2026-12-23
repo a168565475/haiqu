@@ -1,0 +1,210 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { materialAttributeFields, materialSpecificationValue } from '@/utils/materialAttributes';
+import BomAttributesTooltip from '@/components/common/BomAttributesTooltip.vue';
+import StatusTag from '@/components/list/status-tag.vue';
+import PackagingPrintFiles from '@/views/procurement/PackagingPrintFiles.vue';
+import { useInboundFormContext } from '../form-context';
+import {
+  hasArrivalQuantity,
+  isHardware,
+  isWeightPipe,
+  missingOverReceiptRemark,
+  quantityHint,
+  requiresOverReceiptRemark,
+  validQuantity
+} from '../receiving-line';
+import type { ReceivingRow } from '../receiving-line';
+import {
+  directQuantityText,
+  formatNumber,
+  materialTitle,
+  purchaseQuantityText,
+  receivedQuantityText,
+  remainingQuantityText,
+  supplierTotals
+} from '../receiving-text';
+
+/** 收货明细的一行；列的条件和顺序与 receiving-columns.ts 一致 */
+/** 直接改这一行的内容，不会替换整行 */
+const row = defineModel<ReceivingRow>('row', { required: true });
+const props = defineProps<{
+  number: number;
+  attributes: Map<string, string>;
+  attributeLabels: string[];
+  /** 正在填这一行的数量 */
+  focused: boolean;
+  /** 有一行正在显示重量换算，其他浮层先收起 */
+  converting: boolean;
+}>();
+const emit = defineEmits<{ focusQuantity: [input: HTMLElement]; blurQuantity: [] }>();
+
+const {
+  isDirect,
+  isSample,
+  mode,
+  locked,
+  allRowsByRoots,
+  supplierOptions,
+  validSupplier,
+  rowWarehouses,
+  warehouseZones,
+  rowWarehouseChanged,
+  validRowWarehouse,
+  readyRow
+} = useInboundFormContext();
+
+const line = computed(() => row.value.line);
+/** 直接入库没填数量的行不收货，不必标红 */
+const checked = computed(() => !isDirect || hasArrivalQuantity(row.value));
+const invalid = computed(() => ({
+  supplier: checked.value && !validSupplier(row.value),
+  quantity: checked.value && !validQuantity(row.value, mode.value),
+  warehouse: checked.value && !validRowWarehouse(row.value),
+  remark: missingOverReceiptRemark(row.value, mode.value)
+}));
+const quantityName = computed(() => (isWeightPipe(line.value) || isHardware(line.value) ? '重量' : '数量'));
+const quantityUnit = computed(() => (isWeightPipe(line.value) ? 'kg' : row.value.quantityInputUnit || '单位未识别'));
+/** 正在填时换算结果显示在框下方，悬停说明先收起 */
+const quantityTitle = computed(() =>
+  props.focused && props.converting ? undefined : quantityHint(row.value, mode.value)
+);
+const hovered = ref(false);
+/** 计重管材按公斤收，鼠标移到这一行时给出规格和单根长度 */
+const pipeNote = computed(() => {
+  const { raw_bar_length_m: length } = line.value;
+  if (isSample.value || !length || !isWeightPipe(line.value)) return '';
+  return `${materialSpecificationValue(line.value)} · 单根长度 ${formatNumber(length)} 米`;
+});
+const supplierName = (id: string) => supplierOptions(line.value).find(item => item.id === id)?.supplier_name;
+
+function focusQuantity(event: FocusEvent) {
+  const input = event.target as HTMLInputElement;
+  emit('focusQuantity', input.closest<HTMLElement>('.quantity-input') ?? input);
+}
+</script>
+
+<template>
+  <tr :data-row-id="line.id" @mouseenter="hovered = true" @mouseleave="hovered = false">
+    <td v-if="!isDirect" class="select-cell">
+      <ElCheckbox v-model="row.included" :aria-label="`勾选第 ${number} 项`" :disabled="locked || isSample" />
+    </td>
+    <td class="number-cell">{{ number }}</td>
+    <td class="material-cell">
+      <ElTooltip v-if="pipeNote" placement="top" :show-after="80" :visible="hovered && !converting" :content="pipeNote">
+        <strong class="font-500">{{ materialTitle(line) }}</strong>
+      </ElTooltip>
+      <strong v-else class="font-500">{{ materialTitle(line) }}</strong>
+      <PackagingPrintFiles v-if="line.print_files?.length" receiving :files="line.print_files" />
+    </td>
+    <td v-if="isSample">
+      <BomAttributesTooltip :fields="materialAttributeFields(line)">
+        {{ materialSpecificationValue(line) }}
+      </BomAttributesTooltip>
+    </td>
+    <td v-if="isDirect" class="supplier-cell">
+      <ElSelect
+        v-model="row.supplierId"
+        filterable
+        clearable
+        :persistent="false"
+        value-on-clear=""
+        :aria-label="`第 ${number} 项供应商`"
+        placeholder="请选择供应商"
+        no-data-text="暂无匹配供应商"
+        :disabled="locked"
+        :class="{ 'invalid-field': invalid.supplier }"
+        :aria-invalid="invalid.supplier"
+      >
+        <template #label="{ value, label }">{{ supplierName(value) || label }}</template>
+        <ElOption
+          v-for="supplier in supplierOptions(line)"
+          :key="supplier.id"
+          :label="supplier.supplier_name"
+          :value="supplier.id"
+        >
+          {{ supplier.supplier_name }}
+          <small class="text-secondary">{{ supplierTotals(line, supplier.id) }}</small>
+        </ElOption>
+      </ElSelect>
+    </td>
+    <td v-else class="supplier-cell" :title="line.supplier_name">{{ line.supplier_name || '—' }}</td>
+    <template v-if="!isSample">
+      <td v-for="label in attributeLabels" :key="label">{{ attributes.get(label) ?? '—' }}</td>
+    </template>
+    <td v-if="isDirect" class="num purchase-quantity-cell">{{ directQuantityText(line, line.demand_quantity) }}</td>
+    <td class="num purchase-quantity-cell" :title="purchaseQuantityText(line, mode)">
+      {{ purchaseQuantityText(line, mode) }}
+    </td>
+    <td class="num">
+      {{ receivedQuantityText(line, mode) }}
+      <small v-if="line.receipt_quantity_mode === 'ROOTS' && !allRowsByRoots" class="block text-12px text-secondary">
+        合格及待检
+      </small>
+    </td>
+    <td v-if="!isSample && !isDirect" class="num purchase-quantity-cell">{{ remainingQuantityText(line) }}</td>
+    <td v-if="isSample" class="num" data-testid="sample-receiving-quantity">{{ remainingQuantityText(line) }}</td>
+    <td v-else>
+      <ElInput
+        v-model="row.receivedQuantity"
+        class="quantity-input"
+        :aria-label="`第 ${number} 项到货${quantityName}`"
+        inputmode="decimal"
+        maxlength="19"
+        :disabled="locked"
+        :class="{ 'invalid-field': invalid.quantity }"
+        :aria-invalid="invalid.quantity"
+        :title="quantityTitle"
+        @focus="focusQuantity"
+        @blur="emit('blurQuantity')"
+      >
+        <template #suffix>{{ quantityUnit }}</template>
+      </ElInput>
+    </td>
+    <td>
+      <ElSelect
+        v-model="row.warehouseId"
+        :aria-label="`第 ${number} 项材料仓`"
+        placeholder="选择仓库"
+        :disabled="locked"
+        :class="{ 'invalid-field': invalid.warehouse }"
+        :aria-invalid="invalid.warehouse"
+        @change="rowWarehouseChanged(row)"
+      >
+        <ElOption v-for="item in rowWarehouses(line)" :key="item.id" :label="item.warehouse_name" :value="item.id" />
+      </ElSelect>
+    </td>
+    <td>
+      <ElSelect
+        v-model="row.zoneId"
+        :aria-label="`第 ${number} 项库区`"
+        placeholder="选择库区"
+        :disabled="locked || !row.warehouseId"
+      >
+        <ElOption
+          v-for="item in warehouseZones(row.warehouseId)"
+          :key="item.id"
+          :label="item.zone_name"
+          :value="item.id"
+        />
+      </ElSelect>
+    </td>
+    <td class="remark-cell">
+      <ElInput
+        v-model="row.remark"
+        :aria-label="`第 ${number} 项${isDirect ? '备注' : '差异说明'}`"
+        :maxlength="3000"
+        :disabled="locked"
+        :aria-required="requiresOverReceiptRemark(row, mode)"
+        :aria-invalid="invalid.remark"
+        :class="{ 'invalid-field': invalid.remark }"
+      />
+      <small v-if="invalid.remark" class="over-receipt-hint">超出待收量，备注必填</small>
+    </td>
+    <td>
+      <span v-if="!checked" class="text-secondary">未填写</span>
+      <StatusTag v-else-if="readyRow(row)" tone="done" label="已完善" />
+      <StatusTag v-else tone="waiting" label="待完善" />
+    </td>
+  </tr>
+</template>

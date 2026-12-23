@@ -842,7 +842,7 @@ def export_matrix_xlsx(matrix_data, *, include_salary=False):
         req_days = (emp.get("salary") or {}).get("required_days")
         if req_days is None:
             req_days = max(0, days_in_month - len(emp_rest))
-        overtime_hours = max(0.0, round(float(emp["total_hours"]) - float(emp["attendance_days"]) * 8.0, 1))
+        overtime_hours = round(float(emp.get("overtime_hours") or 0), 1)
         daily_fine_total = float(emp.get("daily_fine_total") or 0)
 
         row_vals = [emp["department_name"] or "—", emp["name"]]

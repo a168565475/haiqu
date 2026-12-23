@@ -1,0 +1,75 @@
+/* 入库批次记录和里面的材料表是共用组件，原来靠旧前端的全局样式排版，这里按新前端补上。
+   用法：给 PurchaseInboundHistory（或单独使用的 ReceiptRecordMaterialTables）加 class="inbound-records"。 */
+.inbound-records {
+  &.inbound-history {
+    margin-top: 0;
+  }
+
+  .history-heading {
+    min-height: 44px;
+    padding: 6px 16px;
+
+    h2 {
+      font-size: 15px;
+      font-weight: 600;
+    }
+  }
+
+  .history-record {
+    border-width: 1px 0 0;
+    border-radius: 0 !important;
+  }
+
+  .history-record:first-child {
+    border-top-width: 0;
+  }
+
+  .history-record summary {
+    padding: 10px 16px;
+  }
+
+  // 批次信息多时换行，不用横向拖动才看得全
+  .history-record .summary-main {
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    overflow-x: visible;
+  }
+
+  // 旧标签是深底白字，新标签是浅底，白字会看不见
+  .history-record .summary-main .el-tag {
+    color: var(--el-tag-text-color);
+  }
+
+  .record-table th,
+  .record-table td {
+    padding: 0 12px;
+    border-right: 0;
+  }
+
+  .record-table th {
+    font-size: inherit;
+  }
+}
+
+.inbound-records.receipt-material-tables,
+.inbound-records .receipt-material-tables {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 12px;
+
+  .receipt-material-group h3 {
+    padding: 6px 16px;
+    color: var(--erp-color-text-primary);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .el-table .cell {
+    padding: 0 10px;
+  }
+
+  .material-quantity-totals {
+    padding: 4px 16px;
+  }
+}

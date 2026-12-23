@@ -337,6 +337,22 @@ def task_progress(plans, permissions, sources, sewing, products):
     return {**stages, "assembly": receipt}
 
 
+def tasks_with_stages(request, tasks, permissions, production_date):
+    """一批任务的有效排产、各工序进度和厂内车缝范围；生产工作台和生产看板共用，任务须已预取 products。"""
+    plans_by_task = defaultdict(list)
+    plans = []
+    if permissions["schedules"] and tasks:
+        plans = list(plan_context(active_plans(request).filter(schedule__production_task_id__in=[task.pk for task in tasks])))
+        for plan in plans:
+            plans_by_task[plan.schedule.production_task_id].append(plan)
+    sources = plan_metric_sources(request, plans, permissions, production_date, overview=True)
+    sewing_ids = [p.pk for p in plans if any(link.plan_category == "SEWING" for link in p.dashboard_crafts)]
+    sewing = sewing_part_scopes(sewing_ids) if sewing_ids else {}
+    stages = {task.pk: task_progress(plans_by_task[task.pk], permissions, sources, sewing, list(task.products.all()))
+              for task in tasks}
+    return plans_by_task, stages, sewing
+
+
 def task_section(request, filters, today, permissions):
     queryset = task_scope(request, filters, today)
     if permissions["schedules"]:
@@ -370,19 +386,11 @@ def task_section(request, filters, today, permissions):
     tasks = list(selected.select_related("customer_account").prefetch_related(
         Prefetch("products", queryset=ProductionTaskProduct.objects.select_related("unit").order_by("line_number", "pk")),
     ).order_by("delivery_date", "task_number", "pk")[offset:offset + LIMIT])
-    plans_by_task = defaultdict(list)
-    plans = []
-    if permissions["schedules"] and tasks:
-        plans = list(plan_context(active_plans(request).filter(schedule__production_task_id__in=[task.pk for task in tasks])))
-        for plan in plans:
-            plans_by_task[plan.schedule.production_task_id].append(plan)
-    sources = plan_metric_sources(request, plans, permissions, filters["production_date"], overview=True)
-    sewing_ids = [p.pk for p in plans if any(link.plan_category == "SEWING" for link in p.dashboard_crafts)]
-    sewing = sewing_part_scopes(sewing_ids) if sewing_ids and permissions["reports"] else {}
+    _, stages_by_task, _ = tasks_with_stages(request, tasks, permissions, filters["production_date"])
     items = []
     for task in tasks:
         products = list(task.products.all())
-        stages = task_progress(plans_by_task[task.pk], permissions, sources, sewing, products)
+        stages = stages_by_task[task.pk]
         items.append({
             "id": str(task.pk), "task_number": task.task_number,
             "customer_name": task.customer_account.account_name if task.customer_account_id else "",

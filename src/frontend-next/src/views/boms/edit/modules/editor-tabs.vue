@@ -1,0 +1,106 @@
+<script setup lang="ts">
+import { ref } from 'vue';
+import { injectBomEditor } from '../use-bom-editor';
+
+/** 「订单与产品」和七个用料分区放在同一排页签里，方向键可移动焦点 */
+const { sectionTabs, activeEditorTab, activeSectionIndex, selectEditorTab, selectSection } = injectBomEditor();
+const tablist = ref<HTMLElement | null>(null);
+
+const isActive = (index: number) => activeEditorTab.value === 'materials' && activeSectionIndex.value === index;
+
+function moveFocus(event: KeyboardEvent) {
+  const tabs = [...(tablist.value?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])];
+  const current = tabs.indexOf(event.target as HTMLButtonElement);
+  const targets: Record<string, number> = {
+    ArrowLeft: (current - 1 + tabs.length) % tabs.length,
+    ArrowRight: (current + 1) % tabs.length,
+    Home: 0,
+    End: tabs.length - 1
+  };
+  if (!(event.key in targets)) return;
+  event.preventDefault();
+  tabs[targets[event.key]]?.focus();
+}
+</script>
+
+<template>
+  <div ref="tablist" class="editor-tabs" role="tablist" aria-label="BOM 编辑内容" @keydown="moveFocus">
+    <button
+      id="bom-product-tab"
+      type="button"
+      role="tab"
+      aria-controls="bom-product-panel"
+      :aria-selected="activeEditorTab === 'product'"
+      :tabindex="activeEditorTab === 'product' ? 0 : -1"
+      @click="selectEditorTab('product')"
+    >
+      订单与产品
+    </button>
+    <button
+      v-for="tab in sectionTabs"
+      :key="tab.label"
+      type="button"
+      role="tab"
+      aria-controls="bom-material-panel"
+      :aria-selected="isActive(tab.index)"
+      :tabindex="isActive(tab.index) ? 0 : -1"
+      @click="selectSection(tab.index)"
+    >
+      {{ tab.label }}
+      <span class="tab-count">{{ tab.count }}</span>
+    </button>
+  </div>
+</template>
+
+<style scoped lang="scss">
+.editor-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--erp-color-border);
+
+  button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 40px;
+    padding: 0 12px;
+    border: 0;
+    color: var(--erp-color-text-secondary);
+    background: transparent;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--erp-color-text-primary);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--erp-color-brand);
+      outline-offset: -2px;
+    }
+
+    &[aria-selected='true'] {
+      color: var(--erp-color-selected-text);
+      font-weight: 600;
+
+      &::after {
+        position: absolute;
+        right: 12px;
+        bottom: -1px;
+        left: 12px;
+        height: 2px;
+        background: var(--erp-color-brand);
+        content: '';
+      }
+    }
+  }
+
+  .tab-count {
+    font-size: 12px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+}
+</style>

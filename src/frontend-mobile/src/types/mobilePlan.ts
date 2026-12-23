@@ -42,3 +42,10 @@ export interface MobileContext {
     default_id: string | null
   }
 }
+
+export interface PlanTaskOption {
+  id: string
+  task_number: string
+  product_names: string[]
+  colors: string[]
+}

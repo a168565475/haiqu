@@ -55,10 +55,11 @@ from ..maintenance import CONFIGURED_FIELD_LABELS
 from ..models import Bom, BomCreationMethod, BomStatus
 from ..material_flow_calculations import MaterialFlowValueError, decimal_quantity, pipe_plan, positive_integer
 from ..material_save_plan import material_save_preview
+from ..task_pipe_allowance import save_task_pipe_allowances
 from ..task_pipe_preview import task_pipe_preview
 from ..batch_quantities import compare_batches, product_batch_breakdowns
 from ..pending_catalog import pending_catalog
-from ..selectors import accessible_boms, boms_with_context, pipe_material_matches, search_boms
+from ..selectors import accessible_boms, boms_with_context, order_by_task_number, pipe_material_matches, search_boms
 from ..services import (
     BOM_CREATION_TASK_STATUSES,
     confirm_bom_product,
@@ -87,6 +88,7 @@ from .serializers import (
     BomPipeMaterialMatchQuerySerializer,
     BomPipeMaterialMatchResponseSerializer,
     BomPipeMaterialMatchResultSerializer,
+    TaskPipeAllowanceInputSerializer,
     TaskPipePreviewResponseSerializer,
     BomListSerializer,
     BomProductCategoryQuerySerializer,
@@ -138,6 +140,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         "list": "boms.view_bom",
         "retrieve": "boms.view_bom",
         "task_pipe_preview": "boms.view_bom",
+        "task_pipe_allowance": "boms.change_bom",
         "stats": "boms.view_bom",
         "export": "boms.view_bom",
         "options": "boms.view_bom",
@@ -215,18 +218,32 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         search_text = self.request.query_params.get("q", "").strip()
         if len(search_text) > 200:
             raise ValidationError({"q": "搜索内容不能超过 200 个字符。"})
+        queryset = search_boms(queryset, search_text)
+        task_number = self.request.query_params.get("task_number", "").strip()
+        if len(task_number) > 200:
+            raise ValidationError({"task_number": "搜索内容不能超过 200 个字符。"})
+        if task_number:
+            queryset = queryset.filter(production_task__task_number__icontains=task_number)
         # 以上条件只涉及本表和单值关联，不会产生重复行；对整行去重会让数据库多花数百毫秒规划。
-        return search_boms(queryset, search_text)
+        return queryset
+
+    def _ordered(self, queryset):
+        value = self.request.query_params.get("ordering", "").strip()
+        if not value:
+            return queryset.order_by(*self.ordering)
+        if value.lstrip("-") != "task_number" or value.startswith("--"):
+            raise ValidationError({"ordering": "BOM 列表只支持按生产任务单号排序。"})
+        return order_by_task_number(queryset, descending=value.startswith("-"))
 
     def get_queryset(self):
-        if self.action == "pending_catalog":
+        if self.action in {"pending_catalog", "task_pipe_allowance"}:
             return accessible_boms(self.request, permission="boms.change_bom")
         if self.action == "task_pipe_preview":
             return accessible_boms(self.request, permission="boms.view_bom").select_related("production_task").only(
                 "production_task__task_number")
         queryset = self._filtered_queryset()
         return boms_with_context(
-            queryset.order_by(*self.ordering),
+            self._ordered(queryset) if self.action == "list" else queryset.order_by(*self.ordering),
             include_lines=self.action == "retrieve",
             read_optimized=self.action in {"list", "retrieve"},
         )
@@ -460,6 +477,17 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
     @action(detail=True, methods=["get"], url_path="task-pipe-preview")
     def task_pipe_preview(self, request, pk=None):
         return Response({"data": task_pipe_preview(self.get_object().production_task)})
+
+    @extend_schema(request=TaskPipeAllowanceInputSerializer, responses=TaskPipePreviewResponseSerializer,
+                   description="按原管填写整单余量，只加在最后一款，其余款清零。已确认的 BOM 只检查管材，通过后保持已确认。")
+    @action(detail=True, methods=["post"], url_path="task-pipe-allowance")
+    def task_pipe_allowance(self, request, pk=None):
+        bom = self.get_object()
+        serializer = TaskPipeAllowanceInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        task = save_task_pipe_allowances(task_id=bom.production_task_id, actor_employee=getattr(request, "employee", None),
+                                         request=request, **serializer.validated_data)
+        return Response({"data": task_pipe_preview(task)})
 
     @extend_schema(request=BomProductConfirmationSerializer, responses=BomDetailSerializer)
     @action(detail=True, methods=["post"], url_path="confirm-product")

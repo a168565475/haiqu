@@ -636,6 +636,7 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
         cells = {}
         attendance_days = 0
         total_hours = 0.0
+        overtime_hours = 0.0
         late_count = 0
         early_count = 0
         late_minutes = 0
@@ -753,6 +754,14 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
                     if m_in is not None and m_out is not None and m_out > m_in:
                         day_hours = round((m_out - m_in) / 60.0, 2)
 
+            # 提取企业微信当日加班时长（秒 -> 小时）
+            day_overtime_hours = 0.0
+            if not absent_flag and leave_kind != "FULL" and daily_payload:
+                ot_info = daily_payload.get("ot_info") or {}
+                ot_dur = ot_info.get("ot_duration") or 0
+                if ot_dur > 0:
+                    day_overtime_hours = round(ot_dur / 3600.0, 1)
+
             is_empty = not (in_time or out_time or label or punches)
             is_abnormal = False
             if ov is not None and ov.status_override in ("NORMAL", "OUTSIDE", "EXEMPT", "REST"):
@@ -777,6 +786,7 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
                         attendance_days += 1
 
                 total_hours = round(total_hours + day_hours, 2)
+                overtime_hours = round(overtime_hours + day_overtime_hours, 1)
                 # 统计补卡次数（企微审批补卡 sp_items type=2 或 ERP 手工补录了上下班时间）
                 if daily_payload:
                     for sp in daily_payload.get("sp_items") or []:
@@ -867,6 +877,7 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
                     "out_warn": out_warn,
                     "label": label,
                     "hours": day_hours,
+                    "overtime_hours": day_overtime_hours,
                     "is_abnormal": is_abnormal,
                     "is_empty": is_empty,
                     "has_override": ov is not None,
@@ -1023,6 +1034,7 @@ def build_matrix(month, *, department="", search="", only_abnormal=False, includ
             "daily_advances": daily_advances,
             "attendance_days": attendance_days,
             "total_hours": total_hours,
+            "overtime_hours": overtime_hours,
             "late_count": late_count,
             "early_count": early_count,
             "missing_count": missing_count,

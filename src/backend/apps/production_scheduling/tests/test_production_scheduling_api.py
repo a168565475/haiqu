@@ -277,6 +277,20 @@ class ProductionSchedulingApiTests(APITestCase):
         row.refresh_from_db()
         self.assertEqual(row.product_snapshot, original_snapshot)
 
+    def test_plan_task_options_follow_the_list_search_and_permission(self):
+        self.line.color_name_snapshot = "酒红色"
+        self.line.save(update_fields=["color_name_snapshot", "updated_at"])
+        self.create_schedule()
+        url = "/api/v1/production-schedule-items/task-options/"
+        for keyword in ("", self.task.task_number, "酒红"):
+            response = self.client.get(url, {"category": "METAL", "search": keyword})
+            self.assertEqual(response.status_code, 200, response.data)
+            row, = response.data["data"]
+            self.assertEqual((row["id"], row["task_number"], row["colors"]), (str(self.task.pk), self.task.task_number, ["酒红色"]))
+            self.assertEqual(row["product_names"], [self.line.product_name_snapshot])
+        self.assertEqual(self.client.get(url, {"category": "METAL", "search": "没有这一单"}).data["data"], [])
+        self.assertEqual(self.client.get(url, {"category": "OTHER"}).status_code, 400)
+
     def test_plan_product_display_keeps_unverified_suffix_and_missing_material(self):
         raw_specification = "47*55*79；颜色：未确认颜色；材质：未知"
         self.line.specification_snapshot = raw_specification

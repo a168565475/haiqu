@@ -426,9 +426,32 @@ def _place_finished_receipt(receipt, location, quantity_per_box, actor_employee,
     )
 
 
+def find_submitted_finished_outbound(*, client_request_id, actor_employee, items, image_count, **fields):
+    """同一张出货单重复提交时返回原单；内容改过或不是本人提交的，不当作同一次。"""
+    if client_request_id is None:
+        return None
+    outbound = FinishedGoodsOutbound.objects.filter(client_request_id=client_request_id).first()
+    if outbound is None:
+        return None
+    lines = {line.receipt_id: (line.outbound_quantity, line.quantity_per_box) for line in outbound.lines.all()}
+    submitted = {item["receipt_id"]: (item["outbound_quantity"], item["quantity_per_box"]) for item in items}
+    if (
+        outbound.outbound_by_employee_id != actor_employee.pk
+        or lines != submitted
+        or outbound.attachments.count() != image_count
+        or any(getattr(outbound, name) != value for name, value in fields.items())
+    ):
+        raise Conflict(
+            f"上次提交已经出库，单号 {outbound.outbound_number}，内容与现在填写的不同。"
+            "请先到成品出库记录核对，不要重复出库。"
+        )
+    return outbound
+
+
 @transaction.atomic
 def create_finished_goods_outbound(*, items, receiver_name, used_for_order_number, remark, actor_employee, request,
-                                   responsible_employee_id=None, shipment_date=None, loading_fee=0, other_fee=0, attachment_ids=None):
+                                   responsible_employee_id=None, shipment_date=None, loading_fee=0, other_fee=0, attachment_ids=None,
+                                   client_request_id=None):
     receipt_ids = [item["receipt_id"] for item in items]
     # 提交时重新限定操作人的出库范围，不能只依赖之前打开的库存列表。
     allowed = scoped_finished_receipts(
@@ -439,6 +462,15 @@ def create_finished_goods_outbound(*, items, receiver_name, used_for_order_numbe
         .filter(pk__in=allowed.order_by().values('pk'), status=FinishedGoodsReceiptStatus.CONFIRMED)
         .order_by("id")
     )
+    # 等到批次锁后再查一次：上一次提交可能刚刚完成。
+    submitted = find_submitted_finished_outbound(
+        client_request_id=client_request_id, actor_employee=actor_employee, items=items,
+        image_count=len(attachment_ids or []), receiver_name=receiver_name, used_for_order_number=used_for_order_number,
+        remark=remark, responsible_employee_id=responsible_employee_id, shipment_date=shipment_date,
+        loading_fee=loading_fee, other_fee=other_fee,
+    )
+    if submitted:
+        return submitted
     if len(locked_receipts) != len(receipt_ids):
         raise ValidationError({"items": "部分入库批次不存在。"})
     if any(
@@ -460,6 +492,7 @@ def create_finished_goods_outbound(*, items, receiver_name, used_for_order_numbe
         raise ValidationError({"responsible_employee_id": "负责人不存在或已停用。"})
     outbound = FinishedGoodsOutbound.objects.create(
         outbound_number=next_business_number("FINISHED_GOODS_OUTBOUND"),
+        client_request_id=client_request_id,
         receiver_name=receiver_name,
         used_for_order_number=used_for_order_number,
         remark=remark,

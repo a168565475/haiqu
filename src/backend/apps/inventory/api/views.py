@@ -103,6 +103,7 @@ from ..selectors import (
 )
 from ..services import (
     create_finished_goods_outbound,
+    find_submitted_finished_outbound,
     create_manual_material_inbound,
     create_material_inbound,
     confirm_material_quality,
@@ -469,7 +470,8 @@ class FinishedGoodsInventoryViewSet(viewsets.ViewSet):
                     OpenApiParameter("page", int), OpenApiParameter("page_size", int)],
         responses=FinishedGoodsOutboundListResponseSerializer)
     @extend_schema(methods=["POST"], operation_id="finished_goods_outbounds_create",
-        request=FinishedGoodsOutboundInputSerializer, responses={201: FinishedGoodsOutboundResponseSerializer,
+        request=FinishedGoodsOutboundInputSerializer, responses={200: FinishedGoodsOutboundResponseSerializer,
+            201: FinishedGoodsOutboundResponseSerializer,
             400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT})
     @action(detail=False, methods=["get", "post"])
     def outbounds(self, request):
@@ -511,20 +513,11 @@ class FinishedGoodsInventoryViewSet(viewsets.ViewSet):
             payload["loading_images"] = images
         serializer = FinishedGoodsOutboundInputSerializer(data=payload)
         serializer.is_valid(raise_exception=True)
-        values = serializer.validated_data
+        values = dict(serializer.validated_data)
+        values.pop("loading_images", None)
         uploaded = []
-        try:
-            for image in images:
-                uploaded.append(save_scanned_image(image, request.employee,
-                    storage_folder="inventory/finished-goods-loading", field_label="装卸图片"))
-            outbound = create_finished_goods_outbound(
-                items=values["items"], receiver_name=values["receiver_name"],
-                used_for_order_number=values["used_for_order_number"], remark=values["remark"],
-                actor_employee=request.employee, request=request,
-                responsible_employee_id=values["responsible_employee_id"], shipment_date=values["shipment_date"],
-                loading_fee=values["loading_fee"], other_fee=values["other_fee"], attachment_ids=[file.pk for file in uploaded],
-            )
-        except Exception:
+
+        def discard_uploads(reason):
             # 数据库事务回滚不会删除磁盘文件，只清理当前请求刚创建的上传副本。
             folder = (Path(settings.MEDIA_ROOT) / "inventory/finished-goods-loading").resolve()
             for file in uploaded:
@@ -534,11 +527,30 @@ class FinishedGoodsInventoryViewSet(viewsets.ViewSet):
                 path.unlink(missing_ok=True)
                 file.archived_at = timezone.now()
                 file.archived_by_employee = request.employee
-                file.archive_reason = "出库提交失败，清理本次上传副本"
+                file.archive_reason = reason
                 file.save(update_fields=["archived_at", "archived_by_employee", "archive_reason", "updated_at"])
-            raise
+
+        # 网络中断后原样重交：直接返回已生成的出库单，不再上传图片。
+        outbound = find_submitted_finished_outbound(actor_employee=request.employee, image_count=len(images), **values)
+        created = outbound is None
+        if created:
+            try:
+                for image in images:
+                    uploaded.append(save_scanned_image(image, request.employee,
+                        storage_folder="inventory/finished-goods-loading", field_label="装卸图片"))
+                outbound = create_finished_goods_outbound(
+                    actor_employee=request.employee, request=request,
+                    attachment_ids=[file.pk for file in uploaded], **values,
+                )
+            except Exception:
+                discard_uploads("出库提交失败，清理本次上传副本")
+                raise
+            if uploaded and not outbound.attachments.filter(business_file=uploaded[0]).exists():
+                created = False
+                discard_uploads("出库单已由上一次提交生成，清理重复上传副本")
         outbound = finished_goods_outbounds().get(pk=outbound.pk)
-        return Response({"data": FinishedGoodsOutboundSerializer(outbound).data}, status=status.HTTP_201_CREATED)
+        return Response({"data": FinishedGoodsOutboundSerializer(outbound).data},
+                        status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
     @extend_schema(operation_id="finished_goods_outbound_detail", responses=FinishedGoodsOutboundResponseSerializer,
         parameters=[OpenApiParameter("outbound_id", UUID, location=OpenApiParameter.PATH)])

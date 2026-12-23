@@ -1,0 +1,9 @@
+export interface RowAction<Key extends string = string> {
+  key: Key;
+  label: string;
+  danger?: boolean;
+  divided?: boolean;
+  disabled?: boolean;
+  /** 悬停说明；操作不可用时写明原因 */
+  title?: string;
+}

@@ -25,6 +25,7 @@ from apps.production_tasks.selectors import accessible_production_tasks, product
 from apps.sales_orders.presentation import specification_display
 from apps.workshop_config.models import Craft, PlanCategory, RecordStatus
 
+from ..plan_task_options import PLAN_TASK_OPTION_LIMIT, plan_task_options
 from ..models import ProductionSchedule, ScheduleStatus
 from ..selectors import (
     accessible_production_schedules, schedule_items_for_category, schedule_plan_categories, schedule_product_image, schedule_source_image_ids,
@@ -497,6 +498,7 @@ class ProductionScheduleItemViewSet(mixins.ListModelMixin, viewsets.GenericViewS
     action_permission_map = {
         "list": "production_scheduling.view_productionschedule",
         "categories": "production_scheduling.view_productionschedule",
+        "task_options": "production_scheduling.view_productionschedule",
     }
 
     @extend_schema(responses=SchedulePlanCategoriesSerializer)
@@ -504,14 +506,12 @@ class ProductionScheduleItemViewSet(mixins.ListModelMixin, viewsets.GenericViewS
     def categories(self, request):
         return Response(SchedulePlanCategoriesSerializer({"data": schedule_plan_categories(request)}).data)
 
-    @extend_schema(parameters=[PlanPageQuerySerializer])
-    def list(self, request):
+    def _plan_items(self, request):
+        """返回车间、日期字段、当前账号可见的排产产品，以及其中符合搜索和日期的部分。"""
         category = request.query_params.get("category", "").strip().upper()
         if category not in PlanCategory.values:
             raise ValidationError({"category": "category 必须为 METAL、CUTTING、SEWING 或 ASSEMBLY。"})
         queryset = schedule_items_for_category(request, category)
-        query = PlanPageQuerySerializer(data=request.query_params)
-        query.is_valid(raise_exception=True)
         customer_id = _uuid(request.query_params.get("customer_id", "").strip(), "customer_id")
         if customer_id:
             queryset = queryset.filter(schedule__production_task__customer_account_id=customer_id)
@@ -544,11 +544,30 @@ class ProductionScheduleItemViewSet(mixins.ListModelMixin, viewsets.GenericViewS
             queryset = queryset.filter(**{f"{field}__gte": date_from})
         if date_to:
             queryset = queryset.filter(**{f"{field}__lte": date_to})
+        return category, field, visible_members, queryset
+
+    @staticmethod
+    def _plan_tasks(queryset, field):
+        task_id = "schedule__production_task_id"
+        return queryset.values(task_id).annotate(first_date=Min(field)).order_by(
+            "first_date", "schedule__production_task__task_number", task_id,
+        )
+
+    @extend_schema(responses={200: dict}, description="作业计划搜索框的下拉项，搜索和日期条件与列表相同，最多 30 张任务单。")
+    @action(detail=False, methods=["get"], url_path="task-options")
+    def task_options(self, request):
+        _, field, visible_members, queryset = self._plan_items(request)
+        task_ids = [row["schedule__production_task_id"] for row in self._plan_tasks(queryset, field)[:PLAN_TASK_OPTION_LIMIT]]
+        return Response({"data": plan_task_options(visible_members, task_ids)})
+
+    @extend_schema(parameters=[PlanPageQuerySerializer])
+    def list(self, request):
+        query = PlanPageQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        category, field, visible_members, queryset = self._plan_items(request)
         if query.validated_data["page_by"] == "task":
             task_id = "schedule__production_task_id"
-            tasks = queryset.values(task_id).annotate(first_date=Min(field)).order_by(
-                "first_date", "schedule__production_task__task_number", task_id,
-            )
+            tasks = self._plan_tasks(queryset, field)
             members = {task[task_id]: [] for task in self.paginate_queryset(tasks)}
             for product in visible_members.filter(schedule__production_task_id__in=members).order_by(
                 "schedule__schedule_number", "line_number", "id",

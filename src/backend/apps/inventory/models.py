@@ -275,6 +275,7 @@ class FinishedGoodsReceipt(TimeStampedModel):
 
 class FinishedGoodsOutbound(TimeStampedModel):
     outbound_number = models.CharField(max_length=50, unique=True, validators=[uppercase_code_validator])
+    client_request_id = models.UUIDField(null=True, blank=True, unique=True, editable=False)
     receiver_name = models.CharField(max_length=150, blank=True)
     used_for_order_number = models.CharField(max_length=100, blank=True)
     remark = models.TextField(blank=True)

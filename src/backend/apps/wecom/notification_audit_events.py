@@ -1,7 +1,10 @@
 """只将明确成功的审计动作转换为通知；不发送消息，不读取任意审计记录。"""
+from django.utils import timezone
+
 from .notification_role_policy import enabled
 
 
+BOM_UPDATED = 'BOM_UPDATED'
 AUDIT_EVENTS = {
     ('PRODUCTION_TASK', 'CREATED'): 'PRODUCTION_TASK_UPDATED',
     ('PRODUCTION_TASK', 'CREATED_FROM_SALES_ORDER'): 'PRODUCTION_TASK_UPDATED',
@@ -9,7 +12,7 @@ AUDIT_EVENTS = {
     ('PRODUCTION_TASK', 'CANCELLED'): 'PRODUCTION_TASK_STATUS_CHANGED',
     ('PRODUCTION_TASK', 'COMPLETED'): 'PRODUCTION_TASK_STATUS_CHANGED',
     ('PRODUCTION_TASK', 'COMPLETED_EXCEPTION'): 'PRODUCTION_TASK_STATUS_CHANGED',
-    ('BOM', 'UPDATE'): 'BOM_UPDATED', ('BOM', 'VERIFY'): 'BOM_CONFIRMED',
+    ('BOM', 'UPDATE'): BOM_UPDATED, ('BOM', 'VERIFY'): 'BOM_CONFIRMED',
     ('PRODUCTION_SCHEDULE', 'UPDATED'): 'PRODUCTION_PLAN_UPDATED',
     ('PRODUCTION_SCHEDULE', 'VOIDED'): 'PRODUCTION_PLAN_VOIDED',
     ('TUBE_OUTSOURCING_ORDER', 'CANCELLED'): 'OUTSOURCING_ORDER_CANCELLED',
@@ -59,12 +62,34 @@ def register_audit_notification(log):
         status += f"；原因：{str(snapshot['status_reason'])[:160]}"
     extra = {'product_name': subject.product_name_snapshot} if code == 'BOM_CONFIRMED' and subject else {}
     version = str(subject.version_number) if code == 'BOM_CONFIRMED' and subject else str(log.pk)
-    return register_business_event(event_code=code, idempotency_key=key,
+    event = register_business_event(event_code=code, idempotency_key=key,
         object_type='audit.AuditLog', object_id=log.pk, object_version=version,
         actor_employee=log.actor_employee,
         context={'audit_id': str(log.pk), 'document_no': number, 'status': status,
                  'operator': log.actor_name_snapshot or log.actor_employee.display_name,
                  'occurred_at': log.occurred_at.isoformat(), **extra})
+    if code == BOM_UPDATED:
+        merge_waiting_bom_updates(event, log.object_id)
+    return event
+
+
+def merge_waiting_bom_updates(event, bom_id):
+    """连续保存同一份 BOM 只通知最后一次：取消同一收件人还没发出的旧通知。
+
+    按收件人合并，不按事件合并：自己的保存不通知自己，不能把同事刚改的那条一起顶掉。
+    """
+    from apps.audit.models import AuditLog
+    from .models import NotificationDelivery
+    waiting = dict(NotificationDelivery.objects.filter(
+        channel='WECOM', status='PENDING', recipient__event__event_code=BOM_UPDATED,
+        recipient__employee_id__in=event.recipients.values('employee_id'),
+    ).exclude(recipient__event=event).values_list('pk', 'recipient__event__object_id'))
+    same_bom = {str(pk) for pk in AuditLog.objects.filter(
+        pk__in=set(waiting.values()), object_id=bom_id).values_list('pk', flat=True)}
+    now = timezone.now()
+    NotificationDelivery.objects.filter(
+        pk__in=[pk for pk, log_id in waiting.items() if log_id in same_bom], status='PENDING',
+    ).update(status='SKIPPED', error_code='EVENT_STALE', finished_at=now, updated_at=now)
 
 
 def quantity_summary(log, subject):

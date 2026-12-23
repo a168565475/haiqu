@@ -2,12 +2,14 @@ from datetime import timedelta
 from uuid import uuid4
 
 from django.test import override_settings
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.utils import timezone
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
 from apps.audit.models import AuditLog
 from apps.boms.models import Bom, BomCreationMethod, BomStatus
+from apps.organizations.models import Employee
 
 from ..models import ProductionTask, ProductionTaskStatus
 from . import test_production_task_api as fixtures
@@ -79,7 +81,13 @@ class ProductionTaskDeliveryDateTests(APITestCase):
         self.assertEqual(audit.after_data["delivery_batches"][0]["delivery_date"], new_date)
         submitted = self.client.post(url + "submit/", {}, format="json", HTTP_IF_MATCH=response["ETag"])
         self.assertEqual(submitted.status_code, 200, submitted.data)
-        confirmed = self.client.post(url + "pmc-decision/", {
+        # 提交人不能确认自己的任务，由另一名审批人确认。
+        approver_user = get_user_model().objects.create_user(username="delivery_date_pmc")
+        Employee.objects.create(user=approver_user, employee_code="DELIVERY_DATE_PMC", display_name="独立审批员")
+        approver_user.user_permissions.set(Permission.objects.filter(content_type__app_label="production_tasks"))
+        approver = APIClient()
+        approver.force_authenticate(approver_user)
+        confirmed = approver.post(url + "pmc-decision/", {
             "follower_ids": [str(self.follower.pk)], "tax_rate": 3,
             "decision": "CONFIRM", "planned_start_date": timezone.localdate().isoformat(),
             "planned_end_date": (timezone.localdate() + timedelta(days=14)).isoformat(),

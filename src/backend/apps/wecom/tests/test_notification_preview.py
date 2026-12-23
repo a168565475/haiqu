@@ -6,7 +6,7 @@ from unittest.mock import patch
 import time
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.core import signing
 from django.db import close_old_connections, connection, connections
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
@@ -17,7 +17,7 @@ from rest_framework.test import APIClient, APIRequestFactory
 
 from apps.core.api.concurrency import PreconditionFailed
 from apps.core.api.exceptions import Conflict
-from apps.organizations.models import Employee
+from apps.organizations.models import Employee, RoleProfile
 from apps.wecom.client import WeComError, WeComSendUncertain
 from apps.wecom.credentials import encrypt_secret
 from apps.wecom.models import NotificationPreviewAttempt, NotificationRule, NotificationEvent, WeComConfig, WeComBinding, WeComMessageAttempt
@@ -223,7 +223,15 @@ class NotificationPreviewTests(PreviewFixture, TestCase):
         with patch("apps.wecom.client.WeComClient.send_text_notice") as send:
             for event in all_events():
                 with self.subTest(event=event["event_code"]):
-                    roles = [] if event["event_code"] == "OUTREACH_CUSTOMER_REPLIED" else [self.role.role_code]
+                    if event["event_code"] == "OUTREACH_CUSTOMER_REPLIED":
+                        roles = []
+                    elif event["supported_scopes"] == ["ROLE_POLICY"]:
+                        # 岗位方案事件只接受方案内的岗位。
+                        roles = event["default_role_codes"][:1]
+                        RoleProfile.objects.get_or_create(role_code=roles[0], defaults={
+                            "display_name": roles[0], "auth_group": Group.objects.get_or_create(name=roles[0])[0]})
+                    else:
+                        roles = [self.role.role_code]
                     draft = {**rule_data(event["event_code"], roles),
                         "enabled": False, "body_template": event["legacy_default_body"],
                         "variables": {item["name"]: item["example"] for item in event["variable_definitions"]}}
@@ -232,10 +240,14 @@ class NotificationPreviewTests(PreviewFixture, TestCase):
                     self.assertEqual(response.status_code, 200, response.data)
                     preview = response.data["data"]
                     self.assertEqual(preview["message_type"], "template_card")
-                    self.assertFalse(preview["send_blocked_reason"])
+                    # 采购跟踪提醒的企微外发另有开关，默认只发站内。
+                    tracking = event["event_code"] in {"PURCHASE_TRACKING_RISK", "PURCHASE_TRACKING_DIGEST"}
+                    self.assertEqual(preview["send_blocked_reason"],
+                        "采购企微外发尚未启用，当前仅生成站内提醒。" if tracking else "")
                     self.assertEqual(preview["template_card"]["sub_title_text"], preview["body"])
                     self.assertEqual(preview["template_card"]["jump_list"][0]["title"], "查看详情")
-                    self.assertTrue(all("：" in line for line in preview["body"].splitlines()))
+                    if not tracking:  # 采购跟踪正文是整句摘要，不是“字段：值”
+                        self.assertTrue(all("：" in line for line in preview["body"].splitlines()))
             send.assert_not_called()
         self.assertFalse(NotificationRule.objects.exists())
         self.assertFalse(NotificationPreviewAttempt.objects.exists())

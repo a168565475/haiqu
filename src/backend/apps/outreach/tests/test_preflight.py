@@ -2,6 +2,7 @@
 import struct
 from io import StringIO
 
+from cryptography.fernet import Fernet
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
@@ -30,7 +31,8 @@ class ParseTxtTests(TestCase):
 
 
 @override_settings(OUTREACH_ENVIRONMENT="development", OUTREACH_KB_PROVIDER="fake",
-                   OUTREACH_PUBLIC_BASE_URL="http://localhost:8090")
+                   OUTREACH_PUBLIC_BASE_URL="http://localhost:8090",
+                   OUTREACH_MAILBOX_FERNET_KEYS=[Fernet.generate_key().decode()])
 class PreflightCommandTests(TestCase):
     def run_command(self):
         out = StringIO()

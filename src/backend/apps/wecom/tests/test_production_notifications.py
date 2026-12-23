@@ -1,6 +1,7 @@
 """单元06：隔离PostgreSQL中的真实业务服务/API，不发送企微、不模拟对象授权。"""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from decimal import Decimal
 from threading import Barrier
 from tempfile import TemporaryDirectory
 
@@ -14,7 +15,7 @@ from apps.access_control.models import RoleActionGrant, RoleGrantResource
 from apps.audit.models import AuditLog
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.exceptions import Conflict
-from apps.inventory.models import MaterialInbound, MaterialStockMovement
+from apps.inventory.models import MaterialInbound, MaterialStockBalance
 from apps.organizations.models import EmployeeRoleAssignment, RoleProfile
 from apps.production_tasks.services import submit_production_task, transition_production_task
 from apps.wecom.models import NotificationDelivery, NotificationEvent, NotificationRule
@@ -39,7 +40,8 @@ def receiver(actor, code, permission, *, workshop=None):
     return member, role
 
 
-@override_settings(**SETTINGS)
+# 默认是整单 BOM 确认后直接排产；PMC 确认接口仅在开关打开时可用。
+@override_settings(**SETTINGS, PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
 class ProductionConfirmationNotificationTests(APITestCase):
     def setUp(self):
         self.f = schedule_fixture()
@@ -130,6 +132,10 @@ class ProductionConfirmationNotificationTests(APITestCase):
         self.assertFalse(event.recipients.exists())
 
 
+def stock_total():
+    return sum(MaterialStockBalance.objects.values_list("quantity", flat=True), Decimal("0"))
+
+
 @override_settings(**SETTINGS)
 class ProcurementInventoryNotificationTests(APITestCase):
     def setUp(self):
@@ -158,9 +164,11 @@ class ProcurementInventoryNotificationTests(APITestCase):
         receipt = self.f.receive("4.0000")
         received = NotificationEvent.objects.get(event_code="MATERIAL_RECEIPT_RECORDED")
         self.assertEqual(received.status, "CREATED")
-        self.assertFalse(MaterialStockMovement.objects.exists())
+        # 收货先入账，质检退货再冲减。
+        self.assertEqual(stock_total(), Decimal("4"))
         self.assertEqual(self.f.complete_order().status_code, 409)
         self.assertEqual(self.f.confirm_quality(receipt, return_quantity="1.0000").status_code, 200)
+        self.assertEqual(stock_total(), Decimal("3"))
         inspected = NotificationEvent.objects.get(event_code="MATERIAL_INSPECTION_CONFIRMED")
         self.assertEqual(inspected.recipients.get().employee_id, self.warehouse_member.pk)
         self.assertEqual(inspected.target["params"], {"id": str(self.f.order.pk)})
@@ -200,7 +208,10 @@ class ProcurementInventoryNotificationTests(APITestCase):
         self.assertNotEqual(old.recipients.get().employee_id, new_member.pk)
 
     def test_failed_receipt_and_outer_rollback_do_not_notify(self):
-        response = self.f.client.post("/api/v1/material-inventory/receipts/", self.f.payload(quantity="99"), format="json")
+        # 超出待收量且没有行备注时拒绝收货。
+        payload = self.f.payload(quantity="99")
+        payload["items"][0]["remark"] = ""
+        response = self.f.client.post("/api/v1/material-inventory/receipts/", payload, format="json")
         self.assertEqual(response.status_code, 400, response.data)
         self.assertFalse(NotificationEvent.objects.exists())
         with self.assertRaisesRegex(RuntimeError, "rollback"), transaction.atomic():
@@ -253,8 +264,8 @@ class SchedulingNotificationTests(APITestCase):
         self.assertEqual(set(NotificationEvent.objects.values_list("object_version", flat=True)), {"1"})
         self.assertEqual(NotificationDelivery.objects.count(), 6)  # 三计划，仅金工/兼岗员工各一次。
 
-    def test_ready_all_latest_boms_and_completed_purchase_gates_remain(self):
-        self.f.test_create_requires_all_boms_to_be_verified()
+    def test_unverified_bom_blocks_schedule_without_notification(self):
+        self.f.test_create_requires_selected_product_bom_to_be_verified()
         self.assertFalse(NotificationEvent.objects.exists())
 
     def test_uncompleted_purchase_does_not_block_schedule_notification(self):
@@ -264,7 +275,7 @@ class SchedulingNotificationTests(APITestCase):
 
 @override_settings(**SETTINGS)
 class PipeInspectionNotificationTests(APITestCase):
-    def test_real_pipe_roots_not_meters_and_all_rejected_no_available_stock(self):
+    def test_real_pipe_roots_not_meters_and_all_rejected_leaves_no_stock(self):
         from apps.procurement.tests.test_pipe_purchase_flow import PipePurchaseFlowTests
         f = PipePurchaseFlowTests()
         f.setUp()
@@ -272,11 +283,12 @@ class PipeInspectionNotificationTests(APITestCase):
         create_rule("MATERIAL_INSPECTION_CONFIRMED", f.employee, [role.role_code])
         received = f.receive(2)
         self.assertEqual(received.status_code, 201, received.data)
+        self.assertEqual(stock_total(), 2)
         result = f.quality(received, returned=2)
         self.assertEqual(result.status_code, 200, result.data)
         event = NotificationEvent.objects.get(event_code="MATERIAL_INSPECTION_CONFIRMED")
         self.assertIn("合格：0根；退货：2根", event.rendered_body)
-        self.assertFalse(MaterialStockMovement.objects.exists())
+        self.assertEqual(stock_total(), 0)
 
 
 @override_settings(**SETTINGS)
@@ -307,7 +319,7 @@ class PurchaseCoverageAndPublicationTests(APITestCase):
         self.assertFalse(NotificationEvent.objects.exists())
 
 
-@override_settings(**SETTINGS)
+@override_settings(**SETTINGS, PRODUCTION_TASK_PMC_APPROVAL_ENABLED=True)
 class ConfirmationNotificationConcurrencyTests(TransactionTestCase):
     def test_two_concurrent_confirmation_calls_create_one_event(self):
         f = schedule_fixture()

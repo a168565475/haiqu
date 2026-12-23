@@ -9,7 +9,9 @@ from django.conf import settings
 from django.db import close_old_connections
 from django.utils import timezone
 
+from apps.boms.notification_events import MERGE_WINDOW, TASK_BOM_EVENTS
 from apps.wecom.models import NotificationDelivery, WeComConfig
+from apps.wecom.notification_audit_events import BOM_UPDATED
 from apps.wecom.notification_services import process_delivery, recover_abandoned_deliveries
 from apps.wecom.selectors import configuration_complete
 
@@ -97,6 +99,9 @@ class Command(BaseCommand):
                     and getattr(settings, 'PURCHASE_TRACKING_WECOM_ENABLED', False)) else set()
             # 停用的采购队列暂缓处理，不占满前limit条而阻塞其他业务通知。
             candidates = candidates.exclude(recipient__event__event_code__in=tracking_codes - enabled_codes)
+            # BOM 确认和资料变更先等一段时间，短时间内反复操作只发最后一次。
+            candidates = candidates.exclude(recipient__event__event_code__in=(*TASK_BOM_EVENTS, BOM_UPDATED),
+                                            recipient__event__created_at__gt=timezone.now() - MERGE_WINDOW)
         if delivery_ids:
             candidates = candidates.filter(pk__in=delivery_ids)
             eligible_ids = set(candidates.values_list("pk", flat=True))

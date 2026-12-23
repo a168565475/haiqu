@@ -1,3 +1,4 @@
+from django.db import OperationalError
 from rest_framework import status
 from rest_framework.exceptions import (
     APIException,
@@ -11,6 +12,8 @@ from rest_framework.exceptions import (
 )
 from rest_framework.views import exception_handler
 
+from ..request_log import remember_error
+
 
 class Conflict(APIException):
     status_code = status.HTTP_409_CONFLICT
@@ -20,6 +23,18 @@ class Conflict(APIException):
 
 class DatabaseMigrationRequired(Conflict):
     api_error_code = "DATABASE_MIGRATION_REQUIRED"
+
+
+class DatabaseBusy(APIException):
+    """数据库操作超过网页进程的时间上限，已由数据库放弃。"""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_code = "database_busy"
+    api_error_code = "DATABASE_BUSY"
+    messages = {
+        "55P03": "数据正被其他操作占用，请稍后重试。",
+        "57014": "处理时间过长，已自动停止，请缩小范围或稍后重试。",
+    }
 
 
 class BuyerAddressRequired(ValidationError):
@@ -82,8 +97,12 @@ def _error_code(exc, response):
 
 
 def api_exception_handler(exc, context):
-    response = exception_handler(exc, context)
     request = context.get("request")
+    busy = DatabaseBusy.messages.get(getattr(exc.__cause__, "sqlstate", None)) if isinstance(exc, OperationalError) else None
+    if busy:
+        remember_error(request, exc)
+        exc = DatabaseBusy(busy)
+    response = exception_handler(exc, context)
 
     if request is None or not request.path.startswith(("/api/v1/", "/api/assistant/v1/", "/mcp/factory")):
         return response

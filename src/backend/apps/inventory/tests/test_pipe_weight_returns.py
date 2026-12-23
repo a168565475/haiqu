@@ -42,14 +42,14 @@ class PipeWeightReturnTests(SimpleTestCase):
         balance = SimpleNamespace(quantity=Decimal("2"), raw_bar_length_m=Decimal("6"), meter_quantity=Decimal("12"),
             bar_weight_kg=Decimal("2.5"), weight_quantity=Decimal("4.1"), save=Mock())
         with self.assertRaises(ValidationError):
-            _record(balance=balance, quantity=Decimal("1"), direction="IN", source={})
+            _record(balance=balance, quantity=Decimal("1"), direction="IN", source={"snapshot": {}})
         balance.save.assert_not_called()
 
     def test_legacy_unknown_credit_remains_supported(self):
         balance = SimpleNamespace(quantity=Decimal("2"), raw_bar_length_m=Decimal("6"), meter_quantity=Decimal("12"),
             bar_weight_kg=None, weight_quantity=None, save=Mock(), stock_kind="RAW_PIPE", version=1)
         with patch("apps.inventory.public_stock_services.PublicStockMovement.objects.create"):
-            _record(balance=balance, quantity=Decimal("1"), direction="IN", source={})
+            _record(balance=balance, quantity=Decimal("1"), direction="IN", source={"snapshot": {}})
         self.assertEqual(balance.quantity, Decimal("3"))
         self.assertIsNone(balance.weight_quantity)
 
@@ -68,7 +68,7 @@ class PipeWeightReturnTests(SimpleTestCase):
     def test_empty_legacy_balance_can_start_new_actual_weight_without_standard_weight(self):
         balance = self.locked(roots="0", weight=None, requested_weight=Decimal("4.1"))
         with patch("apps.inventory.public_stock_services.PublicStockMovement.objects.create") as create:
-            _record(balance=balance, quantity=Decimal("2"), direction="IN", source={}, weight_quantity=Decimal("4.1"))
+            _record(balance=balance, quantity=Decimal("2"), direction="IN", source={"snapshot": {}}, weight_quantity=Decimal("4.1"))
         self.assertEqual(balance.weight_quantity, Decimal("4.1"))
         self.assertIsNone(balance.bar_weight_kg)
         self.assertEqual(create.call_args.kwargs["before_weight_quantity"], 0)
@@ -84,7 +84,7 @@ class PipeWeightReturnTests(SimpleTestCase):
                 balance = self.locked(roots="2", weight=Decimal("4.1"), requested_weight=Decimal("3.2"),
                     existing_bar_weight=previous, incoming_bar_weight=incoming)
                 with patch("apps.inventory.public_stock_services.PublicStockMovement.objects.create"):
-                    _record(balance=balance, quantity=Decimal("2"), direction="IN", source={}, weight_quantity=Decimal("3.2"))
+                    _record(balance=balance, quantity=Decimal("2"), direction="IN", source={"snapshot": {}}, weight_quantity=Decimal("3.2"))
                 self.assertEqual((balance.quantity, balance.weight_quantity), (4, Decimal("7.3")))
                 self.assertIsNone(balance.bar_weight_kg)
 

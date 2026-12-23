@@ -224,7 +224,8 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             raise ValidationError({"task_number": "搜索内容不能超过 200 个字符。"})
         if task_number:
             queryset = queryset.filter(production_task__task_number__icontains=task_number)
-        return queryset.distinct()
+        # 以上条件只涉及本表和单值关联，不会产生重复行；对整行去重会让数据库多花数百毫秒规划。
+        return queryset
 
     def _ordered(self, queryset):
         value = self.request.query_params.get("ordering", "").strip()

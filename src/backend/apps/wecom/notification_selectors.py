@@ -1,3 +1,5 @@
+from django.db.models import Exists, OuterRef
+
 from apps.core.api.concurrency import etag_for_instance
 from apps.access_control.models import RoleActionGrant
 from apps.organizations.models import RoleProfile
@@ -95,8 +97,15 @@ def all_rule_payloads():
 
 
 def inbox_queryset(employee_id, *, unread_only=False):
-    rows = _unread_queryset(employee_id) if unread_only else NotificationRecipient.objects.filter(employee_id=employee_id)
+    rows = _unread_queryset(employee_id) if unread_only else _listed_recipients(employee_id)
     return rows.select_related("event").prefetch_related("deliveries").order_by("-created_at", "-id")
+
+
+def _listed_recipients(employee_id):
+    """尚未发出就被后一次取代的通知不再列出，也不计未读；发出过的仍保留为历史。"""
+    merged = NotificationDelivery.objects.filter(recipient_id=OuterRef("pk"), channel="WECOM",
+                                                 status="SKIPPED", error_code="EVENT_STALE")
+    return NotificationRecipient.objects.filter(~Exists(merged), employee_id=employee_id)
 
 
 def delivery_statuses(recipient):
@@ -202,8 +211,10 @@ def recipient_payload(recipient, user, *, permission_snapshots=None):
 
 
 def _unread_queryset(employee_id):
+    from apps.boms.notification_events import TASK_BOM_EVENTS
     tracking_codes = {'PURCHASE_TRACKING_RISK', 'PURCHASE_TRACKING_DIGEST', FACTORY_WORK, FACTORY_INSPECTION}
-    unread = NotificationRecipient.objects.filter(employee_id=employee_id, read_at__isnull=True)
+    unread = _listed_recipients(employee_id).filter(read_at__isnull=True).exclude(
+        event__event_code__in=TASK_BOM_EVENTS, event__status="STALE")  # 已过期的BOM确认没有内容可看，不计未读
     tracking = unread.filter(event__event_code__in=tracking_codes).select_related('event', 'employee__user')
     qualification_cache = {}
     hidden_ids = [r.pk for r in tracking

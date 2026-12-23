@@ -4,7 +4,7 @@ from uuid import uuid4
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
-from apps.boms.models import Bom
+from apps.boms.models import Bom, BomLine
 from apps.product_catalog.models import ProductCatalog, ProductCatalogColor
 from apps.production_tasks.models import ProductionTaskProduct
 from . import test_catalog_business_flow as flow_fixtures
@@ -33,7 +33,7 @@ class CatalogBomCopyIsolationTests(APITestCase):
         line.save()
         return line
 
-    def test_different_catalogs_cannot_copy_when_both_legacy_product_ids_are_null(self):
+    def test_copy_to_a_different_catalog_takes_the_target_product_identity(self):
         _, source_line = self.create_catalog_task()
         source = self.create_bom_with_material(source_line)
         other = ProductCatalog.objects.create(name=self.catalog.name, product_code='COPY-OTHER',
@@ -45,8 +45,22 @@ class CatalogBomCopyIsolationTests(APITestCase):
             'production_task_product_id': str(target.pk), 'creation_method': 'COPY',
             'source_bom_id': str(source.pk),
         }, format='json')
-        self.assertEqual(response.status_code, 400, response.data)
-        self.assertEqual(Bom.objects.count(), before_count)
+        # 历史 BOM 可跨产品复制：只带入用料，成品身份取目标产品，来源 BOM 不变。
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(Bom.objects.count(), before_count + 1)
+        copied = Bom.objects.get(pk=response.data['data']['id'])
+        self.assertEqual(copied.copied_from_id, source.pk)
+        self.assertEqual(copied.product_line_id, target.pk)
+        self.assertIsNone(copied.product_id)
+        self.assertEqual(copied.product_catalog_id, other.pk)
+        self.assertEqual(copied.product_selection_snapshot, target.product_selection_snapshot)
+        self.assertFalse(copied.product_information_confirmed_at)
+        source_material = BomLine.objects.get(section__bom=source)
+        copied_material = BomLine.objects.get(section__bom=copied)
+        self.assertEqual(copied_material.part_name, source_material.part_name)
+        self.assertNotEqual(copied_material.component_identity, source_material.component_identity)
+        source.refresh_from_db()
+        self.assertEqual(source.product_catalog_id, self.catalog.pk)
 
     def test_same_catalog_different_selected_color_keeps_existing_copy_rule(self):
         _, source_line = self.create_catalog_task()

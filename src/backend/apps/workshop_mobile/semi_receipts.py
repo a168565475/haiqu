@@ -13,7 +13,6 @@ def semi_receipt_products(request, category):
     sources = []
     for action in ('preview', 'create'):
         scoped = copy(request)
-        scoped.__dict__.pop('_sales_access_snapshot', None)
         view = InternalReceiptViewSet()
         view.action = action
         view.request = scoped

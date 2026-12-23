@@ -45,23 +45,28 @@ class ReferenceDataFoundationTests(APITestCase):
         )
 
     def test_compatibility_migration_preserves_dictionary_shape(self):
-        self.assertEqual(DictionaryType.objects.count(), 11)
-        self.assertEqual(ReferenceDictionary.objects.count(), 68)
+        self.assertEqual(DictionaryType.objects.count(), 13)
+        self.assertEqual(ReferenceDictionary.objects.count(), 92)
         self.assertFalse(ReferenceDictionary.objects.filter(dictionary_type__isnull=True).exists())
         self.assertEqual(Country.objects.count(), 249)
-        initial_release = ConfigRelease.objects.get(version=2)
-        self.assertEqual(initial_release.status, "PUBLISHED")
-        self.assertEqual(len(initial_release.snapshot["dictionary_options"]), 11)
+        latest_release = ConfigRelease.objects.order_by("-version").first()
+        self.assertEqual(latest_release.status, "PUBLISHED")
+        self.assertEqual(len(latest_release.snapshot["dictionary_options"]), 13)
+        # 联系人语言、时区晚于首版写入，也必须在已发布配置里。
         self.assertEqual(
-            sum(len(items) for items in initial_release.snapshot["dictionary_options"].values()),
-            68,
+            {code: len(latest_release.snapshot["dictionary_options"][code]) for code in ("CONTACT_LANGUAGE", "CONTACT_TIMEZONE")},
+            {"CONTACT_LANGUAGE": 5, "CONTACT_TIMEZONE": 5},
+        )
+        self.assertEqual(
+            sum(len(items) for items in latest_release.snapshot["dictionary_options"].values()),
+            92,
         )
         summary = self.client.get("/api/v1/reference-data/summary/")
         self.assertEqual(summary.status_code, 200, summary.data)
-        self.assertEqual(summary.data["data"]["active_dictionary_items"], 68)
+        self.assertEqual(summary.data["data"]["active_dictionary_items"], 92)
         self.assertEqual(summary.data["data"]["active_system_parameters"], 6)
         self.assertEqual(summary.data["data"]["pending_changes"], 0)
-        self.assertEqual(summary.data["data"]["config_version"], 2)
+        self.assertEqual(summary.data["data"]["config_version"], latest_release.version)
 
     def test_standard_reference_snapshots_are_complete_and_versioned(self):
         self.assertEqual(Country.objects.count(), 249)
@@ -101,17 +106,30 @@ class ReferenceDataFoundationTests(APITestCase):
         self.assertEqual(filtered.data["meta"]["total"], 249)
 
     def test_existing_number_rules_are_registered_without_configuring_order(self):
-        self.assertEqual(NumberRule.objects.count(), 6)
+        expected = {
+            "BOM", "COMPLAINT", "CUSTOMER", "FINANCE_ACCOUNT", "FINANCE_RECEIPT", "FINISHED_GOODS_OUTBOUND",
+            "FINISHED_GOODS_RECEIPT", "INQUIRY", "INTERNAL_SEMI_RECEIPT", "MATERIAL_INBOUND", "MATERIAL_ISSUE",
+            "MATERIAL_RETURN", "OPENING_PAYABLE", "ORDER", "OUTSOURCE_PAYABLE", "OUTSOURCING_DISPATCH",
+            "OUTSOURCING_ORDER", "OUTSOURCING_RETURN", "PAYABLE_ADJUSTMENT", "PRODUCTION_ORDER",
+            "PRODUCTION_SCHEDULE", "PRODUCTION_TASK", "PURCHASE_ORDER", "PURCHASE_PAYABLE", "PURCHASE_REQUEST",
+            "PURCHASE_RETURN", "QUOTATION", "RECEIVABLE_STATEMENT", "SALES_CONTRACT", "SALES_ORDER", "SAMPLE",
+            "SUPPLIER", "SUPPLIER_INVOICE", "SUPPLIER_OFFSET", "SUPPLIER_PAYMENT", "SUPPLIER_PAYMENT_APPLICATION",
+            "TUBE_OUTSOURCING_RECEIPT", "WAGE_SCHEME", "WORK_REPORT",
+        }
+        self.assertSetEqual(set(NumberRule.objects.values_list("number_type", flat=True)), expected)
         quotation_rule = NumberRule.objects.get(number_type="QUOTATION")
         self.assertEqual(quotation_rule.format_pattern, "{prefix}-{date}-{sequence}")
         self.assertEqual(quotation_rule.sequence_name, "haiqu_quotation_number_seq")
         self.assertEqual(quotation_rule.date_granularity, "MONTH")
         self.assertEqual(quotation_rule.reset_policy, "NEVER")
-        self.assertFalse(NumberRule.objects.get(number_type="ORDER").is_configured)
+        # 只有旧的订单编号规则仍未配置。
+        self.assertEqual(
+            list(NumberRule.objects.filter(is_configured=False).values_list("number_type", flat=True)), ["ORDER"]
+        )
 
         response = self.client.get("/api/v1/reference-data/number-rules/?page_size=100")
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["meta"]["total"], 6)
+        self.assertEqual(response.data["meta"]["total"], len(expected))
         self.assertEqual(self.client.post("/api/v1/reference-data/number-rules/", {}, format="json").status_code, 405)
 
     def test_published_options_do_not_expose_draft_until_release(self):

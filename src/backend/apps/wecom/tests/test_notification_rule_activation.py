@@ -15,6 +15,11 @@ from apps.organizations.models import Employee, RoleProfile
 from apps.wecom.management.commands.configure_production_notification_rules import DISABLED_REASONS, notification_plan
 from apps.wecom.models import NotificationRule, NotificationEvent, NotificationRecipient, NotificationDelivery
 from apps.wecom.notification_catalog import all_events
+from apps.wecom.notification_plan_catalog import PLAN_EVENTS
+
+
+# 按岗位方案新增的事件和采购跟踪提醒默认不启用，须由管理员逐条打开。
+OFF_BY_DEFAULT = set(DISABLED_REASONS) | set(PLAN_EVENTS) | {'PURCHASE_TRACKING_RISK', 'PURCHASE_TRACKING_DIGEST'}
 
 
 class NotificationRuleActivationTests(TestCase):
@@ -37,7 +42,7 @@ class NotificationRuleActivationTests(TestCase):
         # notification_plan与命令只读分支相同；TestCase事务已查询，不能再次SET TRANSACTION。
         plan = notification_plan()
         self.assertEqual(len(plan['rules']), len(all_events()))
-        self.assertEqual({row['event_code'] for row in plan['rules'] if not row['after']['enabled']}, set(DISABLED_REASONS))
+        self.assertEqual({row['event_code'] for row in plan['rules'] if not row['after']['enabled']}, OFF_BY_DEFAULT)
         self.assertFalse(plan['will_send'])
         self.assertFalse(NotificationRule.objects.exists())
 
@@ -78,7 +83,7 @@ class NotificationRuleActivationTests(TestCase):
     def test_apply_audits_all_rules_without_messages_and_repeat_preserves_versions(self):
         result = self.apply()
         self.assertEqual(result['created_count'], len(all_events()))
-        self.assertEqual(NotificationRule.objects.filter(enabled=True).count(), len(all_events()) - len(DISABLED_REASONS))
+        self.assertEqual(NotificationRule.objects.filter(enabled=True).count(), len(all_events()) - len(OFF_BY_DEFAULT))
         self.assertEqual(AuditLog.objects.filter(object_type='WECOM_NOTIFICATION', action='RULE_UPDATE').count(), len(all_events()))
         for model in [NotificationEvent, NotificationRecipient, NotificationDelivery]:
             self.assertFalse(model.objects.exists())

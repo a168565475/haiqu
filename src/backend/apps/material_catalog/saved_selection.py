@@ -8,6 +8,12 @@ from .definitions import CATEGORY_TEMPLATES, SPRAY_FIELDS
 
 
 def validate_saved_material(snapshot, *, material_catalog_id=None):
+    """核对后返回独立副本，调用方可放心改写或另存。"""
+    return deepcopy(checked_saved_material(snapshot, material_catalog_id=material_catalog_id))
+
+
+def checked_saved_material(snapshot, *, material_catalog_id=None):
+    """同样的核对，但直接返回原快照；只供大批量只读场景使用，不得改写结果。"""
     def invalid(message):
         raise ValidationError({"material_selection_snapshot": message})
 
@@ -82,4 +88,4 @@ def validate_saved_material(snapshot, *, material_catalog_id=None):
             invalid("已完成工艺类型或代码无效。")
         if snapshot["processing_stage"] != craft["code"] or not isinstance(snapshot["semi_kind"], str) or snapshot["semi_kind"] not in {"PIPE", "CUTTING", "HARDWARE"}:
             invalid("加工阶段与半成品种类不完整。")
-    return deepcopy(snapshot)
+    return snapshot

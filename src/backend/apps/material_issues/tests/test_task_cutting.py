@@ -67,7 +67,7 @@ class TaskMaterialFixture(APITestCase):
         if code:
             snapshot.update(color_card="测试色卡", color_code=code, color_name=color, product_color_id=None)
         line.material_catalog, line.material_selection_snapshot = self.catalog, snapshot
-        line.raw_values = {"workbook_quantity": quantity}
+        line.raw_values = {"workbook_quantity": {"total_purchase_quantity": quantity}}
         line.total_purchase_quantity = quantity
         line.save()
         if stock:

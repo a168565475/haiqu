@@ -386,24 +386,25 @@ class ImportedEmployeeSaveTests(EmployeeSaveFixture, TestCase):
             row.save()
         self.assert_no_identity_writes()
 
-    def test_account_manager_can_save_but_cannot_fill_departments_without_organization_grant(self):
+    def test_account_manager_can_preview_but_only_superadministrator_can_save(self):
         worker = get_user_model().objects.create_user("local-account-manager")
         employee = Employee.objects.create(user=worker, employee_code="LOCAL_ACCOUNT_MANAGER", display_name="账号管理员")
         role = RoleProfile.objects.create(auth_group=Group.objects.create(name="本地账号维护"), role_code="LOCAL_ACCOUNT_SAVE", display_name="账号维护")
         permission = Permission.objects.get(content_type__app_label="access_control", codename="manage_accounts")
         RoleActionGrant.objects.create(role=role, permission=permission, scope="MODULE")
-        assignment = EmployeeRoleAssignment.objects.create(employee=employee, role_profile=role,
+        EmployeeRoleAssignment.objects.create(employee=employee, role_profile=role,
             effective_from=timezone.now() - timedelta(hours=1))
         self.client.force_login(worker)
         self.assertEqual(self.client.get(ROOT, {"apply_departments": "true"}).status_code, 403)
         preview = self.preview()
-        self.assertEqual(self.sync(preview).status_code, 200)
+        self.assertEqual(self.sync(preview).status_code, 403)
+        self.assertFalse(WeComBinding.objects.exists())
+        get_user_model().objects.filter(pk=worker.pk).update(is_superuser=True)
+        self.client.force_login(get_user_model().objects.get(pk=worker.pk))
+        self.assertEqual(self.sync(self.preview()).status_code, 200)
         saved = WeComBinding.objects.select_related("employee").get().employee
         self.assertFalse(saved.organization_assignments.exists())
         self.assertFalse(saved.role_assignments.exists())
-        assignment.effective_to = timezone.now()
-        assignment.save()
-        self.assertEqual(self.sync(preview).status_code, 403)
 
     def test_later_oauth_reuses_saved_identity_before_and_after_role_authorization(self):
         self.assertEqual(self.sync(self.preview()).status_code, 200)

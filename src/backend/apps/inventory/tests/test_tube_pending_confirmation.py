@@ -173,7 +173,8 @@ class TubePendingDeleteConfirmConcurrencyTests(DeletePermissionFixture, D1Fixtur
 
         threads = [threading.Thread(target=run, args=(action,), name=action)
                    for action in [first_action, second_action]]
-        with patch('apps.inventory.tube_processing_services.lock_tube_product_scope', side_effect=ordered_lock):
+        # 确认和删除都先经 lock_receipt_products 取产品锁，拦截它所在模块引用的锁函数。
+        with patch('apps.inventory.task_tube_receipts.lock_tube_product_scope', side_effect=ordered_lock):
             try:
                 threads[0].start()
                 self.assertTrue(acquired.wait(timeout=10), failures)

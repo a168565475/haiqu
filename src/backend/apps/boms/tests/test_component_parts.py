@@ -243,6 +243,29 @@ class ComponentPartsApiTests(TestCase):
             self.assertEqual(result.status_code, 400, result.data)
             self.assertEqual(list(BomLine.objects.filter(section__bom=self.bom).order_by("pk").values()), before)
 
+    def test_saved_piece_can_be_switched_to_a_part(self):
+        # 2026-12-14 线上报过系统错误：裁片改成部位时，先写了类型，还没清掉所属部位。
+        saved = self.saved().data["data"]["sections"]
+        piece = next(line for section in saved for line in section["lines"] if line["component_kind"] == "CUT_PIECE")
+        # 与页面切换类型时提交的内容一致。
+        piece.update(component_kind="SEWN_PART", parent_part_id=None, parent_part_client_key=None,
+                     pieces_per_part=None, parts_per_product=1, unit="个")
+        result = self.save(saved)
+        self.assertEqual(result.status_code, 200, result.data)
+        line = BomLine.objects.get(pk=piece["id"])
+        self.assertEqual((line.component_kind, line.parent_part_id, line.pieces_per_part, line.parts_per_product),
+                         ("SEWN_PART", None, None, 1))
+
+    def test_part_that_still_has_a_parent_is_explained_instead_of_failing(self):
+        saved = self.saved().data["data"]["sections"]
+        before = list(BomLine.objects.filter(section__bom=self.bom).order_by("pk").values())
+        piece = next(line for section in saved for line in section["lines"] if line["component_kind"] == "CUT_PIECE")
+        piece.update(component_kind="SEWN_PART", pieces_per_part=None, parts_per_product=1, unit="个")
+        result = self.save(saved)
+        self.assertEqual(result.status_code, 400, result.data)
+        self.assertIn("部位不能再隶属其他部位", str(result.data))
+        self.assertEqual(list(BomLine.objects.filter(section__bom=self.bom).order_by("pk").values()), before)
+
     def test_foreign_bom_parent_is_rejected(self):
         saved = self.saved().data["data"]["sections"]
         other = create_bom(product_line=self.product_line, creation_method="COPY", source_bom=self.bom,

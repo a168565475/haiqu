@@ -35,7 +35,7 @@ class SemiReceiptEntryTests(SimpleTestCase):
                     self.assertIsNot(scoped, request)
                     self.assertIs(scoped.user, request.user)
                     self.assertIs(scoped.employee, request.employee)
-                    self.assertFalse(hasattr(scoped, '_sales_access_snapshot'))
+                    self.assertIs(scoped._sales_access_snapshot, snapshot)
                 self.assertIs(request.parser_context['view'], original_view)
                 self.assertIs(request._sales_access_snapshot, snapshot)
                 read_sources.values.assert_called_once_with('pk')

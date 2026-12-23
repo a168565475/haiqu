@@ -170,8 +170,11 @@ class UnifiedTubeOrdersTests(UnifiedTubeFixture, APITestCase):
         self.only_permissions("outsourcing.confirm_return_outsourcingorder")
         self.assertEqual(self.client.get(URL).status_code, 403)
         self.only_permissions("material_issues.view_metalprocessingsource")
-        self.assertEqual(self.rows()["meta"]["total"], 0)
+        self.assertEqual(self.client.get(URL).status_code, 403)
+        # a6974da4 起资源范围开启时，直接授予的委外查看权还要能看到对应排产单，才看得到外发单。
         self.only_permissions("outsourcing.view_outsourcingorder")
+        self.assertEqual(self.rows()["meta"]["total"], 0)
+        self.only_permissions("outsourcing.view_outsourcingorder", "production_scheduling.view_productionschedule")
         self.assertEqual(self.rows()["meta"]["total"], 1)
         with override_settings(TUBE_OUTSOURCING_ENABLED=False):
             self.assertEqual(self.rows()["meta"]["total"], 0)
@@ -181,9 +184,14 @@ class UnifiedTubeOrdersTests(UnifiedTubeFixture, APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         options = response.data["data"]
         self.assertEqual({row["value"] for row in options["source_groups"]},
-            {"RAW", "TUBE_PUBLIC", "TUBE_METAL", "CUTTING_PUBLIC", "SEWING", "OLD_METAL", "REWORK", "UNSELECTED"})
-        self.assertTrue({"RAW", "METAL", "REWORK", "UNSELECTED"}.issubset({row["value"] for row in options["source_kinds"]}))
-        self.assertEqual(self.client.get(URL, {"source_group": "METAL"}).status_code, 400)
+            {"RAW", "TUBE_PUBLIC", "TUBE_METAL", "CUTTING", "PUBLIC_PIECE", "PUBLIC_PART",
+             "CUTTING_PUBLIC", "SEWING", "PROCESSOR"})
+        self.assertEqual({row["value"] for row in options["source_kinds"]},
+            {"RAW_PIPE", "PUBLIC_SEMI", "TUBE_METAL", "CUTTING", "PUBLIC_PIECE", "PUBLIC_PART",
+             "PUBLIC_CUTTING", "SEWING", "PROCESSOR"})
+        # 已退役的旧金工、重加工、待选择分组同样不能再筛选。
+        for group in ("METAL", "OLD_METAL", "REWORK", "UNSELECTED"):
+            self.assertEqual(self.client.get(URL, {"source_group": group}).status_code, 400, group)
 
     def test_options_include_all_supported_crafts_without_factory_and_exclude_metal_source_reader(self):
         for code, name in (("EMBROIDERY", "刺绣"), ("SCREEN_PRINTING", "丝印"),

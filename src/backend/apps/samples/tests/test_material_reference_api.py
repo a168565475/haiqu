@@ -72,8 +72,10 @@ class SampleMaterialReferenceApiTests(APITestCase):
 
     def test_query_validation_and_dedicated_permission(self):
         url = '/api/v1/sample-requests/material-candidates/'
-        for query in [{}, {'category': 'tube'}, {'category': 'hardware', 'q': 'x' * 101}]:
+        for query in [{}, {'category': 'unknown'}, {'category': 'hardware', 'q': 'x' * 101}]:
             self.assertEqual(self.client.get(url, query).status_code, 400)
+        # 管材也是可选类别。
+        self.assertEqual(self.client.get(url, {'category': 'tube'}).status_code, 200)
         self.user.user_permissions.remove(Permission.objects.get(content_type__app_label='samples', codename='edit_sample_materials'))
         self.client.force_authenticate(user=type(self.user).objects.get(pk=self.user.pk))
         self.assertEqual(self.client.get(url, {'category': 'hardware'}).status_code, 403)

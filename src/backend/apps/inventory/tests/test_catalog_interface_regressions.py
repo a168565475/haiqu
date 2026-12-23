@@ -19,7 +19,7 @@ class CatalogInterfaceRegressionTests(PublicStockFixture, TestCase):
         catalog = MaterialCatalog.objects.create(category_key="TUBE", template_key="TUBE", name="公共接口回归管材")
         response = self.client.post("/api/v1/material-inventory/manual-receipts/", {
             "client_request_id": str(uuid4()), "inbound_date": str(timezone.localdate()), "remark": "公共接口回归",
-            "items": [{"material_catalog_id": str(catalog.pk), "zone_id": str(self.zone.pk), "received_bar_count": 3, "raw_bar_length_m": "6.00",
+            "items": [{"material_catalog_id": str(catalog.pk), "zone_id": str(self.zone.pk), "received_bar_count": 3, "raw_bar_length_m": "6.00", "received_weight_kg": "7.5",
                 "material_selection": {"catalog_version": catalog.updated_at.isoformat(), "scope": "BASE",
                     "processing_state": "RAW", "unit_id": str(self.root_unit.pk),
                     "attributes": {"material": "铁", "shape": "圆管", "section_size": "20", "thickness": "1", "length": "6000"}}}]}, format="json")

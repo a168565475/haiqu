@@ -107,8 +107,14 @@ def visible_plan_links(request):
     )
 
 
-def filtered_plan_keys(request, filters):
-    queryset = visible_plan_links(request)
+def visible_plan_ids(request):
+    """整套可见范围较重，一次请求只算一次；筛选、计数和取页都在这批工艺行里进行。"""
+    return list(visible_plan_links(request).values_list("pk", flat=True))
+
+
+def filtered_plan_keys(request, filters, *, visible_ids=None):
+    queryset = (visible_plan_links(request) if visible_ids is None
+                else ProductionScheduleProductCraft.objects.filter(pk__in=visible_ids))
     if filters.get("search"):
         keyword = filters["search"]
         queryset = queryset.filter(
@@ -164,7 +170,9 @@ def mobile_plan_data(request, keys, *, production_date=None, include_people=Fals
     selected = Q()
     for (category, workshop_id), product_ids in products_by_workshop.items():
         selected |= Q(schedule_product_id__in=product_ids, plan_category=category, craft__workshop_id=workshop_id)
-    queryset = visible_plan_links(request).filter(selected)
+    # 先定下本页可见的工艺行，后面逐个动作只在这些行里判断，不再重复计算整套可见范围。
+    visible_ids = list(visible_plan_links(request).filter(selected).values_list("pk", flat=True))
+    queryset = ProductionScheduleProductCraft.objects.filter(pk__in=visible_ids)
     permission_ids = {
         code: set(links_for_permission(queryset, request, code).values_list("pk", flat=True))
         for code in (ISSUE_VIEW, ISSUE_ADD, ISSUE_SUBMIT, REPORT_VIEW, REPORT_ADD, FINISHED_RECEIPT_ADD, SEMI_RECEIPT_ADD)

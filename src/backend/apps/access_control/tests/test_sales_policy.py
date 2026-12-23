@@ -236,7 +236,7 @@ class SalesPolicyTests(TestCase):
         self.grant('inquiries.add_inquiryfilelink', 'TEAM', 1)
         self.grant('quotations.view_quotationdocument', 'OWN', 2)
         version = self.quote(self.customer(self.member, 'FILE'), self.manager, 'FILE')
-        file = BusinessFile.objects.create(uploaded_by_employee=self.manager, original_name='protected.pdf', storage_key='tests/scope/protected.pdf', content_type='application/pdf', size_bytes=5)
+        file = BusinessFile.objects.create(uploaded_by_employee=self.manager, original_name='protected.pdf', storage_key='tests/scope/protected.pdf', content_type='application/pdf', size_bytes=5, scan_status='CLEAN')
         self.assertTrue(readable_files(self.request()).filter(pk=file.pk).exists())
         QuotationDocument.objects.create(quotation_version=version, business_file=file, document_type='DRAFT', generated_at=timezone.now(), snapshot_hash='test')
         self.assertFalse(readable_files(self.request()).filter(pk=file.pk).exists())
@@ -249,6 +249,8 @@ class SalesPolicyTests(TestCase):
         from apps.workflow.selectors import accessible_tasks
         self.grant('customers.view_customeraccount', 'TEAM', 1)
         self.grant('inquiries.view_inquiry', 'OWN', 2)
+        # 模块授权开启时任务还要单独的查看权，给足后只剩来源单据这一层限制。
+        self.grant('workflow.view_businesstask', 'OWN', 4)
         inquiry = self.inquiry(self.customer(self.member, 'TASK'), self.manager, 'TASK')
         task = BusinessTask.objects.create(assignee_employee=self.manager, created_by_employee=self.manager, title='不应显示的来源任务')
         InquiryTaskLink.objects.create(inquiry=inquiry, business_task=task, is_primary_source=True)

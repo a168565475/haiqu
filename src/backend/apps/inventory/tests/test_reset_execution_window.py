@@ -1,12 +1,12 @@
 from unittest.mock import patch
 from django.core.management.base import CommandError
 from django.test import TransactionTestCase
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.inventory import material_flow_reset as reset
 from apps.inventory.tests import test_material_flow_reset as fixtures
 
 
-class ResetExecutionWindowTests(TransactionTestCase):
-    serialized_rollback=True
+class ResetExecutionWindowTests(SeededDatabaseMixin, TransactionTestCase):
     setUp=fixtures.MaterialFlowResetTests.setUp
     run_reset=fixtures.MaterialFlowResetTests.run_reset
 

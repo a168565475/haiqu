@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -132,7 +133,10 @@ class QuotationApiTests(APITestCase):
         self.inquiry.refresh_from_db()
         self.assertEqual(self.inquiry.status, "QUOTING")
         self.assertEqual(version.lines.count(), 1)
-        self.assertIsNone(version.lines.first().unit_price)
+        # 询盘目标价先带入报价单价，报价人员可以继续修改。
+        line = version.lines.get()
+        self.assertEqual(line.unit_price, Decimal("9.0000"))
+        self.assertEqual(line.line_total, Decimal("108.00"))
         self.assertEqual(version.customer_requirement_snapshot["items"][0]["target_unit_price"], "9.0000")
         self.assertEqual(version.quotation_template.template_code, "HAIQU_FIXED_BILINGUAL")
         self.assertTrue(BusinessTask.objects.filter(title__contains=quotation.quotation_number).exists())
@@ -169,6 +173,66 @@ class QuotationApiTests(APITestCase):
 
         serialized = QuotationLineSerializer(line).data
         self.assertEqual(serialized["color_snapshot"], "哑光黑")
+
+    def create_quote_lines_from_inquiry(self, currency_code):
+        self.inquiry.status = "READY_FOR_QUOTE"
+        self.inquiry.save(update_fields=["status", "updated_at"])
+        context = self.client.get(f"/api/v1/quotations/inquiry-context/?inquiry_id={self.inquiry.pk}")
+        response = self.client.post(
+            "/api/v1/quotations/create-from-inquiry/",
+            {
+                "inquiry_id": str(self.inquiry.pk),
+                "transaction_entity_id": str(self.entity.pk),
+                "subject": "目标价币种测试",
+                "currency_code": currency_code,
+                "due_at": (timezone.now() + timedelta(days=1)).isoformat(),
+                "idempotency_key": f"inq-quote-currency-{currency_code}",
+            },
+            format="json",
+            HTTP_IF_MATCH=context["ETag"],
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        version = Quotation.objects.get(pk=response.data["data"]["quotation"]["id"]).versions.get()
+        self.assertEqual(version.currency_code, currency_code)
+        return version, list(version.lines.order_by("line_number"))
+
+    def assert_import_note(self, version, expected):
+        """操作记录和客户时间线写同一句话，说明单价是否已经带入。"""
+        note = f"来源询盘：{self.inquiry.inquiry_number}；{expected}"
+        audit = AuditLog.objects.get(object_id=version.pk, action="INQUIRY_ITEMS_IMPORTED")
+        event = CustomerTimelineEvent.objects.get(event_type="QUOTATION_VERSION_INQUIRY_ITEMS_IMPORTED")
+        self.assertEqual((audit.after_data["note"], event.summary), (note, note))
+
+    def test_create_quote_from_inquiry_records_that_all_target_prices_were_copied(self):
+        version, [line] = self.create_quote_lines_from_inquiry("USD")
+
+        self.assertEqual(line.unit_price, Decimal("9.0000"))
+        self.assert_import_note(version, "目标价已带入报价单价")
+
+    def test_create_quote_from_inquiry_leaves_price_blank_when_target_currency_differs(self):
+        version, [line] = self.create_quote_lines_from_inquiry("CNY")
+
+        self.assertIsNone(line.unit_price)
+        self.assertIsNone(line.line_total)
+        requirement = version.customer_requirement_snapshot["items"][0]
+        self.assertEqual(requirement["target_unit_price"], "9.0000")
+        self.assertEqual(requirement["target_currency_code"], "USD")
+        self.assert_import_note(version, "价格待录入")
+
+    def test_create_quote_from_inquiry_copies_target_price_only_for_matching_or_blank_currency(self):
+        for line_number, price, currency in ((2, "20.0000", "CNY"), (3, "5.0000", "")):
+            InquiryItem.objects.create(
+                inquiry=self.inquiry, line_number=line_number, product_description=f"询盘产品 {line_number}",
+                quantity="2.0000", unit_code="PCS", target_unit_price=price, target_currency_code=currency,
+            )
+
+        version, lines = self.create_quote_lines_from_inquiry("CNY")
+
+        self.assertEqual(
+            [(line.unit_price, line.line_total) for line in lines],
+            [(None, None), (Decimal("20.0000"), Decimal("40.00")), (Decimal("5.0000"), Decimal("10.00"))],
+        )
+        self.assert_import_note(version, "目标价已带入 2 个产品，1 个产品价格待录入")
 
     def test_create_quote_from_inquiry_requires_explicit_choice_when_active_quote_exists(self):
         self.inquiry.status = "READY_FOR_QUOTE"

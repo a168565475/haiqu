@@ -35,6 +35,9 @@ class DailyBusinessNumberTests(TestCase):
             "OUTSOURCING_ORDER": "WF",
             "TUBE_OUTSOURCING_RECEIPT": "WFHK", "WORK_REPORT": "BG", "FINANCE_ACCOUNT": "ZH",
             "RECEIVABLE_STATEMENT": "YSDZD", "PURCHASE_PAYABLE": "CGYF", "FINANCE_RECEIPT": "SKQRD",
+            "OUTSOURCE_PAYABLE": "WFYF", "OPENING_PAYABLE": "QCYF", "PAYABLE_ADJUSTMENT": "YFTZ",
+            "SUPPLIER_INVOICE": "GYFP", "SUPPLIER_PAYMENT": "GYFK", "SUPPLIER_PAYMENT_APPLICATION": "FKSQ",
+            "SUPPLIER_OFFSET": "GYDZ",
         }
         self.assertEqual(DAILY_NUMBER_RULES, expected_prefixes)
         for number_type, prefix in expected_prefixes.items():

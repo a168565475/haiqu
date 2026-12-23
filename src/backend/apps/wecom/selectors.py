@@ -8,8 +8,8 @@ from apps.audit.models import AuditLog
 from apps.core.api.concurrency import etag_for_instance
 from apps.organizations.models import Employee
 from .credentials import CredentialError, decrypt_secret, encryption_ready
-from .login_selectors import ACTIVE_BINDING, bindings_with_login_permission
-from .models import WeComConfig
+from .login_selectors import ACTIVE_BINDING, bindings_with_login_permission, has_role_action
+from .models import WeComBinding, WeComConfig
 
 
 def schema_is_ready():
@@ -19,6 +19,14 @@ def schema_is_ready():
 
 def waiting_for_role(user):
     if not user or not user.is_authenticated or not schema_is_ready():
+        return False
+    # 每个请求都会走到这里：先用简单查询放行有正常授权的人，剩下的再按完整规则判断。
+    binding = WeComBinding.objects.filter(ACTIVE_BINDING, employee__user_id=user.pk).values_list(
+        "employee_id", "employee__user__is_superuser").first()
+    if binding is None:
+        return False
+    employee_id, is_superuser = binding
+    if is_superuser or has_role_action(employee_id):
         return False
     return bindings_with_login_permission().filter(
         ACTIVE_BINDING, employee__user_id=user.pk, has_login_permission=False,

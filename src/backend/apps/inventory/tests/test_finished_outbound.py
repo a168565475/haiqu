@@ -41,6 +41,13 @@ class FinishedOutboundTests(APITestCase):
         media_settings.enable()
         self.addCleanup(media_settings.disable)
         Fixtures.setUp(self)
+        # 出货负责人必须是当前在仓储部任职的员工。
+        department, _ = OrganizationUnit.objects.get_or_create(
+            unit_code='DEPT_WAREHOUSE', defaults={'unit_name': '测试仓库部门'},
+        )
+        EmployeeOrganizationAssignment.objects.create(
+            employee=self.employee, organization_unit=department, effective_from=timezone.now() - timedelta(days=1),
+        )
 
     def payload(self, receipt=None, **changes):
         receipt = receipt or self.create_receipt()
@@ -123,7 +130,9 @@ class FinishedOutboundTests(APITestCase):
         for field in ['responsible_employee_id', 'shipment_date']:
             invalid = {key:value for key,value in data.items() if key != field}
             self.assertEqual(self.client.post(self.url, invalid, format='json').status_code, 400)
-        for changes in [{'responsible_employee_id':str(uuid.uuid4())}, {'shipment_date':'not-a-date'},
+        outsider = Employee.objects.create(user=get_user_model().objects.create_user(username='outbound-other-department'),
+            employee_code='OUTBOUND-OTHER', display_name='非仓储部员工')
+        for changes in [{'responsible_employee_id':str(uuid.uuid4())}, {'responsible_employee_id':str(outsider.pk)}, {'shipment_date':'not-a-date'},
                         {'loading_fee':'-1'}, {'other_fee':'0.001'}, {'attachment_ids':[str(uuid.uuid4())]}]:
             response = self.client.post(self.url, {**data, **changes}, format='json')
             self.assertEqual(response.status_code, 400, response.data)
@@ -287,12 +296,6 @@ class FinishedOutboundTests(APITestCase):
             self.assertEqual(result['lines'][0]['received_quantity'], 6)
 
     def test_read_filter_validation_and_permissions(self):
-        department, _ = OrganizationUnit.objects.get_or_create(
-            unit_code='DEPT_WAREHOUSE', defaults={'unit_name': '测试仓库部门'},
-        )
-        EmployeeOrganizationAssignment.objects.create(
-            employee=self.employee, organization_unit=department, effective_from=timezone.now() - timedelta(days=1),
-        )
         response = self.client.post(self.url, self.payload(), format='json')
         self.assertEqual(response.status_code, 201, response.data)
         detail_url = self.url + response.data['data']['id'] + '/'

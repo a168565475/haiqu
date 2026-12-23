@@ -143,8 +143,12 @@ class SemiReceiptSuccessNotificationTests(InventoryNotificationAssertions, TestC
         with override_settings(PUBLIC_STOCK_FLOW_ENABLED=False):
             self.assertEqual(self.reader.get(self.f.url).status_code, 200)
             self.assertTrue(event_object_accessible(SEMI, receipt.pk, self.member.user, object_version=event.object_version))
-        self.assertEqual(self.reader.get(self.f.url + str(movement_id) + "/").status_code, 200)
-        self.assertEqual(self.reader.get(self.f.url + str(receipt.pk) + "/").status_code, 404)
+        # 历史链接用流水编号，厂内单据链接用入库单编号，打开的是同一张入库单。
+        by_movement = self.reader.get(self.f.url + str(movement_id) + "/")
+        by_receipt = self.reader.get(self.f.url + str(receipt.pk) + "/")
+        self.assertEqual((by_movement.status_code, by_receipt.status_code), (200, 200))
+        self.assertEqual(by_receipt.data["data"]["id"], by_movement.data["data"]["id"])
+        self.assertEqual(self.reader.get(self.f.url + str(uuid4()) + "/").status_code, 404)
         self.assertEqual(self.f.client.post(self.f.url, payload, format="json", HTTP_IF_MATCH=etag).status_code, 200)
         payload["lines"][0]["quantity"] = "8"
         self.assertEqual(self.f.client.post(self.f.url, payload, format="json", HTTP_IF_MATCH=etag).status_code, 409)

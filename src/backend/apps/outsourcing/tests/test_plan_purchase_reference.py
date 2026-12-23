@@ -13,7 +13,7 @@ def bom_line(**values):
         'section': SimpleNamespace(section_type='FABRIC', title='面料类',
                                    bom=SimpleNamespace(order_quantity=Decimal('100'))),
         'material_catalog_id': None, 'unit': '米', 'total_purchase_quantity': '1000',
-        'total_consumption': '', 'purchase_consumption': '', **values,
+        'total_consumption': '', 'purchase_consumption': '', 'raw_values': {}, **values,
     })
 
 

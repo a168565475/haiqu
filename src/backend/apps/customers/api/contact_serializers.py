@@ -133,8 +133,17 @@ class CustomerContactListSerializer(serializers.ModelSerializer):
         return STATUS_LABELS.get(obj.status, obj.get_status_display())
 
     def get_methods(self, obj) -> list:
+        request = self.context.get("request")
+        allow_sensitive = bool(
+            request
+            and request.user.has_perm("customers.view_sensitive_customercontactmethod")
+        )
         methods = getattr(obj, "active_methods", [])
-        return ContactMethodReadSerializer(methods, many=True, context={"allow_sensitive": True}).data
+        return ContactMethodReadSerializer(
+            methods,
+            many=True,
+            context={"allow_sensitive": allow_sensitive},
+        ).data
 
     def get_active_roles(self, obj) -> list:
         return [
@@ -153,26 +162,11 @@ class CustomerContactListSerializer(serializers.ModelSerializer):
 
 
 class CustomerContactDetailSerializer(CustomerContactListSerializer):
-    methods = serializers.SerializerMethodField()
-
     class Meta(CustomerContactListSerializer.Meta):
         fields = CustomerContactListSerializer.Meta.fields + [
             "transaction_entity", "source_contact", "notes", "legacy_source_data", "archive_reason",
             "marketing_opt_out_at", "marketing_opt_out_by_employee",
         ]
-
-    def get_methods(self, obj) -> list:
-        request = self.context.get("request")
-        allow_sensitive = bool(
-            request
-            and request.user.has_perm("customers.view_sensitive_customercontactmethod")
-        )
-        methods = getattr(obj, "active_methods", [])
-        return ContactMethodReadSerializer(
-            methods,
-            many=True,
-            context={"allow_sensitive": allow_sensitive},
-        ).data
 
 
 class CustomerContactCreateSerializer(serializers.ModelSerializer):

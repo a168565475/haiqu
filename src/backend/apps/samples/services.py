@@ -491,7 +491,7 @@ def _require_batch_etag(sample_request, etags):
 @transaction.atomic
 def bulk_transfer_sample_requests(*, sample_ids, etags, owner_employee, note, actor_employee, request):
     sample_requests = list(
-        SampleRequest.objects.select_for_update()
+        SampleRequest.objects.select_for_update(of=("self",))
         .filter(pk__in=sample_ids)
         .select_related("customer_account", "owner_employee")
         .order_by("id")
@@ -522,7 +522,7 @@ def bulk_transfer_sample_requests(*, sample_ids, etags, owner_employee, note, ac
 @transaction.atomic
 def bulk_remind_sample_requests(*, sample_ids, etags, note, actor_employee, request):
     sample_requests = list(
-        SampleRequest.objects.select_for_update()
+        SampleRequest.objects.select_for_update(of=("self",))
         .filter(pk__in=sample_ids)
         .select_related("customer_account", "owner_employee")
         .order_by("id")

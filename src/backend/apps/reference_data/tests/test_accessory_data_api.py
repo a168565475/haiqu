@@ -40,10 +40,13 @@ class AccessoryDataApiTests(APITestCase):
         )
         self.assertEqual(
             AccessoryProductName.objects.filter(
-                description="由辅料规格/颜色表关联补充；单位待维护。",
-                unit_name="",
-            ).count(),
+                description="补充品名单位已按业务用途维护。",
+            ).exclude(unit_name="").count(),
             36,
+        )
+        self.assertFalse(AccessoryProductName.objects.filter(unit_name="").exists())
+        self.assertFalse(
+            AccessoryProductName.objects.filter(description="由辅料规格/颜色表关联补充；单位待维护。").exists()
         )
         self.assertFalse(AccessorySpecification.objects.filter(product_name__isnull=True).exists())
         self.assertFalse(AccessoryColor.objects.filter(product_name__isnull=True).exists())

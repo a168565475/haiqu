@@ -126,6 +126,7 @@ MIDDLEWARE = [
     "apps.wecom.middleware.WeComOAuthSensitiveMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "apps.core.middleware.RequestIdMiddleware",
+    "apps.core.request_log.RequestLogMiddleware",
     "apps.core.debug_timing.ProductionReadTimingMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "apps.core.middleware.IdentitySwitchSessionMiddleware",
@@ -149,14 +150,17 @@ LOGGING = {
         "django.server": {
             "()": "django.utils.log.ServerFormatter", "format": "[{server_time}] {message}", "style": "{",
         },
+        "plain": {"format": "%(message)s"},
     },
     "handlers": {
         "django.server": {
             "class": "logging.StreamHandler", "level": "INFO", "formatter": "django.server",
             "filters": ["wecom_access", "finance_access"],
         },
+        "requests": {"class": "logging.StreamHandler", "formatter": "plain"},
     },
-    "loggers": {"assistant_api.access": {"handlers": ["django.server"], "level": "INFO", "propagate": False}, "django.server": {"handlers": ["django.server"], "level": "INFO", "propagate": False}},
+    "loggers": {"erp.requests": {"handlers": ["requests"], "level": "WARNING", "propagate": False},
+                "assistant_api.access": {"handlers": ["django.server"], "level": "INFO", "propagate": False}, "django.server": {"handlers": ["django.server"], "level": "INFO", "propagate": False}},
 }
 
 ROOT_URLCONF = "config.urls"
@@ -179,6 +183,13 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
+# 只限制网页进程（见 config/wsgi.py）：卡住的操作到点就放弃，不再一直占着数据和进程。
+# 等锁 15 秒，单条语句和事务空闲各 60 秒；数据库升级、核对命令和后台任务不受限。
+WEB_DATABASE_LIMITS = (
+    "-c lock_timeout=15s -c statement_timeout=60s -c idle_in_transaction_session_timeout=60s"
+    if env_bool("ERP_WEB_PROCESS", False) else ""
+)
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
@@ -188,6 +199,9 @@ DATABASES = {
         "HOST": os.getenv("POSTGRES_HOST", "postgres"),
         "PORT": os.getenv("POSTGRES_PORT", "5432"),
         "CONN_MAX_AGE": 60,
+        # 查询都很短，JIT 编译反而更慢（获客公司列表 5.5 秒，关掉后 0.1 秒）。
+        # 这里的参数会盖掉 PGOPTIONS，所以要带上它，发布核对时的只读保护才有效。
+        "OPTIONS": {"options": f"{os.getenv('PGOPTIONS', '')} -c jit=off {WEB_DATABASE_LIMITS}".strip()},
         "TEST": {"NAME": os.getenv("POSTGRES_TEST_DB") or None},
     }
 }

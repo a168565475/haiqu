@@ -90,7 +90,8 @@ class RawMaterialInformationApiTests(APITestCase):
         searched = self.client.get("/api/v1/raw-materials/", {"q": "87×23×30.5", "item_type": "MATERIAL"})
 
         self.assertEqual(options.status_code, 200, options.data)
-        self.assertEqual(len(options.data["data"]["units"]), 12)
+        self.assertEqual(len(options.data["data"]["units"]), 13)
+        self.assertIn("片", [item["unit_name"] for item in options.data["data"]["units"]])
         self.assertEqual(len(options.data["data"]["colors"]), 324)
         self.assertEqual(len(options.data["data"]["warehouses"]), 8)
         self.assertEqual(len(options.data["data"]["box_shapes"]), 5)

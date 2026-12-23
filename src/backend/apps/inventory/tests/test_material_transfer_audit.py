@@ -11,6 +11,7 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
+from apps.core.tests.seeded_database import SeededDatabaseMixin
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
 from apps.material_catalog.models import MaterialCatalog
 from apps.organizations.models import Employee
@@ -235,8 +236,7 @@ class MaterialTransferAuditTests(TransferFixture, ScopedActorMixin, APITestCase)
 
 
 @override_settings(PUBLIC_STOCK_FLOW_ENABLED=True, MODULE_ACCESS_ENABLED=True, SALES_ACCESS_ENABLED=False)
-class MaterialTransferConcurrencyTests(TransferFixture, TransactionTestCase):
-    serialized_rollback = True
+class MaterialTransferConcurrencyTests(TransferFixture, SeededDatabaseMixin, TransactionTestCase):
 
     def concurrent(self, *calls):
         results, failures = [], []

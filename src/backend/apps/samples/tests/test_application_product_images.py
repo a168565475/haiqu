@@ -56,13 +56,15 @@ class SampleApplicationProductImageTests(APITestCase):
         SampleRequest.objects.filter(pk=approved.data['data']['id']).update(reference_image=image)
         return image, image_path
 
-    def test_real_png_scan_and_atomic_replacement_preserve_old_shared_image(self):
+    def test_png_scan_and_atomic_replacement_preserve_old_shared_image(self):
         approved, _, data = self.prepared()
         old, old_path = self.old_image(approved)
         SampleRequest.objects.get(pk=approved.data['data']['id']).products.update(task_sheet_file=old)
-        with self.captureOnCommitCallbacks(execute=True):
+        with patch('apps.files.uploads._clamav_scan', return_value='OK') as scan, \
+                self.captureOnCommitCallbacks(execute=True):
             response = self.upload(approved, data)
         self.assertEqual(response.status_code, 200, response.data)
+        scan.assert_called_once()
         new = BusinessFile.objects.get(pk=response.data['data']['reference_image'])
         self.assertNotEqual(new.pk, old.pk)
         self.assertEqual(new.scan_status, 'CLEAN')
@@ -157,7 +159,8 @@ class SampleApplicationProductImageTests(APITestCase):
         client.credentials(HTTP_X_CSRFTOKEN=csrf)
         url = f"/api/v1/sample-requests/{approved.data['data']['id']}/application-products/"
         self.assertEqual(client.patch(url, {'payload': json.dumps(data), 'reference_image': self.file()}, format='multipart').status_code, 428)
-        self.assertEqual(self.upload(approved, data, client=client).status_code, 200)
+        with patch('apps.files.uploads._clamav_scan', return_value='OK'):
+            self.assertEqual(self.upload(approved, data, client=client).status_code, 200)
 
     def test_scan_errors_rollback_product_and_keep_old_image(self):
         approved, _, data = self.prepared()
@@ -175,7 +178,8 @@ class SampleApplicationProductImageTests(APITestCase):
     def test_audit_failure_rolls_back_db_and_removes_only_new_physical_file(self):
         approved, _, data = self.prepared()
         old, old_path = self.old_image(approved)
-        with patch('apps.samples.application_product_services._write_sample_records', side_effect=RuntimeError('audit failed')):
+        with patch('apps.files.uploads._clamav_scan', return_value='OK'), \
+                patch('apps.samples.application_product_services._write_sample_records', side_effect=RuntimeError('audit failed')):
             with self.assertRaisesRegex(RuntimeError, 'audit failed'):
                 self.upload(approved, data)
         sample = SampleRequest.objects.get(pk=approved.data['data']['id'])

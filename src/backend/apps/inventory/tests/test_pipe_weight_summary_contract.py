@@ -16,7 +16,7 @@ class PipeWeightSummaryContractTests(SimpleTestCase):
             category=SimpleNamespace(category_name="管材"), specification="规格", color_id=None,
             color_snapshot="", unit=SimpleNamespace(unit_name="根"), item_type="MATERIAL", material="钢")
         self.selected = {"category_key": "TUBE", "name": "管材", "attributes": {}, "unit_name": "根"}
-        self.catalog = SimpleNamespace(material_catalog_id=uuid4(), stock_kind="CATALOG_RAW", identity_key="key",
+        self.catalog = SimpleNamespace(material_catalog_id=uuid4(), material_catalog=SimpleNamespace(category_key="TUBE"), stock_kind="CATALOG_RAW", identity_key="key",
             unit_id=uuid4(), raw_bar_length_m=Decimal("6"), identity_snapshot={"material_selection_snapshot": self.selected})
 
     def public_summary(self, *, roots, weights, missing):
@@ -70,7 +70,7 @@ class PipeWeightSummaryContractTests(SimpleTestCase):
             inbound_count=1, latest_inbound_time=None, unit=self.material.unit)
         raw = SimpleNamespace(pk=uuid4(), stock_kind="RAW_PIPE", **common)
         catalog = SimpleNamespace(pk=uuid4(), stock_kind="CATALOG_RAW", material_catalog_id=self.catalog.material_catalog_id,
-            identity_key="key", identity_snapshot=self.catalog.identity_snapshot, **common)
+            material_catalog=self.catalog.material_catalog, identity_key="key", identity_snapshot=self.catalog.identity_snapshot, **common)
         with patch("apps.inventory.public_inventory_queries.material_inventory_rows") as ordinary, \
                 patch("apps.inventory.public_inventory_queries.PublicStockBalance.objects.filter") as public:
             ordinary_rows = ordinary.return_value.filter.return_value.filter.return_value.exclude.return_value

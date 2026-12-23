@@ -159,10 +159,14 @@ class AccessApiTests(APITestCase):
         self.assertEqual(self.client.post(ROOT+"roles/", {"role_code":"ESCALATE","display_name":"提权"},format="json").status_code,403)
         self.assertFalse(RoleProfile.objects.filter(role_code="ESCALATE").exists())
 
-    def test_other_superuser_and_admin_name_without_superuser_are_denied(self):
+    def test_any_superuser_with_active_employee_can_manage_but_admin_name_alone_cannot(self):
+        # 用户 2026-12-22 确认：权限管理开放给全部超级管理员，不限 admin 账号。
         other = User.objects.create_superuser("haiqu", "old@example.test", "StrongTestPassword123!")
-        Employee.objects.create(user=other, employee_code="ACCESS_OLD", display_name="旧账号")
         self.client.force_login(other)
+        self.assertEqual(self.client.get(ROOT+"roles/").status_code,403)
+        employee = Employee.objects.create(user=other, employee_code="ACCESS_OLD", display_name="旧账号")
+        self.assertEqual(self.client.get(ROOT+"roles/").status_code,200)
+        employee.status="INACTIVE"; employee.save()
         self.assertEqual(self.client.get(ROOT+"roles/").status_code,403)
         self.admin.is_superuser=False; self.admin.save(); self.client.force_login(self.admin)
         self.assertEqual(self.client.get(ROOT+"roles/").status_code,403)

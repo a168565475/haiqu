@@ -131,7 +131,11 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
         rows = []
         unavailable = []
         for task in tasks:
-            for option in evaluate_purchase_source(task, purchase_scope=PurchaseScope.PACKAGING)["bom_options"]:
+            group_revisions = {
+                (str(group.pk), str(source.product_line_id_snapshot)): source.source_revision
+                for group in task.purchase_source_groups for source in group.bom_sources.all()
+            }
+            for option in evaluate_purchase_source(task, purchase_scope=PurchaseScope.PACKAGING, options_only=True)["bom_options"]:
                 blockers = [item for item in option["blockers"] if item["code"] != "PURCHASE_GROUP_EXISTS"]
                 if blockers:
                     unavailable.append({
@@ -142,10 +146,7 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
                 revision = option.get("combine_source_revision") or option.get("source_revision")
                 if revision or option.get("existing_purchase_group_id"):
                     if not revision:
-                        from ..models import PurchaseGroupBomSource
-                        revision = PurchaseGroupBomSource.objects.filter(
-                            purchase_group_id=option["existing_purchase_group_id"], product_line_id_snapshot=option["product_line_id"],
-                        ).values_list("source_revision", flat=True).first()
+                        revision = group_revisions.get((option["existing_purchase_group_id"], option["product_line_id"]))
                     if option["bom_id"] and revision:
                         rows.append({**option, "source_revision": revision,
                                      "production_task_id": task.pk, "task_number": task.task_number})

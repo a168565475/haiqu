@@ -199,9 +199,11 @@ class PublicInventoryFlowTests(APITestCase):
     def test_zero_quantity_public_raw_balance_is_hidden_from_inventory_list(self):
         self.assertEqual(self.manual(roots=1).status_code, 201)
         balance = PublicStockBalance.objects.get(stock_kind="RAW_PIPE")
+        # 领完时根数、米数和实重一起归零；仍有实重的余额按规则要保留在列表里。
         balance.quantity = 0
         balance.meter_quantity = 0
-        balance.save(update_fields=["quantity", "meter_quantity", "updated_at"])
+        balance.weight_quantity = 0
+        balance.save(update_fields=["quantity", "meter_quantity", "weight_quantity", "updated_at"])
 
         response = self.client.get("/api/v1/material-inventory/")
 

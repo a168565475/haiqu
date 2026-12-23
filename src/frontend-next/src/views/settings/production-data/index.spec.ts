@@ -233,7 +233,6 @@ const apiMocks = vi.hoisted(() => ({
   fetchProductionDataList: vi.fn(),
   fetchAllProductCategories: vi.fn(),
   fetchAllAccessoryProductNames: vi.fn(),
-  fetchAllInventoryRawMaterials: vi.fn(),
   fetchMaterialCatalogs: vi.fn(),
   fetchMaterialCatalog: vi.fn()
 }));
@@ -273,10 +272,6 @@ vi.mock('@/api/materialCatalog', async original => ({
   }),
   fetchMaterialCatalogs: apiMocks.fetchMaterialCatalogs,
   fetchMaterialCatalog: apiMocks.fetchMaterialCatalog
-}));
-
-vi.mock('@/api/rawMaterials', () => ({
-  fetchAllInventoryRawMaterials: apiMocks.fetchAllInventoryRawMaterials
 }));
 
 describe('ProductionDataPage', () => {
@@ -354,14 +349,6 @@ describe('ProductionDataPage', () => {
       data: { ...catalogs.find(row => row.id === id), values: [], units: [] },
       etag: '"current"'
     }));
-    apiMocks.fetchAllInventoryRawMaterials.mockReset().mockResolvedValue([
-      {
-        id: 'raw-material-1',
-        material_name: '库存牛津布',
-        specification: '600D',
-        unit_name: '米'
-      }
-    ]);
     apiMocks.fetchProductionDataList.mockReset().mockImplementation((resource: string) => {
       const rows: Record<string, unknown[]> = {
         'product-categories': [fixtures.category],
@@ -380,14 +367,7 @@ describe('ProductionDataPage', () => {
         'accessory-product-names': [fixtures.accessoryProductName],
         'accessory-specifications': [fixtures.accessorySpecification],
         'accessory-colors': [fixtures.accessoryColor],
-        'accessory-materials': [
-          {
-            ...fixtures.accessoryMaterial,
-            inventory_raw_material: 'raw-material-1',
-            inventory_material_name: '库存牛津布',
-            inventory_material_unit: '米'
-          }
-        ]
+        'accessory-materials': [fixtures.accessoryMaterial]
       };
       return Promise.resolve({
         data: rows[resource],
@@ -488,10 +468,8 @@ describe('ProductionDataPage', () => {
     expect(addButton).toBeTruthy();
     await addButton!.trigger('click');
     await flushPromises();
-    expect(apiMocks.fetchAllInventoryRawMaterials).toHaveBeenCalled();
-    expect(document.body.textContent).toContain('库存原料');
-    const option = wrapper.findAllComponents({ name: 'ElOption' }).find(row => row.props('value') === 'raw-material-1');
-    expect(option?.props('label')).toBe('库存牛津布｜600D（米）');
+    expect(document.body.querySelector('input[aria-label="材质"]')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('库存原料');
     wrapper.unmount();
   });
 
@@ -598,8 +576,7 @@ describe('ProductionDataPage', () => {
       .find(button => button.text().includes('材质维护'))!
       .trigger('click');
     await flushPromises();
-    expect(wrapper.text()).toContain('库存牛津布（米）');
-    expect(wrapper.text()).not.toContain('｜库存牛津布');
+    expect(wrapper.text()).not.toContain('领料时将阻断');
   });
 
   it('只有面料材质查看权限时默认进入面料维护', async () => {

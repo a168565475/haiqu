@@ -128,12 +128,6 @@ function handleAction(key: 'edit' | 'status', row: ProductionDataRecord) {
             />
             <span v-else class="text-secondary">暂无</span>
           </template>
-          <template v-else-if="column.key === 'inventory_raw_material'">
-            <span v-if="row.inventory_raw_material">
-              {{ row.inventory_material_name }}（{{ row.inventory_material_unit }}）
-            </span>
-            <span v-else class="text-warning">未关联，领料时将阻断</span>
-          </template>
           <template v-else>{{ row[column.key] ?? '—' }}</template>
         </template>
       </ElTableColumn>

@@ -7,7 +7,7 @@ import type { RecordEditor } from '../use-record-editor';
 
 const { editor } = defineProps<{ editor: RecordEditor; categoryKey: string }>();
 const { dialogVisible, dialogTitle, saving, saveError, form, sortOrder, fields, choices } = editor;
-const { rawMaterialsEmptyText, fileInputKey, imagePreviewUrl, chooseImage, markImageForClear, saveRecord } = editor;
+const { fileInputKey, imagePreviewUrl, chooseImage, markImageForClear, saveRecord } = editor;
 
 const imageResources = useProtectedResourceUrls(() => [imagePreviewUrl.value]);
 const hints = computed(() => fields.value.map(field => field.hint).filter(Boolean));
@@ -34,7 +34,6 @@ function beforeClose(done: () => void) {
           filterable
           :clearable="!field.required"
           :placeholder="field.placeholder || '请选择'"
-          :no-data-text="field.choices === 'rawMaterials' ? rawMaterialsEmptyText : undefined"
         >
           <ElOption v-for="item in choices[field.choices]" :key="item.value" :label="item.label" :value="item.value" />
         </ElSelect>

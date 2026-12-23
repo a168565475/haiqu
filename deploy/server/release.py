@@ -3,13 +3,16 @@
 import argparse
 import copy
 import fcntl
+import gzip
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import threading
 import time
 
 ROOT = Path("/opt/haiqu-erp")
@@ -24,6 +27,7 @@ STORAGE = {"postgres", "redis", "clamav"}
 REPOS = {"web": "haiqu-erp-server-web", "backend": "haiqu-erp-server-backend"}
 RID = re.compile(r"[0-9]{8}-[A-Za-z0-9_][A-Za-z0-9_.-]{0,108}")
 IMAGE_ID = re.compile(r"sha256:[a-f0-9]{64}")
+DOCKER_LOGS = ["docker", "logs", "--timestamps"]
 
 
 def check(ok, message):
@@ -313,6 +317,27 @@ def wait_ready(services):
         time.sleep(2)
 
 
+def save_logs(before, services, archive):
+    """换容器会丢掉旧日志，切换前先存进本次回执目录。存不下来只提醒，不耽误发布。"""
+    for key in sorted(set(services) & before.keys()):
+        path = archive / f"{key}.log.gz"
+        try:
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as raw, \
+                    gzip.GzipFile(fileobj=raw, mode="wb", filename="") as out, \
+                    subprocess.Popen([*DOCKER_LOGS, before[key][0]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     env={"PATH": os.environ["PATH"], "HOME": "/root"}) as p:
+                timer = threading.Timer(90, p.kill)
+                timer.start()
+                try:
+                    shutil.copyfileobj(p.stdout, out)
+                finally:
+                    timer.cancel()
+            check(not p.returncode, "读取失败")
+        except (OSError, RuntimeError) as error:
+            path.unlink(missing_ok=True)
+            print(f"{key} 旧日志没有存下来：{type(error).__name__}", file=sys.stderr)
+
+
 def switch_services(model, services):
     check(set(services) <= APPS & model["services"].keys() and services, "切换服务不合法")
     command(compose(LIVE) + ["up", "-d", "--no-deps", "--no-build", "--pull", "never",
@@ -347,6 +372,7 @@ def publish(args, previous, before, model, manifest, state):
     atomic(archive / "release-attempt.json", encode({"base": prior["versions"][0]["rid"], "new": entry,
                                                      "services": sorted(set(args.services)), "plan": args.confirm,
                                                      "unchanged": unchanged}))
+    save_logs(before, args.services, archive)
     atomic(LIVE, encode(model))
     try:
         switch_services(model, args.services)

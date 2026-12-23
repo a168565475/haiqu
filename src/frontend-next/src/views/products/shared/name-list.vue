@@ -4,7 +4,8 @@ import { Delete } from '@element-plus/icons-vue';
 export interface NameItem {
   id: string;
   name: string;
-  count?: number;
+  /** 名称右侧的小字 */
+  note?: string;
 }
 
 /** 左栏的品名清单：点名称打开，右侧图标删除整个品名 */
@@ -34,7 +35,7 @@ const emit = defineEmits<{ select: [id: string]; remove: [id: string] }>();
         @click="emit('select', item.id)"
       >
         <span class="name-text ellipsis-text">{{ item.name }}</span>
-        <span v-if="item.count !== undefined" class="name-count">{{ item.count }}</span>
+        <span v-if="item.note" class="name-note">{{ item.note }}</span>
       </button>
       <button
         v-if="canDelete"
@@ -92,7 +93,8 @@ const emit = defineEmits<{ select: [id: string]; remove: [id: string] }>();
   min-width: 0;
 }
 
-.name-count {
+.name-note {
+  flex: none;
   color: var(--erp-color-text-secondary);
   font-size: 12px;
   font-weight: 400;

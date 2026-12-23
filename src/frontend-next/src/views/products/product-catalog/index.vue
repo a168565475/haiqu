@@ -1,233 +1,165 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
-import { ArrowDown, Search } from '@element-plus/icons-vue';
-import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
-import MaterialCatalogSelect from '@/components/products/MaterialCatalogSelect.vue';
-import CatalogLayout from '../shared/catalog-layout.vue';
-import NameList from '../shared/name-list.vue';
-import ProductTable from './modules/product-table.vue';
-import { useMainCategory } from './use-main-category';
-import { useProductEditor } from './use-product-editor';
-import { useProductNames } from './use-product-names';
-import { useProductSave } from './use-product-save';
+import { computed, onMounted, ref } from 'vue';
+import { Plus } from '@element-plus/icons-vue';
+import { fetchProductCatalogOptions, fetchProductCatalogs, productCatalogError } from '@/api/productCatalog';
+import { useListPage } from '@/hooks/use-list-page';
+import ListFilters from '@/components/list/list-filters.vue';
+import ListPage from '@/components/list/list-page.vue';
+import ListSearch from '@/components/list/list-search.vue';
+import ListTable from '@/components/list/list-table.vue';
+import RowActions from '@/components/list/row-actions.vue';
+import { useAuthStore } from '@/stores/auth';
+import type { ProductCatalog, ProductCatalogOptions } from '@/types/productCatalog';
+import { useOptions } from '../shared/use-options';
+import CategoryDialog from './modules/category-dialog.vue';
+import ProductDialog from './modules/product-dialog.vue';
+import { useProductDelete } from './use-product-delete';
 
-const editor = useProductEditor();
-const {
-  canView,
-  canAdd,
-  canChange,
-  canEdit,
-  canCreateRow,
-  category,
-  selected,
-  draftName,
-  products,
-  productsLoading,
-  saving,
-  productsError,
-  saveError,
-  versionWarning,
-  navigationLocked,
-  editorOpen,
-  editorDisabled,
-  hasUnsavedChanges,
-  canLeave,
-  bindNameInput,
-  startProduct
-} = editor;
-const list = useProductNames(editor);
-const {
-  categoryControlKey,
-  categoryOptions,
-  nameItems,
-  search,
-  optionsLoading,
-  namesLoading,
-  optionsError,
-  namesError,
-  initialize,
-  changeCategory,
-  selectName,
-  applyCatalogFilters,
-  searchNames,
-  reloadEditor,
-  retryNames,
-  startName
-} = list;
-const { manageCategory } = useMainCategory(editor, list);
-const { saveDraft, deleteName } = useProductSave(editor, list);
+const auth = useAuthStore();
+const can = (action: string) => computed(() => auth.hasPermission(`product_catalog.${action}_productcatalog`));
+const canView = can('view');
+const canAdd = can('add');
+const canChange = can('change');
 
-const sideDisabled = computed(() => optionsLoading.value || navigationLocked.value);
-const emptyText = computed(() => {
-  if (optionsLoading.value || namesError.value) return '';
-  return search.value ? '没有匹配品名，请调整搜索。' : '暂无品名';
+const list = useListPage<ProductCatalog, { q: string; category_id: string }>({
+  filters: () => ({ q: '', category_id: '' }),
+  ordering: '',
+  fetch: ({ filters, page, pageSize }) =>
+    fetchProductCatalogs({
+      q: filters.q || undefined,
+      category_id: filters.category_id || undefined,
+      page,
+      page_size: pageSize
+    }),
+  errorMessage: productCatalogError
 });
+const { rows, total, loading, error, draft, state, hasFilters } = list;
+const { options, optionsLoading, optionsError, loadOptions } = useOptions<ProductCatalogOptions>(
+  { categories: [], units: [], scales: [] },
+  fetchProductCatalogOptions,
+  '主品类选项加载失败，产品列表仍可使用。'
+);
+const { remove } = useProductDelete(list.load);
 
-const detailRoot = ref<HTMLElement>();
-async function addProduct() {
-  startProduct();
-  await nextTick();
-  detailRoot.value?.querySelector<HTMLElement>('[data-new-product]:last-child input')?.focus();
+const productVisible = ref(false);
+const categoryVisible = ref(false);
+const current = ref<ProductCatalog>();
+const rowActions = computed(() =>
+  canChange.value
+    ? [
+        { key: 'edit' as const, label: '编辑' },
+        { key: 'delete' as const, label: '删除', danger: true }
+      ]
+    : [{ key: 'edit' as const, label: '查看' }]
+);
+
+function openProduct(product?: ProductCatalog) {
+  current.value = product;
+  productVisible.value = true;
 }
 
-// 切品名时已经单独确认过，这里只登记“现在有没有没存的”
-useUnsavedChanges(() => hasUnsavedChanges.value || navigationLocked.value);
-defineExpose({ canLeave });
+/** 新产品排在最前；带着筛选条件可能看不到，先清掉 */
+const handleSaved = () => (current.value ? list.load() : list.reset());
+const reloadAll = () => Promise.all([loadOptions(), list.load()]);
+const colorText = (row: ProductCatalog) => row.colors.map(color => color.value).join('、') || '—';
+
+onMounted(() => {
+  if (canView.value) reloadAll();
+});
 </script>
 
 <template>
   <p v-if="!canView" class="p-48px text-center text-secondary" role="alert">无权查看产品管理</p>
-  <div v-else-if="optionsError" class="flex-col-center gap-12px p-48px" role="alert">
-    <p>{{ optionsError }}</p>
-    <ElButton type="primary" @click="initialize">重新加载</ElButton>
-  </div>
-  <CatalogLayout v-else label="产品管理" side-label="产品品名">
-    <template #side>
-      <div class="flex gap-8px">
-        <MaterialCatalogSelect
-          :key="categoryControlKey"
-          class="min-w-0 flex-1"
-          :model-value="category"
-          v-bind="{ ariaLabel: '产品类别' }"
-          :options="categoryOptions"
-          :disabled="sideDisabled"
-          @change="changeCategory"
+  <ListPage v-else title="产品管理">
+    <template #filters>
+      <ListFilters label="产品查询" @search="list.search" @reset="list.reset">
+        <ListSearch v-model="draft.q" label="搜索产品" placeholder="品名、编码、货号、规格" @search="list.search" />
+        <ElSelect
+          v-model="draft.category_id"
+          clearable
+          filterable
+          :loading="optionsLoading"
+          aria-label="主品类"
+          placeholder="主品类：全部"
+          @change="list.search"
         >
-          <template #option="{ option }">
-            <span class="min-w-0 flex-1 ellipsis-text">{{ option.label }}</span>
-            <span class="text-12px text-secondary" :data-category-count="option.value">
-              {{ categoryOptions.find(item => item.value === option.value)?.count ?? 0 }}
-            </span>
-          </template>
-        </MaterialCatalogSelect>
-        <ElDropdown v-if="canAdd || canChange" trigger="click" placement="bottom-end" @command="manageCategory">
-          <ElButton class="px-8px!" aria-label="维护主品类" :disabled="sideDisabled || namesLoading || productsLoading">
-            维护
-            <ElIcon><ArrowDown /></ElIcon>
-          </ElButton>
-          <template #dropdown>
-            <ElDropdownMenu>
-              <ElDropdownItem v-if="canAdd" command="create">新增主品类</ElDropdownItem>
-              <ElDropdownItem v-if="canChange" command="rename" :disabled="!category">修改主品类名称</ElDropdownItem>
-              <ElDropdownItem v-if="canChange" command="delete" divided :disabled="!category">
-                删除主品类
-              </ElDropdownItem>
-            </ElDropdownMenu>
-          </template>
-        </ElDropdown>
-      </div>
-      <ElInput
-        v-model="search"
-        aria-label="搜索品名"
-        placeholder="搜索品名"
-        :prefix-icon="Search"
-        :disabled="sideDisabled"
-        @input="searchNames"
-      />
-      <div class="flex gap-8px">
-        <ElButton
-          class="flex-1"
-          type="primary"
-          plain
-          data-action="search"
-          :disabled="sideDisabled"
-          @click="applyCatalogFilters()"
-        >
-          查询
-        </ElButton>
-        <ElButton class="flex-1 ml-0!" :disabled="sideDisabled" @click="applyCatalogFilters(true)">重置</ElButton>
-      </div>
-      <ElButton
-        v-if="canAdd"
-        type="primary"
-        data-action="add-name"
-        :disabled="sideDisabled || namesLoading || !category"
-        @click="startName"
-      >
-        新增品名
+          <ElOption v-for="item in options.categories" :key="item.id" :label="item.name" :value="item.id" />
+        </ElSelect>
+      </ListFilters>
+    </template>
+    <template #actions>
+      <ElButton v-if="canAdd || canChange" data-action="categories" @click="categoryVisible = true">
+        维护主品类
       </ElButton>
-      <div v-if="namesError" class="text-danger" role="alert">
-        {{ namesError }}
-        <ElButton link type="primary" :disabled="navigationLocked" @click="retryNames">重试</ElButton>
+      <ElButton v-if="canAdd" class="ml-0!" type="primary" :icon="Plus" data-action="create" @click="openProduct()">
+        新增产品
+      </ElButton>
+    </template>
+    <template #notice>
+      <div v-if="optionsError" class="text-warning" role="status">
+        {{ optionsError }}
+        <ElButton link type="primary" @click="loadOptions">重试</ElButton>
       </div>
-      <NameList
-        label="品名列表"
-        :items="nameItems"
-        :selected-id="selected?.id ?? ''"
-        :loading="namesLoading"
-        :empty-text="emptyText"
-        :select-disabled="navigationLocked"
-        :can-delete="canChange"
-        :delete-disabled="navigationLocked || namesLoading || productsLoading"
-        @select="selectName"
-        @remove="deleteName"
-      />
     </template>
 
-    <div
-      ref="detailRoot"
-      class="min-h-0 flex-col flex-1"
-      data-testid="product-detail"
-      :data-detail-id="selected?.id"
-      :aria-busy="productsLoading"
+    <ListTable
+      :rows="rows"
+      :total="total"
+      :page="state.page"
+      :page-size="state.pageSize"
+      :loading="loading"
+      :error="error"
+      error-title="产品列表加载失败"
+      @retry="list.load"
+      @update:page="list.changePage"
+      @update:page-size="list.changePageSize"
     >
-      <header class="min-h-52px flex-y-center flex-wrap gap-12px border-b-1 border-line border-solid px-20px py-8px">
-        <h1 class="text-16px font-600">产品管理</h1>
-        <template v-if="editorOpen">
-          <ElInput
-            :ref="bindNameInput"
-            v-model="draftName"
-            class="w-240px!"
-            aria-label="品名"
-            placeholder="输入品名"
-            maxlength="200"
-            :readonly="!canEdit"
-            :disabled="editorDisabled"
-          />
-          <span class="text-secondary">{{ products.length }} 条产品</span>
-          <div class="ml-auto flex gap-8px">
-            <ElButton v-if="canCreateRow" data-action="add-product" :disabled="editorDisabled" @click="addProduct">
-              新增产品
-            </ElButton>
-            <ElButton
-              v-if="canEdit"
-              class="ml-0!"
-              type="primary"
-              data-action="save-draft"
-              :loading="saving"
-              :disabled="editorDisabled || Boolean(versionWarning)"
-              @click="saveDraft"
-            >
-              保存
-            </ElButton>
-          </div>
+      <ElTableColumn prop="category_name" label="主品类" min-width="120" show-overflow-tooltip />
+      <ElTableColumn label="品名" min-width="180" show-overflow-tooltip>
+        <template #default="{ row }">
+          <strong class="font-600">{{ row.name }}</strong>
         </template>
-      </header>
-      <div v-if="versionWarning" class="px-20px py-8px text-warning" role="alert">
-        {{ versionWarning }}
-        <ElButton
-          link
-          type="primary"
-          data-action="reload"
-          :disabled="navigationLocked || productsLoading"
-          @click="reloadEditor"
-        >
-          重新读取
-        </ElButton>
-      </div>
-      <div v-if="productsError" class="px-20px py-8px text-danger" role="alert">
-        {{ productsError }}
-        <ElButton link type="primary" :disabled="navigationLocked || productsLoading" @click="reloadEditor">
-          重试
-        </ElButton>
-      </div>
-      <p v-if="saveError && saveError !== versionWarning" class="px-20px py-8px text-danger" role="alert">
-        {{ saveError }}
-      </p>
-      <ProductTable v-if="editorOpen" :editor="editor" />
-      <p v-else class="p-48px text-center text-secondary">
-        {{ optionsLoading || namesLoading ? '加载中…' : '选择或新增品名，维护产品。' }}
-      </p>
-    </div>
-  </CatalogLayout>
+      </ElTableColumn>
+      <ElTableColumn label="产品编码" min-width="120" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.product_code || '—' }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="货号" min-width="120" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.item_number || '—' }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="规格" min-width="150" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.specification || '—' }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="颜色" min-width="150" show-overflow-tooltip>
+        <template #default="{ row }">{{ colorText(row as ProductCatalog) }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="单位" width="72">
+        <template #default="{ row }">{{ row.unit || '—' }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="常规/定制" width="96" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.scale || '—' }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="操作" :width="canChange ? 136 : 80" fixed="right">
+        <template #default="{ row }">
+          <RowActions
+            :label="`${row.name}操作`"
+            :actions="rowActions"
+            @select="$event === 'edit' ? openProduct(row as ProductCatalog) : remove(row as ProductCatalog)"
+          />
+        </template>
+      </ElTableColumn>
+      <template #empty>
+        <strong class="text-ink font-600">{{ hasFilters ? '没有符合条件的产品' : '暂无产品' }}</strong>
+        <ElButton v-if="hasFilters" @click="list.reset">清除筛选</ElButton>
+        <ElButton v-else-if="canAdd" type="primary" @click="openProduct()">新增产品</ElButton>
+      </template>
+    </ListTable>
+
+    <ProductDialog
+      v-model="productVisible"
+      :product="current"
+      :readonly="Boolean(current) && !canChange"
+      @saved="handleSaved"
+    />
+    <CategoryDialog v-model="categoryVisible" :can-add="canAdd" :can-change="canChange" @changed="reloadAll" />
+  </ListPage>
 </template>

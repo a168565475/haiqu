@@ -110,6 +110,13 @@ async function open() {
   wrapper = mount(MaterialCatalogPage);
   await flushPromises();
 }
+async function chooseCategory(label: string) {
+  await wrapper
+    .findAll('[role="tab"]')
+    .find(tab => tab.text() === label)!
+    .trigger('click');
+  await flushPromises();
+}
 async function choose(label: string, value: string) {
   const select = wrapper.findAllComponents(MaterialCatalogSelect).find(item => item.props('ariaLabel') === label)!;
   select.vm.$emit('update:modelValue', value);
@@ -412,11 +419,27 @@ describe('独立原料管理', () => {
     if (failed) expect(labels('material')).toContain('Q235');
   });
 
+  it('搜索查全部分类，结果标出分类，打开后上面的分类跟着变', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await open();
+    const carton = { ...detail('c', '五层纸箱'), category_key: 'PACKAGING', template_key: 'CARTON', values: [] };
+    api.fetchMaterialCatalogs.mockResolvedValueOnce({ data: [carton], meta: meta(1) });
+    api.fetchMaterialCatalog.mockResolvedValueOnce({ data: carton, etag: '"c-1"' });
+    await wrapper.get('[aria-label="搜索品名"]').setValue('纸箱');
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(api.fetchMaterialCatalogs).toHaveBeenLastCalledWith(expect.objectContaining({ category: '', q: '纸箱' }));
+    expect(wrapper.get('button[data-name-id="c"]').text()).toContain('包材');
+    expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe('包材');
+    await chooseCategory('管材');
+    expect(api.fetchMaterialCatalogs).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'TUBE', q: '' }));
+  });
+
   it('分类加载中不能打开旧列表项', async () => {
     await open();
     const pending = deferred<{ data: ReturnType<typeof detail>[]; meta: ReturnType<typeof meta> }>();
     api.fetchMaterialCatalogs.mockReturnValueOnce(pending.promise);
-    await choose('原料类别', 'PACKAGING');
+    await chooseCategory('包材');
     expect((wrapper.get('button[data-name-id="b"]').element as HTMLButtonElement).disabled).toBe(true);
     pending.resolve({ data: [], meta: meta(0) });
     await flushPromises();
@@ -469,7 +492,7 @@ describe('独立原料管理', () => {
 
   it('新增多模板品名按选中模板整档创建', async () => {
     await open();
-    await choose('原料类别', 'PACKAGING');
+    await chooseCategory('包材');
     await wrapper.get('[data-testid="create-name"]').trigger('click');
     await flushPromises();
     await choose('品名模板', 'BAG');

@@ -5,7 +5,7 @@ import MaterialColorOptions from '@/components/products/MaterialColorOptions.vue
 import type { CatalogDetail } from '../use-catalog-detail';
 import type { CatalogOptions } from '../use-catalog-options';
 import ShapeOptions from './shape-options.vue';
-import WarehouseField from './warehouse-field.vue';
+import WarehouseRow from './warehouse-row.vue';
 
 const { detail, options } = defineProps<{ detail: CatalogDetail; options: CatalogOptions }>();
 const { catalog, template, definitions, canEdit, editingDisabled, editorGeneration, setEditor } = detail;
@@ -13,18 +13,19 @@ const { baseFields, colorOptions, unitOptions, warehouseOptions, optionItems } =
 const { saveOption, updateOption, removeOption, saveColorOption, updateColorOption } = options;
 
 // 委外布面本身就是半成品，只存半成品仓库
-const warehouseField = computed(() =>
-  catalog.value?.category_key === 'FABRIC_SEMI' ? 'semi_warehouse_id' : 'base_warehouse_id'
-);
+const hasBaseWarehouse = computed(() => catalog.value?.category_key !== 'FABRIC_SEMI');
+const hasSemiWarehouse = computed(() => !hasBaseWarehouse.value || Boolean(template.value?.supports_spray));
 const sprayTitle = computed(() => (catalog.value?.category_key === 'TUBE' ? '半成品属性' : '喷塑属性'));
 </script>
 
 <template>
   <template v-if="catalog && template">
-    <section :key="`${catalog.id}:${editorGeneration}`" class="px-20px py-12px" aria-label="品名属性">
-      <WarehouseField
-        v-model="catalog[warehouseField]"
-        :label="warehouseField === 'semi_warehouse_id' ? '半成品仓库' : '原料仓库'"
+    <section :key="`${catalog.id}:${editorGeneration}`" class="attributes px-20px py-12px" aria-label="品名属性">
+      <WarehouseRow
+        v-model:base="catalog.base_warehouse_id"
+        v-model:semi="catalog.semi_warehouse_id"
+        :has-base="hasBaseWarehouse"
+        :has-semi="hasSemiWarehouse"
         :options="warehouseOptions"
         :disabled="!canEdit || editingDisabled"
       />
@@ -61,7 +62,7 @@ const sprayTitle = computed(() => (catalog.value?.category_key === 'TUBE' ? '半
     <section
       v-if="template.supports_spray"
       :key="`${catalog.id}:${editorGeneration}:spray`"
-      class="mx-20px border-t-1 border-line border-solid py-12px"
+      class="attributes mx-20px border-t-1 border-line border-solid py-12px"
       :aria-label="sprayTitle"
     >
       <div class="flex-y-center gap-16px pb-8px">
@@ -70,12 +71,6 @@ const sprayTitle = computed(() => (catalog.value?.category_key === 'TUBE' ? '半
           喷塑
         </ElCheckbox>
       </div>
-      <WarehouseField
-        v-model="catalog.semi_warehouse_id"
-        label="半成品仓库"
-        :options="warehouseOptions"
-        :disabled="!canEdit || editingDisabled"
-      />
       <div v-show="catalog.spray_enabled">
         <MaterialAttributeOptions
           v-for="field in definitions?.spray_fields"
@@ -97,3 +92,10 @@ const sprayTitle = computed(() => (catalog.value?.category_key === 'TUBE' ? '半
     </section>
   </template>
 </template>
+
+<style scoped lang="scss">
+// 共用的属性行在名称后面画了一条横线，这里不要
+.attributes :deep(.attribute-label::after) {
+  content: none;
+}
+</style>

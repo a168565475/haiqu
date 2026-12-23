@@ -39,8 +39,15 @@ function readable(color: Rgb, background: Rgb, toward: Rgb): Rgb {
 
 export const isHexColor = (value: string) => /^#[\da-f]{6}$/i.test(value);
 
-/** ERP 配色的按钮带渐变和阴影；换成别的主题色时用纯色 */
+/** ERP 配色的按钮颜色单独写在 tokens.css；换成别的主题色时跟着主题色走 */
 const FLAT_BUTTONS = {
+  '--erp-button-primary-solid': 'var(--erp-color-brand)',
+  '--erp-button-primary-solid-hover': 'var(--erp-color-brand-hover)',
+  '--erp-button-primary-pressed-background': 'var(--erp-color-brand-pressed)',
+  '--erp-button-primary-disabled-surface': 'var(--erp-color-brand-light-5)',
+  '--erp-button-plain-surface': 'var(--erp-color-selected)',
+  '--erp-button-plain-border': 'var(--erp-color-brand-light-5)',
+  '--erp-button-plain-text': 'var(--erp-color-selected-text)',
   '--erp-button-primary-surface': 'var(--erp-color-brand)',
   '--erp-button-primary-hover-surface': 'var(--erp-color-brand-hover)',
   '--erp-button-primary-border': 'var(--erp-color-brand)',

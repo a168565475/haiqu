@@ -68,13 +68,13 @@
   }
 
   &.erp-list-button--primary:not(:disabled) {
-    border-color: var(--erp-color-brand);
+    border-color: var(--erp-button-primary-solid);
     color: var(--erp-color-text-inverse);
-    background: var(--erp-color-brand);
+    background: var(--erp-button-primary-solid);
 
     &:hover {
-      border-color: var(--erp-color-brand-hover);
-      background: var(--erp-color-brand-hover);
+      border-color: var(--erp-button-primary-solid-hover);
+      background: var(--erp-button-primary-solid-hover);
     }
   }
 }

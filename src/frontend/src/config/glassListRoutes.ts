@@ -11,7 +11,7 @@ export const glassListRouteNames = [
   'finance-receipts',
   'inquiries', 'quotations', 'sales-orders', 'tasks', 'factory-work',
   'contacts', 'complaints', 'samples', 'sample-inventory', 'sample-outbound', 'sample-loans',
-  'products', 'raw-materials', 'product-catalog', 'material-catalog', 'boms',
+  'product-catalog', 'material-catalog', 'boms',
   'suppliers', 'purchase-orders', 'purchase-tracking', 'purchase-alerts', 'purchase-inbounds', 'purchase-receipt-records', 'purchase-returns', 'purchase-return-records', 'supplier-purchase-sheets', 'purchase-contract-templates',
   'workshop-outsourcing', 'workshop-outsourcing-factories', 'warehouse-outsourcing',
   'production-tasks', 'workshop-scheduling', 'workshop-metalworking-plan', 'workshop-cutting-plan', 'workshop-sewing-plan', 'workshop-assembly-plan',

@@ -44,8 +44,7 @@ const fastReadLoadingRoute = computed(() => [
   'contacts', 'customer-duplicates',
   'customer-tasks', 'customer-complaints', 'customer-inquiries', 'customer-quotations', 'customer-samples', 'customer-orders',
   'customers', 'customer-detail', 'customer-contacts', 'customer-timeline',
-  'inquiries', 'inquiry-detail', 'products', 'production-tasks', 'production-task-detail',
-  'raw-materials',
+  'inquiries', 'inquiry-detail', 'production-tasks', 'production-task-detail',
   'complaints', 'complaint-detail',
   'tasks', 'task-detail',
   'sales-orders', 'sales-order-detail',
@@ -71,7 +70,7 @@ const viewportTableRoute = computed(() => (!glassDetailRoute.value || ['workshop
   'workshop-outsourcing-tube-new', 'cut-piece-printing-new', 'workshop-outsourcing-tube-detail', 'cut-piece-printing-detail',
   'warehouse-outsourcing-tube-detail',
   'access-management', 'complaints', 'inquiries', 'quotations', 'sales-orders', 'tasks', 'samples', 'sample-inventory',
-  'products', 'raw-materials', 'material-catalog', 'product-catalog', 'production-tasks', 'boms', 'work-report-days',
+  'material-catalog', 'product-catalog', 'production-tasks', 'boms', 'work-report-days',
   // 这些页面已提供内部滚动，由外壳分配高度，避免旧视口常量撑出额外滚动条。
   'customers', 'purchase-orders', 'purchase-batch-create', 'purchase-tracking', 'purchase-alerts', 'purchase-inbounds', 'purchase-returns', 'purchase-return-records',
   'packaging-purchase-create', 'packaging-purchase-batch',

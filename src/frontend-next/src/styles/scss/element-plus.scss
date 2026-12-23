@@ -45,8 +45,22 @@
 }
 
 .el-button--primary.is-plain:not(.is-link, .is-text) {
-  --el-button-text-color: var(--erp-color-selected-text);
-  --el-button-border-color: var(--erp-color-brand-light-5);
+  --el-button-text-color: var(--erp-button-plain-text);
+  --el-button-bg-color: var(--erp-button-plain-surface);
+  --el-button-border-color: var(--erp-button-plain-border);
+  --el-button-hover-bg-color: var(--erp-button-primary-solid);
+  --el-button-hover-border-color: var(--erp-button-primary-solid);
+}
+
+.el-button--primary.is-disabled:not(.is-link, .is-text, .is-plain) {
+  --el-button-disabled-bg-color: var(--erp-button-primary-disabled-surface);
+  --el-button-disabled-border-color: var(--erp-button-primary-disabled-surface);
+}
+
+// 按钮样子的单选（如「月表视图 / 明细列表」）和主按钮同色
+.el-radio-button {
+  --el-radio-button-checked-bg-color: var(--erp-button-primary-solid);
+  --el-radio-button-checked-border-color: var(--erp-button-primary-solid);
 }
 
 // 文字按钮和表格里的单号用同一种颜色，深色主题下也看得清

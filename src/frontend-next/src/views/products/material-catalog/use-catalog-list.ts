@@ -15,20 +15,29 @@ export function useCatalogList(props: { fixedCategory?: string }, detail: Catalo
   const listLoading = ref(false);
   const optionsError = ref('');
   const listError = ref('');
-  const categoryOptions = computed(
-    () => definitions.value?.categories.map(item => ({ value: item.key, label: item.label })) ?? []
+  const categoryTabs = computed<Record<string, string>>(() =>
+    Object.fromEntries(definitions.value?.categories.map(item => [item.key, item.label]) ?? [])
   );
   const firstCategory = () => props.fixedCategory || definitions.value?.categories[0]?.key || '';
   let listSequence = 0;
   let optionsSequence = 0;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
-  let appliedSearch = '';
+  const appliedSearch = ref('');
+  /** 输入关键词后查全部分类；嵌在生产资料页时只查本分区 */
+  const searchingAll = computed(() => Boolean(appliedSearch.value) && !props.fixedCategory);
+  const nameItems = computed(() =>
+    names.value.map(({ id, name, category_key }) => ({
+      id,
+      name,
+      note: searchingAll.value ? categoryTabs.value[category_key] : undefined
+    }))
+  );
 
   /** 还没执行的搜索作废，搜索框还原成当前清单对应的关键词 */
   function cancelPendingSearch() {
     clearTimeout(searchTimer);
     searchTimer = undefined;
-    search.value = appliedSearch;
+    search.value = appliedSearch.value;
   }
 
   function syncName(item: MaterialCatalogSummary) {
@@ -36,6 +45,9 @@ export function useCatalogList(props: { fixedCategory?: string }, detail: Catalo
   }
 
   async function openCatalog(id: string) {
+    // 搜到别的分类时，上面的分类跟着当前原料走，新增也归到这一类
+    const found = searchingAll.value && names.value.find(row => row.id === id);
+    if (found) category.value = found.category_key;
     const result = await detail.readCatalog(id);
     if (result) syncName(result);
   }
@@ -50,13 +62,13 @@ export function useCatalogList(props: { fixedCategory?: string }, detail: Catalo
     try {
       const query = search.value.trim();
       const result = await fetchMaterialCatalogs({
-        category: category.value,
+        category: query && !props.fixedCategory ? '' : category.value,
         q: query,
         page: page.value,
         page_size: 50
       });
       if (sequence !== listSequence) return;
-      appliedSearch = query;
+      appliedSearch.value = query;
       names.value = result.data;
       totalPages.value = result.meta.total_pages;
       listLoading.value = false;
@@ -112,23 +124,15 @@ export function useCatalogList(props: { fixedCategory?: string }, detail: Catalo
     clearTimeout(searchTimer);
     searchTimer = undefined;
     if (!(await canLeave())) {
-      search.value = appliedSearch;
+      search.value = appliedSearch.value;
       return;
     }
     page.value = 1;
     await loadList();
   }
 
-  async function resetCatalogFilters() {
-    cancelPendingSearch();
-    if (optionsLoading.value || !(await canLeave())) return;
-    category.value = firstCategory();
-    search.value = '';
-    page.value = 1;
-    await loadList();
-  }
-
-  function searchNames() {
+  function searchNames(text: string) {
+    search.value = text;
     clearTimeout(searchTimer);
     searchTimer = setTimeout(applyCatalogFilters, 250);
   }
@@ -161,9 +165,10 @@ export function useCatalogList(props: { fixedCategory?: string }, detail: Catalo
 
   return {
     category,
-    categoryOptions,
+    categoryTabs,
     search,
     names,
+    nameItems,
     page,
     totalPages,
     optionsLoading,
@@ -175,7 +180,6 @@ export function useCatalogList(props: { fixedCategory?: string }, detail: Catalo
     syncName,
     selectCatalog,
     changeCategory,
-    resetCatalogFilters,
     searchNames,
     applyCatalogFilters,
     cancelPendingSearch,

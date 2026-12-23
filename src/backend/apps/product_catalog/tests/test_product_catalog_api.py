@@ -66,6 +66,11 @@ class ProductCatalogApiTests(APITestCase):
             self.assertEqual(current.data["data"]["product_code"], "  C  001  ")
             self.assertEqual(current.data["data"]["scale"], "按单定制 原值")
 
+    def test_list_puts_newest_product_first(self):
+        older, newer = self.create_product(item_number="旧"), self.create_product(item_number="新")
+        rows = self.client.get(ROOT).data["data"]
+        self.assertEqual([row["id"] for row in rows], [newer.data["data"]["id"], older.data["data"]["id"]])
+
     def test_list_filters_names_products_and_has_fifty_row_pagination(self):
         current = self.create_product()
         self.Product.objects.bulk_create([self.Product(name=self.name, item_number=f"bulk-{index}") for index in range(54)])

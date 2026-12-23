@@ -55,13 +55,16 @@ class WorkshopEmployeeSerializer(serializers.ModelSerializer):
     can_edit = serializers.SerializerMethodField()
     role_workshop = serializers.SerializerMethodField()
     role_workshop_name = serializers.SerializerMethodField()
+    is_local = serializers.BooleanField(read_only=True, default=False)
+    roster_hidden = serializers.BooleanField(read_only=True, default=False)
 
     class Meta:
         model = Employee
         fields = [
             "id", "workshop", "workshop_name", "position", "name", "is_supervisor", "status",
             "employee", "employee_code", "employee_name", "employee_status", "employee_archived", "department", "roles",
-            "status_display", "can_edit", "role_workshop", "role_workshop_name", "created_at", "updated_at",
+            "status_display", "can_edit", "role_workshop", "role_workshop_name",
+            "is_local", "roster_hidden", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "employee_code", "created_at", "updated_at"]
 
@@ -121,6 +124,15 @@ class WorkshopEmployeeSerializer(serializers.ModelSerializer):
             if name and name not in names:
                 names.append(name)
         return "、".join(names) or "未分配"
+
+
+class WorkshopLocalEmployeeSerializer(serializers.Serializer):
+    workshop = serializers.UUIDField()
+    name = serializers.CharField(max_length=50, error_messages={"blank": "请填写姓名。", "max_length": "姓名不能超过 50 个字。"})
+
+
+class WorkshopRosterSerializer(serializers.Serializer):
+    hidden = serializers.BooleanField()
 
 
 class WorkshopEmployeeOptionSerializer(serializers.ModelSerializer):

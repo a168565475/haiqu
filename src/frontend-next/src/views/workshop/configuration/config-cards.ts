@@ -13,8 +13,8 @@ export const cardDefinitions: ConfigCard[] = [
     kind: 'employees',
     permission: 'workshop_config.view_workshopemployee',
     title: '车间员工',
-    description: '直接为生产部员工安排车间、岗位与主管。',
-    source: '员工来源：行政生产部'
+    description: '管理各车间的员工名单、岗位与主管。',
+    source: '员工来自行政生产部，也可直接添加不用企业微信的人。'
   },
   {
     kind: 'crafts',

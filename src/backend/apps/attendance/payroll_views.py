@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 from apps.core.api.permissions import HasActiveEmployee
 from apps.core.audit import write_audit_log
 from apps.organizations.models import Employee
+from apps.organizations.selectors import without_workshop_local
 from apps.wecom.middleware import WeComExceptionReporterFilter
 from apps.wecom.selectors import get_config
 from . import payroll_selectors, payroll_services
@@ -115,7 +116,7 @@ class AttendanceEmploymentRosterView(APIView):
         from apps.organizations.models import EmployeeStatus
 
         qs = (
-            Employee.objects.filter(archived_at__isnull=True)
+            without_workshop_local(Employee.objects.filter(archived_at__isnull=True))
             .select_related("workshop")
             .prefetch_related("organization_assignments__organization_unit")
             .order_by("display_name", "employee_code")

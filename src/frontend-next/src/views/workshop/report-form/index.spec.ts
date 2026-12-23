@@ -1,6 +1,7 @@
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
 import ElementPlus, { ElDatePicker, ElInput, ElMessage, ElMessageBox, ElSelect } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import EmployeeRoster from '../employee-roster/index.vue';
 import WorkReportForm from './index.vue';
 
 const mocks = vi.hoisted(() => ({
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   back: vi.fn()
 }));
+const allowed = vi.hoisted(() => new Set<string>());
 const route = vi.hoisted(() => ({
   params: { reportId: 'report-1' } as Record<string, string>,
   query: {} as Record<string, string>
@@ -29,7 +31,10 @@ vi.mock('@/api/workshopReporting', () => ({
   updateWorkReport: mocks.update
 }));
 vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ user: { username: 'admin', display_name: '超级管理员' }, hasPermission: () => false })
+  useAuthStore: () => ({
+    user: { username: 'admin', display_name: '超级管理员' },
+    hasPermission: (code: string) => allowed.has(code)
+  })
 }));
 
 const wrappers: ReturnType<typeof mount>[] = [];
@@ -216,6 +221,7 @@ beforeEach(() => {
 
 afterEach(() => {
   wrappers.splice(0).forEach(wrapper => wrapper.unmount());
+  allowed.clear();
 });
 
 describe('报工直接编辑', () => {
@@ -1191,6 +1197,27 @@ describe('报工直接编辑', () => {
       })
     );
     confirm.mockRestore();
+  });
+
+  it('员工管理弹窗只管当前车间，没有权限时不显示入口', async () => {
+    route.params = {};
+    route.query = { schedule_product_id: 'product-1', workshop_id: 'workshop-1', craft_id: 'craft-1' };
+    const open = async () => {
+      const wrapper = mount(WorkReportForm, {
+        attachTo: document.body,
+        global: { plugins: [ElementPlus], stubs: { WorkshopEmployeeRoster: true } }
+      });
+      wrappers.push(wrapper);
+      await flushPromises();
+      return { wrapper, entry: wrapper.findAll('button').find(button => button.text() === '员工管理') };
+    };
+    expect((await open()).entry).toBeUndefined();
+
+    allowed.add('workshop_config.view_workshopemployee');
+    const { wrapper, entry } = await open();
+    await entry!.trigger('click');
+    await flushPromises();
+    expect(wrapper.findComponent(EmployeeRoster).props('lockedWorkshop')).toBe('workshop-1');
   });
 
   describe('提交规则', () => {

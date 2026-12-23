@@ -42,7 +42,9 @@ class MasterWorkshopEmployeeTests(APITestCase):
         self.assertEqual([row["id"] for row in response.data["data"]], [str(self.worker.pk)])
         self.assertEqual(Employee.objects.count(), count)
         self.assertNotIn("workshop_config_employee", connection.introspection.table_names())
-        self.assertIn(self.client.post("/api/v1/workshop-config/employees/", {}, format="json").status_code, (403, 405))
+        # 主任可以填姓名添加人，但没填全时不能建出员工。
+        self.assertIn(self.client.post("/api/v1/workshop-config/employees/", {}, format="json").status_code, (400, 403))
+        self.assertEqual(Employee.objects.count(), count)
 
     def test_roster_displays_current_department_and_roles(self):
         role = RoleProfile.objects.create(

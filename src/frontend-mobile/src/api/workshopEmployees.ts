@@ -45,7 +45,12 @@ export async function updateWorkshopEmployee(id: string, payload: Partial<Worksh
   return versioned(await apiClient.patch<{ data: WorkshopEmployee }>(`${base}${encodeURIComponent(id)}/`, payload, { headers: { 'If-Match': etag } }))
 }
 
-export async function deleteWorkshopEmployee(id: string, etag: string): Promise<void> {
-  requireVersion(etag)
-  await apiClient.delete(`${base}${encodeURIComponent(id)}/`, { headers: { 'If-Match': etag } })
+/** 直接填姓名添加，给不用企业微信的人；只在本车间出现 */
+export async function addLocalEmployee(workshop: string, name: string): Promise<VersionedWorkshopEmployee> {
+  return versioned(await apiClient.post<{ data: WorkshopEmployee }>(base, { workshop, name }))
+}
+
+/** 从本车间名单移除或恢复，不改员工档案 */
+export async function setRosterHidden(id: string, hidden: boolean): Promise<VersionedWorkshopEmployee> {
+  return versioned(await apiClient.post<{ data: WorkshopEmployee }>(`${base}${encodeURIComponent(id)}/roster/`, { hidden }))
 }

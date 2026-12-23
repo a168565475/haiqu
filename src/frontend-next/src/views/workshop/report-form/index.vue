@@ -4,7 +4,7 @@ import { formatWageMoney } from '@/utils/wageMoney';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import FormActions from '@/components/page/form-actions.vue';
 import PagePanel from '@/components/page/page-panel.vue';
-import WorkshopConfigManager from '@/components/workshop/WorkshopConfigManager.vue';
+import EmployeeRoster from '../employee-roster/index.vue';
 import LineTable from './modules/line-table.vue';
 import ScopeFields from './modules/scope-fields.vue';
 import { provideReportForm, useReportForm } from './use-report-form';
@@ -52,12 +52,12 @@ onMounted(load);
     <AppWindowDialog
       v-model="managerVisible"
       title="员工管理"
-      :width="1100"
-      :height="720"
+      :width="900"
+      :height="680"
       destroy-on-close
       @closed="refreshEmployees"
     >
-      <WorkshopConfigManager v-if="managerVisible" kind="employees" :initial-workshop="form.workshopId" lock-workshop />
+      <EmployeeRoster v-if="managerVisible" :locked-workshop="form.workshopId" />
     </AppWindowDialog>
   </section>
 </template>

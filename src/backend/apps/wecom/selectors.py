@@ -7,6 +7,7 @@ from django.views.decorators.debug import sensitive_variables
 from apps.audit.models import AuditLog
 from apps.core.api.concurrency import etag_for_instance
 from apps.organizations.models import Employee
+from apps.organizations.selectors import without_workshop_local
 from .credentials import CredentialError, decrypt_secret, encryption_ready
 from .login_selectors import ACTIVE_BINDING, bindings_with_login_permission, has_role_action
 from .models import WeComBinding, WeComConfig
@@ -112,8 +113,9 @@ def binding_payload(binding):
 
 
 def employee_options(search=""):
-    queryset = Employee.objects.filter(status="ACTIVE", archived_at__isnull=True, wecom_binding__isnull=True).filter(
-        Q(user__isnull=True) | Q(user__is_active=True)).select_related("user")
+    queryset = without_workshop_local(Employee.objects.filter(
+        status="ACTIVE", archived_at__isnull=True, wecom_binding__isnull=True,
+    )).filter(Q(user__isnull=True) | Q(user__is_active=True)).select_related("user")
     if search:
         queryset = queryset.filter(Q(employee_code__icontains=search) | Q(display_name__icontains=search) | Q(user__username__icontains=search))
     return [{"id": employee.pk, "employee_code": employee.employee_code, "display_name": employee.display_name,

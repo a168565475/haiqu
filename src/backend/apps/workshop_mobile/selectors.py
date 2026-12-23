@@ -11,7 +11,7 @@ from apps.material_issues.services import ELIGIBLE_TASK_STATUSES
 from apps.organizations.models import Employee
 from apps.production_scheduling.models import ProductionScheduleProductCraft, ScheduleStatus
 from apps.production_tasks.selectors import legacy_accessible_production_tasks, production_task_product_image
-from apps.workshop_config.selectors import active_employees
+from apps.workshop_config.selectors import roster_employees
 from apps.workshop_config.constants import FIXED_WORKSHOP_NAMES
 from apps.workshop_config.models import CraftType, PlanCategory, RecordStatus, Workshop
 from apps.workshop_reporting.models import WageScheme, WageSchemeStatus, WorkReportLine, WorkshopPlanExecution, WorkshopPlanStatus
@@ -216,7 +216,7 @@ def mobile_plan_data(request, keys, *, production_date=None, include_people=Fals
     employees_by_workshop = defaultdict(list)
     if include_people:
         people_workshops = {link.craft.workshop_id for link in links if link.pk in permission_ids[ISSUE_VIEW] or link.pk in permission_ids[REPORT_VIEW]}
-        for employee in active_employees(Employee.objects.filter(workshop_id__in=people_workshops)).order_by("display_name", "id"):
+        for employee in roster_employees(Employee.objects.filter(workshop_id__in=people_workshops)).order_by("display_name", "id"):
             employees_by_workshop[employee.workshop_id].append({"id": str(employee.pk), "name": employee.display_name, "workshop_id": str(employee.workshop_id)})
     result = []
     for key in keys:

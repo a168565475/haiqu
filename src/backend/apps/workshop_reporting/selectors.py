@@ -108,13 +108,13 @@ def wage_scheme_editor_filter(employee_id):
 
 def last_work_report_employees(lines, *, work_item_ids, workshop_id):
     from apps.organizations.models import Employee
-    from apps.workshop_config.selectors import active_employees
+    from apps.workshop_config.selectors import roster_employees
 
     relevant = lines.filter(work_item_id__in=work_item_ids)
     latest = relevant.filter(work_item_id=OuterRef("work_item_id")).order_by(
         "-report__created_at", "-report_id",
     ).values("report_id")[:1]
-    employees = active_employees(Employee.objects.filter(workshop_id=workshop_id))
+    employees = roster_employees(Employee.objects.filter(workshop_id=workshop_id))
     rosters = defaultdict(list)
     for work_item_id, employee_id, production_line in relevant.filter(
         report_id=Subquery(latest), workshop_employee__in=employees,

@@ -13,7 +13,7 @@ from apps.material_issues.scopes import PLAN_WORKSHOP_NAMES
 from apps.organizations.models import Employee
 from apps.production_scheduling.models import ProductionScheduleProduct
 from apps.production_scheduling.selectors import schedule_items_for_category, schedule_plan_categories
-from apps.workshop_config.selectors import active_employees, locked_active_employees
+from apps.workshop_config.selectors import locked_active_employees, roster_employees
 from .models import EmployeeWorkAssignment
 from .selectors import allowed_workshop_ids
 
@@ -66,7 +66,7 @@ def report_assignment_rosters(request, schedule_product_id, work_item_ids, works
             return None
     if not schedule_items_for_category(request, category, workshop_id=workshop_id).filter(pk=schedule_product_id).exists():
         return None
-    active = active_employees(Employee.objects.filter(workshop_id=workshop_id))
+    active = roster_employees(Employee.objects.filter(workshop_id=workshop_id))
     rows = EmployeeWorkAssignment.objects.filter(
         schedule_product_id=schedule_product_id, work_item_id__in=work_item_ids, employee__in=active,
     ).order_by("production_line", "employee__display_name", "employee_id")
@@ -107,7 +107,7 @@ def sync_report_assignments(request, schedule_product, scheme, changes, *, produ
         if any((line is not None) != (category == "ASSEMBLY") for line in selected.values()):
             raise ValidationError({"assignment_changes": "装配须指定生产线，其他车间不填生产线。"})
         rows = EmployeeWorkAssignment.objects.filter(schedule_product_id=product_id, work_item_id=work_item,
-            employee__in=active_employees(Employee.objects.filter(workshop_id=scheme.workshop_id)))
+            employee__in=roster_employees(Employee.objects.filter(workshop_id=scheme.workshop_id)))
         previous = {m["workshop_employee_id"]: m["production_line"] for m in change["previous"]}
         if dict(rows.values_list("employee_id", "production_line")) != previous:
             raise PreconditionFailed("工序派工名单已变化，请刷新后重新选择。")

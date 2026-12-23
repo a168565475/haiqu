@@ -16,9 +16,9 @@ from apps.organizations.models import Employee
 
 from ..constants import FIXED_WORKSHOP_NAMES
 from ..models import Craft, CraftType, Operation, RecordStatus, Workshop
-from ..selectors import accessible_role_workshop_employees, accessible_workshop_employees, crafts_with_context, employee_workshop_ids, employees_with_context, operations_with_context, workshop_config_rows, workshops_with_statistics
-from ..services import copy_operation_scheme, create_config, delete_operation, update_config, update_employee_workshop
-from .serializers import CraftSerializer, OperationSchemeCopyResultSerializer, OperationSchemeCopySerializer, OperationSerializer, WorkshopEmployeeOptionsResponseSerializer, WorkshopEmployeeOptionsSerializer, WorkshopEmployeeSerializer, WorkshopSerializer
+from ..selectors import roster_hidden, accessible_role_workshop_employees, accessible_workshop_employees, crafts_with_context, employee_workshop_ids, employees_with_context, operations_with_context, workshop_config_rows, workshops_with_statistics
+from ..services import add_local_employee, copy_operation_scheme, create_config, delete_operation, set_roster_hidden, update_config, update_employee_workshop
+from .serializers import CraftSerializer, OperationSchemeCopyResultSerializer, OperationSchemeCopySerializer, OperationSerializer, WorkshopEmployeeOptionsResponseSerializer, WorkshopLocalEmployeeSerializer, WorkshopRosterSerializer, WorkshopEmployeeOptionsSerializer, WorkshopEmployeeSerializer, WorkshopSerializer
 
 
 def _parse_uuid(value, field_name):
@@ -140,8 +140,10 @@ class WorkshopViewSet(
 class WorkshopEmployeeViewSet(BaseConfigViewSet):
     serializer_class = WorkshopEmployeeSerializer
     model_class = Employee
-    http_method_names = ["get", "patch", "put", "delete", "head", "options"]
+    http_method_names = ["get", "post", "patch", "put", "delete", "head", "options"]
     action_permission_map = {
+        "create": "workshop_config.change_workshopemployee",
+        "roster": "workshop_config.change_workshopemployee",
         "list": "workshop_config.view_workshopemployee",
         "retrieve": "workshop_config.view_workshopemployee",
         "summary": "workshop_config.view_workshopemployee",
@@ -156,7 +158,7 @@ class WorkshopEmployeeViewSet(BaseConfigViewSet):
             return Employee.objects.none()
         permission = self.action_permission_map.get(self.action, "workshop_config.view_workshopemployee")
         queryset = accessible_workshop_employees(self.request, permission)
-        if self.action in {"retrieve", "update", "partial_update", "destroy"}:
+        if self.action in {"retrieve", "update", "partial_update", "destroy", "roster"}:
             role_queryset = accessible_role_workshop_employees(self.request, permission)
             queryset = Employee.objects.filter(
                 Q(pk__in=queryset.values("pk")) | Q(pk__in=role_queryset.values("pk")),
@@ -200,6 +202,11 @@ class WorkshopEmployeeViewSet(BaseConfigViewSet):
             queryset = queryset.filter(workshop__isnull=False, workshop_position="")
         elif position_state == "SET":
             queryset = queryset.exclude(workshop_position="")
+        roster = self.request.query_params.get("roster", "").strip().upper()
+        if roster not in {"", "SHOWN", "REMOVED"}:
+            raise ValidationError({"roster": "名单范围参数不正确。"})
+        if roster:
+            queryset = queryset.filter(roster_hidden()) if roster == "REMOVED" else queryset.exclude(roster_hidden())
         keyword = self.request.query_params.get("q", "").strip()
         if keyword:
             queryset = queryset.filter(Q(display_name__icontains=keyword) | Q(employee_code__icontains=keyword)
@@ -219,6 +226,35 @@ class WorkshopEmployeeViewSet(BaseConfigViewSet):
         except DjangoValidationError as exc:
             raise ValidationError(_django_validation_details(exc)) from exc
         return self._response_with_etag(employees_with_context(Employee.objects.filter(pk=instance.pk)).get())
+
+    def _employee_response(self, employee, response_status=status.HTTP_200_OK):
+        return self._response_with_etag(employees_with_context(Employee.objects.filter(pk=employee.pk)).get(), response_status)
+
+    @extend_schema(request=WorkshopLocalEmployeeSerializer, responses={201: WorkshopEmployeeSerializer},
+                   description="主任直接填姓名添加不用企业微信的人，只在本车间出现。")
+    def create(self, request, *args, **kwargs):
+        serializer = WorkshopLocalEmployeeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            employee = add_local_employee(workshop_id=data["workshop"], name=data["name"],
+                                          actor_employee=self.actor_employee(), request=request)
+        except DjangoValidationError as exc:
+            raise ValidationError(_django_validation_details(exc)) from exc
+        return self._employee_response(employee, status.HTTP_201_CREATED)
+
+    @extend_schema(request=WorkshopRosterSerializer, responses=WorkshopEmployeeSerializer,
+                   description="从本车间名单移除或恢复，不改员工档案。")
+    @action(detail=True, methods=["post"])
+    def roster(self, request, pk=None):
+        serializer = WorkshopRosterSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            employee = set_roster_hidden(instance_id=self.get_object().pk, hidden=serializer.validated_data["hidden"],
+                                         actor_employee=self.actor_employee(), request=request)
+        except DjangoValidationError as exc:
+            raise ValidationError(_django_validation_details(exc)) from exc
+        return self._employee_response(employee)
 
     @extend_schema(responses=WorkshopEmployeeOptionsResponseSerializer)
     @action(detail=False, methods=["get"], url_path="options", pagination_class=None)
@@ -246,6 +282,10 @@ class WorkshopEmployeeViewSet(BaseConfigViewSet):
 
     def destroy(self, request, *args, **kwargs):
         current = self.get_object()
+        if current.is_local:
+            # 旧页面的“解除安排”用在手工添加的人身上，等同移除。
+            set_roster_hidden(instance_id=current.pk, hidden=True, actor_employee=self.actor_employee(), request=request)
+            return Response(status=status.HTTP_204_NO_CONTENT)
         update_employee_workshop(instance_id=current.pk, actor_employee=self.actor_employee(), request=request,
                                  validated_data={"workshop": None, "workshop_position": "", "workshop_is_supervisor": False, "workshop_status": "ACTIVE"})
         return Response(status=status.HTTP_204_NO_CONTENT)

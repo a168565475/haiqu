@@ -87,6 +87,24 @@ class WorkshopEmployee(Employee):
         default_permissions = ("view", "change")
 
 
+class WorkshopRosterEntry(TimeStampedModel):
+    """车间名单：只影响本车间显示谁，不改员工档案、考勤和工资。"""
+
+    workshop = models.ForeignKey(Workshop, on_delete=models.PROTECT, related_name="roster_entries")
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.PROTECT, related_name="workshop_roster_entries")
+    # 主任手工添加的人：不用企业微信，只在本车间出现，不进行政员工、考勤和工资名单。
+    is_local = models.BooleanField(default=False)
+    hidden = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "workshop_config_roster_entry"
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["workshop", "employee"], name="workshop_roster_unique"),
+            models.UniqueConstraint(fields=["employee"], condition=Q(is_local=True), name="workshop_roster_one_local"),
+        ]
+
+
 class Craft(NoPhysicalDeleteModel):
     craft_type = models.CharField(max_length=20, choices=CraftType.choices)
     workshop = models.ForeignKey(

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { isAxiosError, isCancel } from 'axios'
-import { ActionSheet as VanActionSheet, Button as VanButton, Empty as VanEmpty, Field as VanField, Loading as VanLoading, Popup as VanPopup, Search as VanSearch, showConfirmDialog, showSuccessToast } from 'vant'
-import 'vant/es/action-sheet/style'
+import { Button as VanButton, Empty as VanEmpty, Field as VanField, Loading as VanLoading, Popup as VanPopup, Search as VanSearch, showConfirmDialog, showSuccessToast } from 'vant'
 import 'vant/es/button/style'
 import 'vant/es/empty/style'
 import 'vant/es/field/style'
@@ -11,7 +10,7 @@ import 'vant/es/popup/style'
 import 'vant/es/search/style'
 import WorkPage from '@/components/WorkPage.vue'
 import { useAuthStore } from '@/stores/auth'
-import { deleteWorkshopEmployee, fetchWorkshopEmployee, fetchWorkshopEmployeeOptions, fetchWorkshopEmployees, updateWorkshopEmployee } from '@/api/workshopEmployees'
+import { addLocalEmployee, fetchWorkshopEmployee, fetchWorkshopEmployeeOptions, fetchWorkshopEmployees, setRosterHidden, updateWorkshopEmployee } from '@/api/workshopEmployees'
 import type { WorkshopEmployee, WorkshopEmployeeInput, WorkshopEmployeeOptions } from '@/types/workshopEmployees'
 import { errorMessage } from '@/utils/errors'
 
@@ -30,7 +29,11 @@ const editableWorkshops = computed(() => options.value.editable_workshops.filter
   && (!props.workshopId || item.id === props.workshopId)))
 const search = ref('')
 const workshop = ref(props.workshopId || '')
-const viewMode = ref<'pending' | 'all'>(props.workshopId ? 'all' : 'pending')
+type ViewMode = 'all' | 'pending' | 'removed'
+const viewModes: { value: ViewMode; label: string }[] = [
+  { value: 'all', label: '车间员工' }, { value: 'pending', label: '待设置岗位' }, { value: 'removed', label: '已移除' },
+]
+const viewMode = ref<ViewMode>(props.workshopId ? 'all' : 'pending')
 const page = ref(1)
 const total = ref(0)
 const totalPages = ref(0)
@@ -42,25 +45,23 @@ const editing = ref<WorkshopEmployee | null>(null)
 const etag = ref('')
 const editorError = ref('')
 const conflict = ref(false)
-const form = reactive<WorkshopEmployeeInput>({ workshop: '', position: '', is_supervisor: false, status: 'ACTIVE' })
+const form = reactive<Omit<WorkshopEmployeeInput, 'status'>>({ workshop: '', position: '', is_supervisor: false })
+const addOpen = ref(false)
+const addError = ref('')
+const addForm = reactive({ workshop: '', name: '' })
 const batchMode = ref(false)
 const batchOpen = ref(false)
 const selected = ref(new Map<string, WorkshopEmployee>())
-const batchForm = reactive({ workshop: '', position: '', is_supervisor: null as boolean | null, status: '' as '' | WorkshopEmployeeInput['status'] })
+const batchForm = reactive({ workshop: '', position: '', is_supervisor: null as boolean | null })
 const batchError = ref('')
 const batchResult = ref<BatchResult>()
-const actionEmployee = ref<WorkshopEmployee | null>(null)
-const assignmentActions = computed(() => [
-  { name: actionEmployee.value?.status === 'ACTIVE' ? '结束任职' : '恢复任职', value: 'status' as const },
-  { name: '解除安排', value: 'clear' as const, color: '#b42318' },
-])
 let listController: AbortController | undefined
 const lifetime = new AbortController()
 let active = true
 
 const canEdit = (row: WorkshopEmployee) => canChange.value && row.can_edit
 const employeeName = (row: WorkshopEmployee) => row.employee_name || row.name
-const statusLabel = (row: WorkshopEmployee) => !row.workshop ? '未安排' : row.status === 'ACTIVE' ? '任职中' : '已离岗'
+const statusLabel = (row: WorkshopEmployee) => !row.workshop ? '未安排' : row.roster_hidden ? '已移除' : row.status === 'ACTIVE' ? '任职中' : '已离岗'
 const selectableRows = computed(() => rows.value.filter(canEdit))
 const selectedRows = computed(() => [...selected.value.values()])
 const batchNeedsPosition = computed(() => selectedRows.value.some(row => !row.position.trim()))
@@ -68,12 +69,6 @@ const allPageSelected = computed(() => selectableRows.value.length > 0 && select
 const batchWorkshops = computed(() => editableWorkshops.value.filter(workshop =>
   selectedRows.value.every(row => !row.role_workshop || row.role_workshop === workshop.id),
 ))
-
-function selectAssignmentAction(action: { value: 'status' | 'clear' }) {
-  const row = actionEmployee.value
-  actionEmployee.value = null
-  if (row) void changeAssignment(row, action.value)
-}
 
 async function load(refreshOptions = false) {
   if (!canView.value) return
@@ -94,6 +89,7 @@ async function load(refreshOptions = false) {
       q: search.value.trim() || undefined,
       workshop: workshop.value || undefined,
       position_state: viewMode.value === 'pending' ? 'ROLE_PENDING' : 'ROLE_ALL',
+      roster: viewMode.value === 'removed' ? 'REMOVED' : 'SHOWN',
     }, current.signal)
     if (!active || current !== listController) return
     if (page.value > 1 && result.meta.total_pages < page.value) {
@@ -119,7 +115,7 @@ async function load(refreshOptions = false) {
 function searchList() { page.value = 1; void load() }
 function backToReport() { if (!busy.value) emit('back') }
 function changePage(value: number) { page.value = value; void load() }
-function changeViewMode(value: 'pending' | 'all') {
+function changeViewMode(value: ViewMode) {
   if (viewMode.value === value || busy.value) return
   viewMode.value = value
   page.value = 1
@@ -147,7 +143,7 @@ function exitBatch() {
   batchOpen.value = false
   batchMode.value = false
   selected.value.clear()
-  Object.assign(batchForm, { workshop: '', position: '', is_supervisor: null, status: '' })
+  Object.assign(batchForm, { workshop: '', position: '', is_supervisor: null })
   batchResult.value = undefined
   batchError.value = ''
 }
@@ -163,7 +159,6 @@ function batchPatch(row: WorkshopEmployee, settings: Partial<WorkshopEmployeeInp
   if (workshop !== row.workshop) patch.workshop = workshop
   if (position !== row.position) patch.position = position
   if (settings.is_supervisor !== undefined && settings.is_supervisor !== row.is_supervisor) patch.is_supervisor = settings.is_supervisor
-  if (settings.status && settings.status !== row.status) patch.status = settings.status
   return patch
 }
 
@@ -175,7 +170,6 @@ async function saveBatch() {
     ...(batchForm.workshop ? { workshop: batchForm.workshop } : {}),
     ...(position ? { position } : {}),
     ...(batchForm.is_supervisor === null ? {} : { is_supervisor: batchForm.is_supervisor }),
-    ...(batchForm.status ? { status: batchForm.status } : {}),
   }
   if (!Object.keys(settings).length) { batchError.value = '请至少填写一项设置。'; return }
   const employees = selectedRows.value
@@ -226,7 +220,7 @@ async function openEditor(row: WorkshopEmployee) {
     if (!canEdit(detail.data)) throw new Error('该员工已不在可修改范围，请刷新名单。')
     editing.value = detail.data
     etag.value = detail.etag
-    Object.assign(form, { workshop: detail.data.workshop || detail.data.role_workshop || '', position: detail.data.position, is_supervisor: detail.data.is_supervisor, status: detail.data.status })
+    Object.assign(form, { workshop: detail.data.workshop || detail.data.role_workshop || '', position: detail.data.position, is_supervisor: detail.data.is_supervisor })
     conflict.value = false
     editorError.value = ''
     editorOpen.value = true
@@ -254,7 +248,7 @@ async function save() {
   if (!form.position.trim()) { editorError.value = '请输入岗位。'; return }
   busy.value = true
   try {
-    await updateWorkshopEmployee(editing.value.id, { workshop: form.workshop, position: form.position.trim(), is_supervisor: form.is_supervisor, status: form.status }, etag.value)
+    await updateWorkshopEmployee(editing.value.id, { workshop: form.workshop, position: form.position.trim(), is_supervisor: form.is_supervisor }, etag.value)
     if (!active) return
     editorOpen.value = false
     showSuccessToast('已保存车间配置')
@@ -267,29 +261,68 @@ async function save() {
   } finally { if (active) busy.value = false }
 }
 
-async function changeAssignment(row: WorkshopEmployee, action: 'status' | 'clear') {
-  if (busy.value || !canEdit(row) || !row.workshop) return
+async function changeRoster(row: WorkshopEmployee, hidden: boolean) {
+  if (busy.value || !canEdit(row)) return
+  busy.value = true
+  message.value = ''
+  const name = employeeName(row)
+  try {
+    if (hidden) {
+      try {
+        await showConfirmDialog({ title: `移除“${name}”？`, message: '只是本车间的名单里不再显示，员工档案、考勤和以前的报工都不变。需要时可在“已移除”里恢复。', confirmButtonText: '移除' })
+      } catch { return }
+      if (!active) return
+    }
+    await setRosterHidden(row.id, hidden)
+    if (!active) return
+    showSuccessToast(hidden ? '已移除' : '已恢复')
+    await load()
+  } catch (error) {
+    if (active && !isCancel(error)) message.value = errorMessage(error, '操作失败，请刷新后核对')
+  } finally { if (active) busy.value = false }
+}
+
+/** 以前被标为“已离岗”的人，仍可在这里恢复 */
+async function resumeAssignment(row: WorkshopEmployee) {
+  if (busy.value || !canEdit(row)) return
   busy.value = true
   message.value = ''
   try {
     const detail = await fetchWorkshopEmployee(row.id, lifetime.signal)
     if (!active) return
-    if (!canEdit(detail.data)) throw new Error('该员工已不在可修改范围，请刷新名单。')
-    const nextStatus = detail.data.status === 'ACTIVE' ? 'LEFT' : 'ACTIVE'
-    const label = action === 'clear' ? '解除安排' : nextStatus === 'LEFT' ? '结束任职' : '恢复任职'
-    try {
-      await showConfirmDialog({ title: `${label}？`, message: action === 'clear'
-        ? `清除“${employeeName(detail.data)}”的车间、岗位和主管安排，员工档案与角色保留。`
-        : `确认${label}“${employeeName(detail.data)}”？仅改变车间任职，不修改行政员工状态。`, confirmButtonText: label })
-    } catch { return }
+    await updateWorkshopEmployee(row.id, { status: 'ACTIVE' }, detail.etag)
     if (!active) return
-    if (action === 'clear') await deleteWorkshopEmployee(row.id, detail.etag)
-    else await updateWorkshopEmployee(row.id, { status: nextStatus }, detail.etag)
-    if (!active) return
-    showSuccessToast(`已${label}`)
-    await load(true)
+    showSuccessToast('已恢复任职')
+    await load()
   } catch (error) {
     if (active && !isCancel(error)) message.value = errorMessage(error, '操作失败，请刷新后核对')
+  } finally { if (active) busy.value = false }
+}
+
+function openAdd() {
+  const current = editableWorkshops.value.find(item => item.id === workshop.value)
+  Object.assign(addForm, { name: '', workshop: current?.id || (editableWorkshops.value.length === 1 ? editableWorkshops.value[0].id : '') })
+  addError.value = ''
+  addOpen.value = true
+}
+
+async function saveAdd() {
+  if (busy.value) return
+  const name = addForm.name.trim()
+  if (!addForm.workshop) { addError.value = '请选择车间。'; return }
+  if (!name) { addError.value = '请填写姓名。'; return }
+  busy.value = true
+  addError.value = ''
+  try {
+    await addLocalEmployee(addForm.workshop, name)
+    if (!active) return
+    addOpen.value = false
+    showSuccessToast(`已添加${name}`)
+    viewMode.value = 'all'
+    page.value = 1
+    await load()
+  } catch (error) {
+    if (active && !isCancel(error)) addError.value = errorMessage(error, '添加失败，请核对后重试')
   } finally { if (active) busy.value = false }
 }
 
@@ -305,8 +338,7 @@ onUnmounted(() => { active = false; listController?.abort(); lifetime.abort() })
     <VanEmpty v-if="!canView" description="无权查看车间员工，请联系管理员" />
     <template v-else>
       <div class="employee-view-switch" role="tablist" aria-label="员工名单范围">
-        <button type="button" role="tab" :aria-selected="viewMode === 'pending'" :class="{ active: viewMode === 'pending' }" :disabled="loading || busy" @click="changeViewMode('pending')">待设置岗位</button>
-        <button type="button" role="tab" :aria-selected="viewMode === 'all'" :class="{ active: viewMode === 'all' }" :disabled="loading || busy" @click="changeViewMode('all')">全部员工</button>
+        <button v-for="mode in viewModes" :key="mode.value" type="button" role="tab" :aria-selected="viewMode === mode.value" :class="{ active: viewMode === mode.value }" :disabled="loading || busy" @click="changeViewMode(mode.value)">{{ mode.label }}</button>
       </div>
 
       <section class="employee-tools" aria-label="查找车间员工">
@@ -314,12 +346,13 @@ onUnmounted(() => { active = false; listController?.abort(); lifetime.abort() })
         <label v-if="!workshopId && options.workshops.length > 1" class="workshop-filter"><span>车间</span><select v-model="workshop" aria-label="筛选车间" :disabled="busy || loading" @change="searchList"><option value="">授权车间</option><option v-for="item in options.workshops" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
       </section>
       <div class="employee-list-heading">
-        <h2>{{ viewMode === 'pending' ? '待设置岗位' : '车间员工' }} <span>{{ total }} 人</span></h2>
+        <h2>{{ viewModes.find(mode => mode.value === viewMode)?.label }} <span>{{ total }} 人</span></h2>
         <div class="employee-list-actions">
           <button v-if="batchMode" type="button" class="action-link" :disabled="loading || busy || !selectableRows.length" @click="toggleBatchPage">{{ allPageSelected ? '取消本页全选' : '本页全选' }}</button>
           <template v-else>
             <button type="button" class="action-link" :disabled="loading || busy" @click="load(true)">刷新</button>
-            <VanButton v-if="selectableRows.length" type="primary" size="small" plain :disabled="loading || busy" @click="batchMode = true">批量设置</VanButton>
+            <VanButton v-if="selectableRows.length && viewMode !== 'removed'" size="small" plain :disabled="loading || busy" @click="batchMode = true">批量设置</VanButton>
+            <VanButton v-if="canChange && editableWorkshops.length" type="primary" size="small" :disabled="loading || busy" @click="openAdd">添加员工</VanButton>
           </template>
         </div>
       </div>
@@ -330,21 +363,25 @@ onUnmounted(() => { active = false; listController?.abort(); lifetime.abort() })
           <div class="employee-main">
             <div class="employee-title"><h3>{{ employeeName(row) }}</h3><span class="employee-status" :class="{ 'is-active': row.workshop && row.status === 'ACTIVE' }">{{ statusLabel(row) }}</span></div>
             <p class="employee-assignment"><span>{{ row.workshop ? row.workshop_name : row.role_workshop_name || '未对应车间' }}</span><span class="assignment-divider" aria-hidden="true">/</span><strong :class="{ 'is-unset': !row.position }">{{ row.position || '待设置岗位' }}</strong></p>
-            <p class="employee-role">角色：{{ row.roles || '未分配' }}</p>
-            <p class="employee-meta"><span>{{ row.department || '未分配部门' }}</span><span>{{ row.is_supervisor ? '主管' : '非主管' }}</span></p>
+            <p v-if="!row.is_local" class="employee-role">角色：{{ row.roles || '未分配' }}</p>
+            <p class="employee-meta"><span>{{ row.is_local ? '本车间添加' : row.department || '未分配部门' }}</span><span>{{ row.is_supervisor ? '主管' : '非主管' }}</span></p>
           </div>
           <label v-if="batchMode && canEdit(row)" class="employee-selection">
             <input type="checkbox" :aria-label="`选择${employeeName(row)}`" :checked="selected.has(row.id)" :disabled="busy" @change="toggleBatchEmployee(row)">
           </label>
           <div v-else-if="!batchMode && canEdit(row)" class="employee-actions">
-            <VanButton size="small" :type="row.position ? 'default' : 'primary'" :plain="!!row.position" :disabled="busy" @click="openEditor(row)">{{ row.position ? '编辑' : '设置岗位' }}</VanButton>
-            <button v-if="row.workshop" class="action-link" :disabled="busy" :aria-label="`${employeeName(row)}的更多操作`" @click="actionEmployee = row">更多</button>
+            <VanButton v-if="row.roster_hidden" size="small" type="primary" plain :disabled="busy" @click="changeRoster(row, false)">恢复</VanButton>
+            <template v-else>
+              <VanButton v-if="row.status === 'LEFT'" size="small" type="primary" plain :disabled="busy" @click="resumeAssignment(row)">恢复任职</VanButton>
+              <VanButton size="small" :type="row.position ? 'default' : 'primary'" :plain="!!row.position" :disabled="busy" @click="openEditor(row)">{{ row.position ? '编辑' : '设置岗位' }}</VanButton>
+              <button v-if="row.workshop" type="button" class="action-link" :disabled="busy" :aria-label="`移除${employeeName(row)}`" @click="changeRoster(row, true)">移除</button>
+            </template>
           </div>
         </article>
         <div v-if="!rows.length && !message" class="employee-empty">
-          <h3>{{ viewMode === 'pending' && !search.trim() && !workshop ? '暂无待设置岗位员工' : '暂无符合条件的员工' }}</h3>
-          <p>{{ viewMode === 'pending' && !search.trim() && !workshop ? '仅列出角色与车间明确对应的员工，可切换全部员工核对。' : '换个关键词或车间筛选条件试试。' }}</p>
-          <VanButton v-if="viewMode === 'pending' && !search.trim() && !workshop" size="small" plain type="primary" :disabled="loading || busy" @click="changeViewMode('all')">查看全部员工</VanButton>
+          <h3>{{ search.trim() ? '暂无符合条件的员工' : viewMode === 'removed' ? '没有移除过的员工' : viewMode === 'pending' && !workshop ? '暂无待设置岗位员工' : '暂无符合条件的员工' }}</h3>
+          <p v-if="search.trim() || viewMode !== 'removed'">{{ viewMode === 'pending' && !search.trim() && !workshop ? '仅列出角色与车间明确对应的员工，可切换到车间员工核对。' : '换个关键词或车间筛选条件试试。' }}</p>
+          <VanButton v-if="viewMode === 'pending' && !search.trim() && !workshop" size="small" plain type="primary" :disabled="loading || busy" @click="changeViewMode('all')">查看车间员工</VanButton>
         </div>
       </div>
       <nav v-if="totalPages > 1" class="employee-pagination" aria-label="员工分页"><VanButton size="small" :disabled="page <= 1 || loading || busy" @click="changePage(page - 1)">上一页</VanButton><span>{{ page }} / {{ totalPages }}</span><VanButton size="small" :disabled="page >= totalPages || loading || busy" @click="changePage(page + 1)">下一页</VanButton></nav>
@@ -357,7 +394,16 @@ onUnmounted(() => { active = false; listController?.abort(); lifetime.abort() })
       </div>
     </template>
 
-    <VanActionSheet :show="!!actionEmployee" :title="actionEmployee ? employeeName(actionEmployee) : ''" :actions="assignmentActions" cancel-text="取消" @update:show="value => { if (!value) actionEmployee = null }" @select="selectAssignmentAction" />
+    <VanPopup v-model:show="addOpen" position="bottom" round class="employee-editor" :close-on-click-overlay="!busy" :closeable="!busy">
+      <h2>添加员工</h2>
+      <form class="employee-editor-form" @submit.prevent="saveAdd">
+        <label v-if="editableWorkshops.length > 1" class="employee-select"><span>车间</span><select v-model="addForm.workshop" aria-label="添加到车间" :disabled="busy"><option disabled value="">请选择车间</option><option v-for="item in editableWorkshops" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
+        <VanField v-model="addForm.name" label="姓名" placeholder="填写姓名" maxlength="50" autocomplete="off" :disabled="busy" />
+        <p class="employee-editor-note">给不用企业微信的人用，只在本车间显示。</p>
+        <div v-if="addError" class="error-panel" role="alert"><p>{{ addError }}</p></div>
+        <div class="employee-editor-actions"><VanButton native-type="button" :disabled="busy" @click="addOpen = false">取消</VanButton><VanButton native-type="submit" type="primary" :loading="busy">确认添加</VanButton></div>
+      </form>
+    </VanPopup>
 
     <VanPopup v-model:show="batchOpen" position="bottom" round class="employee-editor employee-batch-editor" :close-on-click-overlay="!busy" :closeable="!busy">
       <h2>批量设置</h2>
@@ -369,7 +415,6 @@ onUnmounted(() => { active = false; listController?.abort(); lifetime.abort() })
         <VanField v-model="batchForm.position" label="岗位" :placeholder="batchNeedsPosition ? '请填写共同岗位' : '留空沿用原岗位'" maxlength="100" :disabled="busy" />
         <label class="employee-select"><span>车间</span><select v-model="batchForm.workshop" aria-label="批量车间" :disabled="busy"><option value="">按各自车间</option><option v-for="item in batchWorkshops" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
         <label class="employee-select"><span>是否主管</span><select v-model="batchForm.is_supervisor" aria-label="批量是否主管" :disabled="busy"><option :value="null">沿用原设置</option><option :value="false">否</option><option :value="true">是</option></select></label>
-        <label class="employee-select"><span>任职状态</span><select v-model="batchForm.status" aria-label="批量任职状态" :disabled="busy"><option value="">沿用原状态</option><option value="ACTIVE">任职中</option><option value="LEFT">已离岗</option></select></label>
         <p v-if="batchError" class="error-panel" role="alert">{{ batchError }}</p>
         <div v-if="batchResult" class="error-panel" role="alert">
           <p>已完成 {{ batchResult.succeeded }} 人，{{ batchResult.failed.length }} 人未完成。</p>
@@ -385,13 +430,12 @@ onUnmounted(() => { active = false; listController?.abort(); lifetime.abort() })
     <VanPopup v-model:show="editorOpen" position="bottom" round class="employee-editor" :close-on-click-overlay="!busy" :closeable="!busy" :lock-scroll="true">
       <h2>编辑车间安排</h2>
       <template v-if="editing">
-        <div class="employee-editor-identity"><strong>{{ employeeName(editing) }}</strong><span>部门：{{ editing.department || '未分配部门' }}</span><span>角色：{{ editing.roles || '未分配' }}</span></div>
+        <div class="employee-editor-identity"><strong>{{ employeeName(editing) }}</strong><span v-if="editing.is_local">本车间添加</span><template v-else><span>部门：{{ editing.department || '未分配部门' }}</span><span>角色：{{ editing.roles || '未分配' }}</span></template></div>
         <form class="employee-editor-form" @submit.prevent="save">
           <div v-if="editing.role_workshop" class="employee-role-workshop"><span>角色对应车间</span><strong>{{ editing.role_workshop_name }}</strong><small>车间按角色自动对应，不能改到其他车间。</small></div>
-          <label v-else class="employee-select"><span>车间</span><select v-model="form.workshop" aria-label="编辑车间" :disabled="busy"><option disabled value="">请选择车间</option><option v-for="item in editableWorkshops" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
+          <label v-else-if="!editing.is_local" class="employee-select"><span>车间</span><select v-model="form.workshop" aria-label="编辑车间" :disabled="busy"><option disabled value="">请选择车间</option><option v-for="item in editableWorkshops" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
           <VanField v-model="form.position" label="岗位" placeholder="填写岗位" maxlength="100" :disabled="busy" />
           <label class="employee-select"><span>是否主管</span><select v-model="form.is_supervisor" aria-label="是否主管" :disabled="busy"><option :value="false">否</option><option :value="true">是</option></select></label>
-          <label class="employee-select"><span>任职状态</span><select v-model="form.status" aria-label="车间任职状态" :disabled="busy"><option value="ACTIVE">任职中</option><option value="LEFT">已离岗</option></select></label>
           <p class="employee-editor-note">只修改车间安排；员工档案、部门和角色保持原样。</p>
           <div v-if="editorError" class="error-panel" role="alert"><p>{{ editorError }}</p><VanButton v-if="conflict" size="small" plain :disabled="busy" @click="reloadEditor">重新读取当前配置</VanButton></div>
           <div class="employee-editor-actions"><VanButton native-type="button" :disabled="busy" @click="editorOpen = false">取消</VanButton><VanButton native-type="submit" type="primary" :loading="busy" :disabled="conflict || !canChange">保存</VanButton></div>
@@ -405,7 +449,7 @@ onUnmounted(() => { active = false; listController?.abort(); lifetime.abort() })
 .employee-page { --employee-ink: #102a43; }
 .employee-page :deep(.work-content) { padding: 12px 12px 28px; }
 .employee-page.has-footer :deep(.work-content) { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
-.employee-view-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 8px; padding: 3px; border-radius: 10px; background: #e5ebf3; }
+.employee-view-switch { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px; padding: 3px; border-radius: 10px; background: #e5ebf3; }
 .employee-view-switch button { min-height: 44px; border: 0; border-radius: 7px; color: #465972; background: transparent; font-size: 14px; font-weight: 600; }
 .employee-view-switch button.active { color: #174db6; background: var(--mobile-surface); box-shadow: 0 2px 4px rgb(16 42 67 / 8%); }
 .employee-view-switch button:disabled { opacity: .55; }

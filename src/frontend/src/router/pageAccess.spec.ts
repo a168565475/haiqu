@@ -133,7 +133,7 @@ describe('岗位菜单与独立页面权限', () => {
   it('采购来源选择不要求任务或 BOM 独立页面权限', () => {
     const auth = reader(['procurement.add_purchaseorder'])
     expect(canOpenPage('purchase-order-create', auth)).toBe(true)
-    for (const page of ['production-tasks', 'production-task-detail', 'boms', 'bom-preview', 'products', 'raw-materials', 'product-catalog', 'material-catalog']) {
+    for (const page of ['production-tasks', 'production-task-detail', 'boms', 'bom-preview', 'product-catalog', 'material-catalog']) {
       expect(canOpenPage(page, auth), page).toBe(false)
     }
     expect(canOpenPage('purchase-order-create', reader(['procurement.view_purchaseorder']))).toBe(false)

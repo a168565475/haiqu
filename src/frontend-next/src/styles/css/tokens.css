@@ -117,10 +117,16 @@ html.dark {
 
 /* 以下为共用旧组件使用的名称。旧标签是深底白字，--erp-tag-* 只给它们用；新页面用 StatusTag */
 :root {
-  --erp-button-primary-surface: linear-gradient(180deg, #4d86ba 0%, #3975ab 48%, #286195 100%);
-  --erp-button-primary-border: #3975ab;
-  --erp-button-primary-hover-surface: linear-gradient(180deg, #417caf 0%, #306b9f 48%, #215887 100%);
-  --erp-button-primary-pressed-background: var(--erp-color-brand-pressed);
+  --erp-button-primary-solid: #1f6fd6;
+  --erp-button-primary-solid-hover: #1a60bb;
+  --erp-button-primary-surface: var(--erp-button-primary-solid);
+  --erp-button-primary-border: var(--erp-button-primary-solid);
+  --erp-button-primary-hover-surface: var(--erp-button-primary-solid-hover);
+  --erp-button-primary-pressed-background: #154f9c;
+  --erp-button-primary-disabled-surface: #a5c5ef;
+  --erp-button-plain-surface: #edf4fd;
+  --erp-button-plain-border: #a5c5ef;
+  --erp-button-plain-text: #1a60bb;
   --erp-tag-warning-background: #96650c;
   --erp-tag-success-background: #2c7a4b;
   --erp-tag-danger-background: #b83a37;
@@ -133,12 +139,12 @@ html.dark {
   --erp-input-focus-border: var(--erp-color-focus);
   --erp-input-shadow: 0 0 transparent;
   --erp-button-secondary-background: var(--erp-color-surface);
-  --erp-button-secondary-surface: linear-gradient(180deg, #fff, #eaf6ff);
-  --erp-button-secondary-hover-surface: linear-gradient(180deg, #f4faff, #deedfa);
-  --erp-button-secondary-border: #c5d5e4;
-  --erp-button-secondary-shadow: 0 2px 5px rgb(56 98 135 / 12%);
+  --erp-button-secondary-surface: var(--erp-color-surface);
+  --erp-button-secondary-hover-surface: #f1f5fa;
+  --erp-button-secondary-border: var(--erp-color-control-border);
+  --erp-button-secondary-shadow: none;
   --erp-button-primary-text: var(--erp-color-text-inverse);
-  --erp-button-primary-shadow: inset 0 1px 0 rgb(255 255 255 / 38%), 0 3px 7px rgb(31 85 130 / 16%);
+  --erp-button-primary-shadow: none;
   --erp-table-header-fill: var(--erp-color-subtle);
   --erp-table-grid: var(--erp-color-border);
   --erp-table-body-fill: var(--erp-color-surface);
@@ -207,6 +213,13 @@ html.dark {
 }
 
 html.dark {
+  --erp-button-primary-solid: var(--erp-color-brand);
+  --erp-button-primary-solid-hover: var(--erp-color-brand-hover);
+  --erp-button-primary-pressed-background: var(--erp-color-brand-pressed);
+  --erp-button-primary-disabled-surface: var(--erp-color-brand-light-5);
+  --erp-button-plain-surface: var(--erp-color-selected);
+  --erp-button-plain-border: var(--erp-color-brand-light-5);
+  --erp-button-plain-text: var(--erp-color-selected-text);
   --erp-button-primary-surface: linear-gradient(180deg, #3472a5, #285f8d);
   --erp-button-primary-hover-surface: linear-gradient(180deg, #3977a9, #2e6897);
   --erp-button-primary-border: #6598c0;

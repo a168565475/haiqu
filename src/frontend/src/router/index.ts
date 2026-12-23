@@ -81,8 +81,6 @@ const InquiryHandlingSettingsView = () => import('@/views/settings/InquiryHandli
 const EmailAccountSettingsView = () => import('@/views/settings/EmailAccountSettingsView.vue')
 const ProductionDataView = () => import('@/views/settings/ProductionDataView.vue')
 const ThemeSettingsView = () => import('@/views/settings/ThemeSettingsView.vue')
-const ProductInformationView = () => import('@/views/products/ProductInformationView.vue')
-const RawMaterialInformationView = () => import('@/views/products/RawMaterialInformationView.vue')
 const RawMaterialManagementView = () => import('@/views/products/RawMaterialManagementView.vue')
 const ProductManagementView = () => import('@/views/products/ProductManagementView.vue')
 const SupplierListView = () => import('@/views/procurement/SupplierListView.vue')
@@ -1172,32 +1170,8 @@ export const router = createRouter({
         pageWidth: 'fluid',
       },
     },
-    {
-      path: '/products',
-      name: 'products',
-      component: ProductInformationView,
-      meta: {
-        requiresAuth: true,
-        layout: 'erp',
-        activeMenu: 'products',
-        headerTitle: '产品管理',
-        breadcrumbs: [{ label: '产品管理' }, { label: '产品信息' }],
-        pageWidth: 'fluid',
-      },
-    },
-    {
-      path: '/raw-materials',
-      name: 'raw-materials',
-      component: RawMaterialInformationView,
-      meta: {
-        requiresAuth: true,
-        layout: 'erp',
-        activeMenu: 'raw-materials',
-        headerTitle: '产品管理',
-        breadcrumbs: [{ label: '产品管理' }, { label: '原料信息' }],
-        pageWidth: 'fluid',
-      },
-    },
+    { path: '/products', redirect: '/product-catalog' },
+    { path: '/raw-materials', redirect: '/material-catalog' },
     {
       path: '/material-catalog',
       name: 'material-catalog',

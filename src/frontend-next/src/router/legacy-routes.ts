@@ -112,8 +112,6 @@ export const legacyRoutes: LegacyRoute[] = [
   {"path":"/factory-work/:id","name":"factory-work-detail","meta":{"layout":"erp","headerTitle":"工作详情","breadcrumbs":[{"label":"我的工作"},{"label":"工作详情"}]}},
   {"path":"/tasks","name":"tasks","meta":{"layout":"erp","headerTitle":"任务中心","breadcrumbs":[{"label":"任务中心"}]}},
   {"path":"/tasks/:taskId","name":"task-detail","meta":{"layout":"erp","headerTitle":"任务详情","breadcrumbs":[{"label":"任务中心"},{"label":"任务详情"}]}},
-  {"path":"/products","name":"products","meta":{"layout":"erp","headerTitle":"产品管理","breadcrumbs":[{"label":"产品管理"},{"label":"产品信息"}]}},
-  {"path":"/raw-materials","name":"raw-materials","meta":{"layout":"erp","headerTitle":"产品管理","breadcrumbs":[{"label":"产品管理"},{"label":"原料信息"}]}},
   {"path":"/material-catalog","name":"material-catalog","meta":{"layout":"erp","headerTitle":"产品管理","breadcrumbs":[{"label":"产品管理"},{"label":"原料管理"}]}},
   {"path":"/product-catalog","name":"product-catalog","meta":{"layout":"erp","headerTitle":"产品管理","breadcrumbs":[{"label":"产品管理"}]}},
   {"path":"/workshop/configuration","name":"workshop-configuration","meta":{"layout":"erp","headerTitle":"生产车间 / 生产配置","breadcrumbs":[{"label":"生产车间"},{"label":"生产配置"}]}},

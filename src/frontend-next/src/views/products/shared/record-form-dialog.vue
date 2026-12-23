@@ -2,8 +2,19 @@
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import type { RecordFormState } from './use-record-form';
 
-/** 产品、原料资料窗口的外框：读取失败、版本冲突、保存失败都在窗口里说明 */
-const { state } = defineProps<{ title: string; saveText: string; state: RecordFormState; saveDisabled?: boolean }>();
+/** 资料窗口的外框：读取失败、版本冲突、保存失败都在窗口里说明 */
+const {
+  state,
+  width = 960,
+  readonly
+} = defineProps<{
+  title: string;
+  saveText: string;
+  state: RecordFormState;
+  width?: number;
+  /** 只看不改：不显示保存 */
+  readonly?: boolean;
+}>();
 defineSlots<{ default: () => unknown }>();
 const visible = defineModel<boolean>({ required: true });
 
@@ -15,7 +26,7 @@ const { load, loadOptions, save, reloadLatest, restoreDraft, beforeClose, reques
   <AppWindowDialog
     v-model="visible"
     :title="title"
-    :width="960"
+    :width="width"
     height="auto"
     destroy-on-close
     :before-close="beforeClose"
@@ -50,11 +61,12 @@ const { load, loadOptions, save, reloadLatest, restoreDraft, beforeClose, reques
       <ElAlert v-if="saveError" :title="saveError" type="error" :closable="false" show-icon />
     </div>
     <template #footer>
-      <ElButton :disabled="saving" @click="requestClose">取消</ElButton>
+      <ElButton :disabled="saving" @click="requestClose">{{ readonly ? '关闭' : '取消' }}</ElButton>
       <ElButton
+        v-if="!readonly"
         type="primary"
         :loading="saving"
-        :disabled="loading || Boolean(detailError) || saveDisabled"
+        :disabled="loading || Boolean(detailError)"
         @click="save"
       >
         {{ saveText }}

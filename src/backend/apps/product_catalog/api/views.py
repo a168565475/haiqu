@@ -174,7 +174,7 @@ class ProductCatalogViewSet(CatalogViewSet):
     def list(self, request):
         query = ProductListQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        page = self.paginate_queryset(selectors.product_list(**query.validated_data))
+        page = self.paginate_queryset(selectors.product_list(**query.validated_data).order_by("-created_at", "-id"))
         return self.get_paginated_response([selectors.product_summary(product) for product in page])
 
     @extend_schema(request=ProductCreateSerializer, parameters=[ETAG], responses={201: ProductDetailResponseSerializer, **ERRORS})

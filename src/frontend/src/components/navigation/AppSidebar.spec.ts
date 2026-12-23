@@ -325,10 +325,11 @@ describe('全局悬停侧栏', () => {
     expect(panel().get('[data-sidebar-hover-plate]').attributes('data-hover-menu-key')).toBe('')
   })
 
-  it('旧产品原料路由保留但菜单隐藏，独立权限可点二级菜单进入新产品管理', async () => {
+  it('旧产品信息、原料信息地址转到新页面，独立权限可点二级菜单进入新产品管理', async () => {
     expect(applicationRouter.resolve('/product-catalog').name).toBe('product-catalog')
-    expect(applicationRouter.resolve('/products').name).toBe('products')
-    expect(applicationRouter.resolve('/raw-materials').name).toBe('raw-materials')
+    const redirects = Object.fromEntries(applicationRouter.getRoutes().map(item => [item.path, item.redirect]))
+    expect(redirects['/products']).toBe('/product-catalog')
+    expect(redirects['/raw-materials']).toBe('/material-catalog')
     const { auth, router } = await setup()
     auth.user = { ...auth.user!, is_superuser: false, permissions: ['product_catalog.view_productcatalog'] }
     await nextTick()

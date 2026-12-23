@@ -1,32 +1,9 @@
 import type { RouteRecordRaw } from 'vue-router';
 
 export const productsRoutes: RouteRecordRaw[] = [
-  {
-    path: '/products',
-    name: 'products',
-    component: () => import('@/views/products/product-list/index.vue'),
-    meta: {
-      requiresAuth: true,
-      layout: 'erp',
-      activeMenu: 'products',
-      headerTitle: '产品管理',
-      breadcrumbs: [{ label: '产品管理' }, { label: '产品信息' }],
-      queryState: true
-    }
-  },
-  {
-    path: '/raw-materials',
-    name: 'raw-materials',
-    component: () => import('@/views/products/raw-material-list/index.vue'),
-    meta: {
-      requiresAuth: true,
-      layout: 'erp',
-      activeMenu: 'raw-materials',
-      headerTitle: '产品管理',
-      breadcrumbs: [{ label: '产品管理' }, { label: '原料信息' }],
-      queryState: true
-    }
-  },
+  // 旧的“产品信息”“原料信息”页面已删除，旧地址转到现在的页面
+  { path: '/products', redirect: '/product-catalog' },
+  { path: '/raw-materials', redirect: '/material-catalog' },
   {
     path: '/material-catalog',
     name: 'material-catalog',
@@ -48,7 +25,8 @@ export const productsRoutes: RouteRecordRaw[] = [
       layout: 'erp',
       activeMenu: 'product-catalog',
       headerTitle: '产品管理',
-      breadcrumbs: [{ label: '产品管理' }]
+      breadcrumbs: [{ label: '产品管理' }],
+      queryState: true
     }
   }
 ];

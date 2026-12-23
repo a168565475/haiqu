@@ -19,6 +19,8 @@ PRODUCTS = [
     ("folding wagon", "折叠拖车", "拖车与收纳"),
     # 椅子
     ("folding camping chair", "折叠露营椅", "椅子"),
+    ("padded camping chair", "夹棉折叠椅", "椅子"),
+    ("quick-fold camping chair", "一键聚拢椅", "椅子"),
     ("director chair", "导演椅", "椅子"),
     ("moon chair", "月亮椅", "椅子"),
     ("fishing chair", "钓鱼椅", "椅子"),

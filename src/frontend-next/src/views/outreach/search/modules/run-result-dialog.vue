@@ -6,6 +6,12 @@ import StatusTag from '@/components/list/status-tag.vue';
 import type { SearchRunDetail } from '@/types/outreach';
 import { resultTones, runTitle } from '../search-display';
 
+const proofColumns = [
+  { key: 'found', label: '从哪找到', width: 220 },
+  { key: 'size', label: '规模', width: 180 },
+  { key: 'pain', label: '线索', width: 220 }
+] as const;
+
 const props = defineProps<{ run: SearchRunDetail | null; terms: string[]; downloading: boolean }>();
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ download: [run: SearchRunDetail] }>();
@@ -16,6 +22,7 @@ const title = computed(() => (props.run ? `搜索结果：${runTitle(props.run)}
 <template>
   <AppWindowDialog v-model="visible" :title="title" fullscreen :width="1400">
     <div v-loading="!run" class="min-h-200px">
+      <p v-if="run?.instruction" class="mb-8px">{{ run.instruction }}</p>
       <p v-if="terms.length" class="mb-8px text-secondary">当地词：{{ terms.join('；') }}</p>
       <p v-if="run?.notes" class="mb-12px text-secondary">{{ run.notes }}</p>
       <ElTable :data="run?.candidates ?? []" row-key="id" class="result-table" empty-text="没有找到公司">
@@ -56,6 +63,19 @@ const title = computed(() => (props.run ? `搜索结果：${runTitle(props.run)}
         <ElTableColumn label="邮箱" min-width="180">
           <template #default="{ row }">{{ row.public_email || '—' }}</template>
         </ElTableColumn>
+        <template v-if="run?.kind === 'GUIDED'">
+          <ElTableColumn v-for="item in proofColumns" :key="item.key" :label="item.label" :min-width="item.width">
+            <template #default="{ row }">
+              <template v-if="row.proof[item.key]">
+                {{ row.proof[item.key].text }}
+                <a class="text-primary" :href="row.proof[item.key].url" target="_blank" rel="noopener noreferrer">
+                  网页
+                </a>
+              </template>
+              <template v-else>—</template>
+            </template>
+          </ElTableColumn>
+        </template>
         <ElTableColumn label="理由" min-width="360">
           <template #default="{ row }">{{ row.reason || '—' }}</template>
         </ElTableColumn>

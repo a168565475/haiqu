@@ -7,7 +7,7 @@ import { useSearchPageContext } from '../use-search-page';
 
 defineProps<{ error: string }>();
 const visible = defineModel<boolean>({ required: true });
-const emit = defineEmits<{ save: [] }>();
+const emit = defineEmits<{ save: []; presets: [] }>();
 const { form, dirty, canEdit, busy, countryOptions, productCatalog, buyerCatalog, owners, pinnedMarkets, nextAuto } =
   useSearchPageContext();
 
@@ -78,7 +78,10 @@ const termsOpen = ref(false);
     </ElForm>
     <template #footer>
       <div class="flex justify-end gap-8px">
-        <ElButton class="mr-auto" :disabled="!canEdit" @click="termsOpen = true">当地语言词</ElButton>
+        <div class="mr-auto flex gap-8px">
+          <ElButton :disabled="!canEdit" @click="termsOpen = true">当地语言词</ElButton>
+          <ElButton :disabled="!canEdit" @click="emit('presets')">现成指令</ElButton>
+        </div>
         <template v-if="canEdit">
           <ElButton @click="visible = false">取消</ElButton>
           <ElButton type="primary" :loading="busy === 'settings'" :disabled="!dirty" @click="emit('save')">

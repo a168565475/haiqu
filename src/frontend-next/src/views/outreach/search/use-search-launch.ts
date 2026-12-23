@@ -12,6 +12,8 @@ const DEFAULT_COUNT = 10;
 /** 按国家和品类搜索 */
 export function useManualSearch({ page, load, run }: SearchPageState) {
   const searchVisible = ref(false);
+  /** 搜索窗口的两个页签；每次打开先是普通搜索 */
+  const searchTab = ref<'normal' | 'guided'>('normal');
   const searchError = ref('');
   const searchForm = reactive({
     markets: [] as string[],
@@ -30,6 +32,7 @@ export function useManualSearch({ page, load, run }: SearchPageState) {
       count: Math.min(DEFAULT_COUNT, maxCount.value)
     });
     searchError.value = '';
+    searchTab.value = 'normal';
     searchVisible.value = true;
   }
 
@@ -48,7 +51,7 @@ export function useManualSearch({ page, load, run }: SearchPageState) {
     await load(true);
   }
 
-  return { searchVisible, searchError, searchForm, maxCount, maxMarkets, openSearch, startSearch };
+  return { searchVisible, searchTab, searchError, searchForm, maxCount, maxMarkets, openSearch, startSearch };
 }
 
 /** 找同类：以现有客户为参考，找相似的公司 */

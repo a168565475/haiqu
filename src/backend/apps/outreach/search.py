@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Case, IntegerField, Sum, Value, When
+from django.db.models import Case, Exists, IntegerField, OuterRef, Sum, Value, When
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -22,9 +22,10 @@ from apps.ai_gateway.models import LLMCallLog
 from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import queue as send_queue
 
-from . import search_terms, verification
+from . import guided, search_terms, verification
 from .countries import country_code
 from .generation.service import kb_pages
+from .guided_options import DIRECTION_BY_CODE
 from .imports import _existing_index, loose_name
 from .models import (
     CandidateResult, CompanyType, LeadCompany, LeadContact, SearchCandidate, SearchChannel, SearchKind, SearchRun,
@@ -215,10 +216,7 @@ def _words(values) -> list[str]:
     return result
 
 
-def queue_searches(*, markets: list[str], products: list[str], buyer_types: list[str] | None = None, count: int | None = None,
-                   employee=None) -> list[SearchRun]:
-    """业务员手动搜索：可以多选国家、品类、买家类型。每个国家单独搜一次（按次收费），品类和买家类型放在同一次里一起找。"""
-    config = SearchSettings.load()
+def market_codes(markets, config: SearchSettings) -> list[str]:
     codes = []
     for raw in markets or []:
         code = country_code(raw)
@@ -226,11 +224,27 @@ def queue_searches(*, markets: list[str], products: list[str], buyer_types: list
             raise ValidationError({"markets": [f"国家认不出：{raw}"]})
         if code not in codes:
             codes.append(code)
-    products, buyer_types = _words(products), _words(buyer_types)
     if not codes:
         raise ValidationError({"markets": ["请选国家。"]})
     if len(codes) > config.max_markets_per_search:
         raise ValidationError({"markets": [f"一次最多选 {config.max_markets_per_search} 个国家。"]})
+    return codes
+
+
+def ready_channel() -> SearchChannel:
+    channel = search_channel()
+    state, reason = channel_state(channel)
+    if state != "READY":
+        raise ValidationError({"detail": [f"「{channel.name}」现在不能用：{reason or '没有启用'}。"]})
+    return channel
+
+
+def queue_searches(*, markets: list[str], products: list[str], buyer_types: list[str] | None = None, count: int | None = None,
+                   employee=None) -> list[SearchRun]:
+    """业务员手动搜索：可以多选国家、品类、买家类型。每个国家单独搜一次（按次收费），品类和买家类型放在同一次里一起找。"""
+    config = SearchSettings.load()
+    codes = market_codes(markets, config)
+    products, buyer_types = _words(products), _words(buyer_types)
     if not products:
         raise ValidationError({"products": ["请选品类。"]})
     product, buyer_type = ", ".join(products), ", ".join(buyer_types)
@@ -238,10 +252,7 @@ def queue_searches(*, markets: list[str], products: list[str], buyer_types: list
         raise ValidationError({"products": ["选得太多了，少选几个。"]})
     if count is not None and not 1 <= count <= config.companies_per_search:
         raise ValidationError({"count": [f"每个国家最多找 {config.companies_per_search} 家。"]})
-    channel = search_channel()
-    state, reason = channel_state(channel)
-    if state != "READY":
-        raise ValidationError({"detail": [f"「{channel.name}」现在不能用：{reason or '没有启用'}。"]})
+    channel = ready_channel()
     return [SearchRun.objects.create(channel=channel, market=code, product=product, buyer_type=buyer_type, target_count=count,
                                      trigger=SearchTrigger.MANUAL, requested_by_employee=employee) for code in codes]
 
@@ -308,8 +319,11 @@ def schedule_auto(now=None) -> SearchRun | None:
 def claim_next(now) -> SearchRun | None:
     SearchRun.objects.filter(status=SearchRunStatus.RUNNING, started_at__lt=now - STUCK_AFTER).update(
         status=SearchRunStatus.FAILED, finished_at=now, error="搜索超时没有完成")
+    # 指令搜索：同一批、同一国家前面还有没跑完的，先不跑（后一次要知道前面找到了谁）
+    earlier = SearchRun.objects.filter(batch=OuterRef("batch"), market=OuterRef("market"), step__lt=OuterRef("step"),
+                                       status__in=OPEN_STATUSES)
     # 业务员自己点的搜索排在自动搜索前面
-    queued = SearchRun.objects.filter(status=SearchRunStatus.QUEUED).annotate(
+    queued = SearchRun.objects.filter(~Exists(earlier), status=SearchRunStatus.QUEUED).annotate(
         auto=Case(When(trigger=SearchTrigger.AUTO, then=Value(1)), default=Value(0), output_field=IntegerField()))
     for run in queued.order_by("auto", "created_at")[:3]:
         if SearchRun.objects.filter(pk=run.pk, status=SearchRunStatus.QUEUED).update(status=SearchRunStatus.RUNNING, started_at=now):
@@ -346,8 +360,11 @@ def wanted_count(run: SearchRun, config: SearchSettings) -> int:
 
 def _prompt(run: SearchRun, config: SearchSettings) -> str:
     count = wanted_count(run, config)
-    known = list(LeadCompany.objects.filter(country_code=run.market, archived_at__isnull=True)
-                 .exclude(website_domain="").values_list("website_domain", flat=True)[:80])
+    companies = LeadCompany.objects.filter(country_code=run.market, archived_at__isnull=True).exclude(website_domain="")
+    if run.kind == SearchKind.GUIDED:
+        known = list(companies.order_by("-created_at").values_list("website_domain", flat=True)[:guided.KNOWN_LIMIT])
+    else:
+        known = list(companies.values_list("website_domain", flat=True)[:80])
     names = [rule for rule in config.exclude_domains if rule and "." not in rule]
     kb_text, _, _ = kb_pages(list(getattr(settings, "OUTREACH_KB_SEARCH_PAGES", [])))
     if run.kind == SearchKind.LOOKALIKE:
@@ -363,6 +380,8 @@ def _prompt(run: SearchRun, config: SearchSettings) -> str:
             "Do not return the reference companies themselves" + (": " + ", ".join(seed_domains) if seed_domains else "."),
             "reason_zh: say which reference company each one resembles and why.",
         ]
+    elif run.kind == SearchKind.GUIDED:
+        lines = guided.prompt_lines(run, count)
     else:
         buyers = run.buyer_type or "B2B buyers"
         if "," in buyers:
@@ -403,16 +422,28 @@ def execute(run: SearchRun, *, llm=None, now=None) -> SearchRun:
         run.status, run.error, run.finished_at = SearchRunStatus.SKIPPED, (reason or "渠道没有启用")[:300], now
         run.save(update_fields=["status", "error", "finished_at", "updated_at"])
         return run
+    is_guided = run.kind == SearchKind.GUIDED
+    if is_guided:
+        target = guided.plan_target(run, config)
+        if not target:
+            run.status, run.error, run.finished_at = SearchRunStatus.SKIPPED, guided.FOUND_ENOUGH, now
+            run.save(update_fields=["status", "error", "finished_at", "updated_at"])
+            return run
+        run.target_count = target
+        run.save(update_fields=["target_count", "updated_at"])
     if run.kind != SearchKind.LOOKALIKE and not run.search_terms:
         try:  # 当地词：查对照表，缺的让 AI 翻一次存下；出错就只用英文搜
-            run.search_terms = search_terms.for_run(run, llm or get_llm_client())
+            find_terms = guided.terms_for_run if is_guided else search_terms.for_run
+            run.search_terms = find_terms(run, llm or get_llm_client())
         except Exception as exc:  # noqa: BLE001 - 不影响搜索本身
             logger.warning("搜索当地词准备失败：%s", exc)
             run.search_terms = {}
         run.save(update_fields=["search_terms", "updated_at"])
-    request = LLMRequest(task=SEARCH_TASK, system=SEARCH_SYSTEM, user=_prompt(run, config), schema=SEARCH_SCHEMA,
-                         prompt_version=SEARCH_VERSION, max_tokens=max(8000, 400 * wanted_count(run, config)))
-    options = WebSearchOptions(blocked_domains=tuple(rule for rule in config.exclude_domains if "." in rule),
+    request = LLMRequest(task=SEARCH_TASK, system=SEARCH_SYSTEM, user=_prompt(run, config),
+                         schema=guided.schema(SEARCH_SCHEMA) if is_guided else SEARCH_SCHEMA, prompt_version=SEARCH_VERSION,
+                         max_tokens=max(8000, (guided.TOKENS_PER_COMPANY if is_guided else 400) * wanted_count(run, config)))
+    rules = [rule for rule in config.exclude_domains if "." in rule]
+    options = WebSearchOptions(blocked_domains=tuple(guided.blocked(rules, run) if is_guided else rules),
                                country=run.market, price_per_call=_price_per_call(channel))
     try:
         response = (llm or get_llm_client()).search_json(request, options)
@@ -448,6 +479,12 @@ def clean_reason(text: str) -> str:
 
 EXPORT_HEADERS = ["公司", "官网", "国家", "企业类型", "主营产品", "搜索结果", "分级", "核验", "公开邮箱",
                   "联系人", "职位", "联系人邮箱", "邮箱状态", "领英", "搜到的理由"]
+GUIDED_HEADERS = ["从哪找到", "规模", "线索"]
+
+
+def _proof_text(candidate: SearchCandidate, name: str) -> str:
+    item = (candidate.proof or {}).get(name)
+    return f"{item['text']} {item['url']}" if item else ""
 
 
 def export_run(run: SearchRun, visible_company_ids=None) -> bytes:
@@ -462,7 +499,8 @@ def export_run(run: SearchRun, visible_company_ids=None) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "搜索结果"
-    sheet.append(EXPORT_HEADERS)
+    is_guided = run.kind == SearchKind.GUIDED
+    sheet.append(EXPORT_HEADERS + (GUIDED_HEADERS if is_guided else []))
     for cell in sheet[1]:
         cell.font = Font(bold=True)
     candidates = run.candidates.select_related("company").order_by("created_at")
@@ -483,31 +521,46 @@ def export_run(run: SearchRun, visible_company_ids=None) -> bytes:
                 company.get_verify_status_display() if company and company.verify_status else "",
                 candidate.public_email]
         people = contacts.get(candidate.company_id, []) if company else []
+        extra = [_proof_text(candidate, name) for name in guided.PROOF_FIELDS] if is_guided else []
         if not people:
-            sheet.append(base + ["", "", "", "", "", candidate.reason])
+            sheet.append(base + ["", "", "", "", "", candidate.reason] + extra)
         for index, person in enumerate(people):
             row = base if index == 0 else [""] * len(base)
             sheet.append(row + [person.full_name, person.title, person.email, person.get_email_status_display(),
-                                person.linkedin_url, candidate.reason if index == 0 else ""])
+                                person.linkedin_url, candidate.reason if index == 0 else ""]
+                         + (extra if index == 0 else [""] * len(extra)))
     for column, width in zip("ABCDEFGHIJKLMNO", (28, 30, 6, 10, 30, 8, 6, 8, 28, 20, 24, 30, 10, 36, 60)):
         sheet.column_dimensions[column].width = width
-    for row in sheet.iter_rows(min_row=2, min_col=15, max_col=15):
-        row[0].alignment = Alignment(wrap_text=True, vertical="top")
+    if is_guided:
+        for column in "PQR":
+            sheet.column_dimensions[column].width = 50
+    for row in sheet.iter_rows(min_row=2, min_col=15, max_col=18 if is_guided else 15):
+        for cell in row:
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
     sheet.freeze_panes = "A2"
     output = io.BytesIO()
     workbook.save(output)
     return output.getvalue()
 
 
+def direction_label(run: SearchRun) -> str:
+    direction = DIRECTION_BY_CODE.get(run.direction)
+    return direction.label if direction else ""
+
+
 def run_title(run: SearchRun) -> str:
     if run.kind == SearchKind.LOOKALIKE:
         return f"找同类 {run.market} " + "、".join(seed.get("name", "") for seed in run.seeds)
+    if run.kind == SearchKind.GUIDED:
+        return " ".join(part for part in (run.market, direction_label(run), run.product) if part)
     return " ".join(part for part in (run.market, run.product, run.buyer_type) if part)
 
 
 def _company_note(run: SearchRun) -> str:
     if run.kind == SearchKind.LOOKALIKE:
         return f"找同类：参考 {'、'.join(seed.get('name', '') for seed in run.seeds)} / {run.market}"[:500]
+    if run.kind == SearchKind.GUIDED:
+        return f"指令搜索：{direction_label(run)} / {run.product} / {run.buyer_type or '-'} / {run.market}"
     return f"自动搜索：{run.product} / {run.buyer_type or '-'} / {run.market}"
 
 
@@ -527,7 +580,8 @@ def _store_candidates(run, companies, sources, config, channel) -> tuple[dict, l
         reason = clean_reason(str(item.get("reason_zh") or ""))[:1000]
         candidate = SearchCandidate(run=run, name=name or domain, website=f"https://{domain}/" if domain else "",
                                     domain=domain, country_code=country, company_type=company_type, products=products,
-                                    public_email=email, reason=reason)
+                                    public_email=email, reason=reason,
+                                    proof=guided.proof(item, sources) if run.kind == SearchKind.GUIDED else {})
         if not name or not domain:
             candidate.result = CandidateResult.INVALID
         elif domain in seen:
@@ -553,6 +607,7 @@ def _store_candidates(run, companies, sources, config, channel) -> tuple[dict, l
             by_domain[domain] = company
             candidate.result, candidate.company = CandidateResult.CREATED, company
             created.append(company.pk)
+            guided.store_evidence(company, candidate.proof, timezone.now())
             # 只收对方自己域名下的邮箱（别人网站上的、编出来的不要）
             if email and (email_domain(email) == domain or email_domain(email).endswith("." + domain)) \
                     and not send_queue.is_suppressed(email):

@@ -45,10 +45,16 @@ export function quotaText({ quota }: XfindlyAccount) {
   return remaining === null || remaining === undefined ? '—' : `${remaining} / ${limit ?? '—'}`;
 }
 
+export function runMethod(run: SearchRun) {
+  if (run.kind === 'LOOKALIKE') return '找同类';
+  return run.kind === 'GUIDED' ? '指令搜索' : run.trigger_label;
+}
+
 export const seedNames = (run: SearchRun) => run.seeds.map(seed => seed.name).join('、');
 
 export function runTitle(run: SearchRun) {
   if (run.kind === 'LOOKALIKE') return `找同类 · ${run.market} · ${seedNames(run)}`;
+  if (run.kind === 'GUIDED') return [run.market, run.direction_label, run.product].filter(Boolean).join(' · ');
   return [run.market, run.product, run.buyer_type].filter(Boolean).join(' · ');
 }
 

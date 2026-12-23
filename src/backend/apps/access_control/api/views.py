@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from apps.audit.models import AuditLog
 from apps.core.api.concurrency import etag_for_instance
 from apps.organizations.models import Employee, RoleProfile
+from apps.organizations.selectors import without_workshop_local
 from .. import services
 from .. import account_services, team_services
 from ..models import SalesTeam
@@ -114,7 +115,7 @@ class AccessEmployeeViewSet(DeletionActions, EmployeeDepartmentActions, Employee
     serializer_class = AccessEmployeeSerializer
 
     def get_queryset(self):
-        queryset = super().get_queryset()
+        queryset = without_workshop_local(super().get_queryset())
         return employees_with_directory_context(queryset) if self.action == "list" else queryset
 
     def respond(self, employee):

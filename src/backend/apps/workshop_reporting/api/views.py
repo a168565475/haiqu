@@ -27,7 +27,7 @@ from apps.production_scheduling.selectors import accessible_production_schedules
 from apps.production_scheduling.models import ProductionScheduleProduct, ProductionScheduleProductCraft, ScheduleStatus
 from apps.production_tasks.selectors import accessible_production_tasks, production_task_product_image
 from apps.workshop_config.models import Craft, Operation, PlanCategory, RecordStatus, Workshop
-from apps.workshop_config.selectors import active_employees
+from apps.workshop_config.selectors import roster_employees
 
 from ..models import (
     task_wage_columns_available, WageScheme, WageSchemeAction, WageSchemeEvent, WageSchemeLineStatus, WageSchemeStatus, WorkReport, WorkReportLine,
@@ -147,7 +147,7 @@ class ReportingContextView(generics.GenericAPIView):
             craft_ids = source_crafts.values("craft_id")
             crafts = crafts.filter(pk__in=craft_ids)
         operations = Operation.objects.filter(status=RecordStatus.ACTIVE, craft__in=crafts).select_related("craft", "reporting_unit")
-        employees = active_employees(Employee.objects.filter(
+        employees = roster_employees(Employee.objects.filter(
             workshop__in=workshops
         )).select_related("workshop")
         bom_items = (

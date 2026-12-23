@@ -5,6 +5,7 @@ import { QuestionFilled } from '@element-plus/icons-vue';
 import WorkshopConfigManager from '@/components/workshop/WorkshopConfigManager.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { EditableResourceKind } from '@/types/workshopConfig';
+import EmployeeRoster from '../employee-roster/index.vue';
 import { cardDefinitions } from './config-cards';
 
 const route = useRoute();
@@ -27,7 +28,7 @@ const subtitle = computed(() => {
   const card = activeCard.value;
   if (!card) return '';
   if (canViewGeneralConfig.value) return `${card.description} ${card.source}`;
-  return card.kind === 'employees' ? '维护本车间员工的岗位和任职状态。' : card.description;
+  return card.kind === 'employees' ? '添加、移除本车间员工，设置岗位。' : card.description;
 });
 
 function openManager(kind: EditableResourceKind) {
@@ -76,7 +77,8 @@ function openManager(kind: EditableResourceKind) {
     </header>
 
     <div v-if="activeCard" class="min-h-0 flex-1">
-      <WorkshopConfigManager :key="activeCard.kind" :kind="activeCard.kind" />
+      <EmployeeRoster v-if="activeCard.kind === 'employees'" />
+      <WorkshopConfigManager v-else :key="activeCard.kind" :kind="activeCard.kind" />
     </div>
     <p v-else class="text-secondary">当前账号没有可维护的配置。</p>
   </section>

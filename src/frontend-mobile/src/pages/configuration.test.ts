@@ -4,8 +4,8 @@ import type { VueWrapper } from '@vue/test-utils'
 import { Field } from 'vant'
 import ConfigurationPage from './configuration.vue'
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), options: vi.fn(), detail: vi.fn(), update: vi.fn(), remove: vi.fn(), permission: vi.fn(), push: vi.fn(), confirm: vi.fn(), success: vi.fn() }))
-vi.mock('@/api/workshopEmployees', () => ({ fetchWorkshopEmployees: mocks.list, fetchWorkshopEmployeeOptions: mocks.options, fetchWorkshopEmployee: mocks.detail, updateWorkshopEmployee: mocks.update, deleteWorkshopEmployee: mocks.remove }))
+const mocks = vi.hoisted(() => ({ list: vi.fn(), options: vi.fn(), detail: vi.fn(), update: vi.fn(), roster: vi.fn(), add: vi.fn(), permission: vi.fn(), push: vi.fn(), confirm: vi.fn(), success: vi.fn() }))
+vi.mock('@/api/workshopEmployees', () => ({ fetchWorkshopEmployees: mocks.list, fetchWorkshopEmployeeOptions: mocks.options, fetchWorkshopEmployee: mocks.detail, updateWorkshopEmployee: mocks.update, setRosterHidden: mocks.roster, addLocalEmployee: mocks.add }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: mocks.permission, generation: 0 }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 vi.mock('vant', async original => ({ ...await original<typeof import('vant')>(), showConfirmDialog: mocks.confirm, showSuccessToast: mocks.success }))
@@ -26,19 +26,19 @@ beforeEach(() => {
   mocks.options.mockResolvedValue({ workshops: [workshop], editable_workshops: [workshop] })
   mocks.detail.mockResolvedValue({ data: employee, etag: '"v1"' })
   mocks.update.mockResolvedValue({ data: employee, etag: '"v2"' })
-  mocks.remove.mockResolvedValue(undefined)
+  mocks.roster.mockResolvedValue({ data: employee, etag: '"v2"' })
+  mocks.add.mockResolvedValue({ data: employee, etag: '"v1"' })
   mocks.confirm.mockResolvedValue('confirm')
 })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.runOnlyPendingTimers(); vi.useRealTimers(); document.body.innerHTML = '' })
 
 describe('手机车间员工配置', () => {
-  it('显示身份和车间字段，单车间不切换，不提供新增员工', async () => {
+  it('显示身份和车间字段，单车间不切换', async () => {
     const view = await open()
     for (const text of ['员工甲', '金工车间', '操作工', '生产部', '车间员工', '任职中']) expect(view.text()).toContain(text)
     expect(view.text()).not.toContain('E001')
     expect(view.find('[aria-label="筛选车间"]').exists()).toBe(false)
-    expect(view.text()).not.toContain('新增员工')
-    expect(mocks.list).toHaveBeenCalledWith(expect.objectContaining({ position_state: 'ROLE_PENDING' }), expect.any(AbortSignal))
+    expect(mocks.list).toHaveBeenCalledWith(expect.objectContaining({ position_state: 'ROLE_PENDING', roster: 'SHOWN' }), expect.any(AbortSignal))
   })
   it('无查看权限不请求名单，只有查看权或行不可编辑均隐藏写入口', async () => {
     mocks.permission.mockReturnValue(false)
@@ -97,7 +97,7 @@ describe('手机车间员工配置', () => {
     await view.get('[aria-label="选择员工甲"]').setValue(true)
     await view.get('[aria-label="选择员工乙"]').setValue(true)
     await click(view, '设置所选（2 人）')
-    await view.get('[aria-label="批量任职状态"]').setValue('LEFT')
+    await view.get('input[placeholder="留空沿用原岗位"]').setValue('焊工')
     await click(view, '保存设置')
     expect(view.text()).toContain('已完成 1 人，1 人未完成')
     expect(view.text()).toContain('员工乙 · 记录已更新')
@@ -106,19 +106,19 @@ describe('手机车间员工配置', () => {
 
     await click(view, '重试未完成')
     expect(mocks.update.mock.calls).toEqual([
-      ['worker-1', { status: 'LEFT' }, '"v1"'],
-      ['worker-2', { status: 'LEFT' }, '"v2"'],
-      ['worker-2', { status: 'LEFT' }, '"v3"'],
+      ['worker-1', { position: '焊工' }, '"v1"'],
+      ['worker-2', { position: '焊工' }, '"v2"'],
+      ['worker-2', { position: '焊工' }, '"v3"'],
     ])
     expect(mocks.success).toHaveBeenCalledWith('已完成 1 人的设置')
   })
-  it('编辑只保存四项车间字段和原 ETag，身份只读', async () => {
+  it('编辑只保存车间、岗位和主管和原 ETag，身份只读', async () => {
     const view = await open(); await click(view, '编辑')
     const field = view.findAllComponents(Field).find(item => item.props('label') === '岗位')!
     await field.find('input').setValue('  组长  ')
     await view.get('[aria-label="是否主管"]').setValue('true')
     await click(view, '保存')
-    expect(mocks.update).toHaveBeenCalledWith('worker-1', { workshop: 'metal', position: '组长', is_supervisor: true, status: 'ACTIVE' }, '"v1"')
+    expect(mocks.update).toHaveBeenCalledWith('worker-1', { workshop: 'metal', position: '组长', is_supervisor: true }, '"v1"')
     expect(mocks.success).toHaveBeenCalledOnce()
     expect(mocks.list).toHaveBeenCalledTimes(2)
   })
@@ -139,7 +139,7 @@ describe('手机车间员工配置', () => {
     expect(view.find('[aria-label="编辑车间"]').exists()).toBe(false)
     const field = view.findAllComponents(Field).find(item => item.props('label') === '岗位')!
     await field.find('input').setValue('金工操作工'); await click(view, '保存')
-    expect(mocks.update).toHaveBeenCalledWith('worker-1', { workshop: 'metal', position: '金工操作工', is_supervisor: false, status: 'ACTIVE' }, '"role-v1"')
+    expect(mocks.update).toHaveBeenCalledWith('worker-1', { workshop: 'metal', position: '金工操作工', is_supervisor: false }, '"role-v1"')
   })
   it('旧版本失败保留输入，要求重新读取且不能自动重试', async () => {
     mocks.update.mockRejectedValue({ isAxiosError: true, response: { status: 412, data: { error: { message: '记录已变化' } } } })
@@ -172,26 +172,74 @@ describe('手机车间员工配置', () => {
     expect(view.text()).toContain('不在可修改范围')
     expect(mocks.update).not.toHaveBeenCalled()
   })
-  it('结束和恢复任职使用详情最新状态与版本', async () => {
-    const view = await open(); await click(view, '更多'); await click(view, '结束任职')
-    expect(mocks.update).toHaveBeenCalledWith('worker-1', { status: 'LEFT' }, '"v1"')
-    mocks.list.mockResolvedValue({ data: [{ ...employee, status: 'LEFT' }], meta: { page: 1, total: 1, total_pages: 1 } })
-    mocks.detail.mockResolvedValue({ data: { ...employee, status: 'LEFT' }, etag: '"v3"' })
-    await click(view, '刷新'); await click(view, '更多'); await click(view, '恢复任职')
-    expect(mocks.update).toHaveBeenLastCalledWith('worker-1', { status: 'ACTIVE' }, '"v3"')
-  })
-  it('解除安排成功后重读范围，取消不删除且不提示成功', async () => {
+  it('移除只从名单去掉，取消时不提交，也不改员工档案', async () => {
     const view = await open()
     mocks.confirm.mockRejectedValueOnce('cancel')
-    await click(view, '更多')
-    await click(view, '解除安排')
-    expect(mocks.remove).not.toHaveBeenCalled(); expect(mocks.success).not.toHaveBeenCalled()
-    mocks.list.mockResolvedValue({ data: [], meta: { page: 1, total: 0, total_pages: 0 } })
-    await click(view, '更多')
-    await click(view, '解除安排')
-    expect(mocks.remove).toHaveBeenCalledWith('worker-1', '"v1"')
-    expect(view.text()).not.toContain('员工甲')
-    expect(view.text()).toContain('暂无待设置岗位员工')
+    await click(view, '移除')
+    expect(mocks.roster).not.toHaveBeenCalled()
+    expect(mocks.success).not.toHaveBeenCalled()
+    await click(view, '移除')
+    expect(mocks.confirm).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.stringContaining('以前的报工都不变') }))
+    expect(mocks.roster).toHaveBeenCalledWith('worker-1', true)
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.list).toHaveBeenCalledTimes(2)
+  })
+  it('已移除的人单独一栏，只能恢复', async () => {
+    const view = await open()
+    mocks.list.mockResolvedValue({ data: [{ ...employee, roster_hidden: true }], meta: { page: 1, total: 1, total_pages: 1 } })
+    await click(view, '已移除')
+    expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, position_state: 'ROLE_ALL', roster: 'REMOVED' }), expect.any(AbortSignal))
+    expect(view.findAll('button').some(item => ['编辑', '移除', '批量设置'].includes(item.text()))).toBe(false)
+    await click(view, '恢复')
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    expect(mocks.roster).toHaveBeenCalledWith('worker-1', false)
+    expect(mocks.success).toHaveBeenCalledWith('已恢复')
+  })
+  it('以前标为已离岗的人可恢复任职', async () => {
+    mocks.list.mockResolvedValue({ data: [{ ...employee, status: 'LEFT' }], meta: { page: 1, total: 1, total_pages: 1 } })
+    const view = await open()
+    await click(view, '恢复任职')
+    expect(mocks.update).toHaveBeenCalledWith('worker-1', { status: 'ACTIVE' }, '"v1"')
+  })
+  it('直接填姓名添加，出错时保留输入，成功后回到车间员工', async () => {
+    const view = await open()
+    await click(view, '添加员工')
+    expect(view.text()).toContain('给不用企业微信的人用')
+    expect(view.find('[aria-label="添加到车间"]').exists()).toBe(false)
+    await click(view, '确认添加')
+    expect(view.text()).toContain('请填写姓名')
+    const name = view.get('input[placeholder="填写姓名"]')
+    await name.setValue(' 临时工甲 ')
+    mocks.add.mockRejectedValueOnce(new Error('已经在本车间名单里'))
+    await click(view, '确认添加')
+    expect(view.text()).toContain('已经在本车间名单里')
+    expect((name.element as HTMLInputElement).value).toBe(' 临时工甲 ')
+    await click(view, '确认添加')
+    expect(mocks.add).toHaveBeenLastCalledWith('metal', '临时工甲')
+    expect(mocks.success).toHaveBeenCalledWith('已添加临时工甲')
+    expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, position_state: 'ROLE_ALL', roster: 'SHOWN' }), expect.any(AbortSignal))
+  })
+  it('有多个车间时要先选添加到哪个车间', async () => {
+    const both = [workshop, { id: 'sewing', name: '车缝车间', status: 'ACTIVE' }]
+    mocks.options.mockResolvedValue({ workshops: both, editable_workshops: both })
+    const view = await open()
+    await click(view, '添加员工')
+    await view.get('input[placeholder="填写姓名"]').setValue('临时工甲')
+    await click(view, '确认添加')
+    expect(view.text()).toContain('请选择车间。')
+    await view.get('[aria-label="添加到车间"]').setValue('sewing')
+    await click(view, '确认添加')
+    expect(mocks.add).toHaveBeenCalledWith('sewing', '临时工甲')
+  })
+  it('手工添加的人显示来源，编辑时不能换车间', async () => {
+    const local = { ...employee, is_local: true, roles: '未分配', department: '未分配' }
+    mocks.list.mockResolvedValue({ data: [local], meta: { page: 1, total: 1, total_pages: 1 } })
+    mocks.detail.mockResolvedValue({ data: local, etag: '"v1"' })
+    const view = await open()
+    expect(view.text()).toContain('本车间添加')
+    expect(view.text()).not.toContain('角色：')
+    await click(view, '编辑')
+    expect(view.find('[aria-label="编辑车间"]').exists()).toBe(false)
   })
   it('搜索重置分页，车间选择只传筛选不扩展名单', async () => {
     mocks.options.mockResolvedValue({ workshops: [workshop, { id: 'sewing', name: '车缝车间', status: 'ACTIVE' }], editable_workshops: [workshop] })
@@ -203,9 +251,9 @@ describe('手机车间员工配置', () => {
     await view.get('[aria-label="筛选车间"]').setValue('sewing'); await flushPromises()
     expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, workshop: 'sewing', position_state: 'ROLE_PENDING' }), expect.any(AbortSignal))
   })
-  it('默认打开待设置岗位，切换全部员工时去掉岗位筛选', async () => {
+  it('默认打开待设置岗位，切换车间员工时去掉岗位筛选', async () => {
     const view = await open()
-    await click(view, '全部员工')
+    await click(view, '车间员工')
     expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, position_state: 'ROLE_ALL' }), expect.any(AbortSignal))
     expect(view.text()).toContain('车间员工')
   })

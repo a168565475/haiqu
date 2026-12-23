@@ -15,7 +15,7 @@ from apps.production_scheduling.selectors import schedule_items_for_category
 from apps.production_tasks.models import ProductionTaskStatus
 from apps.sales_orders.presentation import specification_display
 from apps.workshop_config.models import PlanCategory, Workshop
-from apps.workshop_config.selectors import active_employees
+from apps.workshop_config.selectors import roster_employees
 
 from .employee_assignment_services import MANAGE_PERMISSION, VIEW_PERMISSION, assignment_etag
 from .models import (
@@ -244,7 +244,7 @@ def employee_assignment_overview(request, *, category, search=None, schedule_pro
     if search is not None:
         return data
     can_manage = _has_workshop(request, workshop.pk, MANAGE_PERMISSION)
-    employees = list(active_employees(Employee.objects.filter(workshop=workshop)).order_by("display_name", "pk"))
+    employees = list(roster_employees(Employee.objects.filter(workshop=workshop)).order_by("display_name", "pk"))
     all_rows = list(assignments_for_category(category).filter(
         employee_id__in=[employee.pk for employee in employees],
     ).select_related("work_item__operation").order_by("-created_at", "pk"))

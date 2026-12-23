@@ -4,6 +4,7 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Count
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import NotFound, PermissionDenied
@@ -14,10 +15,9 @@ from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.organizations.models import Employee
-from apps.organizations.selectors import active_department_employees
 
-from .models import Craft, Operation, RecordStatus, Workshop
-from .selectors import employee_role_workshop, employee_workshop_ids
+from .models import Craft, Operation, RecordStatus, Workshop, WorkshopRosterEntry
+from .selectors import employee_role_workshop, employee_workshop_ids, production_people, roster_hidden
 
 
 class ActiveChildrenConflict(Conflict):
@@ -194,7 +194,7 @@ def update_config(*, model_class, instance_id, validated_data, actor_employee, r
 def update_employee_workshop(*, instance_id, validated_data, actor_employee, request):
     instance = Employee.objects.select_for_update().get(pk=instance_id)
     require_matching_etag(request, instance)
-    if not active_department_employees("DEPT_PRODUCTION").filter(pk=instance.pk).exists():
+    if not production_people().filter(pk=instance.pk).exists():
         raise Conflict("员工已不属于生产部，请刷新列表。")
     # 请求入口的权限快照可能早于等待员工锁；保存时重新读取账号和有效授权。
     authorization_request = SimpleNamespace(user=get_user_model().objects.get(pk=request.user.pk))
@@ -208,6 +208,8 @@ def update_employee_workshop(*, instance_id, validated_data, actor_employee, req
         raise PermissionDenied("当前操作未授权目标车间。")
     if instance.workshop_id is None and role_workshop is not None and target is not None and target.pk != role_workshop.pk:
         raise ValidationError({"workshop": "该员工的角色已对应固定车间，不能改到其他车间。"})
+    if target != instance.workshop and WorkshopRosterEntry.objects.filter(employee=instance, is_local=True).exists():
+        raise ValidationError({"workshop": "这是本车间自己添加的人，不能换车间；不用时请直接移除。"})
     fields = ("workshop_id", "workshop_position", "workshop_is_supervisor", "workshop_status")
     before = {key: str(getattr(instance, key)) if key == "workshop_id" and getattr(instance, key) else getattr(instance, key) for key in fields}
     for key, value in validated_data.items():
@@ -221,7 +223,63 @@ def update_employee_workshop(*, instance_id, validated_data, actor_employee, req
         raise ValidationError({"workshop": "未安排车间时不能填写岗位或主管。"})
     instance.full_clean()
     instance.save(update_fields=["workshop", "workshop_position", "workshop_is_supervisor", "workshop_status", "updated_at"])
+    if instance.workshop_id and str(instance.workshop_id) != before["workshop_id"]:
+        # 重新安排到本车间的人要能看到，不受以前移除的影响。
+        WorkshopRosterEntry.objects.filter(employee=instance, workshop_id=instance.workshop_id).update(hidden=False)
     after = {key: str(getattr(instance, key)) if key == "workshop_id" and getattr(instance, key) else getattr(instance, key) for key in fields}
     write_audit_log(object_type="EMPLOYEE_WORKSHOP", object_id=instance.pk, action="UPDATED",
                     actor_employee=actor_employee, before_data=before, after_data=after, request=request)
     return instance
+
+
+def _require_editable_workshop(request, workshop_id):
+    # 与修改车间安排相同，保存时重新读取账号和有效授权。
+    fresh = SimpleNamespace(user=get_user_model().objects.get(pk=request.user.pk))
+    allowed = employee_workshop_ids(fresh, "workshop_config.change_workshopemployee")
+    if allowed is not None and str(workshop_id) not in allowed:
+        raise PermissionDenied("当前操作未授权该车间。")
+
+
+@transaction.atomic
+def add_local_employee(*, workshop_id, name, actor_employee, request):
+    """主任直接填姓名添加的人；不建企业微信、账号和部门归属，只在本车间出现。"""
+    _require_editable_workshop(request, workshop_id)
+    # 锁住车间，两人同时添加同一姓名时只会成功一个。
+    workshop = Workshop.objects.select_for_update().filter(pk=workshop_id, status=RecordStatus.ACTIVE).first()
+    if workshop is None:
+        raise ValidationError({"workshop": "请选择启用的车间。"})
+    people = production_people().filter(workshop=workshop)
+    same = list(people.filter(display_name=name).annotate(is_hidden=roster_hidden()))
+    if any(not person.is_hidden for person in same):
+        raise ValidationError({"name": f"“{name}”已经在本车间名单里。同名的两个人请在姓名后加以区分。"})
+    if same:
+        raise ValidationError({"name": f"“{name}”之前被移除了，请到“已移除”里恢复。"})
+    usual = people.exclude(workshop_position="").values("workshop_position").annotate(
+        count=Count("pk")).order_by("-count", "workshop_position").first()
+    employee = Employee.objects.create(
+        employee_code=f"SHOP-{uuid4().hex[:12].upper()}", display_name=name, workshop=workshop,
+        workshop_position=usual["workshop_position"] if usual else "操作工",
+    )
+    WorkshopRosterEntry.objects.create(workshop=workshop, employee=employee, is_local=True)
+    write_audit_log(object_type="EMPLOYEE_WORKSHOP", object_id=employee.pk, action="LOCAL_ADDED",
+                    actor_employee=actor_employee, request=request,
+                    after_data={"workshop_id": str(workshop.pk), "name": name, "position": employee.workshop_position})
+    return employee
+
+
+@transaction.atomic
+def set_roster_hidden(*, instance_id, hidden, actor_employee, request):
+    """从本车间名单移除或恢复；重复操作结果相同，不改员工本身。"""
+    employee = Employee.objects.select_for_update().get(pk=instance_id)
+    if employee.workshop_id is None:
+        raise ValidationError({"detail": "该员工还没有安排到车间。"})
+    _require_editable_workshop(request, employee.workshop_id)
+    entry, created = WorkshopRosterEntry.objects.get_or_create(workshop_id=employee.workshop_id, employee=employee)
+    if entry.hidden != hidden:
+        entry.hidden = hidden
+        entry.save(update_fields=["hidden", "updated_at"])
+        write_audit_log(object_type="EMPLOYEE_WORKSHOP", object_id=employee.pk,
+                        action="ROSTER_HIDDEN" if hidden else "ROSTER_RESTORED",
+                        actor_employee=actor_employee, request=request,
+                        before_data={"hidden": not hidden}, after_data={"workshop_id": str(employee.workshop_id), "hidden": hidden})
+    return employee

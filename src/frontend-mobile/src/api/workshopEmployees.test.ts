@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { deleteWorkshopEmployee, fetchWorkshopEmployee, fetchWorkshopEmployees, fetchWorkshopEmployeeOptions, updateWorkshopEmployee } from './workshopEmployees'
+import { addLocalEmployee, fetchWorkshopEmployee, fetchWorkshopEmployees, fetchWorkshopEmployeeOptions, setRosterHidden, updateWorkshopEmployee } from './workshopEmployees'
 
-const client = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), delete: vi.fn() }))
+const client = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), post: vi.fn() }))
 vi.mock('@/utils/request', () => ({ apiClient: client }))
 const employee = { id: 'worker-1', name: '员工甲', can_edit: true }
 beforeEach(() => vi.resetAllMocks())
@@ -22,14 +22,19 @@ describe('手机员工配置接口', () => {
       params: { page: 1, page_size: 20, position_state: 'UNSET' },
     }))
   })
-  it('详情读取版本，修改和解除安排都发送原版本', async () => {
+  it('详情读取版本，修改发送原版本', async () => {
     client.get.mockResolvedValue({ data: { data: employee }, headers: { etag: '"v1"' } })
     expect((await fetchWorkshopEmployee('worker-1')).etag).toBe('"v1"')
     client.patch.mockResolvedValue({ data: { data: employee }, headers: { etag: '"v2"' } })
     expect((await updateWorkshopEmployee('worker-1', { status: 'LEFT' }, '"v1"')).etag).toBe('"v2"')
     expect(client.patch).toHaveBeenCalledWith('/api/v1/workshop-config/employees/worker-1/', { status: 'LEFT' }, expect.objectContaining({ headers: { 'If-Match': '"v1"' } }))
-    await deleteWorkshopEmployee('worker-1', '"v2"')
-    expect(client.delete).toHaveBeenCalledWith('/api/v1/workshop-config/employees/worker-1/', expect.objectContaining({ headers: { 'If-Match': '"v2"' } }))
+  })
+  it('按姓名添加，移除和恢复走名单接口', async () => {
+    client.post.mockResolvedValue({ data: { data: employee }, headers: { etag: '"v1"' } })
+    await addLocalEmployee('metal', '临时工甲')
+    expect(client.post).toHaveBeenLastCalledWith('/api/v1/workshop-config/employees/', { workshop: 'metal', name: '临时工甲' })
+    await setRosterHidden('worker-1', true)
+    expect(client.post).toHaveBeenLastCalledWith('/api/v1/workshop-config/employees/worker-1/roster/', { hidden: true })
   })
   it('缺少版本或保存结果时拒绝假成功和无版本写入', async () => {
     client.get.mockResolvedValue({ data: { data: employee }, headers: {} })

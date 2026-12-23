@@ -8,6 +8,7 @@ from django.db.models import Exists, OuterRef
 from apps.core.api.concurrency import etag_for_instance
 from apps.access_control.deletion_services import DELETED_REASON
 from apps.organizations.models import Employee, EmployeeOrganizationAssignment
+from apps.organizations.selectors import without_workshop_local
 from .department_assignment_selectors import department_plan
 from .models import WeComBinding
 
@@ -41,7 +42,7 @@ def deleted_employee(employee):
 
 
 def directory_plan(directory, *, mappings=None):
-    employees = Employee.objects.select_related("user").only(
+    employees = without_workshop_local(Employee.objects.all()).select_related("user").only(
         "id", "employee_code", "display_name", "status", "archived_at", "updated_at", "user_id",
         "user__is_active",
     )

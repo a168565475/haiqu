@@ -18,6 +18,7 @@ from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired, 
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.organizations.models import Employee
+from apps.organizations.selectors import without_workshop_local
 from .client import WeComClient, WeComError
 from .credentials import CredentialError, decrypt_secret, encrypt_secret
 from .directory_selectors import normalized_name
@@ -335,7 +336,7 @@ def oauth_login(request, state, code):
             # 姓名只用于提示人工核对；历史、停用员工也可能是同一人，不能另建或自动合并。
             member_name = normalized_name(member["name"])
             if any(normalized_name(name) == member_name
-                   for name in Employee.objects.values_list("display_name", flat=True).iterator()):
+                   for name in without_workshop_local(Employee.objects.all()).values_list("display_name", flat=True).iterator()):
                 raise OAuthFailure("BINDING_REQUIRED")
             try:
                 with transaction.atomic():

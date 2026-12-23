@@ -29,6 +29,11 @@ def active_department_employees(department_code):
     )
 
 
+def without_workshop_local(queryset):
+    """去掉车间主任手工添加的人；他们只在所在车间出现，不进公司级员工名单。"""
+    return queryset.exclude(workshop_roster_entries__is_local=True)
+
+
 def active_role_employees(role_code, *other_role_codes):
     """返回当前持有任一指定有效角色的在职员工。"""
     assignments = EmployeeRoleAssignment.objects.filter(

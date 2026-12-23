@@ -5,6 +5,7 @@ from django.db.models import Prefetch, Q
 from django.utils import timezone
 
 from apps.organizations.models import Employee, EmployeeOrganizationAssignment, EmployeeStatus, OrganizationUnit
+from apps.organizations.selectors import without_workshop_local
 from apps.wecom.models import WeComBinding
 from apps.wecom.selectors import get_config
 from .models import EmployeePayrollProfile, PayrollBatch, PayrollItem
@@ -59,7 +60,7 @@ def list_employee_payroll_profiles(*, scope="factory", search="", department="")
         to_attr="active_org_assignments",
     )
     employees = (
-        Employee.objects.filter(archived_at__isnull=True)
+        without_workshop_local(Employee.objects.filter(archived_at__isnull=True))
         .select_related("payroll_profile", "wecom_binding", "workshop")
         .prefetch_related(active_assignments)
         .order_by("display_name", "employee_code")

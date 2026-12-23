@@ -25,6 +25,16 @@ export async function deleteWorkshopEmployee(id: string, etag: string): Promise<
   await apiClient.delete(`${basePath}employees/${encodeURIComponent(id)}/`, { headers: { 'If-Match': etag } })
 }
 
+/** 直接填姓名添加，给不用企业微信的人；只在本车间出现 */
+export async function addLocalEmployee(workshop: string, name: string): Promise<void> {
+  await apiClient.post(`${basePath}employees/`, { workshop, name })
+}
+
+/** 从本车间名单移除或恢复，不改员工档案 */
+export async function setRosterHidden(id: string, hidden: boolean): Promise<void> {
+  await apiClient.post(`${basePath}employees/${encodeURIComponent(id)}/roster/`, { hidden })
+}
+
 export async function deleteWorkshopOperation(id: string, etag: string): Promise<void> {
   await apiClient.delete(`${basePath}operations/${encodeURIComponent(id)}/`, { headers: { 'If-Match': etag } })
 }

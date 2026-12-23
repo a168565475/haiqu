@@ -1,4 +1,4 @@
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q
 from django.utils import timezone
 
 from apps.access_control.module_policy import has_permission
@@ -7,7 +7,7 @@ from apps.access_control.sales_policy import access_for
 from apps.organizations.models import Employee, EmployeeOrganizationAssignment, EmployeeRoleAssignment
 from apps.organizations.selectors import active_department_employees
 
-from .models import RecordStatus, Workshop
+from .models import RecordStatus, Workshop, WorkshopRosterEntry
 
 
 # 员工角色中的车间名称是岗位归属来源；“缝纫车间”是历史角色名，对应固定的“车缝车间”。
@@ -16,6 +16,19 @@ ROLE_WORKSHOP_NAMES = {
     "缝纫车间": "车缝车间",
     "装配车间": "装配车间",
 }
+
+
+def production_people():
+    """生产部在职员工，加上主任手工添加、不在企业微信里的人。"""
+    return Employee.objects.filter(status="ACTIVE", archived_at__isnull=True).filter(
+        Q(pk__in=active_department_employees("DEPT_PRODUCTION").values("pk"))
+        | Q(pk__in=WorkshopRosterEntry.objects.filter(is_local=True).values("employee_id")))
+
+
+def roster_hidden():
+    """员工是否已从当前所在车间的名单移除；换到别的车间后不受影响。"""
+    return Exists(WorkshopRosterEntry.objects.filter(
+        employee_id=OuterRef("pk"), workshop_id=OuterRef("workshop_id"), hidden=True))
 
 
 def employee_workshop_ids(request, permission):
@@ -31,7 +44,7 @@ def workshop_config_rows(queryset, request, permission, workshop_field):
 
 
 def accessible_workshop_employees(request, permission="workshop_config.view_workshopemployee"):
-    queryset = active_department_employees("DEPT_PRODUCTION")
+    queryset = production_people()
     ids = employee_workshop_ids(request, permission)
     return queryset if ids is None else queryset.filter(workshop_id__in=ids)
 
@@ -93,7 +106,7 @@ def employee_role_workshop(employee):
 
 
 def workshops_with_statistics(queryset):
-    eligible = active_department_employees("DEPT_PRODUCTION").values("pk")
+    eligible = production_people().values("pk")
     return queryset.annotate(
         employee_count=Count("production_employees", filter=Q(production_employees__in=eligible), distinct=True),
         active_employee_count=Count("production_employees", filter=Q(
@@ -122,7 +135,10 @@ def employees_with_context(queryset):
     ).filter(Q(effective_to__isnull=True) | Q(effective_to__gt=now)).select_related("role_profile").order_by(
         "role_profile__display_name", "id",
     )
-    return queryset.select_related("workshop").prefetch_related(
+    return queryset.select_related("workshop").annotate(
+        roster_hidden=roster_hidden(),
+        is_local=Exists(WorkshopRosterEntry.objects.filter(employee_id=OuterRef("pk"), is_local=True)),
+    ).prefetch_related(
         Prefetch("organization_assignments", queryset=departments, to_attr="_workshop_departments"),
         Prefetch("role_assignments", queryset=roles, to_attr="_workshop_roles"),
     )
@@ -130,9 +146,14 @@ def employees_with_context(queryset):
 
 def active_employees(queryset):
     return queryset.filter(
-        pk__in=active_department_employees("DEPT_PRODUCTION").values("pk"),
+        pk__in=production_people().values("pk"),
         workshop_status="ACTIVE", workshop__status=RecordStatus.ACTIVE,
     ).exclude(workshop_position="")
+
+
+def roster_employees(queryset):
+    """选人时显示的名单：可用员工中去掉本车间已移除的人。保存校验仍用 active_employees。"""
+    return active_employees(queryset).exclude(roster_hidden())
 
 
 def locked_active_employees(queryset):

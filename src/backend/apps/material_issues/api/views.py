@@ -23,7 +23,7 @@ from apps.organizations.models import Employee
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct, ProductionTaskStatus
 from apps.production_tasks.selectors import accessible_production_tasks, production_task_source_image_ids
 from apps.workshop_config.models import RecordStatus, Workshop
-from apps.workshop_config.selectors import active_employees
+from apps.workshop_config.selectors import roster_employees
 
 from .. import assembly_tubes, metal_task, warehouse_direct
 from ..material_flow import legacy_semi_rows, pipe_requirement_rows, ordinary_pending_stock_quantities, ordinary_available_stock
@@ -326,7 +326,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
                 name__in=WORKSHOP_MATERIAL_SECTION_CODES,
             ).order_by("name", "id").values("id", "name")
         )
-        employees = active_employees(Employee.objects.filter(
+        employees = roster_employees(Employee.objects.filter(
             workshop__status=RecordStatus.ACTIVE,
             workshop__name__in=WORKSHOP_MATERIAL_SECTION_CODES,
         )).select_related("workshop").order_by("workshop__name", "display_name", "id")

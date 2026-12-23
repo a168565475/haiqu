@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import EmployeeRoster from '../employee-roster/index.vue';
 import WorkshopConfiguration from './index.vue';
 
 const routerState = vi.hoisted(() => ({ route: { query: {} as Record<string, string> }, push: vi.fn() }));
@@ -17,11 +18,17 @@ function open(query: Record<string, string> = {}) {
   routerState.route.query = query;
   wrapper = mount(WorkshopConfiguration, {
     attachTo: document.body,
-    global: { plugins: [ElementPlus], stubs: { WorkshopConfigManager: true } }
+    global: {
+      plugins: [ElementPlus],
+      stubs: { WorkshopConfigManager: true, EmployeeRoster: true }
+    }
   });
 }
 const entries = () => wrapper.findAll('[data-testid^="workshop-entry-"]').map(item => item.attributes('data-testid'));
-const managerKind = () => wrapper.getComponent({ name: 'WorkshopConfigManager' }).props('kind');
+const managerKind = () =>
+  wrapper.findComponent(EmployeeRoster).exists()
+    ? 'employees'
+    : wrapper.getComponent({ name: 'WorkshopConfigManager' }).props('kind');
 function allow(...permissions: string[]) {
   auth.user.is_superuser = false;
   auth.hasPermission.mockImplementation((permission: string) => permissions.includes(permission));
@@ -40,8 +47,8 @@ describe('生产车间配置入口', () => {
     expect(wrapper.get('h1').text()).toBe('生产配置');
     expect(entries()).toEqual(['workshop-entry-employees', 'workshop-entry-crafts', 'workshop-entry-operations']);
     expect(managerKind()).toBe('employees');
-    expect(wrapper.text()).toContain('直接为生产部员工安排车间、岗位与主管');
-    expect(wrapper.text()).toContain('员工来源：行政生产部');
+    expect(wrapper.text()).toContain('管理各车间的员工名单、岗位与主管');
+    expect(wrapper.text()).toContain('也可直接添加不用企业微信的人');
     expect(wrapper.text()).not.toContain('81 人');
     expect(wrapper.text()).not.toContain('车间信息');
     expect(wrapper.text()).not.toContain('导入 Excel');
@@ -61,8 +68,8 @@ describe('生产车间配置入口', () => {
     open({ panel: 'crafts' });
     expect(entries()).toEqual(['workshop-entry-employees', 'workshop-entry-operations']);
     expect(managerKind()).toBe('employees');
-    expect(wrapper.text()).toContain('维护本车间员工的岗位和任职状态。');
-    expect(wrapper.text()).not.toContain('员工来源');
+    expect(wrapper.text()).toContain('添加、移除本车间员工，设置岗位。');
+    expect(wrapper.text()).not.toContain('行政生产部');
     expect(wrapper.text()).not.toContain('配置说明');
   });
 

@@ -42,6 +42,10 @@ export interface WorkshopEmployee {
   can_edit: boolean
   role_workshop: string | null
   role_workshop_name: string | null
+  /** 主任手工添加、不用企业微信的人 */
+  is_local?: boolean
+  /** 已从本车间名单移除 */
+  roster_hidden?: boolean
   created_at: string
   updated_at: string
 }
